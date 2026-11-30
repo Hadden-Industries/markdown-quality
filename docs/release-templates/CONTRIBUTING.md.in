@@ -90,7 +90,17 @@ Packed JSON consumers and final generated JSON checks retain their producer prer
 
 ## Markdown ownership
 
-Use semantic sentence lines and the package's `authored-gfm@2` defaults.
+Use one sentence per soft source line and the package's `authored-gfm@2` defaults.
+Before committing a new or changed Markdown file, check it explicitly from the repository root.
+An explicit path also covers a new draft before Git tracks it.
+
+```sh
+node src/cli.js check --root . -- docs/path-to-file.md
+```
+
+If formatting refuses a write with remaining `snapper/fused` findings, split the affected prose sentences across soft lines.
+Review the diff and run the focused check again.
+
 `format:markdown` and `check:markdown` invoke this source CLI directly with `--reconcile-inventory git`, so selection is reconciled with tracked Git Markdown; no self-dependency is installed.
 `format` combines `format:code` and guarded Markdown formatting; Prettier's generic invocation excludes Markdown.
 
