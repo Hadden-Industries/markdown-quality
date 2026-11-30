@@ -18,26 +18,26 @@ import { directoryIdentity } from "./private-directory.js";
 import { fail } from "./contracts.js";
 import { fileIdentity } from "./regular-file.js";
 
-function unchanged(root, item) {
+function unchanged(root, item, code = "PREIMAGE_CHANGED") {
   try {
     readBoundedFile(
       root,
       item.observation.member,
       item.observation.maxBytes,
-      "PREIMAGE_CHANGED",
+      code,
       "File size changed before replacement.",
       { document: true, expected: item.observation },
     );
   } catch {
     fail(
-      "PREIMAGE_CHANGED",
+      code,
       "File identity, permissions, or bytes changed before replacement.",
     );
   }
 }
 /** Admit only an unchanged single-link preimage using the original observation. */
-export function assertReplacementPreimage(root, item) {
-  unchanged(root, item);
+export function assertReplacementPreimage(root, item, changeCode) {
+  unchanged(root, item, changeCode);
   if (
     typeof process.getuid === "function" &&
     item.stat.uid !== BigInt(process.getuid())

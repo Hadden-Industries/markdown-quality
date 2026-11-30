@@ -604,7 +604,11 @@ export async function analyzeOperation(
     recheckObservations(observations);
     if (repair && !document)
       for (const candidate of candidates)
-        assertReplacementPreimage(context.root, candidate.item);
+        assertReplacementPreimage(
+          context.root,
+          candidate.item,
+          "DEPENDENCY_CHANGED",
+        );
     for (const candidate of candidates) {
       const output = Buffer.from(candidate.output);
       records.get(candidate.file).candidate = {

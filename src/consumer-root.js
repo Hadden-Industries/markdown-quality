@@ -264,10 +264,16 @@ export function readBoundedFile(
     const sha256 = hash.digest("hex");
     if (expected && sha256 !== expected.sha256)
       fail(code, "File contents changed.");
+    // Keep the exact preimage without retaining a shared Buffer pool slab.
+    const bytes = expected ? null : Buffer.alloc(size);
+    if (bytes) {
+      let offset = 0;
+      for (const chunk of chunks) offset += chunk.copy(bytes, offset);
+    }
     return {
       path,
       stat,
-      bytes: expected ? null : Buffer.concat(chunks, size),
+      bytes,
       observation: {
         root,
         member,
