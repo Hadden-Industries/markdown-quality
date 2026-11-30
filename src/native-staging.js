@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
-  chmodSync,
   closeSync,
   fstatSync,
+  ftruncateSync,
   lstatSync,
   mkdtempSync,
   openSync,
@@ -14,16 +14,22 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
-import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { basename, dirname, join } from "node:path";
 import { fail } from "./contracts.js";
 import { defaultAnalyzerLimits } from "./analyzer-limits.js";
 
 import { sentenceToml } from "./native-policy.js";
-import { nativeGroupCapacity, isNativeInputName } from "./native-protocol.js";
+import {
+  isNativeInputName,
+  nativeGroupCapacity,
+  nativeInputName,
+} from "./native-protocol.js";
 import { contained as contains } from "./path-containment.js";
-import { openRegularFile, statRegularFile } from "./regular-file.js";
+import { fileIdentity, openRegularFile } from "./regular-file.js";
+import {
+  protectEmptyDirectory,
+  verifyPrivateDirectory,
+} from "./private-directory.js";
 export const nativeCheckConfig = sentenceToml(true);
 const editorConfig = "root = true\n\n[*]\nmax_line_length = off\n";
 const configFiles = new Map([
@@ -40,6 +46,7 @@ function same(stat, expected) {
 export function createNativeStaging(
   consumerRoot,
   budgets = defaultAnalyzerLimits,
+  { reserveInputs = false } = {},
 ) {
   let token;
   try {
@@ -58,11 +65,22 @@ export function createNativeStaging(
     )
       return null;
     const path = mkdtempSync(join(parent, "markdown-quality-native-"));
-    token = { path, identity: identity(lstatSync(path, { bigint: true })) };
-    if (process.platform === "win32") restrictWindowsAccess(path, budgets);
-    else chmodSync(path, 0o700);
+    token = {
+      path,
+      identity: fileIdentity(lstatSync(path, { bigint: true })),
+      files: new Map(),
+      reserveInputs: false,
+    };
+    protectEmptyDirectory(path, budgets);
     verifyNativeStaging(token, false);
     for (const [name, text] of configFiles) writeStagedFile(token, name, text);
+    // Only the process that owns this directory creates files. Reserved input
+    // identities survive the analysis thread, including transfers by value.
+    if (reserveInputs) {
+      for (let index = 0; index < nativeGroupCapacity; index++)
+        writeStagedFile(token, nativeInputName(index), "");
+      token.reserveInputs = true;
+    }
     verifyNativeStaging(token);
     let closed = false;
     return {
@@ -80,76 +98,13 @@ export function createNativeStaging(
   }
 }
 
-function restrictWindowsAccess(path, budgets) {
-  const deadline =
-    budgets.nativeStagingAccessTimeoutMs === null
-      ? Infinity
-      : performance.now() + budgets.nativeStagingAccessTimeoutMs;
-  const systemRoot = process.env.SystemRoot ?? process.env.WINDIR;
-  if (!systemRoot || !isAbsolute(systemRoot))
-    throw Error("No system directory.");
-  const system = join(systemRoot, "System32");
-  const options = {
-    cwd: fileURLToPath(new URL("../assets/", import.meta.url)),
-    env: { SystemRoot: systemRoot, WINDIR: systemRoot },
-    shell: false,
-    windowsHide: true,
-    maxBuffer: budgets.maxNativeStagingCommandOutputBytes ?? Infinity,
-  };
-  function run(command, args) {
-    const remaining =
-      deadline === Infinity ? 0 : Math.floor(deadline - performance.now());
-    if (deadline !== Infinity && remaining <= 0)
-      throw Error("Private access deadline exceeded.");
-    return spawnSync(command, args, { ...options, timeout: remaining });
-  }
-  const user = run(join(system, "whoami.exe"), ["/user", "/fo", "csv", "/nh"]);
-  if (user.error || user.signal || user.status !== 0)
-    throw Error("Identity unavailable.");
-  const sid = /"(S-1-(?:\d+-)*\d+)"\s*$/u.exec(
-    user.stdout.toString("utf8").trim(),
-  )?.[1];
-  if (!sid) throw Error("Identity unavailable.");
-  // Reset an empty owned directory first, then remove inherited entries and grant
-  // only the current SID. No consumer ACL or existing directory is modified.
-  for (const args of [
-    [path, "/reset"],
-    [path, "/inheritance:r", "/grant:r", `*${sid}:(OI)(CI)F`],
-  ]) {
-    const result = run(join(system, "icacls.exe"), args);
-    if (result.error || result.signal || result.status !== 0)
-      throw Error("Private access unavailable.");
-  }
-}
-
 /** Validate the originally created directory and immutable configuration boundary. */
 export function verifyNativeStaging(token, checkConfiguration = true) {
   try {
-    const stat = lstatSync(token.path, { bigint: true });
-    if (
-      !stat.isDirectory() ||
-      stat.isSymbolicLink() ||
-      !same(stat, token.identity) ||
-      realpathSync(token.path) !== token.path
-    )
-      throw Error("Changed staging root.");
-    if (
-      process.platform !== "win32" &&
-      ((stat.mode & 0o077n) !== 0n || stat.uid !== BigInt(process.getuid()))
-    )
-      throw Error("Staging access is not private.");
+    verifyPrivateDirectory(token.path, token.identity);
     if (checkConfiguration)
       for (const [name, text] of configFiles) {
-        const path = join(token.path, name);
-        const file = lstatSync(path, { bigint: true });
-        if (
-          !file.isFile() ||
-          file.isSymbolicLink() ||
-          file.nlink !== 1n ||
-          file.size !== BigInt(Buffer.byteLength(text)) ||
-          readFileSync(path, "utf8") !== text
-        )
-          throw Error("Changed staging configuration.");
+        verifyStagedFile(token, token.files.get(name), text);
       }
   } catch {
     fail("NATIVE_STAGING", "Private native staging is unavailable or changed.");
@@ -162,15 +117,39 @@ export function writeStagedFile(token, name, text) {
   if (!isNativeInputName(name) && !configFiles.has(name))
     fail("NATIVE_STAGING", "Invalid native staging input.");
   const path = join(token.path, name);
-  let descriptor;
+  if (token.reserveInputs && isNativeInputName(name)) {
+    const file = token.files.get(name);
+    let descriptor;
+    try {
+      if (!file || file.path !== path) throw Error("Missing owned input slot.");
+      const opened = openRegularFile(path, { bigint: true, writable: true });
+      descriptor = opened.descriptor;
+      if (!same(opened.stat, file.identity) || opened.stat.size !== 0n)
+        throw Error("Changed or occupied input slot.");
+      writeFileSync(descriptor, text, "utf8");
+      return file;
+    } catch {
+      fail("NATIVE_STAGING", "Cannot fill an owned native input slot.");
+    } finally {
+      if (descriptor !== undefined) closeSync(descriptor);
+    }
+  }
+  let descriptor, file;
   try {
     descriptor = openSync(path, "wx", 0o600);
-    writeFileSync(descriptor, text, "utf8");
-    return {
+    file = {
       path,
       identity: identity(fstatSync(descriptor, { bigint: true })),
     };
+    token.files.set(name, file);
+    writeFileSync(descriptor, text, "utf8");
+    return file;
   } catch {
+    if (descriptor !== undefined) {
+      closeSync(descriptor);
+      descriptor = undefined;
+    }
+    if (file) removeStagedFile(token, file);
     fail("NATIVE_STAGING", "Cannot prepare private native input.");
   } finally {
     if (descriptor !== undefined) closeSync(descriptor);
@@ -178,19 +157,31 @@ export function writeStagedFile(token, name, text) {
 }
 
 /** Remove only regular single-link files in the still-owned flat directory. */
-export function removeStagedFile(token, file) {
+export function removeStagedFile(token, file, { retire = false } = {}) {
   try {
     verifyNativeStaging(token, false);
     if (dirname(file.path) !== token.path) throw Error("Outside staging.");
-    const stat = statRegularFile(file.path, { bigint: true });
-    if (
-      !stat.isFile() ||
-      stat.isSymbolicLink() ||
-      stat.nlink !== 1n ||
-      !same(stat, file.identity)
-    )
-      throw Error("Changed staging input.");
+    const name = basename(file.path);
+    const owner = token.files.get(name);
+    if (!owner || owner.path !== file.path)
+      throw Error("Unowned staging input.");
+    const reuse = token.reserveInputs && isNativeInputName(name) && !retire;
+    const { stat, descriptor } = openRegularFile(file.path, {
+      bigint: true,
+      writable: reuse,
+    });
+    try {
+      if (!same(stat, owner.identity) || !same(stat, file.identity))
+        throw Error("Changed staging input.");
+      if (reuse) {
+        ftruncateSync(descriptor, 0);
+        return;
+      }
+    } finally {
+      closeSync(descriptor);
+    }
     unlinkSync(file.path);
+    token.files.delete(name);
   } catch {
     fail("NATIVE_CLEANUP", "Private native staging cleanup is incomplete.");
   }
@@ -222,16 +213,12 @@ function closeNativeStaging(token) {
     verifyNativeStaging(token, false);
     const names = readdirSync(token.path);
     if (
-      names.length > nativeGroupCapacity + configFiles.size ||
-      names.some((name) => !isNativeInputName(name) && !configFiles.has(name))
+      names.length !== token.files.size ||
+      names.some((name) => !token.files.has(name))
     )
       throw Error("Unexpected staging contents.");
     for (const name of names) {
-      const path = join(token.path, name);
-      removeStagedFile(token, {
-        path,
-        identity: identity(statRegularFile(path, { bigint: true })),
-      });
+      removeStagedFile(token, token.files.get(name), { retire: true });
     }
     verifyNativeStaging(token, false);
     rmdirSync(token.path);

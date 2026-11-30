@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { readFileSync, lstatSync, realpathSync } from "node:fs";
-import { resolve, relative, sep } from "node:path";
+import { resolve } from "node:path";
 import Ajv from "ajv";
-import { safePath, readBoundedFile } from "./consumer-root.js";
+import { readBoundedFile } from "./consumer-root.js";
+import { directoryIdentity } from "./private-directory.js";
 import { admitKeys, decode, digest, fail } from "./contracts.js";
 import {
   bootstrapCeiling,
@@ -76,8 +77,6 @@ export function profileLayer(value, origin = "execution-profile") {
   };
 }
 
-const slash = (path) => path.split(sep).join("/");
-
 /** Load the ordinary sparse profile: an inline object, an explicit contained path, or
  * the exact default file at the root. Default-file absence keeps finite package
  * defaults; present malformed, unreadable, linked or incompatible input fails.
@@ -101,9 +100,15 @@ export function loadExecutionProfile({ root, profile, invocation }) {
   if (profile !== undefined && (typeof profile !== "string" || !profile))
     fail("INVALID_PROFILE", "Execution profile must be a path or an object.");
   const name = profile ?? defaultExecutionProfilePath;
-  let path;
+  let input;
   try {
-    path = safePath(root, name, { file: true });
+    input = readBoundedFile(
+      root,
+      name,
+      bootstrapCeiling("maxProfileBytes", [invocation]),
+      "PROFILE_LIMIT",
+      "Execution profile exceeds its bootstrap admission ceiling.",
+    );
   } catch (error) {
     if (error.code === "ENOENT") {
       if (profile !== undefined)
@@ -118,18 +123,15 @@ export function loadExecutionProfile({ root, profile, invocation }) {
         observation: {
           role: "profile",
           kind: "absent",
-          path: resolve(root, defaultExecutionProfilePath),
+          root,
+          rootIdentity: directoryIdentity(root),
+          member: defaultExecutionProfilePath,
         },
       };
     }
     throw error;
   }
-  const { bytes } = readBoundedFile(
-    path,
-    bootstrapCeiling("maxProfileBytes", [invocation]),
-    "PROFILE_LIMIT",
-    "Execution profile exceeds its bootstrap admission ceiling.",
-  );
+  const { bytes, observation } = input;
   let value;
   try {
     value = JSON.parse(decode(bytes));
@@ -137,15 +139,14 @@ export function loadExecutionProfile({ root, profile, invocation }) {
     if (error.code) throw error;
     fail("INVALID_PROFILE", "Execution profile must be JSON.");
   }
-  const sha256 = digest(bytes);
   return {
     origin: {
       kind: "file",
-      path: slash(relative(root, path)),
-      bytesSha256: sha256,
+      path: observation.member,
+      bytesSha256: observation.sha256,
     },
     value: admitProfileValue(value),
-    observation: { role: "profile", kind: "file", path, sha256 },
+    observation: { role: "profile", kind: "file", ...observation },
   };
 }
 
@@ -154,7 +155,8 @@ function readRuntimeDeclarations(root, runtimes, ceiling) {
     versions = {};
   for (const [name, reference] of Object.entries(runtimes ?? {})) {
     const { bytes: content } = readBoundedFile(
-      safePath(root, reference.file, { file: true }),
+      root,
+      reference.file,
       ceiling,
       "PROFILE_LIMIT",
       "Runtime declaration exceeds its admission ceiling.",

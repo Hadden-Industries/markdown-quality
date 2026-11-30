@@ -4,33 +4,40 @@ import {
   closeSync,
   writeFileSync,
   fsyncSync,
-  chmodSync,
+  fchmodSync,
+  fstatSync,
+  lstatSync,
   renameSync,
   unlinkSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { safePath } from "./configuration.js";
+import { setImmediate as yieldTurn } from "node:timers/promises";
+import { readBoundedFile } from "./consumer-root.js";
+import { directoryIdentity } from "./private-directory.js";
 import { fail } from "./contracts.js";
-import { readDocument } from "./documents.js";
-function unchanged(root, item, budgets) {
-  safePath(root, item.path, { file: true });
-  const { stat, bytes } = readDocument(root, item.path, budgets);
-  if (
-    stat.dev !== item.stat.dev ||
-    stat.ino !== item.stat.ino ||
-    stat.nlink !== 1n ||
-    stat.mode !== item.stat.mode ||
-    !bytes.equals(item.bytes)
-  )
+import { fileIdentity } from "./regular-file.js";
+
+function unchanged(root, item) {
+  try {
+    readBoundedFile(
+      root,
+      item.observation.member,
+      item.observation.maxBytes,
+      "PREIMAGE_CHANGED",
+      "File size changed before replacement.",
+      { document: true, expected: item.observation },
+    );
+  } catch {
     fail(
       "PREIMAGE_CHANGED",
       "File identity, permissions, or bytes changed before replacement.",
     );
+  }
 }
-/** Replace only an unchanged single-link preimage, using the operation's resolved read budget. */
-export function assertReplacementPreimage(root, item, budgets) {
-  unchanged(root, item, budgets);
+/** Admit only an unchanged single-link preimage using the original observation. */
+export function assertReplacementPreimage(root, item) {
+  unchanged(root, item);
   if (
     typeof process.getuid === "function" &&
     item.stat.uid !== BigInt(process.getuid())
@@ -40,27 +47,81 @@ export function assertReplacementPreimage(root, item, budgets) {
       "Formatting a file owned by another user is unsupported.",
     );
 }
-export function replaceDocument(root, item, output, budgets) {
-  assertReplacementPreimage(root, item, budgets);
-  const temp = join(
-    dirname(item.path),
-    `.markdown-quality-${randomUUID()}.tmp`,
-  );
+function verifyTemporary(path, parentIdentity, temporaryIdentity) {
+  if (directoryIdentity(dirname(path)) !== parentIdentity)
+    fail("REPLACEMENT_CHANGED", "The owned replacement directory changed.");
+  const stat = lstatSync(path, { bigint: true });
+  if (
+    !stat.isFile() ||
+    stat.isSymbolicLink() ||
+    stat.nlink !== 1n ||
+    fileIdentity(stat) !== temporaryIdentity
+  )
+    fail(
+      "REPLACEMENT_CHANGED",
+      "The owned replacement file or its directory changed.",
+    );
+}
+
+function assertActive(signal) {
+  if (signal?.aborted) fail("CANCELLED", "Repair was cancelled.");
+}
+
+/** Write the replacement privately, then revalidate the objects at the rename boundary. */
+export async function replaceDocument(
+  root,
+  item,
+  output,
+  { signal, validateCommit } = {},
+) {
+  assertActive(signal);
+  assertReplacementPreimage(root, item);
+  const parent = dirname(item.path);
+  const { parentIdentity } = item.observation;
+  const temp = join(parent, `.markdown-quality-${randomUUID()}.tmp`);
+  if (directoryIdentity(parent) !== parentIdentity)
+    fail("PREIMAGE_CHANGED", "The replacement directory changed.");
   let fd,
+    temporaryIdentity,
     created = false;
   try {
     fd = openSync(temp, "wx", Number(item.stat.mode & 0o777n));
     created = true;
+    const handle = fstatSync(fd, { bigint: true });
+    const named = lstatSync(temp, { bigint: true });
+    if (
+      !named.isFile() ||
+      named.isSymbolicLink() ||
+      named.nlink !== 1n ||
+      named.ino !== handle.ino ||
+      named.birthtimeNs !== handle.birthtimeNs ||
+      (process.platform !== "win32" && named.dev !== handle.dev)
+    )
+      fail(
+        "REPLACEMENT_CHANGED",
+        "The replacement pathname lost its opened file.",
+      );
+    temporaryIdentity = fileIdentity(named);
     writeFileSync(fd, output, "utf8");
-    chmodSync(temp, Number(item.stat.mode & 0o777n));
+    fchmodSync(fd, Number(item.stat.mode & 0o777n));
     fsyncSync(fd);
     closeSync(fd);
     fd = undefined;
-    unchanged(root, item, budgets);
+    if (signal) await yieldTurn();
+    assertActive(signal);
+    // The preparation checkpoint can admit an already scheduled policy change.
+    // Check observed dependencies on the same turn as the guarded rename.
+    validateCommit?.();
+    unchanged(root, item);
+    verifyTemporary(temp, parentIdentity, temporaryIdentity);
+    assertActive(signal);
     renameSync(temp, item.path);
     created = false;
   } finally {
     if (fd !== undefined) closeSync(fd);
-    if (created) unlinkSync(temp);
+    if (created) {
+      verifyTemporary(temp, parentIdentity, temporaryIdentity);
+      unlinkSync(temp);
+    }
   }
 }

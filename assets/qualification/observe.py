@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -135,10 +136,81 @@ def exceeds(value, ceiling):
     return ceiling is not None and value > ceiling
 
 
+def is_redirect(observation):
+    return stat.S_ISLNK(observation.st_mode) or bool(
+        getattr(observation, "st_file_attributes", 0)
+        & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    )
+
+
+def object_identity(observation):
+    return observation.st_dev, observation.st_ino, getattr(observation, "st_birthtime_ns", None)
+
+
+def directory_identity(directory):
+    observed = directory.lstat()
+    if not stat.S_ISDIR(observed.st_mode) or is_redirect(observed):
+        raise ValueError("Expected a real evidence directory")
+    if os.name == "nt":
+        # A short Windows name can resolve to its long spelling without
+        # redirecting. Inspect the existing chain for actual reparse points.
+        if any(is_redirect(ancestor.lstat()) for ancestor in directory.parents):
+            raise ValueError("Evidence directory has a linked parent")
+    elif directory.resolve(strict=True) != directory:
+        raise ValueError("Evidence directory has a linked parent")
+    return object_identity(observed)
+
+
+def read_evidence(path, parent_identity, bound):
+    """Read and identify an evidence member through the same bounded handle."""
+    if directory_identity(path.parent) != parent_identity:
+        raise ValueError("Evidence directory changed")
+    expected = path.lstat()
+    if not stat.S_ISREG(expected.st_mode) or expected.st_nlink != 1 or is_redirect(expected):
+        raise ValueError("Evidence requires a regular single-link file")
+    if exceeds(expected.st_size, bound):
+        raise ValueError("Evidence exceeds its bound")
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(path, flags), "rb") as member:
+        before = os.fstat(member.fileno())
+        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or object_identity(before) != object_identity(expected):
+            raise ValueError("Evidence file changed while being opened")
+        if exceeds(before.st_size, bound):
+            raise ValueError("Evidence exceeds its bound")
+        data = member.read(before.st_size + 1)
+        after = os.fstat(member.fileno())
+        final = path.lstat()
+        if (
+            len(data) != before.st_size
+            or (after.st_size, after.st_mtime_ns, after.st_ctime_ns) != (before.st_size, before.st_mtime_ns, before.st_ctime_ns)
+            or after.st_nlink != 1
+            or final.st_nlink != 1
+            or is_redirect(final)
+            or object_identity(final) != object_identity(before)
+            or directory_identity(path.parent) != parent_identity
+        ):
+            raise ValueError("Evidence changed while being read")
+        return data
+
+
+def create_evidence(path, parent_identity):
+    """Keep existing evidence and grant new files only the inherited private authority."""
+    if directory_identity(path.parent) != parent_identity:
+        raise ValueError("Evidence directory changed")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    return os.fdopen(os.open(path, flags, 0o600), "wb")
+
+
 def run():
-    node, script, request_path, output = sys.argv[1:]
-    output = Path(output)
-    request = json.loads(Path(request_path).read_text(encoding="utf-8"))
+    node, script, request_path, output, *limits = sys.argv[1:]
+    request = Path(request_path).absolute()
+    output = Path(output).absolute()
+    # The launcher supplies an admitted ceiling independently of the request bytes.
+    request_bound = json.loads(limits[0]) if limits else 8_388_608
+    if len(limits) > 1 or (request_bound is not None and (type(request_bound) is not int or request_bound < 1)):
+        raise ValueError("Invalid qualification request bound")
+    output_identity = directory_identity(output)
+    request = json.loads(read_evidence(request, directory_identity(request.parent), request_bound).decode("utf-8"))
     profile = request["profile"]
     windows = sys.platform == "win32"
     if not windows and sys.platform != "linux":
@@ -152,23 +224,33 @@ def run():
     signal.signal(signal.SIGTERM, interrupted)
     try:
         for index in range(1, profile["requiredConsecutiveSamples"] + 1):
+            if directory_identity(output) != output_identity:
+                raise ValueError("Observation directory changed")
             sample = output / f"sample-{index}"
-            sample.mkdir()
+            # On Windows 0o700 installs an explicit ACL. Use the parent's
+            # current-SID-only inheritance for samples and their children.
+            if windows:
+                sample.mkdir()
+            else:
+                sample.mkdir(mode=0o700)
+            sample_identity = directory_identity(sample)
             receipt_path = sample / "receipt.json"
             peak, polls = 0, 0
             started = time.monotonic()
             env = {name: os.environ[name] for name in ("SystemRoot", "SYSTEMROOT", "WINDIR", "TEMP", "TMP") if name in os.environ}
-            with (sample / "stdout.txt").open("wb") as stdout, (sample / "stderr.txt").open("wb") as stderr:
+            with create_evidence(sample / "stdout.txt", sample_identity) as stdout, create_evidence(sample / "stderr.txt", sample_identity) as stderr:
                 heap = [] if profile["maxNodeOldGenerationMiB"] is None else ["--max-old-space-size=" + str(profile["maxNodeOldGenerationMiB"])]
-                child = subprocess.Popen([node, *heap, script, request_path, str(sample / "data"), str(receipt_path)], env=env, stdout=stdout, stderr=stderr, start_new_session=not windows)
+                child = subprocess.Popen([node, *heap, script, request_path, str(sample / "data"), str(receipt_path), json.dumps(request_bound)], env=env, stdout=stdout, stderr=stderr, start_new_session=not windows)
                 while child.poll() is None:
                     peak = max(peak, observe()[0] if windows else linux_rss(child.pid))
                     polls += 1
                     if (profile["sampleTimeoutMs"] is not None and time.monotonic() - started > profile["sampleTimeoutMs"] / 1000) or exceeds(peak, profile["maxObservedMemoryBytes"]):
                         raise RuntimeError("Observation deadline or memory budget exceeded")
-                    if any(exceeds((sample / name).stat().st_size, profile["maxOutputBytes"]) for name in ("stdout.txt", "stderr.txt")):
+                    if any(exceeds(os.fstat(stream.fileno()).st_size, profile["maxOutputBytes"]) for stream in (stdout, stderr)):
                         raise RuntimeError("Observation output bound exceeded")
                     time.sleep(0.05)
+                if any(exceeds(os.fstat(stream.fileno()).st_size, profile["maxOutputBytes"]) for stream in (stdout, stderr)):
+                    raise RuntimeError("Observation output bound exceeded")
             elapsed = round((time.monotonic() - started) * 1000)
             if windows:
                 observed_peak, active = observe()
@@ -179,14 +261,13 @@ def run():
                     raise RuntimeError("No valid process-group memory observation")
             if active:
                 raise RuntimeError("Descendants did not quiesce")
-            if exceeds(receipt_path.stat().st_size, profile["maxOutputBytes"]):
-                raise RuntimeError("Receipt exceeds report bound")
-            receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+            receipt_bytes = read_evidence(receipt_path, sample_identity, profile["maxOutputBytes"])
+            receipt = json.loads(receipt_bytes.decode("utf-8"))
             identity = {key: value for key, value in receipt.items() if key != "checkerElapsedMs"}
             if identities is not None and identities != identity:
                 raise RuntimeError("Frozen inputs or checker result changed")
             identities = identity
-            samples.append({"index": index, "receiptSha256": hashlib.sha256(receipt_path.read_bytes()).hexdigest(), "receiptPath": f"sample-{index}/receipt.json", "checkerElapsedMs": receipt["checkerElapsedMs"], "outerElapsedMsIncludingStaging": elapsed, "peakObservedMemoryBytes": peak, "exitCode": child.returncode, "activeDescendants": active, "observationPollCount": polls})
+            samples.append({"index": index, "receiptSha256": hashlib.sha256(receipt_bytes).hexdigest(), "receiptPath": f"sample-{index}/receipt.json", "checkerElapsedMs": receipt["checkerElapsedMs"], "outerElapsedMsIncludingStaging": elapsed, "peakObservedMemoryBytes": peak, "exitCode": child.returncode, "activeDescendants": active, "observationPollCount": polls})
             if child.returncode != 0 or receipt["result"]["exitCode"] != 0 or receipt["result"]["errors"] or receipt["result"]["writtenPaths"] or receipt["result"]["operation"] != "check" or exceeds(receipt["checkerElapsedMs"], profile["executionTimeoutMs"]) or exceeds(elapsed, profile["sampleTimeoutMs"]) or exceeds(peak, profile["maxObservedMemoryBytes"]):
                 raise RuntimeError("Checker admission, latency or memory budget failed")
     except BaseException as error:
@@ -222,7 +303,8 @@ def run():
         # Complete per-sample receipts remain retained; never emit an oversized
         # successful window. A tiny rejected profile can prevent any receipt.
         raise RuntimeError("Observation window exceeds report bound")
-    (output / "window.json").write_bytes(encoded)
+    with create_evidence(output / "window.json", output_identity) as window:
+        window.write(encoded)
     if needs_abort:
         abort()
     return 0 if report["passed"] else 1

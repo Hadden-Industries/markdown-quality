@@ -4,11 +4,7 @@ import {
   lstatSync,
   realpathSync,
   mkdirSync,
-  writeFileSync,
   readdirSync,
-  closeSync,
-  fstatSync,
-  readSync,
 } from "node:fs";
 import { resolve, dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -17,60 +13,17 @@ import { digest, exceeds, fail } from "./contracts.js";
 import { defaultExecutionLimits } from "./resource-controls.js";
 import { stagedDataManifest } from "./candidate-staging.js";
 
-import { fingerprint } from "./stat-fingerprint.js";
-import { openRegularFile, statRegularFile } from "./regular-file.js";
-function readEvidence(root, path, bound, allowTruncation = false) {
-  const full = safePath(root, path, { file: true });
-  const pathStat = lstatSync(full);
-  if (
-    pathStat.nlink !== 1 ||
-    (!allowTruncation && exceeds(pathStat.size, bound))
-  )
-    fail("EVIDENCE_LIMIT", "Evidence requires bounded singly linked files.");
-  let opened;
-  try {
-    opened = openRegularFile(full);
-  } catch {
-    fail("EVIDENCE_CHANGED", "Evidence changed during packaging.");
-  }
-  const { descriptor: fd, stat: before } = opened;
-  try {
-    if (!allowTruncation && exceeds(before.size, bound))
-      fail("EVIDENCE_LIMIT", "Evidence requires bounded singly linked files.");
-    if (fingerprint(before) !== fingerprint(fstatSync(fd)))
-      fail("EVIDENCE_CHANGED", "Evidence changed during packaging.");
-    const bytes = Buffer.alloc(
-      bound === null ? before.size : Math.min(before.size, bound),
-    );
-    let offset = 0;
-    while (offset < bytes.length) {
-      const count = readSync(fd, bytes, offset, bytes.length - offset, offset);
-      if (!count)
-        fail("EVIDENCE_CHANGED", "Evidence changed during packaging.");
-      offset += count;
-    }
-    let current;
-    try {
-      current = statRegularFile(full);
-    } catch {
-      fail("EVIDENCE_CHANGED", "Evidence changed during packaging.");
-    }
-    if (
-      fingerprint(before) !== fingerprint(fstatSync(fd)) ||
-      fingerprint(before) !== fingerprint(current)
-    )
-      fail("EVIDENCE_CHANGED", "Evidence changed during packaging.");
-    return {
-      bytes,
-      originalSize: before.size,
-      truncated: exceeds(before.size, bound),
-    };
-  } finally {
-    closeSync(fd);
-  }
-}
+import {
+  createPrivateDirectory,
+  verifyPrivateDirectory,
+} from "./private-directory.js";
+import {
+  qualificationReceiptPath,
+  readQualificationFile,
+  writeQualificationFile,
+} from "./qualification-files.js";
 const boundedRead = (root, path, bound) =>
-  readEvidence(root, path, bound).bytes;
+  readQualificationFile(root, path, bound).bytes;
 
 const tighter = (left, right) =>
   left === null ? right : right === null ? left : Math.min(left, right);
@@ -177,14 +130,13 @@ export function packageQualificationEvidence({
   const recorded = new Map();
   const receiptProblems = [];
   for (const [offset, sample] of samples.entries()) {
-    if (
-      sample.index !== offset + 1 ||
-      sample.receiptPath !== `sample-${sample.index}/receipt.json` ||
-      !/^[a-f0-9]{64}$/u.test(sample.receiptSha256 ?? "")
-    )
-      fail("EVIDENCE_CHANGED", "Invalid sample receipt reference.");
+    const member = qualificationReceiptPath(
+      sample,
+      offset + 1,
+      "EVIDENCE_CHANGED",
+    );
     try {
-      const bytes = boundedRead(sourceRoot, sample.receiptPath, bound);
+      const bytes = boundedRead(sourceRoot, member, bound);
       if (digest(bytes) !== sample.receiptSha256)
         fail("EVIDENCE_CHANGED", "Sample receipt digest changed.");
       const receipt = JSON.parse(bytes);
@@ -207,8 +159,8 @@ export function packageQualificationEvidence({
       });
     }
   }
-  mkdirSync(outputRoot);
-  mkdirSync(join(outputRoot, "manifests"));
+  const outputIdentity = createPrivateDirectory(outputRoot);
+  mkdirSync(join(outputRoot, "manifests"), { mode: 0o700 });
   const index = {
     schemaVersion: 2,
     passed,
@@ -222,7 +174,8 @@ export function packageQualificationEvidence({
   function emit(path, bytes, limit = bound, metadata = {}) {
     if (exceeds(bytes.length, limit))
       fail("EVIDENCE_LIMIT", "Compact evidence file exceeds the report bound.");
-    writeFileSync(join(outputRoot, path), bytes, { flag: "wx" });
+    verifyPrivateDirectory(outputRoot, outputIdentity);
+    writeQualificationFile(outputRoot, path, bytes);
     index.files.push({
       path,
       size: bytes.length,
@@ -230,16 +183,13 @@ export function packageQualificationEvidence({
       ...metadata,
     });
   }
-  for (const path of ["request.json", "window.json"])
-    if (existsSync(join(sourceRoot, path))) {
-      const limit =
-        path === "request.json"
-          ? profile
-            ? tighter(profile.maxRequestBytes, maxEvidenceInputBytes)
-            : bound
-          : bound;
-      emit(path, originalReports.get(path), limit);
-    }
+  for (const [path, bytes] of originalReports) {
+    const limit =
+      path === "request.json" && profile
+        ? tighter(profile.maxRequestBytes, maxEvidenceInputBytes)
+        : bound;
+    emit(path, bytes, limit);
+  }
   const directories = readdirSync(sourceRoot)
     .filter((name) => /^sample-[1-9][0-9]*$/u.test(name))
     .sort((a, b) => Number(a.slice(7)) - Number(b.slice(7)));
@@ -253,7 +203,8 @@ export function packageQualificationEvidence({
     const directory = safePath(sourceRoot, name);
     if (!lstatSync(directory).isDirectory())
       fail("UNSAFE_EVIDENCE", "Expected a real sample directory.");
-    mkdirSync(join(outputRoot, name));
+    verifyPrivateDirectory(outputRoot, outputIdentity);
+    mkdirSync(join(outputRoot, name), { mode: 0o700 });
     const sample = {
       index: number,
       receiptPath: `${name}/receipt.json`,
@@ -266,11 +217,11 @@ export function packageQualificationEvidence({
         try {
           // Failed observers can overshoot a log limit before termination. Keep
           // a bounded prefix, explicitly marked; its digest covers only that prefix.
-          const { bytes, originalSize, truncated } = readEvidence(
+          const { bytes, originalSize, truncated } = readQualificationFile(
             sourceRoot,
             `${name}/${file}`,
             bound,
-            !passed,
+            { allowTruncation: !passed },
           );
           if (
             file === "receipt.json" &&
@@ -372,7 +323,8 @@ export function packageQualificationEvidence({
   const bytes = Buffer.from(JSON.stringify(index, null, 2) + "\n");
   if (exceeds(bytes.length, bound))
     fail("EVIDENCE_LIMIT", "Artifact index exceeds the report bound.");
-  writeFileSync(join(outputRoot, "artifact-index.json"), bytes, { flag: "wx" });
+  verifyPrivateDirectory(outputRoot, outputIdentity);
+  writeQualificationFile(outputRoot, "artifact-index.json", bytes);
   return index;
 }
 

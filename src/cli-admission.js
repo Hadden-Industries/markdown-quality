@@ -133,6 +133,7 @@ Discovery: --help, -h, --version. Command help: markdown-quality ${commands.incl
 Repairs: format and normalize require exactly one of --write or --dry-run for filesystem input, including empty selections. Preview prepares real candidates without writes; run check for the policy verdict.
 Input: --root PATH, --config PATH, --files-json JSON, --reconcile-inventory git. Paths after -- are literal, canonical root-relative forward-slash paths, even from nested directories. Explicit [] or an empty -- deliberately selects nothing.
 Full discovery uses include (.md by default); explicit paths bypass include, retain exclusions and refuse .mdx. Selected success is not complete-repository acceptance.
+Hard links: check allows hard-linked document reads by default. Use --reject-hard-linked-document-reads to require single-link documents, or --allow-hard-linked-document-reads to explicitly retain the default.
 Root defaults to the nearest verified Git checkout, then package root, then cwd. Configuration is read only from that root or --config.
 Raw UTF-8: check|format|normalize --stdin --stdin-filepath docs/a.md [--root PATH]. Pipe or redirect input; raw transforms emit only source on stdout, reject --json and repair modes, and never write checkout files. Raw check supports --json.
 Envelope: format|normalize --stdin-request [--dry-run] [--json] reads bounded JSON {path,requestId,contentBase64}; no checkout writes. normalize --update-links permits anchor changes only within the selected edit scope.
@@ -156,6 +157,8 @@ const strings = [
   "stdin-filepath",
 ];
 const booleans = [
+  "allow-hard-linked-document-reads",
+  "reject-hard-linked-document-reads",
   "json",
   "strict",
   "no-analyzer-limits",
@@ -226,6 +229,18 @@ export function admitCli(args, qualification = false) {
         "markdown-quality-qualify-git accepts flags only; the consumer token was removed.",
       );
     return { values };
+  }
+  if (
+    values["allow-hard-linked-document-reads"] ||
+    values["reject-hard-linked-document-reads"]
+  ) {
+    if (command !== "check")
+      bad("Hard-linked document read flags require check.");
+    if (
+      values["allow-hard-linked-document-reads"] &&
+      values["reject-hard-linked-document-reads"]
+    )
+      bad("Specify only one hard-linked document read flag.");
   }
   if (
     positionals.length !== (terminator < 0 ? 0 : args.length - terminator - 1)

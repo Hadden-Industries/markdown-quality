@@ -17,6 +17,10 @@ import { fileURLToPath } from "node:url";
 import { native, budgets } from "./qualification-process.js";
 import { transientReadError } from "./github-evidence.js";
 import { artifactLimits } from "./artifact-policy.js";
+import {
+  directoryIdentity,
+  protectEmptyDirectory,
+} from "../src/private-directory.js";
 
 const digest = (bytes) =>
   `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
@@ -177,13 +181,15 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       mode === "bundle"
         ? artifactLimits.payloadBytes
         : artifactLimits.proofBytes;
-    let scratch;
+    let scratch, scratchIdentity;
     try {
       if (mode === "bundle") {
         const name = bundleArtifactName(process.argv[5]);
         scratch = mkdtempSync(
           join(process.env.RUNNER_TEMP, "artifact-transport-"),
         );
+        scratchIdentity = directoryIdentity(scratch);
+        protectEmptyDirectory(scratch);
         pathOrName = join(scratch, name);
         native(
           process.platform === "win32" ? "python" : "python3",
@@ -238,7 +244,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
           `artifact-id=${result.id}\nartifact-name=${result.name}\nartifact-digest=${result.digest}\n`,
         );
     } finally {
-      if (scratch) rmSync(scratch, { recursive: true, force: true });
+      if (scratchIdentity) {
+        assert.equal(
+          directoryIdentity(scratch),
+          scratchIdentity,
+          "Transport directory identity changed",
+        );
+        rmSync(scratch, { recursive: true, force: true });
+      }
     }
   }
 }

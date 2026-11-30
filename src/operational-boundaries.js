@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { lstatSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 /** Hard operational boundaries: never enumerated, selected, read as link targets or
  * staged as candidate data. They are not ordinary exclusions, so `exclude: []`
  * cannot erase them. Tracked members remain visible as operational omissions.
@@ -18,6 +20,46 @@ export const discoveryBoundaries = Object.freeze(
 /** The first boundary component of a canonical relative path, or undefined. */
 export function operationalBoundary(path) {
   const parts = path.split("/");
-  const index = parts.findIndex((part) => discoveryBoundaries.has(part));
+  const index = parts.findIndex(isOperationalName);
   return index < 0 ? undefined : parts.slice(0, index + 1).join("/") + "/";
+}
+
+const filesystemName = (name) =>
+  process.platform === "win32" ? name.replace(/[. ]+$/u, "") : name;
+
+function isOperationalName(name) {
+  return discoveryBoundaries.has(filesystemName(name));
+}
+
+/** Resolve an ambiguous folded reserved spelling without inspecting the protected entry. */
+export function isOperationalEntry(directory, spelling, entries) {
+  const name = filesystemName(spelling);
+  const folded = name.toLowerCase();
+  if (!discoveryBoundaries.has(folded)) return false;
+  if (name === folded) return true;
+  const names = entries ?? new Set(readdirSync(directory));
+  if (!names.has(name)) return true;
+  if (names.has(folded)) return false;
+  // A known ordinary sibling lets us test the containing directory's case rules
+  // without looking below the reserved boundary.
+  for (const sibling of names) {
+    if (discoveryBoundaries.has(filesystemName(sibling).toLowerCase()))
+      continue;
+    const alternate = sibling.replace(/[a-zA-Z]/u, (letter) =>
+      letter === letter.toLowerCase()
+        ? letter.toUpperCase()
+        : letter.toLowerCase(),
+    );
+    if (alternate === sibling) continue;
+    if (names.has(alternate)) return false;
+    try {
+      lstatSync(join(directory, alternate));
+      return true;
+    } catch (error) {
+      return error.code !== "ENOENT";
+    }
+  }
+  // A directory containing only an ambiguous reserved spelling cannot prove that
+  // its case variants are independent. Keep it out of the document namespace.
+  return true;
 }

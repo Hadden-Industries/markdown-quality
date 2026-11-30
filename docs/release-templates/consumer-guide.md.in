@@ -194,7 +194,15 @@ MDX is a different dialect: a named `.mdx` file or an include pattern that names
 Exclusions are tested against a path and every ancestor directory identically in full, explicit and logical requests.
 Hard operational boundaries `.git`, `node_modules`, `.venv`, `venv`, `.hi` and `.markdown-quality-trusted-inputs` can never be selected or read and are not erased by `exclude: []`.
 Directory traversal never follows symbolic links or Windows junctions, and explicit linked paths fail.
-Formatting hard-linked files is refused.
+Ordinary checks allow hard-linked documents and their Markdown dependencies by default.
+Use `check --reject-hard-linked-document-reads` to require a single link before reading document contents.
+`check --allow-hard-linked-document-reads` explicitly selects the default.
+Both flags together are invalid.
+Repair, preview and trusted qualification require single-link inputs and do not accept the permissive flag.
+
+An operator-controlled root can include deliberately mounted directories.
+The root admission and per-file freshness checks assume a cooperative filesystem.
+Use an independently controlled, stable workspace when other principals can change the tree or introduce external file aliases.
 
 `selection.omissions` records each omitted discovered path with reason `excluded`, `not-included` or `operational-boundary`, plus the matching pattern and matched path or ancestor.
 With `--reconcile-inventory git`, `selection.reconciliationDecisions` explains every tracked Markdown path, as discovery defines it, as `selected`, `excluded`, `not-included` or `operational-boundary`.
@@ -207,6 +215,7 @@ Path and fragment are percent-decoded separately exactly once; malformed encodin
 
 Contained files and directories are valid targets; root-relative `/path` links fail unless `links.rootRelative` is `"consumer-root"`.
 Each local path component must match the directory entry's exact spelling on every platform, reported as `quality/local-path-case-mismatch`; files are never renamed.
+Link checks refuse protected operational paths before inspecting the target or its directory contents.
 
 Fragments are validated against `.md` targets and targets that `include` opts in, using one anchor model:
 
@@ -417,6 +426,10 @@ const result = await runQuality({ root: ".", mode: "check" });
 - `inspectSelection(options)` returns policy and selection with `qualityStatus: "not-checked"`.
 - `processLogicalDocument({ content, path, requestId, ...options })` processes supplied Buffer bytes at a logical path, defaulting to `format`, and never writes the checkout; excluded input is returned unchanged.
 - `executeQualityRequest(request, options)` runs one request in a fresh Node process with `signal`, `processGroup`, `resourceLimitMode` and execution ceilings; it refuses physical repairs and is not a sandbox.
+- Set `allowHardLinkedDocumentReads: false` in the options to `runQuality` or `processLogicalDocument` in check mode to require single-link reads.
+  For `executeQualityRequest`, pass the setting in the trusted second argument.
+  Omission and `true` have the same behaviour for ordinary checks.
+  The setting does not come from the project file, execution profile or logical request envelope.
 - `readExecutionProfile({ root, profile, invocation, purpose })` resolves a profile's resource policy without analysis.
 - `validateQualityResult(report, expected)` validates a result against schema 5 and returns the original report.
 - `compareCheckReports({ incumbent, candidate, incumbentSchema, candidateSchema, incumbentInputs, candidateInputs })` compares complete read-only check reports and refuses repair or preview receipts.

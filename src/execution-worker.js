@@ -39,12 +39,16 @@ if (
   throw new Error("Bounded transport cannot write checkout documents.");
 const admitted = {
   ...options,
+  allowHardLinkedDocumentReads: internal.allowHardLinkedDocumentReads,
   ...(internal.invocation.resourceLimitMode === undefined
     ? {}
     : { resourceLimitMode: internal.invocation.resourceLimitMode }),
   executionLimits: internal.invocation.executionLimits,
 };
 const trusted = {
+  // The supervisor may stop this entire process tree. A surviving owner cannot
+  // prove creation identities for worker-owned payloads, so use stdin up front.
+  stdinNativeChecks: true,
   profileSnapshot: internal.profileSnapshot,
   profileOrigin: internal.profileOrigin,
   configurationSource: internal.configurationSource,

@@ -44,12 +44,21 @@ function admitExecutionOptions(options) {
         `Execution option ${key} was removed; use ${removedExecutionOptions[key]}.`,
       );
     if (
-      !["signal", "processGroup", "resourceLimitMode"].includes(key) &&
+      ![
+        "signal",
+        "processGroup",
+        "resourceLimitMode",
+        "allowHardLinkedDocumentReads",
+      ].includes(key) &&
       !executionLimitKeys.includes(key)
     )
       fail("INVALID_EXECUTION", "Unknown execution option: " + key);
   }
-  const { signal, processGroup = "owned" } = options;
+  const {
+    signal,
+    processGroup = "owned",
+    allowHardLinkedDocumentReads,
+  } = options;
   if (
     !["owned", "inherit"].includes(processGroup) ||
     (signal !== undefined && !(signal instanceof AbortSignal))
@@ -58,12 +67,21 @@ function admitExecutionOptions(options) {
       "INVALID_EXECUTION",
       "Execution requires a supported containment mode and AbortSignal.",
     );
+  if (
+    allowHardLinkedDocumentReads !== undefined &&
+    typeof allowHardLinkedDocumentReads !== "boolean"
+  )
+    fail(
+      "INVALID_EXECUTION",
+      "allowHardLinkedDocumentReads must be a boolean.",
+    );
   const executionLimits = {};
   for (const key of executionLimitKeys)
     if (Object.hasOwn(options, key)) executionLimits[key] = options[key];
   return {
     signal,
     processGroup,
+    allowHardLinkedDocumentReads,
     invocation: {
       origin: "invocation",
       resourceLimitMode: options.resourceLimitMode,
@@ -75,7 +93,11 @@ function admitExecutionOptions(options) {
 function admitRequest(request) {
   if (!request || typeof request !== "object" || Array.isArray(request))
     fail("INVALID_EXECUTION", "Execution requires a request object.");
-  for (const key of ["resourceLimitMode", "executionLimits"])
+  for (const key of [
+    "resourceLimitMode",
+    "executionLimits",
+    "allowHardLinkedDocumentReads",
+  ])
     if (Object.hasOwn(request, key))
       fail(
         "INVALID_EXECUTION",
@@ -119,10 +141,19 @@ export function executeQualityRequest(request, options = {}) {
 
 /** Trusted package callers may bind a profile and configuration snapshot. */
 export async function runQualityRequest(request, options = {}, internal = {}) {
-  const { signal, processGroup, invocation } = admitExecutionOptions(options);
+  const { signal, processGroup, invocation, allowHardLinkedDocumentReads } =
+    admitExecutionOptions(options);
   if (signal?.aborted)
     fail("CANCELLED", "Operation was cancelled before launch.");
   const logical = admitRequest(request);
+  if (
+    allowHardLinkedDocumentReads === true &&
+    (request.mode ?? (logical ? "format" : "check")) !== "check"
+  )
+    fail(
+      "INVALID_EXECUTION",
+      "Allowing hard-linked document reads requires check mode.",
+    );
   invocation.analyzerLimits = request.analyzerLimits;
   // Bind the consumer root and host Git before the child loses its environment.
   const { root } = discoverConsumerRoot(request.root, {
@@ -166,6 +197,7 @@ export async function runQualityRequest(request, options = {}, internal = {}) {
       },
       profileOrigin: internal.profileOrigin,
       configurationSource: internal.configurationSource,
+      allowHardLinkedDocumentReads,
       invocation: {
         resourceLimitMode: invocation.resourceLimitMode,
         executionLimits: invocation.executionLimits,

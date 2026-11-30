@@ -90,9 +90,14 @@ CLI checking, inspection, both previews and logical documents use this same tran
 `--execution-profile PATH` selects its controls and analyzer limits from the same execution schema.
 The profile's Python declaration is enforced when qualification launches the observer.
 CLI SIGINT/SIGTERM cancellation aborts the checker and waits for cleanup before reporting failure on hosts delivering those signals.
+On physical repairs, a handled signal prevents further replacements at the next commit boundary.
+If a write completed before cancellation, its path remains in the result.
+On a usable output stream the CLI makes a bounded delivery attempt for the actual result.
 
 Force termination of checkout formatting can interrupt writes without a final report; no empty replacement receipt is fabricated.
 Cancellation and overflow terminate the owned process tree; cleanup failures remain failures.
+The bounded worker uses native stdin so terminating it cannot leave private native document copies.
+In-process analysis may use private native staging when it can track file identities and finish cleanup.
 Qualification uses an observer-owned process group so all descendants remain observable.
 
 `validateQualityResult` validates the installed schema and semantic consistency: package/request/exit identity, diagnostic scope, unique per-document accounting, status/write agreement, selection decisions and no writes for read-only or logical operations.
@@ -187,6 +192,10 @@ The manifest version cannot replace this source identity.
 ## Trusted staging and observation
 
 `stageCandidateData({ candidateRoot, trustedRoot, outputRoot, profile, config })` requires disjoint real roots and a fresh staging destination.
+Staging, observation and evidence projection establish private access on their newly created output directories before writing any payload.
+The same runner account reads and uploads the retained evidence.
+On Windows the fresh directory grants inheritable access to the runner SID.
+An inaccessible or changed output directory fails the operation.
 It validates the trusted qualification profile and policy first, then preflights entries, bytes, links, hard links and reserved-path collisions before copying.
 Trusted absence of a configuration resolves package defaults in the trusted checkout, never in the candidate.
 
@@ -298,7 +307,14 @@ No consumer caller, governance fingerprint, lock or document changes are authori
 ## Report comparison
 
 `compareCheckReports` (schema exported as `./comparison-schema`) compares physical incumbent and candidate check reports of schemas 1 through 5, retaining each historical interpretation.
-Both must describe identical input manifests, selection mode and selected paths.
+Both must describe identical selected-file input manifests, selection mode and selected paths.
+The digest covers the supplied selected `path`, `bytes` and `sha256` records.
+Reports carry only names for separately read Markdown dependencies.
+Equal selected-file digests provide no evidence about dependency contents, target existence, directory spelling or file type.
+Where a caller must establish dependency-content equivalence, retain and verify both original input inventories.
+Compare the union of the two reports' read dependencies against those originals.
+Use the relevant path, size and digest records from a verified qualification manifest where available.
+If either original lacks a required identity, record that scope as unverified.
 
 Each side records `reportSchemaVersion`, `selectionSha256`, `configurationBytesSha256`, `effectiveConfigurationSha256` (`null` before result schema 4) and `inputManifestSha256`.
 The comparison (schema 3) reports `added`, `resolved`, `retained`, `messageChanges` and `formattingDriftPaths`.

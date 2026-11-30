@@ -1,15 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import {
-  openSync,
-  closeSync,
-  fstatSync,
-  readSync,
-  opendirSync,
-  existsSync,
-} from "node:fs";
+import { opendirSync, existsSync } from "node:fs";
 import { join, relative, sep, dirname } from "node:path";
 import picomatch from "picomatch";
-import { safePath } from "./consumer-root.js";
+import { readBoundedFile, safePath } from "./consumer-root.js";
 import { fail, exceeds, decode } from "./contracts.js";
 import { defaultAnalyzerLimits } from "./analyzer-limits.js";
 import { defaultExecutionLimits } from "./resource-controls.js";
@@ -19,7 +12,7 @@ import {
 } from "./preset.js";
 import { bindGitExecutable, readGit } from "./host-git.js";
 import {
-  discoveryBoundaries,
+  isOperationalEntry,
   operationalBoundary,
 } from "./operational-boundaries.js";
 export { bindGitExecutable } from "./host-git.js";
@@ -40,7 +33,7 @@ export function defaultReconciliationInventory(root, files, inventory) {
 
 function selectedPath(root, file) {
   try {
-    return safePath(root, file, { file: true });
+    return safePath(root, file, { file: true, document: true });
   } catch (error) {
     if (error.code === "ENOENT")
       fail("MISSING_DOCUMENT", "Selected document is missing: " + file);
@@ -249,7 +242,7 @@ export async function selectDocuments(
       for (let entry; (entry = directory.readSync()) !== null;) {
         if (exceeds(++visited, budgets.maxEnumeratedEntries))
           fail("SELECTION_LIMIT", "Directory entry limit exceeded.");
-        if (discoveryBoundaries.has(entry.name)) continue;
+        if (isOperationalEntry(dir, entry.name)) continue;
         const path = join(dir, entry.name);
         const markdown = () =>
           decide.markdownPath(relative(root, path).split(sep).join("/"));
@@ -330,47 +323,33 @@ export async function selectDocuments(
   };
 }
 
-export function readDocument(root, file, budgets = defaultAnalyzerLimits) {
-  const path = selectedPath(root, file);
-  if (
-    operationalBoundary(relative(root, path).split(sep).join("/")) !== undefined
-  )
-    fail(
-      "UNSAFE_SELECTION",
-      "Documents cannot be read through operational filesystem state: " + file,
-    );
-  const fd = openSync(path, "r");
+/** The operation supplies its link policy before opening any document contents. */
+export function readDocument(
+  root,
+  file,
+  budgets = defaultAnalyzerLimits,
+  { allowHardLinks = true } = {},
+) {
   try {
-    const stat = fstatSync(fd, { bigint: true });
-    if (!stat.isFile()) fail("INVALID_FILE", "Expected a regular file.");
-    if (
-      budgets.maxDocumentBytes !== null &&
-      stat.size > BigInt(budgets.maxDocumentBytes)
-    )
-      fail("DOCUMENT_LIMIT", "Document exceeds the size limit.");
-    // Read chunks through EOF even with no ceiling; never allocate the configured
-    // maximum up front, and still detect growth after the initial stat.
-    const chunks = [];
-    let size = 0,
-      count;
-    while (true) {
-      const buffer = Buffer.alloc(65_536);
-      count = readSync(fd, buffer, 0, buffer.length, null);
-      if (count === 0) break;
-      size += count;
-      if (exceeds(size, budgets.maxDocumentBytes))
-        fail("DOCUMENT_LIMIT", "Document exceeds the size limit.");
-      chunks.push(buffer.subarray(0, count));
-    }
-    // Preserve exact preimage ownership rather than retaining a pooled backing store.
-    const bytes = Buffer.alloc(size);
-    let offset = 0;
-    for (const chunk of chunks) {
-      chunk.copy(bytes, offset);
-      offset += chunk.length;
-    }
-    return { path, bytes, stat };
-  } finally {
-    closeSync(fd);
+    const admitted = readBoundedFile(
+      root,
+      file,
+      budgets.maxDocumentBytes,
+      "DOCUMENT_LIMIT",
+      "Document exceeds the size limit.",
+      { allowHardLinks, document: true },
+    );
+    return {
+      ...admitted,
+      observation: {
+        role: "dependency",
+        kind: "file",
+        ...admitted.observation,
+      },
+    };
+  } catch (error) {
+    if (error.code === "ENOENT")
+      fail("MISSING_DOCUMENT", "Selected document is missing: " + file);
+    throw error;
   }
 }

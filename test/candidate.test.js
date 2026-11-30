@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import {
   existsSync,
   readFileSync,
@@ -9,6 +10,7 @@ import {
   mkdirSync,
   mkdtempSync,
   rmSync,
+  statSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -63,6 +65,35 @@ test("trusted staging treats candidate code/config as data and binds every stage
     trustedRoot,
     outputRoot,
   });
+  if (process.platform === "win32") {
+    const inspect = `
+      $ErrorActionPreference = 'Stop'
+      $acl = [IO.Directory]::GetAccessControl('${outputRoot.replaceAll("'", "''")}')
+      $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+      $rules = $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+      if (!$acl.AreAccessRulesProtected -or $rules.Count -ne 1 -or $rules[0].IdentityReference.Value -ne $sid) { exit 1 }
+      $leaf = [IO.File]::GetAccessControl('${join(outputRoot, "candidate.js").replaceAll("'", "''")}')
+      $leafRules = $leaf.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+      if ($leafRules.Count -ne 1 -or $leafRules[0].IdentityReference.Value -ne $sid) { exit 1 }
+    `;
+    execFileSync(
+      join(
+        process.env.SystemRoot,
+        "System32",
+        "WindowsPowerShell",
+        "v1.0",
+        "powershell.exe",
+      ),
+      ["-NoProfile", "-NonInteractive", "-Command", inspect],
+      { timeout: 15000, windowsHide: true },
+    );
+  } else {
+    assert.equal(statSync(outputRoot).mode & 0o777, 0o700);
+    assert.equal(
+      statSync(join(outputRoot, "candidate.js")).mode & 0o777,
+      0o600,
+    );
+  }
   assert.equal(
     staging.configPath,
     ".markdown-quality-trusted-inputs/policy.json",

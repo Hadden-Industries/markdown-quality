@@ -14,6 +14,21 @@ spec.loader.exec_module(observer)
 
 
 class ObserverCleanupTests(unittest.TestCase):
+    def test_bounded_reads_and_exclusive_outputs_preserve_owned_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            report = root / "report.json"
+            payload = b'{"complete":true}\n'
+            identity = observer.directory_identity(root)
+            with observer.create_evidence(report, identity) as output:
+                output.write(payload)
+            self.assertEqual(observer.read_evidence(report, identity, len(payload)), payload)
+            with self.assertRaisesRegex(ValueError, "exceeds its bound"):
+                observer.read_evidence(report, identity, len(payload) - 1)
+            with self.assertRaises(FileExistsError):
+                observer.create_evidence(report, identity)
+            self.assertEqual(report.read_bytes(), payload)
+
     def exercise(self, behavior):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

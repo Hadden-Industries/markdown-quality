@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Private operation owner shared by the public SDK, the CLI and the bounded transport.
 import { join } from "node:path";
+import { setImmediate as yieldTurn } from "node:timers/promises";
 import { loadConfiguration, recheckObservations } from "./configuration.js";
 import { safePath } from "./consumer-root.js";
 import {
@@ -44,6 +45,7 @@ const operationKeys = [
   "gitExecutablePath",
   "dryRun",
   "updateLinks",
+  "allowHardLinkedDocumentReads",
 ];
 /** Removed SDK spellings fail explicitly so they cannot silently restore a default. */
 const removedOperationKeys = Object.freeze({
@@ -73,9 +75,17 @@ export function admitOperationOptions(options, extra = []) {
   for (const key of ["root", "config", "gitExecutablePath"])
     if (options[key] !== undefined && typeof options[key] !== "string")
       fail("INVALID_OPTION", `Option ${key} must be a string.`);
-  for (const key of ["dryRun", "updateLinks"])
+  for (const key of ["dryRun", "updateLinks", "allowHardLinkedDocumentReads"])
     if (options[key] !== undefined && typeof options[key] !== "boolean")
       fail("INVALID_OPTION", `Option ${key} must be a boolean.`);
+  if (
+    options.allowHardLinkedDocumentReads === true &&
+    ![undefined, "check"].includes(options.mode)
+  )
+    fail(
+      "INVALID_OPTION",
+      "Allowing hard-linked document reads requires check mode.",
+    );
   if (
     (options.updateLinks && (options.mode ?? "check") !== "normalize") ||
     (options.dryRun &&
@@ -178,9 +188,15 @@ export async function analyzeOperation(
   const repair = mode === "format" || mode === "normalize";
   const dryRun = options?.dryRun === true;
   const physicalWrite = repair && !document && !dryRun;
+  const allowHardLinks =
+    mode === "check" && options?.allowHardLinkedDocumentReads !== false;
+  const { signal } = internal;
+  function assertActive() {
+    if (signal?.aborted) fail("CANCELLED", "Repair was cancelled.");
+  }
   let analyzer,
     staging,
-    stagingAttempted = false,
+    stagingAttempted = internal.stdinNativeChecks === true,
     analysisRequested = false;
   const records = new Map();
   async function closeAnalysis() {
@@ -208,6 +224,7 @@ export async function analyzeOperation(
     });
   }
   try {
+    assertActive();
     admitOperationOptions(options, document ? ["mode"] : []);
     if (options.strict !== undefined && typeof options.strict !== "boolean")
       fail("INVALID_STRICT", "Strict must be a boolean.");
@@ -274,7 +291,11 @@ export async function analyzeOperation(
         readDependencies: [],
       };
       if (reason === "selected")
-        safePath(context.root, document.path, { missing: true, file: true });
+        safePath(context.root, document.path, {
+          missing: true,
+          file: true,
+          document: true,
+        });
       context.logicalPath = document.path;
     } else
       result.selection = await selectDocuments(context, options.files, {
@@ -344,7 +365,8 @@ export async function analyzeOperation(
           "Total document and link-dependency bytes exceed the limit.",
         );
     };
-    const graph = createLinkGraph(context, { admitBytes });
+    const graph = createLinkGraph(context, { admitBytes, allowHardLinks });
+    const strictReadObservations = [];
     let prepared = [],
       preparedBytes = 0;
     let inputs = [],
@@ -357,7 +379,9 @@ export async function analyzeOperation(
       if (group.length > 1 && !stagingAttempted) {
         stagingAttempted = true;
         const started = performance.now();
-        staging = createNativeStaging(context.root, budgets);
+        staging = createNativeStaging(context.root, budgets, {
+          reserveInputs: true,
+        });
         const elapsed = performance.now() - started;
         for (const record of group) record.elapsedMs += elapsed;
       }
@@ -426,7 +450,9 @@ export async function analyzeOperation(
       if (group.length > 1 && !stagingAttempted) {
         stagingAttempted = true;
         const started = performance.now();
-        staging = createNativeStaging(context.root, budgets);
+        staging = createNativeStaging(context.root, budgets, {
+          reserveInputs: true,
+        });
         setupMs = performance.now() - started;
       }
       let checks;
@@ -507,16 +533,15 @@ export async function analyzeOperation(
     const readMember = (file) => {
       const item = document
         ? { bytes: document.content }
-        : readDocument(context.root, file, budgets);
-      if (repair && !document && item.stat.nlink !== 1n)
-        fail("HARD_LINK", "Hard-linked documents cannot be repaired.");
+        : readDocument(context.root, file, budgets, { allowHardLinks });
+      if (mode === "check" && !allowHardLinks && item.observation)
+        strictReadObservations.push(item.observation);
       total += item.bytes.length;
       if (exceeds(total, budgets.maxTotalDocumentBytes))
         fail("BATCH_LIMIT", "Total document bytes exceed the limit.");
       return { item, text: decode(item.bytes) };
     };
     let members, batch, reversePaths;
-    const memberObservations = [];
     if (mode === "normalize") {
       // The complete proposed batch, including dependent fragment edits, is known
       // before any member is analyzed or written.
@@ -551,13 +576,6 @@ export async function analyzeOperation(
         await flushInputs();
         throw error;
       }
-      if (repair && !document)
-        memberObservations.push({
-          role: "dependency",
-          kind: "file",
-          path: join(context.root, file),
-          sha256: digest(item.bytes),
-        });
       if (
         inputs.length >= 32 ||
         inputBytes + item.bytes.length > 4 * 1024 * 1024
@@ -577,18 +595,21 @@ export async function analyzeOperation(
     const observations = [
       ...context.observations,
       ...graph.observations,
+      ...strictReadObservations,
       ...(batch?.observations ?? []),
     ];
     result.diagnostics.sort(sortDiagnostics);
     // Refuse stale success: policy and dependency inputs must still match.
-    recheckObservations([...observations, ...memberObservations]);
+    assertActive();
+    recheckObservations(observations);
     if (repair && !document)
       for (const candidate of candidates)
-        assertReplacementPreimage(context.root, candidate.item, budgets);
+        assertReplacementPreimage(context.root, candidate.item);
     for (const candidate of candidates) {
       const output = Buffer.from(candidate.output);
       records.get(candidate.file).candidate = {
-        inputSha256: digest(candidate.item.bytes),
+        inputSha256:
+          candidate.item.observation?.sha256 ?? digest(candidate.item.bytes),
         inputBytes: candidate.item.bytes.length,
         outputSha256: digest(output),
         outputBytes: output.length,
@@ -669,16 +690,13 @@ export async function analyzeOperation(
           changed.push(candidate);
         }
       }
-      for (const [index, candidate] of changed.entries()) {
-        // Earlier replacements are this operation's own postimages; policy inputs
-        // are rechecked before every later write.
-        if (index > 0) recheckObservations(observations);
-        replaceDocument(
-          context.root,
-          candidate.item,
-          candidate.output,
-          budgets,
-        );
+      for (const candidate of changed) {
+        if (signal) await yieldTurn();
+        assertActive();
+        await replaceDocument(context.root, candidate.item, candidate.output, {
+          signal,
+          validateCommit: () => recheckObservations(observations),
+        });
         records.get(candidate.file).writeStatus = "written";
         result.writtenPaths.push(candidate.file);
       }

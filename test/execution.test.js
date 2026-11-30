@@ -2,7 +2,13 @@
 import { fixtureCommandTimeoutMs } from "./helpers.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { writeFileSync, readFileSync, existsSync } from "node:fs";
+import {
+  writeFileSync,
+  readFileSync,
+  existsSync,
+  watch,
+  readdirSync,
+} from "node:fs";
 import { join } from "node:path";
 import { spawnSync, spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
@@ -167,6 +173,43 @@ test("bounded execution rejects checkout writes before launching a killable work
     code: "INVALID_EXECUTION",
   });
   assert.equal(readFileSync(join(root, "README.md"), "utf8"), original);
+});
+
+test("bounded multi-document checks use stdin without creating private document copies", async (t) => {
+  const root = consumer(t, { "a.md": "# Alpha\n", "b.md": "# Beta\n" });
+  const scratch = consumer(t);
+  const environment = Object.fromEntries(
+    ["TEMP", "TMP", "TMPDIR"].map((key) => [key, process.env[key]]),
+  );
+  t.after(() => {
+    for (const [key, value] of Object.entries(environment))
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+  });
+  for (const key of Object.keys(environment)) process.env[key] = scratch;
+  const observed = new Set();
+  const watcher = watch(scratch, (_, name) => observed.add(name));
+  try {
+    for (const processGroup of ["owned", "inherit"]) {
+      const result = await api.executeQualityRequest(
+        {
+          root,
+          files: ["a.md", "b.md"],
+          analyzerLimits: { nativeStagingAccessTimeoutMs: 30000 },
+        },
+        { processGroup },
+      );
+      assert.equal(result.exitCode, 0, JSON.stringify(result.errors));
+      assert.deepEqual(result.selection.files, ["a.md", "b.md"]);
+    }
+    assert.ok(
+      ![...observed, ...readdirSync(scratch)].some((name) =>
+        name?.startsWith("markdown-quality-native-"),
+      ),
+    );
+  } finally {
+    watcher.close();
+  }
 });
 
 test("CLI installed metadata failures use operational exit without fabricated version keys", (t) => {

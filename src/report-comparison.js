@@ -90,6 +90,8 @@ function currentCheck(report) {
 /** Compare separately captured complete check reports without acquisition, execution or
  * source writes. Repair or preview receipts are refused. Schemas and manifests are
  * caller-supplied evidence, not authenticated attestations.
+ * Schema 3 binds selected-file bytes only. Dependency paths in a result do not
+ * attest to their contents or to metadata-only link observations.
  */
 export function compareCheckReports({
   incumbent,

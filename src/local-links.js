@@ -2,9 +2,14 @@
 // Repository-local link targets: containment, existence, exact path spelling and
 // fragment references. Nothing is fetched; site routes, directory index files and
 // extensionless targets are never inferred.
-import { lstatSync, readdirSync } from "node:fs";
+import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { safePath } from "./consumer-root.js";
+import { directoryIdentity } from "./private-directory.js";
+import { contained } from "./path-containment.js";
+import {
+  isOperationalEntry,
+  operationalBoundary,
+} from "./operational-boundaries.js";
 import { exceeds, fail, diagnosticExcerpt } from "./contracts.js";
 import { collectAnchors, createFragmentResolver } from "./anchors.js";
 import { qualityRuleDefaults } from "./preset.js";
@@ -37,6 +42,23 @@ export function parseLocalTarget(url) {
   return { rawPath, rawFragment, fragment, malformedFragment };
 }
 
+/** Resolve URL spelling lexically before consulting any filesystem metadata. */
+export function resolveLocalPath(root, from, rawPath, policy) {
+  const decoded = decodeURIComponent(rawPath);
+  if (/[\\:\0]/u.test(decoded)) fail("UNSAFE_PATH", "Invalid local link path.");
+  if (decoded.startsWith("/") && policy.rootRelative === "reject")
+    fail("UNSAFE_PATH", "Root-relative links require explicit root policy.");
+  const absolute = decoded.startsWith("/")
+    ? resolve(root, "." + decoded)
+    : resolve(root, dirname(from), decoded);
+  if (!contained(root, absolute))
+    fail("UNSAFE_PATH", "Local link escapes the consumer root.");
+  const member = slash(relative(root, absolute));
+  if (operationalBoundary(member))
+    fail("UNSAFE_PATH", "Local link uses operational filesystem state.");
+  return member;
+}
+
 /** Index each observed directory once, retaining live lstat checks per component. */
 export function createSpellingObserver(root, budgets) {
   const entries = new Map();
@@ -64,6 +86,8 @@ export function createSpellingObserver(root, budgets) {
    * unique case-insensitive match, or undefined when no entry matches.
    */
   return function spelling(relativePath) {
+    if (operationalBoundary(relativePath)) return undefined;
+    directoryIdentity(root);
     const parts = relativePath.split("/").filter(Boolean);
     let directory = root;
     const expected = [];
@@ -77,7 +101,9 @@ export function createSpellingObserver(root, budgets) {
         expected.push(match);
         mismatch = true;
       }
-      directory = join(directory, expected.at(-1));
+      const name = expected.at(-1);
+      if (isOperationalEntry(directory, name, names.exact)) return undefined;
+      directory = join(directory, name);
       // Never observe through a linked or non-directory component, even when it
       // was reached by a case-insensitive match the literal path check skipped.
       const stat = lstatSync(directory);
@@ -86,6 +112,7 @@ export function createSpellingObserver(root, budgets) {
         (index < parts.length - 1 && !stat.isDirectory())
       )
         return undefined;
+      if (!contained(root, realpathSync(directory))) return undefined;
     }
     return mismatch ? expected.join("/") : null;
   };
@@ -171,20 +198,13 @@ export function checkLocalLinks(context, tree, file, collector, spelling) {
     for (const child of node.children ?? []) visit(child);
   }
   function checkTarget(node, target, links) {
-    let relativePath;
     try {
-      const decoded = decodeURIComponent(target.rawPath);
-      if (decoded.includes("\\") || decoded.includes("\0"))
-        throw new Error("Invalid target.");
-      if (decoded.startsWith("/") && config.links.rootRelative === "reject")
-        throw new Error("Root-relative links require explicit root policy.");
-      const absolute = decoded.startsWith("/")
-        ? resolve(root, "." + decoded)
-        : resolve(root, dirname(file), decoded);
-      // Containment and link refusal use the literal spelling; a wrong-case path
-      // is diagnosed below instead of being reported as missing.
-      const path = safePath(root, absolute, { missing: true });
-      relativePath = slash(relative(root, path));
+      const relativePath = resolveLocalPath(
+        root,
+        file,
+        target.rawPath,
+        config.links,
+      );
       if (context.logicalPath === relativePath) {
         if (links && target.rawFragment !== null) {
           if (target.malformedFragment)
@@ -220,7 +240,7 @@ export function checkLocalLinks(context, tree, file, collector, spelling) {
         );
         return;
       }
-      const stat = lstatSync(path);
+      const stat = lstatSync(join(root, relativePath));
       if (!stat.isFile() && !stat.isDirectory())
         throw new Error("Target is not a file or directory.");
       if (

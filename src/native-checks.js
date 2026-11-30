@@ -3,7 +3,7 @@ import { runNative } from "./native-tool.js";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { decode, fail, exceeds } from "./contracts.js";
+import { decode, fail, exceeds, OperationError } from "./contracts.js";
 import { defaultAnalyzerLimits } from "./analyzer-limits.js";
 import {
   removeStagedFile,
@@ -132,6 +132,7 @@ export function runNativeChecks(
 function checkFiles(tool, texts, staging, budgets) {
   verifyNativeStaging(staging);
   const files = [];
+  let primaryFailure;
   try {
     for (const [index, text] of texts.entries())
       files.push(writeStagedFile(staging, nativeInputName(index), text));
@@ -167,8 +168,26 @@ function checkFiles(tool, texts, staging, budgets) {
       },
     );
     return readReports(result, files, texts);
+  } catch (error) {
+    primaryFailure = error;
+    throw error;
   } finally {
-    for (const file of files) removeStagedFile(staging, file);
+    let cleanupFailure;
+    for (const file of files) {
+      try {
+        removeStagedFile(staging, file);
+      } catch (error) {
+        cleanupFailure ??= error;
+      }
+    }
+    if (cleanupFailure) {
+      if (primaryFailure instanceof OperationError)
+        fail(
+          primaryFailure.code,
+          primaryFailure.message + " " + cleanupFailure.message,
+        );
+      throw cleanupFailure;
+    }
   }
 }
 

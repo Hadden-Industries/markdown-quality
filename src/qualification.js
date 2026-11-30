@@ -3,17 +3,25 @@ import { createHash } from "node:crypto";
 import { spawn, execFileSync } from "node:child_process";
 import {
   readFileSync,
-  writeFileSync,
-  mkdirSync,
   lstatSync,
   realpathSync,
-  openSync,
   readSync,
   closeSync,
 } from "node:fs";
 import { resolve, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { safePath } from "./consumer-root.js";
+import { readBoundedFile, safePath } from "./consumer-root.js";
+import { openRegularFile } from "./regular-file.js";
+import {
+  createPrivateDirectory,
+  directoryIdentity,
+  verifyPrivateDirectory,
+} from "./private-directory.js";
+import {
+  qualificationReceiptPath,
+  readQualificationFile,
+  writeQualificationFile,
+} from "./qualification-files.js";
 import { readExecutionProfile } from "./execution-profile.js";
 import { executionEnvironment } from "./execution.js";
 import {
@@ -38,6 +46,7 @@ export function checkoutIdentity(root, gitExecutablePath, expected, profile) {
       "Expected checkout requires a full Git commit identity.",
     );
   root = resolve(root);
+  const rootIdentity = directoryIdentity(root);
   const read = (...args) =>
     execFileSync(
       gitExecutablePath,
@@ -83,28 +92,40 @@ export function checkoutIdentity(root, gitExecutablePath, expected, profile) {
         "UNSAFE_STAGING",
         "Qualification requires regular committed files without submodules or links.",
       );
-    const path = safePath(root, match[3], { file: true }),
-      stat = lstatSync(path);
-    total += stat.size;
-    if (stat.nlink !== 1 || exceeds(total, profile.maxStagedDataBytes))
-      fail(
-        "STAGING_LIMIT",
-        "Committed checkout exceeds bounded regular-file admission.",
-      );
-    const blob = createHash(format).update("blob " + stat.size + "\0"),
-      fd = openSync(path, "r");
+    const path = safePath(root, match[3], { file: true });
+    const { descriptor: fd, stat } = openRegularFile(path);
     try {
-      let size;
-      while ((size = readSync(fd, chunk, 0, chunk.length, null)) > 0)
+      total += stat.size;
+      if (exceeds(total, profile.maxStagedDataBytes))
+        fail(
+          "STAGING_LIMIT",
+          "Committed checkout exceeds bounded regular-file admission.",
+        );
+      const blob = createHash(format).update("blob " + stat.size + "\0");
+      let size,
+        consumed = 0;
+      while (
+        (size = readSync(
+          fd,
+          chunk,
+          0,
+          Math.min(chunk.length, stat.size - consumed + 1),
+          null,
+        )) > 0
+      ) {
+        consumed += size;
+        if (consumed > stat.size)
+          fail("CHECKOUT_CHANGED", "Checkout file grew while being read.");
         blob.update(chunk.subarray(0, size));
+      }
+      if (consumed !== stat.size || blob.digest("hex") !== match[2])
+        fail(
+          "CHECKOUT_CHANGED",
+          "Checkout file bytes differ from the expected commit.",
+        );
     } finally {
       closeSync(fd);
     }
-    if (blob.digest("hex") !== match[2])
-      fail(
-        "CHECKOUT_CHANGED",
-        "Checkout file bytes differ from the expected commit.",
-      );
     hash.update(record + "\0");
     trackedPaths.push(match[3]);
   }
@@ -119,6 +140,8 @@ export function checkoutIdentity(root, gitExecutablePath, expected, profile) {
       parents.add(parts.slice(0, end).join("/"));
   }
   const actual = inspectCandidateData(root, profile);
+  if (directoryIdentity(root) !== rootIdentity)
+    fail("CHECKOUT_CHANGED", "Checkout directory changed during admission.");
   if (
     actual.records.some(
       (record) =>
@@ -292,15 +315,14 @@ export async function qualifyGitMarkdown(options, internal = {}) {
       "PRODUCER_IDENTITY",
       "Qualification profile requires a trusted locked archive graph.",
     );
-  const acquire = (name) => {
-    const path = safePath(trustedRoot, name, { file: true });
-    if (exceeds(lstatSync(path).size, profile.maxStagedDataBytes))
-      fail(
-        "STAGING_LIMIT",
-        "Trusted archive graph exceeds its admission bound.",
-      );
-    return readFileSync(path);
-  };
+  const acquire = (name) =>
+    readBoundedFile(
+      trustedRoot,
+      name,
+      profile.maxStagedDataBytes,
+      "STAGING_LIMIT",
+      "Trusted archive graph exceeds its admission bound.",
+    ).bytes;
   const coreBytes = acquire(profile.toolchain.coreArchive);
   const nativeBytes = acquire(
     profile.toolchain.nativeArchives[`${process.platform}-${process.arch}`],
@@ -339,10 +361,12 @@ export async function qualifyGitMarkdown(options, internal = {}) {
   );
   checkoutIdentity(trustedRoot, gitExecutablePath, trustedCommitId, profile);
   const native = resolveTool();
-  mkdirSync(outputRoot);
+  const outputIdentity = createPrivateDirectory(
+    outputRoot,
+    profile.analyzerLimits,
+  );
   const requestPath = join(outputRoot, "request.json");
-  writeFileSync(
-    requestPath,
+  const requestBytes = Buffer.from(
     JSON.stringify({
       candidateRoot,
       trustedRoot,
@@ -361,8 +385,10 @@ export async function qualifyGitMarkdown(options, internal = {}) {
       },
       workflow,
     }) + "\n",
-    { flag: "wx" },
   );
+  if (exceeds(requestBytes.length, profile.maxRequestBytes))
+    fail("REQUEST_LIMIT", "Qualification request exceeds its admission bound.");
+  writeQualificationFile(outputRoot, "request.json", requestBytes);
   const observer = fileURLToPath(
     new URL("../assets/qualification/observe.py", import.meta.url),
   );
@@ -371,7 +397,16 @@ export async function qualifyGitMarkdown(options, internal = {}) {
   );
   const child = spawn(
     pythonExecutablePath,
-    ["-I", "-B", observer, process.execPath, runner, requestPath, outputRoot],
+    [
+      "-I",
+      "-B",
+      observer,
+      process.execPath,
+      runner,
+      requestPath,
+      outputRoot,
+      String(profile.maxRequestBytes),
+    ],
     {
       env: executionEnvironment(),
       windowsHide: true,
@@ -387,15 +422,19 @@ export async function qualifyGitMarkdown(options, internal = {}) {
     child.on("error", reject);
     child.on("close", done);
   });
-  const reportPath = join(outputRoot, "window.json");
-  if (exceeds(lstatSync(reportPath).size, profile.maxOutputBytes))
-    fail("REPORT_LIMIT", "Observation report exceeds its bound.");
-  const report = JSON.parse(decode(readFileSync(reportPath)));
+  verifyPrivateDirectory(outputRoot, outputIdentity);
+  const evidence = (member) =>
+    readQualificationFile(outputRoot, member, profile.maxOutputBytes, {
+      limitCode: "REPORT_LIMIT",
+    }).bytes;
+  const report = JSON.parse(decode(evidence("window.json")));
   if (
     report.schemaVersion !== 2 ||
     report.profileSha256 !== profile.profileSha256 ||
     report.passed !== (status === 0) ||
     report.requiredConsecutiveSamples !== profile.requiredConsecutiveSamples ||
+    !Array.isArray(report.samples) ||
+    report.samples.length > profile.requiredConsecutiveSamples ||
     (report.passed &&
       (report.samples.length !== profile.requiredConsecutiveSamples ||
         report.samples.some((sample) => sample.activeDescendants !== 0)))
@@ -404,13 +443,14 @@ export async function qualifyGitMarkdown(options, internal = {}) {
       "INVALID_RESULT",
       "Observer exit/profile/completion evidence is inconsistent.",
     );
-  for (const sample of report.samples) {
-    if (sample.receiptPath !== `sample-${sample.index}/receipt.json`)
-      fail("INVALID_RESULT", "Observer returned an unexpected receipt path.");
-    const path = safePath(outputRoot, sample.receiptPath, { file: true });
-    if (exceeds(lstatSync(path).size, profile.maxOutputBytes))
-      fail("REPORT_LIMIT", "Sample receipt exceeds its bound.");
-    const bytes = readFileSync(path);
+  for (const [offset, sample] of report.samples.entries()) {
+    const member = qualificationReceiptPath(
+      sample,
+      offset + 1,
+      "INVALID_RESULT",
+    );
+    verifyPrivateDirectory(outputRoot, outputIdentity);
+    const bytes = evidence(member);
     if (digest(bytes) !== sample.receiptSha256)
       fail("INVALID_RESULT", "Sample receipt identity changed.");
     const receipt = JSON.parse(decode(bytes));

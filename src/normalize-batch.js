@@ -3,13 +3,12 @@
 // anchor impact, the bounded reverse-reference inventory and dependent fragment edits
 // within the selected write set. Nothing here writes; the operation owner admits the
 // complete proposed batch before any replacement.
-import { dirname, join, relative, resolve, sep } from "node:path";
 import { parse } from "./analysis.js";
 import { collectAnchors } from "./anchors.js";
-import { decode, digest, exceeds, fail } from "./contracts.js";
+import { decode, exceeds, fail } from "./contracts.js";
 import { readDocument } from "./documents.js";
 import { htmlFacts, htmlPosition } from "./html-policy.js";
-import { parseLocalTarget } from "./local-links.js";
+import { parseLocalTarget, resolveLocalPath } from "./local-links.js";
 import {
   applyEdits,
   anchorChanges,
@@ -17,7 +16,6 @@ import {
   verifyNormalization,
 } from "./normalization.js";
 
-const slash = (path) => path.split(sep).join("/");
 const lineReference = /^L\d+(?:C\d+)?(?:-L\d+(?:C\d+)?)?$/u;
 
 /** Map a decoded fragment to the original generated heading it identifies, if any. */
@@ -35,21 +33,14 @@ function targetPath(root, from, url, policy) {
   if (!target || target.malformedFragment || target.rawFragment === null)
     return undefined;
   if (target.rawPath === "") return { path: from, ...target };
-  let decoded;
   try {
-    decoded = decodeURIComponent(target.rawPath);
+    return {
+      path: resolveLocalPath(root, from, target.rawPath, policy),
+      ...target,
+    };
   } catch {
     return undefined;
   }
-  if (decoded.startsWith("/") && policy.rootRelative === "reject")
-    return undefined;
-  const absolute = decoded.startsWith("/")
-    ? resolve(root, "." + decoded)
-    : resolve(root, dirname(from), decoded);
-  const path = slash(relative(root, absolute));
-  // Only selected members can change anchors; their extension is not a filter.
-  if (path.startsWith("..")) return undefined;
-  return { path, ...target };
 }
 
 /** Encode a new anchor the way the original fragment was spelled. */
@@ -141,16 +132,13 @@ export function prepareNormalizeBatch(context, members, options) {
           "DEPENDENCY_LIMIT",
           "Reverse-reference inventory exceeds maxReadDependencyDocuments.",
         );
-      const { bytes } = readDocument(root, path, budgets);
+      const { bytes, observation } = readDocument(root, path, budgets, {
+        allowHardLinks: false,
+      });
       options.admitBytes(bytes.length);
       text = decode(bytes);
       tree = parse(text, syntax);
-      result.observations.push({
-        role: "dependency",
-        kind: "file",
-        path: join(root, path),
-        sha256: digest(bytes),
-      });
+      result.observations.push(observation);
     }
     const visit = (node) => {
       if (["code", "inlineCode", "yaml", "toml", "json"].includes(node.type))

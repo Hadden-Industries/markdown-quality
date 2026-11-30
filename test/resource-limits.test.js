@@ -473,7 +473,12 @@ test("native/staging budgets and worker memory reach actual runtime calls with f
     );
     if (process.platform === "win32") {
       const helpers = worker.calls.filter((call) => !native.includes(call));
-      assert.equal(helpers.length, 3);
+      assert.deepEqual(
+        helpers.map((call) =>
+          call.command.split(/[\\/]/u).at(-1).toLowerCase(),
+        ),
+        ["whoami.exe", "icacls.exe"],
+      );
       assert.ok(
         helpers.every(
           (call) =>

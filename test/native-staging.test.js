@@ -10,6 +10,7 @@ import {
   rmdirSync,
   writeFileSync,
   readdirSync,
+  readFileSync,
   unlinkSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -67,6 +68,35 @@ test("staging refuses consumer-contained temporary storage and changed configura
     code: "NATIVE_STAGING",
   });
   staging.close();
+  assert.equal(existsSync(staging.token.path), false);
+});
+
+test("the directory owner can remove files written through a transferred capability", (t) => {
+  const root = consumer(t);
+  const scratch = consumer(t);
+  for (const key of ["TMP", "TEMP", "TMPDIR"]) {
+    const prior = process.env[key];
+    t.after(() => {
+      if (prior === undefined) delete process.env[key];
+      else process.env[key] = prior;
+    });
+    process.env[key] = scratch;
+  }
+  const staging = createNativeStaging(
+    root,
+    {
+      nativeStagingAccessTimeoutMs: 30000,
+      maxNativeStagingCommandOutputBytes: 65536,
+    },
+    { reserveInputs: true },
+  );
+  assert.ok(staging);
+  t.after(() => staging.close());
+  const transferred = structuredClone(staging.token);
+  const active = writeStagedFile(transferred, "input-0.md", "Private.\n");
+  assert.equal(readFileSync(active.path, "utf8"), "Private.\n");
+  staging.close();
+  assert.equal(existsSync(active.path), false);
   assert.equal(existsSync(staging.token.path), false);
 });
 

@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import Ajv from "ajv";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -189,6 +189,41 @@ test("read-only report comparison requires identical captured source identities"
         candidateInputs: inputs,
       }),
     /schema/u,
+  );
+});
+
+test("selected-file comparison carries dependency-driven finding changes", async (t) => {
+  const selected = "# Guide\n\n[Usage](usage.md#usage).\n";
+  const root = consumer(t, { "guide.md": selected, "usage.md": "# Usage\n" });
+  const request = { root, files: ["guide.md"] };
+  const incumbent = await runQuality(request);
+  writeFileSync(join(root, "usage.md"), "# Overview\n");
+  const candidate = await runQuality(request);
+  assert.equal(incumbent.exitCode, 0);
+  assert.equal(candidate.exitCode, 1);
+  assert.deepEqual(candidate.selection.readDependencies, ["usage.md"]);
+  const inputs = [
+    {
+      path: "guide.md",
+      bytes: Buffer.byteLength(selected),
+      sha256: createHash("sha256").update(selected).digest("hex"),
+    },
+  ];
+  const result = compareCheckReports({
+    incumbent,
+    candidate,
+    incumbentSchema: currentSchema,
+    candidateSchema: currentSchema,
+    incumbentInputs: inputs,
+    candidateInputs: inputs,
+  });
+  assert.equal(
+    result.incumbent.inputManifestSha256,
+    result.candidate.inputManifestSha256,
+  );
+  assert.deepEqual(
+    result.added.map((d) => d.rule),
+    ["quality/unresolved-local-fragment"],
   );
 });
 

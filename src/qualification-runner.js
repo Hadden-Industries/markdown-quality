@@ -1,18 +1,36 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Private observer child: no candidate module is loaded.
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
+import { basename, dirname } from "node:path";
 import { performance } from "node:perf_hooks";
 import { isDeepStrictEqual } from "node:util";
 import { stageCandidateData, stagedDataDigest } from "./candidate-staging.js";
 import { runQualityRequest } from "./execution.js";
 import { admitCheckEvidence } from "./result-validation.js";
-import { fail, digest, exceeds } from "./contracts.js";
+import { fail, digest, exceeds, decode } from "./contracts.js";
+import { defaultExecutionLimits } from "./execution-defaults.js";
+import {
+  readQualificationFile,
+  writeQualificationFile,
+} from "./qualification-files.js";
 import { checkoutIdentity } from "./qualification.js";
 import { markdownPathPredicate, createPathDecision } from "./documents.js";
 
-const [requestPath, outputRoot, receiptPath] = process.argv.slice(2);
-const request = JSON.parse(readFileSync(requestPath, "utf8"));
+const [requestPath, outputRoot, receiptPath, requestBound] =
+  process.argv.slice(2);
+const bound =
+  requestBound === undefined
+    ? defaultExecutionLimits.maxRequestBytes
+    : JSON.parse(requestBound);
+if (bound !== null && (!Number.isSafeInteger(bound) || bound < 1))
+  fail("REQUEST_LIMIT", "Invalid trusted qualification request bound.");
+const request = JSON.parse(
+  decode(
+    readQualificationFile(dirname(requestPath), basename(requestPath), bound, {
+      limitCode: "REQUEST_LIMIT",
+    }).bytes,
+  ),
+);
 const candidate = checkoutIdentity(
   request.candidateRoot,
   request.gitExecutablePath,
@@ -39,7 +57,14 @@ if (!isDeepStrictEqual(profile, request.profile))
 const before = staging.stagedDataSha256;
 // The staged trusted snapshot is the effective policy, including its include scope.
 const trustedConfiguration = JSON.parse(
-  readFileSync(join(outputRoot, staging.configPath), "utf8"),
+  decode(
+    readQualificationFile(
+      outputRoot,
+      staging.configPath,
+      profile.analyzerLimits.maxConfigurationBytes,
+      { limitCode: "CONFIG_LIMIT" },
+    ).bytes,
+  ),
 );
 const { include } = trustedConfiguration;
 const markdown = markdownPathPredicate(include);
@@ -60,6 +85,7 @@ const result = await runQualityRequest(
   },
   {
     processGroup: "inherit",
+    allowHardLinkedDocumentReads: false,
     ...(request.resourceInvocation?.resourceLimitMode === undefined
       ? {}
       : { resourceLimitMode: request.resourceInvocation.resourceLimitMode }),
@@ -144,5 +170,5 @@ const receipt = {
 const bytes = Buffer.from(JSON.stringify(receipt, null, 2) + "\n");
 if (exceeds(bytes.length, profile.maxOutputBytes))
   fail("REPORT_LIMIT", "Qualification receipt exceeds the report bound.");
-writeFileSync(receiptPath, bytes, { flag: "wx" });
+writeQualificationFile(dirname(receiptPath), basename(receiptPath), bytes);
 process.exitCode = result.exitCode;

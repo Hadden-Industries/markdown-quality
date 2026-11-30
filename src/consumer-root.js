@@ -1,20 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
   closeSync,
-  constants,
   fstatSync,
   lstatSync,
-  openSync,
   readSync,
   realpathSync,
 } from "node:fs";
+import { createHash } from "node:crypto";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { fail, exceeds } from "./contracts.js";
+import { fail } from "./contracts.js";
 import { contained } from "./path-containment.js";
 import { bindGitExecutable, readGit } from "./host-git.js";
+import {
+  isOperationalEntry,
+  operationalBoundary,
+} from "./operational-boundaries.js";
+import { fileIdentity, openRegularFile } from "./regular-file.js";
+import { directoryIdentity } from "./private-directory.js";
 export { contained } from "./path-containment.js";
 
-export function safePath(root, input, { missing = false, file = false } = {}) {
+export function safePath(
+  root,
+  input,
+  { missing = false, file = false, document = false } = {},
+) {
   if (
     typeof input !== "string" ||
     input.includes("\0") ||
@@ -25,10 +34,20 @@ export function safePath(root, input, { missing = false, file = false } = {}) {
   if (!contained(root, path))
     fail("UNSAFE_PATH", "Path escapes the consumer root.");
   const parts = relative(root, path).split(sep).filter(Boolean);
+  if (document && operationalBoundary(parts.join("/")))
+    fail(
+      "UNSAFE_SELECTION",
+      "Documents cannot use operational filesystem state.",
+    );
   if (parts.length === 0 && file && !lstatSync(root).isFile())
     fail("INVALID_FILE", "Expected a regular file.");
   let current = root;
   for (let i = 0; i < parts.length; i++) {
+    if (document && isOperationalEntry(current, parts[i]))
+      fail(
+        "UNSAFE_SELECTION",
+        "Documents cannot use operational filesystem state.",
+      );
     current = join(current, parts[i]);
     let stat;
     try {
@@ -39,8 +58,17 @@ export function safePath(root, input, { missing = false, file = false } = {}) {
     }
     if (stat.isSymbolicLink())
       fail("UNSAFE_PATH", "Symbolic links and junctions are not supported.");
-    if (!contained(root, realpathSync(current)))
+    const resolved = realpathSync(current);
+    if (!contained(root, resolved))
       fail("UNSAFE_PATH", "Resolved path escapes the consumer root.");
+    if (
+      document &&
+      operationalBoundary(relative(root, resolved).split(sep).join("/"))
+    )
+      fail(
+        "UNSAFE_SELECTION",
+        "Documents cannot use operational filesystem state.",
+      );
     if (i < parts.length - 1 && !stat.isDirectory())
       fail("UNSAFE_PATH", "A path parent is not a directory.");
     if (i === parts.length - 1 && file && !stat.isFile())
@@ -167,33 +195,94 @@ export function resolveConsumerRoot(root, options) {
   return discoverConsumerRoot(root, options).root;
 }
 
-/** Read a contained regular, unlinked file under a ceiling that was chosen before the
- * read. The file cannot authorize reading itself beyond that ceiling.
+/** Read a rooted regular file, or stream its digest when revalidating an observation.
+ * File and parent identity snapshots are serialisable across the bounded transport.
  */
-export function readBoundedFile(path, maxBytes, code, message) {
-  const before = lstatSync(path);
-  if (before.isSymbolicLink() || !before.isFile())
-    fail("INVALID_FILE", "Expected a regular unlinked file.");
-  if (exceeds(before.size, maxBytes)) fail(code, message);
-  const descriptor = openSync(
-    path,
-    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
-  );
+export function readBoundedFile(
+  root,
+  input,
+  maxBytes,
+  code,
+  message,
+  { allowHardLinks = false, document = false, expected } = {},
+) {
+  const rootIdentity = directoryIdentity(root);
+  const path = safePath(root, input, { file: true, document });
+  const member = relative(root, path).split(sep).join("/");
+  const parentIdentity =
+    dirname(path) === root ? rootIdentity : directoryIdentity(dirname(path));
+  let opened;
   try {
-    const stat = fstatSync(descriptor);
-    if (!stat.isFile() || stat.ino !== before.ino)
-      fail("INVALID_FILE", "File changed while being opened.");
+    opened = openRegularFile(path, { bigint: true, allowHardLinks });
+  } catch (error) {
+    if (error.code === "HARD_LINK" || error.code === "INVALID_FILE")
+      fail(error.code, error.message);
+    throw error;
+  }
+  const { descriptor, stat } = opened;
+  try {
+    const identity = fileIdentity(stat);
+    const linkCount = String(stat.nlink);
+    const mode = String(stat.mode);
+    if (
+      expected &&
+      (expected.root !== root ||
+        expected.member !== member ||
+        expected.identity !== identity ||
+        expected.rootIdentity !== rootIdentity ||
+        expected.parentIdentity !== parentIdentity ||
+        expected.linkCount !== linkCount ||
+        expected.mode !== mode ||
+        BigInt(expected.size) !== stat.size)
+    )
+      fail(code, "File identity, permissions, or size changed.");
+    const bound = expected?.size ?? maxBytes;
+    if (bound !== null && stat.size > BigInt(bound)) fail(code, message);
+    const hash = createHash("sha256");
     const chunks = [];
+    const digestBuffer = expected ? Buffer.allocUnsafe(65_536) : null;
     let size = 0;
-    while (true) {
-      const buffer = Buffer.alloc(65_536);
-      const count = readSync(descriptor, buffer, 0, buffer.length, null);
+    while (bound === null || size < bound) {
+      const length = bound === null ? 65_536 : Math.min(65_536, bound - size);
+      const buffer = digestBuffer ?? Buffer.allocUnsafe(length);
+      const count = readSync(descriptor, buffer, 0, length, null);
       if (count === 0) break;
       size += count;
-      if (exceeds(size, maxBytes)) fail(code, message);
-      chunks.push(buffer.subarray(0, count));
+      const chunk = buffer.subarray(0, count);
+      hash.update(chunk);
+      if (!expected) chunks.push(chunk);
     }
-    return { bytes: Buffer.concat(chunks, size), stat };
+    const after = fstatSync(descriptor, { bigint: true });
+    if (bound !== null && after.size > BigInt(bound)) fail(code, message);
+    if (
+      after.size !== BigInt(size) ||
+      after.mtimeNs !== stat.mtimeNs ||
+      after.ctimeNs !== stat.ctimeNs ||
+      after.nlink !== stat.nlink
+    )
+      fail(code, "File changed while being read.");
+    const sha256 = hash.digest("hex");
+    if (expected && sha256 !== expected.sha256)
+      fail(code, "File contents changed.");
+    return {
+      path,
+      stat,
+      bytes: expected ? null : Buffer.concat(chunks, size),
+      observation: {
+        root,
+        member,
+        rootIdentity,
+        parentIdentity,
+        identity,
+        linkCount,
+        mode,
+        size,
+        sha256,
+        maxBytes,
+        allowHardLinks,
+        document,
+      },
+    };
   } finally {
     closeSync(descriptor);
   }
