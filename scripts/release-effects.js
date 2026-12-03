@@ -7,14 +7,30 @@ import { hash, releaseBytes } from "./release-bytes.js";
 import { releasePackages, repository } from "./release-identity.js";
 import { releaseContract } from "./release-coordinates.js";
 
-const journalMembers = ({ version }) =>
-  version === undefined
-    ? releasePackages
-    : Object.values(releaseContract(version).members);
+function verifyEffectMembership(context, effect) {
+  if (effect.provider !== "npm") return;
+  const { version, retiredVersion } = context;
+  if (retiredVersion !== undefined) {
+    assert.equal(context.workflow, ".github/workflows/promote-release.yml");
+    assert.equal(context.job, "npm");
+    assert.equal(releaseContract(version).kind, "core-only");
+    assert.equal(releaseContract(retiredVersion).kind, "native");
+    assert.equal(effect.operation, "delete-label");
+    assert.equal(effect.prior, retiredVersion);
+    assert.equal(effect.target, null);
+  }
+  const packages =
+    version === undefined
+      ? releasePackages
+      : Object.values(releaseContract(retiredVersion ?? version).members);
+  assert.ok(
+    packages.includes(effect.subject),
+    "Effect subject is outside the release family",
+  );
+}
 
 /** Context is frozen before startup; append and flush intent before entering native provider code. */
 export function createEffectJournal(directory, context) {
-  const packages = journalMembers(context);
   assert.equal(context.repository, repository);
   for (const name of ["controller", "source"])
     assert.match(context[name], /^[a-f0-9]{40}$/u);
@@ -53,11 +69,7 @@ export function createEffectJournal(directory, context) {
      */
     write(effect, request, { diagnose } = {}) {
       assert.ok(["npm", "github"].includes(effect.provider));
-      if (effect.provider === "npm")
-        assert.ok(
-          packages.includes(effect.subject),
-          "Effect subject is outside the release family",
-        );
+      verifyEffectMembership(context, effect);
       assert.ok(
         Object.hasOwn(effect, "prior") &&
           Object.hasOwn(effect, "target") &&
@@ -125,7 +137,6 @@ export function createEffectJournal(directory, context) {
 
 /** Authenticate exact original bytes; a provider value alone is never an operation receipt. */
 export function verifyEffectJournal(bytes, context) {
-  const packages = journalMembers(context);
   assert.ok(bytes.length > 0 && bytes.length <= 16 * 1024 * 1024);
   assert.equal(bytes.at(-1), 10, "Incomplete effect journal");
   const lines = bytes.toString("utf8").slice(0, -1).split("\n");
@@ -141,11 +152,7 @@ export function verifyEffectJournal(bytes, context) {
     if (record.state === "intent") {
       assert.equal(record.schemaVersion, 2);
       assert.ok(["npm", "github"].includes(record.provider));
-      if (record.provider === "npm")
-        assert.ok(
-          packages.includes(record.subject),
-          "Effect subject is outside the release family",
-        );
+      verifyEffectMembership(context, record);
       assert.ok(
         record.operation &&
           record.step &&

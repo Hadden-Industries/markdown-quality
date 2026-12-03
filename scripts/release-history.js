@@ -2,6 +2,7 @@
 /** Retain native writer observations and original target qualification under owner-signed history refs. */
 import { repository } from "./release-identity.js";
 import { releaseContract } from "./release-coordinates.js";
+import { bindStagingReconciliation } from "./release-staging-evidence.js";
 import assert from "node:assert/strict";
 import {
   decodeHistoryCheckpoint,
@@ -33,7 +34,10 @@ import { acquireIndexedRelease } from "./release-archive-reader.js";
 import { refreshReleaseSecurity } from "./qualify-release-security.js";
 import { verifyPublicRegistryArchives } from "./github-release.js";
 import { verifyReleaseTag } from "./verify-release-tag.js";
-import { authenticateStagingRecovery } from "./release-staging-recovery.js";
+import {
+  authenticatePublishedCoreStage,
+  authenticateStagingRecovery,
+} from "./release-staging-recovery.js";
 import { createRepositoryReader } from "./github-evidence.js";
 import { downloadEvidence } from "./download-evidence.js";
 import { publicationUploadAcknowledgment } from "./publication-upload.js";
@@ -57,7 +61,12 @@ import {
   legacyPublicationSteps,
   stagingStepNames,
 } from "./publication-steps.js";
-import { githubWriterRequired, resumesOperation } from "./release-operation.js";
+import {
+  githubWriterRequired,
+  operationPackages,
+  retirementJournalVersion,
+  resumesOperation,
+} from "./release-operation.js";
 import { canOmitPublicationSnapshot } from "./publication-subjects.js";
 import {
   createLegacyProvenanceResolver,
@@ -1402,6 +1411,38 @@ export function verifyActiveOperations(
   }
 }
 
+/** Accept the exact public reconciliation only from an already verified complete archive bundle. */
+export function qualifiedCoreStage(entry, file, qualified) {
+  if (
+    !qualified ||
+    releaseContract(qualified.version).kind !== "core-only" ||
+    qualified.manifestSha256 !==
+      entry.files["frozen-release/release-manifest.json"]?.sha256 ||
+    qualified.evidence["stage-core.jsonl"] !== file.sha256
+  )
+    return false;
+  const [archive] = qualified.archives;
+  const [origin] = qualified.origins;
+  assert.equal(archive.package, origin.package);
+  assert.equal(origin.source, entry.run.head_sha);
+  assert.equal(String(origin.run), String(entry.run.id));
+  assert.equal(String(origin.attempt), String(entry.attempt));
+  const bytes = Buffer.from(file.base64, "base64");
+  assert.equal(hash(bytes), file.sha256);
+  const binding = bindStagingReconciliation(
+    bytes,
+    { ...archive, version: qualified.version },
+    origin,
+    qualified,
+  );
+  assert.equal(
+    hash(Buffer.from(JSON.stringify(binding, null, 2) + "\n")),
+    qualified.evidence["stage-core-reconciliation.json"],
+    "The admitted public qualification does not settle the original core request",
+  );
+  return true;
+}
+
 export function completedStagingRecovery(entry, journalSha256, writers) {
   return writers.some((candidate) => {
     if (
@@ -1464,6 +1505,10 @@ export async function admitPriorReleaseEffects(
     gh = (args) => native("gh", args),
     admittedTarget,
     archiveObservation,
+    stageContinuation,
+    stageQualification,
+    collectHistory = collectWriterHistory,
+    verifyPublishedStage = authenticatePublishedCoreStage,
   } = {},
 ) {
   const checkpoints =
@@ -1479,7 +1524,7 @@ export async function admitPriorReleaseEffects(
     env.GITHUB_WORKFLOW_REF,
     `${repository}/.github/workflows/${workflow}.yml@refs/heads/main`,
   );
-  const observed = await collectWriterHistory({
+  const observed = await collectHistory({
     env,
     checkpoints,
     gh,
@@ -1554,8 +1599,38 @@ export async function admitPriorReleaseEffects(
               file.sha256,
               observed.writers,
             );
+            let publishedStage;
+            if (
+              operation.operation === "stage" &&
+              stageContinuation?.map.recovery &&
+              stageContinuation.map.records.length === 1 &&
+              stageContinuation.map.records[0].state === "retained" &&
+              name === "staging-journal/core.jsonl" &&
+              String(entry.run.id) === stageContinuation.map.recovery.run &&
+              String(entry.attempt) === stageContinuation.map.recovery.attempt
+            ) {
+              publishedStage = await verifyPublishedStage(
+                entry,
+                stageContinuation,
+                {
+                  gh,
+                  publicBytes: verifyPublicRegistryArchives,
+                  latestStageWriteAt: latestPublicationWriteAt(
+                    observed.writers,
+                  ),
+                },
+              );
+              stagingReconciliations.push(publishedStage);
+            }
             const reconciled =
               completedPartial ||
+              publishedStage ||
+              (name === "staging-journal/core.jsonl" &&
+                qualifiedCoreStage(
+                  entry,
+                  file,
+                  stageQualification ?? admittedTarget?.qualified,
+                )) ||
               checkpoints.flatMap(checkpointTargets).some((target) =>
                 Object.entries(target.files).some(([proofName, proof]) => {
                   if (!proofName.endsWith("-reconciliation.json")) return false;
@@ -1623,6 +1698,19 @@ export async function admitPriorReleaseEffects(
       continue;
     }
     const effects = verifyEffectJournal(bytes, first.context);
+    if (first.context.retiredVersion !== undefined) {
+      const decision = entry.files["operation.json"];
+      assert.equal(decision?.sha256, first.context.decisionSha256);
+      const approved = JSON.parse(Buffer.from(decision.base64, "base64"));
+      assert.equal(
+        first.context.retiredVersion,
+        retirementJournalVersion(approved),
+      );
+      assert.equal(first.context.version, approved.version);
+      assert.ok(
+        effects.every(({ subject }) => approved.scope.npm.includes(subject)),
+      );
+    }
     if (
       first.context.workflow === ".github/workflows/github-release.yml" &&
       effects.length
@@ -1935,9 +2023,7 @@ function verifyRetirementResumption(operation, approved, authenticated) {
   );
   assert.deepEqual(approved.guards, operation.guards);
   const ancestors = recoveryLineage(operation, authenticated);
-  for (const name of Object.values(
-    releaseContract(operation.version).members,
-  )) {
+  for (const name of operationPackages(operation)) {
     const requests = ancestors.flatMap((parent) =>
       parent.effects
         .filter(

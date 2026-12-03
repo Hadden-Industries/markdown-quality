@@ -16,12 +16,21 @@ import { readPackageTags } from "./release-labels.js";
 /** The sole owner captures private native npm state; OIDC publishing grants no account-token fallback. */
 export function readStageInventory(
   captured,
-  { history = [], currentRun, latestStageWriteAt, version } = {},
-) {
-  const packages =
-    version === undefined
+  {
+    history = [],
+    currentRun,
+    latestStageWriteAt,
+    version,
+    packages = version === undefined
       ? releasePackages
-      : Object.values(releaseContract(version).members);
+      : Object.values(releaseContract(version).members),
+  } = {},
+) {
+  assert.ok(
+    packages.length > 0 &&
+      new Set(packages).size === packages.length &&
+      packages.every((name) => releasePackages.includes(name)),
+  );
   const checkedAt = Date.parse(captured?.checkedAt);
   assert.ok(
     Number.isFinite(checkedAt) &&

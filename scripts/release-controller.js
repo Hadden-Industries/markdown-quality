@@ -25,6 +25,9 @@ import { requireManualControl } from "./release-continuation.js";
 import { verifyReleaseTag } from "./verify-release-tag.js";
 import {
   githubWriterRequired,
+  operationPackages,
+  retirementGuardPackages,
+  retirementJournalVersion,
   readReleaseOperation,
 } from "./release-operation.js";
 import { readFamilyLabels, readFamilyLabelSets } from "./release-labels.js";
@@ -141,21 +144,25 @@ export function nativeReleaseProvider(
   };
 }
 
-const contextFor = (job, operation, env, origin = {}) => ({
-  repository,
-  ...(releaseContract(operation.version).kind === "core-only"
-    ? { version: operation.version }
-    : {}),
-  controller: operation.controller,
-  source: operation.source,
-  workflow: ".github/workflows/promote-release.yml",
-  run: String(origin.run ?? env.GITHUB_RUN_ID),
-  attempt: String(origin.attempt ?? env.GITHUB_RUN_ATTEMPT),
-  job,
-  operationId: operation.operationId,
-  manifestSha256: operation.manifestSha256,
-  decisionSha256: env.OPERATION_SHA,
-});
+const contextFor = (job, operation, env, origin = {}) => {
+  const retiredVersion = retirementJournalVersion(operation);
+  return {
+    repository,
+    ...(releaseContract(operation.version).kind === "core-only"
+      ? { version: operation.version }
+      : {}),
+    ...(retiredVersion ? { retiredVersion } : {}),
+    controller: operation.controller,
+    source: operation.source,
+    workflow: ".github/workflows/promote-release.yml",
+    run: String(origin.run ?? env.GITHUB_RUN_ID),
+    attempt: String(origin.attempt ?? env.GITHUB_RUN_ATTEMPT),
+    job,
+    operationId: operation.operationId,
+    manifestSha256: operation.manifestSha256,
+    decisionSha256: env.OPERATION_SHA,
+  };
+};
 
 async function artifactIdentity(
   provider,
@@ -213,20 +220,22 @@ async function unchangedArchive(provider, admission, deadline) {
  * returning when it differs from the owner's frozen guard.
  */
 async function selectedFamily(provider, operation, deadline) {
-  const packages = Object.values(releaseContract(operation.version).members);
+  const packages = operationPackages(operation);
   if (operation.operation !== "retire-pilot")
     return provider.labels(operation.label, deadline, packages);
   const families = await provider.labelSets(
     [operation.label, "latest"],
     deadline,
-    packages,
+    retirementGuardPackages(operation),
   );
   assert.deepEqual(
     families.latest,
     operation.guards.latest,
     "Stable latest family changed; stop before another pilot request",
   );
-  return families[operation.label];
+  return Object.fromEntries(
+    packages.map((name) => [name, families[operation.label][name]]),
+  );
 }
 
 /** Retirement keeps the stable GitHub latest release as an excluded guard. */
@@ -288,13 +297,17 @@ export async function runReleaseController({
   assert.equal(hash(qualifiedBytes), env.QUALIFICATION_SHA);
   const qualified = JSON.parse(qualifiedBytes);
   const contract = releaseContract(qualified.version);
-  const releasePackages = Object.values(contract.members);
   assert.equal(qualified.schemaVersion, contract.kind === "core-only" ? 3 : 2);
   const { operation, bytes: decisionBytes } = readReleaseOperation(
     env,
     qualified,
     { allowHistoricalController: phase === "verify" },
   );
+  const releasePackages = operationPackages(operation);
+  const stageScope =
+    operation.operation === "retire-pilot"
+      ? { packages: retirementGuardPackages(operation) }
+      : { version: operation.version };
   let writerEffects;
   if (["npm", "github"].includes(phase)) {
     writerEffects = createEffectJournal(
@@ -389,7 +402,7 @@ export async function runReleaseController({
         { qualified, qualificationSha256: env.QUALIFICATION_SHA },
       );
       verifyNoPendingStages(operation.stageInventory, {
-        version: operation.version,
+        ...stageScope,
         latestStageWriteAt: history.latestStageWriteAt,
       });
       deadline = now() + 300000;
@@ -541,7 +554,7 @@ export async function runReleaseController({
     await authorizeRetry();
     await checkController();
     verifyNoPendingStages(operation.stageInventory, {
-      version: operation.version,
+      ...stageScope,
       latestStageWriteAt: admission.history.latestStageWriteAt,
     });
     await unchangedArchive(provider, admission, deadline);
@@ -555,7 +568,7 @@ export async function runReleaseController({
       readLabels: async (end) => {
         await checkController();
         verifyNoPendingStages(operation.stageInventory, {
-          version: operation.version,
+          ...stageScope,
           latestStageWriteAt: admission.history.latestStageWriteAt,
         });
         await verifyStableGithubLatest(provider, operation, end);

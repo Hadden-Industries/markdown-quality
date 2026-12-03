@@ -61,6 +61,7 @@ export async function deliverRelease({
       },
       checkpoint: env.HISTORY_CHECKPOINT,
       archiveObservation,
+      stageQualification: qualified,
     }),
 }) {
   const wasm = releaseContract(qualified.version).kind === "core-only";

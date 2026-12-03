@@ -277,7 +277,11 @@ An owner-authorized staging rerun may make its first request when complete provi
 After a possible request, recover with a new dispatch bound to the exact original run, attempt, manifest and origin-map digests.
 Each stage rechecks all approved defaults and earlier attributable approvals immediately before requesting the next package.
 A later default, foreign origin or incomplete provider history blocks the request.
-An attempted stage remains pending or outcome-unknown until original provider evidence settles it; a public 404 does not authorize another request.
+An attempted stage remains pending or outcome-unknown until original provider evidence settles it.
+For an already public core-only stage, dispatch the original recovery run, attempt and origin-map digest with the same operation ID.
+In the new owner review, supply retainedStage with the original run, attempt, stage job and journal SHA-256, and the fresh stage inventory and observed labels.
+Protected preflight authenticates the original request, current defaults, exact public archive and npm provenance.
+The retained origin skips the staging request while normal registry qualification verifies the already public bytes.
 An evidence-upload failure after completed native requests preserves those requests and the original failed workflow outcome.
 Continue with the original manifest and origin-map digests, both original completed native staging receipts, owner approval and both public native checks.
 The core phase retains both native origins.
@@ -310,16 +314,19 @@ Final cross-provider proof is produced by read-only credentials.
 ## Family operations and bounded completion
 
 Dispatch `promote-release.yml` with original archive run/attempt, exact qualification SHA-256, operation-json and its exact SHA-256.
-The operation is schema 1 and authenticates the owner, current controller, source, version, manifest/qualification digests, acceptedAt and operationId.
+A schema 2 operation identifies a v4 core-only qualification.
+Schema 1 reads historical three-member qualifications.
+The operation authenticates the owner, current controller, source, version, manifest and qualification digests, acceptedAt and operationId.
 It declares releaseId, label, per-package priors/targets/targetIntegrities, prior/target GitHub latest IDs and prerelease flags, scope.npm and scope.github.
-All three package keys are mandatory; null means explicitly observed absence.
+Account for each member of the applicable family.
+A null value means explicitly observed absence.
 Already-at-target scoped labels require explicit noops.
 An unchanged scoped GitHub classification requires githubNoop.
 
 | Operation    | Admitted scope                                                                                                           |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| promote      | Strictly newer stable version; coherent prior family; Windows, Linux, core and GitHub                                    |
-| align        | Core and GitHub already identify the qualified stable target; only divergent companions change                           |
+| promote      | Strictly newer stable version with coherent prior assignments; the version’s npm family and GitHub                       |
+| align        | Historical companion alignment when core and GitHub already identify the qualified stable target                         |
 | restore      | Previously qualified immutable stable family; full family plus GitHub; older version is allowed                          |
 | direct       | Reviewed latest staging already changed npm; no redundant npm requests; RC preserves prior GitHub stable line            |
 | continue     | Reconciled original effects stay guarded; only never-requested npm labels and outstanding GitHub classification proceed  |
@@ -365,11 +372,13 @@ Retire it only after the owner observes the stable and retired subjects and deci
 Refresh the registry and GitHub observations at that decision; if a newer pilot candidate is present, narrow or defer the retirement.
 Version-pinned installs and immutable release assets keep identifying their original versions after retirement.
 
-Use operation `retire-pilot` with label `pilot`, scope.npm naming all three packages and scope.github false.
+Use operation `retire-pilot` with label `pilot` and scope.github false.
+Set scope.npm to the retired subject’s family, including both native aliases for a historical subject and only core for v4.
 The archive inputs, version, releaseId and qualification digest identify the current stable subject, which must be GitHub latest and stable.
 Set priors to the observed pilot value of every package and targets and targetIntegrities to null.
 Each present alias needs an approvedDeletions entry naming package, current value and null target; each absent alias needs an approved no-op.
-`guards.latest` freezes the coherent stable `latest` value of all three packages.
+`guards.latest` freezes the current stable family and the independently observed defaults for retired-only companions.
+For stable v4 retiring a native pilot, the core guard is the stable v4 version and each companion guard identifies its observed historical default or absence.
 `retired` names version, source, manifestSha256, qualificationSha256, releaseId and prerelease of the retired subject, which must be no later than the stable version.
 When it is the stable subject, admission reuses that verified stable evidence.
 An older subject must appear in a selected signed history checkpoint; admission checks its signed tag, immutable release ID and asset identities without executing or auditing its retired code again.

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { transientReadError, retryDelay } from "./github-evidence.js";
-import { releaseContract } from "./release-coordinates.js";
+import { operationPackages } from "./release-operation.js";
 
 /** Only native transport failures, temporary servers and identified rate limits can retry. */
 export function transientProviderRead(error) {
@@ -48,7 +48,7 @@ export async function verifyReleaseCompletion({
   deadline: selectedDeadline,
 }) {
   assert.ok(budgetMs > 0 && budgetMs <= 300000);
-  const packages = Object.values(releaseContract(operation.version).members);
+  const packages = operationPackages(operation);
   const deadline = selectedDeadline ?? now() + budgetMs;
   let attempt = 0,
     lastConfirmed = {},

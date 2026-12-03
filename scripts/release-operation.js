@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Owner-reviewed family operations and their exact preimages; no provider effects here. */
-import { corePackage, repository } from "./release-identity.js";
+import {
+  corePackage,
+  releasePackages,
+  repository,
+} from "./release-identity.js";
 import assert from "node:assert/strict";
 import {
   releaseContract,
@@ -8,6 +12,38 @@ import {
   releaseSemver,
 } from "./release-coordinates.js";
 import { ownerDispatchBytes } from "./release-decision-transport.js";
+
+/** Request scope follows the retired subject for retirement and the qualified subject otherwise. */
+export function operationPackages(operation) {
+  const version =
+    operation.operation === "retire-pilot"
+      ? operation.retired?.version
+      : operation.version;
+  if (operation.operation === "retire-pilot") releaseVersion(version);
+  return version === undefined
+    ? releasePackages
+    : Object.values(releaseContract(version).members);
+}
+
+/** Record a cross-family retirement without relabeling its stable archive context. */
+export function retirementJournalVersion(operation) {
+  if (
+    operation.operation === "retire-pilot" &&
+    releaseContract(operation.version).kind !==
+      releaseContract(operation.retired.version).kind
+  )
+    return operation.retired.version;
+}
+
+/** Preserve every stable latest value observed alongside the retired family. */
+export function retirementGuardPackages(operation) {
+  return [
+    ...new Set([
+      ...operationPackages(operation),
+      ...Object.values(releaseContract(operation.version).members),
+    ]),
+  ];
+}
 
 /** Bind authenticated dispatch authority to one complete operation rather than caller-supplied hashes alone. */
 export function readReleaseOperation(
@@ -22,7 +58,6 @@ export function readReleaseOperation(
   });
   const operation = JSON.parse(bytes);
   const contract = releaseContract(qualified.version);
-  const releasePackages = Object.values(contract.members);
   assert.equal(operation.schemaVersion, contract.kind === "core-only" ? 2 : 1);
   if (contract.kind === "core-only") assert.equal(qualified.schemaVersion, 3);
   assert.equal(operation.repository, repository);
@@ -32,6 +67,7 @@ export function readReleaseOperation(
     assert.equal(operation.controller, env.GITHUB_SHA);
   assert.equal(operation.source, qualified.source);
   assert.equal(operation.version, qualified.version);
+  const releasePackages = operationPackages(operation);
   assert.equal(operation.manifestSha256, qualified.manifestSha256);
   assert.equal(operation.qualificationSha256, env.QUALIFICATION_SHA);
   assert.match(operation.operationId, /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u);
@@ -265,16 +301,15 @@ function requireApprovedDeletion(operation, name) {
 /**
  * Admit the npm-only retirement of an evaluated pilot alias family.
  * The qualified subject is the current stable release: it must be GitHub
- * latest and stable, and its three `latest` labels are frozen as guards.
+ * latest and stable, with the observed `latest` labels frozen as guards.
  * The retired subject is no later than that stable version; when it is the
  * same subject its identity must equal the admitted stable qualification.
  * Every present pilot alias needs an approved deletion and every absent alias
  * an approved no-op, so the whole family is explicitly accounted for.
  */
 function verifyPilotRetirement(operation, qualified) {
-  const releasePackages = Object.values(
-    releaseContract(qualified.version).members,
-  );
+  const releasePackages = operationPackages(operation);
+  const stable = Object.values(releaseContract(qualified.version).members);
   releaseVersion(qualified.version, { stable: true });
   assert.equal(operation.label, "pilot", "Retirement removes pilot aliases");
   assert.equal(operation.scope.github, false, "Retirement is npm-only");
@@ -287,14 +322,24 @@ function verifyPilotRetirement(operation, qualified) {
   );
   assert.deepEqual(
     Object.keys(operation.guards?.latest ?? {}).sort(),
-    [...releasePackages].sort(),
+    retirementGuardPackages(operation).toSorted(),
   );
-  for (const name of releasePackages)
-    assert.equal(
-      operation.guards.latest[name],
-      qualified.version,
-      "Retirement requires the coherent stable latest family",
-    );
+  for (const name of retirementGuardPackages(operation)) {
+    const latest = operation.guards.latest[name];
+    if (stable.includes(name))
+      assert.equal(
+        latest,
+        qualified.version,
+        "Retirement requires the coherent stable latest family",
+      );
+    else if (latest !== null) {
+      releaseVersion(latest, { stable: true });
+      assert.ok(
+        Object.values(releaseContract(latest).members).includes(name),
+        "An excluded companion default must identify its historical release family",
+      );
+    }
+  }
   const retired = operation.retired;
   assert.deepEqual(Object.keys(retired ?? {}).sort(), [
     "manifestSha256",

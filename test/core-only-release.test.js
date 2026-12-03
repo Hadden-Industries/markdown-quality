@@ -17,7 +17,14 @@ import { verifyReleaseAcceptance } from "../scripts/release-acceptance.js";
 import { readReleaseOperation } from "../scripts/release-operation.js";
 import { executeFamilyLabels } from "../scripts/family-labels.js";
 import { stagingStepNames } from "../scripts/publication-steps.js";
-import { stageReleaseArchive } from "../scripts/stage-release-package.js";
+import {
+  preflightStageHistory,
+  stageReleaseArchive,
+} from "../scripts/stage-release-package.js";
+import { preparePublicationEnvironment } from "../scripts/prepare-publication-environment.js";
+import { bindStagingReconciliation } from "../scripts/release-staging-evidence.js";
+import { admitPriorReleaseEffects } from "../scripts/release-history.js";
+import { stageInventory } from "./release-fixture.js";
 import { checkStagedTarball } from "../scripts/verify-staged-tarball.js";
 import { planPublicationOrigins } from "../scripts/publication-origins.js";
 import { archiveDigests } from "../scripts/release-bytes.js";
@@ -28,7 +35,10 @@ import {
 } from "../scripts/release-archive-state.js";
 import { verifyReleaseCompletion } from "../scripts/release-readback.js";
 import { createEffectJournal } from "../scripts/release-effects.js";
-import { authenticateStagingRecovery } from "../scripts/release-staging-recovery.js";
+import {
+  authenticatePublishedCoreStage,
+  authenticateStagingRecovery,
+} from "../scripts/release-staging-recovery.js";
 import { verifyDistributionRecipientCoverage } from "../scripts/release-reuse-evidence.js";
 import { nodeSupport } from "../scripts/node-matrix.js";
 
@@ -780,4 +790,289 @@ test("one core pilot request can be inspected and an uncertain response cannot b
     },
   });
   assert.deepEqual(recovered.records, [{ ...origin, state: "retained" }]);
+});
+
+test("protected core recovery retains an attributable public stage without repeating its unknown request", async (t) => {
+  const root = consumer(t);
+  const bytes = Buffer.from("fixture of the exact approved core");
+  const artifact = {
+    name: "core",
+    package: corePackage,
+    version: "4.0.0",
+    filename: "hadden-industries-markdown-quality-4.0.0.tgz",
+    ...archiveDigests(bytes),
+  };
+  const path = join(root, artifact.filename);
+  writeFileSync(path, bytes);
+  const candidate = { ...release, schemaVersion: 2, archives: [artifact] };
+  const manifest = Buffer.from(JSON.stringify(candidate));
+  const manifestSha = hash(manifest);
+  const prior = review();
+  prior.manifestSha256 = manifestSha;
+  prior.readiness.artifact = {
+    version: candidate.version,
+    source,
+    manifestSha256: manifestSha,
+    coreSha256: artifact.sha256,
+    coreIntegrity: artifact.integrity,
+  };
+  const admission = decodePairedReleaseFixture(
+    prior.readiness.performanceAdmission,
+  );
+  admission.candidateManifestSha256 = manifestSha;
+  prior.readiness.performanceAdmission = JSON.stringify(admission);
+  prior.readiness.performanceAdmissionSha256 = hash(
+    prior.readiness.performanceAdmission,
+  );
+  const earlierReview = Buffer.from(JSON.stringify(prior));
+  const first = {
+    repository,
+    event: "workflow_dispatch",
+    ref: "refs/heads/main",
+    workflowRef: repository + "/.github/workflows/publish.yml@refs/heads/main",
+    head: prior.controller,
+    runId: "1",
+    phase: "core-only",
+    publicationRun: "12",
+    publicationAttempt: "1",
+    decision: {
+      channel: prior.channel,
+      operationId: prior.operationId,
+      reviewSha256: hash(earlierReview),
+    },
+  };
+  const original = planPublicationOrigins({
+    release: candidate,
+    manifestSha,
+    candidateRun: "1",
+    context: first,
+  });
+  const originsBytes = Buffer.from(JSON.stringify(original));
+  let requests = 0;
+  assert.throws(
+    () =>
+      stageReleaseArchive({
+        archive: artifact,
+        path,
+        journalDirectory: join(root, "uncertain"),
+        origin: original.records[0],
+        channel: prior.channel,
+        decision: first.decision,
+        command() {
+          requests++;
+          throw new Error("fixture response lost");
+        },
+      }),
+    /response lost/u,
+  );
+  const journal = readFileSync(join(root, "uncertain", "core.jsonl"));
+  const file = (data) => ({
+    sha256: hash(data),
+    base64: data.toString("base64"),
+  });
+  const stage = {
+    id: 45,
+    name: "stage",
+    run_id: 12,
+    run_attempt: 1,
+    head_sha: first.head,
+    status: "completed",
+    conclusion: "failure",
+    steps: [
+      {
+        name: stagingStepNames(
+          {
+            steps: [{ name: "Stage core-only archive under reviewed channel" }],
+          },
+          candidate.version,
+        )[0],
+        status: "completed",
+        conclusion: "failure",
+      },
+    ],
+  };
+  const run = {
+    id: 12,
+    run_attempt: 1,
+    status: "completed",
+    conclusion: "failure",
+    head_sha: first.head,
+    head_branch: "main",
+    path: ".github/workflows/publish.yml",
+    event: "workflow_dispatch",
+    actor: { login: "maksymshostak" },
+    repository: { full_name: repository },
+    updated_at: new Date(Date.now() - 3_000).toISOString(),
+  };
+  const current = {
+    ...prior,
+    guards: {
+      ...prior.guards,
+      selectedLabels: { [corePackage]: candidate.version },
+    },
+    stageInventory: stageInventory(),
+    retainedStage: {
+      run: "12",
+      attempt: "1",
+      job: "45",
+      journalSha256: hash(journal),
+    },
+  };
+  for (const name of Object.keys(current.stageInventory.packages))
+    if (name !== corePackage) delete current.stageInventory.packages[name];
+  const next = {
+    ...first,
+    publicationRun: "13",
+    recoveryRun: "12",
+    recoveryAttempt: "1",
+    recoveryOriginsSha: hash(originsBytes),
+    decision: {
+      ...first.decision,
+      reviewSha256: hash(Buffer.from(JSON.stringify(current))),
+    },
+  };
+  const map = planPublicationOrigins({
+    release: candidate,
+    manifestSha,
+    candidateRun: "1",
+    context: next,
+    previous: {
+      run,
+      jobs: { total_count: 1, jobs: [stage] },
+      manifestBytes: manifest,
+      originsBytes,
+    },
+  });
+  assert.equal(
+    preparePublicationEnvironment(candidate, manifestSha, map, next).STAGE_CORE,
+    "false",
+  );
+  const entry = {
+    run,
+    attempt: 1,
+    job: stage,
+    files: {
+      "frozen-release/release-manifest.json": file(manifest),
+      "frozen-release/publication-origins.json": file(originsBytes),
+      "provider/release-review.json": file(earlierReview),
+      "staging-journal/core.jsonl": file(journal),
+    },
+  };
+  const env = {
+    GITHUB_WORKFLOW_REF: first.workflowRef,
+    REVIEW_SHA: next.decision.reviewSha256,
+  };
+  let tags = { latest: "3.0.4", pilot: "4.0.0" };
+  let archives = 0,
+    proofs = 0;
+  const provider = {
+    gh: () => JSON.stringify({ id: 99 }),
+    authenticatedCheckpoints: [],
+    collectHistory: async () => ({ missing: [], writers: [entry] }),
+    verifyPublishedStage: (entry, context, options) =>
+      authenticatePublishedCoreStage(entry, context, {
+        ...options,
+        tags: () => tags,
+        publicBytes: async (target) => {
+          assert.deepEqual(target, candidate);
+          archives++;
+        },
+        publicProof: async (target, observedOrigin, members) => {
+          assert.deepEqual(target, candidate);
+          assert.deepEqual(observedOrigin, original);
+          assert.deepEqual(members, [artifact]);
+          proofs++;
+          return { auditSha256: hash("actual fixture proof") };
+        },
+      }),
+  };
+  const result = await preflightStageHistory(
+    candidate,
+    manifestSha,
+    map,
+    current,
+    env,
+    provider,
+  );
+  assert.equal(result.stagingReconciliations[0].journalSha256, hash(journal));
+  assert.equal(
+    result.stagingReconciliations[0].kind,
+    "original-core-stage-published",
+  );
+  assert.deepEqual([requests, archives, proofs], [1, 1, 1]);
+  await assert.rejects(
+    preflightStageHistory(
+      candidate,
+      manifestSha,
+      map,
+      {
+        ...current,
+        retainedStage: {
+          ...current.retainedStage,
+          journalSha256: "f".repeat(64),
+        },
+      },
+      env,
+      provider,
+    ),
+    /exact original journal approval/u,
+  );
+  tags = { latest: "3.0.4" };
+  await assert.rejects(
+    preflightStageHistory(candidate, manifestSha, map, current, env, provider),
+    /not publicly visible/u,
+  );
+  assert.deepEqual([requests, archives, proofs], [1, 1, 1]);
+
+  const qualified = {
+    version: candidate.version,
+    manifestSha256: manifestSha,
+    origins: map.records,
+    channel: prior.channel,
+    decision: map.decision,
+    archives: [artifact],
+    publication: { run: "28" },
+    evidence: { "stage-core.jsonl": hash(journal) },
+    reports: {
+      "registry-windows.json": {
+        qualification: "public registry",
+        sha256: hash("Windows registry original"),
+      },
+      "registry-linux.json": {
+        qualification: "public registry",
+        sha256: hash("Ubuntu registry original"),
+      },
+    },
+  };
+  const settled = bindStagingReconciliation(
+    journal,
+    artifact,
+    qualified.origins[0],
+    qualified,
+  );
+  qualified.evidence["stage-core-reconciliation.json"] = hash(
+    Buffer.from(JSON.stringify(settled, null, 2) + "\n"),
+  );
+  const archiveOp = {
+    operation: "archive",
+    version: candidate.version,
+    manifestSha256: manifestSha,
+    operationId: current.operationId,
+  };
+  const archiveEnv = {
+    ...env,
+    OPERATION_SHA: env.REVIEW_SHA,
+    GITHUB_WORKFLOW_REF:
+      repository + "/.github/workflows/github-release.yml@refs/heads/main",
+  };
+  await admitPriorReleaseEffects(archiveOp, {
+    ...provider,
+    env: archiveEnv,
+    stageQualification: qualified,
+  });
+  await assert.rejects(
+    admitPriorReleaseEffects(archiveOp, { ...provider, env: archiveEnv }),
+    /exact independent public reconciliation/u,
+  );
+  assert.equal(requests, 1);
 });

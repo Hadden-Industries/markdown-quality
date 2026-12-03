@@ -53,6 +53,7 @@ import {
 import { writerBaseline } from "../scripts/release-writer-inventory.js";
 import {
   pilotTagDeleteEndpoint,
+  createEffectJournal,
   verifyEffectJournal,
   verifyEffectSettlement,
   verifySettlementObservation,
@@ -1694,6 +1695,7 @@ async function rejectedRetirement(
         random: () => 0,
         authenticate: async () => ({ jobs }),
         labels: f.provider.labels,
+        labelSets: f.provider.labelSets,
         verifyTag: () => {},
         api: (path) => f.provider.api(path.slice(1)),
         gh: f.provider.gh,
@@ -2037,4 +2039,231 @@ test("one admission authenticates the selected signed history once for the retir
   // A later writer authentication in the same process reuses the same bytes.
   provider.checkpoints(Date.now() + 1000);
   assert.equal(authentications, 1);
+});
+
+test("a stable v4 core retires the actual three-member v3 pilot while preserving every default", async (t) => {
+  const prior = "3.0.4";
+  const evidence = {
+    version: prior,
+    source: "b".repeat(40),
+    manifestSha256: hash("native pilot manifest"),
+    qualificationSha256: hash("native pilot qualification"),
+    releaseId: 60,
+    prerelease: true,
+  };
+  const f = fixture(
+    t,
+    (op, labels) => {
+      Object.assign(
+        labels,
+        Object.fromEntries(releasePackages.map((name) => [name, prior])),
+      );
+      Object.assign(op, {
+        operation: "retire-pilot",
+        operationId: "retire-historical-pilot-with-stable-core",
+        label: "pilot",
+        priors: { ...labels },
+        targets: absentFamily(),
+        targetIntegrities: absentFamily(),
+        retired: evidence,
+        stageInventory: stageInventory(),
+        scope: { npm: [...releasePackages], github: false },
+        priorGithubLatest: 70,
+        targetGithubLatest: 70,
+        priorPrerelease: false,
+        targetPrerelease: false,
+        approvedDeletions: releasePackages.map((name) => ({
+          package: name,
+          current: prior,
+          target: null,
+        })),
+        guards: {
+          latest: Object.fromEntries(
+            releasePackages.map((name) => [
+              name,
+              name === releasePackages.at(-1) ? "4.0.0" : prior,
+            ]),
+          ),
+        },
+      });
+    },
+    "4.0.0",
+    offlineCorePayload(t),
+  );
+  Object.assign(f.stable, f.operation.guards.latest);
+  const old = {
+    id: 60,
+    tag_name: "v3.0.4",
+    draft: false,
+    immutable: true,
+    prerelease: true,
+    assets: [
+      {
+        id: 520,
+        name: "release-manifest.json",
+        size: 12,
+        digest: "sha256:" + evidence.manifestSha256,
+      },
+    ],
+  };
+  const tagSha = "2".repeat(40);
+  f.releases[60] = old;
+  f.tags["git/ref/tags/v3.0.4"] = tagSha;
+  f.checkpoints.push({
+    schemaVersion: 2,
+    targetQualifications: [
+      {
+        qualified: {
+          version: prior,
+          source: evidence.source,
+          manifestSha256: evidence.manifestSha256,
+        },
+        qualificationSha256: evidence.qualificationSha256,
+        archive: { releaseId: 60, immutable: true, tagSha, assets: old.assets },
+      },
+    ],
+  });
+  const weaker = {
+    ...f.operation,
+    scope: { npm: [releasePackages.at(-1)], github: false },
+  };
+  const weakBytes = Buffer.from(JSON.stringify(weaker));
+  assert.throws(
+    () =>
+      readReleaseOperation(
+        {
+          ...f.env,
+          OPERATION_JSON: weakBytes.toString(),
+          OPERATION_SHA: hash(weakBytes),
+        },
+        f.f.qualified,
+      ),
+    /whole pilot family/u,
+  );
+  const admission = await f.runPhase("admit");
+  assert.equal(admission.retired.tagSha, tagSha);
+  f.stable[releasePackages[0]] = "3.0.3";
+  await assert.rejects(
+    f.runPhase("npm", join(f.root, "changed-companion-default")),
+    /Stable latest family changed/u,
+  );
+  assert.deepEqual(f.writes, []);
+  f.stable[releasePackages[0]] = prior;
+  await f.runPhase("npm");
+  assert.deepEqual(
+    f.writes.map(({ args }) => args),
+    releasePackages.map(removal),
+  );
+  assert.deepEqual(f.stable, f.operation.guards.latest);
+  delete f.env.RELEASE_GITHUB_RESULT_ID;
+  assert.equal((await f.runPhase("verify")).status, "complete");
+  assert.equal(f.writes.length, 3);
+});
+
+test("reconciliation binds a reused artifact to its archived landed source", async (t) => {
+  const payload = offlineCorePayload(t);
+  const build = payload.qualified.source;
+  const landed = "b".repeat(40);
+  assert.notEqual(build, landed);
+  const f = fixture(t, () => {}, "4.0.0", payload);
+  // Construct the exact original bytes that the verified archive names.
+  const qualification = {
+    ...payload.qualified,
+    promotion: {
+      schemaVersion: 1,
+      buildCommit: build,
+      releaseCommit: landed,
+      tree: "c".repeat(40),
+      buildManifestSha256: hash("producer manifest"),
+      proofSha256: hash("reuse proof"),
+      parents: ["e".repeat(40), "f".repeat(40)],
+      run: 8,
+      attempt: 1,
+      pullRequest: 3,
+    },
+  };
+  const qualified = Buffer.from(JSON.stringify(qualification, null, 2) + "\n");
+  f.operation.qualificationSha256 = hash(qualified);
+  f.env.OPERATION_JSON = JSON.stringify(f.operation);
+  f.env.OPERATION_SHA = hash(Buffer.from(f.env.OPERATION_JSON));
+  // Publish one original local fixture acknowledgement without performing an npm request.
+  const context = {
+    repository,
+    version: f.operation.version,
+    controller: f.operation.controller,
+    source: build,
+    workflow: ".github/workflows/promote-release.yml",
+    run: "80",
+    attempt: "1",
+    job: "npm",
+    operationId: f.operation.operationId,
+    manifestSha256: f.operation.manifestSha256,
+    decisionSha256: f.env.OPERATION_SHA,
+  };
+  const writer = createEffectJournal(
+    join(f.root, "reused-original-effect"),
+    context,
+  );
+  const [name] = Object.keys(f.operation.targets);
+  writer.write(
+    {
+      provider: "npm",
+      subject: name,
+      operation: "set-label",
+      step: "npm/" + name,
+      prior: f.operation.priors[name],
+      target: f.operation.targets[name],
+      integrity: f.operation.targetIntegrities[name],
+    },
+    () => "fixture acknowledgement",
+  );
+  const journal = readFileSync(
+    join(f.root, "reused-original-effect", "effects.jsonl"),
+  );
+  f.env.CONTINUATION_JSON = JSON.stringify({
+    artifactId: "102",
+    writerRun: "80",
+    writerAttempt: "1",
+    service: "npm",
+    sequence: "1",
+    journalSha256: hash(journal),
+  });
+  Object.assign(f.labels, f.operation.targets);
+  f.release.assets = f.release.assets.filter(
+    ({ name }) => name !== "qualification.json",
+  );
+  f.release.assets.push({
+    id: 153,
+    name: "qualification.json",
+    size: qualified.length,
+    digest: "sha256:" + hash(qualified),
+  });
+  const origins = [];
+  const reconcile = (readQualification, suffix) =>
+    reconcileReleaseEffect(
+      join(f.root, "reused-original-effect"),
+      join(f.root, "reused-observed-" + suffix),
+      {
+        env: f.env,
+        now: () => 0,
+        authenticate: async () => {},
+        labels: f.provider.labels,
+        api: (path) => f.provider.api(path.slice(1)),
+        gh: f.provider.gh,
+        readQualification,
+        verifyTag: (_ref, _tag, identity) => origins.push(identity.source.head),
+      },
+    );
+  assert.equal(
+    (await reconcile(() => qualified, "valid")).observedState,
+    "target-visible",
+  );
+  assert.deepEqual(origins, [landed]);
+  const substituted = Buffer.from(qualified);
+  substituted[substituted.length - 2] ^= 1;
+  await assert.rejects(
+    reconcile(() => substituted, "substitute"),
+    /owner-approved bytes/u,
+  );
+  assert.equal(f.writes.length, 0);
 });

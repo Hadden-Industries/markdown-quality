@@ -2,13 +2,19 @@
 /** Read-only independent observations for an owner's exact unknown original effect. */
 import { repository } from "./release-identity.js";
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { native } from "./commands.js";
 import { hash, releaseBytes } from "./release-bytes.js";
 import { ownerDispatchBytes } from "./release-decision-transport.js";
-import { readFamilyLabels } from "./release-labels.js";
+import { readFamilyLabelSets, readFamilyLabels } from "./release-labels.js";
+import {
+  operationPackages,
+  retirementGuardPackages,
+  retirementJournalVersion,
+} from "./release-operation.js";
 import { releaseContract, releaseVersion } from "./release-coordinates.js";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -20,7 +26,8 @@ import {
   authenticateArtifact,
   restoreRetainedFiles,
 } from "./release-retained-artifacts.js";
-import { readSignedHistoryRefs } from "./release-history.js";
+import { checkpointTargets, readSignedHistoryRefs } from "./release-history.js";
+import { releaseCommit } from "./release-qualification.js";
 import { downloadEvidence } from "./download-evidence.js";
 import { createRepositoryReader } from "./github-evidence.js";
 import { verifyReleaseCompletion } from "./release-readback.js";
@@ -39,6 +46,7 @@ export function reconciliationSelection(env) {
   for (const name of ["source", "controller"])
     assert.match(operation[name], /^[a-f0-9]{40}$/u);
   assert.match(operation.manifestSha256, /^[a-f0-9]{64}$/u);
+  assert.match(operation.qualificationSha256, /^[a-f0-9]{64}$/u);
   releaseVersion(operation.version);
   assert.ok(["latest", "pilot"].includes(operation.label));
   assert.ok(
@@ -167,6 +175,116 @@ async function observeRejection({
   };
 }
 
+function readArchiveQualification(release, { gh, now, deadline }) {
+  const directory = mkdtempSync(
+    join(tmpdir(), "markdown-quality-reconcile-qualification-"),
+  );
+  const call = (args) => {
+    const timeout = Math.floor(deadline - now());
+    assert.ok(
+      timeout > 0,
+      "Reconciliation deadline exhausted during archive readback",
+    );
+    return gh(args, { timeout });
+  };
+  try {
+    call([
+      "release",
+      "download",
+      release.tag_name,
+      "--repo",
+      repository,
+      "--pattern",
+      "qualification.json",
+      "--dir",
+      directory,
+    ]);
+    const path = join(directory, "qualification.json");
+    const bytes = releaseBytes(path, 4 * 1024 * 1024);
+    call([
+      "release",
+      "verify-asset",
+      release.tag_name,
+      path,
+      "--repo",
+      repository,
+      "--format",
+      "json",
+    ]);
+    return bytes;
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+export function reconcileArchivedCommit(
+  operation,
+  release,
+  { readQualification, checkpoints = [] },
+) {
+  assert.equal(release.id, operation.releaseId);
+  assert.equal(release.tag_name, `v${operation.version}`);
+  assert.equal(release.immutable, true);
+  assert.equal(release.draft, false);
+  assert.ok(
+    release.assets.some(
+      (asset) =>
+        asset.name === "release-manifest.json" &&
+        asset.digest === `sha256:${operation.manifestSha256}`,
+    ),
+  );
+  const originals = release.assets.filter(
+    ({ name }) => name === "qualification.json",
+  );
+  assert.ok(
+    originals.length <= 1,
+    "The immutable archive must have a unique qualification original",
+  );
+  const [original] = originals;
+  let qualified;
+  if (original) {
+    assert.equal(original.digest, `sha256:${operation.qualificationSha256}`);
+    const bytes = readQualification(release);
+    assert.ok(Buffer.isBuffer(bytes) && bytes.length === original.size);
+    assert.equal(
+      hash(bytes),
+      operation.qualificationSha256,
+      "Archived qualification differs from the original owner-approved bytes",
+    );
+    qualified = JSON.parse(bytes);
+  } else {
+    qualified = checkpoints
+      .flatMap(checkpointTargets)
+      .find(
+        (target) =>
+          target.archive.releaseId === operation.releaseId &&
+          target.qualificationSha256 === operation.qualificationSha256,
+      )?.qualified;
+    if (!qualified) {
+      // Original flat native releases can predate a qualification asset.
+      // Their signed tag is still required to identify the approved build commit.
+      assert.equal(
+        releaseContract(operation.version).kind,
+        "native",
+        "Core-only reconciliation requires its immutable qualification original",
+      );
+      return operation.source;
+    }
+  }
+  assert.equal(qualified.version, operation.version);
+  assert.equal(qualified.source, operation.source);
+  assert.equal(qualified.manifestSha256, operation.manifestSha256);
+  const commit = releaseCommit(qualified);
+  if (qualified.promotion)
+    assert.equal(
+      qualified.promotion.buildCommit,
+      qualified.source,
+      "The archived landed subject must preserve the admitted build source",
+    );
+  assert.match(commit, /^[a-f0-9]{40}$/u);
+  return commit;
+}
+
 export async function reconcileReleaseEffect(
   input,
   output,
@@ -176,6 +294,9 @@ export async function reconcileReleaseEffect(
     sleep,
     random,
     labels: suppliedLabels,
+    labelSets: suppliedLabelSets,
+    readQualification = readArchiveQualification,
+    checkpoints: suppliedCheckpoints,
     api: suppliedApi,
     authenticate,
     verifyTag = verifyReleaseTag,
@@ -186,10 +307,29 @@ export async function reconcileReleaseEffect(
   const { operation, selected, expected } = reconciliationSelection(env),
     deadline = now() + 300000;
   const contract = releaseContract(operation.version);
-  const packages = Object.values(contract.members);
-  const labels =
-    suppliedLabels ??
-    ((label, end) => readFamilyLabels(label, { deadline: end, now, packages }));
+  const packages = operationPackages(operation);
+  const labels = async (label, end) => {
+    if (operation.operation !== "retire-pilot")
+      return suppliedLabels
+        ? suppliedLabels(label, end, packages)
+        : readFamilyLabels(label, { deadline: end, now, packages });
+    const guarded = retirementGuardPackages(operation);
+    const current = suppliedLabelSets
+      ? await suppliedLabelSets([label, "latest"], end, guarded)
+      : readFamilyLabelSets([label, "latest"], {
+          deadline: end,
+          now,
+          packages: guarded,
+        });
+    assert.deepEqual(
+      current.latest,
+      operation.guards.latest,
+      "Stable latest family changed during reconciliation",
+    );
+    return Object.fromEntries(
+      packages.map((name) => [name, current[label][name]]),
+    );
+  };
   const read =
     suppliedApi ??
     createRepositoryReader({
@@ -215,6 +355,7 @@ export async function reconcileReleaseEffect(
   const context = JSON.parse(bytes.toString("utf8").split("\n")[0]).context;
   if (contract.kind === "core-only")
     assert.equal(context.version, operation.version);
+  assert.equal(context.retiredVersion, retirementJournalVersion(operation));
   for (const [name, value] of Object.entries({
     repository,
     controller: operation.controller,
@@ -244,10 +385,21 @@ export async function reconcileReleaseEffect(
         isDeepStrictEqual(effect.target, operation.targets[effect.subject]),
     );
   }
+  const release = await api(`/releases/${operation.releaseId}`);
+  const checkpoints =
+    suppliedCheckpoints ??
+    (!release.assets.some(({ name }) => name === "qualification.json")
+      ? readSignedHistoryRefs(JSON.parse(env.HISTORY_CHECKPOINT || "[]"), gh)
+      : []);
+  const tagCommit = reconcileArchivedCommit(operation, release, {
+    checkpoints,
+    readQualification: (current) =>
+      readQualification(current, { gh, now, deadline }),
+  });
   const reference = await api(`/git/ref/tags/v${operation.version}`);
   verifyTag(reference, await api(`/git/tags/${reference.object.sha}`), {
     version: operation.version,
-    source: { head: operation.source },
+    source: { head: tagCommit },
   });
   assert.ok(now() < deadline);
   gh(
@@ -263,6 +415,14 @@ export async function reconcileReleaseEffect(
     { timeout: Math.max(1, deadline - now()) },
   );
   const initial = await labels(operation.label, deadline);
+  if (operation.operation === "retire-pilot") {
+    const latest = await api("/releases/latest");
+    assert.equal(
+      latest?.id ?? null,
+      operation.priorGithubLatest,
+      "GitHub latest changed during pilot reconciliation",
+    );
+  }
   assert.deepEqual(Object.keys(initial).sort(), packages.toSorted());
   for (const name of packages)
     assert.ok(

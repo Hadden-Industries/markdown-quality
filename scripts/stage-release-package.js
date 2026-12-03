@@ -115,6 +115,32 @@ export function stageReleaseArchive({
   }
 }
 
+/** Shared admission for protected preflight and the real stage job. */
+export function preflightStageHistory(
+  release,
+  manifestSha,
+  map,
+  review,
+  env,
+  options = {},
+) {
+  return admitPriorReleaseEffects(
+    {
+      operation: "stage",
+      operationId: review.operationId,
+      version: release.version,
+      manifestSha256: manifestSha,
+      settlements: review.settlements ?? [],
+    },
+    {
+      env: { ...env, OPERATION_SHA: env.REVIEW_SHA },
+      checkpoint: env.HISTORY_CHECKPOINT,
+      stageContinuation: { release, map, review },
+      ...options,
+    },
+  );
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [name, directory, journalDirectory] = process.argv.slice(2);
   const preflight = name === "--preflight";
@@ -160,18 +186,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     releaseContract(release.version).kind === "core-only" ? 3 : 2,
   );
   assert.equal(map.decision.reviewSha256, process.env.REVIEW_SHA);
-  const admission = await admitPriorReleaseEffects(
-    {
-      operation: "stage",
-      operationId: review.operationId,
-      version: release.version,
-      manifestSha256: manifestSha,
-      settlements: review.settlements ?? [],
-    },
-    {
-      env: { ...process.env, OPERATION_SHA: process.env.REVIEW_SHA },
-      checkpoint: process.env.HISTORY_CHECKPOINT,
-    },
+  const admission = await preflightStageHistory(
+    release,
+    manifestSha,
+    map,
+    review,
+    process.env,
   );
   if (!preflight) {
     const archive = release.archives.find(

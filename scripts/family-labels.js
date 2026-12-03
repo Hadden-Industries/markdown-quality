@@ -3,8 +3,7 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { npmCommand } from "./commands.js";
-import { releasePackages } from "./release-identity.js";
-import { releaseContract } from "./release-coordinates.js";
+import { operationPackages } from "./release-operation.js";
 import { transientProviderRead } from "./release-readback.js";
 import { retryDelay } from "./github-evidence.js";
 import { pilotTagDeleteEndpoint } from "./release-effects.js";
@@ -64,10 +63,7 @@ export async function executeFamilyLabels({
   random = Math.random,
   deadline: selectedDeadline,
 }) {
-  const packages =
-    operation.version === undefined
-      ? releasePackages
-      : Object.values(releaseContract(operation.version).members);
+  const packages = operationPackages(operation);
   const deadline = selectedDeadline ?? now() + 300000,
     required = new Set(
       Object.keys(settled).filter(
