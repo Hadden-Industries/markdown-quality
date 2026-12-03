@@ -40,6 +40,7 @@ import {
   verifyReleaseManifestMembership,
 } from "./release-coordinates.js";
 const root = fileURLToPath(new URL("../", import.meta.url));
+const producerPackageFilename = "build-package.json";
 
 /** Reopen the private producer evidence before making its originals release assets. */
 export function wasmBuildEvidence(directory, manifest) {
@@ -199,6 +200,8 @@ function reopenPack(output, proposed, sourceSbom) {
         throw new Error("Unexpected producer archive filename");
     if (
       proposed.sbom.filename !== "source-sbom.cdx.json" ||
+      (proposed.sourcePackageFilename !== undefined &&
+        proposed.sourcePackageFilename !== producerPackageFilename) ||
       Object.keys(originals).some(
         (name) => !/^wasm-[A-Za-z0-9._-]+$/u.test(name),
       )
@@ -209,6 +212,7 @@ function reopenPack(output, proposed, sourceSbom) {
       "release-manifest.json",
       proposed.sbom.filename,
       "build-package-lock.json",
+      ...(proposed.sourcePackageFilename ? [producerPackageFilename] : []),
       ...Object.keys(originals),
     ].sort();
     if (!isDeepStrictEqual(readdirSync(output).sort(), expectedNames))
@@ -223,6 +227,9 @@ function reopenPack(output, proposed, sourceSbom) {
       verifyArchiveBytes(read(archive.filename), archive);
     for (const [member, sha256] of Object.entries({
       "build-package-lock.json": proposed.source.lockSha256,
+      ...(proposed.sourcePackageFilename
+        ? { [producerPackageFilename]: proposed.sourcePackageDigest }
+        : {}),
       ...originals,
     }))
       if (digest(read(member)) !== sha256)
@@ -543,6 +550,9 @@ export function packRelease(
       flag: "wx",
     });
     // Both fresh and promoted candidates audit this graph, never a later controller's graph.
+    writeFileSync(join(generation, producerPackageFilename), producerPackage, {
+      flag: "wx",
+    });
     writeFileSync(join(generation, "build-package-lock.json"), producerLock, {
       flag: "wx",
     });
@@ -553,6 +563,7 @@ export function packRelease(
       version: metadata.version,
       runtimePolicy: nodeSupport,
       qualificationMatrix,
+      sourcePackageFilename: producerPackageFilename,
       sourcePackageDigest: digest(producerPackage),
       source: {
         ...sourceIdentity,

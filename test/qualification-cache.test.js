@@ -8,14 +8,15 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  rmdirSync,
   realpathSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join, basename } from "node:path";
+import { join, basename, dirname } from "node:path";
 import { setTimeout } from "node:timers/promises";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { native } from "../scripts/commands.js";
 import { resolveQualificationMatrix } from "../scripts/node-matrix.js";
@@ -24,7 +25,6 @@ import { repositoryPython } from "../scripts/python-target.js";
 import { digest } from "../src/contracts.js";
 import { createPrivateDirectory } from "../src/private-directory.js";
 import { consumer } from "./helpers.js";
-import { freezeFixture, git } from "./qualification-host.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const marker = "checkpoint";
@@ -42,11 +42,14 @@ script, output, phase, signal = sys.argv[1:]
 path = pathlib.Path(output)
 module = runpy.run_path(script)
 original_rename, original_link = pathlib.Path.rename, os.link
+original_replace = pathlib.Path.replace
 original_open = pathlib.Path.open
 def pause(target):
     target = pathlib.Path(target)
     before_manifest = phase.removeprefix('before-manifest:')
-    if ((phase == 'intent' and target.name.endswith('.advance-v2')) or
+    if ((phase in ('intent', 'unavailable') and target.name.endswith('.advance-v2')) or
+            (phase == 'claimed' and target.name == 'proposal') or
+            (phase == 'progress' and target.name == 'progress.json') or
             (phase == 'parked' and target.parent.name == 'original' and target.name == 'release-manifest.json') or
             (phase == 'published' and target == path / 'release-manifest.json') or
             (phase == 'reserved' and target.parent == path) or
@@ -59,6 +62,9 @@ def rename(self, target):
     result = original_rename(self, target)
     pause(target)
     return result
+def replace(self, target):
+    pause(target)
+    return original_replace(self, target)
 def link(source, target):
     result = original_link(source, target)
     pause(target)
@@ -69,6 +75,7 @@ def open_file(self, mode='r', *args, **kwargs):
         pause(self)
     return result
 pathlib.Path.rename = rename
+pathlib.Path.replace = replace
 pathlib.Path.open = open_file
 os.link = link
 module['run']('publish' if phase in ('reserved', 'staged') else 'rotate', output)
@@ -156,6 +163,7 @@ function inheritedMembers(directory) {
     const expected = identity(probe);
     for (const name of [
       "release-manifest.json",
+      "build-package.json",
       manifest.archives[0].filename,
     ]) {
       const observed = identity(join(directory, name));
@@ -165,6 +173,52 @@ function inheritedMembers(directory) {
   } finally {
     unlinkSync(probe);
   }
+}
+
+function runCache(python, mode, output) {
+  native(python, [
+    "-I",
+    "-B",
+    join(root, "scripts/qualification-cache.py"),
+    mode,
+    output,
+  ]);
+}
+
+function legacyReservation(python, output, previous) {
+  const workspace = join(dirname(output), "node_modules");
+  const generation = join(
+    workspace,
+    ".markdown-quality-release-legacy-fixture",
+  );
+  mkdirSync(workspace, { recursive: true });
+  createPrivateDirectory(output);
+  cpSync(previous, generation, { recursive: true });
+  native(
+    python,
+    [
+      "-I",
+      "-B",
+      "-c",
+      `import json, pathlib, runpy, sys
+helper, path, original = sys.argv[1:]
+output, generation = pathlib.Path(path), pathlib.Path(original)
+state = generation.parent / (output.name + '.advance-v2')
+module = runpy.run_path(helper)
+prior = json.loads(sys.stdin.read())
+schema = {'schemaVersion': 2, 'output': output.name, 'generation': generation.name,
+          'proposed': prior, 'destination': module['identity'](output),
+          'members': {name: module['identity'](generation / name) for name in prior}}
+module['write_intent'](schema, generation.parent, state)
+(generation / 'build-package-lock.json').rename(output / 'build-package-lock.json')
+`,
+      join(root, "scripts/qualification-cache.py"),
+      output,
+      generation,
+    ],
+    { input: JSON.stringify(fingerprints(previous)) },
+  );
+  return generation;
 }
 
 test(
@@ -188,7 +242,14 @@ test(
     packRelease(proposed, proposedMatrix);
     const before = fingerprints(previous);
     const after = fingerprints(proposed);
-    for (const phase of ["intent", "parked", "published"])
+    for (const phase of [
+      "intent",
+      "claimed",
+      "unavailable",
+      "parked",
+      "progress",
+      "published",
+    ])
       await t.test(phase, async () => {
         const directory = join(scratch, phase);
         const output = join(directory, "cache");
@@ -198,6 +259,7 @@ test(
         const historyDirectory = join(directory, historyName);
         mkdirSync(workspace, { recursive: true });
         cpSync(previous, output, { recursive: true });
+        const reservation = identity(output);
         cpSync(proposed, generation, { recursive: true });
         mkdirSync(historyDirectory);
         const head = JSON.parse(
@@ -213,7 +275,8 @@ test(
           "64000000",
         ]);
         const historySha256 = digest(readFileSync(history));
-        await interruptCache(
+        const foreign = join(output, "caller-retained.txt");
+        const observed = await interruptCache(
           python,
           output,
           phase,
@@ -230,11 +293,24 @@ test(
             assert.ok(existsSync(output));
             assert.equal(
               existsSync(join(output, "release-manifest.json")),
-              phase !== "parked",
+              !["parked", "progress"].includes(phase),
             );
-            if (phase === "intent") {
+            if (phase === "unavailable") {
+              assert.deepEqual(fingerprints(generation), after);
+              for (const name of Object.keys(after))
+                unlinkSync(join(generation, name));
+              rmdirSync(generation);
+            }
+            if (phase === "published") {
+              writeFileSync(foreign, "caller-owned bytes\n", { flag: "wx" });
+              return true;
+            }
+            if (phase === "intent" || phase === "claimed") {
               const entries = readdirSync(workspace).sort();
-              const held = join(workspace, "cache.advance-v2", "proposal");
+              const held =
+                phase === "intent"
+                  ? generation
+                  : join(workspace, "cache.advance-v2", "proposal");
               for (let retry = 0; retry < 2; retry++) {
                 assert.throws(
                   () =>
@@ -248,8 +324,43 @@ test(
             }
           },
         );
-        packRelease(output, proposedMatrix, { advanceCache: true });
-        assert.deepEqual(fingerprints(output), after);
+        if (phase === "unavailable") {
+          runCache(python, "recover", output);
+          assert.deepEqual(fingerprints(output), before);
+        } else {
+          if (phase === "published") {
+            assert.equal(observed.code, 1);
+            assert.match(
+              observed.stderr,
+              /Incomplete or unexpected generation members/u,
+            );
+            assert.equal(
+              existsSync(join(output, "release-manifest.json")),
+              false,
+            );
+            const state = join(workspace, "cache.advance-v2");
+            assert.equal(
+              digest(readFileSync(join(state, "withdrawn-manifest"))),
+              after["release-manifest.json"],
+            );
+            assert.deepEqual(fingerprints(join(state, "original")), before);
+            assert.deepEqual(fingerprints(join(state, "proposal")), after);
+            assert.equal(readFileSync(foreign, "utf8"), "caller-owned bytes\n");
+            assert.throws(
+              () => runCache(python, "recover", output),
+              /Unexpected reserved qualification cache files/u,
+            );
+            assert.equal(
+              existsSync(join(output, "release-manifest.json")),
+              false,
+            );
+            unlinkSync(foreign);
+          }
+          packRelease(output, proposedMatrix, { advanceCache: true });
+          assert.deepEqual(fingerprints(output), after);
+          inheritedMembers(output);
+        }
+        assert.deepEqual(identity(output), reservation);
         assert.equal(digest(readFileSync(history)), historySha256);
         assert.equal(existsSync(join(workspace, "cache.advance-v2")), false);
         assert.equal(existsSync(generation), false);
@@ -370,46 +481,71 @@ test(
     );
 
     await t.test(
-      "an unfinished legacy reservation can be replayed with inherited member access",
+      "recover-only delivers the exact unfinished reservation with inherited access",
       () => {
-        const directory = join(scratch, "legacy-reservation");
-        const output = join(directory, "cache");
-        const workspace = join(directory, "node_modules");
-        const generation = join(
-          workspace,
-          ".markdown-quality-release-legacy-fixture",
-        );
-        mkdirSync(workspace, { recursive: true });
+        const output = join(scratch, "legacy-reservation", "cache");
+        const generation = legacyReservation(python, output, previous);
+        const reservation = identity(output);
+        runCache(python, "recover", output);
+        assert.deepEqual(identity(output), reservation);
+        assert.deepEqual(fingerprints(output), before);
+        assert.equal(existsSync(generation), false);
+        inheritedMembers(output);
+      },
+    );
+
+    await t.test(
+      "a detached schema-3 proposal and owned progress metadata are recovered",
+      () => {
+        const output = join(scratch, "legacy-proposal", "cache");
+        const workspace = join(dirname(output), "node_modules");
+        const pending = join(workspace, "delivery-fixture1");
+        const oldProgress = join(workspace, "progress-fixture1");
+        const unknownProgress = join(workspace, "progress-unowned1");
+        mkdirSync(pending, { recursive: true });
+        mkdirSync(oldProgress);
+        mkdirSync(unknownProgress);
+        writeFileSync(join(unknownProgress, "progress.json"), "caller bytes\n");
         createPrivateDirectory(output);
         const reservation = identity(output);
-        cpSync(previous, generation, { recursive: true });
-        native(
-          python,
-          [
-            "-I",
-            "-B",
-            "-c",
-            `import json, pathlib, runpy, sys
-helper, path, original = sys.argv[1:]
-output, generation = pathlib.Path(path), pathlib.Path(original)
-state = generation.parent / (output.name + '.advance-v2')
-module = runpy.run_path(helper)
-prior = json.loads(sys.stdin.read())
-module['write_intent']({'schemaVersion': 2, 'output': output.name, 'generation': generation.name,
-                        'proposed': prior, 'destination': module['identity'](output),
-                        'members': {name: module['identity'](generation / name) for name in prior}},
-                       generation.parent, state)
-(generation / 'build-package-lock.json').rename(output / 'build-package-lock.json')
-`,
-            join(root, "scripts/qualification-cache.py"),
-            output,
-            generation,
-          ],
-          { input: JSON.stringify(before) },
-        );
-        packRelease(output);
+        cpSync(previous, join(pending, "proposal"), { recursive: true });
+        mkdirSync(join(pending, "original"));
+        const raw = JSON.stringify({
+          schemaVersion: 3,
+          output: basename(output),
+          destination: JSON.parse(
+            native(python, [
+              "-I",
+              "-B",
+              "-c",
+              "import json, os, sys; s = os.lstat(sys.argv[1]); print(json.dumps([str(s.st_dev), str(s.st_ino)]))",
+              output,
+            ]),
+          ),
+          token: "d".repeat(32),
+          previous: null,
+          previousMembers: {},
+          proposed: before,
+          history: null,
+          historySha256: null,
+        });
+        writeFileSync(join(pending, "intent.json"), raw);
+        const progress = JSON.stringify({
+          intentSha256: digest(Buffer.from(raw)),
+          parked: false,
+          members: {},
+        });
+        writeFileSync(join(pending, "progress.json"), progress);
+        writeFileSync(join(oldProgress, "progress.json"), progress);
+        runCache(python, "recover", output);
         assert.deepEqual(identity(output), reservation);
-        assert.deepEqual(fingerprints(generation), before);
+        assert.deepEqual(fingerprints(output), before);
+        assert.equal(existsSync(pending), false);
+        assert.equal(existsSync(oldProgress), false);
+        assert.equal(
+          readFileSync(join(unknownProgress, "progress.json"), "utf8"),
+          "caller bytes\n",
+        );
         inheritedMembers(output);
       },
     );
@@ -424,7 +560,9 @@ test(
       "Requires the canonical WASM producer originals",
   },
   async (t) => {
+    const { freezeFixture, git } = await import("./qualification-host.js");
     const scratch = consumer(t);
+    const python = repositoryPython(root);
     const fixture = join(scratch, "source");
     const sourceTar = join(scratch, "source.tar");
     mkdirSync(fixture);
@@ -437,9 +575,30 @@ test(
       join(fixture, "node_modules"),
       process.platform === "win32" ? "junction" : "dir",
     );
-    const { packRelease: build } = await import(
-      pathToFileURL(join(fixture, "scripts/pack.js"))
-    );
+    const build = (output, advanceCache = true) =>
+      JSON.parse(
+        native(
+          process.execPath,
+          [
+            "--input-type=module",
+            "-e",
+            `import { packRelease } from './scripts/pack.js';
+try {
+  const result = packRelease(process.argv[1], undefined, { advanceCache: process.argv[2] === 'true' });
+  console.log(JSON.stringify(result));
+} catch (error) {
+  console.error(error.message);
+  process.exitCode = 1;
+}`,
+            output,
+            String(advanceCache),
+          ],
+          {
+            cwd: fixture,
+            env: { ...process.env, VIRTUAL_ENV: dirname(dirname(python)) },
+          },
+        ),
+      );
     const firstSource = freezeFixture(
       fixture,
       "Frozen reservation fixture source",
@@ -450,12 +609,40 @@ test(
     createPrivateDirectory(normal);
     const reserved = identity(output);
     const normalIdentity = identity(normal);
-    const first = build(output, undefined, { advanceCache: true });
-    build(normal, undefined, { advanceCache: true });
+    const first = build(output);
+    const normalFirst = build(normal);
+    const beforeOriginal = readFileSync(join(normal, "build-package.json"));
+    assert.deepEqual(
+      beforeOriginal,
+      native(git, ["show", `${firstSource}:package.json`], {
+        cwd: fixture,
+        encoding: null,
+      }),
+    );
+    assert.equal(first.sourcePackageFilename, "build-package.json");
+    assert.equal(first.sourcePackageDigest, digest(beforeOriginal));
+    assert.ok(
+      first.archives[0].files.every(
+        ({ path }) => path !== first.sourcePackageFilename,
+      ),
+    );
     assert.equal(first.source.head, firstSource);
     assert.deepEqual(identity(output), reserved);
     inheritedMembers(output);
     inheritedMembers(normal);
+    // A previous clean source generated this complete cache before it retained
+    // the package manifest separately. Preserve that generation on advancement.
+    const { sourcePackageFilename: oldOptionalOriginal, ...oldManifest } =
+      normalFirst;
+    assert.equal(oldOptionalOriginal, "build-package.json");
+    unlinkSync(join(normal, oldOptionalOriginal));
+    writeFileSync(
+      join(normal, "release-manifest.json"),
+      JSON.stringify(oldManifest) + "\n",
+    );
+    const oldGeneration = fingerprints(normal);
+    assert.throws(() => build(normal), /Refusing existing release output/u);
+    assert.deepEqual(fingerprints(normal), oldGeneration);
 
     writeFileSync(
       join(fixture, "source-generation.txt"),
@@ -467,13 +654,41 @@ test(
       "Second frozen reservation fixture source",
     );
     assert.notEqual(secondSource, firstSource);
-    const updated = build(normal, undefined, { advanceCache: true });
+    const updated = build(normal);
     assert.equal(updated.source.head, secondSource);
     assert.deepEqual(identity(normal), normalIdentity);
     inheritedMembers(normal);
     const repeat = fingerprints(normal);
-    build(normal, undefined, { advanceCache: true });
+    build(normal);
     assert.deepEqual(fingerprints(normal), repeat);
+    const currentOriginal = join(normal, "build-package.json");
+    const committed = native(git, ["show", `${secondSource}:package.json`], {
+      cwd: fixture,
+      encoding: null,
+    });
+    assert.deepEqual(readFileSync(currentOriginal), committed);
+    assert.equal(updated.sourcePackageDigest, digest(committed));
+    writeFileSync(currentOriginal, "foreign package original\n");
+    const tampered = fingerprints(normal);
+    assert.throws(
+      () => build(normal),
+      /Retained producer original differs: build-package\.json/u,
+    );
+    assert.deepEqual(fingerprints(normal), tampered);
+    writeFileSync(currentOriginal, committed);
+    assert.deepEqual(fingerprints(normal), repeat);
+
+    const legacy = join(scratch, "immutable-legacy", "cache");
+    const firstFiles = fingerprints(output);
+    legacyReservation(python, legacy, output);
+    const legacyIdentity = identity(legacy);
+    assert.throws(
+      () => build(legacy, false),
+      /Retained manifest belongs to different producer inputs/u,
+    );
+    assert.deepEqual(identity(legacy), legacyIdentity);
+    assert.deepEqual(fingerprints(legacy), firstFiles);
+    inheritedMembers(legacy);
 
     const workspace = join(scratch, "node_modules");
     const generation = join(
@@ -484,7 +699,6 @@ test(
     const historyDir = join(scratch, historyName);
     const history = join(historyDir, `${firstSource}.zip`);
     mkdirSync(historyDir);
-    const python = repositoryPython(root);
     native(python, [
       "-I",
       "-B",
@@ -529,7 +743,7 @@ test(
     const held = join(workspace, "active.advance-v2", "proposal");
     for (let retry = 0; retry < 2; retry++) {
       assert.throws(
-        () => build(output, undefined, { advanceCache: true }),
+        () => build(output),
         /Unexpected reserved qualification cache files/u,
       );
       assert.deepEqual(readdirSync(workspace).sort(), entries);
@@ -539,7 +753,7 @@ test(
       assert.deepEqual(identity(output), reserved);
     }
     unlinkSync(unexpected);
-    const completed = build(output, undefined, { advanceCache: true });
+    const completed = build(output);
     assert.equal(completed.source.head, secondSource);
     assert.deepEqual(identity(output), reserved);
     assert.deepEqual(fingerprints(output), after);
