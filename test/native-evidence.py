@@ -51,24 +51,39 @@ class BuildConfigurationTests(unittest.TestCase):
 
     def test_changed_configuration_projects_a_new_pin_and_preserves_the_surrounding_workflow(self):
         source = (ROOT / '.github/workflows/native.yml').read_text(encoding='utf-8')
+        candidate = builder.BUILD_CONFIGS[1]
+        old_commit = json.loads((ROOT / candidate).read_bytes())['sourceCommit']
+        new_commit = 'a' * 40
+        old_ref = f'          ref: {old_commit}\n'
+        self.assertEqual(source.count(old_ref), 1)
+        self.assertNotEqual(old_commit, new_commit)
+        expected = source.replace(old_ref, f'          ref: {new_commit}\n')
         with tempfile.TemporaryDirectory() as temporary:
             base = pathlib.Path(temporary)
             for name in builder.BUILD_CONFIGS:
                 path = base / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 value = json.loads((ROOT / name).read_bytes())
-                if name == builder.BUILD_CONFIGS[1]:
-                    value['sourceCommit'] = 'a' * 40
+                if name == candidate:
+                    value['sourceCommit'] = new_commit
                 path.write_bytes(json.dumps(value).encode('utf-8'))
             with patch.object(builder, 'ROOT', base):
                 projected = builder.project_native_workflow(source)
-                self.assertIn('          ref: ' + 'a' * 40 + '\n', projected)
-                self.assertNotEqual(source, projected)
+                self.assertEqual(projected, expected)
                 self.assertEqual(builder.project_native_workflow(projected), projected)
-            for marker, index in [('      # native-source-checkouts:start\n', 0),
-                                  ('      # native-source-checkouts:end\n', 1)]:
-                self.assertEqual(source.split(marker)[index], projected.split(marker)[index])
-            self.assertNotIn('\r', projected)
+
+    def test_workflow_projection_rejects_an_unpinned_repository_checkout(self):
+        source = (ROOT / '.github/workflows/native.yml').read_text(encoding='utf-8')
+        checkout_prefix = '      - uses: actions/checkout@'
+        checkout, = (line for line in source.splitlines(keepends=True)
+                     if line.startswith(checkout_prefix))
+        _, separator, annotation = checkout.partition(' # ')
+        self.assertEqual(separator, ' # ')
+        for ref in ('v7', 'a' * 41, 'a' * 40 + '#not-a-comment'):
+            with self.subTest(ref=ref):
+                drifted = source.replace(checkout, checkout_prefix + ref + separator + annotation)
+                with self.assertRaisesRegex(ValueError, 'Missing pinned repository checkout action'):
+                    builder.project_native_workflow(drifted)
 
     def test_missing_or_ambiguous_workflow_markers_fail_closed(self):
         source = (ROOT / '.github/workflows/native.yml').read_text(encoding='utf-8')
