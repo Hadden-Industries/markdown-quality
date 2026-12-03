@@ -37,6 +37,11 @@ import {
   publicationWorkflow,
 } from "./publication-attempts.js";
 import { verifyReleaseAcceptance } from "./release-acceptance.js";
+import {
+  latestStageEvidenceNames,
+  requiresLatestStageApproval,
+  verifyLatestStageReadback,
+} from "./latest-stage-approval.js";
 import { bindStagingReconciliation } from "./release-staging-evidence.js";
 import { consumerReleaseIdentity, validateConsumer } from "./ci-consumer.js";
 import {
@@ -48,6 +53,8 @@ import {
 import {
   releaseContract,
   releaseChannel,
+  recordedReleaseChannel,
+  verifyRecordedReleaseChannel,
   verifyReleaseManifestMembership,
 } from "./release-coordinates.js";
 import {
@@ -261,6 +268,9 @@ export function verifyQualification(qualified) {
       "signed-tag.json",
       "release-review.json",
       "release-acceptance.json",
+      ...(requiresLatestStageApproval(qualified, qualified.channel)
+        ? Object.values(latestStageEvidenceNames)
+        : []),
       ...Object.keys(contract.members).flatMap((name) => [
         `stage-${name}.jsonl`,
         `stage-${name}-reconciliation.json`,
@@ -428,6 +438,11 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
   assert.equal(origins.manifestSha, qualified.manifestSha256);
   assert.equal(origins.candidateRun, qualified.candidate.run);
   assert.deepEqual(origins.records, qualified.origins);
+  if (wasm) {
+    assert.equal(origins.schemaVersion, 2);
+    assert.deepEqual(origins.decision, qualified.decision);
+    assert.equal(qualified.channel, releaseChannel(origins.decision.channel));
+  }
   for (const [name, expected] of Object.entries(qualified.reports)) {
     const bytes = regularBytes(join(directory, name));
     assert.equal(hash(bytes), expected.sha256);
@@ -538,17 +553,31 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
     );
     if (acceptance.schemaVersion !== 1) {
       const review = readJson(join(directory, "release-review.json"));
-      for (const key of [
-        "channel",
-        "operationId",
-        "controller",
-        "controllerDeltaSha256",
-      ])
+      for (const key of ["operationId", "controller", "controllerDeltaSha256"])
         assert.equal(acceptance[key], review[key]);
       assert.deepEqual(acceptance.guards, review.guards);
       assert.deepEqual(acceptance.candidate, review.candidate);
-      assert.equal(qualified.channel, releaseChannel(review.channel));
+      const channel = wasm
+        ? releaseChannel(qualified.channel)
+        : recordedReleaseChannel(qualified.channel);
+      verifyRecordedReleaseChannel(review.channel, channel);
+      verifyRecordedReleaseChannel(acceptance.channel, channel);
       assert.equal(qualified.decision.reviewSha256, acceptance.reviewSha256);
+    }
+    if (requiresLatestStageApproval(manifest, qualified.channel)) {
+      const { approval, originalReview, readback } = latestStageEvidenceNames;
+      verifyLatestStageReadback(
+        regularBytes(join(directory, approval)),
+        {
+          release: manifest,
+          manifestSha: qualified.manifestSha256,
+          origin: origins.records[0],
+          decision: qualified.decision,
+          reviewBytes: regularBytes(join(directory, originalReview)),
+          journal: regularBytes(join(directory, "stage-core.jsonl")),
+        },
+        readJson(join(directory, readback)),
+      );
     }
     assert.equal(
       String(acceptance.publicQualificationRun),

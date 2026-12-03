@@ -2,11 +2,20 @@
 /** Bind an unchanged request journal to the independently verified public tuple. */
 import assert from "node:assert/strict";
 import { hash } from "./release-bytes.js";
+import {
+  recordedReleaseChannel,
+  releaseChannel,
+  releaseContract,
+} from "./release-coordinates.js";
 import { stagingStepNames } from "./publication-steps.js";
 import { publicationUploadStep } from "./publication-upload.js";
 
 /** Validate the original request independently of later public reconciliation. */
 export function readStagingJournal(journal, archive, origin, qualified) {
+  const channel =
+    releaseContract(archive.version).kind === "native"
+      ? recordedReleaseChannel(qualified.channel)
+      : releaseChannel(qualified.channel);
   const records = journal
     .toString("utf8")
     .trim()
@@ -28,7 +37,7 @@ export function readStagingJournal(journal, archive, origin, qualified) {
         archive[key],
         `Staging journal ${key} mismatch`,
       );
-    assert.equal(record.tag, qualified.channel ?? "pilot");
+    assert.equal(record.tag, channel);
     if (qualified.decision) {
       assert.equal(record.decision.reviewSha256, origin.reviewSha256);
       assert.equal(record.decision.operationId, qualified.decision.operationId);

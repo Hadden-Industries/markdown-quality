@@ -11,7 +11,7 @@ Include affected release, environment, impact, reproduction and possible mitigat
 
 ## Supported releases
 
-Before the first stable release, security support covers the explicitly designated candidate, normally npm's `pilot` tag.
+Before the first stable release, security support covers the explicitly designated candidate on its reviewed npm channel.
 Thereafter the maintained security line is the most recently accepted stable GitHub release, unless an explicit policy accepts another line.
 The owner may place an RC under npm `latest`; that default does not replace the maintained stable security line.
 

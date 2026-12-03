@@ -2,17 +2,18 @@
 /** Release decisions and stage requests use the owner's exact channel and coordinates. */
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  existsSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { stageReleaseArchive } from "../scripts/stage-release-package.js";
+import {
+  recordedReleaseChannel,
+  releaseChannel,
+  releaseStageChannel,
+  verifyRecordedReleaseChannel,
+} from "../scripts/release-coordinates.js";
+import { readStagingJournal } from "../scripts/release-staging-evidence.js";
 import {
   readDraftDecisions,
   verifyReleaseAcceptance,
@@ -139,7 +140,6 @@ for (const [family, version, members] of [
     );
     const latest = Object.fromEntries(names.map((name) => [name, "3.0.1"]));
     const review = {
-      channel: "latest",
       stageInventory: inventory,
       guards: {
         selectedLabels: latest,
@@ -163,7 +163,7 @@ for (const [family, version, members] of [
     const options = {
       tags: (name) => {
         observations.push(name);
-        return { latest: "3.0.1" };
+        return { latest: "3.0.1", pilot: "3.0.2" };
       },
       gh: () => JSON.stringify({ id: 70 }),
       command: () => {
@@ -193,7 +193,57 @@ for (const [family, version, members] of [
     ).toISOString();
     verify();
     assert.deepEqual(observations, names);
+
+    map.decision = { channel: "latest" };
+    verify();
+    map.decision = {};
+    assert.throws(verify, /Unknown release channel/u);
+    map.decision = { channel: "pilot" };
+    assert.throws(verify, /Unexpected pilot/u);
+    review.guards.selectedLabels = Object.fromEntries(
+      names.map((name) => [name, "3.0.2"]),
+    );
+    verify();
   });
+
+test("only historical records can inherit a pilot channel", () => {
+  assert.throws(() => releaseChannel(), /Unknown release channel/u);
+  assert.throws(
+    () => verifyRecordedReleaseChannel(),
+    /Unknown release channel/u,
+  );
+  assert.equal(releaseStageChannel("3.0.4"), "latest");
+  assert.equal(releaseStageChannel("4.0.0"), "latest");
+  assert.equal(recordedReleaseChannel(), "pilot");
+
+  const archive = {
+    package: packages[0],
+    version: "3.0.4",
+    sha256: hash("historical archive"),
+    integrity: "historical integrity",
+  };
+  const origin = { source: "a".repeat(40), run: "31", attempt: "1" };
+  const journal = Buffer.from(
+    JSON.stringify({
+      state: "attempted",
+      ...archive,
+      origin,
+      tag: "pilot",
+    }) + "\n",
+  );
+  assert.equal(
+    readStagingJournal(journal, archive, origin, {})[0].tag,
+    "pilot",
+  );
+  assert.throws(() =>
+    readStagingJournal(journal, archive, origin, { channel: "latest" }),
+  );
+  const modern = { ...archive, package: packages[2], version: "4.0.0" };
+  assert.throws(
+    () => readStagingJournal(journal, modern, origin, {}),
+    /Unknown release channel/u,
+  );
+});
 
 test("fresh archive observations retain the original decision digests and exact owner bytes", () => {
   const qualified = {
@@ -248,8 +298,8 @@ for (const [version, name, packageName] of [
   ["4.0.0", "core", packages[2]],
   ["4.0.0-rc.1", "core", packages[2]],
 ])
-  for (const channel of [undefined, "latest"])
-    test(`${name} stage ${name === "core" && channel === "latest" ? "refuses" : "preserves"} ${version} on ${channel ?? "default pilot"}`, (t) => {
+  for (const channel of [undefined, "latest", "pilot"])
+    test(`${name} stage preserves ${version} on ${channel ?? "default latest"}`, (t) => {
       const directory = mkdtempSync(join(tmpdir(), "release-channel-"));
       t.after(() => rmSync(directory, { recursive: true, force: true }));
       const bytes = Buffer.from(`frozen ${name} fixture bytes`);
@@ -281,21 +331,15 @@ for (const [version, name, packageName] of [
             });
           },
         });
-      if (name === "core" && channel === "latest") {
-        assert.throws(attempt, /must be staged as pilot/u);
-        assert.deepEqual(calls, []);
-        assert.ok(!existsSync(join(directory, "journal")));
-        return;
-      }
       const result = attempt();
       assert.equal(calls.length, 1);
-      assert.ok(calls[0].includes(`--tag=${channel ?? "pilot"}`));
-      assert.equal(result.tag, channel ?? "pilot");
+      assert.ok(calls[0].includes(`--tag=${channel ?? "latest"}`));
+      assert.equal(result.tag, channel ?? "latest");
       const journal = readFileSync(
         join(directory, "journal", `${name}.jsonl`),
         "utf8",
       );
-      assert.equal(JSON.parse(journal.split("\n")[0]).tag, channel ?? "pilot");
+      assert.equal(JSON.parse(journal.split("\n")[0]).tag, channel ?? "latest");
     });
 
 test("historical native acceptance permits omitted trials while retaining exact qualification and independent review", () => {

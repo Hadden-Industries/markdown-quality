@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { native, producerNpmCommand } from "./commands.js";
 import { releaseBytes, hash } from "./release-bytes.js";
 import {
-  releaseChannel,
+  releaseStageChannel,
+  verifyRecordedReleaseChannel,
   releaseContract,
   releasePackages,
 } from "./release-coordinates.js";
@@ -20,6 +21,7 @@ export function readStageInventory(
     history = [],
     currentRun,
     latestStageWriteAt,
+    now = Date.now(),
     version,
     packages = version === undefined
       ? releasePackages
@@ -34,8 +36,8 @@ export function readStageInventory(
   const checkedAt = Date.parse(captured?.checkedAt);
   assert.ok(
     Number.isFinite(checkedAt) &&
-      checkedAt <= Date.now() &&
-      Date.now() - checkedAt <= 3600000,
+      checkedAt <= now &&
+      now - checkedAt <= 3600000,
     "Capture a fresh owner-authenticated npm stage inventory before dispatch",
   );
   assert.equal(
@@ -104,7 +106,9 @@ export function verifyStageGuards(
     latestStageWriteAt,
   } = {},
 ) {
-  const channel = releaseChannel(review.channel),
+  const channel = map.decision
+      ? verifyRecordedReleaseChannel(review.channel, map.decision.channel)
+      : releaseStageChannel(release.version, review.channel),
     packages = Object.values(releaseContract(release.version).members),
     current = packages.indexOf(archive.package);
   assert.ok(current >= 0);

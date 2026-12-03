@@ -12,7 +12,9 @@ import {
 import { verifyNoPublicationEffects } from "./publication-attempts.js";
 import {
   releaseChannel,
+  recordedReleaseChannel,
   releaseStageChannel,
+  verifyRecordedReleaseChannel,
   releaseContract,
   verifyReleaseManifestMembership,
 } from "./release-coordinates.js";
@@ -131,7 +133,6 @@ export function planPublicationOrigins({
       context.decision,
       "A core-only stage requires the reviewed owner decision",
     );
-    releaseStageChannel(release.version, context.decision.channel);
   }
   const recovery = context.recoveryRun
     ? {
@@ -149,8 +150,13 @@ export function planPublicationOrigins({
     run: String(context.publicationRun),
     attempt: String(context.publicationAttempt),
     recovery,
-    ...(context.decision ? { decision: context.decision } : {}),
+    ...(context.decision ? { decision: { ...context.decision } } : {}),
   };
+  if (expected.decision && !recovery)
+    expected.decision.channel = releaseStageChannel(
+      release.version,
+      expected.decision.channel,
+    );
   let retained = [];
   if (recovery) {
     assert.ok(
@@ -228,11 +234,11 @@ export function planPublicationOrigins({
         recovery.originsSha256,
       );
       const prior = JSON.parse(originsBytes);
+      if (wasm) assert.equal(prior.schemaVersion, 2);
       if (prior.schemaVersion === 2 && context.decision) {
-        assert.equal(
-          prior.decision.channel,
+        expected.decision.channel = verifyRecordedReleaseChannel(
           context.decision.channel,
-          "A retained stage cannot change channel",
+          prior.decision.channel,
         );
         assert.equal(prior.decision.operationId, context.decision.operationId);
       }
@@ -248,6 +254,11 @@ export function planPublicationOrigins({
         },
         release.archives,
       );
+      if (prior.schemaVersion === 1 && expected.decision)
+        expected.decision.channel = verifyRecordedReleaseChannel(
+          context.decision.channel,
+          recordedReleaseChannel(),
+        );
       if (
         context.phase === "core" &&
         !prewrite &&
@@ -270,6 +281,11 @@ export function planPublicationOrigins({
         release.source.head,
         "Legacy recovery requires the original same-source publisher",
       );
+      if (expected.decision)
+        expected.decision.channel = verifyRecordedReleaseChannel(
+          context.decision.channel,
+          recordedReleaseChannel(),
+        );
       priorRecords = release.archives.map((archive) => ({
         package: archive.package,
         source: run.head_sha,

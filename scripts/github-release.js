@@ -11,7 +11,11 @@ import { verifyImmutabilityObservation } from "./release-immutability.js";
 import { artifactLimits } from "./artifact-policy.js";
 import { budgets } from "./qualification-budgets.js";
 import { createEffectJournal } from "./release-effects.js";
-import { releaseContract, releaseSemver } from "./release-coordinates.js";
+import {
+  recordedReleaseChannel,
+  releaseContract,
+  releaseSemver,
+} from "./release-coordinates.js";
 import {
   archiveOperation,
   readArchiveFamily,
@@ -20,6 +24,7 @@ import { verifyReleaseCompletion } from "./release-readback.js";
 import { admitPriorReleaseEffects } from "./release-history.js";
 import { archivePreflight } from "./release-decision-transport.js";
 import { verifyNoPendingStages } from "./release-stage-guards.js";
+import { requiresLatestStageApproval } from "./latest-stage-approval.js";
 import {
   repository,
   hash,
@@ -218,6 +223,28 @@ export async function deliverRelease({
     qualified.channel === "latest" &&
     !releaseSemver.prerelease(qualified.version);
   const initiallyImmutable = release !== null && !release.draft;
+  const checkLatestArchivePreimage = () => {
+    if (!requiresLatestStageApproval(qualified, qualified.channel)) return;
+    const operation = archiveOperation(qualified, review, releaseId);
+    assert.deepEqual(
+      family(qualified, review, Date.now() + budgets.read),
+      operation.targets,
+      "The reviewed core is no longer the npm default",
+    );
+    let latest;
+    try {
+      latest = api("releases/latest");
+    } catch (error) {
+      if (operation.priorGithubLatest !== null || error.httpStatus !== 404)
+        throw error;
+      latest = null;
+    }
+    assert.equal(
+      latest?.id ?? null,
+      operation.priorGithubLatest,
+      "GitHub latest changed before archival",
+    );
+  };
   const expectedPrerelease =
     initiallyImmutable && directStable ? release.prerelease : true;
   assert.equal(typeof expectedPrerelease, "boolean");
@@ -246,17 +273,19 @@ export async function deliverRelease({
   // published release's own immutability and attestations using the job token.
   if (release === null || release.draft) checkImmutability();
   await registry(qualified, directory);
-  if (!initiallyImmutable)
+  if (!initiallyImmutable) {
     await admitHistory(
       release
         ? { qualified, archive: release, expectedAssets: assets }
         : undefined,
     );
+    checkLatestArchivePreimage();
+  }
   if (release === null) {
     const notes = join(evidenceDirectory, "notes.md");
     writeFileSync(
       notes,
-      `Qualified npm ${qualified.channel ?? "pilot"} ${qualified.version}. Exact package source ${qualified.source}; candidate ${qualified.candidate.run}; publication ${qualified.publication.run}, attempt ${qualified.publication.attempt}. Original archives, corresponding source, notices and qualification evidence are attached. AGPL-3.0-only.`,
+      `Qualified npm ${recordedReleaseChannel(qualified.channel)} ${qualified.version}. Exact package source ${qualified.source}; candidate ${qualified.candidate.run}; publication ${qualified.publication.run}, attempt ${qualified.publication.attempt}. Original archives, corresponding source, notices and qualification evidence are attached. AGPL-3.0-only.`,
       { flag: "wx" },
     );
     call([
@@ -353,6 +382,7 @@ export async function deliverRelease({
     // The admitted logical archive is fixed. Effect-time hashes and provider
     // inventory/tag identity checks retain freshness without reparsing every proof.
     verifyInventory(api(`releases/${id}`), assets);
+    checkLatestArchivePreimage();
     call([
       "release",
       "edit",

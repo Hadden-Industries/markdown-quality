@@ -34,6 +34,10 @@ import {
 import { prepareGithubRelease } from "./prepare-github-release.js";
 import { verifyReleaseAcceptance } from "./release-acceptance.js";
 import { bindStagingReconciliation } from "./release-staging-evidence.js";
+import {
+  latestStageEvidenceNames,
+  requiresLatestStageApproval,
+} from "./latest-stage-approval.js";
 import { acquirePublicationArtifact } from "./publication-artifact.js";
 import { readSignedHistoryRefs } from "./release-history.js";
 import {
@@ -376,6 +380,17 @@ try {
     );
     const staged = await stagingArtifact(origin);
     assert.equal(staged.original.run.head_sha, origin.source);
+    if (requiresLatestStageApproval(release, qualified.channel)) {
+      const { originalReview } = latestStageEvidenceNames;
+      assert.ok(
+        regularBytes(join(frozen, originalReview)).equals(
+          staged.file("provider/release-review.json"),
+        ),
+        "Stage approval review differs from the original provider artifact",
+      );
+      for (const name of Object.values(latestStageEvidenceNames))
+        evidence(name, join(frozen, name));
+    }
     const journal = staged.file(`staging-journal/${archive.name}.jsonl`);
     qualified.evidence[`stage-${archive.name}.jsonl`] = save(
       `stage-${archive.name}.jsonl`,

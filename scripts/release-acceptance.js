@@ -163,7 +163,7 @@ export function verifyReleaseAcceptance(
     assert.match(record.controllerDeltaSha256, /^[a-f0-9]{64}$/u);
     for (const value of [record.candidate?.run, record.candidate?.attempt])
       assert.match(String(value), /^[1-9]\d{0,15}$/u);
-    releaseChannel(record.channel);
+    if (record.channel !== undefined) releaseChannel(record.channel);
     for (const key of ["selectedLabels", "defaults"]) {
       assert.deepEqual(
         Object.keys(record.guards[key]).sort(),

@@ -118,7 +118,8 @@ export function admitOwnerDispatch(
     releaseContract(release.version).kind === "core-only" ? 3 : 2,
     "New staging requires the current owner decision",
   );
-  releaseStageChannel(release.version, decision.channel);
+  if (!env.RECOVERY_RUN || decision.channel !== undefined)
+    releaseStageChannel(release.version, decision.channel);
   assert.equal(decision.controller, env.GITHUB_SHA);
   assert.equal(String(decision.candidate.run), String(candidate.id));
   assert.equal(

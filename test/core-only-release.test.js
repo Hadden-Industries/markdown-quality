@@ -840,9 +840,32 @@ test("one core pilot request can be inspected and an uncertain response cannot b
       recoveryRun: "12",
       recoveryAttempt: "1",
       recoveryOriginsSha: hash(originsBytes),
+      decision: {
+        operationId: review.operationId,
+        reviewSha256: review.reviewSha256,
+      },
     },
   });
   assert.deepEqual(recovered.records, [{ ...origin, state: "retained" }]);
+  assert.equal(recovered.decision.channel, "pilot");
+  assert.throws(
+    () =>
+      planPublicationOrigins({
+        release: candidate,
+        manifestSha: sha256,
+        candidateRun: "1",
+        previous,
+        context: {
+          ...context,
+          publicationRun: "13",
+          recoveryRun: "12",
+          recoveryAttempt: "1",
+          recoveryOriginsSha: hash(originsBytes),
+          decision: { ...review, channel: "latest" },
+        },
+      }),
+    /Recorded release channel differs/u,
+  );
 });
 
 test("protected core recovery retains an attributable public stage without repeating its unknown request", async (t) => {

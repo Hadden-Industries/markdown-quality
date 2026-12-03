@@ -3,6 +3,8 @@
 import { repository } from "./release-identity.js";
 import {
   releaseContract,
+  recordedReleaseChannel,
+  verifyRecordedReleaseChannel,
   verifyReleaseManifestMembership,
 } from "./release-coordinates.js";
 import assert from "node:assert/strict";
@@ -172,7 +174,11 @@ export async function authenticatePublishedCoreStage(
   );
   assert.equal(priorReview.controller, origin.source);
   assert.equal(priorReview.operationId, review.operationId);
-  assert.equal(priorReview.channel, review.channel);
+  const originalChannel = verifyRecordedReleaseChannel(
+    priorReview.channel,
+    originals.decision.channel,
+  );
+  assert.equal(originalChannel, review.channel);
   const journal = file("staging-journal/core.jsonl");
   assert.equal(journal.at(-1), 10, "Incomplete original core staging journal");
   assert.deepEqual(
@@ -187,7 +193,7 @@ export async function authenticatePublishedCoreStage(
   );
   const [request, result] = readStagingJournal(journal, archive, origin, {
     decision: originals.decision,
-    channel: priorReview.channel,
+    channel: originalChannel,
   });
   assert.deepEqual(request.origin, origin);
   assert.deepEqual(request.decision, originals.decision);
@@ -303,8 +309,14 @@ export async function authenticateStagingRecovery(
   assert.equal(review.schemaVersion, contract.kind === "core-only" ? 3 : 2);
   assert.equal(review.controller, entry.run.head_sha);
   assert.equal(review.operationId, operation.originalOperationId);
-  assert.equal(review.channel, operation.label);
   const origins = JSON.parse(file("frozen-release/publication-origins.json"));
+  const channel = verifyRecordedReleaseChannel(
+    review.channel,
+    contract.kind === "native" && origins.schemaVersion === 1
+      ? recordedReleaseChannel()
+      : origins.decision?.channel,
+  );
+  assert.equal(channel, operation.label);
   assert.equal(origins.manifestSha, hash(manifestBytes));
   const api = (path) => JSON.parse(gh(["api", `repos/${repository}/${path}`]));
   const reference = api(`git/ref/tags/v${manifest.version}`);
@@ -381,6 +393,7 @@ export async function authenticateStagingRecovery(
       operationId: review.operationId,
       decisionSha256: hash(reviewBytes),
       manifestSha256: hash(manifestBytes),
+      channel,
     },
     effects,
     observation,

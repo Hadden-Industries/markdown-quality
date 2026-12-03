@@ -9,6 +9,8 @@ import { verifyReleaseQualificationContext } from "./verify-publication.js";
 import {
   releaseVersion,
   releaseContract,
+  recordedReleaseChannel,
+  verifyRecordedReleaseChannel,
   verifyReleaseManifestMembership,
 } from "./release-coordinates.js";
 
@@ -90,6 +92,12 @@ export function preparePublicationEnvironment(
   assert.ok(
     recovery || (!context.recoveryAttempt && !context.recoveryOriginsSha),
   );
+  const channel = verifyRecordedReleaseChannel(
+    context.decision?.channel,
+    contract.kind === "native" && map.schemaVersion === 1
+      ? recordedReleaseChannel()
+      : map.decision?.channel,
+  );
   validatePublicationOrigins(
     map,
     {
@@ -101,14 +109,16 @@ export function preparePublicationEnvironment(
       run: String(context.publicationRun),
       attempt: String(context.publicationAttempt),
       recovery,
-      ...(context.decision ? { decision: context.decision } : {}),
+      ...(context.decision
+        ? { decision: { ...context.decision, channel } }
+        : {}),
     },
     release.archives,
   );
   const result = {
     RELEASE_VERSION: release.version,
     ...(contract.kind === "core-only" ? { RELEASE_FAMILY: contract.kind } : {}),
-    RELEASE_CHANNEL: map.decision?.channel ?? "pilot",
+    RELEASE_CHANNEL: channel,
   };
   for (let index = 0; index < release.archives.length; index++) {
     const archive = release.archives[index];

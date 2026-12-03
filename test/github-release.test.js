@@ -27,7 +27,16 @@ import {
 } from "../scripts/release-assets.js";
 import { prepareGithubRelease } from "../scripts/prepare-github-release.js";
 import { native } from "../scripts/commands.js";
-import { deliverRelease, gitSource } from "../scripts/github-release.js";
+import {
+  deliverRelease,
+  gitSource,
+  verifyPublicRegistryArchives,
+} from "../scripts/github-release.js";
+import { readArchiveFamily } from "../scripts/release-archive-state.js";
+import {
+  missingCorePayload,
+  offlineCorePayload,
+} from "./release-payload-fixture.js";
 import { bindStagingReconciliation } from "../scripts/release-staging-evidence.js";
 import { pythonTarget } from "../scripts/python-target.js";
 import { repositoryPython } from "../scripts/python-target.js";
@@ -241,6 +250,7 @@ test("matrix release evidence requires all runtime jobs and cannot silently down
 
 function providerAdapter(f, options = {}) {
   const calls = [];
+  const tag = "v" + f.qualified.version;
   let release = options.existing ?? null;
   const gh = (args) => {
     calls.push(args);
@@ -268,9 +278,9 @@ function providerAdapter(f, options = {}) {
             sha: options.mainHead ?? f.qualified.source,
           },
         });
-      if (endpoint === "git/ref/tags/v1.0.2")
+      if (endpoint === "git/ref/tags/" + tag)
         return JSON.stringify({
-          ref: "refs/tags/v1.0.2",
+          ref: "refs/tags/" + tag,
           object: {
             type: "tag",
             sha: "d".repeat(40),
@@ -279,7 +289,7 @@ function providerAdapter(f, options = {}) {
       if (endpoint.startsWith("git/tags/"))
         return JSON.stringify({
           sha: "d".repeat(40),
-          tag: "v1.0.2",
+          tag,
           object: {
             type: "commit",
             sha: options.tagSource ?? f.qualified.source,
@@ -296,7 +306,10 @@ function providerAdapter(f, options = {}) {
       }
       if (endpoint === "releases/20") return JSON.stringify(release);
       if (endpoint === "releases/latest")
-        return JSON.stringify({ id: release?.prerelease === false ? 20 : 15 });
+        return JSON.stringify({
+          id:
+            release?.prerelease === false ? 20 : (options.previousLatest ?? 15),
+        });
       if (endpoint.startsWith("attestations/sha1%3A"))
         return JSON.stringify({ attestations: [{ bundle: {} }] });
       throw new Error("Unexpected API fixture endpoint: " + endpoint);
@@ -305,7 +318,7 @@ function providerAdapter(f, options = {}) {
     if (action === "create")
       release = {
         id: 20,
-        tag_name: "v1.0.2",
+        tag_name: tag,
         draft: true,
         prerelease: true,
         immutable: false,
@@ -796,3 +809,79 @@ for (const defect of [
       assert.equal(provider.release.immutable, true);
     }
   });
+
+test(
+  "one-core latest archive follows public byte verification and changes only GitHub classification",
+  { skip: missingCorePayload },
+  async (t) => {
+    const f = offlineCorePayload(t, { channel: "latest", omitChannel: true });
+    const { qualified, latest, core } = f;
+    const fixtureProvider = (name) => {
+      const data = JSON.parse(
+        readFileSync(join(f.input, name + "-provider.json"), "utf8"),
+      );
+      return { data };
+    };
+    const adapter = providerAdapter(
+      {
+        ...f,
+        candidate: fixtureProvider("candidate"),
+        publication: fixtureProvider("publication"),
+      },
+      { previousLatest: latest.before.githubLatest },
+    );
+    const registryObservations = [];
+    const npmReads = [];
+    const tarball =
+      "https://registry.npmjs.org/" +
+      core.package +
+      "/-/" +
+      core.filename.replace(/^hadden-industries-/u, "");
+    const result = await deliverRelease({
+      qualified,
+      directory: f.directory,
+      cwd,
+      evidenceDirectory: join(f.scratch, "latest-archive-journal"),
+      gh: adapter.gh,
+      verifyTag: verifyTagMetadata,
+      registry: (value) =>
+        verifyPublicRegistryArchives(value, {
+          request: async (url) => {
+            assert.ok(!adapter.calls.some((args) => args[1] === "create"));
+            registryObservations.push(url);
+            if (url === tarball)
+              return new Response(readFileSync(join(f.input, core.filename)));
+            assert.equal(
+              url,
+              "https://registry.npmjs.org/" +
+                encodeURIComponent(core.package) +
+                "/" +
+                core.version,
+            );
+            return Response.json({
+              name: core.package,
+              version: core.version,
+              dist: { integrity: core.integrity, tarball },
+            });
+          },
+        }),
+      family: (qualification, review, deadline) =>
+        readArchiveFamily(qualification, review, deadline, (name) => {
+          npmReads.push(name);
+          return latest.after.npm[name];
+        }),
+      history: async () => ({ settledGithub: [] }),
+    });
+    assert.equal(result.immutable, true);
+    assert.equal(result.prerelease, false);
+    assert.equal(result.npmTagsChanged, false);
+    assert.equal(registryObservations.length, 2);
+    assert.deepEqual([...new Set(npmReads)], [core.package]);
+    assert.deepEqual(
+      adapter.calls
+        .filter((args) => args[1] === "edit")
+        .map((args) => args.includes("--latest")),
+      [false, true],
+    );
+  },
+);

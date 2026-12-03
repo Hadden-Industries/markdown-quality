@@ -112,7 +112,10 @@ The [contract versions](centralized-contracts.md#contract-versions) section owns
 
 Do not republish existing archives or describe 2.0 behavior as the published 1.0.3 behavior.
 The owner reviews the staging channel for each release.
-The default is `pilot`, and the owner may explicitly select `latest`.
+Newly initiated releases default to `latest`.
+The owner can explicitly select `pilot` before staging.
+For {{release.version}}, the owner verifies the privately staged archive and current default, approves it with npm 2FA, and submits the exact public archive for both-platform qualification and immutable archival.
+Existing staged and archived releases retain their original approved channel.
 `pilot` names a candidate that is actively being evaluated and may be absent between candidates.
 After an evaluated candidate is retired, an explicit `@pilot` install can fail until the next candidate is staged.
 Exact-version installs and immutable release assets keep identifying their original versions, so pin the exact qualified version.
@@ -241,7 +244,7 @@ Review dependency/advisory health at each release preparation and monthly while 
 Retain release source, build inputs, notices, recipient delivery/qualification evidence, and accepted recovery inputs for the maintained release lifetime plus three years after support ends, honoring any applicable license obligations requiring more.
 This is an operational retention floor, not a legal interpretation.
 
-Before the first stable release, the explicitly designated candidate is maintained, normally under `pilot`.
+Before the first stable release, the explicitly designated candidate is maintained on its reviewed channel.
 Thereafter the accepted stable GitHub release defines the maintained security line; an npm default RC does not replace it unless another support line is explicitly accepted.
 Consumers remain exactly pinned and upgrades individually qualified; older downloadable releases have no implied support or backport promise.
 

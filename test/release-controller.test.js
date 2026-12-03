@@ -373,243 +373,264 @@ function publicRegistryFixture(f) {
 const originalNativeArchives =
   process.env.MARKDOWN_QUALITY_ORIGINAL_NATIVE_FIXTURE;
 
-test(
-  "protected one-core stage and public readback restore the three original 3.0.4 members",
-  {
-    skip:
-      missingCorePayload ||
-      (!originalNativeArchives && "Supply the three frozen 3.0.4 npm archives"),
-  },
-  async (t) => {
-    const payload = offlineCorePayload(t);
-    const { input, qualified, core } = payload;
-    const manifestPath = join(input, "release-manifest.json");
-    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-    const { run, jobs } = JSON.parse(
-      readFileSync(join(input, "candidate-provider.json"), "utf8"),
-    );
-    const env = {
-      GITHUB_REPOSITORY: repository,
-      GITHUB_EVENT_NAME: "workflow_dispatch",
-      GITHUB_REF: "refs/heads/main",
-      GITHUB_WORKFLOW_REF: `${repository}/.github/workflows/publish.yml@refs/heads/main`,
-      GITHUB_ACTOR: "maksymshostak",
-      GITHUB_TRIGGERING_ACTOR: "maksymshostak",
-      GITHUB_SHA: qualified.source,
-      GITHUB_RUN_ID: "12",
-      GITHUB_RUN_ATTEMPT: "1",
-      CANDIDATE_RUN: "10",
-      STAGING_PHASE: "core-only",
-      REVIEW_JSON: readFileSync(join(input, "release-review.json"), "utf8"),
-      REVIEW_SHA: qualified.evidence["release-review.json"],
-    };
-    const owner = admitOwnerDispatch(
-      env,
-      manifest,
-      qualified.manifestSha256,
-      run,
-    );
-    assert.equal(owner.decision.channel, "pilot");
-    const direct = JSON.parse(env.REVIEW_JSON);
-    direct.channel = "latest";
-    const directBytes = Buffer.from(JSON.stringify(direct));
-    assert.throws(
-      () =>
-        admitOwnerDispatch(
-          {
-            ...env,
-            REVIEW_JSON: directBytes.toString("utf8"),
-            REVIEW_SHA: hash(directBytes),
-          },
-          manifest,
-          qualified.manifestSha256,
-          run,
-        ),
-      /must be staged as pilot/u,
-    );
-    const root = join(payload.scratch, "artifact-source");
-    mkdirSync(join(root, "assets"), { recursive: true });
-    for (const path of [
-      "package.json",
-      "package-lock.json",
-      "LICENSE",
-      "assets/tool-manifest.json",
-      "assets/node-support.json",
-    ])
-      writeFileSync(
-        join(root, path),
-        native("git", ["show", `${qualified.source}:${path}`], {
-          encoding: null,
-        }),
+for (const channel of ["pilot", "latest"])
+  test(
+    `protected one-core ${channel} stage and public readback restore the three original 3.0.4 members`,
+    {
+      skip:
+        missingCorePayload ||
+        (!originalNativeArchives &&
+          "Supply the three frozen 3.0.4 npm archives"),
+    },
+    async (t) => {
+      const payload = offlineCorePayload(t, {
+        channel,
+        omitChannel: channel === "latest",
+      });
+      const { input, qualified, core } = payload;
+      const manifestPath = join(input, "release-manifest.json");
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+      const { run, jobs } = JSON.parse(
+        readFileSync(join(input, "candidate-provider.json"), "utf8"),
       );
-    const context = publicationContext(env);
-    const admission = verifyPublication({
-      root,
-      directory: input,
-      manifestSha: qualified.manifestSha256,
-      run,
-      jobs,
-      context,
-      currentRef: { ref: env.GITHUB_REF, object: { sha: env.GITHUB_SHA } },
-      environment: {
-        name: "npm-publication",
-        deployment_branch_policy: {
-          protected_branches: false,
-          custom_branch_policies: true,
-        },
-      },
-      branches: {
-        total_count: 1,
-        branch_policies: [{ name: "main", type: "branch" }],
-      },
-    });
-    const stage = preparePublicationEnvironment(
-      manifest,
-      qualified.manifestSha256,
-      admission.publicationOrigins,
-      context,
-    );
-    assert.deepEqual(
-      Object.keys(stage).filter((key) => key.startsWith("STAGE_")),
-      ["STAGE_CORE"],
-    );
-    assert.equal(stage.STAGE_CORE, "true");
-    const writes = [];
-    const tarball = join(input, core.filename);
-    const staged = stageReleaseArchive({
-      archive: core,
-      path: tarball,
-      journalDirectory: join(payload.scratch, "fixture-stage"),
-      origin: admission.publicationOrigins.records[0],
-      command: (args) => {
-        writes.push(args);
-        return JSON.stringify({
-          [core.package]: {
-            name: core.package,
-            version: core.version,
-            integrity: core.integrity,
-            stageId: "fixture-core",
-          },
-        });
-      },
-      channel: stage.RELEASE_CHANNEL,
-      decision: admission.publicationOrigins.decision,
-    });
-    assert.deepEqual(
-      writes.map((args) => args.slice(0, 3)),
-      [["stage", "publish", tarball]],
-    );
-    let stagedReadback;
-    assert.equal(
-      checkStagedTarball(
-        [
-          manifestPath,
-          qualified.manifestSha256,
-          "core",
-          staged.stageId,
-          "pilot",
-          tarball,
-        ],
-        {
-          report: (result) => {
-            stagedReadback = result;
-          },
-        },
-      ),
-      0,
-    );
-    assert.equal(stagedReadback.observed.integrity, core.integrity);
-
-    const modern = fixture(
-      t,
-      (operation, labels) => {
-        labels[core.package] = operation.priors[core.package] = "3.0.4";
-      },
-      undefined,
-      payload,
-    );
-    const modernReads = publicRegistryFixture(modern);
-    await modern.runPhase("admit");
-    const validLabels = modern.provider.labels;
-    modern.provider.labels = async (...args) => ({
-      ...(await validLabels(...args)),
-      [core.package]: "9.0.0",
-    });
-    await assert.rejects(
-      modern.runPhase("npm", join(modern.root, "refused-npm")),
-      /unexpected|preimage/iu,
-    );
-    assert.equal(modern.writes.length, 0);
-    modern.provider.labels = validLabels;
-    await modern.runPhase("npm");
-    await modern.runPhase("github");
-    const promoted = await modern.runPhase("verify");
-    assert.equal(promoted.status, "complete");
-    assert.deepEqual(promoted.lastConfirmed.npm, {
-      [core.package]: core.version,
-    });
-    assert.equal(modernReads.length, 2);
-    assert.deepEqual(
-      modern.writes
-        .filter(({ provider }) => provider === "npm")
-        .map(({ args }) => args.slice(0, 4)),
-      [["dist-tag", "add", `${core.package}@${core.version}`, "latest"]],
-    );
-    assert.equal(
-      modern.writes.filter(({ provider }) => provider === "github").length,
-      1,
-    );
-
-    const historical = releaseFixture(t, true, "latest", "3.0.4", {
-      archiveDirectory: originalNativeArchives,
-      sourceCommit: "01c86425337b8433ec0de5205fff373574ed62ae",
-    });
-    assert.deepEqual(
-      Object.fromEntries(
-        historical.qualified.archives.map(({ package: name, integrity }) => [
-          name,
-          integrity,
-        ]),
-      ),
-      owner.decision.readiness.restore.originalIntegrities,
-    );
-    const restored = fixture(
-      t,
-      (operation, labels) => {
-        operation.operation = "restore";
-        operation.releaseId = operation.targetGithubLatest = 60;
-        operation.priorGithubLatest = promoted.lastConfirmed.github.latest.id;
-        operation.priorPrerelease = false;
-        operation.noops = releasePackages.filter(
-          (name) => name !== core.package,
+      const env = {
+        GITHUB_REPOSITORY: repository,
+        GITHUB_EVENT_NAME: "workflow_dispatch",
+        GITHUB_REF: "refs/heads/main",
+        GITHUB_WORKFLOW_REF: `${repository}/.github/workflows/publish.yml@refs/heads/main`,
+        GITHUB_ACTOR: "maksymshostak",
+        GITHUB_TRIGGERING_ACTOR: "maksymshostak",
+        GITHUB_SHA: qualified.source,
+        GITHUB_RUN_ID: "12",
+        GITHUB_RUN_ATTEMPT: "1",
+        CANDIDATE_RUN: "10",
+        STAGING_PHASE: "core-only",
+        REVIEW_JSON: readFileSync(join(input, "release-review.json"), "utf8"),
+        REVIEW_SHA: qualified.evidence["release-review.json"],
+      };
+      const owner = admitOwnerDispatch(
+        env,
+        manifest,
+        qualified.manifestSha256,
+        run,
+      );
+      assert.equal(
+        owner.decision.channel,
+        channel === "pilot" ? "pilot" : undefined,
+      );
+      const root = join(payload.scratch, "artifact-source");
+      mkdirSync(join(root, "assets"), { recursive: true });
+      for (const path of [
+        "package.json",
+        "package-lock.json",
+        "LICENSE",
+        "assets/tool-manifest.json",
+        "assets/node-support.json",
+      ])
+        writeFileSync(
+          join(root, path),
+          native("git", ["show", `${qualified.source}:${path}`], {
+            encoding: null,
+          }),
         );
-        Object.assign(labels, operation.targets, promoted.lastConfirmed.npm);
-        operation.priors = { ...labels };
-      },
-      undefined,
-      historical,
-    );
-    const historicalReads = publicRegistryFixture(restored);
-    await restored.runPhase("admit");
-    await restored.runPhase("npm");
-    await restored.runPhase("github");
-    const completion = await restored.runPhase("verify");
-    assert.equal(completion.status, "complete");
-    assert.deepEqual(completion.lastConfirmed.npm, restored.operation.targets);
-    assert.equal(completion.lastConfirmed.github.latest.id, 60);
-    assert.equal(historicalReads.length, 6);
-    assert.deepEqual(
-      restored.writes
-        .filter(({ provider }) => provider === "npm")
-        .map(({ args }) => args.slice(0, 4)),
-      [["dist-tag", "add", `${core.package}@3.0.4`, "latest"]],
-    );
-    assert.equal(
-      restored.writes.filter(({ provider }) => provider === "github").length,
-      1,
-    );
-  },
-);
+      const context = publicationContext(env);
+      const admission = verifyPublication({
+        root,
+        directory: input,
+        manifestSha: qualified.manifestSha256,
+        run,
+        jobs,
+        context,
+        currentRef: { ref: env.GITHUB_REF, object: { sha: env.GITHUB_SHA } },
+        environment: {
+          name: "npm-publication",
+          deployment_branch_policy: {
+            protected_branches: false,
+            custom_branch_policies: true,
+          },
+        },
+        branches: {
+          total_count: 1,
+          branch_policies: [{ name: "main", type: "branch" }],
+        },
+      });
+      const stage = preparePublicationEnvironment(
+        manifest,
+        qualified.manifestSha256,
+        admission.publicationOrigins,
+        context,
+      );
+      assert.deepEqual(
+        Object.keys(stage).filter((key) => key.startsWith("STAGE_")),
+        ["STAGE_CORE"],
+      );
+      assert.equal(stage.STAGE_CORE, "true");
+      assert.equal(stage.RELEASE_CHANNEL, channel);
+      if (payload.latest) {
+        assert.deepEqual(
+          admission.publicationOrigins,
+          payload.latest.authority.context.origins,
+        );
+        assert.deepEqual(
+          payload.latest.calls.map((args) => args.slice(0, 3)),
+          [["stage", "publish", join(input, core.filename)]],
+        );
+        assert.ok(payload.latest.calls[0].includes("--tag=latest"));
+        assert.deepEqual(
+          payload.latest.originals.readback.observation,
+          payload.latest.after,
+        );
+      } else {
+        const writes = [];
+        const tarball = join(input, core.filename);
+        const staged = stageReleaseArchive({
+          archive: core,
+          path: tarball,
+          journalDirectory: join(payload.scratch, "fixture-stage"),
+          origin: admission.publicationOrigins.records[0],
+          command: (args) => {
+            writes.push(args);
+            return JSON.stringify({
+              [core.package]: {
+                name: core.package,
+                version: core.version,
+                integrity: core.integrity,
+                stageId: "fixture-core",
+              },
+            });
+          },
+          channel: stage.RELEASE_CHANNEL,
+          decision: admission.publicationOrigins.decision,
+        });
+        assert.deepEqual(
+          writes.map((args) => args.slice(0, 3)),
+          [["stage", "publish", tarball]],
+        );
+        let stagedReadback;
+        assert.equal(
+          checkStagedTarball(
+            [
+              manifestPath,
+              qualified.manifestSha256,
+              "core",
+              staged.stageId,
+              channel,
+              tarball,
+            ],
+            {
+              report: (result) => {
+                stagedReadback = result;
+              },
+            },
+          ),
+          0,
+        );
+        assert.equal(stagedReadback.observed.integrity, core.integrity);
+      }
+
+      const modern = fixture(
+        t,
+        (operation, labels) => {
+          operation.priors[core.package] = "3.0.4";
+          labels[core.package] = "3.0.4";
+          if (payload.latest) {
+            operation.operation = "direct";
+            operation.scope.npm = [];
+            operation.priorGithubLatest = payload.latest.before.githubLatest;
+            labels[core.package] =
+              payload.latest.after.npm[core.package].latest;
+          }
+        },
+        undefined,
+        payload,
+      );
+      const modernReads = publicRegistryFixture(modern);
+      await modern.runPhase("admit");
+      const validLabels = modern.provider.labels;
+      modern.provider.labels = async (...args) => ({
+        ...(await validLabels(...args)),
+        [core.package]: "9.0.0",
+      });
+      await assert.rejects(
+        modern.runPhase("npm", join(modern.root, "refused-npm")),
+        /unexpected|preimage/iu,
+      );
+      assert.equal(modern.writes.length, 0);
+      modern.provider.labels = validLabels;
+      await modern.runPhase("npm");
+      await modern.runPhase("github");
+      const promoted = await modern.runPhase("verify");
+      assert.equal(promoted.status, "complete");
+      assert.deepEqual(promoted.lastConfirmed.npm, {
+        [core.package]: core.version,
+      });
+      assert.equal(modernReads.length, 2);
+      assert.deepEqual(
+        modern.writes
+          .filter(({ provider }) => provider === "npm")
+          .map(({ args }) => args.slice(0, 4)),
+        payload.latest
+          ? []
+          : [["dist-tag", "add", `${core.package}@${core.version}`, "latest"]],
+      );
+      assert.equal(
+        modern.writes.filter(({ provider }) => provider === "github").length,
+        1,
+      );
+
+      const historical = releaseFixture(t, true, "latest", "3.0.4", {
+        archiveDirectory: originalNativeArchives,
+        sourceCommit: "01c86425337b8433ec0de5205fff373574ed62ae",
+      });
+      assert.deepEqual(
+        Object.fromEntries(
+          historical.qualified.archives.map(({ package: name, integrity }) => [
+            name,
+            integrity,
+          ]),
+        ),
+        owner.decision.readiness.restore.originalIntegrities,
+      );
+      const restored = fixture(
+        t,
+        (operation, labels) => {
+          operation.operation = "restore";
+          operation.releaseId = operation.targetGithubLatest = 60;
+          operation.priorGithubLatest = promoted.lastConfirmed.github.latest.id;
+          operation.priorPrerelease = false;
+          operation.noops = releasePackages.filter(
+            (name) => name !== core.package,
+          );
+          Object.assign(labels, operation.targets, promoted.lastConfirmed.npm);
+          operation.priors = { ...labels };
+        },
+        undefined,
+        historical,
+      );
+      const historicalReads = publicRegistryFixture(restored);
+      await restored.runPhase("admit");
+      await restored.runPhase("npm");
+      await restored.runPhase("github");
+      const completion = await restored.runPhase("verify");
+      assert.equal(completion.status, "complete");
+      assert.deepEqual(
+        completion.lastConfirmed.npm,
+        restored.operation.targets,
+      );
+      assert.equal(completion.lastConfirmed.github.latest.id, 60);
+      assert.equal(historicalReads.length, 6);
+      assert.deepEqual(
+        restored.writes
+          .filter(({ provider }) => provider === "npm")
+          .map(({ args }) => args.slice(0, 4)),
+        [["dist-tag", "add", `${core.package}@3.0.4`, "latest"]],
+      );
+      assert.equal(
+        restored.writes.filter(({ provider }) => provider === "github").length,
+        1,
+      );
+    },
+  );
 
 test("read-only reconciliation distinguishes one visible effect from whole-operation completion", async (t) => {
   const f = fixture(t);

@@ -2,6 +2,7 @@
 import { repository as publicationRepository } from "./release-identity.js";
 import assert from "node:assert/strict";
 import { ownerDispatchBytes } from "./release-decision-transport.js";
+import { releaseStageChannel } from "./release-coordinates.js";
 export { publicationRepository };
 /** Pure common controls; every gate calls this against its current input. */
 export function validatePublicationContext(context) {
@@ -32,7 +33,9 @@ export function publicationContext(env) {
     ...(review
       ? {
           decision: {
-            channel: review.channel ?? "pilot",
+            channel: env.RECOVERY_RUN
+              ? review.channel
+              : releaseStageChannel(review.version, review.channel),
             reviewSha256: env.REVIEW_SHA,
             operationId: review.operationId,
           },

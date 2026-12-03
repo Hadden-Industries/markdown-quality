@@ -1913,7 +1913,9 @@ export function verifyRecoveryAttribution(operation, authenticated) {
   assert.equal(approved.operationId, operation.originalOperationId);
   assert.equal(
     operation.label,
-    original.entry.job.name === "stage" ? approved.channel : approved.label,
+    original.entry.job.name === "stage"
+      ? (original.context.channel ?? approved.channel)
+      : approved.label,
     "Recovery must preserve the original npm label",
   );
   assert.equal(

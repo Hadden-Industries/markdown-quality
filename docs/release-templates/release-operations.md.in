@@ -23,13 +23,17 @@ The [previous guide at its integration baseline](https://github.com/Hadden-Indus
    Rehearse restoring the original `3.0.4` archives on both platforms and retain each fresh and offline install with its check and format results.
 2. With the protected controller deployed, submit the schema-3 owner review to `publish.yml` on `main` with `phase=core-only`, the exact `candidate-run`, `manifest-sha256`, `review-json` and `review-sha256`.
    The signed release tag, completed qualification, unused core version and owner stage inventory must agree before one core request can be issued.
-   Use `pilot` for the evaluation path.
-3. Inspect the staged core tarball and verify the SHA-256 and SHA-512 SRI before approving it with npm 2FA.
-   Dispatch `release-registry.yml` with the original staging run, attempt and origin-map digest after approval becomes visible anonymously.
-   If a request may already have reached npm, reconcile the original journal and exact public readback before authorizing another action.
-4. Bind the observed public qualification to the schema-3 acceptance and archive the complete evidence with `github-release.yml`.
-   To advance stable, dispatch `promote-release.yml` with the immutable archive run and attempt, the exact `qualification.json` digest and a schema-2 `promote` operation.
-   Its npm scope contains only `@hadden-industries/markdown-quality` and its preimage records the observed prior core default.
+   Stage {{release.version}} on `latest`.
+   Newly initiated releases default to `latest` when the review omits `channel`.
+   An owner who wants a separate evaluation explicitly selects `pilot` before staging.
+3. [Inspect the private stage](#inspect-a-staged-tarball-before-approval), verify its exact bytes and capture the guarded `latest` preimage.
+   In the owner's authenticated npm session, approve that exact stage with interactive 2FA.
+   Dispatch `release-registry.yml` with the original staging run, attempt, origin-map digest and the private inspection receipt.
+   The read-only job observes the approved npm default, unchanged unrelated labels and the previous GitHub latest, then qualifies the exact public archive on both platforms.
+   If a stage request or owner approval has an uncertain outcome, retain its original request evidence and reconcile the observed stage or public bytes before continuing.
+4. Bind the completed public qualification to the schema-3 acceptance and archive the original evidence with `github-release.yml`.
+   The protected GitHub writer verifies the signed tag, public npm archive and default, then archives and classifies a stable `latest` release.
+   An explicitly staged `pilot` uses a separate approved `promote` operation if it later becomes stable.
 5. To restore `3.0.4`, use that release's original three-member qualification and exact SRI values with a schema-1 `restore` operation.
    Capture the current defaults and GitHub release classification, including companions already at `3.0.4` as approved no-ops.
    Give the restore operation scope over all three archived members and use read-only verification of the original writer results before closing it.
@@ -87,11 +91,11 @@ Promoted reports and observations are read from the retained qualification bundl
 The owner approves the new release-manifest digest; package provenance and checksums continue to describe the original bytes.
 Preserve earlier manifests and approvals under their original tuples; leave checksum pins for unchanged native executables, corresponding source archives and acquisition tools intact.
 
-Select the npm channel in the owner review.
-After both platform lanes qualify, stage the v4 core under `pilot` for owner 2FA approval, public qualification and immutable archival.
-The historical native controller defaults to `pilot` and accepts an explicit `latest` selection.
-For those historical releases, the npm channel is independent of GitHub classification.
-An already qualified RC can be npm's default while GitHub latest remains the prior stable security line.
+New staging selects npm `latest` unless the owner review explicitly selects `pilot`.
+The authenticated publication origin map records the selected channel at admission.
+On continuation, the original channel remains authoritative, including the historical pilot interpretation of records that omitted it.
+Npm and GitHub classify releases separately.
+A qualified RC on npm `latest` keeps the prior stable GitHub latest.
 
 Sign an annotated `vVERSION` tag at the landed release commit recorded by `promotion.releaseCommit`, or at the package-source commit for a fresh qualification, using the owner's local signing route.
 Do not rewrite a published tag.
@@ -110,7 +114,8 @@ The review binds repository, owner, acceptedAt, operationId, version, package so
 The delta is SHA-256 of native `git diff --binary --no-ext-diff --no-textconv SOURCE CONTROLLER` bytes.
 For promoted artifacts, use the authenticated landed release commit as SOURCE; its complete tree equals the original build tree, so the content delta is identical and does not depend on retaining a synthetic PR commit locally.
 It permits a reviewed controller correction without relabelling original packages.
-The record includes `channel` and `guards` with the exact selected label and default for the core, plus the GitHub latest release ID or explicit null.
+The record binds `guards` with the exact selected label and default for the core, plus the GitHub latest release ID or explicit null.
+If `channel` is omitted in a new review, the selected label and default refer to the same npm `latest` preimage.
 An absent label is an approved preimage, not an inference from a failed read.
 
 Its `decisions` records semver, security, WASM rights and retention under `semver`, `security`, `wasmRights` and `retention`.
@@ -208,13 +213,12 @@ Use the signed source and original provider receipts for their continuation.
 
 ### Inspect a staged tarball before approval
 
-Apply this procedure independently to `win32-x64`, `linux-x64` and then `core`, for the reviewed `pilot` or `latest` channel.
-Keep the owner-signed source tag before staging and the existing public verification of both native packages before core staging.
-When both native stages are available, complete their byte checks before approving either; approve Windows, then Linux.
-The core stage receives the same independent check after the public-native gate admits its staging.
+For {{release.version}}, apply this procedure to the single `core` stage on `latest`.
+For a historical native release, verify `win32-x64` and `linux-x64` before either approval, approve Windows then Linux, and verify the core privately once the public-native gate admits it.
+An explicit pilot review uses its recorded `pilot` channel.
 
 1. Obtain `release-manifest.json` from the original successful `release-qualification.yml` run and attempt named in the authenticated owner review.
-   Take the approved `manifestSha256`, version and channel from that review, not from a new manifest or a latest-run search.
+   Take the approved `manifestSha256` and version from that review and the effective channel from the authenticated publication origin map.
    Compare the SHA-256 of the original manifest's exact bytes with `manifestSha256` before trusting its entries; the local command below enforces this comparison again.
    Select exactly one `archives[]` entry by member `name` and retain its full `package`, `version`, `sha256` and `integrity`.
 
@@ -225,11 +229,13 @@ The core stage receives the same independent check after the public-native gate 
    A package/version search, the latest run and npm's upload acknowledgement do not establish the bytes under review.
 
 3. In the owner's authenticated npm session, inspect that exact private stage on the official registry.
-   The PowerShell examples use `$stageId` from the journal and `$channel` from the owner review; preserve a separate set of inputs and evidence for each member.
+   Use `$stageId` from the journal and `$channel` from the authenticated origin map.
+   The example is the {{release.version}} core.
+   Retain each member's exact evidence when continuing a historical release.
 
    ```powershell
    $stageId = "ORIGINAL_JOURNAL_STAGE_ID"
-   $channel = "pilot" # Use latest only when the owner review selects latest.
+   $channel = "latest"
    npm stage view $stageId --json --registry=https://registry.npmjs.org/
    if ($LASTEXITCODE -ne 0) { throw "Stop: stage inspection failed" }
    ```
@@ -245,7 +251,8 @@ The core stage receives the same independent check after the public-native gate 
    if ($LASTEXITCODE -ne 0) { throw "Stop: stage download failed" }
    ```
 
-4. Run the local checker on the actual downloaded `.tgz`, without unpacking, repacking or substituting the producer's local archive.
+4. For historical native or explicit pilot staging, run the local checker on the actual downloaded `.tgz`.
+   For core-only `latest`, the inspection command in the next step already runs this check on the downloaded file.
    Replace the paths and approved manifest SHA-256 below, and choose the matching member name; keep `$stageId` and `$channel` from the inspection above.
    The checker reuses `verifyArchiveBytes` and exits nonzero unless both SHA-256 and SHA-512 SRI match the uniquely selected member of the digest-authenticated manifest.
    It checks local bytes; the owner authenticates the run, journal and npm stage fields in the preceding steps.
@@ -253,20 +260,40 @@ The core stage receives the same independent check after the public-native gate 
    ```powershell
    node "C:/path/to/markdown-quality/scripts/verify-staged-tarball.js" `
      "C:/approved/evidence/release-manifest.json" "APPROVED_MANIFEST_SHA256" `
-     "win32-x64" $stageId $channel "./ACTUAL_DOWNLOADED_FILENAME.tgz" `
+     "core" $stageId $channel "./ACTUAL_DOWNLOADED_FILENAME.tgz" `
      > "./staged-tarball-check.json"
    if ($LASTEXITCODE -ne 0) { throw "Stop: do not approve this stage" }
    ```
 
-5. Only after the identity, channel and byte checks succeed may the owner run this separate interactive 2FA command for the same checked stage ID.
-   Complete both native checks before either native approval when both stages are available, preserving each checked ID; repeat the procedure for the later core stage.
+5. For a core-only `latest` release, capture the private pending inventory and live public preimage before approval.
+   Use `npm stage list @hadden-industries/markdown-quality --json --registry=https://registry.npmjs.org/` and the `stageInventory` shape described above.
+   Save it as `private-stage-inventory.json`, then run the read-only local inspector with the original producing stage artifact and the downloaded file.
+   The receipt binds the stage's exact ID, version, original journal and review, the downloaded bytes, the prior npm labels and the previous GitHub latest.
+
+   ```powershell
+   node "C:/path/to/markdown-quality/scripts/latest-stage-approval.js" `
+     "C:/approved/evidence/release" "C:/approved/evidence/original-stage" `
+     "APPROVED_MANIFEST_SHA256" "APPROVED_ORIGINS_SHA256" $stageId `
+     "./ACTUAL_DOWNLOADED_FILENAME.tgz" "./private-stage-inventory.json" > "./stage-core-approval.json"
+   if ($LASTEXITCODE -ne 0) { throw "Stage approval refused" }
+   (Get-FileHash -Algorithm SHA256 -LiteralPath "./stage-core-approval.json").Hash.ToLowerInvariant()
+   ```
+
+   The private check requires the prior default to still be visible.
+   The new core can only be verified anonymously after the owner approves it.
+   After the inspection succeeds, use this separate interactive 2FA command for the exact checked ID.
 
    ```powershell
    npm stage approve $stageId --registry=https://registry.npmjs.org/
    ```
 
 For a missing, ambiguous, unreadable or mismatched stage, a wrong channel or any digest mismatch, stop before approval and use the original stage's owner rejection and [reconciliation procedure](#interruption-partial-recovery-and-retained-proof).
-Keep the stage ID, original run/attempt identities, manifest binding and expected/observed digests, including `staged-tarball-check.json`, in the existing release evidence; mark unavailable observations explicitly and exclude credentials and OTPs.
+Keep the stage ID, original run and attempt, manifest binding and expected and observed digests in the applicable inspection receipt.
+Mark unavailable observations explicitly and exclude credentials and OTPs.
+After approving a core-only `latest` stage, pass the exact `stage-core-approval.json` bytes and digest to `release-registry.yml` as `stage-approval-json` and `stage-approval-sha256`.
+The owner dispatch authenticates the private observation, and independent public readback verifies that only the reviewed core's `latest` label moved.
+Preserve the original receipt through recovery and archival.
+A later dispatch does not relabel an already attempted release.
 Never automatically restage or approve a request.
 Private npm credentials and interactive approval remain outside Actions.
 The upload-time local archive and npm JSON receipt checks in `stage-release-package.js` remain separate from this owner-side comparison of downloaded bytes.
@@ -298,7 +325,8 @@ The original writer conclusion and request journals remain the basis for any lat
 
 The archival workflow's new decision route is read-only.
 The protected legacy-decisions job accepts only schema-1 records from a mutable draft.
-Current schema-2 decisions come from authenticated owner dispatch or readback of an already immutable release.
+Current core-only schema-3 decisions come from authenticated owner dispatch.
+Retained native schema-2 decisions also support readback from an immutable historical release.
 New indexed archives keep packages, corresponding source, rights/notices and essential identity records standalone.
 An indexed ZIP binds every other logical path, size and SHA-256, including real empty stderr.
 Bounded native packing/extraction rejects duplicate, missing, extra, oversized, linked or traversing members.

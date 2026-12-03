@@ -15,7 +15,7 @@ on:
         required: true
         type: string
       review-json:
-        description: Exact versioned owner review JSON; pilot is the default channel
+        description: Exact versioned owner review JSON; new releases default to latest
         required: true
         type: string
       phase:

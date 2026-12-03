@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Offline shape fixtures bind actual archive/source bytes without claiming live qualification. */
 import { pairedReleaseFixture } from "./paired-release-fixture.js";
+import {
+  captureLatestStageApproval,
+  latestStageEvidenceNames,
+} from "../scripts/latest-stage-approval.js";
+import { admitLatestOwnerApproval } from "../scripts/release-continuation.js";
+import { releasePackages } from "../scripts/release-identity.js";
+import { stageReleaseArchive } from "../scripts/stage-release-package.js";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -226,7 +233,130 @@ function installedFixture(layout, context) {
   return readInstalledLayoutEvidence(layout, context);
 }
 
-export function offlineCorePayload(t, { retainProducerInputs = false } = {}) {
+function latestStageFixture({
+  scratch,
+  input,
+  manifest,
+  origins,
+  review,
+  manifestSha,
+  originsSha,
+}) {
+  const prior = "3.0.4";
+  const [core] = manifest.archives;
+  const [origin] = origins.records;
+  const previous = join(scratch, "original-latest-stage");
+  const journalDirectory = join(previous, "staging-journal");
+  const archive = join(input, core.filename);
+  const reviewBytes = readFileSync(join(input, "release-review.json"));
+  mkdirSync(join(previous, "frozen-release"), { recursive: true });
+  mkdirSync(join(previous, "provider"));
+  for (const name of ["release-manifest.json", "publication-origins.json"])
+    writeFileSync(
+      join(previous, "frozen-release", name),
+      readFileSync(join(input, name)),
+    );
+  writeFileSync(join(previous, "provider/release-review.json"), reviewBytes);
+  const calls = [];
+  const result = stageReleaseArchive({
+    archive: core,
+    path: archive,
+    journalDirectory,
+    origin,
+    decision: origins.decision,
+    command(args) {
+      calls.push(args);
+      return JSON.stringify({
+        [core.package]: {
+          name: core.package,
+          version: core.version,
+          integrity: core.integrity,
+          stageId: "1fa9e50b-aabb-4fab-9dcc-21e0e0e91ab6",
+        },
+      });
+    },
+  });
+  const journal = readFileSync(join(journalDirectory, "core.jsonl"));
+  const observedAt = Date.parse(review.acceptedAt) + 60_000;
+  const stage = {
+    id: result.stageId,
+    packageName: core.package,
+    version: core.version,
+    tag: "latest",
+    status: "pending",
+    createdAt: new Date(observedAt - 2000).toISOString(),
+  };
+  const responseBytes = JSON.stringify([stage]);
+  const inventory = join(scratch, "private-stage-inventory.json");
+  writeFileSync(
+    inventory,
+    json({
+      checkedAt: new Date(observedAt - 1000).toISOString(),
+      command: "npm stage list --json --registry=https://registry.npmjs.org/",
+      packages: {
+        [core.package]: { responseBytes, sha256: hash(responseBytes) },
+      },
+    }),
+  );
+  const before = {
+    observedAt: new Date(observedAt).toISOString(),
+    npm: Object.fromEntries(
+      releasePackages.map((name) => [name, { latest: prior, pilot: "3.0.2" }]),
+    ),
+    githubLatest: review.guards.githubLatest,
+  };
+  const download = join(scratch, "independently-downloaded-stage.tgz");
+  writeFileSync(download, readFileSync(archive));
+  const args = [
+    input,
+    previous,
+    manifestSha,
+    originsSha,
+    result.stageId,
+    download,
+    inventory,
+  ];
+  const approval = captureLatestStageApproval(args, { observe: () => before });
+  const context = { manifestSha256: manifestSha, origins };
+  const approvalBytes = json(approval);
+  const env = {
+    GITHUB_ACTOR: "maksymshostak",
+    GITHUB_TRIGGERING_ACTOR: "maksymshostak",
+    STAGE_APPROVAL_JSON: approvalBytes.toString("utf8"),
+    STAGE_APPROVAL_SHA: hash(approvalBytes),
+  };
+  const authority = { release: manifest, context, reviewBytes, journal, env };
+  const after = {
+    ...before,
+    observedAt: new Date(observedAt + 60_000).toISOString(),
+    npm: {
+      ...before.npm,
+      [core.package]: { ...before.npm[core.package], latest: core.version },
+    },
+  };
+  // The disposable provider models the owner's interactive approval. Staging
+  // leaves the public aliases at the preimage and cannot admit qualification.
+  assert.throws(
+    () => admitLatestOwnerApproval(authority, () => before),
+    /exactly the reviewed npm latest/u,
+  );
+  const originals = admitLatestOwnerApproval(authority, () => after);
+  return {
+    calls,
+    args,
+    before,
+    after,
+    authority,
+    originals,
+    approval,
+    journal,
+  };
+}
+
+export function offlineCorePayload(
+  t,
+  { retainProducerInputs = false, channel = "pilot", omitChannel = false } = {},
+) {
   const pythonVersion = native(repositoryPython(root), ["--version"])
     .trim()
     .replace(/^Python /u, "");
@@ -613,9 +743,9 @@ export function offlineCorePayload(t, { retainProducerInputs = false } = {}) {
     controller: source,
     controllerDeltaSha256: hash(Buffer.alloc(0)),
     candidate: { run: "10", attempt: "1" },
-    channel: "pilot",
+    ...(omitChannel ? {} : { channel }),
     guards: {
-      selectedLabels: { [core.package]: null },
+      selectedLabels: { [core.package]: channel === "latest" ? "3.0.4" : null },
       defaults: { [core.package]: "3.0.4" },
       githubLatest: 99,
     },
@@ -679,7 +809,20 @@ export function offlineCorePayload(t, { retainProducerInputs = false } = {}) {
     reviewSha256,
     publicQualificationRun: "11",
     publicQualificationAttempt: "1",
-    immutabilityObservation: {},
+    immutabilityObservation: {
+      repository: "https://github.com/" + repository,
+      endpoint:
+        "https://api.github.com/repos/" + repository + "/immutable-releases",
+      checkedAt: new Date().toISOString(),
+      candidate: { version, source, manifestSha256 },
+      responseBytes: '{"enabled":true}',
+      sha256: hash('{"enabled":true}'),
+    },
+    stageInventory: {
+      checkedAt: new Date().toISOString(),
+      command: "npm stage list --json --registry=https://registry.npmjs.org/",
+      packages: { [core.package]: { responseBytes: "[]", sha256: hash("[]") } },
+    },
   });
   const origin = {
     package: core.package,
@@ -689,23 +832,26 @@ export function offlineCorePayload(t, { retainProducerInputs = false } = {}) {
     state: "planned",
     reviewSha256,
   };
-  const decision = {
-    channel: "pilot",
-    operationId: approval.operationId,
-    reviewSha256,
-  };
-  const originsSha256 = put("publication-origins.json", {
+  const decision = { channel, operationId: approval.operationId, reviewSha256 };
+  const origins = {
+    schemaVersion: 2,
     version,
     artifactSource: source,
     manifestSha: manifestSha256,
     candidateRun: "10",
+    controlSource: source,
+    run: "12",
+    attempt: "1",
+    recovery: null,
+    decision,
     records: [origin],
-  });
+  };
+  const originsSha256 = put("publication-origins.json", origins);
   const qualified = {
     schemaVersion: 3,
     version,
     source,
-    channel: "pilot",
+    channel,
     decision,
     manifestSha256,
     wasm,
@@ -719,18 +865,35 @@ export function offlineCorePayload(t, { retainProducerInputs = false } = {}) {
     evidence,
     materials: {},
   };
-  const journal = Buffer.from(
-    JSON.stringify({
-      state: "attempted",
-      package: core.package,
-      version,
-      sha256: core.sha256,
-      integrity: core.integrity,
-      tag: "pilot",
-      origin,
-      decision,
-    }) + "\n",
-  );
+  const latest =
+    channel === "latest"
+      ? latestStageFixture({
+          scratch,
+          input,
+          manifest,
+          origins,
+          review: approval,
+          manifestSha: manifestSha256,
+          originsSha: originsSha256,
+        })
+      : undefined;
+  if (latest)
+    for (const [kind, name] of Object.entries(latestStageEvidenceNames))
+      evidence[name] = put(name, latest.originals[kind]);
+  const journal =
+    latest?.journal ??
+    Buffer.from(
+      JSON.stringify({
+        state: "attempted",
+        package: core.package,
+        version,
+        sha256: core.sha256,
+        integrity: core.integrity,
+        tag: channel,
+        origin,
+        decision,
+      }) + "\n",
+    );
   evidence["stage-core.jsonl"] = put("stage-core.jsonl", journal);
   evidence["stage-core-reconciliation.json"] = put(
     "stage-core-reconciliation.json",
@@ -762,5 +925,6 @@ export function offlineCorePayload(t, { retainProducerInputs = false } = {}) {
     completeDistribution,
     coreBom,
     evidence,
+    ...(latest ? { latest } : {}),
   };
 }

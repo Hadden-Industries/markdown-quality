@@ -15,9 +15,9 @@ import { publicationContext } from "./publication-context.js";
 import { preparePublicationEnvironment } from "./prepare-publication-environment.js";
 import { createHash } from "node:crypto";
 import {
-  releaseChannel,
   releaseContract,
   releaseStageChannel,
+  verifyRecordedReleaseChannel,
   releaseVersion,
 } from "./release-coordinates.js";
 import { verifyReleaseAcceptance } from "./release-acceptance.js";
@@ -34,7 +34,11 @@ export function stageReleaseArchive({
   decision,
   command = producerNpmCommand,
 }) {
-  const tag = releaseStageChannel(archive.version, channel);
+  const tag = releaseStageChannel(
+    archive.version,
+    channel === undefined ? decision?.channel : channel,
+  );
+  if (decision) verifyRecordedReleaseChannel(tag, decision.channel);
   verifyArchiveBytes(releaseBytes(path, 20_000_000), archive);
   const { members } = releaseContract(archive.version);
   assert.ok(Object.hasOwn(members, archive.name));
@@ -135,7 +139,16 @@ export function preflightStageHistory(
     {
       env: { ...env, OPERATION_SHA: env.REVIEW_SHA },
       checkpoint: env.HISTORY_CHECKPOINT,
-      stageContinuation: { release, map, review },
+      stageContinuation: {
+        release,
+        map,
+        review: {
+          ...review,
+          channel: map.decision
+            ? verifyRecordedReleaseChannel(review.channel, map.decision.channel)
+            : releaseStageChannel(release.version, review.channel),
+        },
+      },
       ...options,
     },
   );

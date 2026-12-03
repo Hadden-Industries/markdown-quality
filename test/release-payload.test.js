@@ -12,6 +12,11 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { native } from "../scripts/commands.js";
 import {
+  captureLatestStageApproval,
+  latestStageEvidenceNames,
+} from "../scripts/latest-stage-approval.js";
+import { admitLatestOwnerApproval } from "../scripts/release-continuation.js";
+import {
   hash,
   releaseNames,
   verifyBundle,
@@ -474,5 +479,142 @@ test(
     assert.throws(() => verifyPayloads(qualified, logical, sourceArchive), {
       code: "ENOENT",
     });
+  },
+);
+
+test(
+  "latest stage evidence reopens original private bytes and refuses wrong owners or changed labels",
+  { skip: missingCorePayload },
+  (t) => {
+    const { latest, sourceArchive, bundle, qualified, core } =
+      offlineCorePayload(t, { channel: "latest" });
+    verifyBundle(qualified, bundle, sourceArchive);
+    const retained = JSON.parse(
+      readFileSync(join(bundle, "release-evidence-manifest.json")),
+    ).payloads;
+    for (const name of Object.values(latestStageEvidenceNames))
+      assert.ok(
+        retained.some((entry) => entry.name === name),
+        name,
+      );
+
+    const unrelated = Object.keys(latest.after.npm).find(
+      (name) => name !== core.package,
+    );
+    for (const [change, refusal] of [
+      [
+        (state) => {
+          state.npm[core.package].latest = "3.0.4";
+        },
+        /exactly the reviewed npm latest/u,
+      ],
+      [
+        (state) => {
+          state.npm[core.package].pilot = "4.0.0";
+        },
+        /exactly the reviewed npm latest/u,
+      ],
+      [
+        (state) => {
+          state.npm[unrelated].pilot = "4.0.0";
+        },
+        /exactly the reviewed npm latest/u,
+      ],
+      [
+        (state) => {
+          state.githubLatest++;
+        },
+        /GitHub latest changed/u,
+      ],
+      [
+        (state) => {
+          state.observedAt = "2020-01-01T00:00:00Z";
+        },
+        /predates the private stage/u,
+      ],
+    ]) {
+      const after = structuredClone(latest.after);
+      change(after);
+      assert.throws(
+        () => admitLatestOwnerApproval(latest.authority, () => after),
+        refusal,
+      );
+    }
+    const unapproved = {
+      ...latest.authority,
+      env: { ...latest.authority.env, GITHUB_TRIGGERING_ACTOR: "other-owner" },
+    };
+    assert.throws(
+      () => admitLatestOwnerApproval(unapproved, () => latest.after),
+      /Only the owner/u,
+    );
+    const digestDrift = {
+      ...latest.authority,
+      env: { ...latest.authority.env, STAGE_APPROVAL_SHA: "0".repeat(64) },
+    };
+    assert.throws(
+      () => admitLatestOwnerApproval(digestDrift, () => latest.after),
+      /dispatch bytes changed/u,
+    );
+
+    const args = [...latest.args];
+    args[4] = "dbbc0e2d-8554-48b9-a5b9-5be54d700fea";
+    assert.throws(() =>
+      captureLatestStageApproval(args, { observe: () => latest.before }),
+    );
+    args[4] = latest.args[4];
+    const previous = args[1];
+    const journalPath = join(previous, "staging-journal/core.jsonl");
+    const [originalRequest] = latest.journal
+      .toString("utf8")
+      .trim()
+      .split("\n");
+    const unknownJournal = Buffer.from(originalRequest + "\n");
+    writeFileSync(journalPath, unknownJournal);
+    const receipt = captureLatestStageApproval(args, {
+      observe: () => latest.before,
+    });
+    const approvalBytes = json(receipt);
+    const orig = latest.authority.context.origins;
+    const context = {
+      manifestSha256: qualified.manifestSha256,
+      origins: {
+        ...orig,
+        records: [{ ...orig.records[0], state: "retained" }],
+        decision: { ...orig.decision, reviewSha256: "d".repeat(64) },
+      },
+    };
+    const recovery = {
+      ...latest.authority,
+      context,
+      journal: unknownJournal,
+      env: {
+        ...latest.authority.env,
+        STAGE_APPROVAL_JSON: approvalBytes.toString("utf8"),
+        STAGE_APPROVAL_SHA: hash(approvalBytes),
+      },
+    };
+    assert.deepEqual(
+      admitLatestOwnerApproval(recovery, () => latest.after).approval,
+      approvalBytes,
+    );
+    assert.throws(
+      () =>
+        admitLatestOwnerApproval(
+          { ...recovery, journal: latest.journal },
+          () => latest.after,
+        ),
+      /exact original staging journal/u,
+    );
+
+    const stagedBytes = readFileSync(args[5]);
+    stagedBytes[0] ^= 1;
+    writeFileSync(args[5], stagedBytes);
+    assert.throws(() =>
+      captureLatestStageApproval(args, {
+        observe: () =>
+          assert.fail("Byte mismatch should precede live provider reads"),
+      }),
+    );
   },
 );
