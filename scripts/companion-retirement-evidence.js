@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { native } from "./commands.js";
-import { join } from "node:path";
+import { join, posix, win32 } from "node:path";
 import { hash, releaseBytes } from "./release-bytes.js";
 import {
   corePackage,
@@ -198,6 +198,20 @@ function legacyDependencyLocation(packages, location, name) {
   return Object.hasOwn(packages, root) ? root : undefined;
 }
 
+function legacyEdges(declaration) {
+  const edges = new Map();
+  for (const name of Object.keys(declaration.peerDependencies ?? {}))
+    edges.set(
+      name,
+      declaration.peerDependenciesMeta?.[name]?.optional === true,
+    );
+  for (const name of Object.keys(declaration.dependencies ?? {}))
+    edges.set(name, false);
+  for (const name of Object.keys(declaration.optionalDependencies ?? {}))
+    edges.set(name, true);
+  return edges;
+}
+
 function legacyLockedPackages(lock, platform, expected) {
   const packages = lock.packages;
   const core = "node_modules/" + corePackage;
@@ -230,15 +244,8 @@ function legacyLockedPackages(lock, platform, expected) {
       "https://registry.npmjs.org",
     );
     visited.set(location, declared);
-    for (const name of Object.keys({
-      ...declared.dependencies,
-      ...declared.peerDependencies,
-    })) {
-      if (
-        Object.hasOwn(declared.optionalDependencies ?? {}, name) ||
-        declared.peerDependenciesMeta?.[name]?.optional === true
-      )
-        continue;
+    for (const [name, optional] of legacyEdges(declared)) {
+      if (optional) continue;
       const target = legacyDependencyLocation(packages, location, name);
       assert.ok(
         target,
@@ -248,6 +255,173 @@ function legacyLockedPackages(lock, platform, expected) {
     }
   }
   return visited;
+}
+
+function matchesLegacyHost(rule, value) {
+  const items = Array.isArray(rule) ? rule : rule ? [rule] : [];
+  return (
+    !items.includes("!" + value) &&
+    (items.every((item) => item.startsWith("!")) ||
+      items.includes("any") ||
+      items.includes(value))
+  );
+}
+
+function verifyLegacyObservedGraph(result, lock, required, platform) {
+  assert.deepEqual(result.graphArgv, ["ls", "--all", "--json"]);
+  assert.equal(result.graphExitCode, 0, "The native npm ls command failed");
+  const packages = lock.packages;
+  const graph = result.graph;
+  const active = nativeReleasePackages[platform];
+  const foreign = Object.values(nativeReleasePackages).find(
+    (name) => name !== active,
+  );
+  const [os, arch] = platform.split("-");
+  const references = new Set(),
+    expanded = new Set();
+  const pending = [{ node: graph, location: "" }];
+  while (pending.length) {
+    const { node, location } = pending.pop();
+    assert.ok(node && typeof node === "object" && !Array.isArray(node));
+    assert.deepEqual(
+      node.problems ?? [],
+      [],
+      "The native npm ls reported dependency problems",
+    );
+    for (const key of ["extraneous", "invalid", "missing", "error"])
+      assert.ok(
+        node[key] === undefined || node[key] === false,
+        `The native npm ls reported ${key}: ${location || "root"}`,
+      );
+    if (location) {
+      const declared = packages[location];
+      assert.equal(
+        node.version,
+        declared.version,
+        `The native npm ls version differs from the lock: ${location}`,
+      );
+      references.add(location);
+      // npm 11 expands a physical location once and can emit a version-only
+      // reference elsewhere, including back edges in peer dependency cycles.
+      if (node.resolved === undefined) {
+        assert.deepEqual(
+          Object.keys(node),
+          ["version"],
+          `Unrecognized deduplicated npm ls entry: ${location}`,
+        );
+        continue;
+      }
+      assert.equal(
+        node.resolved,
+        declared.resolved,
+        `The native npm ls source differs from the lock: ${location}`,
+      );
+      assert.ok(
+        !expanded.has(location),
+        `The native npm ls expanded the same locked location twice: ${location}`,
+      );
+      expanded.add(location);
+    }
+    const declaredEdges = legacyEdges(packages[location]);
+    const observedEdges = node.dependencies ?? {};
+    for (const [name, optional] of declaredEdges)
+      if (!optional || name === active)
+        assert.ok(
+          Object.hasOwn(observedEdges, name),
+          `The native npm ls is missing a locked dependency: ${location || "root"} → ${name}`,
+        );
+    for (const [name, child] of Object.entries(observedEdges)) {
+      assert.ok(
+        declaredEdges.has(name),
+        `The native npm ls reported an unexpected dependency: ${location || "root"} → ${name}`,
+      );
+      if (name === foreign) {
+        assert.deepEqual(child, {}, "Foreign native companion is installed");
+        continue;
+      }
+      if (
+        declaredEdges.get(name) &&
+        name !== active &&
+        child &&
+        Object.keys(child).length === 0
+      ) {
+        assert.deepEqual(child, {}, "Invalid optional npm ls placeholder");
+        continue;
+      }
+      const target = legacyDependencyLocation(packages, location, name);
+      assert.ok(
+        target,
+        `The native npm ls dependency has no locked location: ${name}`,
+      );
+      const resolution = packages[target];
+      assert.ok(
+        !resolution.link &&
+          matchesLegacyHost(resolution.os, os) &&
+          matchesLegacyHost(resolution.cpu, arch),
+        `The native npm ls installed an incompatible locked dependency: ${target}`,
+      );
+      pending.push({ node: child, location: target });
+    }
+  }
+  for (const location of new Set([...required.keys(), ...references]))
+    assert.ok(
+      expanded.has(location),
+      `The native npm ls did not prove the full locked location: ${location}`,
+    );
+  return [...expanded].sort();
+}
+
+function legacyCacheIdentity(observation, hostPath) {
+  const { cachePath, directoryIdentity, cacheIdentitySha256 } = observation;
+  assert.equal(typeof cachePath, "string");
+  assert.ok(
+    !/[\u0000-\u001f\u007f]/u.test(cachePath) &&
+      hostPath.isAbsolute(cachePath) &&
+      hostPath.resolve(cachePath) === cachePath &&
+      (hostPath === posix || hostPath.parse(cachePath).root.length > 1),
+    "Capture the absolute resolved native npm cache path",
+  );
+  assert.match(directoryIdentity, /^\d+:[1-9]\d*:\d+$/u);
+  assert.equal(
+    hash(directoryIdentity),
+    cacheIdentitySha256,
+    "The native npm cache identity digest differs",
+  );
+  return hostPath === win32 ? cachePath.toLowerCase() : cachePath;
+}
+
+function verifyLegacyInstallCommand(argv, cachePath, offline) {
+  assert.equal(argv[0], "ci");
+  const args = argv.slice(1);
+  const flags = args.filter(
+    (arg) => arg === "--cache" || arg.startsWith("--cache="),
+  );
+  assert.equal(
+    flags.length,
+    1,
+    "Each native npm ci must explicitly select one cache",
+  );
+  const index = args.indexOf(flags[0]);
+  const separated = flags[0] === "--cache";
+  const effective = separated
+    ? args[index + 1]
+    : flags[0].slice("--cache=".length);
+  assert.equal(
+    effective,
+    cachePath,
+    "The native npm ci selected a different cache than its preimage",
+  );
+  args.splice(index, separated ? 2 : 1);
+  assert.deepEqual(
+    args.sort(),
+    [
+      "--engine-strict",
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund",
+      ...(offline ? ["--offline"] : []),
+    ].sort(),
+  );
 }
 
 export function verifyLegacyInstallOriginals(
@@ -286,9 +460,11 @@ export function verifyLegacyInstallOriginals(
     "check.json",
     "consumer-lock.json",
     "format.json",
+    "fresh-cache-after.json",
     "fresh-cache.json",
     "fresh-install.json",
     "fresh-lock.json",
+    "offline-cache-after.json",
     "offline-cache.json",
     "offline-install.json",
     "offline-lock.json",
@@ -353,91 +529,85 @@ export function verifyLegacyInstallOriginals(
   assert.equal(metadata.version, legacy.version);
   const required = legacyLockedPackages(lock, platform, metadata);
   const cacheIdentities = new Set();
+  const cachePaths = new Set();
+  const hostPath = platform === "win32-x64" ? win32 : posix;
+  let freshGraph;
   for (const [mode, offline] of [
     ["fresh", false],
     ["offline", true],
   ]) {
-    const cacheName = `${mode}-cache.json`;
-    const cache = get(cacheName);
-    assert.match(cache.cacheIdentitySha256, sha256);
+    const beforeName = `${mode}-cache.json`;
+    const afterName = `${mode}-cache-after.json`;
+    const before = get(beforeName),
+      after = get(afterName);
+    const path = legacyCacheIdentity(before, hostPath);
+    legacyCacheIdentity(after, hostPath);
+    assert.equal(
+      after.directoryIdentity,
+      before.directoryIdentity,
+      "The native npm cache directory changed during installation",
+    );
+    assert.equal(
+      after.cachePath,
+      before.cachePath,
+      "The native npm cache path changed during installation",
+    );
     assert.ok(
-      !cacheIdentities.has(cache.cacheIdentitySha256),
+      !cacheIdentities.has(before.cacheIdentitySha256) && !cachePaths.has(path),
       "Fresh and offline installs need separate caches",
     );
-    cacheIdentities.add(cache.cacheIdentitySha256);
-    const paths = new Set(cache.archiveUrls);
-    assert.equal(paths.size, cache.archiveUrls.length);
+    cacheIdentities.add(before.cacheIdentitySha256);
+    cachePaths.add(path);
+    const initial = new Set(before.archiveUrls),
+      final = new Set(after.archiveUrls);
+    assert.equal(initial.size, before.archiveUrls.length);
+    assert.equal(final.size, after.archiveUrls.length);
     if (!offline)
       assert.equal(
-        paths.size,
+        initial.size,
         0,
         "Fresh install cache must initially be empty",
       );
-    else
-      for (const dependency of required.values())
-        assert.ok(
-          paths.has(dependency.resolved),
-          `Missing primed offline archive: ${dependency.resolved}`,
-        );
     const result = get(`${mode}-install.json`);
     assert.equal(result.exitCode, 0);
     assert.equal(result.offline, offline);
     assert.equal(result.lifecycleScripts, "disabled");
     assert.equal(result.lockSha256, lockSha256);
-    assert.equal(result.cachePreimageSha256, receipt.originals[cacheName]);
+    assert.equal(result.cachePreimageSha256, receipt.originals[beforeName]);
+    assert.equal(result.cachePostimageSha256, receipt.originals[afterName]);
+    assert.notEqual(result.cachePreimageSha256, result.cachePostimageSha256);
+    const started = observedTime(result.startedAt),
+      completed = observedTime(result.completedAt);
     assert.ok(
-      observedTime(cache.capturedAt) <= observedTime(result.startedAt),
+      observedTime(before.capturedAt) <= started,
       "Capture the cache preimage before the install",
     );
+    assert.ok(started <= completed, "Invalid native install timing");
     assert.ok(
-      observedTime(result.startedAt) <= observedTime(result.completedAt),
-      "Invalid native install timing",
+      completed <= observedTime(after.capturedAt),
+      "Capture the final cache state after the install",
     );
-    assert.equal(result.argv[0], "ci");
-    assert.deepEqual(
-      result.argv.slice(1).sort(),
-      [
-        "--engine-strict",
-        "--ignore-scripts",
-        "--no-audit",
-        "--no-fund",
-        ...(offline ? ["--offline"] : []),
-      ].sort(),
-    );
-    assert.deepEqual(Object.keys(result.graph.dependencies), [corePackage]);
-    const core = result.graph.dependencies[corePackage];
-    assert.equal(core.version, legacy.version);
-    const foreign = Object.entries(nativeReleasePackages).find(
-      ([role]) => role !== platform,
-    )[1];
-    const observed = [result.graph.dependencies];
-    while (observed.length) {
-      for (const [name, node] of Object.entries(observed.pop())) {
-        if (name === foreign)
-          assert.deepEqual(node, {}, "Foreign native companion is installed");
-        if (node.dependencies) observed.push(node.dependencies);
-      }
-    }
-    for (const name of Object.keys(metadata.dependencies)) {
-      const location = legacyDependencyLocation(
-        lock.packages,
-        "node_modules/" + corePackage,
-        name,
-      );
-      assert.equal(
-        core.dependencies[name].version,
-        required.get(location).version,
-      );
-    }
-    for (const [role, name] of Object.entries(nativeReleasePackages))
-      if (role === platform)
-        assert.equal(core.dependencies[name].version, legacy.version);
-      else if (Object.hasOwn(core.dependencies, name))
-        assert.deepEqual(
-          core.dependencies[name],
-          {},
-          "Foreign native companion is installed",
+    verifyLegacyInstallCommand(result.argv, before.cachePath, offline);
+    const graph = verifyLegacyObservedGraph(result, lock, required, platform);
+    for (const location of graph) {
+      const dependency = lock.packages[location];
+      if (offline)
+        assert.ok(
+          initial.has(dependency.resolved),
+          `Missing primed offline archive: ${dependency.resolved}`,
         );
+      assert.ok(
+        final.has(dependency.resolved),
+        `Missing installed archive from the selected cache: ${dependency.resolved}`,
+      );
+    }
+    if (offline)
+      assert.deepEqual(
+        graph,
+        freshGraph,
+        "Fresh and offline installs resolve different native npm locations",
+      );
+    else freshGraph = graph;
   }
   assert.equal(receipt.document, "fused.md");
   for (const [name, command, status, writes] of [
@@ -570,6 +740,22 @@ export function verifyRetirementEvidence(
     operations: ["direct", "promote"],
     writers,
   });
+  if (stableOperation.original.operation === "direct") {
+    const message =
+      "Direct stable release differs from the original latest staging decision";
+    assert.equal(review.channel, "latest", message);
+    assert.equal(acceptance.channel, review.channel, message);
+    assert.equal(acceptance.operationId, review.operationId, message);
+    assert.deepEqual(
+      stable.decision,
+      {
+        channel: review.channel,
+        reviewSha256: acceptance.reviewSha256,
+        operationId: review.operationId,
+      },
+      message,
+    );
+  }
   const restoreOperation = readProtectedCompletion({
     bytes: get("legacy-restore-completion.json").bytes,
     qualified: legacy,

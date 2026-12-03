@@ -7,14 +7,16 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import test from "node:test";
 import { archiveDigests, hash } from "../scripts/release-bytes.js";
+import { directoryIdentity } from "../src/private-directory.js";
 import { createEffectJournal } from "../scripts/release-effects.js";
 import { verifyPublicRegistryArchives } from "../scripts/github-release.js";
 import { verifyTagMetadata } from "../scripts/verify-release-tag.js";
@@ -185,6 +187,7 @@ function completion(version, admission, operationName) {
   );
   const releaseId = version === stableVersion ? 91 : 90;
   const stable = version === stableVersion;
+  const direct = operationName === "direct";
   const companions = Object.values(nativeReleasePackages);
   const operation = {
     schemaVersion: stable ? 2 : 1,
@@ -197,7 +200,7 @@ function completion(version, admission, operationName) {
     source: qualified.source,
     manifestSha256: qualified.manifestSha256,
     qualificationSha256: admission.pin,
-    scope: { npm: Object.keys(targets), github: true },
+    scope: { npm: direct ? [] : Object.keys(targets), github: true },
     ...(stable ? {} : { noops: companions }),
     priorGithubLatest: stable ? 90 : 91,
     priorPrerelease: stable,
@@ -209,7 +212,7 @@ function completion(version, admission, operationName) {
     targetIntegrities,
     targets,
     priors: {
-      [corePackage]: stable ? legacyVersion : stableVersion,
+      [corePackage]: stable && !direct ? legacyVersion : stableVersion,
       ...(stable
         ? {}
         : Object.fromEntries(companions.map((name) => [name, legacyVersion]))),
@@ -430,6 +433,16 @@ function fixture(t, changes = {}) {
     if (approvalPins) proof[name] = pin;
     return { value, pin, body };
   };
+  put(
+    "legacy-result.schema.json",
+    Buffer.from(legacyOriginals.schema, "utf8"),
+    false,
+  );
+  put(
+    "legacy-core-package.json",
+    Buffer.from(legacyOriginals.metadata, "utf8"),
+    false,
+  );
   const packuments = Object.fromEntries(
     Object.entries(history.packages).map(([name, item]) => [
       name,
@@ -576,77 +589,122 @@ function fixture(t, changes = {}) {
     Object.entries(nativeReleasePackages).map(([platform, companion]) => {
       const lockBytes = Buffer.from(legacyOriginals.lock, "utf8");
       const lock = JSON.parse(lockBytes);
-      const core = lock.packages["node_modules/" + corePackage];
       const prefix = "legacy-restore-" + platform + "-";
       const add = (name, value) => [name, put(prefix + name, value, false).pin];
       const actualLockSha256 = hash(lockBytes);
-      const cache = (offline) => ({
-        cacheIdentitySha256: hash(
-          `${platform}:${offline ? "replay" : "fresh"}`,
+      const activeWindows = platform === "win32-x64";
+      const captureCache = (name) => {
+        const path = realpathSync(
+          mkdtempSync(join(directory, `${name} cache `)),
+        );
+        const identity = directoryIdentity(path);
+        return {
+          cachePath: activeWindows ? path : `/tmp/rehearsal/${basename(path)}`,
+          directoryIdentity: identity,
+          cacheIdentitySha256: hash(identity),
+        };
+      };
+      const freshCache = captureCache("fresh");
+      const offlineCache =
+        activeWindows && changes.sameCache
+          ? freshCache
+          : captureCache("offline");
+      const archiveUrls = [
+        ...new Set(
+          Object.values(lock.packages).flatMap(({ resolved }) =>
+            resolved ? [resolved] : [],
+          ),
         ),
-        capturedAt: "2026-12-03T08:30:00Z",
-        archiveUrls: offline
-          ? [
-              ...new Set(
-                Object.values(lock.packages).flatMap(({ resolved }) =>
-                  resolved ? [resolved] : [],
-                ),
-              ),
-            ]
-          : [],
+      ];
+      const snapshot = (identity, capturedAt, urls) => ({
+        ...identity,
+        capturedAt,
+        archiveUrls: urls,
       });
-      const fresh = add("fresh-cache.json", cache(false));
+      const before = "2026-12-03T08:30:00Z";
+      const after = "2026-12-03T08:33:00Z";
+      const fresh = add("fresh-cache.json", snapshot(freshCache, before, []));
+      const freshAfter = add(
+        "fresh-cache-after.json",
+        snapshot(
+          activeWindows && changes.replacedCache
+            ? { ...offlineCache, cachePath: freshCache.cachePath }
+            : freshCache,
+          after,
+          archiveUrls,
+        ),
+      );
       const replay = add(
         "offline-cache.json",
-        changes.emptyOfflineCache && platform === "win32-x64"
-          ? { ...cache(true), archiveUrls: [] }
-          : cache(true),
+        snapshot(
+          offlineCache,
+          before,
+          activeWindows && changes.emptyOfflineCache ? [] : archiveUrls,
+        ),
+      );
+      const replayAfter = add(
+        "offline-cache-after.json",
+        snapshot(offlineCache, after, archiveUrls),
       );
       const foreign = Object.values(nativeReleasePackages).find(
         (name) => name !== companion,
       );
-      const observe = (offline, cachePreimageSha256) => ({
-        exitCode: 0,
-        offline,
-        lifecycleScripts: "disabled",
-        lockSha256: actualLockSha256,
-        cachePreimageSha256,
-        startedAt: "2026-12-03T08:31:00Z",
-        completedAt: "2026-12-03T08:32:00Z",
-        argv: [
-          "ci",
-          "--engine-strict",
-          "--ignore-scripts",
-          "--no-audit",
-          "--no-fund",
-          ...(offline ? ["--offline"] : []),
-        ],
-        graph: {
-          dependencies: {
-            [corePackage]: {
-              version: legacyVersion,
-              dependencies: {
-                ...Object.fromEntries(
-                  Object.keys(core.dependencies).map((name) => [
-                    name,
-                    {
-                      version: (
-                        lock.packages[
-                          `node_modules/${corePackage}/node_modules/${name}`
-                        ] ?? lock.packages[`node_modules/${name}`]
-                      ).version,
-                    },
-                  ]),
-                ),
-                [companion]: { version: legacyVersion },
-                [foreign]: changes.foreignCompanion
-                  ? { version: legacyVersion }
-                  : {},
-              },
-            },
-          },
-        },
-      });
+      const observe = (offline, preimage, postimage) => {
+        const graph = JSON.parse(legacyOriginals.graph);
+        const core = graph.dependencies[corePackage];
+        const node = lock.packages[`node_modules/${companion}`];
+        core.dependencies[companion] = {
+          version: node.version,
+          resolved: node.resolved,
+          overridden: false,
+        };
+        core.dependencies[foreign] = changes.foreignCompanion
+          ? { version: legacyVersion }
+          : {};
+        const eslint = core.dependencies.eslint;
+        if (changes.truncatedGraph) delete eslint.dependencies;
+        if (changes.invalidGraph)
+          eslint.dependencies["@eslint/core"].invalid = "fixture";
+        if (changes.alteredGraph)
+          eslint.dependencies["@eslint/core"].version = "99.0.0";
+        if (changes.graphProblems)
+          graph.problems = ["fixture npm ls dependency error"];
+        const cachePath = offline
+          ? offlineCache.cachePath
+          : freshCache.cachePath;
+        return {
+          exitCode: 0,
+          offline,
+          lifecycleScripts: "disabled",
+          lockSha256: actualLockSha256,
+          cachePreimageSha256: preimage,
+          cachePostimageSha256: postimage,
+          startedAt: "2026-12-03T08:31:00Z",
+          completedAt: "2026-12-03T08:32:00Z",
+          argv: [
+            "ci",
+            "--engine-strict",
+            "--ignore-scripts",
+            "--no-audit",
+            "--no-fund",
+            ...(offline ? ["--offline"] : []),
+            ...(activeWindows && changes.defaultCache
+              ? []
+              : [
+                  "--cache",
+                  activeWindows && changes.swappedCache
+                    ? offlineCache.cachePath
+                    : cachePath,
+                ]),
+            ...(activeWindows && changes.ambiguousCache
+              ? ["--cache=" + offlineCache.cachePath]
+              : []),
+          ],
+          graphArgv: ["ls", "--all", "--json"],
+          graphExitCode: changes.graphFailed ? 1 : 0,
+          graph,
+        };
+      };
       const result = (name) => {
         const raw = Buffer.from(legacyOriginals.results[name], "utf8");
         if (!changes.fakeLegacyReport || platform !== "win32-x64") return raw;
@@ -684,9 +742,11 @@ function fixture(t, changes = {}) {
             : lockBytes,
         ),
         fresh,
+        freshAfter,
         replay,
-        add("fresh-install.json", observe(false, fresh[1])),
-        add("offline-install.json", observe(true, replay[1])),
+        replayAfter,
+        add("fresh-install.json", observe(false, fresh[1], freshAfter[1])),
+        add("offline-install.json", observe(true, replay[1], replayAfter[1])),
         add("check.json", result("check")),
         add("format.json", result("format")),
         add("recheck.json", result("recheck")),
@@ -773,9 +833,13 @@ function fixture(t, changes = {}) {
     version: stableVersion,
     source: versionCommit[stableVersion],
     manifestSha256: manifest.pin,
-    channel: "pilot",
+    channel: changes.initialDirect
+      ? (changes.directReviewChannel ?? "latest")
+      : "pilot",
     guards: {
-      selectedLabels: { [corePackage]: null },
+      selectedLabels: {
+        [corePackage]: changes.initialDirect ? legacyVersion : null,
+      },
       defaults: { [corePackage]: legacyVersion },
       githubLatest: 90,
     },
@@ -841,14 +905,26 @@ function fixture(t, changes = {}) {
     phase: "acceptance",
     decisions: {},
     reviewSha256: review.pin,
-    publicQualificationRun: "63",
+    publicQualificationRun: changes.initialDirect ? "62" : "63",
     publicQualificationAttempt: "1",
     immutabilityObservation: {},
   });
-  const stable = put(
-    "stable-qualification.json",
-    qualification(stableVersion, manifest.pin, review.pin, acceptance.pin),
+  const qualifiedStable = qualification(
+    stableVersion,
+    manifest.pin,
+    review.pin,
+    acceptance.pin,
   );
+  if (changes.initialDirect)
+    Object.assign(qualifiedStable, {
+      channel: "latest",
+      decision: {
+        channel: "latest",
+        reviewSha256: changes.wrongDirectReviewPin ? witness : review.pin,
+        operationId: review.value.operationId,
+      },
+    });
+  const stable = put("stable-qualification.json", qualifiedStable);
   const stableArchive = {
     releaseId: 91,
     immutable: true,
@@ -870,7 +946,11 @@ function fixture(t, changes = {}) {
   };
   addProtectedCompletion(
     directory,
-    completion(stableVersion, stable, "promote"),
+    completion(
+      stableVersion,
+      stable,
+      changes.initialDirect ? "direct" : "promote",
+    ),
     stableArchive,
     "stable-completion.json",
     put,
@@ -1313,6 +1393,29 @@ test("restore uses the actual old result schema, lock preimage, separate caches 
   }
 });
 
+test("legacy recovery binds the selected npm cache and the full observed npm ls closure", async (t) => {
+  const good = fixture(t);
+  const result = await executeCompanionRetirement(good.args);
+  assert.equal(result.targetCount, 24);
+  assert.equal(result.archiveCount, 36);
+  for (const [changes, reason] of [
+    [{ defaultCache: true }, /explicitly select one cache/u],
+    [{ ambiguousCache: true }, /explicitly select one cache/u],
+    [{ swappedCache: true }, /selected a different cache/u],
+    [{ sameCache: true }, /separate caches/u],
+    [{ replacedCache: true }, /cache directory changed/u],
+    [{ truncatedGraph: true }, /missing a locked dependency/u],
+    [{ alteredGraph: true }, /npm ls version differs from the lock/u],
+    [{ invalidGraph: true }, /npm ls reported invalid/u],
+    [{ graphProblems: true }, /npm ls reported dependency problems/u],
+    [{ graphFailed: true }, /native npm ls command failed/u],
+  ]) {
+    const f = fixture(t, changes);
+    await assert.rejects(executeCompanionRetirement(f.args), reason);
+    assert.deepEqual(f.calls, []);
+  }
+});
+
 function manualArgs(f) {
   return {
     input: f.args.plan,
@@ -1391,6 +1494,50 @@ test("the completed restore and current npm move do not authorize retirement bef
   assert.deepEqual(f.writes, []);
 });
 
+test("direct latest staging needs no pilot alias before the protected restore and re-promotion", async (t) => {
+  const valid = fixture(t, { initialDirect: true });
+  assert.equal(valid.state[corePackage].distTags.latest, stableVersion);
+  assert.notEqual(valid.state[corePackage].distTags.pilot, stableVersion);
+  const completion = JSON.parse(
+    readFileSync(join(valid.evidenceDirectory, "stable-completion.json")),
+  );
+  assert.equal(completion.operation.operation, "direct");
+  assert.deepEqual(completion.operation.scope, { npm: [], github: true });
+  const snapshot = (f) =>
+    manualSnapshot(f, "after-repromotion", "2026-12-03T12:00:00Z");
+  const now = () => new Date("2026-12-03T12:00:01Z");
+  const admitted = await reconcileManualRetirement({
+    ...manualArgs(valid),
+    ...snapshot(valid),
+    now,
+  });
+  assert.equal(admitted.state, "ready-for-owner-request");
+  assert.equal(
+    admitted.stablePublicReadback.repromotionOperation,
+    "repromote-qualified-core",
+  );
+  assert.deepEqual(valid.writes, []);
+
+  for (const [changes, refusal] of [
+    [{ missingRepromotion: true }, /both stable completions/u],
+    [{ wrongDirectReviewPin: true }, /original latest staging decision/u],
+    [{ directReviewChannel: "pilot" }, /original latest staging decision/u],
+  ]) {
+    const denied = fixture(t, { initialDirect: true, ...changes });
+    const input = manualArgs(denied);
+    await assert.rejects(
+      reconcileManualRetirement({
+        ...input,
+        ...snapshot(denied),
+        now,
+      }),
+      refusal,
+    );
+    assert.ok(!existsSync(input.directory));
+    assert.deepEqual(denied.writes, []);
+  }
+});
+
 test("a manual intent only reconciles from a later authenticated snapshot", async (t) => {
   const f = fixture(t);
   const args = manualArgs(f);
@@ -1456,189 +1603,203 @@ test("a manual intent only reconciles from a later authenticated snapshot", asyn
   assert.deepEqual(f.calls, []);
 });
 
-test("a definitive authenticated refusal permits a new monitored manual attempt, and stale snapshots never authorize one", async (t) => {
-  const f = fixture(t);
-  const args = manualArgs(f);
-  const now = (second) => () => new Date(`2026-12-03T12:00:${second}Z`);
-  const initial = manualSnapshot(f, "initial", "2026-12-03T12:00:00Z");
-  await assert.rejects(
-    async () =>
-      await reconcileManualRetirement({
-        ...args,
-        ...initial,
-        now: () => new Date("2026-12-03T12:20:00Z"),
-      }),
-    /fresh registry snapshot/u,
-  );
-  assert.ok(!existsSync(args.directory));
-  const ready = await reconcileManualRetirement({
-    ...args,
-    ...initial,
-    now: now("01"),
-  });
-  const target = ready.target;
-  const unchanged = manualSnapshot(
-    f,
-    "unchanged-after-refusal",
-    "2026-12-03T12:00:03Z",
-  );
-  function refusalFor(
-    code,
-    { method = "PUT", earlier = "", withEndpoint = false, log = true } = {},
-  ) {
-    const uri = `https://registry.npmjs.org/${target.package.replaceAll("/", "%2f")}`;
-    const response = bytes({
-      error: {
-        code,
-        summary: withEndpoint
-          ? `401 Unauthorized - PUT ${uri}`
-          : "Unable to authenticate, your authentication token seems to be invalid.",
-      },
-    }).toString("utf8");
-    const httpLog = `npm http fetch GET 200 ${uri}?write=true 25ms (cache miss)\n${earlier.replaceAll("{url}", uri)}npm http fetch ${method} 401 ${uri} 9ms\n`;
-    const refusalBytes = bytes({
-      schemaVersion: 1,
-      owner: "maksymshostak",
-      approvalSha256: args.approvalSha256,
-      intentSha256: ready.intentSha256,
-      planSha256: hash(bytes(args.input)),
-      package: target.package,
-      version: target.version,
-      message,
-      observedAt: "2026-12-03T12:00:02Z",
-      response,
-      responseSha256: hash(response),
-      ...(log ? { httpLog, httpLogSha256: hash(httpLog) } : {}),
+for (const terminalCode of ["EOTP", "E401"])
+  test(`a definitive ${terminalCode} refusal permits a new monitored manual attempt, and stale snapshots never authorize one`, async (t) => {
+    const f = fixture(t);
+    const args = manualArgs(f);
+    const now = (second) => () => new Date(`2026-12-03T12:00:${second}Z`);
+    const initial = manualSnapshot(f, "initial", "2026-12-03T12:00:00Z");
+    await assert.rejects(
+      async () =>
+        await reconcileManualRetirement({
+          ...args,
+          ...initial,
+          now: () => new Date("2026-12-03T12:20:00Z"),
+        }),
+      /fresh registry snapshot/u,
+    );
+    assert.ok(!existsSync(args.directory));
+    const ready = await reconcileManualRetirement({
+      ...args,
+      ...initial,
+      now: now("01"),
     });
-    return { refusalBytes, refusalSha256: hash(refusalBytes) };
-  }
-  const pending = { ...args, ...unchanged, intentSha256: ready.intentSha256 };
-  await assert.rejects(
-    async () =>
-      await reconcileManualRetirement({ ...pending, ...refusalFor("E503") }),
-    /definitive npm authentication refusal/u,
-  );
-  await assert.rejects(
-    () =>
-      reconcileManualRetirement({
-        ...pending,
-        ...refusalFor("E401", { method: "GET" }),
-      }),
-    /one authenticated native request/u,
-  );
-  await assert.rejects(() =>
-    reconcileManualRetirement({
-      ...pending,
-      ...refusalFor("E401", { withEndpoint: true, log: false }),
-    }),
-  );
-  for (const code of ["E401", "EOTP"])
+    const target = ready.target;
+    const unchanged = manualSnapshot(
+      f,
+      "unchanged-after-refusal",
+      "2026-12-03T12:00:03Z",
+    );
+    function refusalFor(
+      code,
+      { method = "PUT", earlier = "", withEndpoint = false, log = true } = {},
+    ) {
+      const uri = `https://registry.npmjs.org/${target.package.replaceAll("/", "%2f")}`;
+      const response = bytes({
+        error: {
+          code,
+          summary: withEndpoint
+            ? `401 Unauthorized - PUT ${uri}`
+            : "Unable to authenticate, your authentication token seems to be invalid.",
+        },
+      }).toString("utf8");
+      const httpLog = `npm http fetch GET 200 ${uri}?write=true 25ms (cache miss)\n${earlier.replaceAll("{url}", uri)}npm http fetch ${method} 401 ${uri} 9ms\n`;
+      const refusalBytes = bytes({
+        schemaVersion: 1,
+        owner: "maksymshostak",
+        approvalSha256: args.approvalSha256,
+        intentSha256: ready.intentSha256,
+        planSha256: hash(bytes(args.input)),
+        package: target.package,
+        version: target.version,
+        message,
+        observedAt: "2026-12-03T12:00:02Z",
+        response,
+        responseSha256: hash(response),
+        ...(log ? { httpLog, httpLogSha256: hash(httpLog) } : {}),
+      });
+      return { refusalBytes, refusalSha256: hash(refusalBytes) };
+    }
+    const pending = { ...args, ...unchanged, intentSha256: ready.intentSha256 };
+    await assert.rejects(
+      async () =>
+        await reconcileManualRetirement({ ...pending, ...refusalFor("E503") }),
+      /definitive npm authentication refusal/u,
+    );
     await assert.rejects(
       () =>
         reconcileManualRetirement({
           ...pending,
-          ...refusalFor(code, {
-            withEndpoint: true,
-            earlier:
-              "npm http fetch PUT {url} attempt 1 failed with ETIMEDOUT\n",
-          }),
+          ...refusalFor("E401", { method: "GET" }),
         }),
-      /ambiguous transport attempt|one authenticated native request/u,
+      /one authenticated native request/u,
     );
-  await assert.rejects(
-    () =>
+    await assert.rejects(() =>
       reconcileManualRetirement({
         ...pending,
-        ...refusalFor("EOTP", {
-          earlier: "npm http fetch PUT 401 {url} 1ms attempt #2\n",
-        }),
+        ...refusalFor("E401", { withEndpoint: true, log: false }),
       }),
-    /ambiguous transport attempt/u,
-  );
-  assert.equal((await reconcileManualRetirement(pending)).state, "unresolved");
-  assert.deepEqual(f.calls, []);
-  assert.equal(
-    (
-      await reconcileManualRetirement({
-        ...pending,
-        ...refusalFor("E401", { withEndpoint: true }),
-      })
-    ).state,
-    "refused",
-  );
-  await assert.rejects(
-    async () =>
-      await reconcileManualRetirement({ ...args, ...initial, now: now("04") }),
-    /last settlement observation/u,
-  );
-  const retry = await reconcileManualRetirement({
-    ...args,
-    ...unchanged,
-    now: now("04"),
+    );
+    for (const code of ["E401", "EOTP"])
+      await assert.rejects(
+        () =>
+          reconcileManualRetirement({
+            ...pending,
+            ...refusalFor(code, {
+              withEndpoint: true,
+              earlier:
+                "npm http fetch PUT {url} attempt 1 failed with ETIMEDOUT\n",
+            }),
+          }),
+        /ambiguous transport attempt|one authenticated native request/u,
+      );
+    await assert.rejects(
+      () =>
+        reconcileManualRetirement({
+          ...pending,
+          ...refusalFor("EOTP", {
+            earlier: "npm http fetch PUT 401 {url} 1ms attempt #2\n",
+          }),
+        }),
+      /ambiguous transport attempt/u,
+    );
+    assert.equal(
+      (await reconcileManualRetirement(pending)).state,
+      "unresolved",
+    );
+    assert.deepEqual(f.calls, []);
+    assert.equal(
+      (
+        await reconcileManualRetirement({
+          ...pending,
+          ...refusalFor("E401", { withEndpoint: true }),
+        })
+      ).state,
+      "refused",
+    );
+    await assert.rejects(
+      async () =>
+        await reconcileManualRetirement({
+          ...args,
+          ...initial,
+          now: now("04"),
+        }),
+      /last settlement observation/u,
+    );
+    const retry = await reconcileManualRetirement({
+      ...args,
+      ...unchanged,
+      now: now("04"),
+    });
+    assert.equal(retry.state, "ready-for-owner-request");
+    assert.deepEqual(retry.target, target);
+    assert.notEqual(retry.intentSha256, ready.intentSha256);
+    assert.equal(
+      (await reconcileManualRetirement({ ...args, ...unchanged })).state,
+      "reconciliation-required",
+    );
+    const finalResponse = bytes({
+      error: {
+        code: terminalCode,
+        summary:
+          terminalCode === "EOTP"
+            ? "This operation requires a one-time password from your authenticator."
+            : "Unable to authenticate, your authentication token seems to be invalid.",
+      },
+    }).toString("utf8");
+    const uri = `https://registry.npmjs.org/${target.package.replaceAll("/", "%2f")}`;
+    const otp = JSON.parse(refusalFor("EOTP").refusalBytes);
+    otp.intentSha256 = retry.intentSha256;
+    otp.observedAt = "2026-12-03T12:00:05Z";
+    otp.response = finalResponse;
+    otp.responseSha256 = hash(finalResponse);
+    otp.httpLog = `npm http fetch PUT 401 ${uri} 2ms\nnpm http fetch PUT 401 ${uri} 3ms\n`;
+    otp.httpLogSha256 = hash(otp.httpLog);
+    const otpBytes = bytes(otp);
+    const afterOtp = manualSnapshot(f, "otp-refused", "2026-12-03T12:00:06Z");
+    assert.equal(
+      (
+        await reconcileManualRetirement({
+          ...args,
+          ...afterOtp,
+          intentSha256: retry.intentSha256,
+          refusalBytes: otpBytes,
+          refusalSha256: hash(otpBytes),
+        })
+      ).state,
+      "refused",
+    );
+    const final = await reconcileManualRetirement({
+      ...args,
+      ...afterOtp,
+      now: now("07"),
+    });
+    assert.equal(final.state, "ready-for-owner-request");
+    assert.deepEqual(final.target, retry.target);
+    f.state[target.package].versions[target.version].deprecation = message;
+    const complete = manualSnapshot(
+      f,
+      "retry-observed",
+      "2026-12-03T12:00:08Z",
+    );
+    assert.equal(
+      (
+        await reconcileManualRetirement({
+          ...args,
+          ...complete,
+          intentSha256: final.intentSha256,
+        })
+      ).state,
+      "reconciled",
+    );
+    const next = await reconcileManualRetirement({
+      ...args,
+      ...complete,
+      now: now("09"),
+    });
+    assert.deepEqual(next.target, f.args.plan.targets[1]);
+    assert.deepEqual(f.calls, []);
   });
-  assert.equal(retry.state, "ready-for-owner-request");
-  assert.deepEqual(retry.target, target);
-  assert.notEqual(retry.intentSha256, ready.intentSha256);
-  assert.equal(
-    (await reconcileManualRetirement({ ...args, ...unchanged })).state,
-    "reconciliation-required",
-  );
-  const finalResponse = bytes({
-    error: {
-      code: "EOTP",
-      summary:
-        "This operation requires a one-time password from your authenticator.",
-    },
-  }).toString("utf8");
-  const uri = `https://registry.npmjs.org/${target.package.replaceAll("/", "%2f")}`;
-  const otp = JSON.parse(refusalFor("EOTP").refusalBytes);
-  otp.intentSha256 = retry.intentSha256;
-  otp.observedAt = "2026-12-03T12:00:05Z";
-  otp.response = finalResponse;
-  otp.responseSha256 = hash(finalResponse);
-  otp.httpLog = `npm http fetch PUT 401 ${uri} 2ms\nnpm http fetch PUT 401 ${uri} 3ms\n`;
-  otp.httpLogSha256 = hash(otp.httpLog);
-  const otpBytes = bytes(otp);
-  const afterOtp = manualSnapshot(f, "otp-refused", "2026-12-03T12:00:06Z");
-  assert.equal(
-    (
-      await reconcileManualRetirement({
-        ...args,
-        ...afterOtp,
-        intentSha256: retry.intentSha256,
-        refusalBytes: otpBytes,
-        refusalSha256: hash(otpBytes),
-      })
-    ).state,
-    "refused",
-  );
-  const final = await reconcileManualRetirement({
-    ...args,
-    ...afterOtp,
-    now: now("07"),
-  });
-  assert.equal(final.state, "ready-for-owner-request");
-  assert.deepEqual(final.target, retry.target);
-  f.state[target.package].versions[target.version].deprecation = message;
-  const complete = manualSnapshot(f, "retry-observed", "2026-12-03T12:00:08Z");
-  assert.equal(
-    (
-      await reconcileManualRetirement({
-        ...args,
-        ...complete,
-        intentSha256: final.intentSha256,
-      })
-    ).state,
-    "reconciled",
-  );
-  const next = await reconcileManualRetirement({
-    ...args,
-    ...complete,
-    now: now("09"),
-  });
-  assert.deepEqual(next.target, f.args.plan.targets[1]);
-  assert.deepEqual(f.calls, []);
-});
 
 test("manual completion requires a separately retained actual-byte snapshot", async (t) => {
   const f = fixture(t);

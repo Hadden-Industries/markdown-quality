@@ -554,6 +554,34 @@ test("release downloads have artifact-read permission and both graphs retain Win
   assert.ok(!observation.steps.some((step) => step.with?.["node-version"]));
 });
 
+test("core-only qualification repeats the Windows-specific rehearsal witness only on the Windows reference lane", () => {
+  const { producer, qualification } = workflow("qualification").jobs;
+  const selector =
+    "ConsumerRehearsalTest.test_timeout_keeps_partial_streams_and_terminates_nested_command";
+  const steps = qualification.steps.filter((step) =>
+    step.run?.includes(selector),
+  );
+  assert.equal(steps.length, 1);
+  assert.equal(
+    steps[0].run,
+    `python -I -B test/rehearse-markdown-consumer.py ${selector}`,
+  );
+  assert.equal(
+    steps[0].if,
+    "needs.producer.outputs.release-family == 'core-only' && startsWith(matrix.os, 'windows') && matrix.node == needs.producer.outputs.reference",
+  );
+  assert.equal(steps[0]["timeout-minutes"], 1);
+  assert.ok(!producer.steps.some((step) => step.run?.includes(selector)));
+  assert.ok(
+    qualificationTestPartitions().producer.includes(
+      "test/rehearse-markdown-consumer.test.js",
+    ),
+  );
+  assert.ok(
+    !testFiles(true).includes("test/rehearse-markdown-consumer.test.js"),
+  );
+});
+
 test("normal qualification carries one installed archive and lock through every matrix lane", () => {
   const { producer, qualification } = workflow("qualification").jobs;
   assert.match(

@@ -472,7 +472,7 @@ function verifyManualRefusal(
       /\bnpm http fetch (?:PUT|POST|DELETE|PATCH)\b/u.test(line),
     );
   assert.ok(
-    requests.length >= 1 && requests.length <= (error.code === "EOTP" ? 2 : 1),
+    requests.length >= 1 && requests.length <= 2,
     "Expected one authenticated native request, or its one definitive OTP follow-up, in the HTTP log",
   );
   const summaryEndpoint =

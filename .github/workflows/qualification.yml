@@ -169,6 +169,10 @@ jobs:
         env:
           MARKDOWN_QUALITY_CONSUMER_NPM: ${{ runner.temp }}/consumer-npm/node_modules/npm/bin/npm-cli.js
         run: node scripts/verify.js --runtime
+      - name: Verify Windows Job Object rehearsal cleanup
+        if: needs.producer.outputs.release-family == 'core-only' && startsWith(matrix.os, 'windows') && matrix.node == needs.producer.outputs.reference
+        timeout-minutes: 1
+        run: python -I -B test/rehearse-markdown-consumer.py ConsumerRehearsalTest.test_timeout_keeps_partial_streams_and_terminates_nested_command
       - name: Exercise installed packages and the strict Git SDK/bin in both layouts
         if: needs.producer.outputs.release-family == 'core-only'
         env:

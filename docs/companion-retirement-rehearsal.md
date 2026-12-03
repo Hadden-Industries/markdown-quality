@@ -51,11 +51,17 @@ Use the `legacy-restore-PLATFORM-` prefix on the actual files beside the platfor
 - `consumer-lock.json` is the independent original lock before either install.
   Retain the package locks after fresh install and offline replay as `fresh-lock.json` and `offline-lock.json`.
   Both must match the independent lock byte-for-byte, including its root and complete locked runtime dependency graph.
-- `fresh-cache.json` and `offline-cache.json` record `cacheIdentitySha256`, `capturedAt`, and the actual `archiveUrls` before each install.
+- `fresh-cache.json` and `offline-cache.json` record the original `cachePath`, `directoryIdentity`, `cacheIdentitySha256`, `capturedAt`, and observed `archiveUrls` before each install.
   Use an empty cache for fresh installation and a separate, fully primed cache for offline replay.
-- In `fresh-install.json` and `offline-install.json`, retain `argv`, `startedAt`, `completedAt`, `cachePreimageSha256`, `lockSha256`, `exitCode`, `offline`, and `lifecycleScripts` with value `disabled`.
-  Use `npm ci --engine-strict --ignore-scripts --no-audit --no-fund` and add `--offline` for the replay.
-  Include the original `npm ls --all --json` object as `graph` to identify the installed core and host companion.
+  Record the same fields after each run in `fresh-cache-after.json` and `offline-cache-after.json`.
+  Use the absolute resolved cache path.
+  Observe its `directoryIdentity` with `src/private-directory.js` and record the SHA-256 of that identity string as `cacheIdentitySha256`.
+  Each run must keep the same physical cache from preimage to postimage.
+- In `fresh-install.json` and `offline-install.json`, retain the actual `argv`, `startedAt`, `completedAt`, `cachePreimageSha256`, `cachePostimageSha256`, `lockSha256`, `exitCode`, `offline`, and `lifecycleScripts` with value `disabled`.
+  Use `npm ci --engine-strict --ignore-scripts --no-audit --no-fund --cache "$CachePath"` and add `--offline` for the replay.
+  The command's explicit `--cache` value must match the captured path for that run.
+  Include the original `npm ls --all --json` object as `graph` and record its arguments and exit code as `graphArgv` and `graphExitCode`.
+  Both installed graphs must account for the complete locked locations without npm dependency problems.
 - Under the `linux-x64` prefix, copy the exact `/etc/os-release` bytes to `os-release`.
   Record the original `uname -m` output in `machine-architecture.txt` on the admitted Ubuntu 26.04 x86-64 host.
 - `check.json`, `format.json` and `recheck.json` retain the original Markdown Quality 3.0.4 JSON reports for the same document.
@@ -115,7 +121,7 @@ Retain the original npm JSON text in `response` and bind it with `responseSha256
 Always supply the complete `httpLog` and `httpLogSha256`, even when the JSON response includes the method and URL.
 Keep npm's interactive owner two-factor flow available when recording the terminal output.
 The full log must show only a definitive status 401 for the exact package PUT.
-An `EOTP` settlement can include the one immediate two-factor follow-up when both exact PUT responses are 401.
+An `EOTP` or `E401` settlement can include the one immediate two-factor follow-up when both exact PUT responses are 401.
 Transport retries, an incomplete trace, or an earlier write without a definitive response leave the intention unresolved.
 
 ```powershell
