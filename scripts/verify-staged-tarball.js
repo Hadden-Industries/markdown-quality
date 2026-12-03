@@ -2,10 +2,7 @@
 /** Compare an owner's downloaded stage bytes; never contact npm or approve a stage. */
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import {
-  releaseContract,
-  verifyReleaseManifestMembership,
-} from "./release-coordinates.js";
+import { verifyReleaseManifestMembership } from "./release-coordinates.js";
 import {
   archiveDigests,
   hash,
@@ -57,9 +54,11 @@ export function checkStagedTarball(
       "Qualification manifest SHA-256 mismatch",
     );
     const manifest = JSON.parse(manifestBytes.toString("utf8"));
-    const contract = releaseContract(manifest.version);
-    if (contract.kind === "core-only")
-      verifyReleaseManifestMembership(manifest, manifest.version);
+    const contract = verifyReleaseManifestMembership(
+      manifest,
+      manifest.version,
+      { allowUnversionedNative: true },
+    );
     assert.ok(Object.hasOwn(contract.members, member));
     const entries = manifest.archives.filter(
       (archive) => archive.name === member,

@@ -176,7 +176,16 @@ test("one producer owns packing and both ordinary and release qualification use 
     release.jobs.fresh.uses,
     "./.github/workflows/release-fresh-qualification.yml",
   );
-  assert.equal(release.jobs.fresh.if, "needs.resolve.outputs.reused != 'true'");
+  assert.deepEqual(release.jobs.fresh.needs, ["resolve", "wasm-verifiers"]);
+  assert.match(release.jobs.fresh.if, /needs\.resolve\.result == 'success'/u);
+  assert.match(
+    release.jobs.fresh.if,
+    /needs\.resolve\.outputs\.reused != 'true'/u,
+  );
+  assert.match(
+    release.jobs.fresh.if,
+    /needs\.resolve\.outputs\.release-family == 'native' \|\| needs\.wasm-verifiers\.result == 'success'/u,
+  );
   assert.ok(!Object.hasOwn(release.jobs, "candidate"));
   for (const key of ["security", "distribution"])
     assert.ok(
@@ -421,4 +430,55 @@ test("release downloads have artifact-read permission and both graphs retain Win
     ),
   );
   assert.ok(!observation.steps.some((step) => step.with?.["node-version"]));
+});
+
+test("normal qualification carries one installed archive and lock through every matrix lane", () => {
+  const { producer, qualification } = workflow("qualification").jobs;
+  assert.match(
+    producer.outputs["consumer-id"],
+    /steps\.consumer\.outputs\.artifact-id/u,
+  );
+  const downloads = qualification.steps.filter(
+    (step) => step.uses === "./.github/actions/download-evidence",
+  );
+  assert.ok(
+    downloads.some(
+      ({ with: value }) =>
+        value.path === "transported-release" &&
+        /archive-id/u.test(value["artifact-id"]),
+    ),
+  );
+  assert.ok(
+    downloads.some(
+      ({ with: value }) =>
+        value.path === "transported-consumer" &&
+        /consumer-id/u.test(value["artifact-id"]),
+    ),
+  );
+  const installed = qualification.steps.find((step) =>
+    /test\/packed-qualification\.test\.js/u.test(step.run ?? ""),
+  );
+  assert.match(installed.run, /test\/packaging\.test\.js/u);
+  assert.equal(
+    installed.env.MARKDOWN_QUALITY_FROZEN_ARCHIVES,
+    "transported-release",
+  );
+  assert.equal(
+    installed.env.MARKDOWN_QUALITY_FROZEN_CONSUMER,
+    "transported-consumer",
+  );
+  assert.equal(
+    installed.env.MARKDOWN_QUALITY_ACCEPTANCE_EVIDENCE,
+    "installed-evidence",
+  );
+  assert.doesNotMatch(installed.if, /reference/u);
+  const receipt = qualification.steps.find((step) => step.id === "receipt");
+  assert.equal(
+    receipt.env.CI_RELEASE_MANIFEST,
+    "transported-release/release-manifest.json",
+  );
+  assert.match(
+    receipt.env.CI_INSTALLED_EVIDENCE_ID,
+    /steps\.installed\.outputs\.artifact-id/u,
+  );
 });

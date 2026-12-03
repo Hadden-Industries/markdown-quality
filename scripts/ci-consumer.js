@@ -1,9 +1,72 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
+import Ajv from "ajv";
+import {
+  snapperEngineIdentityFor,
+  snapperEngineIdentitySchema,
+} from "../src/snapper-tool.js";
 import { nodeSupport } from "./node-matrix.js";
 import { createHash } from "node:crypto";
 import { supportsPython } from "./python-target.js";
-import { releaseContract } from "./release-coordinates.js";
+import {
+  releaseContract,
+  verifyReleaseManifestMembership,
+} from "./release-coordinates.js";
+import { validateInstalledLayoutEvidence } from "./installed-layout-contract.js";
+
+const validEngine = new Ajv({ strict: true }).compile(
+  snapperEngineIdentitySchema,
+);
+
+/** Serialize the exact LF envelope and property order shared across independent uploads and readers. */
+export function encodeConsumerLayoutReport(record, { version, source, node }) {
+  for (const field of ["schemaVersion", "candidate", "node"])
+    assert.ok(
+      !Object.hasOwn(record, field),
+      "Unexpected layout envelope field: " + field,
+    );
+  return Buffer.from(
+    JSON.stringify({
+      schemaVersion: releaseContract(version).consumerReportSchemaVersion,
+      candidate: source,
+      node: "v" + node,
+      ...record,
+    }) + "\n",
+  );
+}
+
+const archiveSummary = (archives) =>
+  archives
+    .map(({ package: name, sha256 }) => ({ package: name, sha256 }))
+    .sort((a, b) => a.package.localeCompare(b.package));
+
+/** Derive expected consumer identities from the authenticated producer manifest. */
+export function consumerReleaseIdentity(
+  manifest,
+  manifestSha256,
+  { admittedMembership = false } = {},
+) {
+  const contract = admittedMembership
+    ? releaseContract(manifest.version)
+    : verifyReleaseManifestMembership(manifest, manifest.version);
+  assert.match(manifestSha256, /^[a-f0-9]{64}$/u);
+  const source =
+    typeof manifest.source === "string"
+      ? manifest.source
+      : manifest.source.head;
+  assert.match(source, /^[a-f0-9]{40}$/u);
+  return {
+    version: manifest.version,
+    source,
+    manifestSha256,
+    archives: archiveSummary(manifest.archives),
+    core: manifest.archives.find(({ name }) => name === "core"),
+    ...(contract.kind === "core-only" && {
+      engine: snapperEngineIdentityFor(manifest.wasm),
+      toolManifestSha256: manifest.toolManifestSha256,
+    }),
+  };
+}
 
 /** Admission is independent of presentation and requires both actual installations. */
 export function validateConsumer(
@@ -14,14 +77,27 @@ export function validateConsumer(
     os,
     qualification = "transported candidate archives",
     policy = nodeSupport,
-    version = report.version,
-    engine,
+    release,
+    readLayout,
+    readInstallation,
+    lockSha256,
+    requireInstalled = false,
   },
 ) {
+  const { version, engine, toolManifestSha256 } = release;
   const contract = releaseContract(version);
   const wasm = contract.kind === "core-only";
-  assert.equal(report.version, version);
-  assert.equal(report.schemaVersion, wasm ? 2 : 1);
+  assert.equal(
+    release.source,
+    source,
+    "Consumer release identifies another source",
+  );
+  assert.equal(
+    report.version,
+    version,
+    "Consumer version differs from the transported manifest",
+  );
+  assert.equal(report.schemaVersion, contract.consumerReportSchemaVersion);
   assert.equal(report.passed, true);
   assert.equal(report.candidate, source);
   assert.equal(report.node, `v${node}`);
@@ -31,10 +107,15 @@ export function validateConsumer(
     report.platform,
     os.startsWith("windows") ? "win32-x64" : "linux-x64",
   );
-  assert.match(report.manifestSha256, /^[a-f0-9]{64}$/u);
+  assert.equal(
+    report.manifestSha256,
+    release.manifestSha256,
+    "Consumer manifest digest differs",
+  );
   assert.deepEqual(
-    report.archives.map((a) => a.package),
-    Object.values(contract.members),
+    archiveSummary(report.archives),
+    release.archives,
+    "Consumer archive summary differs from the transported manifest",
   );
   for (const archive of report.archives)
     assert.match(archive.sha256, /^[a-f0-9]{64}$/u);
@@ -61,14 +142,46 @@ export function validateConsumer(
     );
     assert.equal(layout.lifecycleScripts, "disabled");
     if (wasm) {
-      assert.deepEqual(Object.keys(layout.engine ?? {}).sort(), [
-        "glueSha256",
-        "toolManifestSha256",
-        "wasmSha256",
-      ]);
-      for (const digest of Object.values(layout.engine))
-        assert.match(digest, /^[a-f0-9]{64}$/u);
-      if (engine) assert.deepEqual(layout.engine, engine);
+      assert.ok(
+        validEngine(layout.engine),
+        "Missing or invalid observed layout engine",
+      );
+      assert.deepEqual(
+        layout.runtimeQualification?.engine,
+        layout.engine,
+        "Installed CLI and SDK engine reports differ",
+      );
+      assert.match(layout.toolManifestSha256, /^[a-f0-9]{64}$/u);
+      assert.ok(engine, "Expected trusted manifest engine identity");
+      assert.deepEqual(
+        layout.engine,
+        engine,
+        "Engine differs from the trusted release manifest",
+      );
+      assert.equal(
+        layout.toolManifestSha256,
+        toolManifestSha256,
+        "Layout tool manifest differs from the trusted release",
+      );
+      if (requireInstalled || layout.installedQualification) {
+        assert.ok(
+          layout.installedQualification,
+          "Missing installed package and Git SDK/bin proof",
+        );
+        validateInstalledLayoutEvidence(layout.installedQualification, {
+          layout: layout.layout,
+          platform: layout.platform,
+          node,
+          release,
+          lockSha256,
+        });
+        if (readInstallation)
+          assert.deepEqual(
+            layout.installedQualification,
+            readInstallation(layout.layout),
+            "Installed observations differ from their admitted originals",
+          );
+      }
     }
     assert.match(layout.lockSha256, /^[a-f0-9]{64}$/u);
     assert.ok(layout.runtimeQualification);
@@ -78,21 +191,17 @@ export function validateConsumer(
     );
     assert.match(layout.evidence.sha256, /^[a-f0-9]{64}$/u);
     const { evidence, ...record } = layout;
+    const bytes = encodeConsumerLayoutReport(record, { version, source, node });
     assert.equal(
-      createHash("sha256")
-        .update(
-          // json-identity-contract: bytes; owner: qualify-public-registry layout writer; reason: Reconstruct the exact LF wire envelope whose separate file was hashed before upload, retaining its recorded key order.
-          JSON.stringify({
-            schemaVersion: wasm ? 2 : 1,
-            candidate: source,
-            node: `v${node}`,
-            ...record,
-          }) + "\n",
-        )
-        .digest("hex"),
+      createHash("sha256").update(bytes).digest("hex"),
       evidence.sha256,
       "Layout evidence does not bind its own attributed result",
     );
+    if (readLayout)
+      assert.ok(
+        readLayout(evidence.filename).equals(bytes),
+        "Layout original differs from its admitted receipt",
+      );
   }
   if (
     node === policy.reference &&

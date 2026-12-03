@@ -2,6 +2,7 @@
 /** Admit explicit owner decisions about the exact release; never infer them from passing CI. */
 import { repository as releaseRepository } from "./release-identity.js";
 import assert from "node:assert/strict";
+import { verifyWasmReleaseReadiness } from "./wasm-release-readiness.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,7 +10,7 @@ import { hash, releaseBytes } from "./release-bytes.js";
 import { native } from "./commands.js";
 import {
   releaseChannel,
-  releasePackages,
+  releaseContract,
   releaseVersion,
 } from "./release-coordinates.js";
 
@@ -129,8 +130,11 @@ export function verifyReleaseAcceptance(
     "Owner decision digest differs from the explicit dispatch input",
   );
   const record = JSON.parse(bytes);
+  const contract = releaseContract(release.version);
+  const wasm = contract.kind === "core-only";
+  const packages = Object.values(contract.members);
   assert.ok(
-    [1, 2].includes(record.schemaVersion),
+    (wasm ? [3] : [1, 2]).includes(record.schemaVersion),
     "Unsupported owner decision format",
   );
   assert.equal(
@@ -142,7 +146,7 @@ export function verifyReleaseAcceptance(
   assert.equal(record.manifestSha256, manifestSha);
   assert.equal(record.owner, "maksymshostak");
   assert.ok(Number.isFinite(Date.parse(record.acceptedAt)));
-  const current = record.schemaVersion === 2;
+  const current = record.schemaVersion !== 1;
   assert.ok(
     (current
       ? ["review", "acceptance"]
@@ -161,7 +165,7 @@ export function verifyReleaseAcceptance(
     for (const key of ["selectedLabels", "defaults"]) {
       assert.deepEqual(
         Object.keys(record.guards[key]).sort(),
-        [...releasePackages].sort(),
+        [...packages].sort(),
       );
       for (const value of Object.values(record.guards[key]))
         if (value !== null) releaseVersion(value);
@@ -172,8 +176,13 @@ export function verifyReleaseAcceptance(
           record.guards.githubLatest > 0),
     );
   }
+  const rights = wasm ? "wasmRights" : "nativeRights";
   const names =
-    phase === "review" ? reviewDecisions : current ? [] : pilotDecisions;
+    phase === "review"
+      ? reviewDecisions.map((name) => (name === "nativeRights" ? rights : name))
+      : current
+        ? []
+        : pilotDecisions;
   assert.deepEqual(
     Object.keys(record.decisions ?? {}).sort(),
     [...names].sort(),
@@ -207,10 +216,12 @@ export function verifyReleaseAcceptance(
       "Independent security review is required",
     );
     assert.equal(
-      record.decisions.nativeRights.independent,
+      record.decisions[rights].independent,
       true,
-      "Native contents/rights review is required",
+      "Independent formatter rights review is required",
     );
+    if (wasm)
+      verifyWasmReleaseReadiness(record.readiness, release, manifestSha);
   } else {
     assert.match(record.reviewSha256, /^[a-f0-9]{64}$/u);
     assert.match(String(record.publicQualificationRun), /^[1-9]\d{0,15}$/u);

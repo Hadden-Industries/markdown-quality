@@ -136,9 +136,9 @@ export function projectComparisonConsumer({
       archive,
     );
     assert.equal(original.previous.version, previous.version);
-    assert.equal(
-      JSON.stringify(original.shared),
-      JSON.stringify(shared),
+    assert.deepEqual(
+      serialize(original.shared),
+      serialize(shared),
       "Comparison control and immutable appendix disagree",
     );
   }

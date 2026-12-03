@@ -28,6 +28,7 @@ jobs:
     outputs:
       reused: ${{ steps.reuse.outputs.reused }}
       archive-id: ${{ steps.archive.outputs.artifact-id }}
+      release-family: ${{ steps.resolve.outputs.kind }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,6 +46,8 @@ jobs:
           node --input-type=module -e 'import assert from "node:assert/strict"; import {readFileSync} from "node:fs"; assert.match(process.env.RELEASE_VERSION,/^[1-9]\d*\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u); assert.equal(JSON.parse(readFileSync("package.json")).version,process.env.RELEASE_VERSION);'
           matrix=$(node scripts/node-matrix.js)
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          kind=$(node --input-type=module -e 'import {releaseContract} from "./scripts/release-coordinates.js"; console.log(releaseContract(process.env.RELEASE_VERSION).kind);')
+          echo "kind=$kind" >> "$GITHUB_OUTPUT"
       - name: Reuse complete original CI qualification when eligible
         id: reuse
         env:
@@ -66,11 +69,12 @@ jobs:
           path: reused-release
           retention-days: 30
   fresh:
-    needs: resolve
-    if: needs.resolve.outputs.reused != 'true'
+    needs: [resolve, wasm-verifiers]
+    if: always() && needs.resolve.result == 'success' && needs.resolve.outputs.reused != 'true' && (needs.resolve.outputs.release-family == 'native' || needs.wasm-verifiers.result == 'success')
     uses: ./.github/workflows/release-fresh-qualification.yml
     with:
       version: ${{ inputs.version }}
+      wasm-producer-artifact-id: ${{ needs.wasm-verifiers.outputs.artifact-id }}
     permissions:
       contents: read
       actions: read
@@ -127,7 +131,8 @@ jobs:
     needs:
       - resolve
       - fresh
-    if: always() && needs.resolve.result == 'success' && (needs.resolve.outputs.reused == 'true' || needs.fresh.result == 'success')
+      - wasm-verifiers
+    if: always() && needs.resolve.result == 'success' && (needs.resolve.outputs.reused == 'true' || (needs.fresh.result == 'success' && (needs.resolve.outputs.release-family == 'native' || needs.wasm-verifiers.result == 'success')))
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     steps:
@@ -151,10 +156,21 @@ jobs:
           path: recipient-security
           digest-mismatch: error
       - name: Generate inventories for freshly qualified archives
-        if: needs.resolve.outputs.reused != 'true'
+        if: needs.resolve.outputs.reused != 'true' && needs.resolve.outputs.release-family == 'native'
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/qualify-distribution-sbom.js frozen-release distribution-evidence
+      - uses: ./.github/actions/download-evidence
+        if: needs.resolve.outputs.reused != 'true' && needs.resolve.outputs.release-family == 'core-only'
+        timeout-minutes: 15
+        with:
+          artifact-id: ${{ needs.wasm-verifiers.outputs.artifact-id }}
+          path: wasm-verifiers
+      - name: Reconcile the exact core and recipient inventories with both pinned WASM verifiers
+        if: needs.resolve.outputs.reused != 'true' && needs.resolve.outputs.release-family == 'core-only'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/qualify-distribution-sbom.js frozen-release distribution-evidence recipient-security wasm-verifiers
       - name: Reuse inventories of the unchanged original archives
         if: needs.resolve.outputs.reused == 'true'
         run: node scripts/release-reuse-evidence.js distribution frozen-release distribution-evidence
@@ -165,6 +181,13 @@ jobs:
           path: distribution-evidence/
           if-no-files-found: error
           retention-days: 90
+  wasm-verifiers:
+    needs: resolve
+    if: needs.resolve.outputs.reused != 'true' && needs.resolve.outputs.release-family == 'core-only'
+    uses: ./.github/workflows/wasm-distribution-verifiers.yml
+    permissions:
+      contents: read
+      actions: read
   qualified:
     needs:
       - resolve

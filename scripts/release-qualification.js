@@ -2,7 +2,8 @@
 /** Bind release admission to original qualification or verified artifact promotion. */
 import assert from "node:assert/strict";
 import { candidateJobNames } from "./node-matrix.js";
-import { assertMatrixJobLabel } from "./runner-policy.js";
+import { assertMatrixJobLabel, windowsRunner } from "./runner-policy.js";
+import { releaseContract } from "./release-coordinates.js";
 
 export const releaseQualificationWorkflow =
   ".github/workflows/release-qualification.yml";
@@ -17,21 +18,45 @@ export const registryJobNames = (matrix) => [
 ];
 
 /** Names belong to the caller and reusable workflows at the same source commit. */
-export function releaseQualificationJobNames(matrix, policy, mode = "legacy") {
+export function releaseQualificationJobNames(
+  matrix,
+  policy,
+  mode = "legacy",
+  version,
+) {
   assert.ok(matrix, "Release qualification requires a frozen runtime matrix");
+  const wasm =
+    version !== undefined && releaseContract(version).kind === "core-only";
   if (mode === "reused")
-    return ["resolve", "fresh", "security", "distribution", "qualified"];
+    return [
+      "resolve",
+      "fresh",
+      ...(wasm ? ["wasm-verifiers"] : []),
+      "security",
+      "distribution",
+      "qualified",
+    ];
   if (mode === "fresh")
     return [
       "resolve",
+      ...(wasm ? ["wasm-verifiers / verifiers", "fresh / native"] : []),
       ...releaseQualificationJobNames(matrix, policy)
-        .filter((name) => !["security", "distribution"].includes(name))
+        .filter(
+          (name) =>
+            !["security", "distribution"].includes(name) &&
+            (!wasm || !name.startsWith("native /")),
+        )
         .map((name) => `fresh / ${name}`),
       "security",
       "distribution",
       "qualified",
     ];
   assert.equal(mode, "legacy");
+  assert.equal(
+    wasm,
+    false,
+    "Core-only releases require the versioned qualification workflow",
+  );
   const candidates = candidateJobNames(matrix, policy);
   return [
     "resolve",
@@ -47,6 +72,12 @@ export function releaseQualificationJobNames(matrix, policy, mode = "legacy") {
     "distribution",
     "qualified",
   ];
+}
+
+export function inactiveQualificationJobs(mode, version) {
+  const wasm = releaseContract(version).kind === "core-only";
+  if (mode === "reused") return wasm ? ["fresh", "wasm-verifiers"] : ["fresh"];
+  return mode === "fresh" && wasm ? ["fresh / native"] : [];
 }
 
 /** GitHub retains the separate manual-fixture branch as one inactive job. */
@@ -71,18 +102,27 @@ export function verifyReleaseQualificationJobs(run, jobs, release) {
     release.qualificationMatrix,
     release.runtimePolicy,
     mode,
+    release.version,
   );
   assert.equal(jobs.total_count, expected.length, "Incomplete release gates");
   assert.equal(jobs.jobs.length, expected.length, "Truncated release gates");
   assert.deepEqual(jobs.jobs.map((job) => job.name).sort(), expected.sort());
   for (const job of jobs.jobs) {
-    if (mode === "reused" && job.name === "fresh") {
+    if (inactiveQualificationJobs(mode, release.version).includes(job.name)) {
       assert.equal(job.status, "completed");
       assert.equal(job.conclusion, "skipped");
       assert.equal(job.head_sha, run.head_sha);
       assert.equal(job.run_id, run.id);
       assert.equal(job.run_attempt, run.run_attempt);
-    } else verifyReleaseQualificationJob(run, job);
+      assert.ok(
+        !job.steps?.length,
+        "Skipped release gate handled no provider effects",
+      );
+    } else {
+      verifyReleaseQualificationJob(run, job);
+      if (job.name === "wasm-verifiers / verifiers")
+        assert.ok(job.labels.includes(windowsRunner(release.runtimePolicy)));
+    }
   }
 }
 

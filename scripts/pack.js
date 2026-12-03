@@ -505,25 +505,43 @@ export function packRelease(
         })),
       },
     ];
+    const producerPackage = git(
+      root,
+      ["show", `${sourceIdentity.head}:package.json`],
+      true,
+    );
+    const producerLock = git(
+      root,
+      ["show", `${sourceIdentity.head}:package-lock.json`],
+      true,
+    );
+    if (
+      !producerPackage.equals(readOwned(root, "package.json")) ||
+      !producerLock.equals(readOwned(root, "package-lock.json")) ||
+      digest(producerLock) !== sourceIdentity.lockSha256
+    )
+      throw new Error("Producer package or lock changed during packing");
+    const sourceInput = join(stage, "source-sbom-input");
+    mkdirSync(sourceInput);
+    writeFileSync(join(sourceInput, "package.json"), producerPackage, {
+      flag: "wx",
+    });
+    writeFileSync(join(sourceInput, "package-lock.json"), producerLock, {
+      flag: "wx",
+    });
+    const { executable: producerNode, cli: producerNpm } = producerToolchain();
     const sbom = JSON.parse(
-      producerNpmCommand(
-        [
-          "sbom",
-          "--sbom-format",
-          "cyclonedx",
-          "--package-lock-only",
-          "--omit=dev",
-        ],
-        { cwd: root },
-      ),
+      native(producerNode, [
+        join(root, "scripts/source-npm-sbom.js"),
+        "generate",
+        sourceInput,
+        producerNpm,
+      ]),
     );
     const sbomBytes = JSON.stringify(sbom, null, 2) + "\n";
     writeFileSync(join(generation, "source-sbom.cdx.json"), sbomBytes, {
       flag: "wx",
     });
-    const producerLock = readFileSync(join(root, "package-lock.json"));
-    if (digest(producerLock) !== sourceIdentity.lockSha256)
-      throw new Error("Producer lock changed during packing");
     // Both fresh and promoted candidates audit this graph, never a later controller's graph.
     writeFileSync(join(generation, "build-package-lock.json"), producerLock, {
       flag: "wx",
@@ -535,7 +553,7 @@ export function packRelease(
       version: metadata.version,
       runtimePolicy: nodeSupport,
       qualificationMatrix,
-      sourcePackageDigest: digest(readFileSync(join(root, "package.json"))),
+      sourcePackageDigest: digest(producerPackage),
       source: {
         ...sourceIdentity,
       },

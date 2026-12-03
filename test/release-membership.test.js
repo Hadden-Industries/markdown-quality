@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   mkdirSync,
@@ -10,6 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { readStageInventory } from "../scripts/release-stage-guards.js";
 import { stageCore } from "../scripts/core-package-stage.js";
@@ -49,6 +51,37 @@ test("the verified release version chooses the exact stage-inventory membership"
   assert.throws(() => readStageInventory(native, { version: "4.0.0" }));
   assert.throws(() => readStageInventory(standalone, { version: "3.0.4" }));
   assert.throws(() => readStageInventory(standalone, { version: "5.0.0" }));
+});
+
+test("the public registry qualifier rejects a historical core-only tuple before acquisition", (t) => {
+  const directory = mkdtempSync(
+    join(tmpdir(), "markdown-quality-historical-membership-"),
+  );
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const manifest = join(directory, "incomplete.json");
+  writeFileSync(
+    manifest,
+    JSON.stringify({
+      version: "3.0.4",
+      source: "a".repeat(40),
+      archives: [{ name: "core", package: core, version: "3.0.4" }],
+    }),
+  );
+  const result = spawnSync(
+    process.execPath,
+    [
+      fileURLToPath(
+        new URL("../scripts/qualify-public-registry.mjs", import.meta.url),
+      ),
+      "--manifest",
+      manifest,
+      "--archives",
+      directory,
+    ],
+    { encoding: "utf8", timeout: 5000, windowsHide: true },
+  );
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /membership differs/u);
 });
 
 test("the v4 pack staging boundary admits only the declared engine and recipient notices", (t) => {

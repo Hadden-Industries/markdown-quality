@@ -13,6 +13,7 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
 import { native } from "./commands.js";
 import { repositoryPython } from "./python-target.js";
 import { artifactLimits } from "./artifact-policy.js";
@@ -36,13 +37,22 @@ import {
 } from "./publication-attempts.js";
 import { verifyReleaseAcceptance } from "./release-acceptance.js";
 import { bindStagingReconciliation } from "./release-staging-evidence.js";
-import { validateConsumer } from "./ci-consumer.js";
+import { consumerReleaseIdentity, validateConsumer } from "./ci-consumer.js";
+import {
+  reconcileMergedSbom,
+  reconcileWasmRuntimeEdges,
+  verifiedWasmAuditGraph,
+  verifyRecipientSbom,
+} from "./distribution-sbom.js";
 import {
   releaseContract,
   releaseChannel,
   verifyReleaseManifestMembership,
 } from "./release-coordinates.js";
-import { verifyBuildEvidence } from "./release-reuse-evidence.js";
+import {
+  verifyBuildEvidence,
+  verifyDistributionRecipientCoverage,
+} from "./release-reuse-evidence.js";
 
 export { repository };
 export { hash } from "./release-bytes.js";
@@ -50,6 +60,41 @@ export const regularBytes = (path, maximum = 64 * 1024 * 1024) =>
   releaseBytes(path, maximum);
 export const readJson = (path) =>
   JSON.parse(regularBytes(path, 16 * 1024 * 1024).toString("utf8"));
+
+const sharedMaterialPaths = Object.freeze({
+  LICENSE: "LICENSE",
+  "THIRD-PARTY-NOTICES.md": "THIRD-PARTY-NOTICES.md",
+  "tool-manifest.json": "assets/tool-manifest.json",
+});
+
+/** Git owns authored materials. The separately acquired upstream archive has a pin. */
+export function releaseMaterialPaths(version) {
+  return releaseContract(version).kind === "core-only"
+    ? {
+        ...sharedMaterialPaths,
+        NOTICE: "NOTICE",
+        "snapper-rust-audit-info.json": "scripts/snapper-rust-audit-info.json",
+        "snapper-wasm-build.json": "scripts/snapper-wasm-build.json",
+        "snapper-wasm-syft.json": "scripts/snapper-wasm-syft.json",
+        "snapper-wasm-syft.patch": "scripts/snapper-wasm-syft.patch",
+        "snapper-wasm.patch": "scripts/snapper-wasm.patch",
+      }
+    : {
+        ...sharedMaterialPaths,
+        "native-build.json": "assets/native-build.json",
+        "native-rights.json": "assets/native-rights.json",
+      };
+}
+
+const materialPins = readJson(
+  new URL("./release-materials.json", import.meta.url),
+);
+
+export function formatterReleaseEvidence(qualified) {
+  return releaseContract(qualified.version).kind === "core-only"
+    ? { wasm: qualified.wasm, toolManifestSha256: qualified.toolManifestSha256 }
+    : { native: qualified.native };
+}
 
 export function verifyQualification(qualified) {
   const contract = releaseContract(qualified.version);
@@ -89,26 +134,10 @@ export function verifyQualification(qualified) {
   );
   assert.deepEqual(
     Object.keys(qualified.materials).sort(),
-    wasm
-      ? [
-          "LICENSE",
-          "NOTICE",
-          "THIRD-PARTY-NOTICES.md",
-          "snapper-source.tar.gz",
-          "snapper-wasm-build.json",
-          "snapper-wasm-syft.json",
-          "snapper-wasm-syft.patch",
-          "snapper-wasm.patch",
-          "tool-manifest.json",
-        ]
-      : [
-          "LICENSE",
-          "THIRD-PARTY-NOTICES.md",
-          "native-build.json",
-          "native-rights.json",
-          "snapper-0.11.9-source.tar.gz",
-          "tool-manifest.json",
-        ],
+    [
+      ...Object.keys(releaseMaterialPaths(qualified.version)),
+      (wasm ? materialPins.wasmSource : materialPins.nativeSource).filename,
+    ].sort(),
   );
   for (const value of Object.values(qualified.materials))
     assert.match(value, /^[a-f0-9]{64}$/u);
@@ -249,12 +278,7 @@ export function releaseNames(qualified) {
     "source-sbom.cdx.json",
     "publication-origins.json",
     `markdown-quality-${qualified.version}-source.tar`,
-    "snapper-0.11.9-source.tar.gz",
-    "native-build.json",
-    "native-rights.json",
-    "tool-manifest.json",
-    "LICENSE",
-    "THIRD-PARTY-NOTICES.md",
+    ...Object.keys(qualified.materials),
     ...Object.keys(qualified.reports),
     "candidate-provider.json",
     "publication-provider.json",
@@ -332,6 +356,15 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
   if (wasm) {
     assert.deepEqual(qualified.wasm, manifest.wasm);
     assert.equal(qualified.toolManifestSha256, manifest.toolManifestSha256);
+    const pins = materialPins.wasmSource;
+    assert.equal(qualified.materials[pins.filename], pins.sha256);
+    assert.equal(qualified.materials["snapper-wasm.patch"], pins.patch.sha256);
+    assert.deepEqual(
+      Object.keys(manifest.wasmEvidence).sort(),
+      [...pins.archivalEvidence].sort(),
+    );
+    for (const [name, digest] of Object.entries(manifest.wasmEvidence))
+      assert.equal(qualified.evidence[name], digest);
   } else
     assert.deepEqual(qualified.native, {
       source: manifest.native.source.commit,
@@ -379,14 +412,15 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
           : ubuntuRunner(qualified.candidate.runtimePolicy),
         qualification: expected.qualification,
         policy: qualified.candidate.runtimePolicy,
-        version: qualified.version,
-        ...(wasm && {
-          engine: {
-            wasmSha256: qualified.wasm.engine.wasm.sha256,
-            glueSha256: qualified.wasm.engine.glue.sha256,
-            toolManifestSha256: qualified.toolManifestSha256,
-          },
-        }),
+        release: consumerReleaseIdentity(
+          manifest,
+          qualified.promotion && name.startsWith("candidate-")
+            ? qualified.promotion.buildManifestSha256
+            : qualified.manifestSha256,
+          { admittedMembership: true },
+        ),
+        requireInstalled:
+          wasm && expected.qualification === "transported candidate archives",
       });
     assert.equal(report.passed, true);
     if (qualified.schemaVersion !== 1)
@@ -473,7 +507,7 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
       acceptance.reviewSha256,
       qualified.evidence["release-review.json"],
     );
-    if (acceptance.schemaVersion === 2) {
+    if (acceptance.schemaVersion !== 1) {
       const review = readJson(join(directory, "release-review.json"));
       for (const key of [
         "channel",
@@ -507,6 +541,7 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
     const distribution = readJson(
       join(directory, "distribution-evidence.json"),
     );
+    verifyDistributionRecipientCoverage(manifest, distribution);
     if (qualified.promotion) {
       const originalBytes = regularBytes(
         join(directory, "build-distribution-evidence.json"),
@@ -531,6 +566,63 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
         payload.sha256,
         "Missing or replaced distribution evidence",
       );
+    if (wasm) {
+      const distributionFile = (name) => regularBytes(join(directory, name));
+      const build = JSON.parse(distributionFile("wasm-build-evidence.json"));
+      const record = build.files.rustAudit;
+      assert.ok(
+        build.qualifiedArtifacts === true && build.sbomChainPassed === true,
+      );
+      assert.equal(build.sourceCommit, manifest.wasm.source.commit);
+      assert.deepEqual(build.files.module, manifest.wasm.engine.wasm);
+      assert.ok(
+        Number.isSafeInteger(record.bytes) &&
+          record.bytes > 0 &&
+          record.bytes <= 8_388_608,
+      );
+      const extract = (name) =>
+        gunzipSync(distributionFile(name), { maxOutputLength: record.bytes });
+      const raw = extract("wasm-embedded-rust-audit.json.gz");
+      const graph = verifiedWasmAuditGraph(raw, record);
+      assert.ok(
+        extract("recipient-rust-audit.json.gz").equals(raw),
+        "Recipient Rust adjacency differs from the original audit bytes",
+      );
+      const coreBom = reconcileWasmRuntimeEdges(
+        JSON.parse(distributionFile("core-distribution.cdx.json")),
+        graph,
+      );
+      const [archive] = manifest.archives;
+      const component = coreBom.metadata.component;
+      assert.equal(component.name, archive.package);
+      assert.equal(component.version, archive.version);
+      assert.ok(
+        component.hashes?.some(
+          ({ alg, content }) => alg === "SHA-256" && content === archive.sha256,
+        ),
+        "Hybrid distribution SBOM does not identify the exact core archive",
+      );
+      reconcileMergedSbom(
+        JSON.parse(distributionFile("distribution-sbom.cdx.json")),
+        [coreBom],
+      );
+      for (const runner of [
+        windowsRunner(manifest.runtimePolicy),
+        ubuntuRunner(manifest.runtimePolicy),
+      ])
+        for (const layout of ["root", "isolated"]) {
+          const bom = JSON.parse(
+            distributionFile(`consumer-${runner}-${layout}.cdx.json`),
+          );
+          verifyRecipientSbom(
+            bom,
+            manifest,
+            runner.startsWith("windows") ? "win32-x64" : "linux-x64",
+          );
+          if (bom.components.some(({ purl }) => purl?.startsWith("pkg:cargo/")))
+            reconcileWasmRuntimeEdges(bom, graph);
+        }
+    }
   }
   const names = releaseNames(qualified);
   assert.equal(new Set(names).size, names.length);
@@ -556,7 +648,7 @@ export function verifyBundle(qualified, directory, sourceArchive) {
     version: qualified.version,
     tag: `v${qualified.version}`,
     source: qualified.source,
-    native: qualified.native,
+    ...formatterReleaseEvidence(qualified),
     candidate: qualified.candidate,
     publication: qualified.publication,
     origins: qualified.origins,
@@ -607,18 +699,13 @@ export function compactReleaseBundle(
   const standalone = new Set([
     ...qualified.archives.map((archive) => archive.filename),
     `markdown-quality-${qualified.version}-source.tar`,
-    "snapper-0.11.9-source.tar.gz",
+    ...Object.keys(qualified.materials),
     "release-manifest.json",
     "qualification.json",
     "publication-origins.json",
     "signed-tag.json",
     "release-review.json",
     "release-acceptance.json",
-    "native-build.json",
-    "native-rights.json",
-    "tool-manifest.json",
-    "LICENSE",
-    "THIRD-PARTY-NOTICES.md",
   ]);
   const scratch = mkdtempSync(join(tmpdir(), "markdown-quality-proof-pack-"));
   try {

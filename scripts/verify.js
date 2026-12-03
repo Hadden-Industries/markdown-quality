@@ -1,34 +1,41 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { spawnSync } from "node:child_process";
-import {
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-} from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, delimiter, join } from "node:path";
-import { tmpdir } from "node:os";
 import { digest, metadata } from "../src/contracts.js";
 import { pythonProbeArgs, repositoryPython } from "./python-target.js";
 import { observeCommand } from "./ci-observation.js";
 import { npmCommand } from "./commands.js";
 import { testFiles } from "./verification-suites.js";
-import { resolveQualificationMatrix } from "./node-matrix.js";
+import {
+  resolveQualificationMatrix,
+  validateFrozenMatrix,
+} from "./node-matrix.js";
+import {
+  admitVerificationArchives,
+  admitVerificationConsumer,
+  admitVerificationJsonGeneration,
+  withVerificationWorkspace,
+} from "./verify-inputs.js";
 import { releaseQualificationDirectory } from "./release-coordinates.js";
 const root = fileURLToPath(new URL("../", import.meta.url));
 if (
   process.argv.length > 3 ||
   (process.argv[2] &&
-    !["--product", "--runtime", "--source", "--qualification"].includes(
-      process.argv[2],
-    ))
+    ![
+      "--product",
+      "--runtime",
+      "--source",
+      "--qualification",
+      "--test",
+    ].includes(process.argv[2]))
 )
   throw new Error(
-    "Use check:full, check:product, check:runtime, check:source or check:qualification.",
+    "Use npm test, check:full, check:product, check:runtime, check:source or check:qualification.",
   );
 const productOnly = process.argv[2] === "--product";
+const testOnly = process.argv[2] === "--test";
 const qualificationOnly = process.argv[2] === "--qualification";
 function checkSourceQuality() {
   if (
@@ -53,25 +60,6 @@ function checkSourceQuality() {
     });
   }
 }
-// The source stage needs only the locked Node toolchain. Qualification retains
-// its Python admission and every native/producer check.
-if (process.argv[2] === "--source") {
-  checkSourceQuality();
-  process.exit(0);
-}
-const python = repositoryPython(root);
-// Reject an unsupported interpreter before launching any verification checks.
-const pythonRuntime = spawnSync(python, pythonProbeArgs(), {
-  cwd: root,
-  stdio: "inherit",
-  timeout: 30_000,
-  windowsHide: true,
-});
-if (pythonRuntime.error || pythonRuntime.status !== 0)
-  process.exit(pythonRuntime.status ?? 2);
-// Existing product subprocesses inherit the same explicitly selected environment.
-process.env.VIRTUAL_ENV = dirname(dirname(python));
-process.env.PATH = dirname(python) + delimiter + process.env.PATH;
 function node(args, env = process.env) {
   const started = performance.now();
   const timeout = args[0] === "--test" ? 1_800_000 : 600_000;
@@ -106,7 +94,9 @@ function node(args, env = process.env) {
           error: result.error?.code ?? null,
         }),
     );
-    process.exit(result.status ?? 2);
+    throw Object.assign(new Error("Verification child failed"), {
+      childStatus: result.status ?? 2,
+    });
   }
 }
 async function checkFormatter() {
@@ -128,93 +118,51 @@ async function checkFormatter() {
     "assets/wasm/snapper_bg.wasm",
   ]);
 }
-if (process.argv[2] === "--runtime") {
-  await checkFormatter();
-  node([
+function runPackageTests() {
+  const tests = [
     "--test",
     "--test-reporter=./scripts/test-outcomes.js",
-    ...testFiles(true),
-  ]);
-  process.exit(0);
-}
-if (!qualificationOnly) checkSourceQuality();
-await checkFormatter();
-node([
-  "src/cli.js",
-  "check",
-  "--reconcile-inventory",
-  "git",
-  "--diagnostic-display-level",
-  "warning",
-]);
-const nativeEvidence = spawnSync(python, ["test/native-evidence.py"], {
-  cwd: root,
-  stdio: "inherit",
-  timeout: 30_000,
-  windowsHide: true,
-});
-if (nativeEvidence.error || nativeEvidence.status !== 0)
-  process.exit(nativeEvidence.status ?? 2);
-const wasmProducerEvidence = spawnSync(
-  python,
-  ["-B", "test/snapper-wasm-producer.py"],
-  {
-    cwd: root,
-    stdio: "inherit",
-    timeout: 30_000,
-    windowsHide: true,
-  },
-);
-if (wasmProducerEvidence.error || wasmProducerEvidence.status !== 0)
-  process.exit(wasmProducerEvidence.status ?? 2);
-const packageEvidence = spawnSync(python, ["test/package-archive.py"], {
-  cwd: root,
-  stdio: "inherit",
-  timeout: 30000,
-  windowsHide: true,
-});
-if (packageEvidence.error || packageEvidence.status !== 0)
-  process.exit(packageEvidence.status ?? 2);
-const textEvidence = spawnSync(python, ["-B", "test/text-output.py"], {
-  cwd: root,
-  stdio: "inherit",
-  timeout: 30000,
-  windowsHide: true,
-});
-if (textEvidence.error || textEvidence.status !== 0)
-  process.exit(textEvidence.status ?? 2);
-for (const folder of ["src", "scripts", "test"])
-  for (const path of readdirSync(
-    new URL("../" + folder + "/", import.meta.url),
-  ))
-    if (/\.(?:js|mjs|cjs)$/u.test(path)) node(["--check", folder + "/" + path]);
-const tests = [
-  "--test",
-  "--test-reporter=./scripts/test-outcomes.js",
-  ...testFiles(),
-];
-const frozen = process.env.MARKDOWN_QUALITY_FROZEN_ARCHIVES;
-const consumer = process.env.MARKDOWN_QUALITY_FROZEN_CONSUMER;
-if (Boolean(frozen) !== Boolean(consumer))
-  throw new Error("Supply the frozen archive and consumer lock together.");
-if (productOnly || frozen) node(tests);
-else {
-  // Pack once, before the installed tests use the same release and consumer lock.
-  const env = {
-    ...process.env,
-    NODE_QUALIFICATION_MATRIX:
-      process.env.NODE_QUALIFICATION_MATRIX ??
-      JSON.stringify(resolveQualificationMatrix()),
-    MARKDOWN_QUALITY_FROZEN_ARCHIVES: join(
+    ...testFiles(),
+  ];
+  const frozen = process.env.MARKDOWN_QUALITY_FROZEN_ARCHIVES;
+  const consumer = process.env.MARKDOWN_QUALITY_FROZEN_CONSUMER;
+  if (Boolean(frozen) !== Boolean(consumer))
+    throw new Error("Supply the frozen archive and consumer lock together.");
+  const matrix = process.env.NODE_QUALIFICATION_MATRIX
+    ? validateFrozenMatrix(JSON.parse(process.env.NODE_QUALIFICATION_MATRIX))
+    : resolveQualificationMatrix();
+  const verifyJson = !productOnly && !testOnly;
+  const admit = (archives, consumerDirectory) => {
+    const input = admitVerificationArchives({
       root,
-      releaseQualificationDirectory(metadata.version),
-    ),
+      archives,
+      version: metadata.version,
+      matrix,
+    });
+    admitVerificationConsumer({ archives, consumer: consumerDirectory });
+    if (verifyJson) admitVerificationJsonGeneration({ root, ...input });
   };
-  node(["scripts/qualify-json-packages.mjs"], env);
-  const work = mkdtempSync(
-    join(realpathSync(tmpdir()), "markdown-quality-verify-"),
-  );
-  try {
+  if (frozen) {
+    admit(frozen, consumer);
+    node(tests);
+    return;
+  }
+  withVerificationWorkspace((work) => {
+    const archives = verifyJson
+      ? join(root, releaseQualificationDirectory(metadata.version))
+      : join(work, "archives");
+    const env = {
+      ...process.env,
+      NODE_QUALIFICATION_MATRIX: JSON.stringify(matrix),
+      MARKDOWN_QUALITY_FROZEN_ARCHIVES: archives,
+      MARKDOWN_QUALITY_FROZEN_CONSUMER: join(work, "consumer-fixture"),
+    };
+    if (verifyJson) node(["scripts/qualify-json-packages.mjs"], env);
+    else
+      node(["scripts/installed-diagnostic.js", "pack", archives], {
+        ...env,
+        FROZEN_MATRIX: JSON.stringify(matrix),
+      });
     if (!env.MARKDOWN_QUALITY_CONSUMER_NPM) {
       const tools = join(work, "consumer-npm");
       node(["scripts/qualification-process.js", "consumer-npm", tools], env);
@@ -226,30 +174,131 @@ else {
         "npm-cli.js",
       );
     }
-    env.MARKDOWN_QUALITY_FROZEN_CONSUMER = join(work, "consumer-fixture");
     node(
       [
         "scripts/installed-diagnostic.js",
         "prepare-core-consumer",
-        env.MARKDOWN_QUALITY_FROZEN_ARCHIVES,
+        archives,
         env.MARKDOWN_QUALITY_FROZEN_CONSUMER,
       ],
       env,
     );
+    admit(archives, env.MARKDOWN_QUALITY_FROZEN_CONSUMER);
     node(tests, env);
-  } finally {
-    if (realpathSync(work) === work)
-      rmSync(work, { recursive: true, force: true });
+  });
+}
+
+async function verify() {
+  // The source stage needs only the locked Node toolchain. Qualification retains
+  // its Python admission and every native/producer check.
+  if (process.argv[2] === "--source") {
+    checkSourceQuality();
+    return;
+  }
+  const python = repositoryPython(root);
+  // Reject an unsupported interpreter before launching any verification checks.
+  const pythonRuntime = spawnSync(python, pythonProbeArgs(), {
+    cwd: root,
+    stdio: "inherit",
+    timeout: 30_000,
+    windowsHide: true,
+  });
+  if (pythonRuntime.error || pythonRuntime.status !== 0)
+    throw Object.assign(new Error("Python prerequisite failed"), {
+      childStatus: pythonRuntime.status ?? 2,
+    });
+  // Existing product subprocesses inherit the same explicitly selected environment.
+  process.env.VIRTUAL_ENV = dirname(dirname(python));
+  process.env.PATH = dirname(python) + delimiter + process.env.PATH;
+  if (testOnly) {
+    runPackageTests();
+    return;
+  }
+  if (process.argv[2] === "--runtime") {
+    await checkFormatter();
+    node([
+      "--test",
+      "--test-reporter=./scripts/test-outcomes.js",
+      ...testFiles(true),
+    ]);
+    return;
+  }
+  if (!qualificationOnly) checkSourceQuality();
+  await checkFormatter();
+  node([
+    "src/cli.js",
+    "check",
+    "--reconcile-inventory",
+    "git",
+    "--diagnostic-display-level",
+    "warning",
+  ]);
+  const nativeEvidence = spawnSync(python, ["test/native-evidence.py"], {
+    cwd: root,
+    stdio: "inherit",
+    timeout: 30_000,
+    windowsHide: true,
+  });
+  if (nativeEvidence.error || nativeEvidence.status !== 0)
+    throw Object.assign(new Error("Native evidence child failed"), {
+      childStatus: nativeEvidence.status ?? 2,
+    });
+  const wasmProducerEvidence = spawnSync(
+    python,
+    ["-B", "test/snapper-wasm-producer.py"],
+    {
+      cwd: root,
+      stdio: "inherit",
+      timeout: 30_000,
+      windowsHide: true,
+    },
+  );
+  if (wasmProducerEvidence.error || wasmProducerEvidence.status !== 0)
+    throw Object.assign(new Error("WASM producer child failed"), {
+      childStatus: wasmProducerEvidence.status ?? 2,
+    });
+  const packageEvidence = spawnSync(python, ["test/package-archive.py"], {
+    cwd: root,
+    stdio: "inherit",
+    timeout: 30000,
+    windowsHide: true,
+  });
+  if (packageEvidence.error || packageEvidence.status !== 0)
+    throw Object.assign(new Error("Package archive child failed"), {
+      childStatus: packageEvidence.status ?? 2,
+    });
+  const textEvidence = spawnSync(python, ["-B", "test/text-output.py"], {
+    cwd: root,
+    stdio: "inherit",
+    timeout: 30000,
+    windowsHide: true,
+  });
+  if (textEvidence.error || textEvidence.status !== 0)
+    throw Object.assign(new Error("Text evidence child failed"), {
+      childStatus: textEvidence.status ?? 2,
+    });
+  for (const folder of ["src", "scripts", "test"])
+    for (const path of readdirSync(
+      new URL("../" + folder + "/", import.meta.url),
+    ))
+      if (/\.(?:js|mjs|cjs)$/u.test(path))
+        node(["--check", folder + "/" + path]);
+  runPackageTests();
+  if (!productOnly) {
+    node([
+      "--test",
+      ...readdirSync(new URL("../test/json-tooling/", import.meta.url))
+        .filter((path) => path.endsWith(".test.mjs"))
+        .map((path) => "test/json-tooling/" + path),
+    ]);
+    // Mandatory final JSON result follows every local product/test producer.
+    node(["scripts/runRepositoryJsonQuality.mjs", "check"]);
   }
 }
-if (!productOnly) {
-  if (frozen) node(["scripts/qualify-json-packages.mjs"]);
-  node([
-    "--test",
-    ...readdirSync(new URL("../test/json-tooling/", import.meta.url))
-      .filter((path) => path.endsWith(".test.mjs"))
-      .map((path) => "test/json-tooling/" + path),
-  ]);
-  // Mandatory final JSON result follows every local product/test producer.
-  node(["scripts/runRepositoryJsonQuality.mjs", "check"]);
+
+try {
+  await verify();
+} catch (error) {
+  if (Number.isInteger(error.childStatus)) process.exitCode = error.childStatus;
+  else throw error;
 }

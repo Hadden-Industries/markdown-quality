@@ -71,7 +71,10 @@ assert.deepEqual(result.writtenPaths,[]);
 assert.equal(result.operationStatus,'completed');
 assert.equal(result.qualityBasis,'candidate');
 const engine = ${JSON.stringify(engine ?? null)};
-if (engine) assert.deepEqual(result.engine, engine);
+if (engine) {
+  assert.deepEqual(result.engine, engine);
+  console.log(JSON.stringify(result.engine));
+}
 `,
     );
     const publicExecution = spawnSync(
@@ -84,6 +87,10 @@ if (engine) assert.deepEqual(result.engine, engine);
       0,
       publicExecution.stdout + publicExecution.stderr,
     );
+    const observedEngine = engine
+      ? JSON.parse(publicExecution.stdout)
+      : undefined;
+    if (engine) assert.deepEqual(observedEngine, engine);
     // Authored expected bytes are independent of the formatter's returned output.
     const cases = [
       {
@@ -213,7 +220,7 @@ if (engine) assert.deepEqual(result.engine, engine);
     assert.deepEqual(run("format", names, 0).writtenPaths, []);
     return {
       node: process.version,
-      ...(engine ? { engine } : {}),
+      ...(engine ? { engine: observedEngine } : {}),
       formatted,
       failures,
       groupedDocuments: grouped.map((fixture) => ({

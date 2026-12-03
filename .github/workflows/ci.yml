@@ -19,6 +19,7 @@ jobs:
     timeout-minutes: 120
     outputs:
       matrix: ${{ steps.policy.outputs.matrix }}
+      release-family: ${{ steps.family.outputs.kind }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,14 +38,20 @@ jobs:
         run: npm run check:source
       - id: policy
         run: npm run ci:node-policy
+      - id: family
+        run: |
+          kind=$(node --input-type=module -e 'import {readFileSync} from "node:fs"; import {releaseContract} from "./scripts/release-coordinates.js"; console.log(releaseContract(JSON.parse(readFileSync("package.json")).version).kind);')
+          echo "kind=$kind" >> "$GITHUB_OUTPUT"
   product:
     name: Product
-    needs: policy
+    needs: [policy, wasm-verifiers]
+    if: always() && needs.policy.result == 'success' && (needs.policy.outputs.release-family == 'native' || needs.wasm-verifiers.result == 'success')
     uses: ./.github/workflows/qualification.yml
     with:
       matrix: ${{ needs.policy.outputs.matrix }}
       emit-proof: ${{ github.event_name == 'pull_request' }}
       release-mode: true
+      wasm-producer-artifact-id: ${{ needs.wasm-verifiers.outputs.artifact-id }}
     permissions:
       contents: read
       actions: read
@@ -78,7 +85,8 @@ jobs:
       security-events: write
   distribution:
     name: Distribution
-    needs: product
+    needs: [policy, product, wasm-verifiers]
+    if: always() && needs.policy.result == 'success' && needs.product.result == 'success' && (needs.policy.outputs.release-family == 'native' || needs.wasm-verifiers.result == 'success')
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     steps:
@@ -101,15 +109,34 @@ jobs:
           path: recipient-security
           digest-mismatch: error
       - name: Generate inventories once for the exact qualified archives
+        if: needs.policy.outputs.release-family == 'native'
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/qualify-distribution-sbom.js frozen-release distribution-evidence
+      - uses: ./.github/actions/download-evidence
+        if: needs.policy.outputs.release-family == 'core-only'
+        timeout-minutes: 15
+        with:
+          artifact-id: ${{ needs.wasm-verifiers.outputs.artifact-id }}
+          path: wasm-verifiers
+      - name: Reconcile the exact core and recipient inventories with both pinned WASM verifiers
+        if: needs.policy.outputs.release-family == 'core-only'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/qualify-distribution-sbom.js frozen-release distribution-evidence recipient-security wasm-verifiers
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-distribution-${{ github.run_attempt }}
           path: distribution-evidence/
           if-no-files-found: error
           retention-days: 30
+  wasm-verifiers:
+    needs: policy
+    if: needs.policy.outputs.release-family == 'core-only'
+    uses: ./.github/workflows/wasm-distribution-verifiers.yml
+    permissions:
+      contents: read
+      actions: read
   acceptance:
     name: CI / acceptance
     if: always()

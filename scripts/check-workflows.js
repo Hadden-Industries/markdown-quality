@@ -156,8 +156,23 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
             )
         );
       });
+      const readOnlyVerifier = workflow.jobs["wasm-verifiers"];
+      const wasmGate =
+        path === "./.github/workflows/ci.yml" &&
+        gates[0] === "policy" &&
+        readOnlyVerifier?.uses ===
+          "./.github/workflows/wasm-distribution-verifiers.yml" &&
+        readOnlyVerifier.needs === "policy" &&
+        readOnlyVerifier.if ===
+          "needs.policy.outputs.release-family == 'core-only'" &&
+        job.with?.["wasm-producer-artifact-id"] ===
+          "${{ needs.wasm-verifiers.outputs.artifact-id }}" &&
+        job.if ===
+          "always() && needs.policy.result == 'success' && (needs.policy.outputs.release-family == 'native' || needs.wasm-verifiers.result == 'success')";
       assert.ok(
-        gates.length === 1 && !job.if && !job["continue-on-error"],
+        gates.length === 1 &&
+          (!job.if || wasmGate) &&
+          !job["continue-on-error"],
         `${path}: package qualification requires one blocking source gate with locked tools`,
       );
     }

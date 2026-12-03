@@ -11,6 +11,9 @@ on:
       release-mode:
         type: boolean
         default: false
+      wasm-producer-artifact-id:
+        type: string
+        default: ""
     outputs:
       archive-id:
         description: Immutable authoritative archive tuple
@@ -28,8 +31,10 @@ jobs:
     timeout-minutes: 120
     outputs:
       archive-id: ${{ steps.archive.outputs.artifact-id }}
+      consumer-id: ${{ steps.consumer.outputs.artifact-id }}
       reference: ${{ steps.policy.outputs.reference }}
       consumer-npm: ${{ steps.policy.outputs.consumer-npm }}
+      release-family: ${{ steps.family.outputs.kind }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,17 +44,60 @@ jobs:
         env:
           FROZEN_MATRIX: ${{ inputs.matrix }}
         run: npm run ci:node-policy
-      - run: python scripts/acquire-native.py
+      - id: family
+        env:
+          WASM_ARTIFACT_ID: ${{ inputs.wasm-producer-artifact-id }}
+        run: |
+          kind=$(node --input-type=module -e 'import assert from "node:assert/strict"; import {readFileSync} from "node:fs"; import {releaseContract} from "./scripts/release-coordinates.js"; const kind=releaseContract(JSON.parse(readFileSync("package.json")).version).kind; assert.equal(Boolean(process.env.WASM_ARTIFACT_ID),kind==="core-only"); console.log(kind);')
+          echo "kind=$kind" >> "$GITHUB_OUTPUT"
+      - if: steps.family.outputs.kind == 'native'
+        run: python scripts/acquire-native.py
+      - if: steps.family.outputs.kind == 'core-only'
+        uses: ./.github/actions/download-evidence
+        timeout-minutes: 15
+        with:
+          artifact-id: ${{ inputs.wasm-producer-artifact-id }}
+          path: ${{ runner.temp }}/wasm-producer-evidence
+      - name: Pack and verify the source JSON generation
+        if: steps.family.outputs.kind == 'core-only'
+        env:
+          NODE_QUALIFICATION_MATRIX: ${{ inputs.matrix }}
+          MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY: ${{ runner.temp }}/wasm-producer-evidence/formatter
+        run: node scripts/qualify-json-packages.mjs
+      - name: Freeze the common consumer lock and its offline content cache
+        if: steps.family.outputs.kind == 'core-only'
+        env:
+          CONSUMER_NPM: ${{ steps.policy.outputs.consumer-npm }}
+          MARKDOWN_QUALITY_CONSUMER_NPM: ${{ runner.temp }}/consumer-npm/node_modules/npm/bin/npm-cli.js
+        run: |
+          node scripts/qualification-process.js consumer-npm "$RUNNER_TEMP/consumer-npm"
+          node scripts/installed-diagnostic.js prepare-core-consumer dist/json-qualification-v4 "$RUNNER_TEMP/consumer-input"
+          mkdir -p "$RUNNER_TEMP/consumer-transport/npm-cache"
+          cp "$RUNNER_TEMP/consumer-input/consumer-fixture.json" "$RUNNER_TEMP/consumer-transport/"
+          cp -R "$RUNNER_TEMP/consumer-input/seed" "$RUNNER_TEMP/consumer-transport/"
+          cp -R "$RUNNER_TEMP/consumer-input/npm-cache/_cacache" "$RUNNER_TEMP/consumer-transport/npm-cache/"
       - name: Qualify behavior after source admission and validate generated JSON
         env:
           NODE_QUALIFICATION_MATRIX: ${{ inputs.matrix }}
+          MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY: ${{ runner.temp }}/wasm-producer-evidence/formatter
+          MARKDOWN_QUALITY_FROZEN_ARCHIVES: ${{ steps.family.outputs.kind == 'core-only' && 'dist/json-qualification-v4' || '' }}
+          MARKDOWN_QUALITY_FROZEN_CONSUMER: ${{ steps.family.outputs.kind == 'core-only' && format('{0}/consumer-input', runner.temp) || '' }}
+          MARKDOWN_QUALITY_CONSUMER_NPM: ${{ steps.family.outputs.kind == 'core-only' && format('{0}/consumer-npm/node_modules/npm/bin/npm-cli.js', runner.temp) || '' }}
         run: npm run check:qualification
+      - id: consumer
+        if: steps.family.outputs.kind == 'core-only'
+        uses: ./.github/actions/upload-evidence
+        timeout-minutes: 5
+        with:
+          name: qualified-consumer-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/consumer-transport
+          retention-days: ${{ (inputs.release-mode || inputs.emit-proof) && 30 || 1 }}
       - id: archive
         uses: ./.github/actions/upload-evidence
         timeout-minutes: 5
         with:
           name: qualified-producer-${{ github.run_attempt }}
-          path: dist/json-qualification-v4
+          path: ${{ steps.family.outputs.kind == 'core-only' && 'dist/json-qualification-v4' || 'dist/json-qualification' }}
           retention-days: ${{ (inputs.release-mode || inputs.emit-proof) && 30 || 1 }}
   qualification:
     name: Qualify ${{ matrix.os }} / Node ${{ matrix.node }}
@@ -77,15 +125,38 @@ jobs:
         with:
           artifact-id: ${{ needs.producer.outputs.archive-id }}
           path: transported-release
+      - if: needs.producer.outputs.release-family == 'core-only'
+        uses: ./.github/actions/download-evidence
+        timeout-minutes: 15
+        with:
+          artifact-id: ${{ needs.producer.outputs.consumer-id }}
+          path: transported-consumer
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
-      - run: python scripts/acquire-native.py
+      - if: needs.producer.outputs.release-family == 'native'
+        run: python scripts/acquire-native.py
       - name: Exercise runtime-sensitive source contracts
         env:
           MARKDOWN_QUALITY_CONSUMER_NPM: ${{ runner.temp }}/consumer-npm/node_modules/npm/bin/npm-cli.js
         run: node scripts/verify.js --runtime
+      - name: Exercise installed packages and the strict Git SDK/bin in both layouts
+        if: needs.producer.outputs.release-family == 'core-only'
+        env:
+          MARKDOWN_QUALITY_CONSUMER_NPM: ${{ runner.temp }}/consumer-npm/node_modules/npm/bin/npm-cli.js
+          MARKDOWN_QUALITY_FROZEN_ARCHIVES: transported-release
+          MARKDOWN_QUALITY_FROZEN_CONSUMER: transported-consumer
+          MARKDOWN_QUALITY_ACCEPTANCE_EVIDENCE: installed-evidence
+        run: node --test test/packaging.test.js test/packed-qualification.test.js
+      - id: installed
+        if: needs.producer.outputs.release-family == 'core-only'
+        uses: ./.github/actions/upload-evidence
+        timeout-minutes: 5
+        with:
+          name: installed-${{ matrix.os }}-${{ matrix.node }}-${{ github.run_attempt }}
+          path: installed-evidence
+          retention-days: ${{ (inputs.release-mode || inputs.emit-proof) && 30 || 1 }}
       - name: Acquire full OwlAPI corpus as data
         if: matrix.node == needs.producer.outputs.reference
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -107,10 +178,14 @@ jobs:
           MARKDOWN_QUALITY_CONSUMER_NPM: ${{ runner.temp }}/consumer-npm/node_modules/npm/bin/npm-cli.js
           RELEASE_SECURITY_OUTPUT: ${{ inputs.release-mode && 'recipient-security' || '' }}
           PERFORMANCE_ENABLED: ${{ matrix.node == needs.producer.outputs.reference }}
+          RELEASE_FAMILY: ${{ needs.producer.outputs.release-family }}
         run: |
           args=()
           if [[ "$PERFORMANCE_ENABLED" == "true" ]]; then
             args+=(--performance-corpora performance-corpora --performance-output performance-observations)
+          fi
+          if [[ "$RELEASE_FAMILY" == "core-only" ]]; then
+            args+=(--installed-evidence installed-evidence --frozen-consumer transported-consumer)
           fi
           node scripts/qualify-public-registry.mjs --manifest transported-release/release-manifest.json --archives transported-release --layout-output candidate-layouts "${args[@]}" candidate-qualification.json
       - name: Record complete lane evidence
@@ -121,6 +196,11 @@ jobs:
           CI_ARCHIVE_ID: ${{ needs.producer.outputs.archive-id }}
           MARKDOWN_QUALITY_REPORT: candidate-qualification.json
           CI_LAYOUT_DIRECTORY: candidate-layouts
+          CI_RELEASE_MANIFEST: transported-release/release-manifest.json
+          CI_CONSUMER_ID: ${{ needs.producer.outputs.consumer-id }}
+          CI_CONSUMER_DIRECTORY: transported-consumer
+          CI_INSTALLED_EVIDENCE_ID: ${{ steps.installed.outputs.artifact-id }}
+          CI_INSTALLED_EVIDENCE_DIRECTORY: installed-evidence
           GH_TOKEN: ${{ github.token }}
         run: node scripts/ci-command.js lane
       - if: inputs.emit-proof

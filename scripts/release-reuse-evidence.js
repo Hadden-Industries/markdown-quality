@@ -14,7 +14,43 @@ import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { verifyPromotion } from "./release-qualification.js";
 
+import { releaseContract } from "./release-coordinates.js";
+import { ubuntuRunner, windowsRunner } from "./runner-policy.js";
+
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+/** Local inventory evidence cannot qualify a release without both recipients. */
+export function verifyDistributionRecipientCoverage(release, inventory) {
+  if (releaseContract(release.version).kind === "native") return;
+  assert.equal(inventory.schemaVersion, 2);
+  assert.notEqual(inventory.releaseQualification, "incomplete");
+  const required = [
+    "core-distribution.cdx.json",
+    "distribution-sbom.cdx.json",
+    "recipient-rust-audit.json.gz",
+  ];
+  for (const runner of [
+    windowsRunner(release.runtimePolicy),
+    ubuntuRunner(release.runtimePolicy),
+  ])
+    for (const layout of ["root", "isolated"]) {
+      required.push(`consumer-${runner}-${layout}.cdx.json`);
+    }
+  assert.equal(
+    new Set(inventory.payloads.map(({ name }) => name)).size,
+    inventory.payloads.length,
+    "Duplicate distribution original",
+  );
+  for (const name of required) {
+    const records = inventory.payloads.filter((entry) => entry.name === name);
+    assert.equal(
+      records.length,
+      1,
+      `Missing independent distribution recipient evidence: ${name}`,
+    );
+    assert.match(records[0].sha256, /^[a-f0-9]{64}$/u);
+  }
+}
 
 /** Resolve original qualification files without granting them new producer identity. */
 export function qualificationArtifactDirectory({
@@ -74,6 +110,7 @@ export function reuseDistributionEvidence(directory, output) {
   const original = JSON.parse(evidenceBytes);
   assert.equal(original.source, release.source.head);
   assert.equal(original.version, release.version);
+  verifyDistributionRecipientCoverage(release, original);
   assert.equal(original.manifestSha256, release.promotion.buildManifestSha256);
   mkdirSync(output);
   for (const payload of original.payloads) {

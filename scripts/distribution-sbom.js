@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Repository-specific coverage reconciliation after native CycloneDX validation. */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -124,8 +125,13 @@ function bindWasmCoreSbom(
   bom,
   archive,
   inventory,
-  { manifest, embedded, components, build },
+  { manifest, embedded, components, build, auditOriginal },
 ) {
+  assert.deepEqual(
+    embedded,
+    verifiedWasmAuditGraph(auditOriginal, build.files.rustAudit),
+    "Parsed Rust graph differs from the authenticated extractor original",
+  );
   reconcileEmbeddedRustSbom(bom, embedded);
   const expectedGraph = components.map(
     ({ name, version, source, kind, root }) => {
@@ -276,10 +282,16 @@ function bindWasmCoreSbom(
       value:
         "Packaged npm components and embedded Rust runtime crate inventory",
     },
+    {
+      name: "markdown-quality:rust-dependency-graph",
+      value:
+        "Authenticated Rust extractor adjacency from the packaged .dep-v0 section",
+    },
     { name: "markdown-quality:wasm-sha256", value: wasm.sha256 },
     { name: "markdown-quality:glue-sha256", value: glue.sha256 },
     { name: "markdown-quality:notice-sha256", value: notice.sha256 },
   ];
+  reconcileWasmRuntimeEdges(bom, embedded, { enrich: true });
   const dependencies = (bom.dependencies ??= []);
   const rootRef = root["bom-ref"];
   let rootDependencies = dependencies.find(({ ref }) => ref === rootRef);
@@ -288,6 +300,120 @@ function bindWasmCoreSbom(
   rootDependencies.dependsOn = [
     ...new Set([...(rootDependencies.dependsOn ?? []), formatter, runtimeRef]),
   ];
+  return bom;
+}
+
+/** Rust adjacency belongs to the exact extractor bytes retained by the producer. */
+export function verifiedWasmAuditGraph(bytes, record) {
+  assert.ok(Buffer.isBuffer(bytes));
+  assert.deepEqual(
+    {
+      bytes: bytes.length,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+    },
+    record,
+  );
+  return JSON.parse(bytes);
+}
+
+/** Enrich membership-only Syft output or verify every shipped Rust relationship. */
+export function reconcileWasmRuntimeEdges(
+  bom,
+  embedded,
+  { enrich = false } = {},
+) {
+  assert.equal(embedded.format, 1);
+  reconcileEmbeddedRustSbom(bom, embedded);
+  const packages = embedded.packages;
+  const key = ({ name, version }) => JSON.stringify([name, version]);
+  const references = new Map(
+    bom.components
+      .filter(({ purl }) => purl?.startsWith("pkg:cargo/"))
+      .map((component) => [key(component), component["bom-ref"]]),
+  );
+  const runtime = new Set(references.values());
+  assert.equal(
+    runtime.size,
+    references.size,
+    "Duplicate WASM runtime crate reference",
+  );
+  assert.ok([...runtime].every((ref) => typeof ref === "string" && ref.length));
+  assert.equal(
+    new Set(bom.components.map((component) => component["bom-ref"])).size,
+    bom.components.length,
+  );
+  const roots = [];
+  const expected = new Map();
+  for (const [index, crate] of packages.entries()) {
+    const kind = crate.kind ?? "runtime";
+    assert.ok(["runtime", "build"].includes(kind));
+    const edges = crate.dependencies ?? [];
+    assert.ok(
+      Array.isArray(edges) &&
+        new Set(edges).size === edges.length &&
+        edges.every(
+          (edge) =>
+            Number.isSafeInteger(edge) &&
+            edge >= 0 &&
+            edge < packages.length &&
+            edge !== index,
+        ),
+      "Invalid embedded Rust dependency index",
+    );
+    if (crate.root === true) {
+      assert.equal(kind, "runtime");
+      roots.push(references.get(key(crate)));
+    }
+    if (kind === "build") continue;
+    const ref = references.get(key(crate));
+    assert.ok(runtime.has(ref) && !expected.has(ref));
+    const dependencies = edges
+      .filter((edge) => packages[edge].kind !== "build")
+      .map((edge) => references.get(key(packages[edge])));
+    assert.ok(dependencies.every((dependency) => runtime.has(dependency)));
+    expected.set(ref, dependencies.sort());
+  }
+  assert.equal(roots.length, 1, "Expected one shipped Rust graph root");
+  const reached = new Set();
+  const queue = [...roots];
+  while (queue.length) {
+    const ref = queue.pop();
+    if (reached.has(ref)) continue;
+    reached.add(ref);
+    queue.push(...expected.get(ref));
+  }
+  assert.equal(
+    reached.size,
+    runtime.size,
+    "Embedded Rust dependency graph omits paths to shipped crates",
+  );
+  const dependencies = bom.dependencies ?? [];
+  const observed = new Map(
+    dependencies
+      .filter(({ ref }) => runtime.has(ref))
+      .map((row) => [row.ref, row]),
+  );
+  assert.equal(
+    observed.size,
+    dependencies.filter(({ ref }) => runtime.has(ref)).length,
+    "Duplicate Rust dependency relationship source",
+  );
+  for (const [ref, dependsOn] of expected) {
+    const observedRow = observed.get(ref);
+    const supplied = observedRow?.dependsOn ?? [];
+    assert.ok(Array.isArray(supplied));
+    if (!enrich || supplied.length)
+      assert.deepEqual(
+        [...supplied].sort(),
+        dependsOn,
+        "WASM runtime dependency relationships differ from the extracted graph",
+      );
+    if (enrich) {
+      if (observedRow) observedRow.dependsOn = dependsOn;
+      else dependencies.push({ ref, dependsOn });
+    } else assert.ok(observedRow, "Missing runtime dependency node");
+  }
+  if (enrich) bom.dependencies = dependencies;
   return bom;
 }
 

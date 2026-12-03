@@ -7,7 +7,7 @@ import {
   writeFileSync,
   mkdirSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { createRepositoryReader } from "./github-evidence.js";
@@ -24,7 +24,12 @@ import { resolveQualificationMatrix } from "./node-matrix.js";
 import { hostIdentity } from "./ci-host.js";
 import { budgets } from "./qualification-process.js";
 import { artifactLimits } from "./artifact-policy.js";
-import { validateConsumer } from "./ci-consumer.js";
+import { consumerReleaseIdentity, validateConsumer } from "./ci-consumer.js";
+import {
+  installedLayoutContext,
+  readInstalledLayoutEvidence,
+} from "./installed-layout-evidence.js";
+import { releaseBytes } from "./release-bytes.js";
 
 export function gitSnapshot(directory = process.cwd()) {
   const git = (...args) =>
@@ -128,6 +133,7 @@ export async function observeQualification({
   resolveMatrix = resolveQualificationMatrix,
   environment = process.env,
   now = Date.now,
+  readRelease,
 }) {
   let result, summary;
   try {
@@ -158,6 +164,7 @@ export async function observeQualification({
       receipt,
       read,
       now: now(),
+      readRelease,
     });
     summary =
       "REUSED: the qualified PR tree, JSON/policy/schema/native/generated inputs, runtime matrix and supported platform contracts match this merge; original runner images remain recorded.";
@@ -183,32 +190,58 @@ async function main(mode) {
     const report = JSON.parse(
       readFileSync(process.env.MARKDOWN_QUALITY_REPORT),
     );
+    const manifestBytes = releaseBytes(
+      process.env.CI_RELEASE_MANIFEST,
+      1_048_576,
+    );
+    const release = consumerReleaseIdentity(
+      JSON.parse(manifestBytes),
+      hash(manifestBytes).slice(7),
+    );
+    const installed = release.engine
+      ? installedLayoutContext(
+          dirname(process.env.CI_RELEASE_MANIFEST),
+          process.env.CI_CONSUMER_DIRECTORY,
+          process.env.CI_INSTALLED_EVIDENCE_DIRECTORY,
+        )
+      : null;
     validateConsumer(report, {
       source: ctx.sha,
       node: process.versions.node,
       os: process.env.CI_OS,
+      release,
+      requireInstalled: Boolean(installed),
+      lockSha256: installed?.receipt.lockSha256,
+      readInstallation: installed
+        ? (layout) => readInstalledLayoutEvidence(layout, installed)
+        : undefined,
+      readLayout: (filename) =>
+        releaseBytes(
+          join(process.env.CI_LAYOUT_DIRECTORY, filename),
+          1_048_576,
+        ),
     });
-    for (const record of report.records.filter((value) => value.layout)) {
-      const bytes = readFileSync(
-        join(process.env.CI_LAYOUT_DIRECTORY, record.evidence.filename),
+    const read = reader();
+    const artifact = async (id) => {
+      const expected = Number(id);
+      assert.ok(Number.isSafeInteger(expected) && expected > 0);
+      const transport = await read("/actions/artifacts/" + expected);
+      assert.equal(transport.id, expected);
+      assert.equal(transport.expired, false);
+      assert.equal(transport.workflow_run.id, ctx.runId);
+      assert.equal(transport.workflow_run.repository_id, ctx.repositoryId);
+      return Object.fromEntries(
+        ["id", "name", "digest", "size_in_bytes", "workflow_run"].map((key) => [
+          key,
+          transport[key],
+        ]),
       );
-      assert.equal(
-        createHash("sha256").update(bytes).digest("hex"),
-        record.evidence.sha256,
-      );
-      const { evidence, ...layout } = record;
-      assert.deepEqual(JSON.parse(bytes), {
-        schemaVersion: 1,
-        candidate: ctx.sha,
-        node: process.version,
-        ...layout,
-      });
-    }
-    const transport = await reader()(
-      `/actions/artifacts/${Number(process.env.CI_ARCHIVE_ID)}`,
-    );
-    assert.equal(transport.expired, false);
-    assert.equal(transport.workflow_run.id, ctx.runId);
+    };
+    const transport = await artifact(process.env.CI_ARCHIVE_ID);
+    const consumerTransport =
+      installed && (await artifact(process.env.CI_CONSUMER_ID));
+    const installedTransport =
+      installed && (await artifact(process.env.CI_INSTALLED_EVIDENCE_ID));
     const record = {
       schemaVersion: 2,
       status: "passed",
@@ -219,12 +252,8 @@ async function main(mode) {
       lane: { os: process.env.CI_OS, node: process.versions.node },
       host: { ...hostIdentity(), node: process.versions.node, npm: report.npm },
       consumer: { ...report, archiveSha256: report.manifestSha256 },
-      transport: Object.fromEntries(
-        ["id", "name", "digest", "size_in_bytes", "workflow_run"].map((key) => [
-          key,
-          transport[key],
-        ]),
-      ),
+      transport,
+      ...(installed && { consumerTransport, installedTransport }),
     };
     const path = join(
       directory,

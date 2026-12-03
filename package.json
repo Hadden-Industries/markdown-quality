@@ -79,7 +79,7 @@
     "check:version": "node scripts/project-package-version.js --check",
     "sync:node": "node scripts/project-node-support.js --write",
     "check:node": "node scripts/project-node-support.js --check",
-    "test": "node --test test/*.test.js",
+    "test": "node scripts/verify.js --test",
     "check:focused": "node --test test/contracts.test.js",
     "check:affected": "node scripts/affected-tests.js",
     "check:source": "node scripts/verify.js --source",

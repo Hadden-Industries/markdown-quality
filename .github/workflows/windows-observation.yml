@@ -9,12 +9,18 @@ on:
 permissions:
   contents: read
 jobs:
+  verifiers:
+    if: github.sha == inputs.expected-sha
+    uses: ./.github/workflows/wasm-distribution-verifiers.yml
   observe:
+    needs: verifiers
+    if: always() && !cancelled()
     name: Observe Windows policy reference
     runs-on: windows-2025-vs2026
     timeout-minutes: 120
     env:
       MARKDOWN_QUALITY_OBSERVATION: windows-ci
+      VERIFIER_OUTCOME: ${{ needs.verifiers.result }}
       OBSERVATION_EXPECTED_SHA: ${{ inputs.expected-sha }}
     steps:
       - name: Bind the observation to its reviewed source
@@ -22,6 +28,9 @@ jobs:
         run: |
           if ($env:GITHUB_SHA -cne $env:OBSERVATION_EXPECTED_SHA) {
             throw "Observation SHA does not match the reviewed diagnostic commit"
+          }
+          if ($env:VERIFIER_OUTCOME -ne 'success') {
+            throw "Pinned formatter originals are unavailable"
           }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,21 +73,41 @@ jobs:
         timeout-minutes: 20
         run: npm ci --engine-strict --ignore-scripts --no-audit --no-fund --timing
       - id: native
-        run: python scripts/acquire-native.py
+        name: Admit the pinned formatter originals
+        uses: ./.github/actions/download-evidence
+        timeout-minutes: 15
+        with:
+          artifact-id: ${{ needs.verifiers.outputs.artifact-id }}
+          path: ${{ runner.temp }}/wasm-producer-evidence
+      - id: frozen
+        name: Freeze one archive and consumer lock for product and JSON checks
+        env:
+          MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY: ${{ runner.temp }}/wasm-producer-evidence/formatter
+          MARKDOWN_QUALITY_CONSUMER_NPM: ${{ runner.temp }}/consumer-npm/node_modules/npm/bin/npm-cli.js
+        shell: pwsh
+        run: |
+          node scripts/qualify-json-packages.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/qualification-process.js consumer-npm "$env:RUNNER_TEMP/consumer-npm"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/installed-diagnostic.js prepare-core-consumer dist/json-qualification-v4 "$env:RUNNER_TEMP/consumer-fixture"
+          exit $LASTEXITCODE
       - id: product
-        name: Observe the complete product suite
+        name: Observe the complete product suite including installed operations
+        env:
+          MARKDOWN_QUALITY_CONSUMER_NPM: ${{ runner.temp }}/consumer-npm/node_modules/npm/bin/npm-cli.js
+          MARKDOWN_QUALITY_FROZEN_ARCHIVES: dist/json-qualification-v4
+          MARKDOWN_QUALITY_FROZEN_CONSUMER: ${{ runner.temp }}/consumer-fixture
         run: npm run check:product
       - id: architecture
         name: Observe downstream architecture checks
         if: ${{ !cancelled() && steps.native.outcome == 'success' }}
         run: npm run check:architecture
       - id: json
-        name: Observe downstream JSON checks after product producers
-        if: ${{ !cancelled() && steps.native.outcome == 'success' }}
+        name: Observe downstream JSON checks on the same frozen archive
+        if: ${{ !cancelled() && steps.frozen.outcome == 'success' }}
         shell: pwsh
         run: |
-          npm run qualify:json:packages
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run lint:json:identity
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run test:json

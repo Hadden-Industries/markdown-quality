@@ -158,6 +158,7 @@ export async function reuseQualification({
   read,
   destination,
   download = downloadEvidence,
+  readRelease,
   now = Date.now,
 }) {
   assert.equal(
@@ -187,6 +188,7 @@ export async function reuseQualification({
       receipt,
       read,
       now: now(),
+      readRelease,
     });
     const proofBytes = Buffer.from(JSON.stringify(receipt) + "\n");
     const inventory = await read(

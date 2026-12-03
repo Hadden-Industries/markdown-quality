@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import {
   existsSync,
   mkdirSync,
@@ -13,8 +15,13 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { hash } from "../scripts/release-bytes.js";
 import {
+  recipientOrigin,
+  readDistributionRecipientOrigins,
+} from "../scripts/distribution-recipient-origin.js";
+import {
   admitWasmVerifierTransport,
   qualifyDistributionSbom,
+  readDeclaredSourceSbom,
 } from "../scripts/qualify-distribution-sbom.js";
 
 const source = "6".repeat(40);
@@ -159,4 +166,137 @@ test("Ubuntu transfer readback binds candidate source, verifier recipes and actu
     () => admitWasmVerifierTransport(path, source),
     /Changed verifier receipt/u,
   );
+});
+
+test("distribution executable admits an independently pinned historical version and rejects another", (t) => {
+  const path = directory(t);
+  const version = "3.0.4";
+  const core = "@hadden-industries/markdown-quality";
+  record(path, "release-manifest.json", {
+    schemaVersion: 1,
+    version,
+    archives: ["win32-x64", "linux-x64", "core"].map((name) => ({
+      name,
+      version,
+      package: name === "core" ? core : core + "-" + name,
+    })),
+  });
+  const cli = fileURLToPath(
+    new URL("../scripts/qualify-distribution-sbom.js", import.meta.url),
+  );
+  const output = join(path, "output");
+  const invoke = (...options) =>
+    spawnSync(
+      process.execPath,
+      [cli, path, output, join(path, "unavailable-recipients"), ...options],
+      { encoding: "utf8", windowsHide: true, timeout: 15_000 },
+    );
+  const correct = invoke("--expected-version", version);
+  assert.ifError(correct.error);
+  assert.equal(correct.status, 1);
+  assert.match(
+    correct.stderr,
+    /unavailable-recipients/u,
+    "The historical tuple reached the required recipient read",
+  );
+  for (const result of [invoke(), invoke("--expected-version", "3.0.3")]) {
+    assert.ifError(result.error);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /verifyReleaseManifestMembership/u);
+    assert.doesNotMatch(result.stderr, /unavailable-recipients/u);
+  }
+  assert.equal(existsSync(output), false);
+});
+
+test("complete distribution requires all declared source SBOM bytes", (t) => {
+  const path = directory(t);
+  const bytes = Buffer.from('{"bomFormat":"CycloneDX"}\n');
+  const release = {
+    sbom: { filename: "source-sbom.cdx.json", sha256: hash(bytes) },
+  };
+  assert.throws(() => readDeclaredSourceSbom(path, release), /ENOENT/u);
+  writeFileSync(join(path, release.sbom.filename), bytes);
+  assert.deepEqual(readDeclaredSourceSbom(path, release), {
+    bomFormat: "CycloneDX",
+  });
+  writeFileSync(join(path, release.sbom.filename), "{}\n");
+  assert.throws(
+    () => readDeclaredSourceSbom(path, release),
+    /source SBOM digest differs/u,
+  );
+});
+
+test("complete distribution refuses a copied BOM or a swapped platform/layout origin", (t) => {
+  const path = directory(t);
+  const core = {
+    package: "@hadden-industries/markdown-quality",
+    version,
+    sha256: "a".repeat(64),
+    integrity: "sha512-" + Buffer.alloc(64, 3).toString("base64"),
+    files: [{ path: "package.json", size: 12, sha256: "b".repeat(64) }],
+  };
+  const release = { source: { head: source }, archives: [core] };
+  const runners = ["windows-2025-vs2026", "ubuntu-26.04"];
+  const platforms = ["win32-x64", "linux-x64"];
+  const manifestSha256 = "c".repeat(64);
+  const node = "v26.14.0",
+    npm = "11.21.2";
+  const lockBytes = Buffer.from(
+    JSON.stringify({
+      lockfileVersion: 3,
+      packages: {
+        ["node_modules/" + core.package]: {
+          version,
+          integrity: core.integrity,
+        },
+      },
+    }),
+  );
+  const files = [];
+  for (const [index, runner] of runners.entries())
+    for (const layout of ["root", "isolated"]) {
+      const root = join(path, "recipient-" + runner);
+      mkdirSync(root, { recursive: true });
+      const bom = Buffer.from(JSON.stringify({ label: runner + ":" + layout }));
+      const receipt = (bomBytes, family = platforms[index]) =>
+        recipientOrigin({
+          layout,
+          release,
+          manifestSha256,
+          platform: family,
+          node,
+          npm,
+          installedFiles: core.files,
+          lockBytes,
+          bomBytes,
+        });
+      const name = join(root, layout);
+      writeFileSync(name + "-package-lock.json", lockBytes);
+      writeFileSync(name + "-sbom.cdx.json", bom);
+      writeFileSync(name + "-installation.json", JSON.stringify(receipt(bom)));
+      files.push({ name, bom, receipt });
+    }
+  const check = () =>
+    readDistributionRecipientOrigins(path, {
+      runners,
+      platforms,
+      release,
+      manifestSha256,
+      node,
+      npm,
+    });
+  assert.equal(check().length, 4);
+  const [windowsRoot, , ubuntuRoot] = files;
+  writeFileSync(ubuntuRoot.name + "-sbom.cdx.json", windowsRoot.bom);
+  writeFileSync(
+    ubuntuRoot.name + "-installation.json",
+    JSON.stringify(ubuntuRoot.receipt(windowsRoot.bom)),
+  );
+  assert.throws(check, /reused across platform or layout/u);
+  writeFileSync(ubuntuRoot.name + "-sbom.cdx.json", ubuntuRoot.bom);
+  writeFileSync(
+    ubuntuRoot.name + "-installation.json",
+    JSON.stringify(ubuntuRoot.receipt(ubuntuRoot.bom, "win32-x64")),
+  );
+  assert.throws(check, /Recipient origin differs/u);
 });

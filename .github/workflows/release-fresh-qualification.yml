@@ -5,6 +5,9 @@ on:
       version:
         type: string
         required: true
+      wasm-producer-artifact-id:
+        type: string
+        default: ""
     outputs:
       archive-id:
         description: Original qualified archive tuple
@@ -47,6 +50,7 @@ jobs:
     with:
       matrix: ${{ needs.resolve.outputs.runtimes }}
       release-mode: true
+      wasm-producer-artifact-id: ${{ inputs.wasm-producer-artifact-id }}
   scans:
     needs: resolve
     uses: ./.github/workflows/security.yml
@@ -55,6 +59,7 @@ jobs:
       security-events: write
   native:
     needs: resolve
+    if: inputs.wasm-producer-artifact-id == ''
     uses: ./.github/workflows/native-qualification.yml
   dependencies:
     needs: resolve
@@ -79,5 +84,6 @@ jobs:
     steps:
       - env:
           NEEDS_JSON: ${{ toJSON(needs) }}
+          WASM_ARTIFACT_ID: ${{ inputs.wasm-producer-artifact-id }}
         run: |
-          node --input-type=module -e 'import assert from "node:assert/strict"; const n=JSON.parse(process.env.NEEDS_JSON); assert.deepEqual(Object.keys(n).sort(),["dependencies","native","product","resolve","scans"]); for(const j of Object.values(n)) assert.equal(j.result,"success");'
+          node --input-type=module -e 'import assert from "node:assert/strict"; const n=JSON.parse(process.env.NEEDS_JSON); assert.deepEqual(Object.keys(n).sort(),["dependencies","native","product","resolve","scans"]); for(const [name, job] of Object.entries(n)) assert.equal(job.result,name === "native" && process.env.WASM_ARTIFACT_ID ? "skipped" : "success");'

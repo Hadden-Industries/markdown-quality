@@ -68,24 +68,30 @@ export function admitSnapperTool(claim) {
   return actual;
 }
 
-/** Exact engine provenance shared by results and trusted producer admission. */
-export const snapperEngineIdentity = deepFreeze({
-  backend: manifest.engine.backend,
-  target: manifest.engine.target,
-  wasmSha256: manifest.engine.wasm.sha256,
-  glueSha256: manifest.engine.glue.sha256,
-  sourceCommit: manifest.source.commit,
-  patchSha256: manifest.engine.patchSha256,
-  build: {
-    rustVersion: manifest.engine.build.rustVersion,
-    rustCommit: manifest.engine.build.rustCommit,
-    wasmBindgenVersion: manifest.engine.build.wasmBindgenVersion,
-    cargoAuditableVersion: manifest.engine.build.cargoAuditableVersion,
-    cargoLockSha256: manifest.engine.build.cargoLockSha256,
-    profile: manifest.engine.build.profile,
-    cargoFeatures: manifest.engine.build.cargoFeatures,
-  },
-});
+/** Project the exact runtime identity from an admitted tool manifest. */
+export function snapperEngineIdentityFor({ engine, source }) {
+  return {
+    backend: engine.backend,
+    target: engine.target,
+    wasmSha256: engine.wasm.sha256,
+    glueSha256: engine.glue.sha256,
+    sourceCommit: source.commit,
+    patchSha256: engine.patchSha256,
+    build: {
+      rustVersion: engine.build.rustVersion,
+      rustCommit: engine.build.rustCommit,
+      wasmBindgenVersion: engine.build.wasmBindgenVersion,
+      cargoAuditableVersion: engine.build.cargoAuditableVersion,
+      cargoLockSha256: engine.build.cargoLockSha256,
+      profile: engine.build.profile,
+      cargoFeatures: engine.build.cargoFeatures,
+    },
+  };
+}
+
+export const snapperEngineIdentity = deepFreeze(
+  snapperEngineIdentityFor(manifest),
+);
 
 const sha256 = { type: "string", pattern: "^[a-f0-9]{64}$" };
 const commitId = { type: "string", pattern: "^[a-f0-9]{40}$" };

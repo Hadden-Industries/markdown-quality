@@ -62,7 +62,6 @@ class TextOutputTests(unittest.TestCase):
                 platforms = {}
                 original = b'Original licence\r\nCopyright fixture\r\n'
                 for key in ('win32-x64', 'linux-x64'):
-                    (root / 'packages' / key).mkdir(parents=True)
                     binary = 'snapper-fmt.exe' if key.startswith('win') else 'snapper-fmt'
                     files = {binary: b'fixture executable, never run', 'LICENSE': original}
                     if schema == 2:
@@ -90,8 +89,9 @@ class TextOutputTests(unittest.TestCase):
                 manifest = {'schemaVersion': schema, 'source': 'fixture', 'platforms': platforms,
                             'build': {'rights': 'fixture, not approval'}}
                 (root / 'scripts/legacy-native-tool-manifest.json').write_bytes(json.dumps(manifest).encode('utf-8'))
-                result = subprocess.run([sys.executable, str(root / 'scripts/prepare-native.py'),
-                                         '--archives', str(archives)], capture_output=True, timeout=10)
+                command = [sys.executable, str(root / 'scripts/prepare-native.py'), '--archives', str(archives)]
+                self.assertFalse((root / 'packages').exists())
+                result = subprocess.run(command, capture_output=True, timeout=10)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 for key in platforms:
                     package = root / 'packages' / key
@@ -101,6 +101,31 @@ class TextOutputTests(unittest.TestCase):
                                      b'fixture executable, never run')
                 self.assert_lf(result.stdout)
                 self.assertEqual(len(result.stdout.splitlines()), 2)
+
+                previous = {path.relative_to(root): path.read_bytes() for path in (root / 'packages').rglob('*') if path.is_file()}
+                windows = archives / 'snapper-windows.zip'
+                archive_bytes = windows.read_bytes()
+                windows.write_bytes(archive_bytes + b'altered transport')
+                result = subprocess.run(command, capture_output=True, timeout=10)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b'Upstream archive digest mismatch', result.stderr)
+                self.assertTrue(all((root / name).read_bytes() == data for name, data in previous.items()))
+                windows.write_bytes(archive_bytes)
+
+                # The redirect exists only inside this disposable fixture. No
+                # staged member may be written through it into the target.
+                packages = root / 'packages'
+                packages.rename(root / 'prepared-originals')
+                unrelated = root / 'unrelated'
+                unrelated.mkdir()
+                (unrelated / 'owner.txt').write_bytes(b'owner\n')
+                subprocess.run(['node', '-e', 'require("node:fs").symlinkSync(process.argv[1],process.argv[2],process.argv[3]);',
+                                str(unrelated), str(packages), 'junction' if os.name == 'nt' else 'dir'],
+                               check=True, capture_output=True, timeout=10)
+                result = subprocess.run(command, capture_output=True, timeout=10)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b'redirected native package directory', result.stderr)
+                self.assertEqual({path.name: path.read_bytes() for path in unrelated.iterdir()}, {'owner.txt': b'owner\n'})
 
     def test_build_writes_lf_configuration_json_notices_and_status_before_hashing(self):
         original = 'Original © notice\r\nTabs\t and  spaces\rLone CR\nEscaped \\r\\n\u2028Unicode separator\n'.encode('utf-8')

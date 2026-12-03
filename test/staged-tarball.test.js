@@ -43,7 +43,7 @@ function fixture(
       const status = checkStagedTarball(
         [
           "release-manifest.json",
-          sha(manifest),
+          sha(files.get("release-manifest.json")),
           member,
           `original-${member}-stage`,
           channel,
@@ -113,4 +113,29 @@ test("another package member's tarball cannot satisfy the selected stage check",
   assert.equal(result.package, "@hadden-industries/markdown-quality-win32-x64");
   assert.notEqual(result.observed.sha256, result.expected.sha256);
   assert.notEqual(result.observed.integrity, result.expected.integrity);
+});
+
+test("native staging requires the complete ordered tuple even with the legacy header", () => {
+  for (const header of [undefined, 1]) {
+    const original = fixture("core");
+    const manifest = JSON.parse(original.files.get("release-manifest.json"));
+    manifest.schemaVersion = header;
+    original.files.set(
+      "release-manifest.json",
+      Buffer.from(JSON.stringify(manifest)),
+    );
+    assert.equal(original.run().status, 0);
+    const coreOnly = { ...manifest, archives: [manifest.archives.at(-1)] };
+    original.files.set(
+      "release-manifest.json",
+      Buffer.from(JSON.stringify(coreOnly)),
+    );
+    assert.match(original.run().result.reason, /membership differs/u);
+    manifest.archives.reverse();
+    original.files.set(
+      "release-manifest.json",
+      Buffer.from(JSON.stringify(manifest)),
+    );
+    assert.match(original.run().result.reason, /membership differs/u);
+  }
 });

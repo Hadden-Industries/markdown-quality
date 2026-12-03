@@ -6,13 +6,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import {
-  observeQualification,
+  observeQualification as observe,
   publishCiResult,
 } from "../scripts/ci-command.js";
 import {
-  createReceipt,
+  createReceipt as create,
   selectProof,
-  verifyProof,
+  verifyProof as verify,
   jobNames,
   repository,
   workflow,
@@ -32,6 +32,26 @@ import { budgets } from "../scripts/qualification-budgets.js";
 import { nodeMatrixFixture, nextPatchVersion } from "./node-matrix-fixture.js";
 import { reuseQualification } from "../scripts/release-reuse.js";
 import { mkdir } from "node:fs/promises";
+
+// Disposable provider fixtures supply the independently authored historical
+// producer projection. The normal executable reopens the authenticated ZIP.
+const readRelease = async (_records, ctx) => {
+  const name = "@hadden-industries/markdown-quality";
+  return {
+    release: {
+      version: "1.0.3",
+      source: ctx.sha,
+      manifestSha256: "e".repeat(64),
+      archives: [name, name + "-linux-x64", name + "-win32-x64"].map((pkg) => ({
+        package: pkg,
+        sha256: "f".repeat(64),
+      })),
+    },
+  };
+};
+const createReceipt = (args) => create({ readRelease, ...args });
+const verifyProof = (args) => verify({ readRelease, ...args });
+const observeQualification = (args) => observe({ readRelease, ...args });
 
 const noWait = async () => {};
 const newerPythonVersion = nextPatchVersion(pythonVersion);
@@ -336,6 +356,7 @@ function fixture(attempt = 1, fork = false) {
 async function proof(f) {
   const receipt = await createReceipt({
     ctx: f.ctx,
+    ...(f.readRelease && { readRelease: f.readRelease }),
     matrix: f.matrix,
     records: f.records,
     needs: f.needs,
@@ -480,6 +501,16 @@ test("manual release consumes an authenticated merge's original archives without
       ({ package: packageName, sha256 }) => ({ package: packageName, sha256 }),
     );
   }
+  f.readRelease = async (_records, ctx) => ({
+    release: {
+      version: "1.0.3",
+      source: ctx.sha,
+      manifestSha256: digest(manifestBytes),
+      archives: archives
+        .map(({ package: name, sha256 }) => ({ package: name, sha256 }))
+        .sort((a, b) => a.package.localeCompare(b.package)),
+    },
+  });
   const observationInput = await observation(f);
   const { receipt } = await proof(f);
   const extra = [];
@@ -514,6 +545,7 @@ test("manual release consumes an authenticated merge's original archives without
   let tamper = false;
   const transfers = [];
   const input = {
+    readRelease: f.readRelease,
     environment: {
       GITHUB_REPOSITORY: repository,
       GITHUB_REPOSITORY_ID: "11",

@@ -88,6 +88,7 @@ function promoted() {
     head_sha: "a".repeat(40),
   };
   const release = {
+    version: "3.0.4",
     source: { head: "b".repeat(40), tree: "c".repeat(40), clean: true },
     qualificationMatrix: nodeMatrixFixture(),
     runtimePolicy: nodeSupport,

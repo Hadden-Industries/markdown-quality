@@ -10,7 +10,13 @@ import { validateFrozenMatrix } from "./node-matrix.js";
 import { sameJobExecution, originalExecution } from "./github-job-execution.js";
 import { assertHostedPlatform } from "./ci-host.js";
 import { budgets } from "./qualification-budgets.js";
-import { validateConsumer } from "./ci-consumer.js";
+import { consumerReleaseIdentity, validateConsumer } from "./ci-consumer.js";
+import { downloadEvidence } from "./download-evidence.js";
+import { hash, releaseBytes, verifyArchiveBytes } from "./release-bytes.js";
+import { readFrozenCoreInputs } from "./frozen-core-inputs.js";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 
 export { repository };
 export const workflow = ".github/workflows/ci.yml";
@@ -223,7 +229,100 @@ export async function verifyProducingAttempt(job, attempt, run, read) {
     );
   }
 }
-function lanes(records, ctx, matrix) {
+const artifactFields = [
+  "id",
+  "name",
+  "digest",
+  "size_in_bytes",
+  "workflow_run",
+];
+
+function verifyTransport(transport, ctx) {
+  assert.ok(positive(transport.id) && positive(transport.size_in_bytes));
+  assert.match(transport.digest, /^sha256:[a-f0-9]{64}$/u);
+  assert.equal(transport.workflow_run.id, ctx.runId);
+  assert.equal(transport.workflow_run.repository_id, ctx.repositoryId);
+  assert.equal(
+    transport.workflow_run.head_repository_id,
+    ctx.eventName === "pull_request"
+      ? ctx.event.pull_request.head.repo.id
+      : ctx.repositoryId,
+  );
+}
+
+async function readOriginalRelease(records, ctx, read) {
+  assert.ok(records.length);
+  const input = records[0];
+  const scratch = mkdtempSync(
+    join(realpathSync(tmpdir()), "markdown-quality-ci-origin-"),
+  );
+  const archives = join(scratch, "archives");
+  const unpack = async (transport, destination) => {
+    verifyTransport(transport, ctx);
+    await downloadEvidence({
+      id: transport.id,
+      expectedArtifact: transport,
+      destination,
+      read,
+      runId: ctx.runId,
+      repositoryId: ctx.repositoryId,
+      headRepositoryId: transport.workflow_run.head_repository_id,
+      headSha: transport.workflow_run.head_sha,
+    });
+  };
+  try {
+    await unpack(input.transport, archives);
+    const manifestBytes = releaseBytes(
+      join(archives, "release-manifest.json"),
+      1_048_576,
+    );
+    const manifest = JSON.parse(manifestBytes);
+    const release = consumerReleaseIdentity(manifest, hash(manifestBytes));
+    assert.equal(
+      release.source,
+      ctx.sha,
+      "Original archive manifest identifies different source",
+    );
+    for (const archive of manifest.archives) {
+      assert.equal(
+        archive.filename,
+        archive.package.slice(1).replace("/", "-") +
+          "-" +
+          archive.version +
+          ".tgz",
+      );
+      verifyArchiveBytes(
+        releaseBytes(join(archives, archive.filename), 20_000_000),
+        archive,
+      );
+    }
+    if (!release.engine) return { release };
+    const consumer = join(scratch, "consumer");
+    await unpack(input.consumerTransport, consumer);
+    const { receipt } = readFrozenCoreInputs(archives, consumer);
+    return { release, lockSha256: receipt.lockSha256 };
+  } finally {
+    if (realpathSync(scratch) === scratch)
+      rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+async function verifyInstalledTransports(records, read) {
+  for (const record of records) {
+    if (!record.installedTransport) continue;
+    const retained = await read(
+      "/actions/artifacts/" + record.installedTransport.id,
+    );
+    assert.equal(retained.expired, false, "Installed test originals expired");
+    equal(
+      Object.fromEntries(artifactFields.map((key) => [key, retained[key]])),
+      record.installedTransport,
+      "Installed test artifact changed",
+    );
+  }
+}
+
+function lanes(records, ctx, matrix, { release, lockSha256 }) {
   assert.equal(
     records.length,
     matrixLanes(matrix).length,
@@ -251,25 +350,48 @@ function lanes(records, ctx, matrix) {
     assert.equal(record.host.npm, nodeSupport.consumerNpm);
     assertHostedPlatform(record.host, lane.os);
     assert.match(record.consumer.archiveSha256, /^[a-f0-9]{64}$/u);
-    validateConsumer(record.consumer, { source: ctx.sha, ...lane });
+    validateConsumer(record.consumer, {
+      source: ctx.sha,
+      ...lane,
+      release,
+      lockSha256,
+      requireInstalled: Boolean(release.engine),
+    });
     if (lane.node === nodeSupport.reference)
       assert.equal(
         record.consumer.performance.python,
         record.host.python,
         "Corpus interpreter differs from the recorded lane interpreter",
       );
-    assert.ok(
-      positive(record.transport.id) && positive(record.transport.size_in_bytes),
-    );
-    assert.match(record.transport.digest, /^sha256:[a-f0-9]{64}$/u);
-    assert.equal(record.transport.workflow_run.id, ctx.runId);
-    assert.equal(record.transport.workflow_run.repository_id, ctx.repositoryId);
-    assert.equal(
-      record.transport.workflow_run.head_repository_id,
-      ctx.eventName === "pull_request"
-        ? ctx.event.pull_request.head.repo.id
-        : ctx.repositoryId,
-    );
+    verifyTransport(record.transport, ctx);
+    if (release.engine) {
+      assert.match(lockSha256, /^[a-f0-9]{64}$/u);
+      verifyTransport(record.consumerTransport, ctx);
+      verifyTransport(record.installedTransport, ctx);
+      equal(
+        record.consumerTransport,
+        records[0].consumerTransport,
+        "Lanes did not consume the single frozen consumer lock artifact",
+      );
+      assert.equal(
+        record.consumerTransport.workflow_run.head_sha,
+        record.transport.workflow_run.head_sha,
+      );
+      assert.equal(
+        record.installedTransport.workflow_run.head_sha,
+        record.transport.workflow_run.head_sha,
+      );
+      assert.equal(
+        record.installedTransport.name,
+        "installed-" +
+          lane.os +
+          "-" +
+          lane.node +
+          "-" +
+          record.runAttempt +
+          ".zip",
+      );
+    }
     if (records[0]) {
       equal(
         record.transport,
@@ -281,7 +403,6 @@ function lanes(records, ctx, matrix) {
         records[0].consumer.archiveSha256,
       );
       assert.equal(record.consumer.version, records[0].consumer.version);
-      equal(record.consumer.archives, records[0].consumer.archives);
     }
     return record;
   });
@@ -294,6 +415,7 @@ export async function createReceipt({
   read,
   now = Date.now(),
   sleep = delay,
+  readRelease = readOriginalRelease,
 }) {
   context(ctx);
   assert.equal(ctx.eventName, "pull_request");
@@ -303,7 +425,13 @@ export async function createReceipt({
   runIdentity(run, ctx, ctx.event.pull_request.head.repo);
   assert.equal(run.run_attempt, ctx.runAttempt);
   assert.equal(run.head_sha, ctx.event.pull_request.head.sha);
-  const executed = lanes(records, ctx, matrix);
+  const executed = lanes(
+    records,
+    ctx,
+    matrix,
+    await readRelease(records, ctx, read),
+  );
+  await verifyInstalledTransports(executed, read);
   assert.equal(executed[0].transport.workflow_run.head_sha, run.head_sha);
   const jobs = await receiptJobs(run, matrix, read, sleep);
   const executions = [];
@@ -434,6 +562,7 @@ export async function verifyProof({
   receipt,
   read,
   now = Date.now(),
+  readRelease = readOriginalRelease,
 }) {
   context(ctx);
   const selected = await selectProof({ ctx, read, now });
@@ -476,7 +605,13 @@ export async function verifyProof({
     runId: run.id,
     runAttempt: run.run_attempt,
   };
-  const records = lanes(receipt.lanes, proofContext, matrix);
+  const records = lanes(
+    receipt.lanes,
+    proofContext,
+    matrix,
+    await readRelease(receipt.lanes, proofContext, read),
+  );
+  await verifyInstalledTransports(records, read);
   const transported = await read(
     `/actions/artifacts/${records[0].transport.id}`,
   );

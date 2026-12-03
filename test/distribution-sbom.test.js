@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -98,6 +99,7 @@ test("hybrid inventory reconciles independently observed Rust crates and exact s
     version: "0.11.9",
     source: "local",
     root: true,
+    dependencies: [1, 2],
   };
   const helper = {
     name: "fixture-parser",
@@ -115,13 +117,20 @@ test("hybrid inventory reconciles independently observed Rust crates and exact s
     commit: "a".repeat(40),
     repository: "https://example.test/snapper",
   };
+  const embedded = { format: 1, packages: [root, helper, buildOnly] };
+  const auditOriginal = Buffer.from(JSON.stringify(embedded));
+  const hashAudit = (bytes) => ({
+    bytes: bytes.length,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+  });
   const wasm = {
     manifest: {
       source,
       snapperVersion: root.version,
       engine: { wasm: wasmAsset, glue, build: { rustVersion: "1.98.1" } },
     },
-    embedded: { packages: [root, helper, buildOnly] },
+    embedded,
+    auditOriginal,
     components: [
       { ...root, kind: "runtime", source: "snapper", licenseExpression: "MIT" },
       {
@@ -141,7 +150,7 @@ test("hybrid inventory reconciles independently observed Rust crates and exact s
     build: {
       sbomChainPassed: true,
       sourceCommit: source.commit,
-      files: { module: wasmAsset, glue },
+      files: { module: wasmAsset, glue, rustAudit: hashAudit(auditOriginal) },
       noticeOriginals: {
         "COPYRIGHT-library.html": { sha256: "f6".repeat(32) },
       },
@@ -155,6 +164,7 @@ test("hybrid inventory reconciles independently observed Rust crates and exact s
     },
   };
   const file = (name, sha256) => ({
+    "bom-ref": `file:${name}`,
     type: "file",
     name: `/tmp/core/${name}`,
     hashes: [{ alg: "SHA-256", content: sha256 }],
@@ -163,6 +173,7 @@ test("hybrid inventory reconciles independently observed Rust crates and exact s
     metadata: { component: { "bom-ref": "core" } },
     components: [
       {
+        "bom-ref": "npm-component",
         type: "library",
         name: core,
         version: archive.version,
@@ -207,7 +218,28 @@ test("hybrid inventory reconciles independently observed Rust crates and exact s
       ),
     /runtime/u,
   );
-  const omitted = { ...wasm, embedded: { packages: [root, buildOnly] } };
+  const omittedGraph = {
+    ...embedded,
+    packages: [{ ...root, dependencies: [1] }, buildOnly],
+  };
+  const omittedOriginal = Buffer.from(JSON.stringify(omittedGraph));
+  assert.throws(
+    () =>
+      bindCoreSbom(structuredClone(bom), {
+        archive,
+        wasm: { ...wasm, embedded: omittedGraph },
+      }),
+    /authenticated extractor original/u,
+  );
+  const omitted = {
+    ...wasm,
+    embedded: omittedGraph,
+    auditOriginal: omittedOriginal,
+    build: {
+      ...wasm.build,
+      files: { ...wasm.build.files, rustAudit: hashAudit(omittedOriginal) },
+    },
+  };
   assert.throws(
     () =>
       bindCoreSbom(

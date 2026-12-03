@@ -30,6 +30,12 @@ import {
 } from "./release-identity.js";
 import { nodeSupport } from "./node-matrix.js";
 import { readOwned } from "./dependency-graph.js";
+import { readDistributionRecipientOrigins } from "./distribution-recipient-origin.js";
+import {
+  verifyArchivedSourceNpmSbom,
+  verifyRecipientNpmSbom,
+  recipientBomPackage,
+} from "./source-npm-sbom.js";
 import { verifyReleaseManifestMembership } from "./release-coordinates.js";
 import {
   bindNativeSbom,
@@ -354,6 +360,41 @@ function readWasmEvidence(directory, release) {
   };
 }
 
+/** Authenticate the explicitly declared original source npm census before a complete run. */
+export function readDeclaredSourceSbom(directory, release) {
+  assert.equal(release.sbom.filename, "source-sbom.cdx.json");
+  const original = readOwned(directory, release.sbom.filename);
+  assert.equal(
+    hash(original),
+    release.sbom.sha256,
+    "The original source SBOM digest differs",
+  );
+  return JSON.parse(original);
+}
+
+function sourcePackage(directory, release, originalPath) {
+  const retained = join(directory, "build-package.json");
+  const bytes = originalPath
+    ? regularBytes(originalPath, 1_048_576)
+    : existsSync(retained)
+      ? readOwned(directory, "build-package.json")
+      : native(
+          "git",
+          [
+            "--no-replace-objects",
+            "show",
+            release.source.head + ":package.json",
+          ],
+          { encoding: "buffer", maxBuffer: 1_048_576 },
+        );
+  assert.equal(
+    hash(bytes),
+    release.sourcePackageDigest,
+    "The original source package metadata digest differs",
+  );
+  return bytes;
+}
+
 function windowsVerifier(producerDirectory, syft, wasm) {
   assert.ok(producerDirectory, "Provide MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY");
   const original = readOwned(producerDirectory, "build-evidence.json");
@@ -377,7 +418,7 @@ function windowsVerifier(producerDirectory, syft, wasm) {
   };
 }
 
-function qualifyWindowsRecipients({
+async function qualifyWindowsRecipients({
   recipientDirectory,
   output,
   scratch,
@@ -469,6 +510,7 @@ function qualifyWindowsRecipients({
   const npmVersion = npmCommand(["--version"], { cwd: scratch, env }).trim();
   assert.equal(npmVersion, (release.runtimePolicy ?? nodeSupport).consumerNpm);
   const runner = windowsRunner(release.runtimePolicy ?? nodeSupport);
+  const verified = {};
   for (const layout of ["root", "isolated"]) {
     const root = join(scratch, "recipient-" + layout);
     const install =
@@ -537,10 +579,22 @@ function qualifyWindowsRecipients({
       assert.deepEqual(result.selection.files, ["sample.md"]);
     }
     const prefix = "consumer-" + runner + "-" + layout;
-    const nativeBom = npmCommand(["sbom", "--sbom-format=cyclonedx"], {
-      cwd: install,
-      env,
-    });
+    const bomPackage = recipientBomPackage(metadata);
+    const needsReportingRoot = !metadata.name || !metadata.version;
+    const manifestPath = join(install, "package.json");
+    let nativeBom;
+    try {
+      if (needsReportingRoot)
+        writeFileSync(manifestPath, JSON.stringify(bomPackage) + "\n");
+      nativeBom = npmCommand(["sbom", "--sbom-format=cyclonedx"], {
+        cwd: install,
+        env,
+      });
+    } finally {
+      if (needsReportingRoot) writeFileSync(manifestPath, pkg);
+    }
+    assert.ok(readOwned(install, "package.json").equals(pkg));
+    assert.ok(readOwned(install, "package-lock.json").equals(lock));
     const bom = JSON.parse(nativeBom);
     const ref = bom.components
       .find(({ name }) => name === archive.package)
@@ -552,6 +606,7 @@ function qualifyWindowsRecipients({
     );
     if (ref[0].url === spec) ref[0].url = "file:" + copied;
     bindRecipientSbom(bom, release, "win32-x64", archives);
+    verified[layout] = await verifyRecipientNpmSbom(bom, lock, archive);
     const location = join(output, prefix + ".cdx.json");
     writeFileSync(location, JSON.stringify(bom, null, 2) + "\n", {
       flag: "wx",
@@ -577,6 +632,12 @@ function qualifyWindowsRecipients({
             node: process.version,
             lifecycleScripts: "disabled",
             formatAndCheck: "observed",
+            ...(needsReportingRoot && {
+              reportingRoot: {
+                name: bomPackage.name,
+                version: bomPackage.version,
+              },
+            }),
           },
           null,
           2,
@@ -585,6 +646,7 @@ function qualifyWindowsRecipients({
     ])
       writeFileSync(join(output, prefix + suffix), bytes, { flag: "wx" });
   }
+  return verified;
 }
 
 /** Generate the archive family inventory alongside recipient npm resolutions. */
@@ -597,6 +659,7 @@ export async function qualifyDistributionSbom(
     wasmSyftExecutable,
     producerDirectory = process.env.MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY,
     expectedManifestSha256,
+    sourcePackageOriginal,
     windowsLocal = false,
     consumerCache,
     consumerLockSha256,
@@ -663,7 +726,7 @@ export async function qualifyDistributionSbom(
       );
   }
   const wasm = coreOnly ? readWasmEvidence(directory, release) : undefined;
-  let verifiers;
+  let verifiers, sourceLock, sourceSbom, sourceMetadata;
   if (coreOnly) {
     assert.equal(
       release.source.clean,
@@ -671,10 +734,10 @@ export async function qualifyDistributionSbom(
       "Expected a clean core release source",
     );
     assert.match(release.source.head, /^[a-f0-9]{40}$/u);
-    assert.equal(
-      hash(readOwned(directory, "build-package-lock.json")),
-      release.source.lockSha256,
-    );
+    sourceLock = readOwned(directory, "build-package-lock.json");
+    assert.equal(hash(sourceLock), release.source.lockSha256);
+    sourceSbom = readDeclaredSourceSbom(directory, release);
+    sourceMetadata = sourcePackage(directory, release, sourcePackageOriginal);
     verifiers = windowsLocal
       ? windowsVerifier(
           producerDirectory && resolve(producerDirectory),
@@ -695,15 +758,30 @@ export async function qualifyDistributionSbom(
   const policy = release.runtimePolicy ?? nodeSupport;
   const recipients = [windowsRunner(policy), ubuntuRunner(policy)];
   const layouts = ["root", "isolated"];
-  if (!windowsLocal)
-    for (const runner of recipients)
-      for (const layout of layouts)
-        regularBytes(
-          join(
-            recipientDirectory,
-            "recipient-" + runner,
-            layout + "-sbom.cdx.json",
-          ),
+  const admittedRecipients = windowsLocal
+    ? []
+    : coreOnly
+      ? readDistributionRecipientOrigins(recipientDirectory, {
+          runners: recipients,
+          platforms: nativeReleasePlatforms,
+          release,
+          manifestSha256,
+          node: "v" + policy.reference,
+          npm: policy.consumerNpm,
+        })
+      : recipients.flatMap((runner, index) =>
+          layouts.map((layout) => ({
+            runner,
+            layout,
+            platform: nativeReleasePlatforms[index],
+            bomBytes: regularBytes(
+              join(
+                recipientDirectory,
+                "recipient-" + runner,
+                layout + "-sbom.cdx.json",
+              ),
+            ),
+          })),
         );
   mkdirSync(output);
   const scratch = mkdtempSync(join(tmpdir(), "markdown-quality-distribution-"));
@@ -744,7 +822,7 @@ export async function qualifyDistributionSbom(
       ]);
     const inputs = [];
     const coverage = [];
-    let coreBytes;
+    let coreBytes, sourceGraph;
     for (const archive of release.archives) {
       assert.equal(
         archive.filename,
@@ -767,6 +845,26 @@ export async function qualifyDistributionSbom(
         archive.name === "core"
           ? verifyCoreTree(extracted, archive, release, wasm)
           : verifyExtractedArchive(extracted, archive);
+      if (archive.name === "core" && wasm) {
+        const metadata = JSON.parse(readOwned(extracted, "package.json"));
+        try {
+          sourceGraph = {
+            complete: true,
+            ...(await verifyArchivedSourceNpmSbom(
+              sourceSbom,
+              sourceLock,
+              sourceMetadata,
+              metadata,
+            )),
+          };
+        } catch (error) {
+          if (!windowsLocal || error.code !== "ERR_ASSERTION") throw error;
+          sourceGraph = {
+            complete: false,
+            reason: error.message.split("\n")[0],
+          };
+        }
+      }
       const raw = join(scratch, `${archive.name}-native.cdx.json`);
       native(
         acquired.syft.executable,
@@ -901,8 +999,9 @@ export async function qualifyDistributionSbom(
     writeFileSync(join(output, "cyclonedx-validation.txt"), validation, {
       flag: "wx",
     });
+    const recipientGraphs = {};
     if (windowsLocal) {
-      qualifyWindowsRecipients({
+      recipientGraphs[recipients[0]] = await qualifyWindowsRecipients({
         recipientDirectory,
         output,
         scratch,
@@ -914,24 +1013,41 @@ export async function qualifyDistributionSbom(
         validate,
       });
     } else
-      for (const [runner, recipientPlatform] of recipients.map(
-        (name, index) => [name, nativeReleasePlatforms[index]],
-      ))
-        for (const layout of layouts) {
-          const path = join(
-            recipientDirectory,
-            "recipient-" + runner,
-            layout + "-sbom.cdx.json",
+      for (const {
+        runner,
+        layout,
+        platform,
+        bomBytes,
+        lockBytes,
+        original,
+        originSha256,
+      } of admittedRecipients) {
+        const prefix = "consumer-" + runner + "-" + layout;
+        const copied = join(output, prefix + ".cdx.json");
+        const bom = JSON.parse(bomBytes);
+        verifyRecipientSbom(bom, release, platform);
+        if (wasm) {
+          recipientGraphs[runner] ??= {};
+          recipientGraphs[runner][layout] = {
+            ...(await verifyRecipientNpmSbom(
+              bom,
+              lockBytes,
+              release.archives[0],
+            )),
+            originSha256,
+          };
+          writeFileSync(
+            join(output, prefix + "-package-lock.json"),
+            lockBytes,
+            { flag: "wx" },
           );
-          const verified = regularBytes(path);
-          const copied = join(
-            output,
-            "consumer-" + runner + "-" + layout + ".cdx.json",
-          );
-          verifyRecipientSbom(JSON.parse(verified), release, recipientPlatform);
-          writeFileSync(copied, verified, { flag: "wx" });
-          validate(copied, "v1_5");
+          writeFileSync(join(output, prefix + "-installation.json"), original, {
+            flag: "wx",
+          });
         }
+        writeFileSync(copied, bomBytes, { flag: "wx" });
+        validate(copied, "v1_5");
+      }
     const payloads = readdirSync(output)
       .sort()
       .map((name) => ({
@@ -945,6 +1061,8 @@ export async function qualifyDistributionSbom(
       manifestSha256,
       ...(coreOnly && {
         releaseQualification: windowsLocal ? "incomplete" : "complete",
+        sourceNpmGraph: { sha256: release.sbom.sha256, ...sourceGraph },
+        recipientNpmGraphs: recipientGraphs,
         recipientCoverage: {
           required: recipients,
           verified: windowsLocal ? recipients.slice(0, 1) : recipients,
@@ -995,6 +1113,8 @@ if (
     options: {
       "windows-local": { type: "boolean" },
       "manifest-sha256": { type: "string" },
+      "expected-version": { type: "string" },
+      "source-package-original": { type: "string" },
       "consumer-lock-sha256": { type: "string" },
       "consumer-cache": { type: "string" },
       "cyclonedx-executable": { type: "string" },
@@ -1004,7 +1124,7 @@ if (
   const local = values["windows-local"] === true;
   assert.ok(
     local ? positionals.length === 4 : [2, 3, 4].includes(positionals.length),
-    "Usage: qualify-distribution-sbom.js ARCHIVES OUTPUT [RECIPIENT_DIRECTORY] [WASM_VERIFIER_DIRECTORY]; Windows local takes --windows-local ARCHIVES OUTPUT CONSUMER_DIRECTORY WASM_SYFT_EXECUTABLE and explicit manifest, lock and cache pins.",
+    "Usage: qualify-distribution-sbom.js ARCHIVES OUTPUT [RECIPIENT_DIRECTORY] [WASM_VERIFIER_DIRECTORY] [--expected-version VERSION]; Windows local takes --windows-local ARCHIVES OUTPUT CONSUMER_DIRECTORY WASM_SYFT_EXECUTABLE and explicit manifest, lock and cache pins.",
   );
   const [archives, output, recipients = "recipient-security", verifier] =
     positionals;
@@ -1014,6 +1134,8 @@ if (
     resolve(recipients),
     {
       windowsLocal: local,
+      version: values["expected-version"],
+      sourcePackageOriginal: values["source-package-original"],
       wasmVerifierDirectory: local ? undefined : verifier,
       wasmSyftExecutable: local ? verifier : undefined,
       expectedManifestSha256: values["manifest-sha256"],

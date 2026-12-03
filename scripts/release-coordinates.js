@@ -28,12 +28,14 @@ export function releaseVersion(version, { stable = false } = {}) {
 const nativeContract = Object.freeze({
   kind: "native",
   manifestSchemaVersion: 1,
+  consumerReportSchemaVersion: 1,
   qualificationSchemaVersions: Object.freeze([1, 2]),
   members: releaseMembers,
 });
 const coreContract = Object.freeze({
   kind: "core-only",
   manifestSchemaVersion: 2,
+  consumerReportSchemaVersion: 2,
   qualificationSchemaVersions: Object.freeze([3]),
   members: Object.freeze({ core: corePackage }),
 });
@@ -54,10 +56,19 @@ export function releaseQualificationDirectory(version) {
 }
 
 /** Bind a producer manifest to the trusted version and its ordered archive roles. */
-export function verifyReleaseManifestMembership(manifest, version) {
+export function verifyReleaseManifestMembership(
+  manifest,
+  version,
+  { allowUnversionedNative = false } = {},
+) {
   const contract = releaseContract(version);
   assert.equal(manifest.version, version);
-  assert.equal(manifest.schemaVersion, contract.manifestSchemaVersion);
+  if (!(
+    allowUnversionedNative &&
+    contract.kind === "native" &&
+    manifest.schemaVersion === undefined
+  ))
+    assert.equal(manifest.schemaVersion, contract.manifestSchemaVersion);
   assert.deepEqual(
     manifest.archives.map((archive) => [
       archive.name,
