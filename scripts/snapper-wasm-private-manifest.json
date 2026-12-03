@@ -1,0 +1,136 @@
+{
+  "schemaVersion": 3,
+  "snapperVersion": "0.11.9",
+  "source": {
+    "repository": "https://github.com/TurtleTech-ehf/snapper",
+    "tag": "v0.11.9",
+    "commit": "407c2beb04607f6ccb421e6f6418dcc00e4c1e94"
+  },
+  "engine": {
+    "backend": "wasm",
+    "target": "wasm32-unknown-unknown",
+    "imports": [
+      {
+        "module": "./snapper_bg.js",
+        "name": "__wbg___wbindgen_throw_344f42d3211c4765",
+        "kind": "function"
+      },
+      {
+        "module": "./snapper_bg.js",
+        "name": "__wbg_Error_92b29b0548f8b746",
+        "kind": "function"
+      }
+    ],
+    "exports": [
+      {
+        "name": "memory",
+        "kind": "memory"
+      },
+      {
+        "name": "__wbg_wasmconfig_free",
+        "kind": "function"
+      },
+      {
+        "name": "checkText",
+        "kind": "function"
+      },
+      {
+        "name": "detectFormat",
+        "kind": "function"
+      },
+      {
+        "name": "formatRange",
+        "kind": "function"
+      },
+      {
+        "name": "formatText",
+        "kind": "function"
+      },
+      {
+        "name": "version",
+        "kind": "function"
+      },
+      {
+        "name": "wasmconfig_add_abbreviation",
+        "kind": "function"
+      },
+      {
+        "name": "wasmconfig_new",
+        "kind": "function"
+      },
+      {
+        "name": "wasmconfig_set_format",
+        "kind": "function"
+      },
+      {
+        "name": "wasmconfig_set_lang",
+        "kind": "function"
+      },
+      {
+        "name": "wasmconfig_set_max_width",
+        "kind": "function"
+      },
+      {
+        "name": "__abort_handler",
+        "kind": "global"
+      },
+      {
+        "name": "__instance_terminated",
+        "kind": "global"
+      },
+      {
+        "name": "__wbindgen_add_to_stack_pointer",
+        "kind": "function"
+      },
+      {
+        "name": "__wbindgen_export",
+        "kind": "function"
+      },
+      {
+        "name": "__wbindgen_export2",
+        "kind": "function"
+      },
+      {
+        "name": "__wbindgen_export3",
+        "kind": "function"
+      }
+    ],
+    "memory": {
+      "initialPages": 24,
+      "maximumPages": 4096
+    },
+    "auditableSectionSha256": "093fc8075de1753c114f6c3514e52ad85735609b0ec380e0a44e12de336378f5",
+    "glue": {
+      "bytes": 14458,
+      "sha256": "48384231a723e8a5af88e92c5e4ee8bae7bef84264a453aa544d96174a9d209f"
+    },
+    "wasm": {
+      "bytes": 1736483,
+      "sha256": "26b7092bb8323df5e2234e19a41f082cab91999ddce437bde4169ad55ed397b8"
+    },
+    "version": "0.11.9",
+    "build": {
+      "sourceCommit": "407c2beb04607f6ccb421e6f6418dcc00e4c1e94",
+      "cargoLockSha256": "ae679d5bed2cf65a72e422448bb7de70f9893ae4755f1d87ee38b3c27cfeb85d",
+      "rustVersion": "1.98.1",
+      "rustCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "wasmBindgenVersion": "0.2.126",
+      "cargoAuditableVersion": "0.7.7",
+      "profile": "release",
+      "cargoFeatures": [
+        "wasm"
+      ]
+    },
+    "notices": {
+      "LICENSE.snapper": {
+        "bytes": 1070,
+        "sha256": "fa4d98afdb9f06e6b57032bdb35010a97eb25044b54b7c7d5e01bd7c92c6507c"
+      },
+      "THIRD_PARTY_RUST_NOTICES.txt": {
+        "bytes": 58302,
+        "sha256": "d81ac8412ab8aff1c8de508286fa5eafc545e4eba7fb1ea55d7f4afdf73da303"
+      }
+    },
+    "patchSha256": "ba5bc1dc880eb6ac709605baea2750ed96956de250057596d240060dce7137d8"
+  }
+}

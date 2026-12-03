@@ -2,3 +2,5 @@
 # - Auto-detect text vs binary files
 # - Normalise text files to LF on commit and keep LF on checkout
 * text=auto eol=lf
+# Unified diffs require a space marker on blank context lines.
+scripts/snapper-wasm*.patch whitespace=-blank-at-eol

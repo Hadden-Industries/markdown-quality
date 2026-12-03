@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "baseTag": "v1.54.1",
+  "baseSource": "b254e6d92f28c3868a755f62fb3ca8f26e9fee76",
+  "version": "1.54.1+markdown-quality.wasm.1",
+  "license": "Apache-2.0",
+  "patchSha256": "eff1f029b8025d03dcf06ee0d78006e8065a52d2f69111462766848b89e5bcbc",
+  "executables": {
+    "win32-x64": {
+      "file": "syft-wasm.exe",
+      "sha256": "3ed15c2da9d51b64daab07ad4f878a6fa20c5915679a3b19b6eeecff93d6ee3a"
+    },
+    "linux-x64": {
+      "file": "syft-wasm-linux-x64",
+      "sha256": "b3aab877b08caf96b910cb7191a8f2e1573c2c44292a6d6b6b3f66a2158f8f4e"
+    }
+  },
+  "sourceArchive": {
+    "file": "syft-v1.54.1-source.tar.gz",
+    "url": "https://codeload.github.com/anchore/syft/tar.gz/b254e6d92f28c3868a755f62fb3ca8f26e9fee76",
+    "sha256": "193f9c9fc0616bf21e6a232c1e927aaf3779f70806eb6ee1a532dd857d1188ef"
+  },
+  "sourceFiles": {
+    "go.mod": "db082e509448c46d177f85db3be749f37caa6dbf3501f4dbe5dcf630609d2c37",
+    "go.sum": "16a498d84fdb1d6f9e9779189c37d0613751d46b6499472d29bb39ab970e81e6",
+    "syft/pkg/cataloger/rust/cataloger.go": "3ba5d63aa79674a428a27cd91530e014e5995129c0fa22eed423813fec8cb39d"
+  },
+  "go": {
+    "version": "go1.26.8",
+    "archive": {
+      "url": "https://dl.google.com/go/go1.26.8.windows-amd64.zip",
+      "sha256": "b92c3b2adae85a11ba71fe7216daf0d84e82af4c8ab6c5625807f28622043a59"
+    }
+  }
+}

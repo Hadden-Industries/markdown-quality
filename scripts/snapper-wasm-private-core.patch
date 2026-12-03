@@ -1,0 +1,1346 @@
+diff --git a/preimages/THIRD-PARTY-NOTICES.md b/postimages/THIRD-PARTY-NOTICES.md
+index eb31189..d9b835e 100644
+--- a/preimages/THIRD-PARTY-NOTICES.md
++++ b/postimages/THIRD-PARTY-NOTICES.md
+@@ -26,7 +26,7 @@ Your project's npm lockfile records the versions used by your installation.
+ | @ryotsu/picomatch               | 4.0.7   | MIT                               |
+ | parse5                          | 8.1.1   | MIT, Ivan Nikulin                 |
+ | github-slugger                  | 2.0.0   | ISC                               |
+-| Snapper upstream executable     | 0.11.9  | MIT, Copyright 2026 Rohit Goswami |
++| Snapper WebAssembly              | 0.11.9  | MIT, Copyright 2026 Rohit Goswami |
+ 
+ Installed npm packages retain the upstream notice material present in their registry archives.
+ parse5 parses raw HTML fragments as static data for the package's finite HTML and anchor checks; its transitive `entities` 9.0.0 dependency retains its BSD-2-Clause notice by Felix Böhm.
+@@ -66,6 +66,11 @@ The producer lockfile resolves `picomatch` to `@ryotsu/picomatch@4.0.7` from npm
+ This MIT-licensed fork retains the upstream license and patches CVE-2026-112366.
+ [Fork source](https://github.com/ryotsu-kankichi/secured-picomatch/tree/ef699ef45d5ad5ad976fb30d2939b4c814b7ca01) · [Picomatch advisory](https://github.com/advisories/GHSA-fc5q-39xc-vjpf)
+ 
++The core archive ships Snapper's WebAssembly module and its matching JavaScript bindings.
++The original [Snapper MIT license](assets/wasm/LICENSE.snapper) and [Rust component notices](assets/wasm/THIRD_PARTY_RUST_NOTICES.txt) accompany those bytes.
++
++## Historical native packages
++
+ Native packages retain `LICENSE.snapper` and a fixed executable/repack component record.
+ The AGPL declaration applies to the packaging implementation and does not relabel upstream executable bytes.
+ 
+@@ -73,7 +78,7 @@ Controlled native build run `38742809829`, published as the `snapper-0.11.9-buil
+ It retains the original component/runtime notices and dependency graphs reconciled for the earlier run `37274204161`; its recipient Cargo reports remove only duplicate boolean `doctest` entries and conserve every typed value, component, license and association.
+ 
+ Both native packages retain the original component inventories, complete harvested notices, official Rust runtime copyright report and unchanged MPL-2.0 `webpki-roots` 0.25.4 source.
+-The separately recorded [rights supplement](assets/native-rights.json) restores original notices omitted from published crate archives, including native per-file copyright comments.
++The separately recorded [rights supplement](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/assets/native-rights.json) restores original notices omitted from published crate archives, including native per-file copyright comments.
+ 
+ Every native archive and package includes its exact `rights-evidence.json` and readable `SUPPLEMENTAL-NOTICES.txt`.
+ Independent reconciliation cleared the identified attribution gaps; the original hosted evidence remains unchanged.
+diff --git a/preimages/package-lock.json b/postimages/package-lock.json
+index 2de8266..8c4fe49 100644
+--- a/preimages/package-lock.json
++++ b/postimages/package-lock.json
+@@ -1,12 +1,12 @@
+ {
+   "name": "@hadden-industries/markdown-quality",
+-  "version": "3.0.4",
++  "version": "4.0.0",
+   "lockfileVersion": 3,
+   "requires": true,
+   "packages": {
+     "": {
+       "name": "@hadden-industries/markdown-quality",
+-      "version": "3.0.4",
++      "version": "4.0.0",
+       "license": "AGPL-3.0-only",
+       "dependencies": {
+         "@eslint/markdown": "^9.0.0",
+@@ -37,10 +37,6 @@
+       },
+       "engines": {
+         "node": ">=22.13.0"
+-      },
+-      "optionalDependencies": {
+-        "@hadden-industries/markdown-quality-linux-x64": "file:packages/linux-x64",
+-        "@hadden-industries/markdown-quality-win32-x64": "file:packages/win32-x64"
+       }
+     },
+     "node_modules/@actions/artifact": {
+@@ -561,14 +557,6 @@
+         "json-quality-native": "json-quality-native.exe"
+       }
+     },
+-    "node_modules/@hadden-industries/markdown-quality-linux-x64": {
+-      "resolved": "packages/linux-x64",
+-      "link": true
+-    },
+-    "node_modules/@hadden-industries/markdown-quality-win32-x64": {
+-      "resolved": "packages/win32-x64",
+-      "link": true
+-    },
+     "node_modules/@humanfs/core": {
+       "version": "0.19.2",
+       "resolved": "https://registry.npmjs.org/@humanfs/core/-/core-0.19.2.tgz",
+@@ -5869,33 +5857,6 @@
+         "type": "github",
+         "url": "https://github.com/sponsors/wooorm"
+       }
+-    },
+-    "packages/linux-x64": {
+-      "name": "@hadden-industries/markdown-quality-linux-x64",
+-      "version": "3.0.4",
+-      "cpu": [
+-        "x64"
+-      ],
+-      "libc": [
+-        "glibc"
+-      ],
+-      "license": "AGPL-3.0-only",
+-      "optional": true,
+-      "os": [
+-        "linux"
+-      ]
+-    },
+-    "packages/win32-x64": {
+-      "name": "@hadden-industries/markdown-quality-win32-x64",
+-      "version": "3.0.4",
+-      "cpu": [
+-        "x64"
+-      ],
+-      "license": "AGPL-3.0-only",
+-      "optional": true,
+-      "os": [
+-        "win32"
+-      ]
+     }
+   }
+ }
+diff --git a/preimages/package.json b/postimages/package.json
+index 1b0dd8e..e25775b 100644
+--- a/preimages/package.json
++++ b/postimages/package.json
+@@ -1,6 +1,6 @@
+ {
+   "name": "@hadden-industries/markdown-quality",
+-  "version": "3.0.4",
++  "version": "4.0.0",
+   "description": "Node.js-only, zero-config Markdown formatter and GFM checker with NFC prose repair, accessibility checks and local link and fragment validation",
+   "type": "module",
+   "license": "AGPL-3.0-only",
+@@ -129,10 +129,6 @@
+       "katex": "0.19.1"
+     }
+   },
+-  "optionalDependencies": {
+-    "@hadden-industries/markdown-quality-linux-x64": "file:packages/linux-x64",
+-    "@hadden-industries/markdown-quality-win32-x64": "file:packages/win32-x64"
+-  },
+   "devDependencies": {
+     "@actions/artifact": ">=6.3.1",
+     "@hadden-industries/json-quality": ">=1.0.2",
+diff --git a/preimages/src/document-analysis.js b/postimages/src/document-analysis.js
+index 34ab37b..6c20aba 100644
+--- a/preimages/src/document-analysis.js
++++ b/postimages/src/document-analysis.js
+@@ -2,25 +2,13 @@
+ import { Worker } from "node:worker_threads";
+ import { OperationError } from "./contracts.js";
+ import { defaultAnalyzerLimits } from "./analyzer-limits.js";
++
++/** Own at most one document worker and await its retirement before accepting a new job. */
+ export function createDocumentAnalyzer(context, tool) {
+   const budgets = context.config.analyzerLimits ?? defaultAnalyzerLimits;
+-  const worker = new Worker(new URL("./document-worker.js", import.meta.url), {
+-    workerData: { context, tool },
+-    // Omission removes the package request. An explicit negative old-generation
+-    // value is clamped by Node to a tiny finite heap, not treated as unlimited.
+-    resourceLimits: {
+-      ...(budgets.maxWorkerOldGenerationMiB === null
+-        ? {}
+-        : { maxOldGenerationSizeMb: budgets.maxWorkerOldGenerationMiB }),
+-      ...(budgets.workerStackMiB === null
+-        ? {}
+-        : { stackSizeMb: budgets.workerStackMiB }),
+-    },
+-    env: {},
+-  });
+-  let pending,
+-    closed = false,
+-    termination;
++  let worker, pending, retirement;
++  let closed = false;
++
+   function settle(error, value) {
+     if (!pending) return;
+     const request = pending;
+@@ -29,75 +17,141 @@ export function createDocumentAnalyzer(context, tool) {
+     if (error) request.reject(error);
+     else request.resolve(value);
+   }
++
++  function retire() {
++    if (worker) {
++      const owned = worker;
++      worker = undefined;
++      retirement = owned.terminate();
++    }
++    return retirement ?? Promise.resolve();
++  }
++
+   function close() {
+     closed = true;
+     settle(
+       new OperationError("ANALYSIS_FAILURE", "Document analysis stopped."),
+     );
+-    return (termination ??= worker.terminate());
++    return retire();
+   }
++
++  function expire() {
++    if (!pending) return;
++    const remaining = pending.end - performance.now();
++    if (remaining > 0) {
++      pending.timer = setTimeout(expire, Math.min(remaining, 2_147_483_647));
++      return;
++    }
++    const error =
++      pending.end === pending.sentenceEnd
++        ? new OperationError(
++            "NATIVE_FAILURE",
++            "Snapper WASM exceeded the selected time limit.",
++          )
++        : new OperationError(
++            "ANALYSIS_TIMEOUT",
++            "Document analysis exceeded the selected time limit.",
++          );
++    const stopped = retire();
++    void stopped.then(
++      () => settle(error),
++      () => settle(error),
++    );
++  }
++
+   function deadline(milliseconds) {
+     clearTimeout(pending.timer);
+-    if (milliseconds === null) return;
+-    const end = performance.now() + milliseconds;
+-    function expire() {
+-      const remaining = end - performance.now();
+-      if (remaining > 0) {
+-        pending.timer = setTimeout(expire, Math.min(remaining, 2_147_483_647));
++    const documentEnd =
++      milliseconds === null ? Infinity : performance.now() + milliseconds;
++    pending.end = Math.min(documentEnd, pending.sentenceEnd);
++    if (Number.isFinite(pending.end)) expire();
++  }
++
++  function start() {
++    const owned = new Worker(new URL("./document-worker.js", import.meta.url), {
++      workerData: { context, tool },
++      // Omission removes the V8 heap request; it says nothing about WASM linear memory.
++      resourceLimits: {
++        ...(budgets.maxWorkerOldGenerationMiB === null
++          ? {}
++          : { maxOldGenerationSizeMb: budgets.maxWorkerOldGenerationMiB }),
++        ...(budgets.workerStackMiB === null
++          ? {}
++          : { stackSizeMb: budgets.workerStackMiB }),
++      },
++      env: {},
++    });
++    owned.on("message", (value) => {
++      if (worker !== owned || !pending) return;
++      if (performance.now() >= pending.end) {
++        expire();
++        return;
++      }
++      if (value.progress) {
++        if (
++          !(
++            budgets.documentAnalysisTimeoutMs === null &&
++            value.remainingMs === null
++          ) &&
++          (!Number.isFinite(value.remainingMs) ||
++            value.remainingMs <= 0 ||
++            (budgets.documentAnalysisTimeoutMs !== null &&
++              value.remainingMs > budgets.documentAnalysisTimeoutMs))
++        ) {
++          const error = new OperationError(
++            "ANALYSIS_FAILURE",
++            "Invalid analysis deadline.",
++          );
++          void retire().then(
++            () => settle(error),
++            () => settle(error),
++          );
++        } else deadline(value.remainingMs);
++        return;
++      }
++      const error = value.error
++        ? new OperationError(value.error.code, value.error.message)
++        : null;
++      if (!value.retireWorker) {
++        settle(error, value);
+         return;
+       }
++      clearTimeout(pending.timer);
++      void retire().then(
++        () => settle(error, value),
++        () =>
++          settle(
++            new OperationError(
++              "ANALYSIS_FAILURE",
++              "Document worker retirement failed.",
++            ),
++          ),
++      );
++    });
++    owned.on("error", () => {
++      if (worker !== owned) return;
++      closed = true;
+       settle(
+         new OperationError(
+-          "ANALYSIS_TIMEOUT",
+-          "Document analysis exceeded the selected time limit.",
++          "ANALYSIS_FAILURE",
++          "Document analysis failed or exceeded its memory limit.",
+         ),
+       );
+-      void close();
+-    }
+-    pending.timer = setTimeout(expire, Math.min(milliseconds, 2_147_483_647));
++    });
++    owned.on("exit", () => {
++      if (worker !== owned) return;
++      worker = undefined;
++      closed = true;
++      settle(
++        new OperationError(
++          "ANALYSIS_FAILURE",
++          "Document worker exited without a result.",
++        ),
++      );
++    });
++    return owned;
+   }
+-  worker.on("message", (value) => {
+-    if (value.progress) {
+-      if (!pending) return;
+-      if (
+-        !(
+-          budgets.documentAnalysisTimeoutMs === null &&
+-          value.remainingMs === null
+-        ) &&
+-        (!Number.isFinite(value.remainingMs) ||
+-          value.remainingMs <= 0 ||
+-          (budgets.documentAnalysisTimeoutMs !== null &&
+-            value.remainingMs > budgets.documentAnalysisTimeoutMs))
+-      ) {
+-        settle(
+-          new OperationError("ANALYSIS_FAILURE", "Invalid analysis deadline."),
+-        );
+-        void close();
+-      } else deadline(value.remainingMs);
+-      return;
+-    }
+-    value.error
+-      ? settle(new OperationError(value.error.code, value.error.message))
+-      : settle(null, value);
+-  });
+-  worker.on("error", () => {
+-    closed = true;
+-    settle(
+-      new OperationError(
+-        "ANALYSIS_FAILURE",
+-        "Document analysis failed or exceeded its memory limit.",
+-      ),
+-    );
+-  });
+-  worker.on("exit", () => {
+-    closed = true;
+-    settle(
+-      new OperationError(
+-        "ANALYSIS_FAILURE",
+-        "Document worker exited without a result.",
+-      ),
+-    );
+-  });
++
+   function request(data, milliseconds = budgets.documentAnalysisTimeoutMs) {
+     if (closed || pending)
+       return Promise.reject(
+@@ -107,14 +161,17 @@ export function createDocumentAnalyzer(context, tool) {
+         ),
+       );
+     return new Promise((resolve, reject) => {
+-      pending = {
+-        resolve,
+-        reject,
+-      };
++      const sentenceEnd =
++        budgets.nativeInvocationTimeoutMs === null
++          ? Infinity
++          : performance.now() + budgets.nativeInvocationTimeoutMs;
++      worker ??= start();
++      pending = { resolve, reject, sentenceEnd };
+       deadline(milliseconds);
+-      worker.postMessage(data);
++      if (worker) worker.postMessage(data);
+     });
+   }
++
+   return {
+     prepare(data, milliseconds = budgets.documentAnalysisTimeoutMs) {
+       if (
+@@ -134,11 +191,11 @@ export function createDocumentAnalyzer(context, tool) {
+         );
+       return request({ ...data, action: "prepare" }, milliseconds);
+     },
+-    precheck(documents, staging) {
+-      return request({ documents, staging, action: "precheck" });
++    precheck(documents) {
++      return request({ documents, action: "precheck" });
+     },
+-    verify(documents, staging) {
+-      return request({ documents, staging, action: "verify" });
++    verify(documents) {
++      return request({ documents, action: "verify" });
+     },
+     close,
+   };
+diff --git a/preimages/src/document-worker.js b/postimages/src/document-worker.js
+index 25a73a5..1e8a396 100644
+--- a/preimages/src/document-worker.js
++++ b/postimages/src/document-worker.js
+@@ -12,12 +12,19 @@ import {
+   captureLiteralExclusions,
+ } from "./prose-diagnostics.js";
+ import {
+-  runNativeChecks,
+-  bindNativeCheck,
+-  matchesNativeCheck,
+-  nativeFileCheckEligible,
+-} from "./native-checks.js";
++  checkSentences,
++  bindSentenceCheck,
++  matchesSentenceCheck,
++} from "./sentence-checks.js";
++import { createSnapperRuntime } from "./wasm-tool.js";
+ const { context, tool } = workerData;
++let engine;
++function respond(value) {
++  parentPort.postMessage({
++    ...value,
++    retireWorker: engine?.retireWorker === true,
++  });
++}
+ const linter = createLinter(context);
+ // Directory-entry observations are reused for this invocation's documents only.
+ const spelling = createSpellingObserver(
+@@ -61,36 +68,23 @@ function budgetObserver(elapsed) {
+ }
+ parentPort.on(
+   "message",
+-  async ({ text, file, mode, action, documents, staging, precheck }) => {
++  async ({ text, file, mode, action, documents, precheck }) => {
+     let memo;
+     try {
++      engine ??= await createSnapperRuntime(tool);
+       if (action === "precheck") {
+         const elapsedMs = documents.map(() => 0),
+           observer = budgetObserver(elapsedMs);
+         const started = performance.now();
+-        let nativeMs = 0;
+-        const eligible = documents
+-          .map((text, index) => ({ text, index }))
+-          .filter(({ text }) =>
+-            nativeFileCheckEligible(
+-              text,
+-              staging,
+-              context.config.analyzerLimits,
+-            ),
+-          );
+-        const reports = runNativeChecks(
+-          tool,
+-          eligible.map(({ text }) => text),
+-          staging,
++        let snapperMs = 0;
++        const reports = checkSentences(
++          engine,
++          documents,
+           {
+-            start: (indices) =>
+-              observer.start(indices.map((index) => eligible[index].index)),
+-            finish: (indices, milliseconds) => {
+-              nativeMs += milliseconds;
+-              observer.finish(
+-                indices.map((index) => eligible[index].index),
+-                milliseconds,
+-              );
++            start: (indices) => observer.start(indices),
++            finish(indices, milliseconds) {
++              snapperMs += milliseconds;
++              observer.finish(indices, milliseconds);
+             },
+           },
+           context.config.analyzerLimits,
+@@ -98,16 +92,12 @@ parentPort.on(
+         const workerMs = performance.now() - started;
+         observer.finish(
+           documents.map((_, index) => index),
+-          Math.max(0, workerMs - nativeMs),
++          Math.max(0, workerMs - snapperMs),
+         );
+-        const checks = new Array(documents.length);
+-        for (const [index, report] of reports.entries())
+-          checks[eligible[index].index] = bindNativeCheck(
+-            tool,
+-            eligible[index].text,
+-            report,
+-          );
+-        parentPort.postMessage({
++        const checks = reports.map((report, index) =>
++          bindSentenceCheck(engine, documents[index], report),
++        );
++        respond({
+           checks,
+           elapsedMs,
+           workerMs,
+@@ -128,12 +118,11 @@ parentPort.on(
+           );
+         const observer = budgetObserver(elapsed);
+         const diagnostics = checkProseGroup(
+-          tool,
++          engine,
+           documents.map((document) => document.output),
+-          staging,
+           observer,
+           documents.map((document) =>
+-            matchesNativeCheck(tool, document.output, document.precheck)
++            matchesSentenceCheck(engine, document.output, document.precheck)
+               ? document.precheck.report
+               : undefined,
+           ),
+@@ -141,7 +130,7 @@ parentPort.on(
+           context.config.analyzerLimits,
+           documents.map((document) => document.literalExclusions),
+         );
+-        parentPort.postMessage({ diagnostics });
++        respond({ diagnostics });
+         return;
+       }
+       memo = createDocumentMemo(
+@@ -151,7 +140,7 @@ parentPort.on(
+       const formatted = await prepareFormattedDocument(
+         text,
+         context,
+-        tool,
++        engine,
+         memo,
+         precheck,
+       );
+@@ -181,7 +170,7 @@ parentPort.on(
+           ...checkQualityRules(proposed, context.config, memo),
+         ];
+         diagnosticBudget(diagnostics, context.config.analyzerLimits);
+-        parentPort.postMessage({
++        respond({
+           output: formatted.output,
+           diagnostics,
+           whitespaceCount: whitespace.length,
+@@ -191,7 +180,7 @@ parentPort.on(
+         });
+       } catch (error) {
+         // Preserve prose-before-lint failure order; no provisional result is admitted.
+-        parentPort.postMessage({
++        respond({
+           output: formatted.output,
+           deferredError: reported(error),
+           prechecked: formatted.prechecked,
+@@ -199,7 +188,7 @@ parentPort.on(
+         });
+       }
+     } catch (error) {
+-      parentPort.postMessage({ error: reported(error) });
++      respond({ error: reported(error) });
+     } finally {
+       memo?.dispose();
+     }
+diff --git a/preimages/src/execution-worker.js b/postimages/src/execution-worker.js
+index 84019d8..7f18751 100644
+--- a/preimages/src/execution-worker.js
++++ b/postimages/src/execution-worker.js
+@@ -46,9 +46,6 @@ const admitted = {
+   executionLimits: internal.invocation.executionLimits,
+ };
+ const trusted = {
+-  // The supervisor may stop this entire process tree. A surviving owner cannot
+-  // prove creation identities for worker-owned payloads, so use stdin up front.
+-  stdinNativeChecks: true,
+   profileSnapshot: internal.profileSnapshot,
+   profileOrigin: internal.profileOrigin,
+   configurationSource: internal.configurationSource,
+diff --git a/preimages/src/formatting.js b/postimages/src/formatting.js
+index f1ddaf0..f0d019c 100644
+--- a/preimages/src/formatting.js
++++ b/postimages/src/formatting.js
+@@ -2,11 +2,10 @@
+ import { isDeepStrictEqual } from "node:util";
+ import { formatLayout } from "./literal-layout.js";
+ import { parse } from "./analysis.js";
+-import { runNative } from "./native-tool.js";
+ import { checkProse } from "./prose-diagnostics.js";
+ import { normalizeTrailingWhitespace } from "./whitespace.js";
+ import { fail } from "./contracts.js";
+-import { matchesNativeCheck } from "./native-checks.js";
++import { matchesSentenceCheck } from "./sentence-checks.js";
+ import { formatterDefaults } from "./preset.js";
+ import {
+   canonicalizeEmphasis,
+@@ -38,7 +37,7 @@ function semantic(node) {
+ export async function prepareFormattedDocument(
+   text,
+   context,
+-  tool,
++  engine,
+   memo,
+   precheck,
+ ) {
+@@ -75,15 +74,10 @@ export async function prepareFormattedDocument(
+       memo,
+     );
+   }
+-  function nativePolicy(source) {
++  function sentencePolicy(source) {
+     const protectedLiterals = protectOpaqueLiterals(source, memo, endOfLine);
+     return protectedLiterals.restore(
+-      runNative(
+-        tool,
+-        protectedLiterals.text,
+-        false,
+-        context.config.analyzerLimits,
+-      ),
++      engine.format(protectedLiterals.text, context.config.analyzerLimits),
+     );
+   }
+   // Equal-width emphasis repairs can avoid a second full printer pass. Admit
+@@ -98,14 +92,14 @@ export async function prepareFormattedDocument(
+   const layout = await layoutPolicy(layoutInput);
+   if (
+     layout === text &&
+-    matchesNativeCheck(tool, text, precheck) &&
++    matchesSentenceCheck(engine, text, precheck) &&
+     precheck.report.wouldReformat === false
+   )
+-    // Layout byte identity and the admitted native identity prove a composed
++    // Layout byte identity and the admitted Snapper identity prove a composed
+     // fixed point. The exact check still supplies prose findings and rechecks.
+     return { output: text, prechecked: true };
+   const result = await layoutPolicy(
+-    normalizeTrailingWhitespace(nativePolicy(layout), memo),
++    normalizeTrailingWhitespace(sentencePolicy(layout), memo),
+   );
+   // Byte identity proves preservation and an observed fixed point of the entire
+   // deterministic formatter pipeline. The independent prose check still runs.
+@@ -115,7 +109,7 @@ export async function prepareFormattedDocument(
+   if (endOfLine === "lf" && result.includes("\r"))
+     fail("PRESERVATION", "LF output contains a physical carriage return.");
+   const second = await layoutPolicy(
+-    normalizeTrailingWhitespace(nativePolicy(result), memo),
++    normalizeTrailingWhitespace(sentencePolicy(result), memo),
+   );
+   if (result !== second)
+     fail("CONVERGENCE", "Formatter pipeline did not converge.");
+@@ -123,12 +117,12 @@ export async function prepareFormattedDocument(
+ }
+ 
+ /** Format one document with its independent prose check, for ungrouped callers. */
+-export async function formatDocument(text, context, tool, memo) {
+-  const formatted = await prepareFormattedDocument(text, context, tool, memo);
++export async function formatDocument(text, context, engine, memo) {
++  const formatted = await prepareFormattedDocument(text, context, engine, memo);
+   return {
+     ...formatted,
+     diagnostics: checkProse(
+-      tool,
++      engine,
+       formatted.output,
+       context.config.syntax,
+       context.config.analyzerLimits,
+diff --git a/preimages/src/operation.js b/postimages/src/operation.js
+index a714156..2811045 100644
+--- a/preimages/src/operation.js
++++ b/postimages/src/operation.js
+@@ -9,11 +9,11 @@ import {
+   readDocument,
+   createPathDecision,
+ } from "./documents.js";
+-import { resolveTool } from "./native-tool.js";
++import { resolveSnapperTool } from "./snapper-tool.js";
++import { verifySnapperAssets } from "./snapper-assets.js";
+ import { createDocumentAnalyzer } from "./document-analysis.js";
+ import { createDocumentAnalyzerPool } from "./document-analysis-pool.js";
+ import { replaceDocument, assertReplacementPreimage } from "./replacement.js";
+-import { createNativeStaging } from "./native-staging.js";
+ import { effectivePolicy } from "./preset.js";
+ import { createLinter } from "./analysis.js";
+ import { createLinkGraph } from "./link-graph.js";
+@@ -195,8 +195,6 @@ export async function analyzeOperation(
+     if (signal?.aborted) fail("CANCELLED", "Repair was cancelled.");
+   }
+   let analyzer,
+-    staging,
+-    stagingAttempted = internal.stdinNativeChecks === true,
+     analysisRequested = false;
+   const records = new Map();
+   async function closeAnalysis() {
+@@ -205,11 +203,6 @@ export async function analyzeOperation(
+       analyzer = undefined;
+       await owned.close();
+     }
+-    if (staging) {
+-      const owned = staging;
+-      staging = undefined;
+-      owned.close();
+-    }
+   }
+   function setRecords(paths) {
+     result.documentResults = paths.map((path) => {
+@@ -303,9 +296,12 @@ export async function analyzeOperation(
+         gitExecutablePath: options.gitExecutablePath,
+       });
+     setRecords(result.selection.files);
+-    // No native process or tool resolution is necessary for a zero selection.
++    // A zero selection needs no tool resolution.
+     if (result.selection.files.length === 0 || mode === "inspect") {
+-      if (result.selection.files.length) resolveTool();
++      if (result.selection.files.length) {
++        resolveSnapperTool();
++        verifySnapperAssets();
++      }
+       recheckObservations(context.observations);
+       result.operationStatus = dryRun ? "previewed" : "completed";
+       result.qualityStatus = mode === "inspect" ? "not-checked" : "clean";
+@@ -341,7 +337,7 @@ export async function analyzeOperation(
+       result.exitCode = 1;
+       return result;
+     }
+-    const tool = resolveTool();
++    const tool = resolveSnapperTool();
+     analysisRequested = true;
+     analyzer =
+       concurrency === 1
+@@ -376,15 +372,6 @@ export async function analyzeOperation(
+       const group = prepared;
+       prepared = [];
+       preparedBytes = 0;
+-      if (group.length > 1 && !stagingAttempted) {
+-        stagingAttempted = true;
+-        const started = performance.now();
+-        staging = createNativeStaging(context.root, budgets, {
+-          reserveInputs: true,
+-        });
+-        const elapsed = performance.now() - started;
+-        for (const record of group) record.elapsedMs += elapsed;
+-      }
+       const verified = await analyzer.verify(
+         group.map(({ formatted, elapsedMs, precheck }) => ({
+           output: formatted.output,
+@@ -392,7 +379,6 @@ export async function analyzeOperation(
+           precheck: formatted.prechecked ? precheck : undefined,
+           literalExclusions: formatted.literalExclusions,
+         })),
+-        staging?.token,
+       );
+       for (const [index, { file, item, formatted }] of group.entries()) {
+         if (formatted.deferredError)
+@@ -446,28 +432,14 @@ export async function analyzeOperation(
+       const group = inputs;
+       inputs = [];
+       inputBytes = 0;
+-      let setupMs = 0;
+-      if (group.length > 1 && !stagingAttempted) {
+-        stagingAttempted = true;
+-        const started = performance.now();
+-        staging = createNativeStaging(context.root, budgets, {
+-          reserveInputs: true,
+-        });
+-        setupMs = performance.now() - started;
+-      }
+-      let checks;
+-      let overheadMs = setupMs;
+-      if (staging) {
+-        const started = performance.now();
+-        checks = await analyzer.precheck(
+-          group.map((record) => record.original),
+-          staging.token,
+-        );
+-        overheadMs += Math.max(
+-          0,
+-          performance.now() - started - checks.workerMs,
+-        );
+-      }
++      const started = performance.now();
++      const checks = await analyzer.precheck(
++        group.map((record) => record.original),
++      );
++      const overheadMs = Math.max(
++        0,
++        performance.now() - started - checks.workerMs,
++      );
+       const parallel =
+         concurrency > 1
+           ? await analyzer.prepareGroup(
+@@ -476,20 +448,20 @@ export async function analyzeOperation(
+                   text: original,
+                   file,
+                   mode,
+-                  precheck: checks?.checks[index],
++                  precheck: checks.checks[index],
+                 },
+                 milliseconds:
+                   budgets.documentAnalysisTimeoutMs === null
+                     ? null
+                     : budgets.documentAnalysisTimeoutMs -
+                       overheadMs -
+-                      (checks?.elapsedMs[index] ?? 0),
++                      checks.elapsedMs[index],
+               })),
+             )
+           : undefined;
+       for (const [index, { file, item, original }] of group.entries()) {
+-        const precheck = checks?.checks[index];
+-        let elapsedMs = overheadMs + (checks?.elapsedMs[index] ?? 0);
++        const precheck = checks.checks[index];
++        let elapsedMs = overheadMs + checks.elapsedMs[index];
+         let formatted;
+         try {
+           if (parallel) {
+@@ -586,7 +558,7 @@ export async function analyzeOperation(
+     }
+     await flushInputs();
+     await flushPrepared();
+-    // Quiesce the worker and remove private payloads before admitting any write.
++    // Quiesce every analysis worker before admitting any write.
+     await closeAnalysis();
+     // Cross-document fragments use every proposed batch output and captured
+     // dependency content, never a partially written mixture.
+diff --git a/preimages/src/preset.js b/postimages/src/preset.js
+index a122be1..c8638ba 100644
+--- a/preimages/src/preset.js
++++ b/postimages/src/preset.js
+@@ -84,8 +84,8 @@ export const formatterDefaults = Object.freeze({
+   arrowParens: "always",
+   htmlWhitespaceSensitivity: "css",
+ });
+-export { sentenceDefaults } from "./native-policy.js";
+-import { sentenceDefaults } from "./native-policy.js";
++export { sentenceDefaults } from "./sentence-policy.js";
++import { sentenceDefaults } from "./sentence-policy.js";
+ import { deepFreeze } from "./contracts.js";
+ 
+ export const presetIdentity = "authored-gfm@2";
+diff --git a/preimages/src/prose-diagnostics.js b/postimages/src/prose-diagnostics.js
+index e9bf245..9154817 100644
+--- a/preimages/src/prose-diagnostics.js
++++ b/postimages/src/prose-diagnostics.js
+@@ -3,11 +3,10 @@
+ // scripts/documentation-quality.mjs, originally from universal-ontology at
+ // 58a306013d3701f59dfe34341e96fac5a011e3ed. Copyright 2026 Hadden Industries Ltd.
+ // Original MIT terms retained in LICENSES/MIT-universal-ontology.txt.
+-import { runNative } from "./native-tool.js";
+-import { runNativeChecks } from "./native-checks.js";
++import { checkSentences } from "./sentence-checks.js";
+ import { parse } from "./analysis.js";
+ import { digest } from "./contracts.js";
+-/** Native prose policy does not own lines consisting entirely of literal content. */
++/** Snapper prose policy does not own lines consisting entirely of literal content. */
+ function literalOnlyLines(text, syntax, memo) {
+   const literal = new Set(),
+     prose = new Set();
+@@ -83,23 +82,22 @@ function listItem(line = "") {
+     prose: match[3],
+   };
+ }
+-export function checkProse(tool, text, syntax, budgets) {
++export function checkProse(engine, text, syntax, budgets) {
+   const lines = text.split(/\r?\n/u);
+   const literals = literalOnlyLines(text, syntax);
+-  return runNative(tool, text, true, budgets).filter((d) => {
++  return engine.check(text, budgets).diagnostics.filter((d) => {
+     if (literals.has(d.line)) return false;
+     const snippet = listRecheckSnippet(lines, d);
+     if (snippet === null) return true;
+     // Malformed output, unknown findings, crashes, and timeouts still fail closed.
+-    return runNative(tool, snippet, true, budgets).length !== 0;
++    return engine.check(snippet, budgets).diagnostics.length !== 0;
+   });
+ }
+ 
+ /** Recheck complete independent list items in bounded groups, retaining finding order. */
+ export function checkProseGroup(
+-  tool,
++  engine,
+   texts,
+-  staging,
+   observer,
+   admittedChecks,
+   syntax,
+@@ -112,17 +110,16 @@ export function checkProseGroup(
+     const uniqueOwners = [...new Set(owners)];
+     observer?.start(uniqueOwners);
+     const started = performance.now();
+-    let nativeMilliseconds = 0;
++    let snapperMilliseconds = 0;
+     try {
+-      return runNativeChecks(
+-        tool,
++      return checkSentences(
++        engine,
+         inputs.map((input) => input.text),
+-        staging,
+         observer && {
+           start: (indices) =>
+             observer.start([...new Set(indices.map((index) => owners[index]))]),
+           finish: (indices, elapsed) => {
+-            nativeMilliseconds += elapsed;
++            snapperMilliseconds += elapsed;
+             observer.finish(
+               [...new Set(indices.map((index) => owners[index]))],
+               elapsed,
+@@ -134,7 +131,10 @@ export function checkProseGroup(
+     } finally {
+       const elapsed = performance.now() - started;
+       checkMilliseconds += elapsed;
+-      observer?.finish(uniqueOwners, Math.max(0, elapsed - nativeMilliseconds));
++      observer?.finish(
++        uniqueOwners,
++        Math.max(0, elapsed - snapperMilliseconds),
++      );
+     }
+   }
+   const checked = new Array(texts.length);
+@@ -181,7 +181,7 @@ export function checkProseGroup(
+         if (snippet === null) continue;
+         const bytes = Buffer.byteLength(snippet);
+         if (
+-          pending.length === nativeGroupCapacity ||
++          pending.length === recheckGroupCapacity ||
+           pendingBytes + bytes > proseRetentionBytes
+         )
+           flush();
+@@ -189,7 +189,7 @@ export function checkProseGroup(
+         pendingBytes += bytes;
+       }
+     } finally {
+-      // Native groups already charge their participants. Attribute owned snippet
++      // Snapper groups already charge their participants. Attribute owned snippet
+       // extraction separately, including time between successive rechecks.
+       observer?.finish(
+         [owner],
+@@ -206,7 +206,7 @@ export function checkProseGroup(
+   );
+ }
+ 
+-import { nativeGroupCapacity } from "./native-protocol.js";
++const recheckGroupCapacity = 32;
+ // Retained snippets and native invocation inputs have separate byte policies.
+ const proseRetentionBytes = 4_194_304;
+ export function listRecheckSnippet(lines, d) {
+diff --git a/preimages/src/qualification.js b/postimages/src/qualification.js
+index ada6a7c..6159c7e 100644
+--- a/preimages/src/qualification.js
++++ b/postimages/src/qualification.js
+@@ -32,7 +32,7 @@ import {
+   exceeds,
+   metadata,
+ } from "./contracts.js";
+-import { resolveTool } from "./native-tool.js";
++import { resolveSnapperTool } from "./snapper-tool.js";
+ import { admitCheckEvidence } from "./result-validation.js";
+ import { inspectCandidateData } from "./candidate-staging.js";
+ 
+@@ -330,7 +330,7 @@ export async function qualifyGitMarkdown(options, internal = {}) {
+   const lockBytes = acquire(profile.toolchain.lockFile);
+   const lock = JSON.parse(decode(lockBytes));
+   const coreRecord = lock.packages?.["node_modules/" + metadata.name];
+-  const nativeSpec = resolveTool();
++  const nativeSpec = resolveSnapperTool();
+   const nativeManifest = JSON.parse(
+     readFileSync(
+       new URL("../assets/tool-manifest.json", import.meta.url),
+@@ -360,7 +360,7 @@ export async function qualifyGitMarkdown(options, internal = {}) {
+     profile,
+   );
+   checkoutIdentity(trustedRoot, gitExecutablePath, trustedCommitId, profile);
+-  const native = resolveTool();
++  const native = resolveSnapperTool();
+   const outputIdentity = createPrivateDirectory(
+     outputRoot,
+     profile.analyzerLimits,
+diff --git a/preimages/src/result-construction.js b/postimages/src/result-construction.js
+index 4cdcd1d..c81a276 100644
+--- a/preimages/src/result-construction.js
++++ b/postimages/src/result-construction.js
+@@ -4,7 +4,7 @@
+ // operation records either a completed outcome or an actual failure.
+ import { metadata } from "./contracts.js";
+ import { installedToolVersions } from "./tool-versions.js";
+-import { manifest } from "./native-tool.js";
++import { manifest } from "./snapper-tool.js";
+ import { presetIdentity } from "./preset.js";
+ 
+ export const resultSchemaVersion = 5;
+diff --git a/postimages/src/sentence-checks.js b/postimages/src/sentence-checks.js
+new file mode 100644
+index 0000000..854e390
+--- /dev/null
++++ b/postimages/src/sentence-checks.js
+@@ -0,0 +1,88 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++import { digest, fail } from "./contracts.js";
++import { sentenceDefaults } from "./sentence-policy.js";
++
++const policySha256 = digest(JSON.stringify(sentenceDefaults));
++const diagnosticKinds = new Set(["fused", "wrap", "long"]);
++
++/** Reject malformed, unattributed or duplicate findings before they reach policy. */
++export function validateSentenceReport(raw, text) {
++  let report;
++  try {
++    report = JSON.parse(raw);
++  } catch {
++    fail("NATIVE_REPORT", "Malformed Snapper JSON.");
++  }
++  if (
++    !report ||
++    Object.keys(report).length !== 2 ||
++    typeof report.wouldReformat !== "boolean" ||
++    !Array.isArray(report.diagnostics)
++  )
++    fail("NATIVE_REPORT", "Invalid Snapper report.");
++  const sourceLines =
++    text === "" ? 0 : text.split("\n").length - Number(text.endsWith("\n"));
++  const seen = new Set();
++  const diagnostics = [];
++  for (const diagnostic of report.diagnostics) {
++    if (
++      !diagnostic ||
++      Object.keys(diagnostic).length !== 3 ||
++      !diagnosticKinds.has(diagnostic.kind) ||
++      !Number.isSafeInteger(diagnostic.line) ||
++      diagnostic.line < 1 ||
++      diagnostic.line > sourceLines ||
++      typeof diagnostic.excerpt !== "string" ||
++      [...diagnostic.excerpt].length > 203
++    )
++      fail("NATIVE_REPORT", "Invalid or unknown Snapper diagnostic.");
++    const key = diagnostic.kind + ":" + diagnostic.line;
++    if (seen.has(key)) fail("NATIVE_REPORT", "Duplicate Snapper diagnostic.");
++    seen.add(key);
++    // Snapper's advisory line length is independent of the wrapping policy.
++    if (diagnostic.kind !== "long")
++      diagnostics.push({
++        source: "snapper",
++        rule: diagnostic.kind,
++        line: diagnostic.line,
++        column: 1,
++        message: "Sentence layout: " + diagnostic.kind + ".",
++        severity: "error",
++      });
++  }
++  return { wouldReformat: report.wouldReformat, diagnostics };
++}
++
++/** Bind the check to its input, both deployed artifacts, and the sentence policy. */
++export function bindSentenceCheck(engine, input, report) {
++  return {
++    inputSha256: digest(input),
++    wasmSha256: engine.wasmSha256,
++    glueSha256: engine.glueSha256,
++    policySha256,
++    report,
++  };
++}
++
++export function matchesSentenceCheck(engine, input, check) {
++  return (
++    check?.wasmSha256 === engine.wasmSha256 &&
++    check.glueSha256 === engine.glueSha256 &&
++    check.policySha256 === policySha256 &&
++    check.inputSha256 === digest(input) &&
++    typeof check.report?.wouldReformat === "boolean" &&
++    Array.isArray(check.report.diagnostics)
++  );
++}
++
++export function checkSentences(engine, inputs, observer, budgets) {
++  return inputs.map((text, index) => {
++    observer?.start([index]);
++    const start = performance.now();
++    try {
++      return engine.check(text, budgets);
++    } finally {
++      observer?.finish([index], performance.now() - start);
++    }
++  });
++}
+diff --git a/postimages/src/sentence-policy.js b/postimages/src/sentence-policy.js
+new file mode 100644
+index 0000000..d8bfc7d
+--- /dev/null
++++ b/postimages/src/sentence-policy.js
+@@ -0,0 +1,7 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++/** The same Markdown and unlimited-width sentence policy for check and format. */
++export const sentenceDefaults = Object.freeze({
++  format: "markdown",
++  max_width: 0,
++  clause_breaks: false,
++});
+diff --git a/postimages/src/snapper-assets.js b/postimages/src/snapper-assets.js
+new file mode 100644
+index 0000000..8420b50
+--- /dev/null
++++ b/postimages/src/snapper-assets.js
+@@ -0,0 +1,58 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++import { dirname, join, resolve } from "node:path";
++import { fileURLToPath } from "node:url";
++import { OperationError, packageRoot } from "./contracts.js";
++import { readBoundedFile } from "./consumer-root.js";
++import { directoryIdentity } from "./private-directory.js";
++import { manifest } from "./snapper-tool.js";
++
++const root = resolve(fileURLToPath(packageRoot));
++const assets = join(root, "assets");
++
++/** Read one complete, pinned preimage through the package's regular-file boundary. */
++export function readSnapperAsset(kind) {
++  const name = kind === "wasm" ? "snapper_bg.wasm" : "snapper.js";
++  const member = "assets/wasm/" + name;
++  const expected = manifest.engine[kind];
++  let file;
++  try {
++    const assetsIdentity = directoryIdentity(assets);
++    file = readBoundedFile(
++      root,
++      member,
++      expected.bytes,
++      "TOOL_IDENTITY",
++      "Snapper artifact exceeds its recorded size.",
++    );
++    if (
++      directoryIdentity(root) !== file.observation.rootIdentity ||
++      directoryIdentity(assets) !== assetsIdentity ||
++      directoryIdentity(dirname(file.path)) !== file.observation.parentIdentity
++    )
++      throw new OperationError(
++        "TOOL_IDENTITY",
++        "Snapper artifact ancestry changed.",
++      );
++  } catch (error) {
++    const code = error.code === "ENOENT" ? "MISSING_TOOL" : "TOOL_IDENTITY";
++    throw new OperationError(
++      code,
++      "Snapper artifact is unavailable or unsafe: " + name,
++    );
++  }
++  if (
++    file.observation.size !== expected.bytes ||
++    file.observation.sha256 !== expected.sha256
++  )
++    throw new OperationError(
++      "TOOL_IDENTITY",
++      "Snapper artifact digest or size differs: " + name,
++    );
++  return file.bytes;
++}
++
++/** Nonempty inspection checks both immutable assets without loading their runtime. */
++export function verifySnapperAssets() {
++  readSnapperAsset("wasm");
++  readSnapperAsset("glue");
++}
+diff --git a/postimages/src/snapper-tool.js b/postimages/src/snapper-tool.js
+new file mode 100644
+index 0000000..92541dd
+--- /dev/null
++++ b/postimages/src/snapper-tool.js
+@@ -0,0 +1,30 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++import { readFileSync } from "node:fs";
++import { deepFreeze, fail } from "./contracts.js";
++
++/** Resolve tool metadata only. Document workers admit and instantiate the artifacts. */
++export const manifest = deepFreeze(
++  JSON.parse(
++    readFileSync(
++      new URL("../assets/tool-manifest.json", import.meta.url),
++      "utf8",
++    ),
++  ),
++);
++
++export function resolveSnapperTool() {
++  const linux =
++    process.platform === "linux" &&
++    process.report.getReport().header.glibcVersionRuntime;
++  if (process.arch !== "x64" || (process.platform !== "win32" && !linux))
++    fail(
++      "UNSUPPORTED_PLATFORM",
++      "Only Windows x64 and glibc Linux x64 are supported.",
++    );
++  return {
++    key: process.platform + "-" + process.arch,
++    version: manifest.snapperVersion,
++    wasmSha256: manifest.engine.wasm.sha256,
++    glueSha256: manifest.engine.glue.sha256,
++  };
++}
+diff --git a/postimages/src/wasm-tool.js b/postimages/src/wasm-tool.js
+new file mode 100644
+index 0000000..558500c
+--- /dev/null
++++ b/postimages/src/wasm-tool.js
+@@ -0,0 +1,144 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++import { isDeepStrictEqual } from "node:util";
++import { readSnapperAsset } from "./snapper-assets.js";
++import { OperationError, exceeds, fail } from "./contracts.js";
++import { manifest } from "./snapper-tool.js";
++import { sentenceDefaults } from "./sentence-policy.js";
++import { validateSentenceReport } from "./sentence-checks.js";
++
++/** Validate the full approved import and export tables before instantiation. */
++function validateSnapperModule(module, identity) {
++  if (
++    !(module instanceof WebAssembly.Module) ||
++    !isDeepStrictEqual(WebAssembly.Module.imports(module), identity.imports) ||
++    !isDeepStrictEqual(WebAssembly.Module.exports(module), identity.exports)
++  )
++    throw new OperationError(
++      "TOOL_IDENTITY",
++      "Unexpected Snapper WASM interface.",
++    );
++  return module;
++}
++
++/** Compile only the pinned module from a package-owned regular file. */
++function loadSnapperModule(identity) {
++  const bytes = readSnapperAsset("wasm");
++  let module;
++  try {
++    module = new WebAssembly.Module(bytes);
++  } catch {
++    throw new OperationError(
++      "TOOL_IDENTITY",
++      "Snapper WASM failed to compile.",
++    );
++  }
++  return validateSnapperModule(module, identity);
++}
++
++/** Import the verified glue preimage without another path lookup. */
++async function importSnapperGlue() {
++  const bytes = readSnapperAsset("glue");
++  try {
++    return await import(
++      "data:text/javascript;base64," + bytes.toString("base64")
++    );
++  } catch {
++    throw new OperationError(
++      "NATIVE_FAILURE",
++      "Snapper WASM glue could not load.",
++    );
++  }
++}
++
++/** Instantiate an admitted module with the verified bindings in this worker. */
++function initializeSnapper(glue, module, identity) {
++  let exports;
++  try {
++    exports = glue.initSync({ module });
++  } catch {
++    throw new OperationError(
++      "NATIVE_FAILURE",
++      "Snapper WASM could not initialize.",
++    );
++  }
++  const memory = exports.memory;
++  if (
++    !(memory instanceof WebAssembly.Memory) ||
++    !(memory.buffer instanceof ArrayBuffer) ||
++    memory.buffer.byteLength !== identity.memory.initialPages * 65_536
++  )
++    throw new OperationError(
++      "TOOL_IDENTITY",
++      "Unexpected Snapper WASM memory.",
++    );
++  // The version call can grow the Rust allocator's linear memory.
++  const initialBytes = memory.buffer.byteLength;
++  let version;
++  try {
++    version = glue.version();
++  } catch {
++    throw new OperationError(
++      "NATIVE_FAILURE",
++      "Snapper WASM version probe failed.",
++    );
++  }
++  if (version !== identity.version)
++    throw new OperationError(
++      "TOOL_VERSION",
++      "Unexpected Snapper WASM version.",
++    );
++  return { glue, memory, version, initialBytes };
++}
++
++/** Own the only mutable Snapper instance and configuration in a document worker. */
++export async function createSnapperRuntime(tool) {
++  const identity = manifest.engine;
++  const module = loadSnapperModule(identity);
++  const glue = await importSnapperGlue();
++  const { memory } = initializeSnapper(glue, module, identity);
++  const config = new glue.WasmConfig();
++  config.set_format(glue.WasmFormat.Markdown);
++  config.set_max_width(sentenceDefaults.max_width);
++  let poisoned = false;
++
++  function invoke(text, budgets, operation) {
++    if (poisoned)
++      fail("NATIVE_FAILURE", "Snapper instance is no longer available.");
++    if (exceeds(Buffer.byteLength(text), budgets.maxDocumentBytes))
++      fail("DOCUMENT_LIMIT", "Snapper input exceeds the selected size limit.");
++    const limit = budgets.maxNativeOutputBytes ?? undefined;
++    let output;
++    try {
++      output = operation(config, limit);
++    } catch (error) {
++      if (error instanceof WebAssembly.RuntimeError) poisoned = true;
++      fail(
++        "NATIVE_FAILURE",
++        "Snapper WASM failed or exceeded its resource limits.",
++      );
++    }
++    if (exceeds(Buffer.byteLength(output), budgets.maxNativeOutputBytes))
++      fail("NATIVE_FAILURE", "Snapper output exceeds the selected size limit.");
++    return output;
++  }
++
++  return {
++    wasmSha256: tool.wasmSha256,
++    glueSha256: tool.glueSha256,
++    format(text, budgets) {
++      return invoke(text, budgets, (settings, limit) =>
++        glue.formatText(text, settings, limit),
++      );
++    },
++    check(text, budgets) {
++      const report = invoke(text, budgets, (settings, limit) =>
++        glue.checkText(text, settings, undefined, limit),
++      );
++      return validateSentenceReport(report, text);
++    },
++    get retireWorker() {
++      // Keep at most an observed 16 MiB per idle worker after a heavy call.
++      return poisoned || memory.buffer.byteLength >= 16 * 1024 * 1024;
++    },
++  };
++}

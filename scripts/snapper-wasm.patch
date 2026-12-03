@@ -1,0 +1,105 @@
+diff --git a/src/wasm.rs b/src/wasm.rs
+--- a/src/wasm.rs
++++ b/src/wasm.rs
+@@ -98,16 +98,98 @@
+             pandoc_format: None,
+             code: std::collections::HashMap::new(),
+             format_code: false,
++            clause_breaks: false,
+             ..Default::default()
+         }
+     }
+ }
+ 
+-/// Format text with semantic line breaks.
++/// Accept the complete range of nonnegative JavaScript safe integers.
++fn safe_integer(value: f64, field: &str) -> Result<u64, JsError> {
++    const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
++
++    if !(0.0..=MAX_SAFE_INTEGER).contains(&value) || value.fract() != 0.0 {
++        return Err(JsError::new(&format!(
++            "{field} must be a nonnegative safe integer"
++        )));
++    }
++    Ok(value as u64)
++}
++
++fn output_byte_limit(max_output_bytes: Option<f64>) -> Result<Option<u64>, JsError> {
++    max_output_bytes
++        .map(|value| safe_integer(value, "output byte limit"))
++        .transpose()
++}
++
++// Check Rust's UTF-8 bytes before wasm-bindgen allocates the result in JavaScript.
++fn bounded_output(
++    output: String,
++    max_output_bytes: Option<u64>,
++    operation: &str,
++) -> Result<String, JsError> {
++    if max_output_bytes.is_some_and(|limit| output.len() as u64 > limit) {
++        return Err(JsError::new(&format!("{operation} output exceeds its byte limit")));
++    }
++    Ok(output)
++}
++
++/// Format text with semantic line breaks within the caller's UTF-8 byte limit.
+ #[wasm_bindgen(js_name = "formatText")]
+-pub fn format_text(input: &str, config: &WasmConfig) -> Result<String, JsError> {
++pub fn format_text(
++    input: &str,
++    config: &WasmConfig,
++    max_output_bytes: Option<f64>,
++) -> Result<String, JsError> {
++    let limit = output_byte_limit(max_output_bytes)?;
+     let fc = config.to_format_config();
+-    crate::format_text(input, &fc).map_err(|e| JsError::new(&e.to_string()))
++    let output = crate::format_text(input, &fc).map_err(|e| JsError::new(&e.to_string()))?;
++    bounded_output(output, limit, "formatted")
++}
++
++#[derive(serde::Serialize)]
++#[serde(rename_all = "camelCase")]
++struct CheckReport {
++    would_reformat: bool,
++    diagnostics: Vec<crate::check::LineDiagnostic>,
++}
++
++/// Return the ordered native check findings as compact JSON within the caller's
++/// UTF-8 byte limit. An absent long threshold suppresses the long advisory.
++#[wasm_bindgen(js_name = "checkText")]
++pub fn check_text(
++    input: &str,
++    config: &WasmConfig,
++    long_threshold: Option<f64>,
++    max_output_bytes: Option<f64>,
++) -> Result<String, JsError> {
++    let limit = output_byte_limit(max_output_bytes)?;
++    let fc = config.to_format_config();
++    let long_threshold = match long_threshold {
++        Some(value) => {
++            let value = safe_integer(value, "long threshold")?;
++            // No line on wasm32 can exceed usize::MAX characters.
++            let value = usize::try_from(value).unwrap_or(usize::MAX);
++            crate::check::resolve_long_threshold(fc.max_width, Some(value))
++        }
++        None => usize::MAX,
++    };
++    let splitter = crate::build_splitter(&fc).map_err(|e| JsError::new(&e.to_string()))?;
++    let would_reformat = crate::format_text_with_splitter(input, &fc, splitter.as_ref())
++        .map_err(|e| JsError::new(&e.to_string()))?
++        != input;
++    let report = CheckReport {
++        would_reformat,
++        diagnostics: crate::check::collect_diagnostics(
++            input,
++            fc.format,
++            splitter.as_ref(),
++            long_threshold,
++            Some(&fc),
++        ),
++    };
++    let output = serde_json::to_string(&report).map_err(|e| JsError::new(&e.to_string()))?;
++    bounded_output(output, limit, "check")
+ }
+ 
+ /// Format only lines within a range (1-indexed, inclusive).
