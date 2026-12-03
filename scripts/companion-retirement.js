@@ -18,6 +18,7 @@ import {
 } from "./release-identity.js";
 import { releaseContract, releaseVersion } from "./release-coordinates.js";
 import { archiveDigests, hash, releaseBytes } from "./release-bytes.js";
+import { budgets } from "./qualification-budgets.js";
 import {
   readRetirementApproval,
   verifyRetirementApprovalBytes,
@@ -382,8 +383,9 @@ function readJournalFile(path) {
   return JSON.parse(releaseBytes(path, 64 * 1024));
 }
 
-function entryName(index, action) {
-  return String(index).padStart(2, "0") + "-" + action + ".json";
+function entryName(index, action, attempt = 1) {
+  const suffix = attempt === 1 ? "" : `-attempt-${attempt}`;
+  return String(index).padStart(2, "0") + suffix + "-" + action + ".json";
 }
 
 function journalEntry(marker, plan, index, state) {
@@ -394,6 +396,91 @@ function journalEntry(marker, plan, index, state) {
     version: plan.targets[index].version,
     planSha256: marker.planSha256,
   };
+}
+
+function verifyManualRefusal(
+  bytes,
+  pin,
+  marker,
+  plan,
+  index,
+  intentSha256,
+  intent,
+  capturedAt,
+) {
+  assert.match(
+    pin,
+    rawSha256,
+    "Expected the authenticated owner refusal SHA-256",
+  );
+  assert.equal(hash(bytes), pin, "Owner refusal bytes differ");
+  const refusal = JSON.parse(bytes);
+  const hasHttp = Object.hasOwn(refusal, "httpLog");
+  assert.deepEqual(sortedKeys(refusal), [
+    "approvalSha256",
+    ...(hasHttp ? ["httpLog", "httpLogSha256"] : []),
+    "intentSha256",
+    "message",
+    "observedAt",
+    "owner",
+    "package",
+    "planSha256",
+    "response",
+    "responseSha256",
+    "schemaVersion",
+    "version",
+  ]);
+  assert.equal(refusal.schemaVersion, 1);
+  assert.equal(refusal.owner, "maksymshostak");
+  assert.equal(refusal.approvalSha256, marker.approvalSha256);
+  assert.equal(refusal.planSha256, marker.planSha256);
+  assert.equal(refusal.intentSha256, intentSha256);
+  const target = plan.targets[index];
+  assert.equal(refusal.package, target.package);
+  assert.equal(refusal.version, target.version);
+  assert.equal(refusal.message, plan.message);
+  const when = observedAt(refusal.observedAt);
+  assert.ok(
+    when > observedAt(intent.witness.recordedAt) &&
+      when <= observedAt(capturedAt),
+    "Refusal must follow the intent and precede the registry readback",
+  );
+  const response = Buffer.from(refusal.response, "utf8");
+  assert.ok(response.length <= 8_192);
+  assert.equal(hash(response), refusal.responseSha256);
+  const { error } = JSON.parse(response);
+  assert.equal(
+    error?.code,
+    "E401",
+    "Only a definitive npm authentication refusal may settle the request",
+  );
+  let endpoint = /^401 Unauthorized - PUT (https:\/\/[^\s]+)(?:\s|$)/u.exec(
+    error.summary,
+  )?.[1];
+  if (hasHttp) {
+    const original = Buffer.from(refusal.httpLog, "utf8");
+    assert.ok(original.length <= 8_192);
+    assert.equal(hash(original), refusal.httpLogSha256);
+    const requests = [
+      ...refusal.httpLog.matchAll(
+        /^npm http fetch (PUT|POST|DELETE|PATCH) (\d+) (\S+)(?:\s|$)/gmu,
+      ),
+    ];
+    assert.equal(
+      requests.length,
+      1,
+      "Expected one authenticated native request in the HTTP log",
+    );
+    assert.equal(requests[0][1], "PUT");
+    assert.equal(requests[0][2], "401");
+    if (endpoint) assert.equal(requests[0][3], endpoint);
+    endpoint = requests[0][3];
+  }
+  assert.ok(endpoint, "Missing exact native 401 PUT diagnostic");
+  const uri = new URL(endpoint);
+  assert.equal(uri.origin, "https://registry.npmjs.org");
+  assert.equal(uri.username + uri.password + uri.search + uri.hash, "");
+  assert.equal(decodeURIComponent(uri.pathname), "/" + target.package);
 }
 
 function verifyJournalWitness(record, marker, plan, index) {
@@ -413,10 +500,11 @@ function verifyJournalWitness(record, marker, plan, index) {
     ]);
     assert.ok(observedAt(witness.capturedAt) <= observedAt(witness.recordedAt));
   } else {
-    assert.equal(record.state, "reconciled");
+    assert.ok(["reconciled", "refused"].includes(record.state));
     assert.deepEqual(sortedKeys(witness), [
       "capturedAt",
       "intentSha256",
+      ...(record.state === "refused" ? ["refusalBase64", "refusalSha256"] : []),
       "snapshotSha256",
     ]);
     assert.match(witness.intentSha256, rawSha256);
@@ -424,7 +512,7 @@ function verifyJournalWitness(record, marker, plan, index) {
 }
 
 /** Reopen a contiguous durable history. A recorded attempt blocks blind replay. */
-export function readRetirementJournal(directory, plan, marker) {
+function scanRetirementJournal(directory, plan, marker) {
   assert.equal(
     lstatSync(directory).isDirectory(),
     true,
@@ -437,36 +525,75 @@ export function readRetirementJournal(directory, plan, marker) {
   const entries = new Set(readdirSync(directory));
   entries.delete("authorization.json");
   const states = [];
+  let attempt = 1;
+  let lastObservation;
   for (const [index] of plan.targets.entries()) {
-    const attempted = entryName(index, "attempted");
-    const committed = entryName(index, "committed");
-    if (!entries.delete(attempted)) break;
-    const intent = readJournalFile(join(directory, attempted));
-    assert.equal(intent.state, "attempted");
-    verifyJournalWitness(intent, marker, plan, index);
-    states.push("attempted");
-    if (!entries.delete(committed)) break;
-    const record = readJournalFile(join(directory, committed));
-    assert.ok(["verified", "reconciled"].includes(record.state));
-    verifyJournalWitness(record, marker, plan, index);
-    if (marker.route === "manual") {
-      assert.equal(
-        record.witness.intentSha256,
-        hash(releaseBytes(join(directory, attempted), 65_536)),
+    attempt = 1;
+    for (; entries.delete(entryName(index, "attempted", attempt)); attempt++) {
+      const intentBytes = releaseBytes(
+        join(directory, entryName(index, "attempted", attempt)),
+        65_536,
       );
-      assert.ok(
-        observedAt(record.witness.capturedAt) >
-          observedAt(intent.witness.recordedAt),
-      );
+      const intent = JSON.parse(intentBytes);
+      const intentSha256 = hash(intentBytes);
+      assert.equal(intent.state, "attempted");
+      verifyJournalWitness(intent, marker, plan, index);
+      if (lastObservation)
+        assert.ok(
+          observedAt(intent.witness.capturedAt) >= observedAt(lastObservation),
+          "An intent predates the last settlement observation",
+        );
+      const refusal = entryName(index, "refused", attempt);
+      if (entries.delete(refusal)) {
+        assert.equal(marker.route, "manual");
+        const record = readJournalFile(join(directory, refusal));
+        assert.equal(record.state, "refused");
+        verifyJournalWitness(record, marker, plan, index);
+        assert.equal(record.witness.intentSha256, intentSha256);
+        const original = Buffer.from(record.witness.refusalBase64, "base64");
+        assert.equal(original.toString("base64"), record.witness.refusalBase64);
+        verifyManualRefusal(
+          original,
+          record.witness.refusalSha256,
+          marker,
+          plan,
+          index,
+          intentSha256,
+          intent,
+          record.witness.capturedAt,
+        );
+        lastObservation = record.witness.capturedAt;
+        continue;
+      }
+      states.push("attempted");
+      const committed = entryName(index, "committed", attempt);
+      if (!entries.delete(committed)) break;
+      const record = readJournalFile(join(directory, committed));
+      assert.ok(["verified", "reconciled"].includes(record.state));
+      verifyJournalWitness(record, marker, plan, index);
+      if (marker.route === "manual") {
+        assert.equal(record.witness.intentSha256, intentSha256);
+        assert.ok(
+          observedAt(record.witness.capturedAt) >
+            observedAt(intent.witness.recordedAt),
+        );
+      }
+      states[index] = record.state;
+      lastObservation = record.witness?.capturedAt;
+      break;
     }
-    states[index] = record.state;
+    if (!states[index] || states[index] === "attempted") break;
   }
   assert.equal(
     entries.size,
     0,
     "Retirement journal has an unexpected or out-of-order entry",
   );
-  return states;
+  return { states, attempt, lastObservation };
+}
+
+export function readRetirementJournal(directory, plan, marker) {
+  return scanRetirementJournal(directory, plan, marker).states;
 }
 
 function requireRegistryState(observed, plan, states, stableIntegrity) {
@@ -504,10 +631,7 @@ function admitRetirementPlan(input, authenticate, evidenceDirectory) {
   const planSha256 = hash(encode(plan));
   const { approval, approvalSha256 } = authenticate(planSha256);
   const retained = Object.fromEntries(
-    packages.map((name) => [
-      name,
-      history.packages[name].versions["3.0.4"].integrity,
-    ]),
+    packages.map((name) => [name, history.packages[name].versions["3.0.4"]]),
   );
   const proven = verifyRetirementEvidence(
     evidenceDirectory,
@@ -547,7 +671,7 @@ function openRetirementJournal(directory, plan, marker) {
   );
   const path = join(directory, "authorization.json");
   if (!existsSync(path)) writeOriginal(path, marker);
-  return readRetirementJournal(directory, plan, marker);
+  return scanRetirementJournal(directory, plan, marker);
 }
 
 /** The protected owner supplies the exact approval and an admitted disposable/provider capability. */
@@ -564,7 +688,7 @@ export async function executeCompanionRetirement({
     evidenceDirectory,
   );
   const journal = join(directory, "retirement-journal");
-  const states = openRetirementJournal(journal, plan, marker);
+  const { states } = openRetirementJournal(journal, plan, marker);
   const observed = await provider.inventory();
   const unresolved = states.indexOf("attempted");
   if (unresolved !== -1) {
@@ -627,6 +751,8 @@ export function reconcileManualRetirement({
   snapshotDirectory,
   snapshotSha256,
   intentSha256,
+  refusalBytes,
+  refusalSha256,
   now = () => new Date(),
 }) {
   const { plan, marker, proven } = admitRetirementPlan(
@@ -637,15 +763,34 @@ export function reconcileManualRetirement({
   );
   marker.route = "manual";
   const snapshot = readManualSnapshot(snapshotDirectory, snapshotSha256);
+  assert.equal(Boolean(refusalBytes), Boolean(refusalSha256));
+  if (refusalBytes)
+    assert.ok(intentSha256, "Refusal needs the original attempted intent");
+  const assertFresh = (at) => {
+    const age = observedAt(at) - observedAt(snapshot.capturedAt);
+    assert.ok(
+      age >= 0 && age <= budgets.collection,
+      "Capture a fresh registry snapshot before authorizing a request",
+    );
+  };
   if (intentSha256 !== undefined)
     assert.ok(
       existsSync(join(directory, "authorization.json")),
       "No authenticated prior intent is present",
     );
-  const states = openRetirementJournal(directory, plan, marker);
+  if (!existsSync(join(directory, "authorization.json")))
+    assertFresh(now().toISOString());
+  const { states, attempt, lastObservation } = openRetirementJournal(
+    directory,
+    plan,
+    marker,
+  );
   const unresolved = states.indexOf("attempted");
   if (unresolved !== -1) {
-    const intentPath = join(directory, entryName(unresolved, "attempted"));
+    const intentPath = join(
+      directory,
+      entryName(unresolved, "attempted", attempt),
+    );
     const intentBytes = releaseBytes(intentPath, 65_536);
     const expectedIntentSha256 = hash(intentBytes);
     if (intentSha256 === undefined)
@@ -673,31 +818,59 @@ export function reconcileManualRetirement({
         states.slice(0, -1),
         proven.coreIntegrity,
       );
-      return { state: "unresolved", intentSha256, snapshotSha256, target };
-    }
-    requireRegistryState(snapshot.observed, plan, states, proven.coreIntegrity);
-    writeOriginal(join(directory, entryName(unresolved, "committed")), {
-      ...journalEntry(marker, plan, unresolved, "reconciled"),
-      witness: {
+      if (!refusalBytes)
+        return { state: "unresolved", intentSha256, snapshotSha256, target };
+      verifyManualRefusal(
+        refusalBytes,
+        refusalSha256,
+        marker,
+        plan,
+        unresolved,
         intentSha256,
-        snapshotSha256,
-        capturedAt: snapshot.capturedAt,
+        intent,
+        snapshot.capturedAt,
+      );
+      writeOriginal(
+        join(directory, entryName(unresolved, "refused", attempt)),
+        {
+          ...journalEntry(marker, plan, unresolved, "refused"),
+          witness: {
+            intentSha256,
+            snapshotSha256,
+            capturedAt: snapshot.capturedAt,
+            refusalBase64: refusalBytes.toString("base64"),
+            refusalSha256,
+          },
+        },
+      );
+      return { state: "refused", intentSha256, snapshotSha256, target };
+    }
+    assert.equal(
+      refusalBytes,
+      undefined,
+      "An applied request may only be reconciled as completed",
+    );
+    requireRegistryState(snapshot.observed, plan, states, proven.coreIntegrity);
+    writeOriginal(
+      join(directory, entryName(unresolved, "committed", attempt)),
+      {
+        ...journalEntry(marker, plan, unresolved, "reconciled"),
+        witness: {
+          intentSha256,
+          snapshotSha256,
+          capturedAt: snapshot.capturedAt,
+        },
       },
-    });
+    );
     return { state: "reconciled", intentSha256, snapshotSha256, target };
   }
   assert.equal(intentSha256, undefined, "There is no unresolved manual intent");
   requireRegistryState(snapshot.observed, plan, states, proven.coreIntegrity);
-  if (states.length > 0) {
-    const previous = readJournalFile(
-      join(directory, entryName(states.length - 1, "committed")),
-    );
+  if (lastObservation)
     assert.ok(
-      observedAt(snapshot.capturedAt) >=
-        observedAt(previous.witness.capturedAt),
-      "Use a snapshot at or after the last reconciliation",
+      observedAt(snapshot.capturedAt) >= observedAt(lastObservation),
+      "Use a snapshot at or after the last settlement observation",
     );
-  }
   if (states.length === plan.targets.length) {
     if (!snapshot.archiveReadbackSha256)
       return {
@@ -717,15 +890,15 @@ export function reconcileManualRetirement({
   }
   const index = states.length;
   const recordedAt = now().toISOString();
-  assert.ok(
-    observedAt(snapshot.capturedAt) <= observedAt(recordedAt),
-    "Snapshot timestamp is in the future",
-  );
+  assertFresh(recordedAt);
   const intent = {
     ...journalEntry(marker, plan, index, "attempted"),
     witness: { snapshotSha256, capturedAt: snapshot.capturedAt, recordedAt },
   };
-  writeOriginal(join(directory, entryName(index, "attempted")), intent);
+  writeOriginal(
+    join(directory, entryName(index, "attempted", attempt)),
+    intent,
+  );
   return {
     state: "ready-for-owner-request",
     target: plan.targets[index],
@@ -779,11 +952,13 @@ if (
     console.log(
       JSON.stringify(await captureManualSnapshot(args[0], args.length === 2)),
     );
-  } else if (action === "--manual-next" || action === "--reconcile") {
+  } else if (
+    ["--manual-next", "--reconcile", "--settle-refusal"].includes(action)
+  ) {
     assert.equal(
       args.length,
-      action === "--manual-next" ? 7 : 8,
-      "Expected plan, journal, approval file/SHA, evidence directory, snapshot directory/SHA and prior intent SHA for reconciliation",
+      action === "--manual-next" ? 7 : action === "--reconcile" ? 8 : 10,
+      "Expected plan, journal, approval file/SHA, evidence directory, snapshot directory/SHA, prior intent SHA when settling, and refusal file/SHA for a definitive refusal",
     );
     const [
       plan,
@@ -794,6 +969,8 @@ if (
       snapshotDirectory,
       snapshotSha256,
       intentSha256,
+      refusal,
+      refusalSha256,
     ] = args;
     const result = reconcileManualRetirement({
       input: readJournalFile(plan),
@@ -804,6 +981,10 @@ if (
       snapshotDirectory,
       snapshotSha256,
       intentSha256,
+      ...(refusal && {
+        refusalBytes: releaseBytes(refusal, 24 * 1024),
+        refusalSha256,
+      }),
     });
     console.log(JSON.stringify(result));
     if (

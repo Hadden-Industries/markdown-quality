@@ -2,6 +2,7 @@
 import { pairedReleaseFixture } from "./paired-release-fixture.js";
 import assert from "node:assert/strict";
 import {
+  existsSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
@@ -19,6 +20,7 @@ import {
   repository,
 } from "../scripts/release-identity.js";
 import { releaseContract } from "../scripts/release-coordinates.js";
+import { nodeSupport } from "../scripts/node-matrix.js";
 import {
   releaseMaterialPaths,
   releaseReportNames,
@@ -169,15 +171,24 @@ function completion(version, admission, operationName) {
     Object.keys(targetIntegrities).map((name) => [name, version]),
   );
   const releaseId = version === stableVersion ? 91 : 90;
+  const stable = version === stableVersion;
+  const companions = Object.values(nativeReleasePackages);
   const operation = {
+    schemaVersion: stable ? 2 : 1,
     operation: operationName,
+    controller: "c".repeat(40),
+    acceptedAt: stable ? "2026-12-03T11:00:00Z" : "2026-12-03T11:30:00Z",
     repository,
     owner: "maksymshostak",
     version,
     source: qualified.source,
     manifestSha256: qualified.manifestSha256,
     qualificationSha256: admission.pin,
-    scope: { github: true },
+    scope: { npm: Object.keys(targets), github: true },
+    ...(stable ? {} : { noops: companions }),
+    priorGithubLatest: stable ? 90 : 91,
+    priorPrerelease: stable,
+    targetPrerelease: false,
     operationId: operationName + "-" + version,
     label: "latest",
     releaseId,
@@ -185,11 +196,19 @@ function completion(version, admission, operationName) {
     targetIntegrities,
     targets,
     priors: {
-      [corePackage]: version === stableVersion ? legacyVersion : stableVersion,
+      [corePackage]: stable ? legacyVersion : stableVersion,
+      ...(stable
+        ? {}
+        : Object.fromEntries(companions.map((name) => [name, legacyVersion]))),
     },
   };
   const context = {
     repository,
+    controller: operation.controller,
+    ...(stable && { version }),
+    workflow: ".github/workflows/promote-release.yml",
+    run: stable ? "71" : "72",
+    attempt: "1",
     operationId: operation.operationId,
     source: operation.source,
     manifestSha256: operation.manifestSha256,
@@ -200,6 +219,7 @@ function completion(version, admission, operationName) {
     operation,
     operationId: operation.operationId,
     decisionSha256: witness,
+    verifiedAt: stable ? "2026-12-03T11:15:00Z" : "2026-12-03T11:45:00Z",
     lastConfirmed: {
       npm: targets,
       github: {
@@ -213,7 +233,10 @@ function completion(version, admission, operationName) {
         latest: { id: releaseId },
       },
     },
-    originalWriters: { npm: context, github: context },
+    originalWriters: {
+      npm: { ...context, job: "npm" },
+      github: { ...context, job: "github" },
+    },
   };
 }
 
@@ -278,28 +301,148 @@ function fixture(t, changes = {}) {
     ),
   };
   const archiveReadback = put("retained-archive-readback.json", archives);
-  const legacy = put(
-    "legacy-qualification.json",
-    qualification(legacyVersion, witness, witness, witness),
+  const qualifiedLegacy = qualification(
+    legacyVersion,
+    witness,
+    witness,
+    witness,
   );
+  if (changes.legacySha) qualifiedLegacy.archives[0].sha256 = "a".repeat(64);
+  const legacy = put("legacy-qualification.json", qualifiedLegacy);
   const restoration = completion(legacyVersion, legacy, "restore");
   if (changes.restorePreimage)
     restoration.operation.priors[corePackage] = legacyVersion;
-  const restore = put("legacy-restore-completion.json", restoration);
-  const legacyProofs = Object.fromEntries(
-    Object.keys(nativeReleasePackages).map((platform) => [
-      platform,
+  if (changes.restoreScope) restoration.operation.scope.npm = [corePackage];
+  if (changes.foreignWriter)
+    restoration.originalWriters.npm.workflow = ".github/workflows/ci.yml";
+  if (changes.restoreBeforeStable)
+    restoration.operation.acceptedAt = "2026-12-03T11:14:00Z";
+  if (changes.continueRestore) {
+    const original = bytes(restoration.operation);
+    const parentWriter = { run: "75", attempt: "2", job: "76" };
+    restoration.operation = {
+      ...restoration.operation,
+      operation: "continue",
+      acceptedAt: "2026-12-03T11:35:00Z",
+      originalOperationId: restoration.operation.operationId,
+      originalWriter: parentWriter,
+      originalJournalSha256: witness,
+      originalDecisionSha256: hash(original),
+      operationId: "restore-continuation",
+      scope: { npm: [], github: true },
+      priors: restoration.operation.targets,
+    };
+    restoration.operationId = restoration.operation.operationId;
+    for (const writer of Object.values(restoration.originalWriters))
+      writer.operationId = restoration.operationId;
+    restoration.continuation = [
       {
-        freshInstall: true,
-        offlineLockReplay: true,
-        checkAndFormat: true,
-        originalsSha256: put(
-          "legacy-restore-" + platform + ".json",
-          { platform, version: legacyVersion },
-          false,
-        ).pin,
+        writer: {
+          ...parentWriter,
+          workflow: ".github/workflows/promote-release.yml",
+          service: "npm",
+        },
+        journalSha256: witness,
+        operationBase64: original.toString("base64"),
       },
-    ]),
+    ];
+    if (changes.invalidContinuation)
+      restoration.continuation[0].writer.attempt = "3";
+  }
+  const restore = put("legacy-restore-completion.json", restoration);
+  const rootArchives = archiveRows(legacyVersion);
+  const legacyProofs = Object.fromEntries(
+    Object.entries(nativeReleasePackages).map(([platform, companion]) => {
+      const lock = {
+        lockfileVersion: 3,
+        packages: Object.fromEntries(
+          rootArchives.map(({ package: name, version, integrity }) => [
+            "node_modules/" + name,
+            {
+              version,
+              integrity,
+              resolved: history.packages[name].versions[version].tarball,
+            },
+          ]),
+        ),
+      };
+      const prefix = "legacy-restore-" + platform + "-";
+      const add = (name, value) => [name, put(prefix + name, value, false).pin];
+      const actualLockSha256 = hash(bytes(lock));
+      const observe = (offline) => ({
+        exitCode: 0,
+        offline,
+        lifecycleScripts: "disabled",
+        lockSha256: actualLockSha256,
+        graph: {
+          dependencies: {
+            [corePackage]: {
+              version: legacyVersion,
+              dependencies: { [companion]: { version: legacyVersion } },
+            },
+          },
+        },
+      });
+      const result = (operation, exitCode, writtenPaths) => ({
+        schemaVersion: 5,
+        package: { name: corePackage, version: legacyVersion },
+        operation,
+        operationStatus: "completed",
+        exitCode,
+        writtenPaths,
+        selection: { files: ["fused.md"] },
+      });
+      const originals = Object.fromEntries([
+        add("fresh-lock.json", lock),
+        add(
+          "offline-lock.json",
+          changes.legacyLock && platform === "win32-x64"
+            ? { ...lock, unexpected: true }
+            : lock,
+        ),
+        add("fresh-install.json", observe(false)),
+        add("offline-install.json", observe(true)),
+        add("check.json", result("check", 1, [])),
+        add("format.json", result("format", 0, ["fused.md"])),
+        add("recheck.json", result("check", 0, [])),
+      ]);
+      return [
+        platform,
+        {
+          freshInstall: true,
+          offlineLockReplay: true,
+          checkAndFormat: true,
+          originalsSha256: put(
+            "legacy-restore-" + platform + ".json",
+            {
+              schemaVersion: 1,
+              platform,
+              source: qualifiedLegacy.source,
+              version: legacyVersion,
+              host: {
+                node: "v" + nodeSupport.reference,
+                npm: nodeSupport.consumerNpm,
+                platform: platform.split("-")[0],
+                architecture: "x64",
+              },
+              archives: Object.fromEntries(
+                rootArchives
+                  .filter(({ package: name }) =>
+                    [corePackage, companion].includes(name),
+                  )
+                  .map(({ package: name, integrity, sha256 }) => [
+                    name,
+                    { integrity, sha256 },
+                  ]),
+              ),
+              document: "fused.md",
+              originals,
+            },
+            false,
+          ).pin,
+        },
+      ];
+    }),
   );
   const manifest = put("stable-release-manifest.json", {
     schemaVersion: 2,
@@ -329,13 +472,13 @@ function fixture(t, changes = {}) {
     controller: "c".repeat(40),
     controllerDeltaSha256: witness,
     candidate: { run: "61", attempt: "1" },
-    acceptedAt: "2026-12-03T12:00:00Z",
+    acceptedAt: "2026-12-03T10:00:00Z",
     version: stableVersion,
     source: versionCommit[stableVersion],
     manifestSha256: manifest.pin,
-    channel: "latest",
+    channel: "pilot",
     guards: {
-      selectedLabels: { [corePackage]: legacyVersion },
+      selectedLabels: { [corePackage]: null },
       defaults: { [corePackage]: legacyVersion },
       githubLatest: 90,
     },
@@ -349,6 +492,29 @@ function fixture(t, changes = {}) {
     ],
     independent: true,
   };
+  const subject = {
+    version: stableVersion,
+    source: versionCommit[stableVersion],
+    manifestSha256: manifest.pin,
+    coreSha256: backendDigests.sha256,
+    coreIntegrity: backendDigests.integrity,
+  };
+  const rehearsal = put(
+    "legacy-restore-rehearsal.json",
+    {
+      schemaVersion: 1,
+      kind: "pre-stage-restore-rehearsal",
+      candidate: subject,
+      observedAt: changes.lateRehearsal
+        ? "2026-12-03T10:01:00Z"
+        : "2026-12-03T09:00:00Z",
+      restoreSource: qualifiedLegacy.source,
+      restoreVersion: legacyVersion,
+      assignments: restoration.operation.targets,
+      platforms: legacyProofs,
+    },
+    false,
+  );
   const review = put("stable-review.json", {
     ...decision,
     phase: "review",
@@ -359,20 +525,16 @@ function fixture(t, changes = {}) {
       retention: accepted,
     },
     readiness: {
-      artifact: {
-        version: stableVersion,
-        source: versionCommit[stableVersion],
-        manifestSha256: manifest.pin,
-        coreSha256: backendDigests.sha256,
-        coreIntegrity: backendDigests.integrity,
-      },
+      artifact: subject,
       performanceAdmission: performance.body.toString("utf8"),
       performanceAdmissionSha256: performance.pin,
       restore: {
         version: legacyVersion,
         originalsSha256: witness,
         originalIntegrities: restoration.operation.targetIntegrities,
-        observedAssignmentsSha256: restore.pin,
+        observedAssignmentsSha256: changes.chronologyCycle
+          ? restore.pin
+          : rehearsal.pin,
         platforms: legacyProofs,
       },
     },
@@ -673,6 +835,27 @@ function manualSnapshot(f, name, capturedAt, retained = false) {
   return { snapshotDirectory: directory, snapshotSha256: hash(original) };
 }
 
+test("independent pre-stage rehearsal and later completion preserve whole-family scope and continuation", async (t) => {
+  const f = fixture(t, { continueRestore: true });
+  const result = await executeCompanionRetirement(f.args);
+  assert.equal(result.targetCount, 24);
+  assert.equal(result.archiveCount, 36);
+  for (const flags of [
+    { chronologyCycle: true },
+    { lateRehearsal: true },
+    { restoreBeforeStable: true },
+    { foreignWriter: true },
+    { restoreScope: true },
+    { legacySha: true },
+    { legacyLock: true },
+    { continueRestore: true, invalidContinuation: true },
+  ]) {
+    const refused = fixture(t, flags);
+    await assert.rejects(executeCompanionRetirement(refused.args));
+    assert.deepEqual(refused.calls, []);
+  }
+});
+
 function manualArgs(f) {
   return {
     input: f.args.plan,
@@ -741,6 +924,110 @@ test("a manual intent only reconciles from a later authenticated snapshot", (t) 
     "reconciled",
   );
   assert.equal(readdirSync(args.directory).length, 3);
+  assert.deepEqual(f.calls, []);
+});
+
+test("a definitive authenticated refusal permits a new monitored manual attempt, and stale snapshots never authorize one", (t) => {
+  const f = fixture(t);
+  const args = manualArgs(f);
+  const now = (second) => () => new Date(`2026-12-03T12:00:${second}Z`);
+  const initial = manualSnapshot(f, "initial", "2026-12-03T12:00:00Z");
+  assert.throws(
+    () =>
+      reconcileManualRetirement({
+        ...args,
+        ...initial,
+        now: () => new Date("2026-12-03T12:20:00Z"),
+      }),
+    /fresh registry snapshot/u,
+  );
+  assert.ok(!existsSync(args.directory));
+  const ready = reconcileManualRetirement({
+    ...args,
+    ...initial,
+    now: now("01"),
+  });
+  const target = ready.target;
+  const unchanged = manualSnapshot(
+    f,
+    "unchanged-after-refusal",
+    "2026-12-03T12:00:03Z",
+  );
+  function refusalFor(code, method = "PUT") {
+    // npm may suppress the method and URL in its structured Bearer refusal.
+    const response = bytes({
+      error: {
+        code,
+        summary:
+          "Unable to authenticate, your authentication token seems to be invalid.",
+      },
+    }).toString("utf8");
+    const uri = `https://registry.npmjs.org/${target.package.replaceAll("/", "%2f")}`;
+    const httpLog = `npm http fetch GET 200 ${uri}?write=true 25ms (cache miss)\nnpm http fetch ${method} 401 ${uri} 9ms\n`;
+    const refusalBytes = bytes({
+      schemaVersion: 1,
+      owner: "maksymshostak",
+      approvalSha256: args.approvalSha256,
+      intentSha256: ready.intentSha256,
+      planSha256: hash(bytes(args.input)),
+      package: target.package,
+      version: target.version,
+      message,
+      observedAt: "2026-12-03T12:00:02Z",
+      response,
+      responseSha256: hash(response),
+      httpLog,
+      httpLogSha256: hash(httpLog),
+    });
+    return { refusalBytes, refusalSha256: hash(refusalBytes) };
+  }
+  const pending = { ...args, ...unchanged, intentSha256: ready.intentSha256 };
+  assert.throws(
+    () => reconcileManualRetirement({ ...pending, ...refusalFor("E503") }),
+    /definitive npm authentication refusal/u,
+  );
+  assert.throws(
+    () =>
+      reconcileManualRetirement({ ...pending, ...refusalFor("E401", "GET") }),
+    /one authenticated native request/u,
+  );
+  assert.equal(reconcileManualRetirement(pending).state, "unresolved");
+  assert.equal(
+    reconcileManualRetirement({ ...pending, ...refusalFor("E401") }).state,
+    "refused",
+  );
+  assert.throws(
+    () => reconcileManualRetirement({ ...args, ...initial, now: now("04") }),
+    /last settlement observation/u,
+  );
+  const retry = reconcileManualRetirement({
+    ...args,
+    ...unchanged,
+    now: now("04"),
+  });
+  assert.equal(retry.state, "ready-for-owner-request");
+  assert.deepEqual(retry.target, target);
+  assert.notEqual(retry.intentSha256, ready.intentSha256);
+  assert.equal(
+    reconcileManualRetirement({ ...args, ...unchanged }).state,
+    "reconciliation-required",
+  );
+  f.state[target.package].versions[target.version].deprecation = message;
+  const complete = manualSnapshot(f, "retry-observed", "2026-12-03T12:00:06Z");
+  assert.equal(
+    reconcileManualRetirement({
+      ...args,
+      ...complete,
+      intentSha256: retry.intentSha256,
+    }).state,
+    "reconciled",
+  );
+  const next = reconcileManualRetirement({
+    ...args,
+    ...complete,
+    now: now("07"),
+  });
+  assert.deepEqual(next.target, f.args.plan.targets[1]);
   assert.deepEqual(f.calls, []);
 });
 

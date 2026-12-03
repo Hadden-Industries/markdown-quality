@@ -26,11 +26,41 @@ Interruption resumes through observed registry state and reconciles an already p
 An unresolved intent stops progress.
 Retain all original receipts and each journal entry.
 
+## Restore evidence before and after publication
+
+Complete and retain the old-family rehearsal before the pre-publication owner review.
+Record the exact proposed core identity, original 3.0.4 source and version, and verified assignments of all three native-family defaults.
+Keep the rehearsal as `legacy-restore-rehearsal.json` and pin its bytes in `readiness.restore.observedAssignmentsSha256`.
+Use `schemaVersion` 1 and `kind` `pre-stage-restore-rehearsal`.
+The `candidate` object matches `readiness.artifact`.
+Record `restoreSource`, `restoreVersion`, `assignments` keyed by package, and the same `platforms` object as in the review.
+Its `observedAt` must precede or equal the review's acceptance time.
+
+For each of `win32-x64` and `linux-x64`, retain a `legacy-restore-PLATFORM.json` receipt with `schemaVersion` 1.
+Record `source`, `version`, `platform`, and `host` with the selected `node`, `npm`, `platform` and `architecture`.
+Key `archives` by the exact core and selected companion package names and retain both `sha256` and `integrity` for each.
+Set `document` to the seeded dirty document path `fused.md`.
+Record each following original filename and SHA-256 in the platform receipt's `originals` object.
+Use the `legacy-restore-PLATFORM-` prefix on the actual files beside the platform receipt.
+
+- `fresh-lock.json` and `offline-lock.json` contain the original package locks from the fresh install and offline replay.
+- `fresh-install.json` and `offline-install.json` record `lockSha256`, `exitCode`, `offline` and `lifecycleScripts` with value `disabled`.
+  Include the original `npm ls --all --json` object as `graph` to identify the installed core and host companion.
+- `check.json`, `format.json` and `recheck.json` retain the original Markdown Quality 3.0.4 JSON reports for the same document.
+  A check exits 1 with zero writes, formatting exits 0 and writes that document, and recheck exits 0 with zero writes.
+
+After protected stable readback is verified, authorize the actual 3.0.4 restoration with the observed stable release ID and v4 core default as its prior.
+Retain that successful protected completion as `legacy-restore-completion.json`.
+The later retirement approval pins the restore completion independently of the pre-stage rehearsal.
+An attributable continuation must carry the original operation and its authenticated writer ancestry.
+
 ## Owner-operated deprecation and reconciliation
 
 Use the original authenticated approval JSON and independently obtained SHA-256 after stable and restoration evidence is complete.
 First use the read-only capture command in a new directory.
 Its output includes the snapshot SHA-256.
+Capture registry state within 15 minutes before each new manual intent.
+The snapshot must follow or equal the latest authenticated reconciliation or refusal observation.
 For an original full-byte inventory or final retention readback, add `--all-archives` to fetch and verify all 36 exact tarballs.
 Supply the returned snapshot SHA as the final `--preview` argument when planning from a newly captured full-byte snapshot.
 
@@ -46,7 +76,7 @@ Use the returned `package`, `version` and approved `message`.
 [npm deprecate](https://docs.npmjs.com/cli/v11/commands/npm-deprecate/) · [npm two-factor authentication](https://docs.npmjs.com/accessing-npm-using-2fa/)
 
 ```powershell
-npm deprecate "$Package@$Version" "$ApprovedMessage" --registry https://registry.npmjs.org/
+npm deprecate "$Package@$Version" "$ApprovedMessage" --registry https://registry.npmjs.org/ --json --loglevel=http
 ```
 
 Whether that command succeeds or returns an ambiguous result, capture another anonymous snapshot and reconcile the existing intent.
@@ -60,7 +90,19 @@ node scripts/companion-retirement.js --reconcile PLAN_JSON JOURNAL_DIRECTORY APP
 
 After `reconciled`, use that snapshot with `--manual-next` for the next exact target.
 An `unresolved` result keeps the prior intent pending and reserves no replacement request.
-Retain the raw response and later readbacks for owner reconciliation.
+Retain the raw npm JSON response, HTTP log and later readbacks for owner reconciliation.
+For a definitive `E401` refusal of the exact package PUT, the owner can issue an authenticated refusal decision after a later snapshot confirms the original preimage.
+The decision uses `schemaVersion` 1 and binds `owner`, `planSha256`, `approvalSha256`, `intentSha256`, `package`, `version`, `message` and `observedAt`.
+Retain the original npm JSON text in `response` and bind it with `responseSha256`.
+Supply `httpLog` and `httpLogSha256` when npm's diagnostic omits the request method or endpoint.
+The original HTTP log must show exactly one package write request, with method `PUT` and status 401.
+
+```powershell
+node scripts/companion-retirement.js --settle-refusal PLAN_JSON JOURNAL_DIRECTORY APPROVAL_JSON APPROVAL_SHA EVIDENCE_DIRECTORY AFTER_SNAPSHOT AFTER_SNAPSHOT_SHA INTENT_SHA REFUSAL_JSON REFUSAL_SHA
+```
+
+A recorded `refused` settlement opens a new `--manual-next` admission for that target with a fresh snapshot.
+The new request receives a separate intent and keeps the refusal evidence intact.
 When all 24 intents have reconciled, capture a final snapshot with `--all-archives` and pass it to `--manual-next` for full byte-readback closure.
 All capture and reconciliation commands use anonymous reads and local journal files.
 

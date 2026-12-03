@@ -771,6 +771,10 @@ export async function runReleaseController({
         operation,
         operationId: operation.operationId,
         decisionSha256: env.OPERATION_SHA,
+        verifiedAt: new Date(now()).toISOString(),
+        ...(admission.history.continuation && {
+          continuation: admission.history.continuation,
+        }),
         originalWriters: {
           npm: npm.record.context,
           github: github?.record.context ?? null,

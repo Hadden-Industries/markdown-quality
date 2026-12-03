@@ -1770,6 +1770,19 @@ export async function admitPriorReleaseEffects(
       job: entry.job.id,
       artifact: entry.artifact,
     })),
+    ...(operation.operation === "continue" && {
+      continuation: recoveryLineage(operation, authenticated).map((writer) => ({
+        writer: {
+          workflow: writer.entry.run.path,
+          run: String(writer.entry.run.id),
+          attempt: String(writer.entry.attempt),
+          job: String(writer.entry.job.id),
+          service: writer.entry.job.name,
+        },
+        journalSha256: hash(writer.bytes),
+        operationBase64: writer.entry.files["operation.json"].base64,
+      })),
+    }),
     settled,
     settledGithub,
     stagingReconciliations,

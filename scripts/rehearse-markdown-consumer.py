@@ -333,6 +333,7 @@ def run_lane(project, root, output, manifest, changed, expected_version, args, g
         env.update(HISEW_TEST_STORE_ROOT=str(store), HISEW_ASSOCIATION_FIXTURE_ROOT=str(store / "work"))
     npm = [args.node, args.npm_cli, "--ignore-scripts", "--offline", "--no-audit", "--no-fund"]
     npm_run = npm + ["--silent", "run"]
+    npm_ci = npm + ["--loglevel=info", "ci"]
     lock_sha = digest((root / "package-lock.json").read_bytes())
     recorded = {"lockSha256": lock_sha, "version": expected_version, "commands": {}, "commandEvidence": {}}
 
@@ -348,7 +349,7 @@ def run_lane(project, root, output, manifest, changed, expected_version, args, g
         return result
 
     try:
-        if run("npm-ci", npm + ["ci"], 240).returncode != 0:
+        if run("npm-ci", npm_ci, 240).returncode != 0:
             recorded["status"] = "install-failed"
             return recorded
         package_dir = root / "node_modules" / CORE
@@ -393,8 +394,8 @@ def run_lane(project, root, output, manifest, changed, expected_version, args, g
                 run("test-markdown", npm_run + ["test:markdown"], use_index=True)
             else:
                 recorded["hisewProbe"] = "The original probe requires a selected initialized Store Work"
-            if project == "hisew" and run("flowchart-renderer-ci", npm + [
-                "ci", "--prefix", "tooling/architecture/flowchart-renderer",
+            if project == "hisew" and run("flowchart-renderer-ci", npm_ci + [
+                "--prefix", "tooling/architecture/flowchart-renderer",
             ]).returncode == 0:
                 run("flowchart-index", npm_run + ["render:source-flowcharts", "--", "--check"])
         recorded["status"] = "observed"
