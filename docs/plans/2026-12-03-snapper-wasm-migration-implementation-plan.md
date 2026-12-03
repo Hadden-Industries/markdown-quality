@@ -373,6 +373,20 @@ Names of new schema members are design work at those boundaries.
 Give each fact one authoritative owner and update its writers, strict readers and migration fixtures together.
 A second release family list, a dummy executable, a fake companion package or a bypass for missing evidence would leave the old and new consumers able to disagree.
 
+#### Default npm channel for new releases
+
+On 4 December 2026 the owner selected `latest` as the default dist-tag for a new release and as the intended channel for 4.0.0.
+Use that channel for the private 4.0.0 core stage and bind it to the owner review, the exact tarball and SRI, the prior npm and GitHub defaults, and the original request.
+A deliberate pilot requires an explicit `pilot` selection.
+Interpret already-issued approvals, stage journals and historical release receipts using the channel contract under which they were recorded.
+
+Before owner approval, complete both platform qualifications, the required rights and security dispositions, source and release-material verification, and the independent private staged-byte check.
+Approval of that stage publishes the core to npm with `latest`.
+Immediately reopen the public package bytes, provenance and dist-tag from both supported platforms before completing GitHub classification and immutable archival.
+Keep the observed prior defaults and the qualified three-member 3.0.4 restore available throughout.
+Reconcile an uncertain request against its original provider evidence and stop or restore through the protected owner route if public verification fails.
+[OwlAPI private stage on latest](https://github.com/Hadden-Industries/owlapi/commit/9a95a18062ed473fd49ae411c74742bb3ae34184) · [OwlAPI private readback before approval](https://github.com/Hadden-Industries/owlapi/commit/dda3183d43533576ad9fd521ca48bc4a6b736d66)
+
 #### CI lessons from OwlAPI release qualification
 
 OwlAPI recorded a valid upload that GitHub timestamped one second after the producing job finished.
@@ -544,9 +558,11 @@ The requirement, acceptance and adverse quality scenario identifiers below link 
    Exercise both modern single-member and historical three-member continuation paths with the [staged-tarball fixtures](../../test/staged-tarball.test.js), [CI reuse checks](../../test/release-reuse.test.js), [original provider recovery](../../test/release-provenance-recovery.test.js), [publication subjects](../../test/publication-subjects.test.js) and [promotion and restore](../../test/release-promotion.test.js).
    A missing observation after submission is an uncertain outcome to reconcile against its original run, attempt and provider state.
    Replaying a staging request, inferring success from a tag, or republishing an immutable name/version invalidates recovery.
-   **AC-005** demonstrates a core-only pilot, an independently verified stable transition and restore across the old/new member boundary using disposable provider fixtures.
+   **AC-005** demonstrates private staging of 4.0.0 for `latest`, owner approval, independently verified public readback and stable archival, and restoration across the old/new member boundary using disposable provider fixtures.
+   Exercise an explicitly selected pilot separately.
    **QA-005** supplies an extra member, a missing legacy companion or an interrupted stage and checks the corresponding refusal or attributable reconciliation.
-   Confirm unused version, protected controller, signed source tag, exact tarball and SRI, approvals, independent security/rights disposition, public anonymous availability on both platforms and release assets before changing `latest`.
+   Before approving the private stage, confirm the unused version, protected controller, signed source tag, exact staged tarball and SRI, release materials, prior defaults, platform qualifications and independent security and rights dispositions.
+   After approval, require anonymous availability and exact `latest` readback on both platforms before completing stable archival.
 7. **SLICE-006 · Retire the companions with a proven legacy install and restore path.**
    **REQ-006** ends companion distribution for new releases and keeps all previously published core and companion versions installable.
    Exercise an exact candidate in representative consumer projects, then verify the stable core-only package and its member-free production dependency graph from a clean cache.
