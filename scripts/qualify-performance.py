@@ -75,24 +75,10 @@ def load_incumbent(name):
 
 
 def manifest(root, revision, git_source=None):
+    reader = runpy.run_path(str(Path(__file__).with_name("performance_corpus.py")))
     if git_source is not None:
-        reader = runpy.run_path(str(Path(__file__).with_name("performance_corpus.py")))
         return reader["snapshot_manifest"](root, revision, git_source)
-    def git(*args):
-        return subprocess.check_output(["git", "-C", str(root), *args], timeout=30)
-
-    assert git("rev-parse", "HEAD").decode().strip() == revision
-    records = []
-    for name in git("ls-files", "-z").decode("utf-8").split("\0"):
-        if not name:
-            continue
-        path = root / name
-        assert path.is_file() and not path.is_symlink(), name
-        data = path.read_bytes()
-        records.append({"path": name, "bytes": len(data), "sha256": digest(data)})
-    records.sort(key=lambda item: item["path"])
-    return {"revision": revision, "files": records,
-            "sha256": digest(json.dumps(records, sort_keys=True).encode())}
+    return reader["checkout_manifest"](root, revision)
 
 
 # BEGIN GENERATED WINDOWS JOB
@@ -284,40 +270,55 @@ def observe_in_owned_scope(operation, *arguments):
         raise
 
 
-def observe_process(command, cwd, environment, stdout_path, stderr_path):
-    """Measure only the fresh invocation within the owned process tree."""
+def observe_process(command, cwd, environment, stdout_path, stderr_path, timeout_seconds=120):
+    """Measure a fresh invocation and return partial metrics with a timeout."""
     job = windows_job() if sys.platform == "win32" else None
     if job is None and (sys.platform != "linux" or os.getpgrp() != os.getpid()):
         raise ValueError("Unsupported or unowned measurement platform")
     peak, seen, samples = 0, set(), 0
+    timed_out = False
     with stdout_path.open("xb") as stdout, stderr_path.open("xb") as stderr:
         started = time.perf_counter()
         child = subprocess.Popen(command, cwd=cwd, env=environment, stdout=stdout, stderr=stderr)
-        if job is not None:
-            child.wait(timeout=120)
-        else:
-            while True:
-                members, memory = linux_tree()
-                seen.update(members.items())
-                peak = max(peak, memory)
-                samples += 1
-                if child.poll() is not None:
-                    break
-                if time.perf_counter() - started > 120:
-                    raise TimeoutError("Operation exceeded observer deadline")
-                time.sleep(0.01)
-        elapsed = (time.perf_counter() - started) * 1000
-    if job is not None:
-        return child.returncode, elapsed, job()
-    import resource
-    own, children = resource.getrusage(resource.RUSAGE_SELF), resource.getrusage(resource.RUSAGE_CHILDREN)
-    return child.returncode, elapsed, {
-        "peakTreeBytes": peak, "activeDescendants": len(linux_tree()[0]) - 1,
-        "sampledProcessesIncludingDriver": len(seen), "memorySamples": samples,
-        "memoryMetric": LINUX_MEMORY,
-        "userCpuMsIncludingDriver": (own.ru_utime + children.ru_utime) * 1000,
-        "kernelCpuMsIncludingDriver": (own.ru_stime + children.ru_stime) * 1000,
-    }
+        try:
+            if job is not None:
+                try:
+                    child.wait(timeout=timeout_seconds)
+                except subprocess.TimeoutExpired:
+                    timed_out = True
+            else:
+                while True:
+                    members, memory = linux_tree()
+                    seen.update(members.items())
+                    peak = max(peak, memory)
+                    samples += 1
+                    if child.poll() is not None:
+                        break
+                    if time.perf_counter() - started > timeout_seconds:
+                        timed_out = True
+                        break
+                    time.sleep(0.01)
+            elapsed = (time.perf_counter() - started) * 1000
+            status = child.returncode
+            if job is not None:
+                metrics = job()
+            else:
+                import resource
+                own = resource.getrusage(resource.RUSAGE_SELF)
+                children = resource.getrusage(resource.RUSAGE_CHILDREN)
+                metrics = {
+                    "peakTreeBytes": peak, "activeDescendants": len(linux_tree()[0]) - 1,
+                    "sampledProcessesIncludingDriver": len(seen), "memorySamples": samples,
+                    "memoryMetric": LINUX_MEMORY,
+                    "userCpuMsIncludingDriver": (own.ru_utime + children.ru_utime) * 1000,
+                    "kernelCpuMsIncludingDriver": (own.ru_stime + children.ru_stime) * 1000,
+                }
+            return status, elapsed, {**metrics, "timedOut": timed_out,
+                                    "cpuIncludesUnreapedDescendants": job is not None}
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
 
 
 def isolated_environment():
@@ -367,6 +368,12 @@ def observe_owned(node, cli, corpus, output, configuration):
         performance_command(node, cli, corpus, configuration, worker_path=worker_path),
         str(Path(cli).parent), environment, result_path, stderr_path)
     raw = result_path.read_bytes()
+    process = {**resources, "elapsedMs": elapsed, "exitCode": code,
+               "resultSha256": digest(raw), "stderrSha256": digest(stderr_path.read_bytes())}
+    output.with_suffix(".process.json").write_text(json.dumps(process, indent=2) + "\n",
+                                                  encoding="utf-8", newline="\n")
+    if resources["timedOut"]:
+        raise TimeoutError("Corpus operation exceeded observer deadline")
     result = json.loads(raw)
     report = {**resources, **result_telemetry(result), "elapsedMs": elapsed, "exitCode": code,
               "outcome": outcome(result), "selected": len(result["selection"]["files"]),
@@ -410,7 +417,14 @@ def qualify(node, cli, corpus_parent, output, git_sources=None):
         # Compare all findings and selected paths with its hash-bound report.
         incumbent = incumbents[name]
         staged = output / f"{name}-data"
-        shutil.copytree(corpus, staged, ignore=shutil.ignore_patterns(".git", "node_modules", ".venv"))
+        staged.mkdir()
+        for item in before["files"]:
+            member = Path(item["path"])
+            target = staged / member
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(corpus / member, target)
+            if digest(target.read_bytes()) != item["sha256"]:
+                raise ValueError(f"Staged corpus bytes differ from Git: {name}/{member}")
         controls = staged / ".markdown-quality-trusted-inputs"
         controls.mkdir(exist_ok=False)
         policy_bytes = (json.dumps(translate_policy(POLICIES[name]), indent=2) + "\n").encode("utf-8")

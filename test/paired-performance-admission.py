@@ -2,6 +2,7 @@
 """Windows-runnable tests of qualification receipts as data."""
 
 import copy
+from datetime import datetime
 import hashlib
 import json
 from pathlib import Path
@@ -10,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from uuid import UUID
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -57,7 +59,7 @@ class QualificationAdmissionTests(unittest.TestCase):
         return digest(raw)
 
     def github_receipt(self, **job_fields):
-        job = {"id": 29, "run_id": 50, "run_url": RUN_URL, "labels": ["ubuntu-26.04"],
+        job = {"id": 29, "run_id": 50, "run_attempt": 3, "run_url": RUN_URL, "labels": ["ubuntu-26.04"],
                "url": "https://api.github.com/repos/example/markdown-quality/actions/jobs/29",
                "runner_name": "Hosted Agent", "head_sha": "a" * 40, **job_fields}
         image = {"tag_name": "ubuntu26/20261129.15", "body": "Image Version: 20261129.15.1\n",
@@ -70,6 +72,11 @@ class QualificationAdmissionTests(unittest.TestCase):
         report = ubuntu_provenance(self.root, pin, self.facts)
         self.assertEqual(report["provider"], GITHUB)
         self.assertEqual(report["imageVersion"], "20261129.15.1")
+        self.assertEqual(report["runAttempt"], 3)
+        for attempt in (2, None):
+            with self.subTest(attempt=attempt), self.assertRaisesRegex(ValueError, "different GitHub run attempt"):
+                ubuntu_provenance(self.root, self.github_receipt(run_attempt=attempt), self.facts)
+        pin = self.github_receipt()
         (self.root / "jobs.json").write_bytes(b"{}")
         with self.assertRaisesRegex(ValueError, "Evidence digest differs: jobs.json"):
             ubuntu_provenance(self.root, pin, self.facts)
@@ -97,24 +104,53 @@ class QualificationAdmissionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unique dedicated Ubuntu"):
             ubuntu_provenance(self.root, moving_label, self.facts)
 
-    def test_virtualbox_requires_active_vtx_and_matching_ssh(self):
-        self.facts.update(virtualization="oracle", guestKeySha256="a" * 64, sshConnection="10.0.2.2 5555 10.0.2.15 22")
+    def test_virtualbox_requires_the_vm_launch_and_authenticated_guest_boot(self):
+        boot_id = "01234567-bbbb-cccc-dddd-567890abcdef"
+        opened = "2026-12-03T08:00:00.000000000Z"
+        boot_epoch = int(datetime.fromisoformat(opened).timestamp()) + 15
+        self.facts.update(virtualization="oracle", guestKeySha256="a" * 64, bootId=boot_id,
+                          bootEpoch=boot_epoch, sshConnection="10.0.2.2 5555 10.0.2.15 22")
+        boot = {"id": boot_id, "epoch": boot_epoch, "logOpened": opened}
         ssh = {"endpoint": "127.0.0.1", "strictHostKeyChecking": True,
                "guestKeySha256": "a" * 64, "guestConnection": self.facts["sshConnection"]}
-        machine = f'UUID="{VM_UUID}"\nVMState="running"\ncpus=4\nmemory=8192\n'.encode()
-        log = b"00:00:00.01 OS Product: Windows 11\n00:00:01.00 HM: Using VT-x implementation 3.0\n"
+        machine = (f'UUID="{VM_UUID}"\nhardwareuuid="{VM_UUID}"\nVMState="running"\n'
+                   'VMStateChangeTime="2026-12-03T08:00:02.500000000Z"\ncpus=4\nmemory=8192\n').encode()
+        raw_vm_uuid = UUID(VM_UUID).bytes_le.hex(" ")
+        log = (f'00:00:00.000205 Log opened {opened}\n'
+               '00:00:00.010000 OS Product: Windows 11\n'
+               '00:00:00.110000 [/] (level 0)\n'
+               f'00:00:00.110001   UUID <bytes> = "{raw_vm_uuid}" (cb=16)\n'
+               '00:00:00.111000 [/Devices/] (level 1)\n'
+               '00:00:01.000000 HM: Using VT-x implementation 3.0\n'
+               "00:00:02.500000 Console: Machine state changed to 'Running'\n").encode()
 
-        def receipt(notes):
-            return self.write_receipt(VIRTUALBOX, {"VBox.log": notes, "machine.txt": machine},
-                                      vmUuid=VM_UUID, baseImageSha256="b" * 64, linkedClone=True, ssh=ssh)
+        def receipt(original=log, machine_original=machine, guest_boot=boot):
+            return self.write_receipt(VIRTUALBOX, {"VBox.log": original, "machine.txt": machine_original},
+                                      vmUuid=VM_UUID, baseImageSha256="b" * 64, linkedClone=True, ssh=ssh,
+                                      boot=guest_boot)
 
-        pin = receipt(log)
-        self.assertEqual(ubuntu_provenance(self.root, pin, self.facts)["acceleration"], "VT-x")
+        pin = receipt()
+        result = ubuntu_provenance(self.root, pin, self.facts)
+        self.assertEqual(result["acceleration"], "VT-x")
+        self.assertEqual(result["bootId"], boot_id)
         with self.assertRaisesRegex(ValueError, "authenticated host-local SSH"):
             ubuntu_provenance(self.root, pin, {**self.facts, "guestKeySha256": "c" * 64})
+        with self.assertRaisesRegex(ValueError, "different guest boot"):
+            ubuntu_provenance(self.root, pin, {**self.facts, "bootId": VM_UUID})
+        with self.assertRaisesRegex(ValueError, "different guest boot"):
+            ubuntu_provenance(self.root, receipt(guest_boot={**boot, "epoch": boot_epoch - 1}), self.facts)
         for log_bytes in (b"OS Product: Windows 11\n", log + b"HM: Attempting fall back to NEM\n", log + b"QEMU TCG\n"):
             with self.subTest(log=log_bytes), self.assertRaisesRegex(ValueError, "active Windows VT-x"):
                 ubuntu_provenance(self.root, receipt(log_bytes), self.facts)
+        with self.assertRaisesRegex(ValueError, "another clone"):
+            unrelated = UUID(boot_id).bytes_le.hex(" ").encode()
+            ubuntu_provenance(self.root, receipt(log.replace(raw_vm_uuid.encode(), unrelated)), self.facts)
+        with self.assertRaisesRegex(ValueError, "different launches"):
+            stale = log.replace(b"T08:00:00.", b"T07:59:50.")
+            ubuntu_provenance(self.root, receipt(stale), self.facts)
+        with self.assertRaisesRegex(ValueError, "original root UUID"):
+            only_excerpt = b"00:00:00.01 OS Product: Windows 11\n00:00:01.00 HM: Using VT-x implementation 3.0\n"
+            ubuntu_provenance(self.root, receipt(only_excerpt), self.facts)
 
     def test_release_requires_both_lanes_before_signed_source_or_measurement_reads(self):
         admitted = PAIRS["admit_release_evidence"]
@@ -165,6 +201,136 @@ class QualificationAdmissionTests(unittest.TestCase):
         changed = {**wasm, "resultFields": ["schemaVersion", "engine"]}
         with self.assertRaisesRegex(ValueError, "outside the admitted"):
             compare([changed, native], {"method": "sdk"})
+
+    def test_empty_or_substituted_corpora_refuse(self):
+        pairs = self.root / "six-corpus"
+        pairs.mkdir()
+        summary = {"node": "v26.14.0", "platform": "win32", "corpora": {}}
+        raw = encoded(summary)
+        (pairs / "qualification.json").write_bytes(raw)
+        run = {"host": {"system": "win32"}, "corpora": {}}
+        with self.assertRaisesRegex(ValueError, "Both six-run"):
+            PAIRS["verify_six_corpora"](self.root, {"sixCorpusSha256": digest(raw)}, run, OBSERVER)
+        with self.assertRaisesRegex(ValueError, "Both frozen corpora"):
+            PAIRS["verify_workload_preimages"](self.root, run, OBSERVER)
+        with self.assertRaisesRegex(ValueError, "substituted immutable corpus"):
+            PAIRS["verify_corpus_identity"]("owlapi", {"files": [], "revision": "1" * 40}, OBSERVER)
+
+    def test_self_consistent_workload_still_requires_predeclared_inputs(self):
+        basic = self.root / "fixture"
+        specifications, inputs = PAIRS["basic_workloads"](basic)
+        for name, body in inputs.items():
+            PAIRS["fixture"](basic, name, body)
+        corpora = {name: {"revision": revision, "files": []} for name, revision in OBSERVER["CORPORA"].items()}
+        controls = {"method": "corpus", "files": []}
+        for name in corpora:
+            specifications[name] = controls.copy()
+            (self.root / (name + "-incumbent.json")).write_bytes(b"retained")
+        run = {"corpora": corpora, "workloadPreimages": specifications}
+        verify = PAIRS["verify_workload_preimages"]
+        with patch.dict(verify.__globals__, {"verify_corpus_identity": lambda *_: None,
+                                             "verify_corpus_staging": lambda *_: None,
+                                             "corpus_workload": lambda *_: (controls, b"policy", b"retained")}):
+            run["workloadPreimageSha256"] = PAIRS["workload_preimage"](specifications, corpora)
+            verify(self.root, run, OBSERVER)
+            control = specifications["cold-cli-check-one"]
+            with patch.dict(control, {"exitCode": 1}), self.assertRaisesRegex(ValueError, "predeclared originals"):
+                run["workloadPreimageSha256"] = PAIRS["workload_preimage"](specifications, corpora)
+                verify(self.root, run, OBSERVER)
+            run["workloadPreimageSha256"] = PAIRS["workload_preimage"](specifications, corpora)
+            (basic / "stable.md").write_bytes(b"Substituted markdown.")
+            with self.assertRaisesRegex(ValueError, "fixture changed"):
+                verify(self.root, run, OBSERVER)
+
+    def test_nested_public_policy_drift_changes_the_outcome(self):
+        digest_result = PAIRS["outcome_digest"]
+        configuration = {"schemaVersion": 4, "analyzerLimits": {"sentenceFormatterTimeoutMs": 15000}}
+        policy = {"analyzerLimits": {"sentenceFormatterTimeoutMs": 15000}}
+        resource = {"origins": {"analyzerLimits.sentenceFormatterTimeoutMs": "package-default"},
+                    "externalConstraints": ""}
+        raw = {"package": {"name": "markdown-quality", "version": "4.0.0"},
+               "configuration": configuration, "policy": policy, "resourcePolicy": resource}
+        accepted = digest_result(raw, "sdk", "wasm")
+        for value, key, altered in [
+            (configuration["analyzerLimits"], "sentenceFormatterTimeoutMs", 20000),
+            (policy["analyzerLimits"], "sentenceFormatterTimeoutMs", 20000),
+            (resource["origins"], "analyzerLimits.sentenceFormatterTimeoutMs", "invocation"),
+        ]:
+            with patch.dict(value, {key: altered}):
+                self.assertNotEqual(digest_result(raw, "sdk", "wasm"), accepted)
+
+    def test_reopened_reports_do_not_trust_a_reported_outcome_digest(self):
+        for method, raw, altered in [
+            ("direct", {"outcome": "original bytes", "workers": 1}, {"outcome": "changed bytes", "workers": 1}),
+            ("sdk", {"package": {"version": "4.0.0"}, "policy": {"wordCount": 1}},
+             {"package": {"version": "4.0.0"}, "policy": {"wordCount": 2}}),
+        ]:
+            with self.subTest(method=method):
+                path = self.root / "stdout.json"
+                stderr = self.root / "stderr.txt"
+                stderr.write_bytes(b"")
+                path.write_bytes(encoded(raw))
+                arm = {"stdoutSha256": digest(encoded(raw)), "stderrSha256": digest(b""),
+                       "backend": "wasm", "outcomeSha256": PAIRS["outcome_digest"](raw, method, "wasm")}
+                self.assertEqual(PAIRS["reopen_outcome"](self.root, arm, method), raw)
+                path.write_bytes(encoded(altered))
+                arm["stdoutSha256"] = digest(encoded(altered))
+                with self.assertRaisesRegex(ValueError, "Outcome digest does not match"):
+                    PAIRS["reopen_outcome"](self.root, arm, method)
+
+    def test_empty_or_same_size_substituted_dependency_graph_refuses(self):
+        for graph in ({}, {f"node_modules/substitute-{key}": {} for key in range(157)}):
+            with self.assertRaisesRegex(ValueError, "frozen 157 shared dependency records"):
+                PAIRS["verify_shared_lock"](graph)
+
+    def test_cli_threads_are_counted_in_the_supervised_process_only(self):
+        events = [
+            {"kind": "cli", "pid": 7, "parent": 5},
+            {"kind": "supervisor-launch", "pid": 7, "child": 9},
+            {"kind": "supervisor", "pid": 9, "parent": 7},
+            {"kind": "worker-start", "pid": 9, "threadId": 1},
+            {"kind": "worker-start", "pid": 9, "threadId": 2},
+            {"kind": "worker-finish", "pid": 9, "threadId": 2},
+            {"kind": "worker-finish", "pid": 9, "threadId": 1},
+        ]
+
+        def lines(records):
+            return b"\n".join(map(encoded, records)) + b"\n"
+
+        counts = PAIRS["cli_worker_counts"]
+        actual = counts(lines(events))
+        self.assertEqual((actual["threadIds"], actual["peakWorkers"]), ([1, 2], 2))
+        with self.assertRaisesRegex(ValueError, "completed Node document workers"):
+            counts(lines(events[:3]))
+        with patch.dict(events[3], {"pid": 7}), self.assertRaisesRegex(ValueError, "outside its supervised"):
+            counts(lines(events))
+
+    def test_unexpected_exit_and_timeout_preserve_process_resources(self):
+        observe = PAIRS["observe"]
+        spec = self.root / "spec.json"
+        spec.write_bytes(encoded({"root": str(self.root), "method": "direct", "exitCode": 0,
+                                  "inputSha256": {}}))
+
+        for status, timed_out in [(2, False), (None, True)]:
+            resource = {"peakTreeBytes": 1234, "activeDescendants": int(timed_out),
+                        "userCpuMsIncludingDriver": 2, "kernelCpuMsIncludingDriver": 1,
+                        "timedOut": timed_out}
+            output = self.root / str(status)
+            output.mkdir()
+
+            def run(_command, _root, _env, stdout, stderr):
+                stdout.write_bytes(b"partial output")
+                stderr.write_bytes(b"observed error")
+                return status, 5, resource
+
+            observer = {"observe_process": run, "isolated_environment": lambda: {}}
+            with self.subTest(status=status), self.assertRaisesRegex(ValueError, "Unexpected benchmark exit|deadline"):
+                observe("node", str(self.root), "wasm", spec, output, observer)
+            self.assertEqual(PAIRS["read"](output / "process-observation.json"), {
+                **resource, "processWallMs": 5, "exitCode": status,
+                "stdoutSha256": digest(b"partial output"), "stderrSha256": digest(b"observed error"),
+            })
+            self.assertFalse((output / "observation.json").exists())
 
     def test_owned_process_scope_admits_detached_child_and_excludes_peer(self):
         # Linux process statistics as data. This never launches or emulates Linux.

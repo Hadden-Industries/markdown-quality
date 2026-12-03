@@ -42,17 +42,25 @@ def paired_interval(workload, pairs):
             raise ValueError(f"{workload}: paired product outcomes differ at pair {index}")
         for row in by_arm.values():
             wall = row["wallMs"]
+            process_wall = row["processWallMs"]
             peak = row["peakTreeBytes"]
             if (type(wall) not in (int, float) or not math.isfinite(wall) or wall <= 0
+                    or type(process_wall) not in (int, float) or not math.isfinite(process_wall) or process_wall < wall
                     or type(peak) is not int or peak <= 0 or row["activeDescendants"] != 0):
                 raise ValueError(f"{workload}: invalid or incomplete observation at pair {index}")
-        logs.append(math.log(by_arm["wasm"]["wallMs"]) - math.log(by_arm["native"]["wallMs"]))
+        # Dividing first preserves exact gate ratios such as 190/200. Subtracting
+        # two rounded logs can move that mathematically equal ratio across the gate.
+        logs.append(math.log(by_arm["wasm"]["wallMs"] / by_arm["native"]["wallMs"]))
     seed = int.from_bytes(hashlib.sha256(workload.encode("utf-8")).digest()[:8], "big")
     rng = random.Random(seed)
     estimates = sorted(median(rng.choices(logs, k=len(logs))) for _ in range(BOOTSTRAP_RESAMPLES))
-    return {"median": math.exp(median(logs)),
-            "lower95": math.exp(_quantile(estimates, 0.025)),
-            "upper95": math.exp(_quantile(estimates, 0.975)),
+    target = WORKLOAD_LIMITS[workload]
+    threshold = math.log(target) if target is not None else None
+    def ratio(value):
+        return target if value == threshold else math.exp(value)
+    return {"median": ratio(median(logs)),
+            "lower95": ratio(_quantile(estimates, 0.025)),
+            "upper95": ratio(_quantile(estimates, 0.975)),
             "bootstrapSeed": seed, "bootstrapResamples": BOOTSTRAP_RESAMPLES}
 
 
@@ -64,13 +72,14 @@ def evaluate(workload, pairs):
     interval = paired_interval(workload, pairs)
     candidate = [arm for pair in pairs for arm in pair["arms"] if arm["backend"] == "wasm"]
     slowest = max(arm["wallMs"] for arm in candidate)
+    slowest_process = max(arm["processWallMs"] for arm in candidate)
     largest = max(arm["peakTreeBytes"] for arm in candidate)
 
     if limit is None:
         if len(pairs) != FIRST_PAIRS:
             raise ValueError(f"{workload}: informational series has no extension")
         status = "recorded"
-    elif slowest > MAX_PUBLIC_MS or largest > MAX_PUBLIC_BYTES:
+    elif slowest_process > MAX_PUBLIC_MS or largest > MAX_PUBLIC_BYTES:
         status = "failed-envelope"
     elif interval["upper95"] <= limit:
         status = "passed"
@@ -80,7 +89,8 @@ def evaluate(workload, pairs):
         status = "failed-ratio"
 
     return {"workload": workload, "pairs": len(pairs), "limit": limit,
-            "status": status, "wasmMaxMs": slowest, "wasmMaxTreeBytes": largest, **interval}
+            "status": status, "wasmMaxMs": slowest, "wasmMaxProcessMs": slowest_process,
+            "wasmMaxTreeBytes": largest, **interval}
 
 
 def evaluate_completed(workload, pairs):

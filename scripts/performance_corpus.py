@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Authenticate a data-only corpus against a fixed Git tree on the host."""
+"""Authenticate checked-out and data-only corpus bytes against a fixed Git tree."""
 
 import hashlib
 import json
@@ -11,9 +11,12 @@ import subprocess
 
 
 def _git(source, *arguments):
+    environment = {name: value for name, value in os.environ.items()
+                   if not name.upper().startswith("GIT_")}
+    environment.update(GIT_OPTIONAL_LOCKS="0", GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0")
     return subprocess.check_output(
         ["git", "--no-replace-objects", "-C", str(source), *arguments],
-        timeout=30,
+        env=environment, timeout=30,
     )
 
 
@@ -39,7 +42,7 @@ def _tree(source, revision):
                 or any(part in ("", ".", "..") or "\\" in part or ":" in part for part in parts)
                 or name in expected or name.casefold() in folded):
             raise ValueError(f"Corpus tree includes an unsupported or ambiguous path: {name}")
-        expected[name] = object_id
+        expected[name] = (mode, object_id)
         folded.add(name.casefold())
     if not expected:
         raise ValueError("Corpus tree has no files.")
@@ -67,6 +70,8 @@ def _snapshot_members(root):
 
 def _hash_blob(path, object_format):
     before_path = path.lstat()
+    if not stat.S_ISREG(before_path.st_mode):
+        raise ValueError(f'Expected a regular tracked file: {path.name}')
     with path.open("rb") as stream:
         before = os.fstat(stream.fileno())
         if not os.path.samestat(before_path, before) or not stat.S_ISREG(before.st_mode):
@@ -99,10 +104,48 @@ def snapshot_manifest(root, revision, git_source):
         missing = sorted(expected.keys() - observed.keys())[:5]
         extra = sorted(observed.keys() - expected.keys())[:5]
         raise ValueError(f"Snapshot membership differs from the Git tree. Missing {missing}. Extra {extra}.")
+    return _verified_manifest(revision, tree, object_format, expected, observed)
+
+
+def checkout_manifest(root, revision):
+    """Match the actual checkout root, index and tracked bytes to the committed tree."""
+    root = Path(root)
+    if not root.is_dir() or root.is_symlink() or root.is_junction():
+        raise ValueError("Corpus checkout root must be a real directory.")
+    top = Path(_git(root, "rev-parse", "--show-toplevel").decode("utf-8").strip())
+    if top.resolve(strict=True) != root.resolve(strict=True):
+        raise ValueError("Corpus working directory is not its checkout root.")
+    if _git(root, "rev-parse", "HEAD").decode("ascii").strip() != revision:
+        raise ValueError("Corpus checkout HEAD differs from the accepted revision.")
+    tree, object_format, expected = _tree(root, revision)
+    index = {}
+    for entry in _git(root, "ls-files", "--stage", "-z").split(b"\0"):
+        if not entry:
+            continue
+        attributes, name_bytes = entry.split(b"\t", 1)
+        mode, object_id, stage = attributes.decode("ascii").split()
+        name = name_bytes.decode("utf-8")
+        if stage != "0" or name in index:
+            raise ValueError(f"Corpus index has an unresolved or duplicate entry: {name}")
+        index[name] = (mode, object_id)
+    if index != expected:
+        raise ValueError("Corpus index differs from the accepted Git tree.")
+    observed = {}
+    for name in expected:
+        path = root
+        for part in name.split("/")[:-1]:
+            path /= part
+            if not path.is_dir() or path.is_symlink() or path.is_junction():
+                raise ValueError(f"Linked or missing checkout directory: {name}")
+        observed[name] = root / name
+    return _verified_manifest(revision, tree, object_format, expected, observed)
+
+
+def _verified_manifest(revision, tree, object_format, expected, observed):
     records = []
     for name in sorted(expected):
         blob, size, sha256 = _hash_blob(observed[name], object_format)
-        if blob != expected[name]:
+        if blob != expected[name][1]:
             raise ValueError(f"Snapshot bytes differ from the committed Git blob: {name}")
         records.append({"path": name, "bytes": size, "sha256": sha256})
     return {"revision": revision, "tree": tree, "objectFormat": object_format,

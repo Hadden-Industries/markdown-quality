@@ -2,6 +2,7 @@
 """Synthetic numeric cases for the fixed paired decision rule."""
 
 from pathlib import Path
+import math
 import sys
 import unittest
 
@@ -14,6 +15,7 @@ def synthetic(ratios, *, milliseconds=100, memory=10_000_000):
     for number, ratio in enumerate(ratios, 1):
         arms = [{"backend": backend,
                  "wallMs": milliseconds * ratio if backend == "wasm" else milliseconds,
+                 "processWallMs": milliseconds * ratio if backend == "wasm" else milliseconds,
                  "peakTreeBytes": memory, "activeDescendants": 0, "outcomeSha256": "a" * 64}
                 for backend in pair_order(number)]
         pairs.append({"index": number, "arms": arms})
@@ -24,6 +26,22 @@ class PairedGateTests(unittest.TestCase):
     def test_decisive_speedup_and_slowdown(self):
         self.assertEqual(evaluate_completed("sdk-dirty-check-32", synthetic([0.89] * 15))["status"], "passed")
         self.assertEqual(evaluate_completed("sdk-dirty-check-32", synthetic([1.04] * 15))["status"], "failed-ratio")
+
+    def test_exact_ratio_meets_the_gate_without_relaxing_the_threshold(self):
+        boundary = synthetic([0.95] * 15, milliseconds=200)
+        result = evaluate_completed("sdk-dirty-check-32", boundary)
+        self.assertEqual(result["status"], "passed")
+        self.assertEqual(result["upper95"], 0.95)
+        worse = synthetic([math.nextafter(0.95, math.inf)] * 15, milliseconds=1)
+        self.assertEqual(evaluate_completed("sdk-dirty-check-32", worse)["status"], "failed-ratio")
+
+    def test_initialized_dirty_metric_keeps_the_public_process_envelope(self):
+        pairs = synthetic([0.9] * 15)
+        for pair in pairs:
+            for arm in pair["arms"]:
+                if arm["backend"] == "wasm":
+                    arm["processWallMs"] = 30_001
+        self.assertEqual(evaluate_completed("sdk-dirty-check-32", pairs)["status"], "failed-envelope")
 
     def test_only_a_crossing_interval_can_extend_and_there_is_one_extension(self):
         uncertain = [0.91] * 8 + [1.01] * 7

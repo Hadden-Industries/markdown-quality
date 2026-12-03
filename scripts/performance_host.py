@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Authenticate the provenance inputs allowed by D5 before any Linux observation."""
 
+from datetime import datetime
 import hashlib
 import json
 import os
@@ -11,6 +12,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+from uuid import UUID
 
 
 WINDOWS = "windows-x64"
@@ -25,6 +27,9 @@ HOSTED_ENV = (
     "GITHUB_RUN_ATTEMPT", "GITHUB_SHA", "RUNNER_ENVIRONMENT", "RUNNER_OS",
     "RUNNER_ARCH", "RUNNER_NAME", "ImageVersion",
 )
+UUID_PATTERN = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
+VBOX_TIME = r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z"
+VBOX_LINE = r"^\d+:\d{2}:\d{2}\.\d+[ \t]+"
 EMULATOR = re.compile(r"\b(?:TCG|QEMU)\b|software[- ]emulat", re.I)
 
 
@@ -81,18 +86,54 @@ def validate_ubuntu_facts(facts):
             "Missing guest vCPU or RAM allocation")
 
 
+def virtualbox_launch(log, machine, boot, facts):
+    # The UUID in the root CFGM dump is a little-endian VBox RTUUID.
+    section_header = VBOX_LINE + r"\[/[^\]\r\n]*\] \(level \d+\)"
+    sections = re.findall(VBOX_LINE + r"\[/\] \(level 0\)(.*?)(?:" + section_header + r"|\Z)",
+                          log, re.M | re.S)
+    logged_uuids = re.findall(
+        VBOX_LINE + r'UUID[ \t]+<bytes>[ \t]+=[ \t]+"((?:[0-9a-f]{2} ){15}[0-9a-f]{2})" \(cb=16\)\r?$',
+        sections[0] if len(sections) == 1 else "", re.I | re.M,
+    )
+    require(len(logged_uuids) == 1 and bytes.fromhex(logged_uuids[0]) == UUID(machine["hardwareuuid"]).bytes_le,
+            "VirtualBox log belongs to another clone or lacks its original root UUID")
+    opened = re.findall(VBOX_LINE + r"Log opened (" + VBOX_TIME + r")\r?$", log, re.M)
+    running = re.findall(
+        r"^(\d+):(\d{2}):(\d{2}\.\d+)[ \t]+Console: Machine state changed to 'Running'\r?$",
+        log, re.M,
+    )
+    require(len(opened) == 1 and len(running) == 1 and re.fullmatch(VBOX_TIME, machine.get("VMStateChangeTime", "")),
+            "VirtualBox evidence must identify one uninterrupted running instance")
+    start = datetime.fromisoformat(opened[0]).timestamp()
+    hours, minutes, seconds = running[0]
+    running_at = start + 3600 * int(hours) + 60 * int(minutes) + float(seconds)
+    state_change = datetime.fromisoformat(machine["VMStateChangeTime"]).timestamp()
+    require(abs(running_at - state_change) <= 5,
+            "VirtualBox log and machine record belong to different launches")
+    require(isinstance(boot, dict) and UUID_PATTERN.fullmatch(boot.get("id", ""))
+            and type(boot.get("epoch")) is int and boot["id"] == facts.get("bootId")
+            and boot["epoch"] == facts.get("bootEpoch") and boot.get("logOpened") == opened[0]
+            and start - 2 <= boot["epoch"] <= start + 600,
+            "VirtualBox log belongs to a different guest boot")
+    return {"bootId": boot["id"], "bootEpoch": boot["epoch"], "logOpened": opened[0]}
+
+
 def validate_virtualbox(facts, receipt, originals):
     require(facts["virtualization"] == "oracle", "VirtualBox receipt does not match the running guest")
     log = originals["VBox.log"].decode("utf-8")
-    machine = assignments(originals["machine.txt"].decode("utf-8"), {"UUID", "VMState", "cpus", "memory"})
+    machine = assignments(originals["machine.txt"].decode("utf-8"),
+                          {"UUID", "hardwareuuid", "VMState", "VMStateChangeTime", "cpus", "memory"})
     require(re.search(r"\bOS Product:\s+Windows\b", log)
             and re.search(r"\bHM: Using VT-x implementation\b", log)
             and not EMULATOR.search(log)
             and not re.search(r"\b(?:fall(?:ing)? back to NEM|NEM:\s+NEMR3Init:.*(?:active|successful))\b", log, re.I),
             "VirtualBox log does not prove active Windows VT-x acceleration")
-    require(re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", receipt["vmUuid"])
-            and machine["UUID"].lower() == receipt["vmUuid"] and machine["VMState"] == "running",
-            "VirtualBox VM identity or state differs from the admitted running clone")
+    require(UUID_PATTERN.fullmatch(receipt["vmUuid"])
+            and machine.get("UUID", "").lower() == receipt["vmUuid"]
+            and machine.get("hardwareuuid", "").lower() == receipt["vmUuid"]
+            and machine.get("VMState") == "running",
+            "VirtualBox VM must be running with a clone-specific VM and hardware UUID")
+    launch = virtualbox_launch(log, machine, receipt.get("boot"), facts)
     require(HEX_DIGEST.fullmatch(receipt["baseImageSha256"]) and receipt["linkedClone"] is True,
             "Missing pinned base image and linked clone provenance")
     ssh = receipt["ssh"]
@@ -105,7 +146,7 @@ def validate_virtualbox(facts, receipt, originals):
     require(int(machine["cpus"]) == facts["logicalProcessors"] and 0 < facts["memoryBytes"] <= memory,
             "Guest CPU or RAM differs from the admitted VirtualBox configuration")
     return {"acceleration": "VT-x", "vmUuid": receipt["vmUuid"],
-            "baseImageSha256": receipt["baseImageSha256"], "assignedMemoryBytes": memory}
+            "baseImageSha256": receipt["baseImageSha256"], "assignedMemoryBytes": memory, **launch}
 
 
 def validate_github(facts, receipt, originals):
@@ -124,6 +165,8 @@ def validate_github(facts, receipt, originals):
                and job["labels"] == ["ubuntu-26.04"]]
     require(len(matches) == 1, "Missing a unique dedicated Ubuntu 26.04 runner in the original job records")
     job = matches[0]
+    require(str(job.get("run_attempt")) == context["GITHUB_RUN_ATTEMPT"],
+            "Hosted job original belongs to a different GitHub run attempt")
     require(str(job["run_id"]) == context["GITHUB_RUN_ID"] and job["head_sha"] == context["GITHUB_SHA"]
             and job["run_url"] == run_url
             and job["url"] == f"https://api.github.com/repos/{context['GITHUB_REPOSITORY']}/actions/jobs/{job['id']}",
@@ -137,7 +180,7 @@ def validate_github(facts, receipt, originals):
             and re.search(rf"Image Version:\s*{re.escape(version)}(?:\s|$)", image["body"]),
             "Ubuntu image version is missing its attributable runner-images release")
     return {"acceleration": facts["virtualization"], "jobUrl": job["url"],
-            "imageUrl": image["html_url"], "imageVersion": version}
+            "imageUrl": image["html_url"], "imageVersion": version, "runAttempt": job["run_attempt"]}
 
 
 def ubuntu_provenance(root, expected_sha256, facts):
@@ -189,8 +232,12 @@ def actual_host_facts():
     if virtualization == "oracle":
         host_key = Path("/etc/ssh/ssh_host_ed25519_key.pub").read_bytes().split()
         require(len(host_key) >= 2 and host_key[0] == b"ssh-ed25519", "Missing guest SSH host public key")
+        boot_id = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="utf-8").strip()
+        boot_epoch = re.search(r"^btime (\d+)$", Path("/proc/stat").read_text(encoding="utf-8"), re.M)
+        require(UUID_PATTERN.fullmatch(boot_id) and boot_epoch, "Missing current VirtualBox guest boot identity")
         facts.update(guestKeySha256=hashlib.sha256(b" ".join(host_key[:2])).hexdigest(),
-                     sshConnection=os.environ.get("SSH_CONNECTION"))
+                     sshConnection=os.environ.get("SSH_CONNECTION"), bootId=boot_id,
+                     bootEpoch=int(boot_epoch.group(1)))
     else:
         facts["runner"] = {key: os.environ.get(key) for key in HOSTED_ENV}
     return facts

@@ -77,7 +77,7 @@ class QualificationTests(unittest.TestCase):
             # Replay the observed pre-candidate Windows baseline failure. The
             # historical producer must never be launched by the repaired path.
             historical_failure = subprocess.CompletedProcess([], 2, b"", b'ANALYSIS_FAILURE: Document analysis is unavailable.')
-            with patch.object(qualifier, "manifest", return_value={"frozen": True}), \
+            with patch.object(qualifier, "manifest", return_value={"frozen": True, "files": []}), \
                     patch.object(qualifier.subprocess, "check_output", return_value=b"v24.21.0\n"), \
                     patch.object(qualifier.subprocess, "run", return_value=historical_failure) as historical, \
                     patch.object(qualifier.subprocess, "Popen", Observation), \
