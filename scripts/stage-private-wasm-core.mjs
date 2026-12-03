@@ -66,6 +66,36 @@ assert.equal(manifest.engine.target, "wasm32-unknown-unknown");
 const wasm = resolve(wasmArgument);
 const notices = resolve(noticeArgument);
 const out = resolve(outputArgument);
+const recipe = readFileSync(join(scriptDir, "snapper-wasm-build.json"));
+const config = JSON.parse(recipe);
+const producerBytes = readBoundedFile(
+  dirname(wasm),
+  "build-evidence.json",
+  1_048_576,
+  "TOOL_IDENTITY",
+  "Private WASM producer evidence exceeds its bound.",
+).bytes;
+const producer = JSON.parse(producerBytes);
+assert.equal(
+  producer.qualifiedArtifacts,
+  true,
+  "A qualified reproducible WASM build is required.",
+);
+assert.equal(producer.sbomChainPassed, true);
+assert.equal(producer.reproducibility.mode, "qualified");
+assert.equal(producer.reproducibility.matched, true);
+assert.equal(
+  producer.reproducibility.workDirectory,
+  config.canonicalWorkDirectory,
+);
+assert.deepEqual(producer.reproducibility.expected, config.reproducibleOutputs);
+assert.deepEqual(producer.reproducibility.observed, config.reproducibleOutputs);
+assert.equal(
+  producer.producerInputs["snapper-wasm-build.json"],
+  digest(recipe),
+);
+assert.deepEqual(producer.files.module, manifest.engine.wasm);
+assert.deepEqual(producer.files.glue, manifest.engine.glue);
 mkdirSync(out);
 const tempRoot = realpathSync(tmpdir());
 const temporary = mkdtempSync(
@@ -207,6 +237,7 @@ try {
   const result = {
     identity,
     archive: { ...pack, sha256: digest(tarball) },
+    producerEvidenceSha256: digest(producerBytes),
     stagedMembers,
   };
   writeFileSync(

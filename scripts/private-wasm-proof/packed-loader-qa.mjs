@@ -181,9 +181,136 @@ try {
     ),
   );
   assert.deepEqual(inspect.selection.files, ["sample.md"]);
+
+  const delayed = fixture("only-javascript-delayed");
+  const layoutFile = join(delayed, "src", "formatting.js");
+  const source = readFileSync(layoutFile, "utf8");
+  const boundary = "  memo ??= createDocumentMemo(context.config.syntax);";
+  assert.equal(source.split(boundary).length, 2);
+  writeFileSync(
+    layoutFile,
+    source.replace(
+      boundary,
+      boundary +
+        "\n  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1250);",
+    ),
+  );
+  const cleanSample = "# Heading\n\nOne sentence.\nAnother sentence.\n";
+  const slowRunner = join(work, "javascript-prepare.mjs");
+  const moduleUrl = (directory, path) =>
+    JSON.stringify(pathToFileURL(join(directory, "src", path)).href);
+  writeFileSync(
+    slowRunner,
+    [
+      "import { createDocumentAnalyzer } from " +
+        moduleUrl(delayed, "document-analysis.js") +
+        ";",
+      "import { loadConfiguration } from " +
+        moduleUrl(delayed, "configuration.js") +
+        ";",
+      "import { resolveSnapperTool } from " +
+        moduleUrl(delayed, "snapper-tool.js") +
+        ";",
+      "const text = " + JSON.stringify(cleanSample) + ";",
+      "const analyzer = createDocumentAnalyzer(loadConfiguration({ root:process.argv[2], analyzerLimits:{nativeInvocationTimeoutMs:1000, documentAnalysisTimeoutMs:30000} }),resolveSnapperTool());",
+      "try {",
+      "  const {checks:[precheck]} = await analyzer.precheck([text]);",
+      "  const start = performance.now();",
+      '  const prepared = await analyzer.prepare({text, file:"sample.md", mode:"check", precheck});',
+      "  console.log(JSON.stringify({ prechecked:prepared.prechecked, output:prepared.output, elapsedMs:performance.now()-start }));",
+      "} finally { await analyzer.close(); }",
+    ].join("\n") + "\n",
+  );
+  const slowPreparation = JSON.parse(execute([slowRunner, document], 0));
+  assert.equal(slowPreparation.prechecked, true);
+  assert.equal(slowPreparation.output, cleanSample);
+  assert.ok(slowPreparation.elapsedMs >= 1000);
+
+  const trapCase = fixture("actual-instance-trap");
+  const pressure = join(work, "wasm-pressure.mjs");
+  writeFileSync(
+    pressure,
+    readFileSync(new URL("./wasm-pressure.mjs", import.meta.url)),
+  );
+  const trapRoot = join(work, "trap-documents");
+  mkdirSync(trapRoot);
+  const large = Buffer.concat([
+    sample,
+    Buffer.alloc(2_097_152 - sample.length, "x"),
+  ]);
+  writeFileSync(join(trapRoot, "large.md"), large);
+  writeFileSync(join(trapRoot, "retry.md"), sample);
+  const trapRunner = join(work, "trap-runner.mjs");
+  writeFileSync(
+    trapRunner,
+    [
+      'import { Worker } from "node:worker_threads";',
+      "import { runQuality } from " + moduleUrl(trapCase, "quality.js") + ";",
+      "import { createDocumentAnalyzer } from " +
+        moduleUrl(trapCase, "document-analysis.js") +
+        ";",
+      "import { loadConfiguration } from " +
+        moduleUrl(trapCase, "configuration.js") +
+        ";",
+      "import { resolveSnapperTool } from " +
+        moduleUrl(trapCase, "snapper-tool.js") +
+        ";",
+      "const root = process.argv[2];",
+      "const input = " + JSON.stringify(sample.toString()) + ";",
+      "const original = Worker.prototype.on;",
+      "const workers = new Map();",
+      "Worker.prototype.on = function(name,listener) {",
+      '  if (name !== "message") return original.call(this,name,listener);',
+      "  return original.call(this,name,(message) => {",
+      "    if (message.progress && !workers.has(this.threadId)) workers.set(this.threadId,this);",
+      "    listener.call(this,message);",
+      "  });",
+      "};",
+      "const peer = createDocumentAnalyzer(loadConfiguration({root}),resolveSnapperTool());",
+      "try {",
+      "  const before = await peer.precheck([input]);",
+      "  const peerId = [...workers.keys()][0];",
+      '  const failed = await runQuality({ root, mode:"format", files:["large.md"] });',
+      "  const retired = [...workers].filter(([id, worker]) => id !== peerId && worker.threadId === -1).map(([id]) => id);",
+      "  const after = await peer.precheck([input]);",
+      "  const peerStillActive = workers.get(peerId).threadId === peerId;",
+      '  const retry = await runQuality({ root, mode:"format", files:["retry.md"] });',
+      "  console.log(JSON.stringify({failed,retired,retry,peerStillActive,peerId,before,after,ids:[...workers.keys()]}));",
+      "} finally { await peer.close(); }",
+    ].join("\n") + "\n",
+  );
+  const trapped = JSON.parse(
+    execute(
+      ["--import", pathToFileURL(pressure).href, trapRunner, trapRoot],
+      0,
+    ),
+  );
+  const observedTrap = JSON.parse(
+    readFileSync(join(work, "pressure-observed.json"), "utf8"),
+  );
+  assert.equal(observedTrap.type, "RuntimeError");
+  assert.equal(observedTrap.bytes, 268_435_456);
+  assert.equal(trapped.failed.exitCode, 2);
+  assert.equal(trapped.failed.errors[0].code, "NATIVE_FAILURE");
+  assert.deepEqual(trapped.failed.writtenPaths, []);
+  assert.ok(trapped.retired.includes(observedTrap.threadId));
+  assert.deepEqual(trapped.before.checks, trapped.after.checks);
+  assert.equal(trapped.peerStillActive, true);
+  assert.ok(
+    trapped.ids.some(
+      (id) => id !== observedTrap.threadId && id !== trapped.peerId,
+    ),
+  );
+  assert.equal(trapped.retry.exitCode, 0);
+  assert.deepEqual(trapped.retry.writtenPaths, ["retry.md"]);
+  assert.deepEqual(readFileSync(join(trapRoot, "large.md")), large);
+  assert.equal(readFileSync(join(trapRoot, "retry.md"), "utf8"), cleanSample);
   const evidence = {
     node: process.version,
     outcomes,
+    slowPreparation,
+    trapped,
+    observedTrap,
     emptyResult,
     inspect,
     help,

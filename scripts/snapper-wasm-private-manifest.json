@@ -106,7 +106,7 @@
     },
     "wasm": {
       "bytes": 1736483,
-      "sha256": "26b7092bb8323df5e2234e19a41f082cab91999ddce437bde4169ad55ed397b8"
+      "sha256": "336241cb53be79a6ba4b7ee5a7b496ecb07fac63e6178ab809191bb5c7e27717"
     },
     "version": "0.11.9",
     "build": {

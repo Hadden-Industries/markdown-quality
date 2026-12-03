@@ -13,6 +13,8 @@ import os
 import pathlib
 import platform
 import shutil
+import stat
+import subprocess
 import tomllib
 
 from wasm_build_support import (ROOT, extract_tar, extract_zip, require_sha256,
@@ -22,6 +24,29 @@ from wasm_build_support import (ROOT, extract_tar, extract_zip, require_sha256,
 HOST = 'win32-x64'
 AUDIT_CATALOGER = 'cargo-auditable-binary-cataloger'
 REGISTRY = 'registry+https://github.com/rust-lang/crates.io-index'
+
+
+def exclusive_private_work(work):
+    """Create the build root using the repository's Windows private-directory owner."""
+    for parent in reversed(work.parents):
+        state = parent.lstat()
+        if not stat.S_ISDIR(state.st_mode) or state.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise ValueError(f'Linked or redirected build directory ancestor: {parent}')
+    if os.path.lexists(work):
+        raise ValueError(f'Build work directory already exists: {work}')
+    subprocess.run(
+        ['node', '--input-type=module', '-e',
+         'import { pathToFileURL } from "node:url";'
+         'const [owner, directory] = process.argv.slice(1);'
+         'const { createPrivateDirectory } = await import(pathToFileURL(owner));'
+         'createPrivateDirectory(directory);',
+         str(ROOT / 'src/private-directory.js'), str(work)],
+        cwd=ROOT, check=True, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    state = work.lstat()
+    if (not stat.S_ISDIR(state.st_mode) or state.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            or work.resolve(strict=True) != work):
+        raise ValueError('Private build root changed or resolved elsewhere')
 
 
 def original_inputs(inputs, config, native):
@@ -95,8 +120,58 @@ def producer_environment(work, rust, tools):
     return env
 
 
-def component_records(audit, metadata, lock, cargo_home):
+def cargo_target_graph(metadata, features):
+    """Derive conservative runtime/build coverage from the locked target resolution."""
+    packages = {package['id']: package for package in metadata['packages']}
+    graph = metadata['resolve']
+    nodes = {node['id']: node for node in graph['nodes']}
+    root = graph['root']
+    if sorted(nodes[root]['features']) != sorted(features):
+        raise ValueError('Cargo target graph root features differ from the build selection')
+    pending = [(root, 'runtime')]
+    visited = set()
+    required = {}
+    while pending:
+        identity, kind = pending.pop()
+        if (identity, kind) in visited:
+            continue
+        visited.add((identity, kind))
+        package = packages[identity]
+        source = package['source']
+        if identity == root and source is None:
+            audit_source = 'local'
+        elif source == REGISTRY:
+            audit_source = 'crates.io'
+        else:
+            raise ValueError(f'Unsupported source in the Cargo target graph: {source}')
+        key = (package['name'], package['version'], audit_source)
+        previous = required.get(key)
+        if previous is not None and previous[0] != identity:
+            raise ValueError(f'Ambiguous crate identity in the Cargo target graph: {key}')
+        if previous is None or kind == 'runtime':
+            required[key] = (identity, kind, identity == root)
+        for dependency in nodes[identity]['deps']:
+            child = dependency['pkg']
+            proc_macro = any('proc-macro' in target['kind'] for target in packages[child]['targets'])
+            for edge in dependency['dep_kinds']:
+                scope = edge['kind']
+                if scope == 'dev':
+                    continue
+                if scope not in (None, 'build'):
+                    raise ValueError(f'Unknown edge in the Cargo target graph: {scope}')
+                child_kind = 'build' if kind == 'build' or scope == 'build' or proc_macro else 'runtime'
+                pending.append((child, child_kind))
+    return {(*key, kind, is_root) for key, (_, kind, is_root) in required.items()}
+
+
+def component_records(audit, metadata, lock, cargo_home, features=('wasm',)):
     """Reconcile the embedded report to the locked target graph and registry archives."""
+    expected = cargo_target_graph(metadata, features)
+    observed = {(item['name'], item['version'], item['source'], item.get('kind', 'runtime'),
+                 item.get('root', False)) for item in audit['packages']}
+    if observed != expected or len(observed) != len(audit['packages']):
+        raise ValueError(f'Embedded crates differ from the locked Cargo target graph. '
+                         f'Missing {sorted(expected - observed)}. Unexpected {sorted(observed - expected)}.')
     resolved = {(item['name'], item['version']): item for item in metadata['packages']}
     locked = {(item['name'], item['version']): item for item in lock['package']
               if item.get('source') == REGISTRY}
@@ -192,11 +267,21 @@ def compact_rust_notices(cargo_notice_path, runtime_license_paths, records, outp
     output.write_text('\n\n'.join(contents) + '\n', encoding='utf-8', newline='\n')
 
 
-def build(inputs, work, verifier):
+def build(inputs, work, verifier, *, experimental=False):
     config_path = ROOT / 'scripts/snapper-wasm-build.json'
     native_path = ROOT / 'assets/native-build.json'
     verifier_path = ROOT / 'scripts/snapper-wasm-syft.json'
     config = json.loads(config_path.read_bytes())
+    canonical = pathlib.Path(config['canonicalWorkDirectory'])
+    if not experimental:
+        if work is not None and work != canonical:
+            raise ValueError('Use the pinned Windows build root or explicitly select an experimental build')
+        work = canonical
+        expected_outputs = config['reproducibleOutputs']
+    else:
+        if work is None:
+            raise ValueError('An experimental build needs an explicit fresh --work directory')
+        expected_outputs = None
     native = json.loads(native_path.read_bytes())
     verifier_config = json.loads(verifier_path.read_bytes())
     patch = ROOT / 'scripts/snapper-wasm.patch'
@@ -204,7 +289,7 @@ def build(inputs, work, verifier):
     verifier_pin = verifier_config['executables'][HOST]
     require_sha256(verifier, verifier_pin['sha256'])
     paths, originals, components = original_inputs(inputs, config, native)
-    work.mkdir(parents=True, exist_ok=False)
+    exclusive_private_work(work)
     logs = work / 'logs'
     logs.mkdir()
     source, rust, tools, extractor = install_verified_inputs(paths, components, config, native, work)
@@ -276,7 +361,7 @@ def build(inputs, work, verifier):
         raise ValueError('Rust audit inventories differ across wasm-bindgen')
     records = component_records(json.loads(final_audit.read_bytes()),
                                 json.loads(cargo_metadata.read_bytes()), lock,
-                                work / 'cargo-home')
+                                work / 'cargo-home', config['features'])
     roots = [item for item in records if item['root']]
     if len(roots) != 1 or roots[0]['name'] != 'snapper-fmt' or roots[0]['kind'] != 'runtime':
         raise ValueError('Missing expected Snapper package in the embedded graph')
@@ -308,6 +393,8 @@ def build(inputs, work, verifier):
              'compactRustNotices': compact,
              'rustAudit': final_audit, 'syftInventory': syft_report,
              'componentRecords': work / 'embedded-components.json'}
+    observed_outputs = {'wasmSha256': wasm_sha256, 'glueSha256': sha256(glue)}
+    reproducible = not experimental and observed_outputs == expected_outputs
     executables = {'rustc': rustc, 'cargo': cargo, 'wasmLinker': linker, 'wasmBindgen': bindgen,
                    'cargoAuditable': tools / 'cargo-auditable.exe', 'cargoAbout': tools / 'cargo-about.exe',
                    'rustAuditInfo': rust_audit_info, 'syftWasm': syft}
@@ -324,22 +411,33 @@ def build(inputs, work, verifier):
               'module': after, 'noticeOriginals': notices,
               'inventory': difference,
               'negativeInventory': {'moduleSha256': stripped_sha256, **negative},
-              'sbomChainPassed': passed}
+              'sbomChainPassed': passed,
+              'reproducibility': {'mode': 'experimental' if experimental else 'qualified',
+                                  'workDirectory': str(work), 'expected': expected_outputs,
+                                  'observed': observed_outputs, 'matched': reproducible},
+              'qualifiedArtifacts': passed and reproducible}
     write_json(work / 'build-evidence.json', report)
     if not passed:
         raise ValueError('Syft inventory differs from the exact module audit. See build-evidence.json.')
-    print(f'Verified {difference["observedRuntime"]} runtime crates in {wasm_sha256}', flush=True)
+    if not experimental and not reproducible:
+        raise ValueError('WASM or glue differs from the pinned reproducible build. See build-evidence.json.')
+    status = 'Experimental proof' if experimental else 'Qualified reproducible build'
+    print(f'{status} verified {difference["observedRuntime"]} runtime crates in {wasm_sha256}', flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--inputs', type=pathlib.Path, required=True)
-    parser.add_argument('--work', type=pathlib.Path, required=True)
+    parser.add_argument('--work', type=pathlib.Path,
+                        help='The pinned canonical directory or a fresh experimental work directory')
+    parser.add_argument('--experimental', action='store_true',
+                        help='Gather local evidence without qualifying the generated artifacts')
     parser.add_argument('--syft-wasm', type=pathlib.Path, required=True)
     args = parser.parse_args()
     if platform.system() != 'Windows' or platform.machine() != 'AMD64':
         parser.error('This recipe uses the pinned Windows x64 producer.')
-    build(args.inputs.resolve(), args.work.resolve(), args.syft_wasm.absolute())
+    work = args.work.absolute() if args.work is not None else None
+    build(args.inputs.resolve(), work, args.syft_wasm.absolute(), experimental=args.experimental)
 
 
 if __name__ == '__main__':

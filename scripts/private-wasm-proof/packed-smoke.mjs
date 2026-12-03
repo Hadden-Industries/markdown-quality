@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   writeFileSync,
 } from "node:fs";
@@ -35,7 +36,17 @@ const cliDocument = (args, status) => {
   const started = performance.now();
   const outcome = spawnSync(
     process.execPath,
-    [cli, ...args, "--root", documents, "--json", "--", "sample.md"],
+    [
+      "--import",
+      "./deny-fetch.mjs",
+      cli,
+      ...args,
+      "--root",
+      documents,
+      "--json",
+      "--",
+      "sample.md",
+    ],
     {
       windowsHide: true,
       encoding: "utf8",
@@ -48,7 +59,7 @@ const cliDocument = (args, status) => {
   assert.equal(report.exitCode, status);
   assert.equal(report.package.version, "4.0.0");
   assert.doesNotThrow(() => validateQualityResult(report));
-  return { elapsedMs: performance.now() - started, report };
+  return { pid: outcome.pid, elapsedMs: performance.now() - started, report };
 };
 
 writeFileSync(samplePath, sample);
@@ -162,6 +173,161 @@ assert.equal(evidence.retry.exitCode, 1);
 assert.deepEqual(evidence.retry.errors, []);
 assert.deepEqual(readFileSync(samplePath), sample);
 
+const quota = join(root, "quota");
+mkdirSync(quota);
+for (const name of ["a.md", "b.md"]) writeFileSync(join(quota, name), sample);
+const overBudget = await runQuality({
+  root: quota,
+  mode: "format",
+  analyzerLimits: { maxNativeOutputBytes: 120 },
+});
+assert.equal(overBudget.exitCode, 2);
+assert.equal(overBudget.errors[0].code, "NATIVE_FAILURE");
+assert.deepEqual(overBudget.writtenPaths, []);
+assert.ok(
+  overBudget.documentResults.every(
+    (record) => record.writeStatus === "refused",
+  ),
+);
+for (const name of ["a.md", "b.md"])
+  assert.deepEqual(readFileSync(join(quota, name)), sample);
+const enoughBudget = await runQuality({
+  root: quota,
+  mode: "check",
+  analyzerLimits: { maxNativeOutputBytes: 219 },
+});
+assert.equal(enoughBudget.exitCode, 1, JSON.stringify(enoughBudget.errors));
+assert.deepEqual(enoughBudget.errors, []);
+evidence.groupBudget = { overBudget, enoughBudget };
+
+const comment = Buffer.from(
+  "# Title\n\n<!-- note -->\n\nOne sentence. Another sentence.\n",
+);
+const expectedComment = Buffer.from(
+  "# Title\n\n<!-- note -->\n\nOne sentence.\nAnother sentence.\n",
+);
+assert.equal(comment.length, 56);
+assert.equal(expectedComment.length, 56);
+const commentPath = join(documents, "comment.md");
+writeFileSync(commentPath, comment);
+evidence.restoredLiteral = await runQuality({
+  root: documents,
+  mode: "format",
+  files: ["comment.md"],
+  analyzerLimits: { maxDocumentBytes: comment.length },
+});
+assert.equal(
+  evidence.restoredLiteral.exitCode,
+  0,
+  JSON.stringify(evidence.restoredLiteral.errors),
+);
+assert.deepEqual(readFileSync(commentPath), expectedComment);
+writeFileSync(commentPath, comment);
+evidence.sourceTooLarge = await runQuality({
+  root: documents,
+  mode: "format",
+  files: ["comment.md"],
+  analyzerLimits: { maxDocumentBytes: comment.length - 1 },
+});
+assert.equal(evidence.sourceTooLarge.errors[0].code, "DOCUMENT_LIMIT");
+assert.deepEqual(readFileSync(commentPath), comment);
+
+const importInstalled = (path) =>
+  import(pathToFileURL(join(installed, "src", path)));
+const [
+  { createDocumentAnalyzer },
+  { loadConfiguration },
+  { resolveSnapperTool },
+] = await Promise.all(
+  ["document-analysis.js", "configuration.js", "snapper-tool.js"].map(
+    importInstalled,
+  ),
+);
+const actual = resolveSnapperTool();
+for (const [claim, code] of [
+  [
+    { ...actual, wasmSha256: "0".repeat(64), glueSha256: "1".repeat(64) },
+    "TOOL_IDENTITY",
+  ],
+  [{ ...actual, version: "0.0.0" }, "TOOL_VERSION"],
+  [{ ...actual, sentencePolicySha256: "0".repeat(64) }, "TOOL_IDENTITY"],
+  [{ ...actual, target: "wrong" }, "TOOL_IDENTITY"],
+]) {
+  const stale = createDocumentAnalyzer(
+    loadConfiguration({ root: documents }),
+    claim,
+  );
+  try {
+    await assert.rejects(stale.precheck([sample.toString()]), { code });
+  } finally {
+    await stale.close();
+  }
+}
+
+const live = createDocumentAnalyzer(
+  loadConfiguration({ root: documents }),
+  actual,
+);
+try {
+  const {
+    checks: [precheck],
+  } = await live.precheck([formatted.toString()]);
+  const stale = structuredClone(precheck);
+  stale.toolIdentity.glueSha256 = "0".repeat(64);
+  await assert.rejects(
+    live.prepare({
+      text: formatted.toString(),
+      file: "sample.md",
+      mode: "check",
+      precheck: stale,
+    }),
+    { code: "TOOL_IDENTITY" },
+  );
+} finally {
+  await live.close();
+}
+function fetchTrace() {
+  const directory = join(root, "fetch-probe");
+  return readdirSync(directory).flatMap((name) =>
+    readFileSync(join(directory, name), "utf8")
+      .trim()
+      .split("\n")
+      .map(JSON.parse),
+  );
+}
+const trace = fetchTrace();
+assert.ok(
+  trace.every((entry) => entry.outcome === "probe-denied"),
+  JSON.stringify(trace),
+);
+for (const stage of ["cliCheck", "cliRecheck"]) {
+  const cliPid = evidence[stage].pid;
+  const supervised = trace.find(
+    (entry) => entry.parentPid === cliPid && entry.role === "supervised",
+  );
+  assert.ok(supervised, "No denied fetch probe from the supervised child");
+  assert.ok(
+    trace.some(
+      (entry) =>
+        entry.pid === supervised.pid &&
+        entry.threadId > 0 &&
+        entry.role === "document-worker",
+    ),
+    "No denied fetch probe from the supervised document worker",
+  );
+}
+assert.ok(
+  trace.some(
+    (entry) => entry.pid === process.pid && entry.role === "document-worker",
+  ),
+);
+assert.ok(
+  trace.some(
+    (entry) =>
+      entry.pid === evidence.cliWrite.pid && entry.role === "document-worker",
+  ),
+);
+evidence.fetchTrace = trace;
 writeFileSync(
   join(root, "acceptance-" + process.version.slice(1) + ".json"),
   JSON.stringify(evidence, null, 2) + "\n",

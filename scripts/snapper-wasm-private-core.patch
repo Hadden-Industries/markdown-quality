@@ -135,17 +135,17 @@ index 1b0dd8e..e25775b 100644
      "@actions/artifact": ">=6.3.1",
      "@hadden-industries/json-quality": ">=1.0.2",
 diff --git a/preimages/src/document-analysis.js b/postimages/src/document-analysis.js
-index 34ab37b..6c20aba 100644
+index 34ab37b..8e0235a 100644
 --- a/preimages/src/document-analysis.js
 +++ b/postimages/src/document-analysis.js
-@@ -2,25 +2,13 @@
+@@ -2,25 +2,24 @@
  import { Worker } from "node:worker_threads";
  import { OperationError } from "./contracts.js";
  import { defaultAnalyzerLimits } from "./analyzer-limits.js";
 +
-+/** Own at most one document worker and await its retirement before accepting a new job. */
++/** Retain one protected worker and spend the formatter budget only during its work. */
  export function createDocumentAnalyzer(context, tool) {
-   const budgets = context.config.analyzerLimits ?? defaultAnalyzerLimits;
+-  const budgets = context.config.analyzerLimits ?? defaultAnalyzerLimits;
 -  const worker = new Worker(new URL("./document-worker.js", import.meta.url), {
 -    workerData: { context, tool },
 -    // Omission removes the package request. An explicit negative old-generation
@@ -163,16 +163,32 @@ index 34ab37b..6c20aba 100644
 -  let pending,
 -    closed = false,
 -    termination;
-+  let worker, pending, retirement;
-+  let closed = false;
++  const limits = context.config.analyzerLimits ?? defaultAnalyzerLimits;
++  let worker, pending, retirement, closeReason;
++  const stopped = () =>
++    new OperationError("ANALYSIS_FAILURE", "Document analysis is unavailable.");
++  const documentTimeout = () =>
++    new OperationError(
++      "ANALYSIS_TIMEOUT",
++      "Document analysis exceeded the selected time limit.",
++    );
++  const formatterTimeout = () =>
++    new OperationError(
++      "NATIVE_FAILURE",
++      "Snapper WASM exceeded the selected time limit.",
++    );
 +
    function settle(error, value) {
      if (!pending) return;
      const request = pending;
-@@ -29,75 +17,141 @@ export function createDocumentAnalyzer(context, tool) {
+@@ -29,116 +28,208 @@ export function createDocumentAnalyzer(context, tool) {
      if (error) request.reject(error);
      else request.resolve(value);
    }
+-  function close() {
+-    closed = true;
+-    settle(
+-      new OperationError("ANALYSIS_FAILURE", "Document analysis stopped."),
 +
 +  function retire() {
 +    if (worker) {
@@ -183,40 +199,30 @@ index 34ab37b..6c20aba 100644
 +    return retirement ?? Promise.resolve();
 +  }
 +
-   function close() {
-     closed = true;
-     settle(
-       new OperationError("ANALYSIS_FAILURE", "Document analysis stopped."),
-     );
--    return (termination ??= worker.terminate());
++  function close(reason) {
++    closeReason ??= reason ?? stopped();
++    settle(closeReason);
 +    return retire();
-   }
-+
-+  function expire() {
-+    if (!pending) return;
-+    const remaining = pending.end - performance.now();
-+    if (remaining > 0) {
-+      pending.timer = setTimeout(expire, Math.min(remaining, 2_147_483_647));
-+      return;
-+    }
-+    const error =
-+      pending.end === pending.sentenceEnd
-+        ? new OperationError(
-+            "NATIVE_FAILURE",
-+            "Snapper WASM exceeded the selected time limit.",
-+          )
-+        : new OperationError(
-+            "ANALYSIS_TIMEOUT",
-+            "Document analysis exceeded the selected time limit.",
-+          );
-+    const stopped = retire();
-+    void stopped.then(
-+      () => settle(error),
-+      () => settle(error),
-+    );
 +  }
 +
-   function deadline(milliseconds) {
++  function failRequest(error) {
++    clearTimeout(pending?.timer);
++    void retire().then(
++      () => settle(error),
++      () => settle(error),
+     );
+-    return (termination ??= worker.terminate());
+   }
+-  function deadline(milliseconds) {
++
++  function formatterEnd() {
++    return pending.formatterStarted === undefined ||
++      pending.formatterRemaining === null
++      ? Infinity
++      : pending.formatterStarted + pending.formatterRemaining;
++  }
++
++  function schedule() {
      clearTimeout(pending.timer);
 -    if (milliseconds === null) return;
 -    const end = performance.now() + milliseconds;
@@ -224,100 +230,53 @@ index 34ab37b..6c20aba 100644
 -      const remaining = end - performance.now();
 -      if (remaining > 0) {
 -        pending.timer = setTimeout(expire, Math.min(remaining, 2_147_483_647));
-+    const documentEnd =
-+      milliseconds === null ? Infinity : performance.now() + milliseconds;
-+    pending.end = Math.min(documentEnd, pending.sentenceEnd);
-+    if (Number.isFinite(pending.end)) expire();
+-        return;
++    const engineEnd = formatterEnd();
++    const end = Math.min(engineEnd, pending.documentEnd);
++    if (!Number.isFinite(end)) return;
++    const remaining = end - performance.now();
++    if (remaining > 0) {
++      pending.timer = setTimeout(schedule, Math.min(remaining, 2_147_483_647));
++    } else {
++      failRequest(
++        engineEnd <= pending.documentEnd
++          ? formatterTimeout()
++          : documentTimeout(),
++      );
++    }
 +  }
 +
-+  function start() {
-+    const owned = new Worker(new URL("./document-worker.js", import.meta.url), {
-+      workerData: { context, tool },
-+      // Omission removes the V8 heap request; it says nothing about WASM linear memory.
-+      resourceLimits: {
-+        ...(budgets.maxWorkerOldGenerationMiB === null
-+          ? {}
-+          : { maxOldGenerationSizeMb: budgets.maxWorkerOldGenerationMiB }),
-+        ...(budgets.workerStackMiB === null
-+          ? {}
-+          : { stackSizeMb: budgets.workerStackMiB }),
-+      },
-+      env: {},
-+    });
-+    owned.on("message", (value) => {
-+      if (worker !== owned || !pending) return;
-+      if (performance.now() >= pending.end) {
-+        expire();
-+        return;
-+      }
-+      if (value.progress) {
-+        if (
-+          !(
-+            budgets.documentAnalysisTimeoutMs === null &&
-+            value.remainingMs === null
-+          ) &&
-+          (!Number.isFinite(value.remainingMs) ||
-+            value.remainingMs <= 0 ||
-+            (budgets.documentAnalysisTimeoutMs !== null &&
-+              value.remainingMs > budgets.documentAnalysisTimeoutMs))
-+        ) {
-+          const error = new OperationError(
-+            "ANALYSIS_FAILURE",
-+            "Invalid analysis deadline.",
-+          );
-+          void retire().then(
-+            () => settle(error),
-+            () => settle(error),
-+          );
-+        } else deadline(value.remainingMs);
-+        return;
-+      }
-+      const error = value.error
-+        ? new OperationError(value.error.code, value.error.message)
-+        : null;
-+      if (!value.retireWorker) {
-+        settle(error, value);
-         return;
++  function formatterPhase(phase) {
++    if (phase.kind === "start" && pending.formatterStarted === undefined) {
++      pending.formatterStarted = performance.now();
++    } else if (
++      phase.kind === "finish" &&
++      pending.formatterStarted !== undefined &&
++      Number.isFinite(phase.elapsedMs) &&
++      phase.elapsedMs >= 0
++    ) {
++      pending.formatterStarted = undefined;
++      if (pending.formatterRemaining !== null) {
++        pending.formatterRemaining -= phase.elapsedMs;
++        if (pending.formatterRemaining < 0) {
++          failRequest(formatterTimeout());
++          return;
++        }
        }
-+      clearTimeout(pending.timer);
-+      void retire().then(
-+        () => settle(error, value),
-+        () =>
-+          settle(
-+            new OperationError(
-+              "ANALYSIS_FAILURE",
-+              "Document worker retirement failed.",
-+            ),
-+          ),
-+      );
-+    });
-+    owned.on("error", () => {
-+      if (worker !== owned) return;
-+      closed = true;
-       settle(
-         new OperationError(
+-      settle(
+-        new OperationError(
 -          "ANALYSIS_TIMEOUT",
 -          "Document analysis exceeded the selected time limit.",
-+          "ANALYSIS_FAILURE",
-+          "Document analysis failed or exceeded its memory limit.",
-         ),
+-        ),
++    } else {
++      failRequest(
++        new OperationError("ANALYSIS_FAILURE", "Invalid formatter progress."),
        );
 -      void close();
--    }
++      return;
+     }
 -    pending.timer = setTimeout(expire, Math.min(milliseconds, 2_147_483_647));
-+    });
-+    owned.on("exit", () => {
-+      if (worker !== owned) return;
-+      worker = undefined;
-+      closed = true;
-+      settle(
-+        new OperationError(
-+          "ANALYSIS_FAILURE",
-+          "Document worker exited without a result.",
-+        ),
-+      );
-+    });
-+    return owned;
++    schedule();
    }
 -  worker.on("message", (value) => {
 -    if (value.progress) {
@@ -337,8 +296,20 @@ index 34ab37b..6c20aba 100644
 -        );
 -        void close();
 -      } else deadline(value.remainingMs);
--      return;
--    }
++
++  function updateDocumentDeadline(milliseconds) {
++    if (
++      !(limits.documentAnalysisTimeoutMs === null && milliseconds === null) &&
++      (!Number.isFinite(milliseconds) ||
++        milliseconds <= 0 ||
++        (limits.documentAnalysisTimeoutMs !== null &&
++          milliseconds > limits.documentAnalysisTimeoutMs))
++    ) {
++      failRequest(
++        new OperationError("ANALYSIS_FAILURE", "Invalid analysis deadline."),
++      );
+       return;
+     }
 -    value.error
 -      ? settle(new OperationError(value.error.code, value.error.message))
 -      : settle(null, value);
@@ -347,8 +318,72 @@ index 34ab37b..6c20aba 100644
 -    closed = true;
 -    settle(
 -      new OperationError(
--        "ANALYSIS_FAILURE",
--        "Document analysis failed or exceeded its memory limit.",
++    pending.documentEnd =
++      milliseconds === null ? Infinity : performance.now() + milliseconds;
++    schedule();
++  }
++
++  function start() {
++    const owned = new Worker(new URL("./document-worker.js", import.meta.url), {
++      workerData: { context, tool },
++      // V8 heap limits do not include the engine's linear memory.
++      resourceLimits: {
++        ...(limits.maxWorkerOldGenerationMiB === null
++          ? {}
++          : { maxOldGenerationSizeMb: limits.maxWorkerOldGenerationMiB }),
++        ...(limits.workerStackMiB === null
++          ? {}
++          : { stackSizeMb: limits.workerStackMiB }),
++      },
++      env: {},
++    });
++    owned.on("message", (value) => {
++      if (worker !== owned || !pending) return;
++      if (performance.now() >= pending.documentEnd) {
++        schedule();
++        return;
++      }
++      if (value.formatterPhase) {
++        formatterPhase(value.formatterPhase);
++        return;
++      }
++      if (value.progress) {
++        updateDocumentDeadline(value.remainingMs);
++        return;
++      }
++      if (pending.formatterStarted !== undefined) {
++        failRequest(
++          new OperationError(
++            "ANALYSIS_FAILURE",
++            "Formatter progress did not finish.",
++          ),
++        );
++        return;
++      }
++      const error = value.error
++        ? new OperationError(value.error.code, value.error.message)
++        : null;
++      if (!value.retireWorker) {
++        settle(error, value);
++        return;
++      }
++      clearTimeout(pending.timer);
++      void retire().then(
++        () => settle(error, value),
++        () =>
++          settle(
++            new OperationError(
++              "ANALYSIS_FAILURE",
++              "Document worker retirement failed.",
++            ),
++          ),
++      );
++    });
++    owned.on("error", () => {
++      if (worker !== owned) return;
++      closeReason = new OperationError(
+         "ANALYSIS_FAILURE",
+         "Document analysis failed or exceeded its memory limit.",
 -      ),
 -    );
 -  });
@@ -356,40 +391,72 @@ index 34ab37b..6c20aba 100644
 -    closed = true;
 -    settle(
 -      new OperationError(
--        "ANALYSIS_FAILURE",
--        "Document worker exited without a result.",
++      );
++      settle(closeReason);
++    });
++    owned.on("exit", () => {
++      if (worker !== owned) return;
++      worker = undefined;
++      closeReason ??= new OperationError(
+         "ANALYSIS_FAILURE",
+         "Document worker exited without a result.",
 -      ),
 -    );
 -  });
-+
-   function request(data, milliseconds = budgets.documentAnalysisTimeoutMs) {
-     if (closed || pending)
-       return Promise.reject(
-@@ -107,14 +161,17 @@ export function createDocumentAnalyzer(context, tool) {
-         ),
+-  function request(data, milliseconds = budgets.documentAnalysisTimeoutMs) {
+-    if (closed || pending)
+-      return Promise.reject(
+-        new OperationError(
+-          "ANALYSIS_FAILURE",
+-          "Document analysis is unavailable.",
+-        ),
        );
++      settle(closeReason);
++    });
++    return owned;
++  }
++
++  function request(data, milliseconds = limits.documentAnalysisTimeoutMs) {
++    if (closeReason || pending) return Promise.reject(closeReason ?? stopped());
      return new Promise((resolve, reject) => {
--      pending = {
--        resolve,
--        reject,
--      };
-+      const sentenceEnd =
-+        budgets.nativeInvocationTimeoutMs === null
-+          ? Infinity
-+          : performance.now() + budgets.nativeInvocationTimeoutMs;
++      const documentEnd =
++        milliseconds === null ? Infinity : performance.now() + milliseconds;
 +      worker ??= start();
-+      pending = { resolve, reject, sentenceEnd };
-       deadline(milliseconds);
+       pending = {
+         resolve,
+         reject,
++        documentEnd,
++        formatterRemaining: limits.nativeInvocationTimeoutMs,
+       };
+-      deadline(milliseconds);
 -      worker.postMessage(data);
++      schedule();
 +      if (worker) worker.postMessage(data);
      });
    }
 +
    return {
-     prepare(data, milliseconds = budgets.documentAnalysisTimeoutMs) {
+-    prepare(data, milliseconds = budgets.documentAnalysisTimeoutMs) {
++    prepare(data, milliseconds = limits.documentAnalysisTimeoutMs) {
        if (
-@@ -134,11 +191,11 @@ export function createDocumentAnalyzer(context, tool) {
-         );
+-        !(
+-          budgets.documentAnalysisTimeoutMs === null && milliseconds === null
+-        ) &&
++        !(limits.documentAnalysisTimeoutMs === null && milliseconds === null) &&
+         (!Number.isFinite(milliseconds) ||
+           milliseconds <= 0 ||
+-          (budgets.documentAnalysisTimeoutMs !== null &&
+-            milliseconds > budgets.documentAnalysisTimeoutMs))
++          (limits.documentAnalysisTimeoutMs !== null &&
++            milliseconds > limits.documentAnalysisTimeoutMs))
+       )
+-        return Promise.reject(
+-          new OperationError(
+-            "ANALYSIS_TIMEOUT",
+-            "Document analysis exceeded the selected time limit.",
+-          ),
+-        );
++        return Promise.reject(documentTimeout());
        return request({ ...data, action: "prepare" }, milliseconds);
      },
 -    precheck(documents, staging) {
@@ -405,10 +472,10 @@ index 34ab37b..6c20aba 100644
      close,
    };
 diff --git a/preimages/src/document-worker.js b/postimages/src/document-worker.js
-index 25a73a5..1e8a396 100644
+index 25a73a5..8fd63e7 100644
 --- a/preimages/src/document-worker.js
 +++ b/postimages/src/document-worker.js
-@@ -12,12 +12,19 @@ import {
+@@ -12,12 +12,55 @@ import {
    captureLiteralExclusions,
  } from "./prose-diagnostics.js";
  import {
@@ -422,18 +489,54 @@ index 25a73a5..1e8a396 100644
 +  matchesSentenceCheck,
 +} from "./sentence-checks.js";
 +import { createSnapperRuntime } from "./wasm-tool.js";
++import { admitSnapperTool } from "./snapper-tool.js";
++import { verifySnapperAssets } from "./snapper-assets.js";
  const { context, tool } = workerData;
-+let engine;
++let engine, runtime, verified;
++
++async function runFormatter(operation) {
++  parentPort.postMessage({ formatterPhase: { kind: "start" } });
++  const started = performance.now();
++  try {
++    if (!runtime) {
++      runtime = await createSnapperRuntime(engine.identity, verified);
++      verified = undefined;
++    }
++    return operation(runtime);
++  } finally {
++    parentPort.postMessage({
++      formatterPhase: {
++        kind: "finish",
++        elapsedMs: performance.now() - started,
++      },
++    });
++  }
++}
++
++function createEngine() {
++  return {
++    identity: admitSnapperTool(tool),
++    format: (...args) => runFormatter((current) => current.format(...args)),
++    checkGroup: (...args) =>
++      runFormatter((current) => checkSentences(current, ...args)),
++    admitsPrecheck(text, check) {
++      if (!matchesSentenceCheck(this, text, check)) return false;
++      if (!runtime) verified ??= verifySnapperAssets();
++      return true;
++    },
++  };
++}
++
 +function respond(value) {
 +  parentPort.postMessage({
 +    ...value,
-+    retireWorker: engine?.retireWorker === true,
++    retireWorker: runtime?.retireWorker === true,
 +  });
 +}
  const linter = createLinter(context);
  // Directory-entry observations are reused for this invocation's documents only.
  const spelling = createSpellingObserver(
-@@ -61,36 +68,23 @@ function budgetObserver(elapsed) {
+@@ -61,36 +104,22 @@ function budgetObserver(elapsed) {
  }
  parentPort.on(
    "message",
@@ -441,7 +544,7 @@ index 25a73a5..1e8a396 100644
 +  async ({ text, file, mode, action, documents, precheck }) => {
      let memo;
      try {
-+      engine ??= await createSnapperRuntime(tool);
++      engine ??= createEngine();
        if (action === "precheck") {
          const elapsedMs = documents.map(() => 0),
            observer = budgetObserver(elapsedMs);
@@ -461,8 +564,7 @@ index 25a73a5..1e8a396 100644
 -          eligible.map(({ text }) => text),
 -          staging,
 +        let snapperMs = 0;
-+        const reports = checkSentences(
-+          engine,
++        const reports = await engine.checkGroup(
 +          documents,
            {
 -            start: (indices) =>
@@ -480,7 +582,7 @@ index 25a73a5..1e8a396 100644
              },
            },
            context.config.analyzerLimits,
-@@ -98,16 +92,12 @@ parentPort.on(
+@@ -98,16 +127,12 @@ parentPort.on(
          const workerMs = performance.now() - started;
          observer.finish(
            documents.map((_, index) => index),
@@ -502,22 +604,24 @@ index 25a73a5..1e8a396 100644
            checks,
            elapsedMs,
            workerMs,
-@@ -128,12 +118,11 @@ parentPort.on(
+@@ -127,13 +152,12 @@ parentPort.on(
+             "Invalid analysis deadline.",
            );
          const observer = budgetObserver(elapsed);
-         const diagnostics = checkProseGroup(
+-        const diagnostics = checkProseGroup(
 -          tool,
++        const diagnostics = await checkProseGroup(
 +          engine,
            documents.map((document) => document.output),
 -          staging,
            observer,
            documents.map((document) =>
 -            matchesNativeCheck(tool, document.output, document.precheck)
-+            matchesSentenceCheck(engine, document.output, document.precheck)
++            engine.admitsPrecheck(document.output, document.precheck)
                ? document.precheck.report
                : undefined,
            ),
-@@ -141,7 +130,7 @@ parentPort.on(
+@@ -141,7 +165,7 @@ parentPort.on(
            context.config.analyzerLimits,
            documents.map((document) => document.literalExclusions),
          );
@@ -526,7 +630,7 @@ index 25a73a5..1e8a396 100644
          return;
        }
        memo = createDocumentMemo(
-@@ -151,7 +140,7 @@ parentPort.on(
+@@ -151,7 +175,7 @@ parentPort.on(
        const formatted = await prepareFormattedDocument(
          text,
          context,
@@ -535,7 +639,7 @@ index 25a73a5..1e8a396 100644
          memo,
          precheck,
        );
-@@ -181,7 +170,7 @@ parentPort.on(
+@@ -181,7 +205,7 @@ parentPort.on(
            ...checkQualityRules(proposed, context.config, memo),
          ];
          diagnosticBudget(diagnostics, context.config.analyzerLimits);
@@ -544,7 +648,7 @@ index 25a73a5..1e8a396 100644
            output: formatted.output,
            diagnostics,
            whitespaceCount: whitespace.length,
-@@ -191,7 +180,7 @@ parentPort.on(
+@@ -191,7 +215,7 @@ parentPort.on(
          });
        } catch (error) {
          // Preserve prose-before-lint failure order; no provisional result is admitted.
@@ -553,7 +657,7 @@ index 25a73a5..1e8a396 100644
            output: formatted.output,
            deferredError: reported(error),
            prechecked: formatted.prechecked,
-@@ -199,7 +188,7 @@ parentPort.on(
+@@ -199,7 +223,7 @@ parentPort.on(
          });
        }
      } catch (error) {
@@ -577,10 +681,10 @@ index 84019d8..7f18751 100644
    profileOrigin: internal.profileOrigin,
    configurationSource: internal.configurationSource,
 diff --git a/preimages/src/formatting.js b/postimages/src/formatting.js
-index f1ddaf0..f0d019c 100644
+index f1ddaf0..7f0b0cf 100644
 --- a/preimages/src/formatting.js
 +++ b/postimages/src/formatting.js
-@@ -2,11 +2,10 @@
+@@ -2,11 +2,9 @@
  import { isDeepStrictEqual } from "node:util";
  import { formatLayout } from "./literal-layout.js";
  import { parse } from "./analysis.js";
@@ -589,11 +693,10 @@ index f1ddaf0..f0d019c 100644
  import { normalizeTrailingWhitespace } from "./whitespace.js";
  import { fail } from "./contracts.js";
 -import { matchesNativeCheck } from "./native-checks.js";
-+import { matchesSentenceCheck } from "./sentence-checks.js";
  import { formatterDefaults } from "./preset.js";
  import {
    canonicalizeEmphasis,
-@@ -38,7 +37,7 @@ function semantic(node) {
+@@ -38,7 +36,7 @@ function semantic(node) {
  export async function prepareFormattedDocument(
    text,
    context,
@@ -602,30 +705,28 @@ index f1ddaf0..f0d019c 100644
    memo,
    precheck,
  ) {
-@@ -75,15 +74,10 @@ export async function prepareFormattedDocument(
+@@ -75,13 +73,11 @@ export async function prepareFormattedDocument(
        memo,
      );
    }
 -  function nativePolicy(source) {
-+  function sentencePolicy(source) {
++  async function sentencePolicy(source) {
      const protectedLiterals = protectOpaqueLiterals(source, memo, endOfLine);
      return protectedLiterals.restore(
 -      runNative(
 -        tool,
--        protectedLiterals.text,
++      await engine.format(
+         protectedLiterals.text,
 -        false,
--        context.config.analyzerLimits,
--      ),
-+      engine.format(protectedLiterals.text, context.config.analyzerLimits),
+         context.config.analyzerLimits,
+       ),
      );
-   }
-   // Equal-width emphasis repairs can avoid a second full printer pass. Admit
-@@ -98,14 +92,14 @@ export async function prepareFormattedDocument(
+@@ -98,14 +94,14 @@ export async function prepareFormattedDocument(
    const layout = await layoutPolicy(layoutInput);
    if (
      layout === text &&
 -    matchesNativeCheck(tool, text, precheck) &&
-+    matchesSentenceCheck(engine, text, precheck) &&
++    engine.admitsPrecheck(text, precheck) &&
      precheck.report.wouldReformat === false
    )
 -    // Layout byte identity and the admitted native identity prove a composed
@@ -634,20 +735,20 @@ index f1ddaf0..f0d019c 100644
      return { output: text, prechecked: true };
    const result = await layoutPolicy(
 -    normalizeTrailingWhitespace(nativePolicy(layout), memo),
-+    normalizeTrailingWhitespace(sentencePolicy(layout), memo),
++    normalizeTrailingWhitespace(await sentencePolicy(layout), memo),
    );
    // Byte identity proves preservation and an observed fixed point of the entire
    // deterministic formatter pipeline. The independent prose check still runs.
-@@ -115,7 +109,7 @@ export async function prepareFormattedDocument(
+@@ -115,7 +111,7 @@ export async function prepareFormattedDocument(
    if (endOfLine === "lf" && result.includes("\r"))
      fail("PRESERVATION", "LF output contains a physical carriage return.");
    const second = await layoutPolicy(
 -    normalizeTrailingWhitespace(nativePolicy(result), memo),
-+    normalizeTrailingWhitespace(sentencePolicy(result), memo),
++    normalizeTrailingWhitespace(await sentencePolicy(result), memo),
    );
    if (result !== second)
      fail("CONVERGENCE", "Formatter pipeline did not converge.");
-@@ -123,12 +117,12 @@ export async function prepareFormattedDocument(
+@@ -123,12 +119,12 @@ export async function prepareFormattedDocument(
  }
  
  /** Format one document with its independent prose check, for ungrouped callers. */
@@ -657,8 +758,9 @@ index f1ddaf0..f0d019c 100644
 +  const formatted = await prepareFormattedDocument(text, context, engine, memo);
    return {
      ...formatted,
-     diagnostics: checkProse(
+-    diagnostics: checkProse(
 -      tool,
++    diagnostics: await checkProse(
 +      engine,
        formatted.output,
        context.config.syntax,
@@ -837,16 +939,15 @@ index a122be1..c8638ba 100644
  
  export const presetIdentity = "authored-gfm@2";
 diff --git a/preimages/src/prose-diagnostics.js b/postimages/src/prose-diagnostics.js
-index e9bf245..9154817 100644
+index e9bf245..53efecd 100644
 --- a/preimages/src/prose-diagnostics.js
 +++ b/postimages/src/prose-diagnostics.js
-@@ -3,11 +3,10 @@
+@@ -3,11 +3,9 @@
  // scripts/documentation-quality.mjs, originally from universal-ontology at
  // 58a306013d3701f59dfe34341e96fac5a011e3ed. Copyright 2026 Hadden Industries Ltd.
  // Original MIT terms retained in LICENSES/MIT-universal-ontology.txt.
 -import { runNative } from "./native-tool.js";
 -import { runNativeChecks } from "./native-checks.js";
-+import { checkSentences } from "./sentence-checks.js";
  import { parse } from "./analysis.js";
  import { digest } from "./contracts.js";
 -/** Native prose policy does not own lines consisting entirely of literal content. */
@@ -854,35 +955,43 @@ index e9bf245..9154817 100644
  function literalOnlyLines(text, syntax, memo) {
    const literal = new Set(),
      prose = new Set();
-@@ -83,23 +82,22 @@ function listItem(line = "") {
+@@ -83,23 +81,16 @@ function listItem(line = "") {
      prose: match[3],
    };
  }
 -export function checkProse(tool, text, syntax, budgets) {
-+export function checkProse(engine, text, syntax, budgets) {
-   const lines = text.split(/\r?\n/u);
-   const literals = literalOnlyLines(text, syntax);
+-  const lines = text.split(/\r?\n/u);
+-  const literals = literalOnlyLines(text, syntax);
 -  return runNative(tool, text, true, budgets).filter((d) => {
-+  return engine.check(text, budgets).diagnostics.filter((d) => {
-     if (literals.has(d.line)) return false;
-     const snippet = listRecheckSnippet(lines, d);
-     if (snippet === null) return true;
-     // Malformed output, unknown findings, crashes, and timeouts still fail closed.
+-    if (literals.has(d.line)) return false;
+-    const snippet = listRecheckSnippet(lines, d);
+-    if (snippet === null) return true;
+-    // Malformed output, unknown findings, crashes, and timeouts still fail closed.
 -    return runNative(tool, snippet, true, budgets).length !== 0;
-+    return engine.check(snippet, budgets).diagnostics.length !== 0;
-   });
+-  });
++export async function checkProse(engine, text, syntax, budgets) {
++  return (
++    await checkProseGroup(engine, [text], undefined, undefined, syntax, budgets)
++  )[0];
  }
  
  /** Recheck complete independent list items in bounded groups, retaining finding order. */
- export function checkProseGroup(
+-export function checkProseGroup(
 -  tool,
++export async function checkProseGroup(
 +  engine,
    texts,
 -  staging,
    observer,
    admittedChecks,
    syntax,
-@@ -112,17 +110,16 @@ export function checkProseGroup(
+@@ -107,22 +98,20 @@ export function checkProseGroup(
+   literalExclusions,
+ ) {
+   let checkMilliseconds = 0;
+-  function check(inputs) {
++  async function check(inputs) {
+     const owners = inputs.map((input) => input.owner);
      const uniqueOwners = [...new Set(owners)];
      observer?.start(uniqueOwners);
      const started = performance.now();
@@ -891,8 +1000,7 @@ index e9bf245..9154817 100644
      try {
 -      return runNativeChecks(
 -        tool,
-+      return checkSentences(
-+        engine,
++      return await engine.checkGroup(
          inputs.map((input) => input.text),
 -        staging,
          observer && {
@@ -904,7 +1012,7 @@ index e9bf245..9154817 100644
              observer.finish(
                [...new Set(indices.map((index) => owners[index]))],
                elapsed,
-@@ -134,7 +131,10 @@ export function checkProseGroup(
+@@ -134,7 +123,10 @@ export function checkProseGroup(
      } finally {
        const elapsed = performance.now() - started;
        checkMilliseconds += elapsed;
@@ -916,7 +1024,31 @@ index e9bf245..9154817 100644
      }
    }
    const checked = new Array(texts.length);
-@@ -181,7 +181,7 @@ export function checkProseGroup(
+@@ -145,7 +137,7 @@ export function checkProseGroup(
+     else unchecked.push({ text, owner });
+   }
+   if (unchecked.length) {
+-    const results = check(unchecked);
++    const results = await check(unchecked);
+     for (const [index, input] of unchecked.entries())
+       checked[input.owner] = results[index];
+   }
+@@ -157,12 +149,12 @@ export function checkProseGroup(
+   });
+   let pending = [],
+     pendingBytes = 0;
+-  function flush() {
++  async function flush() {
+     if (!pending.length) return;
+     const items = pending;
+     pending = [];
+     pendingBytes = 0;
+-    const results = check(items);
++    const results = await check(items);
+     for (const [index, result] of results.entries())
+       keep[items[index].owner][items[index].finding] =
+         result.diagnostics.length !== 0;
+@@ -181,15 +173,15 @@ export function checkProseGroup(
          if (snippet === null) continue;
          const bytes = Buffer.byteLength(snippet);
          if (
@@ -924,8 +1056,9 @@ index e9bf245..9154817 100644
 +          pending.length === recheckGroupCapacity ||
            pendingBytes + bytes > proseRetentionBytes
          )
-           flush();
-@@ -189,7 +189,7 @@ export function checkProseGroup(
+-          flush();
++          await flush();
+         pending.push({ text: snippet, owner, finding });
          pendingBytes += bytes;
        }
      } finally {
@@ -934,7 +1067,14 @@ index e9bf245..9154817 100644
        // extraction separately, including time between successive rechecks.
        observer?.finish(
          [owner],
-@@ -206,7 +206,7 @@ export function checkProseGroup(
+@@ -200,13 +192,13 @@ export function checkProseGroup(
+       );
+     }
+   }
+-  flush();
++  await flush();
+   return checked.map((entry, owner) =>
+     entry.diagnostics.filter((_, index) => keep[owner][index]),
    );
  }
  
@@ -989,15 +1129,14 @@ index 4cdcd1d..c81a276 100644
  export const resultSchemaVersion = 5;
 diff --git a/postimages/src/sentence-checks.js b/postimages/src/sentence-checks.js
 new file mode 100644
-index 0000000..854e390
+index 0000000..2b2d6c4
 --- /dev/null
 +++ b/postimages/src/sentence-checks.js
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,95 @@
 +// SPDX-License-Identifier: AGPL-3.0-only
 +import { digest, fail } from "./contracts.js";
-+import { sentenceDefaults } from "./sentence-policy.js";
++import { isDeepStrictEqual } from "node:util";
 +
-+const policySha256 = digest(JSON.stringify(sentenceDefaults));
 +const diagnosticKinds = new Set(["fused", "wrap", "long"]);
 +
 +/** Reject malformed, unattributed or duplicate findings before they reach policy. */
@@ -1052,30 +1191,38 @@ index 0000000..854e390
 +export function bindSentenceCheck(engine, input, report) {
 +  return {
 +    inputSha256: digest(input),
-+    wasmSha256: engine.wasmSha256,
-+    glueSha256: engine.glueSha256,
-+    policySha256,
++    toolIdentity: engine.identity,
 +    report,
 +  };
 +}
 +
 +export function matchesSentenceCheck(engine, input, check) {
++  if (!check) return false;
++  if (!isDeepStrictEqual(check.toolIdentity, engine.identity))
++    fail("TOOL_IDENTITY", "Cached Snapper check has a stale engine identity.");
 +  return (
-+    check?.wasmSha256 === engine.wasmSha256 &&
-+    check.glueSha256 === engine.glueSha256 &&
-+    check.policySha256 === policySha256 &&
 +    check.inputSha256 === digest(input) &&
 +    typeof check.report?.wouldReformat === "boolean" &&
 +    Array.isArray(check.report.diagnostics)
 +  );
 +}
 +
++/** Charge the Rust-serialized reports and the exact bytes of their array framing.
++ * Each call receives only the remaining group budget before returning a JS string.
++ */
 +export function checkSentences(engine, inputs, observer, budgets) {
++  if (!inputs.length) return [];
++  let remaining = budgets.maxNativeOutputBytes;
++  if (remaining !== null) remaining -= 2 + (inputs.length - 1);
 +  return inputs.map((text, index) => {
++    if (remaining !== null && remaining <= 0)
++      fail("NATIVE_FAILURE", "Snapper check group exhausted its output limit.");
 +    observer?.start([index]);
 +    const start = performance.now();
 +    try {
-+      return engine.check(text, budgets);
++      const { report, bytes } = engine.check(text, budgets, remaining);
++      if (remaining !== null) remaining -= bytes;
++      return report;
 +    } finally {
 +      observer?.finish([index], performance.now() - start);
 +    }
@@ -1083,23 +1230,26 @@ index 0000000..854e390
 +}
 diff --git a/postimages/src/sentence-policy.js b/postimages/src/sentence-policy.js
 new file mode 100644
-index 0000000..d8bfc7d
+index 0000000..409acf6
 --- /dev/null
 +++ b/postimages/src/sentence-policy.js
-@@ -0,0 +1,7 @@
+@@ -0,0 +1,10 @@
 +// SPDX-License-Identifier: AGPL-3.0-only
++import { digest } from "./contracts.js";
 +/** The same Markdown and unlimited-width sentence policy for check and format. */
 +export const sentenceDefaults = Object.freeze({
 +  format: "markdown",
 +  max_width: 0,
 +  clause_breaks: false,
 +});
++
++export const sentencePolicySha256 = digest(JSON.stringify(sentenceDefaults));
 diff --git a/postimages/src/snapper-assets.js b/postimages/src/snapper-assets.js
 new file mode 100644
-index 0000000..8420b50
+index 0000000..5f34964
 --- /dev/null
 +++ b/postimages/src/snapper-assets.js
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,76 @@
 +// SPDX-License-Identifier: AGPL-3.0-only
 +import { dirname, join, resolve } from "node:path";
 +import { fileURLToPath } from "node:url";
@@ -1155,17 +1305,37 @@ index 0000000..8420b50
 +
 +/** Nonempty inspection checks both immutable assets without loading their runtime. */
 +export function verifySnapperAssets() {
-+  readSnapperAsset("wasm");
-+  readSnapperAsset("glue");
++  const verified = Object.freeze({});
++  preimages.set(verified, {
++    wasm: readSnapperAsset("wasm"),
++    glue: readSnapperAsset("glue"),
++  });
++  return verified;
++}
++
++const preimages = new WeakMap();
++
++/** Reuse the exact handle-read bytes once, while keeping them private. */
++export function takeSnapperPreimages(verified) {
++  const bytes = preimages.get(verified);
++  if (!bytes)
++    throw new OperationError(
++      "TOOL_IDENTITY",
++      "Snapper artifact preimage is unavailable.",
++    );
++  preimages.delete(verified);
++  return bytes;
 +}
 diff --git a/postimages/src/snapper-tool.js b/postimages/src/snapper-tool.js
 new file mode 100644
-index 0000000..92541dd
+index 0000000..246c9f6
 --- /dev/null
 +++ b/postimages/src/snapper-tool.js
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,45 @@
 +// SPDX-License-Identifier: AGPL-3.0-only
 +import { readFileSync } from "node:fs";
++import { isDeepStrictEqual } from "node:util";
++import { sentencePolicySha256 } from "./sentence-policy.js";
 +import { deepFreeze, fail } from "./contracts.js";
 +
 +/** Resolve tool metadata only. Document workers admit and instantiate the artifacts. */
@@ -1187,24 +1357,37 @@ index 0000000..92541dd
 +      "UNSUPPORTED_PLATFORM",
 +      "Only Windows x64 and glibc Linux x64 are supported.",
 +    );
-+  return {
++  return deepFreeze({
 +    key: process.platform + "-" + process.arch,
++    backend: manifest.engine.backend,
++    target: manifest.engine.target,
++    sentencePolicySha256,
 +    version: manifest.snapperVersion,
 +    wasmSha256: manifest.engine.wasm.sha256,
 +    glueSha256: manifest.engine.glue.sha256,
-+  };
++  });
++}
++
++/** A worker never attributes verified bytes to the caller's claimed identity. */
++export function admitSnapperTool(claim) {
++  const actual = resolveSnapperTool();
++  if (claim?.version !== actual.version)
++    fail("TOOL_VERSION", "Stale Snapper worker version.");
++  if (!isDeepStrictEqual(claim, actual))
++    fail("TOOL_IDENTITY", "Stale Snapper worker identity.");
++  return actual;
 +}
 diff --git a/postimages/src/wasm-tool.js b/postimages/src/wasm-tool.js
 new file mode 100644
-index 0000000..558500c
+index 0000000..2393eef
 --- /dev/null
 +++ b/postimages/src/wasm-tool.js
-@@ -0,0 +1,144 @@
+@@ -0,0 +1,146 @@
 +// SPDX-License-Identifier: AGPL-3.0-only
 +import { isDeepStrictEqual } from "node:util";
-+import { readSnapperAsset } from "./snapper-assets.js";
++import { takeSnapperPreimages, verifySnapperAssets } from "./snapper-assets.js";
 +import { OperationError, exceeds, fail } from "./contracts.js";
-+import { manifest } from "./snapper-tool.js";
++import { admitSnapperTool, manifest } from "./snapper-tool.js";
 +import { sentenceDefaults } from "./sentence-policy.js";
 +import { validateSentenceReport } from "./sentence-checks.js";
 +
@@ -1223,8 +1406,7 @@ index 0000000..558500c
 +}
 +
 +/** Compile only the pinned module from a package-owned regular file. */
-+function loadSnapperModule(identity) {
-+  const bytes = readSnapperAsset("wasm");
++function loadSnapperModule(bytes, identity) {
 +  let module;
 +  try {
 +    module = new WebAssembly.Module(bytes);
@@ -1238,8 +1420,7 @@ index 0000000..558500c
 +}
 +
 +/** Import the verified glue preimage without another path lookup. */
-+async function importSnapperGlue() {
-+  const bytes = readSnapperAsset("glue");
++async function importSnapperGlue(bytes) {
 +  try {
 +    return await import(
 +      "data:text/javascript;base64," + bytes.toString("base64")
@@ -1293,25 +1474,24 @@ index 0000000..558500c
 +}
 +
 +/** Own the only mutable Snapper instance and configuration in a document worker. */
-+export async function createSnapperRuntime(tool) {
++export async function createSnapperRuntime(claim, verified) {
++  const actual = admitSnapperTool(claim);
 +  const identity = manifest.engine;
-+  const module = loadSnapperModule(identity);
-+  const glue = await importSnapperGlue();
++  const bytes = takeSnapperPreimages(verified ?? verifySnapperAssets());
++  const module = loadSnapperModule(bytes.wasm, identity);
++  const glue = await importSnapperGlue(bytes.glue);
 +  const { memory } = initializeSnapper(glue, module, identity);
 +  const config = new glue.WasmConfig();
 +  config.set_format(glue.WasmFormat.Markdown);
 +  config.set_max_width(sentenceDefaults.max_width);
 +  let poisoned = false;
 +
-+  function invoke(text, budgets, operation) {
++  function invoke(limit, operation) {
 +    if (poisoned)
 +      fail("NATIVE_FAILURE", "Snapper instance is no longer available.");
-+    if (exceeds(Buffer.byteLength(text), budgets.maxDocumentBytes))
-+      fail("DOCUMENT_LIMIT", "Snapper input exceeds the selected size limit.");
-+    const limit = budgets.maxNativeOutputBytes ?? undefined;
 +    let output;
 +    try {
-+      output = operation(config, limit);
++      output = operation(config, limit ?? undefined);
 +    } catch (error) {
 +      if (error instanceof WebAssembly.RuntimeError) poisoned = true;
 +      fail(
@@ -1319,24 +1499,29 @@ index 0000000..558500c
 +        "Snapper WASM failed or exceeded its resource limits.",
 +      );
 +    }
-+    if (exceeds(Buffer.byteLength(output), budgets.maxNativeOutputBytes))
++    const bytes = Buffer.byteLength(output);
++    if (exceeds(bytes, limit))
 +      fail("NATIVE_FAILURE", "Snapper output exceeds the selected size limit.");
-+    return output;
++    return { output, bytes };
 +  }
 +
 +  return {
-+    wasmSha256: tool.wasmSha256,
-+    glueSha256: tool.glueSha256,
++    identity: actual,
 +    format(text, budgets) {
-+      return invoke(text, budgets, (settings, limit) =>
++      return invoke(budgets.maxNativeOutputBytes, (settings, limit) =>
 +        glue.formatText(text, settings, limit),
-+      );
++      ).output;
 +    },
-+    check(text, budgets) {
-+      const report = invoke(text, budgets, (settings, limit) =>
++    check(text, budgets, remainingBytes) {
++      if (exceeds(Buffer.byteLength(text), budgets.maxDocumentBytes))
++        fail(
++          "DOCUMENT_LIMIT",
++          "Snapper input exceeds the selected size limit.",
++        );
++      const { output, bytes } = invoke(remainingBytes, (settings, limit) =>
 +        glue.checkText(text, settings, undefined, limit),
 +      );
-+      return validateSentenceReport(report, text);
++      return { report: validateSentenceReport(output, text), bytes };
 +    },
 +    get retireWorker() {
 +      // Keep at most an observed 16 MiB per idle worker after a heavy call.

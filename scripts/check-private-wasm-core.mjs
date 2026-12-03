@@ -6,11 +6,17 @@ import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const [packageDirectory, controlDirectory, nodePath, npmPath, outputPath] =
-  process.argv.slice(2);
+const [
+  packageDirectory,
+  controlDirectory,
+  nodePath,
+  npmPath,
+  outputPath,
+  recipientPath,
+] = process.argv.slice(2);
 assert.ok(
   packageDirectory && controlDirectory && nodePath && npmPath && outputPath,
-  "Use check-private-wasm-core.mjs PACK_DIRECTORY CONTROL_CONSUMER NODE_EXE NPM_CLI NEW_EVIDENCE_DIRECTORY",
+  "Use check-private-wasm-core.mjs PACK_DIRECTORY CONTROL_CONSUMER NODE_EXE NPM_CLI NEW_EVIDENCE_DIRECTORY [RECIPIENT_VERIFICATION]",
 );
 const scripts = dirname(fileURLToPath(import.meta.url));
 const fixtureDir = join(scripts, "private-wasm-proof");
@@ -54,6 +60,31 @@ assert.equal(
   "sha512-" + createHash("sha512").update(tarball).digest("base64"),
   archive.integrity,
 );
+let recipient = null;
+if (recipientPath !== undefined) {
+  const bytes = readFileSync(resolve(recipientPath));
+  const readback = JSON.parse(bytes);
+  assert.equal(readback.passed, true);
+  assert.equal(readback.archiveSha256, archive.sha256);
+  assert.equal(readback.archiveIntegrity, archive.integrity);
+  assert.equal(readback.archiveMembers, archive.entryCount);
+  assert.equal(
+    readback.stageReceiptSha256,
+    createHash("sha256")
+      .update(readFileSync(join(stage, "private-stage-receipt.json")))
+      .digest("hex"),
+  );
+  assert.equal(
+    readback.syftInventory.observedRuntime,
+    readback.syftInventory.expectedRuntime,
+  );
+  for (const field of ["missing", "unexpected", "buildOnlyMisclassified"])
+    assert.deepEqual(readback.syftInventory[field], []);
+  recipient = {
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+    ...readback,
+  };
+}
 mkdirSync(output);
 writeFileSync(join(output, "subject.tgz"), tarball);
 const consumer = join(output, "consumer");
@@ -100,6 +131,7 @@ const evidence = {
   node,
   npm: npmVersion,
   installation,
+  recipient,
   acceptance,
   adverse,
   dependencyRecords: Object.keys(lock.packages).length - 2,

@@ -254,7 +254,28 @@ Historical 3.x native readers and the stock Syft release archive pins remain the
 
 Fresh Snapper builds at each of two fixed Windows roots reproduced their respective raw module, final WASM, glue and embedded crate audit byte for byte.
 Changing the absolute root changed the root Rust code-generation unit and linked code and data sections before wasm-bindgen.
-Use the same canonical Windows build root for independent rebuilds of frozen bytes, and treat any build at a different root as a separate candidate.
+The [build recipe](../../scripts/snapper-wasm-build.json) pins `C:\ProgramData\markdown-quality-wasm-build` as the canonical Windows root and records the admitted module and glue digests.
+The producer creates that root exclusively using the repository's private-directory mechanism and requires the exact pinned output bytes.
+An explicitly experimental build can run in a different fresh root and records its results without authorizing the resulting artifacts.
+The private package stage requires a qualified producer receipt for the exact build recipe and artifacts.
+
+For a qualified Windows run, provide the verified input archive directory and the pinned WASM Syft executable.
+The producer uses the canonical root automatically.
+
+```powershell
+py -B scripts/build-wasm.py --inputs $verifiedInputs --syft-wasm $verifiedWasmSyft
+```
+
+An existing canonical directory causes an exclusive-creation refusal.
+To retry a known good or interrupted run, match the directory to the operator's original invocation and creation observation.
+Verify that the absolute path and its ancestors are regular directories, the directory owner is the build account and its protected ACL names the expected account.
+Move that verified directory to a fresh task-owned evidence location before retrying.
+Retain the command and logs, the applicable build receipt and output bytes, and the original directory path with the handoff.
+If ownership or identity cannot be established, leave the existing directory untouched and resolve custody before another qualified build.
+
+The producer independently walks the locked Cargo target and feature resolution from Snapper's root and compares its source, version and role records with the embedded audit.
+Development edges are excluded, proc-macros and build dependencies enter build scope, and runtime reachability takes precedence for shared crates.
+This accounts for conservative Cargo reachability alongside the separate notice and Rust standard-library evidence.
 
 Split tool metadata lookup from WASM runtime loading so metadata queries, `inspect`, `--help` and non-Markdown paths never load the glue or compiled module eagerly (unlike static `import` in `src/result-construction.js` / `src/wasm-tool.js` paths).
 Also eliminate duplicate `resolveTool()` calls on hot paths (such as the two calls inside `qualifyGitMarkdown` in `src/qualification.js`).
