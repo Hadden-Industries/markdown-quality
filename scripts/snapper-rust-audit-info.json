@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "version": "0.5.4",
+  "lockSha256": "4a90d2e979244eaa6ff88f6e419e0dc6e52af3b0962ad3463d737ec5146136d4",
+  "canonicalWorkDirectory": "C:\\ProgramData\\markdown-quality-audit-linux",
+  "linuxTargetLibrary": {
+    "url": "https://static.rust-lang.org/dist/2026-09-03/rust-std-1.98.1-x86_64-unknown-linux-musl.tar.xz",
+    "sha256": "bd9f35880de21dab0e387e84009c00001ae7836a4ba565cb16823f13f75f325f"
+  },
+  "executables": {
+    "win32-x64": {
+      "file": "rust-audit-info.exe",
+      "buildEvidenceTool": "rustAuditInfo"
+    },
+    "linux-x64": {
+      "file": "rust-audit-info",
+      "target": "x86_64-unknown-linux-musl",
+      "sha256": "0133856a311f673750b9e1fed8be41b201186837dc6717c0bf0c625f9464d122"
+    }
+  }
+}

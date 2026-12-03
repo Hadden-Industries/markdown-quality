@@ -83,6 +83,8 @@ def verify_packed_members(stage, receipt, temporary):
             raise ValueError("Private pack result differs from the admitted staged member set")
         modes[path] = item["mode"]
         declared.append({"path": path, "size": item["size"], "sha256": staged[path]["sha256"]})
+    if set(modes) != set(staged):
+        raise ValueError("Private archive differs from the complete staged member set")
     if len(modes) != archive["entryCount"] or sum(item["size"] for item in declared) != archive["unpackedSize"]:
         raise ValueError("Private archive has inconsistent inventory totals")
 
@@ -132,14 +134,30 @@ def verify_runtime_files(bodies, engine, original, manifest):
     return expected
 
 
+
+QUALIFIED_OUTPUTS = ("module", "glue", "compactRustNotices", "rustAudit",
+                     "syftInventory", "componentRecords")
+
+
+def require_qualified_producer(stage, build, expected_sha256):
+    if stage.get("producerEvidenceSha256") != expected_sha256:
+        raise ValueError("Private stage must bind the supplied authenticated producer evidence")
+    if build.get("qualifiedArtifacts") is not True or build.get("sbomChainPassed") is not True:
+        raise ValueError("Snapper build evidence is not qualified")
+    for role in QUALIFIED_OUTPUTS:
+        item = build.get("files", {}).get(role)
+        if (not isinstance(item, dict) or type(item.get("bytes")) is not int
+                or item["bytes"] <= 0 or not isinstance(item.get("sha256"), str)
+                or len(item["sha256"]) != 64
+                or any(c not in "0123456789abcdef" for c in item["sha256"])):
+            raise ValueError(f"Missing or invalid frozen producer output: {role}")
+
 def verify_recipient(args):
     receipt = read_json(read_bounded(args.pack_directory / "private-stage-receipt.json",
                                     8 * 1024 * 1024, args.pack_receipt_sha256))
-    stage_producer = receipt.get("producerEvidenceSha256")
-    if stage_producer is not None and stage_producer != args.build_evidence_sha256:
-        raise ValueError("Private stage names different producer evidence")
     original = read_json(read_bounded(args.producer_directory / "build-evidence.json",
                                      8 * 1024 * 1024, args.build_evidence_sha256))
+    require_qualified_producer(receipt, original, args.build_evidence_sha256)
     args.output.mkdir()
     with tempfile.TemporaryDirectory(prefix="markdown-quality-recipient-") as directory:
         temporary = Path(directory)
@@ -170,8 +188,20 @@ def verify_recipient(args):
             owned.chmod(0o700)
             return owned
 
-        extractor_sha256 = original["tools"]["rustAuditInfo"]
-        extractor = verifier(args.rust_audit_info, "rust-audit-info" + (".exe" if os.name == "nt" else ""),
+        if host == "win32-x64":
+            extractor_file = "rust-audit-info.exe"
+            extractor_sha256 = original["tools"]["rustAuditInfo"]
+        else:
+            extractor_pin = read_json(
+                (ROOT / "scripts/snapper-rust-audit-info.json").read_bytes()
+            )["executables"][host]
+            if extractor_pin["target"] != "x86_64-unknown-linux-musl":
+                raise ValueError("Unexpected Linux Rust extractor target")
+            extractor_file = extractor_pin["file"]
+            if extractor_file != "rust-audit-info":
+                raise ValueError("Unexpected Linux Rust extractor filename")
+            extractor_sha256 = extractor_pin["sha256"]
+        extractor = verifier(args.rust_audit_info, extractor_file,
                              extractor_sha256)
         scanner = verifier(args.syft_wasm, pin["file"], pin["sha256"])
         executable = temporary / "snapper_bg.wasm"

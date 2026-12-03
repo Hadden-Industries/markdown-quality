@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join, relative } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 const [proof, installedRoot] = process.argv
   .slice(2)
   .map((path) => realpathSync(path));
@@ -100,6 +100,7 @@ function assertUnwritten(
   assert.deepEqual(report.writtenPaths, []);
   assert.deepEqual(readFileSync(file), sample);
   outcomes.push({ name, code, operation, report });
+  return report;
 }
 
 try {
@@ -132,6 +133,17 @@ try {
   const wrongExport = fixture("wrong-export-data");
   mutateManifest(wrongExport, (engine) => engine.exports.pop());
   assertUnwritten("wrong-export-allowlist", wrongExport, "TOOL_IDENTITY");
+  const topVersion = fixture("wrong-top-level-version");
+  const metadataFile = join(topVersion, "assets", "tool-manifest.json");
+  const metadata = JSON.parse(readFileSync(metadataFile, "utf8"));
+  metadata.snapperVersion = "0.0.0";
+  writeFileSync(metadataFile, JSON.stringify(metadata) + "\n");
+  const versionReport = assertUnwritten(
+    "wrong-top-level-version",
+    topVersion,
+    "TOOL_VERSION",
+  );
+  assert.equal(versionReport.tools.snapper, metadata.engine.version);
   const wrongVersion = fixture("wrong-version");
   mutateManifest(wrongVersion, (engine) => {
     engine.version = "0.0.0";
@@ -305,10 +317,21 @@ try {
   assert.deepEqual(trapped.retry.writtenPaths, ["retry.md"]);
   assert.deepEqual(readFileSync(join(trapRoot, "large.md")), large);
   assert.equal(readFileSync(join(trapRoot, "retry.md"), "utf8"), cleanSample);
+  const retirement = JSON.parse(
+    execute(
+      [
+        fileURLToPath(new URL("./wasm-retirement.mjs", import.meta.url)),
+        installed,
+      ],
+      0,
+    ),
+  );
+  assert.equal(retirement.refusedAfterRuntimeError, true);
   const evidence = {
     node: process.version,
     outcomes,
     slowPreparation,
+    retirement,
     trapped,
     observedTrap,
     emptyResult,
