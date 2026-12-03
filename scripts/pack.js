@@ -433,7 +433,7 @@ export function packRelease(
   const stage = mkdtempSync(
     join(realpathSync(tmpdir()), "markdown-quality-pack-"),
   );
-  let generation, rotationState;
+  let generation;
   try {
     const core = join(stage, "core");
     const { sourceIdentity, metadata: stagedMetadata } = stageCore(root, core);
@@ -457,7 +457,8 @@ export function packRelease(
         throw new Error(
           "Qualification cache requires a real staging namespace",
         );
-      rotationState = pending;
+      // A refused recovery must not produce another staging generation.
+      cacheOperation(output, "recover");
     }
     generation = mkdtempSync(join(workspace, ".markdown-quality-release-"));
     const response = JSON.parse(
@@ -602,8 +603,6 @@ export function packRelease(
     if (
       generation &&
       lstatSync(generation, { throwIfNoEntry: false }) &&
-      (!rotationState ||
-        !lstatSync(rotationState, { throwIfNoEntry: false })) &&
       realpathSync(generation) === generation
     )
       rmSync(generation, { recursive: true, force: true });

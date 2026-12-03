@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import stat
 import sys
 import tempfile
@@ -115,7 +116,10 @@ def exists(path):
 
 
 def identity(path):
-    info = path.lstat()
+    return file_identity(path.lstat())
+
+
+def file_identity(info):
     return [str(info.st_dev), str(info.st_ino)]
 
 
@@ -129,7 +133,7 @@ def write_intent(record, workspace, state):
     prepared.rename(state)
 
 
-def finish_reserved(record, output, workspace):
+def recover_reserved_legacy(record, output, workspace):
     if (record.keys() != {"schemaVersion", "output", "generation", "proposed", "destination", "members"}
             or record["output"] != output.name
             or not re.fullmatch(r"\.markdown-quality-release-[A-Za-z0-9_-]+", record["generation"])):
@@ -148,55 +152,251 @@ def finish_reserved(record, output, workspace):
             (exists(generation) and (not real_directory(generation)
                 or not {path.name for path in generation.iterdir()} <= proposed.keys()))):
         raise ValueError("Unexpected reserved qualification cache files")
-
-    def inspect(name):
-        source, target = generation / name, output / name
-        source_exists, target_exists = exists(source), exists(target)
-        if not source_exists and not target_exists:
-            raise ValueError(f"Missing reserved qualification cache member: {name}")
-        links = int(source_exists) + int(target_exists)
-        for path, present in [(source, source_exists), (target, target_exists)]:
-            if present and (identity(path) != members[name] or file_hash(path, 20_000_000, links) != proposed[name]):
-                raise ValueError(f"Unowned reserved qualification cache member: {name}")
-        return source, target, source_exists, target_exists
-
-    # Validate all existing files before making any change. An observed unknown
-    # file blocks delivery without replacing or removing any destination member.
+    published = exists(output / "release-manifest.json")
     for name in proposed:
-        inspect(name)
-    order = sorted(name for name in proposed if name != "release-manifest.json") + ["release-manifest.json"]
-    for name in order:
+        _, present = bound_member(generation / name, output / name, members[name], proposed[name])
+        if published and not present:
+            raise ValueError("A legacy manifest has missing delivered files")
+    for name in proposed:
         destination()
-        source, target, source_exists, target_exists = inspect(name)
-        if not source_exists:
-            continue
-        if not target_exists:
-            if os.name == "nt":
-                source.rename(target)  # Windows refuses to replace an occupied target.
-                continue
-            os.link(source, target)   # POSIX rename can replace a file; link is exclusive.
-        source.unlink()
+        source, target = generation / name, output / name
+        if published:
+            transfer_member(source, target, members[name], proposed[name])
+        else:
+            # Leave a complete old, unpublished proposal in its staging scope.
+            # A fresh transaction will copy the new members with local access.
+            transfer_member(target, source, members[name], proposed[name])
+    if published:
+        names_and_hashes(output, proposed)
+        if exists(generation):
+            generation.rmdir()
+    else:
+        names_and_hashes(generation, proposed)
+        if any(output.iterdir()):
+            raise ValueError("Unknown members in a rolled-back reservation")
+
+
+def read_record(path):
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 16_384:
+        raise ValueError(f"Unowned qualification cache record: {path.name}")
+    with path.open("rb") as reader:
+        if not os.path.samestat(info, os.fstat(reader.fileno())):
+            raise ValueError(f"Qualification cache record was replaced: {path.name}")
+        return reader.read(16_385)
+
+
+def durable_record(path, value):
+    with path.open("x", encoding="utf-8", newline="\n") as writer:
+        json.dump(value, writer, indent=2)
+        writer.write("\n")
+        writer.flush()
+        os.fsync(writer.fileno())
+
+
+def progress_update(workspace, path, value):
+    pending = Path(tempfile.mkdtemp(prefix="progress-", dir=workspace))
+    temporary = pending / "progress.json"
+    durable_record(temporary, value)
+    temporary.replace(path)  # Only the lease holder updates its own progress record.
+    pending.rmdir()
+
+
+def bound_history(output, history, digest):
+    if (not isinstance(history, str)
+            or not re.fullmatch(r"\.markdown-quality-retained-[A-Za-z0-9_-]+/[a-f0-9]{40}\.zip", history)
+            or not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest)):
+        raise ValueError("Invalid retained qualification cache identity")
+    archive = output.parent / history
+    if not real_directory(archive.parent) or file_hash(archive, 65_000_000) != digest:
+        raise ValueError("Retained qualification cache archive differs from the rotation record")
+
+
+def bound_member(source, target, recorded, digest):
+    has_source, has_target = exists(source), exists(target)
+    links = int(has_source) + int(has_target)
+    if not links:
+        raise ValueError(f"Missing transaction member: {target.name}")
+    for path, present in [(source, has_source), (target, has_target)]:
+        if present and (identity(path) != recorded or file_hash(path, 20_000_000, links) != digest):
+            raise ValueError(f"Unowned transaction member: {path.name}")
+    return has_source, has_target
+
+
+def transfer_member(source, target, recorded, digest, before_transfer=None):
+    has_source, has_target = bound_member(source, target, recorded, digest)
+    if not has_source:
+        return
+    if not has_target:
+        if before_transfer:
+            before_transfer()
+        if os.name == "nt":
+            source.rename(target)  # Windows rename is exclusive for files.
+            return
+        os.link(source, target)  # POSIX rename can overwrite an unrelated file.
+    source.unlink()
+
+
+def recreate_copy(source, target, recorded, digest):
+    with source.open("rb") as reader:
+        content = reader.read(20_000_001)
+    if len(content) > 20_000_000 or hashlib.sha256(content).hexdigest() != digest:
+        raise ValueError(f"Proposal member differs: {source.name}")
+    initial = target.lstat()
+    if (not stat.S_ISREG(initial.st_mode) or initial.st_nlink != 1
+            or file_identity(initial) != recorded):
+        raise ValueError(f"Unowned staging copy: {target.name}")
+    with target.open("r+b") as writer:
+        if not os.path.samestat(initial, os.fstat(writer.fileno())):
+            raise ValueError(f"Staging copy was replaced: {target.name}")
+        writer.seek(0)
+        writer.truncate()
+        writer.write(content)
+        writer.flush()
+        os.fsync(writer.fileno())
+
+
+def finish_delivery(record, body, output, workspace, state):
+    if (record.keys() != {"schemaVersion", "output", "destination", "token", "proposed", "previous",
+                          "previousMembers", "history", "historySha256"}
+            or record["output"] != output.name or not re.fullmatch("[a-f0-9]{32}", record["token"])):
+        raise ValueError("Unowned in-place qualification cache intent")
+    after = member_map(record["proposed"])
+    before = member_map(record["previous"]) if record["previous"] is not None else {}
+    old_ids = record["previousMembers"]
+    if old_ids.keys() != before.keys():
+        raise ValueError("Incomplete prior qualification cache identities")
+    if before:
+        bound_history(output, record["history"], record["historySha256"])
+    elif record["history"] is not None or record["historySha256"] is not None:
+        raise ValueError("A vacant reservation has no prior cache archive")
+    progress_path = state / "progress.json"
+    progress = json.loads(read_record(progress_path))
+    if (progress.keys() != {"intentSha256", "parked", "members"}
+            or progress["intentSha256"] != hashlib.sha256(body).hexdigest()
+            or type(progress["parked"]) is not bool
+            or not isinstance(progress["members"], dict)
+            or not progress["members"].keys() <= after.keys()):
+        raise ValueError("Unowned qualification cache progress")
+    original, proposal = state / "original", state / "proposal"
+    manifest = "release-manifest.json"
+
+    def destination():
+        if not real_directory(output) or identity(output) != record["destination"]:
+            raise ValueError("Reserved qualification directory identity changed")
+
     destination()
-    names_and_hashes(output, proposed)
-    if exists(generation):
-        generation.rmdir()
+    if not progress["parked"]:
+        if (progress["members"] or not real_directory(original)
+                or not {path.name for path in output.iterdir()} <= before.keys()
+                or not {path.name for path in original.iterdir()} <= before.keys()):
+            raise ValueError("Unexpected reserved qualification cache files before parking")
+        names_and_hashes(proposal, after)
+        for name, digest in before.items():
+            bound_member(output / name, original / name, old_ids[name], digest)
+        for name in sorted(before, key=lambda member: member != manifest):
+            destination()
+            transfer_member(output / name, original / name, old_ids[name], before[name])
+        progress["parked"] = True
+        progress_update(workspace, progress_path, progress)
+
+    members = progress["members"]
+    temporary_names = {name: f".qualification-{record['token']}-{index}.tmp"
+                       for index, name in enumerate(sorted(after))}
+    if not {path.name for path in output.iterdir()} <= after.keys() | set(temporary_names.values()):
+        raise ValueError("Unexpected reserved qualification cache files")
+    manifest_path = output / manifest
+    if exists(manifest_path):
+        if manifest not in members or not after.keys() <= {path.name for path in output.iterdir()}:
+            raise ValueError("Unowned or incomplete qualification release manifest")
+    else:
+        names_and_hashes(proposal, after)
+        names_and_hashes(original, before)
+    def precommit():
+        # Read back the entire non-manifest tree immediately before the
+        # commit marker. The lease serializes cooperating producers.
+        for name in after.keys() - {manifest}:
+            if identity(output / name) != members[name] or file_hash(output / name, 20_000_000) != after[name]:
+                raise ValueError(f"Reserved qualification member changed before commit: {name}")
+        destination()
+        expected = (after.keys() - {manifest}) | {temporary_names[manifest]}
+        if {path.name for path in output.iterdir()} != expected:
+            raise ValueError("Unexpected reserved qualification cache files before publishing the manifest")
+
+    for name in sorted(name for name in after if name != manifest) + [manifest]:
+        destination()
+        temporary, target = output / temporary_names[name], output / name
+        if name not in members:
+            if exists(target):
+                raise ValueError(f"Unowned reserved qualification cache member: {name}")
+            if not exists(temporary):
+                with temporary.open("xb"):
+                    pass
+            # This nonce-bound slot is empty until its ID is durable. A copy
+            # interrupted after that point can be recreated only on that inode.
+            file_hash(temporary, 0)
+            members[name] = identity(temporary)
+            progress_update(workspace, progress_path, progress)
+        if not exists(target):
+            if not exists(temporary) or identity(temporary) != members[name]:
+                raise ValueError(f"Unowned staging copy: {name}")
+            if file_hash(temporary, 20_000_000) != after[name]:
+                recreate_copy(proposal / name, temporary, members[name], after[name])
+        transfer_member(temporary, target, members[name], after[name], precommit if name == manifest else None)
+
+    destination()
+    names_and_hashes(output, after)
+    if exists(proposal):
+        remove_verified_generation(proposal, after)
+    if exists(original):
+        remove_verified_generation(original, before)
+
+
+def start_delivery(record, output, generation, workspace, state):
+    before = record.get("previous")
+    if before:
+        names_and_hashes(output, before)
+        bound_history(output, record["history"], record["historySha256"])
+    elif not real_directory(output) or any(output.iterdir()):
+        raise ValueError("Qualification cache publication lost its vacant destination")
+    after = member_map(record["proposed"])
+    names_and_hashes(generation, after)
+    intent = {"schemaVersion": 3, "output": output.name, "destination": identity(output),
+              "token": secrets.token_hex(16), "proposed": after, "previous": before,
+              "previousMembers": {name: identity(output / name) for name in before or {}},
+              "history": record.get("history"), "historySha256": record.get("historySha256")}
+    pending = Path(tempfile.mkdtemp(prefix="delivery-", dir=workspace))
+    durable_record(pending / "intent.json", intent)
+    durable_record(pending / "progress.json", {
+        "intentSha256": file_hash(pending / "intent.json", 16_384), "parked": False, "members": {},
+    })
+    (pending / "original").mkdir()
+    # Once claimed, the proposal is no longer an ordinary packer's scratch.
+    # Refused retries can clean their own new scratch without touching it.
+    generation.rename(pending / "proposal")
+    pending.rename(state)
 
 
 def recover(output, workspace, state):
     if not exists(state):
         return
-    if not real_directory(state) or not {member.name for member in state.iterdir()} <= {"intent.json", "original"}:
+    if not real_directory(state):
         raise ValueError("Unowned qualification cache rotation directory")
     intent = state / "intent.json"
     original = state / "original"
-    body = intent.read_bytes() if real_directory(state) and intent.is_file() and not intent.is_symlink() and intent.stat().st_size <= 16_384 else None
-    if body is None:
-        raise ValueError("Missing qualification cache rotation intent")
+    body = read_record(intent)
     record = json.loads(body)
-    if record.get("schemaVersion") == 2:
+    files = {member.name for member in state.iterdir()}
+    if record.get("schemaVersion") == 3:
+        if not files <= {"intent.json", "progress.json", "original", "proposal"}:
+            raise ValueError("Unowned in-place qualification cache directory")
+        finish_delivery(record, body, output, workspace, state)
+    elif not files <= {"intent.json", "original"}:
+        raise ValueError("Unowned qualification cache rotation directory")
+    elif record.get("schemaVersion") == 2:
         if exists(original):
             raise ValueError("Unexpected parked files in a reserved cache delivery")
-        finish_reserved(record, output, workspace)
+        recover_reserved_legacy(record, output, workspace)
     else:
         before, after, generation = bound_intent(record, output, workspace)
         if not exists(output):
@@ -223,6 +423,8 @@ def recover(output, workspace, state):
     settled = settled_root / "rotation"
     state.rename(settled)
     (settled / "intent.json").unlink()
+    if record.get("schemaVersion") == 3:
+        (settled / "progress.json").unlink()
     settled.rmdir()
     settled_root.rmdir()
 
@@ -246,25 +448,17 @@ def run(mode, target):
                 raise ValueError("Invalid qualification cache publication")
             generation = workspace / record["generation"]
             names_and_hashes(generation, member_map(record["proposed"]))
-            if exists(output):
-                if not real_directory(output) or any(output.iterdir()):
-                    raise ValueError("Qualification cache publication lost its vacant destination")
-                write_intent({**record, "schemaVersion": 2, "output": output.name,
-                              "destination": identity(output),
-                              "members": {name: identity(generation / name) for name in record["proposed"]}},
-                             workspace, state)
-                recover(output, workspace, state)
-            else:
-                generation.rename(output)
+            if not exists(output):
+                output.mkdir()
+            start_delivery(record, output, generation, workspace, state)
+            recover(output, workspace, state)
             return
         if mode != "rotate":
             raise ValueError("Unknown qualification cache operation")
         before, after, generation = bound_intent(record, output, workspace)
         names_and_hashes(output, before)
         names_and_hashes(generation, after)
-        write_intent(record, workspace, state)
-        output.rename(state / "original")
-        generation.rename(output)
+        start_delivery(record, output, generation, workspace, state)
         recover(output, workspace, state)
 
 
