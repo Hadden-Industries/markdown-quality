@@ -14,11 +14,11 @@ After public qualification and a proven restore, deprecate the reviewed versions
 The [retirement procedure](#retiring-the-two-npm-packages) permits deprecation of the companion versions and prohibits unpublishing any core or companion version.
 
 The owner selected the single-package direction and Ubuntu 26.04 for all new Linux testing.
+Update the reference Node runtime from `26.13.1` to `26.14.0` before freezing the native control or qualifying any production WASM slice (`SLICE-000`), while leaving historical `26.13.1` prototype records verbatim.
 Hardware-accelerated Linux speedups are a release hypothesis.
 The historical Linux experiment used software emulation.
 The [owner decision tree](#owner-decision-tree) records the confirmed performance gate, thread model and registry retention policy.
-This document authorizes planning.
-Before implementation, freeze the accepted version of the plan against the actual candidate, establish ownership and record the applicable HISEW route.
+This document authorizes execution against the pinned baselines, interface contracts and acceptance criteria specified below; record branch ownership, sign-offs and applicable HISEW route records at gate activation.
 Proposed R2 covers the runtime and breaking public contracts, with independent correctness, resource and platform verification.
 Proposed R3 covers changes to release trust, restore authority and custody of the public release history.
 Use the release owner and existing security, rights and provenance reviewers at the applicable boundaries.
@@ -45,9 +45,8 @@ Prettier, the GFM linter, Unicode repair, accessibility, links, filesystem safeg
 Keep public commands such as `check`, `format`, `normalize` and `inspect`, both CLI entry points, the public SDK and the Node-only export conditions.
 Preserve the current support commitment for the first WASM release, including admission on supported hosts and the existing diagnostic on unsupported hosts.
 Additional operating systems, architectures and browser support require their own qualification.
-ESM bundlers can eliminate unused JavaScript when the import structure permits it.
-The npm download contains every shipped file.
-Avoid global `sideEffects: false` claims unless proven for every affected entry point.
+Tree-shaking and bundler dead-code elimination are explicitly out of scope for `4.0.0`.
+The npm download contains every shipped file, and `package.json` must not claim global `sideEffects: false` unless proven across every public entry point in a dedicated follow-up.
 [Core manifest](../../package.json) · [Native resolver](../../src/native-tool.js) · [Public SDK](../../src/quality.js) · [Support policy](../support-and-release.md)
 
 | Published 3.0.4 member | Unpacked bytes | SHA-512 SRI of the published tarball                                                              |
@@ -65,7 +64,7 @@ The platform packages also carry rights, notices and build evidence.
 
 Keep Snapper `v0.11.9`, commit `407c2beb04607f6ccb421e6f6418dcc00e4c1e94`, for the backend comparison.
 Its upstream WASM interface exposes `formatText`, `formatRange`, `detectFormat` and `version`.
-The native check diagnostics are available in Rust and require a WASM export.
+The native check diagnostics and output-budget checks are available in Rust and require a reviewed WASM export patch for production.
 At planning time `v0.11.10` was the latest upstream release.
 The repository's separate next-build candidate records a false-clean sentence-boundary case in that release, and the upstream fix merged after the release.
 Keep the upgrade and any behavioural changes separately attributable.
@@ -74,22 +73,21 @@ Keep a small, reviewed source patch bound to the exact upstream commit until a r
 
 The prototype used Rust `1.98.1`, its `wasm32-unknown-unknown` standard library and `wasm-bindgen-cli 0.2.126`, matching the pinned `wasm-bindgen` crate.
 The upstream `Cargo.toml` and `Cargo.lock` SHA-256 values are `58f9c619a86a9b8f1bb776c4c3022e393a5c596260cf44c5b40272833ec400ff` and `ae679d5bed2cf65a72e422448bb7de70f9893ae4755f1d87ee38b3c27cfeb85d`.
-Build with the single `wasm` feature from the patched source and generate ESM glue using the web target.
-Node loads verified local bytes through `initSync`.
+Build with `cargo-auditable` (`0.7.7` per `scripts/release-sbom-tools.json`) using the single `wasm` feature from the patched source so `rust-audit-info` (`0.5.4`) and `syft` (`v1.54.1`) can inspect embedded crate metadata, and generate ESM glue using the web target.
+Node loads verified local bytes through `initSync` after host verification rather than static import or `fetch`.
 The web target describes the generated binding format.
 The supported host for Markdown Quality remains Node.
 
 ```sh
-cargo build --locked --release --no-default-features --features wasm --lib --target wasm32-unknown-unknown
+cargo auditable build --locked --release --no-default-features --features wasm --lib --target wasm32-unknown-unknown
 wasm-bindgen --target web --out-dir <staged-core>/assets/wasm --out-name snapper --no-typescript target/wasm32-unknown-unknown/release/snapper_fmt.wasm
 ```
 
-The experimental `checkText(input, config, longThreshold)` calls the pinned `build_splitter`, `format_text_with_splitter`, `check::resolve_long_threshold` and `check::collect_diagnostics`.
-It returns `wouldReformat` from the byte comparison and the ordered `{kind, line, excerpt}` diagnostics from the original input.
-Reuse these routines for production.
-The native preset selects Markdown, unlimited line width (`0`), and clause breaks off.
-The raw stdin checker uses the default long threshold of 120, and the historical grouped checker suppresses long advisories using 2,097,153.
-Keep the existing public mapping that filters `long` and preserves `fused` and `wrap`, literal exclusions and the independent list-item rechecks.
+The experimental `checkText(input, config, longThreshold)` passed a `u32` threshold (truncating large safe-integer limits), returned values via `serde_wasm_bindgen::to_value` without an in-Rust byte ceiling and skipped `config.set_clause_breaks(false)`.
+Production must extend the patch so both `checkText` (using explicit `Option<f64>` or explicit `suppressLong` handling and deterministic serialized output counting) and a bounded formatting entry point (checking output UTF-8 bytes before returning a JS string) enforce caller budgets inside Rust prior to JS allocation.
+Reuse the pinned `build_splitter`, `format_text_with_splitter` and `check::collect_diagnostics` routines.
+The native preset selects Markdown, unlimited line width (`0`), and clause breaks explicitly off (`false`).
+All WASM `check` calls use the same prose-diagnostic normalization path (no `120` raw fallback or `2,097,153` CLI-threshold artifact), filtering `long`, preserving `fused` and `wrap`, enforcing physical trailing-newline-safe line counts (`text === "" ? 0 : text.split("\n").length - Number(text.endsWith("\n"))`), preserving literal exclusions and running independent list-item rechecks.
 Test Markdown with nested containers, intraword underscores, slash pairs, Unicode, escaped punctuation and code comments, including the feature differences when the WASM build omits native CLI, Rayon, neural, Pandoc and tree-sitter features.
 [Sentence policy](../../src/native-policy.js) · [Prose diagnostics](../../src/prose-diagnostics.js) · [Pinned native check modes](https://github.com/TurtleTech-ehf/snapper/blob/407c2beb04607f6ccb421e6f6418dcc00e4c1e94/src/main.rs)
 
@@ -117,6 +115,8 @@ Those were 25 targeted fixtures and the 47 Markdown documents under `docs/` at t
 A separate 256,518-byte input also matched.
 All 57 Windows logical-document and batch SDK comparisons matched the fields inspected by the harness after excluding package version, including format candidate hashes, statuses and exits.
 The two Windows backends both returned exit 2 and `NATIVE_FAILURE` in the one-millisecond timeout and 16-byte output-limit probes.
+However, that 1 ms timeout probe ran against the 44-byte `fused.md` fixture with cold engine initialization, so it only demonstrated pre-call or post-return budget failure and did not prove interruption of a stuck mid-flight WASM call or full byte-budget enforcement inside Rust prior to JS allocation.
+On Windows, the prototype's measured wall time also reflects differences between the WASM path and the `three-oh-five` native baseline: the baseline runs `src/execution-worker.js` with `stdinNativeChecks: true` (skipping `precheck()` in `src/operation.js`) and invokes `whoami.exe` plus `icacls.exe` for private temporary-directory hardening (`src/private-directory.js`), whereas WASM eliminated the Snapper subprocess and its per-check staging overhead.
 A timed-out Windows write preserved input bytes and a retry produced the expected result.
 An offline-capable Windows consumer installed the tarball with lifecycle scripts disabled, performed `format --write`, and checked the result clean.
 
@@ -155,29 +155,58 @@ Read the recorded individual outcomes for the historical claim.
 The production differential runner must fail on missing, extra or changed fields, incomplete coverage, unexpected exits, exceeded limits and changed bytes.
 Checkpoint each workload and each platform during execution so an interrupted run retains its completed observations without passing its remaining obligations.
 
+## Updating the reference Node runtime from 26.13.1 to 26.14.0
+
+Update the repository's reference Node runtime pin from `26.13.1` to `26.14.0` in a standalone preparatory commit (`SLICE-000`) before freezing the `3.0.4` native baseline or starting any WASM runtime slice.
+This separates runtime-pin drift from WASM behavioural changes and aligns every local, hosted CI, container and consumer test lane on the active Node `26.14.0` toolchain.
+Preserve `26.13.1` verbatim in historical prototype records, signed `3.0.3`/`3.0.4` historical notes and the March–December prototype zip manifests so archived evidence remains attributable to its original runtime.
+
+1. **Update the canonical source of truth.**
+   Edit [the Node support manifest](../../assets/node-support.json) so `"reference"` changes from `"26.13.1"` to `"26.14.0"`, keeping `"floor": "22.13.0"`, `"compatibility": ["22.23.4", "24.22.2"]`, `"producerNpm": "12.2.3"` and `"consumerNpm": "11.21.2"` unchanged unless the release owner separately schedules another toolchain bump.
+
+2. **Regenerate all generated Node projections from the manifest owner.**
+   Run `npm run sync:node` (implemented in [the Node projection script](../../scripts/project-node-support.js)) rather than hand-editing generated targets.
+   Verify the diff across `.node-version`, `.github/bootstrap-node.json`, [the Node compatibility guide](../../docs/node-runtime-compatibility.md), and every workflow `node-version:` literal scalar (such as `publish.yml` and `promote-release.yml`, alongside matrix expressions driven by `scripts/node-matrix.js`).
+   Also inspect [the implementation status ledger](../../docs/implementation-status.md), `package.json`, `.github/bootstrap-node.json`, and non-projected references to confirm no live operational documentation still names `26.13.1` as current while historical notes keep `26.13.1`.
+
+3. **Run the full Node policy and workflow test suite.**
+   Verify parity via `npm run check:node` (which validates [the CI Node policy](../../scripts/ci-node-policy.js) and projected files), `npm run check:ci`, `npm run check:source`, `npm run check:full`, and the dedicated suites covering `test/node-support.test.js`, `test/node-projections.test.js`, and `test/workflows.test.js`.
+   Confirm local `node --version` reports `v26.14.0` before recording the updated native control baseline.
+
+```sh
+npm run sync:node
+npm run check:node
+npm run check:ci
+npm run check:source
+npm run check:full
+```
+
+[Node support manifest](../../assets/node-support.json) · [Node projection script](../../scripts/project-node-support.js) · [Node matrix builder](../../scripts/node-matrix.js) · [CI Node policy](../../scripts/ci-node-policy.js)
+
 ## Production design and compatibility
 
 ### D1 · Public surface and migration
 
-Use ESM, the existing npm name and a major release because the execution-profile and producer-evidence contracts name separate native archives, and `nativeThreads` exposes real scheduling behaviour.
-The source Node policy has a floor of `22.13.0`, compatibility pins `22.23.4` and `24.22.2`, and reference `26.13.1`, with producer npm `12.2.3` and transported consumer npm `11.21.2`.
+Use ESM, the existing npm name and a major release because the execution-profile and producer-evidence contracts name separate native archives, `nativeThreads` exposes real scheduling behaviour, and configuration, execution, result and CLI flags change breakingly.
+After `SLICE-000` updates the runtime policy, the source Node matrix has a floor of `22.13.0`, compatibility pins `22.23.4` and `24.22.2`, and reference `26.14.0`, with producer npm `12.2.3` and transported consumer npm `11.21.2`.
 Re-read [the policy](../../assets/node-support.json) at implementation and freeze its resolved matrix.
 The initial deployment covers the current Windows x64 and glibc Linux x64 support line.
 Use Ubuntu 26.04 for every new Linux proof and assert release and architecture inside the environment actually executing the tests.
 Identify the baseline's supported glibc 2.39-or-later range and Windows x64 runtimes in the compatibility guide.
 Distinguish Node's own host requirements from the retired executable's glibc symbols and Visual C++ dependencies.
 Qualify any broader support claim separately.
-Document a tree-shaking claim only after an ESM consumer bundle proves that a pure SDK import can omit unrelated engine assets and CLI effects.
+Tree-shaking and bundler dead-code elimination remain explicitly out of scope for `4.0.0`; do not publish `sideEffects: false` claims unless a dedicated follow-up bundle proof establishes safety across every public entry point.
 
 Preserve deterministic layout, meaningful literal bytes, independent GFM and prose findings, links, NFC behaviour, complete attribution, exit 0/1/2, effective policy origins and guarded writes across normal inputs.
 Preserve diagnostics from a stable precheck, second-pass convergence and the exact-input fast path.
-Retain `tools.snapper` with the verified upstream version and `source: "snapper"` for its findings.
-Put backend, module, glue and source/build identities in the appropriate versioned provenance, with explicit field migrations where the public contract changes.
-Result comparison must retain its historical schema readers and interpretation of old reports.
+Retain `tools.snapper` with the verified upstream version (`0.11.9`) and `source: "snapper"` for its findings, preserving `effectiveIdentityPrefix` and `authored-gfm@2` compatibility rules.
+Add explicit top-level `engine` provenance (backend, target, WASM digest, glue digest, upstream commit, patch digest and build metadata) in the versioned result and execution contracts.
+Result comparison must retain its historical schema readers (supporting v1–v5 baseline results and v4+ WASM results) and interpretation of old reports.
 
-The 3.0.4 contracts are configuration 3, effective configuration 3, result 5, execution 2 and comparison 3.
-Version each contract whose meaning or required shape changes.
-Regenerate the four affected analyzer-limit projections and all affected standalone public schemas from their owners, including the execution profile and qualified producer tuple.
+Bump the public contract schema versions cleanly across all breaking shapes: `configuration` (`3` -> `4`), `effective-configuration` (`3` -> `4`), `result` (`5` -> `6`), and `execution` (`2` -> `3`), while keeping `comparison` (`3`) backwards-compatible or explicitly bumped only if comparison output adds required fields.
+Regenerate all four analyzer-limit projections and every standalone public schema from their owners (`scripts/generate-schemas.js`), including the execution profile and qualified producer tuple.
+Remove `--native-archive-sha256` from [the CLI admission boundary](../../src/cli-admission.js) and Git qualification inputs, returning actionable migration errors when legacy native flags or native config keys appear.
+Keep the public `OperationError` diagnostic code contract stable across backends (`MISSING_TOOL`, `TOOL_IDENTITY`, `TOOL_VERSION`, `UNSUPPORTED_PLATFORM`, `NATIVE_FAILURE`, `NATIVE_REPORT`) and retire `NATIVE_STAGING` and `NATIVE_CLEANUP` from the active runtime path once subprocess Snapper staging is removed.
 Exercise `validateQualityResult` and `compareCheckReports` as consumers, including missing members, stale native tuples and mixed-version reports.
 Give a 3.x user a migration table and one working example for repository config, SDK options, CLI, trusted execution profiles and programmatic Git qualification.
 Use explicit versioned readers for historical evidence and explicit migration guidance for obsolete current input.
@@ -186,40 +215,41 @@ Keep the empty zero-config path working.
 
 ### D2 · Build, trust and distribution rights
 
-Extend the existing controlled producer to build the single `wasm32-unknown-unknown` module and matching ESM glue once from locked source, the reviewed binding patch, pinned Rust/standard library and the matching verified wasm-bindgen binary.
-Use the locked WASM-only Cargo feature graph.
+Extend the existing controlled producer to build the single `wasm32-unknown-unknown` module with `cargo auditable build` (`cargo-auditable 0.7.7`) and matching ESM glue once from locked source, the reviewed binding patch, pinned Rust/standard library and the matching verified wasm-bindgen binary (`0.2.126`).
+Use the locked WASM-only Cargo feature graph and prove the four-link SBOM extraction chain (`cargo-auditable 0.7.7` -> `wasm-bindgen 0.2.126` -> `rust-audit-info 0.5.4` -> `syft v1.54.1`) in `SLICE-001` before advancing to production integration.
 Record the patch, source commit, Cargo manifest/lock, tool checksums, target, linker/profile, imports, exports, memory declarations, generated glue, module and final packed files by digest.
 An independent cold build checks reproducibility or resolves explained toolchain-dependent differences before the accepted bytes are frozen.
 Consume the identical frozen artifacts in all runtime lanes.
 Installation must work with `--ignore-scripts --omit=optional` and ordinary offline lock replay.
 A publisher stage receives trusted artifacts without building or fetching a formatter during install or runtime.
 
-Reconcile the actual WASM module, generated bindings, Rust runtime, embedded data and shipped notices against the build graph, source JS SBOM, distribution SBOM and independently extracted recipient inventory.
-Distinguish build-only components from shipped material.
+Reconcile the actual WASM module, generated bindings, Rust runtime, embedded data and shipped notices against the build graph, source JS SBOM, distribution SBOM and independently extracted recipient inventory via updated [distribution inventory](../../scripts/distribution-sbom.js) and [distribution SBOM verifier](../../scripts/qualify-distribution-sbom.js) rules for a hybrid JS + WASM single core.
+Distinguish build-only components from shipped material, and keep concise recipient notices inside the npm core tarball (`LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md`, Snapper's MIT notice and compact third-party Rust summaries) while storing full archival HTML/JSON build telemetry (such as `COPYRIGHT-library.html`, which alone adds ~1.51 MiB unpacked, and full Cargo/Syft SBOM JSON outputs) in GitHub release assets and evidence bundles.
 Verify the actual licence and source-delivery obligations of each shipped component and retain their original notices and corresponding source, patch and build inputs.
 The repository remains AGPL-3.0-only and Snapper's original MIT notice accompanies the shipped work.
-The legacy native rights supplement, including its MPL source archive, belongs to its frozen native component set.
+The legacy native rights supplement, including its `MPL-SOURCE.tar.xz` source archive, belongs to its frozen native component set.
 Determine the new distribution's obligations from its actual graph and bytes.
 A copied legacy SBOM, the prototype's MIT notice alone or `cargo metadata` alone cannot establish that coverage.
 Get independent rights/security disposition for the new build and recheck current official compiler/bindgen releases and advisories at adoption.
 Lock and scope any tool upgrade separately from the port so its effect can be measured.
 [Existing build and rights process](../native-builds.md) · [Security and retention policy](../../SECURITY.md) · [Distribution SBOM verifier](../../scripts/qualify-distribution-sbom.js)
 
-Load the module and glue from the installed core with fixed package-owned paths and a trusted manifest.
-Validate the exact bytes that are executed, expected upstream version and allowed imports/exports against that manifest.
-Treat symlinks, mismatched digest, substituted glue, ABI/version mismatch, initialization errors and WASM traps as actionable operational failures.
-Reject unapproved WASI, filesystem, network and host callbacks at the import boundary.
-Explicitly pass verified local bytes or a verified compiled module to the loader.
+Split tool metadata lookup from WASM runtime loading so metadata queries, `inspect`, `--help` and non-Markdown paths never load the glue or compiled module eagerly (unlike static `import` in `src/result-construction.js` / `src/wasm-tool.js` paths).
+Also eliminate duplicate `resolveTool()` calls on hot paths (such as the two calls inside `qualifyGitMarkdown` in `src/qualification.js`).
+Inside document workers, load the module and glue from fixed package-owned paths via `openRegularFile` (rejecting symlinks and special files), compute and verify exact SHA-256 digests against `assets/tool-manifest.json` BEFORE executing any glue code, and load verified glue bytes via a verified local `data:` module import rather than static unhashed `import ... from "../assets/wasm/snapper.js"`.
+Compile and validate the verified WASM bytes via `new WebAssembly.Module(verifiedBytes)`, inspect `WebAssembly.Module.imports(module)` and `WebAssembly.Module.exports(module)` against a strict manifest allowlist (rejecting any WASI, filesystem, network or unapproved host callbacks before instantiation), and instantiate with `initSync({ module })`.
+Treat symlinks, mismatched digests, substituted glue, ABI/version mismatches, initialization errors and WASM traps as actionable operational failures (`TOOL_IDENTITY`, `TOOL_VERSION`, `NATIVE_FAILURE`).
 Exercise the generated glue with network disabled and a failing `fetch` sentinel.
 Avoid repeated full reads, hashes or per-document compilation while preserving the original identity at each trust boundary.
-Each document worker gets its own mutable WASM instance.
-Share a validated immutable module across workers only after proving lifecycle, compatibility and memory behaviour at the Node floor.
+Give each document worker its own mutable `WebAssembly.Instance`, and benchmark a host-validated shared immutable `WebAssembly.Module` passed over worker messaging versus per-worker compilation at both Node `22.13.0` and `26.14.0` before deciding whether to share compiled code across workers.
 Measure copy/compile cost at concurrency 1 and at supported higher concurrency.
 [Upstream JS deployment targets](https://wasm-bindgen.github.io/wasm-bindgen/reference/deployment.html) · [Node worker limits](https://nodejs.org/download/release/v22.13.0/docs/api/worker_threads.html#new-workerfilename-options)
 
 ### D3 · Preserve the worker, resource and write contracts
 
 Replace Snapper resolution, invocation and grouped checks inside the existing document-analysis path.
+Remove `internal.stdinNativeChecks` from supervised CLI execution (`src/execution-worker.js` and `src/operation.js`) once subprocess batching retires so `precheck()` runs consistently across CLI and SDK under the WASM backend; document this explicitly as an intentional control delta from `3.0.4`.
+Wire `AbortSignal` (`signal` in `src/operation.js`) directly to `closeAnalysis()` so mid-flight cancellation terminates active workers immediately rather than polling after return.
 Retain the worker pool's default concurrency of one, deterministic result and failure ordering, input ownership and serialized replacement.
 Keep the current supervised CLI's cancellation and stdin-only handling, and the direct SDK's read, hard-link, root, parent, permission and preimage checks.
 Validate marker restoration, parsed meaning, physical line endings and second-pass convergence before a candidate becomes writable.
@@ -232,32 +262,30 @@ Candidate staging, evidence collection, the Python qualification observer and ot
 
 Treat the following as migration contracts, including configuration, SDK overrides, execution-profile precedence, effective values and origin reporting.
 
-| Existing control or rule                                                | Production requirement                                                                                                                                                                                                                                                                                                                                                                                     |
-| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `nativeInvocationTimeoutMs`, default 15,000 ms                          | Give the formatter invocation a backend-neutral name in the new contract. A group receives one deadline across initialization and all its documents. Carry forward the earlier enclosing document and operation deadlines. A controller outside the executing WASM stack can interrupt a stuck computation, await termination and reject a late reply. A post-return clock check alone is insufficient.    |
-| `maxNativeOutputBytes`, default 8,388,608 bytes                         | Preserve per-invocation or per-group accounting, including framing. Specify the new check report's deterministic UTF-8 byte encoding and exact quota boundaries. Count or stream in the producer before converting an oversized string or diagnostic collection into JS. Document the 3.x wire-format difference wherever it changes an exact threshold, with explicit migration for that finite override. |
-| `nativeThreads`, default 1, positive values or `null`                   | In 3.x this controls Rayon scheduling, including native file batches. Under Q2 the new major uses one WASM engine thread per document worker and removes `nativeThreads` from the current schema. Reject explicit legacy values with migration guidance. Document-worker concurrency remains the supported, independently configured parallelism control.                                                  |
-| `nativeStagingAccessTimeoutMs` and `maxNativeStagingCommandOutputBytes` | Preserve the live Windows private-directory access budgets. They bound the identity and ACL tools used by candidate staging, qualification and evidence outputs even after Snapper file batching disappears. Update their descriptions and test all remaining callers.                                                                                                                                     |
-| Finite values, lifted limits and `null`                                 | Preserve caller control and the established `resourceLimitMode: "unlimited"` policy for applicable ceilings. Retain the default 30-second document deadline and the distinction between an observed tree-memory qualification budget, a Node heap limit and a runtime hard bound. Refuse unsupported old keys with actionable guidance at the new schema boundary.                                         |
+| Existing control or rule                                                | Production requirement                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `nativeInvocationTimeoutMs`, default 15,000 ms                          | Rename to `sentenceFormatterTimeoutMs` (default 15,000 ms) in the v4 contract and reject the old key with migration guidance. A group receives one deadline across initialization and all its documents. Carry forward earlier enclosing document and operation deadlines. A host controller outside the executing WASM stack interrupts a stuck call via worker termination, awaits exit, poisons that instance and rejects late replies.                  |
+| `maxNativeOutputBytes`, default 8,388,608 bytes                         | Rename to `maxSentenceFormatterOutputBytes` (default 8,388,608 bytes) in v4. Enforce exact UTF-8 byte ceilings inside Rust (`Option<f64>` / `u64`-safe accounting, never `u32` truncation) across BOTH `formatText` and diagnostic serialization in `checkText` BEFORE converting oversized strings or reports into JS objects, plus deterministic host framing accounting. Document any wire-format threshold difference with explicit migration examples. |
+| `nativeThreads`, default 1, positive values or `null`                   | In 3.x this controls Rayon scheduling, including native file batches. Under Q2 the new major uses one WASM engine thread per document worker and removes `nativeThreads` from the v4 schema. Reject explicit legacy values with migration guidance. Document-worker concurrency remains the supported, independently configured parallelism control.                                                                                                        |
+| `nativeStagingAccessTimeoutMs` and `maxNativeStagingCommandOutputBytes` | Rename to `privateDirectoryAccessTimeoutMs` and `maxPrivateDirectoryCommandOutputBytes` while preserving the live Windows private-directory ACL budgets (`whoami.exe` and `icacls.exe`). They bound identity and ACL hardening used by candidate staging, qualification and evidence outputs after Snapper file batching disappears. Update descriptions and test every remaining caller.                                                                   |
+| Finite values, lifted limits and `null`                                 | Preserve caller control and `resourceLimitMode: "unlimited"` across applicable ceilings. Retain the default 30-second document deadline and distinguish observed process-tree memory (`maxProcessTreeRssMiB`), Node `maxWorkerOldGenerationMiB` (128 MiB) and WASM linear memory. Refuse obsolete keys with actionable migration guidance at the v4 schema boundary.                                                                                        |
 
-The prototype checked a compact JS serialization after allocating it and reset its timeout for each document.
-Its module declares an initial 24 WASM pages of 64 KiB with no declared maximum.
-The Node worker's 128 MiB old-generation limit excludes external ArrayBuffers, including WASM linear memory.
-In the first slice measure large strings, dense diagnostics, many workers and repeated operations with the actual allocator and process tree.
-Use bounded Rust-to-JS output construction, worker termination and explicit release of per-run state.
+The prototype checked a compact JS serialization after allocating it, omitted output-byte bounds on `formatText`, passed a truncating `u32` threshold, left `initialized = true` after a WASM trap, and reset its timeout per document.
+Its module also declared an initial 24 WASM pages of 64 KiB (1.5 MiB) with no declared maximum (`wasm32` WebAssembly 1.0 linear memory never shrinks), while Node's 128 MiB `maxWorkerOldGenerationMiB` excludes external `ArrayBuffer` and WASM linear memory.
+In `SLICE-001` measure large strings, dense diagnostics, concurrent workers and repeated runs with the actual allocator and process tree, enforce a calibrated maximum WASM memory ceiling (`--max-memory` or guarded allocation limit) plus automatic worker recycling above a high-water WASM linear-memory threshold, and permanently poison (`initialized = false`) any worker whose WASM instance traps (`panic = "abort"`) before terminating and replacing it.
 If the worker design fails an applicable finite limit, evaluate stronger isolation around a single long-lived engine per analysis operation, repeat the end-to-end comparisons and keep activation blocked until the promised limit is demonstrable.
 Account for unavoidable platform limits separately from configurable package ceilings.
 [Analyzer limits](../../src/analyzer-limits.js) · [Current control definitions](../plans/2026-11-02-public-naming-audit.md) · [Worker deadlines](../../src/document-analysis.js) · [Resource tests](../../test/remaining-resource-controls.test.js)
 
 Validate the new check report inside the producer/consumer boundary.
+Explicitly call `config.set_clause_breaks(false)`, pass uniform `suppressLong` / `Option<f64>` bounds (never a `120` raw fallback or `2,097,153` CLI sentinel), and fix the physical line-count check to handle trailing newlines cleanly (`text === "" ? 0 : text.split("\n").length - Number(text.endsWith("\n"))`, avoiding the off-by-one bug seen in prototype `wasm-tool.js`).
 Require exact fields, a boolean drift flag, recognised finding kinds, valid physical line ranges, an excerpt of at most 203 Unicode scalars, and one finding per defined kind and line.
-Bind every input to one result with deterministic order.
-Recheck accepted empty and omitted-clean conventions against an independent oracle.
+Bind every input to one result with deterministic order, disallowing omitted-clean ambiguity so every clean entry carries explicit empty diagnostics and `wouldReformat: false`.
 An extra, duplicate, missing, over-budget or misattributed non-clean result invalidates the batch.
-Exercise 31, 32 and 33 inputs, the existing 4 MiB grouped input boundary, empty documents, truncated output, clean reports at very small ceilings, a single huge input, and limits just below, at and above each boundary.
+Exercise 31, 32 and 33 inputs, the existing 4 MiB grouped input boundary, empty documents, truncated output, clean reports at very small ceilings, a single huge input, WASM traps followed by retry in a fresh replacement worker, and limits just below, at and above each boundary.
 Preserve the per-group timeout and output budget when an internal loop processes individual documents.
-Check failed-group behaviour, hard timeout with the outer document deadline lifted, explicit `null` overrides, cancellation during a physical write and successful retry in a fresh worker.
-Bind a reusable precheck to the exact input, module, glue and sentence policy.
+Check failed-group behaviour, hard mid-flight infinite-loop / pathological-input timeout with the outer document deadline lifted, `AbortSignal` cancellation, explicit `null` overrides and cancellation during a physical write.
+Bind a reusable precheck to `(inputIdentity, moduleSha256, glueSha256, sentencePolicyIdentity)`.
 A cached clean report still supplies and validates its independent diagnostics.
 [Current group validator](../../src/native-checks.js) · [Batch protocol tests](../../test/native-checks.test.js) · [Resource overrides](../../test/resource-overrides.test.js) · [Current branch security regression suite](../../test/security-remediation.test.js)
 
@@ -274,22 +302,22 @@ Test old-shaped read/recovery and new-shaped production separately and then exer
 
 Implement these changes through their owning paths.
 
-| Consumer                                | Change and discriminating proof                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Package staging and version projection  | `stageCore` currently replaces two source `file:` optional edges with exact registry versions. `packRelease` verifies the native inventory, fixes Linux executable mode, packs both companions then the core. Project a clean new core manifest and lock, stage exactly the admitted WASM files and provenance, and pack once. Remove obsolete local companion manifests, generated-version targets, lock symlinks and the package-version-specific notices exception when their final current caller goes. Keep standalone historical readers and fixtures. Verify the unpacked file allowlist, two bins, Node exports and engine integrity with no Markdown companion installed.                                                                                                               |
-| Git qualification CLI and SDK           | `qualifyGitMarkdown` and `markdown-quality-qualify-git` currently require source, core and host-native SHA-256 values, per-platform native archive paths and a matching npm lock. Version the trusted profile, producer identity, request, sample/window receipt and consumer validation together. Bind the real clean source, trusted candidate/trusted revisions, core bytes and SRI, embedded engine and glue, installed lock, observer and actual runtime. `nativeExecutableSha256` belongs to legacy records. Reject swapped origins, stale source identity, a dummy native hash, a mismatching lock or a receipt whose engine differs from the packed bytes. Exercise the normal two CLI entry points and SDK, trusted candidate-as-data staging, failure packaging and evidence readback. |
-| Distribution and supply-chain evidence  | Generate matching source and distribution SBOMs and per-recipient inventories from the actual packed graph. Authenticate source materials for the new Rust patch, locked target graph, toolchain, generated outputs and notices. Independently extract and reconcile each file. Preserve source, notices and old native qualifications under their original identities. Test missing notices, substituted WASM/glue, omitted graph members and evidence supplied for the wrong release.                                                                                                                                                                                                                                                                                                          |
-| Hosted, public and recovery controllers | Update reusable qualification, stage guard, step names, stage inventory, public acquisition, promotion/restore, archive collection and provenance recovery for the new member set. Source-controlled allowlists own each release shape. Match exact run, attempt, workflow revision, source and archive identities at continuation. Keep protections/approvals on the core, signed tag, scope, 2FA, aliases and immutable GitHub release. The v4 path stages the core once and proceeds only after independent verification. Legacy companion-stage recovery remains available for an attributable prior attempt.                                                                                                                                                                                |
-| Documentation and consumer projections  | `docs/release-templates/*.in`, `docs/release-versions.json` and the version/node projection scripts own generated release docs, security and consumer instructions. Update the sources, regenerate once and inspect the projections. Reconcile all executable examples, runtime policies, staged-tarball instructions, restore examples and historical notes. Old signed notices, JSON Quality evidence and unrelated native floor fixtures keep their original meaning.                                                                                                                                                                                                                                                                                                                         |
+| Consumer                                | Change and discriminating proof                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Package staging and version projection  | `stageCore` currently replaces two source `file:` optional edges with exact registry versions. `packRelease` verifies the native inventory, fixes Linux executable mode, packs both companions then the core. Project a clean new core manifest and lock, stage only admitted WASM files and compact notices, add generated `assets/wasm/snapper.js` to `.prettierignore` so byte identity stays intact, update `.dependency-cruiser.json`, `scripts/architecture.js`, `scripts/bundled-dependencies.js` and `.test-impact.json`, and retire `assets/snapper.toml` / `scripts/generate-native-policy.js` once no preset caller remains. Remove obsolete local companion manifests, generated-version targets, lock symlinks and package-version notice exceptions when their last caller goes. Keep standalone historical readers and fixtures. Verify the unpacked file allowlist, two bins, Node exports and engine integrity without any Markdown companion installed.              |
+| Git qualification CLI and SDK           | `qualifyGitMarkdown` and `markdown-quality-qualify-git` currently require source, core and host-native SHA-256 values, per-platform native archive paths and a matching npm lock. Version the trusted profile, producer identity, request, sample/window receipt and consumer validation together, removing `--native-archive-sha256` from `src/cli-admission.js` and eliminating the duplicate `resolveTool()` call in `src/qualification.js`. Bind real clean source, candidate/trusted revisions, core bytes and SRI, embedded engine and glue, installed lock, observer and actual runtime. `nativeExecutableSha256` belongs to legacy records. Reject swapped origins, stale source identity, dummy native hashes, mismatching locks or receipts whose engine differs from packed bytes. Exercise both CLI entry points, SDK, candidate staging, `scripts/qualify-performance.py` validation against `result.schema.json`, `scripts/performance-check.mjs` and evidence readback. |
+| Distribution and supply-chain evidence  | Generate matching source and distribution SBOMs and per-recipient inventories from the actual packed hybrid JS + WASM core using `cargo-auditable` (`0.7.7`) -> `wasm-bindgen` (`0.2.126`) -> `rust-audit-info` (`0.5.4`) -> `syft` (`v1.54.1`). Authenticate source materials for the Rust patch, locked target graph, toolchain, generated outputs and notices in `scripts/release-materials.json`. Update `scripts/distribution-sbom.js`, `scripts/qualify-distribution-sbom.js`, `scripts/collect-json-documents.py` (dropping current 3-archive and `MPL-SOURCE.tar.xz` checks while preserving historical readers) and `.json-quality.json` (updating `minimumDocuments` and `packages/*` exceptions). Keep full HTML/JSON archival build telemetry (`COPYRIGHT-library.html` adds ~1.51 MiB unpacked on its own) in release assets rather than the npm tarball. Test missing notices, substituted WASM/glue, omitted graph members and wrong-release evidence.                  |
+| Hosted, public and recovery controllers | Refactor `.github/workflows/publish.yml` (replacing two-phase companion stages and `RECOVERY_RUN`/`RECOVERY_ORIGINS_SHA` gating with a single-phase `core-only` path) together with `scripts/check-workflows.js` (removing hardcoded 3-member step-name checks), `scripts/publication-steps.js`, `scripts/release-operation.js`, `scripts/release-stage-guards.js`, `scripts/release-assets.js`, `scripts/release-reuse.js`, `scripts/verify.js` and `.github/workflows/promote-release.yml`. Scope `stageInventory` across all ~31 `releaseMembers`-coupled package and release scripts for single-member v4 releases while keeping cross-shape recovery intact for `3.0.4` companion attempts. Source-controlled allowlists own each release shape; match exact run, attempt, workflow revision, source and archive identities at continuation while keeping core approvals, signed tags, scope, 2FA, aliases and immutable GitHub releases.                                         |
+| Documentation and consumer projections  | `docs/release-templates/*.in`, `docs/release-versions.json`, `assets/node-support.json` and the version/node projection scripts own generated release docs, security and consumer instructions. Update the sources, regenerate once and inspect the projections. Reconcile all executable examples, runtime policies, staged-tarball instructions, restore examples and historical notes. Old signed notices, JSON Quality evidence and unrelated native floor fixtures keep their original meaning.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
-Key implementation owners include [core staging](../../scripts/core-package-stage.js), [packing](../../scripts/pack.js), [version projections](../../scripts/project-package-version.js), [shared Git qualification](../../scripts/shared-qualification.mjs), [Git qualification CLI](../../src/qualify-git-cli.js), [qualification evidence](../../src/qualification-evidence.js), [distribution inventory](../../scripts/distribution-sbom.js), [release signing](../../scripts/release-attestation.js), [publication steps](../../scripts/publication-steps.js), [release operations](../../scripts/release-operation.js) and [documentation projections](../../scripts/release-documentation.js).
+Key implementation owners include [core staging](../../scripts/core-package-stage.js), [packing](../../scripts/pack.js), [version projections](../../scripts/project-package-version.js), [shared Git qualification](../../scripts/shared-qualification.mjs), [Git qualification CLI](../../src/qualify-git-cli.js), [CLI admission](../../src/cli-admission.js), [qualification evidence](../../src/qualification-evidence.js), [distribution inventory](../../scripts/distribution-sbom.js), [distribution verifier](../../scripts/qualify-distribution-sbom.js), [release signing](../../scripts/release-attestation.js), [publication steps](../../scripts/publication-steps.js), [release operations](../../scripts/release-operation.js), [workflow checks](../../scripts/check-workflows.js), [dependency architecture](../../.dependency-cruiser.json), [JSON quality rules](../../.json-quality.json) and [documentation projections](../../scripts/release-documentation.js).
 Names of new schema members are design work at those boundaries.
 Give each fact one authoritative owner and update its writers, strict readers and migration fixtures together.
 A second release family list, a dummy executable, a fake companion package or a bypass for missing evidence would leave the old and new consumers able to disagree.
 
 ### D5 · Qualify the product on Windows and Ubuntu 26.04
 
-Run the exact packed core with the four Node pins in both OS lanes, using root and isolated installations on each lane.
+Run the exact packed core with the four Node pins (`22.13.0`, `22.23.4`, `24.22.2` and `26.14.0` after `SLICE-000`) in both OS lanes, using root and isolated installations on each lane.
 That is eight OS/Node pairs and two layouts per pair.
 Prove a fresh install with scripts disabled, a fresh install with the Markdown companions omitted, a cold-cache public fetch, and offline `npm ci` using the captured lock.
 Test CLI `--version`/help, `check`, `format --dry-run` and actual writes, `normalize`, inspection, `processLogicalDocument`, report validation/comparison and the qualified Git path.
@@ -299,26 +327,24 @@ Use an independently installed core and its own production dependency graph to t
 Archive qualification and public registry qualification remain separate observations.
 [Node and OS policy](../../assets/node-support.json) · [Qualification workflow](../../.github/workflows/qualification.yml) · [Both-layout tests](../../test/packed-qualification.test.js) · [Public registry qualifier](../../scripts/qualify-public-registry.mjs)
 
-For new Linux timing, use hardware-assisted VirtualBox on Windows with VT-x, a prepared Ubuntu 26.04 amd64 image, an owned linked clone and authenticated host-local SSH, or a separately authorised hardware-backed Ubuntu 26.04 runner.
+For new Linux timing, run either hardware-assisted VirtualBox on Windows with VT-x (an owned Ubuntu 26.04 amd64 linked clone and authenticated host-local SSH) or a dedicated hardware-backed GitHub Actions `ubuntu-26.04` runner.
 No Hyper-V enablement is part of this design.
-The proposed HISEW plan `2026-12-03-reusable-linux-guest-implementation-plan.md` would let a worker discover the admitted base and snapshot, stage the exact candidate into a fresh Linux filesystem, run the declared workload and return original results to its Windows controller.
-Keep provider, base image digest, `/etc/os-release`, architecture, logs confirming the acceleration backend, vCPU/RAM allocations, kernel, glibc, Node/npm, package digests, lock, warmup/cache state and workload digests with every job.
-Run both native and WASM arms in the same guest under the same conditions.
+Stage the exact candidate archive and control package into a clean Linux workspace inside that hardware-backed environment, verify host OS, kernel, glibc and CPU capabilities before running, and execute the matched paired workload harness returning raw observations and machine telemetry.
+Keep provider, base image digest, `/etc/os-release`, architecture, logs confirming hardware acceleration, vCPU/RAM allocations, kernel, glibc, Node/npm, package digests, lock, warmup/cache state and workload digests with every job.
+Run both native and WASM arms in the same environment under the same conditions.
 Confirm Windows uses the genuine native Windows executable and Linux the genuine Linux ELF.
-A working local guest and an admitted HISEW Linux witness are distinct deliverables.
-Use existing authorized hosted qualification where its evidence policy applies.
-Only the HISEW completed-run consumer can declare an eligible Linux result formally admitted once that extension has shipped.
-A software-emulated run, a Windows wrapper exit and a plan document each have a different assurance scope.
+A local hardware-backed run and a hosted `ubuntu-26.04` workflow qualification run each carry explicit provenance matching their environment.
+A software-emulated QEMU/TCG run is non-admissible for release promotion.
 [Current GitHub runner labels](https://github.com/actions/runner-images#available-images) · [VirtualBox linked clones and headless execution](https://docs.oracle.com/en/virtualization/virtualbox/7.2/user/vboxmanage.html)
 
-Keep these existing gates on the reference runtime on each platform.
+Keep these existing gates on the reference runtime (`Node 26.14.0`) on each platform.
 
 - Use the pinned public OwlAPI corpus `073beefb7805130bc0452472d1a9c801471fbaf1` and WebVOWL corpus `b0fe00404eedf12a59084871863500869474bd3a` as data.
   Use the retained complete native result oracles and approved translation of historical policy.
   OwlAPI has 63 selected files and 5,829 findings.
   WebVOWL has 67 and 3,625.
   Match exact selections, ordered records, counts, statuses, exit codes, corpus integrity and formatting outcomes.
-  Verify both raw reports under their own schema; whitelist only explicitly versioned package, backend and policy-origin differences.
+  Verify both raw reports under their own schema (`scripts/qualify-performance.py` validating candidate reports against `result.schema.json`); allow only explicitly versioned package, backend and policy-origin differences (including removal of `internal.stdinNativeChecks` precheck suppression on supervised CLI runs).
   Record every extra or missing field.
 - Run six fresh Node processes for each full corpus on each reference platform with a warm filesystem, excluding setup/download.
   Each of the six must satisfy 30,000 ms and 536,870,912 bytes.
@@ -326,17 +352,10 @@ Keep these existing gates on the reference runtime on each platform.
   Windows uses full Job Object peak commitment and Linux observes summed process-group RSS sampled every 10 ms.
   Retain all observations and failures, declare sampling limits, and guard against missing descendants.
   Preserve the existing `maxDocumentDiagnostics: null` maintainer setting for complete reports.
-- Also run a same-host native/WASM paired experiment on current source. Alternate AB/BA order, predeclare workloads and comparison rules, time cold startup separately from initialized adapters, and retain raw wall/CPU/peak-memory and actual worker/process counts. Include the 32 clean, 32 dirty check, 32 dirty format-preview, one large public file through CLI/SDK, the direct engine comparators, both real corpora and an idempotent second format pass.
+- Freeze `SLICE-001` through `SLICE-003` before running the paired same-host native/WASM benchmark suite. Alternate 15 AB/BA pairs per workload (extendable once to 30 paired observations under a single predeclared stopping rule if confidence intervals cross the gate), time cold startup separately from initialized adapters, and retain raw wall/CPU/peak-memory and actual worker/process counts. Include the 32 clean, 32 dirty check, 32 dirty format-preview, one large public file through CLI/SDK, the direct engine comparators, both real corpora and an idempotent second format pass.
   Match the JS graph, candidate files and selected policy, including all 25 targeted fixtures.
   Record instrumentation runs separately.
-  If noise obscures the result, use the existing bounded 15–30-pair extension and disclose the outcome.
-- The previous approximately 20% full-corpus improvement target is an engineering objective.
-  The 30-second/512-MiB gates and the owner's condition for an actual Linux speedup serve different purposes.
-  Under Q1, require repeatable speedups on both Windows x64 and hardware-accelerated Ubuntu 26.04 x64 for the 32-file dirty SDK check and format preview.
-  Require the real-corpus, clean, cold and large public CLI/SDK paths to satisfy their applicable existing ceilings and show no repeatable material regression.
-  Determine repeatability from the predeclared paired observations, controls and uncertainty.
-  A slowdown confined to the private 251 KiB direct-engine benchmark is acceptable when all public and full-corpus gates pass.
-  Report its measured effect.
+- Under Q1, evaluate median WASM/native wall-time ratios and two-sided 95% confidence intervals (bootstrap or Wilcoxon/Hodges-Lehmann on paired log-ratios): require a repeatable >=5% speedup (upper 95% CI ratio <= 0.95) on both Windows x64 and hardware-accelerated Ubuntu 26.04 x64 for both the 32-file dirty SDK check and the 32-file dirty format preview; require the real-corpus, clean, cold and large public CLI/SDK paths to satisfy their existing 30,000 ms and 512 MiB ceilings and show no repeatable material regression (upper 95% CI ratio <= 1.10, i.e., no >10% repeatable slowdown); a slowdown confined to the private 251 KiB direct-engine benchmark is acceptable when all public and full-corpus gates pass, with its measured effect retained.
   Hold promotion for an inconclusive required speedup, a failed budget or a repeatable material public regression.
 
 Use [the performance policy](performance-implementation-plan.md#6-benchmark-acceptance-and-oracle-ownership), [the maintained qualifier](../../scripts/qualify-performance.py), [the frozen oracle identities](../../test/fixtures/performance-oracles.json) and [the historical qualification method](../performance-qualification.md).
@@ -362,16 +381,16 @@ Public metadata cannot establish how the registry's private enforcement treats e
    Exercise fresh and offline installations, check and format.
    Keep historical artifacts and corresponding sources, and keep the original three-member verifier/recovery contracts usable for their qualified generations.
 2. **Deprecate the legacy versions.**
-   Complete core-only public qualification and rehearse a restoration before deprecating the exact reviewed versions of the two named companions.
-   Capture originals for each version, current dist-tags, deprecation messages and integrities.
-   The owner approves the exact packages, versions and migration text under the registry's current credentials/2FA rules.
+   Complete core-only public qualification and rehearse a restoration before deprecating all 24 exact reviewed targets (the 12 named versions across `@hadden-industries/markdown-quality-linux-x64` and `@hadden-industries/markdown-quality-win32-x64`).
+   Capture originals for each version, current dist-tags, deprecation messages and integrities, and validate target selection and message formatting in a dry-run inventory pass first.
+   The owner approves the exact 24 `package@version` targets and migration text under the registry's current credentials/2FA rules.
    The message should direct new or upgrading users to the qualified WASM core and tell pinned legacy installations to keep their matching companion.
    Include prereleases.
    After each attributable write, independently read back the message and original SRI for every intended version.
    A partial write or ambiguous response is reconciled from provider state before considering another request.
    A reversed deprecation can clear the warning under separately authorized rollback.
 3. **Prove historical availability.**
-   Use a fresh cache, the original core `3.0.4` lock and each supported platform's original native package to perform a real check/format.
+   Use a clean npm cache, an unmodified consumer `package-lock.json` pinned to core `3.0.4`, and authentic public resolution on both supported platforms (without synthetic lockfile rewriting) to perform a real offline-locked `npm ci` plus fresh-cache registry resolution and run a real check/format.
    Include an older family member in historical-reader fixtures.
    Reconcile the frozen npm version inventory for the core and both companions with anonymous registry readback after deprecation.
    Verify every previously published version remains addressable with its recorded tarball integrity, including prereleases.
@@ -400,80 +419,74 @@ A slice closes on evidence from its final consumer.
 Keep synthetic failures small, exercise the real OS/runtime, npm and Git contracts at their real boundaries, and use recorded fixtures where a live destructive operation would add no verification value.
 The requirement, acceptance and adverse quality scenario identifiers below link the implementation work to its proof.
 
-1. **SLICE-001 · A clean, private package formats and checks one document.**
+1. **SLICE-000 · Update the reference Node runtime to 26.14.0 and freeze controls.**
+   **REQ-000** updates `assets/node-support.json` `"reference"` from `26.13.1` to `26.14.0` and regenerates every generated projection via `npm run sync:node` in a dedicated preparatory commit before any WASM slice begins.
+   **AC-000** verifies `node --version` matches `v26.14.0`, passes `npm run check:node`, `npm run check:ci`, `npm run check:source`, `npm run check:full` and the Node/workflow test suites (`test/node-support.test.js`, `test/node-projections.test.js`, `test/workflows.test.js`), and freezes the clean current native baseline on Windows x64 and hardware-backed Ubuntu 26.04.
+   **QA-000** checks that historical `26.13.1` records (prototype metrics and released `3.0.3`/`3.0.4` notes) stay untouched while live operational docs and workflows reference `26.14.0`, and verifies `npm run check:node` fails on simulated unprojected drift.
+2. **SLICE-001 · A clean, private package formats and checks one document.**
    **REQ-001** delivers one offline-capable ESM archive under D1 and D2.
-   The runtime and build owners freeze the published baseline and a clean, current native control with identical formatter source, public policy and JavaScript dependency graph.
-   Build the reviewed Rust diagnostic export and generated ESM glue, bind their digests, and pack an unpublished candidate under an unambiguous experimental identity.
-   Install it as a new consumer using the local tarball with lifecycle scripts disabled and optional dependencies omitted.
-   **AC-001** checks an input containing `# Heading`, a blank line and `One sentence. Another sentence.` for one sentence per line, a true raw drift flag and a raw `fused` finding on line 3.
+   The runtime and build owners freeze the published baseline and the clean `SLICE-000` native control with identical formatter source, public policy and JavaScript dependency graph.
+   Extend the reviewed Rust patch so both `formatText` and `checkText` enforce `Option<f64>`/`u64`-safe UTF-8 byte ceilings prior to JS allocation and explicitly set `clause_breaks = false`.
+   Build with `cargo auditable build` (`cargo-auditable 0.7.7`) and `wasm-bindgen 0.2.126`, prove the full four-link SBOM extraction chain (`cargo-auditable 0.7.7` -> `wasm-bindgen 0.2.126` -> `rust-audit-info 0.5.4` -> `syft v1.54.1`), separate pure manifest metadata from verified dynamic worker `data:` glue loading (`openRegularFile` + SHA-256 + `WebAssembly.Module.imports`/`exports` allowlist), and benchmark shared immutable `WebAssembly.Module` vs per-worker instantiation at Node `22.13.0` and `26.14.0`.
+   Measure WASM linear-memory growth (including max-page calibration and high-water worker recycling) and confirm compact npm notices vs release-asset archival telemetry (omitting ~1.51 MiB `COPYRIGHT-library.html` from the core tarball).
+   Install the unpublished candidate as a new consumer using `--ignore-scripts --omit=optional`.
+   **AC-001** checks an input containing `# Heading`, a blank line and `One sentence. Another sentence.` for one sentence per line, a true raw drift flag, clean trailing-newline `sourceLines` calculation and a raw `fused` finding on line 3.
    Verify the exact UTF-8 bytes with the original final newline, the unchanged disk after `check`, a real `format --write`, and a clean second pass.
-   **QA-001** changes the module or glue, removes the asset, supplies the wrong embedded version or attempts a runtime fetch.
-   Each fails before accepting a result or writing a document.
+   **QA-001** swaps or removes the WASM module or glue, supplies a symlink, changes an import/export table entry, supplies the wrong embedded version, attempts a runtime `fetch` or induces a WASM trap and confirms the worker poisons itself and rejects before writing a document.
    Pass an invalid input that the current native validator rejects through the new adapter and assert the owning operational failure.
    Freeze a reproducible build recipe and a difference report for current-branch versus published behaviour before expanding the port.
-2. **SLICE-002 · The current CLI and SDK share a bounded WASM runtime.**
+3. **SLICE-002 · The current CLI and SDK share a bounded WASM runtime.**
    **REQ-002** preserves behaviour, resource control and safe writes under D1 and D3.
-   Port the selected invocation at the current worker boundary and implement D1–D3, including the single-threaded WASM engine and `nativeThreads` migration in Q2.
-   Exercise the default and two document workers.
-   Verify that explicitly providing the old `nativeThreads` key with `1`, a higher positive value or `null` produces the migration diagnostic.
+   Implement the v4 schema versions (`configuration: 4`, `effective-configuration: 4`, `result: 6`, `execution: 3`), top-level `engine` provenance, retained `tools.snapper`, renamed resource controls (`sentenceFormatterTimeoutMs`, `maxSentenceFormatterOutputBytes`, `privateDirectoryAccessTimeoutMs`, `maxPrivateDirectoryCommandOutputBytes`), removal of `nativeThreads` under Q2, removal of `internal.stdinNativeChecks` suppression in `src/execution-worker.js`, `AbortSignal` wiring to `closeAnalysis()`, and unified `suppressLong` prose normalization.
+   Exercise one and multiple document workers.
+   Verify that explicitly providing legacy `nativeThreads` (`1`, a higher integer or `null`), legacy timeout/byte keys or `--native-archive-sha256` fails with actionable migration diagnostics.
    Preserve current on-disk, logical-document and stdin paths, cancellation, `normalize`, inspection, concurrency, strictness, hard-link policy, stale-input protection and per-file write reporting.
-   **AC-002** compares full public objects with the appropriate schema and independent formatting/diagnostic oracles for the reference fixtures, all `v3.0.4` docs and relevant current security cases.
-   Cover clean and dirty check-first paths, groups crossing 32, CRLF/empty/no-final-newline inputs, lists and protected spans, links whose directory changes, quota boundaries and simultaneous workers.
-   **QA-002** induces a worker trap, timeout or lost group and verifies a truthful incomplete result and the exact boundary of any replacement.
-   Verify an already-confirmed earlier replacement remains accounted for and a new request can succeed after termination.
-   Inspect static imports and the actual process tree on the default CLI and SDK paths to establish zero Snapper subprocesses and zero Snapper scratch files.
-   Preserve host ACL/setup operations still used elsewhere.
+   **AC-002** compares full public objects with the versioned schema and independent formatting/diagnostic oracles for the reference fixtures, all `v3.0.4` docs and relevant current security cases.
+   Cover clean and dirty check-first paths, groups crossing 32, CRLF/empty/no-final-newline inputs, explicit empty diagnostics (no omitted-clean ambiguity), lists and protected spans, links whose directory changes, quota boundaries and simultaneous workers.
+   **QA-002** induces a WASM trap, mid-flight timeout on pathological/infinite work (with outer document deadline lifted), `AbortSignal` cancellation or over-budget `formatText`/`checkText` output inside Rust and verifies a truthful incomplete result, clean worker termination/poisoning, exact write boundary accounting and retry in a fresh worker.
+   Inspect static imports (confirming CLI help/inspect paths do not import WASM glue) and the actual process tree on default CLI and SDK paths to establish zero Snapper subprocesses and zero Snapper scratch files while preserving `whoami.exe`/`icacls.exe` private-directory hardening where still used.
    Reuse applicable [execution](../../test/execution.test.js), [resource](../../test/resource-limits.test.js), [native check](../../test/native-checks.test.js) and [security](../../test/security-remediation.test.js) fixtures, extending them at these boundaries.
-3. **SLICE-003 · One archive passes packaging and trusted Git qualification.**
+4. **SLICE-003 · One archive passes packaging and trusted Git qualification.**
    **REQ-003** binds every recipient and producer observation to the single-core artifact under D2 and D4.
-   The packaging, security and qualifier owners implement D4 through the public `markdown-quality-qualify-git` command and `qualifyGitMarkdown`.
-   Generate the versioned schemas, accurate source identity, target-specific component inventory, notices, SBOM, clean producer lock and core-only manifest.
-   **AC-003** runs the real qualification against a committed data-only fixture in root and isolated layouts.
-   Reopen source, core SRI, installed graph, embedded-module identity and observation originals from the returned evidence.
-   **QA-003** sends a corrupt archive, swapped WASM file, old source identity, malformed observer output, unauthorized candidate script and truncated receipt through the same admission path and expects refusal.
-   Native addresses, digests and rights material remain attached to their own historical release shape.
+   The packaging, security and qualifier owners implement D4 through `markdown-quality-qualify-git` and `qualifyGitMarkdown` (with deduplicated `resolveTool()` lookup and `--native-archive-sha256` removed from `src/cli-admission.js`).
+   Generate the versioned schemas, accurate source identity, target-specific component inventory, compact tarball notices, archival HTML/JSON SBOM telemetry, clean producer lock and core-only manifest, and update `.prettierignore`, `.dependency-cruiser.json`, `scripts/architecture.js`, `scripts/bundled-dependencies.js`, `.test-impact.json`, `.json-quality.json`, `scripts/collect-json-documents.py`, `scripts/release-materials.json`, `scripts/distribution-sbom.js`, `scripts/qualify-distribution-sbom.js`, and `assets/snapper.toml` / `scripts/generate-native-policy.js` retirement.
+   **AC-003** runs real qualification against a committed data-only fixture in root and isolated layouts across the 8 OS/Node pairs (`22.13.0`, `22.23.4`, `24.22.2`, `26.14.0`).
+   Reopen source, core SRI, installed graph, embedded-module identity, hybrid SBOM reconciliation and observation originals from returned evidence.
+   **QA-003** sends a corrupt archive, swapped WASM/glue file, Prettier-modified glue, old source identity, malformed observer output, unauthorized candidate script and truncated receipt through admission and expects refusal.
+   Native addresses, `MPL-SOURCE.tar.xz`, digests and rights material remain attached to historical `3.0.4` and earlier shapes.
    Exercise a full historical three-member read/recovery fixture and a new one-member fixture in the same versioned reader.
-   Relevant maintained entry points are `npm run check:version`, `node scripts/generate-schemas.js --check`, `npm run qualify:json:packages`, `node scripts/pack.js OUTPUT_DIRECTORY` and the [packed qualification](../../test/packed-qualification.test.js), [distribution SBOM](../../test/distribution-sbom.test.js) and [Git qualification sources](../../src/qualification.js).
-4. **SLICE-004 · Demonstrate correctness and the user-visible speedup on both target systems.**
-   **REQ-004** binds the performance claim to matched hosts, candidates, workloads and policy under D5 and Q1.
-   Run the frozen new archive and controls under D5.
-   **AC-004** requires a full hardware-backed Linux SDK row for each of the three 32-file workloads and the Linux fault probes, together with the paired Windows results.
-   Exercise the true RSS/commit budget, hard deadlines, successful recovery and worker isolation on both hosts.
-   **QA-004** verifies that the switch stays blocked when the packed product fails an established gate, diverges on an unapproved public outcome or lacks evidence of the agreed Linux improvement.
-   In the converse fixture, retain the slower private 251 KiB measurement and keep the candidate eligible when every public condition passes.
-   A fresh authorized Ubuntu 26.04 hosted run can supply its own scoped evidence if the proposed local guest is unavailable.
+   Relevant maintained entry points include `npm run check:version`, `node scripts/generate-schemas.js --check`, `npm run qualify:json:packages`, `node scripts/pack.js OUTPUT_DIRECTORY`, `scripts/verify.js`, and the [packed qualification](../../test/packed-qualification.test.js), [distribution SBOM](../../test/distribution-sbom.test.js) and [Git qualification sources](../../src/qualification.js).
+5. **SLICE-004 · Demonstrate correctness and the user-visible speedup on both target systems.**
+   **REQ-004** freezes `SLICE-001` through `SLICE-003` artifacts before running matched qualification under D5 and Q1 on Windows x64 and hardware-accelerated Ubuntu 26.04 x64 (VT-x VirtualBox guest or dedicated `ubuntu-26.04` hosted runner).
+   Verify `scripts/qualify-performance.py` validates candidate reports against `result.schema.json` and update `scripts/performance-check.mjs` telemetry for single-core WASM runs.
+   **AC-004** delivers full Windows x64 and hardware-backed Ubuntu 26.04 paired AB/BA series (15–30 pairs) showing upper 95% CI WASM/native ratio <= 0.95 for both 32-file dirty SDK workloads, upper 95% CI <= 1.10 (and <= 30,000 ms / 512 MiB ceilings) across 6-run OwlAPI/WebVOWL corpora, clean, cold and large-file CLI/SDK paths, plus fault probes.
+   **QA-004** verifies that the switch stays blocked when any paired speedup gate misses <= 0.95, a public path regresses > 10% (lower CI > 1.10) or a corpus budget/oracle fails, while keeping the candidate eligible if only the private 251 KiB direct-engine benchmark slows down.
    Archive the reference corpus inputs, raw parity results, CI jobs, timing samples, code/profile identities and measurement method.
-   Record the private large-input result and verify the corresponding public large-document check and format operations against Q1.
-5. **SLICE-005 · Stage, approve, qualify and restore the core-only release.**
+6. **SLICE-005 · Stage, approve, qualify and restore the core-only release.**
    **REQ-005** preserves the owner and evidence boundaries of public release and recovery under D4.
-   The release owner versions the public controller contract for pack, qualification, stage-only npm publication, independent public verification, immutable archive, promotion and restoration.
-   Exercise both modern and historical continuation paths with the [staged-tarball fixtures](../../test/staged-tarball.test.js), [CI reuse checks](../../test/release-reuse.test.js), [original provider recovery](../../test/release-provenance-recovery.test.js), [publication subjects](../../test/publication-subjects.test.js) and [promotion and restore](../../test/release-promotion.test.js).
+   Refactor `.github/workflows/publish.yml` to a single-phase `core-only` path alongside `scripts/check-workflows.js`, `scripts/publication-steps.js`, `scripts/release-operation.js`, `scripts/release-stage-guards.js`, `scripts/release-assets.js`, `scripts/release-reuse.js`, `.github/workflows/promote-release.yml` and scoped single-member `stageInventory` handling across all package/release scripts.
+   Exercise both modern single-member and historical three-member continuation paths with the [staged-tarball fixtures](../../test/staged-tarball.test.js), [CI reuse checks](../../test/release-reuse.test.js), [original provider recovery](../../test/release-provenance-recovery.test.js), [publication subjects](../../test/publication-subjects.test.js) and [promotion and restore](../../test/release-promotion.test.js).
    A missing observation after submission is an uncertain outcome to reconcile against its original run, attempt and provider state.
-   Replaying a staging request, inferring success from a tag, or republishing an immutable name/version would invalidate that recovery.
+   Replaying a staging request, inferring success from a tag, or republishing an immutable name/version invalidates recovery.
    **AC-005** demonstrates a core-only pilot, an independently verified stable transition and restore across the old/new member boundary using disposable provider fixtures.
    **QA-005** supplies an extra member, a missing legacy companion or an interrupted stage and checks the corresponding refusal or attributable reconciliation.
-   Existing release qualification expects a three-part numeric version on the protected main source and permits an owner-selected `pilot` channel.
-   Confirm the unused version, protected controller, signed source tag, exact tarball and SRI, approvals, independent security/rights disposition, public anonymous availability on both platforms and release assets before changing `latest`.
-   The original private `3.0.4-wasm.0` demonstrates an experiment and stays outside the production release identity.
-   The current authority for a hosted run, npm stage, 2FA approval, GitHub archive or tag change belongs at that specific operation.
-   [Publication workflow](../../.github/workflows/publish.yml) · [Qualifier](../../.github/workflows/qualification.yml) · [Operator runbook](../release-operations.md)
-6. **SLICE-006 · Retire the companions with a proven legacy install and restore path.**
+   Confirm unused version, protected controller, signed source tag, exact tarball and SRI, approvals, independent security/rights disposition, public anonymous availability on both platforms and release assets before changing `latest`.
+7. **SLICE-006 · Retire the companions with a proven legacy install and restore path.**
    **REQ-006** ends companion distribution for new releases and keeps all previously published core and companion versions installable.
    Exercise an exact candidate in representative consumer projects, then verify the stable core-only package and its member-free production dependency graph from a clean cache.
-   Capture the old native family and control/consumer preimages, and exercise an attributable restore to the known good release using its original member set.
-   **AC-006** confirms version and integrity readback for the full historical core and both companion inventories, plus clean installation and an actual check from the legacy locks on both supported platforms.
-   Verify the new core installs independently; the registry owner records per-version deprecation only for the two companions after the qualified restore.
-   Remove obsolete future native build, packaging and publication jobs only after their remaining historical verification/restore callers are accounted for.
+   Capture the old native family and control/consumer preimages, and exercise an attributable restore to `3.0.4` using its original three-member set.
+   **AC-006** confirms version and integrity readback for all historical core and companion inventories, plus clean-cache installation from unmodified `3.0.4` lockfiles and real check runs on both supported platforms.
+   The registry owner runs dry-run verification and executes 2FA-authenticated per-version deprecation across the 24 exact `package@version` companion targets only after the qualified restore succeeds.
+   Verify all historical `3.0.4` companion restore and promotion smoke checks pass BEFORE withdrawing superseded companion OIDC/Trusted Publishing credentials or native build jobs.
    Keep the source, compiler/rights materials, three-member evidence readers and immutable artifacts needed by old recipients.
-   Withdraw superseded native staging/publishing permissions from current automation after the intended recovery and archival needs have been reconciled.
    **QA-006** simulates an unexpected version, changed deprecation message, partially successful retirement and an attempted unpublish.
    Verify the journal protects unrelated state, the unpublish attempt makes zero provider writes, and the next core-only release acts only on its own member.
 
-The runtime and qualifier owners can develop the strict new manifest/receipt fixtures and the deterministic output-budget tests in parallel after the interface and trust owners agree on the new contract.
-The rights review and Linux guest preparation can start alongside SLICE-001.
-SLICE-004 requires an identifiable packed candidate with meaningful public calls from SLICE-002 and a trustworthy packer from SLICE-003.
-SLICE-005 needs the accepted result of SLICE-004 and the matching build, security and release originals.
-SLICE-006 occurs only after the stable release and its restore route have been observed.
+The runtime and qualifier owners can develop strict v4 manifest/receipt fixtures and deterministic output-budget tests in parallel once the interface and trust owners freeze the contract after `SLICE-000`.
+The rights review, `cargo-auditable` SBOM proof and Linux host preparation can start alongside `SLICE-001`.
+`SLICE-004` requires frozen `SLICE-001` through `SLICE-003` artifacts and meaningful public calls.
+`SLICE-005` needs the accepted result of `SLICE-004` and the matching build, security and release originals.
+`SLICE-006` occurs only after the stable release and its restore route have been observed.
 The release owner integrates these boundaries into the existing protected workflows rather than introducing a second publisher.
 
 ## Consumer migration, rollback and halt conditions
@@ -491,7 +504,7 @@ Keep unrelated dependency upgrades and unrelated repository writes under their o
 | HISEW              | Run its `test:markdown` probes for exits 0/1/2, no writes, literal preservation and included/excluded scopes, and its repository `check:markdown` on the new Linux target and Windows. Exercise the generated flowchart README path using `processLogicalDocument` and `validateQualityResult`. HISEW's source-level affected-test provider for this repository also consumes `scripts/affected-tests.js` and `scripts/dependency-graph.js`.    |
 | OwlAPI and WebVOWL | Use OwlAPI's Markdown checks and `test:markdown`, and WebVOWL's `check:docs`, with the exact installed core, normal repository policy and original protected documents. Retain the named frozen performance corpora as independent mandatory qualification. Live consumer adoption and changes to those repositories remain per-consumer decisions.                                                                                             |
 
-Ship a migration guide that names the exact package version, both removed optional dependency edges, control/schema changes, qualification profile example, supported runtimes, observed size, performance scope and recovery.
+Ship a migration guide that names the exact `4.0.0` version, both removed companion optional-dependency edges, bumped contract schemas (`configuration: 4`, `effective-configuration: 4`, `result: 6`, `execution: 3`), top-level `engine` provenance alongside retained `tools.snapper`, renamed resource controls (`sentenceFormatterTimeoutMs`, `maxSentenceFormatterOutputBytes`, `privateDirectoryAccessTimeoutMs`, `maxPrivateDirectoryCommandOutputBytes`), removed `nativeThreads` and `--native-archive-sha256`, Node `26.14.0` reference matrix, qualification profile example, observed size, performance scope and recovery.
 For an accepted consumer pilot, retain the previous manifest, lock, profiles, workflows and document preimages together with unchanged sentinel files.
 When a pilot requires timed restoration, keep the established 60-minute restoration target.
 A provider label rollback affects future resolution.
