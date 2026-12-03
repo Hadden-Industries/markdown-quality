@@ -33,14 +33,11 @@ export function recipientOrigin({
   };
 }
 
-/** Reauthenticate all originals taken from the producer lane's admitted recipient artifact. */
-export function readRecipientOrigin(
-  root,
+/** Reauthenticate the actual three raw files before accepting a recipient result. */
+export function verifyRecipientOrigin(
+  { original, lockBytes, bomBytes },
   { layout, release, manifestSha256, platform, node, npm },
 ) {
-  const original = readOwned(root, layout + "-installation.json");
-  const lockBytes = readOwned(root, layout + "-package-lock.json");
-  const bomBytes = readOwned(root, layout + "-sbom.cdx.json");
   const observed = JSON.parse(original);
   const [core] = release.archives;
   assert.deepEqual(
@@ -70,6 +67,19 @@ export function readRecipientOrigin(
     originSha256: hash(original),
     bomSha256: observed.bomSha256,
   };
+}
+
+/** Reopen the original files from an independently transferred provider lane. */
+export function readRecipientOrigin(root, scope) {
+  const { layout } = scope;
+  return verifyRecipientOrigin(
+    {
+      original: readOwned(root, layout + "-installation.json"),
+      lockBytes: readOwned(root, layout + "-package-lock.json"),
+      bomBytes: readOwned(root, layout + "-sbom.cdx.json"),
+    },
+    scope,
+  );
 }
 
 /** A full distribution cannot reuse one origin or BOM in multiple declared slots. */

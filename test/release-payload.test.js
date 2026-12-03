@@ -19,6 +19,11 @@ import {
 } from "../scripts/release-assets.js";
 import { repositoryPython } from "../scripts/python-target.js";
 import { retainPromotedManifest } from "../scripts/release-reuse.js";
+import {
+  reuseDistributionEvidence,
+  verifyRetainedDistributionNpmGraphs,
+} from "../scripts/release-reuse-evidence.js";
+import { repository } from "../scripts/release-identity.js";
 import { releaseFixture } from "./release-fixture.js";
 import {
   missingCorePayload,
@@ -43,7 +48,7 @@ test("the retained native payload still contains the original three members and 
 test(
   "the offline one-core payload preserves actual archive and extractor bytes",
   { skip: missingCorePayload },
-  (t) => {
+  async (t) => {
     const {
       scratch,
       bundle,
@@ -110,7 +115,41 @@ test(
     );
     const manifestBytes = readFileSync(join(input, "release-manifest.json"));
     const manifest = JSON.parse(manifestBytes);
-    const promoted = { ...manifest, promotion: { fixture: true } };
+    await verifyRetainedDistributionNpmGraphs(manifest, completeDistribution, {
+      directory: input,
+      manifestSha256: qualified.manifestSha256,
+    });
+    const snapshot = {
+      commit: manifest.source.head,
+      tree: manifest.source.tree,
+      parents: [manifest.source.head, manifest.wasm.source.commit],
+    };
+    const proof = json({
+      schemaVersion: 2,
+      mode: "FULL",
+      repository,
+      runId: 99,
+      runAttempt: 1,
+      pullRequest: 91,
+      snapshot,
+      matrix: manifest.qualificationMatrix,
+      executions: [{ job: { name: "Distribution" }, runAttempt: 2 }],
+    });
+    const promoted = {
+      ...manifest,
+      promotion: {
+        schemaVersion: 1,
+        buildCommit: snapshot.commit,
+        releaseCommit: manifest.wasm.source.commit,
+        tree: snapshot.tree,
+        parents: snapshot.parents,
+        buildManifestSha256: hash(manifestBytes),
+        proofSha256: hash(proof),
+        run: 99,
+        attempt: 1,
+        pullRequest: 91,
+      },
+    };
     const reused = join(scratch, "reused-build");
     mkdirSync(reused);
     for (const name of [
@@ -156,14 +195,59 @@ test(
     );
     assert.ok(!readdirSync(reused).includes("build-manifest.json"));
     writeFileSync(reusedPackage, producerBytes);
-    retainPromotedManifest(reused, promoted, manifestBytes, Buffer.alloc(0));
+    retainPromotedManifest(reused, promoted, manifestBytes, proof);
     assert.deepEqual(readFileSync(reusedPackage), producerBytes);
     assert.deepEqual(
       readFileSync(join(reused, "build-manifest.json")),
       manifestBytes,
     );
+    const distributionName = "distribution-evidence.json";
+    const originalDirectory = join(
+      reused,
+      "qualification-evidence",
+      "release-distribution-2",
+    );
+    mkdirSync(originalDirectory, { recursive: true });
+    const originalDistribution = readFileSync(join(input, distributionName));
+    writeFileSync(
+      join(originalDirectory, distributionName),
+      originalDistribution,
+    );
+    for (const { name } of completeDistribution.payloads)
+      writeFileSync(
+        join(originalDirectory, name),
+        readFileSync(join(input, name)),
+      );
+    const reusedOutput = join(reused, "reused-distribution");
+    await reuseDistributionEvidence(reused, reusedOutput);
+    const reusedInventory = JSON.parse(
+      readFileSync(join(reusedOutput, distributionName)),
+    );
+    assert.equal(
+      reusedInventory.reused.manifestSha256,
+      qualified.manifestSha256,
+    );
+    assert.deepEqual(
+      readFileSync(join(reusedOutput, "build-distribution-evidence.json")),
+      originalDistribution,
+    );
+    for (const { name } of completeDistribution.payloads)
+      assert.deepEqual(
+        readFileSync(join(reusedOutput, name)),
+        readFileSync(join(input, name)),
+      );
+    await verifyRetainedDistributionNpmGraphs(promoted, reusedInventory, {
+      directory: reusedOutput,
+      sourceDirectory: reused,
+      manifestSha256: hash(readFileSync(join(reused, "release-manifest.json"))),
+    });
     for (const changed of [
       { ...completeDistribution, releaseQualification: "incomplete" },
+      { ...completeDistribution, releaseQualification: undefined },
+      {
+        ...completeDistribution,
+        sourceNpmGraph: { ...completeDistribution.sourceNpmGraph, edges: 0 },
+      },
       {
         ...completeDistribution,
         payloads: completeDistribution.payloads.filter(
@@ -187,6 +271,41 @@ test(
         ),
       );
     }
+    writeFileSync(
+      join(logical, "distribution-evidence.json"),
+      json(completeDistribution),
+    );
+    const runner = manifest.runtimePolicy.platforms[0];
+    const name = `consumer-${runner}-isolated-installation.json`;
+    const original = readFileSync(join(logical, name));
+    const copied = readFileSync(
+      join(logical, `consumer-${runner}-root-installation.json`),
+    );
+    writeFileSync(join(logical, name), copied);
+    const changed = json({
+      ...completeDistribution,
+      payloads: completeDistribution.payloads.map((record) =>
+        record.name === name ? { ...record, sha256: hash(copied) } : record,
+      ),
+    });
+    writeFileSync(join(logical, "distribution-evidence.json"), changed);
+    assert.throws(
+      () =>
+        verifyPayloads(
+          {
+            ...qualified,
+            evidence: {
+              ...evidence,
+              [name]: hash(copied),
+              "distribution-evidence.json": hash(changed),
+            },
+          },
+          logical,
+          sourceArchive,
+        ),
+      /Recipient origin differs/u,
+    );
+    writeFileSync(join(logical, name), original);
     writeFileSync(
       join(logical, "distribution-evidence.json"),
       json(completeDistribution),

@@ -2,8 +2,10 @@
 """Pure quality gates for the predeclared paired reference-platform timing series."""
 
 import hashlib
+import json
 import math
 import random
+from pathlib import Path
 from statistics import median
 
 
@@ -12,20 +14,9 @@ EXTENDED_PAIRS = 30
 MAX_PUBLIC_MS = 30_000
 MAX_PUBLIC_BYTES = 512 * 1024 * 1024
 BOOTSTRAP_RESAMPLES = 20_000
-WORKLOAD_LIMITS = {
-    "sdk-clean-32": 1.10,
-    "sdk-dirty-check-32": 0.95,
-    "sdk-dirty-preview-32": 0.95,
-    "cold-cli-check-one": 1.10,
-    "cold-sdk-check-one": 1.10,
-    "large-cli-check": 1.10,
-    "large-sdk-check": 1.10,
-    "sdk-idempotent-format": 1.10,
-    "owlapi": 1.10,
-    "webvowl": 1.10,
-    "direct-format": None,
-    "direct-check": None,
-}
+WORKLOAD_LIMITS = json.loads(
+    Path(__file__).with_name("paired-performance-workloads.json").read_text(encoding="utf-8")
+)
 
 
 def pair_order(number):

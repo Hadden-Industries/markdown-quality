@@ -36,7 +36,10 @@ import { verifyReleaseAcceptance } from "./release-acceptance.js";
 import { bindStagingReconciliation } from "./release-staging-evidence.js";
 import { acquirePublicationArtifact } from "./publication-artifact.js";
 import { readSignedHistoryRefs } from "./release-history.js";
-import { qualificationArtifactDirectory } from "./release-reuse-evidence.js";
+import {
+  qualificationArtifactDirectory,
+  verifyRetainedDistributionNpmGraphs,
+} from "./release-reuse-evidence.js";
 import { producedArtifacts } from "./release-job-artifacts.js";
 import { createReleaseCollectionReader } from "./github-evidence.js";
 import { verifyReleaseManifestMembership } from "./release-coordinates.js";
@@ -273,6 +276,11 @@ try {
     join(scratch, "distribution"),
   );
   const inventory = readJson(join(distribution, "distribution-evidence.json"));
+  await verifyRetainedDistributionNpmGraphs(release, inventory, {
+    directory: distribution,
+    sourceDirectory: frozen,
+    manifestSha256: qualified.manifestSha256,
+  });
   for (const { name, sha256 } of inventory.payloads) {
     assert.match(name, /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/u);
     evidence(name, join(distribution, name));

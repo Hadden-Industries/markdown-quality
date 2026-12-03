@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Offline shape fixtures bind actual archive/source bytes without claiming live qualification. */
+import { pairedReleaseFixture } from "./paired-release-fixture.js";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -13,6 +14,7 @@ import {
 } from "../scripts/distribution-recipient-origin.js";
 import { readInstalledLayoutEvidence } from "../scripts/installed-layout-evidence.js";
 import { snapperEngineIdentityFor } from "../src/snapper-tool.js";
+import { sourceNpmCensus } from "../scripts/source-npm-sbom.js";
 import { gitSource } from "../scripts/github-release.js";
 import {
   nodeSupport,
@@ -29,7 +31,7 @@ import {
   registryJobNames,
   releaseQualificationJobNames,
 } from "../scripts/release-qualification.js";
-import { windowsRunner } from "../scripts/runner-policy.js";
+import { ubuntuRunner, windowsRunner } from "../scripts/runner-policy.js";
 import { bindStagingReconciliation } from "../scripts/release-staging-evidence.js";
 import { consumer } from "./helpers.js";
 import { fixtureJobLabels } from "./node-matrix-fixture.js";
@@ -58,14 +60,23 @@ function recipientFixtures(
       mkdirSync(directory, { recursive: true });
       const platform = runner.startsWith("windows") ? "win32-x64" : "linux-x64";
       const subject = `offline-${runner}-${layout}`;
+      const reference = `${subject}@1.0.0`;
+      const coreReference = `${core.package}@${core.version}`;
+      const spec = `file:archives/${core.filename}`;
       const lockBytes = json({
         name: subject,
+        version: "1.0.0",
         lockfileVersion: 3,
         packages: {
-          "": { name: subject, dependencies: { [core.package]: core.version } },
+          "": {
+            name: subject,
+            version: "1.0.0",
+            dependencies: { [core.package]: spec },
+          },
           ["node_modules/" + core.package]: {
             version: core.version,
             integrity: core.integrity,
+            resolved: spec,
           },
         },
       });
@@ -73,11 +84,19 @@ function recipientFixtures(
         bomFormat: "CycloneDX",
         specVersion: "1.5",
         metadata: {
-          component: { "bom-ref": subject, name: subject, type: "application" },
+          component: {
+            "bom-ref": reference,
+            name: subject,
+            type: "application",
+            version: "1.0.0",
+            purl: `pkg:npm/${subject}@1.0.0`,
+          },
         },
         components: [
           {
             ...coreComponent,
+            "bom-ref": coreReference,
+            purl: `pkg:npm/${core.package.split("/").map(encodeURIComponent).join("/")}@${core.version}`,
             hashes: [
               {
                 alg: "SHA-512",
@@ -88,6 +107,10 @@ function recipientFixtures(
               },
             ],
           },
+        ],
+        dependencies: [
+          { ref: reference, dependsOn: [coreReference] },
+          { ref: coreReference, dependsOn: [] },
         ],
       });
       const scope = {
@@ -350,11 +373,41 @@ export function offlineCorePayload(t, { retainProducerInputs = false } = {}) {
     payloads[`consumer-${subject}-installation.json`] = original.original;
     payloads[`consumer-${subject}-package-lock.json`] = original.lockBytes;
   }
+  const runners = [windowsRunner(nodeSupport), ubuntuRunner(nodeSupport)];
   const completeDistribution = {
     schemaVersion: 2,
     source,
     version,
     manifestSha256,
+    releaseQualification: "complete",
+    sourceNpmGraph: {
+      sha256: manifest.sbom.sha256,
+      complete: true,
+      ...sourceNpmCensus(
+        JSON.parse(readFileSync(join(input, manifest.sbom.filename))),
+      ),
+    },
+    recipientCoverage: {
+      required: runners,
+      verified: runners,
+      missing: [],
+    },
+    recipientNpmGraphs: Object.fromEntries(
+      matrix.os.map((runner) => [
+        runner,
+        Object.fromEntries(
+          ["root", "isolated"].map((layout) => [
+            layout,
+            {
+              packages: 1,
+              identities: 1,
+              originSha256: recipientOriginals.get(`${runner}-${layout}`)
+                .originSha256,
+            },
+          ]),
+        ),
+      ]),
+    ),
     payloads: Object.entries(payloads).map(([name, value]) => ({
       name,
       sha256: (evidence[name] = put(name, value)),
@@ -553,10 +606,7 @@ export function offlineCorePayload(t, { retainProducerInputs = false } = {}) {
     workloads: Object.fromEntries(
       ["windows-x64", "ubuntu-26.04-x64"].map((lane) => [
         lane,
-        {
-          "sdk-dirty-check-32": { status: "passed" },
-          "sdk-dirty-preview-32": { status: "passed" },
-        },
+        pairedReleaseFixture(),
       ]),
     ),
   });

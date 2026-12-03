@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Admit the performance and restore facts bound by an authenticated owner review. */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { corePackage, nativeReleasePackages } from "./release-identity.js";
 import { hash } from "./release-bytes.js";
 
+const workloadLimits = JSON.parse(
+  readFileSync(new URL("./paired-performance-workloads.json", import.meta.url)),
+);
+const workloadNames = Object.keys(workloadLimits).sort();
 const performanceLanes = ["ubuntu-26.04-x64", "windows-x64"];
 const platforms = ["win32-x64", "linux-x64"];
 const historicalIntegrities = Object.freeze({
@@ -53,10 +58,29 @@ export function verifyWasmReleaseReadiness(readiness, release, manifestSha256) {
   for (const lane of performanceLanes) {
     digest(admitted.laneEvidenceSha256[lane]);
     const workloads = admitted.workloads[lane];
-    assert.equal(workloads["sdk-dirty-check-32"]?.status, "passed");
-    assert.equal(workloads["sdk-dirty-preview-32"]?.status, "passed");
-    for (const result of Object.values(workloads))
-      assert.ok(["passed", "recorded"].includes(result.status));
+    assert.deepEqual(
+      Object.keys(workloads).sort(),
+      workloadNames,
+      `Incomplete paired workloads for ${lane}`,
+    );
+    for (const [name, limit] of Object.entries(workloadLimits)) {
+      const result = workloads[name];
+      assert.equal(
+        result.workload,
+        name,
+        `Wrong paired workload identity for ${lane}`,
+      );
+      assert.equal(
+        result.limit,
+        limit,
+        `Wrong paired workload threshold for ${lane}: ${name}`,
+      );
+      assert.equal(
+        result.status,
+        limit === null ? "recorded" : "passed",
+        `Incomplete paired workload gate for ${lane}: ${name}`,
+      );
+    }
   }
   assert.notEqual(
     admitted.laneEvidenceSha256[performanceLanes[0]],

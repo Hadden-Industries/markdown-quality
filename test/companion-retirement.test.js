@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { pairedReleaseFixture } from "./paired-release-fixture.js";
 import assert from "node:assert/strict";
 import {
   mkdtempSync,
@@ -306,10 +307,7 @@ function fixture(t, changes = {}) {
     source: { head: versionCommit[stableVersion], clean: true },
     archives: archiveRows(stableVersion),
   });
-  const gates = {
-    "sdk-dirty-check-32": { status: "passed" },
-    "sdk-dirty-preview-32": { status: "passed" },
-  };
+  const gates = pairedReleaseFixture();
   const measured = {
     schemaVersion: 1,
     passed: true,

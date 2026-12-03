@@ -279,6 +279,19 @@ function verifyGraph(bom, { tree, records, ssri, npa }) {
   };
 }
 
+/** Reopen the graph totals carried by the authenticated source inventory. */
+export function sourceNpmCensus(bom) {
+  return {
+    packages: bom.components.length,
+    edges: [bom.metadata.component, ...bom.components].reduce(
+      (count, part) =>
+        count +
+        part.properties.filter(({ name }) => name === edgeProperty).length,
+      0,
+    ),
+  };
+}
+
 /** Verify exact production components and dependencies against the original lock, without a network read. */
 export async function verifySourceNpmSbom(
   bom,

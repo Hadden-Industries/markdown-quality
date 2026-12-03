@@ -247,11 +247,11 @@ function retained(t) {
   return { directory, release, payload, inventory };
 }
 
-test("distribution promotion preserves inventories and authenticates the original manifest", (t) => {
+test("distribution promotion preserves inventories and authenticates the original manifest", async (t) => {
   const f = retained(t);
   assert.equal(verifyBuildEvidence(f.release, f.directory).runId, 20);
   const output = join(f.directory, "distribution");
-  reuseDistributionEvidence(f.directory, output);
+  await reuseDistributionEvidence(f.directory, output);
   assert.deepEqual(
     readFileSync(join(output, "distribution-sbom.cdx.json")),
     f.payload,
@@ -269,7 +269,7 @@ test("distribution promotion preserves inventories and authenticates the origina
     f.release.promotion.buildManifestSha256,
   );
   writeFileSync(join(f.inventory, "distribution-sbom.cdx.json"), "substituted");
-  assert.throws(() =>
+  await assert.rejects(
     reuseDistributionEvidence(f.directory, join(f.directory, "refused")),
   );
   writeFileSync(join(f.directory, "build-qualification.json"), "{}");

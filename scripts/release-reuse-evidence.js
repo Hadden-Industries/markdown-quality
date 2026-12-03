@@ -16,39 +16,191 @@ import { verifyPromotion } from "./release-qualification.js";
 
 import { releaseContract } from "./release-coordinates.js";
 import { ubuntuRunner, windowsRunner } from "./runner-policy.js";
+import { verifyRecipientOrigin } from "./distribution-recipient-origin.js";
+import { verifyRecipientSbom } from "./distribution-sbom.js";
+import { comparisonCorePackage } from "./comparison-consumer-lock.js";
+import { native } from "./commands.js";
+import { releaseBytes, readDeclaredProducerInputs } from "./release-bytes.js";
+import {
+  sourceNpmCensus,
+  verifyArchivedSourceNpmSbom,
+  verifyRecipientNpmSbom,
+} from "./source-npm-sbom.js";
 
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-/** Local inventory evidence cannot qualify a release without both recipients. */
-export function verifyDistributionRecipientCoverage(release, inventory) {
+/** Bind complete v4 coverage to the raw four recipient tuples and source census. */
+export function verifyDistributionRecipientCoverage(
+  release,
+  inventory,
+  { directory, manifestSha256, sourceDirectory = directory } = {},
+) {
   if (releaseContract(release.version).kind === "native") return;
   assert.equal(inventory.schemaVersion, 2);
-  assert.notEqual(inventory.releaseQualification, "incomplete");
+  assert.equal(
+    inventory.releaseQualification,
+    "complete",
+    "Incomplete distribution release qualification",
+  );
+  assert.equal(inventory.source, release.source.head);
+  assert.equal(inventory.version, release.version);
+  assert.match(manifestSha256, /^[a-f0-9]{64}$/u);
+  assert.equal(inventory.manifestSha256, manifestSha256);
+  const policy = release.runtimePolicy;
+  const runners = [windowsRunner(policy), ubuntuRunner(policy)];
+  assert.deepEqual(inventory.recipientCoverage, {
+    required: runners,
+    verified: runners,
+    missing: [],
+  });
+  assert.deepEqual(
+    Object.keys(inventory.recipientNpmGraphs).sort(),
+    [...runners].sort(),
+  );
+  const payloads = new Map(
+    inventory.payloads.map(({ name, sha256 }) => [name, sha256]),
+  );
+  assert.equal(
+    payloads.size,
+    inventory.payloads.length,
+    "Duplicate distribution original",
+  );
+  const layouts = ["root", "isolated"];
   const required = [
     "core-distribution.cdx.json",
     "distribution-sbom.cdx.json",
     "recipient-rust-audit.json.gz",
+    ...runners.flatMap((runner) =>
+      layouts.flatMap((layout) => [
+        `consumer-${runner}-${layout}.cdx.json`,
+        `consumer-${runner}-${layout}-package-lock.json`,
+        `consumer-${runner}-${layout}-installation.json`,
+      ]),
+    ),
   ];
-  for (const runner of [
-    windowsRunner(release.runtimePolicy),
-    ubuntuRunner(release.runtimePolicy),
-  ])
-    for (const layout of ["root", "isolated"]) {
-      required.push(`consumer-${runner}-${layout}.cdx.json`);
-    }
-  assert.equal(
-    new Set(inventory.payloads.map(({ name }) => name)).size,
-    inventory.payloads.length,
-    "Duplicate distribution original",
-  );
   for (const name of required) {
-    const records = inventory.payloads.filter((entry) => entry.name === name);
-    assert.equal(
-      records.length,
-      1,
+    assert.ok(
+      payloads.has(name),
       `Missing independent distribution recipient evidence: ${name}`,
     );
-    assert.match(records[0].sha256, /^[a-f0-9]{64}$/u);
+    assert.match(payloads.get(name), /^[a-f0-9]{64}$/u);
+  }
+  const [core] = release.archives;
+  assert.equal(release.sbom.filename, "source-sbom.cdx.json");
+  const sourceBytes = releaseBytes(
+    join(sourceDirectory, release.sbom.filename),
+    4_194_304,
+  );
+  assert.equal(hash(sourceBytes), release.sbom.sha256);
+  const sourceBom = JSON.parse(sourceBytes);
+  assert.deepEqual(
+    inventory.sourceNpmGraph,
+    {
+      sha256: release.sbom.sha256,
+      complete: true,
+      ...sourceNpmCensus(sourceBom),
+    },
+    "Source npm graph result differs from the original source census",
+  );
+  const graphReceipts = new Set();
+  const read = (name) => {
+    const bytes = releaseBytes(join(directory, name), 8_388_608);
+    assert.equal(
+      hash(bytes),
+      payloads.get(name),
+      `Distribution original digest differs: ${name}`,
+    );
+    return bytes;
+  };
+  const recipients = runners.flatMap((runner, index) => {
+    const records = inventory.recipientNpmGraphs[runner];
+    assert.deepEqual(Object.keys(records).sort(), [...layouts].sort());
+    const platform = ["win32-x64", "linux-x64"][index];
+    return layouts.map((layout) => {
+      const prefix = `consumer-${runner}-${layout}`;
+      const receipt = verifyRecipientOrigin(
+        {
+          original: read(prefix + "-installation.json"),
+          lockBytes: read(prefix + "-package-lock.json"),
+          bomBytes: read(prefix + ".cdx.json"),
+        },
+        {
+          layout,
+          release,
+          platform,
+          manifestSha256:
+            release.promotion?.buildManifestSha256 ?? manifestSha256,
+          node: "v" + policy.reference,
+          npm: policy.consumerNpm,
+        },
+      );
+      for (const digest of [receipt.originSha256, receipt.bomSha256]) {
+        assert.ok(
+          !graphReceipts.has(digest),
+          "Recipient originals were copied between host/layout slots",
+        );
+        graphReceipts.add(digest);
+      }
+      const bom = JSON.parse(receipt.bomBytes);
+      verifyRecipientSbom(bom, release, platform);
+      const graph = records[layout];
+      assert.deepEqual(Object.keys(graph).sort(), [
+        "identities",
+        "originSha256",
+        "packages",
+      ]);
+      assert.equal(graph.originSha256, receipt.originSha256);
+      assert.equal(graph.identities, bom.components.length);
+      assert.ok(
+        Number.isSafeInteger(graph.packages) &&
+          graph.packages >= graph.identities,
+      );
+      return { graph, bom, lock: receipt.lockBytes };
+    });
+  });
+  return { core, sourceBom, recipients };
+}
+
+/** Reconcile the original dependency graphs before fresh collection or reuse. */
+export async function verifyRetainedDistributionNpmGraphs(
+  release,
+  inventory,
+  options,
+) {
+  const reopened = verifyDistributionRecipientCoverage(
+    release,
+    inventory,
+    options,
+  );
+  if (!reopened) return;
+  const { core, sourceBom, recipients } = reopened;
+  const source = options.sourceDirectory ?? options.directory;
+  const retained = readDeclaredProducerInputs(release, source);
+  const metadata =
+    retained.find(({ name }) => name === "build-package.json")?.bytes ??
+    native(
+      "git",
+      ["--no-replace-objects", "show", `${release.source.head}:package.json`],
+      { encoding: null, maxBuffer: 1_048_576 },
+    );
+  const lock =
+    retained.find(({ name }) => name === "build-package-lock.json")?.bytes ??
+    releaseBytes(join(source, "build-package-lock.json"), 1_048_576);
+  assert.equal(hash(metadata), release.sourcePackageDigest);
+  assert.equal(hash(lock), release.source.lockSha256);
+  const shipped = comparisonCorePackage(core, join(source, core.filename));
+  assert.deepEqual(inventory.sourceNpmGraph, {
+    sha256: release.sbom.sha256,
+    complete: true,
+    ...(await verifyArchivedSourceNpmSbom(sourceBom, lock, metadata, shipped)),
+  });
+  for (const { graph, bom, lock: recipientLock } of recipients) {
+    const { originSha256, ...declared } = graph;
+    assert.deepEqual(
+      await verifyRecipientNpmSbom(bom, recipientLock, core),
+      declared,
+      `Recipient npm graph differs from its original lock: ${originSha256}`,
+    );
   }
 }
 
@@ -91,7 +243,7 @@ export function verifyBuildEvidence(release, directory) {
 }
 
 /** Reuse immutable inventory bytes; only the enclosing promotion subject changes. */
-export function reuseDistributionEvidence(directory, output) {
+export async function reuseDistributionEvidence(directory, output) {
   const bytes = readFileSync(join(directory, "release-manifest.json"));
   const release = JSON.parse(bytes);
   const receipt = verifyBuildEvidence(release, directory);
@@ -110,8 +262,12 @@ export function reuseDistributionEvidence(directory, output) {
   const original = JSON.parse(evidenceBytes);
   assert.equal(original.source, release.source.head);
   assert.equal(original.version, release.version);
-  verifyDistributionRecipientCoverage(release, original);
   assert.equal(original.manifestSha256, release.promotion.buildManifestSha256);
+  await verifyRetainedDistributionNpmGraphs(release, original, {
+    directory: originalDirectory,
+    sourceDirectory: directory,
+    manifestSha256: release.promotion.buildManifestSha256,
+  });
   mkdirSync(output);
   for (const payload of original.payloads) {
     assert.match(payload.name, /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/u);
@@ -188,6 +344,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     retainRecipientEvidence(resolve(directory), resolve(output));
   else {
     assert.equal(mode, "distribution");
-    reuseDistributionEvidence(resolve(directory), resolve(output));
+    await reuseDistributionEvidence(resolve(directory), resolve(output));
   }
 }

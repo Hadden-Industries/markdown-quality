@@ -565,7 +565,10 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
     const distribution = readJson(
       join(directory, "distribution-evidence.json"),
     );
-    verifyDistributionRecipientCoverage(manifest, distribution);
+    verifyDistributionRecipientCoverage(manifest, distribution, {
+      directory,
+      manifestSha256: qualified.manifestSha256,
+    });
     if (qualified.promotion) {
       const originalBytes = regularBytes(
         join(directory, "build-distribution-evidence.json"),

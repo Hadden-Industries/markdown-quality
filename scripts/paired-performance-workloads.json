@@ -1,0 +1,14 @@
+{
+  "sdk-clean-32": 1.1,
+  "sdk-dirty-check-32": 0.95,
+  "sdk-dirty-preview-32": 0.95,
+  "cold-cli-check-one": 1.1,
+  "cold-sdk-check-one": 1.1,
+  "large-cli-check": 1.1,
+  "large-sdk-check": 1.1,
+  "sdk-idempotent-format": 1.1,
+  "owlapi": 1.1,
+  "webvowl": 1.1,
+  "direct-format": null,
+  "direct-check": null
+}

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { pairedReleaseFixture } from "./paired-release-fixture.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
@@ -64,13 +65,7 @@ function review() {
         performanceLanes.map((lane) => [lane, hash(lane)]),
       ),
       workloads: Object.fromEntries(
-        performanceLanes.map((lane) => [
-          lane,
-          {
-            "sdk-dirty-check-32": { status: "passed" },
-            "sdk-dirty-preview-32": { status: "passed" },
-          },
-        ]),
+        performanceLanes.map((lane) => [lane, pairedReleaseFixture()]),
       ),
     }) + "\n";
   return {
@@ -160,6 +155,15 @@ test("the public-staging review requires the exact core and both platform gates"
   for (const change of [
     alteredPerformance(
       (value) => delete value.laneEvidenceSha256["ubuntu-26.04-x64"],
+    ),
+    alteredPerformance((value) => delete value.workloads["windows-x64"].owlapi),
+    alteredPerformance(
+      (value) => (value.workloads["windows-x64"].webvowl.status = "recorded"),
+    ),
+    alteredPerformance(
+      (value) =>
+        (value.workloads["ubuntu-26.04-x64"]["direct-format"].status =
+          "passed"),
     ),
     alteredPerformance((value) => (value.passed = false)),
     alteredPerformance(
@@ -405,29 +409,16 @@ test("an admitted Windows inventory cannot stand in for both offline recipient l
       ),
     ),
   ].map((name) => ({ name, sha256: hash(name) }));
-  assert.doesNotThrow(() =>
-    verifyDistributionRecipientCoverage(candidate, {
-      schemaVersion: 2,
-      payloads,
-    }),
-  );
-  assert.throws(() =>
-    verifyDistributionRecipientCoverage(candidate, {
-      schemaVersion: 2,
-      releaseQualification: "incomplete",
-      payloads,
-    }),
-  );
-  assert.throws(
-    () =>
-      verifyDistributionRecipientCoverage(candidate, {
-        schemaVersion: 2,
-        payloads: payloads.filter(
-          ({ name }) => direct.includes(name) || name.includes("windows"),
-        ),
-      }),
-    /Missing independent distribution recipient evidence/u,
-  );
+  for (const releaseQualification of [undefined, "incomplete"])
+    assert.throws(
+      () =>
+        verifyDistributionRecipientCoverage(candidate, {
+          schemaVersion: 2,
+          releaseQualification,
+          payloads,
+        }),
+      /Incomplete distribution release qualification/u,
+    );
 });
 
 test("partial recovery attributes the original interrupted core-only request to its schema-3 decision", async () => {
