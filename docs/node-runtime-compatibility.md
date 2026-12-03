@@ -17,7 +17,7 @@ Tested LTS families: 22, 24, 26.
 Other engine-compatible releases receive best-effort compatibility.
 Producer npm: 12.2.3; consumer npm: 11.21.2.
 
-Development/release reference: 26.13.1.
+Development/release reference: 26.14.0.
 
 <!-- node-support:end -->
 
