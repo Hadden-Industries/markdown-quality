@@ -271,14 +271,16 @@ test("running cancellation terminates detached descendants before returning", as
 });
 
 test("output exhaustion returns incomplete nonzero evidence", async (t) => {
-  const f = impactFixture(t, {
-    "test/unrelated.test.js":
-      "import test from 'node:test'; test('too much output', async () => { for(let i=0;i<20;i++) console.log('x'.repeat(1024*1024)); await new Promise(() => setInterval(() => {}, 1000)); });",
-  });
+  const f = impactFixture(t);
+  f.put(
+    "test/unrelated.test.js",
+    "import test from 'node:test'; test('too much output', async () => { for(let i=0;i<20;i++) console.log('x'.repeat(1024*1024)); await new Promise(() => setInterval(() => {}, 1000)); });",
+  );
   const report = await planAffected({ root: f.root, base: f.base });
-  assert.ok(report.selected.includes("test/unrelated.test.js"));
-  // Exercise the output bound, allowing the ordinary scheduling headroom for
-  // nested Node runners on busy CI hosts. Deadline tests keep their own limits.
+  assert.equal(report.mode, "selected", report.fallback);
+  assert.deepEqual(report.selected, ["test/unrelated.test.js"]);
+  // Node can buffer a later test file's output behind an earlier file.
+  // Run only the live emitter so the runner observes the byte limit before the deadline.
   const result = await runAffected(report, {
     timeout: fixtureCommandTimeoutMs,
   });
