@@ -14,6 +14,8 @@ import subprocess
 import sys
 import zipfile
 
+from wasm_report_identity import validate_recorded_engine
+
 
 HERE = Path(__file__).resolve().parent
 CORE = "@hadden-industries/markdown-quality"
@@ -66,6 +68,9 @@ def admitted_candidate(path, expected):
     _, _, _, bodies = member_reader(archive, expected_sha256=core["sha256"], package_only=True,
                                     core_inventory=core["files"])
     metadata = json.loads(bodies["package/package.json"])
+    tool = bodies["package/assets/tool-manifest.json"]
+    require(digest(tool) == release["toolManifestSha256"] and json.loads(tool) == release["wasm"],
+            "Packed WASM tool identity differs from the frozen release manifest")
     require("optionalDependencies" not in metadata or not COMPANIONS.intersection(metadata["optionalDependencies"]),
             "The candidate still requires Markdown Quality companions")
     return release, archive, metadata
@@ -252,7 +257,7 @@ def behavior_sha(value):
     return digest(json.dumps(value, sort_keys=True, ensure_ascii=False).encode("utf-8"))
 
 
-def observed_report(ran, root, operation, dry_run, version):
+def observed_report(ran, root, operation, dry_run, version, candidate_tool=None):
     report = json.loads(ran.stdout)
     expected_schema = 5 if version == "3.0.4" else 6
     observed_root = report["root"]
@@ -264,6 +269,11 @@ def observed_report(ran, root, operation, dry_run, version):
             and same_root and report["operation"] == operation and report["dryRun"] is dry_run
             and not report["writtenPaths"] and not report["errors"],
             f"The {operation} report disagrees with the installed package, invocation mode or exit status")
+    if version != "3.0.4":
+        require(candidate_tool is not None, "A WASM result requires the independently admitted tool manifest")
+        require(report["tools"]["snapper"] == candidate_tool["snapperVersion"],
+                "Reported formatter version differs from the frozen tool manifest")
+        validate_recorded_engine(report.get("engine"), candidate_tool)
     return report
 
 
@@ -319,7 +329,7 @@ def inspect_behavior(report, inputs):
 
 
 def run_lane(project, root, output, manifest, changed, expected_version, args, git_env,
-             *, candidate_core=None, native_members=None):
+             *, candidate_core=None, candidate_tool=None, native_members=None):
     output.mkdir()
     inputs = {record["path"]: record["sha256"] for record in manifest["files"]}
     for name in changed:
@@ -366,7 +376,7 @@ def run_lane(project, root, output, manifest, changed, expected_version, args, g
         check, inspect = PROJECTS[project]
         ran = run("check", npm_run + [check, "--", "--json"])
         if ran.returncode in (0, 1):
-            report = observed_report(ran, root, "check", False, expected_version)
+            report = observed_report(ran, root, "check", False, expected_version, candidate_tool)
             recorded["check"] = {
                 "selected": len(report["selection"]["files"]),
                 "findingCount": len(report["diagnostics"]),
@@ -376,7 +386,7 @@ def run_lane(project, root, output, manifest, changed, expected_version, args, g
         if inspect:
             ran = run("inspect", npm_run + [inspect])
             if ran.returncode == 0:
-                report = observed_report(ran, root, "inspect", False, expected_version)
+                report = observed_report(ran, root, "inspect", False, expected_version, candidate_tool)
                 recorded["inspect"] = {"selected": len(report["selection"]["files"]),
                                        "behaviorSha256": behavior_sha(inspect_behavior(report, inputs))}
         if project == "json-quality":
@@ -384,7 +394,7 @@ def run_lane(project, root, output, manifest, changed, expected_version, args, g
             ran = run("format-preview", [args.node, str(package_dir / "src/cli.js"), "format",
                                         "--root", str(root), "--dry-run", "--json", "--", "README.md"])
             if ran.returncode in (0, 1):
-                report = observed_report(ran, root, "format", True, expected_version)
+                report = observed_report(ran, root, "format", True, expected_version, candidate_tool)
                 behavior = preview_behavior(report, (root / "README.md").read_bytes())
                 recorded["formatPreview"] = {"operation": behavior["operation"], "dryRun": behavior["dryRun"],
                                              "exitCode": behavior["exitCode"], "documents": behavior["documentResults"],
@@ -457,7 +467,8 @@ def rehearse(args):
         "native": run_lane(args.project, native_root, output / "native-observations",
                            manifest, set(), "3.0.4", args, git_env, native_members=native_members),
         "wasm": run_lane(args.project, wasm_root, output / "wasm-observations",
-                         manifest, changed, "4.0.0", args, git_env, candidate_core=core),
+                         manifest, changed, "4.0.0", args, git_env,
+                         candidate_core=core, candidate_tool=release["wasm"]),
     }
     require(digest((output / "pinned.index").read_bytes()) == index_sha, "The read-only Git index changed")
     native, wasm = results["native"], results["wasm"]

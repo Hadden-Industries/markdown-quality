@@ -29,6 +29,7 @@ const producerOnly = new Set([
   "publication-attempts",
   "python-runtime",
   "registry-readback",
+  "rehearse-markdown-consumer",
   "release-continuation",
   "release-entrypoints",
   "release-payload",

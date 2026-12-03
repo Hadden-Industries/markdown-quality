@@ -12,8 +12,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import test from "node:test";
 import { archiveDigests, hash } from "../scripts/release-bytes.js";
+import { createEffectJournal } from "../scripts/release-effects.js";
+import { verifyPublicRegistryArchives } from "../scripts/github-release.js";
+import { verifyTagMetadata } from "../scripts/verify-release-tag.js";
 import {
   corePackage,
   nativeReleasePackages,
@@ -47,9 +51,18 @@ const history = JSON.parse(
 const materialPins = JSON.parse(
   readFileSync(new URL("../scripts/release-materials.json", import.meta.url)),
 );
+const legacyOriginals = JSON.parse(
+  gunzipSync(
+    readFileSync(
+      new URL("./fixtures/legacy-restore-originals.json.gz", import.meta.url),
+    ),
+  ),
+);
 const stableVersion = "4.0.0";
 const legacyVersion = "3.0.4";
-const backendDigests = archiveDigests(Buffer.from("disposable WASM core"));
+const backendBody = Buffer.from("disposable WASM core");
+const backendDigests = archiveDigests(backendBody);
+const historyRef = "release-history-disposable-retirement";
 const versionCommit = { "3.0.4": "3".repeat(40), "4.0.0": "4".repeat(40) };
 const message =
   "Use Markdown Quality 4.0.0 for WebAssembly. Pinned legacy versions keep their matching companion.";
@@ -240,6 +253,170 @@ function completion(version, admission, operationName) {
   };
 }
 
+function retainedWriter(
+  service,
+  context,
+  jobId,
+  started,
+  completed,
+  originals,
+) {
+  const repositoryAccount = { id: 501, full_name: repository };
+  const entry = {
+    attempt: Number(context.attempt),
+    run: {
+      id: Number(context.run),
+      run_attempt: Number(context.attempt),
+      head_sha: context.controller,
+      path: context.workflow,
+      event: "workflow_dispatch",
+      head_branch: "main",
+      status: "completed",
+      conclusion: "success",
+      repository: repositoryAccount,
+      head_repository: repositoryAccount,
+      actor: { login: "maksymshostak" },
+    },
+    job: {
+      id: jobId,
+      name: service,
+      run_id: Number(context.run),
+      run_attempt: Number(context.attempt),
+      head_sha: context.controller,
+      status: "completed",
+      conclusion: "success",
+      started_at: new Date(started).toISOString(),
+      completed_at: new Date(completed).toISOString(),
+    },
+    files: Object.fromEntries(
+      Object.entries(originals).map(([name, body]) => [
+        name,
+        { sha256: hash(body), base64: body.toString("base64") },
+      ]),
+    ),
+    artifact: {
+      id: jobId + 999,
+      digest: "sha256:" + witness,
+      name:
+        (service === "Read-only release completion"
+          ? "release-completion"
+          : service + "-operation") +
+        "-" +
+        context.attempt,
+      workflow_run: {
+        id: Number(context.run),
+        head_sha: context.controller,
+        repository_id: repositoryAccount.id,
+        head_repository_id: repositoryAccount.id,
+      },
+    },
+  };
+  entry.inventory = { total_count: 1, jobs: [entry.job] };
+  return entry;
+}
+
+function sealedWriter(directory, record, service, archive, additional) {
+  const operation = record.operation;
+  const context = record.originalWriters[service];
+  const operationBytes = bytes(operation);
+  context.decisionSha256 = hash(operationBytes);
+  const target = join(directory, operation.operationId + "-" + service);
+  const journal = createEffectJournal(target, context);
+  if (service === "npm")
+    for (const name of operation.scope.npm) {
+      if (operation.priors[name] === operation.targets[name]) continue;
+      journal.write(
+        {
+          provider: "npm",
+          subject: name,
+          operation: "set-label",
+          step: "npm/" + name,
+          prior: operation.priors[name],
+          target: operation.targets[name],
+          integrity: operation.targetIntegrities[name],
+        },
+        () => "disposable npm readback",
+      );
+    }
+  if (service === "github" && operation.scope.github)
+    journal.write(
+      {
+        provider: "github",
+        subject: operation.releaseId,
+        operation: "classify-release",
+        step: "github/classification",
+        prior: {
+          latest: operation.priorGithubLatest,
+          prerelease: operation.priorPrerelease,
+        },
+        target: {
+          latest: operation.targetGithubLatest,
+          prerelease: operation.targetPrerelease,
+        },
+      },
+      () => "disposable GitHub readback",
+    );
+  journal.seal(service, {
+    operation,
+    archive: { tagSha: archive.tagSha, inventory: archive.assets },
+    ...additional,
+  });
+  return {
+    "operation.json": operationBytes,
+    "effects.jsonl": readFileSync(journal.path),
+    [service + "-result.json"]: readFileSync(
+      join(target, service + "-result.json"),
+    ),
+  };
+}
+
+function addProtectedCompletion(
+  directory,
+  record,
+  archive,
+  name,
+  put,
+  writers,
+) {
+  const context = record.originalWriters.npm;
+  const start = Date.parse(record.verifiedAt) - 5 * 60_000;
+  const npm = sealedWriter(directory, record, "npm", archive, {
+    labels: record.operation.targets,
+    qualificationSha256: record.operation.qualificationSha256,
+  });
+  const github = sealedWriter(directory, record, "github", archive, {
+    npmResultSha256: hash(npm["npm-result.json"]),
+  });
+  record.decisionSha256 = context.decisionSha256;
+  const completion = put(name, record);
+  const last = Date.parse(record.verifiedAt);
+  const resultContext = {
+    ...context,
+    attempt: record.originalWriters.github.attempt,
+  };
+  const id = Number(context.run) * 10;
+  writers.push(
+    retainedWriter("npm", context, id + 1, start, start + 60_000, npm),
+    retainedWriter(
+      "github",
+      record.originalWriters.github,
+      id + 2,
+      start + 60_000,
+      start + 120_000,
+      github,
+    ),
+    retainedWriter(
+      "Read-only release completion",
+      resultContext,
+      id + 3,
+      last - 1_000,
+      last + 1_000,
+      { "completion.json": completion.body },
+    ),
+  );
+  return completion;
+}
+
 function fixture(t, changes = {}) {
   const directory = mkdtempSync(join(tmpdir(), "mq-retirement-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
@@ -247,7 +424,7 @@ function fixture(t, changes = {}) {
   mkdirSync(evidenceDirectory);
   const proof = {};
   const put = (name, value, approvalPins = true) => {
-    const body = bytes(value);
+    const body = Buffer.isBuffer(value) ? value : bytes(value);
     const pin = hash(body);
     writeFileSync(join(evidenceDirectory, name), body);
     if (approvalPins) proof[name] = pin;
@@ -310,23 +487,60 @@ function fixture(t, changes = {}) {
   if (changes.legacySha) qualifiedLegacy.archives[0].sha256 = "a".repeat(64);
   const legacy = put("legacy-qualification.json", qualifiedLegacy);
   const restoration = completion(legacyVersion, legacy, "restore");
+  const signedWriters = [];
+  const legacyArchive = {
+    releaseId: 90,
+    immutable: true,
+    tagSha: "7".repeat(40),
+    assets: [
+      {
+        id: 901,
+        name: "release-manifest.json",
+        size: 12,
+        digest: "sha256:" + legacy.value.manifestSha256,
+      },
+    ],
+  };
   if (changes.restorePreimage)
     restoration.operation.priors[corePackage] = legacyVersion;
   if (changes.restoreScope) restoration.operation.scope.npm = [corePackage];
+  if (changes.restoreSchema) restoration.operation.schemaVersion = 2;
+  if (changes.restoreGithubExcluded) restoration.operation.scope.github = false;
   if (changes.foreignWriter)
     restoration.originalWriters.npm.workflow = ".github/workflows/ci.yml";
   if (changes.restoreBeforeStable)
     restoration.operation.acceptedAt = "2026-12-03T11:14:00Z";
   if (changes.continueRestore) {
-    const original = bytes(restoration.operation);
     const parentWriter = { run: "75", attempt: "2", job: "76" };
+    const parent = structuredClone(restoration);
+    Object.assign(parent.originalWriters.npm, {
+      run: parentWriter.run,
+      attempt: parentWriter.attempt,
+    });
+    const files = sealedWriter(directory, parent, "npm", legacyArchive, {
+      labels: parent.operation.targets,
+      qualificationSha256: parent.operation.qualificationSha256,
+    });
+    const original = files["operation.json"];
+    const journalSha256 = hash(files["effects.jsonl"]);
+    const time = Date.parse(parent.operation.acceptedAt);
+    signedWriters.push(
+      retainedWriter(
+        "npm",
+        parent.originalWriters.npm,
+        Number(parentWriter.job),
+        time + 30_000,
+        time + 60_000,
+        files,
+      ),
+    );
     restoration.operation = {
       ...restoration.operation,
       operation: "continue",
       acceptedAt: "2026-12-03T11:35:00Z",
       originalOperationId: restoration.operation.operationId,
       originalWriter: parentWriter,
-      originalJournalSha256: witness,
+      originalJournalSha256: journalSha256,
       originalDecisionSha256: hash(original),
       operationId: "restore-continuation",
       scope: { npm: [], github: true },
@@ -342,69 +556,151 @@ function fixture(t, changes = {}) {
           workflow: ".github/workflows/promote-release.yml",
           service: "npm",
         },
-        journalSha256: witness,
+        journalSha256,
         operationBase64: original.toString("base64"),
       },
     ];
     if (changes.invalidContinuation)
       restoration.continuation[0].writer.attempt = "3";
   }
-  const restore = put("legacy-restore-completion.json", restoration);
+  const restore = addProtectedCompletion(
+    directory,
+    restoration,
+    legacyArchive,
+    "legacy-restore-completion.json",
+    put,
+    signedWriters,
+  );
   const rootArchives = archiveRows(legacyVersion);
   const legacyProofs = Object.fromEntries(
     Object.entries(nativeReleasePackages).map(([platform, companion]) => {
-      const lock = {
-        lockfileVersion: 3,
-        packages: Object.fromEntries(
-          rootArchives.map(({ package: name, version, integrity }) => [
-            "node_modules/" + name,
-            {
-              version,
-              integrity,
-              resolved: history.packages[name].versions[version].tarball,
-            },
-          ]),
-        ),
-      };
+      const lockBytes = Buffer.from(legacyOriginals.lock, "utf8");
+      const lock = JSON.parse(lockBytes);
+      const core = lock.packages["node_modules/" + corePackage];
       const prefix = "legacy-restore-" + platform + "-";
       const add = (name, value) => [name, put(prefix + name, value, false).pin];
-      const actualLockSha256 = hash(bytes(lock));
-      const observe = (offline) => ({
+      const actualLockSha256 = hash(lockBytes);
+      const cache = (offline) => ({
+        cacheIdentitySha256: hash(
+          `${platform}:${offline ? "replay" : "fresh"}`,
+        ),
+        capturedAt: "2026-12-03T08:30:00Z",
+        archiveUrls: offline
+          ? [
+              ...new Set(
+                Object.values(lock.packages).flatMap(({ resolved }) =>
+                  resolved ? [resolved] : [],
+                ),
+              ),
+            ]
+          : [],
+      });
+      const fresh = add("fresh-cache.json", cache(false));
+      const replay = add(
+        "offline-cache.json",
+        changes.emptyOfflineCache && platform === "win32-x64"
+          ? { ...cache(true), archiveUrls: [] }
+          : cache(true),
+      );
+      const foreign = Object.values(nativeReleasePackages).find(
+        (name) => name !== companion,
+      );
+      const observe = (offline, cachePreimageSha256) => ({
         exitCode: 0,
         offline,
         lifecycleScripts: "disabled",
         lockSha256: actualLockSha256,
+        cachePreimageSha256,
+        startedAt: "2026-12-03T08:31:00Z",
+        completedAt: "2026-12-03T08:32:00Z",
+        argv: [
+          "ci",
+          "--engine-strict",
+          "--ignore-scripts",
+          "--no-audit",
+          "--no-fund",
+          ...(offline ? ["--offline"] : []),
+        ],
         graph: {
           dependencies: {
             [corePackage]: {
               version: legacyVersion,
-              dependencies: { [companion]: { version: legacyVersion } },
+              dependencies: {
+                ...Object.fromEntries(
+                  Object.keys(core.dependencies).map((name) => [
+                    name,
+                    {
+                      version: (
+                        lock.packages[
+                          `node_modules/${corePackage}/node_modules/${name}`
+                        ] ?? lock.packages[`node_modules/${name}`]
+                      ).version,
+                    },
+                  ]),
+                ),
+                [companion]: { version: legacyVersion },
+                [foreign]: changes.foreignCompanion
+                  ? { version: legacyVersion }
+                  : {},
+              },
             },
           },
         },
       });
-      const result = (operation, exitCode, writtenPaths) => ({
-        schemaVersion: 5,
-        package: { name: corePackage, version: legacyVersion },
-        operation,
-        operationStatus: "completed",
-        exitCode,
-        writtenPaths,
-        selection: { files: ["fused.md"] },
-      });
+      const result = (name) => {
+        const raw = Buffer.from(legacyOriginals.results[name], "utf8");
+        if (!changes.fakeLegacyReport || platform !== "win32-x64") return raw;
+        const {
+          schemaVersion,
+          package: product,
+          operation,
+          operationStatus,
+          exitCode,
+          writtenPaths,
+          selection,
+        } = JSON.parse(raw);
+        return {
+          schemaVersion,
+          package: product,
+          operation,
+          operationStatus,
+          exitCode,
+          writtenPaths,
+          selection,
+        };
+      };
       const originals = Object.fromEntries([
-        add("fresh-lock.json", lock),
+        add(
+          "consumer-lock.json",
+          changes.rewrittenLegacyLock && platform === "win32-x64"
+            ? { ...lock, differentPreimage: true }
+            : lockBytes,
+        ),
+        add("fresh-lock.json", lockBytes),
         add(
           "offline-lock.json",
           changes.legacyLock && platform === "win32-x64"
             ? { ...lock, unexpected: true }
-            : lock,
+            : lockBytes,
         ),
-        add("fresh-install.json", observe(false)),
-        add("offline-install.json", observe(true)),
-        add("check.json", result("check", 1, [])),
-        add("format.json", result("format", 0, ["fused.md"])),
-        add("recheck.json", result("check", 0, [])),
+        fresh,
+        replay,
+        add("fresh-install.json", observe(false, fresh[1])),
+        add("offline-install.json", observe(true, replay[1])),
+        add("check.json", result("check")),
+        add("format.json", result("format")),
+        add("recheck.json", result("recheck")),
+        ...(platform === "linux-x64"
+          ? [
+              add(
+                "os-release",
+                Buffer.from(
+                  `ID=${changes.debianHost ? "debian" : "ubuntu"}\nVERSION_ID="${changes.oldUbuntu ? "24.04" : "26.04"}"\n`,
+                ),
+              ),
+              add("machine-architecture.txt", Buffer.from("x86_64\n")),
+            ]
+          : []),
       ]);
       return [
         platform,
@@ -448,6 +744,7 @@ function fixture(t, changes = {}) {
     schemaVersion: 2,
     version: stableVersion,
     source: { head: versionCommit[stableVersion], clean: true },
+    runtimePolicy: nodeSupport,
     archives: archiveRows(stableVersion),
   });
   const gates = pairedReleaseFixture();
@@ -552,14 +849,87 @@ function fixture(t, changes = {}) {
     "stable-qualification.json",
     qualification(stableVersion, manifest.pin, review.pin, acceptance.pin),
   );
-  put("stable-completion.json", completion(stableVersion, stable, "promote"));
+  const stableArchive = {
+    releaseId: 91,
+    immutable: true,
+    tagSha: "8".repeat(40),
+    assets: [
+      {
+        id: 920,
+        name: "release-manifest.json",
+        size: manifest.body.length,
+        digest: "sha256:" + manifest.pin,
+      },
+      {
+        id: 921,
+        name: "qualification.json",
+        size: stable.body.length,
+        digest: "sha256:" + stable.pin,
+      },
+    ],
+  };
+  addProtectedCompletion(
+    directory,
+    completion(stableVersion, stable, "promote"),
+    stableArchive,
+    "stable-completion.json",
+    put,
+    signedWriters,
+  );
+  if (!changes.missingRepromotion) {
+    const repromotion = completion(stableVersion, stable, "promote");
+    repromotion.operation.operationId = "repromote-qualified-core";
+    repromotion.operationId = repromotion.operation.operationId;
+    repromotion.operation.acceptedAt = changes.repromotionBeforeRestore
+      ? "2026-12-03T11:44:00Z"
+      : "2026-12-03T11:50:00Z";
+    repromotion.verifiedAt = "2026-12-03T11:59:00Z";
+    if (changes.unconfirmedRepromotion)
+      repromotion.status = "completion-unconfirmed";
+    if (changes.repromotionWrongPrior)
+      repromotion.operation.priorGithubLatest = 92;
+    for (const writer of Object.values(repromotion.originalWriters))
+      Object.assign(writer, {
+        run: "73",
+        operationId: repromotion.operationId,
+      });
+    if (changes.mismatchedWriters)
+      repromotion.originalWriters.github.run = "74";
+    addProtectedCompletion(
+      directory,
+      repromotion,
+      stableArchive,
+      "stable-repromotion-completion.json",
+      put,
+      signedWriters,
+    );
+  }
+  const signedHistory = [
+    {
+      schemaVersion: 2,
+      writers: signedWriters,
+      targetQualifications: [
+        {
+          qualified: stable.value,
+          qualificationSha256: stable.pin,
+          archive: stableArchive,
+        },
+        {
+          qualified: legacy.value,
+          qualificationSha256: legacy.pin,
+          archive: legacyArchive,
+        },
+      ],
+    },
+  ];
   const approval = bytes({
-    schemaVersion: 2,
+    schemaVersion: 3,
     repository,
     owner: "maksymshostak",
     action: "deprecate",
     planSha256: hash(bytes(plan)),
     evidence: proof,
+    historyRefs: [historyRef],
   });
   const env = {
     GITHUB_ACTOR: "maksymshostak",
@@ -590,7 +960,78 @@ function fixture(t, changes = {}) {
     }),
     unpublish: async () => assert.fail("Unpublish must never be reached"),
   };
-  const args = { plan, env, evidenceDirectory, directory, provider };
+  const liveRelease = {
+    id: stableArchive.releaseId,
+    tag_name: "v" + stableVersion,
+    immutable: true,
+    draft: false,
+    prerelease: false,
+    assets: stableArchive.assets,
+  };
+  const tagRef = {
+    ref: "refs/tags/v" + stableVersion,
+    object: { type: "tag", sha: stableArchive.tagSha },
+  };
+  const publicState = {
+    latest: {
+      ...liveRelease,
+      ...(changes.githubNotRepromoted && { id: legacyArchive.releaseId }),
+    },
+    release: liveRelease,
+    reference: tagRef,
+    coreBytes: backendBody,
+  };
+  const readHistory = (refs) => {
+    assert.deepEqual(refs, [historyRef]);
+    return structuredClone(signedHistory);
+  };
+  const stableReadback = {
+    github: async (path) => {
+      if (path === "releases/latest") return publicState.latest;
+      if (path === "releases/91") return publicState.release;
+      if (path === "git/ref/tags/v4.0.0") return publicState.reference;
+      assert.equal(path, "git/tags/" + stableArchive.tagSha);
+      return {
+        sha: stableArchive.tagSha,
+        tag: "v" + stableVersion,
+        object: { sha: stable.value.source, type: "commit" },
+        verification: { verified: true, reason: "valid" },
+      };
+    },
+    npmTags: async () => ({ ...state[corePackage].distTags }),
+    verifyTag: verifyTagMetadata,
+    publicBytes: async (qualified) =>
+      verifyPublicRegistryArchives(qualified, {
+        request: async (url) => {
+          const { integrity, tarball } =
+            state[corePackage].versions[stableVersion];
+          if (url === tarball) return new Response(publicState.coreBytes);
+          assert.equal(
+            url,
+            "https://registry.npmjs.org/" +
+              encodeURIComponent(corePackage) +
+              "/" +
+              stableVersion,
+          );
+          return new Response(
+            bytes({
+              name: corePackage,
+              version: stableVersion,
+              dist: { integrity, tarball },
+            }),
+          );
+        },
+      }),
+  };
+  const args = {
+    plan,
+    env,
+    evidenceDirectory,
+    directory,
+    provider,
+    readHistory,
+    stableReadback,
+  };
   return {
     args,
     provider,
@@ -602,6 +1043,7 @@ function fixture(t, changes = {}) {
     unrelated,
     request,
     archiveReadback,
+    publicState,
   };
 }
 
@@ -856,6 +1298,21 @@ test("independent pre-stage rehearsal and later completion preserve whole-family
   }
 });
 
+test("restore uses the actual old result schema, lock preimage, separate caches and Ubuntu host bytes", async (t) => {
+  for (const [changes, reason] of [
+    [{ fakeLegacyReport: true }, /authenticated 3.0.4 result schema/u],
+    [{ foreignCompanion: true }, /Foreign native companion/u],
+    [{ rewrittenLegacyLock: true }, /independent consumer lock bytes/u],
+    [{ emptyOfflineCache: true }, /Missing primed offline archive/u],
+    [{ debianHost: true }, /original Ubuntu host/u],
+    [{ oldUbuntu: true }, /Ubuntu 26.04/u],
+  ]) {
+    const f = fixture(t, changes);
+    await assert.rejects(executeCompanionRetirement(f.args), reason);
+    assert.deepEqual(f.calls, []);
+  }
+});
+
 function manualArgs(f) {
   return {
     input: f.args.plan,
@@ -863,21 +1320,89 @@ function manualArgs(f) {
     approvalBytes: Buffer.from(f.args.env.RETIREMENT_APPROVAL_JSON, "utf8"),
     approvalSha256: f.args.env.RETIREMENT_APPROVAL_SHA,
     evidenceDirectory: f.evidenceDirectory,
+    readHistory: f.args.readHistory,
+    stableReadback: f.args.stableReadback,
   };
 }
 
-test("a manual intent only reconciles from a later authenticated snapshot", (t) => {
+test("the completed restore and current npm move do not authorize retirement before protected re-promotion", async (t) => {
+  for (const [changes, refusal] of [
+    [{ missingRepromotion: true }, /both stable completions/u],
+    [{ unconfirmedRepromotion: true }, /protected release readback/u],
+    [{ repromotionBeforeRestore: true }, /before the actual restore/u],
+    [{ repromotionWrongPrior: true }, /historical GitHub restore/u],
+    [{ mismatchedWriters: true }, /same protected operation run/u],
+    [{ restoreGithubExcluded: true }, /Expected values/u],
+    [{ restoreSchema: true }, /Expected values/u],
+    [{ githubNotRepromoted: true }, /not current GitHub latest/u],
+  ]) {
+    const f = fixture(t, changes);
+    assert.equal(f.state[corePackage].distTags.latest, stableVersion);
+    await assert.rejects(executeCompanionRetirement(f.args), refusal);
+    assert.deepEqual(f.writes, []);
+    assert.ok(!existsSync(join(f.directory, "retirement-journal")));
+  }
+  const f = fixture(t);
+  const setup = manualArgs(f);
+  const snapshot = manualSnapshot(
+    f,
+    "post-repromotion",
+    "2026-12-03T12:00:00Z",
+  );
+  const now = () => new Date("2026-12-03T12:00:01Z");
+  const early = manualSnapshot(
+    f,
+    "before-repromotion-verification",
+    "2026-12-03T11:58:59Z",
+  );
+  await assert.rejects(
+    reconcileManualRetirement({ ...setup, ...early, now }),
+    /predates the completed stable re-promotion/u,
+  );
+  const originalRef = f.publicState.reference;
+  f.publicState.reference = {
+    ...originalRef,
+    object: { ...originalRef.object, sha: "9".repeat(40) },
+  };
+  await assert.rejects(
+    reconcileManualRetirement({ ...setup, ...snapshot, now }),
+    /Retained tag identity changed/u,
+  );
+  assert.ok(!existsSync(setup.directory));
+  f.publicState.reference = originalRef;
+  f.publicState.coreBytes = Buffer.from("another apparent WASM core");
+  await assert.rejects(
+    reconcileManualRetirement({ ...setup, ...snapshot, now }),
+  );
+  assert.ok(!existsSync(setup.directory));
+  f.publicState.coreBytes = backendBody;
+  const admitted = await reconcileManualRetirement({
+    ...setup,
+    ...snapshot,
+    now,
+  });
+  assert.equal(admitted.state, "ready-for-owner-request");
+  assert.equal(
+    admitted.stablePublicReadback.repromotionOperation,
+    "repromote-qualified-core",
+  );
+  assert.equal(admitted.stablePublicReadback.releaseId, 91);
+  assert.equal(admitted.stablePublicReadback.coreSha256, backendDigests.sha256);
+  assert.deepEqual(f.writes, []);
+});
+
+test("a manual intent only reconciles from a later authenticated snapshot", async (t) => {
   const f = fixture(t);
   const args = manualArgs(f);
   const snapshot = manualSnapshot(f, "before", "2026-12-03T12:00:00Z");
   const now = () => new Date("2026-12-03T12:00:01Z");
-  const ready = reconcileManualRetirement({ ...args, ...snapshot, now });
+  const ready = await reconcileManualRetirement({ ...args, ...snapshot, now });
   assert.equal(ready.state, "ready-for-owner-request");
   assert.deepEqual(ready.target, f.args.plan.targets[0]);
   assert.equal(ready.message, message);
-  assert.throws(
-    () =>
-      reconcileManualRetirement({
+  await assert.rejects(
+    async () =>
+      await reconcileManualRetirement({
         ...args,
         ...snapshot,
         intentSha256: ready.intentSha256,
@@ -885,9 +1410,9 @@ test("a manual intent only reconciles from a later authenticated snapshot", (t) 
     /Capture fresh registry originals/u,
   );
   const newer = manualSnapshot(f, "after-no-write", "2026-12-03T12:00:02Z");
-  assert.throws(
-    () =>
-      reconcileManualRetirement({
+  await assert.rejects(
+    async () =>
+      await reconcileManualRetirement({
         ...args,
         ...newer,
         intentSha256: "0".repeat(64),
@@ -895,15 +1420,17 @@ test("a manual intent only reconciles from a later authenticated snapshot", (t) 
     /Authenticated prior intent differs/u,
   );
   assert.equal(
-    reconcileManualRetirement({ ...args, ...newer }).state,
+    (await reconcileManualRetirement({ ...args, ...newer })).state,
     "reconciliation-required",
   );
   assert.equal(
-    reconcileManualRetirement({
-      ...args,
-      ...newer,
-      intentSha256: ready.intentSha256,
-    }).state,
+    (
+      await reconcileManualRetirement({
+        ...args,
+        ...newer,
+        intentSha256: ready.intentSha256,
+      })
+    ).state,
     "unresolved",
   );
   assert.equal(readdirSync(args.directory).length, 2);
@@ -916,25 +1443,27 @@ test("a manual intent only reconciles from a later authenticated snapshot", (t) 
     "2026-12-03T12:00:03Z",
   );
   assert.equal(
-    reconcileManualRetirement({
-      ...args,
-      ...applied,
-      intentSha256: ready.intentSha256,
-    }).state,
+    (
+      await reconcileManualRetirement({
+        ...args,
+        ...applied,
+        intentSha256: ready.intentSha256,
+      })
+    ).state,
     "reconciled",
   );
   assert.equal(readdirSync(args.directory).length, 3);
   assert.deepEqual(f.calls, []);
 });
 
-test("a definitive authenticated refusal permits a new monitored manual attempt, and stale snapshots never authorize one", (t) => {
+test("a definitive authenticated refusal permits a new monitored manual attempt, and stale snapshots never authorize one", async (t) => {
   const f = fixture(t);
   const args = manualArgs(f);
   const now = (second) => () => new Date(`2026-12-03T12:00:${second}Z`);
   const initial = manualSnapshot(f, "initial", "2026-12-03T12:00:00Z");
-  assert.throws(
-    () =>
-      reconcileManualRetirement({
+  await assert.rejects(
+    async () =>
+      await reconcileManualRetirement({
         ...args,
         ...initial,
         now: () => new Date("2026-12-03T12:20:00Z"),
@@ -942,7 +1471,7 @@ test("a definitive authenticated refusal permits a new monitored manual attempt,
     /fresh registry snapshot/u,
   );
   assert.ok(!existsSync(args.directory));
-  const ready = reconcileManualRetirement({
+  const ready = await reconcileManualRetirement({
     ...args,
     ...initial,
     now: now("01"),
@@ -953,17 +1482,20 @@ test("a definitive authenticated refusal permits a new monitored manual attempt,
     "unchanged-after-refusal",
     "2026-12-03T12:00:03Z",
   );
-  function refusalFor(code, method = "PUT") {
-    // npm may suppress the method and URL in its structured Bearer refusal.
+  function refusalFor(
+    code,
+    { method = "PUT", earlier = "", withEndpoint = false, log = true } = {},
+  ) {
+    const uri = `https://registry.npmjs.org/${target.package.replaceAll("/", "%2f")}`;
     const response = bytes({
       error: {
         code,
-        summary:
-          "Unable to authenticate, your authentication token seems to be invalid.",
+        summary: withEndpoint
+          ? `401 Unauthorized - PUT ${uri}`
+          : "Unable to authenticate, your authentication token seems to be invalid.",
       },
     }).toString("utf8");
-    const uri = `https://registry.npmjs.org/${target.package.replaceAll("/", "%2f")}`;
-    const httpLog = `npm http fetch GET 200 ${uri}?write=true 25ms (cache miss)\nnpm http fetch ${method} 401 ${uri} 9ms\n`;
+    const httpLog = `npm http fetch GET 200 ${uri}?write=true 25ms (cache miss)\n${earlier.replaceAll("{url}", uri)}npm http fetch ${method} 401 ${uri} 9ms\n`;
     const refusalBytes = bytes({
       schemaVersion: 1,
       owner: "maksymshostak",
@@ -976,31 +1508,70 @@ test("a definitive authenticated refusal permits a new monitored manual attempt,
       observedAt: "2026-12-03T12:00:02Z",
       response,
       responseSha256: hash(response),
-      httpLog,
-      httpLogSha256: hash(httpLog),
+      ...(log ? { httpLog, httpLogSha256: hash(httpLog) } : {}),
     });
     return { refusalBytes, refusalSha256: hash(refusalBytes) };
   }
   const pending = { ...args, ...unchanged, intentSha256: ready.intentSha256 };
-  assert.throws(
-    () => reconcileManualRetirement({ ...pending, ...refusalFor("E503") }),
+  await assert.rejects(
+    async () =>
+      await reconcileManualRetirement({ ...pending, ...refusalFor("E503") }),
     /definitive npm authentication refusal/u,
   );
-  assert.throws(
+  await assert.rejects(
     () =>
-      reconcileManualRetirement({ ...pending, ...refusalFor("E401", "GET") }),
+      reconcileManualRetirement({
+        ...pending,
+        ...refusalFor("E401", { method: "GET" }),
+      }),
     /one authenticated native request/u,
   );
-  assert.equal(reconcileManualRetirement(pending).state, "unresolved");
+  await assert.rejects(() =>
+    reconcileManualRetirement({
+      ...pending,
+      ...refusalFor("E401", { withEndpoint: true, log: false }),
+    }),
+  );
+  for (const code of ["E401", "EOTP"])
+    await assert.rejects(
+      () =>
+        reconcileManualRetirement({
+          ...pending,
+          ...refusalFor(code, {
+            withEndpoint: true,
+            earlier:
+              "npm http fetch PUT {url} attempt 1 failed with ETIMEDOUT\n",
+          }),
+        }),
+      /ambiguous transport attempt|one authenticated native request/u,
+    );
+  await assert.rejects(
+    () =>
+      reconcileManualRetirement({
+        ...pending,
+        ...refusalFor("EOTP", {
+          earlier: "npm http fetch PUT 401 {url} 1ms attempt #2\n",
+        }),
+      }),
+    /ambiguous transport attempt/u,
+  );
+  assert.equal((await reconcileManualRetirement(pending)).state, "unresolved");
+  assert.deepEqual(f.calls, []);
   assert.equal(
-    reconcileManualRetirement({ ...pending, ...refusalFor("E401") }).state,
+    (
+      await reconcileManualRetirement({
+        ...pending,
+        ...refusalFor("E401", { withEndpoint: true }),
+      })
+    ).state,
     "refused",
   );
-  assert.throws(
-    () => reconcileManualRetirement({ ...args, ...initial, now: now("04") }),
+  await assert.rejects(
+    async () =>
+      await reconcileManualRetirement({ ...args, ...initial, now: now("04") }),
     /last settlement observation/u,
   );
-  const retry = reconcileManualRetirement({
+  const retry = await reconcileManualRetirement({
     ...args,
     ...unchanged,
     now: now("04"),
@@ -1009,35 +1580,73 @@ test("a definitive authenticated refusal permits a new monitored manual attempt,
   assert.deepEqual(retry.target, target);
   assert.notEqual(retry.intentSha256, ready.intentSha256);
   assert.equal(
-    reconcileManualRetirement({ ...args, ...unchanged }).state,
+    (await reconcileManualRetirement({ ...args, ...unchanged })).state,
     "reconciliation-required",
   );
-  f.state[target.package].versions[target.version].deprecation = message;
-  const complete = manualSnapshot(f, "retry-observed", "2026-12-03T12:00:06Z");
+  const finalResponse = bytes({
+    error: {
+      code: "EOTP",
+      summary:
+        "This operation requires a one-time password from your authenticator.",
+    },
+  }).toString("utf8");
+  const uri = `https://registry.npmjs.org/${target.package.replaceAll("/", "%2f")}`;
+  const otp = JSON.parse(refusalFor("EOTP").refusalBytes);
+  otp.intentSha256 = retry.intentSha256;
+  otp.observedAt = "2026-12-03T12:00:05Z";
+  otp.response = finalResponse;
+  otp.responseSha256 = hash(finalResponse);
+  otp.httpLog = `npm http fetch PUT 401 ${uri} 2ms\nnpm http fetch PUT 401 ${uri} 3ms\n`;
+  otp.httpLogSha256 = hash(otp.httpLog);
+  const otpBytes = bytes(otp);
+  const afterOtp = manualSnapshot(f, "otp-refused", "2026-12-03T12:00:06Z");
   assert.equal(
-    reconcileManualRetirement({
-      ...args,
-      ...complete,
-      intentSha256: retry.intentSha256,
-    }).state,
+    (
+      await reconcileManualRetirement({
+        ...args,
+        ...afterOtp,
+        intentSha256: retry.intentSha256,
+        refusalBytes: otpBytes,
+        refusalSha256: hash(otpBytes),
+      })
+    ).state,
+    "refused",
+  );
+  const final = await reconcileManualRetirement({
+    ...args,
+    ...afterOtp,
+    now: now("07"),
+  });
+  assert.equal(final.state, "ready-for-owner-request");
+  assert.deepEqual(final.target, retry.target);
+  f.state[target.package].versions[target.version].deprecation = message;
+  const complete = manualSnapshot(f, "retry-observed", "2026-12-03T12:00:08Z");
+  assert.equal(
+    (
+      await reconcileManualRetirement({
+        ...args,
+        ...complete,
+        intentSha256: final.intentSha256,
+      })
+    ).state,
     "reconciled",
   );
-  const next = reconcileManualRetirement({
+  const next = await reconcileManualRetirement({
     ...args,
     ...complete,
-    now: now("07"),
+    now: now("09"),
   });
   assert.deepEqual(next.target, f.args.plan.targets[1]);
   assert.deepEqual(f.calls, []);
 });
 
-test("manual completion requires a separately retained actual-byte snapshot", (t) => {
+test("manual completion requires a separately retained actual-byte snapshot", async (t) => {
   const f = fixture(t);
   const args = manualArgs(f);
   const stamp = (n) => new Date(Date.UTC(2026, 11, 3, 12, 0, n)).toISOString();
   let snapshot = manualSnapshot(f, "original-registry", stamp(0));
   for (let index = 0; index < f.args.plan.targets.length; index++) {
-    const ready = reconcileManualRetirement({
+    const ready = await reconcileManualRetirement({
       ...args,
       ...snapshot,
       now: () => new Date(stamp(index * 2 + 1)),
@@ -1048,20 +1657,22 @@ test("manual completion requires a separately retained actual-byte snapshot", (t
       message;
     snapshot = manualSnapshot(f, "step-" + index, stamp(index * 2 + 2));
     assert.equal(
-      reconcileManualRetirement({
-        ...args,
-        ...snapshot,
-        intentSha256: ready.intentSha256,
-      }).state,
+      (
+        await reconcileManualRetirement({
+          ...args,
+          ...snapshot,
+          intentSha256: ready.intentSha256,
+        })
+      ).state,
       "reconciled",
     );
   }
   assert.equal(
-    reconcileManualRetirement({ ...args, ...snapshot }).state,
+    (await reconcileManualRetirement({ ...args, ...snapshot })).state,
     "final-archive-readback-required",
   );
   const originals = manualSnapshot(f, "finished", stamp(50), true);
-  const complete = reconcileManualRetirement({ ...args, ...originals });
+  const complete = await reconcileManualRetirement({ ...args, ...originals });
   assert.equal(complete.state, "complete");
   assert.equal(complete.targetCount, 24);
   assert.equal(complete.archiveCount, 36);

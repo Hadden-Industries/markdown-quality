@@ -1,6 +1,7 @@
 # Companion retention and Windows consumer rehearsals
 
-The retirement order is two-platform performance admission, accepted core-only publication, verified stable public readback, qualified cross-shape restoration, then exact companion deprecation.
+The retirement order is two-platform performance admission, accepted core-only publication, protected completion of stable promotion, protected completion of the 3.0.4 restore, and protected completion of re-promotion of the same stable release.
+Companion deprecation follows live verified stable readback after that sequence.
 Credential withdrawal and native job retirement require the completed historical install and restoration proof.
 The public versions and their tarballs remain available.
 
@@ -14,9 +15,13 @@ Review the exact 24 targets, frozen preimages, message and 36 archive identities
 The preview carries no authorization.
 
 The owner-approved decision for the provider boundary binds the plan digest and the independently acquired S005 originals.
-Those originals include the stable qualification, release manifest, accepted decisions and completed public readback, the canonical S004 admission, and the original three-member qualification and restore completion.
+Those originals include the stable qualification, release manifest, accepted decisions, canonical S004 admission, first stable completion, actual three-member restore completion and post-restore stable re-promotion completion.
+The schema-3 retirement approval identifies their exact digests and the owner-signed checkpoint refs in `historyRefs`.
+Retain both immutable qualification subjects, the three independent completion jobs, their exact protected npm and GitHub writer records, and any original continuation lineage in those checkpoints.
 The previous native install and check receipts for both platforms are located by their approved digests.
-The provider boundary verifies those originals and current labels before issuing a per-version effect.
+The provider boundary reopens the signed archive and confirms current GitHub latest, npm latest and public core bytes before each new intent.
+An npm-only move back to v4 during re-promotion carries no deprecation authority.
+The earlier pre-stage restore rehearsal proves the expected restoration procedure independently of this later release sequence.
 
 The library allows a provider implementation to supply independently observed inventories and byte receipts.
 The inspection CLI has no live effect adapter.
@@ -43,11 +48,22 @@ Set `document` to the seeded dirty document path `fused.md`.
 Record each following original filename and SHA-256 in the platform receipt's `originals` object.
 Use the `legacy-restore-PLATFORM-` prefix on the actual files beside the platform receipt.
 
-- `fresh-lock.json` and `offline-lock.json` contain the original package locks from the fresh install and offline replay.
-- `fresh-install.json` and `offline-install.json` record `lockSha256`, `exitCode`, `offline` and `lifecycleScripts` with value `disabled`.
+- `consumer-lock.json` is the independent original lock before either install.
+  Retain the package locks after fresh install and offline replay as `fresh-lock.json` and `offline-lock.json`.
+  Both must match the independent lock byte-for-byte, including its root and complete locked runtime dependency graph.
+- `fresh-cache.json` and `offline-cache.json` record `cacheIdentitySha256`, `capturedAt`, and the actual `archiveUrls` before each install.
+  Use an empty cache for fresh installation and a separate, fully primed cache for offline replay.
+- In `fresh-install.json` and `offline-install.json`, retain `argv`, `startedAt`, `completedAt`, `cachePreimageSha256`, `lockSha256`, `exitCode`, `offline`, and `lifecycleScripts` with value `disabled`.
+  Use `npm ci --engine-strict --ignore-scripts --no-audit --no-fund` and add `--offline` for the replay.
   Include the original `npm ls --all --json` object as `graph` to identify the installed core and host companion.
+- Under the `linux-x64` prefix, copy the exact `/etc/os-release` bytes to `os-release`.
+  Record the original `uname -m` output in `machine-architecture.txt` on the admitted Ubuntu 26.04 x86-64 host.
 - `check.json`, `format.json` and `recheck.json` retain the original Markdown Quality 3.0.4 JSON reports for the same document.
+  The reader checks the published result schema and the stable release's pinned Node version.
   A check exits 1 with zero writes, formatting exits 0 and writes that document, and recheck exits 0 with zero writes.
+
+Use the historical source checkout's verified 3.0.4 objects for the legacy result schema and package declarations.
+If those objects are unavailable, retain the exact published `schemas/result.schema.json` and `package.json` from the official 3.0.4 core archive as `legacy-result.schema.json` and `legacy-core-package.json` in the evidence directory.
 
 After protected stable readback is verified, authorize the actual 3.0.4 restoration with the observed stable release ID and v4 core default as its prior.
 Retain that successful protected completion as `legacy-restore-completion.json`.
@@ -56,7 +72,9 @@ An attributable continuation must carry the original operation and its authentic
 
 ## Owner-operated deprecation and reconciliation
 
-Use the original authenticated approval JSON and independently obtained SHA-256 after stable and restoration evidence is complete.
+Use the original authenticated schema-3 approval JSON and independently obtained SHA-256 after the stable release has completed re-promotion.
+Select a registry snapshot captured after that completion.
+The next-intent command independently rechecks GitHub latest and the signed archive as well as npm latest and the exact public core bytes.
 First use the read-only capture command in a new directory.
 Its output includes the snapshot SHA-256.
 Capture registry state within 15 minutes before each new manual intent.
@@ -76,7 +94,7 @@ Use the returned `package`, `version` and approved `message`.
 [npm deprecate](https://docs.npmjs.com/cli/v11/commands/npm-deprecate/) · [npm two-factor authentication](https://docs.npmjs.com/accessing-npm-using-2fa/)
 
 ```powershell
-npm deprecate "$Package@$Version" "$ApprovedMessage" --registry https://registry.npmjs.org/ --json --loglevel=http
+npm deprecate "$Package@$Version" "$ApprovedMessage" --registry https://registry.npmjs.org/ --json --loglevel=http --fetch-retries=0 --color=false
 ```
 
 Whether that command succeeds or returns an ambiguous result, capture another anonymous snapshot and reconcile the existing intent.
@@ -91,11 +109,14 @@ node scripts/companion-retirement.js --reconcile PLAN_JSON JOURNAL_DIRECTORY APP
 After `reconciled`, use that snapshot with `--manual-next` for the next exact target.
 An `unresolved` result keeps the prior intent pending and reserves no replacement request.
 Retain the raw npm JSON response, HTTP log and later readbacks for owner reconciliation.
-For a definitive `E401` refusal of the exact package PUT, the owner can issue an authenticated refusal decision after a later snapshot confirms the original preimage.
+For a definitive `E401` or `EOTP` refusal of the exact package PUT, the owner can issue an authenticated refusal decision after a later snapshot confirms the original preimage.
 The decision uses `schemaVersion` 1 and binds `owner`, `planSha256`, `approvalSha256`, `intentSha256`, `package`, `version`, `message` and `observedAt`.
 Retain the original npm JSON text in `response` and bind it with `responseSha256`.
-Supply `httpLog` and `httpLogSha256` when npm's diagnostic omits the request method or endpoint.
-The original HTTP log must show exactly one package write request, with method `PUT` and status 401.
+Always supply the complete `httpLog` and `httpLogSha256`, even when the JSON response includes the method and URL.
+Keep npm's interactive owner two-factor flow available when recording the terminal output.
+The full log must show only a definitive status 401 for the exact package PUT.
+An `EOTP` settlement can include the one immediate two-factor follow-up when both exact PUT responses are 401.
+Transport retries, an incomplete trace, or an earlier write without a definitive response leave the intention unresolved.
 
 ```powershell
 node scripts/companion-retirement.js --settle-refusal PLAN_JSON JOURNAL_DIRECTORY APPROVAL_JSON APPROVAL_SHA EVIDENCE_DIRECTORY AFTER_SNAPSHOT AFTER_SNAPSHOT_SHA INTENT_SHA REFUSAL_JSON REFUSAL_SHA

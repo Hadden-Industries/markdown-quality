@@ -287,6 +287,7 @@ test("runtime inventory retains source behavior and unknown tests while avoiding
     "test/node-support.test.js",
     "test/packed-qualification.test.js",
     "test/python-runtime.test.js",
+    "test/rehearse-markdown-consumer.test.js",
   ]) {
     assert.ok(!runtime.includes(path), path);
     assert.ok(testFiles().includes(path), path);
@@ -312,6 +313,11 @@ test("core-only CI partitions the complete JavaScript inventory without dropping
     full.length,
   );
   assert.deepEqual(runtime, testFiles(true));
+  assert.ok(producer.includes("test/rehearse-markdown-consumer.test.js"));
+  const impactPolicy = JSON.parse(text(".test-impact.json"));
+  assert.ok(
+    impactPolicy.fullFiles.includes("test/rehearse-markdown-consumer.py"),
+  );
   assert.deepEqual([...installed].sort(), [
     "test/packaging.test.js",
     "test/packed-qualification.test.js",

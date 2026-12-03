@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Admit independently retained S005 evidence before any companion effects. */
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { createRequire } from "node:module";
+import { native } from "./commands.js";
 import { join } from "node:path";
 import { hash, releaseBytes } from "./release-bytes.js";
 import {
@@ -13,10 +16,14 @@ import { verifyReleaseAcceptance } from "./release-acceptance.js";
 import { verifyReleaseManifestMembership } from "./release-coordinates.js";
 import { ownerDispatchBytes } from "./release-decision-transport.js";
 import {
-  githubWriterRequired,
-  readReleaseOperation,
-} from "./release-operation.js";
-import { nodeSupport } from "./node-matrix.js";
+  checkpointTargets,
+  mergeWriterHistory,
+  readSignedHistoryRefs,
+} from "./release-history.js";
+import {
+  observedTime,
+  readProtectedCompletion,
+} from "./companion-retirement-operations.js";
 
 const sha256 = /^[a-f0-9]{64}$/u;
 const platforms = ["win32-x64", "linux-x64"];
@@ -30,6 +37,7 @@ const originalNames = [
   "stable-completion.json",
   "stable-qualification.json",
   "stable-release-manifest.json",
+  "stable-repromotion-completion.json",
   "stable-review.json",
 ];
 
@@ -70,12 +78,13 @@ export function verifyRetirementApprovalBytes(
   assert.deepEqual(Object.keys(approval).sort(), [
     "action",
     "evidence",
+    "historyRefs",
     "owner",
     "planSha256",
     "repository",
     "schemaVersion",
   ]);
-  assert.equal(approval.schemaVersion, 2);
+  assert.equal(approval.schemaVersion, 3);
   assert.equal(approval.owner, "maksymshostak");
   assert.equal(approval.repository, repository);
   assert.equal(approval.action, "deprecate");
@@ -84,7 +93,20 @@ export function verifyRetirementApprovalBytes(
     planSha256,
     "Retirement plan differs from the owner decision",
   );
-  assert.deepEqual(Object.keys(approval.evidence).sort(), originalNames);
+  assert.deepEqual(
+    Object.keys(approval.evidence).sort(),
+    originalNames,
+    "Retirement approval requires both stable completions and the completed native restore",
+  );
+  assert.ok(
+    Array.isArray(approval.historyRefs) &&
+      approval.historyRefs.length > 0 &&
+      approval.historyRefs.length <= 20,
+    "Retirement requires the original owner-signed writer history",
+  );
+  assert.equal(new Set(approval.historyRefs).size, approval.historyRefs.length);
+  for (const reference of approval.historyRefs)
+    assert.match(reference, /^release-history-[A-Za-z0-9._-]+$/u);
   return { approval, approvalSha256 };
 }
 
@@ -94,157 +116,138 @@ function qualifiedArchives(qualified) {
   );
 }
 
-const promotionWorkflow = ".github/workflows/promote-release.yml";
-const providerId = /^[1-9]\d{0,15}$/u;
-
-function observedTime(value, message) {
-  const time = Date.parse(value);
-  assert.ok(Number.isFinite(time), message);
-  return time;
-}
-
-function originalOperation(record, qualified, qualificationSha256, operations) {
-  let operation = record.operation;
-  const ancestry = record.continuation ?? [];
-  assert.ok(Array.isArray(ancestry) && ancestry.length <= 50);
-  for (const ancestor of ancestry) {
-    assert.equal(operation.operation, "continue");
-    assert.deepEqual(ancestor.writer, {
-      workflow: promotionWorkflow,
-      run: String(operation.originalWriter.run),
-      attempt: String(operation.originalWriter.attempt),
-      job: String(operation.originalWriter.job),
-      service: "npm",
-    });
-    for (const field of ["run", "attempt", "job"])
-      assert.match(ancestor.writer[field], providerId);
-    assert.equal(ancestor.journalSha256, operation.originalJournalSha256);
-    assert.match(ancestor.journalSha256, sha256);
-    const original = Buffer.from(ancestor.operationBase64, "base64");
-    assert.equal(original.toString("base64"), ancestor.operationBase64);
-    const decisionSha256 = operation.originalDecisionSha256;
-    assert.equal(hash(original), decisionSha256);
-    const { operation: parent } = readReleaseOperation(
-      {
-        GITHUB_ACTOR: "maksymshostak",
-        OPERATION_JSON: original.toString("utf8"),
-        OPERATION_SHA: decisionSha256,
-        QUALIFICATION_SHA: qualificationSha256,
-      },
-      qualified,
-      { allowHistoricalController: true },
-    );
-    assert.equal(parent.operationId, operation.originalOperationId);
-    assert.equal(parent.releaseId, operation.releaseId);
-    assert.deepEqual(parent.targets, operation.targets);
-    assert.deepEqual(parent.targetIntegrities, operation.targetIntegrities);
-    assert.ok(
-      observedTime(parent.acceptedAt) <= observedTime(operation.acceptedAt),
-    );
-    operation = parent;
-  }
-  assert.ok(
-    operations.includes(operation.operation),
-    "Unexpected release operation or incomplete original lineage",
-  );
-  return operation;
-}
-
-function readCompletion({
-  record,
-  qualified,
-  qualificationSha256,
-  operations,
-}) {
-  const { operation, status, lastConfirmed, originalWriters } = record;
-  assert.equal(
-    status,
-    "complete",
-    "The protected release readback must have completed",
-  );
-  const original = originalOperation(
-    record,
-    qualified,
-    qualificationSha256,
-    operations,
-  );
-  const introduced = observedTime(
-    original.acceptedAt,
-    "Missing original release decision time",
-  );
-  const verifiedAt = observedTime(
-    record.verifiedAt,
-    "Missing verified provider completion time",
-  );
-  assert.ok(
-    verifiedAt >= observedTime(operation.acceptedAt),
-    "Completion predates its authorized decision",
-  );
-  assert.equal(operation.repository, repository);
-  assert.equal(operation.owner, "maksymshostak");
-  assert.equal(operation.version, qualified.version);
-  assert.equal(operation.source, qualified.source);
-  assert.equal(operation.manifestSha256, qualified.manifestSha256);
-  assert.equal(operation.qualificationSha256, qualificationSha256);
-  assert.equal(operation.label, "latest");
-  assert.equal(record.operationId, operation.operationId);
-  assert.match(record.decisionSha256, sha256);
-  const archives = qualifiedArchives(qualified);
-  const targets = Object.fromEntries(
-    Object.keys(archives).map((name) => [name, qualified.version]),
-  );
-  assert.deepEqual(operation.targets, targets);
-  assert.deepEqual(operation.targetIntegrities, archives);
-  assert.deepEqual(
-    lastConfirmed.npm,
-    targets,
-    "Completed provider labels differ from the qualified family",
-  );
-  const names = Object.keys(archives).sort();
-  for (const name of operation.scope.npm) assert.ok(names.includes(name));
-  assert.equal(new Set(operation.scope.npm).size, operation.scope.npm.length);
-  if (original.operation === "restore" || original.operation === "promote")
+function admittedArchive(checkpoints, qualification, pin, releaseId) {
+  const subjects = checkpoints
+    .flatMap(checkpointTargets)
+    .filter((subject) => subject.qualificationSha256 === pin);
+  assert.ok(subjects.length, "Missing signed original archive qualification");
+  const { archive } = subjects[0];
+  for (const subject of subjects) {
+    assert.deepEqual(subject.qualified, qualification);
     assert.deepEqual(
-      [...original.scope.npm].sort(),
-      names,
-      "Incomplete authorized npm writer scope",
+      subject.archive,
+      archive,
+      "Conflicting signed archive identities",
     );
-  const { release, latest } = lastConfirmed.github;
-  assert.ok(Number.isSafeInteger(release.id) && release.id > 0);
-  assert.equal(release.id, operation.releaseId);
-  assert.equal(release.id, operation.targetGithubLatest);
-  assert.equal(release.id, latest.id);
-  assert.equal(release.tag_name, "v" + qualified.version);
-  assert.equal(release.draft, false);
-  assert.equal(release.immutable, true);
-  assert.equal(release.prerelease, false);
-  assert.ok(originalWriters.npm, "Missing original npm writer");
-  if (githubWriterRequired(operation))
-    assert.ok(originalWriters.github, "Missing original GitHub writer");
-  else assert.equal(originalWriters.github, null);
-  for (const [service, writer] of Object.entries(originalWriters)) {
-    if (writer === null) continue;
-    assert.equal(writer.repository, repository);
-    assert.equal(writer.workflow, promotionWorkflow);
-    if (qualified.schemaVersion === 3 || writer.version !== undefined)
-      assert.equal(writer.version, qualified.version);
-    assert.equal(writer.job, service);
-    assert.match(writer.run, providerId);
-    assert.match(writer.attempt, providerId);
-    assert.equal(writer.controller, operation.controller);
-    assert.equal(writer.operationId, operation.operationId);
-    assert.equal(writer.source, qualified.source);
-    assert.equal(writer.manifestSha256, qualified.manifestSha256);
-    assert.equal(writer.decisionSha256, record.decisionSha256);
   }
-  assert.deepEqual(Object.keys(originalWriters).sort(), ["github", "npm"]);
-  return {
-    operationId: record.operationId,
-    releaseId: release.id,
-    original,
-    introduced,
-    verifiedAt,
-  };
+  assert.equal(archive.releaseId, releaseId);
+  assert.equal(archive.immutable, true);
+  assert.match(archive.tagSha, /^[a-f0-9]{40}$/u);
+  assert.ok(archive.assets.length > 0);
+  return archive;
+}
+
+const legacySourceCommit = "01c86425337b8433ec0de5205fff373574ed62ae";
+const legacySchemaSha256 =
+  "6ecab41ec7e19751ac1d3c33ae9799e37f7695f1f6dfce3784539ab1d4f2f222";
+let historicalResultValidator;
+
+function legacyContractOriginal(
+  directory,
+  file,
+  gitPath,
+  archivePin,
+  sourcePin = archivePin,
+) {
+  const retained = join(directory, file);
+  const present = existsSync(retained);
+  const raw = present
+    ? releaseBytes(retained, 1_048_576)
+    : native(
+        "git",
+        ["--no-replace-objects", "show", `${legacySourceCommit}:${gitPath}`],
+        { encoding: null, maxBuffer: 1_048_576 },
+      );
+  assert.equal(
+    hash(raw),
+    present ? archivePin : sourcePin,
+    `The authentic 3.0.4 original differs: ${file}`,
+  );
+  return JSON.parse(raw);
+}
+
+function validateLegacyResult(directory, report) {
+  const schema = legacyContractOriginal(
+    directory,
+    "legacy-result.schema.json",
+    "schemas/result.schema.json",
+    legacySchemaSha256,
+  );
+  if (!historicalResultValidator) {
+    const Ajv = createRequire(import.meta.url)("ajv");
+    historicalResultValidator = new Ajv({
+      strict: true,
+      allErrors: true,
+    }).compile(schema);
+  }
+  assert.ok(
+    historicalResultValidator(report),
+    "Native restore report violates the authenticated 3.0.4 result schema",
+  );
+}
+
+function legacyDependencyLocation(packages, location, name) {
+  let parent = location;
+  while (parent) {
+    const nested = `${parent}/node_modules/${name}`;
+    if (Object.hasOwn(packages, nested)) return nested;
+    const boundary = parent.lastIndexOf("/node_modules/");
+    parent = boundary < 0 ? "" : parent.slice(0, boundary);
+  }
+  const root = `node_modules/${name}`;
+  return Object.hasOwn(packages, root) ? root : undefined;
+}
+
+function legacyLockedPackages(lock, platform, expected) {
+  const packages = lock.packages;
+  const core = "node_modules/" + corePackage;
+  const native = "node_modules/" + nativeReleasePackages[platform];
+  assert.deepEqual(packages[""].dependencies, { [corePackage]: "3.0.4" });
+  assert.deepEqual(
+    packages[core].dependencies,
+    expected.dependencies,
+    "The legacy lock changes the authentic core declarations",
+  );
+  assert.deepEqual(
+    packages[core].optionalDependencies,
+    Object.fromEntries(
+      Object.values(nativeReleasePackages).map((name) => [name, "3.0.4"]),
+    ),
+  );
+  const visited = new Map();
+  const pending = [core, native];
+  while (pending.length) {
+    const location = pending.pop();
+    if (visited.has(location)) continue;
+    const declared = packages[location];
+    assert.ok(
+      declared && !declared.link,
+      `Missing locked legacy package: ${location}`,
+    );
+    assert.match(declared.integrity, /^sha(?:256|384|512)-/u);
+    assert.equal(
+      new URL(declared.resolved).origin,
+      "https://registry.npmjs.org",
+    );
+    visited.set(location, declared);
+    for (const name of Object.keys({
+      ...declared.dependencies,
+      ...declared.peerDependencies,
+    })) {
+      if (
+        Object.hasOwn(declared.optionalDependencies ?? {}, name) ||
+        declared.peerDependenciesMeta?.[name]?.optional === true
+      )
+        continue;
+      const target = legacyDependencyLocation(packages, location, name);
+      assert.ok(
+        target,
+        `Missing locked legacy dependency: ${location} → ${name}`,
+      );
+      pending.push(target);
+    }
+  }
+  return visited;
 }
 
 export function verifyLegacyInstallOriginals(
@@ -253,14 +256,15 @@ export function verifyLegacyInstallOriginals(
   platform,
   legacy,
   retained,
+  runtimePolicy,
 ) {
   assert.equal(receipt.schemaVersion, 1);
   assert.equal(receipt.platform, platform);
   assert.equal(receipt.version, legacy.version);
   assert.equal(receipt.source, legacy.source);
   assert.deepEqual(receipt.host, {
-    node: "v" + nodeSupport.reference,
-    npm: nodeSupport.consumerNpm,
+    node: "v" + runtimePolicy.reference,
+    npm: runtimePolicy.consumerNpm,
     platform: platform.split("-")[0],
     architecture: "x64",
   });
@@ -280,43 +284,160 @@ export function verifyLegacyInstallOriginals(
   const prefix = "legacy-restore-" + platform + "-";
   const names = [
     "check.json",
+    "consumer-lock.json",
     "format.json",
+    "fresh-cache.json",
     "fresh-install.json",
     "fresh-lock.json",
+    "offline-cache.json",
     "offline-install.json",
     "offline-lock.json",
     "recheck.json",
-  ];
+    ...(platform === "linux-x64"
+      ? ["machine-architecture.txt", "os-release"]
+      : []),
+  ].sort();
   assert.deepEqual(Object.keys(receipt.originals).sort(), names);
-  const get = (name) =>
-    readPinned(directory, prefix + name, receipt.originals[name]);
-  const freshLock = get("fresh-lock.json");
-  assert.ok(
-    freshLock.bytes.equals(get("offline-lock.json").bytes),
-    "The legacy offline install changed the original lock bytes",
-  );
-  assert.equal(freshLock.value.lockfileVersion, 3);
+  const original = (name) => {
+    assert.match(receipt.originals[name], sha256);
+    const bytes = releaseBytes(join(directory, prefix + name), 8_388_608);
+    assert.equal(
+      hash(bytes),
+      receipt.originals[name],
+      `Legacy restore original differs: ${name}`,
+    );
+    return bytes;
+  };
+  const get = (name) => JSON.parse(original(name));
+  if (platform === "linux-x64") {
+    const lines = original("os-release").toString("utf8").split(/\r?\n/u);
+    const id = lines.filter((line) => line.startsWith("ID="));
+    const version = lines.filter((line) => line.startsWith("VERSION_ID="));
+    assert.ok(
+      id.length === 1 && /^ID=(?:ubuntu|"ubuntu")$/u.test(id[0]),
+      "Require the original Ubuntu host release identity",
+    );
+    assert.ok(
+      version.length === 1 &&
+        /^VERSION_ID=(?:26\.04|"26\.04")$/u.test(version[0]),
+      "Require Ubuntu 26.04 restore evidence",
+    );
+    assert.equal(
+      original("machine-architecture.txt").toString("utf8").trim(),
+      "x86_64",
+    );
+  }
+  const rawLock = original("consumer-lock.json");
+  for (const mode of ["fresh", "offline"])
+    assert.ok(
+      rawLock.equals(original(`${mode}-lock.json`)),
+      `The legacy ${mode} install changed the independent consumer lock bytes`,
+    );
+  const lockSha256 = hash(rawLock);
+  const lock = JSON.parse(rawLock);
+  assert.equal(lock.lockfileVersion, 3);
   for (const [name, expected] of Object.entries(retained)) {
-    const item = freshLock.value.packages["node_modules/" + name];
+    const item = lock.packages["node_modules/" + name];
     assert.equal(item.version, legacy.version);
     assert.equal(item.integrity, expected.integrity);
     assert.equal(item.resolved, expected.tarball);
   }
+  const metadata = legacyContractOriginal(
+    directory,
+    "legacy-core-package.json",
+    "package.json",
+    "dce0ee6f15d4adcaf59645adf55258264f958388e95a54731be9a5406201db0c",
+    "5279c6ffaa30f537bee2122aea7e46485c250c4cea2c006e5e72e5ceb7a89c56",
+  );
+  assert.equal(metadata.name, corePackage);
+  assert.equal(metadata.version, legacy.version);
+  const required = legacyLockedPackages(lock, platform, metadata);
+  const cacheIdentities = new Set();
   for (const [mode, offline] of [
     ["fresh", false],
     ["offline", true],
   ]) {
-    const result = get(mode + "-install.json").value;
+    const cacheName = `${mode}-cache.json`;
+    const cache = get(cacheName);
+    assert.match(cache.cacheIdentitySha256, sha256);
+    assert.ok(
+      !cacheIdentities.has(cache.cacheIdentitySha256),
+      "Fresh and offline installs need separate caches",
+    );
+    cacheIdentities.add(cache.cacheIdentitySha256);
+    const paths = new Set(cache.archiveUrls);
+    assert.equal(paths.size, cache.archiveUrls.length);
+    if (!offline)
+      assert.equal(
+        paths.size,
+        0,
+        "Fresh install cache must initially be empty",
+      );
+    else
+      for (const dependency of required.values())
+        assert.ok(
+          paths.has(dependency.resolved),
+          `Missing primed offline archive: ${dependency.resolved}`,
+        );
+    const result = get(`${mode}-install.json`);
     assert.equal(result.exitCode, 0);
     assert.equal(result.offline, offline);
     assert.equal(result.lifecycleScripts, "disabled");
-    assert.equal(result.lockSha256, hash(freshLock.bytes));
+    assert.equal(result.lockSha256, lockSha256);
+    assert.equal(result.cachePreimageSha256, receipt.originals[cacheName]);
+    assert.ok(
+      observedTime(cache.capturedAt) <= observedTime(result.startedAt),
+      "Capture the cache preimage before the install",
+    );
+    assert.ok(
+      observedTime(result.startedAt) <= observedTime(result.completedAt),
+      "Invalid native install timing",
+    );
+    assert.equal(result.argv[0], "ci");
+    assert.deepEqual(
+      result.argv.slice(1).sort(),
+      [
+        "--engine-strict",
+        "--ignore-scripts",
+        "--no-audit",
+        "--no-fund",
+        ...(offline ? ["--offline"] : []),
+      ].sort(),
+    );
+    assert.deepEqual(Object.keys(result.graph.dependencies), [corePackage]);
     const core = result.graph.dependencies[corePackage];
     assert.equal(core.version, legacy.version);
+    const foreign = Object.entries(nativeReleasePackages).find(
+      ([role]) => role !== platform,
+    )[1];
+    const observed = [result.graph.dependencies];
+    while (observed.length) {
+      for (const [name, node] of Object.entries(observed.pop())) {
+        if (name === foreign)
+          assert.deepEqual(node, {}, "Foreign native companion is installed");
+        if (node.dependencies) observed.push(node.dependencies);
+      }
+    }
+    for (const name of Object.keys(metadata.dependencies)) {
+      const location = legacyDependencyLocation(
+        lock.packages,
+        "node_modules/" + corePackage,
+        name,
+      );
+      assert.equal(
+        core.dependencies[name].version,
+        required.get(location).version,
+      );
+    }
     for (const [role, name] of Object.entries(nativeReleasePackages))
       if (role === platform)
         assert.equal(core.dependencies[name].version, legacy.version);
-      else assert.ok(!Object.hasOwn(core.dependencies, name));
+      else if (Object.hasOwn(core.dependencies, name))
+        assert.deepEqual(
+          core.dependencies[name],
+          {},
+          "Foreign native companion is installed",
+        );
   }
   assert.equal(receipt.document, "fused.md");
   for (const [name, command, status, writes] of [
@@ -324,7 +445,9 @@ export function verifyLegacyInstallOriginals(
     ["format", "format", 0, [receipt.document]],
     ["recheck", "check", 0, []],
   ]) {
-    const result = get(name + ".json").value;
+    const result = get(name + ".json");
+    validateLegacyResult(directory, result);
+    assert.equal(result.runtime.node, runtimePolicy.reference);
     assert.equal(result.schemaVersion, 5);
     assert.equal(result.package.name, corePackage);
     assert.equal(result.package.version, legacy.version);
@@ -333,6 +456,16 @@ export function verifyLegacyInstallOriginals(
     assert.equal(result.exitCode, status);
     assert.deepEqual(result.selection.files, [receipt.document]);
     assert.deepEqual(result.writtenPaths, writes);
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.documentResults.length, 1);
+    const [document] = result.documentResults;
+    assert.equal(document.path, receipt.document);
+    assert.equal(document.analysisStatus, "completed");
+    assert.equal(
+      document.writeStatus,
+      writes.length ? "written" : "not-requested",
+    );
+    if (writes.length) assert.equal(document.candidate.changed, true);
   }
 }
 
@@ -342,6 +475,7 @@ export function verifyRetirementEvidence(
   pins,
   stableVersion,
   retainedArchives,
+  { historyRefs, readHistory = readSignedHistoryRefs } = {},
 ) {
   const get = (name) => readPinned(directory, name, pins[name]);
   const stable = get("stable-qualification.json").value;
@@ -425,19 +559,64 @@ export function verifyRetirementEvidence(
   for (const value of Object.values(performance.value.laneEvidenceSha256))
     assert.match(value, sha256);
 
-  const stableOperation = readCompletion({
-    record: get("stable-completion.json").value,
+  const checkpoints = readHistory(historyRefs);
+  const writers = mergeWriterHistory(
+    ...checkpoints.map(({ writers }) => writers),
+  );
+  const stableOperation = readProtectedCompletion({
+    bytes: get("stable-completion.json").bytes,
     qualified: stable,
     qualificationSha256: pins["stable-qualification.json"],
     operations: ["direct", "promote"],
+    writers,
   });
-  const restore = get("legacy-restore-completion.json").value;
-  const restoreOperation = readCompletion({
-    record: restore,
+  const restoreOperation = readProtectedCompletion({
+    bytes: get("legacy-restore-completion.json").bytes,
     qualified: legacy,
     qualificationSha256: pins["legacy-qualification.json"],
     operations: ["restore"],
+    writers,
   });
+  const repromotion = readProtectedCompletion({
+    bytes: get("stable-repromotion-completion.json").bytes,
+    qualified: stable,
+    qualificationSha256: pins["stable-qualification.json"],
+    operations: ["promote"],
+    writers,
+  });
+  const stableArchive = admittedArchive(
+    checkpoints,
+    stable,
+    pins["stable-qualification.json"],
+    stableOperation.releaseId,
+  );
+  const legacyArchive = admittedArchive(
+    checkpoints,
+    legacy,
+    pins["legacy-qualification.json"],
+    restoreOperation.releaseId,
+  );
+  for (const [operation, archive] of [
+    [stableOperation, stableArchive],
+    [restoreOperation, legacyArchive],
+    [repromotion, stableArchive],
+  ]) {
+    const { tagSha, inventory } = operation.writerArchive;
+    assert.equal(
+      tagSha,
+      archive.tagSha,
+      "Protected writers used another signed archive tag",
+    );
+    const identities = (assets) =>
+      assets
+        .map(({ id, name, size, digest }) => ({ id, name, size, digest }))
+        .sort((left, right) => left.id - right.id);
+    assert.deepEqual(
+      identities(inventory),
+      identities(archive.assets),
+      "Protected writers used another immutable archive inventory",
+    );
+  }
   assert.equal(
     restoreOperation.original.priors[corePackage],
     stableVersion,
@@ -450,6 +629,34 @@ export function verifyRetirementEvidence(
   assert.ok(
     restoreOperation.introduced > stableOperation.verifiedAt,
     "Actual restore was authorized before the stable completion",
+  );
+  assert.equal(
+    repromotion.releaseId,
+    stableOperation.releaseId,
+    "Re-promotion must complete the original immutable stable subject",
+  );
+  assert.equal(
+    repromotion.original.priors[corePackage],
+    legacy.version,
+    "Re-promotion does not start from the completed historical npm restore",
+  );
+  assert.equal(
+    repromotion.original.priorGithubLatest,
+    restoreOperation.releaseId,
+    "Re-promotion does not start from the completed historical GitHub restore",
+  );
+  assert.ok(
+    repromotion.introduced > restoreOperation.verifiedAt,
+    "Stable re-promotion was authorized before the actual restore completed",
+  );
+  assert.equal(
+    new Set([
+      stableOperation.operationId,
+      restoreOperation.operationId,
+      repromotion.operationId,
+    ]).size,
+    3,
+    "Stable promotion, actual restore and re-promotion require distinct operations",
   );
   const rehearsal = readPinned(
     directory,
@@ -493,12 +700,17 @@ export function verifyRetirementEvidence(
       platform,
       legacy,
       retainedArchives,
+      manifest.runtimePolicy,
     );
   }
   return {
     version: stable.version,
     source: stable.source,
     coreIntegrity: core.integrity,
+    stable,
+    stableArchive,
+    repromotionVerifiedAt: repromotion.verifiedAt,
+    repromotionOperation: repromotion.operationId,
     performanceAdmissionSha256: pins["performance-admission.json"],
     stableOperation: stableOperation.operationId,
     restoreOperation: restoreOperation.operationId,

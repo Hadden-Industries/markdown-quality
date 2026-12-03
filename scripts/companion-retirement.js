@@ -19,6 +19,10 @@ import {
 import { releaseContract, releaseVersion } from "./release-coordinates.js";
 import { archiveDigests, hash, releaseBytes } from "./release-bytes.js";
 import { budgets } from "./qualification-budgets.js";
+import { native } from "./commands.js";
+import { verifyPublicRegistryArchives } from "./github-release.js";
+import { verifyRetainedReleaseIdentity } from "./release-history.js";
+import { verifyReleaseTag } from "./verify-release-tag.js";
 import {
   readRetirementApproval,
   verifyRetirementApprovalBytes,
@@ -415,10 +419,10 @@ function verifyManualRefusal(
   );
   assert.equal(hash(bytes), pin, "Owner refusal bytes differ");
   const refusal = JSON.parse(bytes);
-  const hasHttp = Object.hasOwn(refusal, "httpLog");
   assert.deepEqual(sortedKeys(refusal), [
     "approvalSha256",
-    ...(hasHttp ? ["httpLog", "httpLogSha256"] : []),
+    "httpLog",
+    "httpLogSha256",
     "intentSha256",
     "message",
     "observedAt",
@@ -449,38 +453,57 @@ function verifyManualRefusal(
   assert.ok(response.length <= 8_192);
   assert.equal(hash(response), refusal.responseSha256);
   const { error } = JSON.parse(response);
-  assert.equal(
-    error?.code,
-    "E401",
+  assert.ok(
+    ["E401", "EOTP"].includes(error?.code),
     "Only a definitive npm authentication refusal may settle the request",
   );
-  let endpoint = /^401 Unauthorized - PUT (https:\/\/[^\s]+)(?:\s|$)/u.exec(
-    error.summary,
-  )?.[1];
-  if (hasHttp) {
-    const original = Buffer.from(refusal.httpLog, "utf8");
-    assert.ok(original.length <= 8_192);
-    assert.equal(hash(original), refusal.httpLogSha256);
-    const requests = [
-      ...refusal.httpLog.matchAll(
-        /^npm http fetch (PUT|POST|DELETE|PATCH) (\d+) (\S+)(?:\s|$)/gmu,
-      ),
-    ];
-    assert.equal(
-      requests.length,
-      1,
-      "Expected one authenticated native request in the HTTP log",
+  const original = Buffer.from(refusal.httpLog, "utf8");
+  assert.ok(original.length > 0 && original.length <= 8_192);
+  assert.equal(hash(original), refusal.httpLogSha256);
+  assert.ok(
+    !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(refusal.httpLog),
+    "Unrecognized control bytes in the native HTTP log",
+  );
+  // npm logs retries that never received a status separately from final HTTP
+  // responses. Count every attempted write line before interpreting its status.
+  const requests = refusal.httpLog
+    .split(/\r?\n/u)
+    .filter((line) =>
+      /\bnpm http fetch (?:PUT|POST|DELETE|PATCH)\b/u.test(line),
     );
-    assert.equal(requests[0][1], "PUT");
-    assert.equal(requests[0][2], "401");
-    if (endpoint) assert.equal(requests[0][3], endpoint);
-    endpoint = requests[0][3];
+  assert.ok(
+    requests.length >= 1 && requests.length <= (error.code === "EOTP" ? 2 : 1),
+    "Expected one authenticated native request, or its one definitive OTP follow-up, in the HTTP log",
+  );
+  const summaryEndpoint =
+    /^401 Unauthorized - PUT (https:\/\/[^\s]+)(?:\s|$)/u.exec(
+      error.summary,
+    )?.[1];
+  const endpoints = new Set();
+  for (const request of requests) {
+    const observed = /^npm http fetch PUT 401 (https:\/\/[^\s]+) \d+ms$/u.exec(
+      request,
+    )?.[1];
+    assert.ok(
+      observed,
+      "Missing definitive native PUT result or ambiguous transport attempt",
+    );
+    const uri = new URL(observed);
+    assert.equal(uri.origin, "https://registry.npmjs.org");
+    assert.equal(uri.username + uri.password + uri.search + uri.hash, "");
+    assert.equal(decodeURIComponent(uri.pathname), "/" + target.package);
+    endpoints.add(observed);
   }
-  assert.ok(endpoint, "Missing exact native 401 PUT diagnostic");
-  const uri = new URL(endpoint);
-  assert.equal(uri.origin, "https://registry.npmjs.org");
-  assert.equal(uri.username + uri.password + uri.search + uri.hash, "");
-  assert.equal(decodeURIComponent(uri.pathname), "/" + target.package);
+  assert.equal(
+    endpoints.size,
+    1,
+    "OTP follow-up must retain the exact registry endpoint",
+  );
+  if (summaryEndpoint)
+    assert.ok(
+      endpoints.has(summaryEndpoint),
+      "Native error and HTTP endpoint differ",
+    );
 }
 
 function verifyJournalWitness(record, marker, plan, index) {
@@ -616,7 +639,71 @@ function requireRegistryState(observed, plan, states, stableIntegrity) {
   );
 }
 
-function admitRetirementPlan(input, authenticate, evidenceDirectory) {
+async function verifyStablePublication(
+  proven,
+  {
+    github = (path) =>
+      JSON.parse(
+        native("gh", ["api", "repos/" + repository + "/" + path], {
+          timeout: budgets.read,
+        }),
+      ),
+    npmTags = async () => {
+      const original = JSON.parse(
+        await anonymousOriginal(
+          history.packages[corePackage].registry,
+          16 * 1024 * 1024,
+        ),
+      );
+      assert.equal(original.name, corePackage);
+      return original["dist-tags"];
+    },
+    verifyTag = verifyReleaseTag,
+    publicBytes = verifyPublicRegistryArchives,
+  } = {},
+) {
+  const expectLatest = async () => {
+    const latest = await github("releases/latest");
+    assert.equal(
+      latest.id,
+      proven.stableArchive.releaseId,
+      "The re-promoted stable core is not current GitHub latest",
+    );
+    assert.equal(latest.tag_name, "v" + proven.version);
+    assert.equal(latest.draft, false);
+    assert.equal(latest.immutable, true);
+    assert.equal(latest.prerelease, false);
+    return latest;
+  };
+  await expectLatest();
+  const live = await verifyRetainedReleaseIdentity(
+    proven.stable,
+    proven.stableArchive,
+    { api: github, verifyTag },
+  );
+  assert.equal(live.tag_name, "v" + proven.version);
+  assert.equal(live.prerelease, false);
+  await publicBytes(proven.stable);
+  assert.equal(
+    (await npmTags()).latest,
+    proven.version,
+    "The qualified stable core is not current public npm latest",
+  );
+  const latest = await expectLatest();
+  return {
+    releaseId: latest.id,
+    tagSha: proven.stableArchive.tagSha,
+    coreSha256: proven.stable.archives[0].sha256,
+    repromotionOperation: proven.repromotionOperation,
+  };
+}
+
+function admitRetirementPlan(
+  input,
+  authenticate,
+  evidenceDirectory,
+  readHistory,
+) {
   onlyDeprecation(input?.action);
   const plan = structuredClone(input);
   assert.deepEqual(
@@ -638,6 +725,7 @@ function admitRetirementPlan(input, authenticate, evidenceDirectory) {
     approval.evidence,
     plan.stableVersion,
     retained,
+    { historyRefs: approval.historyRefs, readHistory },
   );
   const originalArchives = verifyRetainedArchives(
     releaseBytes(
@@ -650,12 +738,16 @@ function admitRetirementPlan(input, authenticate, evidenceDirectory) {
     plan,
     proven,
     marker: {
-      schemaVersion: 2,
+      schemaVersion: 3,
       state: "authorized",
       planSha256,
       approvalSha256,
       stableOperation: proven.stableOperation,
       restoreOperation: proven.restoreOperation,
+      repromotionOperation: proven.repromotionOperation,
+      repromotionVerifiedAt: new Date(
+        proven.repromotionVerifiedAt,
+      ).toISOString(),
       performanceAdmissionSha256: proven.performanceAdmissionSha256,
       originalArchiveReceiptSha256: originalArchives.receiptSha256,
     },
@@ -681,12 +773,16 @@ export async function executeCompanionRetirement({
   evidenceDirectory,
   directory,
   provider,
+  readHistory,
+  stableReadback,
 }) {
   const { plan, marker, proven } = admitRetirementPlan(
     input,
     (planSha256) => readRetirementApproval(env, planSha256),
     evidenceDirectory,
+    readHistory,
   );
+  await verifyStablePublication(proven, stableReadback);
   const journal = join(directory, "retirement-journal");
   const { states } = openRetirementJournal(journal, plan, marker);
   const observed = await provider.inventory();
@@ -707,7 +803,9 @@ export async function executeCompanionRetirement({
     );
     states[unresolved] = "reconciled";
   }
-  for (let index = states.length; index < plan.targets.length; index++) {
+  const first = states.length;
+  for (let index = first; index < plan.targets.length; index++) {
+    if (index !== first) await verifyStablePublication(proven, stableReadback);
     const target = plan.targets[index];
     // The exclusive intent precedes each request, including concurrent resumes.
     writeOriginal(
@@ -742,7 +840,7 @@ export async function executeCompanionRetirement({
 }
 
 /** Admit or reconcile one manual request using originals captured separately from the owner write. */
-export function reconcileManualRetirement({
+export async function reconcileManualRetirement({
   input,
   directory,
   approvalBytes,
@@ -753,6 +851,8 @@ export function reconcileManualRetirement({
   intentSha256,
   refusalBytes,
   refusalSha256,
+  readHistory,
+  stableReadback,
   now = () => new Date(),
 }) {
   const { plan, marker, proven } = admitRetirementPlan(
@@ -760,6 +860,7 @@ export function reconcileManualRetirement({
     (planSha256) =>
       verifyRetirementApprovalBytes(approvalBytes, approvalSha256, planSha256),
     evidenceDirectory,
+    readHistory,
   );
   marker.route = "manual";
   const snapshot = readManualSnapshot(snapshotDirectory, snapshotSha256);
@@ -778,8 +879,19 @@ export function reconcileManualRetirement({
       existsSync(join(directory, "authorization.json")),
       "No authenticated prior intent is present",
     );
-  if (!existsSync(join(directory, "authorization.json")))
+  const readStable = async () => {
     assertFresh(now().toISOString());
+    assert.ok(
+      observedAt(snapshot.capturedAt) >= proven.repromotionVerifiedAt,
+      "Registry snapshot predates the completed stable re-promotion",
+    );
+    return verifyStablePublication(proven, stableReadback);
+  };
+  let publication;
+  if (!existsSync(join(directory, "authorization.json"))) {
+    requireRegistryState(snapshot.observed, plan, [], proven.coreIntegrity);
+    publication = await readStable();
+  }
   const { states, attempt, lastObservation } = openRetirementJournal(
     directory,
     plan,
@@ -889,6 +1001,7 @@ export function reconcileManualRetirement({
     };
   }
   const index = states.length;
+  publication ??= await readStable();
   const recordedAt = now().toISOString();
   assertFresh(recordedAt);
   const intent = {
@@ -901,6 +1014,7 @@ export function reconcileManualRetirement({
   );
   return {
     state: "ready-for-owner-request",
+    stablePublicReadback: publication,
     target: plan.targets[index],
     message: plan.message,
     intentSha256: hash(encode(intent)),
@@ -972,7 +1086,7 @@ if (
       refusal,
       refusalSha256,
     ] = args;
-    const result = reconcileManualRetirement({
+    const result = await reconcileManualRetirement({
       input: readJournalFile(plan),
       directory,
       approvalBytes: releaseBytes(approval, 48 * 1024),

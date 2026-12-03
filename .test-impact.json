@@ -20,7 +20,8 @@
     ".gitignore",
     ".markdown-quality.json",
     ".prettierignore",
-    ".json-quality.json"
+    ".json-quality.json",
+    "test/rehearse-markdown-consumer.py"
   ],
   "boundaryFiles": [
     "src/candidate-staging.js",

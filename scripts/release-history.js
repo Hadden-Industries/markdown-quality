@@ -2131,7 +2131,7 @@ async function admitRecoveryTargets(
  * its signed source tag, release ID and asset IDs/names/sizes/digests must be
  * the ones retained when that subject was qualified. Returns the live release.
  */
-async function verifyRetainedReleaseIdentity(
+export async function verifyRetainedReleaseIdentity(
   qualified,
   archive,
   { api, verifyTag },

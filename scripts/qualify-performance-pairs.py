@@ -23,6 +23,7 @@ from performance_host import (
     pinned_bytes, ubuntu_provenance,
 )
 from urllib.parse import urlencode
+from wasm_report_identity import validate_recorded_engine
 
 ROOT = Path(__file__).resolve().parent
 DRIVER = ROOT / "paired-performance-driver.mjs"
@@ -1022,19 +1023,6 @@ def verify_report_identity(report, backend, tool):
         validate_recorded_engine(report["engine"], tool)
     else:
         ensure("engine" not in report, "A native result reported a different backend.")
-
-
-def validate_recorded_engine(engine, tool):
-    expected = tool["engine"]
-    ensure(engine["backend"] == "wasm" and engine["target"] == expected["target"]
-           and engine["wasmSha256"] == expected["wasm"]["sha256"]
-           and engine["glueSha256"] == expected["glue"]["sha256"]
-           and engine["sourceCommit"] == tool["source"]["commit"]
-           and engine["patchSha256"] == expected["patchSha256"]
-           and all(engine["build"].get(key) == expected["build"][key] for key in
-                   ("rustVersion", "rustCommit", "wasmBindgenVersion", "cargoAuditableVersion",
-                    "cargoLockSha256", "profile", "cargoFeatures")),
-           "Recorded result differs from the admitted WASM engine.")
 
 
 def replay_gate(directory, evidence_sha256, commit, manifest_sha256):

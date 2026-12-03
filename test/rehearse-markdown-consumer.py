@@ -14,12 +14,23 @@ import sys
 import tarfile
 import tempfile
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from unittest.mock import patch
 
 
 REHEARSAL = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/rehearse-markdown-consumer.py"))
 CORE = REHEARSAL["CORE"]
 NATIVE, WASM = "3.0.4", "4.0.0"
+BUILD = {"rustVersion": "1.98.1", "rustCommit": "a" * 40, "wasmBindgenVersion": "0.2.126",
+         "cargoAuditableVersion": "0.7.7", "cargoLockSha256": "1" * 64, "profile": "release",
+         "cargoFeatures": ["wasm"]}
+ENGINE = {"backend": "wasm", "target": "wasm32-unknown-unknown", "wasmSha256": "2" * 64,
+          "glueSha256": "3" * 64, "sourceCommit": "b" * 40, "patchSha256": "4" * 64, "build": BUILD}
+TOOL = {"snapperVersion": "0.11.9", "source": {"commit": ENGINE["sourceCommit"]},
+        "engine": {"backend": "wasm", "target": ENGINE["target"], "build": BUILD,
+                   "patchSha256": ENGINE["patchSha256"], "wasm": {"sha256": ENGINE["wasmSha256"]},
+                   "glue": {"sha256": ENGINE["glueSha256"]}}}
 
 
 class ConsumerRehearsalTest(unittest.TestCase):
@@ -125,7 +136,7 @@ class ConsumerRehearsalTest(unittest.TestCase):
 
     def assert_preview(self, raw, status=0):
         ran = subprocess.CompletedProcess(args=[], returncode=status, stdout=json.dumps(raw).encode())
-        return REHEARSAL["observed_report"](ran, self.root, "format", True, WASM)
+        return REHEARSAL["observed_report"](ran, self.root, "format", True, WASM, TOOL)
 
     def test_format_checks_real_mode_exit_candidate_hashes_and_sizes(self):
         admitted = b"One sentence. Another sentence."
@@ -136,7 +147,8 @@ class ConsumerRehearsalTest(unittest.TestCase):
                                 "outputSha256": sha(proposed), "outputBytes": len(proposed), "changed": True}}
         report = {"schemaVersion": 6, "package": {"name": CORE, "version": WASM},
                   "operation": "format", "dryRun": True, "root": str(self.root),
-                  "runtime": {"node": "26.14.0"}, "exitCode": 0, "operationStatus": "previewed",
+                  "runtime": {"node": "26.14.0"}, "tools": {"snapper": "0.11.9"}, "engine": ENGINE,
+                  "exitCode": 0, "operationStatus": "previewed",
                   "qualityStatus": "clean", "qualityBasis": "candidate", "writtenPaths": [],
                   "documentResults": [result], "diagnostics": [], "errors": [], "proposedChanges": [],
                   "selection": {"mode": "explicit", "files": ["README.md"]}}
@@ -153,6 +165,20 @@ class ConsumerRehearsalTest(unittest.TestCase):
             self.assert_preview({**report, "dryRun": False})
         with self.assertRaisesRegex(ValueError, "does not bind"):
             shape(self.assert_preview(report), b"Different file")
+
+    def test_each_public_operation_refuses_another_valid_looking_engine(self):
+        for command, dry_run in [("check", False), ("format", True), ("inspect", False)]:
+            report = {"schemaVersion": 6, "package": {"name": CORE, "version": WASM},
+                      "operation": command, "dryRun": dry_run, "root": str(self.root),
+                      "runtime": {"node": "26.14.0"}, "tools": {"snapper": "0.11.9"}, "exitCode": 0,
+                      "writtenPaths": [], "errors": [], "engine": ENGINE}
+            verify = REHEARSAL["observed_report"]
+            def completed(value):
+                return subprocess.CompletedProcess(args=[], returncode=0, stdout=json.dumps(value).encode())
+            self.assertEqual(verify(completed(report), self.root, command, dry_run, WASM, TOOL), report)
+            substituted = {**report, "engine": {**ENGINE, "wasmSha256": "9" * 64}}
+            with self.subTest(command=command), self.assertRaisesRegex(ValueError, "admitted WASM engine"):
+                verify(completed(substituted), self.root, command, dry_run, WASM, TOOL)
 
     def test_inspect_accepts_only_the_declared_migration_and_original_inputs(self):
         project_config, execution = ".markdown-quality.json", ".markdown-quality-execution.json"
