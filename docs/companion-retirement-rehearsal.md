@@ -1,0 +1,82 @@
+# Companion retention and Windows consumer rehearsals
+
+The retirement order is two-platform performance admission, accepted core-only publication, verified stable public readback, qualified cross-shape restoration, then exact companion deprecation.
+Credential withdrawal and native job retirement require the completed historical install and restoration proof.
+The public versions and their tarballs remain available.
+
+## Read-only retirement preview
+
+Point the companion retirement inspector at an independently captured directory containing the three original packuments and the retained actual-byte readback.
+The expected filenames are `packument.json`, `packument-linux-x64.json`, `packument-win32-x64.json` and `retained-byte-readback.json`.
+Run `node scripts/companion-retirement.js --preview CAPTURE_DIRECTORY NEW_OUTPUT_DIRECTORY 4.0.0 MESSAGE` with an existing empty output directory.
+Review the exact 24 targets, frozen preimages, message and 36 archive identities.
+`stableLatestObserved` is a readback observation.
+The preview carries no authorization.
+
+The owner-approved decision for the provider boundary binds the plan digest and the independently acquired S005 originals.
+Those originals include the stable qualification, release manifest, accepted decisions and completed public readback, the canonical S004 admission, and the original three-member qualification and restore completion.
+The previous native install and check receipts for both platforms are located by their approved digests.
+The provider boundary verifies those originals and current labels before issuing a per-version effect.
+
+The library allows a provider implementation to supply independently observed inventories and byte receipts.
+The inspection CLI has no live effect adapter.
+Inspect the durable journal with `node scripts/companion-retirement.js --journal PLAN_JSON JOURNAL_DIRECTORY`.
+A request intent precedes each effect.
+Interruption resumes through observed registry state and reconciles an already present approved message without repeating the request.
+An unresolved intent stops progress.
+Retain all original receipts and each journal entry.
+
+## Owner-operated deprecation and reconciliation
+
+Use the original authenticated approval JSON and independently obtained SHA-256 after stable and restoration evidence is complete.
+First use the read-only capture command in a new directory.
+Its output includes the snapshot SHA-256.
+For an original full-byte inventory or final retention readback, add `--all-archives` to fetch and verify all 36 exact tarballs.
+Supply the returned snapshot SHA as the final `--preview` argument when planning from a newly captured full-byte snapshot.
+
+```powershell
+node scripts/companion-retirement.js --capture FRESH_SNAPSHOT
+node scripts/companion-retirement.js --manual-next PLAN_JSON JOURNAL_DIRECTORY APPROVAL_JSON APPROVAL_SHA EVIDENCE_DIRECTORY FRESH_SNAPSHOT SNAPSHOT_SHA
+```
+
+Only `ready-for-owner-request` identifies the next approved target and message.
+Preserve the reported `intentSha256`.
+Using the existing registry-owner session, the owner runs the exact one-version command and completes npm's interactive two-factor authentication.
+Use the returned `package`, `version` and approved `message`.
+[npm deprecate](https://docs.npmjs.com/cli/v11/commands/npm-deprecate/) · [npm two-factor authentication](https://docs.npmjs.com/accessing-npm-using-2fa/)
+
+```powershell
+npm deprecate "$Package@$Version" "$ApprovedMessage" --registry https://registry.npmjs.org/
+```
+
+Whether that command succeeds or returns an ambiguous result, capture another anonymous snapshot and reconcile the existing intent.
+The importer independently checks the exact message and original SRI for the intended version, all 36 historical coordinates, the stable core and all unrelated labels and messages.
+The snapshot must be acquired after the intent was recorded.
+
+```powershell
+node scripts/companion-retirement.js --capture AFTER_SNAPSHOT
+node scripts/companion-retirement.js --reconcile PLAN_JSON JOURNAL_DIRECTORY APPROVAL_JSON APPROVAL_SHA EVIDENCE_DIRECTORY AFTER_SNAPSHOT AFTER_SNAPSHOT_SHA INTENT_SHA
+```
+
+After `reconciled`, use that snapshot with `--manual-next` for the next exact target.
+An `unresolved` result keeps the prior intent pending and reserves no replacement request.
+Retain the raw response and later readbacks for owner reconciliation.
+When all 24 intents have reconciled, capture a final snapshot with `--all-archives` and pass it to `--manual-next` for full byte-readback closure.
+All capture and reconciliation commands use anonymous reads and local journal files.
+
+## Isolated Windows consumer replay
+
+Use `python -B scripts/rehearse-markdown-consumer.py --help` for the maintained input flags.
+It accepts a named project, the original Git repository and exact commit, the authenticated core-only release manifest, and an empty destination outside the source checkouts.
+It prepares two complete data snapshots, admits every Git blob, and installs the native lock byte-for-byte before comparing an exact core-only installation.
+The candidate projection changes only the Markdown Quality dependency and its configuration schema and resource spellings.
+Unrelated npm dependencies and original scoped documents retain their bytes.
+
+The owned project commands run against the same physical data and keep raw stdout, stderr, statuses and selected/finding counts.
+The JSON Quality format preview uses its installed Markdown Quality CLI because its authored format script selects write mode.
+Git-reading probe scripts use a separate bare index built directly from the pinned object.
+For HISEW, provide a genuinely initialized disposable Store through `--hisew-store` so its existing Windows test preloader selects its physical Work role.
+The flowchart renderer runs in its original check mode.
+
+A rehearsal with an unpublished archive is consumer evidence.
+Stable-public qualification and the authenticated provider restoration remain separate release observations.
