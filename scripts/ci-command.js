@@ -10,10 +10,13 @@ import {
 import { dirname, join } from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { createRepositoryReader } from "./github-evidence.js";
+import {
+  createQualificationEvidenceReader,
+  createRepositoryReader,
+} from "./github-evidence.js";
+import { readCompletedAttemptInventories } from "./github-job-execution.js";
 import {
   createReceipt,
-  readAcknowledgedLaneRecords,
   selectProof,
   verifyProof,
   repository,
@@ -21,7 +24,7 @@ import {
   matrixLanes,
   requireResults,
 } from "./ci-proof.js";
-import { resolveQualificationMatrix } from "./node-matrix.js";
+import { nodeSupport, resolveQualificationMatrix } from "./node-matrix.js";
 import { hostIdentity } from "./ci-host.js";
 import { budgets } from "./qualification-process.js";
 import { artifactLimits } from "./artifact-policy.js";
@@ -82,18 +85,12 @@ export function publishCiResult(values, summary, environment = process.env) {
   if (environment.GITHUB_STEP_SUMMARY)
     appendFileSync(environment.GITHUB_STEP_SUMMARY, summary + "\n");
 }
-function reader() {
-  const request = createRepositoryReader({
-    repository,
-    token: process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN,
-  });
-  const historical = new Map();
-  return (path, options) => {
-    if (!/\/attempts\/\d+\/jobs\?/u.test(path)) return request(path, options);
-    if (options?.refresh) historical.delete(path);
-    if (!historical.has(path)) historical.set(path, request(path, options));
-    return historical.get(path);
-  };
+function reader(mode, dimensions) {
+  const token = process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN;
+  const request = mode
+    ? createQualificationEvidenceReader(token, mode, dimensions)
+    : createRepositoryReader({ repository, token });
+  return readCompletedAttemptInventories(request);
 }
 async function artifacts(read, runId, repositoryId) {
   const inventory = await read(`/actions/runs/${runId}/artifacts?per_page=100`);
@@ -284,18 +281,25 @@ async function main(mode) {
       );
       return;
     }
-    const read = reader();
     const matrix = JSON.parse(process.env.CI_MATRIX);
-    const records = await readAcknowledgedLaneRecords({
-      ctx,
-      matrix,
-      read,
-      readRaw: readRawProof,
+    matrixLanes(matrix);
+    const metadata = JSON.parse(
+      readGit(
+        process.cwd(),
+        "--no-replace-objects",
+        "show",
+        `${ctx.snapshot.commit}:package.json`,
+      ),
+    );
+    const read = reader("record", {
+      platforms: matrix.os.length,
+      runtimes: matrix.node.length,
     });
     const receipt = await createReceipt({
       ctx,
       matrix,
-      records,
+      version: metadata.version,
+      readRaw: readRawProof,
       needs: JSON.parse(process.env.NEEDS_JSON),
       read,
     });
@@ -318,7 +322,11 @@ async function main(mode) {
     return;
   }
   if (mode === "observe") {
-    await observeQualification({ ctx, read: reader() });
+    const dimensions = {
+      platforms: nodeSupport.platforms.length,
+      runtimes: nodeSupport.testedLtsMajors.length + 2,
+    };
+    await observeQualification({ ctx, read: reader("observe", dimensions) });
     return;
   }
   throw new Error("Expected lane, record or observe");

@@ -46,6 +46,10 @@ env:
   HISTORY_CHECKPOINT: ${{ inputs.history-checkpoints }}
 jobs:
   admit:
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     if: github.repository == 'Hadden-Industries/markdown-quality' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
     timeout-minutes: 120

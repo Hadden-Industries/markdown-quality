@@ -7,7 +7,11 @@ import { isDeepStrictEqual } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import { nodeSupport } from "./node-matrix.js";
 import { validateFrozenMatrix } from "./node-matrix.js";
-import { sameJobExecution, originalExecution } from "./github-job-execution.js";
+import {
+  sameJobExecution,
+  originalExecution,
+  readCompletedAttemptInventories,
+} from "./github-job-execution.js";
 import {
   acknowledgedArtifactReader,
   usesNativeUploadBinding,
@@ -16,7 +20,7 @@ import { artifactLimits } from "./artifact-policy.js";
 import { assertHostedPlatform } from "./ci-host.js";
 import { budgets } from "./qualification-budgets.js";
 import { consumerReleaseIdentity, validateConsumer } from "./ci-consumer.js";
-import { downloadEvidence } from "./download-evidence.js";
+import { downloadEvidence, readEvidenceBytes } from "./download-evidence.js";
 import { hash, releaseBytes, verifyArchiveBytes } from "./release-bytes.js";
 import { readFrozenCoreInputs } from "./frozen-core-inputs.js";
 import { releaseContract } from "./release-coordinates.js";
@@ -27,6 +31,9 @@ import { tmpdir } from "node:os";
 export { repository };
 export const workflow = ".github/workflows/ci.yml";
 export const acceptance = "CI / acceptance";
+const qualificationWorkflow = ".github/workflows/qualification.yml";
+const referenceProducer = "Product / Reference producer";
+const laneProducer = ({ os, node }) => `Product / Qualify ${os} / Node ${node}`;
 const positive = (value) => Number.isSafeInteger(value) && value > 0;
 const sha = (value) =>
   typeof value === "string" && /^[a-f0-9]{40}$/u.test(value);
@@ -48,10 +55,8 @@ export function jobNames(matrix, version) {
     "CodeQL / Scan actions",
     "CodeQL / Scan javascript-typescript",
     "CodeQL / Scan python",
-    "Product / Reference producer",
-    ...matrixLanes(matrix).map(
-      ({ os, node }) => `Product / Qualify ${os} / Node ${node}`,
-    ),
+    referenceProducer,
+    ...matrixLanes(matrix).map(laneProducer),
     "Product / Complete runtime qualification",
     ...(skippedJobs(version).length
       ? ["Native", "wasm-verifiers / verifiers"]
@@ -114,7 +119,9 @@ function runIdentity(
   headRepository = { id: ctx.repositoryId, full_name: repository },
 ) {
   assert.ok(
-    positive(run.id) && positive(run.run_attempt) && run.run_attempt <= 8,
+    positive(run.id) &&
+      positive(run.run_attempt) &&
+      run.run_attempt <= artifactLimits.ciAttempts,
   );
   assert.equal(run.repository.full_name, repository);
   assert.equal(run.repository.id, ctx.repositoryId);
@@ -183,7 +190,7 @@ async function receiptJobs(run, names, skipped, read, sleep) {
       true,
     );
     const attempt = inventory(
-      await read(attemptPath, { refresh: true }),
+      await read(attemptPath, { refresh: true, registration: true }),
       run,
       names,
       skipped,
@@ -341,18 +348,54 @@ async function readOriginalRelease(records, ctx, read) {
   }
 }
 
-async function verifyInstalledTransports(records, read) {
-  for (const record of records) {
-    if (!record.installedTransport) continue;
-    const retained = await read(
-      "/actions/artifacts/" + record.installedTransport.id,
-    );
-    assert.equal(retained.expired, false, "Installed test originals expired");
+async function verifyOriginalTransports(
+  records,
+  executions,
+  run,
+  read,
+  acknowledged,
+) {
+  const match = async (job, role, transport) => {
+    const execution = executions.find((value) => value.job.name === job);
+    assert.ok(execution, "Missing original transport producer: " + job);
+    const artifact = await acknowledged({
+      execution,
+      role,
+      workflow: qualificationWorkflow,
+      name: new RegExp(
+        `^${role.replaceAll(".", "\\.")}-${execution.runAttempt}(?:-recovery-[23])?\\.zip$`,
+        "u",
+      ),
+    });
     equal(
-      Object.fromEntries(artifactFields.map((key) => [key, retained[key]])),
-      record.installedTransport,
-      "Installed test artifact changed",
+      Object.fromEntries(artifactFields.map((key) => [key, artifact[key]])),
+      transport,
+      `Transport differs from the native upload acknowledgement: ${role}`,
     );
+    return artifact;
+  };
+  await match(referenceProducer, "qualified-producer", records[0].transport);
+  await match(
+    referenceProducer,
+    "qualified-consumer",
+    records[0].consumerTransport,
+  );
+  for (const record of records) {
+    const { os, node } = record.lane;
+    const artifact = await match(
+      laneProducer(record.lane),
+      `installed-${os}-${node}`,
+      record.installedTransport,
+    );
+    await readEvidenceBytes({
+      id: artifact.id,
+      expectedArtifact: artifact,
+      read,
+      runId: run.id,
+      repositoryId: run.repository.id,
+      headRepositoryId: run.head_repository.id,
+      headSha: run.head_sha,
+    });
   }
 }
 
@@ -415,14 +458,6 @@ function lanes(records, ctx, matrix, { release, lockSha256 }) {
         record.installedTransport.workflow_run.head_sha,
         record.transport.workflow_run.head_sha,
       );
-      const installedName = `installed-${lane.os}-${lane.node}-${record.runAttempt}`;
-      assert.ok(
-        ["", "-recovery-2", "-recovery-3"].some(
-          (retry) =>
-            record.installedTransport.name === installedName + retry + ".zip",
-        ),
-        "Installed test evidence names a different lane or producing attempt",
-      );
     }
     if (records[0]) {
       equal(
@@ -440,36 +475,18 @@ function lanes(records, ctx, matrix, { release, lockSha256 }) {
   });
 }
 /** Read each compact lane from the actual successful producer, including copied attempts. */
-export async function readAcknowledgedLaneRecords({
-  ctx,
+async function readAcknowledgedLaneRecords({
+  run,
   matrix,
+  jobs,
   read,
   readRaw,
+  acknowledged,
 }) {
-  const run = await read(`/actions/runs/${ctx.runId}`);
-  runIdentity(run, ctx, ctx.event.pull_request.head.repo);
-  assert.equal(run.run_attempt, ctx.runAttempt);
-  assert.equal(run.head_sha, ctx.event.pull_request.head.sha);
-  const latest = await read(
-    `/actions/runs/${run.id}/jobs?filter=latest&per_page=100`,
-  );
-  assert.equal(latest.total_count, latest.jobs.length);
-  assert.equal(
-    new Set(latest.jobs.map(({ name }) => name)).size,
-    latest.jobs.length,
-  );
-  const cache = new Map();
-  const provider = (path, options) => {
-    if (!path.includes("/attempts/")) return read(path, options);
-    if (!cache.has(path)) cache.set(path, read(path, options));
-    return cache.get(path);
-  };
-  const acknowledged = acknowledgedArtifactReader(provider, run);
   const records = [];
   for (const { os, node } of matrixLanes(matrix)) {
-    const job = latest.jobs.find(
-      ({ name }) => name === `Product / Qualify ${os} / Node ${node}`,
-    );
+    const name = laneProducer({ os, node });
+    const job = jobs.find((value) => value.name === name);
     assert.ok(
       job &&
         job.run_attempt === run.run_attempt &&
@@ -477,13 +494,13 @@ export async function readAcknowledgedLaneRecords({
         job.conclusion === "success",
       "Missing successful native compact-lane producer",
     );
-    const execution = await originalExecution(job, run, provider);
+    const execution = await originalExecution(job, run, read);
     const role = `ci-lane-${os}-${node}`;
     const prefix = `${role}-${run.id}-${execution.runAttempt}`;
     const artifact = await acknowledged({
       execution,
       role,
-      workflow: ".github/workflows/qualification.yml",
+      workflow: qualificationWorkflow,
       name: new RegExp(
         `^${prefix.replaceAll(".", "\\.")}(?:-recovery-[23])?\\.json$`,
         "u",
@@ -506,6 +523,8 @@ export async function createReceipt({
   ctx,
   matrix,
   records,
+  version: sourceVersion,
+  readRaw,
   needs,
   read,
   now = Date.now(),
@@ -519,22 +538,53 @@ export async function createReceipt({
   runIdentity(run, ctx, ctx.event.pull_request.head.repo);
   assert.equal(run.run_attempt, ctx.runAttempt);
   assert.equal(run.head_sha, ctx.event.pull_request.head.sha);
-  const original = await readRelease(records, ctx, read);
+  const provider = readCompletedAttemptInventories(read);
+  const acknowledged = acknowledgedArtifactReader(provider, run, {
+    now: () => now,
+  });
+  let registeredJobs;
+  let observations = records;
+  if (!observations) {
+    requireResults(needs, sourceVersion);
+    registeredJobs = await receiptJobs(
+      run,
+      jobNames(matrix, sourceVersion),
+      skippedJobs(sourceVersion),
+      provider,
+      sleep,
+    );
+    observations = await readAcknowledgedLaneRecords({
+      run,
+      matrix,
+      jobs: registeredJobs,
+      read: provider,
+      readRaw,
+      acknowledged,
+    });
+  }
+  const original = await readRelease(observations, ctx, provider);
   const version = original.release.version;
+  if (sourceVersion !== undefined)
+    assert.equal(
+      version,
+      sourceVersion,
+      "Original archive version differs from the authenticated source",
+    );
   requireResults(needs, version);
   const expected = jobNames(matrix, version);
   const skipped = skippedJobs(version);
-  const executed = lanes(records, ctx, matrix, original);
-  await verifyInstalledTransports(executed, read);
+  const executed = lanes(observations, ctx, matrix, original);
   assert.equal(executed[0].transport.workflow_run.head_sha, run.head_sha);
-  const jobs = await receiptJobs(run, expected, skipped, read, sleep);
+  const jobs =
+    registeredJobs ??
+    (await receiptJobs(run, expected, skipped, provider, sleep));
   const executions = [];
   for (const job of jobs.filter(
     ({ name }) => name !== acceptance && !skipped.includes(name),
   ))
-    executions.push(await originalExecution(job, run, read));
+    executions.push(await originalExecution(job, run, provider));
   const producer = executions.find(
-    (value) => value.job.name === "Product / Reference producer",
+    (value) => value.job.name === referenceProducer,
   );
   assert.ok(
     new RegExp(
@@ -544,13 +594,22 @@ export async function createReceipt({
     "Archive name differs from original producing attempt",
   );
   for (const record of executed) {
-    const job = jobs.find(
-      (value) =>
-        value.name ===
-        `Product / Qualify ${record.lane.os} / Node ${record.lane.node}`,
+    const name = laneProducer(record.lane);
+    await verifyProducingAttempt(
+      jobs.find((value) => value.name === name),
+      record.runAttempt,
+      run,
+      provider,
     );
-    await verifyProducingAttempt(job, record.runAttempt, run, read);
   }
+  if (original.release.engine)
+    await verifyOriginalTransports(
+      executed,
+      executions,
+      run,
+      provider,
+      acknowledged,
+    );
   return {
     schemaVersion: 2,
     mode: "FULL",
@@ -757,18 +816,6 @@ export async function verifyProof({
     "Receipt job inventory differs from the original release version",
   );
   const records = lanes(receipt.lanes, proofContext, matrix, original);
-  await verifyInstalledTransports(records, read);
-  const transported = await read(
-    `/actions/artifacts/${records[0].transport.id}`,
-  );
-  assert.equal(transported.expired, false);
-  equal(
-    Object.fromEntries(
-      Object.keys(records[0].transport).map((key) => [key, transported[key]]),
-    ),
-    records[0].transport,
-    "Frozen producer artifact changed",
-  );
   const jobs = inventory(
     await read(`/actions/runs/${run.id}/jobs?filter=latest&per_page=100`),
     run,
@@ -777,11 +824,7 @@ export async function verifyProof({
   );
   // Completed attempt inventories are shared by all jobs in this admission.
   // Mutable run and artifact observations below still use fresh native reads.
-  const attempts = new Map();
-  const readAttempt = (path) => {
-    if (!attempts.has(path)) attempts.set(path, read(path));
-    return attempts.get(path);
-  };
+  const readAttempt = readCompletedAttemptInventories(read);
   assert.ok(Array.isArray(receipt.executions));
   equal(
     receipt.executions.map((value) => value.job.name).sort(),
@@ -801,6 +844,24 @@ export async function verifyProof({
       execution.runAttempt,
       run,
       readAttempt,
+    );
+  }
+  if (original.release.engine) {
+    await verifyOriginalTransports(
+      records,
+      receipt.executions,
+      run,
+      readAttempt,
+      acknowledgedArtifactReader(readAttempt, run, { now: () => now }),
+    );
+  } else {
+    const transport = records[0].transport;
+    const retained = await read(`/actions/artifacts/${transport.id}`);
+    assert.equal(retained.expired, false);
+    equal(
+      Object.fromEntries(artifactFields.map((key) => [key, retained[key]])),
+      transport,
+      "Frozen producer artifact changed",
     );
   }
   assert.equal(hosts.length, matrix.os.length);
@@ -823,11 +884,7 @@ export async function verifyProof({
   // A newly allocated observer need not share its incidental image build.
   for (const record of records) {
     await verifyProducingAttempt(
-      jobs.find(
-        (job) =>
-          job.name ===
-          `Product / Qualify ${record.lane.os} / Node ${record.lane.node}`,
-      ),
+      jobs.find((job) => job.name === laneProducer(record.lane)),
       record.runAttempt,
       run,
       readAttempt,
@@ -843,7 +900,7 @@ export async function verifyProof({
   return {
     mode: "REUSED",
     sourceRun: run.id,
-    sourceAttempt: run.run_attempt,
+    sourceAttempt: proofAttempt,
     sourceCommit: receipt.snapshot.commit,
     json: "REUSED",
     artifactId: selection.artifact.id,

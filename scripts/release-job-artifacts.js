@@ -6,9 +6,11 @@ import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import {
   originalExecution,
+  readCompletedAttemptInventories,
   selectQualificationArtifact,
 } from "./github-job-execution.js";
 import { downloadEvidence } from "./download-evidence.js";
+import { artifactLimits } from "./artifact-policy.js";
 import {
   acknowledgedArtifactReader,
   usesNativeUploadBinding,
@@ -22,6 +24,27 @@ import {
 } from "./release-qualification.js";
 
 const recipientStep = "Retain recipient security inputs for this execution";
+
+/** Dimension an archival reader from the authenticated registry job matrix. */
+export function registryArtifactDimensions(inventory) {
+  const coordinates = inventory.jobs.flatMap(({ name }) => {
+    const lane = /^registry \(([a-z0-9][a-z0-9.-]*), (\d+\.\d+\.\d+)\)$/u.exec(
+      name,
+    );
+    return lane ? [lane.slice(1)] : [];
+  });
+  const platforms = new Set(coordinates.map(([os]) => os)).size;
+  const runtimes = new Set(coordinates.map(([, node]) => node)).size;
+  assert.ok(
+    platforms &&
+      runtimes &&
+      coordinates.length === platforms * runtimes &&
+      new Set(coordinates.map(([os, node]) => os + "/" + node)).size ===
+        coordinates.length,
+    "Registry artifact roster does not define a complete, unique qualification matrix",
+  );
+  return { platforms, runtimes };
+}
 
 export function producedArtifacts(
   { run, jobs },
@@ -41,7 +64,7 @@ export function producedArtifacts(
   assert.ok(
     Number.isSafeInteger(run.run_attempt) &&
       run.run_attempt >= 1 &&
-      run.run_attempt <= 50,
+      run.run_attempt <= artifactLimits.releaseAttempts,
   );
   assert.equal(jobs.total_count, jobs.jobs.length);
   assert.equal(
@@ -58,11 +81,15 @@ export function producedArtifacts(
   );
   const base = `/actions/runs/${run.id}`;
   const jobPath = (attempt) => `${base}/attempts/${attempt}/jobs?per_page=100`;
-  const inventories = new Map([[jobPath(run.run_attempt), jobs]]);
-  const history = async (path) => {
-    if (!inventories.has(path)) inventories.set(path, await read(path));
-    return inventories.get(path);
-  };
+  // A quiescent run has already supplied its authenticated latest attempt.
+  // Active workflows still obtain the original attempts through the reader.
+  const history = readCompletedAttemptInventories((path, options) =>
+    run.status === "completed" &&
+    path === jobPath(run.run_attempt) &&
+    jobs.jobs.every((job) => job.status === "completed")
+      ? jobs
+      : read(path, options),
+  );
   let nativeBinding;
   const acknowledged = acknowledgedArtifactReader(
     (path, options) =>

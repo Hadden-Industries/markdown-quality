@@ -18,10 +18,16 @@ import {
   readRawProofOriginal,
   publishCiResult,
 } from "./ci-command.js";
-import { selectQualificationArtifact } from "./github-job-execution.js";
+import {
+  readCompletedAttemptInventories,
+  selectQualificationArtifact,
+} from "./github-job-execution.js";
 import { acknowledgedArtifactReader } from "./artifact-upload-binding.js";
 import { selectProof, verifyProof, repository } from "./ci-proof.js";
-import { createReleaseCollectionReader as createReleaseReuseReader } from "./github-evidence.js";
+import {
+  createQualificationEvidenceReader,
+  createReleaseCollectionReader,
+} from "./github-evidence.js";
 import { downloadEvidence } from "./download-evidence.js";
 import {
   readDeclaredProducerInputs,
@@ -32,7 +38,22 @@ import { verifyReleaseManifestMembership } from "./release-coordinates.js";
 
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-export { createReleaseReuseReader, selectQualificationArtifact };
+export { selectQualificationArtifact };
+
+export function createReleaseReuseReader(token, { matrix, ...options } = {}) {
+  const request = matrix
+    ? createQualificationEvidenceReader(
+        token,
+        "reuse",
+        {
+          platforms: matrix.os.length,
+          runtimes: matrix.node.length,
+        },
+        options,
+      )
+    : createReleaseCollectionReader(token, options);
+  return readCompletedAttemptInventories(request);
+}
 
 /** Add promotion authorization to a new manifest; original manifest and archive bytes survive. */
 export function promoteManifest({
@@ -364,7 +385,7 @@ export async function reuseQualification({
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const matrix = JSON.parse(process.env.RELEASE_MATRIX);
-  const read = createReleaseReuseReader(process.env.GH_TOKEN);
+  const read = createReleaseReuseReader(process.env.GH_TOKEN, { matrix });
   const result =
     process.env.FORCE_FRESH === "true"
       ? { reused: "false", reason: "Owner requested fresh qualification" }

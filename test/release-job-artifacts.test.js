@@ -1,12 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import test from "node:test";
-import { producedArtifacts } from "../scripts/release-job-artifacts.js";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  producedArtifacts,
+  registryArtifactDimensions,
+} from "../scripts/release-job-artifacts.js";
+import { usesNativeUploadBinding } from "../scripts/artifact-upload-binding.js";
+import {
+  createQualificationEvidenceReader,
+  qualificationRequestLimit,
+} from "../scripts/github-evidence.js";
+import { consumer } from "./helpers.js";
 import {
   acknowledgement,
   fixtureBlob,
   historicalUploadBlob,
   nativeCheck,
+  qualificationArtifactProvider,
+  qualificationZip,
 } from "./native-upload-fixture.js";
 
 function fixture({ modern = false } = {}) {
@@ -20,6 +33,7 @@ function fixture({ modern = false } = {}) {
     head_sha: "a".repeat(40),
     head_branch: "main",
     event: "workflow_dispatch",
+    status: "completed",
     path: ".github/workflows/release-registry.yml",
   };
   const rows = (attempt) =>
@@ -290,5 +304,231 @@ test("an older successful producer cannot replace missing, failed, ambiguous or 
       f.acquire()("security", "public-release-security", "unused"),
     );
     assert.equal(f.acquired.length, 0);
+  }
+});
+
+test("the archival acquisition opens all 26 artifacts of a fresh 2×4 matrix within one production budget", async (t) => {
+  const owns = { id: 77, full_name: "Hadden-Industries/markdown-quality" };
+  const platforms = ["ubuntu-26.04", "windows-2025-vs2026"];
+  const runtimes = ["22.13.0", "22.23.4", "24.22.2", "26.14.0"];
+  const reference = runtimes.at(-1);
+  const registryWorkflow = ".github/workflows/release-registry.yml";
+  const qualificationWorkflow = ".github/workflows/release-qualification.yml";
+  const lanes = platforms.flatMap((os) => runtimes.map((node) => [os, node]));
+  const provider = qualificationArtifactProvider();
+  const expectedContents = "verified redirected release artifact\n";
+  const bytes = qualificationZip(t, { "record.txt": expectedContents });
+  const register = (id, path, names) => {
+    const run = {
+      id,
+      path,
+      repository: owns,
+      head_repository: owns,
+      head_sha: "a".repeat(40),
+      check_suite_id: id + 40,
+      event: "workflow_dispatch",
+      head_branch: "main",
+      run_attempt: 4,
+      status: "completed",
+      conclusion: "success",
+    };
+    const original = names.map((name, index) => {
+      const job = id * 100 + index;
+      return {
+        id: job,
+        name,
+        run_id: id,
+        run_attempt: 1,
+        head_sha: run.head_sha,
+        runner_id: job,
+        status: "completed",
+        conclusion: "success",
+        started_at: "2026-12-03T11:00:00Z",
+        completed_at: "2026-12-03T11:15:00Z",
+        check_run_url:
+          "https://api.github.com/repos/" +
+          owns.full_name +
+          "/check-runs/" +
+          (job + 6000),
+      };
+    });
+    let latest;
+    for (let attempt = 1; attempt <= run.run_attempt; attempt++) {
+      const jobs =
+        attempt === 1
+          ? original
+          : original.map((job) => ({
+              ...job,
+              id: job.id + 100 * attempt,
+              run_attempt: attempt,
+              check_run_url:
+                "https://api.github.com/repos/" +
+                owns.full_name +
+                "/check-runs/" +
+                (job.id + 6000 + 100 * attempt),
+            }));
+      latest = { total_count: jobs.length, jobs };
+      provider.source.set(
+        `/actions/runs/${id}/attempts/${attempt}/jobs?per_page=100`,
+        latest,
+      );
+    }
+    provider.source.set(
+      `/contents/${path}?ref=${run.head_sha}`,
+      fixtureBlob(path, "current workflow"),
+    );
+    return { run, jobs: latest, original };
+  };
+  const registry = register(101, registryWorkflow, [
+    "admit",
+    ...lanes.map(([os, node]) => `registry (${os}, ${node})`),
+    "security",
+  ]);
+  const candidate = register(102, qualificationWorkflow, [
+    ...lanes.map(
+      ([os, node]) => `fresh / product / Qualify ${os} / Node ${node}`,
+    ),
+    "security",
+    "distribution",
+  ]);
+  const tasks = [];
+  const retain = (owner, jobName, stem, options = {}) => {
+    const job = owner.original.find(({ name }) => name === jobName);
+    const name = options.fixedName ? stem : stem + "-1";
+    provider.add({
+      run: owner.run,
+      job,
+      role: stem,
+      name,
+      workflow: options.producerWorkflow ?? owner.run.path,
+      pad: stem === "public-release-inputs" ? 100 : 0,
+      bytes,
+    });
+    tasks.push({ owner, jobName, stem, options });
+  };
+  retain(registry, "admit", "public-release-inputs");
+  for (const [os, node] of lanes) {
+    const job = `fresh / product / Qualify ${os} / Node ${node}`;
+    const source = {
+      fixedName: true,
+      producerWorkflow: ".github/workflows/qualification.yml",
+    };
+    retain(
+      candidate,
+      job,
+      node === reference ? "candidate-" + os : `candidate-${os}-${node}`,
+      source,
+    );
+    retain(registry, `registry (${os}, ${node})`, `registry-${os}-${node}`);
+    if (node === reference) {
+      retain(candidate, job, "recipient-" + os, source);
+      retain(candidate, job, "performance-" + os, source);
+      retain(registry, `registry (${os}, ${node})`, "recipient-" + os, {
+        recipient: true,
+      });
+    }
+  }
+  retain(candidate, "distribution", "release-distribution");
+  retain(candidate, "security", "release-security");
+  retain(registry, "security", "public-release-security");
+  const dimensions = registryArtifactDimensions(registry.jobs);
+  assert.deepEqual(dimensions, { platforms: 2, runtimes: 4 });
+  assert.equal(tasks.length, 26);
+  assert.equal(provider.checks.size, 20);
+  const read = createQualificationEvidenceReader(
+    "fixture-token",
+    "archive",
+    dimensions,
+    { fetchImpl: provider.fetchImpl },
+  );
+  const directory = consumer(t);
+  const readers = new Map([
+    [registry, producedArtifacts(registry, { read })],
+    [candidate, producedArtifacts(candidate, { read })],
+  ]);
+  for (const [index, { owner, jobName, stem, options }] of tasks.entries()) {
+    const result = await readers.get(owner)(
+      jobName,
+      stem,
+      join(directory, "artifact-" + index),
+      options,
+    );
+    assert.equal(
+      readFileSync(join(result, "record.txt"), "utf8"),
+      expectedContents,
+    );
+  }
+  const reopens = provider.requests.filter((key) =>
+    /^\/actions\/artifacts\/\d+$/u.test(key),
+  );
+  assert.equal(reopens.length, 26 * 3);
+  assert.ok(
+    [...new Set(reopens)].every(
+      (url) => reopens.filter((key) => key === url).length === 3,
+    ),
+  );
+  assert.equal(
+    provider.requests.filter((key) => key.startsWith("redirect:")).length,
+    26,
+  );
+  assert.equal(
+    provider.requests.filter((key) => key.includes("/annotations?")).length,
+    21,
+  );
+  const observed = provider.requests.length;
+  const limit = qualificationRequestLimit("archive", dimensions);
+  assert.ok(observed > 146 && observed <= limit);
+  t.diagnostic(
+    `Fresh 2×4 archival opened 26 ZIPs, 20 distinct checks and 21 annotation pages over ${observed} requests (limit ${limit})`,
+  );
+
+  const alreadyRead = provider.requests.length;
+  const immutable = `/contents/${registryWorkflow}?ref=${registry.run.head_sha}`;
+  for (let i = alreadyRead; i < limit; i++) await read(immutable);
+  await assert.rejects(read(immutable), { code: "LOOKUP_LIMIT_EXCEEDED" });
+  assert.equal(provider.requests.length, limit);
+});
+
+test("only actual historical native workflow blobs can select the historical reader", async () => {
+  for (const [version, name] of [
+    ["3.0.3", "ci"],
+    ["3.0.3", "release-registry"],
+    ["2.0.0", "release-registry"],
+    ["3.0.1", "release-qualification"],
+  ]) {
+    const path = ".github/workflows/" + name + ".yml";
+    const original = readFileSync(
+      new URL(
+        "./fixtures/native-artifact-history/" + name + "-" + version + ".yml",
+        import.meta.url,
+      ),
+    );
+    const run = { head_sha: "a".repeat(40), path };
+    const reader = (candidate, version) => async (key) => {
+      if (key.startsWith("/contents/package.json?"))
+        return fixtureBlob("package.json", JSON.stringify({ version }));
+      return fixtureBlob(path, candidate);
+    };
+    assert.equal(
+      await usesNativeUploadBinding(run, reader(original, version)),
+      false,
+    );
+    assert.equal(
+      await usesNativeUploadBinding(run, reader(original, version), {
+        evaluatedWorkflow: "1".repeat(40),
+      }),
+      true,
+    );
+    assert.equal(
+      await usesNativeUploadBinding(
+        run,
+        reader(Buffer.concat([original, Buffer.from("\n")]), version),
+      ),
+      true,
+    );
+    await assert.rejects(
+      usesNativeUploadBinding(run, reader(original, "4.0.0")),
+      /historical native workflow/u,
+    );
   }
 });

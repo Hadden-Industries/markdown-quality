@@ -465,6 +465,47 @@ test("clean release runners install their interpreters and default observations 
   });
 });
 
+test("native upload admission has check read access at every caller boundary", () => {
+  for (const [file, command, expectedJobs] of [
+    [
+      "release-registry",
+      "node scripts/download-release-archive.js ",
+      ["admit"],
+    ],
+    [
+      "publish",
+      "node scripts/download-release-archive.js ",
+      ["admit", "retained", "stage"],
+    ],
+    ["release-qualification", "node scripts/release-reuse.js ", ["resolve"]],
+    ["ci", "node scripts/ci-command.js record", ["acceptance"]],
+    ["main-qualification", "node scripts/ci-command.js observe", ["observe"]],
+  ]) {
+    const source = workflow(file);
+    const jobs = Object.entries(source.jobs).filter(([, job]) =>
+      job.steps?.some(({ run }) => run?.startsWith(command)),
+    );
+    assert.deepEqual(
+      jobs.map(([name]) => name).sort(),
+      [...expectedJobs].sort(),
+    );
+    for (const [, job] of jobs) {
+      const permissions = job.permissions ?? source.permissions;
+      assert.equal(permissions.checks, "read");
+      assert.equal(permissions.actions, "read");
+      assert.ok(
+        job.steps.some(
+          ({ run, env }) =>
+            run?.startsWith(command) && env?.GH_TOKEN === "${{ github.token }}",
+        ),
+      );
+    }
+  }
+  const reusable = workflow("main-qualification").jobs.full;
+  assert.equal(reusable.uses, "./.github/workflows/ci.yml");
+  assert.equal(reusable.permissions.checks, "read");
+});
+
 test("release downloads have artifact-read permission and both graphs retain Windows text output", () => {
   const release = workflow("release-qualification");
   for (const name of ["security", "distribution"])

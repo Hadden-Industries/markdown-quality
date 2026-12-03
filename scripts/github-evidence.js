@@ -18,6 +18,94 @@ export function createReleaseCollectionReader(token, options = {}) {
   });
 }
 
+/** Size only the qualification collections that reopen a complete job/role matrix. */
+export function qualificationRequestLimit(mode, { platforms, runtimes }) {
+  // The runtime matrix reader independently admits the actual platform and
+  // version values. Use its existing cardinality ceilings here, including when
+  // opening a historical run before its retained manifest is available.
+  assert.ok(
+    Number.isSafeInteger(platforms) && platforms >= 1 && platforms <= 2,
+  );
+  assert.ok(Number.isSafeInteger(runtimes) && runtimes >= 1 && runtimes <= 12);
+  const lanes = platforms * runtimes;
+  const checks = 1 + artifactLimits.acknowledgementPages;
+  // A full acknowledgement-bound transfer reads metadata for the ACK, before
+  // and after the ZIP, plus the ZIP endpoint and its possible storage redirect.
+  const transfer = 5;
+  // The reference job binds the archive and seed; every lane binds its
+  // installed proof. Package/seed bytes are opened once per CI admission.
+  const ciOriginals = (lanes + 2) * transfer + (lanes + 1) * checks;
+  switch (mode) {
+    case "archive": {
+      const artifacts = 2 * lanes + 3 * platforms + 4;
+      const producers = 2 * lanes + 4;
+      // Two runs' attempt inventories and workflow/package blobs. Four is the
+      // maximum number of legacy stage origins including the continuation.
+      const stageOrigins = 4;
+      const provenanceReads = stageOrigins * 10 + 4;
+      return (
+        artifacts * transfer +
+        producers * checks +
+        2 * artifactLimits.releaseAttempts +
+        provenanceReads +
+        artifacts
+      );
+    }
+    case "reuse":
+    case "observe": {
+      // Selection and independent re-selection, complete attempt inventories,
+      // the compact receipt, reference package and lock, lane transport
+      // metadata, current source/commit fences, and one bounded re-read margin.
+      const proof =
+        28 + 2 * checks + 3 * artifactLimits.ciAttempts + ciOriginals + 12;
+      if (mode === "observe") return proof + 1 + 2 * platforms;
+      const predecessors = lanes + 2 * platforms + 1;
+      return (
+        proof +
+        (predecessors + 1) * transfer +
+        (lanes + 2) * checks +
+        artifactLimits.ciAttempts +
+        predecessors
+      );
+    }
+    case "record":
+      // Three roster observations, all prior attempts, and repeated fresh
+      // observations of the current attempt while acceptance is still running.
+      // Lane ACKs and installed ACKs share their completed checks.
+      const currentAttemptReads = 5 * lanes + 15;
+      const compactTransfers = 3 * lanes; // ACK metadata, raw and redirect
+      return (
+        6 +
+        artifactLimits.ciAttempts +
+        currentAttemptReads +
+        ciOriginals +
+        compactTransfers +
+        12
+      );
+    default:
+      throw new Error("Unrecognized qualification evidence collection");
+  }
+}
+
+export function createQualificationEvidenceReader(
+  token,
+  mode,
+  matrix,
+  options = {},
+) {
+  const { now = Date.now, deadline = now() + budgets.collection } = options;
+  return repositoryReader({
+    ...options,
+    repository,
+    token,
+    now,
+    deadline,
+    budgetMs: budgets.collection,
+    maximumRequests: qualificationRequestLimit(mode, matrix),
+    shareDeadline: true,
+  });
+}
+
 const transientCodes = new Set([
   "ECONNRESET",
   "ECONNREFUSED",
@@ -62,7 +150,14 @@ export function retryDelay(response, attempt, now, random = Math.random) {
  * A known artifact ID may opt into delayed metadata visibility; ordinary 404s
  * remain terminal and the same request/deadline budget owns every attempt.
  */
-export function createRepositoryReader({
+export function createRepositoryReader(options = {}) {
+  assert.ok(
+    options.maximumRequests === undefined || options.maximumRequests <= 128,
+  );
+  return repositoryReader(options);
+}
+
+function repositoryReader({
   repository,
   token,
   fetchImpl = fetch,
@@ -74,15 +169,12 @@ export function createRepositoryReader({
   accept = "application/vnd.github+json",
   maximumDownloadBytes = artifactLimits.collectionBytes,
   maximumRequests = 64,
+  shareDeadline = false,
 } = {}) {
   assert.match(repository, /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u);
   assert.ok(token, "Read-only GitHub token unavailable");
   assert.ok([budgets.read, budgets.collection].includes(budgetMs));
-  assert.ok(
-    Number.isSafeInteger(maximumRequests) &&
-      maximumRequests > 0 &&
-      maximumRequests <= 128,
-  );
+  assert.ok(Number.isSafeInteger(maximumRequests) && maximumRequests > 0);
   assert.ok(
     Number.isSafeInteger(maximumDownloadBytes) && maximumDownloadBytes > 0,
   );
@@ -99,7 +191,7 @@ export function createRepositoryReader({
     Object.assign(new Error("GitHub evidence lookup budget exhausted"), {
       code: "LOOKUP_LIMIT_EXCEEDED",
     });
-  return async (
+  const read = async (
     path,
     {
       raw = false,
@@ -223,6 +315,8 @@ export function createRepositoryReader({
       await sleep(wait);
     }
   };
+  if (shareDeadline) Object.defineProperty(read, "deadline", { value: end });
+  return read;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

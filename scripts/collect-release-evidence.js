@@ -40,8 +40,12 @@ import {
   qualificationArtifactDirectory,
   verifyRetainedDistributionNpmGraphs,
 } from "./release-reuse-evidence.js";
-import { producedArtifacts } from "./release-job-artifacts.js";
-import { createReleaseCollectionReader } from "./github-evidence.js";
+import {
+  producedArtifacts,
+  registryArtifactDimensions,
+} from "./release-job-artifacts.js";
+import { createQualificationEvidenceReader } from "./github-evidence.js";
+import { budgets } from "./qualification-budgets.js";
 import { verifyReleaseManifestMembership } from "./release-coordinates.js";
 import { readDeclaredProducerInputs } from "./release-bytes.js";
 
@@ -57,9 +61,19 @@ const input = join(output, "input");
 mkdirSync(input);
 const scratch = mkdtempSync(join(tmpdir(), "markdown-quality-archive-"));
 try {
+  const deadline = Date.now() + budgets.collection;
+  const gh = (args, options = {}) => {
+    const remaining = deadline - Date.now();
+    assert.ok(remaining > 0, "Release evidence collection deadline exhausted");
+    return native("gh", args, {
+      ...options,
+      timeout: Math.min(options.timeout ?? remaining, remaining),
+    });
+  };
   const registry = readProvider(
     process.env.REGISTRY_RUN,
     process.env.REGISTRY_ATTEMPT,
+    gh,
   );
   const downloaded = new Map();
   const download = (run, name) => {
@@ -67,7 +81,7 @@ try {
     assert.match(name, /^[a-zA-Z0-9._-]+$/u);
     const path = join(scratch, `${run}-${name}`);
     if (downloaded.has(path)) return path;
-    native("gh", [
+    gh([
       "run",
       "download",
       String(run),
@@ -81,7 +95,13 @@ try {
     downloaded.set(path, true);
     return path;
   };
-  const read = createReleaseCollectionReader(process.env.GH_TOKEN);
+  const dimensions = registryArtifactDimensions(registry.jobs);
+  const read = createQualificationEvidenceReader(
+    process.env.GH_TOKEN,
+    "archive",
+    dimensions,
+    { deadline },
+  );
   const registryArtifact = producedArtifacts(registry, { read });
   const frozen = await registryArtifact(
     "admit",
@@ -104,6 +124,7 @@ try {
   const candidate = readProvider(
     context.qualification.run,
     context.qualification.attempt,
+    gh,
   );
   const candidateArtifact = producedArtifacts(candidate, { read });
   const candidateEvidence = (
@@ -141,9 +162,12 @@ try {
         runId: run,
         attempt,
         destination: directory,
+        read,
         checkpoints: () =>
           (signed ??= readSignedHistoryRefs(
             JSON.parse(process.env.HISTORY_CHECKPOINT || "[]"),
+            gh,
+            { deadline },
           )),
       });
       stagingArtifacts.set(key, {
@@ -157,7 +181,7 @@ try {
   const stage = readProvider(
     context.staging.run,
     context.staging.attempt,
-    undefined,
+    gh,
     coreStage.original.publication,
   );
   const originBytes = regularBytes(join(frozen, "publication-origins.json"));
@@ -425,7 +449,7 @@ try {
     const materials = nativeSource;
     assert.equal(materials.commit, qualified.native.source);
     const nativeDirectory = join(scratch, "native-source");
-    native("gh", [
+    gh([
       "release",
       "download",
       materials.release,
@@ -439,7 +463,7 @@ try {
     const source = join(nativeDirectory, materials.filename);
     const original = regularBytes(source);
     assert.equal(hash(original), materials.sha256);
-    native("gh", [
+    gh([
       "release",
       "verify-asset",
       materials.release,
@@ -480,7 +504,7 @@ try {
     );
   verifyQualification(qualified);
   const current = JSON.parse(
-    native("gh", ["api", `repos/${repository}/git/ref/heads/main`]),
+    gh(["api", `repos/${repository}/git/ref/heads/main`]),
   );
   assert.equal(
     current.object.sha,

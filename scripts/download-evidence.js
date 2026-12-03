@@ -10,14 +10,14 @@ import {
   rmSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { createRepositoryReader } from "./github-evidence.js";
 import { native, budgets } from "./qualification-process.js";
 import { artifactLimits } from "./artifact-policy.js";
 
-export async function downloadEvidence({
+export async function readEvidenceBytes({
   id,
-  destination,
   read,
   runId,
   repositoryId,
@@ -26,7 +26,7 @@ export async function downloadEvidence({
   expectedArtifact,
   maximum = artifactLimits.payloadBytes,
   now = Date.now,
-  deadline = now() + budgets.collection,
+  deadline = Math.min(read.deadline ?? Infinity, now() + budgets.collection),
 }) {
   assert.ok(Number.isSafeInteger(id) && id > 0);
   const admit = (metadata) => {
@@ -34,6 +34,7 @@ export async function downloadEvidence({
     assert.match(metadata.digest, /^sha256:[a-f0-9]{64}$/u);
     if (expectedArtifact) {
       assert.equal(metadata.name, expectedArtifact.name);
+      assert.equal(metadata.size_in_bytes, expectedArtifact.size_in_bytes);
       assert.equal(
         metadata.digest,
         expectedArtifact.digest,
@@ -82,8 +83,26 @@ export async function downloadEvidence({
     now() < deadline,
     "Artifact transfer budget exhausted before extraction",
   );
+  return { bytes, metadata };
+}
+
+export async function downloadEvidence({
+  destination,
+  read,
+  maximum = artifactLimits.payloadBytes,
+  now = Date.now,
+  deadline = Math.min(read.deadline ?? Infinity, now() + budgets.collection),
+  ...options
+}) {
+  const { bytes, metadata } = await readEvidenceBytes({
+    ...options,
+    read,
+    maximum,
+    now,
+    deadline,
+  });
   const scratch = mkdtempSync(
-      join(process.env.RUNNER_TEMP, "artifact-download-"),
+      join(process.env.RUNNER_TEMP ?? tmpdir(), "artifact-download-"),
     ),
     archive = join(scratch, "payload.zip");
   writeFileSync(archive, bytes, { flag: "wx" });

@@ -2,6 +2,7 @@
 // From OwlAPI 2f2dc35d974f31a7098895b9b8cbc22fb1ec6bc4 (source register).
 import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
+import { artifactLimits } from "./artifact-policy.js";
 
 const positiveId = (value) => Number.isSafeInteger(value) && value > 0;
 const executionIdentity = (job) => {
@@ -33,6 +34,46 @@ export const sameJobExecution = (first, second) => {
     throw new Error("Native job execution identity is unavailable.");
   return isDeepStrictEqual(identity, other);
 };
+
+const attemptReaders = new WeakSet();
+
+/** Share settled original attempt inventories. Lists that are still registering remain live. */
+export function readCompletedAttemptInventories(read) {
+  if (attemptReaders.has(read)) return read;
+  const completed = new Map();
+  const cachedRead = async (path, options) => {
+    const match =
+      /^\/actions\/runs\/([1-9]\d*)\/attempts\/([1-9]\d*)\/jobs\?per_page=100$/u.exec(
+        path,
+      );
+    if (!match || options?.raw) return read(path, options);
+    if (options?.refresh) completed.delete(path);
+    if (options?.registration) return read(path, options);
+    if (completed.has(path)) return completed.get(path);
+    const value = await read(path, options);
+    const rows = value?.jobs;
+    if (
+      Array.isArray(rows) &&
+      rows.length > 0 &&
+      value.total_count === rows.length &&
+      new Set(rows.map(({ name }) => name)).size === rows.length &&
+      rows.every(
+        (job) =>
+          job.status === "completed" &&
+          job.conclusion &&
+          job.run_id === Number(match[1]) &&
+          job.run_attempt === Number(match[2]),
+      ) &&
+      completed.size < 2 * artifactLimits.releaseAttempts
+    )
+      completed.set(path, value);
+    return value;
+  };
+  if (read.deadline !== undefined)
+    Object.defineProperty(cachedRead, "deadline", { value: read.deadline });
+  attemptReaders.add(cachedRead);
+  return cachedRead;
+}
 
 export async function originalExecution(job, run, read) {
   let producer;

@@ -5,7 +5,10 @@ import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { artifactLimits } from "./artifact-policy.js";
 import { repository } from "./release-identity.js";
-import { sameJobExecution } from "./github-job-execution.js";
+import {
+  readCompletedAttemptInventories,
+  sameJobExecution,
+} from "./github-job-execution.js";
 import { hash } from "./release-bytes.js";
 import { releaseContract } from "./release-coordinates.js";
 
@@ -16,20 +19,33 @@ const workflows = new Set([
   ".github/workflows/release-qualification.yml",
   ".github/workflows/release-registry.yml",
 ]);
-// Original released v3 controllers. Treat every other workflow revision as
-// acknowledged, even when the approved package itself is a historical v3.
+// Released pre-acknowledgement controllers with the retained producer roles
+// and artifact names understood by the historical reader.
 const historical = new Map([
   [
     ".github/workflows/ci.yml",
-    "87b2aa07a1f2ada15ae3fa73c2a99ef3e385920e6e3efffe40796f35ed89a202",
+    new Set([
+      "a02388cfa590306a34a81908dbbf9e2c9af294f41951c695eec213605acc5867", // v2.0.0, v3.0.0
+      "fe16d7141117f1d4dd2de49b315c175f7ee35492323bf217f5e28459e6928229", // v3.0.1
+      "c5a500c518123f52f8a55cc3ced170b41920b671af782643fae999e8c214d37c", // v3.0.3
+      "87b2aa07a1f2ada15ae3fa73c2a99ef3e385920e6e3efffe40796f35ed89a202", // v3.0.4
+    ]),
   ],
   [
     ".github/workflows/release-qualification.yml",
-    "c8d3cca45431afa3862c03c48b3da040ca4bfd2ea9618e8749e361b31d6706c3",
+    new Set([
+      "b63cef9696eff91686bc0210a3e956447538732faaec2f5d00fd65f2f99d7c48", // v2.0.0, v3.0.0
+      "8e4bcc7376a56b45929954094c15038d3e3a6b97706150e3ae6f1f510c90b302", // v3.0.1
+      "c8d3cca45431afa3862c03c48b3da040ca4bfd2ea9618e8749e361b31d6706c3", // v3.0.3, v3.0.4
+    ]),
   ],
   [
     ".github/workflows/release-registry.yml",
-    "d9c41e5913ce454779da94eb56ed69d963c3f73768ac0978c8e6bc92ce5fdbdb",
+    new Set([
+      "25129e5eba3c4625cae2532b4dad931e355324edbd00c3d359cedd55f28023b4", // v2.0.0, v3.0.0, v3.0.1
+      "fe3c9577519930d6710b395a9487fd0f0416813344d8163af4ad9e4de22fa4f3", // v3.0.3
+      "d9c41e5913ce454779da94eb56ed69d963c3f73768ac0978c8e6bc92ce5fdbdb", // v3.0.4
+    ]),
   ],
 ]);
 const typedDigest = /^sha256:[a-f0-9]{64}$/u;
@@ -96,7 +112,7 @@ export async function usesNativeUploadBinding(
   assert.ok(workflows.has(run.path));
   const owner = await sourceBytes(read, run.path, run.head_sha);
   if (
-    hash(owner) !== historical.get(run.path) ||
+    !historical.get(run.path)?.has(hash(owner)) ||
     (evaluatedWorkflow !== undefined && gitBlob(owner) !== evaluatedWorkflow)
   )
     return true;
@@ -162,14 +178,19 @@ async function checkNotices(run, job, checkId, read) {
     "Native artifact check belongs to another job execution",
   );
   const count = check.output.annotations_count;
-  assert.ok(Number.isSafeInteger(count) && count >= 0 && count <= 1000);
+  const pageSize = artifactLimits.acknowledgementPageSize;
+  assert.ok(
+    Number.isSafeInteger(count) &&
+      count >= 0 &&
+      count <= pageSize * artifactLimits.acknowledgementPages,
+  );
   const notices = [];
-  for (let offset = 0; offset < count; offset += 100) {
+  for (let offset = 0; offset < count; offset += pageSize) {
     const rows = await read(
-      `/check-runs/${checkId}/annotations?per_page=100&page=${offset / 100 + 1}`,
+      `/check-runs/${checkId}/annotations?per_page=${pageSize}&page=${offset / pageSize + 1}`,
     );
     assert.ok(
-      Array.isArray(rows) && rows.length === Math.min(100, count - offset),
+      Array.isArray(rows) && rows.length === Math.min(pageSize, count - offset),
       "Incomplete original check annotation roster",
     );
     notices.push(...rows.filter(({ title }) => title === noticeTitle));
@@ -210,12 +231,8 @@ function readExpectedNotice(notice, run, job, checkId, workflow) {
  * The caller must independently verify the downloaded bytes.
  */
 export function acknowledgedArtifactReader(read, run, { now = Date.now } = {}) {
-  const attempts = new Map(),
-    checks = new Map();
-  const cached = async (path) => {
-    if (!attempts.has(path)) attempts.set(path, read(path));
-    return attempts.get(path);
-  };
+  const checks = new Map();
+  const cached = readCompletedAttemptInventories(read);
   return async ({
     execution,
     role,
