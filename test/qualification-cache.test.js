@@ -833,3 +833,83 @@ try {
     inheritedMembers(output);
   },
 );
+
+test("recover-only retires the old lost-proposal shell once the original active bytes and directory identity are proven", (t) => {
+  const scratch = consumer(t);
+  const python = repositoryPython(root);
+  const output = join(scratch, "reserved");
+  const workspace = join(scratch, "node_modules");
+  const state = join(workspace, "reserved.advance-v2");
+  mkdirSync(workspace);
+  createPrivateDirectory(output);
+  writeFileSync(
+    join(output, "release-manifest.json"),
+    "previous complete generation\n",
+  );
+  writeFileSync(
+    join(output, "producer-original.json"),
+    "previous producer bytes\n",
+  );
+  const reserved = identity(output);
+  const files = fingerprints(output);
+  const historyName = ".markdown-quality-retained-previous";
+  const archiveName = "a".repeat(40) + ".zip";
+  const history = join(scratch, historyName, archiveName);
+  mkdirSync(join(scratch, historyName));
+  native(python, [
+    "-I",
+    "-B",
+    join(root, "scripts/pack-artifact.py"),
+    output,
+    history,
+    "64000000",
+  ]);
+  native(
+    python,
+    [
+      "-I",
+      "-B",
+      "-c",
+      `import json, pathlib, runpy, sys
+helper, workspace, output, state, rel_history, history_pin = sys.argv[1:]
+workspace, output, state = map(pathlib.Path, (workspace, output, state))
+module = runpy.run_path(helper)
+current = json.loads(sys.stdin.read())
+manifest = 'release-manifest.json'
+member = 'producer-original.json'
+proposal = workspace / '.markdown-quality-release-missing'
+proposal.mkdir()
+(proposal / manifest).write_bytes(b'new, unpublished manifest')
+(proposal / member).write_bytes(b'new, unpublished member')
+next_hash = {name: module['file_hash'](proposal / name, 2048) for name in current}
+module['start_delivery']({'previous': current, 'proposed': next_hash, 'history': rel_history,
+                          'historySha256': history_pin}, output, proposal, workspace, state)
+# The previous schema-4 helper removed this empty shell before detaching its intent.
+for name in current:
+    (proposal / name).unlink()
+proposal.rmdir()
+(state / 'original').rmdir()
+`,
+      join(root, "scripts/qualification-cache.py"),
+      workspace,
+      output,
+      state,
+      `${historyName}/${archiveName}`,
+      digest(readFileSync(history)),
+    ],
+    { input: JSON.stringify(files) },
+  );
+  const unrelated = join(output, "caller-owned.txt");
+  writeFileSync(unrelated, "retain my bytes\n", { flag: "wx" });
+  assert.throws(
+    () => runCache(python, "recover", output),
+    /Incomplete or unexpected generation members/u,
+  );
+  assert.equal(readFileSync(unrelated, "utf8"), "retain my bytes\n");
+  assert.ok(existsSync(state));
+  unlinkSync(unrelated);
+  runCache(python, "recover", output);
+  assert.ok(!existsSync(state));
+  assert.deepEqual(identity(output), reserved);
+  assert.deepEqual(fingerprints(output), files);
+});

@@ -301,10 +301,14 @@ def clean_legacy_progress(workspace, body, after):
         path.rmdir()
 
 
-def claim_proposal(record, proposal, workspace, after):
+def proposal_source(record, workspace):
     if not re.fullmatch(r"\.markdown-quality-release-[A-Za-z0-9_-]+", record["generation"]):
         raise ValueError("Unowned proposed qualification cache generation")
-    generation = workspace / record["generation"]
+    return workspace / record["generation"]
+
+
+def claim_proposal(record, proposal, workspace, after):
+    generation = proposal_source(record, workspace)
     if exists(proposal):
         if identity(proposal) != record["generationIdentity"] or exists(generation):
             raise ValueError("Unowned or duplicate proposed qualification cache generation")
@@ -332,6 +336,17 @@ def finish_delivery(record, body, output, workspace, state):
     destination()
     if record["schemaVersion"] == 3:
         clean_legacy_progress(workspace, body, after)
+    if record["schemaVersion"] == 4 and not progress["parked"] and not exists(original):
+        # An interrupted earlier worker could already have discarded this empty
+        # shell. Recognize it only while all active originals are intact.
+        if (progress["members"] or {member.name for member in state.iterdir()}
+                != {"intent.json", "progress.json"} or exists(proposal_source(record, workspace))):
+            raise ValueError("An incomplete cache transaction has lost its original directory")
+        names_and_hashes(output, before)
+        for name in before:
+            if identity(output / name) != old_ids[name]:
+                raise ValueError(f"Active qualification original identity changed: {name}")
+        return False
     if exists(progress_next):
         # Only the nonce-bound, uncommitted metadata slot may be discarded.
         file_hash(progress_next, 16_384)
@@ -567,7 +582,7 @@ def recover(output, workspace, state):
     settled_root = Path(tempfile.mkdtemp(prefix="settled-", dir=workspace))
     settled = settled_root / "rotation"
     state.rename(settled)
-    if not completed:
+    if not completed and exists(settled / "original"):
         (settled / "original").rmdir()
     (settled / "intent.json").unlink()
     if record.get("schemaVersion") in (3, 4):
