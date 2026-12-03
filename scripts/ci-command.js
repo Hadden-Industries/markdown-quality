@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { createRepositoryReader } from "./github-evidence.js";
 import {
   createReceipt,
+  readAcknowledgedLaneRecords,
   selectProof,
   verifyProof,
   repository,
@@ -104,7 +105,7 @@ async function artifacts(read, runId, repositoryId) {
   }
   return inventory.artifacts;
 }
-export async function readRawProof(artifact, read) {
+export async function readRawProofOriginal(artifact, read) {
   assert.equal(artifact.expired, false);
   assert.match(artifact.digest, /^sha256:[a-f0-9]{64}$/u);
   assert.ok(
@@ -117,18 +118,13 @@ export async function readRawProof(artifact, read) {
   });
   assert.equal(bytes.length, artifact.size_in_bytes);
   assert.equal(hash(bytes), artifact.digest, "Artifact digest mismatch");
-  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  const receipt = JSON.parse(
+    new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+  );
+  return { bytes, receipt };
 }
-function newestRecords(records, key) {
-  const groups = new Map();
-  for (const value of records) {
-    const name = key(value);
-    const prior = groups.get(name);
-    if (!prior || value.runAttempt > prior.runAttempt) groups.set(name, value);
-    else if (value.runAttempt === prior.runAttempt)
-      assert.deepEqual(value, prior, "Conflicting compact receipts");
-  }
-  return [...groups.values()];
+export async function readRawProof(artifact, read) {
+  return (await readRawProofOriginal(artifact, read)).receipt;
 }
 export async function observeQualification({
   ctx,
@@ -290,21 +286,16 @@ async function main(mode) {
     }
     const read = reader();
     const matrix = JSON.parse(process.env.CI_MATRIX);
-    const inventory = await artifacts(read, ctx.runId, ctx.repositoryId);
-    const records = [];
-    for (const artifact of inventory.filter((value) =>
-      /^ci-lane-[a-z0-9.-]+-\d+-\d+(?:-recovery-[23])?\.json$/u.test(
-        value.name,
-      ),
-    ))
-      records.push(await readRawProof(artifact, read));
+    const records = await readAcknowledgedLaneRecords({
+      ctx,
+      matrix,
+      read,
+      readRaw: readRawProof,
+    });
     const receipt = await createReceipt({
       ctx,
       matrix,
-      records: newestRecords(
-        records,
-        (value) => `${value.lane?.os}/${value.lane?.node}`,
-      ),
+      records,
       needs: JSON.parse(process.env.NEEDS_JSON),
       read,
     });

@@ -24,6 +24,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
       pull-requests: read
     outputs:
       reused: ${{ steps.reuse.outputs.reused }}
@@ -68,6 +69,15 @@ jobs:
           name: qualified-producer-${{ github.run_attempt }}
           path: reused-release
           retention-days: 30
+      - name: Bind archive native upload
+        if: steps.archive.outputs.artifact-id != ''
+        env:
+          PRODUCER_ARTIFACT_ROLE: qualified-producer
+          PRODUCER_WORKFLOW: .github/workflows/release-qualification.yml
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.archive.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.archive.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
   fresh:
     needs: [resolve, wasm-verifiers]
     if: always() && needs.resolve.result == 'success' && needs.resolve.outputs.reused != 'true' && (needs.resolve.outputs.release-family == 'native' || needs.wasm-verifiers.result == 'success')
@@ -120,13 +130,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/qualify-release-security.js frozen-release release-security
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - id: security-upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: release-security-${{ github.run_attempt }}
           path: release-security/
           if-no-files-found: error
           retention-days: 90
+      - name: Bind security-upload native upload
+        if: steps.security-upload.outputs.artifact-id != ''
+        env:
+          PRODUCER_ARTIFACT_ROLE: release-security
+          PRODUCER_WORKFLOW: .github/workflows/release-qualification.yml
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.security-upload.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.security-upload.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
   distribution:
     needs:
       - resolve
@@ -174,13 +194,23 @@ jobs:
       - name: Reuse inventories of the unchanged original archives
         if: needs.resolve.outputs.reused == 'true'
         run: node scripts/release-reuse-evidence.js distribution frozen-release distribution-evidence
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - id: distribution-upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: release-distribution-${{ github.run_attempt }}
           path: distribution-evidence/
           if-no-files-found: error
           retention-days: 90
+      - name: Bind distribution-upload native upload
+        if: steps.distribution-upload.outputs.artifact-id != ''
+        env:
+          PRODUCER_ARTIFACT_ROLE: release-distribution
+          PRODUCER_WORKFLOW: .github/workflows/release-qualification.yml
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.distribution-upload.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.distribution-upload.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
   wasm-verifiers:
     needs: resolve
     if: needs.resolve.outputs.reused != 'true' && needs.resolve.outputs.release-family == 'core-only'

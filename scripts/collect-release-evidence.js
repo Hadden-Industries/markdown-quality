@@ -106,6 +106,29 @@ try {
     context.qualification.attempt,
   );
   const candidateArtifact = producedArtifacts(candidate, { read });
+  const candidateEvidence = (
+    name,
+    os,
+    node = release.runtimePolicy.reference,
+  ) => {
+    if (wasm && !release.promotion)
+      return candidateArtifact(
+        `fresh / product / Qualify ${os} / Node ${node}`,
+        name,
+        join(scratch, "candidate-" + name),
+        {
+          fixedName: true,
+          producerWorkflow: ".github/workflows/qualification.yml",
+        },
+      );
+    return qualificationArtifactDirectory({
+      release,
+      frozen,
+      run: context.qualification.run,
+      name,
+      download,
+    });
+  };
   let signed;
   const stagingArtifacts = new Map();
   const stagingArtifact = async ({ run, attempt }) => {
@@ -244,13 +267,7 @@ try {
             : `registry-${os}-${node}`;
         const reportDirectory =
           kind === "candidate"
-            ? qualificationArtifactDirectory({
-                release,
-                frozen,
-                run: qualified.candidate.run,
-                name: artifact,
-                download,
-              })
+            ? await candidateEvidence(artifact, os, node)
             : await registryArtifact(
                 `registry (${os}, ${node})`,
                 artifact,
@@ -309,13 +326,7 @@ try {
     for (const os of release.qualificationMatrix.os) {
       const recipient =
         prefix === ""
-          ? qualificationArtifactDirectory({
-              release,
-              frozen,
-              run: qualified.candidate.run,
-              name: `recipient-${os}`,
-              download,
-            })
+          ? await candidateEvidence(`recipient-${os}`, os)
           : await registryArtifact(
               `registry (${os}, ${release.runtimePolicy.reference})`,
               `recipient-${os}`,
@@ -327,13 +338,7 @@ try {
     }
   }
   for (const os of release.qualificationMatrix.os) {
-    const performance = qualificationArtifactDirectory({
-      release,
-      frozen,
-      run: qualified.candidate.run,
-      name: `performance-${os}`,
-      download,
-    });
+    const performance = await candidateEvidence(`performance-${os}`, os);
     for (const entry of readdirSync(performance, { withFileTypes: true }))
       if (entry.isFile())
         evidence(

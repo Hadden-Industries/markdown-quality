@@ -127,6 +127,10 @@ jobs:
           if-no-files-found: error
           retention-days: 90
   prepare:
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     needs: [decisions, legacy-decisions]
     if: always() && (needs.decisions.result == 'success' || needs.legacy-decisions.result == 'success') && github.repository == 'Hadden-Industries/markdown-quality' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04

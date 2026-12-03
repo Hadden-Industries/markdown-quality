@@ -373,6 +373,24 @@ Names of new schema members are design work at those boundaries.
 Give each fact one authoritative owner and update its writers, strict readers and migration fixtures together.
 A second release family list, a dummy executable, a fake companion package or a bypass for missing evidence would leave the old and new consumers able to disagree.
 
+#### CI lessons from OwlAPI release qualification
+
+OwlAPI recorded a valid upload that GitHub timestamped one second after the producing job finished.
+For current release evidence, bind the artifact ID and digest acknowledged by the original job to its role, source, workflow run and attempt.
+When GitHub copies a successful job into a later attempt, reopen the original execution and its acknowledgment.
+Select historical evidence rules from the authenticated producing contract.
+[Original producer binding](https://github.com/Hadden-Industries/owlapi/commit/d306c19395eca2c6465ad1fc040f5ff9bc8e9a30) · [Upload clock offset and partial reruns](https://github.com/Hadden-Industries/owlapi/commit/d6309bf8692a153105a512c50a79b40210e055a7)
+
+Keep the artifact SDK's diagnostic streams inside its child process.
+Expose only the admitted upload identity and the error fields needed for bounded recovery.
+[Artifact SDK output handling](https://github.com/Hadden-Industries/owlapi/commit/a9b6b50322c65c0adca81a81e95ffaad440ad79a)
+
+Give each hosted test file an explicit owner and verify that the producer, runtime and installed-package groups cover the complete inventory.
+Both installation layouts and every supported OS and Node pair still need their own observations.
+Keep locked offline installation and fresh dependency resolution as separate consumer cases.
+Budget the Windows verifier job for setup, all three sequential builds and the final upload.
+[Distinct qualification coverage](https://github.com/Hadden-Industries/owlapi/commit/c1f4ce90eaf2e18039201119be11b7270bcb5eca) · [Sequential job budgets](https://github.com/Hadden-Industries/owlapi/commit/e9a59f233757e6489534c135d57500e710ce990d)
+
 ### D5 · Qualify the product on Windows and Ubuntu 26.04
 
 Run the exact packed core with the four Node pins (`22.13.0`, `22.23.4`, `24.22.2` and `26.14.0` after `SLICE-000`) in both OS lanes, using root and isolated installations on each lane.

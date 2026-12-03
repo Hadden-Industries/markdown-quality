@@ -5,7 +5,11 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { createRepositoryReader } from "./github-evidence.js";
 import { downloadEvidence } from "./download-evidence.js";
-import { verifyProducingAttempt } from "./ci-proof.js";
+import { originalExecution } from "./github-job-execution.js";
+import {
+  acknowledgedArtifactReader,
+  usesNativeUploadBinding,
+} from "./artifact-upload-binding.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { verifyReleaseQualificationJobs } from "./release-qualification.js";
@@ -40,27 +44,35 @@ const producer = jobs.jobs.filter((job) =>
 if (producer.length === 0)
   producer.push(...jobs.jobs.filter((job) => job.name === "resolve"));
 assert.equal(producer.length, 1);
-let producingAttempt;
-for (let attempt = 1; attempt <= run.run_attempt; attempt++) {
-  try {
-    await verifyProducingAttempt(producer[0], attempt, run, read);
-    producingAttempt = attempt;
-    break;
-  } catch (error) {
-    if (attempt === run.run_attempt) throw error;
-  }
-}
-const inventory = await read(`/actions/runs/${runId}/artifacts?per_page=100`);
-assert.equal(inventory.total_count, inventory.artifacts.length);
-const selected = inventory.artifacts.filter((a) =>
-  new RegExp(
-    `^qualified-producer-${producingAttempt}(?:-recovery-[23])?\\.zip$`,
-    "u",
-  ).test(a.name),
+const execution = await originalExecution(producer[0], run, read);
+const name = new RegExp(
+  `^qualified-producer-${execution.runAttempt}(?:-recovery-[23])?\\.zip$`,
+  "u",
 );
-assert.equal(selected.length, 1, "Missing or conflicting original archive");
+let artifact;
+if (await usesNativeUploadBinding(run, read)) {
+  artifact = await acknowledgedArtifactReader(
+    read,
+    run,
+  )({
+    execution,
+    role: "qualified-producer",
+    name,
+    workflow:
+      producer[0].name === "resolve"
+        ? ".github/workflows/release-qualification.yml"
+        : ".github/workflows/qualification.yml",
+  });
+} else {
+  const inventory = await read(`/actions/runs/${runId}/artifacts?per_page=100`);
+  assert.equal(inventory.total_count, inventory.artifacts.length);
+  const selected = inventory.artifacts.filter((a) => name.test(a.name));
+  assert.equal(selected.length, 1, "Missing or conflicting original archive");
+  [artifact] = selected;
+}
 await downloadEvidence({
-  id: selected[0].id,
+  id: artifact.id,
+  expectedArtifact: artifact,
   destination: resolve(process.argv[3]),
   read,
   runId,

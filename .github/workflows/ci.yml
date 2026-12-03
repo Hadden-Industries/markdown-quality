@@ -125,12 +125,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/qualify-distribution-sbom.js frozen-release distribution-evidence recipient-security wasm-verifiers
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - id: distribution-upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-distribution-${{ github.run_attempt }}
           path: distribution-evidence/
           if-no-files-found: error
           retention-days: 30
+      - name: Bind distribution-upload native upload
+        if: steps.distribution-upload.outputs.artifact-id != ''
+        env:
+          PRODUCER_ARTIFACT_ROLE: release-distribution
+          PRODUCER_WORKFLOW: .github/workflows/ci.yml
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.distribution-upload.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.distribution-upload.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
   wasm-verifiers:
     needs: policy
     if: needs.policy.outputs.release-family == 'core-only'
@@ -140,6 +150,10 @@ jobs:
       actions: read
   acceptance:
     name: CI / acceptance
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     if: always()
     needs:
       - policy
@@ -162,7 +176,8 @@ jobs:
           CI_MATRIX: ${{ needs.policy.outputs.matrix }}
           GH_TOKEN: ${{ github.token }}
         run: node scripts/ci-command.js record
-      - name: Preserve compact independently checked PR proof
+      - id: proof-upload
+        name: Preserve compact independently checked PR proof
         if: github.event_name == 'pull_request' && steps.proof.outputs.path != ''
         timeout-minutes: 5
         uses: ./.github/actions/upload-evidence
@@ -170,3 +185,12 @@ jobs:
           mode: upload
           path: ${{ steps.proof.outputs.path }}
           retention-days: 30
+      - name: Bind proof-upload native upload
+        if: steps.proof-upload.outputs.artifact-id != ''
+        env:
+          PRODUCER_ARTIFACT_ROLE: ci-proof
+          PRODUCER_WORKFLOW: .github/workflows/ci.yml
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.proof-upload.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.proof-upload.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js

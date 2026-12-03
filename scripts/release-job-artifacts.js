@@ -9,6 +9,10 @@ import {
   selectQualificationArtifact,
 } from "./github-job-execution.js";
 import { downloadEvidence } from "./download-evidence.js";
+import {
+  acknowledgedArtifactReader,
+  usesNativeUploadBinding,
+} from "./artifact-upload-binding.js";
 import { createReleaseCollectionReader } from "./github-evidence.js";
 import { repository } from "./release-identity.js";
 import { readProvider, requireManualControl } from "./release-continuation.js";
@@ -59,7 +63,20 @@ export function producedArtifacts(
     if (!inventories.has(path)) inventories.set(path, await read(path));
     return inventories.get(path);
   };
-  return async (jobName, stem, destination, { recipient = false } = {}) => {
+  let nativeBinding;
+  const acknowledged = acknowledgedArtifactReader(
+    (path, options) =>
+      path.startsWith(base + "/attempts/")
+        ? history(path)
+        : read(path, options),
+    run,
+  );
+  return async (
+    jobName,
+    stem,
+    destination,
+    { recipient = false, fixedName = false, producerWorkflow = run.path } = {},
+  ) => {
     const matches = jobs.jobs.filter((job) => job.name === jobName);
     assert.equal(
       matches.length,
@@ -77,8 +94,9 @@ export function producedArtifacts(
     const originalJob = (await history(jobPath(original.runAttempt))).jobs.find(
       (entry) => entry.name === jobName,
     );
-    let name = `${stem}-${original.runAttempt}`;
-    if (recipient) {
+    nativeBinding ??= await usesNativeUploadBinding(run, read);
+    let name = fixedName ? stem : `${stem}-${original.runAttempt}`;
+    if (recipient && !nativeBinding && !fixedName) {
       const steps = originalJob.steps.filter(
         (step) => step.name === recipientStep,
       );
@@ -106,20 +124,25 @@ export function producedArtifacts(
         name = stem;
       }
     }
-    const listed = await read(
-      `${base}/artifacts?name=${encodeURIComponent(name)}&per_page=100`,
-    );
-    assert.equal(
-      listed.total_count,
-      1,
-      "Missing or ambiguous original release artifact",
-    );
-    assert.equal(listed.artifacts.length, 1);
-    const artifact = selectQualificationArtifact(
-      listed.artifacts,
-      name,
-      original,
-    );
+    let artifact;
+    if (nativeBinding) {
+      artifact = await acknowledged({
+        execution: original,
+        role: stem,
+        workflow: producerWorkflow,
+        name,
+      });
+    } else {
+      const listed = await read(
+        `${base}/artifacts?name=${encodeURIComponent(name)}&per_page=100`,
+      );
+      assert.equal(
+        listed.total_count,
+        1,
+        "Missing or ambiguous original release artifact",
+      );
+      artifact = selectQualificationArtifact(listed.artifacts, name, original);
+    }
     await download({
       id: artifact.id,
       expectedArtifact: artifact,

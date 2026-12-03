@@ -102,6 +102,15 @@ jobs:
           name: qualified-consumer-${{ github.run_attempt }}
           path: ${{ runner.temp }}/consumer-transport
           retention-days: ${{ (inputs.release-mode || inputs.emit-proof) && 30 || 1 }}
+      - name: Bind consumer native upload
+        if: steps.consumer.outputs.artifact-id != ''
+        env:
+          PRODUCER_ARTIFACT_ROLE: qualified-consumer
+          PRODUCER_WORKFLOW: .github/workflows/qualification.yml
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.consumer.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.consumer.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
       - id: archive
         uses: ./.github/actions/upload-evidence
         timeout-minutes: 5
@@ -109,6 +118,15 @@ jobs:
           name: qualified-producer-${{ github.run_attempt }}
           path: ${{ steps.family.outputs.kind == 'core-only' && 'dist/json-qualification-v4' || 'dist/json-qualification' }}
           retention-days: ${{ (inputs.release-mode || inputs.emit-proof) && 30 || 1 }}
+      - name: Bind archive native upload
+        if: steps.archive.outputs.artifact-id != ''
+        env:
+          PRODUCER_ARTIFACT_ROLE: qualified-producer
+          PRODUCER_WORKFLOW: .github/workflows/qualification.yml
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.archive.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.archive.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
   qualification:
     name: Qualify ${{ matrix.os }} / Node ${{ matrix.node }}
     needs: producer
@@ -168,6 +186,15 @@ jobs:
           name: installed-${{ matrix.os }}-${{ matrix.node }}-${{ github.run_attempt }}
           path: installed-evidence
           retention-days: ${{ (inputs.release-mode || inputs.emit-proof) && 30 || 1 }}
+      - name: Bind installed native upload
+        if: steps.installed.outputs.artifact-id != ''
+        env:
+          PRODUCER_ARTIFACT_ROLE: installed-${{ matrix.os }}-${{ matrix.node }}
+          PRODUCER_WORKFLOW: .github/workflows/qualification.yml
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.installed.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.installed.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
       - name: Acquire full OwlAPI corpus as data
         if: matrix.node == needs.producer.outputs.reference
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -214,14 +241,25 @@ jobs:
           CI_INSTALLED_EVIDENCE_DIRECTORY: installed-evidence
           GH_TOKEN: ${{ github.token }}
         run: node scripts/ci-command.js lane
-      - if: inputs.emit-proof
+      - id: lane-upload
+        if: inputs.emit-proof
         uses: ./.github/actions/upload-evidence
         timeout-minutes: 5
         with:
           mode: upload
           path: ${{ steps.receipt.outputs.path }}
           retention-days: 30
-      - if: inputs.release-mode
+      - name: Bind lane-upload native upload
+        if: steps.lane-upload.outputs.artifact-id != ''
+        env:
+          PRODUCER_ARTIFACT_ROLE: ci-lane-${{ matrix.os }}-${{ matrix.node }}
+          PRODUCER_WORKFLOW: .github/workflows/qualification.yml
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.lane-upload.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.lane-upload.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
+      - id: candidate-upload
+        if: inputs.release-mode
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.node == needs.producer.outputs.reference && format('candidate-{0}', matrix.os) || format('candidate-{0}-{1}', matrix.os, matrix.node) }}
@@ -230,14 +268,34 @@ jobs:
             candidate-layouts/*.json
           if-no-files-found: error
           retention-days: 30
-      - if: inputs.release-mode && matrix.node == needs.producer.outputs.reference
+      - name: Bind candidate-upload native upload
+        if: steps.candidate-upload.outputs.artifact-id != ''
+        env:
+          PRODUCER_ARTIFACT_ROLE: ${{ matrix.node == needs.producer.outputs.reference && format('candidate-{0}', matrix.os) || format('candidate-{0}-{1}', matrix.os, matrix.node) }}
+          PRODUCER_WORKFLOW: .github/workflows/qualification.yml
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.candidate-upload.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.candidate-upload.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
+      - id: recipient-upload
+        if: inputs.release-mode && matrix.node == needs.producer.outputs.reference
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: recipient-${{ matrix.os }}
           path: recipient-security
           if-no-files-found: error
           retention-days: 30
-      - if: always() && matrix.node == needs.producer.outputs.reference
+      - name: Bind recipient-upload native upload
+        if: steps.recipient-upload.outputs.artifact-id != ''
+        env:
+          PRODUCER_ARTIFACT_ROLE: recipient-${{ matrix.os }}
+          PRODUCER_WORKFLOW: .github/workflows/qualification.yml
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.recipient-upload.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.recipient-upload.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
+      - id: performance-upload
+        if: always() && matrix.node == needs.producer.outputs.reference
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: performance-${{ matrix.os }}
@@ -246,6 +304,15 @@ jobs:
             performance-observations/*.txt
           if-no-files-found: error
           retention-days: 30
+      - name: Bind performance-upload native upload
+        if: steps.performance-upload.outputs.artifact-id != ''
+        env:
+          PRODUCER_ARTIFACT_ROLE: performance-${{ matrix.os }}
+          PRODUCER_WORKFLOW: .github/workflows/qualification.yml
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.performance-upload.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.performance-upload.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
   complete:
     name: Complete runtime qualification
     needs:

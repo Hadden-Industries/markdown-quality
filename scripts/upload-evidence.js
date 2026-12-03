@@ -39,31 +39,101 @@ export function bundleArtifactName(name) {
   return name.endsWith(".zip") ? name : `${name}.zip`;
 }
 
-/** Preserve typed SDK failures through the actual native child boundary. */
+const maxSdkReply = 32 * 1024;
+const sdkModes = ["sdk-upload", "sdk-lookup"];
+
+function sdkArtifact(value, selectedName) {
+  assert.ok(Number.isSafeInteger(value.id) && value.id > 0);
+  assert.ok(Number.isSafeInteger(value.size) && value.size > 0);
+  const name = value.name ?? selectedName;
+  assert.equal(name, selectedName);
+  return {
+    id: value.id,
+    digest: canonicalArtifactDigest(value.digest),
+    size: value.size,
+    name,
+  };
+}
+
+function sdkDisposition(error) {
+  const code = error?.code ?? error?.cause?.code;
+  const timedOut = error?.name === "TimeoutError";
+  const acceptedCode =
+    typeof code === "string" && transientReadError({ code }) ? code : null;
+  const httpStatus = error?.httpStatus ?? error?.statusCode ?? error?.status;
+  return {
+    code: timedOut ? "ETIMEDOUT" : acceptedCode,
+    httpStatus:
+      Number.isSafeInteger(httpStatus) && httpStatus >= 400 && httpStatus <= 599
+        ? httpStatus
+        : null,
+  };
+}
+
+function safeSdkError(disposition) {
+  const error = new Error("Artifact SDK operation failed");
+  const { code, httpStatus } = sdkDisposition(disposition);
+  if (code) error.code = code;
+  if (httpStatus) error.httpStatus = httpStatus;
+  return error;
+}
+
+function sdkReply(raw, mode, name) {
+  assert.ok(typeof raw === "string" && Buffer.byteLength(raw) <= maxSdkReply);
+  const reply = JSON.parse(raw);
+  assert.ok(typeof reply?.ok === "boolean");
+  assert.deepEqual(
+    Object.keys(reply).sort(),
+    reply.ok ? ["ok", "result"] : ["error", "ok"],
+  );
+  if (!reply.ok) {
+    assert.deepEqual(Object.keys(reply.error).sort(), ["code", "httpStatus"]);
+    assert.deepEqual(reply.error, sdkDisposition(reply.error));
+    return { ok: false, error: reply.error };
+  }
+  const artifact = (value) => {
+    assert.deepEqual(Object.keys(value).sort(), [
+      "digest",
+      "id",
+      "name",
+      "size",
+    ]);
+    return sdkArtifact(value, name);
+  };
+  if (mode === "sdk-upload")
+    return { ok: true, result: artifact(reply.result) };
+  assert.ok(Array.isArray(reply.result) && reply.result.length <= 1);
+  return { ok: true, result: reply.result.map(artifact) };
+}
+
+/** Only an admitted structured reply crosses the SDK child boundary. */
 export function invokeArtifactSdk(args, timeout, command = native) {
+  const [mode, selected] = args;
+  assert.ok(sdkModes.includes(mode));
+  const name = mode === "sdk-upload" ? basename(selected) : selected;
+  let received, failed;
   try {
-    return JSON.parse(
-      command(
-        process.env.MARKDOWN_QUALITY_PRODUCER_NODE ?? process.execPath,
-        [fileURLToPath(import.meta.url), ...args],
-        { timeout, phase: "artifact-sdk" },
-      )
-        .trim()
-        .split("\n")
-        .at(-1),
+    received = command(
+      process.env.MARKDOWN_QUALITY_PRODUCER_NODE ?? process.execPath,
+      [fileURLToPath(import.meta.url), ...args],
+      { timeout, maxBuffer: maxSdkReply, phase: "artifact-sdk" },
     );
   } catch (error) {
-    try {
-      Object.assign(
-        error,
-        JSON.parse(error.stdout.trim().split("\n").at(-1)).sdkError,
-      );
-    } catch {
-      /* Preserve native failure when no complete SDK result exists. */
-    }
-    throw error;
+    failed = error;
+    received = error.stdout;
   }
+  let reply;
+  try {
+    reply = sdkReply(received, mode, name);
+  } catch {
+    // Native errors contain raw process tails. Never reuse them as a cause.
+    throw safeSdkError(failed ? { code: failed.code } : undefined);
+  }
+  if (!reply.ok) throw safeSdkError(reply.error);
+  if (failed) throw safeSdkError({ code: failed.code });
+  return reply.result;
 }
+
 export async function recoverableUpload({
   name,
   sha256,
@@ -96,7 +166,12 @@ export async function recoverableUpload({
       const observedDigest = canonicalArtifactDigest(result.digest);
       assert.equal(observedDigest, sha256);
       assert.equal(result.size, size);
-      return { ...result, digest: observedDigest, name: selected };
+      return {
+        id: result.id,
+        digest: observedDigest,
+        size: result.size,
+        name: selected,
+      };
     }
     // An interrupted write has an unknown provider outcome. Only complete,
     // read-only lookups may establish adoption or absence before a fresh name.
@@ -117,7 +192,8 @@ export async function recoverableUpload({
         assert.equal(observedDigest, sha256, "Artifact digest differs");
         assert.equal(found.size, size, "Artifact size differs");
         return {
-          ...found,
+          id: found.id,
+          size: found.size,
           digest: observedDigest,
           name: selected,
           reconciled: true,
@@ -142,37 +218,41 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const began = Date.now();
   const [mode, selectedPath, retention = "30"] = process.argv.slice(2);
   let pathOrName = selectedPath;
-  if (mode === "sdk-upload" || mode === "sdk-lookup") {
+  if (sdkModes.includes(mode)) {
+    const reply = process.stdout.write.bind(process.stdout);
+    // SDK masks and diagnostic streams are private to the worker. They are
+    // unnecessary in the runner because no underlying SDK text is forwarded.
+    const discard = (_message, encoding, callback) => {
+      const completed = typeof encoding === "function" ? encoding : callback;
+      if (typeof completed === "function") queueMicrotask(completed);
+      return true;
+    };
+    process.stdout.write = process.stderr.write = discard;
     try {
       const { DefaultArtifactClient } = await import("@actions/artifact");
       const client = new DefaultArtifactClient();
+      let result;
       if (mode === "sdk-upload") {
-        const result = await client.uploadArtifact(
-          basename(pathOrName),
+        const name = basename(pathOrName);
+        const uploaded = await client.uploadArtifact(
+          name,
           [pathOrName],
           dirname(pathOrName),
           { skipArchive: true, retentionDays: Number(retention) },
         );
-        console.log(JSON.stringify(result));
+        result = sdkArtifact(uploaded, name);
       } else {
-        const result = await client.listArtifacts({ latest: false });
-        assert.ok(result.artifacts.length < 1000, "Incomplete artifact lookup");
-        console.log(
-          JSON.stringify(
-            result.artifacts.filter((value) => value.name === pathOrName),
-          ),
+        const listed = await client.listArtifacts({ latest: false });
+        assert.ok(listed.artifacts.length < 1000, "Incomplete artifact lookup");
+        const matching = listed.artifacts.filter(
+          (value) => value.name === pathOrName,
         );
+        assert.ok(matching.length <= 1, "Conflicting artifact candidates");
+        result = matching.map((value) => sdkArtifact(value, pathOrName));
       }
+      reply(JSON.stringify({ ok: true, result }) + "\n");
     } catch (error) {
-      console.log(
-        JSON.stringify({
-          sdkError: {
-            name: error.name,
-            code: error.code,
-            httpStatus: error.statusCode ?? error.status,
-          },
-        }),
-      );
+      reply(JSON.stringify({ ok: false, error: sdkDisposition(error) }) + "\n");
       process.exitCode = 1;
     }
   } else {

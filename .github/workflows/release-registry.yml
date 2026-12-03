@@ -91,6 +91,15 @@ jobs:
           path: frozen-release/
           if-no-files-found: error
           retention-days: 90
+      - name: Bind inputs native upload
+        if: steps.inputs.outputs.artifact-id != ''
+        env:
+          PRODUCER_ARTIFACT_ROLE: public-release-inputs
+          PRODUCER_WORKFLOW: .github/workflows/release-registry.yml
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.inputs.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.inputs.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
   registry:
     needs: admit
     runs-on: ${{ matrix.os }}
@@ -127,13 +136,24 @@ jobs:
           RELEASE_SECURITY_OUTPUT: ${{ matrix.node == needs.admit.outputs.reference && 'recipient-security' || '' }}
           MARKDOWN_QUALITY_CONSUMER_NPM: ${{ runner.temp }}/consumer-npm/node_modules/npm/bin/npm-cli.js
         run: node scripts/verify-public-tuple.js frozen-release registry-qualification.json
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - id: registry-upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: registry-${{ matrix.os }}-${{ matrix.node }}-${{ github.run_attempt }}
           path: registry-qualification.json
           if-no-files-found: error
           retention-days: 90
-      - name: Retain recipient security inputs for this execution
+      - name: Bind registry-upload native upload
+        if: steps.registry-upload.outputs.artifact-id != ''
+        env:
+          PRODUCER_ARTIFACT_ROLE: registry-${{ matrix.os }}-${{ matrix.node }}
+          PRODUCER_WORKFLOW: .github/workflows/release-registry.yml
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.registry-upload.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.registry-upload.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
+      - id: recipient-upload
+        name: Retain recipient security inputs for this execution
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && matrix.node == needs.admit.outputs.reference
         with:
@@ -141,6 +161,15 @@ jobs:
           path: recipient-security/
           if-no-files-found: error
           retention-days: 90
+      - name: Bind recipient-upload native upload
+        if: steps.recipient-upload.outputs.artifact-id != ''
+        env:
+          PRODUCER_ARTIFACT_ROLE: recipient-${{ matrix.os }}
+          PRODUCER_WORKFLOW: .github/workflows/release-registry.yml
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.recipient-upload.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.recipient-upload.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
   security:
     needs:
       - admit
@@ -150,6 +179,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
       security-events: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -177,13 +207,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_SOURCE: ${{ needs.admit.outputs.source }}
         run: node scripts/qualify-release-security.js frozen-release release-security
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - id: security-upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: public-release-security-${{ github.run_attempt }}
           path: release-security/
           if-no-files-found: error
           retention-days: 90
+      - name: Bind security-upload native upload
+        if: steps.security-upload.outputs.artifact-id != ''
+        env:
+          PRODUCER_ARTIFACT_ROLE: public-release-security
+          PRODUCER_WORKFLOW: .github/workflows/release-registry.yml
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.security-upload.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.security-upload.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
   qualified:
     needs:
       - admit

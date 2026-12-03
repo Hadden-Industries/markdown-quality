@@ -2,11 +2,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { producedArtifacts } from "../scripts/release-job-artifacts.js";
+import {
+  acknowledgement,
+  fixtureBlob,
+  historicalUploadBlob,
+  nativeCheck,
+} from "./native-upload-fixture.js";
 
-function fixture() {
+function fixture({ modern = false } = {}) {
   const repo = { id: 77, full_name: "Hadden-Industries/markdown-quality" };
   const run = {
     id: 123,
+    check_suite_id: 79,
     run_attempt: 2,
     repository: repo,
     head_repository: repo,
@@ -20,6 +27,11 @@ function fixture() {
       const original = i === 0 ? 1 : attempt;
       return {
         id: attempt * 10 + i,
+        check_run_url:
+          "https://api.github.com/repos/" +
+          repo.full_name +
+          "/check-runs/" +
+          (attempt * 10 + i + 700),
         name,
         run_id: 123,
         run_attempt: attempt,
@@ -46,10 +58,74 @@ function fixture() {
     ["public-release-security-2", 102],
     ["recipient-windows", 103],
   ]);
-  const acquired = [];
+  const acquired = [],
+    lookups = [];
+  const fault = {};
+  const digest = "sha256:" + "a".repeat(64);
+  const completed = [earlier.jobs[0], latest.jobs[1], latest.jobs[2]];
+  const roles = [
+    "public-release-inputs",
+    "recipient-windows",
+    "public-release-security",
+  ];
   const read = async (path) => {
+    lookups.push(path);
     if (path === "/actions/runs/123/attempts/1/jobs?per_page=100")
       return earlier;
+    if (path.startsWith("/contents/"))
+      return modern
+        ? fixtureBlob(run.path, "modern checked-in workflow bytes")
+        : historicalUploadBlob(path, "3.0.4");
+    if (modern && path.startsWith("/check-runs/")) {
+      const match = /check-runs\/(\d+)(\/annotations)?/u.exec(path);
+      const slot = completed.findIndex((job) =>
+        job.check_run_url.endsWith("/" + match[1]),
+      );
+      assert.ok(slot >= 0);
+      const job = completed[slot];
+      if (!match[2]) {
+        const check = nativeCheck(run, job, fault.noAck ? 0 : 1);
+        if (fault.crossJob)
+          check.details_url = check.details_url.replace(/\d+$/u, "201");
+        return check;
+      }
+      return [
+        acknowledgement({
+          run,
+          job,
+          id: slot + 100,
+          digest,
+          role: roles[slot],
+          workflow: run.path,
+        }),
+      ];
+    }
+    if (modern && path.startsWith("/actions/artifacts/")) {
+      const id = Number(path.split("/").at(-1));
+      if (fault.denial)
+        throw Object.assign(new Error("Forbidden native artifact"), {
+          httpStatus: 403,
+        });
+      const name = [...assets].find(([, value]) => value === id)?.[0];
+      return {
+        id: fault.submittedId ?? id,
+        name,
+        digest: fault.submittedDigest ?? digest,
+        size_in_bytes: 43,
+        expired: fault.expired ?? false,
+        expires_at: "2099-12-03T00:00:00Z",
+        // OwlAPI confirmed that a genuine upload can appear one second after
+        // the original job, even when GitHub copies that job under a new ID.
+        created_at:
+          id === 100 ? "2026-11-01T00:01:11Z" : "2026-11-01T00:02:11Z",
+        workflow_run: {
+          id: run.id,
+          repository_id: repo.id,
+          head_repository_id: repo.id,
+          head_sha: run.head_sha,
+        },
+      };
+    }
     const name = new URL(path, "https://api.github.com").searchParams.get(
       "name",
     );
@@ -85,7 +161,7 @@ function fixture() {
         },
       },
     );
-  return { run, earlier, latest, assets, acquired, acquire };
+  return { run, earlier, latest, assets, acquired, acquire, lookups, fault };
 }
 
 test("registry evidence selects the original immutable artifact for each latest successful job", async () => {
@@ -108,15 +184,43 @@ test("registry evidence selects the original immutable artifact for each latest 
 });
 
 test("an absent modern recipient artifact cannot fall back to a stale legacy name", async () => {
-  const f = fixture();
-  f.assets.delete("recipient-windows-2");
+  const f = fixture({ modern: true });
+  f.fault.noAck = true;
   await assert.rejects(
     f.acquire()("registry (windows, 26)", "recipient-windows", "unused", {
       recipient: true,
     }),
-    /original release artifact/u,
+    /Missing native upload acknowledgement/u,
   );
   assert.equal(f.acquired.length, 0);
+  assert.ok(f.lookups.every((path) => !path.includes("artifacts?name")));
+});
+
+test("the genuine late artifact remains bound to the copied job's original check", async () => {
+  const f = fixture({ modern: true });
+  await f.acquire()("admit", "public-release-inputs", "frozen");
+  assert.deepEqual(f.acquired[0].slice(0, 2), [100, "public-release-inputs-1"]);
+  assert.ok(f.lookups.includes("/check-runs/710"));
+  assert.ok(!f.lookups.includes("/check-runs/720"));
+});
+
+test("native producers reject cross-job notices, wrong digests, expiry and ordinary denial", async () => {
+  for (const [fault, value, message] of [
+    ["crossJob", true, /another job execution/u],
+    ["submittedId", 701, /Expected values/u],
+    ["submittedDigest", "sha256:" + "b".repeat(64), /digest differs/u],
+    ["expired", true, /expired/u],
+    ["denial", true, /Forbidden native artifact/u],
+  ]) {
+    const f = fixture({ modern: true });
+    f.fault[fault] = value;
+    await assert.rejects(
+      f.acquire()("admit", "public-release-inputs", "unused"),
+      message,
+    );
+    assert.deepEqual(f.acquired, []);
+    assert.ok(f.lookups.every((path) => !path.includes("artifacts?name")));
+  }
 });
 
 test("a relabelled success cannot obscure an intervening failed execution", async () => {

@@ -67,6 +67,10 @@ env:
   NODE_OPTIONS: ""
 jobs:
   admit:
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     if: github.repository == 'Hadden-Industries/markdown-quality' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
     timeout-minutes: 120
@@ -210,6 +214,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
     strategy:
       fail-fast: false
       matrix:
@@ -278,6 +283,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

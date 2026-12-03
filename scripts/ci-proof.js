@@ -8,6 +8,11 @@ import { setTimeout as delay } from "node:timers/promises";
 import { nodeSupport } from "./node-matrix.js";
 import { validateFrozenMatrix } from "./node-matrix.js";
 import { sameJobExecution, originalExecution } from "./github-job-execution.js";
+import {
+  acknowledgedArtifactReader,
+  usesNativeUploadBinding,
+} from "./artifact-upload-binding.js";
+import { artifactLimits } from "./artifact-policy.js";
 import { assertHostedPlatform } from "./ci-host.js";
 import { budgets } from "./qualification-budgets.js";
 import { consumerReleaseIdentity, validateConsumer } from "./ci-consumer.js";
@@ -434,6 +439,69 @@ function lanes(records, ctx, matrix, { release, lockSha256 }) {
     return record;
   });
 }
+/** Read each compact lane from the actual successful producer, including copied attempts. */
+export async function readAcknowledgedLaneRecords({
+  ctx,
+  matrix,
+  read,
+  readRaw,
+}) {
+  const run = await read(`/actions/runs/${ctx.runId}`);
+  runIdentity(run, ctx, ctx.event.pull_request.head.repo);
+  assert.equal(run.run_attempt, ctx.runAttempt);
+  assert.equal(run.head_sha, ctx.event.pull_request.head.sha);
+  const latest = await read(
+    `/actions/runs/${run.id}/jobs?filter=latest&per_page=100`,
+  );
+  assert.equal(latest.total_count, latest.jobs.length);
+  assert.equal(
+    new Set(latest.jobs.map(({ name }) => name)).size,
+    latest.jobs.length,
+  );
+  const cache = new Map();
+  const provider = (path, options) => {
+    if (!path.includes("/attempts/")) return read(path, options);
+    if (!cache.has(path)) cache.set(path, read(path, options));
+    return cache.get(path);
+  };
+  const acknowledged = acknowledgedArtifactReader(provider, run);
+  const records = [];
+  for (const { os, node } of matrixLanes(matrix)) {
+    const job = latest.jobs.find(
+      ({ name }) => name === `Product / Qualify ${os} / Node ${node}`,
+    );
+    assert.ok(
+      job &&
+        job.run_attempt === run.run_attempt &&
+        job.status === "completed" &&
+        job.conclusion === "success",
+      "Missing successful native compact-lane producer",
+    );
+    const execution = await originalExecution(job, run, provider);
+    const role = `ci-lane-${os}-${node}`;
+    const prefix = `${role}-${run.id}-${execution.runAttempt}`;
+    const artifact = await acknowledged({
+      execution,
+      role,
+      workflow: ".github/workflows/qualification.yml",
+      name: new RegExp(
+        `^${prefix.replaceAll(".", "\\.")}(?:-recovery-[23])?\\.json$`,
+        "u",
+      ),
+      maximum: artifactLimits.proofBytes,
+    });
+    const observed = await readRaw(artifact, read);
+    assert.equal(observed.runAttempt, execution.runAttempt);
+    equal(
+      observed.lane,
+      { os, node },
+      "Compact receipt disagrees with its native producer coordinate",
+    );
+    records.push(observed);
+  }
+  return records;
+}
+
 export async function createReceipt({
   ctx,
   matrix,
@@ -545,6 +613,41 @@ export async function selectProof({ ctx, read, now = Date.now() }) {
   assert.equal(run.status, "completed");
   assert.equal(run.conclusion, "success");
   assert.equal(run.head_sha, pr.head.sha);
+  if (
+    await usesNativeUploadBinding(run, read, {
+      evaluatedWorkflow: ctx.snapshot.workflow,
+    })
+  ) {
+    const current = await read(
+      `/actions/runs/${run.id}/jobs?filter=latest&per_page=100`,
+    );
+    assert.equal(current.total_count, current.jobs.length);
+    const matches = current.jobs.filter(({ name }) => name === acceptance);
+    assert.equal(
+      matches.length,
+      1,
+      "Missing or ambiguous compact-proof producer",
+    );
+    const [job] = matches;
+    assert.equal(job.run_attempt, run.run_attempt);
+    assert.equal(job.status, "completed");
+    assert.equal(job.conclusion, "success");
+    const execution = await originalExecution(job, run, read);
+    const name = new RegExp(
+      `^ci-proof-${run.id}-${execution.runAttempt}(?:-recovery-[23])?\\.json$`,
+      "u",
+    );
+    const artifact = await acknowledgedArtifactReader(read, run, {
+      now: () => now,
+    })({
+      execution,
+      role: "ci-proof",
+      workflow,
+      name,
+      maximum: artifactLimits.proofBytes,
+    });
+    return { pr, run, artifact, proofAttempt: execution.runAttempt };
+  }
   const artifacts = await read(
     `/actions/runs/${run.id}/artifacts?per_page=100`,
   );
@@ -598,17 +701,24 @@ export async function verifyProof({
   const { run, pr } = selected;
   assert.equal(receipt.schemaVersion, 2);
   assert.equal(receipt.mode, "FULL");
-  assert.ok(
-    Date.parse(receipt.recordedAt) >= Date.parse(run.run_started_at) &&
-      Date.parse(receipt.recordedAt) <=
-        Date.parse(selection.artifact.created_at),
-    "Receipt timestamp is outside its producing run",
-  );
+  const proofAttempt = selected.proofAttempt ?? run.run_attempt;
+  if (selected.proofAttempt === undefined)
+    assert.ok(
+      Date.parse(receipt.recordedAt) >= Date.parse(run.run_started_at) &&
+        Date.parse(receipt.recordedAt) <=
+          Date.parse(selection.artifact.created_at),
+      "Historical receipt timestamp is outside its producing run",
+    );
+  else
+    assert.ok(
+      Number.isFinite(Date.parse(receipt.recordedAt)),
+      "Invalid receipt diagnostic timestamp",
+    );
   for (const [key, value] of Object.entries({
     repository,
     repositoryId: ctx.repositoryId,
     runId: run.id,
-    runAttempt: run.run_attempt,
+    runAttempt: proofAttempt,
     pullRequest: pr.number,
   }))
     assert.equal(receipt[key], value);
@@ -630,10 +740,15 @@ export async function verifyProof({
     sha: receipt.snapshot.commit,
     snapshot: receipt.snapshot,
     runId: run.id,
-    runAttempt: run.run_attempt,
+    runAttempt: proofAttempt,
   };
   const original = await readRelease(receipt.lanes, proofContext, read);
   const version = original.release.version;
+  if (releaseContract(version).kind === "core-only")
+    assert.ok(
+      selected.proofAttempt,
+      "Core-only proof requires the native upload acknowledgement",
+    );
   const expected = jobNames(matrix, version);
   const skipped = skippedJobs(version);
   equal(

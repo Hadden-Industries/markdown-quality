@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
+import {
+  acknowledgement,
+  fixtureBlob,
+  historicalUploadBlob,
+  nativeCheck,
+} from "./native-upload-fixture.js";
 import test from "node:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -189,7 +195,9 @@ function fixture(attempt = 1, fork = false, version = "1.0.3") {
     commit: sha("1"),
     tree: sha("2"),
     parents: [sha("3"), sha("4")],
-    workflow: sha("5"),
+    workflow: wasm
+      ? sha("5")
+      : historicalUploadBlob("/contents/" + workflow, version).sha,
   };
   const pr = {
     number: 17,
@@ -216,6 +224,7 @@ function fixture(attempt = 1, fork = false, version = "1.0.3") {
   const run = {
     id: 71,
     run_attempt: attempt,
+    check_suite_id: 44,
     repository: repo,
     head_repository: pr.head.repo,
     event: "pull_request",
@@ -228,6 +237,11 @@ function fixture(attempt = 1, fork = false, version = "1.0.3") {
   };
   const original = jobNames(matrix, version).map((name, index) => ({
     id: index + 1,
+    check_run_url:
+      "https://api.github.com/repos/" +
+      repository +
+      "/check-runs/" +
+      (300 + index),
     name,
     run_id: 71,
     run_attempt: 1,
@@ -245,7 +259,8 @@ function fixture(attempt = 1, fork = false, version = "1.0.3") {
   }));
   const artifact = {
     id: 501,
-    name: `ci-proof-71-${attempt}.json`,
+    name: `ci-proof-71-${wasm ? 1 : attempt}.json`,
+    size_in_bytes: 4096,
     digest: "sha256:" + "a".repeat(64),
     expired: false,
     created_at: new Date(now - 500).toISOString(),
@@ -452,6 +467,29 @@ function fixture(attempt = 1, fork = false, version = "1.0.3") {
     },
   };
   const read = async (path) => {
+    if (path.startsWith("/contents/"))
+      return wasm
+        ? fixtureBlob(workflow, "modern CI workflow bytes")
+        : historicalUploadBlob(path, version);
+    if (wasm && path.startsWith("/check-runs/")) {
+      const job = original.find(({ name }) => name === "CI / acceptance");
+      const checkId = job.check_run_url.split("/").at(-1);
+      if (path === "/check-runs/" + checkId) return nativeCheck(run, job, 1);
+      assert.equal(
+        path,
+        "/check-runs/" + checkId + "/annotations?per_page=100&page=1",
+      );
+      return [
+        acknowledgement({
+          run,
+          job,
+          id: artifact.id,
+          digest: artifact.digest,
+          role: "ci-proof",
+          workflow,
+        }),
+      ];
+    }
     if (path === `/commits/${main.sha}/pulls?per_page=100`) return [pr];
     if (path === "/pulls/17") return pr;
     if (path.startsWith("/actions/workflows/ci.yml/runs?"))
@@ -632,6 +670,39 @@ test("record and reuse bind the provider jobs and installed retry names to the a
   assert.equal((await verifyProof(historical)).mode, "REUSED");
 });
 
+test("a copied acceptance job reuses its own compact proof even when upload metadata appeared later", async () => {
+  const f = fixture(2, false, "4.0.0");
+  const checkJob = f.jobs.find(({ name }) => name === "CI / acceptance");
+  f.artifact.created_at = new Date(
+    Date.parse(checkJob.completed_at) + 1_000,
+  ).toISOString();
+  const admitted = await selectProof({ ctx: f.main, read: f.read, now: f.now });
+  assert.equal(admitted.proofAttempt, 1);
+  assert.equal(admitted.artifact.id, f.artifact.id);
+  let acknowledged;
+  const read = async (path) => {
+    const value = await f.read(path);
+    if (path.includes("/annotations?")) {
+      [acknowledged] = value;
+      return [
+        {
+          ...acknowledged,
+          message: JSON.stringify({
+            ...JSON.parse(acknowledged.message),
+            artifactDigest: "sha256:" + "0".repeat(64),
+          }),
+        },
+      ];
+    }
+    return value;
+  };
+  await assert.rejects(
+    selectProof({ ctx: f.main, read, now: f.now }),
+    /native upload acknowledgement/u,
+  );
+  assert.ok(acknowledged);
+});
+
 test("reuse shares completed attempt inventories but rechecks mutable run state", async () => {
   const input = await proof(fixture());
   const reads = new Map();
@@ -713,6 +784,9 @@ test("manual release consumes an authenticated merge's original archives without
     },
   });
   const observationInput = await observation(f);
+  const receivedProof = await observationInput.read(
+    "/actions/artifacts/501/zip",
+  );
   const { receipt } = await proof(f);
   const extra = [];
   let nextId = 800;
@@ -796,6 +870,11 @@ test("manual release consumes an authenticated merge's original archives without
   assert.equal(promoted.source.head, f.ctx.sha);
   assert.equal(promoted.promotion.releaseCommit, f.main.sha);
   assert.equal(promoted.promotion.buildManifestSha256, digest(manifestBytes));
+  assert.equal(promoted.promotion.proofSha256, digest(receivedProof));
+  assert.deepEqual(
+    await readFile(join(input.destination, "build-qualification.json")),
+    receivedProof,
+  );
   assert.deepEqual(
     await readFile(join(input.destination, "build-manifest.json")),
     manifestBytes,
