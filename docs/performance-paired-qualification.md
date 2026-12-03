@@ -72,3 +72,27 @@ Provide the signed `--candidate-commit`, `--source-repository` and independently
 This reopens both sets of manifests and archives, lockfiles, pinned corpus and prototype inputs, raw results, worker traces, Ubuntu originals and pair ledgers.
 It recomputes the shared gate and requires matching workload, dependency, candidate and behavioral identities across both lanes.
 Incomplete evidence blocks release admission.
+
+## Recorded Windows qualification
+
+The Windows x64 run compared the signed native control `47e65d53` with the core-only candidate `af76bdea` under Node 26.14.0 and npm 11.21.2.
+Both installed arms used the same 157 shared dependency records.
+The benchmark driver was frozen at `873ad9fb`.
+All ten required workloads passed after 15 paired observations each.
+The two direct-engine comparisons also recorded 15 pairs, bringing the total to 180.
+
+The SDK rows below measure the initialized call.
+The corpus rows measure the public check.
+Each ratio divides elapsed WASM time by the paired native time.
+
+| Workload                    | Median ratio | Upper 95% bound | Maximum allowed upper bound |
+| --------------------------- | -----------: | --------------: | --------------------------: |
+| 32 dirty files, SDK check   |        0.290 |           0.294 |                        0.95 |
+| 32 dirty files, SDK preview |        0.321 |           0.442 |                        0.95 |
+| OwlAPI                      |        1.036 |           1.064 |                        1.10 |
+| WebVOWL                     |        0.832 |           0.854 |                        1.10 |
+
+Across all required public workloads, the maximum WASM process duration was 14.53 seconds and the maximum Windows Job Object peak commitment was 420.1 MiB.
+The 825,363-byte candidate archive has SHA-256 `116c20fabeac568c400154b7500747c280e08056000df78e16cf80fdbe817f9c`.
+The original Windows `evidence.json` has SHA-256 `6da47fc23adc39787e721953bbb07207cf2f1db2c059c96b25353c7432b9e3dc`.
+Release admission also requires the independently measured hardware-backed Ubuntu 26.04 lane.
