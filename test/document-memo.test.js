@@ -13,6 +13,12 @@ import { normalizeTrailingWhitespace } from "../src/whitespace.js";
 import { defaultAnalyzerLimits as limits } from "../src/analyzer-limits.js";
 import { consumer } from "./helpers.js";
 import { canonicalizeEmphasis } from "../src/policy-formatting.js";
+import { resolveSnapperTool } from "../src/snapper-tool.js";
+import {
+  bindSentenceCheck,
+  matchesSentenceCheck,
+  validateSentenceReport,
+} from "../src/sentence-checks.js";
 import {
   captureLiteralExclusions,
   checkProseGroup,
@@ -66,7 +72,7 @@ test("emphasis normalization preserves disposed and invalid memo failures", () =
   assert.throws(() => canonicalizeEmphasis("Plain.\n", {}), TypeError);
 });
 
-test("prose filtering reuses the exact parsed bytes and rejects stale bytes or syntax", () => {
+test("prose filtering reuses the exact parsed bytes and rejects stale bytes or syntax", async () => {
   const text =
     "+++\nOpaque. Text.\n+++\n\n```text\nLiteral. Text.\n```\n\nProse. Text.\n";
   const syntax = { frontmatter: "toml" };
@@ -76,31 +82,62 @@ test("prose filtering reuses the exact parsed bytes and rejects stale bytes or s
     const snapshot = captureLiteralExclusions(text, syntax, memo);
     assert.equal(memo.statistics.parses, 1);
     assert.equal(memo.statistics.parseHits, 1);
-    const reports = [
-      { diagnostics: [2, 6, 9].map((line) => ({ rule: "fused", line })) },
-    ];
-    const check = (source, selected, proof) =>
-      checkProseGroup(
-        { executable: "unused" },
+    const engine = {
+      identity: resolveSnapperTool(),
+      async checkGroup() {
+        assert.fail(
+          "The admitted prose reports require no extra Snapper calls",
+        );
+      },
+    };
+    const raw = JSON.stringify({
+      wouldReformat: false,
+      diagnostics: [
+        { kind: "fused", line: 2, excerpt: "Opaque. Text." },
+        { kind: "fused", line: 6, excerpt: "Literal. Text." },
+        { kind: "fused", line: 9, excerpt: "Prose. Text." },
+      ],
+    });
+    const check = (source, selected, proof) => {
+      const report = validateSentenceReport(raw, source);
+      const admitted = bindSentenceCheck(engine, source, report);
+      assert.ok(matchesSentenceCheck(engine, source, admitted));
+      return checkProseGroup(
+        engine,
         [source],
-        null,
-        null,
-        reports,
-        selected,
         undefined,
+        [admitted.report],
+        selected,
+        limits,
         [proof],
       );
-    const original = check(text, syntax);
-    assert.deepEqual(original, [[{ rule: "fused", line: 9 }]]);
-    assert.deepEqual(check(text, syntax, structuredClone(snapshot)), original);
-    const changed = text.replace("```text", "Plain").replace("```", "Plain");
-    assert.deepEqual(check(changed, syntax, snapshot), check(changed, syntax));
+    };
+    const original = await check(text, syntax);
     assert.deepEqual(
-      check(text, { frontmatter: false }, snapshot),
-      check(text, { frontmatter: false }),
+      original.map((findings) =>
+        findings.map(({ rule, line }) => [rule, line]),
+      ),
+      [[["fused", 9]]],
     );
     assert.deepEqual(
-      check(text, syntax, { ...snapshot, lines: [NaN] }),
+      await check(text, syntax, structuredClone(snapshot)),
+      original,
+    );
+    const changed = text
+      .replace("\x60\x60\x60text", "Plain")
+      .replace("\x60\x60\x60", "Plain");
+    const exposed = await check(changed, syntax, snapshot);
+    assert.deepEqual(
+      exposed.map((findings) => findings.map(({ line }) => line)),
+      [[6, 9]],
+    );
+    assert.deepEqual(exposed, await check(changed, syntax));
+    assert.deepEqual(
+      await check(text, { frontmatter: false }, snapshot),
+      await check(text, { frontmatter: false }),
+    );
+    assert.deepEqual(
+      await check(text, syntax, { ...snapshot, lines: [NaN] }),
       original,
     );
   } finally {

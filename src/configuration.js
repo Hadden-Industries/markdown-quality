@@ -25,6 +25,7 @@ import {
 import { directoryIdentity } from "./private-directory.js";
 import {
   bootstrapCeiling,
+  rejectRetiredAnalyzerLimits,
   resolveResourcePolicy,
 } from "./resource-controls.js";
 import { loadExecutionProfile, profileLayer } from "./execution-profile.js";
@@ -65,13 +66,14 @@ export function effectiveConfigurationSha256(config) {
 function admitInput(value) {
   if (!value || typeof value !== "object" || Array.isArray(value))
     fail("INVALID_CONFIG", "Configuration must be a JSON object.");
+  rejectRetiredAnalyzerLimits(value.analyzerLimits, "INVALID_CONFIG");
   if (
     value.schemaVersion !== undefined &&
     value.schemaVersion !== configurationSchemaVersion
   )
     fail(
       "UNSUPPORTED_CONFIG_VERSION",
-      `Configuration schemaVersion ${JSON.stringify(value.schemaVersion)} is not supported; omit it or use 3 with preset ${presetIdentity}, renaming limits to analyzerLimits and links.localFiles to links.checkLocalTargets.`,
+      `Configuration schemaVersion ${JSON.stringify(value.schemaVersion)} is not supported; omit it or use ${configurationSchemaVersion} with preset ${presetIdentity}, renaming limits to analyzerLimits and links.localFiles to links.checkLocalTargets.`,
     );
   if (value.preset !== undefined && value.preset !== presetIdentity)
     fail(
@@ -98,7 +100,9 @@ function admitInput(value) {
   if (!validate(value))
     fail(
       "INVALID_CONFIG",
-      "Configuration does not match schema version 3: " +
+      "Configuration does not match schema version " +
+        configurationSchemaVersion +
+        ": " +
         JSON.stringify(validate.errors),
     );
   return value;

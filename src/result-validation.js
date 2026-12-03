@@ -3,6 +3,11 @@ import { isDeepStrictEqual } from "node:util";
 import { readFileSync } from "node:fs";
 import Ajv from "ajv";
 import { fail, metadata, digest } from "./contracts.js";
+import {
+  admitSnapperVersion,
+  provisionalSnapperVersion,
+  snapperEngineIdentity,
+} from "./snapper-tool.js";
 
 const schema = JSON.parse(
   readFileSync(
@@ -40,13 +45,16 @@ function blocking(report, diagnostic) {
 export function validateQualityResult(report, expected = {}) {
   if (!validate(report))
     invalid("Quality result does not match the installed schema.");
+  if (report.exitCode !== 2) admitSnapperVersion();
   if (
+    report.tools.snapper !== provisionalSnapperVersion ||
     report.package.name !== metadata.name ||
-    report.package.version !== metadata.version
+    report.package.version !== metadata.version ||
+    !isDeepStrictEqual(report.engine, snapperEngineIdentity)
   )
     fail(
       "RESULT_IDENTITY",
-      "Quality result package identity differs from the installed package.",
+      "Quality result package or Snapper engine identity differs from the installed package.",
     );
   // A request that failed before admission has no document to bind; its caller
   // needs the real error. Every other report must prove its request identity.

@@ -7,6 +7,7 @@
     "package",
     "preset",
     "tools",
+    "engine",
     "runtime",
     "operation",
     "dryRun",
@@ -38,7 +39,7 @@
   ],
   "properties": {
     "schemaVersion": {
-      "const": 5
+      "const": 6
     },
     "package": {
       "type": "object",
@@ -291,8 +292,8 @@
             "maxPathsPerSelectionStage",
             "maxEnumeratedEntries",
             "maxConfigurationBytes",
-            "nativeInvocationTimeoutMs",
-            "maxNativeOutputBytes",
+            "sentenceFormatterTimeoutMs",
+            "maxSentenceFormatterOutputBytes",
             "maxTotalDiagnostics",
             "maxDocumentDiagnostics",
             "maxDiagnosticJsonBytes",
@@ -300,15 +301,14 @@
             "documentAnalysisTimeoutMs",
             "maxWorkerOldGenerationMiB",
             "workerStackMiB",
-            "nativeStagingAccessTimeoutMs",
-            "maxNativeStagingCommandOutputBytes",
+            "privateDirectoryAccessTimeoutMs",
+            "maxPrivateDirectoryCommandOutputBytes",
             "maxPatternsPerList",
             "maxPatternCodePoints",
             "maxRuleOverrideCount",
             "maxReadDependencyDocuments",
             "maxLinkDiagnosticCodePoints",
-            "maxPathDiagnosticCodePoints",
-            "nativeThreads"
+            "maxPathDiagnosticCodePoints"
           ],
           "properties": {
             "maxDocumentBytes": {
@@ -351,7 +351,7 @@
               "minimum": 1,
               "maximum": 9007199254740991
             },
-            "nativeInvocationTimeoutMs": {
+            "sentenceFormatterTimeoutMs": {
               "type": [
                 "integer",
                 "null"
@@ -359,7 +359,7 @@
               "minimum": 1,
               "maximum": 9007199254740991
             },
-            "maxNativeOutputBytes": {
+            "maxSentenceFormatterOutputBytes": {
               "type": [
                 "integer",
                 "null"
@@ -423,7 +423,7 @@
               "minimum": 1,
               "maximum": 9007199254740991
             },
-            "nativeStagingAccessTimeoutMs": {
+            "privateDirectoryAccessTimeoutMs": {
               "type": [
                 "integer",
                 "null"
@@ -431,7 +431,7 @@
               "minimum": 1,
               "maximum": 9007199254740991
             },
-            "maxNativeStagingCommandOutputBytes": {
+            "maxPrivateDirectoryCommandOutputBytes": {
               "type": [
                 "integer",
                 "null"
@@ -480,14 +480,6 @@
               "maximum": 9007199254740991
             },
             "maxPathDiagnosticCodePoints": {
-              "type": [
-                "integer",
-                "null"
-              ],
-              "minimum": 1,
-              "maximum": 9007199254740991
-            },
-            "nativeThreads": {
               "type": [
                 "integer",
                 "null"
@@ -784,8 +776,8 @@
             "analyzerLimits.maxPathsPerSelectionStage",
             "analyzerLimits.maxEnumeratedEntries",
             "analyzerLimits.maxConfigurationBytes",
-            "analyzerLimits.nativeInvocationTimeoutMs",
-            "analyzerLimits.maxNativeOutputBytes",
+            "analyzerLimits.sentenceFormatterTimeoutMs",
+            "analyzerLimits.maxSentenceFormatterOutputBytes",
             "analyzerLimits.maxTotalDiagnostics",
             "analyzerLimits.maxDocumentDiagnostics",
             "analyzerLimits.maxDiagnosticJsonBytes",
@@ -793,15 +785,14 @@
             "analyzerLimits.documentAnalysisTimeoutMs",
             "analyzerLimits.maxWorkerOldGenerationMiB",
             "analyzerLimits.workerStackMiB",
-            "analyzerLimits.nativeStagingAccessTimeoutMs",
-            "analyzerLimits.maxNativeStagingCommandOutputBytes",
+            "analyzerLimits.privateDirectoryAccessTimeoutMs",
+            "analyzerLimits.maxPrivateDirectoryCommandOutputBytes",
             "analyzerLimits.maxPatternsPerList",
             "analyzerLimits.maxPatternCodePoints",
             "analyzerLimits.maxRuleOverrideCount",
             "analyzerLimits.maxReadDependencyDocuments",
             "analyzerLimits.maxLinkDiagnosticCodePoints",
             "analyzerLimits.maxPathDiagnosticCodePoints",
-            "analyzerLimits.nativeThreads",
             "executionTimeoutMs",
             "maxOutputBytes",
             "maxRequestBytes",
@@ -847,11 +838,11 @@
               "type": "string",
               "minLength": 1
             },
-            "analyzerLimits.nativeInvocationTimeoutMs": {
+            "analyzerLimits.sentenceFormatterTimeoutMs": {
               "type": "string",
               "minLength": 1
             },
-            "analyzerLimits.maxNativeOutputBytes": {
+            "analyzerLimits.maxSentenceFormatterOutputBytes": {
               "type": "string",
               "minLength": 1
             },
@@ -883,11 +874,11 @@
               "type": "string",
               "minLength": 1
             },
-            "analyzerLimits.nativeStagingAccessTimeoutMs": {
+            "analyzerLimits.privateDirectoryAccessTimeoutMs": {
               "type": "string",
               "minLength": 1
             },
-            "analyzerLimits.maxNativeStagingCommandOutputBytes": {
+            "analyzerLimits.maxPrivateDirectoryCommandOutputBytes": {
               "type": "string",
               "minLength": 1
             },
@@ -912,10 +903,6 @@
               "minLength": 1
             },
             "analyzerLimits.maxPathDiagnosticCodePoints": {
-              "type": "string",
-              "minLength": 1
-            },
-            "analyzerLimits.nativeThreads": {
               "type": "string",
               "minLength": 1
             },
@@ -1501,6 +1488,86 @@
         }
       }
     },
+    "engine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "backend",
+        "target",
+        "wasmSha256",
+        "glueSha256",
+        "sourceCommit",
+        "patchSha256",
+        "build"
+      ],
+      "properties": {
+        "backend": {
+          "const": "wasm"
+        },
+        "target": {
+          "const": "wasm32-unknown-unknown"
+        },
+        "wasmSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "glueSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "sourceCommit": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "patchSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "build": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "rustVersion",
+            "rustCommit",
+            "wasmBindgenVersion",
+            "cargoAuditableVersion",
+            "cargoLockSha256",
+            "profile",
+            "cargoFeatures"
+          ],
+          "properties": {
+            "rustVersion": {
+              "type": "string",
+              "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+            },
+            "rustCommit": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{40}$"
+            },
+            "wasmBindgenVersion": {
+              "type": "string",
+              "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+            },
+            "cargoAuditableVersion": {
+              "type": "string",
+              "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+            },
+            "cargoLockSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "profile": {
+              "const": "release"
+            },
+            "cargoFeatures": {
+              "const": [
+                "wasm"
+              ]
+            }
+          }
+        }
+      }
+    },
     "configuration": {
       "anyOf": [
         {
@@ -1512,7 +1579,7 @@
           "additionalProperties": false,
           "properties": {
             "schemaVersion": {
-              "const": 3
+              "const": 4
             },
             "preset": {
               "const": "authored-gfm@2"
@@ -1610,8 +1677,8 @@
                 "maxPathsPerSelectionStage",
                 "maxEnumeratedEntries",
                 "maxConfigurationBytes",
-                "nativeInvocationTimeoutMs",
-                "maxNativeOutputBytes",
+                "sentenceFormatterTimeoutMs",
+                "maxSentenceFormatterOutputBytes",
                 "maxTotalDiagnostics",
                 "maxDocumentDiagnostics",
                 "maxDiagnosticJsonBytes",
@@ -1619,15 +1686,14 @@
                 "documentAnalysisTimeoutMs",
                 "maxWorkerOldGenerationMiB",
                 "workerStackMiB",
-                "nativeStagingAccessTimeoutMs",
-                "maxNativeStagingCommandOutputBytes",
+                "privateDirectoryAccessTimeoutMs",
+                "maxPrivateDirectoryCommandOutputBytes",
                 "maxPatternsPerList",
                 "maxPatternCodePoints",
                 "maxRuleOverrideCount",
                 "maxReadDependencyDocuments",
                 "maxLinkDiagnosticCodePoints",
-                "maxPathDiagnosticCodePoints",
-                "nativeThreads"
+                "maxPathDiagnosticCodePoints"
               ],
               "properties": {
                 "maxDocumentBytes": {
@@ -1670,7 +1736,7 @@
                   "minimum": 1,
                   "maximum": 9007199254740991
                 },
-                "nativeInvocationTimeoutMs": {
+                "sentenceFormatterTimeoutMs": {
                   "type": [
                     "integer",
                     "null"
@@ -1678,7 +1744,7 @@
                   "minimum": 1,
                   "maximum": 9007199254740991
                 },
-                "maxNativeOutputBytes": {
+                "maxSentenceFormatterOutputBytes": {
                   "type": [
                     "integer",
                     "null"
@@ -1742,7 +1808,7 @@
                   "minimum": 1,
                   "maximum": 9007199254740991
                 },
-                "nativeStagingAccessTimeoutMs": {
+                "privateDirectoryAccessTimeoutMs": {
                   "type": [
                     "integer",
                     "null"
@@ -1750,7 +1816,7 @@
                   "minimum": 1,
                   "maximum": 9007199254740991
                 },
-                "maxNativeStagingCommandOutputBytes": {
+                "maxPrivateDirectoryCommandOutputBytes": {
                   "type": [
                     "integer",
                     "null"
@@ -1805,19 +1871,11 @@
                   ],
                   "minimum": 1,
                   "maximum": 9007199254740991
-                },
-                "nativeThreads": {
-                  "type": [
-                    "integer",
-                    "null"
-                  ],
-                  "minimum": 1,
-                  "maximum": 9007199254740991
                 }
               }
             }
           },
-          "$id": "urn:hadden-industries:markdown-quality:effective-configuration:3",
+          "$id": "urn:hadden-industries:markdown-quality:effective-configuration:4",
           "required": [
             "schemaVersion",
             "preset",
@@ -1892,5 +1950,5 @@
       }
     }
   },
-  "$id": "urn:hadden-industries:markdown-quality:result:5"
+  "$id": "urn:hadden-industries:markdown-quality:result:6"
 }

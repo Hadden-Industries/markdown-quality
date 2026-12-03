@@ -164,7 +164,7 @@ test("absent, empty and explicit-equivalent configuration share effective identi
   writeFileSync(
     join(root, ".markdown-quality.json"),
     JSON.stringify({
-      schemaVersion: 3,
+      schemaVersion: 4,
       preset: "authored-gfm@2",
       include: ["**/*.md"],
       links: { checkLocalTargets: true },

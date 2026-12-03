@@ -252,7 +252,7 @@ Preserve the error from an already admitted native group.
 Never rerun it as stdin after failure.
 Bind cleanup to creation-time identities, including config files and recognised input names.
 Directory scanning by prefix or adopting the identity found during final cleanup cannot establish ownership.
-[Runner](../../src/execution.js) · [Native checks](../../src/native-checks.js) · [Staging](../../src/native-staging.js) · [Observer](../../assets/qualification/observe.py)
+[Runner](../../src/execution.js) · [Native checks](https://github.com/Hadden-Industries/markdown-quality/blob/a0c0510ffc0474f28719ec81f6c93b1cf5bca3d0/src/native-checks.js) · [Staging](https://github.com/Hadden-Industries/markdown-quality/blob/a0c0510ffc0474f28719ec81f6c93b1cf5bca3d0/src/native-staging.js) · [Observer](../../assets/qualification/observe.py)
 
 **AC-005 / QA-005.**
 For a multi-document run, independently observe actual staging or the pre-payload fallback, child/descendant settlement, and the supervisor-owned directory after success, cancellation, timeout, overflow and native error.
@@ -261,7 +261,7 @@ An unrelated entry survives unchanged, and a lost identity yields a truthful fai
 Normal grouped and stdin output must agree on diagnostics, order, exit and file bytes.
 Retained qualification evidence has its own lifecycle.
 Power loss and termination of every possible owner remain explicit limits.
-[Staging tests](../../test/native-staging.test.js) · [Native parity](../../test/native-checks.test.js) · [Observer tests](../../test/qualification-observer.py)
+[Staging tests](https://github.com/Hadden-Industries/markdown-quality/blob/a0c0510ffc0474f28719ec81f6c93b1cf5bca3d0/test/native-staging.test.js) · [Native parity](https://github.com/Hadden-Industries/markdown-quality/blob/a0c0510ffc0474f28719ec81f6c93b1cf5bca3d0/test/native-checks.test.js) · [Observer tests](../../test/qualification-observer.py)
 
 ### SLICE-006. Protect qualification outputs from creation through readback
 

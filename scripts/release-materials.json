@@ -6,5 +6,33 @@
     "commit": "407c2beb04607f6ccb421e6f6418dcc00e4c1e94",
     "sha256": "08cc7533ac70c36c5e32ddcb40a87ecd4ee2d8942065f5dc734f32dd8061bfc4",
     "scope": "Reuse the verified immutable corresponding source archive for the unchanged native source. This grants no historical publishing authority."
+  },
+  "wasmSource": {
+    "repository": "TurtleTech-ehf/snapper",
+    "commit": "407c2beb04607f6ccb421e6f6418dcc00e4c1e94",
+    "filename": "snapper-source.tar.gz",
+    "sha256": "20a7d3f3ab07f507e8c7d6f800fba1966e202ab32ce11e991cbb92c06b56a0cb",
+    "patch": {
+      "path": "scripts/snapper-wasm.patch",
+      "sha256": "ba5bc1dc880eb6ac709605baea2750ed96956de250057596d240060dce7137d8"
+    },
+    "inputs": "scripts/snapper-wasm-build.json",
+    "verifierInputs": "scripts/snapper-wasm-syft.json",
+    "verifierPatch": "scripts/snapper-wasm-syft.patch",
+    "extractorPlatforms": "scripts/snapper-rust-audit-info.json",
+    "recipientNotices": [
+      "LICENSE",
+      "NOTICE",
+      "THIRD-PARTY-NOTICES.md",
+      "assets/wasm/LICENSE.snapper",
+      "assets/wasm/THIRD_PARTY_RUST_NOTICES.txt"
+    ],
+    "archivalEvidence": [
+      "wasm-COPYRIGHT-library.html",
+      "wasm-build-evidence.json",
+      "wasm-cargo-notices.json.gz",
+      "wasm-embedded-components.json",
+      "wasm-embedded-rust-audit.json.gz"
+    ]
   }
 }

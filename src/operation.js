@@ -9,11 +9,11 @@ import {
   readDocument,
   createPathDecision,
 } from "./documents.js";
-import { resolveTool } from "./native-tool.js";
+import { admitSnapperVersion, resolveSnapperTool } from "./snapper-tool.js";
+import { verifySnapperAssets } from "./snapper-assets.js";
 import { createDocumentAnalyzer } from "./document-analysis.js";
 import { createDocumentAnalyzerPool } from "./document-analysis-pool.js";
 import { replaceDocument, assertReplacementPreimage } from "./replacement.js";
-import { createNativeStaging } from "./native-staging.js";
 import { effectivePolicy } from "./preset.js";
 import { createLinter } from "./analysis.js";
 import { createLinkGraph } from "./link-graph.js";
@@ -191,26 +191,23 @@ export async function analyzeOperation(
   const allowHardLinks =
     mode === "check" && options?.allowHardLinkedDocumentReads !== false;
   const { signal } = internal;
+  const cancellation = () =>
+    new OperationError("CANCELLED", "Markdown operation was cancelled.");
   function assertActive() {
-    if (signal?.aborted) fail("CANCELLED", "Repair was cancelled.");
+    if (signal?.aborted) throw cancellation();
   }
   let analyzer,
-    staging,
-    stagingAttempted = internal.stdinNativeChecks === true,
+    analysisClose,
     analysisRequested = false;
   const records = new Map();
-  async function closeAnalysis() {
-    if (analyzer) {
-      const owned = analyzer;
-      analyzer = undefined;
-      await owned.close();
-    }
-    if (staging) {
-      const owned = staging;
-      staging = undefined;
-      owned.close();
-    }
+  async function closeAnalysis(reason) {
+    if (analyzer) await (analysisClose ??= analyzer.close(reason));
   }
+  function abortAnalysis() {
+    // The operation's finally block observes this same termination promise.
+    void closeAnalysis(cancellation()).catch(() => {});
+  }
+  signal?.addEventListener("abort", abortAnalysis, { once: true });
   function setRecords(paths) {
     result.documentResults = paths.map((path) => {
       const record = {
@@ -225,6 +222,7 @@ export async function analyzeOperation(
   }
   try {
     assertActive();
+    admitSnapperVersion();
     admitOperationOptions(options, document ? ["mode"] : []);
     if (options.strict !== undefined && typeof options.strict !== "boolean")
       fail("INVALID_STRICT", "Strict must be a boolean.");
@@ -303,9 +301,12 @@ export async function analyzeOperation(
         gitExecutablePath: options.gitExecutablePath,
       });
     setRecords(result.selection.files);
-    // No native process or tool resolution is necessary for a zero selection.
+    // A zero selection needs no tool resolution.
     if (result.selection.files.length === 0 || mode === "inspect") {
-      if (result.selection.files.length) resolveTool();
+      if (result.selection.files.length) {
+        resolveSnapperTool();
+        verifySnapperAssets();
+      }
       recheckObservations(context.observations);
       result.operationStatus = dryRun ? "previewed" : "completed";
       result.qualityStatus = mode === "inspect" ? "not-checked" : "clean";
@@ -341,7 +342,8 @@ export async function analyzeOperation(
       result.exitCode = 1;
       return result;
     }
-    const tool = resolveTool();
+    assertActive();
+    const tool = resolveSnapperTool();
     analysisRequested = true;
     analyzer =
       concurrency === 1
@@ -376,15 +378,6 @@ export async function analyzeOperation(
       const group = prepared;
       prepared = [];
       preparedBytes = 0;
-      if (group.length > 1 && !stagingAttempted) {
-        stagingAttempted = true;
-        const started = performance.now();
-        staging = createNativeStaging(context.root, budgets, {
-          reserveInputs: true,
-        });
-        const elapsed = performance.now() - started;
-        for (const record of group) record.elapsedMs += elapsed;
-      }
       const verified = await analyzer.verify(
         group.map(({ formatted, elapsedMs, precheck }) => ({
           output: formatted.output,
@@ -392,7 +385,6 @@ export async function analyzeOperation(
           precheck: formatted.prechecked ? precheck : undefined,
           literalExclusions: formatted.literalExclusions,
         })),
-        staging?.token,
       );
       for (const [index, { file, item, formatted }] of group.entries()) {
         if (formatted.deferredError)
@@ -446,28 +438,14 @@ export async function analyzeOperation(
       const group = inputs;
       inputs = [];
       inputBytes = 0;
-      let setupMs = 0;
-      if (group.length > 1 && !stagingAttempted) {
-        stagingAttempted = true;
-        const started = performance.now();
-        staging = createNativeStaging(context.root, budgets, {
-          reserveInputs: true,
-        });
-        setupMs = performance.now() - started;
-      }
-      let checks;
-      let overheadMs = setupMs;
-      if (staging) {
-        const started = performance.now();
-        checks = await analyzer.precheck(
-          group.map((record) => record.original),
-          staging.token,
-        );
-        overheadMs += Math.max(
-          0,
-          performance.now() - started - checks.workerMs,
-        );
-      }
+      const started = performance.now();
+      const checks = await analyzer.precheck(
+        group.map((record) => record.original),
+      );
+      const overheadMs = Math.max(
+        0,
+        performance.now() - started - checks.workerMs,
+      );
       const parallel =
         concurrency > 1
           ? await analyzer.prepareGroup(
@@ -476,20 +454,20 @@ export async function analyzeOperation(
                   text: original,
                   file,
                   mode,
-                  precheck: checks?.checks[index],
+                  precheck: checks.checks[index],
                 },
                 milliseconds:
                   budgets.documentAnalysisTimeoutMs === null
                     ? null
                     : budgets.documentAnalysisTimeoutMs -
                       overheadMs -
-                      (checks?.elapsedMs[index] ?? 0),
+                      checks.elapsedMs[index],
               })),
             )
           : undefined;
       for (const [index, { file, item, original }] of group.entries()) {
-        const precheck = checks?.checks[index];
-        let elapsedMs = overheadMs + (checks?.elapsedMs[index] ?? 0);
+        const precheck = checks.checks[index];
+        let elapsedMs = overheadMs + checks.elapsedMs[index];
         let formatted;
         try {
           if (parallel) {
@@ -586,8 +564,9 @@ export async function analyzeOperation(
     }
     await flushInputs();
     await flushPrepared();
-    // Quiesce the worker and remove private payloads before admitting any write.
+    // Quiesce every analysis worker before admitting any write.
     await closeAnalysis();
+    assertActive();
     // Cross-document fragments use every proposed batch output and captured
     // dependency content, never a partially written mixture.
     graph.resolve((diagnostic) => collector.push(diagnostic));
@@ -711,6 +690,7 @@ export async function analyzeOperation(
   } catch (error) {
     result.errors.push(reportedError(error));
   } finally {
+    signal?.removeEventListener("abort", abortAnalysis);
     try {
       await closeAnalysis();
     } catch (error) {

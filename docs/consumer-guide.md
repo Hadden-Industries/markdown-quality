@@ -2,8 +2,8 @@
 
 # Consumer guide
 
-This guide covers version 3.0.4, with configuration schema 3, preset `authored-gfm@2` and result schema 5.
-For an existing installation, [upgrade from 3.0.3](migration-guide.md#from-303-to-304).
+This guide covers version 4.0.0, with configuration schema 3, preset `authored-gfm@2` and result schema 5.
+For an existing installation, [upgrade from 3.0.4](migration-guide.md#from-304-to-400).
 Published 1.x archives are immutable and keep their previous behavior; the [migration guide](migration-guide.md) maps old names to these contracts.
 
 For a first check, start with [installation](#installation).
@@ -11,9 +11,10 @@ To resolve findings, see [local links and fragments](#links-fragments-path-case-
 
 ## Runtime support
 
-The CLI and SDK require Node.js, filesystem access and the [supported platform-native executables](support-and-release.md).
+The CLI and SDK require Node.js and filesystem access on a [supported platform](support-and-release.md).
+The core includes the formatter module and loads its verified bytes from the local installation.
 Use the package in local development, builds and CI, including as a development dependency of a frontend project.
-Follow the [3.0.4 consumer runtime policy](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/node-runtime-compatibility.md#consumer-bounds) for your project.
+Follow the [4.0.0 consumer runtime policy](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/node-runtime-compatibility.md#consumer-bounds) for your project.
 The contributor npm floor applies to development in the Markdown Quality repository.
 Packed-package qualification uses a separate consumer npm against the shipped graph.
 
@@ -29,7 +30,7 @@ Bundlers must honor package exports and use their Node.js target when bundling S
 Install the exact release version from the repository root.
 
 ```sh
-npm install --save-dev --save-exact @hadden-industries/markdown-quality@3.0.4
+npm install --save-dev --save-exact @hadden-industries/markdown-quality@4.0.0
 npm exec -- markdown-quality check --root .
 ```
 
@@ -92,7 +93,7 @@ Delivery failure is exit 2: discard partial stdout, and inspect confirmed physic
 ## Sparse configuration
 
 Every key is optional, and `{}` is equivalent to no file.
-When present, `schemaVersion` must be `3` and `preset` must be `authored-gfm@2`; older markers fail with migration guidance.
+When present, `schemaVersion` must be `4` and `preset` must be `authored-gfm@2`; older markers fail with migration guidance.
 
 | Key                       | Default                                              | Merge rule                                                         |
 | ------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------ |
@@ -117,7 +118,7 @@ Keep a narrow authored scope with one rule exemption and front matter disabled:
 
 ```json
 {
-  "schemaVersion": 3,
+  "schemaVersion": 4,
   "preset": "authored-gfm@2",
   "include": ["*.md", "docs/**/*.md"],
   "exclude": ["docs/reviews/**"],
@@ -314,7 +315,7 @@ If a later file fails, `qualityStatus` is `incomplete`.
 ## Execution profiles and resource controls
 
 Ordinary operations auto-discover an optional sparse `.markdown-quality-execution.json` at the root; `--execution-profile PATH` selects another file.
-Its `schemaVersion`, when present, must be `2`.
+Its `schemaVersion`, when present, must be `3`.
 Persist an unlimited default for one consumer:
 
 ```json
@@ -345,28 +346,28 @@ Inspection and results report each effective ceiling, its origin and `resourceLi
 
 Analyzer ceilings, in configuration `analyzerLimits`, the profile's `analyzerLimits` or invocation options:
 
-| Key                                  |    Default | Unit and population                                                              |
-| ------------------------------------ | ---------: | -------------------------------------------------------------------------------- |
-| `maxDocumentBytes`                   |  2,097,152 | Bytes of each selected input, read dependency and proposed output                |
-| `maxTotalDocumentBytes`              | 33,554,432 | Bytes of the unique input union, and separately of proposed outputs              |
-| `maxPathsPerSelectionStage`          |     10,000 | Paths in each explicit input, reconciliation inventory and final selection stage |
-| `maxEnumeratedEntries`               |    100,000 | Directory entries enumerated, including skipped entries                          |
-| `maxConfigurationBytes`              |    262,144 | Configuration input bytes                                                        |
-| `nativeInvocationTimeoutMs`          |     15,000 | Milliseconds per native process invocation, including grouped invocations        |
-| `maxNativeOutputBytes`               |  8,388,608 | Output bytes per native invocation                                               |
-| `maxTotalDiagnostics`                |     10,000 | Diagnostics per operation                                                        |
-| `maxDocumentDiagnostics`             |      1,000 | Diagnostics per document                                                         |
-| `maxDiagnosticJsonBytes`             |  4,194,304 | UTF-8 JSON array bytes, separately per document and per operation                |
-| `maxInventoryBytes`                  |  4,194,304 | Inventory output and candidate path bytes                                        |
-| `documentAnalysisTimeoutMs`          |     30,000 | Milliseconds per document across analysis phases                                 |
-| `maxWorkerOldGenerationMiB`          |        128 | Worker V8 old generation in MiB, not total process memory                        |
-| `workerStackMiB`                     |          4 | Worker stack in MiB                                                              |
-| `nativeStagingAccessTimeoutMs`       |      1,000 | Milliseconds to establish private Windows native scratch access                  |
-| `maxNativeStagingCommandOutputBytes` |     65,536 | Output bytes of native scratch-access setup commands                             |
-| `maxPatternsPerList`                 |        100 | Entries in `include` and in `exclude`, independently                             |
-| `maxPatternCodePoints`               |        512 | Unicode code points per glob                                                     |
-| `maxRuleOverrideCount`               |         60 | Supplied `lint` entries                                                          |
-| `maxReadDependencyDocuments`         |     10,000 | Unique additional Markdown documents read for targets or reverse references      |
+| Key                                     |    Default | Unit and population                                                              |
+| --------------------------------------- | ---------: | -------------------------------------------------------------------------------- |
+| `maxDocumentBytes`                      |  2,097,152 | Bytes of each selected input, read dependency and proposed output                |
+| `maxTotalDocumentBytes`                 | 33,554,432 | Bytes of the unique input union, and separately of proposed outputs              |
+| `maxPathsPerSelectionStage`             |     10,000 | Paths in each explicit input, reconciliation inventory and final selection stage |
+| `maxEnumeratedEntries`                  |    100,000 | Directory entries enumerated, including skipped entries                          |
+| `maxConfigurationBytes`                 |    262,144 | Configuration input bytes                                                        |
+| `sentenceFormatterTimeoutMs`            |     15,000 | Milliseconds of Snapper engine work per group, including initialization          |
+| `maxSentenceFormatterOutputBytes`       |  8,388,608 | UTF-8 bytes per Snapper engine result or compact check group                     |
+| `maxTotalDiagnostics`                   |     10,000 | Diagnostics per operation                                                        |
+| `maxDocumentDiagnostics`                |      1,000 | Diagnostics per document                                                         |
+| `maxDiagnosticJsonBytes`                |  4,194,304 | UTF-8 JSON array bytes, separately per document and per operation                |
+| `maxInventoryBytes`                     |  4,194,304 | Inventory output and candidate path bytes                                        |
+| `documentAnalysisTimeoutMs`             |     30,000 | Milliseconds per document across analysis phases                                 |
+| `maxWorkerOldGenerationMiB`             |        128 | Worker V8 old generation in MiB, not total process memory                        |
+| `workerStackMiB`                        |          4 | Worker stack in MiB                                                              |
+| `privateDirectoryAccessTimeoutMs`       |      1,000 | Milliseconds to establish Windows private-directory access                       |
+| `maxPrivateDirectoryCommandOutputBytes` |     65,536 | Output bytes of private-directory access commands                                |
+| `maxPatternsPerList`                    |        100 | Entries in `include` and in `exclude`, independently                             |
+| `maxPatternCodePoints`                  |        512 | Unicode code points per glob                                                     |
+| `maxRuleOverrideCount`                  |         60 | Supplied `lint` entries                                                          |
+| `maxReadDependencyDocuments`            |     10,000 | Unique additional Markdown documents read for targets or reverse references      |
 
 Execution ceilings, as profile keys or SDK execution options:
 

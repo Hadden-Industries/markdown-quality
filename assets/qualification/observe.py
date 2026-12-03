@@ -4,11 +4,12 @@ import ctypes
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import signal
 import stat
 import subprocess
 import sys
+import tarfile
 import time
 
 
@@ -212,6 +213,12 @@ def run():
     output_identity = directory_identity(output)
     request = json.loads(read_evidence(request, directory_identity(request.parent), request_bound).decode("utf-8"))
     profile = request["profile"]
+    if request.get("schemaVersion") != 3 or profile.get("schemaVersion") != 3:
+        raise ValueError("Expected the versioned WASM observation request")
+    producer = request["producer"]
+    if not request.get("engine") or any(request["engine"] != observed for observed in
+            (producer["engine"], profile["engine"], profile["trustedProducer"]["engine"])):
+        raise ValueError("Observation producer identity differs from the trusted profile")
     windows = sys.platform == "win32"
     if not windows and sys.platform != "linux":
         raise RuntimeError("Only Windows/Linux observation is qualified")
@@ -263,6 +270,9 @@ def run():
                 raise RuntimeError("Descendants did not quiesce")
             receipt_bytes = read_evidence(receipt_path, sample_identity, profile["maxOutputBytes"])
             receipt = json.loads(receipt_bytes.decode("utf-8"))
+            if (receipt.get("schemaVersion") != 3 or receipt.get("producer") != producer
+                    or receipt.get("engine") != request["engine"]):
+                raise RuntimeError("Observed receipt does not identify the trusted WASM producer")
             identity = {key: value for key, value in receipt.items() if key != "checkerElapsedMs"}
             if identities is not None and identities != identity:
                 raise RuntimeError("Frozen inputs or checker result changed")
@@ -297,7 +307,7 @@ def run():
                 cleanup = "quiescent" if not linux_members(child.pid) else "not-quiescent"
             except (OSError, subprocess.TimeoutExpired):
                 cleanup = "unknown-group-state"
-    report = {"schemaVersion": 2, "passed": failure is None, "failure": failure, "failureCleanup": cleanup, "requiredConsecutiveSamples": profile["requiredConsecutiveSamples"], "profileSha256": profile["profileSha256"], "enforcedProfile": profile, "samples": samples, "maxObservedCheckDurationMs": max((sample["checkerElapsedMs"] for sample in samples), default=None) if len(samples) == profile["requiredConsecutiveSamples"] else None, "resourceLimitMode": profile["resourceLimitMode"], "memoryMetric": "Windows Job peak committed bytes including Python; cumulative across the window" if windows else "Sampled sum of dedicated process-group smaps_rollup RSS; excludes Python and counts shared pages per process", "observerSha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), "pythonVersionDetails": sys.version, "limitations": "Observed sample window, not statistical tail assurance. Linux scans every 50ms plus overhead; short-lived peaks can be missed. Trusted checker descendants must remain in the owned Job/group. Hosted check/job identity and owner acceptance are separate."}
+    report = {"schemaVersion": 3, "engine": request["engine"], "producer": producer, "passed": failure is None, "failure": failure, "failureCleanup": cleanup, "requiredConsecutiveSamples": profile["requiredConsecutiveSamples"], "profileSha256": profile["profileSha256"], "enforcedProfile": profile, "samples": samples, "maxObservedCheckDurationMs": max((sample["checkerElapsedMs"] for sample in samples), default=None) if len(samples) == profile["requiredConsecutiveSamples"] else None, "resourceLimitMode": profile["resourceLimitMode"], "memoryMetric": "Windows Job peak committed bytes including Python; cumulative across the window" if windows else "Sampled sum of dedicated process-group smaps_rollup RSS; excludes Python and counts shared pages per process", "observerSha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), "pythonVersionDetails": sys.version, "limitations": "Observed sample window, not statistical tail assurance. Linux scans every 50ms plus overhead; short-lived peaks can be missed. Trusted checker descendants must remain in the owned Job/group. Hosted check/job identity and owner acceptance are separate."}
     encoded = (json.dumps(report, indent=2) + "\n").encode("utf-8")
     if exceeds(len(encoded), profile["maxOutputBytes"]):
         # Complete per-sample receipts remain retained; never emit an oversized
@@ -310,5 +320,56 @@ def run():
     return 0 if report["passed"] else 1
 
 
+def inspect_core_archive(maximum_bytes, maximum_entries):
+    """Reopen the trusted npm archive's engine materials without extracting files."""
+    data_names = {
+        "package/package.json": "package",
+        "package/assets/source-identity.json": "source",
+        "package/assets/tool-manifest.json": "toolManifestSha256",
+    }
+    byte_names = {
+        "package/assets/wasm/snapper_bg.wasm": "wasm",
+        "package/assets/wasm/snapper.js": "glue",
+    }
+    seen = set()
+    result = {}
+    total = 0
+    with tarfile.open(fileobj=sys.stdin.buffer, mode="r|gz") as archive:
+        for member in archive:
+            parts = PurePosixPath(member.name).parts
+            if (not parts or parts[0] != "package" or member.name in seen
+                    or any(part in (".", "..") or "\\" in part or ":" in part for part in parts)):
+                raise ValueError("Invalid core archive member")
+            seen.add(member.name)
+            total += member.size
+            if exceeds(len(seen), maximum_entries) or exceeds(total, maximum_bytes):
+                raise ValueError("Core archive exceeds its trusted admission bounds")
+            if member.isdir():
+                continue
+            if not member.isfile():
+                raise ValueError("Packaged capabilities require regular files")
+            if member.name in data_names or member.name in byte_names:
+                with archive.extractfile(member) as original:
+                    contents = original.read()
+                if member.name in data_names:
+                    name = data_names[member.name]
+                    if name == "toolManifestSha256":
+                        result[name] = hashlib.sha256(contents).hexdigest()
+                    else:
+                        value = json.loads(contents.decode("utf-8"))
+                        result[name] = {key: value[key] for key in ("name", "version")} if name == "package" else value
+                else:
+                    result[byte_names[member.name]] = {
+                        "bytes": len(contents),
+                        "sha256": hashlib.sha256(contents).hexdigest(),
+                    }
+    if set(result) != set(data_names.values()) | set(byte_names.values()):
+        raise ValueError("Core archive omits an admitted capability file")
+    print(json.dumps(result, separators=(",", ":")))
+    return 0
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 4 and sys.argv[1] == "--inspect-core":
+        sys.exit(inspect_core_archive(*(json.loads(value) for value in sys.argv[2:])))
     sys.exit(run())

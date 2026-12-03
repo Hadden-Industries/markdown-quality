@@ -47,7 +47,7 @@ Preserve the current support commitment for the first WASM release, including ad
 Additional operating systems, architectures and browser support require their own qualification.
 Tree-shaking and bundler dead-code elimination are explicitly out of scope for `4.0.0`.
 The npm download contains every shipped file, and `package.json` must not claim global `sideEffects: false` unless proven across every public entry point in a dedicated follow-up.
-[Core manifest](../../package.json) · [Native resolver](../../src/native-tool.js) · [Public SDK](../../src/quality.js) · [Support policy](../support-and-release.md)
+[Core manifest](../../package.json) · [Native resolver](https://github.com/Hadden-Industries/markdown-quality/blob/6acd484acad11d335a140880878857332753a850/src/native-tool.js) · [Public SDK](../../src/quality.js) · [Support policy](../support-and-release.md)
 
 | Published 3.0.4 member | Unpacked bytes | SHA-512 SRI of the published tarball                                                              |
 | ---------------------- | -------------: | ------------------------------------------------------------------------------------------------- |
@@ -58,7 +58,7 @@ The npm download contains every shipped file, and `package.json` must not claim 
 The installed native executable SHA-256 values were `b8d1975d40fc28314ce0e1191b484960685c66f2dc2bca2f5352e5d7e5f4a429` on Linux and `11f8a035c85a3df479b07338b52b438e9e0160c3c0e7c1f3558bb4579230a9d2` on Windows.
 Both binaries came from Snapper `0.11.9`.
 The platform packages also carry rights, notices and build evidence.
-[Tool manifest](../../assets/tool-manifest.json) · [Native build inputs](../../assets/native-build.json)
+[Frozen native tool manifest](../../scripts/legacy-native-tool-manifest.json) · [Native build inputs](../../assets/native-build.json)
 
 ### Source selection and prototype reconstruction
 
@@ -89,7 +89,7 @@ Reuse the pinned `build_splitter`, `format_text_with_splitter` and `check::colle
 The native preset selects Markdown, unlimited line width (`0`), and clause breaks explicitly off (`false`).
 All WASM `check` calls use the same prose-diagnostic normalization path (no `120` raw fallback or `2,097,153` CLI-threshold artifact), filtering `long`, preserving `fused` and `wrap`, enforcing physical trailing-newline-safe line counts (`text === "" ? 0 : text.split("\n").length - Number(text.endsWith("\n"))`), preserving literal exclusions and running independent list-item rechecks.
 Test Markdown with nested containers, intraword underscores, slash pairs, Unicode, escaped punctuation and code comments, including the feature differences when the WASM build omits native CLI, Rayon, neural, Pandoc and tree-sitter features.
-[Sentence policy](../../src/native-policy.js) · [Prose diagnostics](../../src/prose-diagnostics.js) · [Pinned native check modes](https://github.com/TurtleTech-ehf/snapper/blob/407c2beb04607f6ccb421e6f6418dcc00e4c1e94/src/main.rs)
+[Sentence policy](https://github.com/Hadden-Industries/markdown-quality/blob/6acd484acad11d335a140880878857332753a850/src/native-policy.js) · [Prose diagnostics](../../src/prose-diagnostics.js) · [Pinned native check modes](https://github.com/TurtleTech-ehf/snapper/blob/407c2beb04607f6ccb421e6f6418dcc00e4c1e94/src/main.rs)
 
 The private `3.0.4-wasm.0` prototype packed 90 files, 881,415 bytes compressed and 3,136,924 bytes unpacked.
 The comparable published core plus one companion totals 44,585,125 bytes on Linux or 47,129,258 bytes on Windows, excluding the common JavaScript dependencies.
@@ -301,7 +301,7 @@ A failure after a prior successful replacement must still report the written and
 Keep inspection and empty selections consistent with their existing identity checks.
 Remove only staging exclusively owned by the Snapper subprocess path.
 Candidate staging, evidence collection, the Python qualification observer and other approved host tools have separate callers.
-[Formatter](../../src/formatting.js) · [Worker pool](../../src/document-analysis-pool.js) · [Supervised execution](../../src/execution-worker.js) · [Staging](../../src/native-staging.js) · [Private directories](../../src/private-directory.js)
+[Formatter](../../src/formatting.js) · [Worker pool](../../src/document-analysis-pool.js) · [Supervised execution](../../src/execution-worker.js) · [Staging](https://github.com/Hadden-Industries/markdown-quality/blob/6acd484acad11d335a140880878857332753a850/src/native-staging.js) · [Private directories](../../src/private-directory.js)
 
 Treat the following as migration contracts, including configuration, SDK overrides, execution-profile precedence, effective values and origin reporting.
 
@@ -330,7 +330,7 @@ Preserve the per-group timeout and output budget when an internal loop processes
 Check failed-group behaviour, hard mid-flight infinite-loop / pathological-input timeout with the outer document deadline lifted, `AbortSignal` cancellation, explicit `null` overrides and cancellation during a physical write.
 Bind a reusable precheck to `(inputIdentity, moduleSha256, glueSha256, sentencePolicyIdentity)`.
 A cached clean report still supplies and validates its independent diagnostics.
-[Current group validator](../../src/native-checks.js) · [Batch protocol tests](../../test/native-checks.test.js) · [Resource overrides](../../test/resource-overrides.test.js) · [Current branch security regression suite](../../test/security-remediation.test.js)
+[Current group validator](https://github.com/Hadden-Industries/markdown-quality/blob/6acd484acad11d335a140880878857332753a850/src/native-checks.js) · [Batch protocol tests](https://github.com/Hadden-Industries/markdown-quality/blob/6acd484acad11d335a140880878857332753a850/test/native-checks.test.js) · [Resource overrides](../../test/resource-overrides.test.js) · [Current branch security regression suite](../../test/security-remediation.test.js)
 
 ### D4 · Version the whole release and qualification contract
 
@@ -488,7 +488,7 @@ The requirement, acceptance and adverse quality scenario identifiers below link 
    Cover clean and dirty check-first paths, groups crossing 32, CRLF/empty/no-final-newline inputs, explicit empty diagnostics (no omitted-clean ambiguity), lists and protected spans, links whose directory changes, quota boundaries and simultaneous workers.
    **QA-002** induces a WASM trap, mid-flight timeout on pathological/infinite work (with outer document deadline lifted), `AbortSignal` cancellation or over-budget `formatText`/`checkText` output inside Rust and verifies a truthful incomplete result, clean worker termination/poisoning, exact write boundary accounting and retry in a fresh worker.
    Inspect static imports (confirming CLI help/inspect paths do not import WASM glue) and the actual process tree on default CLI and SDK paths to establish zero Snapper subprocesses and zero Snapper scratch files while preserving `whoami.exe`/`icacls.exe` private-directory hardening where still used.
-   Reuse applicable [execution](../../test/execution.test.js), [resource](../../test/resource-limits.test.js), [native check](../../test/native-checks.test.js) and [security](../../test/security-remediation.test.js) fixtures, extending them at these boundaries.
+   Reuse applicable [execution](../../test/execution.test.js), [resource](../../test/resource-limits.test.js), [native check](https://github.com/Hadden-Industries/markdown-quality/blob/6acd484acad11d335a140880878857332753a850/test/native-checks.test.js) and [security](../../test/security-remediation.test.js) fixtures, extending them at these boundaries.
 4. **SLICE-003 · One archive passes packaging and trusted Git qualification.**
    **REQ-003** binds every recipient and producer observation to the single-core artifact under D2 and D4.
    The packaging, security and qualifier owners implement D4 through `markdown-quality-qualify-git` and `qualifyGitMarkdown` (with deduplicated `resolveTool()` lookup and `--native-archive-sha256` removed from `src/cli-admission.js`).

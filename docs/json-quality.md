@@ -5,7 +5,7 @@
 Markdown Quality declares `@hadden-industries/json-quality` as an ordinary `>=1.0.2` devDependency in the root [package.json](../package.json).
 Root `npm ci --ignore-scripts` installs it and its matching optional platform package using the root npm lockfile.
 Npm owns dependency resolution and package integrity, as it does for the other development dependencies.
-The 3.0.4 source lockfile resolves JSON Quality to 1.0.2.
+The 4.0.0 source lockfile resolves JSON Quality to 1.0.2.
 
 It is development tooling, outside product dependencies, exports and npm contents.
 The package's public API owns discovery, parsing, quality rules, formatting, normalization, budgets, guarded writes and streamed completion.
@@ -13,7 +13,7 @@ Repository Python owners supply original admitted compressed/archive bytes and p
 
 Use the producer Node and npm versions in [node-support.json](../assets/node-support.json) to reproduce the repository's JSON checks.
 The locked JSON Quality package declares Node.js `>=22.13.0`.
-Markdown Quality 3.0.4 declares Node.js `>=22.13.0`.
+Markdown Quality 4.0.0 declares Node.js `>=22.13.0`.
 
 The [runtime compatibility record](node-runtime-compatibility.md) separates consumer minima from development tooling.
 After installation, `node scripts/runRepositoryJsonQuality.mjs --version` prints the version used by the repository's JSON commands.
@@ -81,7 +81,7 @@ Membership and bytes were independently verified inside the registry-SRI-checked
 Semantic checks still apply to these original members; the native supplier rejects changed identity.
 
 The archive reader reconciles package contents with the paths, sizes and hashes in the release manifest.
-Version 3.0.4 uses npm dependencies outside the core tarball.
+Version 4.0.0 uses npm dependencies outside the core tarball.
 For retained archives with bundles, the reader also checks bundled manifests and the ESLint and Ajv runtime JSON used by those archives.
 
 Exact generated native documents use their producer's JSON indentation contract and receive all semantic checks.
@@ -99,8 +99,8 @@ It retains the raw source separately and records original/output hashes and dupl
 Conflicting values, other duplicate names and non-JSON constants fail before replacement.
 Fresh artifacts must be built, frozen, reconciled and qualified; previously published archives are never edited in place.
 
-The real package qualifier packs the core and both native packages into `dist/json-qualification`.
-The native archive reader reconciles complete tar membership, member sizes and hashes against the actual staged inventory before streaming Markdown Quality's packed JSON to the shared analyzer.
+The package qualifier packs the single core into `dist/json-qualification`.
+The archive reader reconciles complete tar membership, member sizes and hashes against the staged inventory before streaming the core's JSON to the shared analyzer.
 It rejects traversal, links, case aliases, duplicates and excessive compressed or expanded input.
 
 The supplier has separate authority, inventory and document streams, with one child process active at a time.
@@ -112,7 +112,7 @@ Existing native owners retain their finite archive/oracle admission bounds; thei
 
 Per-source limits do not promise that every maximum-sized combination fits the shared aggregate budget; exceeding a boundary fails the complete check.
 The shipped nested MPL source must equal the separately admitted original source archive.
-A missing archive, changed authority or incomplete native census cannot become a physical-only pass.
+The package phase requires the complete core archive, its bound file identities and closed provider census.
 
 The explicit frozen-report presentation command retains only its two selected inputs under the shared 2 MiB finite writer capability, then closes native admission before formatting.
 Its measured largest input has 87,991 indexed values and requires 408,759,816 accounted formatter bytes; that owning command explicitly selects a 512 MiB managed workspace.

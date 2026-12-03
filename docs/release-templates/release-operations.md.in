@@ -1,6 +1,8 @@
 # Deliberate release operations
 
-This runbook covers the {{release.version}} core package, Linux x64 native package and Windows x64 native package.
+This runbook covers the {{release.version}} core-only release.
+The versioned contract and signed source manifest determine its archive membership.
+The [3.0.4 runbook](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/release-operations.md) records the historical three-member routes.
 Qualification and release decisions bind that exact version and source tuple.
 For changes since {{release.previousVersion}}, [read the {{release.version}} release notes](support-and-release.md#{{release.versionAnchor}}).
 
@@ -43,7 +45,7 @@ Dispatch `release-qualification.yml` on `main` with the exact committed version.
 The workflow requires a three-part numeric version with a positive major and accepts no prerelease suffix.
 The workflow first looks for complete successful CI qualification of the same ordinary merged PR.
 It authenticates the original run and producing attempts, complete tree and ordered parents, current runtime matrix and retained artifact digests.
-Eligible qualification supplies the original core, Windows and Linux archives, source/product/architecture/JSON checks, native validation, both installed layouts and both pinned OwlAPI/WebVOWL performance corpora without repeating them.
+Eligible qualification supplies the original core archive, source/product/architecture/JSON checks and WASM verification, both installed layouts and both pinned OwlAPI/WebVOWL performance corpora without repeating them.
 CI also retains recipient locks, candidate reports and distribution inventories for that tuple.
 The release gate refreshes current vulnerability observations and audits the retained locks without reinstalling dependencies.
 Original Actions/JavaScript/Python CodeQL analyses retain their build commit, PR ref, workflow and execution identities.
@@ -68,7 +70,7 @@ Select the npm channel in the owner review.
 The workflow defaults to `pilot` and accepts an explicit `latest` selection.
 Npm channel selection is independent of GitHub classification.
 The downstream family-operation rules also support an already qualified RC as npm's default while GitHub latest remains the prior stable security line.
-Both channels retain native-first staging, separate owner 2FA approvals, public qualification of the exact tuple and immutable archival.
+Both channels stage the core archive for owner 2FA approval, public qualification and immutable archival.
 
 Sign an annotated `vVERSION` tag at the landed release commit recorded by `promotion.releaseCommit`, or at the package-source commit for a fresh qualification, using the owner's local signing route.
 Do not rewrite a published tag.
@@ -111,7 +113,7 @@ Before dispatching staging, archival or a promotion in execute mode, the owner s
 Use `release-history-intent-WORKFLOW-NUMBER-ATTEMPT-DIGEST`, where WORKFLOW is `publish`, `github-release` or `promote-release` respectively.
 NUMBER is the next run number for that workflow across all refs and events; a new dispatch starts at ATTEMPT 1.
 Use the SHA-256 of the exact review bytes for staging, acceptance bytes for archival, or operation bytes for promotion.
-Reserve native staging and core staging separately, even when both use the same review.
+Reserve each dispatch for the reviewed core stage, archival or promotion action.
 
 For example, in PowerShell, set `$workflow`, `$number`, `$attempt`, `$digest` and `$controller` to the reviewed values, then run:
 
@@ -150,11 +152,11 @@ The response must report enabled immutability and be no older than one hour at e
 A future or stale observation blocks those effects.
 Verification of an already immutable archive does not require a fresh repository-settings observation.
 
-Before a staging dispatch, the owner captures `npm stage list --json --registry=https://registry.npmjs.org/` for each of the three package names with the native CLI's package selection.
+Before a staging dispatch, the owner captures `npm stage list --json --registry=https://registry.npmjs.org/` for the core package with npm's package selection.
 Bind that private observation in `stageInventory`: `checkedAt`, the exact command above, and `packages[packageName]` containing the exact JSON array `responseBytes` and its `sha256`.
 The snapshot must be no older than one hour and postdate every other publication attempt.
 Terminal approved, published and rejected entries are permitted; another pending request blocks further effects until the owner settles it with native npm and 2FA.
-Only an earlier package's original attributable stage in the same operation is allowed during the stage sequence.
+A previously submitted core stage must reconcile to the original provider observation before continuing.
 OIDC publication credentials do not grant private account inventory access; Actions does not acquire an account-token fallback.
 Archive acceptance and every family operation carry a fresh empty-pending `stageInventory` as well.
 

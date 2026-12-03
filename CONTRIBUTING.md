@@ -13,9 +13,9 @@ For your source checkout, use the Node version in `.node-version`, generated fro
 Change Node selections in that policy and run `npm run sync:node`; `npm run check:node` verifies the generated declarations.
 The same policy owns the exact producer npm and the separate consumer-qualification npm.
 Contributor installs enforce the generated npm minimum in `devEngines.packageManager`; use the producer selection to reproduce CI.
-See [why contributor and consumer npm requirements differ](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/node-runtime-compatibility.md#contributor-and-consumer-npm) before changing either requirement.
-The [runtime policy for 3.0.4](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/assets/node-support.json) records the release's pins.
-Use an existing stable Python interpreter at least as new as [.python-version](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/.python-version) for explicit native asset preparation.
+See [why contributor and consumer npm requirements differ](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/node-runtime-compatibility.md#contributor-and-consumer-npm) before changing either requirement.
+The [runtime policy for 4.0.0](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/assets/node-support.json) records the release's pins.
+Use an existing stable Python interpreter at least as new as [.python-version](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/.python-version) for explicit formatter build preparation.
 
 The [support policy](docs/support-and-release.md) records the qualified source matrix and explains why published 1.0.3 still has different immutable runtime metadata.
 Do not assume an unreleased source qualification changes an installed npm release.
@@ -23,19 +23,18 @@ Do not assume an unreleased source qualification changes an installed npm releas
 ```sh
 npm ci --ignore-scripts
 # Use the repository .venv interpreter, or the explicitly activated CI environment.
-.venv/bin/python scripts/acquire-native.py
 npm run check:markdown
 npm test
 ```
 
 Asset acquisition downloads only frozen manifest inputs and verifies their identities before preparation.
-Create `.venv` with the declared stable Python version before native preparation.
+Create `.venv` with the declared stable Python version for the producer verification tools.
 On Windows its interpreter is `.venv/Scripts/python.exe`; on Linux it is `.venv/bin/python`.
 The verification driver selects that interpreter explicitly, or uses the hosted action's activated `VIRTUAL_ENV`.
 
-To use already verified archives offline, run `python scripts/prepare-native.py --archives /path/to/verified/archives` instead.
-Check and format operations never acquire native executables; consumers do not need Python.
-Retain the lockfile and follow [native build requirements](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/native-builds.md) for an actual native upgrade.
+Use the [controlled Snapper producer](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/plans/2026-12-03-snapper-wasm-migration-implementation-plan.md#d2--build-trust-and-distribution-rights) to build the pinned module or admit its retained producer evidence.
+Ordinary checks and repairs use local verified assets.
+The consumer CLI and SDK run in Node.
 
 ## Release versions and documentation
 
@@ -44,7 +43,7 @@ Declare the previous comparison version in `docs/release-versions.json` when sta
 Edit maintained guides in `docs/release-templates/*.md.in`, then run `npm run sync:version`.
 Commit the templates together with their rendered Markdown and projected package metadata.
 
-The same command synchronizes native package versions, lock metadata, the packed attribution path, documentation version text, installation pins, release links and section anchors.
+The same command synchronizes the core lock version, documentation version text, installation pins, release links and section anchors.
 Run `npm run check:version` to detect drift.
 The source check and release packer require that check before proceeding.
 Historical notes and dated evidence retain their literal original versions in the templates.
@@ -55,8 +54,8 @@ Keep temporary preparation and delivery observations in the dated implementation
 ## Changes and verification
 
 The root `package.json` selects the release version once.
-Run `npm run sync:version` to update both companion manifests, the package family's lockfile entries and the packed Linux `cargo-notices.json` path in `.json-quality.json`.
-The projection validates all inputs before writing and preserves the pinned attribution values, dependency resolution and native bytes.
+Run `npm run sync:version` after changing the core version.
+The projection checks for obsolete companion lock entries before writing and preserves all other resolved dependencies.
 `npm run check:version` detects drift before packing or full verification.
 
 For CLI changes, use exact Node test selectors and the existing installed consumer corpus's `selection: "cli"` subset before broader release qualification.
@@ -83,10 +82,10 @@ Use the full profile for a consolidated source candidate; installed/transported 
 Record commands, results and actual gaps in the PR or task; a local pass is not hosted, release or consumer acceptance.
 The maintainer may iterate directly on `main`; these instructions do not require a PR or change branch controls.
 
-Development-only [dependency graphs and affected JavaScript tests](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/dependency-graph-and-tests.md) support explicit baseline inspection, selected execution and shadow comparisons.
+Development-only [dependency graphs and affected JavaScript tests](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/dependency-graph-and-tests.md) support explicit baseline inspection, selected execution and shadow comparisons.
 Without an explicit baseline, `check:affected` runs the full JavaScript inventory.
 Keep the complete `npm test` and `check:full` paths for final assurance.
-Full verification checks code formatting and source identity lint before native evidence and the test suite, and checks Markdown before those expensive stages.
+Full verification checks code formatting and source identity lint before formatter evidence and the test suite, and checks Markdown before those expensive stages.
 CI and fresh release admission run source formatting, identity lint, version, runtime, workflow and architecture checks once through `check:source`, then the reusable producer runs `check:qualification` without repeating them.
 Release preparation reuses eligible complete CI qualification and the exact tested archives after an authenticated normal merge; it refreshes current security checks and falls back to fresh qualification when reuse is unavailable.
 The default `check:full` command still runs both stages, and `check:product` retains its standalone product-only contract.
@@ -127,8 +126,8 @@ Review any actual formatting diff and rerun the check for convergence.
 ## JSON ownership
 
 The manifest declares JSON Quality `>=1.0.2` as a development dependency.
-With the 3.0.4 source lockfile, `npm ci --ignore-scripts` installs JSON Quality 1.0.2 and the matching native companion for the development platform.
-Follow [JSON development checks](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/json-quality.md) for complete discovery, protected native evidence, real package qualification and guarded formatting.
+With the 4.0.0 source lockfile, `npm ci --ignore-scripts` installs JSON Quality 1.0.2 and the matching native companion for the development platform.
+Follow [JSON development checks](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/json-quality.md) for complete discovery, protected native evidence, real package qualification and guarded formatting.
 
 Generic Prettier excludes JSON; `npm run check:full` composes product checks, source identity lint, consumer tests, actual packed JSON and the final complete-root JSON check.
 `check:product` retains the product suite on Node 22 and future declared product runtimes; it does not claim JSON-tool qualification there.
@@ -142,5 +141,5 @@ Use the repository issue forms or concise PR template; do not upload credentials
 
 Dependabot proposes npm and Action updates for review; it does not merge them or upgrade frozen native assets automatically.
 Native upgrades require fresh source/component, rights, parity and platform evidence.
-Follow [release operations](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/release-operations.md) for coordinated immutable archives and recoverable publication.
+Follow [release operations](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/release-operations.md) for coordinated immutable archives and recoverable publication.
 Publication and tag promotion each require a separate owner decision.

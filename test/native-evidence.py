@@ -309,7 +309,7 @@ class ArtifactBindingTests(unittest.TestCase):
     def test_selected_candidate_changes_output_identity_without_relabeling_accepted_inputs(self):
         config_path = ROOT / 'scripts/native-build-next.json'
         config = json.loads(config_path.read_bytes())
-        accepted_path = ROOT / 'assets/tool-manifest.json'
+        accepted_path = ROOT / 'scripts/legacy-native-tool-manifest.json'
         accepted = accepted_path.read_bytes()
         with tempfile.TemporaryDirectory() as temporary:
             base = pathlib.Path(temporary)

@@ -4,7 +4,7 @@
   "additionalProperties": false,
   "properties": {
     "schemaVersion": {
-      "const": 3
+      "const": 4
     },
     "preset": {
       "const": "authored-gfm@2"
@@ -131,7 +131,7 @@
               "minimum": 1,
               "maximum": 9007199254740991
             },
-            "nativeInvocationTimeoutMs": {
+            "sentenceFormatterTimeoutMs": {
               "type": [
                 "integer",
                 "null"
@@ -139,7 +139,7 @@
               "minimum": 1,
               "maximum": 9007199254740991
             },
-            "maxNativeOutputBytes": {
+            "maxSentenceFormatterOutputBytes": {
               "type": [
                 "integer",
                 "null"
@@ -203,7 +203,7 @@
               "minimum": 1,
               "maximum": 9007199254740991
             },
-            "nativeStagingAccessTimeoutMs": {
+            "privateDirectoryAccessTimeoutMs": {
               "type": [
                 "integer",
                 "null"
@@ -211,7 +211,7 @@
               "minimum": 1,
               "maximum": 9007199254740991
             },
-            "maxNativeStagingCommandOutputBytes": {
+            "maxPrivateDirectoryCommandOutputBytes": {
               "type": [
                 "integer",
                 "null"
@@ -266,19 +266,11 @@
               ],
               "minimum": 1,
               "maximum": 9007199254740991
-            },
-            "nativeThreads": {
-              "type": [
-                "integer",
-                "null"
-              ],
-              "minimum": 1,
-              "maximum": 9007199254740991
             }
           }
         }
       ]
     }
   },
-  "$id": "urn:hadden-industries:markdown-quality:configuration:3"
+  "$id": "urn:hadden-industries:markdown-quality:configuration:4"
 }

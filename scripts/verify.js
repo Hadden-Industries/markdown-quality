@@ -3,7 +3,6 @@ import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, delimiter } from "node:path";
-import { resolveTool } from "../src/native-tool.js";
 import { digest } from "../src/contracts.js";
 import { pythonProbeArgs, repositoryPython } from "./python-target.js";
 import { observeCommand } from "./ci-observation.js";
@@ -100,8 +99,27 @@ function node(args) {
     process.exit(result.status ?? 2);
   }
 }
+async function checkFormatter() {
+  const tool = JSON.parse(
+    readFileSync(
+      new URL("../assets/tool-manifest.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  if (tool.schemaVersion !== 3 || tool.engine?.backend !== "wasm")
+    throw new Error("Unrecognized formatter manifest version.");
+  const { resolveSnapperTool } = await import("../src/snapper-tool.js");
+  const { verifySnapperAssets } = await import("../src/snapper-assets.js");
+  resolveSnapperTool();
+  verifySnapperAssets();
+  node([
+    "test/snapper-wasm-bindings.mjs",
+    "assets/wasm/snapper.js",
+    "assets/wasm/snapper_bg.wasm",
+  ]);
+}
 if (process.argv[2] === "--runtime") {
-  resolveTool();
+  await checkFormatter();
   node([
     "--test",
     "--test-reporter=./scripts/test-outcomes.js",
@@ -110,7 +128,7 @@ if (process.argv[2] === "--runtime") {
   process.exit(0);
 }
 if (!qualificationOnly) checkSourceQuality();
-resolveTool();
+await checkFormatter();
 node([
   "src/cli.js",
   "check",
@@ -127,6 +145,18 @@ const nativeEvidence = spawnSync(python, ["test/native-evidence.py"], {
 });
 if (nativeEvidence.error || nativeEvidence.status !== 0)
   process.exit(nativeEvidence.status ?? 2);
+const wasmProducerEvidence = spawnSync(
+  python,
+  ["-B", "test/snapper-wasm-producer.py"],
+  {
+    cwd: root,
+    stdio: "inherit",
+    timeout: 30_000,
+    windowsHide: true,
+  },
+);
+if (wasmProducerEvidence.error || wasmProducerEvidence.status !== 0)
+  process.exit(wasmProducerEvidence.status ?? 2);
 const packageEvidence = spawnSync(python, ["test/package-archive.py"], {
   cwd: root,
   stdio: "inherit",

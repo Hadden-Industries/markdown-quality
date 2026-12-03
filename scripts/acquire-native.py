@@ -3,7 +3,7 @@
 import hashlib, json, pathlib, subprocess, sys, tempfile, urllib.request
 root = pathlib.Path(__file__).resolve().parent.parent
 VOCABULARY = json.loads((pathlib.Path(__file__).resolve().parent / 'native-evidence-contract.json').read_text(encoding='utf-8'))
-manifest = json.loads((root / 'assets/tool-manifest.json').read_text(encoding='utf-8'))
+manifest = json.loads((root / 'scripts/legacy-native-tool-manifest.json').read_text(encoding='utf-8'))
 with tempfile.TemporaryDirectory(prefix='markdown-quality-native-') as temporary:
     target = pathlib.Path(temporary)
     for key, spec in manifest['platforms'].items():

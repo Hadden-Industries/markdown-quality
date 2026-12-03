@@ -75,6 +75,23 @@ export function packageQualificationEvidence({
     : null;
   const profile = request?.profile;
   const passed = window?.passed === true;
+  const format = request?.schemaVersion ?? 2;
+  if (
+    ![2, 3].includes(format) ||
+    (window && window.schemaVersion !== format) ||
+    (format === 3 &&
+      (!request?.engine ||
+        !isDeepStrictEqual(request.engine, profile?.engine) ||
+        !isDeepStrictEqual(request.engine, request.producer?.engine) ||
+        (window && !isDeepStrictEqual(window.engine, request.engine)))) ||
+    (format === 3 &&
+      window &&
+      !isDeepStrictEqual(window.producer, request?.producer))
+  )
+    fail(
+      "EVIDENCE_CHANGED",
+      "Request and window use incompatible producer evidence formats.",
+    );
   if (profile) {
     if (
       !Number.isSafeInteger(profile.requiredConsecutiveSamples) ||
@@ -141,13 +158,16 @@ export function packageQualificationEvidence({
         fail("EVIDENCE_CHANGED", "Sample receipt digest changed.");
       const receipt = JSON.parse(bytes);
       if (
-        receipt.schemaVersion !== 2 ||
+        receipt.schemaVersion !== format ||
         !/^[a-f0-9]{40}$/u.test(request?.candidateCommitId ?? "") ||
         !/^[a-f0-9]{40}$/u.test(request?.trustedCommitId ?? "") ||
         receipt.candidate?.commitId !== request.candidateCommitId ||
         receipt.trusted?.commitId !== request.trustedCommitId ||
         !isDeepStrictEqual(receipt.producer, request.producer) ||
-        !isDeepStrictEqual(receipt.workflow, request.workflow ?? null)
+        !isDeepStrictEqual(receipt.workflow, request.workflow ?? null) ||
+        (format === 3 &&
+          (!isDeepStrictEqual(receipt.engine, request.engine) ||
+            !isDeepStrictEqual(receipt.result?.engine, request.engine)))
       )
         fail("EVIDENCE_CHANGED", "Request and receipt identities differ.");
       recorded.set(sample.index, receipt);
@@ -162,7 +182,7 @@ export function packageQualificationEvidence({
   const outputIdentity = createPrivateDirectory(outputRoot);
   mkdirSync(join(outputRoot, "manifests"), { mode: 0o700 });
   const index = {
-    schemaVersion: 2,
+    schemaVersion: format,
     passed,
     payloadRetention: "reconstruct-from-immutable-inputs",
     limitations:

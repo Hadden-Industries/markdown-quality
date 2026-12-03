@@ -191,10 +191,10 @@ test("byte and batch diagnostic ceilings remain independently overridable", asyn
   }
 });
 
-test("native output and analysis time budgets propagate through real analysis", async (t) => {
+test("Snapper output and document time budgets propagate through real analysis", async (t) => {
   const root = consumer(t, { "a.md": "Alpha.\n" });
   for (const [field, code] of [
-    ["maxNativeOutputBytes", "NATIVE_FAILURE"],
+    ["maxSentenceFormatterOutputBytes", "NATIVE_FAILURE"],
     ["documentAnalysisTimeoutMs", "ANALYSIS_TIMEOUT"],
   ]) {
     const capped = await runQuality({ root, analyzerLimits: { [field]: 1 } });
@@ -386,14 +386,13 @@ test("configuration entry counts honour individual overrides; ignore files are n
   );
 });
 
-test("native/staging budgets and worker memory reach actual runtime calls with finite and unlimited settings", (t) => {
+test("private-directory budgets and worker memory reach actual runtime calls with finite and unlimited settings", (t) => {
   const root = consumer(t);
   const modules = Object.fromEntries(
     [
       "configuration",
-      "native-tool",
-      "native-checks",
-      "native-staging",
+      "snapper-tool",
+      "private-directory",
       "document-analysis",
     ].map((name) => [name, new URL(`../src/${name}.js`, import.meta.url).href]),
   );
@@ -420,24 +419,20 @@ test("native/staging budgets and worker memory reach actual runtime calls with f
       }
     } } });
     const { loadConfiguration } = await import(${JSON.stringify(modules.configuration)});
-    const { resolveTool, runNative } = await import(${JSON.stringify(modules["native-tool"])});
-    const { runNativeChecks } = await import(${JSON.stringify(modules["native-checks"])});
-    const { createNativeStaging } = await import(${JSON.stringify(modules["native-staging"])});
+    const { resolveSnapperTool } = await import(${JSON.stringify(modules["snapper-tool"])});
+    const { createPrivateDirectory } = await import(${JSON.stringify(modules["private-directory"])});
     const { createDocumentAnalyzer } = await import(${JSON.stringify(modules["document-analysis"])});
-    const tool = resolveTool();
-    for (const selected of [{ nativeInvocationTimeoutMs: 60000, maxNativeOutputBytes: 16777216, nativeStagingAccessTimeoutMs: 10000, maxNativeStagingCommandOutputBytes: 131072, maxWorkerOldGenerationMiB: 64, workerStackMiB: 8 }, false]) {
+    const { join } = await import("node:path");
+    const tool = resolveSnapperTool();
+    for (const selected of [{ sentenceFormatterTimeoutMs: 60000, maxSentenceFormatterOutputBytes: 16777216, privateDirectoryAccessTimeoutMs: 10000, maxPrivateDirectoryCommandOutputBytes: 131072, maxWorkerOldGenerationMiB: 64, workerStackMiB: 8 }, false]) {
       const context = loadConfiguration({ root: ${JSON.stringify(root)}, analyzerLimits: selected });
       const start = calls.length;
-      const staging = createNativeStaging(context.root, context.config.analyzerLimits);
-      if (!staging) throw Error("Supported staging unavailable");
+      createPrivateDirectory(join(context.root, "private-" + workers.length), context.config.analyzerLimits);
+      const analyzer = createDocumentAnalyzer(context, tool);
       try {
-        runNative(tool, "Alpha. Beta.\\n", false, context.config.analyzerLimits);
-        runNative(tool, "Alpha. Beta.\\n", true, context.config.analyzerLimits);
-        runNativeChecks(tool, ["Alpha. Beta.\\n", "Gamma.\\n"], staging.token, undefined, context.config.analyzerLimits);
-        const analyzer = createDocumentAnalyzer(context, tool);
-        try { await analyzer.prepare({text:"Alpha.\\n",file:"a.md",mode:"check"}); }
-        finally { await analyzer.close(); }
-      } finally { staging.close(); }
+        const result = await analyzer.precheck(["Alpha. Beta.\\n", "Gamma.\\n"]);
+        if (result.checks.length !== 2 || !result.checks[0].report.wouldReformat || result.checks[1].report.wouldReformat) throw Error("Real Snapper results differ");
+      } finally { await analyzer.close(); }
       workers.at(-1).calls = calls.slice(start);
     }
     console.log(JSON.stringify(workers));
@@ -459,20 +454,8 @@ test("native/staging budgets and worker memory reach actual runtime calls with f
   assert.equal(observed[0].actual.stackSizeMb, 8);
   assert.deepEqual(observed[1].requested, {});
   for (const [index, worker] of observed.entries()) {
-    const native = worker.calls.filter((call) =>
-      call.args.includes("--native"),
-    );
-    assert.ok(native.length >= 3);
-    assert.ok(
-      native.every((call) => call.timeout === (index === 0 ? 60000 : 0)),
-    );
-    assert.ok(
-      native.every(
-        (call) => call.maxBuffer === (index === 0 ? 16777216 : "unlimited"),
-      ),
-    );
     if (process.platform === "win32") {
-      const helpers = worker.calls.filter((call) => !native.includes(call));
+      const helpers = worker.calls;
       assert.deepEqual(
         helpers.map((call) =>
           call.command.split(/[\\/]/u).at(-1).toLowerCase(),

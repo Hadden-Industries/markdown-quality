@@ -2,11 +2,9 @@
 import { isDeepStrictEqual } from "node:util";
 import { formatLayout } from "./literal-layout.js";
 import { parse } from "./analysis.js";
-import { runNative } from "./native-tool.js";
 import { checkProse } from "./prose-diagnostics.js";
 import { normalizeTrailingWhitespace } from "./whitespace.js";
 import { fail } from "./contracts.js";
-import { matchesNativeCheck } from "./native-checks.js";
 import { formatterDefaults } from "./preset.js";
 import {
   canonicalizeEmphasis,
@@ -38,7 +36,7 @@ function semantic(node) {
 export async function prepareFormattedDocument(
   text,
   context,
-  tool,
+  engine,
   memo,
   precheck,
 ) {
@@ -75,13 +73,11 @@ export async function prepareFormattedDocument(
       memo,
     );
   }
-  function nativePolicy(source) {
+  async function sentencePolicy(source) {
     const protectedLiterals = protectOpaqueLiterals(source, memo, endOfLine);
     return protectedLiterals.restore(
-      runNative(
-        tool,
+      await engine.format(
         protectedLiterals.text,
-        false,
         context.config.analyzerLimits,
       ),
     );
@@ -98,14 +94,14 @@ export async function prepareFormattedDocument(
   const layout = await layoutPolicy(layoutInput);
   if (
     layout === text &&
-    matchesNativeCheck(tool, text, precheck) &&
+    engine.admitsPrecheck(text, precheck) &&
     precheck.report.wouldReformat === false
   )
-    // Layout byte identity and the admitted native identity prove a composed
+    // Layout byte identity and the admitted Snapper identity prove a composed
     // fixed point. The exact check still supplies prose findings and rechecks.
     return { output: text, prechecked: true };
   const result = await layoutPolicy(
-    normalizeTrailingWhitespace(nativePolicy(layout), memo),
+    normalizeTrailingWhitespace(await sentencePolicy(layout), memo),
   );
   // Byte identity proves preservation and an observed fixed point of the entire
   // deterministic formatter pipeline. The independent prose check still runs.
@@ -115,7 +111,7 @@ export async function prepareFormattedDocument(
   if (endOfLine === "lf" && result.includes("\r"))
     fail("PRESERVATION", "LF output contains a physical carriage return.");
   const second = await layoutPolicy(
-    normalizeTrailingWhitespace(nativePolicy(result), memo),
+    normalizeTrailingWhitespace(await sentencePolicy(result), memo),
   );
   if (result !== second)
     fail("CONVERGENCE", "Formatter pipeline did not converge.");
@@ -123,12 +119,12 @@ export async function prepareFormattedDocument(
 }
 
 /** Format one document with its independent prose check, for ungrouped callers. */
-export async function formatDocument(text, context, tool, memo) {
-  const formatted = await prepareFormattedDocument(text, context, tool, memo);
+export async function formatDocument(text, context, engine, memo) {
+  const formatted = await prepareFormattedDocument(text, context, engine, memo);
   return {
     ...formatted,
-    diagnostics: checkProse(
-      tool,
+    diagnostics: await checkProse(
+      engine,
       formatted.output,
       context.config.syntax,
       context.config.analyzerLimits,

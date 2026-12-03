@@ -3,8 +3,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { runQuality } from "../src/quality.js";
 import { consumer } from "./helpers.js";
-import { checkProse } from "../src/prose-diagnostics.js";
-import { resolveTool } from "../src/native-tool.js";
+import { createDocumentAnalyzer } from "../src/document-analysis.js";
+import { loadConfiguration } from "../src/configuration.js";
+import { resolveSnapperTool } from "../src/snapper-tool.js";
 test("adjacent, quoted ordered and continued task items preserve valid prose", async (t) => {
   for (const text of [
     "- First.\n- Second.\n",
@@ -16,20 +17,26 @@ test("adjacent, quoted ordered and continued task items preserve valid prose", a
     assert.equal(result.exitCode, 0, JSON.stringify(result));
   }
 });
-test("quoted item exceptions retain genuine fused item and continuation prose", () => {
-  const tool = resolveTool();
+test("quoted item exceptions retain genuine fused item and continuation prose", async (t) => {
+  const analyzer = createDocumentAnalyzer(
+    loadConfiguration({ root: consumer(t) }),
+    resolveSnapperTool(),
+  );
+  t.after(() => analyzer.close());
+  const check = async (text) =>
+    (await analyzer.verify([{ output: text, elapsedMs: 0 }])).diagnostics[0];
   for (const text of [
     "> 1. First. Second.\n",
     "> 1. First.\n>    Continuation. Another.\n",
     "> 1. First.\r\n>    Continuation. Another.\r\n",
   ]) {
     assert.ok(
-      checkProse(tool, text).some((d) => d.rule === "fused"),
+      (await check(text)).some((d) => d.rule === "fused"),
       text,
     );
   }
   assert.deepEqual(
-    checkProse(tool, "> 1. First.\n>    Continuation.\n> 2. Second.\n"),
+    await check("> 1. First.\n>    Continuation.\n> 2. Second.\n"),
     [],
   );
 });

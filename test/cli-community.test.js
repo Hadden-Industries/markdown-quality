@@ -290,17 +290,20 @@ test("candidate validation rejects contradictory effects and preserves optional 
   wrong.selection.mode = "full";
   assert.throws(() => validateQualityResult(wrong));
 });
-test("true schema-4 to schema-5 comparison preserves provenance and rejects logical substitution", async (t) => {
+test("schema-4-shaped evidence compares with v6 and rejects logical substitution", async (t) => {
   const root = consumer(t, { "a.md": "Plain.\n" });
   const current = await runQuality({ root });
   const historical = structuredClone(current);
   historical.schemaVersion = 4;
+  delete historical.engine;
   for (const r of historical.documentResults) delete r.candidate;
   const currentSchema = JSON.parse(
     readFileSync(join(repository, "schemas/result.schema.json")),
   );
   const oldSchema = structuredClone(currentSchema);
   oldSchema.properties.schemaVersion.const = 4;
+  oldSchema.required = oldSchema.required.filter((key) => key !== "engine");
+  delete oldSchema.properties.engine;
   oldSchema.properties.documentResults.items.required =
     oldSchema.properties.documentResults.items.required.filter(
       (k) => k !== "candidate",
@@ -318,7 +321,7 @@ test("true schema-4 to schema-5 comparison preserves provenance and rejects logi
   };
   const report = compareCheckReports(args);
   assert.equal(report.incumbent.reportSchemaVersion, 4);
-  assert.equal(report.candidate.reportSchemaVersion, 5);
+  assert.equal(report.candidate.reportSchemaVersion, 6);
   assert.equal(
     report.incumbent.effectiveConfigurationSha256,
     current.effectiveConfigurationSha256,
@@ -336,19 +339,14 @@ test("true schema-4 to schema-5 comparison preserves provenance and rejects logi
 });
 test("version projection preserves dependency resolution and validates all inputs before writing", (t) => {
   const root = consumer(t);
-  for (const path of [
-    ".json-quality.json",
-    "packages/linux-x64/package.json",
-    "packages/win32-x64/package.json",
-    ...releaseDocumentationInputs,
-  ]) {
+  for (const path of [".json-quality.json", ...releaseDocumentationInputs]) {
     mkdirSync(join(root, path, ".."), { recursive: true });
     cpSync(join(repository, path), join(root, path));
   }
   const comparisonPath = join(root, "docs/release-versions.json");
-  writeFileSync(comparisonPath, JSON.stringify({ previousVersion: "3.0.2" }));
+  writeFileSync(comparisonPath, JSON.stringify({ previousVersion: "4.0.0" }));
   const metadata = JSON.parse(readFileSync(join(root, "package.json")));
-  metadata.version = "3.1.0";
+  metadata.version = "4.1.0";
   metadata.repository.url =
     "git+https://github.com/example/markdown-sample.git";
   const jsonQualityPackage = "@hadden-industries/json-quality";
@@ -376,10 +374,10 @@ test("version projection preserves dependency resolution and validates all input
   checkPackageVersions(root);
   const readmePath = join(root, "README.md");
   const readmeBytes = readFileSync(readmePath);
-  assert.match(readmeBytes.toString(), /^## What changed in 3\.1\.0$/mu);
-  assert.ok(readmeBytes.includes("markdown-quality@3.1.0"));
-  assert.ok(readmeBytes.includes("#from-302-to-310"));
-  const sourceUrl = "https://github.com/example/markdown-sample/blob/v3.1.0";
+  assert.match(readmeBytes.toString(), /^## What changed in 4\.1\.0$/mu);
+  assert.ok(readmeBytes.includes("markdown-quality@4.1.0"));
+  assert.ok(readmeBytes.includes("#from-400-to-410"));
+  const sourceUrl = "https://github.com/example/markdown-sample/blob/v4.1.0";
   for (const [path, document] of [
     ["README.md", readmeBytes.toString("utf8")],
     ["CONTRIBUTING.md", readFileSync(join(root, "CONTRIBUTING.md"), "utf8")],
@@ -393,7 +391,7 @@ test("version projection preserves dependency resolution and validates all input
     );
     assert.ok(
       document.includes(
-        `[runtime policy for 3.1.0](${sourceUrl}/assets/node-support.json)`,
+        `[runtime policy for 4.1.0](${sourceUrl}/assets/node-support.json)`,
       ),
       `${path} must link readers of the release to its tagged Node policy`,
     );
@@ -405,7 +403,7 @@ test("version projection preserves dependency resolution and validates all input
   assert.ok(jsonGuide.includes("resolves JSON Quality to 2.1.0"));
   assert.ok(jsonGuide.includes("declares Node.js `>=24.1.0`"));
   const notice = readFileSync(join(root, "docs/katex-advisory.md"), "utf8");
-  assert.ok(notice.includes("Markdown Quality 3.1.0"));
+  assert.ok(notice.includes("Markdown Quality 4.1.0"));
   assert.ok(notice.includes("`katex@0.16.48`"));
   assert.ok(notice.includes(`${sourceUrl}/test/packaging.test.js`));
   assert.ok(
@@ -414,11 +412,11 @@ test("version projection preserves dependency resolution and validates all input
     ),
   );
 
-  writeFileSync(comparisonPath, JSON.stringify({ previousVersion: "3.0.3" }));
+  writeFileSync(comparisonPath, JSON.stringify({ previousVersion: "4.0.1" }));
   syncPackageVersions(root);
   checkPackageVersions(root);
   const updatedReadme = readFileSync(readmePath);
-  assert.ok(updatedReadme.includes("#from-303-to-310"));
+  assert.ok(updatedReadme.includes("#from-401-to-410"));
   assert.ok(
     readFileSync(join(root, "docs/support-and-release.md"), "utf8").includes(
       "## Version 3.0.2",
@@ -429,7 +427,7 @@ test("version projection preserves dependency resolution and validates all input
     readmePath,
     updatedReadme
       .toString()
-      .replace("markdown-quality@3.1.0", "markdown-quality@0.0.0"),
+      .replace("markdown-quality@4.1.0", "markdown-quality@0.0.0"),
   );
   assert.throws(
     () => checkPackageVersions(root),
@@ -441,7 +439,7 @@ test("version projection preserves dependency resolution and validates all input
   const templatePath = join(root, "docs/release-templates/README.md.in");
   const templateBytes = readFileSync(templatePath);
   const unchangedLock = readFileSync(join(root, "package-lock.json"));
-  metadata.version = "3.1.1";
+  metadata.version = "4.1.1";
   writeFileSync(join(root, "package.json"), JSON.stringify(metadata));
   writeFileSync(
     templatePath,
@@ -454,68 +452,83 @@ test("version projection preserves dependency resolution and validates all input
   );
   assert.deepEqual(readFileSync(readmePath), updatedReadme);
   writeFileSync(templatePath, templateBytes);
-  metadata.version = "3.1.0";
+  metadata.version = "4.1.0";
   writeFileSync(join(root, "package.json"), JSON.stringify(metadata));
   const after = JSON.parse(readFileSync(join(root, "package-lock.json")));
   for (const key of ["version"]) after[key] = before[key];
   after.packages[""].version = before.packages[""].version;
-  for (const platform of ["linux-x64", "win32-x64"])
-    after.packages[`packages/${platform}`].version =
-      before.packages[`packages/${platform}`].version;
   assert.deepEqual(after, before);
-  const jsonPolicyAfter = JSON.parse(
-    readFileSync(join(root, ".json-quality.json")),
+  assert.deepEqual(
+    JSON.parse(readFileSync(join(root, ".json-quality.json"))),
+    jsonPolicyBefore,
   );
-  const packedNotices = jsonPolicyAfter.exceptions.find((rule) =>
-    rule.paths.some((path) =>
-      path.endsWith(".tgz!/package/cargo-notices.json"),
-    ),
-  );
-  assert.deepEqual(packedNotices.paths, [
+  const invalidLock = JSON.parse(readFileSync(lockPath));
+  invalidLock.packages["packages/linux-x64"] = { version: "3.0.4" };
+  writeFileSync(lockPath, JSON.stringify(invalidLock));
+  const lockedBytes = readFileSync(lockPath);
+  metadata.version = "4.2.0";
+  writeFileSync(join(root, "package.json"), JSON.stringify(metadata));
+  assert.throws(() => syncPackageVersions(root));
+  assert.deepEqual(readFileSync(lockPath), lockedBytes);
+  assert.deepEqual(readFileSync(readmePath), updatedReadme);
+});
+
+test("historical native-shaped version projection retains both companion and notice identities", (t) => {
+  const root = consumer(t);
+  for (const path of [".json-quality.json", ...releaseDocumentationInputs]) {
+    mkdirSync(join(root, path, ".."), { recursive: true });
+    cpSync(join(repository, path), join(root, path));
+  }
+  const packagePath = join(root, "package.json");
+  const metadata = JSON.parse(readFileSync(packagePath));
+  metadata.version = "3.1.0";
+  metadata.optionalDependencies = {};
+  const lockPath = join(root, "package-lock.json");
+  const lock = JSON.parse(readFileSync(lockPath));
+  for (const platform of ["linux-x64", "win32-x64"]) {
+    const directory = `packages/${platform}`;
+    const name = `${metadata.name}-${platform}`;
+    metadata.optionalDependencies[name] = `file:${directory}`;
+    mkdirSync(join(root, directory), { recursive: true });
+    writeFileSync(
+      join(root, directory, "package.json"),
+      JSON.stringify({
+        name,
+        version: "3.0.4",
+        os: [platform.split("-")[0]],
+        cpu: ["x64"],
+      }),
+    );
+    lock.packages[directory] = { name, version: "3.0.4" };
+    lock.packages[`node_modules/${name}`] = { resolved: directory, link: true };
+  }
+  lock.packages[""].optionalDependencies = { ...metadata.optionalDependencies };
+  writeFileSync(packagePath, JSON.stringify(metadata));
+  writeFileSync(lockPath, JSON.stringify(lock));
+  const policyPath = join(root, ".json-quality.json");
+  const policy = JSON.parse(readFileSync(policyPath));
+  const attribution = {
+    pointer: "/licenses/25/used_by/0/crate/authors/1",
+    sha256: "f7a46979f4c152096032b17774ded243fdb9cfe324a381e8a8a4a2a8e32a2cc5",
+    byteLength: "35",
+  };
+  policy.exceptions.push({
+    paths: [
+      "dist/json-qualification/hadden-industries-markdown-quality-linux-x64-3.0.4.tgz!/package/cargo-notices.json",
+    ],
+    nfcExemptStringValues: [attribution],
+  });
+  writeFileSync(policyPath, JSON.stringify(policy));
+  syncPackageVersions(root);
+  checkPackageVersions(root);
+  const after = JSON.parse(readFileSync(lockPath));
+  for (const platform of ["linux-x64", "win32-x64"])
+    assert.equal(after.packages[`packages/${platform}`].version, "3.1.0");
+  const projected = JSON.parse(readFileSync(policyPath)).exceptions.at(-1);
+  assert.deepEqual(projected.nfcExemptStringValues, [attribution]);
+  assert.deepEqual(projected.paths, [
     "dist/json-qualification/hadden-industries-markdown-quality-linux-x64-3.1.0.tgz!/package/cargo-notices.json",
   ]);
-  const originalPackedNotices = jsonPolicyBefore.exceptions.find((rule) =>
-    rule.paths.some((path) =>
-      path.endsWith(".tgz!/package/cargo-notices.json"),
-    ),
-  );
-  packedNotices.paths = originalPackedNotices.paths;
-  assert.deepEqual(
-    jsonPolicyAfter,
-    jsonPolicyBefore,
-    "Only the archive version changes; attribution identity stays pinned",
-  );
-  const policyPath = join(root, ".json-quality.json"),
-    policyBytes = readFileSync(policyPath),
-    lockedBytes = readFileSync(join(root, "package-lock.json")),
-    linuxBytes = readFileSync(join(root, "packages/linux-x64/package.json"));
-  const invalidPolicy = JSON.parse(policyBytes);
-  invalidPolicy.exceptions = invalidPolicy.exceptions.filter(
-    (rule) =>
-      !rule.paths.some((path) =>
-        path.endsWith(".tgz!/package/cargo-notices.json"),
-      ),
-  );
-  writeFileSync(policyPath, JSON.stringify(invalidPolicy));
-  metadata.version = "3.2.0";
-  writeFileSync(join(root, "package.json"), JSON.stringify(metadata));
-  assert.throws(
-    () => syncPackageVersions(root),
-    /One packed attribution exception/u,
-  );
-  assert.deepEqual(readFileSync(join(root, "package-lock.json")), lockedBytes);
-  assert.deepEqual(
-    readFileSync(join(root, "packages/linux-x64/package.json")),
-    linuxBytes,
-  );
-  writeFileSync(policyPath, policyBytes);
-  writeFileSync(join(root, "packages/win32-x64/package.json"), "invalid");
-  const linux = readFileSync(join(root, "packages/linux-x64/package.json"));
-  assert.throws(() => syncPackageVersions(root));
-  assert.deepEqual(
-    readFileSync(join(root, "packages/linux-x64/package.json")),
-    linux,
-  );
 });
 
 function streamCli(root, args, action) {

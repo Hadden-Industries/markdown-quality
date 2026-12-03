@@ -12,24 +12,29 @@ import {
 } from "../src/quality.js";
 import { consumer } from "./helpers.js";
 import { packageQualificationEvidence } from "../src/qualification-evidence.js";
+import { snapperEngineIdentity } from "../src/snapper-tool.js";
 
 import {
   git,
   python,
   pythonVersion as version,
   freezeFixture,
+  coreQualificationFixture,
 } from "./qualification-host.js";
 const freeze = (root) => freezeFixture(root, "fixture");
 
 test("bundled Windows/Linux observer runs real full trusted staging and detects blockers", (t) => {
   const trustedRoot = consumer(t, {
+    ".gitignore": "node_modules/\n",
     ".node-version": process.versions.node,
     ".python-version": version,
   });
+  const capability = coreQualificationFixture(trustedRoot);
   writeFileSync(
     join(trustedRoot, ".markdown-quality-execution.json"),
     JSON.stringify({
-      schemaVersion: 2,
+      schemaVersion: 3,
+      ...capability,
       requiredConsecutiveSamples: 2,
       executionTimeoutMs: 30000,
       sampleTimeoutMs: 60000,
@@ -57,14 +62,24 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
     purpose: "qualification",
   });
   const scratch = consumer(t);
+  const source = JSON.parse(
+    readFileSync(
+      join(
+        trustedRoot,
+        "fixture-toolchain/node_modules/core-source/assets/source-identity.json",
+      ),
+    ),
+  );
   const request = {
+    schemaVersion: 3,
+    engine: snapperEngineIdentity,
     candidateRoot,
     trustedRoot,
     candidateCommitId,
     trustedCommitId,
     gitExecutablePath: git,
     profile,
-    producer: { sourceCommitId: "a".repeat(40) },
+    producer: { ...capability.trustedProducer, source },
   };
   for (const [name, mutation] of [
     ["passing", false],
@@ -116,11 +131,15 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
     assert.equal(
       report.passed,
       !mutation,
-      execution.stderr + JSON.stringify(report),
+      execution.stderr +
+        readFileSync(join(output, "sample-1", "stderr.txt"), "utf8") +
+        (report.failure ?? ""),
     );
     if (!mutation) {
       assert.equal(execution.status, 0);
-      assert.equal(report.schemaVersion, 2);
+      assert.equal(report.schemaVersion, 3);
+      assert.deepEqual(report.engine, snapperEngineIdentity);
+      assert.deepEqual(report.producer, request.producer);
       assert.equal(report.samples.length, 2);
       assert.equal(
         report.maxObservedCheckDurationMs,
@@ -133,7 +152,10 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
         assert.equal(sample.activeDescendants, 0);
         assert.ok(sample.peakObservedMemoryBytes > 0);
         assert.deepEqual(receipt.result.selection.files, ["README.md"]);
-        assert.equal(receipt.schemaVersion, 2);
+        assert.equal(receipt.schemaVersion, 3);
+        assert.deepEqual(receipt.engine, snapperEngineIdentity);
+        assert.deepEqual(receipt.result.engine, snapperEngineIdentity);
+        assert.deepEqual(receipt.producer, request.producer);
         assert.equal(receipt.candidate.commitId, candidateCommitId);
         assert.equal(receipt.trusted.commitId, trustedCommitId);
         assert.equal(receipt.result.operationStatus, "completed");
@@ -187,10 +209,38 @@ test("public qualifier rejects overlapping trusted/candidate/output roots before
   );
 });
 
-test("Linux observer retains failed qualification while waiting for descendant cleanup", () => {
+function cleanupObservationRequest(cleanupTimeoutMs) {
+  const engine = snapperEngineIdentity;
+  return {
+    schemaVersion: 3,
+    engine,
+    producer: { engine },
+    profile: {
+      schemaVersion: 3,
+      engine,
+      trustedProducer: { engine },
+      requiredConsecutiveSamples: 1,
+      sampleTimeoutMs: 15000,
+      maxObservedMemoryBytes: 536870912,
+      maxNodeOldGenerationMiB: 256,
+      maxOutputBytes: 8388608,
+      executionTimeoutMs: 10000,
+      cleanupTimeoutMs,
+      resourceLimitMode: "configured",
+      profileSha256: "a".repeat(64),
+    },
+  };
+}
+
+test("simulated process-group observation retains failed qualification while waiting for descendant cleanup", () => {
   const result = spawnSync(
     python,
-    ["-I", "-B", "test/qualification-observer.py"],
+    [
+      "-I",
+      "-B",
+      "test/qualification-observer.py",
+      JSON.stringify(cleanupObservationRequest(5000)),
+    ],
     { timeout: 30000, encoding: "utf8", windowsHide: true },
   );
   assert.equal(result.status, 0, result.stdout + result.stderr);
@@ -201,22 +251,7 @@ test("observer refuses delayed descendants and retains attributable cleanup fail
   const output = join(scratch, "observation");
   mkdirSync(output);
   const requestPath = join(output, "request.json");
-  writeFileSync(
-    requestPath,
-    JSON.stringify({
-      profile: {
-        requiredConsecutiveSamples: 1,
-        sampleTimeoutMs: 15000,
-        maxObservedMemoryBytes: 536870912,
-        maxNodeOldGenerationMiB: 256,
-        maxOutputBytes: 8388608,
-        executionTimeoutMs: 10000,
-        cleanupTimeoutMs: null,
-        resourceLimitMode: "configured",
-        profileSha256: "a".repeat(64),
-      },
-    }),
-  );
+  writeFileSync(requestPath, JSON.stringify(cleanupObservationRequest(null)));
   const script = join(scratch, "delayed.mjs");
   // Windows libuv normally kills its non-detached children with the parent;
   // detachment proves the outer native Job still observes the delayed process.
@@ -238,6 +273,8 @@ test("observer refuses delayed descendants and retains attributable cleanup fail
     { timeout: 30000, encoding: "utf8", windowsHide: true },
   );
   const report = JSON.parse(readFileSync(join(output, "window.json"), "utf8"));
+  assert.equal(report.schemaVersion, 3);
+  assert.deepEqual(report.engine, snapperEngineIdentity);
   assert.notEqual(execution.status, 0);
   assert.equal(report.passed, false);
   assert.match(

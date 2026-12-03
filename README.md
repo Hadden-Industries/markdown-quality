@@ -11,7 +11,7 @@ A repository can start with the defaults and no configuration file.
 From the repository root, install the exact release version and run a check.
 
 ```sh
-npm install --save-dev --save-exact @hadden-industries/markdown-quality@3.0.4
+npm install --save-dev --save-exact @hadden-industries/markdown-quality@4.0.0
 npm exec -- markdown-quality check --root .
 ```
 
@@ -24,7 +24,7 @@ Run it through [npm exec](https://docs.npmjs.com/cli/v11/commands/npm-exec/), an
 Without `--root`, the root is the nearest Git checkout verified with host Git, else the nearest package root, else the current directory.
 The optional `.markdown-quality.json` is looked up only at that root.
 
-## What changed in 3.0.4
+## What changed in 4.0.0
 
 ESLint and ESLint Markdown install as ordinary npm dependencies.
 A patched Picomatch addresses the denial of service advisory in the glob matcher used for file selection.
@@ -32,7 +32,7 @@ A patched Picomatch addresses the denial of service advisory in the glob matcher
 If `npm audit` reports KaTeX, the advisory notice explains how Markdown Quality uses the dependency.
 [Read the KaTeX audit notice](docs/katex-advisory.md)
 
-[Upgrade from 3.0.3](docs/migration-guide.md#from-303-to-304) · [Read the 3.0.4 release notes](docs/support-and-release.md#version-304)
+[Upgrade from 3.0.4](docs/migration-guide.md#from-304-to-400) · [Read the 4.0.0 release notes](docs/support-and-release.md#version-400)
 
 ## Why use it
 
@@ -54,8 +54,8 @@ If `npm audit` reports KaTeX, the advisory notice explains how Markdown Quality 
 ## Runtime support
 
 The CLI and SDK run in Node.js for local development, builds and CI.
-They require filesystem access and platform-native executables; see the [supported runtimes and platforms](docs/support-and-release.md).
-Frontend projects can install the package as a development dependency and run it in their Node.js tooling.
+The package uses filesystem access and a locally verified Snapper WebAssembly module.
+[Supported runtimes and platforms](docs/support-and-release.md) Frontend projects can install the package as a development dependency and run it in their Node.js tooling.
 
 Browser execution is not supported: conditional exports reject the SDK root in browser builds and environments without the `node` condition.
 The published JSON schemas remain available independently of the SDK.
@@ -168,15 +168,14 @@ Unlimited mode cannot remove Node, V8, operating-system or hosting-provider limi
 
 Reference builds from a source checkout use the Node version in `.node-version`, generated from the [checkout runtime policy](assets/node-support.json).
 That policy also owns the exact CI/producer npm and the separate consumer-qualification npm.
-The [runtime policy for 3.0.4](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/assets/node-support.json) records the release's pins.
-Use an existing stable Python interpreter at least as new as [.python-version](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/.python-version) for asset preparation.
-Contributor installs enforce a local npm minimum, as described in [the runtime guide](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/node-runtime-compatibility.md#contributor-and-consumer-npm).
+The [runtime policy for 4.0.0](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/assets/node-support.json) records the release's pins.
+Use an existing stable Python interpreter at least as new as [.python-version](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/.python-version) for asset preparation.
+Contributor installs enforce a local npm minimum, as described in [the runtime guide](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/node-runtime-compatibility.md#contributor-and-consumer-npm).
 Ordinary checks and logical-document operations need no Python interpreter.
 Trusted candidate qualification additionally needs the Python version declared in its accepted execution profile.
 
 ```sh
 npm ci --ignore-scripts
-python scripts/prepare-native.py --archives /path/to/verified/archives
 npm test
 npm run format
 npm run check:markdown
@@ -184,7 +183,8 @@ npm run check:full
 node scripts/pack.js /path/to/output
 ```
 
-The builder accepts the frozen `snapper-windows.zip` and `snapper-linux.tar.xz` archives and verifies archive and executable hashes before copying fixed regular members.
-Product operations never acquire executables.
+Prepare the release formatter with the [controlled WASM producer](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/plans/2026-12-03-snapper-wasm-migration-implementation-plan.md#d2--build-trust-and-distribution-rights).
+Set the process-local `MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY` to the verified producer output before running the pack command.
+Ordinary checks use the shipped module offline.
 This repository dogfoods its current source: `format:markdown` performs guarded formatting and `check:markdown` checks the authored scope with Git inventory reconciliation.
 Published 1.x archives are immutable and keep their previous behavior.

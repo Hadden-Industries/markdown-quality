@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { readFileSync, lstatSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import Ajv from "ajv";
 import { readBoundedFile } from "./consumer-root.js";
 import { directoryIdentity } from "./private-directory.js";
 import { admitKeys, decode, digest, fail } from "./contracts.js";
+import { snapperEngineIdentity } from "./snapper-tool.js";
 import {
   bootstrapCeiling,
   executionLimitKeys,
   qualificationLimitKeys,
+  rejectRetiredAnalyzerLimits,
   resolveResourcePolicy,
 } from "./resource-controls.js";
 
@@ -22,7 +25,7 @@ const validate = new Ajv({ strict: true, allErrors: true }).compile(
   executionProfileSchema,
 );
 export const defaultExecutionProfilePath = ".markdown-quality-execution.json";
-export const executionProfileSchemaVersion = 2;
+export const executionProfileSchemaVersion = 3;
 
 /** Removed schema-1 spellings fail explicitly instead of silently restoring a default. */
 const removedProfileKeys = Object.freeze({
@@ -47,19 +50,40 @@ function admitProfileValue(value) {
         "INVALID_PROFILE",
         `Execution profile key ${old} was removed; use ${replacement}.`,
       );
+  rejectRetiredAnalyzerLimits(value.analyzerLimits, "INVALID_PROFILE");
+  if (Object.hasOwn(value.toolchain ?? {}, "nativeArchives"))
+    fail(
+      "INVALID_PROFILE",
+      "Use a core-only toolchain and trustedProducer for WASM qualification.",
+    );
   if (
     value.schemaVersion !== undefined &&
     value.schemaVersion !== executionProfileSchemaVersion
   )
     fail(
       "UNSUPPORTED_PROFILE_VERSION",
-      "Execution profiles use schemaVersion 2; migrate schema-1 keys to their renamed fields.",
+      "Execution profiles use schemaVersion 3. Migrate legacy archive identities to trustedProducer.",
     );
   if (!validate(value))
     fail(
       "INVALID_PROFILE",
-      "Execution profile does not match schema version 2: " +
+      "Execution profile does not match schema version 3: " +
         JSON.stringify(validate.errors),
+    );
+  const declared = value.engine;
+  const trusted = value.trustedProducer?.engine;
+  if (declared && trusted && !isDeepStrictEqual(declared, trusted))
+    fail(
+      "INVALID_PROFILE",
+      "The execution engine differs from the trusted producer.",
+    );
+  if (
+    (declared || trusted) &&
+    !isDeepStrictEqual(declared ?? trusted, snapperEngineIdentity)
+  )
+    fail(
+      "INVALID_PROFILE",
+      "The execution engine differs from the installed formatter.",
     );
   return value;
 }
@@ -228,11 +252,13 @@ export function readExecutionProfile(options) {
     if (
       loaded.origin.kind !== "file" ||
       !Number.isSafeInteger(value.requiredConsecutiveSamples) ||
-      !value.runtimes
+      !value.runtimes ||
+      !value.toolchain ||
+      !value.trustedProducer
     )
       fail(
         "INVALID_PROFILE",
-        "Qualification requires a trusted profile file with requiredConsecutiveSamples and runtimes.",
+        "Qualification requires a trusted profile file with requiredConsecutiveSamples, runtimes, toolchain and trustedProducer.",
       );
     for (const key of qualificationLimitKeys)
       if (policy.origins[key] === "undeclared")
@@ -266,12 +292,14 @@ export function readExecutionProfile(options) {
   );
   return {
     schemaVersion: executionProfileSchemaVersion,
+    engine: snapperEngineIdentity,
     resourceLimitMode: policy.resourceLimitMode,
     requiredConsecutiveSamples: value.requiredConsecutiveSamples ?? null,
     ...limits,
     analyzerLimits: policy.analyzerLimits,
     resourceOrigins: policy.origins,
     toolchain: value.toolchain ?? null,
+    trustedProducer: value.trustedProducer ?? null,
     runtimes: versions,
     declarations,
     profileOrigin: loaded.origin.kind,

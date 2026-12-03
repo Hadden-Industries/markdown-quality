@@ -262,7 +262,7 @@ test("runtime inventory retains source behavior and unknown tests while avoiding
   const runtime = testFiles(true);
   for (const path of [
     "test/contracts.test.js",
-    "test/native-staging.test.js",
+    "test/private-directory.test.js",
     "test/resource-limits.test.js",
     "test/qualification.test.js",
   ])

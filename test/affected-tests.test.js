@@ -106,7 +106,7 @@ test("cleanup rejects reused harness identities and attempts every child after o
   assert.deepEqual(killed, [12, 11, 10]);
 });
 
-test("repository generated formatting consumers include modules and their imported leaves", async () => {
+test("repository formatting consumers include modules and their imported leaves", async () => {
   const graph = captureGraph(repositoryRoot);
   const policy = JSON.parse(
     readFileSync(join(repositoryRoot, ".test-impact.json")),
@@ -114,10 +114,10 @@ test("repository generated formatting consumers include modules and their import
   const tests = graph.modules
     .map((module) => module.source)
     .filter((path) => /^test\/[^/]+\.test\.js$/u.test(path));
-  // These known generated imports were independently inventoried in formatting.test.js.
+  // The formatting suite directly imports these modules or their callers.
   for (const seed of [
     "src/formatting.js",
-    "src/native-tool.js",
+    "src/sentence-checks.js",
     "src/contracts.js",
     "src/analysis.js",
   ]) {

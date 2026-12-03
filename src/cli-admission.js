@@ -44,7 +44,6 @@ export const qualificationFlags = [
   "trusted-commit-id",
   "producer-commit-id",
   "core-archive-sha256",
-  "native-archive-sha256",
   "workflow-commit-id",
   "git-executable-path",
   "python-executable-path",
@@ -198,6 +197,17 @@ export function admitCli(args, qualification = false) {
   }))
     if (prefix.some((token) => token === old || token.startsWith(old + "=")))
       bad(`${old} was removed; use ${replacement}.`);
+  if (
+    qualification &&
+    prefix.some(
+      (token) =>
+        token === "--native-archive-sha256" ||
+        token.startsWith("--native-archive-sha256="),
+    )
+  )
+    bad(
+      "--native-archive-sha256 was removed. Use the core archive and its trusted WASM engine profile.",
+    );
   const parsed = parseArgs({
     args: qualification ? args : args.slice(1),
     allowPositionals: true,

@@ -60,9 +60,9 @@ export function createPrivateDirectory(path, budgets) {
 
 function restrictWindowsAccess(path, budgets) {
   const deadline =
-    budgets.nativeStagingAccessTimeoutMs === null
+    budgets.privateDirectoryAccessTimeoutMs === null
       ? Infinity
-      : performance.now() + budgets.nativeStagingAccessTimeoutMs;
+      : performance.now() + budgets.privateDirectoryAccessTimeoutMs;
   const systemRoot = process.env.SystemRoot ?? process.env.WINDIR;
   if (!systemRoot || !isAbsolute(systemRoot))
     throw Error("No system directory.");
@@ -72,7 +72,7 @@ function restrictWindowsAccess(path, budgets) {
     env: { SystemRoot: systemRoot, WINDIR: systemRoot },
     shell: false,
     windowsHide: true,
-    maxBuffer: budgets.maxNativeStagingCommandOutputBytes ?? Infinity,
+    maxBuffer: budgets.maxPrivateDirectoryCommandOutputBytes ?? Infinity,
   };
   function run(command, args) {
     const remaining =

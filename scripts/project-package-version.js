@@ -9,6 +9,7 @@ import {
   releaseVersionPattern,
 } from "./release-documentation.js";
 import { corePackage, nativeReleasePackages } from "./release-identity.js";
+import { releaseContract } from "./release-coordinates.js";
 const repository = fileURLToPath(new URL("../", import.meta.url));
 
 /** Compute the complete version-only projection before any writes. */
@@ -30,9 +31,20 @@ export function packageVersionProjection(root = repository) {
   assert.equal(lock.lockfileVersion, 3);
   assert.equal(lock.packages[""].name, core.name);
   const projection = new Map();
+  const contract = releaseContract(core.version);
   lock.version = lock.packages[""].version = core.version;
   for (const [platform, packageName] of Object.entries(nativeReleasePackages)) {
     const directory = `packages/${platform}`;
+    if (contract.kind === "core-only") {
+      assert.equal(core.optionalDependencies?.[packageName], undefined);
+      assert.equal(
+        lock.packages[""].optionalDependencies?.[packageName],
+        undefined,
+      );
+      assert.equal(lock.packages[`node_modules/${packageName}`], undefined);
+      assert.equal(lock.packages[directory], undefined);
+      continue;
+    }
     const path = `${directory}/package.json`,
       companion = read(path);
     assert.equal(companion.name, packageName);
@@ -67,15 +79,21 @@ export function packageVersionProjection(root = repository) {
         ),
       ),
   );
-  assert.equal(
-    packedNotices.length,
-    1,
-    "One packed attribution exception is required",
-  );
-  assert.equal(packedNotices[0].paths.length, 1);
-  packedNotices[0].paths = [
-    `dist/json-qualification/hadden-industries-markdown-quality-linux-x64-${core.version}.tgz!/package/cargo-notices.json`,
-  ];
+  if (contract.kind === "native") {
+    assert.equal(
+      packedNotices.length,
+      1,
+      "One packed attribution exception is required",
+    );
+    assert.equal(packedNotices[0].paths.length, 1);
+    packedNotices[0].paths = [
+      `dist/json-qualification/hadden-industries-markdown-quality-linux-x64-${core.version}.tgz!/package/cargo-notices.json`,
+    ];
+  } else {
+    jsonPolicy.exceptions = jsonPolicy.exceptions.filter(
+      (rule) => !packedNotices.includes(rule),
+    );
+  }
   projection.set(".json-quality.json", jsonPolicy);
   for (const [path, text] of releaseDocumentationProjection(
     core.version,

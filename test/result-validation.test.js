@@ -11,7 +11,10 @@ import {
   validateQualityResult,
 } from "../src/quality.js";
 import { admitCheckEvidence } from "../src/result-validation.js";
-import { createInitialQualityResult } from "../src/result-construction.js";
+import {
+  createInitialQualityResult,
+  resultSchemaVersion,
+} from "../src/result-construction.js";
 import { consumer } from "./helpers.js";
 
 test("completed results require policy and resource evidence in the exported schema and SDK", async (t) => {
@@ -52,7 +55,11 @@ test("completed results require policy and resource evidence in the exported sch
   assert.equal(failed.configuration, null);
   assert.equal(validate(failed), true, JSON.stringify(validate.errors));
   assert.equal(validateQualityResult(failed), failed);
-  assert.equal(schema.$id, "urn:hadden-industries:markdown-quality:result:5");
+  assert.equal(
+    schema.$id,
+    "urn:hadden-industries:markdown-quality:result:" + resultSchemaVersion,
+  );
+  assert.equal(schema.properties.schemaVersion.const, resultSchemaVersion);
 });
 
 test("large reconciled reports retain exact scope and reject late contradictions", async (t) => {
@@ -237,7 +244,7 @@ test("successful repair results are never admitted as check evidence", async (t)
   assert.equal(admitCheckEvidence(await runQuality({ root })).exitCode, 0);
 });
 
-test("reported tools match independent installed package and native manifest metadata", async (t) => {
+test("reported tools match installed package and Snapper manifest metadata", async (t) => {
   const root = consumer(t);
   const result = await runQuality({ root, files: [] });
   const require = createRequire(import.meta.url);

@@ -6,6 +6,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import Ajv from "ajv";
 import { defaultAnalyzerLimits } from "../src/analyzer-limits.js";
+import { configurationSchemaVersion } from "../src/preset.js";
+import { resultSchemaVersion } from "../src/result-construction.js";
+import { executionProfileSchemaVersion } from "../src/execution-profile.js";
 import {
   checkGeneratedSchemas,
   schemaProjections,
@@ -20,8 +23,8 @@ const expectedLimits = {
   maxPathsPerSelectionStage: 10000,
   maxEnumeratedEntries: 100000,
   maxConfigurationBytes: 262144,
-  nativeInvocationTimeoutMs: 15000,
-  maxNativeOutputBytes: 8388608,
+  sentenceFormatterTimeoutMs: 15000,
+  maxSentenceFormatterOutputBytes: 8388608,
   maxTotalDiagnostics: 10000,
   maxDocumentDiagnostics: 1000,
   maxDiagnosticJsonBytes: 4194304,
@@ -29,17 +32,16 @@ const expectedLimits = {
   documentAnalysisTimeoutMs: 30000,
   maxWorkerOldGenerationMiB: 128,
   workerStackMiB: 4,
-  nativeStagingAccessTimeoutMs: 1000,
-  maxNativeStagingCommandOutputBytes: 65536,
+  privateDirectoryAccessTimeoutMs: 1000,
+  maxPrivateDirectoryCommandOutputBytes: 65536,
   maxPatternsPerList: 100,
   maxPatternCodePoints: 512,
   maxRuleOverrideCount: 60,
   maxReadDependencyDocuments: 10000,
   maxLinkDiagnosticCodePoints: 200,
   maxPathDiagnosticCodePoints: 300,
-  nativeThreads: 1,
 };
-// Independently maintained execution ceiling names accepted by profile schema 2.
+// Independently maintained execution ceiling names accepted by execution profiles.
 const expectedExecutionCeilings = [
   "executionTimeoutMs",
   "maxOutputBytes",
@@ -152,7 +154,12 @@ test("standalone shipped schemas preserve nullable analyzer and execution ceilin
   assert.equal(execution({ unknownCeiling: 1 }), false);
   assert.equal(config({ limits: false }), false);
   assert.equal(config({ schemaVersion: 2 }), false);
-  assert.equal(config({ schemaVersion: 3 }), true);
+  assert.equal(config({ schemaVersion: 3 }), false);
+  assert.equal(config({ schemaVersion: 4 }), true);
+  assert.equal(config({ analyzerLimits: { nativeThreads: null } }), false);
+  assert.equal(profileLimits({ nativeThreads: null }), false);
+  assert.equal(schemas.result.properties.schemaVersion.const, 6);
+  assert.ok(schemas.result.required.includes("engine"));
   assert.equal(execution({ schemaVersion: 1 }), false);
 });
 
@@ -214,9 +221,9 @@ test("the current compatibility guide describes the actual exported schema versi
     "utf8",
   );
   for (const [name, version] of [
-    ["Configuration", 3],
-    ["Result", 5],
-    ["Execution", 2],
+    ["Configuration", configurationSchemaVersion],
+    ["Result", resultSchemaVersion],
+    ["Execution", executionProfileSchemaVersion],
   ])
     assert.match(
       guide,

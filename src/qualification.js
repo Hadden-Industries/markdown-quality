@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { spawn, execFileSync } from "node:child_process";
 import {
   readFileSync,
@@ -31,8 +32,14 @@ import {
   digest,
   exceeds,
   metadata,
+  packageRoot,
 } from "./contracts.js";
-import { resolveTool } from "./native-tool.js";
+import {
+  manifest,
+  resolveSnapperTool,
+  snapperEngineIdentity,
+} from "./snapper-tool.js";
+import { verifySnapperAssets } from "./snapper-assets.js";
 import { admitCheckEvidence } from "./result-validation.js";
 import { inspectCandidateData } from "./candidate-staging.js";
 
@@ -282,23 +289,38 @@ export async function qualifyGitMarkdown(options, internal = {}) {
       "RUNTIME_MISMATCH",
       "Installed Python differs from the trusted runtime declaration.",
     );
+  const expected = profile.trustedProducer;
   if (
     !producer ||
-    !/^[a-f0-9]{40}$/u.test(producer.sourceCommitId ?? "") ||
-    !/^[a-f0-9]{64}$/u.test(producer.coreArchiveSha256 ?? "") ||
-    !/^[a-f0-9]{64}$/u.test(producer.nativeArchiveSha256 ?? "")
+    !isDeepStrictEqual(Object.keys(producer).sort(), [
+      "coreArchiveSha256",
+      "sourceCommitId",
+    ]) ||
+    producer.sourceCommitId !== expected.sourceCommitId ||
+    producer.coreArchiveSha256 !== expected.coreArchiveSha256 ||
+    metadata.version !== expected.packageVersion ||
+    !isDeepStrictEqual(snapperEngineIdentity, expected.engine)
   )
     fail(
       "PRODUCER_IDENTITY",
-      "Qualification requires the locked source/core/native archive tuple.",
+      "Qualification requires the trusted source, core archive and WASM engine tuple.",
     );
-  const sourceIdentityPath = new URL(
-    "../assets/source-identity.json",
-    import.meta.url,
-  );
+  const installedRoot = resolve(fileURLToPath(packageRoot));
+  const installedAsset = (path) =>
+    readBoundedFile(
+      installedRoot,
+      path,
+      profile.maxRuntimeProbeOutputBytes,
+      "PRODUCER_IDENTITY",
+      "Packaged capability metadata exceeds its admission bound.",
+    ).bytes;
   let installed;
+  let toolManifest;
   try {
-    installed = JSON.parse(readFileSync(sourceIdentityPath, "utf8"));
+    installed = JSON.parse(
+      decode(installedAsset("assets/source-identity.json")),
+    );
+    toolManifest = installedAsset("assets/tool-manifest.json");
   } catch {
     fail(
       "PRODUCER_IDENTITY",
@@ -310,11 +332,6 @@ export async function qualifyGitMarkdown(options, internal = {}) {
       "PRODUCER_IDENTITY",
       "Installed capability does not bind the requested clean producer revision.",
     );
-  if (!profile.toolchain)
-    fail(
-      "PRODUCER_IDENTITY",
-      "Qualification profile requires a trusted locked archive graph.",
-    );
   const acquire = (name) =>
     readBoundedFile(
       trustedRoot,
@@ -324,30 +341,23 @@ export async function qualifyGitMarkdown(options, internal = {}) {
       "Trusted archive graph exceeds its admission bound.",
     ).bytes;
   const coreBytes = acquire(profile.toolchain.coreArchive);
-  const nativeBytes = acquire(
-    profile.toolchain.nativeArchives[`${process.platform}-${process.arch}`],
-  );
   const lockBytes = acquire(profile.toolchain.lockFile);
   const lock = JSON.parse(decode(lockBytes));
   const coreRecord = lock.packages?.["node_modules/" + metadata.name];
-  const nativeSpec = resolveTool();
-  const nativeManifest = JSON.parse(
-    readFileSync(
-      new URL("../assets/tool-manifest.json", import.meta.url),
-      "utf8",
-    ),
-  );
-  const nativeName = nativeManifest.platforms[nativeSpec.key].package;
-  const nativeRecord = lock.packages?.["node_modules/" + nativeName];
-  const integrity = (bytes) =>
-    "sha512-" + createHash("sha512").update(bytes).digest("base64");
+  const packageIdentity = { name: metadata.name, version: metadata.version };
+  const integrity =
+    "sha512-" + createHash("sha512").update(coreBytes).digest("base64");
   if (
-    digest(coreBytes) !== producer.coreArchiveSha256 ||
-    digest(nativeBytes) !== producer.nativeArchiveSha256 ||
-    coreRecord?.integrity !== integrity(coreBytes) ||
-    nativeRecord?.integrity !== integrity(nativeBytes) ||
+    digest(coreBytes) !== expected.coreArchiveSha256 ||
+    digest(lockBytes) !== expected.lockSha256 ||
+    integrity !== expected.coreArchiveIntegrity ||
+    coreRecord?.integrity !== integrity ||
     coreRecord?.version !== metadata.version ||
-    nativeRecord?.version !== metadata.version
+    Object.keys(lock.packages ?? {}).some((name) =>
+      /(?:^|\/)node_modules\/@hadden-industries\/markdown-quality-(?:win32-x64|linux-x64)$/u.test(
+        name,
+      ),
+    )
   )
     fail(
       "PRODUCER_IDENTITY",
@@ -359,15 +369,68 @@ export async function qualifyGitMarkdown(options, internal = {}) {
     candidateCommitId,
     profile,
   );
+  const observer = fileURLToPath(
+    new URL("../assets/qualification/observe.py", import.meta.url),
+  );
+  let packed;
+  try {
+    packed = JSON.parse(
+      decode(
+        execFileSync(
+          pythonExecutablePath,
+          [
+            "-I",
+            "-B",
+            observer,
+            "--inspect-core",
+            String(profile.maxStagedDataBytes),
+            String(profile.maxStagedEntries),
+          ],
+          {
+            input: coreBytes,
+            env: executionEnvironment(),
+            windowsHide: true,
+            timeout: profile.runtimeProbeTimeoutMs ?? 0,
+            maxBuffer: profile.maxRuntimeProbeOutputBytes ?? Infinity,
+          },
+        ),
+      ),
+    );
+  } catch {
+    fail(
+      "PRODUCER_IDENTITY",
+      "Trusted core archive does not expose a complete packaged capability.",
+    );
+  }
+  if (
+    !isDeepStrictEqual(packed.package, packageIdentity) ||
+    !isDeepStrictEqual(packed.source, installed) ||
+    packed.toolManifestSha256 !== digest(toolManifest) ||
+    !isDeepStrictEqual(JSON.parse(decode(toolManifest)), manifest) ||
+    !isDeepStrictEqual(packed.wasm, manifest.engine.wasm) ||
+    !isDeepStrictEqual(packed.glue, manifest.engine.glue)
+  )
+    fail(
+      "PRODUCER_IDENTITY",
+      "Installed capability and exact core archive contain different WASM identities.",
+    );
+  resolveSnapperTool();
+  verifySnapperAssets();
   checkoutIdentity(trustedRoot, gitExecutablePath, trustedCommitId, profile);
-  const native = resolveTool();
   const outputIdentity = createPrivateDirectory(
     outputRoot,
     profile.analyzerLimits,
   );
   const requestPath = join(outputRoot, "request.json");
+  const verifiedProducer = {
+    ...expected,
+    package: packageIdentity,
+    source: installed,
+  };
   const requestBytes = Buffer.from(
     JSON.stringify({
+      schemaVersion: 3,
+      engine: profile.engine,
       candidateRoot,
       trustedRoot,
       candidateCommitId,
@@ -376,22 +439,13 @@ export async function qualifyGitMarkdown(options, internal = {}) {
       profile,
       profilePath,
       resourceInvocation: invocation,
-      producer: {
-        ...producer,
-        package: { name: metadata.name, version: metadata.version },
-        source: installed,
-        nativeExecutableSha256: native.sha256,
-        lockSha256: digest(lockBytes),
-      },
+      producer: verifiedProducer,
       workflow,
     }) + "\n",
   );
   if (exceeds(requestBytes.length, profile.maxRequestBytes))
     fail("REQUEST_LIMIT", "Qualification request exceeds its admission bound.");
   writeQualificationFile(outputRoot, "request.json", requestBytes);
-  const observer = fileURLToPath(
-    new URL("../assets/qualification/observe.py", import.meta.url),
-  );
   const runner = fileURLToPath(
     new URL("./qualification-runner.js", import.meta.url),
   );
@@ -429,7 +483,9 @@ export async function qualifyGitMarkdown(options, internal = {}) {
     }).bytes;
   const report = JSON.parse(decode(evidence("window.json")));
   if (
-    report.schemaVersion !== 2 ||
+    report.schemaVersion !== 3 ||
+    !isDeepStrictEqual(report.engine, profile.engine) ||
+    !isDeepStrictEqual(report.producer, verifiedProducer) ||
     report.profileSha256 !== profile.profileSha256 ||
     report.passed !== (status === 0) ||
     report.requiredConsecutiveSamples !== profile.requiredConsecutiveSamples ||
@@ -454,8 +510,16 @@ export async function qualifyGitMarkdown(options, internal = {}) {
     if (digest(bytes) !== sample.receiptSha256)
       fail("INVALID_RESULT", "Sample receipt identity changed.");
     const receipt = JSON.parse(decode(bytes));
-    if (receipt.schemaVersion !== 2)
-      fail("INVALID_RESULT", "Sample receipt uses an unsupported schema.");
+    if (
+      receipt.schemaVersion !== 3 ||
+      !isDeepStrictEqual(receipt.engine, profile.engine) ||
+      !isDeepStrictEqual(receipt.producer, verifiedProducer) ||
+      !isDeepStrictEqual(receipt.result?.engine, expected.engine)
+    )
+      fail(
+        "INVALID_RESULT",
+        "Sample receipt differs from the trusted WASM producer or schema.",
+      );
     // Qualification evidence is a complete check; repair receipts never qualify.
     admitCheckEvidence(receipt.result, {
       exitCode: sample.exitCode,

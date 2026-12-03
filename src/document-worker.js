@@ -12,12 +12,55 @@ import {
   captureLiteralExclusions,
 } from "./prose-diagnostics.js";
 import {
-  runNativeChecks,
-  bindNativeCheck,
-  matchesNativeCheck,
-  nativeFileCheckEligible,
-} from "./native-checks.js";
+  checkSentences,
+  bindSentenceCheck,
+  matchesSentenceCheck,
+} from "./sentence-checks.js";
+import { createSnapperRuntime } from "./wasm-tool.js";
+import { admitSnapperTool } from "./snapper-tool.js";
+import { verifySnapperAssets } from "./snapper-assets.js";
 const { context, tool } = workerData;
+let engine, runtime, verified;
+
+async function runFormatter(operation) {
+  parentPort.postMessage({ formatterPhase: { kind: "start" } });
+  const started = performance.now();
+  try {
+    if (!runtime) {
+      runtime = await createSnapperRuntime(engine.identity, verified);
+      verified = undefined;
+    }
+    return operation(runtime);
+  } finally {
+    parentPort.postMessage({
+      formatterPhase: {
+        kind: "finish",
+        elapsedMs: performance.now() - started,
+      },
+    });
+  }
+}
+
+function createEngine() {
+  return {
+    identity: admitSnapperTool(tool),
+    format: (...args) => runFormatter((current) => current.format(...args)),
+    checkGroup: (...args) =>
+      runFormatter((current) => checkSentences(current, ...args)),
+    admitsPrecheck(text, check) {
+      if (!matchesSentenceCheck(this, text, check)) return false;
+      if (!runtime) verified ??= verifySnapperAssets();
+      return true;
+    },
+  };
+}
+
+function respond(value) {
+  parentPort.postMessage({
+    ...value,
+    retireWorker: runtime?.retireWorker === true,
+  });
+}
 const linter = createLinter(context);
 // Directory-entry observations are reused for this invocation's documents only.
 const spelling = createSpellingObserver(
@@ -61,36 +104,22 @@ function budgetObserver(elapsed) {
 }
 parentPort.on(
   "message",
-  async ({ text, file, mode, action, documents, staging, precheck }) => {
+  async ({ text, file, mode, action, documents, precheck }) => {
     let memo;
     try {
+      engine ??= createEngine();
       if (action === "precheck") {
         const elapsedMs = documents.map(() => 0),
           observer = budgetObserver(elapsedMs);
         const started = performance.now();
-        let nativeMs = 0;
-        const eligible = documents
-          .map((text, index) => ({ text, index }))
-          .filter(({ text }) =>
-            nativeFileCheckEligible(
-              text,
-              staging,
-              context.config.analyzerLimits,
-            ),
-          );
-        const reports = runNativeChecks(
-          tool,
-          eligible.map(({ text }) => text),
-          staging,
+        let snapperMs = 0;
+        const reports = await engine.checkGroup(
+          documents,
           {
-            start: (indices) =>
-              observer.start(indices.map((index) => eligible[index].index)),
-            finish: (indices, milliseconds) => {
-              nativeMs += milliseconds;
-              observer.finish(
-                indices.map((index) => eligible[index].index),
-                milliseconds,
-              );
+            start: (indices) => observer.start(indices),
+            finish(indices, milliseconds) {
+              snapperMs += milliseconds;
+              observer.finish(indices, milliseconds);
             },
           },
           context.config.analyzerLimits,
@@ -98,16 +127,12 @@ parentPort.on(
         const workerMs = performance.now() - started;
         observer.finish(
           documents.map((_, index) => index),
-          Math.max(0, workerMs - nativeMs),
+          Math.max(0, workerMs - snapperMs),
         );
-        const checks = new Array(documents.length);
-        for (const [index, report] of reports.entries())
-          checks[eligible[index].index] = bindNativeCheck(
-            tool,
-            eligible[index].text,
-            report,
-          );
-        parentPort.postMessage({
+        const checks = reports.map((report, index) =>
+          bindSentenceCheck(engine, documents[index], report),
+        );
+        respond({
           checks,
           elapsedMs,
           workerMs,
@@ -127,13 +152,12 @@ parentPort.on(
             "Invalid analysis deadline.",
           );
         const observer = budgetObserver(elapsed);
-        const diagnostics = checkProseGroup(
-          tool,
+        const diagnostics = await checkProseGroup(
+          engine,
           documents.map((document) => document.output),
-          staging,
           observer,
           documents.map((document) =>
-            matchesNativeCheck(tool, document.output, document.precheck)
+            engine.admitsPrecheck(document.output, document.precheck)
               ? document.precheck.report
               : undefined,
           ),
@@ -141,7 +165,7 @@ parentPort.on(
           context.config.analyzerLimits,
           documents.map((document) => document.literalExclusions),
         );
-        parentPort.postMessage({ diagnostics });
+        respond({ diagnostics });
         return;
       }
       memo = createDocumentMemo(
@@ -151,7 +175,7 @@ parentPort.on(
       const formatted = await prepareFormattedDocument(
         text,
         context,
-        tool,
+        engine,
         memo,
         precheck,
       );
@@ -181,7 +205,7 @@ parentPort.on(
           ...checkQualityRules(proposed, context.config, memo),
         ];
         diagnosticBudget(diagnostics, context.config.analyzerLimits);
-        parentPort.postMessage({
+        respond({
           output: formatted.output,
           diagnostics,
           whitespaceCount: whitespace.length,
@@ -191,7 +215,7 @@ parentPort.on(
         });
       } catch (error) {
         // Preserve prose-before-lint failure order; no provisional result is admitted.
-        parentPort.postMessage({
+        respond({
           output: formatted.output,
           deferredError: reported(error),
           prechecked: formatted.prechecked,
@@ -199,7 +223,7 @@ parentPort.on(
         });
       }
     } catch (error) {
-      parentPort.postMessage({ error: reported(error) });
+      respond({ error: reported(error) });
     } finally {
       memo?.dispose();
     }

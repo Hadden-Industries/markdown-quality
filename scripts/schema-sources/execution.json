@@ -1,11 +1,11 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:hadden-industries:markdown-quality:execution:2",
+  "$id": "urn:hadden-industries:markdown-quality:execution:3",
   "type": "object",
   "additionalProperties": false,
   "properties": {
     "schemaVersion": {
-      "const": 2
+      "const": 3
     },
     "resourceLimitMode": {
       "enum": [
@@ -23,8 +23,7 @@
       "additionalProperties": false,
       "required": [
         "lockFile",
-        "coreArchive",
-        "nativeArchives"
+        "coreArchive"
       ],
       "properties": {
         "lockFile": {
@@ -34,24 +33,40 @@
         "coreArchive": {
           "type": "string",
           "minLength": 1
+        }
+      }
+    },
+    "trustedProducer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "packageVersion",
+        "sourceCommitId",
+        "coreArchiveSha256",
+        "coreArchiveIntegrity",
+        "lockSha256",
+        "engine"
+      ],
+      "properties": {
+        "packageVersion": {
+          "type": "string",
+          "pattern": "^4\\."
         },
-        "nativeArchives": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "win32-x64",
-            "linux-x64"
-          ],
-          "properties": {
-            "win32-x64": {
-              "type": "string",
-              "minLength": 1
-            },
-            "linux-x64": {
-              "type": "string",
-              "minLength": 1
-            }
-          }
+        "sourceCommitId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "coreArchiveSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "coreArchiveIntegrity": {
+          "type": "string",
+          "pattern": "^sha512-[A-Za-z0-9+/]{86}==$"
+        },
+        "lockSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
         }
       }
     },

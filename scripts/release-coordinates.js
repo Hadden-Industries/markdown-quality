@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { npmCliPath } from "./commands.js";
+import { corePackage, releaseMembers } from "./release-identity.js";
 
 export { releasePackages } from "./release-identity.js";
 export const releaseSemver = createRequire(npmCliPath())("semver");
@@ -22,6 +23,48 @@ export function releaseVersion(version, { stable = false } = {}) {
       "A stable target is required",
     );
   return version;
+}
+
+const nativeContract = Object.freeze({
+  kind: "native",
+  manifestSchemaVersion: 1,
+  qualificationSchemaVersions: Object.freeze([1, 2]),
+  members: releaseMembers,
+});
+const coreContract = Object.freeze({
+  kind: "core-only",
+  manifestSchemaVersion: 2,
+  qualificationSchemaVersions: Object.freeze([3]),
+  members: Object.freeze({ core: corePackage }),
+});
+
+/** Select archive membership from the authenticated npm release version. */
+export function releaseContract(version) {
+  const major = releaseSemver.major(releaseVersion(version));
+  if (major < 4) return nativeContract;
+  assert.equal(major, 4, "Unsupported release family");
+  return coreContract;
+}
+
+/** Bind a producer manifest to the trusted version and its ordered archive roles. */
+export function verifyReleaseManifestMembership(manifest, version) {
+  const contract = releaseContract(version);
+  assert.equal(manifest.version, version);
+  assert.equal(manifest.schemaVersion, contract.manifestSchemaVersion);
+  assert.deepEqual(
+    manifest.archives.map((archive) => [
+      archive.name,
+      archive.package,
+      archive.version,
+    ]),
+    Object.entries(contract.members).map(([name, packageName]) => [
+      name,
+      packageName,
+      version,
+    ]),
+    "Release archive membership differs from the versioned contract",
+  );
+  return contract;
 }
 
 /** Omission means pilot even though the native npm CLI defaults to latest. */

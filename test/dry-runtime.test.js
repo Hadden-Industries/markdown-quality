@@ -5,33 +5,13 @@ import { resolve, sep } from "node:path";
 import { contained } from "../src/path-containment.js";
 import { fingerprint } from "../src/stat-fingerprint.js";
 import { listRecheckSnippet } from "../src/prose-diagnostics.js";
-import { checkNativePolicy } from "../scripts/generate-native-policy.js";
-import { sentenceToml, nativeFormatArguments } from "../src/native-policy.js";
-import {
-  nativeGroupCapacity,
-  nativeInputName,
-  isNativeInputName,
-} from "../src/native-protocol.js";
-test("native policy and capacity preserve independently specified boundaries", () => {
-  checkNativePolicy();
-  assert.equal(
-    sentenceToml(true),
-    'format = "markdown"\nmax_width = 0\nclause_breaks = false\nlong_threshold = 2097153\n',
-  );
-  assert.deepEqual(nativeFormatArguments(), [
-    "--format",
-    "markdown",
-    "--max-width",
-    "0",
-    "--color",
-    "never",
-  ]);
-  assert.equal(nativeGroupCapacity, 32);
-  assert.equal(nativeInputName(31), "input-31.md");
-  for (const name of ["input-0.md", "input-31.md"])
-    assert.equal(isNativeInputName(name), true);
-  for (const name of ["input-32.md", "input-01.md", "../input-0.md"])
-    assert.equal(isNativeInputName(name), false);
+import { sentenceDefaults } from "../src/sentence-policy.js";
+test("Snapper owns a fixed Markdown sentence policy", () => {
+  assert.deepEqual(sentenceDefaults, {
+    format: "markdown",
+    max_width: 0,
+    clause_breaks: false,
+  });
 });
 test("list snippets retain quote and continuation boundaries", () => {
   const cases = [

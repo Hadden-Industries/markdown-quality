@@ -89,7 +89,7 @@ class TextOutputTests(unittest.TestCase):
                                       'files': {name: builder.digest(data) for name, data in files.items()}}
                 manifest = {'schemaVersion': schema, 'source': 'fixture', 'platforms': platforms,
                             'build': {'rights': 'fixture, not approval'}}
-                (root / 'assets/tool-manifest.json').write_bytes(json.dumps(manifest).encode('utf-8'))
+                (root / 'scripts/legacy-native-tool-manifest.json').write_bytes(json.dumps(manifest).encode('utf-8'))
                 result = subprocess.run([sys.executable, str(root / 'scripts/prepare-native.py'),
                                          '--archives', str(archives)], capture_output=True, timeout=10)
                 self.assertEqual(result.returncode, 0, result.stderr)

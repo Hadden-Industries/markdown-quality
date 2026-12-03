@@ -3,11 +3,9 @@
 // scripts/documentation-quality.mjs, originally from universal-ontology at
 // 58a306013d3701f59dfe34341e96fac5a011e3ed. Copyright 2026 Hadden Industries Ltd.
 // Original MIT terms retained in LICENSES/MIT-universal-ontology.txt.
-import { runNative } from "./native-tool.js";
-import { runNativeChecks } from "./native-checks.js";
 import { parse } from "./analysis.js";
 import { digest } from "./contracts.js";
-/** Native prose policy does not own lines consisting entirely of literal content. */
+/** Snapper prose policy does not own lines consisting entirely of literal content. */
 function literalOnlyLines(text, syntax, memo) {
   const literal = new Set(),
     prose = new Set();
@@ -83,23 +81,16 @@ function listItem(line = "") {
     prose: match[3],
   };
 }
-export function checkProse(tool, text, syntax, budgets) {
-  const lines = text.split(/\r?\n/u);
-  const literals = literalOnlyLines(text, syntax);
-  return runNative(tool, text, true, budgets).filter((d) => {
-    if (literals.has(d.line)) return false;
-    const snippet = listRecheckSnippet(lines, d);
-    if (snippet === null) return true;
-    // Malformed output, unknown findings, crashes, and timeouts still fail closed.
-    return runNative(tool, snippet, true, budgets).length !== 0;
-  });
+export async function checkProse(engine, text, syntax, budgets) {
+  return (
+    await checkProseGroup(engine, [text], undefined, undefined, syntax, budgets)
+  )[0];
 }
 
 /** Recheck complete independent list items in bounded groups, retaining finding order. */
-export function checkProseGroup(
-  tool,
+export async function checkProseGroup(
+  engine,
   texts,
-  staging,
   observer,
   admittedChecks,
   syntax,
@@ -107,22 +98,20 @@ export function checkProseGroup(
   literalExclusions,
 ) {
   let checkMilliseconds = 0;
-  function check(inputs) {
+  async function check(inputs) {
     const owners = inputs.map((input) => input.owner);
     const uniqueOwners = [...new Set(owners)];
     observer?.start(uniqueOwners);
     const started = performance.now();
-    let nativeMilliseconds = 0;
+    let snapperMilliseconds = 0;
     try {
-      return runNativeChecks(
-        tool,
+      return await engine.checkGroup(
         inputs.map((input) => input.text),
-        staging,
         observer && {
           start: (indices) =>
             observer.start([...new Set(indices.map((index) => owners[index]))]),
           finish: (indices, elapsed) => {
-            nativeMilliseconds += elapsed;
+            snapperMilliseconds += elapsed;
             observer.finish(
               [...new Set(indices.map((index) => owners[index]))],
               elapsed,
@@ -134,7 +123,10 @@ export function checkProseGroup(
     } finally {
       const elapsed = performance.now() - started;
       checkMilliseconds += elapsed;
-      observer?.finish(uniqueOwners, Math.max(0, elapsed - nativeMilliseconds));
+      observer?.finish(
+        uniqueOwners,
+        Math.max(0, elapsed - snapperMilliseconds),
+      );
     }
   }
   const checked = new Array(texts.length);
@@ -145,7 +137,7 @@ export function checkProseGroup(
     else unchecked.push({ text, owner });
   }
   if (unchecked.length) {
-    const results = check(unchecked);
+    const results = await check(unchecked);
     for (const [index, input] of unchecked.entries())
       checked[input.owner] = results[index];
   }
@@ -157,12 +149,12 @@ export function checkProseGroup(
   });
   let pending = [],
     pendingBytes = 0;
-  function flush() {
+  async function flush() {
     if (!pending.length) return;
     const items = pending;
     pending = [];
     pendingBytes = 0;
-    const results = check(items);
+    const results = await check(items);
     for (const [index, result] of results.entries())
       keep[items[index].owner][items[index].finding] =
         result.diagnostics.length !== 0;
@@ -181,15 +173,15 @@ export function checkProseGroup(
         if (snippet === null) continue;
         const bytes = Buffer.byteLength(snippet);
         if (
-          pending.length === nativeGroupCapacity ||
+          pending.length === recheckGroupCapacity ||
           pendingBytes + bytes > proseRetentionBytes
         )
-          flush();
+          await flush();
         pending.push({ text: snippet, owner, finding });
         pendingBytes += bytes;
       }
     } finally {
-      // Native groups already charge their participants. Attribute owned snippet
+      // Snapper groups already charge their participants. Attribute owned snippet
       // extraction separately, including time between successive rechecks.
       observer?.finish(
         [owner],
@@ -200,13 +192,13 @@ export function checkProseGroup(
       );
     }
   }
-  flush();
+  await flush();
   return checked.map((entry, owner) =>
     entry.diagnostics.filter((_, index) => keep[owner][index]),
   );
 }
 
-import { nativeGroupCapacity } from "./native-protocol.js";
+const recheckGroupCapacity = 32;
 // Retained snippets and native invocation inputs have separate byte policies.
 const proseRetentionBytes = 4_194_304;
 export function listRecheckSnippet(lines, d) {

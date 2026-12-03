@@ -6,7 +6,7 @@ import argparse, hashlib, io, json, pathlib, stat, sys, tarfile, zipfile
 sys.stdout.reconfigure(encoding='utf-8', newline='\n')
 root = pathlib.Path(__file__).resolve().parent.parent
 VOCABULARY = json.loads((pathlib.Path(__file__).resolve().parent / 'native-evidence-contract.json').read_text(encoding='utf-8'))
-manifest = json.loads((root / 'assets/tool-manifest.json').read_text(encoding='utf-8'))
+manifest = json.loads((root / 'scripts/legacy-native-tool-manifest.json').read_text(encoding='utf-8'))
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--archives', type=pathlib.Path, required=True)
 args = parser.parse_args()

@@ -41,7 +41,7 @@ def read_authored_json(path):
 
 def freeze(inputs, output, run_id, workflow_commit, release_url, rights_path=None,
            config_path=None):
-    manifest = json.loads(read_authored_json(ROOT / 'assets/tool-manifest.json'))
+    manifest = json.loads(read_authored_json(ROOT / 'scripts/legacy-native-tool-manifest.json'))
     build_bytes = read_authored_json(config_path or ROOT / 'assets/native-build.json')
     build = json.loads(build_bytes)
     version = build.get('snapperVersion', manifest['snapperVersion'])

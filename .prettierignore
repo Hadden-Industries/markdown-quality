@@ -1,5 +1,6 @@
 node_modules/
 packages/*/bin/
+assets/wasm/snapper.js
 docs/reviews/
 test/fixtures/
 

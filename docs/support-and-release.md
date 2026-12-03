@@ -2,14 +2,18 @@
 
 # Support and release
 
-This guide covers version 3.0.4.
-For an upgrade, start with [the release changes](#version-304) and [migration guidance](migration-guide.md#from-303-to-304).
+This guide covers version 4.0.0.
+For an upgrade, start with [the release changes](#version-400) and [migration guidance](migration-guide.md#from-304-to-400).
 For an installation decision, see [supported runtimes and platforms](#supported-runtimes-and-platforms).
-To prepare or promote a package, follow the [release runbook](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/release-operations.md).
+To prepare or promote a package, follow the [release runbook](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/release-operations.md).
 
-## Version 3.0.4
+## Version 4.0.0
 
 ### Dependencies and file selection
+
+- **Single core package.**
+  The package contains its verified Snapper WebAssembly module and bindings.
+  Windows and glibc Linux consumers install the same archive.
 
 - **Compatible npm dependency updates.**
   The package declares caret ranges for its JavaScript runtime dependencies, including ESLint and ESLint Markdown.
@@ -24,9 +28,9 @@ To prepare or promote a package, follow the [release runbook](https://github.com
 ### Upgrade
 
 Update the exact package pin and lockfile, then run the project's Markdown checks.
-Existing CLI commands, SDK calls and configuration schema 3 work with 3.0.4.
+Use configuration schema 4 and review the changed analyzer controls in the migration guide.
 If file-selection patterns use bracket negation or complex repeated extglobs, review which files the check selects.
-[Upgrade from 3.0.3](migration-guide.md#from-303-to-304)
+[Upgrade from 3.0.4](migration-guide.md#from-304-to-400)
 
 ### Release operations
 
@@ -39,7 +43,12 @@ If file-selection patterns use bracket negation or complex repeated extglobs, re
   The input preflight checks the complete JSON request before dispatch.
   Recovery and signed history bind original attempts, package bytes and evidence digests.
 
-[Follow the release runbook](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/release-operations.md)
+[Follow the release runbook](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/release-operations.md)
+
+## Version 3.0.4
+
+The published 3.0.4 core retains its matching Windows and Linux companion versions and original tarballs.
+[Read the 3.0.4 release notes](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/support-and-release.md#version-304)
 
 ## Version 3.0.3
 
@@ -55,22 +64,22 @@ See [the 3.0.2 migration notes](migration-guide.md#from-301-to-302) for that bas
 
 ## Supported runtimes and platforms
 
-Development source targets the consumer floor in the [canonical Node policy](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/assets/node-support.json).
+Development source targets the consumer floor in the [canonical Node policy](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/assets/node-support.json).
 Other engine-compatible major releases receive best-effort support without a mandatory qualification claim.
-The [runtime compatibility record](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/node-runtime-compatibility.md) explains the lower bounds and distinguishes compatibility from security patch recommendations.
+The [runtime compatibility record](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/node-runtime-compatibility.md) explains the lower bounds and distinguishes compatibility from security patch recommendations.
 The qualification matrix covers the Node policy's declared LTS families and supported platforms.
 
-The coordinator constructs the 3.0.4 matrix from the minimum, compatibility pins and producer reference recorded in the release's Node policy.
+The coordinator constructs the 4.0.0 matrix from the minimum, compatibility pins and producer reference recorded in the release's Node policy.
 It checks the policy against the locked production dependency engines and requires one compatibility pin for each supported major outside the reference family.
 
 Routine CI, release construction and qualification use the same exact producer Node/npm selection.
-Contributor npm eligibility and packed-package consumer npm remain separate; see [the runtime guide](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/node-runtime-compatibility.md#contributor-and-consumer-npm) for their purpose and the limits of local verification.
+Contributor npm eligibility and packed-package consumer npm remain separate; see [the runtime guide](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/node-runtime-compatibility.md#contributor-and-consumer-npm) for their purpose and the limits of local verification.
 
-All lanes run product source checks and real CLI/native consumer probes in root and isolated layouts, with exact formatting bytes, fenced literal preservation, convergence, local-link failure and operational-error contracts.
+All lanes run product source checks and real CLI and WASM consumer probes in root and isolated layouts, with exact formatting bytes, fenced literal preservation, convergence, local-link failure and operational-error contracts.
 Fresh installation and offline lockfile replay enforce package engines.
 
 The reference producer owns the mandatory isolated JSON checks; consumer lanes record their own actual Node/npm/Python identities without rerunning producer policy.
-The transported lanes install the same frozen archives produced once on the reference runtime; unchanged native executables are not rebuilt for each Node version.
+The transported lanes install the same core archive and verify its frozen formatter assets.
 
 Performance measurements remain on the reference runtime.
 The candidate manifest freezes the runtime policy and resolved matrix alongside archive hashes.
@@ -81,14 +90,12 @@ Only observed passing platform evidence can establish support.
 Use the latest security-patched release in a supported family for ordinary operation; the compatibility minimum is not a security recommendation.
 
 Published 1.0.3 retains its immutable `>=24.21.0 <25` engine declaration and Node 24.21.0 qualification.
-Version 3.0.4 requires Node `>=22.13.0`.
+Version 4.0.0 requires Node `>=22.13.0`.
 Its qualification matrix covers Node 22, 24 and 26 on Windows and Linux x64.
 macOS, ARM, and musl are unqualified.
 
-The Linux x64 executable targets a glibc 2.39 floor.
-Windows requires the installed x64 Microsoft Visual C++ runtime (`VCRUNTIME140.dll` and UCRT).
-No system runtime installer or runtime download is shipped.
-Core and platform packages share one immutable release version.
+Windows x64 and glibc Linux x64 remain the supported platform families.
+The core loads its WebAssembly bytes locally and can check documents after an offline install with lifecycle scripts disabled.
 Consumers pin the package, preset, and lockfile.
 
 ## Compatibility and versioning
@@ -137,7 +144,7 @@ Changed/referrer mode and later fleet adoptions remain deferred.
 ## Prepare and inspect the package family
 
 Consumers can adopt an exact qualified Git commit independently of an npm release.
-Qualify and freeze the producer commit, transported core and native archives, installed dependency graph, shared assets and reusable workflow revision.
+Qualify and freeze the producer commit, core archive, engine identities, installed dependency graph, shared assets and reusable workflow revision.
 The packer records source identity, and trusted qualification requires a clean, matching source tree.
 Hosted Windows and Linux qualification and downstream acceptance have their own evidence.
 
@@ -162,7 +169,7 @@ An upstream Cargo lock is a superset of features and development inputs and does
 The original upstream license and per-asset repack identity are retained.
 
 The owner selected public distribution after npm rejected the private publication with E402.
-All three packages declare public access and share version 3.0.4.
+All three packages declare public access and share version 4.0.0.
 Its native packages carry the `snapper-0.11.9-build.2` executables from native run `38742809829`: the Linux executable is byte-identical to its reconciled predecessor and the Windows rebuild keeps the same system DLL imports.
 
 The published 1.0.3 tuple retained alpha.4's qualified native executable/source/notice bytes and added bounded request-local reuse, native checking batches and exact-input check-first formatting while retaining independent prose checks and preservation/convergence checks.
@@ -179,7 +186,7 @@ The unpublished private alpha.1 candidate and all rejected attempts remain histo
 
 ## Release approval and promotion
 
-The current supported path is the [deliberate release operation](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/release-operations.md).
+The current supported path is the [deliberate release operation](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/release-operations.md).
 Ordinary direct-main development remains available after local tests.
 A manual release qualification reuses eligible CI evidence or runs the full source, product, runtime and performance checks.
 Release security verifies the exact-source CodeQL result and installed recipient audits.
@@ -193,7 +200,7 @@ Release qualification binds the exact committed version on `main`.
 It requires a three-part numeric version with a positive major and accepts no prerelease suffix.
 Native packages are staged under the reviewed channel (`pilot` by default or explicitly `latest`), inspected and approved by the owner with 2FA, then publicly verified on both platforms before a manual continuation can stage core.
 Core requires another owner approval.
-Before each native or core approval, follow the [staged-tarball inspection procedure](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/release-operations.md#inspect-a-staged-tarball-before-approval).
+Before each native or core approval, follow the [staged-tarball inspection procedure](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/release-operations.md#inspect-a-staged-tarball-before-approval).
 The owner verifies the original stage identity and reviewed channel, downloads its actual tarball, and checks both SHA-256 and SHA-512 SRI before the separate 2FA approval.
 No long-lived publishing token, direct publish fallback, automatic approval or implicit latest label is used.
 
@@ -282,4 +289,4 @@ These are measured project acceptance criteria, not durations prescribed by an e
 
 The owner adopted the larger execution budgets after a successful instrumented Windows run left about thirty seconds of headroom under the former ten-minute suite ceiling.
 This decision provides execution headroom; it does not establish that the intermittent installation slowdown is fixed.
-See the [qualification repair evidence](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/research/2026-10-17-release-qualification-repair.md) for observed failures, limits, diagnosis and validation boundaries.
+See the [qualification repair evidence](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/research/2026-10-17-release-qualification-repair.md) for observed failures, limits, diagnosis and validation boundaries.

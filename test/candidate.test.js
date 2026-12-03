@@ -17,9 +17,10 @@ import { join } from "node:path";
 import * as api from "../src/quality.js";
 import { canonicalJson } from "../src/contracts.js";
 import { consumer } from "./helpers.js";
+import { coreQualificationFixture } from "./qualification-host.js";
 
 const profile = {
-  schemaVersion: 2,
+  schemaVersion: 3,
   requiredConsecutiveSamples: 2,
   executionTimeoutMs: 30000,
   sampleTimeoutMs: 60000,
@@ -46,7 +47,7 @@ test("trusted staging treats candidate code/config as data and binds every stage
   );
   writeFileSync(
     join(trustedRoot, ".markdown-quality-execution.json"),
-    JSON.stringify(profile),
+    JSON.stringify({ ...profile, ...coreQualificationFixture(trustedRoot) }),
   );
   const candidateRoot = consumer(t, {
     "README.md": "Alpha.\n",
@@ -107,7 +108,7 @@ test("trusted staging treats candidate code/config as data and binds every stage
   );
   const effective = JSON.parse(snapshot);
   assert.equal(snapshot, canonicalJson(effective) + "\n");
-  assert.equal(effective.schemaVersion, 3);
+  assert.equal(effective.schemaVersion, 4);
   assert.deepEqual(effective.exclude, ["docs/reviews/*"]);
   const result = await api.executeQualityRequest({
     mode: "check",
@@ -148,7 +149,7 @@ test("trusted absence of configuration stages package defaults and keeps candida
   writeFileSync(join(trustedRoot, ".python-version"), "3.15.0");
   writeFileSync(
     join(trustedRoot, ".markdown-quality-execution.json"),
-    JSON.stringify(profile),
+    JSON.stringify({ ...profile, ...coreQualificationFixture(trustedRoot) }),
   );
   // json-identity-contract: bytes; owner: candidate staging fixture; reason: The staged candidate file must retain these exact serialized bytes as data.
   const candidateConfig = JSON.stringify({
@@ -197,9 +198,13 @@ test("trusted staging rejects reserved inputs, links and admission overflow befo
     ".node-version": process.versions.node,
     ".python-version": "3.15.0",
   });
+  const trustedProfile = {
+    ...profile,
+    ...coreQualificationFixture(trustedRoot),
+  };
   writeFileSync(
     join(trustedRoot, ".markdown-quality-execution.json"),
-    JSON.stringify({ ...profile, maxStagedDataBytes: 4 }),
+    JSON.stringify({ ...trustedProfile, maxStagedDataBytes: 4 }),
   );
   const candidateRoot = consumer(t, { "README.md": "Alpha.\n" });
   const scratch = consumer(t);
@@ -215,7 +220,7 @@ test("trusted staging rejects reserved inputs, links and admission overflow befo
   assert.equal(existsSync(join(scratch, "staged")), false);
   writeFileSync(
     join(trustedRoot, ".markdown-quality-execution.json"),
-    JSON.stringify(profile),
+    JSON.stringify(trustedProfile),
   );
   mkdirSync(join(candidateRoot, ".markdown-quality-trusted-inputs"));
   assert.throws(

@@ -1,11 +1,11 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:hadden-industries:markdown-quality:execution:2",
+  "$id": "urn:hadden-industries:markdown-quality:execution:3",
   "type": "object",
   "additionalProperties": false,
   "properties": {
     "schemaVersion": {
-      "const": 2
+      "const": 3
     },
     "resourceLimitMode": {
       "enum": [
@@ -23,8 +23,7 @@
       "additionalProperties": false,
       "required": [
         "lockFile",
-        "coreArchive",
-        "nativeArchives"
+        "coreArchive"
       ],
       "properties": {
         "lockFile": {
@@ -34,22 +33,118 @@
         "coreArchive": {
           "type": "string",
           "minLength": 1
+        }
+      }
+    },
+    "trustedProducer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "packageVersion",
+        "sourceCommitId",
+        "coreArchiveSha256",
+        "coreArchiveIntegrity",
+        "lockSha256",
+        "engine"
+      ],
+      "properties": {
+        "packageVersion": {
+          "type": "string",
+          "pattern": "^4\\."
         },
-        "nativeArchives": {
+        "sourceCommitId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "coreArchiveSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "coreArchiveIntegrity": {
+          "type": "string",
+          "pattern": "^sha512-[A-Za-z0-9+/]{86}==$"
+        },
+        "lockSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "engine": {
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "win32-x64",
-            "linux-x64"
+            "backend",
+            "target",
+            "wasmSha256",
+            "glueSha256",
+            "sourceCommit",
+            "patchSha256",
+            "build"
           ],
           "properties": {
-            "win32-x64": {
-              "type": "string",
-              "minLength": 1
+            "backend": {
+              "const": "wasm"
             },
-            "linux-x64": {
+            "target": {
+              "const": "wasm32-unknown-unknown"
+            },
+            "wasmSha256": {
               "type": "string",
-              "minLength": 1
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "glueSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "sourceCommit": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{40}$"
+            },
+            "patchSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "build": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "rustVersion",
+                "rustCommit",
+                "wasmBindgenVersion",
+                "cargoAuditableVersion",
+                "cargoLockSha256",
+                "profile",
+                "cargoFeatures"
+              ],
+              "properties": {
+                "rustVersion": {
+                  "type": "string",
+                  "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+                },
+                "rustCommit": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{40}$"
+                },
+                "wasmBindgenVersion": {
+                  "type": "string",
+                  "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+                },
+                "cargoAuditableVersion": {
+                  "type": "string",
+                  "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+                },
+                "cargoLockSha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "profile": {
+                  "const": "release"
+                },
+                "cargoFeatures": {
+                  "const": [
+                    "wasm"
+                  ]
+                }
+              }
             }
           }
         }
@@ -148,7 +243,7 @@
               "minimum": 1,
               "maximum": 9007199254740991
             },
-            "nativeInvocationTimeoutMs": {
+            "sentenceFormatterTimeoutMs": {
               "type": [
                 "integer",
                 "null"
@@ -156,7 +251,7 @@
               "minimum": 1,
               "maximum": 9007199254740991
             },
-            "maxNativeOutputBytes": {
+            "maxSentenceFormatterOutputBytes": {
               "type": [
                 "integer",
                 "null"
@@ -220,7 +315,7 @@
               "minimum": 1,
               "maximum": 9007199254740991
             },
-            "nativeStagingAccessTimeoutMs": {
+            "privateDirectoryAccessTimeoutMs": {
               "type": [
                 "integer",
                 "null"
@@ -228,7 +323,7 @@
               "minimum": 1,
               "maximum": 9007199254740991
             },
-            "maxNativeStagingCommandOutputBytes": {
+            "maxPrivateDirectoryCommandOutputBytes": {
               "type": [
                 "integer",
                 "null"
@@ -283,18 +378,90 @@
               ],
               "minimum": 1,
               "maximum": 9007199254740991
-            },
-            "nativeThreads": {
-              "type": [
-                "integer",
-                "null"
-              ],
-              "minimum": 1,
-              "maximum": 9007199254740991
             }
           }
         }
       ]
+    },
+    "engine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "backend",
+        "target",
+        "wasmSha256",
+        "glueSha256",
+        "sourceCommit",
+        "patchSha256",
+        "build"
+      ],
+      "properties": {
+        "backend": {
+          "const": "wasm"
+        },
+        "target": {
+          "const": "wasm32-unknown-unknown"
+        },
+        "wasmSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "glueSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "sourceCommit": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "patchSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "build": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "rustVersion",
+            "rustCommit",
+            "wasmBindgenVersion",
+            "cargoAuditableVersion",
+            "cargoLockSha256",
+            "profile",
+            "cargoFeatures"
+          ],
+          "properties": {
+            "rustVersion": {
+              "type": "string",
+              "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+            },
+            "rustCommit": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{40}$"
+            },
+            "wasmBindgenVersion": {
+              "type": "string",
+              "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+            },
+            "cargoAuditableVersion": {
+              "type": "string",
+              "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+            },
+            "cargoLockSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "profile": {
+              "const": "release"
+            },
+            "cargoFeatures": {
+              "const": [
+                "wasm"
+              ]
+            }
+          }
+        }
+      }
     },
     "executionTimeoutMs": {
       "type": [

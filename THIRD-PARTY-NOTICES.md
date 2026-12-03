@@ -26,7 +26,7 @@ Your project's npm lockfile records the versions used by your installation.
 | @ryotsu/picomatch               | 4.0.7   | MIT                               |
 | parse5                          | 8.1.1   | MIT, Ivan Nikulin                 |
 | github-slugger                  | 2.0.0   | ISC                               |
-| Snapper upstream executable     | 0.11.9  | MIT, Copyright 2026 Rohit Goswami |
+| Snapper WebAssembly formatter   | 0.11.9  | MIT, Copyright 2026 Rohit Goswami |
 
 Installed npm packages retain the upstream notice material present in their registry archives.
 parse5 parses raw HTML fragments as static data for the package's finite HTML and anchor checks; its transitive `entities` 9.0.0 dependency retains its BSD-2-Clause notice by Felix Böhm.
@@ -66,14 +66,23 @@ The producer lockfile resolves `picomatch` to `@ryotsu/picomatch@4.0.7` from npm
 This MIT-licensed fork retains the upstream license and patches CVE-2026-112366.
 [Fork source](https://github.com/ryotsu-kankichi/secured-picomatch/tree/ef699ef45d5ad5ad976fb30d2939b4c814b7ca01) · [Picomatch advisory](https://github.com/advisories/GHSA-fc5q-39xc-vjpf)
 
-Native packages retain `LICENSE.snapper` and a fixed executable/repack component record.
-The AGPL declaration applies to the packaging implementation and does not relabel upstream executable bytes.
+## Snapper in the core package
+
+The core includes the bound Snapper WebAssembly module and its generated JavaScript glue.
+[Snapper's original license](assets/wasm/LICENSE.snapper) remains the authority for Snapper.
+The [recipient notice](NOTICE) includes the original Unicode data attribution for regex-syntax and the original copyright notices for unicode-segmentation and unicode-width.
+The [Rust notices](assets/wasm/THIRD_PARTY_RUST_NOTICES.txt) include the licenses of reconciled runtime crates and the Rust standard-library license texts.
+Release materials bind those files to the module and retain the exact upstream source, binding patch, target graph and full Rust copyright and Cargo notice reports.
+
+## Historical native packages
+
+The 3.x native packages retain `LICENSE.snapper` and a fixed executable/repack component record.
 
 Controlled native build run `38742809829`, published as the `snapper-0.11.9-build.2` acquisition prerelease, binds Snapper source, Cargo inputs, Rust toolchain and the exact Windows/Linux executable hashes.
 It retains the original component/runtime notices and dependency graphs reconciled for the earlier run `37274204161`; its recipient Cargo reports remove only duplicate boolean `doctest` entries and conserve every typed value, component, license and association.
 
 Both native packages retain the original component inventories, complete harvested notices, official Rust runtime copyright report and unchanged MPL-2.0 `webpki-roots` 0.25.4 source.
-The separately recorded [rights supplement](assets/native-rights.json) restores original notices omitted from published crate archives, including native per-file copyright comments.
+The separately recorded [3.0.4 rights supplement](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/assets/native-rights.json) restores original notices omitted from published crate archives, including native per-file copyright comments.
 
 Every native archive and package includes its exact `rights-evidence.json` and readable `SUPPLEMENTAL-NOTICES.txt`.
 Independent reconciliation cleared the identified attribution gaps; the original hosted evidence remains unchanged.

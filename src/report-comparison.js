@@ -2,6 +2,7 @@
 import { isDeepStrictEqual } from "node:util";
 import Ajv from "ajv";
 import { digest, fail } from "./contracts.js";
+import { snapperEngineIdentitySchema } from "./snapper-tool.js";
 const inputSchema = {
   type: "array",
   uniqueItems: true,
@@ -66,7 +67,7 @@ function currentCheck(report) {
     report.document === null &&
     !report.dryRun &&
     !report.updateLinks &&
-    (report.schemaVersion !== 5 ||
+    (report.schemaVersion < 5 ||
       report.documentResults.every((record) => record.candidate === null)) &&
     report.operationStatus === "completed" &&
     report.qualityBasis === "input" &&
@@ -110,10 +111,18 @@ export function compareCheckReports({
       );
     if (!new Ajv({ strict: true, allErrors: true }).compile(schema)(report))
       fail("INVALID_REPORT", "Report does not match its supplied schema.");
-    if (![1, 2, 3, 4, 5].includes(report.schemaVersion))
+    if (![1, 2, 3, 4, 5, 6].includes(report.schemaVersion))
       fail(
         "INVALID_REPORT",
         "Comparison cannot interpret an unsupported report schema.",
+      );
+    if (
+      report.schemaVersion === 6 &&
+      !ajv.compile(snapperEngineIdentitySchema)(report.engine)
+    )
+      fail(
+        "INVALID_REPORT",
+        "Version 6 requires exact Snapper engine provenance fields.",
       );
     if (!(report.schemaVersion >= 4 ? currentCheck : historicalCheck)(report))
       fail(
