@@ -12,6 +12,7 @@ import { safePath } from "./consumer-root.js";
 import { digest, exceeds, fail } from "./contracts.js";
 import { defaultExecutionLimits } from "./resource-controls.js";
 import { stagedDataManifest } from "./candidate-staging.js";
+import { matchesTrustedProducer } from "./qualification-producer.js";
 
 import {
   createPrivateDirectory,
@@ -75,18 +76,20 @@ export function packageQualificationEvidence({
     : null;
   const profile = request?.profile;
   const passed = window?.passed === true;
-  const format = request?.schemaVersion ?? 2;
+  const format = request?.schemaVersion ?? window?.schemaVersion ?? 2;
   if (
     ![2, 3].includes(format) ||
     (window && window.schemaVersion !== format) ||
     (format === 3 &&
-      (!request?.engine ||
+      request &&
+      (!matchesTrustedProducer(request.producer, profile?.trustedProducer) ||
+        !request.engine ||
         !isDeepStrictEqual(request.engine, profile?.engine) ||
         !isDeepStrictEqual(request.engine, request.producer?.engine) ||
-        (window && !isDeepStrictEqual(window.engine, request.engine)))) ||
-    (format === 3 &&
-      window &&
-      !isDeepStrictEqual(window.producer, request?.producer))
+        (window &&
+          (!isDeepStrictEqual(window.engine, request.engine) ||
+            !isDeepStrictEqual(window.producer, request.producer) ||
+            !isDeepStrictEqual(window.enforcedProfile, profile)))))
   )
     fail(
       "EVIDENCE_CHANGED",
@@ -184,7 +187,13 @@ export function packageQualificationEvidence({
   const index = {
     schemaVersion: format,
     passed,
-    payloadRetention: "reconstruct-from-immutable-inputs",
+    ...(format === 3
+      ? { producerBinding: request ? "trusted-profile" : "unbound" }
+      : {}),
+    payloadRetention:
+      format === 3 && !request
+        ? "diagnostics-only"
+        : "reconstruct-from-immutable-inputs",
     limitations:
       "Manifest hashes establish content identity, not source-byte retention or independent authenticity. Reconstruct candidate Git data and trusted policy overlay, including hidden paths and listed directories, before verifying the staged digest.",
     files: [],

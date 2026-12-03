@@ -46,6 +46,13 @@ export function releaseContract(version) {
   return coreContract;
 }
 
+/** The current core cache lives apart from original native material. */
+export function releaseQualificationDirectory(version) {
+  return releaseContract(version).kind === "core-only"
+    ? "dist/json-qualification-v4"
+    : "dist/json-qualification";
+}
+
 /** Bind a producer manifest to the trusted version and its ordered archive roles. */
 export function verifyReleaseManifestMembership(manifest, version) {
   const contract = releaseContract(version);

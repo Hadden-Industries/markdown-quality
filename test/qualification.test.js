@@ -13,6 +13,7 @@ import {
 import { consumer } from "./helpers.js";
 import { packageQualificationEvidence } from "../src/qualification-evidence.js";
 import { snapperEngineIdentity } from "../src/snapper-tool.js";
+import { digest, metadata } from "../src/contracts.js";
 
 import {
   git,
@@ -22,6 +23,21 @@ import {
   coreQualificationFixture,
 } from "./qualification-host.js";
 const freeze = (root) => freezeFixture(root, "fixture");
+
+function fixtureProducer(root, { trustedProducer }) {
+  return {
+    ...trustedProducer,
+    package: { name: metadata.name, version: trustedProducer.packageVersion },
+    source: JSON.parse(
+      readFileSync(
+        join(
+          root,
+          "fixture-toolchain/node_modules/core-source/assets/source-identity.json",
+        ),
+      ),
+    ),
+  };
+}
 
 test("bundled Windows/Linux observer runs real full trusted staging and detects blockers", (t) => {
   const trustedRoot = consumer(t, {
@@ -62,14 +78,6 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
     purpose: "qualification",
   });
   const scratch = consumer(t);
-  const source = JSON.parse(
-    readFileSync(
-      join(
-        trustedRoot,
-        "fixture-toolchain/node_modules/core-source/assets/source-identity.json",
-      ),
-    ),
-  );
   const request = {
     schemaVersion: 3,
     engine: snapperEngineIdentity,
@@ -79,7 +87,7 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
     trustedCommitId,
     gitExecutablePath: git,
     profile,
-    producer: { ...capability.trustedProducer, source },
+    producer: fixtureProducer(trustedRoot, capability),
   };
   for (const [name, mutation] of [
     ["passing", false],
@@ -187,6 +195,74 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
         packaged.samples[0].manifestPath,
         packaged.samples[1].manifestPath,
       );
+      assert.equal(packaged.producerBinding, "trusted-profile");
+
+      // The window and sample copies corroborate a different producer using
+      // the same formatter. The independent profile still selects the original.
+      const alternative = join(scratch, "alternative-producer");
+      mkdirSync(alternative);
+      const switched = {
+        ...request.producer,
+        sourceCommitId: "f".repeat(40),
+        coreArchiveSha256: "f".repeat(64),
+        source: { ...request.producer.source, head: "f".repeat(40) },
+      };
+      const modifiedRequest = join(alternative, "request.json");
+      writeFileSync(
+        modifiedRequest,
+        JSON.stringify({ ...request, producer: switched }),
+      );
+      const switchedWindow = { ...report, producer: switched };
+      for (const sample of switchedWindow.samples) {
+        const receipt = JSON.parse(
+          readFileSync(join(output, sample.receiptPath)),
+        );
+        const bytes = Buffer.from(
+          JSON.stringify({ ...receipt, producer: switched }),
+        );
+        mkdirSync(join(alternative, `sample-${sample.index}`));
+        writeFileSync(join(alternative, sample.receiptPath), bytes);
+        sample.receiptSha256 = digest(bytes);
+      }
+      writeFileSync(
+        join(alternative, "window.json"),
+        JSON.stringify(switchedWindow),
+      );
+      assert.throws(
+        () =>
+          packageQualificationEvidence({
+            evidenceRoot: alternative,
+            outputRoot: join(scratch, "forged"),
+          }),
+        { code: "EVIDENCE_CHANGED" },
+      );
+      const attempt = spawnSync(
+        python,
+        [
+          "-I",
+          "-B",
+          "assets/qualification/observe.py",
+          process.execPath,
+          "src/qualification-runner.js",
+          modifiedRequest,
+          alternative,
+        ],
+        { timeout: 10000, encoding: "utf8", windowsHide: true },
+      );
+      assert.equal(attempt.status, 1);
+      assert.match(attempt.stderr, /Observation producer identity differs/u);
+      const runner = spawnSync(
+        process.execPath,
+        [
+          "src/qualification-runner.js",
+          modifiedRequest,
+          join(alternative, "data"),
+          join(alternative, "receipt.json"),
+        ],
+        { timeout: 10000, encoding: "utf8", windowsHide: true },
+      );
+      assert.equal(runner.status, 1);
+      assert.match(runner.stderr, /PRODUCER_IDENTITY/u);
     } else {
       assert.notEqual(execution.status, 0);
       assert.match(
@@ -209,16 +285,18 @@ test("public qualifier rejects overlapping trusted/candidate/output roots before
   );
 });
 
-function cleanupObservationRequest(cleanupTimeoutMs) {
+function cleanupObservationRequest(t, cleanupTimeoutMs) {
+  const root = consumer(t);
+  const capability = coreQualificationFixture(root);
   const engine = snapperEngineIdentity;
   return {
     schemaVersion: 3,
     engine,
-    producer: { engine },
+    producer: fixtureProducer(root, capability),
     profile: {
       schemaVersion: 3,
       engine,
-      trustedProducer: { engine },
+      trustedProducer: capability.trustedProducer,
       requiredConsecutiveSamples: 1,
       sampleTimeoutMs: 15000,
       maxObservedMemoryBytes: 536870912,
@@ -232,14 +310,14 @@ function cleanupObservationRequest(cleanupTimeoutMs) {
   };
 }
 
-test("simulated process-group observation retains failed qualification while waiting for descendant cleanup", () => {
+test("simulated process-group observation retains failed qualification while waiting for descendant cleanup", (t) => {
   const result = spawnSync(
     python,
     [
       "-I",
       "-B",
       "test/qualification-observer.py",
-      JSON.stringify(cleanupObservationRequest(5000)),
+      JSON.stringify(cleanupObservationRequest(t, 5000)),
     ],
     { timeout: 30000, encoding: "utf8", windowsHide: true },
   );
@@ -251,7 +329,10 @@ test("observer refuses delayed descendants and retains attributable cleanup fail
   const output = join(scratch, "observation");
   mkdirSync(output);
   const requestPath = join(output, "request.json");
-  writeFileSync(requestPath, JSON.stringify(cleanupObservationRequest(null)));
+  writeFileSync(
+    requestPath,
+    JSON.stringify(cleanupObservationRequest(t, null)),
+  );
   const script = join(scratch, "delayed.mjs");
   // Windows libuv normally kills its non-detached children with the parent;
   // detachment proves the outer native Job still observes the delayed process.

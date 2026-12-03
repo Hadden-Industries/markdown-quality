@@ -22,6 +22,7 @@ const producerOnly = new Set([
   "npm-acquisition",
   "npm-label-request",
   "packaging",
+  "pack-retry",
   "packed-qualification",
   "publication",
   "publication-attempts",

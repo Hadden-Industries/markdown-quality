@@ -158,16 +158,17 @@ node scripts/pack.js /approved/evidence/release
 npm sbom --sbom-format cyclonedx
 ```
 
-The packer emits coordinated archives and a digest-bound release manifest.
-Its core manifest replaces development file dependencies with exact release versions.
-The source lock does not become the consumer lock.
+The v4 packer emits one core archive and a digest-bound release manifest.
+The consumer lock pins that archive and its JavaScript dependencies.
 
 The source JS SBOM is accompanied by a distribution SBOM reconciled against the exact native/runtime components and separate observed recipient resolution inventories.
 An upstream Cargo lock is a superset of features and development inputs and does not prove exact shipped component coverage.
 The original upstream license and per-asset repack identity are retained.
 
+### Native publication history
+
 The owner selected public distribution after npm rejected the private publication with E402.
-All three packages declare public access and share version {{release.version}}.
+The 3.0.4 core and both native companions were published at version 3.0.4.
 Its native packages carry the `snapper-0.11.9-build.2` executables from native run `38742809829`: the Linux executable is byte-identical to its reconciled predecessor and the Windows rebuild keeps the same system DLL imports.
 
 The published 1.0.3 tuple retained alpha.4's qualified native executable/source/notice bytes and added bounded request-local reuse, native checking batches and exact-input check-first formatting while retaining independent prose checks and preservation/convergence checks.
@@ -196,10 +197,10 @@ The stage-only npm connection uses publish.yml and the main-only npm-publication
 
 Release qualification binds the exact committed version on `main`.
 It requires a three-part numeric version with a positive major and accepts no prerelease suffix.
-Native packages are staged under the reviewed channel (`pilot` by default or explicitly `latest`), inspected and approved by the owner with 2FA, then publicly verified on both platforms before a manual continuation can stage core.
-Core requires another owner approval.
-Before each native or core approval, follow the [staged-tarball inspection procedure]({{release.sourceUrl}}/docs/release-operations.md#inspect-a-staged-tarball-before-approval).
-The owner verifies the original stage identity and reviewed channel, downloads its actual tarball, and checks both SHA-256 and SHA-512 SRI before the separate 2FA approval.
+A v4 stage requires a deployed core-only controller and accepted qualification on Windows and hardware-backed Ubuntu 26.04.
+The owner then inspects and approves the single staged archive with 2FA for the reviewed channel.
+The historical 3.0.4 controller required both companion approvals and public readbacks before a separate core approval.
+[3.0.4 staged-tarball procedure](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/release-operations.md#inspect-a-staged-tarball-before-approval) The owner verifies the original stage identity and reviewed channel, downloads its actual tarball, and checks both SHA-256 and SHA-512 SRI before the separate 2FA approval.
 No long-lived publishing token, direct publish fallback, automatic approval or implicit latest label is used.
 
 A separate manual public-qualification workflow exercises every frozen runtime lane and both layouts with anonymous acquisition, frozen lock replay and native provenance verification.

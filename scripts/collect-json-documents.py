@@ -59,12 +59,15 @@ def source_family():
     raise ValueError("Unsupported source release family")
 
 
-def release_inventory():
-    path = "dist/json-qualification/release-manifest.json"
+def release_directory(schema):
+    return "dist/json-qualification-v4" if schema == 2 else "dist/json-qualification"
+
+
+def release_inventory(package, schema, platforms):
+    path = release_directory(schema) + "/release-manifest.json"
     if not (ROOT / path).exists():
         return None
     release = json.loads(read_owned(path))
-    package, schema, platforms = source_family()
     members = [(name, spec["package"]) for name, spec in platforms] + [("core", package["name"])]
     observed = [(item["name"], item["package"], item["version"]) for item in release["archives"]]
     required = [(name, name_on_npm, package["version"]) for name, name_on_npm in members]
@@ -82,20 +85,21 @@ def authority_paths():
     yield "test/fixtures/performance-oracles.json"
     for name in ("owlapi", "webvowl"):
         yield f"test/fixtures/performance-incumbents/{name}.json.gz"
-    _, _, platforms = source_family()
+    package, schema, platforms = source_family()
     for platform, _ in platforms:
         yield f"packages/{platform}/MPL-SOURCE.tar.xz"
-    release = release_inventory()
+    release = release_inventory(package, schema, platforms)
     if release is not None:
-        yield "dist/json-qualification/release-manifest.json"
+        directory = release_directory(schema)
+        yield directory + "/release-manifest.json"
         for item in release["archives"]:
-            yield "dist/json-qualification/" + item["filename"]
+            yield directory + "/" + item["filename"]
 
 
 def admitted_documents():
     archive_owner = load("json_package_archive", "package-archive.py")
     performance_owner = load("json_performance_evidence", "qualify-performance.py")
-    _, _, platforms = source_family()
+    package, schema, platforms = source_family()
     for name in ("owlapi", "webvowl"):
         path = f"test/fixtures/performance-incumbents/{name}.json.gz"
         source = read_owned(path)
@@ -135,11 +139,11 @@ def admitted_documents():
                     "Native archive needs an accepted dialect/record contract"
                 )
         del bodies, members
-    release = release_inventory()
+    release = release_inventory(package, schema, platforms)
     if release is None:
         return
     for item in release["archives"]:
-        path = "dist/json-qualification/" + item["filename"]
+        path = release_directory(schema) + "/" + item["filename"]
         source = read_owned(path)
         _, members, inventory, bodies = archive_owner.read_archive_members(
             ROOT / path,

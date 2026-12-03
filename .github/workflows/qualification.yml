@@ -49,7 +49,7 @@ jobs:
         timeout-minutes: 5
         with:
           name: qualified-producer-${{ github.run_attempt }}
-          path: dist/json-qualification
+          path: dist/json-qualification-v4
           retention-days: ${{ (inputs.release-mode || inputs.emit-proof) && 30 || 1 }}
   qualification:
     name: Qualify ${{ matrix.os }} / Node ${{ matrix.node }}

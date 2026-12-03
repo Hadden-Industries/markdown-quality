@@ -1,6 +1,6 @@
 # Consumer guide
 
-This guide covers version {{release.version}}, with configuration schema 3, preset `authored-gfm@2` and result schema 5.
+This guide covers version {{release.version}}, with configuration schema 4, preset `authored-gfm@2` and result schema 6.
 For an existing installation, [upgrade from {{release.previousVersion}}](migration-guide.md#{{release.migrationAnchor}}).
 Published 1.x archives are immutable and keep their previous behavior; the [migration guide](migration-guide.md) maps old names to these contracts.
 
@@ -432,14 +432,14 @@ const result = await runQuality({ root: ".", mode: "check" });
   Omission and `true` have the same behaviour for ordinary checks.
   The setting does not come from the project file, execution profile or logical request envelope.
 - `readExecutionProfile({ root, profile, invocation, purpose })` resolves a profile's resource policy without analysis.
-- `validateQualityResult(report, expected)` validates a result against schema 5 and returns the original report.
+- `validateQualityResult(report, expected)` validates a result against schema 6 and returns the original report.
 - `compareCheckReports({ incumbent, candidate, incumbentSchema, candidateSchema, incumbentInputs, candidateInputs })` compares complete read-only check reports and refuses repair or preview receipts.
 - `stageCandidateData` and `qualifyGitMarkdown` support trusted qualification; see the [centralized contracts guide](centralized-contracts.md) and [CI trust guide](ci-trust.md).
 
 Unknown and removed option keys fail rather than restoring defaults.
 Schemas are exported as `./configuration-schema`, `./effective-configuration-schema`, `./result-schema`, `./execution-schema` and `./comparison-schema`.
 
-## Result schema 5 essentials
+## Result schema 6 essentials
 
 | Field              | Meaning                                                                                                                                       |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |

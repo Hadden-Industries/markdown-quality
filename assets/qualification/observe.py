@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
+import re
 import signal
 import stat
 import subprocess
@@ -202,6 +203,25 @@ def create_evidence(path, parent_identity):
     return os.fdopen(os.open(path, flags, 0o600), "wb")
 
 
+def matches_trusted_producer(producer, declared):
+    fields = {
+        "sourceCommitId": "[a-f0-9]{40}", "packageVersion": r"4\..*",
+        "coreArchiveSha256": "[a-f0-9]{64}",
+        "coreArchiveIntegrity": r"sha512-[A-Za-z0-9+/]{86}==",
+        "lockSha256": "[a-f0-9]{64}",
+    }
+    return (isinstance(producer, dict) and isinstance(declared, dict)
+            and declared.keys() == fields.keys() | {"engine"}
+            and bool(declared["engine"])
+            and all(isinstance(declared[key], str) and re.fullmatch(pattern, declared[key])
+                    and producer.get(key) == declared[key] for key, pattern in fields.items())
+            and producer.get("engine") == declared["engine"]
+            and producer.get("package") == {"name": "@hadden-industries/markdown-quality",
+                                             "version": declared["packageVersion"]}
+            and isinstance(producer.get("source"), dict)
+            and producer["source"].get("head") == declared["sourceCommitId"])
+
+
 def run():
     node, script, request_path, output, *limits = sys.argv[1:]
     request = Path(request_path).absolute()
@@ -216,8 +236,9 @@ def run():
     if request.get("schemaVersion") != 3 or profile.get("schemaVersion") != 3:
         raise ValueError("Expected the versioned WASM observation request")
     producer = request["producer"]
-    if not request.get("engine") or any(request["engine"] != observed for observed in
-            (producer["engine"], profile["engine"], profile["trustedProducer"]["engine"])):
+    if (not matches_trusted_producer(producer, profile.get("trustedProducer"))
+            or not request.get("engine") or any(request["engine"] != observed for observed in
+            (producer["engine"], profile["engine"]))):
         raise ValueError("Observation producer identity differs from the trusted profile")
     windows = sys.platform == "win32"
     if not windows and sys.platform != "linux":
@@ -271,7 +292,8 @@ def run():
             receipt_bytes = read_evidence(receipt_path, sample_identity, profile["maxOutputBytes"])
             receipt = json.loads(receipt_bytes.decode("utf-8"))
             if (receipt.get("schemaVersion") != 3 or receipt.get("producer") != producer
-                    or receipt.get("engine") != request["engine"]):
+                    or receipt.get("engine") != request["engine"]
+                    or receipt.get("result", {}).get("engine") != request["engine"]):
                 raise RuntimeError("Observed receipt does not identify the trusted WASM producer")
             identity = {key: value for key, value in receipt.items() if key != "checkerElapsedMs"}
             if identities is not None and identities != identity:

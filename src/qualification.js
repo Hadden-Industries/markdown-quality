@@ -310,7 +310,7 @@ export async function qualifyGitMarkdown(options, internal = {}) {
     readBoundedFile(
       installedRoot,
       path,
-      profile.maxRuntimeProbeOutputBytes,
+      profile.maxStagedDataBytes,
       "PRODUCER_IDENTITY",
       "Packaged capability metadata exceeds its admission bound.",
     ).bytes;

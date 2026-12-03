@@ -229,6 +229,29 @@ test("the current compatibility guide describes the actual exported schema versi
       guide,
       new RegExp(`\\|\\s+${name}\\s+\\|\\s+${version}\\s+\\|`),
     );
+  const consumerGuide = readFileSync(
+    join(root, "docs/consumer-guide.md"),
+    "utf8",
+  );
+  assert.match(
+    consumerGuide,
+    new RegExp(`^## Result schema ${resultSchemaVersion} essentials$`, "mu"),
+  );
+  assert.match(
+    consumerGuide,
+    new RegExp(
+      `configuration schema ${configurationSchemaVersion}, preset .* result schema ${resultSchemaVersion}\\.`,
+    ),
+  );
+  assert.ok(
+    guide.includes(`check reports of schemas 1 through ${resultSchemaVersion}`),
+  );
+  const ciGuide = readFileSync(join(root, "docs/ci-trust.md"), "utf8");
+  assert.ok(
+    ciGuide.includes(
+      `configuration schema ${configurationSchemaVersion} root policy`,
+    ),
+  );
   const support = readFileSync(
     join(root, "docs/support-and-release.md"),
     "utf8",

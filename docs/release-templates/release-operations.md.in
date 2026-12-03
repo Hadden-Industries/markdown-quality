@@ -6,7 +6,9 @@ The [3.0.4 runbook](https://github.com/Hadden-Industries/markdown-quality/blob/v
 Qualification and release decisions bind that exact version and source tuple.
 For changes since {{release.previousVersion}}, [read the {{release.version}} release notes](support-and-release.md#{{release.versionAnchor}}).
 
-Start with [the workflow sequence](#manual-workflow-sequence).
+The [manual workflow sequence](#manual-workflow-sequence) records the historical native-first controller.
+A v4 provider stage requires a deployed core-only controller, a qualified archive, accepted Windows and hardware-backed Ubuntu 26.04 results, and the release owner's approvals.
+Keep the candidate private while any of those gates is open.
 Before a writer dispatch, prepare [the owner decision](#exact-owner-decisions) and [signed reservation](#reserve-each-release-writer-before-dispatch).
 For an interrupted operation, use [recovery and retained proof](#interruption-partial-recovery-and-retained-proof).
 For a completed evaluation, use [pilot retirement](#retire-an-evaluated-pilot-alias).
@@ -70,7 +72,7 @@ Select the npm channel in the owner review.
 The workflow defaults to `pilot` and accepts an explicit `latest` selection.
 Npm channel selection is independent of GitHub classification.
 The downstream family-operation rules also support an already qualified RC as npm's default while GitHub latest remains the prior stable security line.
-Both channels stage the core archive for owner 2FA approval, public qualification and immutable archival.
+Once the core-only controller and both platform lanes qualify, either channel can stage the core archive for owner 2FA approval, public qualification and immutable archival.
 
 Sign an annotated `vVERSION` tag at the landed release commit recorded by `promotion.releaseCommit`, or at the package-source commit for a fresh qualification, using the owner's local signing route.
 Do not rewrite a published tag.
@@ -166,6 +168,9 @@ The exact owner-authenticated schema-1 preflight object contains repository, own
 It must identify the original qualification; it cannot replace its acceptance or trial dispositions.
 
 ## Manual workflow sequence
+
+The native phases in this sequence apply to historical three-member releases.
+Use the signed source and original provider receipts for their continuation.
 
 | Operation              | Workflow                     | Result                                                                                              |
 | ---------------------- | ---------------------------- | --------------------------------------------------------------------------------------------------- |

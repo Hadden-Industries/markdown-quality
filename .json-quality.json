@@ -10,7 +10,10 @@
       "paths": [
         "dist/json-qualification/release-manifest.json",
         "dist/json-qualification/source-sbom.cdx.json",
-        "dist/json-qualification/wasm-{build-evidence,embedded-components}.json"
+        "dist/json-qualification/wasm-{build-evidence,embedded-components}.json",
+        "dist/json-qualification-v4/release-manifest.json",
+        "dist/json-qualification-v4/source-sbom.cdx.json",
+        "dist/json-qualification-v4/wasm-{build-evidence,embedded-components}.json"
       ],
       "owner": "Core package producer",
       "reason": "Preserve the exact generated build and package reports while independently reconciling archive membership and file hashes.",
@@ -20,13 +23,34 @@
     {
       "paths": [
         "package-lock.json",
-        "dist/json-qualification/build-package-lock.json"
+        "dist/json-qualification/build-package-lock.json",
+        "dist/json-qualification-v4/build-package-lock.json"
       ],
       "owner": "Native npm lock writer",
       "reason": "npm owns lock bytes and its exact root package key.",
       "allowSourceRewrites": false,
       "allowEmptyKeys": [
         "/packages/"
+      ]
+    },
+    {
+      "paths": [
+        "packages/linux-x64/cargo-notices.json"
+      ],
+      "owner": "Original crate attribution owners",
+      "reason": "Retained 3.0.4 native originals preserve these two byte-bound upstream author names. The current core inventory has its own admission rules.",
+      "allowSourceRewrites": false,
+      "nfcExemptStringValues": [
+        {
+          "pointer": "/licenses/25/used_by/0/crate/authors/1",
+          "sha256": "f7a46979f4c152096032b17774ded243fdb9cfe324a381e8a8a4a2a8e32a2cc5",
+          "byteLength": "35"
+        },
+        {
+          "pointer": "/crates/92/package/authors/1",
+          "sha256": "f7a46979f4c152096032b17774ded243fdb9cfe324a381e8a8a4a2a8e32a2cc5",
+          "byteLength": "35"
+        }
       ]
     }
   ],

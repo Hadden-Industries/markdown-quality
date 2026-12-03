@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Real frozen archives/oracles qualify the consumer-owned streaming boundary.
+// Real packed files and frozen oracles qualify the streaming boundary.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   readFileSync,
@@ -9,37 +10,98 @@ import {
   mkdtempSync,
   mkdirSync,
   copyFileSync,
+  symlinkSync,
   writeFileSync,
   rmSync,
 } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
-import { pathToFileURL } from "node:url";
 import { provideRepositoryJson } from "../../scripts/native-json-documents.mjs";
+import { repositoryPython } from "../../scripts/python-target.js";
+import { releaseQualificationDirectory } from "../../scripts/release-coordinates.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const expected = new Set([
-  "test/fixtures/performance-incumbents/owlapi.json.gz!/owlapi.json",
-  "test/fixtures/performance-incumbents/webvowl.json.gz!/webvowl.json",
-  ...["linux-x64", "win32-x64"].map(
-    (platform) =>
-      `packages/${platform}/MPL-SOURCE.tar.xz!/webpki-roots-0.25.4/.cargo_vcs_info.json`,
+const read = (file) => JSON.parse(readFileSync(file, "utf8"));
+const packed = releaseQualificationDirectory(
+  read(join(root, "package.json")).version,
+);
+const manifestPath = join(root, packed, "release-manifest.json");
+const release = existsSync(manifestPath) ? read(manifestPath) : null;
+const core = release?.archives[0];
+const incumbentFiles = ["owlapi", "webvowl"].map(
+  (name) => "test/fixtures/performance-incumbents/" + name + ".json.gz",
+);
+const expected = new Set(
+  incumbentFiles.map(
+    (path) => path + "!/" + path.split("/").at(-1).slice(0, -3),
   ),
-]);
-const release = join(root, "dist/json-qualification/release-manifest.json");
-if (existsSync(release))
-  for (const archive of JSON.parse(readFileSync(release, "utf8")).archives)
-    for (const member of archive.files)
-      if (
-        /\.(?:json|jsonld|sarif)$/iu.test(member.path) &&
-        !(archive.name === "core" && member.path.startsWith("node_modules/"))
-      )
-        expected.add(
-          `dist/json-qualification/${archive.filename}!/package/${member.path}`,
-        );
+);
+const packedMembers = new Map(
+  (core?.files ?? [])
+    .filter(
+      ({ path }) =>
+        /\.(?:json|jsonld|sarif)$/iu.test(path) &&
+        !path.startsWith("node_modules/"),
+    )
+    .map((member) => [
+      packed + "/" + core.filename + "!/package/" + member.path,
+      member,
+    ]),
+);
+for (const path of packedMembers.keys()) expected.add(path);
+const fixtureFiles = [
+  "scripts/native-json-documents.mjs",
+  "scripts/python-target.js",
+  "scripts/collect-json-documents.py",
+  "scripts/qualify-performance.py",
+  "scripts/package-archive.py",
+  "test/fixtures/performance-oracles.json",
+  "test/fixtures/performance-policies.json",
+  "test/fixtures/performance-incumbent-severities.json",
+  ...incumbentFiles,
+];
 
-test("native owner streams complete independently inventoried original members in bounded fragments", async () => {
+function fixture(t, files = []) {
+  const directory = mkdtempSync(join(tmpdir(), "markdown-evidence-transport-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  for (const path of [...fixtureFiles, ...files]) {
+    const target = join(directory, path);
+    mkdirSync(dirname(target), { recursive: true });
+    copyFileSync(join(root, path), target);
+  }
+  symlinkSync(
+    dirname(dirname(repositoryPython(root))),
+    join(directory, ".venv"),
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  return directory;
+}
+
+async function fixtureProvider(directory) {
+  const { provideRepositoryJson: provider } = await import(
+    pathToFileURL(join(directory, "scripts/native-json-documents.mjs"))
+  );
+  return provider({ root: directory });
+}
+
+function python(code, ...args) {
+  const result = spawnSync(
+    repositoryPython(root),
+    ["-I", "-B", "-c", code, ...args],
+    { cwd: root, encoding: "utf8", windowsHide: true, timeout: 30000 },
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout;
+}
+
+test("archive owner streams the complete current JSON inventory in bounded fragments", async () => {
+  if (release)
+    assert.deepEqual(
+      release.archives.map(({ name }) => name),
+      ["core"],
+    );
   const supplied = await provideRepositoryJson({ root });
   try {
     for (const key of ["authorities", "inventory", "documents"])
@@ -51,7 +113,6 @@ test("native owner streams complete independently inventoried original members i
     const authorities = new Map(),
       inventory = new Map(),
       seen = new Set();
-    // These finite test maps are independent of production provider retention.
     for await (const entry of supplied.authorities) {
       assert.equal(typeof entry.byteLength, "string");
       assert.equal(authorities.has(entry.path), false);
@@ -62,6 +123,12 @@ test("native owner streams complete independently inventoried original members i
       assert.equal(authorities.has(entry.source.path), true, entry.source.path);
       assert.equal(inventory.has(entry.path), false);
       inventory.set(entry.path, entry);
+      const member = packedMembers.get(entry.path);
+      if (member) {
+        assert.equal(entry.byteLength, String(member.size));
+        assert.equal(entry.sha256, member.sha256);
+        assert.equal(entry.source.sha256, core.sha256);
+      }
     }
     assert.deepEqual(new Set(inventory.keys()), expected);
     for await (const document of supplied.documents) {
@@ -76,24 +143,134 @@ test("native owner streams complete independently inventoried original members i
         hash.update(chunk);
         length += BigInt(chunk.length);
       }
-      const digest = hash.digest("hex");
       assert.equal(String(length), pin.byteLength);
-      assert.equal(digest, pin.sha256);
-      if (
-        document.path.endsWith(
-          "!/" + "webpki-roots-0.25.4/.cargo_vcs_info.json",
-        )
-      ) {
-        assert.equal(length, 94n);
-        assert.equal(
-          digest,
-          "555820648728561eac884844e331dd2612e40e257637734b51bb4976bc1307e6",
-        );
-      }
+      assert.equal(hash.digest("hex"), pin.sha256);
     }
     assert.deepEqual(seen, expected);
   } finally {
-    await supplied.close?.();
+    await supplied.close();
+  }
+});
+
+test(
+  "signed core archive contains the admitted module, glue and rights originals",
+  { skip: !release },
+  () => {
+    const observed = JSON.parse(
+      python(
+        [
+          "import hashlib, json, runpy, sys",
+          "from pathlib import Path",
+          "manifest = json.loads(Path(sys.argv[1]).read_bytes())",
+          "core, = manifest['archives']",
+          "reader = runpy.run_path('scripts/package-archive.py')['read_archive_members']",
+          "_, _, _, bodies = reader(Path(sys.argv[1]).parent / core['filename'],",
+          "    expected_sha256=core['sha256'], package_only=True, core_inventory=core['files'])",
+          "tool = bodies['package/assets/tool-manifest.json']",
+          "print(json.dumps({'tool': json.loads(tool), 'toolSha256': hashlib.sha256(tool).hexdigest(),",
+          "    'assets': {name.removeprefix('package/assets/wasm/'):",
+          "         {'bytes': len(body), 'sha256': hashlib.sha256(body).hexdigest()}",
+          "         for name, body in bodies.items() if name.startswith('package/assets/wasm/')}}))",
+        ].join("\n"),
+        manifestPath,
+      ),
+    );
+    assert.equal(observed.toolSha256, release.toolManifestSha256);
+    assert.deepEqual(observed.tool, release.wasm);
+    const { engine } = observed.tool;
+    assert.equal(engine.backend, "wasm");
+    assert.deepEqual(observed.assets, {
+      "snapper_bg.wasm": engine.wasm,
+      "snapper.js": engine.glue,
+      ...engine.notices,
+    });
+    assert.deepEqual(Object.keys(engine.notices).sort(), [
+      "LICENSE.snapper",
+      "THIRD_PARTY_RUST_NOTICES.txt",
+    ]);
+    for (const [file, pin] of Object.entries(release.wasmEvidence))
+      assert.equal(
+        createHash("sha256")
+          .update(readFileSync(join(root, packed, file)))
+          .digest("hex"),
+        pin,
+        file,
+      );
+  },
+);
+
+test("historical three-member stream still admits the byte-pinned native source member", async (t) => {
+  const directory = fixture(t);
+  const vcs = "webpki-roots-0.25.4/.cargo_vcs_info.json";
+  const memberSha256 =
+    "555820648728561eac884844e331dd2612e40e257637734b51bb4976bc1307e6";
+  // A small historical fixture uses the exact original VCS record. The member
+  // digest is independent of the new tar containers made for this test.
+  python(
+    [
+      "import hashlib, io, json, sys, tarfile",
+      "from pathlib import Path",
+      "root, vcs = Path(sys.argv[1]), sys.argv[2]",
+      "sha = lambda body: hashlib.sha256(body).hexdigest()",
+      "version = '3.0.4'",
+      "name = '@hadden-industries/markdown-quality'",
+      "source_json = json.dumps({'git': {'sha1': '56a48f107273719904b3749010c35ef40e737039'},",
+      "    'path_in_vcs': ''}, indent=2).encode()",
+      "def pack(path, mode, entries):",
+      "    path.parent.mkdir(parents=True, exist_ok=True)",
+      "    with tarfile.open(path, mode) as archive:",
+      "        for name, body in entries.items():",
+      "            member = tarfile.TarInfo(name)",
+      "            member.size = len(body)",
+      "            archive.addfile(member, io.BytesIO(body))",
+      "stage = root / 'dist/json-qualification'",
+      "archive_list, platforms = [], {}",
+      "for role in ('win32-x64', 'linux-x64', 'core'):",
+      "    package = name if role == 'core' else name + '-' + role",
+      "    members = {'package.json': json.dumps({'name': package, 'version': version}).encode()}",
+      "    if role != 'core':",
+      "        source = root / 'packages' / role / 'MPL-SOURCE.tar.xz'",
+      "        pack(source, 'w:xz', {vcs: source_json})",
+      "        members['MPL-SOURCE.tar.xz'] = source.read_bytes()",
+      "        platforms[role] = {'package': package, 'files': {'MPL-SOURCE.tar.xz': sha(members['MPL-SOURCE.tar.xz'])}}",
+      "    filename = package[1:].replace('/', '-') + '-' + version + '.tgz'",
+      "    archive = stage / filename",
+      "    pack(archive, 'w:gz', {'package/' + path: body for path, body in members.items()})",
+      "    archive_list.append({'name': role, 'package': package, 'version': version,",
+      "        'filename': filename, 'sha256': sha(archive.read_bytes()),",
+      "        'files': [{'path': path, 'size': len(body), 'sha256': sha(body)} for path, body in members.items()]})",
+      "(stage / 'release-manifest.json').write_text(json.dumps({'schemaVersion': 1, 'version': version,",
+      "    'archives': archive_list}), encoding='utf-8')",
+      "(root / 'assets').mkdir()",
+      "(root / 'assets/tool-manifest.json').write_text(json.dumps({'platforms': platforms}), encoding='utf-8')",
+      "(root / 'package.json').write_text(json.dumps({'name': name, 'version': version, 'type': 'module'}), encoding='utf-8')",
+    ].join("\n"),
+    directory,
+    vcs,
+  );
+  const supplied = await fixtureProvider(directory);
+  try {
+    const paths = [];
+    for await (const entry of supplied.inventory) {
+      paths.push(entry.path);
+      if (entry.path.endsWith("!/" + vcs)) {
+        assert.equal(entry.byteLength, "94");
+        assert.equal(entry.sha256, memberSha256);
+      }
+    }
+    assert.deepEqual(
+      paths.filter((path) => path.endsWith("!/" + vcs)).sort(),
+      ["linux-x64", "win32-x64"].map(
+        (platform) => "packages/" + platform + "/MPL-SOURCE.tar.xz!/" + vcs,
+      ),
+    );
+    assert.equal(
+      paths.filter((path) => path.endsWith("!/package/package.json")).length,
+      3,
+    );
+    assert.equal(paths.length, 7);
+  } finally {
+    await supplied.close();
   }
 });
 
@@ -114,31 +291,13 @@ test("closing a paused native body revokes delivery and settles its owned child"
 });
 
 test("EOF after admitted metadata cannot replace the explicit completion frame", async (t) => {
-  const directory = mkdtempSync(
-    join(tmpdir(), "markdown-native-transport-fault-"),
-  );
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const files = [
-    "scripts/native-json-documents.mjs",
-    "scripts/python-target.js",
-    "scripts/collect-json-documents.py",
-    "scripts/qualify-performance.py",
-    "scripts/package-archive.py",
+  const directory = fixture(t, [
+    "package.json",
     "assets/tool-manifest.json",
-    "test/fixtures/performance-oracles.json",
-    "test/fixtures/performance-policies.json",
-    ...["owlapi", "webvowl"].map(
-      (name) => `test/fixtures/performance-incumbents/${name}.json.gz`,
-    ),
-    ...["linux-x64", "win32-x64"].map(
-      (name) => `packages/${name}/MPL-SOURCE.tar.xz`,
-    ),
-  ];
-  for (const path of files) {
-    mkdirSync(dirname(join(directory, path)), { recursive: true });
-    copyFileSync(join(root, path), join(directory, path));
-  }
-  writeFileSync(join(directory, "package.json"), '{"type":"module"}\n');
+    ...(release
+      ? [packed + "/release-manifest.json", packed + "/" + core.filename]
+      : []),
+  ]);
   const collector = join(directory, "scripts/collect-json-documents.py");
   const before = readFileSync(collector, "utf8");
   const terminal = '    control({"type": "complete"})';
@@ -149,29 +308,59 @@ test("EOF after admitted metadata cannot replace the explicit completion frame",
   );
   writeFileSync(
     collector,
-    before.replace(
-      terminal,
-      "    # Deliberate fault: no final completion frame.",
-    ),
+    before.replace(terminal, "    # Deliberate EOF before completion."),
   );
-  const { provideRepositoryJson: faultyProvider } = await import(
-    pathToFileURL(join(directory, "scripts/native-json-documents.mjs"))
-  );
-  const supplied = await faultyProvider({ root: directory });
-  let admitted = 0;
+  const supplied = await fixtureProvider(directory);
+  const paths = [];
   try {
     await assert.rejects(async () => {
       for await (const entry of supplied.authorities) {
         assert.match(entry.sha256, /^[a-f0-9]{64}$/u);
-        admitted++;
+        paths.push(entry.path);
       }
     }, /completion missing/u);
-    assert.equal(
-      admitted,
-      6,
-      "The real owner emitted every authority before the transport fault",
+    assert.deepEqual(paths, [
+      "assets/tool-manifest.json",
+      "test/fixtures/performance-oracles.json",
+      ...incumbentFiles,
+      ...(release
+        ? [packed + "/release-manifest.json", packed + "/" + core.filename]
+        : []),
+    ]);
+  } finally {
+    await supplied.close();
+  }
+});
+
+test("EOF within a sample cannot admit a complete archived document", async (t) => {
+  const directory = fixture(t, ["package.json", "assets/tool-manifest.json"]);
+  const collector = join(directory, "scripts/collect-json-documents.py");
+  const owner = readFileSync(collector, "utf8");
+  const frameBody = [
+    "                for offset in range(0, len(body), FRAGMENT):",
+    '                    frame("D", body[offset : offset + FRAGMENT])',
+  ].join("\n");
+  assert.equal(owner.split(frameBody).length, 2);
+  writeFileSync(
+    collector,
+    owner.replace(
+      frameBody,
+      '                frame("D", body[:1])\n                return',
+    ),
+  );
+  const supplied = await fixtureProvider(directory);
+  const documents = supplied.documents[Symbol.asyncIterator]();
+  try {
+    const { value: first } = await documents.next();
+    assert.equal(first.path, incumbentFiles[0] + "!/owlapi.json");
+    const chunks = first.chunks[Symbol.asyncIterator]();
+    assert.equal((await chunks.next()).value.length, 1);
+    await assert.rejects(
+      chunks.next(),
+      /completion missing|document end missing/u,
     );
   } finally {
+    await documents.return();
     await supplied.close();
   }
 });

@@ -74,7 +74,7 @@ A request refused before its document is admitted, such as an unsafe path, retur
 `markdown-quality format --stdin-request --root PATH --json`, or the same with `normalize`, reads one JSON object from standard input with `path`, optional `requestId`, and canonical `contentBase64`.
 Its request framing is bounded by the effective `maxRequestBytes` (8 MiB by default), resolved from the execution profile and invocation before standard input is read.
 
-It returns result schema 5 and never renames a generated file into an unrelated basename.
+It returns a schema-6 result for the supplied logical path.
 Non-JavaScript callers own framing, request correlation and domain freshness, then write only admitted bytes.
 
 `runQuality`, `inspectSelection` and `processLogicalDocument` analyze in the current process.
@@ -302,9 +302,10 @@ These are different metrics; Linux can miss short-lived peaks.
 
 Timeouts, memory/report overflow, incomplete descendants and observer failures do not produce successful receipts.
 Failure evidence records cleanup state before Windows Job abort or owned Linux group cleanup.
-Every receipt (schema 2) binds candidate/trusted checkout identity, staging, producer/workflow identity, the host, the Git executable hash and the complete result.
+Every current sample receipt (schema 3) binds the candidate and trusted checkouts, staging, producer, engine, workflow, host, Git executable hash and complete result.
 
-The returned window (schema 2) keeps bounded sample metrics and relative receipt paths/hashes; complete sample receipts remain in the selected output directory.
+The returned window (schema 3) keeps bounded sample metrics and relative receipt paths and hashes.
+The selected output directory contains the complete sample receipts.
 Each sample records `checkerElapsedMs`, `peakObservedMemoryBytes` and `observationPollCount`; the window records `pythonVersionDetails` and its `resourceLimitMode`.
 `maxObservedCheckDurationMs` is the maximum checker duration across all required samples, not a P95 or population tail assurance.
 
@@ -340,7 +341,8 @@ Fresh staging and the local qualifier output remain unchanged.
 After observation, the producer projects evidence from its `evidenceRoot` into a separate fresh upload directory.
 The trusted caller supplies `maxEvidenceInputBytes` (64 MiB by default) and `maxUnboundEvidenceSamples` (1,000 by default) before any artifact is read; `null` disables either, and artifact contents cannot authorize their own admission.
 
-Successful projections retain original request/window/receipt/stdout/stderr bytes and an `artifact-index.json` (schema 2).
+Successful projections retain original request, window, receipt, stdout and stderr bytes.
+The current `artifact-index.json` uses schema 3.
 The index lists file sizes/SHA256 hashes and sample-to-manifest references.
 Complete manifests under `manifests/<stagedDataSha256>.json` list every staged file's path, size and SHA256, plus directories, including hidden paths and empty directories.
 
@@ -377,7 +379,7 @@ No consumer caller, governance fingerprint, lock or document changes are authori
 
 ## Report comparison
 
-`compareCheckReports` (schema exported as `./comparison-schema`) compares physical incumbent and candidate check reports of schemas 1 through 5, retaining each historical interpretation.
+`compareCheckReports` (schema exported as `./comparison-schema`) compares physical incumbent and candidate check reports of schemas 1 through 6, retaining each historical interpretation.
 Both must describe identical selected-file input manifests, selection mode and selected paths.
 The digest covers the supplied selected `path`, `bytes` and `sha256` records.
 Reports carry only names for separately read Markdown dependencies.
@@ -392,7 +394,7 @@ The comparison (schema 3) reports `added`, `resolved`, `retained`, `messageChang
 The maintainer harness `scripts/compare-check-reports.js` reads inputs under `maxComparisonInputBytes` (8 MiB by default); `--max-comparison-input-bytes N` changes it and `--no-input-size-limit` removes it.
 
 The retained performance oracle still requires the independently frozen producer at `763984e94f2122a949d2ad6f9bce5da9791015e8` to reproduce its complete old report hash.
-Maintained producer fixtures translate each frozen corpus's schema 2 root policy into schema 3 input with explicit `authored-gfm@1` severity overrides, so the frozen incumbents are compared like-for-like.
+Maintained producer fixtures translate each frozen corpus's schema 2 root policy into current configuration input and apply explicit `authored-gfm@1` severity overrides so the comparison uses the original policy.
 
 Current reports must then match every incumbent finding, selected path, exit and status across six samples.
 The original oracle is preserved, including its source identity; it is not regenerated from the changed implementation.

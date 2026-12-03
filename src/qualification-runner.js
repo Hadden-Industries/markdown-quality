@@ -15,6 +15,7 @@ import {
 } from "./qualification-files.js";
 import { checkoutIdentity } from "./qualification.js";
 import { markdownPathPredicate, createPathDecision } from "./documents.js";
+import { matchesTrustedProducer } from "./qualification-producer.js";
 
 const [requestPath, outputRoot, receiptPath, requestBound] =
   process.argv.slice(2);
@@ -33,13 +34,9 @@ const request = JSON.parse(
 );
 if (
   request.schemaVersion !== 3 ||
-  !request.profile?.trustedProducer ||
+  !matchesTrustedProducer(request.producer, request.profile?.trustedProducer) ||
   !isDeepStrictEqual(request.engine, request.profile.engine) ||
-  !isDeepStrictEqual(request.engine, request.producer?.engine) ||
-  !isDeepStrictEqual(
-    request.producer?.engine,
-    request.profile.trustedProducer.engine,
-  )
+  !isDeepStrictEqual(request.engine, request.producer.engine)
 )
   fail(
     "PRODUCER_IDENTITY",

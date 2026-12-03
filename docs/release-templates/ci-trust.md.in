@@ -13,7 +13,9 @@ Selecting `installed-only` runs the packed-recipient diagnostic.
 Opening a ready PR, draft updates and later synchronization do not launch full ordinary qualification.
 
 Changed heads require another deliberate ready checkpoint; strict required acceptance prevents stale qualification from authorizing a changed tree.
-`ci.yml` freezes one matrix and coordinates the reference producer, runtime consumers, frozen WASM verification, dependency review/audit, distribution inventories and explicit Actions, JavaScript/TypeScript and Python CodeQL scans.
+`ci.yml` freezes one matrix and coordinates the reference producer, runtime consumers, dependency review, distribution inventories and code scanning.
+The historical `native-qualification.yml` job verifies companion artifacts.
+Core-only hosted qualification requires its own protected job to authenticate the frozen WASM originals and reconcile the inventory extracted from the core archive.
 
 `CI / acceptance` requires the complete authenticated successful inventory, both installed layouts and reference corpus evidence; skipped or missing obligations fail.
 The policy job runs source admission before the producer builds the shared archive tuple and runs the final JSON check.
@@ -91,7 +93,8 @@ The source lock acquisition alone does not populate metadata for a fresh consume
 Pilot qualification verifies anonymous acquisition of the exact public package family.
 
 A pilot integration must acquire the exact public tool graph from a trusted source without registry credentials and process a separately fetched candidate data tree.
-Use a reviewed configuration schema 3 root policy, or trusted absence for package defaults; translate intended ignore-file exclusions into that policy before adoption.
+Use a reviewed configuration schema 4 root policy, or trusted absence for package defaults.
+Translate intended ignore-file exclusions into that policy before adoption.
 
 Ignore files have no authority over the current Markdown selector.
 Candidate checkout must not execute application tooling, Git hooks, package lifecycle scripts, JavaScript configuration, or a candidate CLI.
