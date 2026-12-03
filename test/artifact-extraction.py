@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Exercise native ZIP semantics independently of the workflow adapter."""
+import hashlib
 import importlib.util
+import json
 import pathlib
 import stat
 import tempfile
@@ -36,6 +38,32 @@ class Transport(unittest.TestCase):
             self.assertEqual((destination / ".hidden" / "target.txt").read_bytes(), b"literal\r\nbytes")
             with self.assertRaises(ValueError):
                 extract(archive, destination, 1024)
+
+    def test_only_the_original_audit_named_by_its_formatter_receipt_can_travel(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            source, destination = root / "source", root / "destination"
+            destination.mkdir()
+            audit = source / "formatter" / "logs" / "rust-audit-final.stdout"
+            audit.parent.mkdir(parents=True)
+            raw = b'{"format":1,"packages":[]}'
+            audit.write_bytes(raw)
+            (source / "formatter" / "build-evidence.json").write_text(json.dumps({
+                "qualifiedArtifacts": True,
+                "sbomChainPassed": True,
+                "files": {"rustAudit": {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}},
+            }), encoding="utf-8")
+            archive = root / "payload.zip"
+            pack(source, archive, 1024)
+            extract(archive, destination, 1024)
+            self.assertEqual((destination / audit.relative_to(source)).read_bytes(), raw)
+            audit.write_bytes(b"!" + raw[1:])
+            with self.assertRaisesRegex(ValueError, "audit transport digest differs"):
+                pack(source, root / "foreign.zip", 1024)
+            audit.write_bytes(raw)
+            (audit.parent / "foreign.stdout").write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, "no admitted transport purpose"):
+                pack(source, root / "diagnostics.zip", 1024)
 
     def test_unsafe_members_fail_before_materialization(self):
         for members in [["../outside"], ["/absolute"], ["C:drive"], ["a\\b"],

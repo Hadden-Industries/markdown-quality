@@ -25,7 +25,9 @@ function original(root, member) {
   return { value: JSON.parse(bytes), sha256: hash(bytes), size: bytes.length };
 }
 
-function verifyWindow(root, label, producer, engine, node) {
+function verifyWindow(root, label, producer, engine, context) {
+  const { node, platform, lockFile } = context;
+  const [os, architecture] = platform.split("-");
   const index = original(root, "artifact-index.json").value;
   assert.equal(index.schemaVersion, 3);
   assert.equal(index.passed, true);
@@ -55,6 +57,11 @@ function verifyWindow(root, label, producer, engine, node) {
     request.value.workflow?.producerCommitId,
     label === "cli" ? producer.sourceCommitId : undefined,
   );
+  assert.equal(
+    request.value.profile?.toolchain?.lockFile,
+    lockFile,
+    "Installed request used a different layout lock path",
+  );
   assert.equal(window.value.passed, true);
   assert.equal(window.value.samples.length, 6);
   assert.equal(index.samples.length, 6);
@@ -70,6 +77,16 @@ function verifyWindow(root, label, producer, engine, node) {
     const actual = record.value;
     assert.equal(actual.schemaVersion, 3);
     assert.equal(actual.host.node, node);
+    assert.equal(
+      actual.host.platform,
+      os,
+      "Installed receipt names another host platform",
+    );
+    assert.equal(
+      actual.host.architecture,
+      architecture,
+      "Installed receipt names another host architecture",
+    );
     assert.deepEqual(actual.producer, producer);
     assert.deepEqual(actual.engine, engine);
     assert.deepEqual(actual.result.engine, engine);
@@ -115,6 +132,14 @@ export function readInstalledLayoutEvidence(layout, context) {
     package: { name: core.package, version: release.version },
     source: release.source,
   };
+  const observation = {
+    node,
+    platform,
+    lockFile:
+      layout === "root"
+        ? "package-lock.json"
+        : "tooling/markdown/package-lock.json",
+  };
   return {
     layout,
     platform,
@@ -130,14 +155,14 @@ export function readInstalledLayoutEvidence(layout, context) {
       "sdk",
       producer,
       engine,
-      node,
+      observation,
     ),
     cli: verifyWindow(
       join(root, "git-qualification/cli"),
       "cli",
       producer,
       engine,
-      node,
+      observation,
     ),
   };
 }

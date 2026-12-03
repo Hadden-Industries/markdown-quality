@@ -270,7 +270,11 @@ async function main(mode) {
   if (mode === "record") {
     if (ctx.eventName === "workflow_dispatch") {
       assert.equal(process.env.GITHUB_REF, "refs/heads/main");
-      requireResults(JSON.parse(process.env.NEEDS_JSON));
+      assert.equal(ctx.snapshot.commit, ctx.sha);
+      const metadata = JSON.parse(
+        git("show", `${ctx.snapshot.commit}:package.json`),
+      );
+      requireResults(JSON.parse(process.env.NEEDS_JSON), metadata.version);
       publishCiResult(
         { mode: "FULL" },
         "FULL: explicit main qualification and all mandatory predecessor graphs succeeded. This record cannot seed PR-result reuse.",

@@ -426,6 +426,12 @@ test("release downloads have artifact-read permission and both graphs retain Win
       1,
       "Every native exit must reach the Actions step boundary",
     );
+  const windowsObservation = workflow("windows-observation");
+  assert.equal(windowsObservation.permissions.actions, "read");
+  assert.equal(
+    workflow("ci").jobs.native.if,
+    "needs.policy.outputs.release-family == 'native'",
+  );
   const observation = workflow("windows-observation").jobs.observe;
   assert.equal(observation["runs-on"], windowsRunner());
   assert.ok(

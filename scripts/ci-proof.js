@@ -14,6 +14,7 @@ import { consumerReleaseIdentity, validateConsumer } from "./ci-consumer.js";
 import { downloadEvidence } from "./download-evidence.js";
 import { hash, releaseBytes, verifyArchiveBytes } from "./release-bytes.js";
 import { readFrozenCoreInputs } from "./frozen-core-inputs.js";
+import { releaseContract } from "./release-coordinates.js";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -30,7 +31,10 @@ export function matrixLanes(matrix) {
   validateFrozenMatrix(matrix, nodeSupport);
   return matrix.os.flatMap((os) => matrix.node.map((node) => ({ os, node })));
 }
-export function jobNames(matrix) {
+const skippedJobs = (version) =>
+  releaseContract(version).kind === "core-only" ? ["Native"] : [];
+
+export function jobNames(matrix, version) {
   return [
     "Candidate policy",
     "Dependencies",
@@ -44,12 +48,13 @@ export function jobNames(matrix) {
       ({ os, node }) => `Product / Qualify ${os} / Node ${node}`,
     ),
     "Product / Complete runtime qualification",
-    "Native / Validate win32-x64",
-    "Native / Validate linux-x64",
+    ...(skippedJobs(version).length
+      ? ["Native", "wasm-verifiers / verifiers"]
+      : ["Native / Validate win32-x64", "Native / Validate linux-x64"]),
     acceptance,
   ];
 }
-export function requireResults(needs) {
+export function requireResults(needs, version) {
   equal(
     Object.keys(needs).sort(),
     [
@@ -63,7 +68,11 @@ export function requireResults(needs) {
     "Incomplete mandatory predecessor graph",
   );
   for (const [name, value] of Object.entries(needs))
-    assert.equal(value.result, "success", `${name} did not succeed`);
+    assert.equal(
+      value.result,
+      name === "native" && skippedJobs(version).length ? "skipped" : "success",
+      `Unexpected predecessor outcome: ${name}`,
+    );
 }
 function context(ctx) {
   assert.equal(ctx.repository, repository);
@@ -109,21 +118,28 @@ function runIdentity(
   assert.equal(run.event, "pull_request");
   assert.equal(run.path, workflow);
 }
-function inventory(value, run, matrix, complete = true, registering = false) {
+function inventory(
+  value,
+  run,
+  expected,
+  skipped,
+  complete = true,
+  registering = false,
+) {
   assert.ok(Array.isArray(value.jobs));
   assert.equal(
     value.total_count,
     value.jobs.length,
     "Incomplete provider job pagination",
   );
-  const expected = jobNames(matrix),
-    names = value.jobs.map((job) => job.name);
+  const names = value.jobs.map((job) => job.name);
   assert.equal(new Set(names).size, names.length, "Duplicated source jobs");
   assert.ok(
     names.every((name) => expected.includes(name)),
     "Extra source jobs",
   );
-  if (!registering) equal(names.sort(), expected.sort(), "Missing source jobs");
+  if (!registering)
+    equal(names.sort(), [...expected].sort(), "Missing source jobs");
   for (const job of value.jobs) {
     assert.ok(positive(job.id));
     assert.equal(job.run_id, run.id);
@@ -136,23 +152,36 @@ function inventory(value, run, matrix, complete = true, registering = false) {
     assert.equal(job.status, "completed");
     assert.equal(
       job.conclusion,
-      "success",
-      `${job.name} did not execute successfully`,
+      skipped.includes(job.name) ? "skipped" : "success",
+      `${job.name} has an unexpected provider result`,
     );
+    if (skipped.includes(job.name))
+      assert.ok(
+        !job.steps?.length,
+        "A skipped release-family job recorded execution",
+      );
   }
   return value.jobs;
 }
 /** Native needs are already successful; wait only for their API registration. */
-async function receiptJobs(run, matrix, read, sleep) {
+async function receiptJobs(run, names, skipped, read, sleep) {
   const latestPath = `/actions/runs/${run.id}/jobs?filter=latest&per_page=100`;
   const attemptPath = `/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`;
-  const expected = jobNames(matrix).length;
+  const expected = names.length;
   for (let observation = 0; observation < 3; observation++) {
-    const latest = inventory(await read(latestPath), run, matrix, false, true);
+    const latest = inventory(
+      await read(latestPath),
+      run,
+      names,
+      skipped,
+      false,
+      true,
+    );
     const attempt = inventory(
       await read(attemptPath, { refresh: true }),
       run,
-      matrix,
+      names,
+      skipped,
       false,
       true,
     );
@@ -381,15 +410,13 @@ function lanes(records, ctx, matrix, { release, lockSha256 }) {
         record.installedTransport.workflow_run.head_sha,
         record.transport.workflow_run.head_sha,
       );
-      assert.equal(
-        record.installedTransport.name,
-        "installed-" +
-          lane.os +
-          "-" +
-          lane.node +
-          "-" +
-          record.runAttempt +
-          ".zip",
+      const installedName = `installed-${lane.os}-${lane.node}-${record.runAttempt}`;
+      assert.ok(
+        ["", "-recovery-2", "-recovery-3"].some(
+          (retry) =>
+            record.installedTransport.name === installedName + retry + ".zip",
+        ),
+        "Installed test evidence names a different lane or producing attempt",
       );
     }
     if (records[0]) {
@@ -420,22 +447,23 @@ export async function createReceipt({
   context(ctx);
   assert.equal(ctx.eventName, "pull_request");
   pull(ctx.event.pull_request, ctx, false);
-  requireResults(needs);
   const run = await read(`/actions/runs/${ctx.runId}`);
   runIdentity(run, ctx, ctx.event.pull_request.head.repo);
   assert.equal(run.run_attempt, ctx.runAttempt);
   assert.equal(run.head_sha, ctx.event.pull_request.head.sha);
-  const executed = lanes(
-    records,
-    ctx,
-    matrix,
-    await readRelease(records, ctx, read),
-  );
+  const original = await readRelease(records, ctx, read);
+  const version = original.release.version;
+  requireResults(needs, version);
+  const expected = jobNames(matrix, version);
+  const skipped = skippedJobs(version);
+  const executed = lanes(records, ctx, matrix, original);
   await verifyInstalledTransports(executed, read);
   assert.equal(executed[0].transport.workflow_run.head_sha, run.head_sha);
-  const jobs = await receiptJobs(run, matrix, read, sleep);
+  const jobs = await receiptJobs(run, expected, skipped, read, sleep);
   const executions = [];
-  for (const job of jobs.filter((value) => value.name !== acceptance))
+  for (const job of jobs.filter(
+    ({ name }) => name !== acceptance && !skipped.includes(name),
+  ))
     executions.push(await originalExecution(job, run, read));
   const producer = executions.find(
     (value) => value.job.name === "Product / Reference producer",
@@ -466,7 +494,7 @@ export async function createReceipt({
     recordedAt: new Date(now).toISOString(),
     snapshot: ctx.snapshot,
     matrix,
-    jobs: jobNames(matrix),
+    jobs: expected,
     lanes: executed,
     executions,
   };
@@ -585,7 +613,6 @@ export async function verifyProof({
   }))
     assert.equal(receipt[key], value);
   equal(receipt.matrix, matrix, "Resolved runtime inputs changed");
-  equal(receipt.jobs, jobNames(matrix));
   equal(
     { ...receipt.snapshot, commit: ctx.sha },
     ctx.snapshot,
@@ -605,12 +632,16 @@ export async function verifyProof({
     runId: run.id,
     runAttempt: run.run_attempt,
   };
-  const records = lanes(
-    receipt.lanes,
-    proofContext,
-    matrix,
-    await readRelease(receipt.lanes, proofContext, read),
+  const original = await readRelease(receipt.lanes, proofContext, read);
+  const version = original.release.version;
+  const expected = jobNames(matrix, version);
+  const skipped = skippedJobs(version);
+  equal(
+    receipt.jobs,
+    expected,
+    "Receipt job inventory differs from the original release version",
   );
+  const records = lanes(receipt.lanes, proofContext, matrix, original);
   await verifyInstalledTransports(records, read);
   const transported = await read(
     `/actions/artifacts/${records[0].transport.id}`,
@@ -626,7 +657,8 @@ export async function verifyProof({
   const jobs = inventory(
     await read(`/actions/runs/${run.id}/jobs?filter=latest&per_page=100`),
     run,
-    matrix,
+    expected,
+    skipped,
   );
   // Completed attempt inventories are shared by all jobs in this admission.
   // Mutable run and artifact observations below still use fresh native reads.
@@ -638,8 +670,8 @@ export async function verifyProof({
   assert.ok(Array.isArray(receipt.executions));
   equal(
     receipt.executions.map((value) => value.job.name).sort(),
-    jobNames(matrix)
-      .filter((name) => name !== acceptance)
+    expected
+      .filter((name) => name !== acceptance && !skipped.includes(name))
       .sort(),
     "Incomplete original execution inventory",
   );

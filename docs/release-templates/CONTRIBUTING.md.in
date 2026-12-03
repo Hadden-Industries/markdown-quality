@@ -82,7 +82,11 @@ The maintainer may iterate directly on `main`; these instructions do not require
 
 Development-only [dependency graphs and affected JavaScript tests]({{release.sourceUrl}}/docs/dependency-graph-and-tests.md) support explicit baseline inspection, selected execution and shadow comparisons.
 Without an explicit baseline, `check:affected` runs the full JavaScript inventory.
-Keep the complete `npm test` and `check:full` paths for final assurance.
+Run `npm test` for source tests during development, including in an edited checkout.
+The command explains when it selects source tests and which installed tests need frozen inputs.
+Set both `MARKDOWN_QUALITY_FROZEN_ARCHIVES` and `MARKDOWN_QUALITY_FROZEN_CONSUMER` in the test process to exercise an already admitted archive and consumer lock.
+For new installed qualification, run `npm run check:product` from clean source with `MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY` pointing to the verified producer originals.
+Use `npm run check:full` for the final source, installed and JSON checks.
 Full verification checks code formatting and source identity lint before formatter evidence and the test suite, and checks Markdown before those expensive stages.
 CI and fresh release admission run source formatting, identity lint, version, runtime, workflow and architecture checks once through `check:source`, then the reusable producer runs `check:qualification` without repeating them.
 Release preparation reuses eligible complete CI qualification and the exact tested archives after an authenticated normal merge; it refreshes current security checks and falls back to fresh qualification when reuse is unavailable.

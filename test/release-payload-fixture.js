@@ -169,6 +169,14 @@ function installedFixture(layout, context) {
     member("request.json", {
       ...identity,
       ...ids,
+      profile: {
+        toolchain: {
+          lockFile:
+            layout === "root"
+              ? "package-lock.json"
+              : "tooling/markdown/package-lock.json",
+        },
+      },
       ...(label === "cli" && {
         workflow: { producerCommitId: release.source.head },
       }),
@@ -178,7 +186,7 @@ function installedFixture(layout, context) {
       const receiptSha256 = member(receiptPath, {
         ...identity,
         fixtureOnly: true,
-        host: { node },
+        host: { node, platform: platform.split("-")[0], architecture: "x64" },
         candidate: { commitId: ids.candidateCommitId },
         trusted: { commitId: ids.trustedCommitId },
         result: {

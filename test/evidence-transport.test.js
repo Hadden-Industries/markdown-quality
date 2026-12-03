@@ -713,9 +713,9 @@ test("skipped mandatory work and incomplete audit data remain blocking", () => {
       "distribution",
     ].map((name) => [name, { result: "success" }]),
   );
-  requireResults(needs);
+  requireResults(needs, "3.0.4");
   needs.native.result = "skipped";
-  assert.throws(() => requireResults(needs));
+  assert.throws(() => requireResults(needs, "3.0.4"));
   assert.throws(() =>
     requireCleanAudit({
       auditReportVersion: 2,

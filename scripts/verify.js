@@ -6,7 +6,7 @@ import { dirname, delimiter, join } from "node:path";
 import { digest, metadata } from "../src/contracts.js";
 import { pythonProbeArgs, repositoryPython } from "./python-target.js";
 import { observeCommand } from "./ci-observation.js";
-import { npmCommand } from "./commands.js";
+import { producerNpmCommand } from "./commands.js";
 import { testFiles } from "./verification-suites.js";
 import {
   resolveQualificationMatrix,
@@ -47,13 +47,13 @@ function checkSourceQuality() {
   node(["scripts/project-node-support.js", "--check"]);
   node(["scripts/check-workflows.js"]);
   node(["scripts/check-architecture.js"]);
-  npmCommand(["run", "format:code:check"], {
+  producerNpmCommand(["run", "format:code:check"], {
     cwd: root,
     stdio: "inherit",
     timeout: 600_000,
   });
   if (!productOnly) {
-    npmCommand(["run", "lint:json:identity"], {
+    producerNpmCommand(["run", "lint:json:identity"], {
       cwd: root,
       stdio: "inherit",
       timeout: 600_000,
@@ -128,6 +128,15 @@ function runPackageTests() {
   const consumer = process.env.MARKDOWN_QUALITY_FROZEN_CONSUMER;
   if (Boolean(frozen) !== Boolean(consumer))
     throw new Error("Supply the frozen archive and consumer lock together.");
+  if (testOnly && !frozen) {
+    console.error(
+      "Running source tests. Use check:product with verified producer originals or provide both frozen consumer inputs to run installed tests.",
+    );
+    const env = { ...process.env };
+    delete env.MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY;
+    node(tests, env);
+    return;
+  }
   const matrix = process.env.NODE_QUALIFICATION_MATRIX
     ? validateFrozenMatrix(JSON.parse(process.env.NODE_QUALIFICATION_MATRIX))
     : resolveQualificationMatrix();

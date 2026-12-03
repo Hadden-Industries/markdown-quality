@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
-import Ajv from "ajv";
+import { isDeepStrictEqual } from "node:util";
 import {
   snapperEngineIdentityFor,
   snapperEngineIdentitySchema,
@@ -14,9 +14,40 @@ import {
 } from "./release-coordinates.js";
 import { validateInstalledLayoutEvidence } from "./installed-layout-contract.js";
 
-const validEngine = new Ajv({ strict: true }).compile(
-  snapperEngineIdentitySchema,
-);
+/** Read the shared closed identity contract in jobs with only the Node toolchain. */
+function matchesEngineSchema(value, schema = snapperEngineIdentitySchema) {
+  const keywords = Object.keys(schema).sort();
+  if (Object.hasOwn(schema, "const")) {
+    assert.deepEqual(keywords, ["const"]);
+    return isDeepStrictEqual(value, schema.const);
+  }
+  if (schema.type === "string") {
+    assert.deepEqual(keywords, ["pattern", "type"]);
+    return (
+      typeof value === "string" && new RegExp(schema.pattern, "u").test(value)
+    );
+  }
+  assert.deepEqual(keywords, [
+    "additionalProperties",
+    "properties",
+    "required",
+    "type",
+  ]);
+  assert.equal(schema.type, "object");
+  assert.equal(schema.additionalProperties, false);
+  assert.deepEqual(Object.keys(schema.properties), schema.required);
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.keys(value).length === schema.required.length &&
+    schema.required.every(
+      (name) =>
+        Object.hasOwn(value, name) &&
+        matchesEngineSchema(value[name], schema.properties[name]),
+    )
+  );
+}
 
 /** Serialize the exact LF envelope and property order shared across independent uploads and readers. */
 export function encodeConsumerLayoutReport(record, { version, source, node }) {
@@ -143,7 +174,7 @@ export function validateConsumer(
     assert.equal(layout.lifecycleScripts, "disabled");
     if (wasm) {
       assert.ok(
-        validEngine(layout.engine),
+        matchesEngineSchema(layout.engine),
         "Missing or invalid observed layout engine",
       );
       assert.deepEqual(

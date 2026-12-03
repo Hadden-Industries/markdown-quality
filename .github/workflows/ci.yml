@@ -58,6 +58,7 @@ jobs:
   native:
     name: Native
     needs: policy
+    if: needs.policy.outputs.release-family == 'native'
     uses: ./.github/workflows/native-qualification.yml
   dependencies:
     name: Dependencies

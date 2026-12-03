@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -189,13 +190,25 @@ function fixture(t, version, changes = {}) {
           producer,
           engine,
           ...ids,
+          profile: {
+            toolchain: {
+              lockFile:
+                layout === "root"
+                  ? "package-lock.json"
+                  : "tooling/markdown/package-lock.json",
+            },
+          },
           ...(label === "cli" && { workflow: { producerCommitId: source } }),
         });
         const samples = Array.from({ length: 6 }, (_value, index) => {
           const receiptPath = "sample-" + (index + 1) + "/receipt.json";
           const receiptSha256 = member(receiptPath, {
             schemaVersion: 3,
-            host: { node: process.version },
+            host: {
+              node: process.version,
+              platform: changes.wrongHost ? "linux" : "win32",
+              architecture: changes.wrongArchitecture ? "arm64" : "x64",
+            },
             producer,
             engine,
             result: {
@@ -235,10 +248,32 @@ function fixture(t, version, changes = {}) {
       }
       fixtures[layout] = evidence;
     }
+    if (changes.wrongLayout) {
+      const directory = join(
+        root,
+        "installed",
+        "win32-x64",
+        process.versions.node,
+      );
+      cpSync(
+        join(directory, "root", "git-qualification"),
+        join(directory, "isolated", "git-qualification"),
+        { recursive: true },
+      );
+    }
   }
   const claimedEngine = changes.changedEngine
     ? { ...engine, wasmSha256: "f".repeat(64), glueSha256: "e".repeat(64) }
     : engine;
+  const malformed = {
+    extra: { ...engine, extra: true },
+    hash: { ...engine, wasmSha256: 42 },
+    features: {
+      ...engine,
+      build: { ...engine.build, cargoFeatures: ["native"] },
+    },
+  }[changes.malformedEngine];
+  const observedEngine = malformed ?? claimedEngine;
   const layouts = ["root", "isolated"].map((layout) => {
     const record = {
       layout,
@@ -253,10 +288,10 @@ function fixture(t, version, changes = {}) {
       lockSha256: "7".repeat(64),
       runtimeQualification: {
         node: process.version,
-        ...(!native && { engine: claimedEngine }),
+        ...(!native && { engine: observedEngine }),
       },
       ...(!native && {
-        ...(changes.missingEngine ? {} : { engine: claimedEngine }),
+        ...(changes.missingEngine ? {} : { engine: observedEngine }),
         toolManifestSha256: changes.changedToolManifest
           ? "f".repeat(64)
           : manifestDigest,
@@ -441,6 +476,11 @@ test(
         { missingEngine: true },
         /Missing or invalid observed layout engine/u,
       ],
+      ...["extra", "hash", "features"].map((malformedEngine) => [
+        "4.0.0",
+        { malformedEngine },
+        /Missing or invalid observed layout engine/u,
+      ]),
       ["4.0.0", { changedToolManifest: true }, /Layout tool manifest differs/u],
       [
         "4.0.0",
@@ -450,6 +490,9 @@ test(
       ["4.0.0", { nested: true }, /Unexpected layout envelope field/u],
       ["4.0.0", { reportSchemaVersion: 1 }, /1 !== 2/u],
       ["4.0.0", { reportVersion: "3.0.4" }, /Consumer version differs/u],
+      ["4.0.0", { wrongLayout: true }, /different layout lock path/u],
+      ["4.0.0", { wrongHost: true }, /another host platform/u],
+      ["4.0.0", { wrongArchitecture: true }, /another host architecture/u],
       ["3.0.4", { missing: true }, /archive summary differs/u],
       ["3.0.4", { extra: true }, /archive summary differs/u],
       ["3.0.4", { duplicate: true }, /archive summary differs/u],

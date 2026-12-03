@@ -1,9 +1,32 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Create one bounded deterministic transport ZIP, excluding diagnostic copies."""
+import hashlib
+import json
 import pathlib
 import stat
 import sys
 import zipfile
+
+
+AUDITED_FORMATTER_MEMBER = "formatter/logs/rust-audit-final.stdout"
+
+
+def verify_formatter_audit(root, original, info):
+    receipt = root / "formatter" / "build-evidence.json"
+    observed = receipt.lstat()
+    if (not stat.S_ISREG(observed.st_mode) or observed.st_nlink != 1
+            or receipt.resolve(strict=True) != receipt or observed.st_size > 65_536
+            or info.st_size > 8_388_608):
+        raise ValueError("Invalid formatter audit transport original")
+    with receipt.open("rb") as reader:
+        build = json.loads(reader.read(65_537))
+    record = build["files"]["rustAudit"]
+    if (build.get("qualifiedArtifacts") is not True or build.get("sbomChainPassed") is not True
+            or record["bytes"] != info.st_size):
+        raise ValueError("Unqualified formatter audit transport original")
+    with original.open("rb") as reader:
+        if hashlib.file_digest(reader, "sha256").hexdigest() != record["sha256"]:
+            raise ValueError("Formatter audit transport digest differs from its producer receipt")
 
 
 def pack(source, destination, maximum):
@@ -21,10 +44,14 @@ def pack(source, destination, maximum):
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise ValueError("Unsupported artifact member")
         name = path.relative_to(root).as_posix()
-        if (len(name) > 512 or path.suffix == ".log"
-                or any(part in ("node_modules", "logs", "diagnostics")
-                       for part in path.relative_to(root).parts)):
+        parts = {part.casefold() for part in path.relative_to(root).parts}
+        if (len(name) > 512 or path.suffix.casefold() == ".log"
+                or parts & {"node_modules", "diagnostics"}):
             raise ValueError("Artifact has no admitted transport purpose")
+        if "logs" in parts:
+            if name != AUDITED_FORMATTER_MEMBER:
+                raise ValueError("Artifact has no admitted transport purpose")
+            verify_formatter_audit(root, path, info)
         total += info.st_size
         entries.append((path, name, info))
         if len(entries) > 4096 or total > maximum:

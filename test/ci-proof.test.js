@@ -18,6 +18,8 @@ import {
   workflow,
 } from "../scripts/ci-proof.js";
 import { nodeSupport } from "../scripts/node-matrix.js";
+import { encodeConsumerLayoutReport } from "../scripts/ci-consumer.js";
+import { snapperEngineIdentity as engine } from "../src/snapper-tool.js";
 import {
   assertHostedPlatform,
   hostIdentity,
@@ -104,7 +106,8 @@ test("the recorded Ubuntu lane owns historical image validation", () => {
 });
 
 const sha = (character) => character.repeat(40);
-function fixture(attempt = 1, fork = false) {
+function fixture(attempt = 1, fork = false, version = "1.0.3") {
+  const wasm = version === "4.0.0";
   const now = Date.parse("2026-10-27T12:00:00Z"),
     repo = { id: 11, full_name: repository, default_branch: "main" };
   const matrix = nodeMatrixFixture();
@@ -149,7 +152,7 @@ function fixture(attempt = 1, fork = false) {
     run_started_at: new Date(now - 10000).toISOString(),
     updated_at: new Date(now - 100).toISOString(),
   };
-  const original = jobNames(matrix).map((name, index) => ({
+  const original = jobNames(matrix, version).map((name, index) => ({
     id: index + 1,
     name,
     run_id: 71,
@@ -157,7 +160,7 @@ function fixture(attempt = 1, fork = false) {
     head_sha: run.head_sha,
     runner_id: index + 1,
     status: "completed",
-    conclusion: "success",
+    conclusion: wasm && name === "Native" ? "skipped" : "success",
     started_at: new Date(now - 9000).toISOString(),
     completed_at: new Date(now - 2000).toISOString(),
   }));
@@ -216,7 +219,7 @@ function fixture(attempt = 1, fork = false) {
       },
       transport,
       consumer: {
-        schemaVersion: 1,
+        schemaVersion: wasm ? 2 : 1,
         passed: true,
         candidate: snapshot.commit,
         node: "v" + node,
@@ -225,15 +228,17 @@ function fixture(attempt = 1, fork = false) {
         platform: os.startsWith("windows") ? "win32-x64" : "linux-x64",
         archiveSha256: "e".repeat(64),
         manifestSha256: "e".repeat(64),
-        version: "1.0.3",
-        archives: ["", "-win32-x64", "-linux-x64"].map((suffix) => ({
-          package: "@hadden-industries/markdown-quality" + suffix,
-          sha256: "f".repeat(64),
-        })),
+        version,
+        archives: (wasm ? [""] : ["", "-win32-x64", "-linux-x64"]).map(
+          (suffix) => ({
+            package: "@hadden-industries/markdown-quality" + suffix,
+            sha256: "f".repeat(64),
+          }),
+        ),
         records: ["root", "isolated"].map((layout) => ({
           layout,
           platform: os.startsWith("windows") ? "win32-x64" : "linux-x64",
-          installedVersion: "1.0.3",
+          installedVersion: version,
           allInstalledFileHashesVerified: true,
           frozenTransportedArchiveInstall: true,
           offlineFrozenLockReinstall: true,
@@ -271,21 +276,77 @@ function fixture(attempt = 1, fork = false) {
       },
     })),
   );
-  for (const record of records)
+  const locked = "a".repeat(64);
+  const core = {
+    package: "@hadden-industries/markdown-quality",
+    sha256: "f".repeat(64),
+    integrity: "sha512-" + Buffer.alloc(64).toString("base64"),
+  };
+  const toolManifestSha256 = "c".repeat(64);
+  const scope = (_records, ctx) => ({
+    release: {
+      version,
+      source: ctx.sha,
+      manifestSha256: "e".repeat(64),
+      archives: [{ package: core.package, sha256: core.sha256 }],
+      core,
+      engine,
+      toolManifestSha256,
+    },
+    lockSha256: locked,
+  });
+  const consumerTransport = {
+    ...transport,
+    id: 503,
+    name: "qualified-consumer-1.zip",
+  };
+  for (const [index, record] of records.entries()) {
+    if (wasm) {
+      record.consumerTransport = consumerTransport;
+      record.installedTransport = {
+        ...transport,
+        id: 520 + index,
+        name: `installed-${record.lane.os}-${record.lane.node}-${record.runAttempt}.zip`,
+      };
+    }
     for (const layout of record.consumer.records) {
+      if (wasm) {
+        const window = {
+          requestSha256: "1".repeat(64),
+          windowSha256: "2".repeat(64),
+          receipts: Array.from({ length: 6 }, (_value, index) =>
+            String(index + 3).repeat(64),
+          ),
+        };
+        layout.engine = engine;
+        layout.runtimeQualification.engine = engine;
+        layout.toolManifestSha256 = toolManifestSha256;
+        layout.installedQualification = {
+          layout: layout.layout,
+          platform: layout.platform,
+          node: `v${record.lane.node}`,
+          source: snapshot.commit,
+          manifestSha256: record.consumer.manifestSha256,
+          coreSha256: core.sha256,
+          coreIntegrity: core.integrity,
+          lockSha256: locked,
+          packageReceiptSha256: "e".repeat(64),
+          sdk: window,
+          cli: window,
+        };
+      }
       const { evidence, ...result } = layout;
       layout.evidence.sha256 = createHash("sha256")
         .update(
-          // json-identity-contract: bytes; owner: independent layout fixture; reason: The provider fixture binds the exact serialized layout envelope consumed by the byte verifier.
-          JSON.stringify({
-            schemaVersion: 1,
-            candidate: snapshot.commit,
-            node: "v" + record.lane.node,
-            ...result,
-          }) + "\n",
+          encodeConsumerLayoutReport(result, {
+            version,
+            source: snapshot.commit,
+            node: record.lane.node,
+          }),
         )
         .digest("hex");
     }
+  }
   const needs = Object.fromEntries(
     [
       "policy",
@@ -294,7 +355,10 @@ function fixture(attempt = 1, fork = false) {
       "dependencies",
       "codeql",
       "distribution",
-    ].map((name) => [name, { result: "success" }]),
+    ].map((name) => [
+      name,
+      { result: wasm && name === "native" ? "skipped" : "success" },
+    ]),
   );
   const main = {
     ...ctx,
@@ -323,6 +387,15 @@ function fixture(attempt = 1, fork = false) {
     if (path === "/actions/artifacts/501") return artifact;
     if (path === "/actions/artifacts/502")
       return { ...transport, expired: false };
+    if (path === "/actions/artifacts/503")
+      return { ...consumerTransport, expired: false };
+    const matchingInstalled = records.find(
+      ({ installedTransport }) =>
+        installedTransport &&
+        path === `/actions/artifacts/${installedTransport.id}`,
+    );
+    if (matchingInstalled)
+      return { ...matchingInstalled.installedTransport, expired: false };
     if (path === "/actions/runs/71/jobs?filter=latest&per_page=100")
       return { total_count: jobs.length, jobs };
     if (path === "/actions/runs/71/attempts/1/jobs?per_page=100")
@@ -351,6 +424,7 @@ function fixture(attempt = 1, fork = false) {
     records,
     needs,
     read,
+    ...(wasm && { readRelease: async (...args) => scope(...args) }),
   };
 }
 async function proof(f) {
@@ -375,6 +449,7 @@ async function proof(f) {
     hosts: f.hosts,
     receipt,
     selection,
+    ...(f.readRelease && { readRelease: f.readRelease }),
     read: f.read,
     now: f.now,
   };
@@ -432,6 +507,57 @@ async function observation(f, attempt = 1) {
   };
 }
 
+test("record and reuse bind the provider jobs and installed retry names to the authenticated release version", async () => {
+  const current = fixture(1, false, "4.0.0");
+  current.records[0].installedTransport.name =
+    current.records[0].installedTransport.name.replace(
+      ".zip",
+      "-recovery-2.zip",
+    );
+  current.records[1].installedTransport.name =
+    current.records[1].installedTransport.name.replace(
+      ".zip",
+      "-recovery-3.zip",
+    );
+  const input = await proof(current);
+  assert.ok(input.receipt.jobs.includes("wasm-verifiers / verifiers"));
+  assert.ok(input.receipt.jobs.includes("Native"));
+  assert.ok(!input.receipt.executions.some(({ job }) => job.name === "Native"));
+  assert.ok(
+    input.receipt.executions.some(
+      ({ job }) => job.name === "wasm-verifiers / verifiers",
+    ),
+  );
+  assert.equal((await verifyProof(input)).mode, "REUSED");
+  for (const name of [
+    "installed-wrong-slot-1-recovery-2.zip",
+    "installed-wrong-slot-2.zip",
+    "arbitrary.zip",
+  ]) {
+    const original = current.records[0].installedTransport.name;
+    current.records[0].installedTransport.name = name;
+    await assert.rejects(
+      verifyProof(input),
+      /different lane or producing attempt/u,
+    );
+    current.records[0].installedTransport.name = original;
+  }
+  const altered = structuredClone(input.receipt);
+  altered.jobs = altered.jobs.filter(
+    (name) => name !== "wasm-verifiers / verifiers",
+  );
+  await assert.rejects(
+    verifyProof({ ...input, receipt: altered }),
+    /original release version/u,
+  );
+  current.jobs.find(({ name }) => name === "Native").conclusion = "success";
+  await assert.rejects(verifyProof(input), /unexpected provider result/u);
+  const historical = await proof(fixture());
+  assert.ok(historical.receipt.jobs.includes("Native / Validate win32-x64"));
+  assert.ok(!historical.receipt.jobs.includes("wasm-verifiers / verifiers"));
+  assert.equal((await verifyProof(historical)).mode, "REUSED");
+});
+
 test("reuse shares completed attempt inventories but rechecks mutable run state", async () => {
   const input = await proof(fixture());
   const reads = new Map();
@@ -481,6 +607,7 @@ test("manual release consumes an authenticated merge's original archives without
   const manifestBytes = Buffer.from(
     // json-identity-contract: bytes; owner: release promotion fixture; reason: The independent producer bytes are hashed and must survive promotion unchanged.
     JSON.stringify({
+      schemaVersion: 1,
       version: "1.0.3",
       source: {
         head: f.ctx.sha,
