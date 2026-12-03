@@ -12,7 +12,11 @@ const fields = {
 };
 
 /** Bind a receipt's complete producer to the independently admitted profile. */
-export function matchesTrustedProducer(producer, declared) {
+export function matchesTrustedProducer(
+  producer,
+  declared,
+  { requireClean = true } = {},
+) {
   return Boolean(
     producer &&
     declared?.engine &&
@@ -28,6 +32,12 @@ export function matchesTrustedProducer(producer, declared) {
       name: metadata.name,
       version: declared.packageVersion,
     }) &&
-    producer.source?.head === declared.sourceCommitId,
+    producer.source?.head === declared.sourceCommitId &&
+    (!requireClean ||
+      (producer.source.clean === true &&
+        typeof producer.source.tree === "string" &&
+        /^[a-f0-9]{40}$/u.test(producer.source.tree) &&
+        typeof producer.source.lockSha256 === "string" &&
+        sha256.test(producer.source.lockSha256))),
   );
 }

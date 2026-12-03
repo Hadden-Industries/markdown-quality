@@ -54,11 +54,13 @@ export function verifyWasmAssets(root, manifest) {
       `WASM ${label} identity mismatch`,
     );
   }
-  for (const name of ["LICENSE", "NOTICE", "THIRD-PARTY-NOTICES.md"])
+  const noticesPaths = ["LICENSE", "NOTICE", "THIRD-PARTY-NOTICES.md"];
+  for (const name of noticesPaths)
     assert.ok(
       readOwned(root, name).length,
       `Missing recipient terms in ${name}`,
     );
+  return [...paths.map(([name]) => `assets/wasm/${name}`), ...noticesPaths];
 }
 
 function assertCoreOnlyDependencies(metadata) {

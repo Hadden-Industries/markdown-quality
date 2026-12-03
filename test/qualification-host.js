@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { metadata, digest } from "../src/contracts.js";
 import { readSnapperAsset } from "../src/snapper-assets.js";
@@ -45,12 +46,13 @@ export function freezeFixture(root, message) {
   return run("rev-parse", "HEAD").toString().trim();
 }
 
-/** Stage a real file-only npm capability and lock for fixtures that stop before execution. */
+/** Freeze a reduced source, then stage its file-only npm capability outside the checkout. */
 export function coreQualificationFixture(trustedRoot) {
   const directory = join(trustedRoot, "fixture-toolchain");
   // Qualification independently enumerates real data outside Git ignore rules.
   const operational = join(directory, "node_modules");
   const source = join(operational, "core-source");
+  const staged = join(operational, "packed-core");
   const asset = join(source, "assets");
   mkdirSync(join(asset, "wasm"), { recursive: true });
   const core = {
@@ -65,6 +67,22 @@ export function coreQualificationFixture(trustedRoot) {
   );
   writeFileSync(join(asset, "wasm/snapper_bg.wasm"), readSnapperAsset("wasm"));
   writeFileSync(join(asset, "wasm/snapper.js"), readSnapperAsset("glue"));
+  const env = {
+    ...process.env,
+    npm_config_cache: join(operational, "cache"),
+    npm_config_userconfig: join(operational, "empty-user-npmrc"),
+    npm_config_globalconfig: join(operational, "empty-global-npmrc"),
+  };
+  const lockOptions = [
+    "install",
+    "--package-lock-only",
+    "--offline",
+    "--ignore-scripts",
+    "--omit=optional",
+    "--no-audit",
+    "--no-fund",
+  ];
+  npmCommand(lockOptions, { cwd: source, env });
   const sourceCommitId = freezeFixture(
     source,
     "Core-only qualification fixture inputs",
@@ -73,17 +91,21 @@ export function coreQualificationFixture(trustedRoot) {
     encoding: "utf8",
     windowsHide: true,
   }).trim();
-  // This is a reduced fixture capability, not a clean product qualification.
-  writeFileSync(
-    join(asset, "source-identity.json"),
-    JSON.stringify({ head: sourceCommitId, tree, clean: false }),
+  const lockSha256 = digest(readFileSync(join(source, "package-lock.json")));
+  assert.equal(
+    execFileSync(git, ["-C", source, "status", "--porcelain"], {
+      encoding: "utf8",
+      windowsHide: true,
+    }),
+    "",
   );
-  const env = {
-    ...process.env,
-    npm_config_cache: join(operational, "cache"),
-    npm_config_userconfig: join(operational, "empty-user-npmrc"),
-    npm_config_globalconfig: join(operational, "empty-global-npmrc"),
-  };
+  mkdirSync(staged);
+  cpSync(asset, join(staged, "assets"), { recursive: true });
+  cpSync(join(source, "package.json"), join(staged, "package.json"));
+  writeFileSync(
+    join(staged, "assets/source-identity.json"),
+    JSON.stringify({ head: sourceCommitId, tree, clean: true, lockSha256 }),
+  );
   const response = JSON.parse(
     npmCommand(
       [
@@ -94,7 +116,7 @@ export function coreQualificationFixture(trustedRoot) {
         "--pack-destination",
         directory,
       ],
-      { cwd: source, env },
+      { cwd: staged, env },
     ),
   );
   const [packed] = Array.isArray(response) ? response : Object.values(response);
@@ -108,18 +130,7 @@ export function coreQualificationFixture(trustedRoot) {
       dependencies: { [core.name]: `file:${packed.filename}` },
     }),
   );
-  npmCommand(
-    [
-      "install",
-      "--package-lock-only",
-      "--offline",
-      "--ignore-scripts",
-      "--omit=optional",
-      "--no-audit",
-      "--no-fund",
-    ],
-    { cwd: directory, env },
-  );
+  npmCommand(lockOptions, { cwd: directory, env });
   const lock = readFileSync(join(directory, "package-lock.json"));
   return {
     toolchain: {

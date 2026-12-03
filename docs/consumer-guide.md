@@ -443,6 +443,10 @@ Schemas are exported as `./configuration-schema`, `./effective-configuration-sch
 
 ## Result schema 6 essentials
 
+`engine` identifies the module, bindings, upstream source, patch and build used by this package.
+If neither Snapper version declaration is usable, a failed operation reports `TOOL_VERSION` and `tools.snapper` is `unavailable`.
+Successful operations report the admitted Snapper version.
+
 | Field              | Meaning                                                                                                                                       |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | `operationStatus`  | `completed`, `previewed`, `refused` or `failed`                                                                                               |

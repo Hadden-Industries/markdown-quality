@@ -68,11 +68,20 @@ test(
     const root = consumer(t);
     const output = join(root, "archives");
     const matrix = resolveQualificationMatrix();
-    const first = packRelease(output, matrix);
+    mkdirSync(output);
+    const first = packRelease(output);
+    assert.deepEqual(first.qualificationMatrix, matrix);
     const originals = snapshot(output);
     assert.deepEqual(packRelease(output, matrix), first);
     assert.deepEqual(snapshot(output), originals);
-    assert.throws(() => packRelease(output), /different producer inputs/u);
+    const changedMatrix = {
+      ...matrix,
+      node: matrix.node.filter((version, index) => index !== 1),
+    };
+    assert.throws(
+      () => packRelease(output, changedMatrix),
+      /different producer inputs/u,
+    );
     assert.deepEqual(snapshot(output), originals);
 
     const sbom = join(output, first.sbom.filename);

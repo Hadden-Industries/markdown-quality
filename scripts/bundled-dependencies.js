@@ -2,10 +2,39 @@
 import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
 import { readOwned, safePath, sha256, limits } from "./dependency-graph.js";
+import { releaseContract } from "./release-coordinates.js";
+import { verifyWasmAssets } from "./core-package-stage.js";
 
 export const bundleInventoryPath = "assets/bundled-dependencies.json";
 const bundleRoots = ["@eslint/markdown"];
 const legacyBundleRoots = [...bundleRoots, "eslint"];
+
+/** Reopen the package-specific formatter assets in the actual npm file inventory. */
+export function verifyCoreShipment(core, files, metadata, lockSha256) {
+  const inventory = verifyBundledShipment(core, files, metadata, lockSha256);
+  if (releaseContract(metadata.version).kind === "core-only") {
+    const manifest = JSON.parse(readOwned(core, "assets/tool-manifest.json"));
+    const required = verifyWasmAssets(core, manifest);
+    const shipped = new Set(files.map(({ path }) => path));
+    for (const path of [
+      ...required,
+      "assets/tool-manifest.json",
+      "assets/source-identity.json",
+    ])
+      assert.ok(shipped.has(path), `Missing core shipment asset: ${path}`);
+    assert.ok(
+      ![...shipped].some(
+        (path) =>
+          path.startsWith("packages/") ||
+          /(?:^|\/)(?:snapper-fmt(?:\.exe)?|MPL-SOURCE\.tar\.xz|COPYRIGHT-library\.html|cargo-notices\.json)$/iu.test(
+            path,
+          ),
+      ),
+      "Core shipment contains a companion executable or archival build material",
+    );
+  }
+  return inventory;
+}
 
 /** Verify the exact dependency inventory of a retained bundled archive. */
 export function verifyBundledShipment(core, files, metadata, lockSha256) {

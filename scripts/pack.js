@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { isDeepStrictEqual } from "node:util";
 import {
+  constants,
+  copyFileSync,
   mkdtempSync,
   mkdirSync,
   lstatSync,
@@ -8,7 +10,6 @@ import {
   realpathSync,
   renameSync,
   rmdirSync,
-  unlinkSync,
   writeFileSync,
   readFileSync,
   rmSync,
@@ -19,9 +20,13 @@ import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { native, producerNpmCommand, producerToolchain } from "./commands.js";
 import { digest, metadata } from "../src/contracts.js";
-import { nodeSupport, candidateJobNames } from "./node-matrix.js";
+import {
+  nodeSupport,
+  candidateJobNames,
+  resolveQualificationMatrix,
+} from "./node-matrix.js";
 import { stageCore } from "./core-package-stage.js";
-import { verifyBundledShipment } from "./bundled-dependencies.js";
+import { verifyCoreShipment } from "./bundled-dependencies.js";
 import { checkGeneratedSchemas } from "./generate-schemas.js";
 import { checkPackageVersions } from "./project-package-version.js";
 import { git, readOwned } from "./dependency-graph.js";
@@ -242,49 +247,126 @@ function reopenPack(output, proposed, sourceSbom) {
   }
 }
 
-/** Rotate only repository-owned generations. Retained ZIPs sit outside the active cache. */
-function advanceQualificationCache(output, generation, proposed, sourceSbom) {
-  const parent = dirname(output);
-  const gate = join(parent, `${basename(output)}.advance`);
-  mkdirSync(gate);
-  const parked = join(gate, "original");
-  const readback = join(gate, "readback");
-  try {
-    if (!lstatSync(output, { throwIfNoEntry: false })) {
-      renameSync(generation, output);
-      return proposed;
-    }
-    if (!lstatSync(output).isDirectory() || realpathSync(output) !== output)
-      throw new Error("Expected a real qualification cache directory");
-    const manifestName = "release-manifest.json";
-    const original = releaseBytes(join(output, manifestName), 20_000_000);
-    const previous = JSON.parse(original);
-    const { head, tree, lockSha256 } = previous.source;
-    if (head === proposed.source.head)
-      return reopenPack(output, proposed, sourceSbom);
-    if (
-      previous.source.clean !== true ||
-      previous.registry !== "not-published" ||
-      previous.promotion ||
-      !/^[a-f0-9]{40}$/u.test(head) ||
-      git(root, ["rev-parse", "--verify", `${head}^{tree}`]).trim() !== tree ||
-      digest(git(root, ["show", `${head}:package.json`], true)) !==
-        previous.sourcePackageDigest ||
-      digest(git(root, ["show", `${head}:package-lock.json`], true)) !==
-        lockSha256
-    )
-      throw new Error(
-        "Retained cache did not come from a known repository revision",
-      );
-    const graph = JSON.parse(
-      releaseBytes(join(output, "source-sbom.cdx.json"), 20_000_000),
+function capturePack(directory) {
+  return Object.fromEntries(
+    readdirSync(directory)
+      .sort()
+      .map((name) => [
+        name,
+        digest(releaseBytes(join(directory, name), 20_000_000)),
+      ]),
+  );
+}
+
+function emptyDestination(directory) {
+  const stat = lstatSync(directory, { throwIfNoEntry: false });
+  return (
+    stat?.isDirectory() &&
+    realpathSync(directory) === directory &&
+    readdirSync(directory).length === 0
+  );
+}
+
+/** Validate an earlier complete generation against its actual recorded Git source. */
+function previousPack(directory) {
+  if (
+    !lstatSync(directory).isDirectory() ||
+    realpathSync(directory) !== directory
+  )
+    throw new Error("Expected a real qualification cache directory");
+  const inventory = JSON.parse(
+    releaseBytes(join(directory, "release-manifest.json"), 20_000_000),
+  );
+  const { head, tree, lockSha256 } = inventory.source;
+  if (
+    inventory.source.clean !== true ||
+    inventory.registry !== "not-published" ||
+    inventory.promotion ||
+    !/^[a-f0-9]{40}$/u.test(head) ||
+    git(root, ["rev-parse", "--verify", `${head}^{tree}`]).trim() !== tree ||
+    digest(git(root, ["show", `${head}:package.json`], true)) !==
+      inventory.sourcePackageDigest ||
+    digest(git(root, ["show", `${head}:package-lock.json`], true)) !==
+      lockSha256
+  )
+    throw new Error(
+      "Retained cache did not come from a known repository revision",
     );
-    reopenPack(output, previous, graph);
-    const files = readdirSync(output);
-    const history = mkdtempSync(join(parent, ".markdown-quality-retained-"));
-    const archive = join(history, `${head}.zip`);
-    const python = repositoryPython(root);
-    mkdirSync(readback);
+  const graph = JSON.parse(
+    releaseBytes(join(directory, "source-sbom.cdx.json"), 20_000_000),
+  );
+  reopenPack(directory, inventory, graph);
+  return { inventory, graph, preimage: capturePack(directory) };
+}
+
+/** The lease owner alone moves complete generations or recovers an interrupted rotation. */
+function advanceQualificationCache(output, generation, proposed, sourceSbom) {
+  const python = repositoryPython(root);
+  const workspace = dirname(generation);
+  const run = (mode, record) =>
+    native(
+      python,
+      ["-I", "-B", join(root, "scripts/qualification-cache.py"), mode, output],
+      {
+        ...(record ? { input: JSON.stringify(record) } : {}),
+      },
+    );
+  run("recover");
+  const legacy = `${output}.advance`;
+  if (
+    !lstatSync(output, { throwIfNoEntry: false }) &&
+    lstatSync(legacy, { throwIfNoEntry: false })?.isDirectory() &&
+    realpathSync(legacy) === legacy
+  ) {
+    const parked = join(legacy, "original");
+    if (lstatSync(parked, { throwIfNoEntry: false })) {
+      // Older writers did not record an owner. Reopen the original as source
+      // evidence and restore a verified copy without clearing their directory.
+      const previous = previousPack(parked);
+      const copy = mkdtempSync(join(workspace, ".markdown-quality-release-"));
+      try {
+        for (const name of Object.keys(previous.preimage))
+          copyFileSync(
+            join(parked, name),
+            join(copy, name),
+            constants.COPYFILE_EXCL,
+          );
+        reopenPack(copy, previous.inventory, previous.graph);
+        if (!isDeepStrictEqual(capturePack(copy), previous.preimage))
+          throw new Error("Parked qualification cache changed while copying");
+        run("publish", {
+          generation: basename(copy),
+          proposed: previous.preimage,
+        });
+      } finally {
+        if (
+          lstatSync(copy, { throwIfNoEntry: false }) &&
+          realpathSync(copy) === copy
+        )
+          rmSync(copy, { recursive: true });
+      }
+    }
+  }
+  const next = capturePack(generation);
+  if (
+    !lstatSync(output, { throwIfNoEntry: false }) ||
+    emptyDestination(output)
+  ) {
+    run("publish", { generation: basename(generation), proposed: next });
+    return proposed;
+  }
+  const retained = JSON.parse(
+    releaseBytes(join(output, "release-manifest.json"), 20_000_000),
+  );
+  if (retained.source.head === proposed.source.head)
+    return reopenPack(output, proposed, sourceSbom);
+  const { inventory, graph, preimage } = previousPack(output);
+  const history = mkdtempSync(
+    join(dirname(output), ".markdown-quality-retained-"),
+  );
+  const archive = join(history, `${inventory.source.head}.zip`);
+  const readback = mkdtempSync(join(workspace, "qualification-readback-"));
+  try {
     for (const [command, source, target] of [
       ["pack-artifact.py", output, archive],
       ["extract-artifact.py", archive, readback],
@@ -297,42 +379,30 @@ function advanceQualificationCache(output, generation, proposed, sourceSbom) {
         target,
         "64000000",
       ]);
-    reopenPack(readback, previous, graph);
-    if (
-      !releaseBytes(join(readback, manifestName), 20_000_000).equals(original)
-    )
+    reopenPack(readback, inventory, graph);
+    if (!isDeepStrictEqual(capturePack(readback), preimage))
       throw new Error(
         "Retained cache ZIP differs from the original generation",
       );
-    renameSync(output, parked);
-    try {
-      reopenPack(parked, previous, graph);
-      if (
-        !releaseBytes(join(parked, manifestName), 20_000_000).equals(original)
-      )
-        throw new Error("Qualification cache changed before rotation");
-      renameSync(generation, output);
-    } catch (error) {
-      if (!lstatSync(output, { throwIfNoEntry: false }))
-        renameSync(parked, output);
-      throw error;
-    }
-    for (const name of files) unlinkSync(join(parked, name));
-    rmdirSync(parked);
+    run("rotate", {
+      schemaVersion: 1,
+      output: basename(output),
+      generation: basename(generation),
+      previous: preimage,
+      proposed: next,
+      history: `${basename(history)}/${basename(archive)}`,
+      historySha256: digest(releaseBytes(archive, 65_000_000)),
+    });
     return proposed;
   } finally {
-    if (
-      lstatSync(readback, { throwIfNoEntry: false }) &&
-      realpathSync(readback) === readback
-    )
+    if (realpathSync(readback) === readback)
       rmSync(readback, { recursive: true });
-    if (!readdirSync(gate).length) rmdirSync(gate);
   }
 }
 
 export function packRelease(
   output,
-  qualificationMatrix,
+  qualificationMatrix = resolveQualificationMatrix(),
   {
     wasmBuildDirectory = process.env.MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY,
     advanceCache = false,
@@ -349,7 +419,7 @@ export function packRelease(
   checkPackageVersions();
   checkGeneratedSchemas();
   checkWindowsJob();
-  if (qualificationMatrix) candidateJobNames(qualificationMatrix);
+  candidateJobNames(qualificationMatrix);
   if (
     digest(readFileSync(join(root, "LICENSE"))) !==
     "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef"
@@ -374,7 +444,15 @@ export function packRelease(
     )
       throw new Error("A core-only release requires a clean source revision");
     // A sibling generation can be published by one rename on the target volume.
-    generation = mkdtempSync(join(parent, ".markdown-quality-release-"));
+    const workspace = advanceCache ? join(parent, "node_modules") : parent;
+    if (advanceCache) {
+      mkdirSync(workspace, { recursive: true });
+      if (realpathSync(workspace) !== workspace)
+        throw new Error(
+          "Qualification cache requires a real staging namespace",
+        );
+    }
+    generation = mkdtempSync(join(workspace, ".markdown-quality-release-"));
     const response = JSON.parse(
       producerNpmCommand(
         [
@@ -397,7 +475,7 @@ export function packRelease(
     )
       throw new Error("Unexpected npm pack response");
     const [pack] = records;
-    verifyBundledShipment(
+    verifyCoreShipment(
       core,
       pack.files,
       stagedMetadata,
@@ -447,9 +525,8 @@ export function packRelease(
     const inventory = {
       schemaVersion: contract.manifestSchemaVersion,
       version: metadata.version,
-      ...(qualificationMatrix
-        ? { runtimePolicy: nodeSupport, qualificationMatrix }
-        : {}),
+      runtimePolicy: nodeSupport,
+      qualificationMatrix,
       sourcePackageDigest: digest(readFileSync(join(root, "package.json"))),
       source: {
         ...sourceIdentity,
@@ -489,6 +566,16 @@ export function packRelease(
     );
     if (advanceCache)
       return advanceQualificationCache(output, generation, inventory, sbom);
+    // Historically callers could reserve an ordinary empty destination. An
+    // exact rmdir cannot remove files added by a competing process.
+    if (emptyDestination(output)) {
+      try {
+        rmdirSync(output);
+      } catch (error) {
+        if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes(error.code))
+          throw error;
+      }
+    }
     if (!lstatSync(output, { throwIfNoEntry: false })) {
       try {
         renameSync(generation, output);

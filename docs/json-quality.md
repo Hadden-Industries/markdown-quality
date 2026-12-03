@@ -99,7 +99,8 @@ It retains the raw source separately and records original/output hashes and dupl
 Conflicting values, other duplicate names and non-JSON constants fail before replacement.
 Fresh artifacts must be built, frozen, reconciled and qualified; previously published archives are never edited in place.
 
-The package qualifier packs the single core into `dist/json-qualification`.
+The v4 package qualifier packs the single core into `dist/json-qualification-v4`.
+Earlier native-family generations use `dist/json-qualification`.
 The archive reader reconciles complete tar membership, member sizes and hashes against the staged inventory before streaming the core's JSON to the shared analyzer.
 It rejects traversal, links, case aliases, duplicates and excessive compressed or expanded input.
 
@@ -111,7 +112,7 @@ No base64 envelope or growing complete-document array crosses this boundary.
 Existing native owners retain their finite archive/oracle admission bounds; their domain allocations are distinct from the shared managed ledger.
 
 Per-source limits do not promise that every maximum-sized combination fits the shared aggregate budget; exceeding a boundary fails the complete check.
-The shipped nested MPL source must equal the separately admitted original source archive.
+For historical native families, the nested MPL source must equal the original source archive admitted for that generation.
 The package phase requires the complete core archive, its bound file identities and closed provider census.
 
 The explicit frozen-report presentation command retains only its two selected inputs under the shared 2 MiB finite writer capability, then closes native admission before formatting.

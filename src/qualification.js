@@ -42,6 +42,7 @@ import {
 import { verifySnapperAssets } from "./snapper-assets.js";
 import { admitCheckEvidence } from "./result-validation.js";
 import { inspectCandidateData } from "./candidate-staging.js";
+import { matchesTrustedProducer } from "./qualification-producer.js";
 
 /** Native metadata-only Git reads; verify committed regular-file bytes without
  * status/diff filters, hooks or any candidate program. Linked trees fail closed.
@@ -417,16 +418,21 @@ export async function qualifyGitMarkdown(options, internal = {}) {
   resolveSnapperTool();
   verifySnapperAssets();
   checkoutIdentity(trustedRoot, gitExecutablePath, trustedCommitId, profile);
-  const outputIdentity = createPrivateDirectory(
-    outputRoot,
-    profile.analyzerLimits,
-  );
-  const requestPath = join(outputRoot, "request.json");
   const verifiedProducer = {
     ...expected,
     package: packageIdentity,
     source: installed,
   };
+  if (!matchesTrustedProducer(verifiedProducer, expected))
+    fail(
+      "PRODUCER_IDENTITY",
+      "Installed producer source identity is incomplete.",
+    );
+  const outputIdentity = createPrivateDirectory(
+    outputRoot,
+    profile.analyzerLimits,
+  );
+  const requestPath = join(outputRoot, "request.json");
   const requestBytes = Buffer.from(
     JSON.stringify({
       schemaVersion: 3,

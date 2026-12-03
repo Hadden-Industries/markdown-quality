@@ -219,7 +219,11 @@ def matches_trusted_producer(producer, declared):
             and producer.get("package") == {"name": "@hadden-industries/markdown-quality",
                                              "version": declared["packageVersion"]}
             and isinstance(producer.get("source"), dict)
-            and producer["source"].get("head") == declared["sourceCommitId"])
+            and producer["source"].get("head") == declared["sourceCommitId"]
+            and producer["source"].get("clean") is True
+            and all(isinstance(producer["source"].get(key), str)
+                    and re.fullmatch(pattern, producer["source"][key])
+                    for key, pattern in (("tree", "[a-f0-9]{40}"), ("lockSha256", "[a-f0-9]{64}"))))
 
 
 def run():

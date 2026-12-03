@@ -32,7 +32,7 @@ function fixtureProducer(root, { trustedProducer }) {
       readFileSync(
         join(
           root,
-          "fixture-toolchain/node_modules/core-source/assets/source-identity.json",
+          "fixture-toolchain/node_modules/packed-core/assets/source-identity.json",
         ),
       ),
     ),
@@ -212,7 +212,7 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
         modifiedRequest,
         JSON.stringify({ ...request, producer: switched }),
       );
-      const switchedWindow = { ...report, producer: switched };
+      const switchedWindow = { ...structuredClone(report), producer: switched };
       for (const sample of switchedWindow.samples) {
         const receipt = JSON.parse(
           readFileSync(join(output, sample.receiptPath)),
@@ -263,6 +263,98 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
       );
       assert.equal(runner.status, 1);
       assert.match(runner.stderr, /PRODUCER_IDENTITY/u);
+
+      // The exact same HEAD and installed tuple cannot turn a dirty capture into
+      // a passing qualification. An explicitly failed window retains its logs.
+      const dirty = {
+        ...request.producer,
+        source: { ...request.producer.source, clean: false },
+      };
+      const dirtyRequest = { ...request, producer: dirty };
+      writeFileSync(modifiedRequest, JSON.stringify(dirtyRequest));
+      const dirtyWindow = { ...structuredClone(report), producer: dirty };
+      for (const sample of dirtyWindow.samples) {
+        const receipt = JSON.parse(
+          readFileSync(join(output, sample.receiptPath)),
+        );
+        const bytes = Buffer.from(
+          JSON.stringify({ ...receipt, producer: dirty }),
+        );
+        writeFileSync(join(alternative, sample.receiptPath), bytes);
+        sample.receiptSha256 = digest(bytes);
+      }
+      writeFileSync(
+        join(alternative, "window.json"),
+        JSON.stringify(dirtyWindow),
+      );
+      assert.throws(
+        () =>
+          packageQualificationEvidence({
+            evidenceRoot: alternative,
+            outputRoot: join(scratch, "dirty-passed"),
+          }),
+        { code: "EVIDENCE_CHANGED", message: /producer evidence formats/u },
+      );
+      const dirtyRunner = spawnSync(
+        process.execPath,
+        [
+          "src/qualification-runner.js",
+          modifiedRequest,
+          join(alternative, "data"),
+          join(alternative, "receipt.json"),
+        ],
+        { timeout: 10000, encoding: "utf8", windowsHide: true },
+      );
+      assert.equal(dirtyRunner.status, 1);
+      assert.match(dirtyRunner.stderr, /PRODUCER_IDENTITY/u);
+      const dirtyObserver = spawnSync(
+        python,
+        [
+          "-I",
+          "-B",
+          "assets/qualification/observe.py",
+          process.execPath,
+          "src/qualification-runner.js",
+          modifiedRequest,
+          alternative,
+        ],
+        { timeout: 10000, encoding: "utf8", windowsHide: true },
+      );
+      assert.equal(dirtyObserver.status, 1);
+      assert.match(
+        dirtyObserver.stderr,
+        /Observation producer identity differs/u,
+      );
+      writeFileSync(
+        join(alternative, "window.json"),
+        JSON.stringify({ ...dirtyWindow, passed: false }),
+      );
+      const dirtyOutput = join(scratch, "dirty-diagnostics");
+      const dirtyDiagnostic = packageQualificationEvidence({
+        evidenceRoot: alternative,
+        outputRoot: dirtyOutput,
+      });
+      assert.equal(dirtyDiagnostic.passed, false);
+      assert.equal(dirtyDiagnostic.producerBinding, "unbound");
+
+      for (const [label, schemaVersion] of [
+        ["omitted", undefined],
+        ["null", null],
+      ]) {
+        writeFileSync(
+          modifiedRequest,
+          JSON.stringify({ ...request, schemaVersion }),
+        );
+        writeFileSync(join(alternative, "window.json"), JSON.stringify(report));
+        assert.throws(
+          () =>
+            packageQualificationEvidence({
+              evidenceRoot: alternative,
+              outputRoot: join(scratch, `request-version-${label}`),
+            }),
+          { code: "EVIDENCE_CHANGED", message: /producer evidence formats/u },
+        );
+      }
     } else {
       assert.notEqual(execution.status, 0);
       assert.match(

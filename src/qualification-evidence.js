@@ -68,28 +68,41 @@ export function packageQualificationEvidence({
     originalReports.set(path, bytes);
     return JSON.parse(bytes);
   };
-  const request = existsSync(join(sourceRoot, "request.json"))
-    ? readJson("request.json")
-    : null;
+  const hasRequest =
+    lstatSync(join(sourceRoot, "request.json"), { throwIfNoEntry: false }) !==
+    undefined;
+  const request = hasRequest ? readJson("request.json") : null;
   const window = existsSync(join(sourceRoot, "window.json"))
     ? readJson("window.json")
     : null;
-  const profile = request?.profile;
   const passed = window?.passed === true;
-  const format = request?.schemaVersion ?? window?.schemaVersion ?? 2;
+  const format = hasRequest
+    ? (request?.schemaVersion ?? 2)
+    : !passed && window?.schemaVersion === 3
+      ? 3
+      : 2;
+  const declaredProfile = request?.profile;
+  const producerBound =
+    format === 3 &&
+    matchesTrustedProducer(request?.producer, declaredProfile?.trustedProducer);
+  const profile = format === 3 && !producerBound ? null : declaredProfile;
   if (
     ![2, 3].includes(format) ||
     (window && window.schemaVersion !== format) ||
     (format === 3 &&
-      request &&
-      (!matchesTrustedProducer(request.producer, profile?.trustedProducer) ||
+      hasRequest &&
+      (!matchesTrustedProducer(
+        request?.producer,
+        declaredProfile?.trustedProducer,
+        { requireClean: passed },
+      ) ||
         !request.engine ||
-        !isDeepStrictEqual(request.engine, profile?.engine) ||
+        !isDeepStrictEqual(request.engine, declaredProfile?.engine) ||
         !isDeepStrictEqual(request.engine, request.producer?.engine) ||
         (window &&
           (!isDeepStrictEqual(window.engine, request.engine) ||
             !isDeepStrictEqual(window.producer, request.producer) ||
-            !isDeepStrictEqual(window.enforcedProfile, profile)))))
+            !isDeepStrictEqual(window.enforcedProfile, declaredProfile)))))
   )
     fail(
       "EVIDENCE_CHANGED",
@@ -188,10 +201,10 @@ export function packageQualificationEvidence({
     schemaVersion: format,
     passed,
     ...(format === 3
-      ? { producerBinding: request ? "trusted-profile" : "unbound" }
+      ? { producerBinding: producerBound ? "trusted-profile" : "unbound" }
       : {}),
     payloadRetention:
-      format === 3 && !request
+      format === 3 && !producerBound
         ? "diagnostics-only"
         : "reconstruct-from-immutable-inputs",
     limitations:
