@@ -162,7 +162,11 @@ export async function authenticateArtifact(
 ) {
   let retained;
   const original = () =>
-    (retained ??= retainedArtifact(checkpoints, id, expected));
+    (retained ??= retainedArtifact(
+      typeof checkpoints === "function" ? checkpoints() : checkpoints,
+      id,
+      expected,
+    ));
   const read = async (path, fallback) => {
     try {
       return await api(path);

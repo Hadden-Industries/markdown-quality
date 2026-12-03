@@ -90,10 +90,10 @@ The owner approves the new release-manifest digest; package provenance and check
 Preserve earlier manifests and approvals under their original tuples; leave checksum pins for unchanged native executables, corresponding source archives and acquisition tools intact.
 
 Select the npm channel in the owner review.
-The workflow defaults to `pilot` and accepts an explicit `latest` selection.
-Npm channel selection is independent of GitHub classification.
-The downstream family-operation rules also support an already qualified RC as npm's default while GitHub latest remains the prior stable security line.
-Once the core-only controller and both platform lanes qualify, either channel can stage the core archive for owner 2FA approval, public qualification and immutable archival.
+After both platform lanes qualify, stage the v4 core under `pilot` for owner 2FA approval, public qualification and immutable archival.
+The historical native controller defaults to `pilot` and accepts an explicit `latest` selection.
+For those historical releases, the npm channel is independent of GitHub classification.
+An already qualified RC can be npm's default while GitHub latest remains the prior stable security line.
 
 Sign an annotated `vVERSION` tag at the landed release commit recorded by `promotion.releaseCommit`, or at the package-source commit for a fresh qualification, using the owner's local signing route.
 Do not rewrite a published tag.

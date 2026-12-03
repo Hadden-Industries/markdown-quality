@@ -643,6 +643,106 @@ test("read-only reconciliation distinguishes one visible effect from whole-opera
   assert.equal(f.writes.length, before);
 });
 
+test("reconciliation shares one lazy signed history under its original deadline", async (t) => {
+  const f = fixture(t);
+  await f.runPhase("admit");
+  await f.runPhase("npm");
+  const input = f.env.NPM_DIRECTORY;
+  const journal = readFileSync(join(input, "effects.jsonl"));
+  f.env.CONTINUATION_JSON = JSON.stringify({
+    artifactId: "102",
+    writerRun: "80",
+    writerAttempt: "1",
+    service: "npm",
+    sequence: "1",
+    journalSha256: hash(journal),
+  });
+  const selectedRef = "release-history-fixture";
+  f.env.HISTORY_CHECKPOINT = JSON.stringify([selectedRef]);
+  f.artifacts[102].expired = true;
+  f.release.assets = f.release.assets.filter(
+    ({ name }) => name !== "qualification.json",
+  );
+  const { run, jobs } = f.attempts.get(1);
+  const entry = {
+    artifact: f.artifacts[102],
+    run,
+    inventory: jobs,
+    attempt: 1,
+    job: jobs.jobs.find(({ name }) => name === "npm"),
+    files: {
+      "effects.jsonl": {
+        sha256: hash(journal),
+        base64: journal.toString("base64"),
+      },
+    },
+  };
+  const checkpoints = [
+    {
+      schemaVersion: 2,
+      writers: [entry],
+      targetQualifications: [
+        {
+          archive: { releaseId: f.operation.releaseId },
+          qualificationSha256: f.operation.qualificationSha256,
+          qualified: f.f.qualified,
+        },
+      ],
+    },
+  ];
+  let reads = 0;
+  const signatureSubjects = [];
+  const before = f.writes.length;
+  const startingTime = 21_000;
+  const proofBytes = readFileSync(
+    join(f.root, "archive-inputs", "qualification.json"),
+  );
+  const observe = (output) =>
+    reconcileReleaseEffect(input, join(f.root, output), {
+      env: f.env,
+      now: () => startingTime,
+      labels: f.provider.labels,
+      verifyTag: (_ref, _tag, identity) =>
+        signatureSubjects.push(identity.source.head),
+      api: (path) => f.provider.api(path.slice(1)),
+      gh: f.provider.gh,
+      readHistory(refs, gh, options) {
+        assert.deepEqual(refs, [selectedRef]);
+        assert.equal(gh, f.provider.gh);
+        assert.equal(options.deadline, startingTime + 300_000);
+        reads++;
+        return checkpoints;
+      },
+      readQualification: () => proofBytes,
+    });
+  assert.equal(
+    (await observe("retained-native-effect")).observedState,
+    "target-visible",
+  );
+  assert.equal(
+    reads,
+    1,
+    "The retained artifact and flat archived subject must share the same history",
+  );
+  f.artifacts[102].expired = false;
+  f.release.assets.push({
+    name: "qualification.json",
+    size: proofBytes.length,
+    digest: "sha256:" + hash(proofBytes),
+  });
+  assert.equal(
+    (await observe("live-native-effect")).observedState,
+    "target-visible",
+  );
+  assert.equal(
+    reads,
+    1,
+    "A live artifact and qualification do not need signed-history lookup",
+  );
+  assert.deepEqual(signatureSubjects, [f.operation.source, f.operation.source]);
+  assert.equal(f.writes.length, before);
+});
+
 test("real family controller admits once, seals native-first effects, classifies separately and re-verifies with zero writes", async (t) => {
   const f = fixture(t);
   await f.runPhase("admit");
@@ -2042,7 +2142,10 @@ test("one admission authenticates the selected signed history once for the retir
 });
 
 test("a stable v4 core retires the actual three-member v3 pilot while preserving every default", async (t) => {
+  if (missingCorePayload) return t.skip(missingCorePayload);
   const prior = "3.0.4";
+  const companion = releasePackages[0];
+  const retainedDefault = "3.0.4-rc.1";
   const evidence = {
     version: prior,
     source: "b".repeat(40),
@@ -2081,7 +2184,11 @@ test("a stable v4 core retires the actual three-member v3 pilot while preserving
           latest: Object.fromEntries(
             releasePackages.map((name) => [
               name,
-              name === releasePackages.at(-1) ? "4.0.0" : prior,
+              name === releasePackages.at(-1)
+                ? "4.0.0"
+                : name === companion
+                  ? retainedDefault
+                  : prior,
             ]),
           ),
         },
@@ -2142,13 +2249,13 @@ test("a stable v4 core retires the actual three-member v3 pilot while preserving
   );
   const admission = await f.runPhase("admit");
   assert.equal(admission.retired.tagSha, tagSha);
-  f.stable[releasePackages[0]] = "3.0.3";
+  f.stable[companion] = prior;
   await assert.rejects(
     f.runPhase("npm", join(f.root, "changed-companion-default")),
     /Stable latest family changed/u,
   );
   assert.deepEqual(f.writes, []);
-  f.stable[releasePackages[0]] = prior;
+  f.stable[companion] = retainedDefault;
   await f.runPhase("npm");
   assert.deepEqual(
     f.writes.map(({ args }) => args),
@@ -2161,6 +2268,7 @@ test("a stable v4 core retires the actual three-member v3 pilot while preserving
 });
 
 test("reconciliation binds a reused artifact to its archived landed source", async (t) => {
+  if (missingCorePayload) return t.skip(missingCorePayload);
   const payload = offlineCorePayload(t);
   const build = payload.qualified.source;
   const landed = "b".repeat(40);

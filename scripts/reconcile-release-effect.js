@@ -85,18 +85,41 @@ export function reconciliationSelection(env) {
   };
 }
 
+const reconciliationBudgetMs = 300_000;
+
+function reconciliationHistory(
+  env,
+  gh,
+  deadline,
+  readHistory,
+  suppliedCheckpoints,
+) {
+  let authenticated = suppliedCheckpoints;
+  return () =>
+    (authenticated ??= readHistory(
+      JSON.parse(env.HISTORY_CHECKPOINT || "[]"),
+      gh,
+      { deadline },
+    ));
+}
+
 export async function acquireReconciliation(
   output,
   { env = process.env } = {},
 ) {
   const { selected, expected } = reconciliationSelection(env);
+  const deadline = Date.now() + reconciliationBudgetMs;
   const read = createRepositoryReader({
     repository,
     token: env.GH_TOKEN ?? env.GITHUB_TOKEN,
     budgetMs: budgets.collection,
+    deadline,
   });
-  const checkpoints = readSignedHistoryRefs(
-    JSON.parse(env.HISTORY_CHECKPOINT || "[]"),
+  const checkpoints = reconciliationHistory(
+    env,
+    undefined,
+    deadline,
+    readSignedHistoryRefs,
   );
   const original = await authenticateArtifact(selected.artifactId, expected, {
     api: (path) => read(`/${path}`),
@@ -113,6 +136,7 @@ export async function acquireReconciliation(
       repositoryId: original.run.repository.id,
       headRepositoryId: original.run.head_repository.id,
       headSha: expected.controller,
+      deadline,
     });
 }
 
@@ -297,6 +321,7 @@ export async function reconcileReleaseEffect(
     labelSets: suppliedLabelSets,
     readQualification = readArchiveQualification,
     checkpoints: suppliedCheckpoints,
+    readHistory = readSignedHistoryRefs,
     api: suppliedApi,
     authenticate,
     verifyTag = verifyReleaseTag,
@@ -305,7 +330,14 @@ export async function reconcileReleaseEffect(
   } = {},
 ) {
   const { operation, selected, expected } = reconciliationSelection(env),
-    deadline = now() + 300000;
+    deadline = now() + reconciliationBudgetMs;
+  const checkpoints = reconciliationHistory(
+    env,
+    gh,
+    deadline,
+    readHistory,
+    suppliedCheckpoints,
+  );
   const contract = releaseContract(operation.version);
   const packages = operationPackages(operation);
   const labels = async (label, end) => {
@@ -345,9 +377,7 @@ export async function reconcileReleaseEffect(
     ? await authenticate()
     : await authenticateArtifact(selected.artifactId, expected, {
         api,
-        checkpoints: readSignedHistoryRefs(
-          JSON.parse(env.HISTORY_CHECKPOINT || "[]"),
-        ),
+        checkpoints,
         directory: input,
       });
   const bytes = releaseBytes(join(input, "effects.jsonl"), 16 * 1024 * 1024);
@@ -386,13 +416,12 @@ export async function reconcileReleaseEffect(
     );
   }
   const release = await api(`/releases/${operation.releaseId}`);
-  const checkpoints =
-    suppliedCheckpoints ??
-    (!release.assets.some(({ name }) => name === "qualification.json")
-      ? readSignedHistoryRefs(JSON.parse(env.HISTORY_CHECKPOINT || "[]"), gh)
-      : []);
   const tagCommit = reconcileArchivedCommit(operation, release, {
-    checkpoints,
+    checkpoints: release.assets.some(
+      ({ name }) => name === "qualification.json",
+    )
+      ? []
+      : checkpoints(),
     readQualification: (current) =>
       readQualification(current, { gh, now, deadline }),
   });

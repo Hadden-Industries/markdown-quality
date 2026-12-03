@@ -319,6 +319,59 @@ function operationFixture(kind, version, archives, priors) {
   return { decision, admit };
 }
 
+test("retiring a historical pilot guards its observed native prerelease default", () => {
+  const prior = "3.0.4";
+  const { decision, admit } = operationFixture("promote", "4.0.0", [core], {
+    [corePackage]: prior,
+  });
+  const win = nativeReleasePackages["win32-x64"];
+  const linux = nativeReleasePackages["linux-x64"];
+  const packages = [win, linux, corePackage];
+  const absent = Object.fromEntries(packages.map((name) => [name, null]));
+  const retirement = {
+    ...decision,
+    operation: "retire-pilot",
+    label: "pilot",
+    scope: { npm: packages, github: false },
+    priorGithubLatest: decision.releaseId,
+    priorPrerelease: false,
+    priors: Object.fromEntries(packages.map((name) => [name, prior])),
+    targets: absent,
+    targetIntegrities: absent,
+    approvedDeletions: packages.map((name) => ({
+      package: name,
+      current: prior,
+      target: null,
+    })),
+    guards: {
+      latest: {
+        [win]: "3.0.4-rc.1",
+        [linux]: null,
+        [corePackage]: decision.version,
+      },
+    },
+    retired: {
+      version: prior,
+      source: "e".repeat(40),
+      manifestSha256: hash("native pilot manifest"),
+      qualificationSha256: hash("native pilot qualification"),
+      releaseId: 8,
+      prerelease: true,
+    },
+  };
+  assert.deepEqual(admit(retirement).guards.latest, retirement.guards.latest);
+  assert.throws(
+    () =>
+      admit({
+        ...retirement,
+        guards: {
+          latest: { ...retirement.guards.latest, [win]: "4.0.0-rc.1" },
+        },
+      }),
+    /identify its historical release family/u,
+  );
+});
+
 test("a core-only promotion and historical restore retain exact family scope", async () => {
   const modern = operationFixture("promote", "4.0.0", [core], {
     [corePackage]: "3.0.4",
@@ -849,6 +902,8 @@ test("protected core recovery retains an attributable public stage without repea
   });
   const originsBytes = Buffer.from(JSON.stringify(original));
   let requests = 0;
+  let intent;
+  const journalPath = join(root, "uncertain", "core.jsonl");
   assert.throws(
     () =>
       stageReleaseArchive({
@@ -859,13 +914,14 @@ test("protected core recovery retains an attributable public stage without repea
         channel: prior.channel,
         decision: first.decision,
         command() {
+          intent = readFileSync(journalPath);
           requests++;
           throw new Error("fixture response lost");
         },
       }),
     /response lost/u,
   );
-  const journal = readFileSync(join(root, "uncertain", "core.jsonl"));
+  const journal = readFileSync(journalPath);
   const file = (data) => ({
     sha256: hash(data),
     base64: data.toString("base64"),
@@ -1023,6 +1079,54 @@ test("protected core recovery retains an attributable public stage without repea
     /not publicly visible/u,
   );
   assert.deepEqual([requests, archives, proofs], [1, 1, 1]);
+
+  await t.test(
+    "a flushed intent without an outcome needs the same protected retention proof",
+    async () => {
+      assert.equal(JSON.parse(intent).state, "attempted");
+      const crashEntry = {
+        ...entry,
+        files: { ...entry.files, "staging-journal/core.jsonl": file(intent) },
+      };
+      const crashProvider = {
+        ...provider,
+        collectHistory: async () => ({ missing: [], writers: [crashEntry] }),
+      };
+      const approve = (review) => {
+        const reviewSha256 = hash(Buffer.from(JSON.stringify(review)));
+        return preflightStageHistory(
+          candidate,
+          manifestSha,
+          { ...map, decision: { ...map.decision, reviewSha256 } },
+          review,
+          { ...env, REVIEW_SHA: reviewSha256 },
+          crashProvider,
+        );
+      };
+      const withoutApproval = { ...current };
+      delete withoutApproval.retainedStage;
+      await assert.rejects(
+        approve(withoutApproval),
+        /exact original journal approval/u,
+      );
+      const approved = {
+        ...current,
+        retainedStage: {
+          ...current.retainedStage,
+          journalSha256: hash(intent),
+        },
+      };
+      await assert.rejects(approve(approved), /not publicly visible/u);
+      assert.deepEqual([requests, archives, proofs], [1, 1, 1]);
+      tags = { latest: "3.0.4", pilot: "4.0.0" };
+      const recovered = await approve(approved);
+      assert.equal(
+        recovered.stagingReconciliations[0].journalSha256,
+        hash(intent),
+      );
+      assert.deepEqual([requests, archives, proofs], [1, 2, 2]);
+    },
+  );
 
   const qualified = {
     version: candidate.version,

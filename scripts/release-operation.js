@@ -333,7 +333,7 @@ function verifyPilotRetirement(operation, qualified) {
         "Retirement requires the coherent stable latest family",
       );
     else if (latest !== null) {
-      releaseVersion(latest, { stable: true });
+      releaseVersion(latest);
       assert.ok(
         Object.values(releaseContract(latest).members).includes(name),
         "An excluded companion default must identify its historical release family",

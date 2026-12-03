@@ -1592,7 +1592,12 @@ export async function admitPriorReleaseEffects(
           if (
             records.some((record) =>
               ["outcome-unknown", "failed-or-unknown"].includes(record.state),
-            )
+            ) ||
+            (entry.job.name === "stage" &&
+              /^staging-journal\/(?:core|win32-x64|linux-x64)\.jsonl$/u.test(
+                name,
+              ) &&
+              records.at(-1)?.state === "attempted")
           ) {
             const completedPartial = completedStagingRecovery(
               entry,
