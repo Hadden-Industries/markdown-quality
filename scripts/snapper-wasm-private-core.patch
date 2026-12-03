@@ -1123,7 +1123,7 @@ index ada6a7c..6159c7e 100644
      outputRoot,
      profile.analyzerLimits,
 diff --git a/preimages/src/result-construction.js b/postimages/src/result-construction.js
-index 4cdcd1d..6ab9fa2 100644
+index 4cdcd1d..e16576a 100644
 --- a/preimages/src/result-construction.js
 +++ b/postimages/src/result-construction.js
 @@ -4,7 +4,7 @@
@@ -1131,7 +1131,7 @@ index 4cdcd1d..6ab9fa2 100644
  import { metadata } from "./contracts.js";
  import { installedToolVersions } from "./tool-versions.js";
 -import { manifest } from "./native-tool.js";
-+import { manifest } from "./snapper-tool.js";
++import { provisionalSnapperVersion } from "./snapper-tool.js";
  import { presetIdentity } from "./preset.js";
  
  export const resultSchemaVersion = 5;
@@ -1140,27 +1140,32 @@ index 4cdcd1d..6ab9fa2 100644
      package: { name: metadata.name, version: metadata.version },
      preset: presetIdentity,
 -    tools: installedToolVersions(manifest.snapperVersion),
-+    tools: installedToolVersions(manifest.engine.version),
++    tools: installedToolVersions(provisionalSnapperVersion),
      runtime: runtimeIdentity(),
      operation: operations.includes(mode) ? mode : "unknown",
      dryRun: dryRun === true,
 diff --git a/preimages/src/result-validation.js b/postimages/src/result-validation.js
-index 50ab798..fe46323 100644
+index 50ab798..83e6626 100644
 --- a/preimages/src/result-validation.js
 +++ b/postimages/src/result-validation.js
-@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util";
+@@ -3,6 +3,10 @@ import { isDeepStrictEqual } from "node:util";
  import { readFileSync } from "node:fs";
  import Ajv from "ajv";
  import { fail, metadata, digest } from "./contracts.js";
-+import { manifest } from "./snapper-tool.js";
++import {
++  admitSnapperVersion,
++  provisionalSnapperVersion,
++} from "./snapper-tool.js";
  
  const schema = JSON.parse(
    readFileSync(
-@@ -41,6 +42,7 @@ export function validateQualityResult(report, expected = {}) {
+@@ -40,7 +44,9 @@ function blocking(report, diagnostic) {
+ export function validateQualityResult(report, expected = {}) {
    if (!validate(report))
      invalid("Quality result does not match the installed schema.");
++  if (report.exitCode !== 2) admitSnapperVersion();
    if (
-+    report.tools.snapper !== manifest.engine.version ||
++    report.tools.snapper !== provisionalSnapperVersion ||
      report.package.name !== metadata.name ||
      report.package.version !== metadata.version
    )
@@ -1365,10 +1370,10 @@ index 0000000..5f34964
 +}
 diff --git a/postimages/src/snapper-tool.js b/postimages/src/snapper-tool.js
 new file mode 100644
-index 0000000..ebe4350
+index 0000000..82cff66
 --- /dev/null
 +++ b/postimages/src/snapper-tool.js
-@@ -0,0 +1,54 @@
+@@ -0,0 +1,66 @@
 +// SPDX-License-Identifier: AGPL-3.0-only
 +import { readFileSync } from "node:fs";
 +import { isDeepStrictEqual } from "node:util";
@@ -1385,10 +1390,22 @@ index 0000000..ebe4350
 +  ),
 +);
 +
++const isDeclaredVersion = (value) =>
++  typeof value === "string" && value.trim().length > 0;
++
++/** An admission failure can report the surviving declaration without trusting it. */
++export const provisionalSnapperVersion = isDeclaredVersion(
++  manifest.engine.version,
++)
++  ? manifest.engine.version
++  : isDeclaredVersion(manifest.snapperVersion)
++    ? manifest.snapperVersion
++    : undefined;
++
 +/** Refuse conflicting display and engine versions before using package metadata. */
 +export function admitSnapperVersion() {
 +  const version = manifest.engine.version;
-+  if (typeof version !== "string" || manifest.snapperVersion !== version)
++  if (!isDeclaredVersion(version) || manifest.snapperVersion !== version)
 +    fail("TOOL_VERSION", "Snapper manifest and engine versions disagree.");
 +  return version;
 +}

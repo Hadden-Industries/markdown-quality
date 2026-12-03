@@ -133,21 +133,52 @@ try {
   const wrongExport = fixture("wrong-export-data");
   mutateManifest(wrongExport, (engine) => engine.exports.pop());
   assertUnwritten("wrong-export-allowlist", wrongExport, "TOOL_IDENTITY");
-  const topVersion = fixture("wrong-top-level-version");
-  const metadataFile = join(topVersion, "assets", "tool-manifest.json");
-  const metadata = JSON.parse(readFileSync(metadataFile, "utf8"));
-  metadata.snapperVersion = "0.0.0";
-  writeFileSync(metadataFile, JSON.stringify(metadata) + "\n");
-  const versionReport = assertUnwritten(
-    "wrong-top-level-version",
-    topVersion,
-    "TOOL_VERSION",
-  );
-  assert.equal(versionReport.tools.snapper, metadata.engine.version);
-  const wrongVersion = fixture("wrong-version");
-  mutateManifest(wrongVersion, (engine) => {
-    engine.version = "0.0.0";
-  });
+  for (const [name, change] of [
+    [
+      "wrong-top-level-version",
+      (metadata) => {
+        metadata.snapperVersion = "0.0.0";
+      },
+    ],
+    [
+      "missing-engine-version",
+      (metadata) => {
+        delete metadata.engine.version;
+      },
+    ],
+    [
+      "empty-engine-version",
+      (metadata) => {
+        metadata.engine.version = "";
+      },
+    ],
+    [
+      "missing-display-version",
+      (metadata) => {
+        delete metadata.snapperVersion;
+      },
+    ],
+    [
+      "empty-display-version",
+      (metadata) => {
+        metadata.snapperVersion = "";
+      },
+    ],
+  ]) {
+    const candidate = fixture(name);
+    const path = join(candidate, "assets", "tool-manifest.json");
+    const metadata = JSON.parse(readFileSync(path, "utf8"));
+    const version = metadata.engine.version;
+    change(metadata);
+    writeFileSync(path, JSON.stringify(metadata) + "\n");
+    const report = assertUnwritten(name, candidate, "TOOL_VERSION");
+    assert.equal(report.tools.snapper, version);
+  }
+  const wrongVersion = fixture("wrong-embedded-version");
+  const versionPath = join(wrongVersion, "assets", "tool-manifest.json");
+  const versionClaim = JSON.parse(readFileSync(versionPath, "utf8"));
+  versionClaim.snapperVersion = versionClaim.engine.version = "0.0.0";
+  writeFileSync(versionPath, JSON.stringify(versionClaim) + "\n");
   assertUnwritten("wrong-embedded-version", wrongVersion, "TOOL_VERSION");
 
   const help = execute([join(missingModule, "src", "cli.js"), "--help"], 0);
