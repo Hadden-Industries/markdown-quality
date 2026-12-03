@@ -74,17 +74,6 @@ function checkPublic(sdk, result, spec) {
     assert.deepEqual(result.diagnostics, oracle.diagnostics);
     assert.deepEqual(result.selection.files, oracle.selection.files);
   }
-  if (spec.candidateHashes) {
-    assert.deepEqual(
-      Object.fromEntries(
-        result.documentResults.map((record) => [
-          record.path,
-          record.candidate?.outputSha256,
-        ]),
-      ),
-      spec.candidateHashes,
-    );
-  }
 }
 
 if (!isMainThread) {

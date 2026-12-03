@@ -267,7 +267,7 @@ def basic_workloads(root):
         inputs[dirty_path] = heading + DIRTY
         stable.append(clean_path)
         dirty.append(dirty_path)
-        canonical[dirty_path] = sha256((heading + STABLE).encode("utf-8"))
+        canonical[dirty_path] = heading + STABLE
     inputs["stable.md"] = "# Heading\n\n" + STABLE
     ensure(len(LARGE.encode("utf-8")) == 256_518, "Large fixture changed.")
     inputs["large.md"] = LARGE
@@ -290,9 +290,21 @@ def basic_workloads(root):
     }
     for name in ("sdk-dirty-check-32", "sdk-dirty-preview-32"):
         specifications[name]["metric"] = "initialized-sdk-call"
-    specifications["sdk-dirty-preview-32"]["candidateHashes"] = canonical
     for spec in specifications.values():
         spec["inputSha256"] = {name: sha256(inputs[name].encode("utf-8")) for name in spec["files"]}
+        if spec["method"] == "direct":
+            continue
+        spec["qualityStatus"] = "findings" if spec["exitCode"] else "clean"
+        if spec["mode"] == "format":
+            spec["candidates"] = {}
+            for name in spec["files"]:
+                original = inputs[name].encode("utf-8")
+                formatted = canonical.get(name, inputs[name]).encode("utf-8")
+                spec["candidates"][name] = {
+                    "inputSha256": spec["inputSha256"][name], "inputBytes": len(original),
+                    "outputSha256": sha256(formatted), "outputBytes": len(formatted),
+                    "changed": original != formatted,
+                }
     return specifications, inputs
 
 
@@ -306,7 +318,7 @@ def corpus_workload(output, name, original, observer):
     files = sorted(incumbent["selection"]["files"])
     return {
         "root": str(staged), "method": "corpus", "mode": "check", "files": files,
-        "exitCode": incumbent["exitCode"], "dryRun": False,
+        "exitCode": incumbent["exitCode"], "dryRun": False, "qualityStatus": incumbent["outcome"],
         "config": CORPUS_POLICY, "configSha256": sha256(policy_bytes),
         "oracle": str(retained), "oracleSha256": sha256(retained_bytes),
         "invocationLimits": observer["ORACLES"]["invocationLimits"],
@@ -428,6 +440,8 @@ def observe(node, package, backend, spec_path, output, observer, instrument_cli=
     verify_inputs(spec)
     raw = read(stdout_path)
     if method != "direct":
+        verify_report_identity(raw, backend, read(Path(package) / "assets/tool-manifest.json"))
+        verify_public_workload(raw, spec, code)
         subprocess.run(
             [node, str(DRIVER), "validate-result", package, backend, spec_path, str(stdout_path)],
             cwd=root, env=env, timeout=30, check=True, capture_output=True,
@@ -544,6 +558,24 @@ def outcome_digest(raw, method, backend):
     return canonical_digest(outcome_projection(raw, backend))
 
 
+def verify_public_workload(raw, spec, code):
+    mode, dry_run = spec["mode"], spec["dryRun"]
+    status = "previewed" if dry_run else "completed"
+    basis = "input" if mode == "check" else ("candidate" if dry_run else "applied")
+    candidates = spec.get("candidates", {})
+    write_status = "unchanged" if mode == "format" and not dry_run else "not-requested"
+    ensure(raw["operation"] == mode and raw["dryRun"] is dry_run
+           and raw["exitCode"] == code == spec["exitCode"]
+           and raw["operationStatus"] == status and raw["qualityStatus"] == spec["qualityStatus"]
+           and raw["qualityBasis"] == basis and raw["selection"]["files"] == spec["files"]
+           and not raw["writtenPaths"] and not raw["errors"] and not raw["refusals"],
+           "Captured public result disagrees with its predeclared workload operation or outcome.")
+    expected = [{"path": name, "analysisStatus": "completed", "writeStatus": write_status,
+                 "candidate": candidates.get(name)} for name in spec["files"]]
+    ensure(raw["documentResults"] == expected,
+           "Captured public result has different document results or formatted candidate bytes.")
+
+
 def reopen_outcome(directory, arm, method):
     raw = json.loads(pinned_bytes(directory / "stdout.json", arm["stdoutSha256"]))
     pinned_bytes(directory / "stderr.txt", arm["stderrSha256"])
@@ -567,7 +599,7 @@ def parity_spec():
 def verify_parity(directory, run):
     spec = read(directory / "spec.json")
     ensure(spec == parity_spec(), "Parity inputs differ from the accepted prototype originals.")
-    report_hashes = {}
+    report_hashes, outcomes = {}, {}
     for case in spec["fixtures"]:
         for operation in ("check", "format"):
             filename = case["name"] + "-" + operation + ".json"
@@ -586,16 +618,19 @@ def verify_parity(directory, run):
                     returned = case["sha256"] if raw["operationStatus"] == "refused" else candidate["outputSha256"]
                     ensure(operation == "format" and candidate["inputSha256"] == case["sha256"]
                            and returned == sha256(document), f"Wrong prototype proposal bytes for {filename}.")
-                if backend == "wasm":
-                    validate_recorded_engine(raw["engine"], run["wasm"]["tool"])
+                verify_report_identity(raw, backend, run[backend]["tool"])
                 identities.append(outcome_digest(raw, "sdk", backend))
                 report_hashes[backend + "/" + filename] = file_digest(original).hexdigest()
             ensure(len(set(identities)) == 1, f"Native and WASM fixture outcomes differ: {filename}.")
+            outcomes[filename] = identities[0]
     for backend in ("native", "wasm"):
         root = directory / backend
         for name in ("formatter-timeout", "formatter-output", "first-pass", "second-pass"):
             original = root / (name + ".json")
             raw = read(original)
+            verify_report_identity(raw, backend, run[backend]["tool"])
+            ensure(raw["operation"] == "format" and raw["dryRun"] is False,
+                   f"Wrong physical format invocation for {backend}/{name}.")
             if name.startswith("formatter-"):
                 limits = raw["policy"]["analyzerLimits"]
                 if name == "formatter-timeout":
@@ -605,11 +640,13 @@ def verify_parity(directory, run):
                     limit = "maxNativeOutputBytes" if backend == "native" else "maxSentenceFormatterOutputBytes"
                     expected = limits[limit] == 16
                 ensure(expected and raw["exitCode"] == 2 and raw["errors"][0]["code"] == "NATIVE_FAILURE"
-                       and raw["writtenPaths"] == [] and raw["operation"] == "format",
+                       and raw["writtenPaths"] == [] and raw["operationStatus"] == "failed",
                        f"Missing required {name} behavior.")
             else:
                 written = sorted(spec["writeExpected"]) if name == "first-pass" else []
-                ensure(raw["exitCode"] == 0 and raw["operation"] == "format" and raw["writtenPaths"] == written,
+                ensure(raw["exitCode"] == 0 and raw["operationStatus"] == "completed"
+                       and raw["qualityStatus"] == "clean" and raw["qualityBasis"] == "applied"
+                       and raw["writtenPaths"] == written,
                        f"Unexpected real {name} behavior.")
                 candidates = {doc["path"]: doc["candidate"] for doc in raw["documentResults"]}
                 ensure(candidates.keys() == spec["writeExpected"].keys(), f"Incomplete {name} selection.")
@@ -625,7 +662,7 @@ def verify_parity(directory, run):
         for path, digest in spec["writeExpected"].items():
             ensure(file_digest(root / "second-pass-data" / path).hexdigest() == digest,
                    f"Second pass changed first-pass Markdown bytes: {backend}/{path}.")
-    return {"fixtures": len(spec["fixtures"]), "reports": report_hashes,
+    return {"fixtures": len(spec["fixtures"]), "reports": report_hashes, "outcomes": outcomes,
             "writeExpected": spec["writeExpected"]}
 
 
@@ -743,10 +780,10 @@ def verify_cli_worker_probes(directory, seal, run, outcomes):
             ensure(cli_worker_counts(events) == threads, "CLI worker metrics differ from the actual event original.")
             verify_process_original(dest, arm, run)
             raw = reopen_outcome(dest, arm, "cli")
+            verify_public_workload(raw, run["workloadPreimages"][name], arm["exitCode"])
             ensure(arm["backend"] == backend and arm["outcomeSha256"] == outcomes[name],
                    "Instrumented CLI returned a different product outcome.")
-            if backend == "wasm":
-                validate_recorded_engine(raw["engine"], run["wasm"]["tool"])
+            verify_report_identity(raw, backend, run[backend]["tool"])
 
 
 def observer_process(command, stdout, stderr, observer):
@@ -823,7 +860,7 @@ def run_series(args):
     package = {"native": native, "wasm": wasm}
     if not args.prepare_only:
         parity = prove_parity(node, package, output, observer)
-        parity_record = verify_parity(parity, {"wasm": wasm_identity})
+        parity_record = verify_parity(parity, {"native": native_identity, "wasm": wasm_identity})
         write(parity / "verification.json", parity_record)
         # The timed second pass uses the actual first-pass bytes retained by the
         # independently verified real second-pass check, not an authored approximation.
@@ -953,6 +990,7 @@ def verify_six_corpora(directory, seal, run, observer):
                    and captured["timedOut"] is False,
                    f"Full corpus resource original differs: {name} sample {index}.")
             quality = json.loads(raw)
+            verify_public_workload(quality, run["workloadPreimages"][name], record["exitCode"])
             ensure(quality["selection"]["files"] == incumbent["selection"]["files"]
                    and quality["diagnostics"] == incumbent["diagnostics"]
                    and quality["exitCode"] == incumbent["exitCode"]
@@ -962,7 +1000,19 @@ def verify_six_corpora(directory, seal, run, observer):
                    and record["exitCode"] == quality["exitCode"] and record["version"] == run["wasm"]["version"]
                    and record["diagnostics"] == quality["diagnostics"] and not quality["errors"],
                    f"Invalid full corpus result: {name} sample {index}.")
-            validate_recorded_engine(quality["engine"], run["wasm"]["tool"])
+            verify_report_identity(quality, "wasm", run["wasm"]["tool"])
+
+
+def verify_report_identity(report, backend, tool):
+    version, schema = ("3.0.4", 5) if backend == "native" else ("4.0.0", 6)
+    ensure(report["schemaVersion"] == schema
+           and report["package"] == {"name": "@hadden-industries/markdown-quality", "version": version}
+           and report["tools"]["snapper"] == tool["snapperVersion"],
+           "Captured result differs from the admitted package, formatter version or schema.")
+    if backend == "wasm":
+        validate_recorded_engine(report["engine"], tool)
+    else:
+        ensure("engine" not in report, "A native result reported a different backend.")
 
 
 def validate_recorded_engine(engine, tool):
@@ -1060,13 +1110,11 @@ def replay_gate(directory, evidence_sha256, commit, manifest_sha256):
                 else:
                     ensure(arm["wallMs"] == arm["processWallMs"], "Wrong process measurement selected.")
                 if spec["method"] != "direct":
+                    verify_public_workload(result, spec, arm["exitCode"])
                     ensure(sorted(result) == arm["resultFields"]
-                           and result["schemaVersion"] == arm["resultSchemaVersion"]
-                           and result["exitCode"] == arm["exitCode"] == spec["exitCode"]
-                           and not result["errors"] and result["selection"]["files"] == spec["files"],
-                           "Captured arm violates its workload contract.")
-                    if arm["backend"] == "wasm":
-                        validate_recorded_engine(result["engine"], candidate["tool"])
+                           and result["schemaVersion"] == arm["resultSchemaVersion"],
+                           "Captured arm violates its result schema contract.")
+                    verify_report_identity(result, arm["backend"], run[arm["backend"]]["tool"])
                 outcome_hashes.add(arm["outcomeSha256"])
         ensure(len(outcome_hashes) == 1, f"{name}: product outcomes changed across observations.")
         outcomes[name] = outcome_hashes.pop()
@@ -1075,6 +1123,7 @@ def replay_gate(directory, evidence_sha256, commit, manifest_sha256):
     ensure(gate == {"schemaVersion": 2, "passed": passed, "workloads": decisions},
            "Recomputed gate differs from the original decision.")
     return {"lane": lane, "passed": passed, "workloads": decisions, "outcomes": outcomes,
+            "targetedOutcomes": observed_parity["outcomes"],
             "workloadPreimageSha256": run["workloadPreimageSha256"],
             "dependencyGraphSha256": run["dependencyGraphSha256"],
             "nativeSource": native["source"], "candidateCore": candidate["archives"][0],
@@ -1091,7 +1140,7 @@ def admit_release_evidence(receipts, pins, source_repository, candidate_commit, 
     ensure(all(result["lane"] == lane and result["passed"] is True for lane, result in results.items()),
            "Both performance gates must pass under their own lane.")
     for key in ("workloadPreimageSha256", "dependencyGraphSha256", "nativeSource",
-                "candidateCore", "candidateEngine", "outcomes"):
+                "candidateCore", "candidateEngine", "outcomes", "targetedOutcomes"):
         ensure(results[WINDOWS][key] == results[UBUNTU][key],
                f"Promotion lane evidence has different {key}.")
     return {"schemaVersion": 1, "passed": True, "candidateCommit": candidate_commit,

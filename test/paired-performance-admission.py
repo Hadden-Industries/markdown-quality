@@ -169,6 +169,7 @@ class QualificationAdmissionTests(unittest.TestCase):
             "workloadPreimageSha256": "a" * 64, "dependencyGraphSha256": "b" * 64,
             "nativeSource": {"head": "b" * 40}, "candidateCore": {"sha256": "d" * 64},
             "candidateEngine": {"wasm": "e" * 64}, "outcomes": {"sample": "f" * 64},
+            "targetedOutcomes": {"fused-check.json": "1" * 64, "fused-format.json": "2" * 64},
         }
         windows = {**verified, "lane": WINDOWS}
         ubuntu = {**copy.deepcopy(verified), "lane": UBUNTU}
@@ -186,7 +187,8 @@ class QualificationAdmissionTests(unittest.TestCase):
         with patch.dict(admitted.__globals__, {"signed_commit": lambda *_: None, "replay_gate": replay}):
             self.assertTrue(admitted(receipts, pins, self.root, candidate, manifest)["passed"])
             for key, value in [("passed", False), ("lane", WINDOWS), ("workloadPreimageSha256", "9" * 64),
-                               ("candidateCore", {"sha256": "e" * 64})]:
+                               ("candidateCore", {"sha256": "e" * 64}),
+                               ("targetedOutcomes", {"fused-check.json": "9" * 64, "fused-format.json": "2" * 64})]:
                 original = ubuntu[key]
                 ubuntu[key] = value
                 with self.subTest(key=key), self.assertRaisesRegex(ValueError, "Both performance gates|different"):
@@ -277,6 +279,49 @@ class QualificationAdmissionTests(unittest.TestCase):
                 arm["stdoutSha256"] = digest(encoded(altered))
                 with self.assertRaisesRegex(ValueError, "Outcome digest does not match"):
                     PAIRS["reopen_outcome"](self.root, arm, method)
+
+    def test_recompressed_public_result_still_has_to_match_its_workload(self):
+        specs, _ = PAIRS["basic_workloads"](self.root)
+        def report(spec):
+            formatting = spec["mode"] == "format"
+            return {"package": {"version": "4.0.0"}, "operation": spec["mode"], "dryRun": spec["dryRun"],
+                    "exitCode": spec["exitCode"], "operationStatus": "completed", "qualityStatus": "clean",
+                    "qualityBasis": "applied" if formatting else "input", "selection": {"files": spec["files"]},
+                    "writtenPaths": [], "errors": [], "refusals": [],
+                    "documentResults": [
+                        {"path": name, "analysisStatus": "completed",
+                         "writeStatus": "unchanged" if formatting else "not-requested",
+                         "candidate": spec.get("candidates", {}).get(name)}
+                        for name in spec["files"]]}
+        def read_original(raw):
+            (self.root / "stdout.json").write_bytes(encoded(raw))
+            (self.root / "stderr.txt").write_bytes(b"")
+            arm = {"stdoutSha256": digest(encoded(raw)), "stderrSha256": digest(b""),
+                   "backend": "wasm", "outcomeSha256": PAIRS["outcome_digest"](raw, "sdk", "wasm")}
+            return PAIRS["reopen_outcome"](self.root, arm, "sdk")
+        check, second_pass = specs["sdk-clean-32"], specs["sdk-idempotent-format"]
+        validate = PAIRS["verify_public_workload"]
+        validate(read_original(report(check)), check, 0)
+        validate(read_original(report(second_pass)), second_pass, 0)
+        with self.assertRaisesRegex(ValueError, "predeclared workload operation"):
+            validate(read_original(report(second_pass)), check, 0)
+        with self.assertRaisesRegex(ValueError, "predeclared workload operation"):
+            validate(read_original(report(check)), second_pass, 0)
+        raw = copy.deepcopy(report(second_pass))
+        raw["documentResults"][0]["candidate"]["outputSha256"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "formatted candidate bytes"):
+            validate(read_original(raw), second_pass, 0)
+        with self.assertRaisesRegex(ValueError, "predeclared workload operation"):
+            validate(read_original({**report(check), "writtenPaths": [check["files"][0]]}), check, 0)
+
+    def test_native_physical_evidence_cannot_represent_a_wasm_arm(self):
+        record = {"schemaVersion": 5, "package": {"name": "@hadden-industries/markdown-quality", "version": "3.0.4"},
+                  "tools": {"snapper": "0.11.9"}}
+        tool = {"snapperVersion": "0.11.9"}
+        validate = PAIRS["verify_report_identity"]
+        validate(record, "native", tool)
+        with self.assertRaisesRegex(ValueError, "admitted package"):
+            validate(record, "wasm", tool)
 
     def test_empty_or_same_size_substituted_dependency_graph_refuses(self):
         for graph in ({}, {f"node_modules/substitute-{key}": {} for key in range(157)}):
