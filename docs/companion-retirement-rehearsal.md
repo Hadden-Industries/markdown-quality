@@ -67,13 +67,20 @@ All capture and reconciliation commands use anonymous reads and local journal fi
 ## Isolated Windows consumer replay
 
 Use `python -B scripts/rehearse-markdown-consumer.py --help` for the maintained input flags.
-It accepts a named project, the original Git repository and exact commit, the authenticated core-only release manifest, and an empty destination outside the source checkouts.
+It accepts a named project, the original Git repository and exact commit, the authenticated core-only release manifest, and a fresh or empty destination outside both source checkouts.
+Use `--native-archive-directory` for the original public core and two companion 3.0.4 tarballs.
+The qualifier compares their registry URLs, byte digests and SRIs with the unchanged native lock and frozen inventory.
 It prepares two complete data snapshots, admits every Git blob, and installs the native lock byte-for-byte before comparing an exact core-only installation.
 The candidate projection changes only the Markdown Quality dependency and its configuration schema and resource spellings.
 Unrelated npm dependencies and original scoped documents retain their bytes.
 
-The owned project commands run against the same physical data and keep raw stdout, stderr, statuses and selected/finding counts.
+The owned project commands run against the same physical data.
+The receipt records the selected Node executable and npm entry point with their observed versions and SHA-256 digests.
+It links raw installation and command output, exit statuses, and counts of selected documents and findings.
+The Windows Job Object owns each command tree and retains partial output after a deadline.
+For each available inspect command, compare the effective configuration, policy, selected documents and outcomes after the approved schema and resource-name migrations.
 The JSON Quality format preview uses its installed Markdown Quality CLI because its authored format script selects write mode.
+Compare the original README digest and byte count, proposed digest and byte count, dry-run mode and actual exit status.
 Git-reading probe scripts use a separate bare index built directly from the pinned object.
 For HISEW, provide a genuinely initialized disposable Store through `--hisew-store` so its existing Windows test preloader selects its physical Work role.
 The flowchart renderer runs in its original check mode.
