@@ -12,6 +12,7 @@ import {
 import { verifyNoPublicationEffects } from "./publication-attempts.js";
 import {
   releaseChannel,
+  releaseStageChannel,
   releaseContract,
   verifyReleaseManifestMembership,
 } from "./release-coordinates.js";
@@ -130,6 +131,7 @@ export function planPublicationOrigins({
       context.decision,
       "A core-only stage requires the reviewed owner decision",
     );
+    releaseStageChannel(release.version, context.decision.channel);
   }
   const recovery = context.recoveryRun
     ? {

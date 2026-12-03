@@ -17,6 +17,7 @@ import { createHash } from "node:crypto";
 import {
   releaseChannel,
   releaseContract,
+  releaseStageChannel,
   releaseVersion,
 } from "./release-coordinates.js";
 import { verifyReleaseAcceptance } from "./release-acceptance.js";
@@ -33,7 +34,7 @@ export function stageReleaseArchive({
   decision,
   command = npmCommand,
 }) {
-  const tag = releaseChannel(channel);
+  const tag = releaseStageChannel(archive.version, channel);
   verifyArchiveBytes(releaseBytes(path, 20_000_000), archive);
   const { members } = releaseContract(archive.version);
   assert.ok(Object.hasOwn(members, archive.name));

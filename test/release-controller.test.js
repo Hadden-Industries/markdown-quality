@@ -409,6 +409,23 @@ test(
       run,
     );
     assert.equal(owner.decision.channel, "pilot");
+    const direct = JSON.parse(env.REVIEW_JSON);
+    direct.channel = "latest";
+    const directBytes = Buffer.from(JSON.stringify(direct));
+    assert.throws(
+      () =>
+        admitOwnerDispatch(
+          {
+            ...env,
+            REVIEW_JSON: directBytes.toString("utf8"),
+            REVIEW_SHA: hash(directBytes),
+          },
+          manifest,
+          qualified.manifestSha256,
+          run,
+        ),
+      /must be staged as pilot/u,
+    );
     const root = join(payload.scratch, "artifact-source");
     mkdirSync(join(root, "assets"), { recursive: true });
     for (const path of [

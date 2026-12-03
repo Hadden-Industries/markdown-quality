@@ -2,7 +2,13 @@
 /** Release decisions and stage requests use the owner's exact channel and coordinates. */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -14,6 +20,7 @@ import {
 } from "../scripts/release-acceptance.js";
 import { hash } from "../scripts/release-bytes.js";
 import { governance } from "../scripts/github-governance.js";
+import { observeReleaseDefaults } from "../scripts/report-release-defaults.js";
 import {
   verifyNoPendingStages,
   readStageInventory,
@@ -242,7 +249,7 @@ for (const [version, name, packageName] of [
   ["4.0.0-rc.1", "core", packages[2]],
 ])
   for (const channel of [undefined, "latest"])
-    test(`${name} stage preserves ${version} and ${channel ?? "default pilot"}`, (t) => {
+    test(`${name} stage ${name === "core" && channel === "latest" ? "refuses" : "preserves"} ${version} on ${channel ?? "default pilot"}`, (t) => {
       const directory = mkdtempSync(join(tmpdir(), "release-channel-"));
       t.after(() => rmSync(directory, { recursive: true, force: true }));
       const bytes = Buffer.from(`frozen ${name} fixture bytes`);
@@ -256,23 +263,31 @@ for (const [version, name, packageName] of [
         integrity: `sha512-${createHash("sha512").update(bytes).digest("base64")}`,
       };
       const calls = [];
-      const result = stageReleaseArchive({
-        archive,
-        path,
-        channel,
-        journalDirectory: join(directory, "journal"),
-        origin: { source: "a".repeat(40), run: "12", attempt: "1" },
-        command(args) {
-          calls.push(args);
-          return JSON.stringify({
-            [archive.package]: {
-              ...archive,
-              name: archive.package,
-              stageId: "original-stage",
-            },
-          });
-        },
-      });
+      const attempt = () =>
+        stageReleaseArchive({
+          archive,
+          path,
+          channel,
+          journalDirectory: join(directory, "journal"),
+          origin: { source: "a".repeat(40), run: "12", attempt: "1" },
+          command(args) {
+            calls.push(args);
+            return JSON.stringify({
+              [archive.package]: {
+                ...archive,
+                name: archive.package,
+                stageId: "original-stage",
+              },
+            });
+          },
+        });
+      if (name === "core" && channel === "latest") {
+        assert.throws(attempt, /must be staged as pilot/u);
+        assert.deepEqual(calls, []);
+        assert.ok(!existsSync(join(directory, "journal")));
+        return;
+      }
+      const result = attempt();
       assert.equal(calls.length, 1);
       assert.ok(calls[0].includes(`--tag=${channel ?? "pilot"}`));
       assert.equal(result.tag, channel ?? "pilot");
@@ -434,6 +449,27 @@ test("historical native acceptance permits omitted trials while retaining exact 
   const rejected = structuredClone(review);
   rejected.decisions.security.independent = false;
   assert.throws(() => check(rejected, "review"), /independent/iu);
+});
+
+test("failed admission still captures the shared core default without guessing the family", () => {
+  for (const version of [undefined, "4.0.0", "3.0.4"]) {
+    const reads = [];
+    const result = observeReleaseDefaults({
+      version,
+      needs: { admit: { result: "failure" } },
+      readTags(name) {
+        reads.push(name);
+        return { latest: "9.0.0" };
+      },
+      readGithub: () => ({ id: 70 }),
+    });
+    assert.deepEqual(reads, version === "3.0.4" ? packages : [packages[2]]);
+    assert.equal(result.npm[packages[2]].latest, "9.0.0");
+    assert.equal(result.subjectVersion, version);
+    assert.equal(result.qualified, false);
+    if (!version)
+      assert.match(result.npmObservation, /Release family unknown/u);
+  }
 });
 
 test("tag creation authority cannot bypass separately managed tag update and deletion rules", () => {

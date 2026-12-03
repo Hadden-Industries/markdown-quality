@@ -90,3 +90,15 @@ export function releaseChannel(channel = "pilot") {
   assert.ok(["pilot", "latest"].includes(channel), "Unknown release channel");
   return channel;
 }
+
+/** Core-only releases acquire stable defaults through the admitted promotion controller. */
+export function releaseStageChannel(version, channel) {
+  const tag = releaseChannel(channel);
+  if (releaseContract(version).kind === "core-only")
+    assert.equal(
+      tag,
+      "pilot",
+      "A core-only archive must be staged as pilot before stable promotion",
+    );
+  return tag;
+}

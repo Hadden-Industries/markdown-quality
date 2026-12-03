@@ -207,14 +207,18 @@ export function verifyQualification(qualified) {
       !current && kind === "candidate" ? "push" : "workflow_dispatch",
     );
     assert.equal(new Set(expected.jobs).size, expected.jobs.length);
-    if (kind === "candidate" && wasm)
-      assert.deepEqual(
-        expected.skippedJobs ?? [],
-        inactiveQualificationJobs(
-          expected.qualificationMode,
-          qualified.version,
-        ),
-      );
+    const permittedSkips =
+      kind === "candidate" && current
+        ? inactiveQualificationJobs(
+            expected.qualificationMode,
+            qualified.version,
+          )
+        : [];
+    assert.deepEqual(
+      expected.skippedJobs ?? (wasm ? [] : permittedSkips),
+      permittedSkips,
+      "Skipped release jobs differ from the qualified release family and mode",
+    );
     for (const job of requiredJobs) assert.ok(expected.jobs.includes(job));
     const permitted = [
       ...requiredJobs,

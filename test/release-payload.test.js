@@ -16,6 +16,7 @@ import {
   releaseNames,
   verifyBundle,
   verifyPayloads,
+  verifyQualification,
 } from "../scripts/release-assets.js";
 import { repositoryPython } from "../scripts/python-target.js";
 import { retainPromotedManifest } from "../scripts/release-reuse.js";
@@ -43,6 +44,20 @@ test("the retained native payload still contains the original three members and 
     "snapper-0.11.9-source.tar.gz",
   ])
     assert.ok(names.includes(name), name);
+});
+
+test("a historical schema-2 payload cannot mark a required security or distribution gate skipped", (t) => {
+  const { qualified } = releaseFixture(t, true, undefined, "3.0.4");
+  assert.doesNotThrow(() => verifyQualification(qualified));
+  for (const name of ["security", "distribution"])
+    assert.throws(
+      () =>
+        verifyQualification({
+          ...qualified,
+          candidate: { ...qualified.candidate, skippedJobs: [name] },
+        }),
+      /Skipped release jobs differ/u,
+    );
 });
 
 test(
