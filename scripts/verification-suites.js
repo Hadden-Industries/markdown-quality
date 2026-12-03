@@ -31,6 +31,7 @@ const producerOnly = new Set([
   "registry-readback",
   "release-continuation",
   "release-entrypoints",
+  "release-membership",
   "release-promotion",
   "release-security",
   "release-staging",

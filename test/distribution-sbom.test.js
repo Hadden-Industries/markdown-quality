@@ -4,7 +4,7 @@ import test from "node:test";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-  reconcileNativeSbom,
+  reconcileEmbeddedRustSbom,
   reconcileMergedSbom,
   verifyRecipientSbom,
   bindCoreSbom,
@@ -72,6 +72,157 @@ test("recipient URL binding conserves native inventory and refuses unrelated pat
     mutate(invalid);
     assert.throws(() =>
       bindRecipientSbom(invalid, release, "win32-x64", directory),
+    );
+  }
+});
+
+test("hybrid inventory reconciles independently observed Rust crates and exact shipped bytes", () => {
+  const wasmPath = "assets/wasm/snapper_bg.wasm";
+  const gluePath = "assets/wasm/snapper.js";
+  const wasmAsset = { bytes: 42, sha256: "a1".repeat(32) };
+  const glue = { bytes: 19, sha256: "b2".repeat(32) };
+  const core = "@hadden-industries/markdown-quality";
+  const archive = {
+    package: core,
+    version: "4.0.0",
+    sha256: "c3".repeat(32),
+    files: [
+      { path: "package.json", sha256: "d4".repeat(32) },
+      { path: wasmPath, size: wasmAsset.bytes, sha256: wasmAsset.sha256 },
+      { path: gluePath, size: glue.bytes, sha256: glue.sha256 },
+      { path: "NOTICE", size: 23, sha256: "e5".repeat(32) },
+    ],
+  };
+  const root = {
+    name: "snapper-fmt",
+    version: "0.11.9",
+    source: "local",
+    root: true,
+  };
+  const helper = {
+    name: "fixture-parser",
+    version: "1.0.0",
+    source: "crates.io",
+  };
+  const buildOnly = {
+    name: "build-only",
+    version: "1.0.0",
+    source: "crates.io",
+    kind: "build",
+  };
+  const registry = "registry+https://github.com/rust-lang/crates.io-index";
+  const source = {
+    commit: "a".repeat(40),
+    repository: "https://example.test/snapper",
+  };
+  const wasm = {
+    manifest: {
+      source,
+      snapperVersion: root.version,
+      engine: { wasm: wasmAsset, glue, build: { rustVersion: "1.98.1" } },
+    },
+    embedded: { packages: [root, helper, buildOnly] },
+    components: [
+      { ...root, kind: "runtime", source: "snapper", licenseExpression: "MIT" },
+      {
+        ...helper,
+        kind: "runtime",
+        source: registry,
+        licenseExpression: "MIT",
+        archiveSha256: "fe".repeat(32),
+      },
+      {
+        ...buildOnly,
+        source: registry,
+        licenseExpression: "MIT",
+        archiveSha256: "ed".repeat(32),
+      },
+    ],
+    build: {
+      sbomChainPassed: true,
+      sourceCommit: source.commit,
+      files: { module: wasmAsset, glue },
+      noticeOriginals: {
+        "COPYRIGHT-library.html": { sha256: "f6".repeat(32) },
+      },
+      originals: ["LICENSE-MIT", "LICENSE-APACHE", "Unicode-3.0.txt"].map(
+        (name) => ({
+          role: `rustLicense:${name}`,
+          url: `https://example.test/${name}`,
+          sha256: "ab".repeat(32),
+        }),
+      ),
+    },
+  };
+  const file = (name, sha256) => ({
+    type: "file",
+    name: `/tmp/core/${name}`,
+    hashes: [{ alg: "SHA-256", content: sha256 }],
+  });
+  const bom = {
+    metadata: { component: { "bom-ref": "core" } },
+    components: [
+      {
+        type: "library",
+        name: core,
+        version: archive.version,
+        properties: [{ name: "syft:location:0:path", value: "/package.json" }],
+      },
+      file("package.json", archive.files[0].sha256),
+      file(wasmPath, wasmAsset.sha256),
+      {
+        "bom-ref": "snapper",
+        type: "library",
+        name: root.name,
+        version: root.version,
+        purl: "pkg:cargo/snapper-fmt@0.11.9",
+        properties: [{ name: "syft:location:0:path", value: `/${wasmPath}` }],
+      },
+      {
+        "bom-ref": "fixture-parser",
+        type: "library",
+        name: helper.name,
+        version: helper.version,
+        purl: "pkg:cargo/fixture-parser@1.0.0",
+        properties: [{ name: "syft:location:0:path", value: `/${wasmPath}` }],
+      },
+    ],
+  };
+  const result = bindCoreSbom(structuredClone(bom), { archive, wasm });
+  assert.ok(
+    result.components.some(
+      (component) => component.name === "Rust standard library",
+    ),
+  );
+  assert.ok(
+    result.components.some(
+      (component) => component.name === `package/${wasmPath}`,
+    ),
+  );
+  assert.throws(
+    () =>
+      bindCoreSbom(
+        { ...bom, components: bom.components.slice(0, -1) },
+        { archive, wasm },
+      ),
+    /runtime/u,
+  );
+  const omitted = { ...wasm, embedded: { packages: [root, buildOnly] } };
+  assert.throws(
+    () =>
+      bindCoreSbom(
+        { ...bom, components: bom.components.slice(0, -1) },
+        { archive, wasm: omitted },
+      ),
+    /verified Cargo target graph/u,
+  );
+  for (const path of [wasmPath, gluePath, "NOTICE"]) {
+    const invalid = {
+      ...archive,
+      files: archive.files.filter((file) => file.path !== path),
+    };
+    assert.throws(() =>
+      bindCoreSbom(structuredClone(bom), { archive: invalid, wasm }),
     );
   }
 });
@@ -220,9 +371,9 @@ test("a valid-looking native BOM missing a shipped crate cannot satisfy coverage
       },
     ],
   };
-  reconcileNativeSbom(bom, embedded);
+  reconcileEmbeddedRustSbom(bom, embedded);
   bom.components = [];
-  assert.throws(() => reconcileNativeSbom(bom, embedded), /runtime/u);
+  assert.throws(() => reconcileEmbeddedRustSbom(bom, embedded), /runtime/u);
 });
 
 test("native composition cannot lose rights or an embedded dependency relationship", () => {

@@ -1,13 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+} from "node:fs";
 import { fileURLToPath } from "node:url";
-import { dirname, delimiter } from "node:path";
-import { digest } from "../src/contracts.js";
+import { dirname, delimiter, join } from "node:path";
+import { tmpdir } from "node:os";
+import { digest, metadata } from "../src/contracts.js";
 import { pythonProbeArgs, repositoryPython } from "./python-target.js";
 import { observeCommand } from "./ci-observation.js";
 import { npmCommand } from "./commands.js";
 import { testFiles } from "./verification-suites.js";
+import { resolveQualificationMatrix } from "./node-matrix.js";
+import { releaseQualificationDirectory } from "./release-coordinates.js";
 const root = fileURLToPath(new URL("../", import.meta.url));
 if (
   process.argv.length > 3 ||
@@ -63,7 +72,7 @@ if (pythonRuntime.error || pythonRuntime.status !== 0)
 // Existing product subprocesses inherit the same explicitly selected environment.
 process.env.VIRTUAL_ENV = dirname(dirname(python));
 process.env.PATH = dirname(python) + delimiter + process.env.PATH;
-function node(args) {
+function node(args, env = process.env) {
   const started = performance.now();
   const timeout = args[0] === "--test" ? 1_800_000 : 600_000;
   const observed =
@@ -77,6 +86,7 @@ function node(args) {
         );
   const result = spawnSync(process.execPath, args, {
     cwd: root,
+    env,
     stdio: "inherit",
     timeout,
     windowsHide: true,
@@ -178,11 +188,62 @@ for (const folder of ["src", "scripts", "test"])
     new URL("../" + folder + "/", import.meta.url),
   ))
     if (/\.(?:js|mjs|cjs)$/u.test(path)) node(["--check", folder + "/" + path]);
-node(["--test", "--test-reporter=./scripts/test-outcomes.js", ...testFiles()]);
+const tests = [
+  "--test",
+  "--test-reporter=./scripts/test-outcomes.js",
+  ...testFiles(),
+];
+const frozen = process.env.MARKDOWN_QUALITY_FROZEN_ARCHIVES;
+const consumer = process.env.MARKDOWN_QUALITY_FROZEN_CONSUMER;
+if (Boolean(frozen) !== Boolean(consumer))
+  throw new Error("Supply the frozen archive and consumer lock together.");
+if (productOnly || frozen) node(tests);
+else {
+  // Pack once, before the installed tests use the same release and consumer lock.
+  const env = {
+    ...process.env,
+    NODE_QUALIFICATION_MATRIX:
+      process.env.NODE_QUALIFICATION_MATRIX ??
+      JSON.stringify(resolveQualificationMatrix()),
+    MARKDOWN_QUALITY_FROZEN_ARCHIVES: join(
+      root,
+      releaseQualificationDirectory(metadata.version),
+    ),
+  };
+  node(["scripts/qualify-json-packages.mjs"], env);
+  const work = mkdtempSync(
+    join(realpathSync(tmpdir()), "markdown-quality-verify-"),
+  );
+  try {
+    if (!env.MARKDOWN_QUALITY_CONSUMER_NPM) {
+      const tools = join(work, "consumer-npm");
+      node(["scripts/qualification-process.js", "consumer-npm", tools], env);
+      env.MARKDOWN_QUALITY_CONSUMER_NPM = join(
+        tools,
+        "node_modules",
+        "npm",
+        "bin",
+        "npm-cli.js",
+      );
+    }
+    env.MARKDOWN_QUALITY_FROZEN_CONSUMER = join(work, "consumer-fixture");
+    node(
+      [
+        "scripts/installed-diagnostic.js",
+        "prepare-core-consumer",
+        env.MARKDOWN_QUALITY_FROZEN_ARCHIVES,
+        env.MARKDOWN_QUALITY_FROZEN_CONSUMER,
+      ],
+      env,
+    );
+    node(tests, env);
+  } finally {
+    if (realpathSync(work) === work)
+      rmSync(work, { recursive: true, force: true });
+  }
+}
 if (!productOnly) {
-  // JSON integration checks admit the actual packed tuple, including its
-  // generated manifests; produce those inputs before the first consumer.
-  node(["scripts/qualify-json-packages.mjs"]);
+  if (frozen) node(["scripts/qualify-json-packages.mjs"]);
   node([
     "--test",
     ...readdirSync(new URL("../test/json-tooling/", import.meta.url))

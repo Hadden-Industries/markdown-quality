@@ -24,12 +24,12 @@ import { qualifyMinimalConsumer } from "./qualify-minimal-consumer.js";
 import { bindRecipientSbom } from "./distribution-sbom.js";
 import { reportCiResult } from "./ci-result.js";
 import { repositoryPython, supportsPython } from "./python-target.js";
-import { releaseVersion } from "./release-coordinates.js";
 import {
-  corePackage,
-  nativeReleasePlatforms,
-  releasePackages,
-} from "./release-identity.js";
+  releaseContract,
+  verifyReleaseManifestMembership,
+} from "./release-coordinates.js";
+import { verifyWasmAssets } from "./core-package-stage.js";
+import { corePackage, nativeReleasePlatforms } from "./release-identity.js";
 
 const { values, positionals } = parseArgs({
   options: {
@@ -75,7 +75,16 @@ const expected = JSON.parse(manifestBytes);
 const source =
   typeof expected.source === "string" ? expected.source : expected.source.head;
 assert.match(source, /^[a-f0-9]{40}$/u);
-releaseVersion(expected.version);
+const contract = releaseContract(expected.version);
+const wasm = contract.kind === "core-only";
+if (wasm) {
+  verifyReleaseManifestMembership(expected, expected.version);
+  assert.equal(
+    values["native-only"],
+    false,
+    "A core-only release has no native-only lane",
+  );
+}
 const archives = values.archives ? resolve(values.archives) : null;
 const digest = (data) => createHash("sha256").update(data).digest("hex");
 const publicationOrigins = values["publication-origins"]
@@ -119,11 +128,11 @@ assert.ok(
 if (publicationOrigins) {
   assert.deepEqual(
     expected.archives.map((a) => a.name),
-    ["win32-x64", "linux-x64", "core"],
+    Object.keys(contract.members),
   );
   assert.deepEqual(
     expected.archives.map((a) => a.package),
-    releasePackages,
+    Object.values(contract.members),
   );
 }
 const selectedArchives = values["retained-only"]
@@ -235,6 +244,7 @@ try {
       NPM_CONFIG_USERCONFIG: config,
       NPM_CONFIG_GLOBALCONFIG: join(home, "global-npmrc"),
       NPM_CONFIG_CACHE: join(home, "cache"),
+      ...(wasm ? { NPM_CONFIG_OMIT: "optional" } : {}),
     });
     writeFileSync(environment.NPM_CONFIG_GLOBALCONFIG, "");
     writeFileSync(
@@ -256,7 +266,7 @@ try {
                   )
                 : expected.version,
             },
-        ...(archives
+        ...(archives && !wasm
           ? {
               optionalDependencies: Object.fromEntries(
                 expected.archives
@@ -338,6 +348,13 @@ try {
         assert.equal(metadata.publishConfig.access, "public");
         assert.equal(metadata.license, "AGPL-3.0-only");
         assert.equal(metadata.version, expected.version);
+        if (wasm) {
+          assert.equal(
+            digest(readFileSync(join(directory, "assets/tool-manifest.json"))),
+            expected.toolManifestSha256,
+          );
+          verifyWasmAssets(directory, expected.wasm);
+        }
         if (archive.name === "linux-x64")
           assert.ok(
             statSync(join(directory, "bin/snapper-fmt")).mode & 0o111,
@@ -551,6 +568,13 @@ try {
       allInstalledFileHashesVerified: true,
       lockSha256: digest(lockBytes),
       lifecycleScripts: "disabled",
+      ...(wasm && {
+        engine: {
+          wasmSha256: expected.wasm.engine.wasm.sha256,
+          glueSha256: expected.wasm.engine.glue.sha256,
+          toolManifestSha256: expected.toolManifestSha256,
+        },
+      }),
       anonymousFreshCacheInstall: !archives,
       frozenTransportedArchiveInstall: Boolean(archives),
       offlineFrozenLockReinstall: true,
@@ -567,7 +591,7 @@ try {
       const filename = `${layout}-qualification.json`;
       const bytes = Buffer.from(
         JSON.stringify({
-          schemaVersion: 1,
+          schemaVersion: wasm ? 2 : 1,
           candidate: source,
           node: process.version,
           ...layoutRecord,
@@ -579,7 +603,7 @@ try {
     records.push(layoutRecord);
   }
   const report = {
-    schemaVersion: 1,
+    schemaVersion: wasm ? 2 : 1,
     candidate: source,
     qualification: archives
       ? "transported candidate archives"

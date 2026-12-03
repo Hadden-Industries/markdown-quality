@@ -14,11 +14,14 @@ import { releaseBytes, verifyArchiveBytes } from "./release-bytes.js";
 import { publicationContext } from "./publication-context.js";
 import { preparePublicationEnvironment } from "./prepare-publication-environment.js";
 import { createHash } from "node:crypto";
-import { releaseChannel, releaseVersion } from "./release-coordinates.js";
+import {
+  releaseChannel,
+  releaseContract,
+  releaseVersion,
+} from "./release-coordinates.js";
 import { verifyReleaseAcceptance } from "./release-acceptance.js";
 import { verifyStageGuards } from "./release-stage-guards.js";
 import { admitPriorReleaseEffects } from "./release-history.js";
-import { releaseMemberNames, releaseMembers } from "./release-identity.js";
 
 /** Persist intent before a single native request; any ambiguous result forbids replay. */
 export function stageReleaseArchive({
@@ -32,9 +35,9 @@ export function stageReleaseArchive({
 }) {
   const tag = releaseChannel(channel);
   verifyArchiveBytes(releaseBytes(path, 20_000_000), archive);
-  assert.ok(releaseMemberNames.includes(archive.name));
-  assert.equal(archive.package, releaseMembers[archive.name]);
-  releaseVersion(archive.version);
+  const { members } = releaseContract(archive.version);
+  assert.ok(Object.hasOwn(members, archive.name));
+  assert.equal(archive.package, members[archive.name]);
   assert.match(origin.source, /^[a-f0-9]{40}$/u);
   for (const value of [origin.run, origin.attempt])
     assert.match(String(value), /^[1-9]\d{0,15}$/u);

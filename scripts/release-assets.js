@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { releasePackages, repository } from "./release-identity.js";
+import { repository } from "./release-identity.js";
 import assert from "node:assert/strict";
 import {
   lstatSync,
@@ -37,7 +37,11 @@ import {
 import { verifyReleaseAcceptance } from "./release-acceptance.js";
 import { bindStagingReconciliation } from "./release-staging-evidence.js";
 import { validateConsumer } from "./ci-consumer.js";
-import { releaseVersion, releaseChannel } from "./release-coordinates.js";
+import {
+  releaseContract,
+  releaseChannel,
+  verifyReleaseManifestMembership,
+} from "./release-coordinates.js";
 import { verifyBuildEvidence } from "./release-reuse-evidence.js";
 
 export { repository };
@@ -48,25 +52,23 @@ export const readJson = (path) =>
   JSON.parse(regularBytes(path, 16 * 1024 * 1024).toString("utf8"));
 
 export function verifyQualification(qualified) {
+  const contract = releaseContract(qualified.version);
+  const wasm = contract.kind === "core-only";
   assert.ok(
-    [1, 2].includes(qualified.schemaVersion),
+    contract.qualificationSchemaVersions.includes(qualified.schemaVersion),
     "Unsupported qualification reader format",
   );
-  const current = qualified.schemaVersion === 2;
-  releaseVersion(qualified.version);
+  const current = qualified.schemaVersion !== 1;
   if (qualified.channel !== undefined) releaseChannel(qualified.channel);
   assert.match(qualified.source, /^[a-f0-9]{40}$/u);
   for (const key of ["manifestSha256", "originsSha256"])
     assert.match(qualified[key], /^[a-f0-9]{64}$/u);
-  assert.equal(qualified.archives.length, 3);
-  const packages = new Set();
+  assert.deepEqual(
+    qualified.archives.map(({ package: name }) => name),
+    Object.values(contract.members),
+    "Qualified archives differ from their release family",
+  );
   for (const archive of qualified.archives) {
-    assert.match(
-      archive.package,
-      /^@hadden-industries\/markdown-quality(?:-win32-x64|-linux-x64)?$/u,
-    );
-    assert.ok(!packages.has(archive.package));
-    packages.add(archive.package);
     assert.equal(
       archive.filename,
       `${archive.package.slice(1).replace("/", "-")}-${qualified.version}.tgz`,
@@ -85,21 +87,50 @@ export function verifyQualification(qualified) {
           "registry-windows.json",
         ],
   );
-  assert.deepEqual(Object.keys(qualified.materials).sort(), [
-    "LICENSE",
-    "THIRD-PARTY-NOTICES.md",
-    "native-build.json",
-    "native-rights.json",
-    "snapper-0.11.9-source.tar.gz",
-    "tool-manifest.json",
-  ]);
+  assert.deepEqual(
+    Object.keys(qualified.materials).sort(),
+    wasm
+      ? [
+          "LICENSE",
+          "NOTICE",
+          "THIRD-PARTY-NOTICES.md",
+          "snapper-source.tar.gz",
+          "snapper-wasm-build.json",
+          "snapper-wasm-syft.json",
+          "snapper-wasm-syft.patch",
+          "snapper-wasm.patch",
+          "tool-manifest.json",
+        ]
+      : [
+          "LICENSE",
+          "THIRD-PARTY-NOTICES.md",
+          "native-build.json",
+          "native-rights.json",
+          "snapper-0.11.9-source.tar.gz",
+          "tool-manifest.json",
+        ],
+  );
   for (const value of Object.values(qualified.materials))
     assert.match(value, /^[a-f0-9]{64}$/u);
   for (const value of Object.values(qualified.reports))
     assert.match(value.sha256, /^[a-f0-9]{64}$/u);
-  assert.match(qualified.native.source, /^[a-f0-9]{40}$/u);
-  assert.match(qualified.native.buildSource, /^[a-f0-9]{40}$/u);
-  assert.match(qualified.native.buildRun, /^[1-9]\d{0,15}$/u);
+  if (wasm) {
+    assert.equal(qualified.native, undefined);
+    assert.equal(qualified.wasm?.schemaVersion, 3);
+    assert.equal(qualified.wasm.engine?.backend, "wasm");
+    assert.match(qualified.wasm.source?.commit, /^[a-f0-9]{40}$/u);
+    assert.match(qualified.wasm.engine.wasm?.sha256, /^[a-f0-9]{64}$/u);
+    assert.match(qualified.wasm.engine.glue?.sha256, /^[a-f0-9]{64}$/u);
+    assert.equal(
+      qualified.toolManifestSha256,
+      qualified.materials["tool-manifest.json"],
+    );
+  } else {
+    assert.equal(qualified.wasm, undefined);
+    assert.match(qualified.native.source, /^[a-f0-9]{40}$/u);
+    assert.match(qualified.native.buildSource, /^[a-f0-9]{40}$/u);
+    assert.match(qualified.native.buildRun, /^[1-9]\d{0,15}$/u);
+  }
   for (const [kind, requiredJobs] of [
     [
       "candidate",
@@ -186,7 +217,7 @@ export function verifyQualification(qualified) {
       "signed-tag.json",
       "release-review.json",
       "release-acceptance.json",
-      ...["win32-x64", "linux-x64", "core"].flatMap((name) => [
+      ...Object.keys(contract.members).flatMap((name) => [
         `stage-${name}.jsonl`,
         `stage-${name}-reconciliation.json`,
       ]),
@@ -278,15 +309,13 @@ export function verifyProvider(provider, expected) {
 
 export function verifyPayloads(qualified, directory, sourceArchive) {
   verifyQualification(qualified);
-  assert.equal(qualified.archives.length, 3);
-  assert.deepEqual(
-    qualified.archives.map((a) => a.package).sort(),
-    [...releasePackages].sort(),
-  );
+  const contract = releaseContract(qualified.version);
+  const wasm = contract.kind === "core-only";
   const manifestBytes = regularBytes(join(directory, "release-manifest.json"));
   assert.equal(hash(manifestBytes), qualified.manifestSha256);
   const manifest = JSON.parse(manifestBytes);
   assert.equal(manifest.version, qualified.version);
+  if (wasm) verifyReleaseManifestMembership(manifest, qualified.version);
   assert.equal(manifest.source.head, qualified.source);
   if (qualified.promotion) {
     assert.deepEqual(manifest.promotion, qualified.promotion);
@@ -300,11 +329,15 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
   assert.equal(manifest.source.clean, true);
   assert.deepEqual(qualified.candidate.matrix, manifest.qualificationMatrix);
   assert.deepEqual(qualified.candidate.runtimePolicy, manifest.runtimePolicy);
-  assert.deepEqual(qualified.native, {
-    source: manifest.native.source.commit,
-    buildSource: manifest.native.build.workflowCommit,
-    buildRun: manifest.native.build.runId,
-  });
+  if (wasm) {
+    assert.deepEqual(qualified.wasm, manifest.wasm);
+    assert.equal(qualified.toolManifestSha256, manifest.toolManifestSha256);
+  } else
+    assert.deepEqual(qualified.native, {
+      source: manifest.native.source.commit,
+      buildSource: manifest.native.build.workflowCommit,
+      buildRun: manifest.native.build.runId,
+    });
   for (const archive of qualified.archives) {
     assert.equal(
       archive.filename,
@@ -337,7 +370,7 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
     const bytes = regularBytes(join(directory, name));
     assert.equal(hash(bytes), expected.sha256);
     const report = JSON.parse(bytes);
-    if (qualified.schemaVersion === 2)
+    if (qualified.schemaVersion !== 1)
       validateConsumer(report, {
         source: qualified.source,
         node: expected.node,
@@ -346,9 +379,17 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
           : ubuntuRunner(qualified.candidate.runtimePolicy),
         qualification: expected.qualification,
         policy: qualified.candidate.runtimePolicy,
+        version: qualified.version,
+        ...(wasm && {
+          engine: {
+            wasmSha256: qualified.wasm.engine.wasm.sha256,
+            glueSha256: qualified.wasm.engine.glue.sha256,
+            toolManifestSha256: qualified.toolManifestSha256,
+          },
+        }),
       });
     assert.equal(report.passed, true);
-    if (qualified.schemaVersion === 2)
+    if (qualified.schemaVersion !== 1)
       assert.equal(
         report.manifestSha256,
         qualified.promotion && name.startsWith("candidate-")
@@ -372,6 +413,13 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
       assert.equal(found[0].sha256, archive.sha256);
       assert.equal(found[0].integrity, archive.integrity);
     }
+    if (wasm)
+      assert.equal(
+        report.records.filter((record) => Object.hasOwn(record, "package"))
+          .length,
+        1,
+        "Core-only consumer evidence has extra packages",
+      );
   }
   verifyProvider(
     readJson(join(directory, "candidate-provider.json")),
@@ -391,7 +439,7 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
     assert.equal(hash(regularBytes(join(directory, name))), sha256);
   for (const [name, sha256] of Object.entries(qualified.evidence ?? {}))
     assert.equal(hash(regularBytes(join(directory, name))), sha256);
-  if (qualified.schemaVersion === 2) {
+  if (qualified.schemaVersion !== 1) {
     for (const archive of manifest.archives) {
       const origin = origins.records.find(
         (entry) => entry.package === archive.package,

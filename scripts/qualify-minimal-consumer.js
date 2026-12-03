@@ -17,6 +17,7 @@ import {
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { npmCliPath } from "./commands.js";
+import { releaseContract } from "./release-coordinates.js";
 
 const D = "é";
 const C = "é";
@@ -85,6 +86,7 @@ export function qualifyMinimalConsumer({
     "package.json",
     "package-lock.json",
     "node_modules",
+    "archives",
     "tooling",
   ]);
   // Network is unavailable to product operations; npm itself runs offline and never
@@ -145,13 +147,13 @@ export function qualifyMinimalConsumer({
     commands: cases.length,
     cases,
   });
-  // This closed subset exercises the installed public bin and actual companion,
-  // without the unrelated release/runtime campaigns below.
+  // This subset exercises the installed public bin and its packaged formatter.
   const installed = JSON.parse(
     readFileSync(
       join(install, "node_modules", ...packageName.split("/"), "package.json"),
     ),
   );
+  const coreOnly = releaseContract(installed.version).kind === "core-only";
   assert.equal(
     npmExec(["--version"], { status: 0 }).stdout,
     installed.version + "\n",
@@ -164,7 +166,8 @@ export function qualifyMinimalConsumer({
     ["format", "--dry-run", "--root", rootArgument, "--json", "--", "a.md"],
     { status: 0 },
   );
-  assert.equal(formatPreview.schemaVersion, 5);
+  assert.equal(formatPreview.schemaVersion, coreOnly ? 6 : 5);
+  if (coreOnly) assert.equal(formatPreview.engine.backend, "wasm");
   assert.equal(formatPreview.documentResults[0].candidate.changed, true);
   assert.equal(read("a.md"), "_text_\n");
   const formatWrite = json(

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { nodeSupport } from "./node-matrix.js";
 import { createHash } from "node:crypto";
 import { supportsPython } from "./python-target.js";
-import { releasePackages } from "./release-identity.js";
+import { releaseContract } from "./release-coordinates.js";
 
 /** Admission is independent of presentation and requires both actual installations. */
 export function validateConsumer(
@@ -14,9 +14,14 @@ export function validateConsumer(
     os,
     qualification = "transported candidate archives",
     policy = nodeSupport,
+    version = report.version,
+    engine,
   },
 ) {
-  assert.equal(report.schemaVersion, 1);
+  const contract = releaseContract(version);
+  const wasm = contract.kind === "core-only";
+  assert.equal(report.version, version);
+  assert.equal(report.schemaVersion, wasm ? 2 : 1);
   assert.equal(report.passed, true);
   assert.equal(report.candidate, source);
   assert.equal(report.node, `v${node}`);
@@ -27,10 +32,9 @@ export function validateConsumer(
     os.startsWith("windows") ? "win32-x64" : "linux-x64",
   );
   assert.match(report.manifestSha256, /^[a-f0-9]{64}$/u);
-  assert.equal(report.archives.length, releasePackages.length);
   assert.deepEqual(
-    report.archives.map((a) => a.package).sort(),
-    [...releasePackages].sort(),
+    report.archives.map((a) => a.package),
+    Object.values(contract.members),
   );
   for (const archive of report.archives)
     assert.match(archive.sha256, /^[a-f0-9]{64}$/u);
@@ -56,6 +60,16 @@ export function validateConsumer(
       qualification === "transported candidate archives",
     );
     assert.equal(layout.lifecycleScripts, "disabled");
+    if (wasm) {
+      assert.deepEqual(Object.keys(layout.engine ?? {}).sort(), [
+        "glueSha256",
+        "toolManifestSha256",
+        "wasmSha256",
+      ]);
+      for (const digest of Object.values(layout.engine))
+        assert.match(digest, /^[a-f0-9]{64}$/u);
+      if (engine) assert.deepEqual(layout.engine, engine);
+    }
     assert.match(layout.lockSha256, /^[a-f0-9]{64}$/u);
     assert.ok(layout.runtimeQualification);
     assert.equal(
@@ -69,7 +83,7 @@ export function validateConsumer(
         .update(
           // json-identity-contract: bytes; owner: qualify-public-registry layout writer; reason: Reconstruct the exact LF wire envelope whose separate file was hashed before upload, retaining its recorded key order.
           JSON.stringify({
-            schemaVersion: 1,
+            schemaVersion: wasm ? 2 : 1,
             candidate: source,
             node: `v${node}`,
             ...record,

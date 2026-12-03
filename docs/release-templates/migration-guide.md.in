@@ -85,6 +85,21 @@ The qualifier checks the actual archived and installed WASM identities before st
 Follow the [trusted profile example](centralized-contracts.md#one-trusted-execution-profile) to generate the profile from admitted source and artifact evidence.
 [Git qualification CLI and SDK](centralized-contracts.md#trusted-staging-and-observation)
 
+### Check the archive and keep a rollback copy
+
+At source checkpoint `62117bb6`, the Windows producer packed the core into 822,635 bytes, with 2,510,579 bytes unpacked.
+Those measurements cover the Markdown Quality archive and exclude its separately installed JavaScript dependencies.
+Read the exact archive SHA-256, SHA-512 integrity and member inventory from the release manifest for the candidate you install.
+
+The reference runtime is Node 26.14.0, with compatibility runs at 22.13.0, 22.23.4 and 24.22.2.
+Promotion requires paired Windows x64 and hardware-backed Ubuntu 26.04 results for both dirty-file SDK workloads, plus the cold, clean, large-file and corpus gates.
+[Release approval and promotion](support-and-release.md#release-approval-and-promotion)
+
+Before a pilot, save the previous consumer manifest, lock, profiles, workflow pins, document bytes and unrelated-file sentinels.
+To return to 3.0.4, restore those preimages and run `npm ci --offline --ignore-scripts` with its original archives in the npm cache.
+Its lock selects the matching native companion for the host.
+Run the original check and compare the restored bytes and report to the pre-pilot records.
+
 ## Historical migrations to 3.x
 
 These mappings describe earlier package and schema versions.

@@ -6,14 +6,22 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { native, npmCommand } from "./commands.js";
 import { releaseBytes, hash } from "./release-bytes.js";
-import { releaseChannel, releasePackages } from "./release-coordinates.js";
+import {
+  releaseChannel,
+  releaseContract,
+  releasePackages,
+} from "./release-coordinates.js";
 import { readPackageTags } from "./release-labels.js";
 
 /** The sole owner captures private native npm state; OIDC publishing grants no account-token fallback. */
 export function readStageInventory(
   captured,
-  { history = [], currentRun, latestStageWriteAt } = {},
+  { history = [], currentRun, latestStageWriteAt, version } = {},
 ) {
+  const packages =
+    version === undefined
+      ? releasePackages
+      : Object.values(releaseContract(version).members);
   const checkedAt = Date.parse(captured?.checkedAt);
   assert.ok(
     Number.isFinite(checkedAt) &&
@@ -40,13 +48,10 @@ export function readStageInventory(
         Date.parse(entry.run.updated_at) <= checkedAt,
         "Another publication changed after the owner inspected pending stages; refresh the decision",
       );
-  assert.deepEqual(
-    Object.keys(captured.packages).sort(),
-    [...releasePackages].sort(),
-  );
+  assert.deepEqual(Object.keys(captured.packages).sort(), [...packages].sort());
   const inventory = {},
     ids = new Set();
-  for (const name of releasePackages) {
+  for (const name of packages) {
     const observation = captured.packages[name],
       bytes = Buffer.from(observation.responseBytes);
     assert.ok(bytes.length <= 65536);
@@ -91,15 +96,17 @@ export function verifyStageGuards(
   } = {},
 ) {
   const channel = releaseChannel(review.channel),
-    current = releasePackages.indexOf(archive.package);
+    packages = Object.values(releaseContract(release.version).members),
+    current = packages.indexOf(archive.package);
   assert.ok(current >= 0);
   const deadline = performance.now() + 300000;
   const inventory = readStageInventory(review.stageInventory, {
     history,
     currentRun: map.run,
     latestStageWriteAt,
+    version: release.version,
   });
-  for (const [index, name] of releasePackages.entries()) {
+  for (const [index, name] of packages.entries()) {
     const subject = release.archives.find((value) => value.package === name);
     const origin = map.records.find((value) => value.package === name);
     let attributable = index < current && origin.state === "retained";

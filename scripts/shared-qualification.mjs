@@ -22,12 +22,8 @@ const trustedRoot = resolve(process.env.MQ_TRUSTED_ROOT);
 const profile = readExecutionProfile({
   root: trustedRoot,
   profile: process.env.MQ_PROFILE,
+  purpose: "qualification",
 });
-if (!profile.toolchain)
-  fail(
-    "PRODUCER_IDENTITY",
-    "Qualification requires profile-owned locked archives.",
-  );
 const lockFile = safePath(trustedRoot, profile.toolchain.lockFile, {
   file: true,
 });
@@ -39,20 +35,23 @@ if (process.argv[2] === "bootstrap") {
 } else if (process.argv[2] === "run") {
   const graphRoot = dirname(lockFile);
   const lockBefore = readFileSync(lockFile);
+  if (digest(lockBefore) !== profile.trustedProducer.lockSha256)
+    fail(
+      "LOCK_CHANGED",
+      "Frozen trusted lock differs from the profile producer.",
+    );
   // Only reviewed trusted graph acquisition runs, with every lifecycle disabled.
-  npmCommand(["ci", "--ignore-scripts", "--no-audit", "--no-fund"], {
-    cwd: graphRoot,
-  });
+  npmCommand(
+    ["ci", "--ignore-scripts", "--omit=optional", "--no-audit", "--no-fund"],
+    {
+      cwd: graphRoot,
+    },
+  );
   if (!lockBefore.equals(readFileSync(lockFile)))
     fail("LOCK_CHANGED", "Frozen trusted lock changed during acquisition.");
   const require = createRequire(join(graphRoot, "package.json"));
   const entry = require.resolve("@hadden-industries/markdown-quality");
   const { qualifyGitMarkdown } = await import(pathToFileURL(entry));
-  const nativeArchive = safePath(
-    trustedRoot,
-    profile.toolchain.nativeArchives[`${process.platform}-${process.arch}`],
-    { file: true },
-  );
   const coreArchive = safePath(trustedRoot, profile.toolchain.coreArchive, {
     file: true,
   });
@@ -88,7 +87,6 @@ if (process.argv[2] === "bootstrap") {
     producer: {
       sourceCommitId: process.env.MQ_WORKFLOW_COMMIT_ID,
       coreArchiveSha256: digest(readFileSync(coreArchive)),
-      nativeArchiveSha256: digest(readFileSync(nativeArchive)),
     },
     workflow: {
       producerCommitId: process.env.MQ_WORKFLOW_COMMIT_ID,
