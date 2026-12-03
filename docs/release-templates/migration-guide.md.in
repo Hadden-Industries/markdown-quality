@@ -78,8 +78,9 @@ The comparison output retains schema 3.
 
 ### Formatting around an HTML line break
 
-The 3.0.4 CLI and logical-document SDK joined the following three-line paragraph.
-In a physical batch, `runQuality` could report the same file clean and leave its bytes unchanged.
+The 3.0.4 CLI joined the following paragraph when formatting the file on its own.
+The logical-document SDK produced the same output.
+When the file was part of a physical batch, the 3.0.4 SDK and multi-file CLI could report it clean and leave its bytes unchanged.
 
 ```markdown
 One
