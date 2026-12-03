@@ -286,7 +286,8 @@ class QualificationAdmissionTests(unittest.TestCase):
             formatting = spec["mode"] == "format"
             return {"package": {"version": "4.0.0"}, "operation": spec["mode"], "dryRun": spec["dryRun"],
                     "exitCode": spec["exitCode"], "operationStatus": "completed", "qualityStatus": "clean",
-                    "qualityBasis": "applied" if formatting else "input", "selection": {"files": spec["files"]},
+                    "qualityBasis": "applied" if formatting else "input", "document": None, "updateLinks": False,
+                    "selection": {"files": spec["files"], "mode": "explicit"},
                     "writtenPaths": [], "errors": [], "refusals": [],
                     "documentResults": [
                         {"path": name, "analysisStatus": "completed",
@@ -303,6 +304,12 @@ class QualificationAdmissionTests(unittest.TestCase):
         validate = PAIRS["verify_public_workload"]
         validate(read_original(report(check)), check, 0)
         validate(read_original(report(second_pass)), second_pass, 0)
+        logical = {**report(check), "document": {"path": check["files"][0], "contentBase64": "TWFya2Rvd24="}}
+        with self.assertRaisesRegex(ValueError, "physical document selection"):
+            validate(read_original(logical), check, 0)
+        full = {**report(check), "selection": {"files": check["files"], "mode": "full"}}
+        with self.assertRaisesRegex(ValueError, "physical document selection"):
+            validate(read_original(full), check, 0)
         with self.assertRaisesRegex(ValueError, "predeclared workload operation"):
             validate(read_original(report(second_pass)), check, 0)
         with self.assertRaisesRegex(ValueError, "predeclared workload operation"):
@@ -313,6 +320,15 @@ class QualificationAdmissionTests(unittest.TestCase):
             validate(read_original(raw), second_pass, 0)
         with self.assertRaisesRegex(ValueError, "predeclared workload operation"):
             validate(read_original({**report(check), "writtenPaths": [check["files"][0]]}), check, 0)
+
+    def test_corpus_pair_rejects_reordered_original_findings_even_when_both_arms_agree(self):
+        incumbent = OBSERVER["load_incumbent"]("owlapi")
+        actual = {"selection": {"files": incumbent["selection"]["files"]}, "operationStatus": "completed",
+                  "diagnostics": incumbent["diagnostics"], "exitCode": incumbent["exitCode"]}
+        PAIRS["verify_corpus_outcome"](actual, incumbent, OBSERVER)
+        reversed_output = {**actual, "diagnostics": list(reversed(actual["diagnostics"]))}
+        with self.assertRaisesRegex(ValueError, "ordered result oracle"):
+            PAIRS["verify_corpus_outcome"](reversed_output, incumbent, OBSERVER)
 
     def test_native_physical_evidence_cannot_represent_a_wasm_arm(self):
         record = {"schemaVersion": 5, "package": {"name": "@hadden-industries/markdown-quality", "version": "3.0.4"},

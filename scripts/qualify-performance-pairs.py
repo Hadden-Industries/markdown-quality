@@ -442,6 +442,8 @@ def observe(node, package, backend, spec_path, output, observer, instrument_cli=
     if method != "direct":
         verify_report_identity(raw, backend, read(Path(package) / "assets/tool-manifest.json"))
         verify_public_workload(raw, spec, code)
+        if method == "corpus":
+            verify_corpus_outcome(raw, read(Path(spec["oracle"])), observer)
         subprocess.run(
             [node, str(DRIVER), "validate-result", package, backend, spec_path, str(stdout_path)],
             cwd=root, env=env, timeout=30, check=True, capture_output=True,
@@ -564,7 +566,10 @@ def verify_public_workload(raw, spec, code):
     basis = "input" if mode == "check" else ("candidate" if dry_run else "applied")
     candidates = spec.get("candidates", {})
     write_status = "unchanged" if mode == "format" and not dry_run else "not-requested"
-    ensure(raw["operation"] == mode and raw["dryRun"] is dry_run
+    selection = "full" if spec["method"] == "corpus" else "explicit"
+    ensure("document" in raw and raw["document"] is None and raw["selection"]["mode"] == selection,
+           "Captured result must use the predeclared physical document selection.")
+    ensure(raw["operation"] == mode and raw["dryRun"] is dry_run and raw["updateLinks"] is False
            and raw["exitCode"] == code == spec["exitCode"]
            and raw["operationStatus"] == status and raw["qualityStatus"] == spec["qualityStatus"]
            and raw["qualityBasis"] == basis and raw["selection"]["files"] == spec["files"]
@@ -951,6 +956,14 @@ def run_series(args):
     return 0 if passed else 2
 
 
+def verify_corpus_outcome(quality, incumbent, observer):
+    ensure(quality["selection"]["files"] == incumbent["selection"]["files"]
+           and quality["diagnostics"] == incumbent["diagnostics"]
+           and quality["exitCode"] == incumbent["exitCode"]
+           and observer["outcome"](quality) == incumbent["outcome"],
+           "Corpus output differs from the frozen ordered result oracle.")
+
+
 def verify_six_corpora(directory, seal, run, observer):
     source = directory / "six-corpus"
     summary = json.loads(pinned_bytes(source / "qualification.json", seal["sixCorpusSha256"]))
@@ -991,11 +1004,7 @@ def verify_six_corpora(directory, seal, run, observer):
                    f"Full corpus resource original differs: {name} sample {index}.")
             quality = json.loads(raw)
             verify_public_workload(quality, run["workloadPreimages"][name], record["exitCode"])
-            ensure(quality["selection"]["files"] == incumbent["selection"]["files"]
-                   and quality["diagnostics"] == incumbent["diagnostics"]
-                   and quality["exitCode"] == incumbent["exitCode"]
-                   and observer["outcome"](quality) == incumbent["outcome"],
-                   f"Full corpus output differs from the frozen result oracle: {name} sample {index}.")
+            verify_corpus_outcome(quality, incumbent, observer)
             ensure(record["activeDescendants"] == 0 and record["memoryMetric"] == run["memoryMetric"]
                    and record["exitCode"] == quality["exitCode"] and record["version"] == run["wasm"]["version"]
                    and record["diagnostics"] == quality["diagnostics"] and not quality["errors"],
@@ -1088,6 +1097,7 @@ def replay_gate(directory, evidence_sha256, commit, manifest_sha256):
         pairs = [json.loads(line) for line in pinned_bytes(
             root / "pairs.ndjson", seal["ledgerSha256"][name]).decode("utf-8").splitlines()]
         decisions[name] = evaluate_completed(name, pairs)
+        incumbent = observer["load_incumbent"](name) if spec["method"] == "corpus" else None
         outcome_hashes = set()
         for pair in pairs:
             ensure(pair.get("resultFieldDifferences") == result_field_differences(pair["arms"], spec),
@@ -1115,6 +1125,8 @@ def replay_gate(directory, evidence_sha256, commit, manifest_sha256):
                            and result["schemaVersion"] == arm["resultSchemaVersion"],
                            "Captured arm violates its result schema contract.")
                     verify_report_identity(result, arm["backend"], run[arm["backend"]]["tool"])
+                    if incumbent is not None:
+                        verify_corpus_outcome(result, incumbent, observer)
                 outcome_hashes.add(arm["outcomeSha256"])
         ensure(len(outcome_hashes) == 1, f"{name}: product outcomes changed across observations.")
         outcomes[name] = outcome_hashes.pop()

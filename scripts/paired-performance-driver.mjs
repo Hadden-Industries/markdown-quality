@@ -60,8 +60,14 @@ async function direct({ packageRoot, backend, spec }) {
   };
 }
 
-function checkPublic(sdk, result, spec) {
-  sdk.validateQualityResult(result);
+async function checkPublic(sdk, packageRoot, result, spec) {
+  if (spec.mode === "check") {
+    const { admitCheckEvidence } = await fromPackage(
+      packageRoot,
+      "result-validation.js",
+    );
+    admitCheckEvidence(result, { files: [...spec.files].sort() });
+  } else sdk.validateQualityResult(result);
   assert.equal(result.operation, spec.mode);
   assert.equal(result.dryRun, spec.dryRun);
   assert.equal(result.exitCode, spec.exitCode, JSON.stringify(result.errors));
@@ -109,7 +115,7 @@ if (!isMainThread) {
       pathToFileURL(require.resolve("@hadden-industries/markdown-quality"))
     );
     if (action === "validate-result") {
-      checkPublic(sdk, read(argument), spec);
+      await checkPublic(sdk, packageRoot, read(argument), spec);
     } else {
       assert.equal(action, "sdk");
       let workers = 0;
