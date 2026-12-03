@@ -166,8 +166,10 @@ Unlimited mode cannot remove Node, V8, operating-system or hosting-provider limi
 
 ## Development
 
-Reference builds use the Node reference declared in [node-support.json](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/assets/node-support.json) and an existing stable Python interpreter at least as new as [.python-version](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/.python-version) for asset preparation.
+Reference builds from a source checkout use the Node version in `.node-version`, generated from the [checkout runtime policy](assets/node-support.json).
 That policy also owns the exact CI/producer npm and the separate consumer-qualification npm.
+The [runtime policy for 3.0.4](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/assets/node-support.json) records the release's pins.
+Use an existing stable Python interpreter at least as new as [.python-version](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/.python-version) for asset preparation.
 Contributor installs enforce a local npm minimum, as described in [the runtime guide](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/node-runtime-compatibility.md#contributor-and-consumer-npm).
 Ordinary checks and logical-document operations need no Python interpreter.
 Trusted candidate qualification additionally needs the Python version declared in its accepted execution profile.

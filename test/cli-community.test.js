@@ -380,7 +380,24 @@ test("version projection preserves dependency resolution and validates all input
   assert.ok(readmeBytes.includes("markdown-quality@3.1.0"));
   assert.ok(readmeBytes.includes("#from-302-to-310"));
   const sourceUrl = "https://github.com/example/markdown-sample/blob/v3.1.0";
-  assert.ok(readmeBytes.includes(`${sourceUrl}/assets/node-support.json`));
+  for (const [path, document] of [
+    ["README.md", readmeBytes.toString("utf8")],
+    ["CONTRIBUTING.md", readFileSync(join(root, "CONTRIBUTING.md"), "utf8")],
+  ]) {
+    const checkoutInstruction = document
+      .split("\n")
+      .find((line) => line.includes("`.node-version`"));
+    assert.ok(
+      checkoutInstruction?.includes("](assets/node-support.json)"),
+      `${path} must link checkout setup to the local Node policy`,
+    );
+    assert.ok(
+      document.includes(
+        `[runtime policy for 3.1.0](${sourceUrl}/assets/node-support.json)`,
+      ),
+      `${path} must link readers of the release to its tagged Node policy`,
+    );
+  }
   const security = readFileSync(join(root, "SECURITY.md"), "utf8");
   assert.ok(security.includes("Node `>=24.0.0`"));
   const jsonGuide = readFileSync(join(root, "docs/json-quality.md"), "utf8");
