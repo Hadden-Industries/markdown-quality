@@ -154,7 +154,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     manifestSha,
     "review",
   );
-  assert.equal(review.schemaVersion, 2);
+  assert.equal(
+    review.schemaVersion,
+    releaseContract(release.version).kind === "core-only" ? 3 : 2,
+  );
   assert.equal(map.decision.reviewSha256, process.env.REVIEW_SHA);
   const admission = await admitPriorReleaseEffects(
     {

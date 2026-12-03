@@ -6,6 +6,7 @@ import { hash } from "./release-bytes.js";
 import { native } from "./commands.js";
 import { verifyReleaseAcceptance } from "./release-acceptance.js";
 import { releaseCommit } from "./release-qualification.js";
+import { releaseContract } from "./release-coordinates.js";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -114,7 +115,7 @@ export function admitOwnerDispatch(
   );
   assert.equal(
     decision.schemaVersion,
-    2,
+    releaseContract(release.version).kind === "core-only" ? 3 : 2,
     "New staging requires the current owner decision",
   );
   assert.equal(decision.controller, env.GITHUB_SHA);

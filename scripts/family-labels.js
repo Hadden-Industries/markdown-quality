@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { npmCommand } from "./commands.js";
 import { releasePackages } from "./release-identity.js";
+import { releaseContract } from "./release-coordinates.js";
 import { transientProviderRead } from "./release-readback.js";
 import { retryDelay } from "./github-evidence.js";
 import { pilotTagDeleteEndpoint } from "./release-effects.js";
@@ -63,6 +64,10 @@ export async function executeFamilyLabels({
   random = Math.random,
   deadline: selectedDeadline,
 }) {
+  const packages =
+    operation.version === undefined
+      ? releasePackages
+      : Object.values(releaseContract(operation.version).members);
   const deadline = selectedDeadline ?? now() + 300000,
     required = new Set(
       Object.keys(settled).filter(
@@ -84,11 +89,8 @@ export async function executeFamilyLabels({
         if (!response) throw error;
       }
       if (labels) {
-        assert.deepEqual(
-          Object.keys(labels).sort(),
-          [...releasePackages].sort(),
-        );
-        for (const name of releasePackages) {
+        assert.deepEqual(Object.keys(labels).sort(), [...packages].sort());
+        for (const name of packages) {
           assert.ok(
             [operation.priors[name], operation.targets[name]].includes(
               labels[name],
@@ -124,7 +126,7 @@ export async function executeFamilyLabels({
     }
   };
   await observe();
-  for (const name of releasePackages) {
+  for (const name of packages) {
     const labels = await observe();
     if (!operation.scope.npm.includes(name)) continue;
     const target = operation.targets[name];

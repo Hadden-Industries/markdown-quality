@@ -1061,24 +1061,28 @@ test("only staging has OIDC; pilot approval and stable promotion remain separate
   assert.match(publisher, /id-token: write/u);
   assert.equal(
     (publisher.match(/stage-release-package.js /gu) || []).length,
-    3,
+    4,
   );
   for (const name of reviewedChannelStagingSteps)
     assert.ok(publisher.includes(`- name: ${name}\n`));
   for (const key of ["WIN32_X64", "LINUX_X64", "CORE"])
     assert.ok(
       publisher.includes(
-        `if: steps.staging_history.outputs.admitted == 'true' && env.STAGE_${key} == 'true'`,
+        `if: steps.staging_history.outputs.admitted == 'true' && env.RELEASE_FAMILY != 'core-only' && env.STAGE_${key} == 'true'`,
       ),
     );
   assert.equal(
     (publisher.match(/wait-registry-integrity.js --absent/gu) || []).length,
-    3,
+    4,
   );
   assert.equal(
     (publisher.match(/--current-ref provider\/current-ref.json/gu) || [])
       .length,
-    3,
+    4,
+  );
+  assert.match(
+    publisher,
+    /name: Stage core-only archive under reviewed channel\s+if: steps\.staging_history\.outputs\.admitted == 'true' && env\.RELEASE_FAMILY == 'core-only' && env\.STAGE_CORE == 'true'/u,
   );
   assert.ok(
     publisher.indexOf("--native-only") <

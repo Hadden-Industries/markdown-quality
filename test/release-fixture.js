@@ -49,7 +49,13 @@ export function stageInventory() {
   };
 }
 
-export function releaseFixture(t, current = true, channel, version = "1.0.2") {
+export function releaseFixture(
+  t,
+  current = true,
+  channel,
+  version = "1.0.2",
+  original,
+) {
   const temporary = mkdtempSync(join(tmpdir(), "github-release-test-"));
   t.after(() => rmSync(temporary, { recursive: true, force: true }));
   const input = join(temporary, "input");
@@ -62,11 +68,22 @@ export function releaseFixture(t, current = true, channel, version = "1.0.2") {
     writeFileSync(join(input, name), bytes);
     return hash(bytes);
   };
-  const source = native("git", ["rev-parse", "HEAD"], { cwd }).trim();
+  const source = native(
+    "git",
+    ["rev-parse", "--verify", original?.sourceCommit ?? "HEAD"],
+    { cwd },
+  ).trim();
   const archives = ["win32-x64", "linux-x64", "core"].map((name) => {
     const suffix = name === "core" ? "" : `-${name}`;
-    const bytes = Buffer.from(`Independent ${name} archive fixture`);
     const filename = `hadden-industries-markdown-quality${suffix}-${version}.tgz`;
+    const bytes = original
+      ? readFileSync(
+          join(
+            original.archiveDirectory,
+            filename.replace(/^hadden-industries-/u, ""),
+          ),
+        )
+      : Buffer.from(`Independent ${name} archive fixture`);
     put(filename, bytes);
     return {
       package: `@hadden-industries/markdown-quality${suffix}`,

@@ -13,6 +13,7 @@ import {
 } from "./release-acceptance.js";
 import { ownerDispatchBytes } from "./release-decision-transport.js";
 import { repository } from "./release-assets.js";
+import { releaseContract } from "./release-coordinates.js";
 
 export function collectDraftDecisions(
   directory,
@@ -45,6 +46,9 @@ export function collectDraftDecisions(
     );
     assert.match(env.MANIFEST_SHA, /^[a-f0-9]{64}$/u);
     assert.equal(hash(manifest), env.MANIFEST_SHA);
+    const release = JSON.parse(manifest);
+    const schema =
+      releaseContract(release.version).kind === "core-only" ? 3 : 2;
     let decisions;
     if (env.REVIEW_JSON) {
       const review = ownerDispatchBytes(env);
@@ -53,7 +57,6 @@ export function collectDraftDecisions(
         REVIEW_JSON: env.ACCEPTANCE_JSON,
         REVIEW_SHA: env.ACCEPTANCE_SHA,
       });
-      const release = JSON.parse(manifest);
       verifyReleaseAcceptance(
         review,
         env.REVIEW_SHA,
@@ -68,15 +71,15 @@ export function collectDraftDecisions(
         env.MANIFEST_SHA,
         "acceptance",
       );
-      assert.equal(JSON.parse(review).schemaVersion, 2);
-      assert.equal(JSON.parse(acceptance).schemaVersion, 2);
+      assert.equal(JSON.parse(review).schemaVersion, schema);
+      assert.equal(JSON.parse(acceptance).schemaVersion, schema);
       decisions = new Map([
         ["release-review.json", review],
         ["release-acceptance.json", acceptance],
       ]);
     } else
       decisions = readDraftDecisions(
-        JSON.parse(manifest),
+        release,
         env.MANIFEST_SHA,
         [
           {

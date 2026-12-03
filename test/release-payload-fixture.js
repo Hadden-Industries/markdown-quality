@@ -1,0 +1,699 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+/** Offline shape fixtures bind actual archive/source bytes without claiming live qualification. */
+import assert from "node:assert/strict";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
+import { native } from "../scripts/commands.js";
+import { encodeConsumerLayoutReport } from "../scripts/ci-consumer.js";
+import {
+  readRecipientOrigin,
+  recipientOrigin,
+} from "../scripts/distribution-recipient-origin.js";
+import { readInstalledLayoutEvidence } from "../scripts/installed-layout-evidence.js";
+import { snapperEngineIdentityFor } from "../src/snapper-tool.js";
+import { gitSource } from "../scripts/github-release.js";
+import {
+  nodeSupport,
+  resolveQualificationMatrix,
+} from "../scripts/node-matrix.js";
+import { prepareGithubRelease } from "../scripts/prepare-github-release.js";
+import {
+  hash,
+  releaseMaterialPaths,
+  repository,
+} from "../scripts/release-assets.js";
+import {
+  inactiveQualificationJobs,
+  registryJobNames,
+  releaseQualificationJobNames,
+} from "../scripts/release-qualification.js";
+import { windowsRunner } from "../scripts/runner-policy.js";
+import { bindStagingReconciliation } from "../scripts/release-staging-evidence.js";
+import { consumer } from "./helpers.js";
+import { fixtureJobLabels } from "./node-matrix-fixture.js";
+import { repositoryPython } from "../scripts/python-target.js";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const json = (value) => Buffer.from(JSON.stringify(value, null, 2) + "\n");
+const archives = process.env.MARKDOWN_QUALITY_PAYLOAD_FIXTURE_ARCHIVES;
+const upstream = process.env.MARKDOWN_QUALITY_SNAPPER_SOURCE_ARCHIVE;
+export const missingCorePayload =
+  !(archives && upstream) &&
+  "Supply the frozen core tuple and checksum-pinned corresponding source";
+
+function recipientFixtures(
+  root,
+  manifest,
+  manifestSha256,
+  matrix,
+  coreComponent,
+) {
+  const [core] = manifest.archives;
+  const originals = new Map();
+  for (const runner of matrix.os)
+    for (const layout of ["root", "isolated"]) {
+      const directory = join(root, `recipient-${runner}`);
+      mkdirSync(directory, { recursive: true });
+      const platform = runner.startsWith("windows") ? "win32-x64" : "linux-x64";
+      const subject = `offline-${runner}-${layout}`;
+      const lockBytes = json({
+        name: subject,
+        lockfileVersion: 3,
+        packages: {
+          "": { name: subject, dependencies: { [core.package]: core.version } },
+          ["node_modules/" + core.package]: {
+            version: core.version,
+            integrity: core.integrity,
+          },
+        },
+      });
+      const bomBytes = json({
+        bomFormat: "CycloneDX",
+        specVersion: "1.5",
+        metadata: {
+          component: { "bom-ref": subject, name: subject, type: "application" },
+        },
+        components: [
+          {
+            ...coreComponent,
+            hashes: [
+              {
+                alg: "SHA-512",
+                content: Buffer.from(
+                  core.integrity.slice(7),
+                  "base64",
+                ).toString("hex"),
+              },
+            ],
+          },
+        ],
+      });
+      const scope = {
+        layout,
+        release: manifest,
+        manifestSha256,
+        platform,
+        node: "v" + nodeSupport.reference,
+        npm: nodeSupport.consumerNpm,
+      };
+      writeFileSync(join(directory, `${layout}-package-lock.json`), lockBytes);
+      writeFileSync(join(directory, `${layout}-sbom.cdx.json`), bomBytes);
+      writeFileSync(
+        join(directory, `${layout}-installation.json`),
+        json(
+          recipientOrigin({
+            ...scope,
+            installedFiles: core.files,
+            lockBytes,
+            bomBytes,
+          }),
+        ),
+      );
+      originals.set(
+        `${runner}-${layout}`,
+        readRecipientOrigin(directory, scope),
+      );
+    }
+  return originals;
+}
+
+/** Model the provider inputs, then derive the report via the real installed readback. */
+function installedFixture(layout, context) {
+  const { directory, release, core, receipt, engine, node, platform } = context;
+  const stage = join(directory, platform, node.slice(1), layout);
+  const put = (path, value) => {
+    const target = join(stage, path);
+    mkdirSync(dirname(target), { recursive: true });
+    const bytes = json(value);
+    writeFileSync(target, bytes);
+    return { path, sha256: hash(bytes), size: bytes.length };
+  };
+  put("package/installed.json", {
+    fixtureOnly: true,
+    layout,
+    node,
+    fixture: receipt,
+    engine,
+    runtime: { engine },
+    installedFiles: core.files,
+    graph: { dependencies: { [core.package]: { version: release.version } } },
+    commands: Array.from({ length: 30 }, (_, index) => ({
+      fixtureObservation: index + 1,
+    })),
+  });
+  const producer = {
+    packageVersion: release.version,
+    sourceCommitId: release.source.head,
+    coreArchiveSha256: core.sha256,
+    coreArchiveIntegrity: core.integrity,
+    lockSha256: receipt.lockSha256,
+    engine,
+    package: { name: core.package, version: release.version },
+    source: release.source,
+  };
+  const ids = {
+    candidateCommitId: release.source.head,
+    trustedCommitId: release.source.head,
+  };
+  for (const label of ["sdk", "cli"]) {
+    const scope = `git-qualification/${label}`;
+    const files = [];
+    const member = (path, value) => {
+      const { sha256, size } = put(`${scope}/${path}`, value);
+      files.push({ path, sha256, size });
+      return sha256;
+    };
+    const identity = { schemaVersion: 3, producer, engine };
+    member("request.json", {
+      ...identity,
+      ...ids,
+      ...(label === "cli" && {
+        workflow: { producerCommitId: release.source.head },
+      }),
+    });
+    const samples = Array.from({ length: 6 }, (_value, index) => {
+      const receiptPath = `sample-${index + 1}/receipt.json`;
+      const receiptSha256 = member(receiptPath, {
+        ...identity,
+        fixtureOnly: true,
+        host: { node },
+        candidate: { commitId: ids.candidateCommitId },
+        trusted: { commitId: ids.trustedCommitId },
+        result: {
+          engine,
+          selection: { files: ["README.md"] },
+          writtenPaths: [],
+          operationStatus: "completed",
+        },
+      });
+      return { receiptPath, receiptSha256, activeDescendants: 0 };
+    });
+    member("window.json", { ...identity, passed: true, samples });
+    put(`${scope}/artifact-index.json`, {
+      schemaVersion: 3,
+      producerBinding: "trusted-profile",
+      passed: true,
+      problems: [],
+      files,
+      samples: samples.map(({ receiptPath }) => ({
+        receiptPath,
+        complete: true,
+      })),
+    });
+  }
+  return readInstalledLayoutEvidence(layout, context);
+}
+
+export function offlineCorePayload(t) {
+  const pythonVersion = native(repositoryPython(root), ["--version"])
+    .trim()
+    .replace(/^Python /u, "");
+  const scratch = consumer(t);
+  const input = join(scratch, "input");
+  const bundle = join(scratch, "bundle");
+  mkdirSync(input);
+  const put = (name, value) => {
+    const bytes = Buffer.isBuffer(value) ? value : json(value);
+    writeFileSync(join(input, name), bytes);
+    return hash(bytes);
+  };
+  const manifest = JSON.parse(
+    readFileSync(join(archives, "release-manifest.json")),
+  );
+  const [core] = manifest.archives;
+  assert.equal(
+    put(core.filename, readFileSync(join(archives, core.filename))),
+    core.sha256,
+  );
+  assert.equal(
+    put(
+      "source-sbom.cdx.json",
+      readFileSync(join(archives, "source-sbom.cdx.json")),
+    ),
+    manifest.sbom.sha256,
+  );
+  const matrix = resolveQualificationMatrix();
+  manifest.qualificationMatrix = matrix;
+  manifest.runtimePolicy = nodeSupport;
+  const manifestSha256 = put("release-manifest.json", manifest);
+  const {
+    version,
+    source: { head: source },
+    wasm,
+    toolManifestSha256,
+  } = manifest;
+  const fixtureDigest = hash(Buffer.from("independent fixture statement"));
+  const evidence = {};
+  for (const [name, expected] of Object.entries(manifest.wasmEvidence)) {
+    evidence[name] = put(name, readFileSync(join(archives, name)));
+    assert.equal(evidence[name], expected);
+  }
+  const { packages } = JSON.parse(
+    gunzipSync(readFileSync(join(input, "wasm-embedded-rust-audit.json.gz"))),
+  );
+  const rustRef = (index) => `fixture-crate-${index}`;
+  const rust = packages.flatMap((item, index) =>
+    item.kind === "build"
+      ? []
+      : [
+          {
+            "bom-ref": rustRef(index),
+            type: "library",
+            name: item.name,
+            version: item.version,
+            purl: `pkg:cargo/${item.name}@${item.version}`,
+          },
+        ],
+  );
+  const coreRoot = {
+    "bom-ref": "fixture-core",
+    type: "application",
+    name: core.package,
+    version,
+    hashes: [{ alg: "SHA-256", content: core.sha256 }],
+  };
+  const coreBom = {
+    bomFormat: "CycloneDX",
+    specVersion: "1.7",
+    metadata: { component: coreRoot },
+    components: rust,
+    dependencies: packages.flatMap((item, index) =>
+      item.kind === "build"
+        ? []
+        : [
+            {
+              ref: rustRef(index),
+              dependsOn: (item.dependencies ?? [])
+                .filter((target) => packages[target].kind !== "build")
+                .map(rustRef),
+            },
+          ],
+    ),
+  };
+  const formatter = packages.findIndex(({ root }) => root);
+  assert.equal(
+    coreBom.dependencies.find(({ ref }) => ref === rustRef(formatter)).dependsOn
+      .length,
+    14,
+  );
+  const distribution = {
+    bomFormat: "CycloneDX",
+    specVersion: "1.7",
+    metadata: { component: { "bom-ref": "fixture-distribution" } },
+    components: [{ ...coreRoot, components: rust }],
+    dependencies: coreBom.dependencies,
+  };
+  const payloads = {
+    "core-distribution.cdx.json": coreBom,
+    "distribution-sbom.cdx.json": distribution,
+    "recipient-rust-audit.json.gz": readFileSync(
+      join(input, "wasm-embedded-rust-audit.json.gz"),
+    ),
+  };
+  const recipientOriginals = recipientFixtures(
+    scratch,
+    manifest,
+    manifestSha256,
+    matrix,
+    coreRoot,
+  );
+  for (const [subject, original] of recipientOriginals) {
+    payloads[`consumer-${subject}.cdx.json`] = original.bomBytes;
+    payloads[`consumer-${subject}-installation.json`] = original.original;
+    payloads[`consumer-${subject}-package-lock.json`] = original.lockBytes;
+  }
+  const completeDistribution = {
+    schemaVersion: 2,
+    source,
+    version,
+    manifestSha256,
+    payloads: Object.entries(payloads).map(([name, value]) => ({
+      name,
+      sha256: (evidence[name] = put(name, value)),
+    })),
+  };
+  evidence["distribution-evidence.json"] = put(
+    "distribution-evidence.json",
+    completeDistribution,
+  );
+  for (const name of [
+    "security-evidence.json",
+    "public-security-evidence.json",
+  ])
+    evidence[name] = put(name, { source, manifestSha256 });
+  for (const name of [
+    "staging-provider.json",
+    "publication-history.json",
+    "signed-tag.json",
+  ])
+    evidence[name] = put(name, { fixture: true });
+
+  const provider = (run, workflow, jobs, skippedJobs = []) => {
+    put(`${run === "10" ? "candidate" : "publication"}-provider.json`, {
+      run: {
+        id: +run,
+        run_attempt: 1,
+        repo: repository,
+        repository: { full_name: repository },
+        path: workflow,
+        head_branch: "main",
+        head_sha: source,
+        event: "workflow_dispatch",
+        status: "completed",
+        conclusion: "success",
+      },
+      jobs: {
+        total_count: jobs.length,
+        jobs: jobs.map((name) => ({
+          name,
+          run_id: +run,
+          run_attempt: 1,
+          head_sha: source,
+          labels:
+            name === "wasm-verifiers / verifiers"
+              ? [windowsRunner(nodeSupport)]
+              : fixtureJobLabels(name),
+          status: "completed",
+          conclusion: skippedJobs.includes(name) ? "skipped" : "success",
+        })),
+      },
+    });
+    return {
+      run,
+      attempt: "1",
+      source,
+      workflow,
+      jobs,
+      ...(skippedJobs.length ? { skippedJobs } : {}),
+      event: "workflow_dispatch",
+    };
+  };
+  const candidate = {
+    ...provider(
+      "10",
+      ".github/workflows/release-qualification.yml",
+      releaseQualificationJobNames(matrix, nodeSupport, "fresh", version),
+      inactiveQualificationJobs("fresh", version),
+    ),
+    matrix,
+    runtimePolicy: nodeSupport,
+    qualificationMode: "fresh",
+  };
+  const publication = provider(
+    "11",
+    ".github/workflows/release-registry.yml",
+    registryJobNames(matrix),
+  );
+  const reports = {};
+  const engine = snapperEngineIdentityFor(wasm);
+  const installed = join(scratch, "fixture-installed");
+  for (const kind of ["candidate", "registry"])
+    for (const os of matrix.os)
+      for (const node of matrix.node) {
+        const platform = os.startsWith("windows") ? "win32-x64" : "linux-x64";
+        const qualification =
+          kind === "candidate"
+            ? "transported candidate archives"
+            : "public registry";
+        const header = {
+          schemaVersion: 2,
+          candidate: source,
+          node: `v${node}`,
+        };
+        const records = [
+          core,
+          ...["root", "isolated"].map((layout) => {
+            const lockSha256 = hash(
+              recipientOriginals.get(`${os}-${layout}`).lockBytes,
+            );
+            const observation = {
+              layout,
+              platform,
+              installedVersion: version,
+              engine,
+              toolManifestSha256,
+              allInstalledFileHashesVerified: true,
+              offlineFrozenLockReinstall: true,
+              credentialFreeOfflineRuntime: true,
+              unchangedDocumentAndConvergentFormatting: true,
+              frozenTransportedArchiveInstall: kind === "candidate",
+              lifecycleScripts: "disabled",
+              lockSha256,
+              runtimeQualification: { fixture: true, engine },
+              ...(kind === "candidate" && {
+                installedQualification: installedFixture(layout, {
+                  directory: installed,
+                  release: manifest,
+                  core,
+                  receipt: { manifestSha256, lockSha256 },
+                  platform,
+                  node: header.node,
+                  engine,
+                }),
+              }),
+            };
+            return {
+              ...observation,
+              evidence: {
+                filename: `${layout}-qualification.json`,
+                sha256: hash(
+                  encodeConsumerLayoutReport(observation, {
+                    version,
+                    source,
+                    node,
+                  }),
+                ),
+              },
+            };
+          }),
+        ];
+        const performance =
+          kind === "candidate" && node === nodeSupport.reference
+            ? {
+                schemaVersion: 1,
+                python: pythonVersion,
+                corpora: Object.fromEntries(
+                  ["owlapi", "webvowl"].map((name) => [
+                    name,
+                    {
+                      observations: Array.from({ length: 6 }, () => ({
+                        activeDescendants: 0,
+                      })),
+                      completeDiagnosticAndSelectedSourceParity: true,
+                      observedP95Ms: 1000,
+                      peakTreeBytes: 1200,
+                    },
+                  ]),
+                ),
+              }
+            : undefined;
+        const name = `${kind}-${os}-${node}.json`;
+        reports[name] = {
+          platform,
+          node,
+          qualification,
+          sha256: put(name, {
+            ...header,
+            version,
+            npm: nodeSupport.consumerNpm,
+            manifestSha256,
+            passed: true,
+            archives: [
+              {
+                package: core.package,
+                sha256: core.sha256,
+                integrity: core.integrity,
+              },
+            ],
+            records,
+            platform,
+            qualification,
+            performance,
+          }),
+        };
+      }
+
+  const performanceAdmission = JSON.stringify({
+    schemaVersion: 1,
+    passed: true,
+    candidateCommit: source,
+    candidateManifestSha256: manifestSha256,
+    laneEvidenceSha256: {
+      "windows-x64": fixtureDigest,
+      "ubuntu-26.04-x64": hash(Buffer.from("separate fixture")),
+    },
+    workloads: Object.fromEntries(
+      ["windows-x64", "ubuntu-26.04-x64"].map((lane) => [
+        lane,
+        {
+          "sdk-dirty-check-32": { status: "passed" },
+          "sdk-dirty-preview-32": { status: "passed" },
+        },
+      ]),
+    ),
+  });
+  const approval = {
+    schemaVersion: 3,
+    version,
+    source,
+    manifestSha256,
+    repository,
+    owner: "maksymshostak",
+    acceptedAt: "2026-12-03T00:00:00Z",
+    operationId: "offline-core-fixture",
+    controller: source,
+    controllerDeltaSha256: hash(Buffer.alloc(0)),
+    candidate: { run: "10", attempt: "1" },
+    channel: "pilot",
+    guards: {
+      selectedLabels: { [core.package]: null },
+      defaults: { [core.package]: "3.0.4" },
+      githubLatest: 99,
+    },
+  };
+  evidence["release-review.json"] = put("release-review.json", {
+    ...approval,
+    phase: "review",
+    decisions: Object.fromEntries(
+      ["semver", "security", "wasmRights", "retention"].map((name) => [
+        name,
+        {
+          outcome: "accepted",
+          reviewer: "Offline fixture reviewer",
+          rationale: "An explicit structurally complete offline fixture.",
+          independent: true,
+          evidence: [
+            { url: "https://example.test/fixture", sha256: fixtureDigest },
+          ],
+        },
+      ]),
+    ),
+    readiness: {
+      artifact: {
+        version,
+        source,
+        manifestSha256,
+        coreSha256: core.sha256,
+        coreIntegrity: core.integrity,
+      },
+      performanceAdmission,
+      performanceAdmissionSha256: hash(Buffer.from(performanceAdmission)),
+      restore: {
+        version: "3.0.4",
+        originalIntegrities: {
+          [core.package]:
+            "sha512-2YVWxoVT08deFuheG4GvmGPZYNs88sKl3cCarFYRHCEinvAM+KckfttubbMEN3plLzJJuTJ55MHy/nakHlytcg==",
+          [`${core.package}-win32-x64`]:
+            "sha512-/+fATMKrmf4guf5GAKEsL6Cs+swwn1UP4DzSHw6ojiYbcUrCmaBCE2iF+Tf66uyUPimQQY5T0C1sCfiKq34bgA==",
+          [`${core.package}-linux-x64`]:
+            "sha512-v/B5yLiMVhBSGBoUV5Y+xyOB7LY6BhZyeYRO08/NUPwDXcyMs0oJuCMUKLKtkbZGsyf/wrHz62DwiJO/30TkkQ==",
+        },
+        observedAssignmentsSha256: fixtureDigest,
+        platforms: Object.fromEntries(
+          ["win32-x64", "linux-x64"].map((platform) => [
+            platform,
+            {
+              freshInstall: true,
+              offlineLockReplay: true,
+              checkAndFormat: true,
+              originalsSha256: fixtureDigest,
+            },
+          ]),
+        ),
+      },
+    },
+  });
+  const reviewSha256 = evidence["release-review.json"];
+  evidence["release-acceptance.json"] = put("release-acceptance.json", {
+    ...approval,
+    phase: "acceptance",
+    reviewSha256,
+    publicQualificationRun: "11",
+    publicQualificationAttempt: "1",
+    immutabilityObservation: {},
+  });
+  const origin = {
+    package: core.package,
+    source,
+    run: "12",
+    attempt: "1",
+    state: "planned",
+    reviewSha256,
+  };
+  const decision = {
+    channel: "pilot",
+    operationId: approval.operationId,
+    reviewSha256,
+  };
+  const originsSha256 = put("publication-origins.json", {
+    version,
+    artifactSource: source,
+    manifestSha: manifestSha256,
+    candidateRun: "10",
+    records: [origin],
+  });
+  const qualified = {
+    schemaVersion: 3,
+    version,
+    source,
+    channel: "pilot",
+    decision,
+    manifestSha256,
+    wasm,
+    toolManifestSha256,
+    origins: [origin],
+    originsSha256,
+    archives: [core],
+    candidate,
+    publication,
+    reports,
+    evidence,
+    materials: {},
+  };
+  const journal = Buffer.from(
+    JSON.stringify({
+      state: "attempted",
+      package: core.package,
+      version,
+      sha256: core.sha256,
+      integrity: core.integrity,
+      tag: "pilot",
+      origin,
+      decision,
+    }) + "\n",
+  );
+  evidence["stage-core.jsonl"] = put("stage-core.jsonl", journal);
+  evidence["stage-core-reconciliation.json"] = put(
+    "stage-core-reconciliation.json",
+    bindStagingReconciliation(journal, core, origin, qualified),
+  );
+  qualified.materials["snapper-source.tar.gz"] = put(
+    "snapper-source.tar.gz",
+    readFileSync(upstream),
+  );
+  for (const [name, path] of Object.entries(releaseMaterialPaths(version)))
+    qualified.materials[name] = hash(
+      native("git", ["show", `${source}:${path}`], {
+        cwd: root,
+        encoding: null,
+      }),
+    );
+
+  const assets = prepareGithubRelease(qualified, input, bundle, root);
+  const sourceArchive = gitSource(qualified, root);
+  return {
+    scratch,
+    input,
+    directory: bundle,
+    bundle,
+    assets,
+    sourceArchive,
+    qualified,
+    core,
+    completeDistribution,
+    coreBom,
+    evidence,
+  };
+}

@@ -11,7 +11,7 @@ import { verifyImmutabilityObservation } from "./release-immutability.js";
 import { artifactLimits } from "./artifact-policy.js";
 import { budgets } from "./qualification-budgets.js";
 import { createEffectJournal } from "./release-effects.js";
-import { releaseSemver } from "./release-coordinates.js";
+import { releaseContract, releaseSemver } from "./release-coordinates.js";
 import {
   archiveOperation,
   readArchiveFamily,
@@ -63,15 +63,17 @@ export async function deliverRelease({
       archiveObservation,
     }),
 }) {
+  const wasm = releaseContract(qualified.version).kind === "core-only";
   assert.equal(
     qualified.schemaVersion,
-    2,
+    wasm ? 3 : 2,
     "Historical release evidence is read-only; current writes require deliberate staged qualification",
   );
   const tag = `v${qualified.version}`;
   const assets = verifyBundle(qualified, directory, gitSource(qualified, cwd));
   const effects = createEffectJournal(evidenceDirectory, {
     repository,
+    ...(wasm ? { version: qualified.version } : {}),
     controller: env.GITHUB_SHA ?? qualified.source,
     source: qualified.source,
     workflow: ".github/workflows/github-release.yml",
@@ -124,6 +126,7 @@ export async function deliverRelease({
         );
       if (qualified.channel !== undefined)
         verifyNoPendingStages(acceptance.stageInventory, {
+          version: qualified.version,
           latestStageWriteAt,
         });
       const effect = {
@@ -464,7 +467,16 @@ export async function deliverRelease({
 }
 
 /** Refresh public version/tarball bytes without repeating the frozen consumer matrix. */
-export async function verifyPublicRegistryArchives(qualified) {
+export async function verifyPublicRegistryArchives(
+  qualified,
+  { request = fetch } = {},
+) {
+  const { members } = releaseContract(qualified.version);
+  assert.deepEqual(
+    qualified.archives.map(({ package: name }) => name),
+    Object.values(members),
+    "Public verification must cover the complete version-owned release family",
+  );
   const body = async (response, maximum) => {
     const chunks = [];
     let total = 0;
@@ -477,7 +489,7 @@ export async function verifyPublicRegistryArchives(qualified) {
   };
   for (const archive of qualified.archives) {
     const base = `https://registry.npmjs.org/${encodeURIComponent(archive.package)}`;
-    const response = await fetch(`${base}/${qualified.version}`, {
+    const response = await request(`${base}/${qualified.version}`, {
       signal: AbortSignal.timeout(30_000),
       redirect: "error",
     });
@@ -489,7 +501,7 @@ export async function verifyPublicRegistryArchives(qualified) {
     const basename = archive.package.split("/")[1];
     const url = `https://registry.npmjs.org/${archive.package}/-/${basename}-${qualified.version}.tgz`;
     assert.equal(metadata.dist.tarball, url);
-    const tarball = await fetch(url, {
+    const tarball = await request(url, {
       signal: AbortSignal.timeout(60_000),
       redirect: "error",
     });

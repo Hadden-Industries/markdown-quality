@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { verifyReleaseCompletion } from "../scripts/release-readback.js";
-import { releasePackages } from "../scripts/release-coordinates.js";
+import { releaseContract } from "../scripts/release-coordinates.js";
 import { native } from "../scripts/commands.js";
 import { createRepositoryReader } from "../scripts/github-evidence.js";
 
@@ -51,7 +51,12 @@ test("native provider failures retain stdout, HTTP status and ordinary denial cl
 });
 
 const labels = (version) =>
-  Object.fromEntries(releasePackages.map((name) => [name, version]));
+  Object.fromEntries(
+    Object.values(releaseContract("4.0.0").members).map((name) => [
+      name,
+      version,
+    ]),
+  );
 const operation = {
   version: "4.0.0",
   releaseId: 42,

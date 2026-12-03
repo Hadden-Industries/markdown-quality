@@ -9,7 +9,8 @@ import { native } from "./commands.js";
 import { hash, releaseBytes } from "./release-bytes.js";
 import { ownerDispatchBytes } from "./release-decision-transport.js";
 import { readFamilyLabels } from "./release-labels.js";
-import { releasePackages, releaseVersion } from "./release-coordinates.js";
+import { releaseContract, releaseVersion } from "./release-coordinates.js";
+import { isDeepStrictEqual } from "node:util";
 import {
   npmRequestStep,
   npmRequestRejected,
@@ -174,7 +175,7 @@ export async function reconcileReleaseEffect(
     now = Date.now,
     sleep,
     random,
-    labels = (label, deadline) => readFamilyLabels(label, { deadline, now }),
+    labels: suppliedLabels,
     api: suppliedApi,
     authenticate,
     verifyTag = verifyReleaseTag,
@@ -184,6 +185,11 @@ export async function reconcileReleaseEffect(
 ) {
   const { operation, selected, expected } = reconciliationSelection(env),
     deadline = now() + 300000;
+  const contract = releaseContract(operation.version);
+  const packages = Object.values(contract.members);
+  const labels =
+    suppliedLabels ??
+    ((label, end) => readFamilyLabels(label, { deadline: end, now, packages }));
   const read =
     suppliedApi ??
     createRepositoryReader({
@@ -207,6 +213,8 @@ export async function reconcileReleaseEffect(
   const bytes = releaseBytes(join(input, "effects.jsonl"), 16 * 1024 * 1024);
   assert.equal(hash(bytes), selected.journalSha256);
   const context = JSON.parse(bytes.toString("utf8").split("\n")[0]).context;
+  if (contract.kind === "core-only")
+    assert.equal(context.version, operation.version);
   for (const [name, value] of Object.entries({
     repository,
     controller: operation.controller,
@@ -226,6 +234,16 @@ export async function reconcileReleaseEffect(
   );
   assert.ok(["outcome-unknown", "acknowledged"].includes(effect?.outcome));
   assert.equal(effect.provider, selected.service);
+  if (effect.provider === "npm") {
+    assert.ok(
+      packages.includes(effect.subject) &&
+        operation.scope.npm.includes(effect.subject),
+    );
+    assert.ok(
+      isDeepStrictEqual(effect.prior, operation.priors[effect.subject]) &&
+        isDeepStrictEqual(effect.target, operation.targets[effect.subject]),
+    );
+  }
   const reference = await api(`/git/ref/tags/v${operation.version}`);
   verifyTag(reference, await api(`/git/tags/${reference.object.sha}`), {
     version: operation.version,
@@ -245,7 +263,8 @@ export async function reconcileReleaseEffect(
     { timeout: Math.max(1, deadline - now()) },
   );
   const initial = await labels(operation.label, deadline);
-  for (const name of releasePackages)
+  assert.deepEqual(Object.keys(initial).sort(), packages.toSorted());
+  for (const name of packages)
     assert.ok(
       [operation.priors[name], operation.targets[name]].includes(initial[name]),
       "Unexpected provider value during reconciliation",
@@ -343,7 +362,7 @@ export async function reconcileReleaseEffect(
       : observation.github?.release.prerelease === effect.target.prerelease &&
         (observation.github.latest?.id ?? null) === effect.target.latest;
   const wholeOperationComplete =
-    releasePackages.every(
+    packages.every(
       (name) => observation.npm?.[name] === operation.targets[name],
     ) &&
     observation.github?.release.prerelease === operation.targetPrerelease &&

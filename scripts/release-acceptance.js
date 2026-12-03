@@ -96,8 +96,10 @@ export function readDraftDecisions(
       const review = JSON.parse(records.get("release-review.json"));
       const acceptance = JSON.parse(records.get("release-acceptance.json"));
       assert.equal(draft.isDraft, false);
-      assert.equal(review.schemaVersion, 2);
-      assert.equal(acceptance.schemaVersion, 2);
+      const schema =
+        releaseContract(release.version).kind === "core-only" ? 3 : 2;
+      assert.equal(review.schemaVersion, schema);
+      assert.equal(acceptance.schemaVersion, schema);
       assert.equal(review.channel, "latest");
       assert.equal(acceptance.channel, "latest");
       releaseVersion(release.version, { stable: true });

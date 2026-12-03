@@ -114,47 +114,59 @@ test("fresh owner stage inventories block old-version pending requests and inter
   );
 });
 
-test("staging guards consume the authenticated admission timestamp without reopening the history snapshot", (t) => {
-  const directory = mkdtempSync(join(tmpdir(), "release-guard-"));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const review = {
-    channel: "latest",
-    stageInventory: stageInventory(),
-    guards: {
-      selectedLabels: Object.fromEntries(
-        packages.map((name) => [name, "3.0.1"]),
-      ),
-      defaults: Object.fromEntries(packages.map((name) => [name, "3.0.1"])),
-      githubLatest: 70,
-    },
-  };
-  const release = {
-    version: "4.0.0",
-    archives: packages.map((name, index) => ({
-      name: ["win32-x64", "linux-x64", "core"][index],
-      package: name,
-    })),
-  };
-  const map = {
-    run: "20",
-    records: packages.map((name) => ({ package: name, state: "planned" })),
-  };
-  let observations = 0;
-  const options = {
-    tags: () => {
-      observations++;
-      return { latest: "3.0.1" };
-    },
-    gh: () => JSON.stringify({ id: 70 }),
-    command: () => {
-      throw new Error("No npm effect or integrity request expected");
-    },
-    latestStageWriteAt: new Date(
-      Date.parse(review.stageInventory.checkedAt) + 1000,
-    ).toISOString(),
-  };
-  assert.throws(
-    () =>
+for (const [family, version, members] of [
+  ["historical native", "3.0.4", ["win32-x64", "linux-x64", "core"]],
+  ["standalone WASM", "4.0.0", ["core"]],
+])
+  test(`${family} staging uses the authenticated admission timestamp and only its member labels`, (t) => {
+    const directory = mkdtempSync(join(tmpdir(), "release-guard-"));
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const names = members.map((name) =>
+      name === "core"
+        ? packages[2]
+        : packages.find((pkg) => pkg.endsWith(`-${name}`)),
+    );
+    const inventory = stageInventory();
+    inventory.packages = Object.fromEntries(
+      names.map((name) => [name, inventory.packages[name]]),
+    );
+    const latest = Object.fromEntries(names.map((name) => [name, "3.0.1"]));
+    const review = {
+      channel: "latest",
+      stageInventory: inventory,
+      guards: {
+        selectedLabels: latest,
+        defaults: latest,
+        githubLatest: 70,
+      },
+    };
+    const release = {
+      version,
+      archives: members.map((name, index) => ({
+        name,
+        package: names[index],
+        version,
+      })),
+    };
+    const map = {
+      run: "20",
+      records: names.map((name) => ({ package: name, state: "planned" })),
+    };
+    const observations = [];
+    const options = {
+      tags: (name) => {
+        observations.push(name);
+        return { latest: "3.0.1" };
+      },
+      gh: () => JSON.stringify({ id: 70 }),
+      command: () => {
+        throw new Error("No npm effect or integrity request expected");
+      },
+      latestStageWriteAt: new Date(
+        Date.parse(inventory.checkedAt) + 1000,
+      ).toISOString(),
+    };
+    const verify = () =>
       verifyStageGuards(
         review,
         release,
@@ -162,27 +174,19 @@ test("staging guards consume the authenticated admission timestamp without reope
         map,
         directory,
         options,
-      ),
-    /last publication/u,
-  );
-  assert.equal(
-    observations,
-    0,
-    "Stale inventory is refused before provider observations",
-  );
-  options.latestStageWriteAt = new Date(
-    Date.parse(review.stageInventory.checkedAt) - 1000,
-  ).toISOString();
-  verifyStageGuards(
-    review,
-    release,
-    release.archives[0],
-    map,
-    directory,
-    options,
-  );
-  assert.equal(observations, 3);
-});
+      );
+    assert.throws(verify, /last publication/u);
+    assert.deepEqual(
+      observations,
+      [],
+      "Stale inventory is refused before provider observations",
+    );
+    options.latestStageWriteAt = new Date(
+      Date.parse(inventory.checkedAt) - 1000,
+    ).toISOString();
+    verify();
+    assert.deepEqual(observations, names);
+  });
 
 test("fresh archive observations retain the original decision digests and exact owner bytes", () => {
   const qualified = {
@@ -194,6 +198,8 @@ test("fresh archive observations retain the original decision digests and exact 
       "release-acceptance.json": "d".repeat(64),
     },
   };
+  const inventory = stageInventory();
+  inventory.packages = { [packages[2]]: inventory.packages[packages[2]] };
   const record = {
     schemaVersion: 1,
     repository: "Hadden-Industries/markdown-quality",
@@ -203,7 +209,7 @@ test("fresh archive observations retain the original decision digests and exact 
     manifestSha256: qualified.manifestSha256,
     reviewSha256: qualified.evidence["release-review.json"],
     acceptanceSha256: qualified.evidence["release-acceptance.json"],
-    stageInventory: stageInventory(),
+    stageInventory: inventory,
     immutabilityObservation: { fresh: true },
   };
   // json-identity-contract: bytes; owner: archive-preflight dispatch; reason: Preserve the exact owner wire bytes for the independently supplied digest.
@@ -229,17 +235,22 @@ test("fresh archive observations retain the original decision digests and exact 
   );
 });
 
-for (const version of ["4.0.0", "4.0.0-rc.1"])
+for (const [version, name, packageName] of [
+  ["3.0.4", "win32-x64", packages[0]],
+  ["3.0.4-rc.1", "win32-x64", packages[0]],
+  ["4.0.0", "core", packages[2]],
+  ["4.0.0-rc.1", "core", packages[2]],
+])
   for (const channel of [undefined, "latest"])
-    test(`native stage preserves ${version} and ${channel ?? "default pilot"}`, (t) => {
+    test(`${name} stage preserves ${version} and ${channel ?? "default pilot"}`, (t) => {
       const directory = mkdtempSync(join(tmpdir(), "release-channel-"));
       t.after(() => rmSync(directory, { recursive: true, force: true }));
-      const bytes = Buffer.from("independently frozen native archive");
-      const path = join(directory, `native-${version}.tgz`);
+      const bytes = Buffer.from(`frozen ${name} fixture bytes`);
+      const path = join(directory, `${name}-${version}.tgz`);
       writeFileSync(path, bytes);
       const archive = {
-        name: "win32-x64",
-        package: packages[0],
+        name,
+        package: packageName,
         version,
         sha256: hash(bytes),
         integrity: `sha512-${createHash("sha512").update(bytes).digest("base64")}`,
@@ -266,18 +277,18 @@ for (const version of ["4.0.0", "4.0.0-rc.1"])
       assert.ok(calls[0].includes(`--tag=${channel ?? "pilot"}`));
       assert.equal(result.tag, channel ?? "pilot");
       const journal = readFileSync(
-        join(directory, "journal/win32-x64.jsonl"),
+        join(directory, "journal", `${name}.jsonl`),
         "utf8",
       );
       assert.equal(JSON.parse(journal.split("\n")[0]).tag, channel ?? "pilot");
     });
 
-test("new acceptance permits omitted trials while retaining exact qualification and independent review", () => {
-  const release = { version: "4.0.0-rc.1", source: { head: "a".repeat(40) } };
+test("historical native acceptance permits omitted trials while retaining exact qualification and independent review", () => {
+  const release = { version: "3.0.4-rc.1", source: { head: "a".repeat(40) } };
   const common = {
     schemaVersion: 2,
     repository: "Hadden-Industries/markdown-quality",
-    operationId: "release-4.0.0-rc.1",
+    operationId: `release-${release.version}`,
     owner: "maksymshostak",
     version: release.version,
     source: release.source.head,

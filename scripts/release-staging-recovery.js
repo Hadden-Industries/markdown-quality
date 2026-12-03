@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Attribute a partial recovery to original staging before the candidate has a complete public archive. */
-import { releasePackages, repository } from "./release-identity.js";
+import { repository } from "./release-identity.js";
+import {
+  releaseContract,
+  verifyReleaseManifestMembership,
+} from "./release-coordinates.js";
 import assert from "node:assert/strict";
 import {
   mkdtempSync,
@@ -105,6 +109,9 @@ export async function authenticateStagingRecovery(
   };
   const manifestBytes = file("frozen-release/release-manifest.json"),
     manifest = JSON.parse(manifestBytes);
+  const contract = releaseContract(manifest.version);
+  if (contract.kind === "core-only")
+    verifyReleaseManifestMembership(manifest, manifest.version);
   assert.equal(
     hash(manifestBytes),
     operation.affectedManifestSha256,
@@ -118,7 +125,7 @@ export async function authenticateStagingRecovery(
     hash(manifestBytes),
     "review",
   );
-  assert.equal(review.schemaVersion, 2);
+  assert.equal(review.schemaVersion, contract.kind === "core-only" ? 3 : 2);
   assert.equal(review.controller, entry.run.head_sha);
   assert.equal(review.operationId, operation.originalOperationId);
   assert.equal(review.channel, operation.label);
@@ -148,7 +155,7 @@ export async function authenticateStagingRecovery(
   const effects = [],
     journals = [];
   for (const archive of archives) {
-    assert.ok(releasePackages.includes(archive.package));
+    assert.equal(archive.package, contract.members[archive.name]);
     const bytes = file(`staging-journal/${archive.name}.jsonl`);
     assert.equal(hash(bytes), operation.originalJournals[archive.package]);
     journals.push(bytes);

@@ -65,15 +65,13 @@ export function readFamilyLabels(label, options = {}) {
  */
 export function readFamilyLabelSets(labels, options = {}) {
   assert.ok(labels.length > 0 && new Set(labels).size === labels.length);
-  const tags = releasePackages.map((name) => readPackageTags(name, options));
+  const packages = options.packages ?? releasePackages;
+  const tags = packages.map((name) => readPackageTags(name, options));
   return Object.fromEntries(
     labels.map((label) => [
       label,
       Object.fromEntries(
-        releasePackages.map((name, index) => [
-          name,
-          tags[index][label] ?? null,
-        ]),
+        packages.map((name, index) => [name, tags[index][label] ?? null]),
       ),
     ]),
   );

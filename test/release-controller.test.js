@@ -23,8 +23,23 @@ import {
   nativeReleaseProvider,
   runReleaseController,
 } from "../scripts/release-controller.js";
-import { releasePackages } from "../scripts/release-coordinates.js";
+import {
+  releaseContract,
+  releasePackages,
+} from "../scripts/release-coordinates.js";
+import {
+  missingCorePayload,
+  offlineCorePayload,
+} from "./release-payload-fixture.js";
 import { hash } from "../scripts/release-bytes.js";
+import { native } from "../scripts/commands.js";
+import { verifyPublicRegistryArchives } from "../scripts/github-release.js";
+import { preparePublicationEnvironment } from "../scripts/prepare-publication-environment.js";
+import { publicationContext } from "../scripts/publication-context.js";
+import { admitOwnerDispatch } from "../scripts/release-decision-transport.js";
+import { stageReleaseArchive } from "../scripts/stage-release-package.js";
+import { verifyPublication } from "../scripts/verify-publication.js";
+import { checkStagedTarball } from "../scripts/verify-staged-tarball.js";
 import { admitServiceArtifact } from "../scripts/promotion-handoff.js";
 import {
   verifyRecoveryAttribution,
@@ -46,8 +61,10 @@ import { readReleaseOperation } from "../scripts/release-operation.js";
 import { reconcileReleaseEffect } from "../scripts/reconcile-release-effect.js";
 
 const repository = "Hadden-Industries/markdown-quality";
-function fixture(t, change = () => {}, version) {
-  const f = releaseFixture(t, true, version ? "latest" : undefined, version),
+function fixture(t, change = () => {}, version, supplied) {
+  const f =
+      supplied ??
+      releaseFixture(t, true, version ? "latest" : undefined, version),
     root = dirname(f.directory),
     input = join(root, "archive-inputs");
   mkdirSync(input);
@@ -56,16 +73,16 @@ function fixture(t, change = () => {}, version) {
     JSON.stringify(f.qualified, null, 2) + "\n",
   );
   writeFileSync(join(input, "qualification.json"), qualifiedBytes);
-  const labels = Object.fromEntries(
-    releasePackages.map((name) => [name, "1.0.1"]),
-  );
+  const contract = releaseContract(f.qualified.version);
+  const packages = Object.values(contract.members);
+  const labels = Object.fromEntries(packages.map((name) => [name, "1.0.1"]));
   // The stable `latest` family observed beside a retired `pilot` family.
   const stable = Object.fromEntries(
-    releasePackages.map((name) => [name, f.qualified.version]),
+    packages.map((name) => [name, f.qualified.version]),
   );
   const checkpoints = [];
   const operation = {
-    schemaVersion: 1,
+    schemaVersion: contract.kind === "core-only" ? 2 : 1,
     repository,
     owner: "maksymshostak",
     controller: f.qualified.source,
@@ -84,7 +101,7 @@ function fixture(t, change = () => {}, version) {
     label: "latest",
     priors: { ...labels },
     targets: Object.fromEntries(
-      releasePackages.map((name) => [name, f.qualified.version]),
+      packages.map((name) => [name, f.qualified.version]),
     ),
     targetIntegrities: Object.fromEntries(
       f.qualified.archives.map((archive) => [
@@ -92,9 +109,12 @@ function fixture(t, change = () => {}, version) {
         archive.integrity,
       ]),
     ),
-    scope: { npm: [...releasePackages], github: true },
+    scope: { npm: [...packages], github: true },
     stageInventory: stageInventory(),
   };
+  for (const name of Object.keys(operation.stageInventory.packages))
+    if (!packages.includes(name))
+      delete operation.stageInventory.packages[name];
   change(operation, labels);
   const raw = JSON.stringify(operation),
     env = {
@@ -118,7 +138,7 @@ function fixture(t, change = () => {}, version) {
       RELEASE_GITHUB_DIRECTORY: join(root, "github"),
     };
   const release = {
-    id: 70,
+    id: operation.releaseId,
     tag_name: `v${f.qualified.version}`,
     immutable: true,
     draft: false,
@@ -189,7 +209,7 @@ function fixture(t, change = () => {}, version) {
     byteChecks = 0;
   const writes = [],
     deadlines = [],
-    releases = { 70: release },
+    releases = { [operation.releaseId]: release },
     tags = {};
   const api = async (path, deadline) => {
     if (path === "git/ref/heads/main")
@@ -239,7 +259,8 @@ function fixture(t, change = () => {}, version) {
       byteChecks++;
     },
     history: async () => ({ writers: [], settled: {} }),
-    labels: async (_label, deadline) => {
+    labels: async (_label, deadline, requested = packages) => {
+      assert.deepEqual(requested, packages);
       deadlines.push(deadline);
       reads++;
       return { ...labels };
@@ -311,6 +332,266 @@ function fixture(t, change = () => {}, version) {
     },
   };
 }
+
+function publicRegistryFixture(f) {
+  const reads = [];
+  const originals = new Map();
+  const { version, archives } = f.f.qualified;
+  for (const archive of archives) {
+    const name = archive.package;
+    const tarball = `https://registry.npmjs.org/${name}/-/${name.split("/")[1]}-${version}.tgz`;
+    originals.set(
+      `https://registry.npmjs.org/${encodeURIComponent(name)}/${version}`,
+      () =>
+        Response.json({
+          name,
+          version,
+          dist: { tarball, integrity: archive.integrity },
+        }),
+    );
+    originals.set(
+      tarball,
+      () => new Response(readFileSync(join(f.f.directory, archive.filename))),
+    );
+  }
+  f.provider.publicBytes = (qualified) =>
+    verifyPublicRegistryArchives(qualified, {
+      request: (url, options) => {
+        assert.equal(options.redirect, "error");
+        reads.push(url);
+        assert.ok(
+          originals.has(url),
+          `Unexpected public archive observation: ${url}`,
+        );
+        return originals.get(url)();
+      },
+    });
+  return reads;
+}
+
+const originalNativeArchives =
+  process.env.MARKDOWN_QUALITY_ORIGINAL_NATIVE_FIXTURE;
+
+test(
+  "protected one-core stage and public readback restore the three original 3.0.4 members",
+  {
+    skip:
+      missingCorePayload ||
+      (!originalNativeArchives && "Supply the three frozen 3.0.4 npm archives"),
+  },
+  async (t) => {
+    const payload = offlineCorePayload(t);
+    const { input, qualified, core } = payload;
+    const manifestPath = join(input, "release-manifest.json");
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+    const { run, jobs } = JSON.parse(
+      readFileSync(join(input, "candidate-provider.json"), "utf8"),
+    );
+    const env = {
+      GITHUB_REPOSITORY: repository,
+      GITHUB_EVENT_NAME: "workflow_dispatch",
+      GITHUB_REF: "refs/heads/main",
+      GITHUB_WORKFLOW_REF: `${repository}/.github/workflows/publish.yml@refs/heads/main`,
+      GITHUB_ACTOR: "maksymshostak",
+      GITHUB_TRIGGERING_ACTOR: "maksymshostak",
+      GITHUB_SHA: qualified.source,
+      GITHUB_RUN_ID: "12",
+      GITHUB_RUN_ATTEMPT: "1",
+      CANDIDATE_RUN: "10",
+      STAGING_PHASE: "core-only",
+      REVIEW_JSON: readFileSync(join(input, "release-review.json"), "utf8"),
+      REVIEW_SHA: qualified.evidence["release-review.json"],
+    };
+    const owner = admitOwnerDispatch(
+      env,
+      manifest,
+      qualified.manifestSha256,
+      run,
+    );
+    assert.equal(owner.decision.channel, "pilot");
+    const root = join(payload.scratch, "artifact-source");
+    mkdirSync(join(root, "assets"), { recursive: true });
+    for (const path of [
+      "package.json",
+      "package-lock.json",
+      "LICENSE",
+      "assets/tool-manifest.json",
+      "assets/node-support.json",
+    ])
+      writeFileSync(
+        join(root, path),
+        native("git", ["show", `${qualified.source}:${path}`], {
+          encoding: null,
+        }),
+      );
+    const context = publicationContext(env);
+    const admission = verifyPublication({
+      root,
+      directory: input,
+      manifestSha: qualified.manifestSha256,
+      run,
+      jobs,
+      context,
+      currentRef: { ref: env.GITHUB_REF, object: { sha: env.GITHUB_SHA } },
+      environment: {
+        name: "npm-publication",
+        deployment_branch_policy: {
+          protected_branches: false,
+          custom_branch_policies: true,
+        },
+      },
+      branches: {
+        total_count: 1,
+        branch_policies: [{ name: "main", type: "branch" }],
+      },
+    });
+    const stage = preparePublicationEnvironment(
+      manifest,
+      qualified.manifestSha256,
+      admission.publicationOrigins,
+      context,
+    );
+    assert.deepEqual(
+      Object.keys(stage).filter((key) => key.startsWith("STAGE_")),
+      ["STAGE_CORE"],
+    );
+    assert.equal(stage.STAGE_CORE, "true");
+    const writes = [];
+    const tarball = join(input, core.filename);
+    const staged = stageReleaseArchive({
+      archive: core,
+      path: tarball,
+      journalDirectory: join(payload.scratch, "fixture-stage"),
+      origin: admission.publicationOrigins.records[0],
+      command: (args) => {
+        writes.push(args);
+        return JSON.stringify({
+          [core.package]: {
+            name: core.package,
+            version: core.version,
+            integrity: core.integrity,
+            stageId: "fixture-core",
+          },
+        });
+      },
+      channel: stage.RELEASE_CHANNEL,
+      decision: admission.publicationOrigins.decision,
+    });
+    assert.deepEqual(
+      writes.map((args) => args.slice(0, 3)),
+      [["stage", "publish", tarball]],
+    );
+    let stagedReadback;
+    assert.equal(
+      checkStagedTarball(
+        [
+          manifestPath,
+          qualified.manifestSha256,
+          "core",
+          staged.stageId,
+          "pilot",
+          tarball,
+        ],
+        {
+          report: (result) => {
+            stagedReadback = result;
+          },
+        },
+      ),
+      0,
+    );
+    assert.equal(stagedReadback.observed.integrity, core.integrity);
+
+    const modern = fixture(
+      t,
+      (operation, labels) => {
+        labels[core.package] = operation.priors[core.package] = "3.0.4";
+      },
+      undefined,
+      payload,
+    );
+    const modernReads = publicRegistryFixture(modern);
+    await modern.runPhase("admit");
+    const validLabels = modern.provider.labels;
+    modern.provider.labels = async (...args) => ({
+      ...(await validLabels(...args)),
+      [core.package]: "9.0.0",
+    });
+    await assert.rejects(
+      modern.runPhase("npm", join(modern.root, "refused-npm")),
+      /unexpected|preimage/iu,
+    );
+    assert.equal(modern.writes.length, 0);
+    modern.provider.labels = validLabels;
+    await modern.runPhase("npm");
+    await modern.runPhase("github");
+    const promoted = await modern.runPhase("verify");
+    assert.equal(promoted.status, "complete");
+    assert.deepEqual(promoted.lastConfirmed.npm, {
+      [core.package]: core.version,
+    });
+    assert.equal(modernReads.length, 2);
+    assert.deepEqual(
+      modern.writes
+        .filter(({ provider }) => provider === "npm")
+        .map(({ args }) => args.slice(0, 4)),
+      [["dist-tag", "add", `${core.package}@${core.version}`, "latest"]],
+    );
+    assert.equal(
+      modern.writes.filter(({ provider }) => provider === "github").length,
+      1,
+    );
+
+    const historical = releaseFixture(t, true, "latest", "3.0.4", {
+      archiveDirectory: originalNativeArchives,
+      sourceCommit: "01c86425337b8433ec0de5205fff373574ed62ae",
+    });
+    assert.deepEqual(
+      Object.fromEntries(
+        historical.qualified.archives.map(({ package: name, integrity }) => [
+          name,
+          integrity,
+        ]),
+      ),
+      owner.decision.readiness.restore.originalIntegrities,
+    );
+    const restored = fixture(
+      t,
+      (operation, labels) => {
+        operation.operation = "restore";
+        operation.releaseId = operation.targetGithubLatest = 60;
+        operation.priorGithubLatest = promoted.lastConfirmed.github.latest.id;
+        operation.priorPrerelease = false;
+        operation.noops = releasePackages.filter(
+          (name) => name !== core.package,
+        );
+        Object.assign(labels, operation.targets, promoted.lastConfirmed.npm);
+        operation.priors = { ...labels };
+      },
+      undefined,
+      historical,
+    );
+    const historicalReads = publicRegistryFixture(restored);
+    await restored.runPhase("admit");
+    await restored.runPhase("npm");
+    await restored.runPhase("github");
+    const completion = await restored.runPhase("verify");
+    assert.equal(completion.status, "complete");
+    assert.deepEqual(completion.lastConfirmed.npm, restored.operation.targets);
+    assert.equal(completion.lastConfirmed.github.latest.id, 60);
+    assert.equal(historicalReads.length, 6);
+    assert.deepEqual(
+      restored.writes
+        .filter(({ provider }) => provider === "npm")
+        .map(({ args }) => args.slice(0, 4)),
+      [["dist-tag", "add", `${core.package}@3.0.4`, "latest"]],
+    );
+    assert.equal(
+      restored.writes.filter(({ provider }) => provider === "github").length,
+      1,
+    );
+  },
+);
 
 test("read-only reconciliation distinguishes one visible effect from whole-operation completion", async (t) => {
   const f = fixture(t);

@@ -23,11 +23,11 @@ on:
         required: true
         type: string
       review-json:
-        description: Exact schema-2 owner review bytes; leave empty only for the historical draft route
+        description: Exact owner review bytes (v4 schema 3); leave empty only for the historical draft route
         type: string
         required: false
       acceptance-json:
-        description: Exact schema-2 owner acceptance bytes including a fresh immutability observation
+        description: Exact owner acceptance bytes (v4 schema 3), including a fresh immutability observation
         type: string
         required: false
       preflight-json:

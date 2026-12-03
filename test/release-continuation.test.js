@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { verifyStagingContinuation } from "../scripts/release-continuation.js";
+import { publicTupleArguments } from "../scripts/verify-public-tuple.js";
 import { releaseQualificationJobNames } from "../scripts/release-qualification.js";
 import { hash } from "../scripts/release-bytes.js";
 import { nodeSupport } from "../scripts/node-matrix.js";
@@ -126,6 +127,70 @@ test("public qualification admits the original source through a later reviewed c
   assert.deepEqual(
     result.origins.records.map(({ run }) => run),
     ["9", "9", "11"],
+  );
+});
+
+test("the core-only first stage admits its one original effect with no companion recovery", () => {
+  const input = fixture();
+  const core = { ...input.release.archives.at(-1), version: "4.0.0" };
+  input.release = {
+    ...input.release,
+    schemaVersion: 2,
+    version: "4.0.0",
+    archives: [core],
+  };
+  const candidateTemplate = input.candidate.jobs.jobs[0];
+  input.candidate.jobs.jobs = releaseQualificationJobNames(
+    input.release.qualificationMatrix,
+    nodeSupport,
+    "fresh",
+    input.release.version,
+  ).map((name) => ({
+    ...candidateTemplate,
+    name,
+    labels:
+      name === "wasm-verifiers / verifiers"
+        ? [windowsRunner()]
+        : fixtureJobLabels(name),
+    conclusion: name === "fresh / native" ? "skipped" : "success",
+  }));
+  input.candidate.jobs.total_count = input.candidate.jobs.jobs.length;
+  const map = JSON.parse(input.origins.bytes);
+  const review = {
+    channel: "pilot",
+    reviewSha256: "e".repeat(64),
+    operationId: "fixture-modern-stage",
+  };
+  const subjects = {
+    ...map,
+    schemaVersion: 2,
+    version: input.release.version,
+    recovery: null,
+    decision: review,
+    records: [{ ...map.records.at(-1), reviewSha256: review.reviewSha256 }],
+  };
+  input.origins.bytes = Buffer.from(JSON.stringify(subjects));
+  input.originsSha = hash(input.origins.bytes);
+  const jobs = input.stage.jobs.jobs;
+  jobs[1].name = "decision";
+  jobs.splice(2, 2, {
+    ...jobs[2],
+    name: "retained",
+    labels: [],
+    conclusion: "skipped",
+  });
+  input.stage.jobs.total_count = jobs.length;
+  jobs.at(-1).steps[0].name = "Stage core-only archive under reviewed channel";
+  const result = verifyStagingContinuation(input);
+  assert.deepEqual(result.origins.records, subjects.records);
+  assert.deepEqual(result.staging.skippedJobs, ["retained"]);
+  assert.ok(
+    !publicTupleArguments("fixture", result).includes("--recovery-run"),
+  );
+  jobs[2].steps.push({ name: "Unattributed stage", conclusion: "success" });
+  assert.throws(
+    () => verifyStagingContinuation(input),
+    /Skipped prerequisite contained/u,
   );
 });
 

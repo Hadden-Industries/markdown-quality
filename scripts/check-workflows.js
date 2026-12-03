@@ -519,10 +519,11 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
   );
   assert.equal(guard["working-directory"], undefined);
   assert.deepEqual(guard.env, { GH_TOKEN: "${{ github.token }}" });
-  for (const [name, key] of [
+  for (const [name, key, family = "native"] of [
     ["Stage Windows package under reviewed channel", "WIN32_X64"],
     ["Stage Linux package under reviewed channel", "LINUX_X64"],
     ["Stage coherent core under reviewed channel", "CORE"],
+    ["Stage core-only archive under reviewed channel", "CORE", "core-only"],
   ]) {
     const writes = stageSteps.filter((step) => step.name === name);
     assert.equal(writes.length, 1);
@@ -532,7 +533,7 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
     );
     assert.equal(
       writes[0].if,
-      `steps.staging_history.outputs.admitted == 'true' && env.STAGE_${key} == 'true'`,
+      `steps.staging_history.outputs.admitted == 'true' && env.RELEASE_FAMILY ${family === "core-only" ? "==" : "!="} 'core-only' && env.STAGE_${key} == 'true'`,
     );
   }
   const retained = publication.jobs.retained.steps;

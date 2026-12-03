@@ -8,7 +8,11 @@ import { native, npmCommand } from "./commands.js";
 import { verifyReleaseProvenance } from "./provenance.js";
 import { legacyPublicationSteps } from "./publication-steps.js";
 import { hash } from "./release-bytes.js";
-import { releasePackages, releaseVersion } from "./release-coordinates.js";
+import {
+  releaseContract,
+  releasePackages,
+  releaseVersion,
+} from "./release-coordinates.js";
 import { legacyRunClosed, writerBaseline } from "./release-writer-inventory.js";
 
 export const LEGACY_REPOSITORY = "Hadden-Industries/markdown-quality";
@@ -808,6 +812,11 @@ export function createLegacyProvenanceResolver({
       return null;
 
     const targetVersion = targetVersionFor(run.head_sha);
+    assert.equal(
+      releaseContract(targetVersion).kind,
+      "native",
+      "Legacy provenance recovery cannot claim a core-only release",
+    );
     const { byPackageVersion, byInvocation } = await ensureVerified([
       targetVersion,
     ]);

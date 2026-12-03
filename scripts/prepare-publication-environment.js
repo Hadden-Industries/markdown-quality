@@ -6,15 +6,19 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { validatePublicationOrigins } from "./publication-origins.js";
 import { verifyReleaseQualificationContext } from "./verify-publication.js";
-import { releaseVersion, releasePackages } from "./release-coordinates.js";
-import { releaseMemberNames, releaseMembers } from "./release-identity.js";
+import {
+  releaseVersion,
+  releaseContract,
+  verifyReleaseManifestMembership,
+} from "./release-coordinates.js";
 
 const boundedBytes = (path, maximum = 1_048_576) => releaseBytes(path, maximum);
 const json = (path) => JSON.parse(boundedBytes(path).toString("utf8"));
 
 export function verifyPublicationArchiveBytes(directory, release) {
+  const { members } = releaseContract(release.version);
   for (const archive of release.archives) {
-    assert.ok(releasePackages.includes(archive.package));
+    assert.equal(archive.package, members[archive.name]);
     releaseVersion(archive.version);
     assert.equal(
       archive.filename,
@@ -43,7 +47,7 @@ function admittedEnvironment(directory, context) {
 export function verifyCurrentPublicationRef(currentRef, context) {
   validatePublicationContext(context);
   assert.ok(
-    ["natives", "core"].includes(context.phase),
+    ["natives", "core", "core-only"].includes(context.phase),
     "Choose an explicit staging phase",
   );
   assert.equal(currentRef.ref, "refs/heads/main");
@@ -61,14 +65,20 @@ export function preparePublicationEnvironment(
   context,
 ) {
   validatePublicationContext(context);
+  const contract = releaseContract(release.version);
   assert.ok(
-    ["natives", "core"].includes(context.phase),
-    "Choose an explicit staging phase",
+    (contract.kind === "core-only"
+      ? ["core-only"]
+      : ["natives", "core"]
+    ).includes(context.phase),
+    "Choose the staging phase for the authenticated release family",
   );
+  if (contract.kind === "core-only")
+    verifyReleaseManifestMembership(release, release.version);
   releaseVersion(release.version);
   assert.deepEqual(
     release.archives.map((a) => a.name),
-    ["win32-x64", "linux-x64", "core"],
+    Object.keys(contract.members),
   );
   const recovery = context.recoveryRun
     ? {
@@ -97,12 +107,12 @@ export function preparePublicationEnvironment(
   );
   const result = {
     RELEASE_VERSION: release.version,
+    ...(contract.kind === "core-only" ? { RELEASE_FAMILY: contract.kind } : {}),
     RELEASE_CHANNEL: map.decision?.channel ?? "pilot",
   };
   for (let index = 0; index < release.archives.length; index++) {
     const archive = release.archives[index];
-    assert.ok(releaseMemberNames.includes(archive.name));
-    const packageName = releaseMembers[archive.name];
+    const packageName = contract.members[archive.name];
     assert.equal(archive.package, packageName);
     assert.equal(archive.version, release.version);
     assert.equal(
@@ -115,7 +125,7 @@ export function preparePublicationEnvironment(
     result[`${key}_INTEGRITY`] = archive.integrity;
     result[`STAGE_${key}`] = String(
       map.records[index].state === "planned" &&
-        (context.phase === "core"
+        (context.phase === "core" || context.phase === "core-only"
           ? archive.name === "core"
           : archive.name !== "core"),
     );

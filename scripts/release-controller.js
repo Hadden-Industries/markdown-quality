@@ -38,7 +38,7 @@ import {
   createReleaseCollectionReader,
 } from "./github-evidence.js";
 import { budgets } from "./qualification-budgets.js";
-import { releasePackages } from "./release-identity.js";
+import { releaseContract } from "./release-coordinates.js";
 import { verifyNoPendingStages } from "./release-stage-guards.js";
 import {
   admitPriorReleaseEffects,
@@ -93,10 +93,10 @@ export function nativeReleaseProvider(
     api,
     gh: (args, options) => native("gh", args, options),
     npm: npmCommand,
-    labels: (label, deadline) =>
-      readFamilyLabels(label, { deadline, now: Date.now }),
-    labelSets: (labels, deadline) =>
-      readFamilyLabelSets(labels, { deadline, now: Date.now }),
+    labels: (label, deadline, packages) =>
+      readFamilyLabels(label, { deadline, now: Date.now, packages }),
+    labelSets: (labels, deadline, packages) =>
+      readFamilyLabelSets(labels, { deadline, now: Date.now, packages }),
     retired: (operation, admitted, deadline) =>
       admitRetiredQualification(operation, {
         admitted,
@@ -143,6 +143,9 @@ export function nativeReleaseProvider(
 
 const contextFor = (job, operation, env, origin = {}) => ({
   repository,
+  ...(releaseContract(operation.version).kind === "core-only"
+    ? { version: operation.version }
+    : {}),
   controller: operation.controller,
   source: operation.source,
   workflow: ".github/workflows/promote-release.yml",
@@ -210,11 +213,13 @@ async function unchangedArchive(provider, admission, deadline) {
  * returning when it differs from the owner's frozen guard.
  */
 async function selectedFamily(provider, operation, deadline) {
+  const packages = Object.values(releaseContract(operation.version).members);
   if (operation.operation !== "retire-pilot")
-    return provider.labels(operation.label, deadline);
+    return provider.labels(operation.label, deadline, packages);
   const families = await provider.labelSets(
     [operation.label, "latest"],
     deadline,
+    packages,
   );
   assert.deepEqual(
     families.latest,
@@ -282,7 +287,9 @@ export async function runReleaseController({
   const qualifiedBytes = regularBytes(join(input, "qualification.json"));
   assert.equal(hash(qualifiedBytes), env.QUALIFICATION_SHA);
   const qualified = JSON.parse(qualifiedBytes);
-  assert.equal(qualified.schemaVersion, 2);
+  const contract = releaseContract(qualified.version);
+  const releasePackages = Object.values(contract.members);
+  assert.equal(qualified.schemaVersion, contract.kind === "core-only" ? 3 : 2);
   const { operation, bytes: decisionBytes } = readReleaseOperation(
     env,
     qualified,
@@ -382,6 +389,7 @@ export async function runReleaseController({
         { qualified, qualificationSha256: env.QUALIFICATION_SHA },
       );
       verifyNoPendingStages(operation.stageInventory, {
+        version: operation.version,
         latestStageWriteAt: history.latestStageWriteAt,
       });
       deadline = now() + 300000;
@@ -533,6 +541,7 @@ export async function runReleaseController({
     await authorizeRetry();
     await checkController();
     verifyNoPendingStages(operation.stageInventory, {
+      version: operation.version,
       latestStageWriteAt: admission.history.latestStageWriteAt,
     });
     await unchangedArchive(provider, admission, deadline);
@@ -546,6 +555,7 @@ export async function runReleaseController({
       readLabels: async (end) => {
         await checkController();
         verifyNoPendingStages(operation.stageInventory, {
+          version: operation.version,
           latestStageWriteAt: admission.history.latestStageWriteAt,
         });
         await verifyStableGithubLatest(provider, operation, end);
@@ -609,6 +619,7 @@ export async function runReleaseController({
     await authorizeRetry(npm.record.context.attempt);
     await checkController();
     verifyNoPendingStages(operation.stageInventory, {
+      version: operation.version,
       latestStageWriteAt: admission.history.latestStageWriteAt,
     });
     assert.ok(

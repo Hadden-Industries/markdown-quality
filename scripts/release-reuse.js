@@ -20,6 +20,7 @@ import { createReleaseCollectionReader as createReleaseReuseReader } from "./git
 import { downloadEvidence } from "./download-evidence.js";
 import { verifyArchiveBytes } from "./release-bytes.js";
 import { verifyPromotion } from "./release-qualification.js";
+import { verifyReleaseManifestMembership } from "./release-coordinates.js";
 
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
@@ -43,7 +44,7 @@ export function promoteManifest({
   assert.equal(original.source.tree, receipt.snapshot.tree);
   assert.deepEqual(original.qualificationMatrix, receipt.matrix);
   assert.equal(original.sbom.filename, "source-sbom.cdx.json");
-  assert.equal(original.archives.length, 3);
+  const contract = verifyReleaseManifestMembership(original, original.version);
   for (const archive of original.archives) {
     assert.match(
       archive.package,
@@ -58,12 +59,26 @@ export function promoteManifest({
   for (const lane of receipt.lanes) {
     assert.equal(lane.consumer.manifestSha256, hash(manifestBytes));
     assert.equal(lane.consumer.version, original.version);
+    assert.deepEqual(
+      lane.consumer.archives.map(({ package: name }) => name),
+      Object.values(contract.members),
+    );
     for (const archive of original.archives) {
       const matches = lane.consumer.archives.filter(
         (item) => item.package === archive.package,
       );
       assert.equal(matches.length, 1);
       assert.equal(matches[0].sha256, archive.sha256);
+      if (contract.kind === "core-only") {
+        // The archive summary binds SHA-256. Its independently retained
+        // published-archive observation supplies the matching SRI.
+        const observed = lane.consumer.records.filter(
+          (item) => item.package === archive.package,
+        );
+        assert.equal(observed.length, 1);
+        assert.equal(observed[0].sha256, archive.sha256);
+        assert.equal(observed[0].integrity, archive.integrity);
+      }
     }
   }
   const promoted = {

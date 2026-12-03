@@ -16,6 +16,24 @@ For a completed evaluation, use [pilot retirement](#retire-an-evaluated-pilot-al
 The [artifact promotion contract](plans/2026-11-16-release-artifact-promotion.md) governs qualification reuse for new operations.
 The [previous guide at its integration baseline](https://github.com/Hadden-Industries/markdown-quality/blob/e62b95aa648679cd37b2d70a3463d96c5e17edce/docs/release-operations.md) describes historical draft decisions and schema-1 pilot acceptance.
 
+## Core-only staging and restore
+
+1. Qualify the exact candidate and retain the release manifest, core archive, producer evidence and original recipient locks.
+   Keep both platform observations and the exact `--admit-release` performance output with its SHA-256.
+   Rehearse restoring the original `3.0.4` archives on both platforms and retain each fresh and offline install with its check and format results.
+2. With the protected controller deployed, submit the schema-3 owner review to `publish.yml` on `main` with `phase=core-only`, the exact `candidate-run`, `manifest-sha256`, `review-json` and `review-sha256`.
+   The signed release tag, completed qualification, unused core version and owner stage inventory must agree before one core request can be issued.
+   Use `pilot` for the evaluation path.
+3. Inspect the staged core tarball and verify the SHA-256 and SHA-512 SRI before approving it with npm 2FA.
+   Dispatch `release-registry.yml` with the original staging run, attempt and origin-map digest after approval becomes visible anonymously.
+   If a request may already have reached npm, reconcile the original journal and exact public readback before authorizing another action.
+4. Bind the observed public qualification to the schema-3 acceptance and archive the complete evidence with `github-release.yml`.
+   To advance stable, dispatch `promote-release.yml` with the immutable archive run and attempt, the exact `qualification.json` digest and a schema-2 `promote` operation.
+   Its npm scope contains only `@hadden-industries/markdown-quality` and its preimage records the observed prior core default.
+5. To restore `3.0.4`, use that release's original three-member qualification and exact SRI values with a schema-1 `restore` operation.
+   Capture the current defaults and GitHub release classification, including companions already at `3.0.4` as approved no-ops.
+   Give the restore operation scope over all three archived members and use read-only verification of the original writer results before closing it.
+
 ## Admission and governance
 
 Release jobs that read npm metadata, audit dependencies or verify public defaults first isolate npm configuration and acquire the producer npm pin from `assets/node-support.json` into the selected Node installation.
@@ -29,7 +47,8 @@ The source policy declares selected SHA-pinned Actions, fork approval, main acce
 GitHub user ID 6131830 identifies the release owner.
 Activate these policies through an owner-authorized provider cutover before a release.
 
-Before a live writer, verify main-only protected environments and all three package-specific staging/promotion OIDC bindings.
+Before a v4 writer, verify the main-only protected environments and the core package's staging and promotion OIDC bindings.
+Retain the historical companion bindings through the verified `3.0.4` restore.
 The staging workflow defaults to an owner-signed complete history checkpoint.
 Use `history-checkpoints` to select a newer complete checkpoint when the retained evidence advances.
 The read-only decision job checks prior writer effects before staging can start.
@@ -81,7 +100,7 @@ Key rotation must retain exact historical tag-object exceptions; a signature by 
 
 ## Exact owner decisions
 
-New staging uses schema-2 `release-review.json`.
+Core-only staging uses schema-3 `release-review.json`.
 Pass its exact public-safe bytes as `review-json` and their SHA-256 as `review-sha256`.
 Authenticated actor and triggering actor must both be the owner.
 The read-only decision job needs no draft or contents-write token.
@@ -91,14 +110,16 @@ The review binds repository, owner, acceptedAt, operationId, version, package so
 The delta is SHA-256 of native `git diff --binary --no-ext-diff --no-textconv SOURCE CONTROLLER` bytes.
 For promoted artifacts, use the authenticated landed release commit as SOURCE; its complete tree equals the original build tree, so the content delta is identical and does not depend on retaining a synthetic PR commit locally.
 It permits a reviewed controller correction without relabelling original packages.
-The record includes `channel` and `guards`: exact selectedLabels and defaults for all three packages, plus GitHub latest release ID or explicit null.
+The record includes `channel` and `guards` with the exact selected label and default for the core, plus the GitHub latest release ID or explicit null.
 An absent label is an approved preimage, not an inference from a failed read.
 
-Its `decisions` contains semver, security, nativeRights and retention.
-Each accepted decision names its reviewer, meaningful rationale and HTTPS evidence/digest; security and nativeRights declare independent review.
-Existing schema-1 records retain their original stricter contract and do not gain authority from schema-2 defaults.
+Its `decisions` records semver, security, WASM rights and retention under `semver`, `security`, `wasmRights` and `retention`.
+Each accepted decision names its reviewer, rationale and HTTPS evidence digest.
+Security and WASM rights require independent review.
+The review binds the canonical performance admission bytes and SHA-256 under `readiness.performanceAdmission` and `readiness.performanceAdmissionSha256`, and the two-platform restore under `readiness.restore`.
+The historical schema-1 and schema-2 decisions retain their original scope and `nativeRights` review.
 
-Before archival, supply the same raw review plus schema-2 `release-acceptance.json` and its digest.
+Before v4 archival, supply the same raw review plus schema-3 `release-acceptance.json` and its digest.
 Before any dispatch, save the exact `{ "ref": "main", "inputs": { ... } }` request locally and run `node scripts/release-decision-transport.js PATH_TO_DISPATCH_JSON`.
 This checks all inputs together, including JSON escaping, against a conservative UTF-8 interpretation of [GitHub's combined 65,535-character input limit](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onworkflow_dispatchinputs).
 Individual decision limits cannot establish that the combined request fits.

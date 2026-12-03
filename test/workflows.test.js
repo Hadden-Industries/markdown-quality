@@ -186,6 +186,10 @@ test("one producer owns packing and both ordinary and release qualification use 
     release.jobs.fresh.if,
     /needs\.resolve\.outputs\.release-family == 'native' \|\| needs\.wasm-verifiers\.result == 'success'/u,
   );
+  assert.equal(
+    release.jobs["wasm-verifiers"].uses,
+    "./.github/workflows/wasm-distribution-verifiers.yml",
+  );
   assert.ok(!Object.hasOwn(release.jobs, "candidate"));
   for (const key of ["security", "distribution"])
     assert.ok(

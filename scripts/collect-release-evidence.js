@@ -16,6 +16,7 @@ import {
   readJson,
   regularBytes,
   repository,
+  releaseMaterialPaths,
   verifyQualification,
 } from "./release-assets.js";
 import {
@@ -23,7 +24,7 @@ import {
   readProvider,
   providerFor,
   verifyStagingContinuation,
-  verifyRetainedNativeOrigins,
+  verifyRetainedOrigins,
 } from "./release-continuation.js";
 import {
   registryWorkflow,
@@ -38,6 +39,7 @@ import { readSignedHistoryRefs } from "./release-history.js";
 import { qualificationArtifactDirectory } from "./release-reuse-evidence.js";
 import { producedArtifacts } from "./release-job-artifacts.js";
 import { createReleaseCollectionReader } from "./github-evidence.js";
+import { verifyReleaseManifestMembership } from "./release-coordinates.js";
 
 assert.equal(
   process.argv.length,
@@ -86,6 +88,8 @@ try {
   assert.match(process.env.MANIFEST_SHA, /^[a-f0-9]{64}$/u);
   assert.equal(hash(bytes), process.env.MANIFEST_SHA);
   const release = JSON.parse(bytes);
+  const contract = verifyReleaseManifestMembership(release, release.version);
+  const wasm = contract.kind === "core-only";
   const context = readJson(join(frozen, "continuation.json"));
   const publication = providerFor(
     registry.run,
@@ -141,13 +145,13 @@ try {
     }),
     context,
   );
-  await verifyRetainedNativeOrigins({
+  await verifyRetainedOrigins({
     release,
     context,
     acquire: stagingArtifact,
   });
   const qualified = {
-    schemaVersion: 2,
+    schemaVersion: wasm ? 3 : 2,
     ...(context.origins.decision
       ? {
           channel: context.origins.decision.channel,
@@ -174,11 +178,15 @@ try {
       runtimePolicy: release.runtimePolicy,
     },
     publication,
-    native: {
-      source: release.native.source.commit,
-      buildSource: release.native.build.workflowCommit,
-      buildRun: release.native.build.runId,
-    },
+    ...(wasm
+      ? { wasm: release.wasm, toolManifestSha256: release.toolManifestSha256 }
+      : {
+          native: {
+            source: release.native.source.commit,
+            buildSource: release.native.build.workflowCommit,
+            buildRun: release.native.build.runId,
+          },
+        }),
     reports: {},
     materials: {},
     evidence: {},
@@ -348,52 +356,87 @@ try {
     "publication-history.json",
     coreStage.file("provider/publication-history.json"),
   );
-  const materials = readJson(
+  const { wasmSource, nativeSource } = readJson(
     new URL("./release-materials.json", import.meta.url),
-  ).nativeSource;
-  assert.equal(materials.commit, qualified.native.source);
-  const nativeDirectory = join(scratch, "native-source");
-  native("gh", [
-    "release",
-    "download",
-    materials.release,
-    "--repo",
-    materials.repository,
-    "--pattern",
-    materials.filename,
-    "--dir",
-    nativeDirectory,
-  ]);
-  assert.equal(
-    hash(regularBytes(join(nativeDirectory, materials.filename))),
-    materials.sha256,
   );
-  native("gh", [
-    "release",
-    "verify-asset",
-    materials.release,
-    join(nativeDirectory, materials.filename),
-    "--repo",
-    materials.repository,
-    "--format",
-    "json",
-  ]);
-  qualified.materials[materials.filename] = save(
-    materials.filename,
-    regularBytes(join(nativeDirectory, materials.filename)),
-  );
-  for (const [name, path] of [
-    ["LICENSE", "LICENSE"],
-    ["THIRD-PARTY-NOTICES.md", "THIRD-PARTY-NOTICES.md"],
-    ["native-build.json", "assets/native-build.json"],
-    ["native-rights.json", "assets/native-rights.json"],
-    ["tool-manifest.json", "assets/tool-manifest.json"],
-  ])
-    qualified.materials[name] = hash(
-      native("git", ["show", `${releaseCommit(qualified)}:${path}`], {
-        encoding: null,
-      }),
+  const fromGit = (path) =>
+    native("git", ["show", `${releaseCommit(qualified)}:${path}`], {
+      encoding: null,
+    });
+  for (const [name, path] of Object.entries(
+    releaseMaterialPaths(qualified.version),
+  ))
+    qualified.materials[name] = hash(fromGit(path));
+  if (wasm) {
+    assert.equal(wasmSource.commit, qualified.wasm.source.commit);
+    const producer = JSON.parse(fromGit(wasmSource.inputs));
+    const { sourceArchive } = producer;
+    assert.equal(sourceArchive.file, wasmSource.filename);
+    assert.equal(sourceArchive.sha256, wasmSource.sha256);
+    const url = `https://codeload.github.com/${wasmSource.repository}/tar.gz/${wasmSource.commit}`;
+    assert.equal(sourceArchive.url, url);
+    const response = await fetch(url, {
+      redirect: "error",
+      signal: AbortSignal.timeout(60000),
+    });
+    assert.equal(response.status, 200);
+    const chunks = [];
+    let bytes = 0;
+    for await (const chunk of response.body) {
+      bytes += chunk.length;
+      assert.ok(
+        bytes <= 20_000_000,
+        "Corresponding source exceeds its acquisition bound",
+      );
+      chunks.push(chunk);
+    }
+    const source = Buffer.concat(chunks);
+    assert.equal(hash(source), wasmSource.sha256);
+    qualified.materials[wasmSource.filename] = save(
+      wasmSource.filename,
+      source,
     );
+    assert.deepEqual(
+      Object.keys(release.wasmEvidence).sort(),
+      [...wasmSource.archivalEvidence].sort(),
+    );
+    for (const name of wasmSource.archivalEvidence) {
+      evidence(name, join(frozen, name));
+      assert.equal(qualified.evidence[name], release.wasmEvidence[name]);
+    }
+  } else {
+    const materials = nativeSource;
+    assert.equal(materials.commit, qualified.native.source);
+    const nativeDirectory = join(scratch, "native-source");
+    native("gh", [
+      "release",
+      "download",
+      materials.release,
+      "--repo",
+      materials.repository,
+      "--pattern",
+      materials.filename,
+      "--dir",
+      nativeDirectory,
+    ]);
+    const source = join(nativeDirectory, materials.filename);
+    const original = regularBytes(source);
+    assert.equal(hash(original), materials.sha256);
+    native("gh", [
+      "release",
+      "verify-asset",
+      materials.release,
+      source,
+      "--repo",
+      materials.repository,
+      "--format",
+      "json",
+    ]);
+    qualified.materials[materials.filename] = save(
+      materials.filename,
+      original,
+    );
+  }
   assert.ok(
     process.env.RELEASE_DECISIONS_DIRECTORY,
     "Protected draft decision snapshot is required",

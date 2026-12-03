@@ -149,7 +149,11 @@ export function stagingRequestsCompleted(job) {
  * completed requests; the failure itself remains part of the observed record.
  * Legacy `publish` attempts have no stage job and keep the all-success rule.
  */
-export function assertPublicationRequestsCompleted(run, jobs) {
+export function assertPublicationRequestsCompleted(
+  run,
+  jobs,
+  skippedJobs = [],
+) {
   assert.equal(run.status, "completed");
   const stages = jobs.jobs.filter((job) => job.name === "stage");
   assert.ok(stages.length <= 1, "Duplicate staging job");
@@ -160,7 +164,13 @@ export function assertPublicationRequestsCompleted(run, jobs) {
         stagingRequestsCompleted(job),
         "The staging job must complete its requests before any failure",
       );
-    else
+    else if (skippedJobs.includes(job.name)) {
+      assert.equal(job.conclusion, "skipped");
+      assert.ok(
+        !job.steps?.length,
+        "Skipped prerequisite contained execution steps",
+      );
+    } else
       assert.equal(
         job.conclusion,
         "success",

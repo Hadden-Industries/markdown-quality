@@ -10,7 +10,11 @@ import {
   stagingStepNames,
 } from "./publication-steps.js";
 import { verifyNoPublicationEffects } from "./publication-attempts.js";
-import { releaseChannel } from "./release-coordinates.js";
+import {
+  releaseChannel,
+  releaseContract,
+  verifyReleaseManifestMembership,
+} from "./release-coordinates.js";
 export { legacyPublicationSteps, stagingSteps };
 const keys = (value, expected) => {
   assert.ok(value && typeof value === "object" && !Array.isArray(value));
@@ -118,6 +122,15 @@ export function planPublicationOrigins({
   context,
   previous,
 }) {
+  const wasm = releaseContract(release.version).kind === "core-only";
+  if (wasm) {
+    verifyReleaseManifestMembership(release, release.version);
+    assert.equal(context.phase, "core-only");
+    assert.ok(
+      context.decision,
+      "A core-only stage requires the reviewed owner decision",
+    );
+  }
   const recovery = context.recoveryRun
     ? {
         run: String(context.recoveryRun),
@@ -143,6 +156,11 @@ export function planPublicationOrigins({
       "Recovery requires retained provider and manifest evidence",
     );
     const { run, jobs, manifestBytes, originsBytes } = previous;
+    if (wasm)
+      assert.ok(
+        originsBytes,
+        "A core-only recovery requires its authenticated original origin map",
+      );
     const prewrite = previous.prewrite;
     if (prewrite) {
       verifyNoPublicationEffects(prewrite, {
@@ -179,11 +197,16 @@ export function planPublicationOrigins({
     );
     assert.ok(prewrite ? effectJobs.length <= 1 : effectJobs.length === 1);
     const job = effectJobs[0];
+    if (wasm)
+      assert.ok(
+        !job || job.name === "stage",
+        "Core-only recovery cannot borrow a legacy publisher",
+      );
     const effectSteps =
       job?.name === "stage"
         ? prewrite
           ? stagingSteps
-          : stagingStepNames(job)
+          : stagingStepNames(job, release.version)
         : legacyPublicationSteps;
     if (job) {
       assert.equal(job.status, "completed");

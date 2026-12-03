@@ -1,0 +1,722 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import test from "node:test";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  corePackage,
+  nativeReleasePackages,
+  repository,
+} from "../scripts/release-identity.js";
+import { verifyReleaseAcceptance } from "../scripts/release-acceptance.js";
+import { readReleaseOperation } from "../scripts/release-operation.js";
+import { executeFamilyLabels } from "../scripts/family-labels.js";
+import { stagingStepNames } from "../scripts/publication-steps.js";
+import { stageReleaseArchive } from "../scripts/stage-release-package.js";
+import { checkStagedTarball } from "../scripts/verify-staged-tarball.js";
+import { planPublicationOrigins } from "../scripts/publication-origins.js";
+import { archiveDigests } from "../scripts/release-bytes.js";
+import { consumer } from "./helpers.js";
+import {
+  archiveOperation,
+  readArchiveFamily,
+} from "../scripts/release-archive-state.js";
+import { verifyReleaseCompletion } from "../scripts/release-readback.js";
+import { createEffectJournal } from "../scripts/release-effects.js";
+import { authenticateStagingRecovery } from "../scripts/release-staging-recovery.js";
+import { verifyDistributionRecipientCoverage } from "../scripts/release-reuse-evidence.js";
+import { nodeSupport } from "../scripts/node-matrix.js";
+
+const hash = (value) => createHash("sha256").update(value).digest("hex");
+const source = "a".repeat(40);
+const manifestSha256 = hash("fixture manifest");
+const originalIntegrities = {
+  [corePackage]:
+    "sha512-2YVWxoVT08deFuheG4GvmGPZYNs88sKl3cCarFYRHCEinvAM+KckfttubbMEN3plLzJJuTJ55MHy/nakHlytcg==",
+  [nativeReleasePackages["win32-x64"]]:
+    "sha512-/+fATMKrmf4guf5GAKEsL6Cs+swwn1UP4DzSHw6ojiYbcUrCmaBCE2iF+Tf66uyUPimQQY5T0C1sCfiKq34bgA==",
+  [nativeReleasePackages["linux-x64"]]:
+    "sha512-v/B5yLiMVhBSGBoUV5Y+xyOB7LY6BhZyeYRO08/NUPwDXcyMs0oJuCMUKLKtkbZGsyf/wrHz62DwiJO/30TkkQ==",
+};
+const fixtureIntegrity = "sha512-" + Buffer.alloc(64, 4).toString("base64");
+const platforms = ["win32-x64", "linux-x64"];
+const core = {
+  package: corePackage,
+  sha256: hash("fixture core"),
+  integrity: fixtureIntegrity,
+};
+const release = {
+  version: "4.0.0",
+  source: { head: source },
+  archives: [core],
+};
+
+function review() {
+  const performanceLanes = ["windows-x64", "ubuntu-26.04-x64"];
+  const performanceAdmission =
+    JSON.stringify({
+      schemaVersion: 1,
+      passed: true,
+      candidateCommit: source,
+      candidateManifestSha256: manifestSha256,
+      laneEvidenceSha256: Object.fromEntries(
+        performanceLanes.map((lane) => [lane, hash(lane)]),
+      ),
+      workloads: Object.fromEntries(
+        performanceLanes.map((lane) => [
+          lane,
+          {
+            "sdk-dirty-check-32": { status: "passed" },
+            "sdk-dirty-preview-32": { status: "passed" },
+          },
+        ]),
+      ),
+    }) + "\n";
+  return {
+    schemaVersion: 3,
+    phase: "review",
+    version: release.version,
+    source,
+    manifestSha256,
+    owner: "maksymshostak",
+    repository,
+    acceptedAt: "2026-12-03T00:00:00Z",
+    operationId: "fixture-core-review",
+    controller: "b".repeat(40),
+    controllerDeltaSha256: hash("fixture controller delta"),
+    candidate: { run: "1", attempt: "1" },
+    channel: "pilot",
+    guards: {
+      selectedLabels: { [corePackage]: null },
+      defaults: { [corePackage]: "3.0.4" },
+      githubLatest: 99,
+    },
+    decisions: Object.fromEntries(
+      ["semver", "security", "wasmRights", "retention"].map((name) => [
+        name,
+        {
+          outcome: "accepted",
+          reviewer: "fixture reviewer",
+          rationale:
+            "Fixture evidence authenticates the exact reviewed candidate.",
+          independent: true,
+          evidence: [
+            { url: "https://example.test/fixture", sha256: hash(name) },
+          ],
+        },
+      ]),
+    ),
+    readiness: {
+      artifact: {
+        version: release.version,
+        source,
+        manifestSha256,
+        coreSha256: core.sha256,
+        coreIntegrity: core.integrity,
+      },
+      performanceAdmission,
+      performanceAdmissionSha256: hash(performanceAdmission),
+      restore: {
+        version: "3.0.4",
+        originalIntegrities,
+        observedAssignmentsSha256: hash("fixture assignments"),
+        platforms: Object.fromEntries(
+          platforms.map((platform) => [
+            platform,
+            {
+              freshInstall: true,
+              offlineLockReplay: true,
+              checkAndFormat: true,
+              originalsSha256: hash(platform),
+            },
+          ]),
+        ),
+      },
+    },
+  };
+}
+
+test("the public-staging review requires the exact core and both platform gates", () => {
+  const admit = (value) => {
+    const bytes = Buffer.from(JSON.stringify(value));
+    return verifyReleaseAcceptance(
+      bytes,
+      hash(bytes),
+      release,
+      manifestSha256,
+      "review",
+    );
+  };
+  const alteredPerformance = (change) => (value) => {
+    const admission = JSON.parse(value.readiness.performanceAdmission);
+    change(admission);
+    value.readiness.performanceAdmission = JSON.stringify(admission);
+    value.readiness.performanceAdmissionSha256 = hash(
+      value.readiness.performanceAdmission,
+    );
+  };
+  assert.equal(admit(review()).schemaVersion, 3);
+  for (const change of [
+    alteredPerformance(
+      (value) => delete value.laneEvidenceSha256["ubuntu-26.04-x64"],
+    ),
+    alteredPerformance((value) => (value.passed = false)),
+    alteredPerformance(
+      (value) =>
+        (value.workloads["windows-x64"]["sdk-dirty-check-32"].status = "hold"),
+    ),
+    alteredPerformance(
+      (value) =>
+        (value.candidateManifestSha256 = hash("the wrong release manifest")),
+    ),
+    (value) => (value.readiness.performanceAdmission += " "),
+    (value) =>
+      (value.readiness.restore.platforms["win32-x64"].offlineLockReplay =
+        false),
+    (value) => (value.decisions.wasmRights.independent = false),
+    (value) => (value.decisions.security.independent = false),
+    (value) => (value.decisions.retention.outcome = "pending"),
+  ]) {
+    const value = review();
+    change(value);
+    assert.throws(() => admit(value));
+  }
+});
+
+function operationFixture(kind, version, archives, priors) {
+  const qualified = {
+    version,
+    source,
+    manifestSha256,
+    archives,
+    schemaVersion: kind === "promote" ? 3 : 2,
+  };
+  const targets = Object.fromEntries(
+    archives.map(({ package: name }) => [name, version]),
+  );
+  const decision = {
+    schemaVersion: version.startsWith("4.") ? 2 : 1,
+    repository,
+    owner: "maksymshostak",
+    controller: "b".repeat(40),
+    operationId: `${kind}-fixture`,
+    acceptedAt: "2026-12-03T00:00:00Z",
+    version,
+    source,
+    manifestSha256,
+    qualificationSha256: hash("qualified"),
+    operation: kind,
+    releaseId: 9,
+    priorGithubLatest: 8,
+    targetGithubLatest: 9,
+    priorPrerelease: true,
+    targetPrerelease: false,
+    label: "latest",
+    priors,
+    targets,
+    scope: { npm: Object.keys(targets), github: true },
+    targetIntegrities: Object.fromEntries(
+      archives.map(({ package: name, integrity }) => [name, integrity]),
+    ),
+    noops: Object.keys(priors).filter((name) => priors[name] === version),
+  };
+  const admit = (record = decision) => {
+    const raw = JSON.stringify(record);
+    return readReleaseOperation(
+      {
+        GITHUB_ACTOR: "maksymshostak",
+        GITHUB_SHA: decision.controller,
+        OPERATION_JSON: raw,
+        OPERATION_SHA: hash(raw),
+        QUALIFICATION_SHA: decision.qualificationSha256,
+      },
+      qualified,
+    ).operation;
+  };
+  return { decision, admit };
+}
+
+test("a core-only promotion and historical restore retain exact family scope", async () => {
+  const modern = operationFixture("promote", "4.0.0", [core], {
+    [corePackage]: "3.0.4",
+  });
+  const old = operationFixture(
+    "restore",
+    "3.0.4",
+    Object.entries(originalIntegrities).map(([name, integrity]) => ({
+      package: name,
+      integrity,
+    })),
+    {
+      [corePackage]: "4.0.0",
+      [nativeReleasePackages["win32-x64"]]: "3.0.4",
+      [nativeReleasePackages["linux-x64"]]: "3.0.4",
+    },
+  );
+  assert.throws(() =>
+    modern.admit({
+      ...modern.decision,
+      scope: {
+        npm: [corePackage, nativeReleasePackages["win32-x64"]],
+        github: true,
+      },
+    }),
+  );
+  assert.throws(
+    () =>
+      old.admit({
+        ...old.decision,
+        scope: { npm: [corePackage], github: true },
+      }),
+    /whole family/u,
+  );
+  const calls = [];
+  for (const operation of [modern.admit(), old.admit()]) {
+    const labels = { ...operation.priors };
+    const observed = await executeFamilyLabels({
+      operation,
+      readLabels: async () => ({ ...labels }),
+      command: (argv) => {
+        calls.push(argv);
+        labels[corePackage] = operation.version;
+      },
+    });
+    assert.deepEqual(observed, operation.targets);
+  }
+  assert.deepEqual(
+    calls.map((args) => args.slice(0, 4)),
+    [
+      ["dist-tag", "add", `${corePackage}@4.0.0`, "latest"],
+      ["dist-tag", "add", `${corePackage}@3.0.4`, "latest"],
+    ],
+  );
+});
+
+test("provider steps distinguish core-only staging from historical native requests", () => {
+  const modern = {
+    name: "Stage core-only archive under reviewed channel",
+    conclusion: "success",
+  };
+  const legacy = {
+    name: "Stage coherent core under reviewed channel",
+    conclusion: "skipped",
+  };
+  assert.deepEqual(stagingStepNames({ steps: [legacy, modern] }, "4.0.0"), [
+    modern.name,
+  ]);
+  assert.throws(
+    () =>
+      stagingStepNames(
+        { steps: [{ ...legacy, conclusion: "success" }, modern] },
+        "4.0.0",
+      ),
+    /Mixed/u,
+  );
+  assert.throws(
+    () => stagingStepNames({ steps: [modern] }, "3.0.4"),
+    /Native release/u,
+  );
+});
+
+test("archival completion reads only the signed release family's labels", async (t) => {
+  for (const [version, packages] of [
+    ["4.0.0", [corePackage]],
+    ["3.0.4", [...Object.values(nativeReleasePackages), corePackage]],
+  ]) {
+    const qualified = { version, channel: "pilot" };
+    const guards = {
+      selectedLabels: Object.fromEntries(packages.map((name) => [name, null])),
+      defaults: Object.fromEntries(packages.map((name) => [name, "3.0.4"])),
+      githubLatest: 99,
+    };
+    const review = { guards };
+    const readPackages = [];
+    const operation = archiveOperation(qualified, review, 100);
+    const observed = await verifyReleaseCompletion({
+      operation,
+      readFamily: (deadline) =>
+        readArchiveFamily(qualified, review, deadline, (name) => {
+          assert.ok(
+            packages.includes(name),
+            `Unexpected provider read of ${name}`,
+          );
+          readPackages.push(name);
+          return { latest: "3.0.4", pilot: version };
+        }),
+      readGithub: async () => ({
+        release: {
+          id: 100,
+          draft: false,
+          immutable: true,
+          tag_name: `v${version}`,
+          prerelease: true,
+        },
+        latest: { id: 99 },
+      }),
+    });
+    assert.equal(observed.status, "complete");
+    assert.deepEqual(readPackages, packages);
+  }
+  const evidence = createEffectJournal(join(consumer(t), "journal"), {
+    repository,
+    source,
+    controller: "b".repeat(40),
+    version: "4.0.0",
+    manifestSha256,
+    decisionSha256: hash("approved fixture"),
+    run: "101",
+    attempt: "1",
+    operationId: "core-only-no-companion",
+    workflow: "fixture",
+    job: "npm",
+  });
+  let requests = 0;
+  assert.throws(
+    () =>
+      evidence.write(
+        {
+          provider: "npm",
+          subject: nativeReleasePackages["win32-x64"],
+          prior: "3.0.4",
+          target: "4.0.0",
+          operation: "add-label",
+          step: "fixture",
+        },
+        () => requests++,
+      ),
+    /outside the release family/u,
+  );
+  assert.equal(requests, 0);
+});
+
+test("an admitted Windows inventory cannot stand in for both offline recipient layouts", () => {
+  const candidate = { ...release, runtimePolicy: nodeSupport };
+  const direct = [
+    "core-distribution.cdx.json",
+    "distribution-sbom.cdx.json",
+    "recipient-rust-audit.json.gz",
+  ];
+  const payloads = [
+    ...direct,
+    ...nodeSupport.platforms.flatMap((platform) =>
+      ["root", "isolated"].map(
+        (layout) => `consumer-${platform}-${layout}.cdx.json`,
+      ),
+    ),
+  ].map((name) => ({ name, sha256: hash(name) }));
+  assert.doesNotThrow(() =>
+    verifyDistributionRecipientCoverage(candidate, {
+      schemaVersion: 2,
+      payloads,
+    }),
+  );
+  assert.throws(() =>
+    verifyDistributionRecipientCoverage(candidate, {
+      schemaVersion: 2,
+      releaseQualification: "incomplete",
+      payloads,
+    }),
+  );
+  assert.throws(
+    () =>
+      verifyDistributionRecipientCoverage(candidate, {
+        schemaVersion: 2,
+        payloads: payloads.filter(
+          ({ name }) => direct.includes(name) || name.includes("windows"),
+        ),
+      }),
+    /Missing independent distribution recipient evidence/u,
+  );
+});
+
+test("partial recovery attributes the original interrupted core-only request to its schema-3 decision", async () => {
+  const member = {
+    ...core,
+    name: "core",
+    version: release.version,
+    filename: "hadden-industries-markdown-quality-4.0.0.tgz",
+  };
+  const affected = { ...release, archives: [member], schemaVersion: 2 };
+  const manifest = JSON.stringify(affected);
+  const accepted = review();
+  accepted.manifestSha256 = hash(manifest);
+  accepted.readiness.artifact.manifestSha256 = accepted.manifestSha256;
+  const performance = JSON.parse(accepted.readiness.performanceAdmission);
+  performance.candidateManifestSha256 = accepted.manifestSha256;
+  accepted.readiness.performanceAdmission = JSON.stringify(performance);
+  accepted.readiness.performanceAdmissionSha256 = hash(
+    accepted.readiness.performanceAdmission,
+  );
+  const decisionBytes = JSON.stringify(accepted);
+  const decision = {
+    channel: accepted.channel,
+    operationId: accepted.operationId,
+    reviewSha256: hash(decisionBytes),
+  };
+  const run = {
+    id: 12,
+    path: ".github/workflows/publish.yml",
+    event: "workflow_dispatch",
+    head_branch: "main",
+    status: "completed",
+    head_sha: accepted.controller,
+    actor: { login: accepted.owner },
+  };
+  const origins = planPublicationOrigins({
+    release: affected,
+    manifestSha: accepted.manifestSha256,
+    candidateRun: accepted.candidate.run,
+    context: {
+      phase: "core-only",
+      head: run.head_sha,
+      publicationRun: "12",
+      publicationAttempt: "1",
+      decision,
+    },
+  });
+  const intent = {
+    package: member.package,
+    version: member.version,
+    sha256: member.sha256,
+    integrity: member.integrity,
+    tag: "pilot",
+    decision,
+    origin: origins.records[0],
+  };
+  const journal =
+    ["attempted", "outcome-unknown"]
+      .map((state) => JSON.stringify({ ...intent, state }))
+      .join("\n") + "\n";
+  const files = Object.fromEntries(
+    Object.entries({
+      "frozen-release/release-manifest.json": manifest,
+      "provider/release-review.json": decisionBytes,
+      "frozen-release/publication-origins.json": JSON.stringify(origins),
+      "staging-journal/core.jsonl": journal,
+    }).map(([name, text]) => [
+      name,
+      { sha256: hash(text), base64: Buffer.from(text).toString("base64") },
+    ]),
+  );
+  const entry = {
+    run,
+    attempt: 1,
+    job: {
+      name: "stage",
+      run_id: 12,
+      run_attempt: 1,
+      head_sha: run.head_sha,
+      status: "completed",
+      conclusion: "failure",
+    },
+    files,
+  };
+  const operation = {
+    affectedManifestSha256: hash(manifest),
+    originalDecisionSha256: hash(decisionBytes),
+    originalOperationId: accepted.operationId,
+    label: "pilot",
+    originalJournals: { [corePackage]: hash(journal) },
+    scope: { npm: [corePackage] },
+    priors: { [corePackage]: "4.0.0" },
+    targets: { [corePackage]: null },
+    originalJournalSha256: hash(journal),
+  };
+  let successfulReadbacks = 0;
+  const provider = {
+    gh(args) {
+      assert.equal(args[0], "api");
+      if (args[1].includes("/git/ref/tags/"))
+        return JSON.stringify({ object: { sha: "d".repeat(40) } });
+      if (args[1].includes("/git/tags/")) return "{}";
+      assert.match(args[1], /\/releases\/tags\/v4\.0\.0$/u);
+      return JSON.stringify({
+        immutable: false,
+        draft: true,
+        prerelease: true,
+      });
+    },
+    verifyTag(_reference, _annotation, reviewed) {
+      assert.deepEqual(reviewed, affected);
+    },
+    publicProof(reviewed, original, archives) {
+      assert.deepEqual(reviewed, affected);
+      assert.deepEqual(original, origins);
+      assert.deepEqual(archives, [member]);
+      successfulReadbacks++;
+      return { integrity: member.integrity };
+    },
+  };
+  const verified = await authenticateStagingRecovery(
+    entry,
+    operation,
+    provider,
+  );
+  assert.deepEqual(
+    verified.effects.map(({ subject }) => subject),
+    [corePackage],
+  );
+  assert.equal(verified.observation.integrity, member.integrity);
+  const companion = nativeReleasePackages["win32-x64"];
+  await assert.rejects(
+    authenticateStagingRecovery(
+      entry,
+      {
+        ...operation,
+        scope: { npm: [corePackage, companion] },
+        originalJournals: {
+          ...operation.originalJournals,
+          [companion]: hash("unapproved companion"),
+        },
+      },
+      provider,
+    ),
+  );
+  assert.equal(successfulReadbacks, 1);
+});
+
+test("one core pilot request can be inspected and an uncertain response cannot be replayed", (t) => {
+  const root = consumer(t);
+  const bytes = Buffer.from("Opaque fixture archive");
+  const archive = {
+    name: "core",
+    package: corePackage,
+    version: release.version,
+    filename: "hadden-industries-markdown-quality-4.0.0.tgz",
+    ...archiveDigests(bytes),
+  };
+  const candidate = { ...release, archives: [archive], schemaVersion: 2 };
+  const manifest = Buffer.from(JSON.stringify(candidate));
+  const sha256 = hash(manifest);
+  const manifestPath = join(root, "release-manifest.json");
+  const path = join(root, archive.filename);
+  writeFileSync(manifestPath, manifest);
+  writeFileSync(path, bytes);
+  const review = {
+    channel: "pilot",
+    operationId: "fixture-one-core",
+    reviewSha256: hash("approved fixture decision"),
+  };
+  const context = {
+    head: "b".repeat(40),
+    phase: "core-only",
+    publicationRun: "12",
+    publicationAttempt: "1",
+    decision: review,
+  };
+  const approved = planPublicationOrigins({
+    release: candidate,
+    manifestSha: sha256,
+    candidateRun: "1",
+    context,
+  });
+  const origin = approved.records[0];
+  let requests = 0;
+  const stage = {
+    archive,
+    path,
+    origin,
+    channel: "pilot",
+    decision: review,
+    journalDirectory: join(root, "journal"),
+    command(args) {
+      assert.deepEqual(args.slice(0, 3), ["stage", "publish", path]);
+      assert.ok(args.includes("--tag=pilot"));
+      requests++;
+      return JSON.stringify({
+        [corePackage]: {
+          name: corePackage,
+          version: candidate.version,
+          integrity: archive.integrity,
+          stageId: "fixture-stage",
+        },
+      });
+    },
+  };
+  const staged = stageReleaseArchive(stage);
+  assert.equal(staged.stageId, "fixture-stage");
+  const observed = [];
+  assert.equal(
+    checkStagedTarball(
+      [manifestPath, sha256, "core", staged.stageId, "pilot", path],
+      { report: (value) => observed.push(value) },
+    ),
+    0,
+  );
+  assert.deepEqual(observed[0].observed, archiveDigests(bytes));
+  assert.throws(() => stageReleaseArchive(stage), { code: "EEXIST" });
+  assert.equal(requests, 1);
+
+  const uncertain = {
+    ...stage,
+    journalDirectory: join(root, "ambiguous"),
+    command() {
+      throw new Error("fixture provider timeout");
+    },
+  };
+  assert.throws(
+    () => stageReleaseArchive(uncertain),
+    /fixture provider timeout/u,
+  );
+  const journal = readFileSync(
+    join(uncertain.journalDirectory, "core.jsonl"),
+    "utf8",
+  )
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  assert.deepEqual(
+    journal.map(({ state }) => state),
+    ["attempted", "outcome-unknown"],
+  );
+  const originsBytes = Buffer.from(JSON.stringify(approved));
+  const previous = {
+    manifestBytes: manifest,
+    originsBytes,
+    run: {
+      id: 12,
+      run_attempt: 1,
+      repository: { full_name: repository },
+      path: ".github/workflows/publish.yml",
+      event: "workflow_dispatch",
+      head_branch: "main",
+      head_sha: context.head,
+      status: "completed",
+      conclusion: "failure",
+    },
+    jobs: {
+      total_count: 1,
+      jobs: [
+        {
+          name: "stage",
+          run_id: 12,
+          run_attempt: 1,
+          head_sha: context.head,
+          status: "completed",
+          steps: [
+            {
+              name: "Stage core-only archive under reviewed channel",
+              status: "completed",
+              conclusion: "failure",
+            },
+          ],
+        },
+      ],
+    },
+  };
+  const recovered = planPublicationOrigins({
+    release: candidate,
+    manifestSha: sha256,
+    candidateRun: "1",
+    previous,
+    context: {
+      ...context,
+      publicationRun: "13",
+      recoveryRun: "12",
+      recoveryAttempt: "1",
+      recoveryOriginsSha: hash(originsBytes),
+    },
+  });
+  assert.deepEqual(recovered.records, [{ ...origin, state: "retained" }]);
+});

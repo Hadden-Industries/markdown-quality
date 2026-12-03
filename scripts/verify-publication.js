@@ -1,10 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import {
-  corePackage,
-  releaseMemberNames,
-  releaseMembers,
-  repository,
-} from "./release-identity.js";
+import { corePackage, repository } from "./release-identity.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
@@ -17,7 +12,11 @@ import {
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { planPublicationOrigins } from "./publication-origins.js";
-import { releaseVersion } from "./release-coordinates.js";
+import {
+  releaseContract,
+  releaseVersion,
+  verifyReleaseManifestMembership,
+} from "./release-coordinates.js";
 import {
   releaseQualificationWorkflow,
   verifyReleaseQualificationJobs,
@@ -119,6 +118,9 @@ export function verifyPublication({
   assert.equal(metadata.license, "AGPL-3.0-only");
   assert.equal(metadata.publishConfig.access, "public");
   assert.equal(release.version, metadata.version);
+  const contract = releaseContract(metadata.version);
+  if (contract.kind === "core-only")
+    verifyReleaseManifestMembership(release, metadata.version);
   assert.equal(release.source.head, artifactSource);
   assert.equal(release.source.clean, true);
   assert.equal(
@@ -133,23 +135,28 @@ export function verifyPublication({
     digest(bytes(join(root, "LICENSE"), 1_048_576)),
     "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef",
   );
-  assert.deepEqual(
-    release.native,
-    json(join(root, "assets/tool-manifest.json")),
+  const toolManifest = bytes(
+    join(root, "assets/tool-manifest.json"),
+    1_048_576,
   );
+  assert.deepEqual(
+    contract.kind === "core-only" ? release.wasm : release.native,
+    JSON.parse(toolManifest),
+  );
+  if (contract.kind === "core-only")
+    assert.equal(release.toolManifestSha256, digest(toolManifest));
   assert.equal(release.build.lifecycleScripts, "disabled");
   assert.equal(release.sbom.filename, "source-sbom.cdx.json");
   assert.equal(
     release.sbom.sha256,
     digest(bytes(join(directory, release.sbom.filename), 4_194_304)),
   );
-  assert.equal(release.archives.length, releaseMemberNames.length);
   assert.deepEqual(
     release.archives.map((archive) => archive.name),
-    releaseMemberNames,
+    Object.keys(contract.members),
   );
   for (const archive of release.archives) {
-    const packageName = releaseMembers[archive.name];
+    const packageName = contract.members[archive.name];
     const filename =
       packageName.slice(1).replace("/", "-") + `-${release.version}.tgz`;
     assert.equal(archive.package, packageName);

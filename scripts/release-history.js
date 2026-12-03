@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Retain native writer observations and original target qualification under owner-signed history refs. */
-import { releasePackages, repository } from "./release-identity.js";
+import { repository } from "./release-identity.js";
+import { releaseContract } from "./release-coordinates.js";
 import assert from "node:assert/strict";
 import {
   decodeHistoryCheckpoint,
@@ -350,7 +351,7 @@ function verifyTargetQualification(target) {
   );
   assert.ok(Array.isArray(archive.assets) && archive.assets.length > 0);
   const locks =
-    qualified.schemaVersion === 2
+    qualified.schemaVersion !== 1
       ? qualified.candidate.matrix.os.flatMap((platform) =>
           ["root", "isolated"].map(
             (layout) =>
@@ -1921,7 +1922,9 @@ function verifyRetirementResumption(operation, approved, authenticated) {
   );
   assert.deepEqual(approved.guards, operation.guards);
   const ancestors = recoveryLineage(operation, authenticated);
-  for (const name of releasePackages) {
+  for (const name of Object.values(
+    releaseContract(operation.version).members,
+  )) {
     const requests = ancestors.flatMap((parent) =>
       parent.effects
         .filter(

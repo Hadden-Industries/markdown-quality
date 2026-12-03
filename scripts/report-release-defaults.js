@@ -2,7 +2,8 @@
 /** Always-run read-only observations after public qualification, including a failed direct-latest matrix. */
 import { appendFileSync, writeFileSync } from "node:fs";
 import { native } from "./commands.js";
-import { releasePackages, repository } from "./release-identity.js";
+import { repository } from "./release-identity.js";
+import { releaseContract } from "./release-coordinates.js";
 import { readPackageTags } from "./release-labels.js";
 
 const report = {
@@ -12,8 +13,12 @@ const report = {
   observedAt: new Date().toISOString(),
   npm: {},
 };
+const version = process.env.QUALIFIED_RELEASE_VERSION;
+const packages = version ? Object.values(releaseContract(version).members) : [];
+if (version) report.subjectVersion = version;
+else report.npmObservation = "unavailable until the source family is admitted";
 const deadline = performance.now() + 120000;
-for (const name of releasePackages) {
+for (const name of packages) {
   try {
     report.npm[name] = readPackageTags(name, {
       deadline,

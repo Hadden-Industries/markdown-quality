@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Owner-reviewed family operations and their exact preimages; no provider effects here. */
-import { repository } from "./release-identity.js";
+import { corePackage, repository } from "./release-identity.js";
 import assert from "node:assert/strict";
 import {
-  releasePackages,
+  releaseContract,
   releaseVersion,
   releaseSemver,
 } from "./release-coordinates.js";
@@ -21,7 +21,10 @@ export function readReleaseOperation(
     REVIEW_SHA: env.OPERATION_SHA,
   });
   const operation = JSON.parse(bytes);
-  assert.equal(operation.schemaVersion, 1);
+  const contract = releaseContract(qualified.version);
+  const releasePackages = Object.values(contract.members);
+  assert.equal(operation.schemaVersion, contract.kind === "core-only" ? 2 : 1);
+  if (contract.kind === "core-only") assert.equal(qualified.schemaVersion, 3);
   assert.equal(operation.repository, repository);
   assert.equal(operation.owner, "maksymshostak");
   assert.match(operation.controller, /^[a-f0-9]{40}$/u);
@@ -134,7 +137,8 @@ export function readReleaseOperation(
     assert.equal(operation.scope.github, true);
   }
   if (operation.operation === "align") {
-    assert.equal(operation.priors[releasePackages[2]], qualified.version);
+    assert.equal(contract.kind, "native", "Companion alignment is historical");
+    assert.equal(operation.priors[corePackage], qualified.version);
     assert.equal(
       operation.priorGithubLatest,
       operation.releaseId,
@@ -142,7 +146,7 @@ export function readReleaseOperation(
     );
     assert.equal(operation.priorPrerelease, false);
     assert.equal(operation.scope.github, false);
-    assert.ok(!operation.scope.npm.includes(releasePackages[2]));
+    assert.ok(!operation.scope.npm.includes(corePackage));
   }
   if (operation.operation === "restore") {
     assert.deepEqual(
@@ -268,6 +272,9 @@ function requireApprovedDeletion(operation, name) {
  * an approved no-op, so the whole family is explicitly accounted for.
  */
 function verifyPilotRetirement(operation, qualified) {
+  const releasePackages = Object.values(
+    releaseContract(qualified.version).members,
+  );
   releaseVersion(qualified.version, { stable: true });
   assert.equal(operation.label, "pilot", "Retirement removes pilot aliases");
   assert.equal(operation.scope.github, false, "Retirement is npm-only");

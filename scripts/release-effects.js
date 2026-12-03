@@ -5,9 +5,16 @@ import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { hash, releaseBytes } from "./release-bytes.js";
 import { releasePackages, repository } from "./release-identity.js";
+import { releaseContract } from "./release-coordinates.js";
+
+const journalMembers = ({ version }) =>
+  version === undefined
+    ? releasePackages
+    : Object.values(releaseContract(version).members);
 
 /** Context is frozen before startup; append and flush intent before entering native provider code. */
 export function createEffectJournal(directory, context) {
+  const packages = journalMembers(context);
   assert.equal(context.repository, repository);
   for (const name of ["controller", "source"])
     assert.match(context[name], /^[a-f0-9]{40}$/u);
@@ -47,7 +54,10 @@ export function createEffectJournal(directory, context) {
     write(effect, request, { diagnose } = {}) {
       assert.ok(["npm", "github"].includes(effect.provider));
       if (effect.provider === "npm")
-        assert.ok(releasePackages.includes(effect.subject));
+        assert.ok(
+          packages.includes(effect.subject),
+          "Effect subject is outside the release family",
+        );
       assert.ok(
         Object.hasOwn(effect, "prior") &&
           Object.hasOwn(effect, "target") &&
@@ -74,7 +84,11 @@ export function createEffectJournal(directory, context) {
         return result;
       } catch (error) {
         const diagnostic = diagnose?.(error);
-        if (diagnostic) verifyRequestDiagnostic(diagnostic);
+        if (diagnostic)
+          verifyRequestDiagnostic(
+            diagnostic,
+            effect.provider === "npm" ? effect.subject : undefined,
+          );
         append({
           state: "outcome-unknown",
           sequence,
@@ -111,6 +125,7 @@ export function createEffectJournal(directory, context) {
 
 /** Authenticate exact original bytes; a provider value alone is never an operation receipt. */
 export function verifyEffectJournal(bytes, context) {
+  const packages = journalMembers(context);
   assert.ok(bytes.length > 0 && bytes.length <= 16 * 1024 * 1024);
   assert.equal(bytes.at(-1), 10, "Incomplete effect journal");
   const lines = bytes.toString("utf8").slice(0, -1).split("\n");
@@ -127,7 +142,10 @@ export function verifyEffectJournal(bytes, context) {
       assert.equal(record.schemaVersion, 2);
       assert.ok(["npm", "github"].includes(record.provider));
       if (record.provider === "npm")
-        assert.ok(releasePackages.includes(record.subject));
+        assert.ok(
+          packages.includes(record.subject),
+          "Effect subject is outside the release family",
+        );
       assert.ok(
         record.operation &&
           record.step &&
@@ -147,7 +165,11 @@ export function verifyEffectJournal(bytes, context) {
       assert.equal(record.intentSha256, intents.get(record.sequence).sha256);
       if (record.diagnostic !== undefined) {
         assert.equal(record.state, "outcome-unknown");
-        verifyRequestDiagnostic(record.diagnostic);
+        const intent = intents.get(record.sequence).record;
+        verifyRequestDiagnostic(
+          record.diagnostic,
+          intent.provider === "npm" ? intent.subject : undefined,
+        );
       }
       outcomes.set(record.sequence, record);
     }
@@ -163,7 +185,7 @@ export function verifyEffectJournal(bytes, context) {
 }
 
 /** A retained native diagnostic may also bind an exact, one-shot pilot DELETE. */
-export function verifyRequestDiagnostic(diagnostic) {
+export function verifyRequestDiagnostic(diagnostic, subject) {
   assert.deepEqual(Object.keys(diagnostic).sort(), [
     "exitStatus",
     "npmErrorCode",
@@ -188,7 +210,7 @@ export function verifyRequestDiagnostic(diagnostic) {
     assert.equal(diagnostic.refusal.method, "DELETE");
     assert.equal(diagnostic.refusal.status, 401);
     assert.ok(
-      releasePackages.some(
+      (subject === undefined ? releasePackages : [subject]).some(
         (name) => diagnostic.refusal.endpoint === pilotTagDeleteEndpoint(name),
       ),
     );

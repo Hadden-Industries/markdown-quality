@@ -15,17 +15,18 @@ on:
         required: true
         type: string
       review-json:
-        description: Exact schema-2 owner review JSON; pilot is the default channel
+        description: Exact versioned owner review JSON; pilot is the default channel
         required: true
         type: string
       phase:
-        description: Stage native packages first; core requires completed owner approvals and an explicit continuation
+        description: core-only for v4; natives or an explicit core continuation for the historical family
         required: true
-        default: natives
+        default: core-only
         type: choice
         options:
           - natives
           - core
+          - core-only
       recovery-run:
         description: Optional completed publication run to reconcile without republishing
         required: false
@@ -88,7 +89,7 @@ jobs:
         run: |
           [[ "$CANDIDATE_RUN" =~ ^[1-9][0-9]{0,15}$ ]]
           [[ "$MANIFEST_SHA" =~ ^[a-f0-9]{64}$ ]]
-          [[ "$STAGING_PHASE" == natives || "$STAGING_PHASE" == core ]]
+          [[ "$STAGING_PHASE" == natives || "$STAGING_PHASE" == core || "$STAGING_PHASE" == core-only ]]
           if [[ "$STAGING_PHASE" == core ]]; then
             [[ -n "$RECOVERY_RUN" && -n "$RECOVERY_ORIGINS_SHA" ]]
           fi
@@ -96,6 +97,9 @@ jobs:
             [[ "$RECOVERY_RUN" =~ ^[1-9][0-9]{0,15}$ ]]
             [[ "$RECOVERY_ATTEMPT" =~ ^[1-9][0-9]{0,15}$ ]]
             [[ -z "$RECOVERY_ORIGINS_SHA" || "$RECOVERY_ORIGINS_SHA" =~ ^[a-f0-9]{64}$ ]]
+            if [[ "$STAGING_PHASE" == core-only ]]; then
+              [[ "$RECOVERY_ORIGINS_SHA" =~ ^[a-f0-9]{64}$ ]]
+            fi
           else
             [[ -z "$RECOVERY_ATTEMPT" && -z "$RECOVERY_ORIGINS_SHA" ]]
           fi
@@ -318,7 +322,7 @@ jobs:
       - name: Revalidate exact admitted origin-map context
         run: node scripts/prepare-publication-environment.js --environment frozen-release
       - name: Stage Windows package under reviewed channel
-        if: steps.staging_history.outputs.admitted == 'true' && env.STAGE_WIN32_X64 == 'true'
+        if: steps.staging_history.outputs.admitted == 'true' && env.RELEASE_FAMILY != 'core-only' && env.STAGE_WIN32_X64 == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -327,7 +331,7 @@ jobs:
           node scripts/wait-registry-integrity.js --absent @hadden-industries/markdown-quality-win32-x64 "$RELEASE_VERSION"
           node scripts/stage-release-package.js win32-x64 frozen-release staging-journal
       - name: Stage Linux package under reviewed channel
-        if: steps.staging_history.outputs.admitted == 'true' && env.STAGE_LINUX_X64 == 'true'
+        if: steps.staging_history.outputs.admitted == 'true' && env.RELEASE_FAMILY != 'core-only' && env.STAGE_LINUX_X64 == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -336,10 +340,19 @@ jobs:
           node scripts/wait-registry-integrity.js --absent @hadden-industries/markdown-quality-linux-x64 "$RELEASE_VERSION"
           node scripts/stage-release-package.js linux-x64 frozen-release staging-journal
       - name: Verify both native archives before core staging
-        if: steps.staging_history.outputs.admitted == 'true' && env.STAGE_CORE == 'true'
+        if: steps.staging_history.outputs.admitted == 'true' && env.RELEASE_FAMILY != 'core-only' && env.STAGE_CORE == 'true'
         run: node scripts/qualify-public-registry.mjs --manifest frozen-release/release-manifest.json --provenance --publication-origins frozen-release/publication-origins.json --publication-source "$GITHUB_SHA" --publication-run "$GITHUB_RUN_ID" --publication-attempt "$GITHUB_RUN_ATTEMPT" --recovery-run "$RECOVERY_RUN" --recovery-attempt "$RECOVERY_ATTEMPT" --recovery-origins-sha256 "$RECOVERY_ORIGINS_SHA" --native-only native-before-core.json
       - name: Stage coherent core under reviewed channel
-        if: steps.staging_history.outputs.admitted == 'true' && env.STAGE_CORE == 'true'
+        if: steps.staging_history.outputs.admitted == 'true' && env.RELEASE_FAMILY != 'core-only' && env.STAGE_CORE == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" > provider/current-ref.json
+          node scripts/prepare-publication-environment.js --current-ref provider/current-ref.json
+          node scripts/wait-registry-integrity.js --absent @hadden-industries/markdown-quality "$RELEASE_VERSION"
+          node scripts/stage-release-package.js core frozen-release staging-journal
+      - name: Stage core-only archive under reviewed channel
+        if: steps.staging_history.outputs.admitted == 'true' && env.RELEASE_FAMILY == 'core-only' && env.STAGE_CORE == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

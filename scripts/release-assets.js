@@ -29,6 +29,7 @@ import {
   verifyReleaseQualificationJob,
   verifyPromotion,
   releaseCommit,
+  inactiveQualificationJobs,
 } from "./release-qualification.js";
 import { registryJobNames, registryWorkflow } from "./release-qualification.js";
 import {
@@ -168,6 +169,7 @@ export function verifyQualification(qualified) {
             qualified.candidate.matrix,
             qualified.candidate.runtimePolicy,
             qualified.candidate.qualificationMode,
+            qualified.version,
           )
         : qualified.candidate.matrix
           ? candidateJobNames(
@@ -205,6 +207,14 @@ export function verifyQualification(qualified) {
       !current && kind === "candidate" ? "push" : "workflow_dispatch",
     );
     assert.equal(new Set(expected.jobs).size, expected.jobs.length);
+    if (kind === "candidate" && wasm)
+      assert.deepEqual(
+        expected.skippedJobs ?? [],
+        inactiveQualificationJobs(
+          expected.qualificationMode,
+          qualified.version,
+        ),
+      );
     for (const job of requiredJobs) assert.ok(expected.jobs.includes(job));
     const permitted = [
       ...requiredJobs,
@@ -304,18 +314,23 @@ export function verifyProvider(provider, expected) {
   assert.equal(run.head_branch, "main");
   assert.equal(run.status, "completed");
   assert.equal(jobs.total_count, jobs.jobs.length);
-  if (staging) assertPublicationRequestsCompleted(run, jobs);
+  if (staging)
+    assertPublicationRequestsCompleted(run, jobs, expected.skippedJobs);
   else assert.equal(run.conclusion, "success");
   for (const name of expected.jobs) {
     const matches = jobs.jobs.filter((j) => j.name === name);
     assert.equal(matches.length, 1, "Missing or duplicate required job");
     if (expected.workflow === releaseQualificationWorkflow) {
-      if (expected.qualificationMode === "reused" && name === "fresh") {
+      if (
+        (expected.qualificationMode === "reused" && name === "fresh") ||
+        expected.skippedJobs?.includes(name)
+      ) {
         assert.equal(matches[0].status, "completed");
         assert.equal(matches[0].conclusion, "skipped");
         assert.equal(matches[0].head_sha, run.head_sha);
         assert.equal(String(matches[0].run_id), expected.run);
         assert.equal(String(matches[0].run_attempt), expected.attempt);
+        assert.ok(!matches[0].steps?.length);
         continue;
       }
       verifyReleaseQualificationJob(run, matches[0]);
