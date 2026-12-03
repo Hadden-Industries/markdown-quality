@@ -52,6 +52,14 @@
           "byteLength": "35"
         }
       ]
+    },
+    {
+      "paths": [
+        "dist/json-qualification-v4.advance/**"
+      ],
+      "owner": "Qualification cache producer",
+      "reason": "Keep the previous rotation scratch as original evidence outside the active cache being qualified.",
+      "excludeUntrackedSources": true
     }
   ],
   "nativeSources": [

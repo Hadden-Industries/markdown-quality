@@ -9,7 +9,6 @@ import {
   readdirSync,
   realpathSync,
   renameSync,
-  rmdirSync,
   writeFileSync,
   readFileSync,
   rmSync,
@@ -299,18 +298,19 @@ function previousPack(directory) {
   return { inventory, graph, preimage: capturePack(directory) };
 }
 
+function cacheOperation(output, mode, record) {
+  return native(
+    repositoryPython(root),
+    ["-I", "-B", join(root, "scripts/qualification-cache.py"), mode, output],
+    record ? { input: JSON.stringify(record) } : {},
+  );
+}
+
 /** The lease owner alone moves complete generations or recovers an interrupted rotation. */
 function advanceQualificationCache(output, generation, proposed, sourceSbom) {
   const python = repositoryPython(root);
   const workspace = dirname(generation);
-  const run = (mode, record) =>
-    native(
-      python,
-      ["-I", "-B", join(root, "scripts/qualification-cache.py"), mode, output],
-      {
-        ...(record ? { input: JSON.stringify(record) } : {}),
-      },
-    );
+  const run = (mode, record) => cacheOperation(output, mode, record);
   run("recover");
   const legacy = `${output}.advance`;
   if (
@@ -433,7 +433,7 @@ export function packRelease(
   const stage = mkdtempSync(
     join(realpathSync(tmpdir()), "markdown-quality-pack-"),
   );
-  let generation;
+  let generation, rotationState;
   try {
     const core = join(stage, "core");
     const { sourceIdentity, metadata: stagedMetadata } = stageCore(root, core);
@@ -444,13 +444,20 @@ export function packRelease(
     )
       throw new Error("A core-only release requires a clean source revision");
     // A sibling generation can be published by one rename on the target volume.
-    const workspace = advanceCache ? join(parent, "node_modules") : parent;
-    if (advanceCache) {
+    const cacheWorkspace = join(parent, "node_modules");
+    const pending = join(cacheWorkspace, `${basename(output)}.advance-v2`);
+    const coordinated =
+      advanceCache ||
+      emptyDestination(output) ||
+      lstatSync(pending, { throwIfNoEntry: false });
+    const workspace = coordinated ? cacheWorkspace : parent;
+    if (coordinated) {
       mkdirSync(workspace, { recursive: true });
       if (realpathSync(workspace) !== workspace)
         throw new Error(
           "Qualification cache requires a real staging namespace",
         );
+      rotationState = pending;
     }
     generation = mkdtempSync(join(workspace, ".markdown-quality-release-"));
     const response = JSON.parse(
@@ -566,15 +573,18 @@ export function packRelease(
     );
     if (advanceCache)
       return advanceQualificationCache(output, generation, inventory, sbom);
-    // Historically callers could reserve an ordinary empty destination. An
-    // exact rmdir cannot remove files added by a competing process.
-    if (emptyDestination(output)) {
-      try {
-        rmdirSync(output);
-      } catch (error) {
-        if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes(error.code))
-          throw error;
-      }
+    if (coordinated) {
+      cacheOperation(output, "recover");
+      if (
+        lstatSync(output, { throwIfNoEntry: false }) &&
+        !emptyDestination(output)
+      )
+        return reopenPack(output, inventory, sbom);
+      cacheOperation(output, "publish", {
+        generation: basename(generation),
+        proposed: capturePack(generation),
+      });
+      return inventory;
     }
     if (!lstatSync(output, { throwIfNoEntry: false })) {
       try {
@@ -592,6 +602,8 @@ export function packRelease(
     if (
       generation &&
       lstatSync(generation, { throwIfNoEntry: false }) &&
+      (!rotationState ||
+        !lstatSync(rotationState, { throwIfNoEntry: false })) &&
       realpathSync(generation) === generation
     )
       rmSync(generation, { recursive: true, force: true });

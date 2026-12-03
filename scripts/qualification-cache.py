@@ -17,9 +17,9 @@ def real_directory(path):
             and path.resolve() == path)
 
 
-def file_hash(path, maximum):
+def file_hash(path, maximum, links=1):
     before = path.lstat()
-    if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_size > maximum:
+    if not stat.S_ISREG(before.st_mode) or before.st_nlink != links or before.st_size > maximum:
         raise ValueError(f"Expected a bounded original file: {path.name}")
     with path.open("rb") as stream:
         opened = os.fstat(stream.fileno())
@@ -114,6 +114,74 @@ def exists(path):
     return os.path.lexists(path)
 
 
+def identity(path):
+    info = path.lstat()
+    return [str(info.st_dev), str(info.st_ino)]
+
+
+def write_intent(record, workspace, state):
+    prepared = Path(tempfile.mkdtemp(prefix="rotation-", dir=workspace))
+    with (prepared / "intent.json").open("x", encoding="utf-8", newline="\n") as writer:
+        json.dump(record, writer, indent=2)
+        writer.write("\n")
+        writer.flush()
+        os.fsync(writer.fileno())
+    prepared.rename(state)
+
+
+def finish_reserved(record, output, workspace):
+    if (record.keys() != {"schemaVersion", "output", "generation", "proposed", "destination", "members"}
+            or record["output"] != output.name
+            or not re.fullmatch(r"\.markdown-quality-release-[A-Za-z0-9_-]+", record["generation"])):
+        raise ValueError("Unowned reserved qualification cache intent")
+    generation = workspace / record["generation"]
+    proposed = member_map(record["proposed"])
+    members = record["members"]
+
+    def destination():
+        if not real_directory(output) or identity(output) != record["destination"]:
+            raise ValueError("Reserved qualification directory identity changed")
+
+    destination()
+    if (members.keys() != proposed.keys() or
+            not {path.name for path in output.iterdir()} <= proposed.keys() or
+            (exists(generation) and (not real_directory(generation)
+                or not {path.name for path in generation.iterdir()} <= proposed.keys()))):
+        raise ValueError("Unexpected reserved qualification cache files")
+
+    def inspect(name):
+        source, target = generation / name, output / name
+        source_exists, target_exists = exists(source), exists(target)
+        if not source_exists and not target_exists:
+            raise ValueError(f"Missing reserved qualification cache member: {name}")
+        links = int(source_exists) + int(target_exists)
+        for path, present in [(source, source_exists), (target, target_exists)]:
+            if present and (identity(path) != members[name] or file_hash(path, 20_000_000, links) != proposed[name]):
+                raise ValueError(f"Unowned reserved qualification cache member: {name}")
+        return source, target, source_exists, target_exists
+
+    # Validate all existing files before making any change. An observed unknown
+    # file blocks delivery without replacing or removing any destination member.
+    for name in proposed:
+        inspect(name)
+    order = sorted(name for name in proposed if name != "release-manifest.json") + ["release-manifest.json"]
+    for name in order:
+        destination()
+        source, target, source_exists, target_exists = inspect(name)
+        if not source_exists:
+            continue
+        if not target_exists:
+            if os.name == "nt":
+                source.rename(target)  # Windows refuses to replace an occupied target.
+                continue
+            os.link(source, target)   # POSIX rename can replace a file; link is exclusive.
+        source.unlink()
+    destination()
+    names_and_hashes(output, proposed)
+    if exists(generation):
+        generation.rmdir()
+
+
 def recover(output, workspace, state):
     if not exists(state):
         return
@@ -124,25 +192,31 @@ def recover(output, workspace, state):
     body = intent.read_bytes() if real_directory(state) and intent.is_file() and not intent.is_symlink() and intent.stat().st_size <= 16_384 else None
     if body is None:
         raise ValueError("Missing qualification cache rotation intent")
-    before, after, generation = bound_intent(json.loads(body), output, workspace)
-    if not exists(output):
-        names_and_hashes(original, before)
-        original.rename(output)
-    if not real_directory(output):
-        raise ValueError("Unowned active qualification cache")
-    current = file_hash(output / "release-manifest.json", 20_000_000)
-    if current == after["release-manifest.json"]:
-        names_and_hashes(output, after)
-        if exists(generation):
-            raise ValueError("Published qualification cache has an unexpected second proposal")
+    record = json.loads(body)
+    if record.get("schemaVersion") == 2:
         if exists(original):
-            remove_verified_generation(original, before)
+            raise ValueError("Unexpected parked files in a reserved cache delivery")
+        finish_reserved(record, output, workspace)
     else:
-        names_and_hashes(output, before)
-        if exists(original):
-            raise ValueError("Unpublished qualification cache has an unexpected second original")
-        if exists(generation):
-            remove_verified_generation(generation, after)
+        before, after, generation = bound_intent(record, output, workspace)
+        if not exists(output):
+            names_and_hashes(original, before)
+            original.rename(output)
+        if not real_directory(output):
+            raise ValueError("Unowned active qualification cache")
+        current = file_hash(output / "release-manifest.json", 20_000_000)
+        if current == after["release-manifest.json"]:
+            names_and_hashes(output, after)
+            if exists(generation):
+                raise ValueError("Published qualification cache has an unexpected second proposal")
+            if exists(original):
+                remove_verified_generation(original, before)
+        else:
+            names_and_hashes(output, before)
+            if exists(original):
+                raise ValueError("Unpublished qualification cache has an unexpected second original")
+            if exists(generation):
+                remove_verified_generation(generation, after)
     # Rename the entry away before removing its sole marker. An interruption
     # cannot expose an empty canonical rotation directory for the next writer.
     settled_root = Path(tempfile.mkdtemp(prefix="settled-", dir=workspace))
@@ -172,30 +246,23 @@ def run(mode, target):
                 raise ValueError("Invalid qualification cache publication")
             generation = workspace / record["generation"]
             names_and_hashes(generation, member_map(record["proposed"]))
-            reserved_empty = exists(output)
-            if reserved_empty:
+            if exists(output):
                 if not real_directory(output) or any(output.iterdir()):
                     raise ValueError("Qualification cache publication lost its vacant destination")
-                output.rmdir()
-            try:
+                write_intent({**record, "schemaVersion": 2, "output": output.name,
+                              "destination": identity(output),
+                              "members": {name: identity(generation / name) for name in record["proposed"]}},
+                             workspace, state)
+                recover(output, workspace, state)
+            else:
                 generation.rename(output)
-            except OSError:
-                if reserved_empty and not exists(output):
-                    output.mkdir()
-                raise
             return
         if mode != "rotate":
             raise ValueError("Unknown qualification cache operation")
         before, after, generation = bound_intent(record, output, workspace)
         names_and_hashes(output, before)
         names_and_hashes(generation, after)
-        prepared = Path(tempfile.mkdtemp(prefix="rotation-", dir=workspace))
-        with (prepared / "intent.json").open("x", encoding="utf-8", newline="\n") as writer:
-            json.dump(record, writer, indent=2)
-            writer.write("\n")
-            writer.flush()
-            os.fsync(writer.fileno())
-        prepared.rename(state)
+        write_intent(record, workspace, state)
         output.rename(state / "original")
         generation.rename(output)
         recover(output, workspace, state)
