@@ -48,6 +48,7 @@ def pause(target):
     target = pathlib.Path(target)
     before_manifest = phase.removeprefix('before-manifest:')
     if ((phase in ('intent', 'unavailable') and target.name.endswith('.advance-v2')) or
+            (phase == 'before-settlement' and target.name == 'rotation') or
             (phase == 'claimed' and target.name == 'proposal') or
             (phase == 'progress' and target.name == 'progress.json') or
             (phase == 'parked' and target.parent.name == 'original' and target.name == 'release-manifest.json') or
@@ -59,6 +60,9 @@ def pause(target):
         while not pathlib.Path(signal + '.resume').exists():
             time.sleep(0.1)
 def rename(self, target):
+    if phase == 'before-settlement':
+        pause(target)
+        return original_rename(self, target)
     result = original_rename(self, target)
     pause(target)
     return result
@@ -78,7 +82,8 @@ pathlib.Path.rename = rename
 pathlib.Path.replace = replace
 pathlib.Path.open = open_file
 os.link = link
-module['run']('publish' if phase in ('reserved', 'staged') else 'rotate', output)
+mode = 'publish' if phase in ('reserved', 'staged') else 'recover' if phase == 'before-settlement' else 'rotate'
+module['run'](mode, output)
 `;
 
 async function interruptCache(python, output, phase, record, paused) {
@@ -325,6 +330,14 @@ test(
           },
         );
         if (phase === "unavailable") {
+          unlinkSync(join(dirname(output), marker));
+          await interruptCache(python, output, "before-settlement", {}, () => {
+            // A second interruption must leave a complete retryable active intent.
+            assert.ok(
+              existsSync(join(workspace, "cache.advance-v2", "original")),
+            );
+            assert.deepEqual(fingerprints(output), before);
+          });
           runCache(python, "recover", output);
           assert.deepEqual(fingerprints(output), before);
         } else {
@@ -549,6 +562,66 @@ test(
         inheritedMembers(output);
       },
     );
+
+    await t.test(
+      "a superseded detached proposal with a missing old archive leaves the active generation usable",
+      () => {
+        const output = join(scratch, "obsolete-proposal", "cache");
+        const workspace = join(dirname(output), "node_modules");
+        const pending = join(workspace, "delivery-obsolete");
+        mkdirSync(pending, { recursive: true });
+        cpSync(proposed, output, { recursive: true });
+        cpSync(previous, join(pending, "proposal"), { recursive: true });
+        mkdirSync(join(pending, "original"));
+        const ids = JSON.parse(
+          native(python, [
+            "-I",
+            "-B",
+            "-c",
+            `import json, pathlib, sys
+a, old = map(pathlib.Path, sys.argv[1:])
+def identity(p):
+    record = p.lstat()
+    return [str(record.st_dev), str(record.st_ino)]
+print(json.dumps({'root': identity(a), 'prior': {p.name: identity(p) for p in old.iterdir()}}))`,
+            output,
+            previous,
+          ]),
+        );
+        // json-identity-contract: bytes; owner: detached cache fixture; reason: Bind the intent writer bytes to the separately retained progress record.
+        const raw = JSON.stringify({
+          schemaVersion: 3,
+          output: basename(output),
+          destination: ids.root,
+          token: "d".repeat(32),
+          previous: before,
+          previousMembers: ids.prior,
+          proposed: before,
+          history: `.markdown-quality-retained-obsolete/${"a".repeat(40)}.zip`,
+          historySha256: "b".repeat(64),
+        });
+        writeFileSync(join(pending, "intent.json"), raw);
+        writeFileSync(
+          join(pending, "progress.json"),
+          JSON.stringify({
+            intentSha256: digest(Buffer.from(raw)),
+            parked: false,
+            members: {},
+          }),
+        );
+        const reservation = identity(output);
+        const current = fingerprints(output);
+        assert.deepEqual(
+          packRelease(output, proposedMatrix, { advanceCache: true })
+            .qualificationMatrix,
+          proposedMatrix,
+        );
+        assert.deepEqual(identity(output), reservation);
+        assert.deepEqual(fingerprints(output), current);
+        assert.equal(readFileSync(join(pending, "intent.json"), "utf8"), raw);
+        assert.deepEqual(fingerprints(join(pending, "proposal")), before);
+      },
+    );
   },
 );
 
@@ -560,7 +633,7 @@ test(
       "Requires the canonical WASM producer originals",
   },
   async (t) => {
-    const { freezeFixture, git } = await import("./qualification-host.js");
+    const { freezeFixture, git } = await import("./git-fixture.js");
     const scratch = consumer(t);
     const python = repositoryPython(root);
     const fixture = join(scratch, "source");

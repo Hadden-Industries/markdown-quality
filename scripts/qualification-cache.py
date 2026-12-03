@@ -266,11 +266,14 @@ def delivery_members(record, output):
     old_ids = record["previousMembers"]
     if not isinstance(old_ids, dict) or old_ids.keys() != before.keys():
         raise ValueError("Incomplete prior qualification cache identities")
+    return before, after, old_ids
+
+
+def verify_delivery_history(record, output, before):
     if before:
         bound_history(output, record["history"], record["historySha256"])
     elif record["history"] is not None or record["historySha256"] is not None:
         raise ValueError("A vacant reservation has no prior cache archive")
-    return before, after, old_ids
 
 
 def delivery_progress(path, body, after):
@@ -315,6 +318,7 @@ def claim_proposal(record, proposal, workspace, after):
 
 def finish_delivery(record, body, output, workspace, state):
     before, after, old_ids = delivery_members(record, output)
+    verify_delivery_history(record, output, before)
     progress_path = state / "progress.json"
     progress = delivery_progress(progress_path, body, after)
     progress_next = state / f".progress-{record['token']}.json"
@@ -344,7 +348,6 @@ def finish_delivery(record, body, output, workspace, state):
             # Abort only if the original generation never started moving.
             names_and_hashes(original, {})
             names_and_hashes(output, before)
-            original.rmdir()
             return False
         names_and_hashes(proposal, after)
         for name in sorted(before, key=lambda member: member != manifest):
@@ -469,6 +472,14 @@ def recover_legacy_proposal(output, workspace, state):
                 or record.get("output") != output.name or record.get("destination") != identity(output)):
             continue
         before, after, old_ids = delivery_members(record, output)
+        # The reserved directory can survive many generations. Establish that
+        # this journal still owns the active members before opening stale files.
+        if {path.name for path in output.iterdir()} != before.keys():
+            continue
+        if any(identity(output / name) != old_ids[name] for name in before):
+            continue
+        names_and_hashes(output, before)
+        verify_delivery_history(record, output, before)
         expected = {"intent.json", "progress.json", "original", "proposal"}
         progress = delivery_progress(pending / "progress.json", body, after)
         if ({member.name for member in pending.iterdir()} != expected
@@ -476,13 +487,6 @@ def recover_legacy_proposal(output, workspace, state):
             raise ValueError("Unowned pending legacy qualification cache delivery")
         names_and_hashes(pending / "proposal", after)
         names_and_hashes(pending / "original", {})
-        # A previous invocation may already have advanced the active generation.
-        # Preserve its abandoned legacy proposal without guessing its intent.
-        if {path.name for path in output.iterdir()} != before.keys():
-            continue
-        if any(identity(output / name) != old_ids[name] for name in before):
-            continue
-        names_and_hashes(output, before)
         matches.append(pending)
     if len(matches) > 1:
         raise ValueError("Ambiguous pending legacy qualification cache deliveries")
@@ -563,6 +567,8 @@ def recover(output, workspace, state):
     settled_root = Path(tempfile.mkdtemp(prefix="settled-", dir=workspace))
     settled = settled_root / "rotation"
     state.rename(settled)
+    if not completed:
+        (settled / "original").rmdir()
     (settled / "intent.json").unlink()
     if record.get("schemaVersion") in (3, 4):
         (settled / "progress.json").unlink()
