@@ -1370,10 +1370,10 @@ index 0000000..5f34964
 +}
 diff --git a/postimages/src/snapper-tool.js b/postimages/src/snapper-tool.js
 new file mode 100644
-index 0000000..82cff66
+index 0000000..9ab2209
 --- /dev/null
 +++ b/postimages/src/snapper-tool.js
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,69 @@
 +// SPDX-License-Identifier: AGPL-3.0-only
 +import { readFileSync } from "node:fs";
 +import { isDeepStrictEqual } from "node:util";
@@ -1390,8 +1390,11 @@ index 0000000..82cff66
 +  ),
 +);
 +
++const unavailableSnapperVersion = "unavailable";
 +const isDeclaredVersion = (value) =>
-+  typeof value === "string" && value.trim().length > 0;
++  typeof value === "string" &&
++  value.trim().length > 0 &&
++  value.trim() !== unavailableSnapperVersion;
 +
 +/** An admission failure can report the surviving declaration without trusting it. */
 +export const provisionalSnapperVersion = isDeclaredVersion(
@@ -1400,7 +1403,7 @@ index 0000000..82cff66
 +  ? manifest.engine.version
 +  : isDeclaredVersion(manifest.snapperVersion)
 +    ? manifest.snapperVersion
-+    : undefined;
++    : unavailableSnapperVersion;
 +
 +/** Refuse conflicting display and engine versions before using package metadata. */
 +export function admitSnapperVersion() {

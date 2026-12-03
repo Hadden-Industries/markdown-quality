@@ -135,6 +135,41 @@ try {
   assertUnwritten("wrong-export-allowlist", wrongExport, "TOOL_IDENTITY");
   for (const [name, change] of [
     [
+      "unavailable-absent",
+      (m) => {
+        delete m.engine.version;
+        delete m.snapperVersion;
+      },
+    ],
+    [
+      "unavailable-empty",
+      (m) => {
+        m.engine.version = "";
+        m.snapperVersion = "";
+      },
+    ],
+    [
+      "unavailable-whitespace",
+      (m) => {
+        m.engine.version = " ";
+        m.snapperVersion = "";
+      },
+    ],
+    [
+      "unavailable-non-string",
+      (m) => {
+        m.engine.version = null;
+        m.snapperVersion = 11;
+      },
+    ],
+    [
+      "unavailable-label",
+      (m) => {
+        m.engine.version = "unavailable";
+        m.snapperVersion = "unavailable";
+      },
+    ],
+    [
       "wrong-top-level-version",
       (metadata) => {
         metadata.snapperVersion = "0.0.0";
@@ -172,7 +207,10 @@ try {
     change(metadata);
     writeFileSync(path, JSON.stringify(metadata) + "\n");
     const report = assertUnwritten(name, candidate, "TOOL_VERSION");
-    assert.equal(report.tools.snapper, version);
+    assert.equal(
+      report.tools.snapper,
+      name.startsWith("unavailable-") ? "unavailable" : version,
+    );
   }
   const wrongVersion = fixture("wrong-embedded-version");
   const versionPath = join(wrongVersion, "assets", "tool-manifest.json");
