@@ -19,14 +19,16 @@ const workflows = new Set([
   ".github/workflows/release-qualification.yml",
   ".github/workflows/release-registry.yml",
 ]);
-// Released pre-acknowledgement controllers with the retained producer roles
-// and artifact names understood by the historical reader.
+// Authenticated pre-acknowledgement controllers with the retained producer
+// roles and artifact names understood by the historical reader. The signed
+// v3.0.2 source qualified in run 43520981158 and was never published.
 const historical = new Map([
   [
     ".github/workflows/ci.yml",
     new Set([
       "a02388cfa590306a34a81908dbbf9e2c9af294f41951c695eec213605acc5867", // v2.0.0, v3.0.0
       "fe16d7141117f1d4dd2de49b315c175f7ee35492323bf217f5e28459e6928229", // v3.0.1
+      "84b068108f07db64eecb933388c5b64b98df9f0b14341dc8dfbcdb7d3cb07cfc", // v3.0.2
       "c5a500c518123f52f8a55cc3ced170b41920b671af782643fae999e8c214d37c", // v3.0.3
       "87b2aa07a1f2ada15ae3fa73c2a99ef3e385920e6e3efffe40796f35ed89a202", // v3.0.4
     ]),
@@ -36,6 +38,7 @@ const historical = new Map([
     new Set([
       "b63cef9696eff91686bc0210a3e956447538732faaec2f5d00fd65f2f99d7c48", // v2.0.0, v3.0.0
       "8e4bcc7376a56b45929954094c15038d3e3a6b97706150e3ae6f1f510c90b302", // v3.0.1
+      "2600088399994b3343103bcc115427868ef16ef1b3c1d08df6f744e76fc0c538", // v3.0.2
       "c8d3cca45431afa3862c03c48b3da040ca4bfd2ea9618e8749e361b31d6706c3", // v3.0.3, v3.0.4
     ]),
   ],
@@ -43,7 +46,9 @@ const historical = new Map([
     ".github/workflows/release-registry.yml",
     new Set([
       "25129e5eba3c4625cae2532b4dad931e355324edbd00c3d359cedd55f28023b4", // v2.0.0, v3.0.0, v3.0.1
+      "3c06f13165691ea00b4d1024f999507ed7af47f461746a56a12164f753d24e7c", // v3.0.2
       "fe3c9577519930d6710b395a9487fd0f0416813344d8163af4ad9e4de22fa4f3", // v3.0.3
+      "50a069dc75613ce03e3d7d45997a1491009325c8e728b4cb5d4dab25b9759c84", // v3.0.3 continuation at 59b8662
       "d9c41e5913ce454779da94eb56ed69d963c3f73768ac0978c8e6bc92ce5fdbdb", // v3.0.4
     ]),
   ],

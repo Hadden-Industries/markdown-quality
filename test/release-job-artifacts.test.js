@@ -490,7 +490,25 @@ test("the archival acquisition opens all 26 artifacts of a fresh 2×4 matrix wit
 });
 
 test("only actual historical native workflow blobs can select the historical reader", async () => {
-  for (const [version, name] of [
+  for (const [
+    version,
+    name,
+    source = "a".repeat(40),
+    fixtureVersion = version,
+  ] of [
+    ["3.0.2", "ci", "39d80c30df1a19869f7cdb7fc0109eb3111d790b"],
+    [
+      "3.0.2",
+      "release-qualification",
+      "39d80c30df1a19869f7cdb7fc0109eb3111d790b",
+    ],
+    ["3.0.2", "release-registry", "39d80c30df1a19869f7cdb7fc0109eb3111d790b"],
+    [
+      "3.0.3",
+      "release-registry",
+      "59b866298df78995db91a72fcf98be131be447af",
+      "3.0.3-continuation",
+    ],
     ["3.0.3", "ci"],
     ["3.0.3", "release-registry"],
     ["2.0.0", "release-registry"],
@@ -499,14 +517,19 @@ test("only actual historical native workflow blobs can select the historical rea
     const path = ".github/workflows/" + name + ".yml";
     const original = readFileSync(
       new URL(
-        "./fixtures/native-artifact-history/" + name + "-" + version + ".yml",
+        "./fixtures/native-artifact-history/" +
+          name +
+          "-" +
+          fixtureVersion +
+          ".yml",
         import.meta.url,
       ),
     );
-    const run = { head_sha: "a".repeat(40), path };
+    const run = { head_sha: source, path };
     const reader = (candidate, version) => async (key) => {
-      if (key.startsWith("/contents/package.json?"))
+      if (key === "/contents/package.json?ref=" + source)
         return fixtureBlob("package.json", JSON.stringify({ version }));
+      assert.equal(key, `/contents/${path}?ref=${source}`);
       return fixtureBlob(path, candidate);
     };
     assert.equal(

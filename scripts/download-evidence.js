@@ -33,8 +33,15 @@ export async function readEvidenceBytes({
     assert.equal(metadata.id, id);
     assert.match(metadata.digest, /^sha256:[a-f0-9]{64}$/u);
     if (expectedArtifact) {
+      assert.equal(id, expectedArtifact.id);
       assert.equal(metadata.name, expectedArtifact.name);
-      assert.equal(metadata.size_in_bytes, expectedArtifact.size_in_bytes);
+      // The pinned stock stage uploader acknowledges ID, name and digest.
+      if (Object.hasOwn(expectedArtifact, "size_in_bytes"))
+        assert.equal(
+          metadata.size_in_bytes,
+          expectedArtifact.size_in_bytes,
+          "Artifact size differs from the original acknowledgment",
+        );
       assert.equal(
         metadata.digest,
         expectedArtifact.digest,
@@ -46,7 +53,8 @@ export async function readEvidenceBytes({
     assert.equal(metadata.workflow_run.head_repository_id, headRepositoryId);
     assert.equal(metadata.workflow_run.head_sha, headSha);
     assert.ok(
-      metadata.size_in_bytes > 0 &&
+      Number.isSafeInteger(metadata.size_in_bytes) &&
+        metadata.size_in_bytes > 0 &&
         metadata.size_in_bytes <= maximum + artifactLimits.envelopeBytes,
     );
     if (metadata.expired === true) {

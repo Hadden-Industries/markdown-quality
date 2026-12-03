@@ -1,0 +1,165 @@
+name: Qualify a deliberate release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact owner-selected version already committed on main
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  resolve:
+    if: github.repository == 'Hadden-Industries/markdown-quality' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    outputs:
+      runtimes: ${{ steps.resolve.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Check requested version and freeze one matrix for all release gates
+        id: resolve
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          node --input-type=module -e 'import assert from "node:assert/strict"; import {readFileSync} from "node:fs"; const p=JSON.parse(readFileSync("package.json")); assert.match(process.env.RELEASE_VERSION,/^[1-9]\d*\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u); assert.equal(p.version,process.env.RELEASE_VERSION);'
+          matrix=$(node scripts/node-matrix.js)
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+      - name: Install locked Node source-check tools
+        run: |
+          node scripts/qualification-process.js producer-npm
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Check source presentation before fan-out
+        run: npm run check:source
+  product:
+    needs: resolve
+    uses: ./.github/workflows/qualification.yml
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    with:
+      matrix: ${{ needs.resolve.outputs.runtimes }}
+      release-mode: true
+  scans:
+    needs: resolve
+    uses: ./.github/workflows/security.yml
+    permissions:
+      contents: read
+      security-events: write
+  native:
+    needs: resolve
+    uses: ./.github/workflows/native-qualification.yml
+  dependencies:
+    needs: resolve
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-producer
+      - run: npm run check:dependency-audit
+  security:
+    needs:
+      - product
+      - scans
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read
+      security-events: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: ./.github/actions/setup-python
+      - uses: ./.github/actions/download-evidence
+        timeout-minutes: 15
+        with:
+          artifact-id: ${{ needs.product.outputs.archive-id }}
+          path: frozen-release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: recipient-*
+          path: recipient-security
+          digest-mismatch: error
+      - name: Require exact-source CodeQL and recipient dependency audit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/qualify-release-security.js frozen-release release-security
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: release-security-${{ github.run_attempt }}
+          path: release-security/
+          if-no-files-found: error
+          retention-days: 90
+  distribution:
+    needs: product
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: ./.github/actions/setup-python
+      - uses: ./.github/actions/download-evidence
+        timeout-minutes: 15
+        with:
+          artifact-id: ${{ needs.product.outputs.archive-id }}
+          path: frozen-release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: recipient-*
+          path: recipient-security
+          digest-mismatch: error
+      - name: Generate and validate distribution inventories against exact archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/qualify-distribution-sbom.js frozen-release distribution-evidence
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: release-distribution-${{ github.run_attempt }}
+          path: distribution-evidence/
+          if-no-files-found: error
+          retention-days: 90
+  qualified:
+    needs:
+      - resolve
+      - product
+      - scans
+      - security
+      - distribution
+      - dependencies
+      - native
+    if: always()
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    steps:
+      - name: Require every pre-publication gate without skipped work
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          node --input-type=module -e 'import assert from "node:assert/strict"; const needs=JSON.parse(process.env.NEEDS_JSON); assert.deepEqual(Object.keys(needs).sort(),["dependencies","distribution","native","product","resolve","scans","security"]); for(const [name,job] of Object.entries(needs)) assert.equal(job.result,"success",name);'
+          echo 'Qualification completed. Review the exact archives, gate evidence and manifest digest. Create and verify the signed source tag before manually staging native packages. This run has no publishing authority.' >> "$GITHUB_STEP_SUMMARY"
