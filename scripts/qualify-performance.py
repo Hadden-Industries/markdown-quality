@@ -13,6 +13,7 @@ import gzip
 import hashlib
 import json
 import os
+import runpy
 import shutil
 from pathlib import Path
 import signal
@@ -20,7 +21,6 @@ import subprocess
 import sys
 import time
 import traceback
-
 
 CORPORA = {
     "owlapi": "073beefb7805130bc0452472d1a9c801471fbaf1",
@@ -35,7 +35,7 @@ INCUMBENT_SEVERITIES = json.loads((Path(__file__).resolve().parent.parent / "tes
 
 
 def translate_policy(policy):
-    """Translate declared schema-2 names into sparse schema-3 input; scope is unchanged."""
+    """Translate declared schema-2 names into sparse current input; scope is unchanged."""
     translated = {key: value for key, value in policy.items() if key not in ("schemaVersion", "preset", "links", "lint")}
     links = dict(policy.get("links", {}))
     if "localFiles" in links:
@@ -74,7 +74,10 @@ def load_incumbent(name):
     return json.loads(load_incumbent_bytes(name))
 
 
-def manifest(root, revision):
+def manifest(root, revision, git_source=None):
+    if git_source is not None:
+        reader = runpy.run_path(str(Path(__file__).with_name("performance_corpus.py")))
+        return reader["snapshot_manifest"](root, revision, git_source)
     def git(*args):
         return subprocess.check_output(["git", "-C", str(root), *args], timeout=30)
 
@@ -187,90 +190,198 @@ def windows_job():
     return observe
 
 
-def linux_tree():
-    """Observe the dedicated driver process group; disappearing processes are normal."""
-    members, rss = [], 0
+WINDOWS_MEMORY = "Windows Job Object peak committed bytes, including fresh Python driver and all descendants; not RSS"
+LINUX_MEMORY = ("Sum of Linux process-group and owned descendant VmRSS, including fresh Python driver, "
+                "sampled every 10 ms; brief peaks/children may be missed; shared pages may be counted more than once")
+MEMORY_METRICS = {"win32": WINDOWS_MEMORY, "linux": LINUX_MEMORY}
+
+
+def linux_processes():
+    records = {}
     for path in Path("/proc").iterdir():
-        if not path.name.isdecimal():
-            continue
-        try:
-            fields = (path / "stat").read_text().rsplit(")", 1)[1].split()
-            if int(fields[2]) != os.getpgrp():
+        if path.name.isdecimal():
+            try:
+                fields = (path / "stat").read_text().rsplit(")", 1)[1].split()
+                records[int(path.name)] = (fields[0], int(fields[1]), int(fields[2]), int(fields[19]))
+            except (FileNotFoundError, ProcessLookupError, PermissionError):
                 continue
-            members.append(int(path.name))
-            for line in (path / "status").read_text().splitlines():
+    return records
+
+
+def scope_members(records, owner):
+    """Include the original group and descendants that started a new session."""
+    children, members = {}, {owner}
+    for pid, (_, parent, group, _) in records.items():
+        children.setdefault(parent, []).append(pid)
+        if group == owner:
+            members.add(pid)
+    todo = list(members)
+    while todo:
+        for pid in children.get(todo.pop(), ()):
+            if pid not in members:
+                members.add(pid)
+                todo.append(pid)
+    return {pid: records[pid][3] for pid in members
+            if pid in records and records[pid][0] not in ("Z", "X")}
+
+
+def linux_tree():
+    members = scope_members(linux_processes(), os.getpid())
+    rss = 0
+    for pid in members:
+        try:
+            for line in (Path("/proc") / str(pid) / "status").read_text().splitlines():
                 if line.startswith("VmRSS:"):
                     rss += int(line.split()[1]) * 1024
+                    break
         except (FileNotFoundError, ProcessLookupError):
             continue
     return members, rss
 
 
-def observe(node, cli, corpus, output, *configuration):
-    if sys.platform == "linux":
-        assert os.getpgrp() == os.getpid(), "Observer requires its own process group"
+def stop_linux_scope(owner):
+    """Close over the observer's own group and detached descendants."""
+    for pid, started in scope_members(linux_processes(), owner).items():
+        if pid == owner:
+            continue
+        try:
+            descriptor = os.pidfd_open(pid)
+            try:
+                fields = (Path("/proc") / str(pid) / "stat").read_text().rsplit(")", 1)[1].split()
+                if int(fields[19]) == started:
+                    signal.pidfd_send_signal(descriptor, signal.SIGKILL)
+            finally:
+                os.close(descriptor)
+        except (ProcessLookupError, FileNotFoundError):
+            continue
     try:
-        observe_owned(node, cli, corpus, output, *configuration)
+        # The dedicated session leader is still the run's observer.
+        os.killpg(owner, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def observe_in_owned_scope(operation, *arguments):
+    if sys.platform != "linux":
+        return operation(*arguments)
+    if os.getpgrp() != os.getpid():
+        raise ValueError("Observer requires its own Linux process group")
+    # Linux PR_SET_CHILD_SUBREAPER: retain ownership if the supervised CLI
+    # detaches and its intermediate process exits before its children.
+    if ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) != 0:
+        raise OSError(ctypes.get_errno(), "Cannot establish Linux observer ownership")
+
+    def interrupted(signum, frame):
+        raise InterruptedError("Qualification observer interrupted")
+
+    signal.signal(signal.SIGTERM, interrupted)
+    try:
+        return operation(*arguments)
     except BaseException:
-        if sys.platform == "linux":
-            # This dedicated group includes the driver, CLI and native grandchildren.
-            # Fail closed even if the driver is interrupted before producing JSON.
-            traceback.print_exc()
-            sys.stderr.flush()
-            os.killpg(os.getpid(), signal.SIGKILL)
+        traceback.print_exc()
+        sys.stderr.flush()
+        stop_linux_scope(os.getpid())
         raise
 
 
-def observe_owned(node, cli, corpus, output, *configuration):
-    output = Path(output)
-    # Resolve reviewed host tooling before stripping PATH from the checker.
-    # Corpus checkouts remain data and cannot supply the executable.
-    git_path = shutil.which("git")
-    assert git_path, "Host Git is required for corpus inventory"
-    host_git = Path(git_path).resolve()
-    assert host_git.is_file() and not host_git.is_relative_to(Path(corpus).resolve()), "Git must be a host executable outside the corpus"
-    assert sys.platform != "win32" or host_git.suffix.lower() == ".exe", "Windows Git must be a native executable"
+def observe_process(command, cwd, environment, stdout_path, stderr_path):
+    """Measure only the fresh invocation within the owned process tree."""
+    job = windows_job() if sys.platform == "win32" else None
+    if job is None and (sys.platform != "linux" or os.getpgrp() != os.getpid()):
+        raise ValueError("Unsupported or unowned measurement platform")
+    peak, seen, samples = 0, set(), 0
+    with stdout_path.open("xb") as stdout, stderr_path.open("xb") as stderr:
+        started = time.perf_counter()
+        child = subprocess.Popen(command, cwd=cwd, env=environment, stdout=stdout, stderr=stderr)
+        if job is not None:
+            child.wait(timeout=120)
+        else:
+            while True:
+                members, memory = linux_tree()
+                seen.update(members.items())
+                peak = max(peak, memory)
+                samples += 1
+                if child.poll() is not None:
+                    break
+                if time.perf_counter() - started > 120:
+                    raise TimeoutError("Operation exceeded observer deadline")
+                time.sleep(0.01)
+        elapsed = (time.perf_counter() - started) * 1000
+    if job is not None:
+        return child.returncode, elapsed, job()
+    import resource
+    own, children = resource.getrusage(resource.RUSAGE_SELF), resource.getrusage(resource.RUSAGE_CHILDREN)
+    return child.returncode, elapsed, {
+        "peakTreeBytes": peak, "activeDescendants": len(linux_tree()[0]) - 1,
+        "sampledProcessesIncludingDriver": len(seen), "memorySamples": samples,
+        "memoryMetric": LINUX_MEMORY,
+        "userCpuMsIncludingDriver": (own.ru_utime + children.ru_utime) * 1000,
+        "kernelCpuMsIncludingDriver": (own.ru_stime + children.ru_stime) * 1000,
+    }
+
+
+def isolated_environment():
     environment = {key: value for key, value in os.environ.items()
                    if key.upper() in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP")}
     environment.update(HTTP_PROXY="http://127.0.0.1:9", HTTPS_PROXY="http://127.0.0.1:9",
                        ALL_PROXY="http://127.0.0.1:9")
-    job = windows_job() if sys.platform == "win32" else None
-    assert job or (sys.platform == "linux" and os.getpgrp() == os.getpid())
-    peak, seen, samples = 0, set(), 0
-    with output.with_suffix(".stdout.json").open("xb") as stdout, output.with_suffix(".stderr.txt").open("xb") as stderr:
-        started = time.perf_counter()
-        child = subprocess.Popen([node, str(Path(__file__).with_name("performance-check.mjs")),
-                                  cli, corpus, json.dumps(ORACLES["invocationLimits"]), str(host_git), *configuration],
-                                 cwd=str(Path(cli).parent), env=environment, stdout=stdout, stderr=stderr)
-        while child.poll() is None:
-            if job is None:
-                members, memory = linux_tree()
-                seen.update(members)
-                peak = max(peak, memory)
-                samples += 1
-            if time.perf_counter() - started > 120:
-                raise TimeoutError("Operation exceeded observer deadline; no retry")
-            time.sleep(0.01)
-        elapsed = (time.perf_counter() - started) * 1000
-    resources = job() if job else {
-        "peakTreeBytes": peak, "activeDescendants": len(linux_tree()[0]) - 1,
-        "sampledProcessesIncludingDriver": len(seen), "memorySamples": samples,
-        "memoryMetric": "Sum of Linux process-group VmRSS, including fresh Python driver and descendants, sampled every 10 ms; brief peaks/children may be missed; shared pages may be counted more than once",
-    }
-    if job is None:
-        import resource
-        own, children = resource.getrusage(resource.RUSAGE_SELF), resource.getrusage(resource.RUSAGE_CHILDREN)
-        resources.update(userCpuMsIncludingDriver=(own.ru_utime + children.ru_utime) * 1000,
-                         kernelCpuMsIncludingDriver=(own.ru_stime + children.ru_stime) * 1000)
-    raw = output.with_suffix(".stdout.json").read_bytes()
+    return environment
+
+
+def trusted_host_git(corpus):
+    git_path = shutil.which("git")
+    if git_path is None:
+        raise ValueError("Host Git is required for corpus inventory")
+    host_git = Path(git_path).resolve(strict=True)
+    if not host_git.is_file() or host_git.is_relative_to(Path(corpus).resolve()):
+        raise ValueError("Git must be a host executable outside the corpus")
+    if sys.platform == "win32" and host_git.suffix.lower() != ".exe":
+        raise ValueError("Windows Git must be a native executable")
+    return str(host_git)
+
+
+def performance_command(node, cli, corpus, config=None, backend="wasm", worker_path=None):
+    return [node, str(Path(__file__).with_name("performance-check.mjs")), cli, str(corpus),
+            json.dumps(ORACLES["invocationLimits"]), trusted_host_git(corpus),
+            config or "", backend, *([str(worker_path)] if worker_path else [])]
+
+
+def result_telemetry(result):
+    return {"resultSchemaVersion": result["schemaVersion"], "version": result["package"]["version"],
+            "tools": result["tools"], "engine": result.get("engine"),
+            "analyzerLimits": (result["configuration"] or {}).get("analyzerLimits"),
+            "resourcePolicy": result.get("resourcePolicy")}
+
+
+def observe(node, cli, corpus, output, *configuration):
+    return observe_in_owned_scope(observe_owned, node, cli, corpus, Path(output),
+                                  configuration[0] if configuration else None)
+
+
+def observe_owned(node, cli, corpus, output, configuration):
+    result_path = output.with_suffix(".stdout.json")
+    environment = isolated_environment()
+    worker_path = output.with_suffix(".workers.json")
+    stderr_path = output.with_suffix(".stderr.txt")
+    code, elapsed, resources = observe_process(
+        performance_command(node, cli, corpus, configuration, worker_path=worker_path),
+        str(Path(cli).parent), environment, result_path, stderr_path)
+    raw = result_path.read_bytes()
     result = json.loads(raw)
-    report = {**resources, "elapsedMs": elapsed, "exitCode": child.returncode,
+    report = {**resources, **result_telemetry(result), "elapsedMs": elapsed, "exitCode": code,
               "outcome": outcome(result), "selected": len(result["selection"]["files"]),
-              "resultSha256": digest(raw), "diagnostics": result["diagnostics"], "errors": result["errors"],
-              "version": result["package"]["version"], "tools": result["tools"]}
+              "resultSha256": digest(raw), "stderrSha256": digest(stderr_path.read_bytes()),
+              "workerCount": json.loads(worker_path.read_bytes())["workers"],
+              "workerCountSha256": digest(worker_path.read_bytes()),
+              "diagnostics": result["diagnostics"], "errors": result["errors"]}
     output.with_suffix(".resources.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
-    assert child.returncode in (0, 1) and not result["errors"], report
-    assert resources["activeDescendants"] == 0, report
+    if resources["activeDescendants"] != 0 or code not in (0, 1) or result["exitCode"] != code or result["errors"]:
+        raise ValueError("Observed operation failed or left active descendants")
+    # The installed SDK loads its own result.schema.json and checks package
+    # identity. Compile/validation overhead is outside the measurement.
+    subprocess.run([node, str(Path(__file__).with_name("performance-check.mjs")), cli,
+                    "--validate-result", str(result_path)],
+                   env=environment, check=True, timeout=30)
     print(json.dumps(report))
 
 
@@ -283,7 +394,8 @@ def outcome(result):
     return "findings" if result["diagnostics"] else "clean"
 
 
-def qualify(node, cli, corpus_parent, output):
+def qualify(node, cli, corpus_parent, output, git_sources=None):
+    git_sources = git_sources or {}
     incumbents = {name: load_incumbent(name) for name in CORPORA}
     output.mkdir(parents=True, exist_ok=False)
     version = json.loads((Path(cli).resolve().parent.parent / "package.json").read_text(encoding="utf-8"))["version"]
@@ -292,7 +404,8 @@ def qualify(node, cli, corpus_parent, output):
               "corpora": {}}
     for name, revision in CORPORA.items():
         corpus = corpus_parent / name
-        before = manifest(corpus, revision)
+        source = git_sources.get(name)
+        before = manifest(corpus, revision, source)
         # Historical producer execution is not a current candidate obligation.
         # Compare all findings and selected paths with its hash-bound report.
         incumbent = incumbents[name]
@@ -333,7 +446,7 @@ def qualify(node, cli, corpus_parent, output):
             assert len(observation["diagnostics"]) == ORACLES["corpora"][name]["diagnosticCount"]
             assert dict(Counter(d["rule"] for d in observation["diagnostics"])) == ORACLES["corpora"][name]["diagnosticsByRule"]
             observations.append(observation)
-        assert manifest(corpus, revision) == before, "Checking changed corpus bytes"
+        assert manifest(corpus, revision, source) == before, "Checking changed corpus bytes"
         assert len({item["resultSha256"] for item in observations}) == 1
         assert max(item["elapsedMs"] for item in observations) <= 30000, "Candidate observed p95 exceeds 30000 ms"
         assert max(item["peakTreeBytes"] for item in observations) <= 536870912, "Candidate peak memory exceeds 536870912 bytes"
@@ -366,5 +479,8 @@ if __name__ == "__main__":
         parser.add_argument("--cli", required=True)
         parser.add_argument("--corpora", required=True, type=Path)
         parser.add_argument("--output", required=True, type=Path)
+        parser.add_argument("--owlapi-source", type=Path, help="OwlAPI Git repository for a data-only snapshot")
+        parser.add_argument("--webvowl-source", type=Path, help="WebVOWL Git repository for a data-only snapshot")
         arguments = parser.parse_args()
-        qualify(arguments.node, arguments.cli, arguments.corpora, arguments.output)
+        qualify(arguments.node, arguments.cli, arguments.corpora, arguments.output,
+                {"owlapi": arguments.owlapi_source, "webvowl": arguments.webvowl_source})

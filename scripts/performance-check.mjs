@@ -1,17 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { pathToFileURL } from "node:url";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 
-// Frozen oracles record schema-2 limit spellings. Translate only declared names;
-// values, populations and null bypass semantics are unchanged.
-const renamedLimits = {
+// The retained corpus oracles predate the analyzerLimits vocabulary.
+const commonLimits = {
   fileBytes: "maxDocumentBytes",
   totalBytes: "maxTotalDocumentBytes",
   files: "maxPathsPerSelectionStage",
   entries: "maxEnumeratedEntries",
   configBytes: "maxConfigurationBytes",
-  nativeMs: "nativeInvocationTimeoutMs",
-  nativeOutputBytes: "maxNativeOutputBytes",
   diagnostics: "maxTotalDiagnostics",
   documentDiagnostics: "maxDocumentDiagnostics",
   diagnosticBytes: "maxDiagnosticJsonBytes",
@@ -19,32 +17,66 @@ const renamedLimits = {
   analysisMs: "documentAnalysisTimeoutMs",
   workerHeapMb: "maxWorkerOldGenerationMiB",
   workerStackMb: "workerStackMiB",
-  stagingMs: "nativeStagingAccessTimeoutMs",
-  stagingOutputBytes: "maxNativeStagingCommandOutputBytes",
   patterns: "maxPatternsPerList",
   patternLength: "maxPatternCodePoints",
   lintRules: "maxRuleOverrideCount",
 };
+const backendLimits = {
+  native: {
+    nativeMs: "nativeInvocationTimeoutMs",
+    nativeOutputBytes: "maxNativeOutputBytes",
+    stagingMs: "nativeStagingAccessTimeoutMs",
+    stagingOutputBytes: "maxNativeStagingCommandOutputBytes",
+  },
+  wasm: {
+    nativeMs: "sentenceFormatterTimeoutMs",
+    nativeOutputBytes: "maxSentenceFormatterOutputBytes",
+    stagingMs: "privateDirectoryAccessTimeoutMs",
+    stagingOutputBytes: "maxPrivateDirectoryCommandOutputBytes",
+  },
+};
 
-// Invoke the installed public API so the maintainer can select its resource
-// budget without adding configuration files to the immutable consumer corpus.
-const [cli, root, limits, gitExecutablePath, config] = process.argv.slice(2);
+const [
+  cli,
+  root,
+  limits,
+  gitExecutablePath,
+  config,
+  backend = "wasm",
+  workerPath,
+] = process.argv.slice(2);
+let workers = 0;
+if (workerPath) process.on("worker", () => workers++);
 const require = createRequire(pathToFileURL(cli));
-const { runQuality } = await import(
+const installed = await import(
   pathToFileURL(require.resolve("@hadden-industries/markdown-quality"))
 );
-const analyzerLimits = Object.fromEntries(
-  Object.entries(JSON.parse(limits)).map(([key, value]) => [
-    renamedLimits[key] ?? key,
-    value,
-  ]),
-);
-const result = await runQuality({
-  root,
-  mode: "check",
-  analyzerLimits,
-  config,
-  gitExecutablePath,
-});
-process.stdout.write(JSON.stringify(result) + "\n");
-process.exitCode = result.exitCode;
+if (root === "--validate-result") {
+  installed.validateQualityResult(JSON.parse(readFileSync(limits, "utf8")));
+} else {
+  if (!Object.hasOwn(backendLimits, backend))
+    throw new Error("Unrecognized corpus formatter backend.");
+  const aliases = { ...commonLimits, ...backendLimits[backend] };
+  const analyzerLimits = Object.create(null);
+  for (const [key, value] of Object.entries(JSON.parse(limits))) {
+    const target = Object.hasOwn(aliases, key) ? aliases[key] : key;
+    if (Object.hasOwn(analyzerLimits, target))
+      throw new Error(
+        "Duplicate analyzer limit in corpus invocation: " + target,
+      );
+    analyzerLimits[target] = value;
+  }
+  const result = await installed.runQuality({
+    root,
+    mode: "check",
+    analyzerLimits,
+    ...(config ? { config } : {}),
+    gitExecutablePath,
+  });
+  if (workerPath)
+    writeFileSync(workerPath, JSON.stringify({ workers }) + "\n", {
+      flag: "wx",
+    });
+  process.stdout.write(JSON.stringify(result) + "\n");
+  process.exitCode = result.exitCode;
+}

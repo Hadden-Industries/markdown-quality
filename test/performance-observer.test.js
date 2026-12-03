@@ -28,7 +28,81 @@ test("performance qualifier verifies frozen correctness evidence and retains fre
   assert.equal(result.status, 0, result.stdout + result.stderr);
 });
 
-test("maintainer observer measures real native descendants and retains genuine findings without modifying inputs", (t) => {
+test("paired policies, data-only fixtures and Ubuntu provenance pass offline checks", () => {
+  for (const file of [
+    new URL("./paired-performance-gate.py", import.meta.url),
+    new URL("./performance-corpus-snapshot.py", import.meta.url),
+    new URL("./paired-performance-admission.py", import.meta.url),
+  ]) {
+    const result = spawnSync("python", ["-B", fileURLToPath(file)], {
+      encoding: "utf8",
+      timeout: 30000,
+      windowsHide: true,
+    });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+  }
+});
+
+test("corpus driver maps historical controls onto the selected formatter vocabulary", (t) => {
+  const root = consumer(t);
+  const cli = join(root, "fixture.mjs");
+  const driver = fileURLToPath(
+    new URL("../scripts/performance-check.mjs", import.meta.url),
+  );
+  writeFileSync(
+    join(root, "package.json"),
+    JSON.stringify({
+      name: "@hadden-industries/markdown-quality",
+      type: "module",
+      exports: "./fixture.mjs",
+    }),
+  );
+  writeFileSync(
+    cli,
+    "export async function runQuality(options) { return { ...options, exitCode: 0 }; }",
+  );
+  const controls = {
+    documentDiagnostics: null,
+    nativeMs: 1200,
+    nativeOutputBytes: 2400,
+    stagingMs: 600,
+    stagingOutputBytes: 1234,
+  };
+  const expected = {
+    wasm: {
+      maxDocumentDiagnostics: null,
+      sentenceFormatterTimeoutMs: 1200,
+      maxSentenceFormatterOutputBytes: 2400,
+      privateDirectoryAccessTimeoutMs: 600,
+      maxPrivateDirectoryCommandOutputBytes: 1234,
+    },
+    native: {
+      maxDocumentDiagnostics: null,
+      nativeInvocationTimeoutMs: 1200,
+      maxNativeOutputBytes: 2400,
+      nativeStagingAccessTimeoutMs: 600,
+      maxNativeStagingCommandOutputBytes: 1234,
+    },
+  };
+  for (const [backend, limits] of Object.entries(expected)) {
+    const result = execFileSync(
+      process.execPath,
+      [
+        driver,
+        cli,
+        root,
+        JSON.stringify(controls),
+        "unused",
+        "policy.json",
+        backend,
+      ],
+      { encoding: "utf8" },
+    );
+    assert.deepEqual(JSON.parse(result).analyzerLimits, limits);
+  }
+});
+
+test("maintainer observer measures owned processes and retains genuine findings without modifying inputs", (t) => {
   const root = consumer(t, {
     "a.md": ("x".repeat(121) + "\n\n").repeat(1001).trimEnd() + "\n",
     "b.md": "#   Heading\n\nBeta.\n",
@@ -84,6 +158,7 @@ test("maintainer observer measures real native descendants and retains genuine f
   assert.ok(report.peakTreeBytes > 0);
   assert.ok(report.elapsedMs > 0);
   assert.ok(report.userCpuMsIncludingDriver > 0);
+  assert.ok(report.workerCount > 0);
   assert.deepEqual(report.errors, []);
   const quality = JSON.parse(readFileSync(prefix + ".stdout.json", "utf8"));
   assert.equal(
@@ -112,10 +187,32 @@ test("maintainer observer measures real native descendants and retains genuine f
   assert.equal(quality.operationStatus, "completed");
   assert.equal(quality.qualityStatus, "findings");
   assert.equal(quality.qualityBasis, "input");
+  assert.equal(quality.engine.backend, "wasm");
+  assert.deepEqual(report.engine, quality.engine);
+  assert.equal(report.resultSchemaVersion, quality.schemaVersion);
+  assert.deepEqual(report.analyzerLimits, quality.configuration.analyzerLimits);
+
+  const invalid = join(output, "invalid.json");
+  delete quality.engine;
+  writeFileSync(invalid, JSON.stringify(quality));
+  const validation = spawnSync(
+    process.execPath,
+    [
+      fileURLToPath(
+        new URL("../scripts/performance-check.mjs", import.meta.url),
+      ),
+      fileURLToPath(new URL("../src/cli.js", import.meta.url)),
+      "--validate-result",
+      invalid,
+    ],
+    { encoding: "utf8", windowsHide: true },
+  );
+  assert.equal(validation.status, 1, validation.stdout + validation.stderr);
+  assert.match(validation.stderr, /does not match the installed schema/i);
 });
 
 test(
-  "interrupted Linux observers dispose the package driver and its grandchildren",
+  "interrupted Linux observers dispose the package driver and its detached descendants",
   { skip: process.platform !== "linux", timeout: 15000 },
   async (t) => {
     const root = consumer(t);
@@ -133,7 +230,7 @@ test(
       join(root, "quality.js"),
       `import {spawn} from 'node:child_process';
        import {renameSync,writeFileSync} from 'node:fs';
-       const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});
+       const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore',detached:true});
        writeFileSync(${JSON.stringify(pids + ".tmp")},JSON.stringify([process.pid,child.pid]));
        renameSync(${JSON.stringify(pids + ".tmp")},${JSON.stringify(pids)});
        export async function runQuality(){await new Promise(()=>{});}`,
