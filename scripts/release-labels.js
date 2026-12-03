@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Native npm reads with an explicit shared deadline and explicit absence semantics. */
 import assert from "node:assert/strict";
-import { npmCommand } from "./commands.js";
+import { producerNpmCommand } from "./commands.js";
 import { budgets } from "./qualification-budgets.js";
 import { releasePackages } from "./release-identity.js";
 
@@ -11,7 +11,7 @@ export function readPackageTags(
   {
     deadline = performance.now() + budgets.read,
     now = () => performance.now(),
-    command = npmCommand,
+    command = producerNpmCommand,
     allowAbsentPackage = false,
   } = {},
 ) {

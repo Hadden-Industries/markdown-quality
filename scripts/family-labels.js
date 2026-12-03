@@ -2,7 +2,7 @@
 /** Native-first npm label effects with approved preimages and no inferred attribution. */
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
-import { npmCommand } from "./commands.js";
+import { producerNpmCommand } from "./commands.js";
 import { operationPackages } from "./release-operation.js";
 import { transientProviderRead } from "./release-readback.js";
 import { retryDelay } from "./github-evidence.js";
@@ -54,7 +54,7 @@ export function npmRequestDiagnostic(error, expectedDelete) {
 export async function executeFamilyLabels({
   operation,
   readLabels,
-  command = npmCommand,
+  command = producerNpmCommand,
   record = () => {},
   write = (_effect, request) => request(),
   settled = {},

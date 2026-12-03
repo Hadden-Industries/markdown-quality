@@ -5,7 +5,7 @@ import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import { npmCommand, native } from "./commands.js";
+import { producerNpmCommand, native } from "./commands.js";
 import { budgets } from "./qualification-budgets.js";
 import { gitSource } from "./github-release.js";
 import {
@@ -56,7 +56,7 @@ export async function promoteNpmLabels({
   version,
   previous,
   readLabels,
-  command = npmCommand,
+  command = producerNpmCommand,
   record = () => {},
   sleep = delay,
   now = () => performance.now(),
@@ -88,7 +88,7 @@ export async function promoteNpmLabels({
 }
 
 /** The native npm command owns the registry protocol and OIDC exchange. */
-export function readNpmLabels(deadline, command = npmCommand, version) {
+export function readNpmLabels(deadline, command = producerNpmCommand, version) {
   const packages =
     version === undefined ? releasePackages : promotionPackages(version);
   return Object.fromEntries(

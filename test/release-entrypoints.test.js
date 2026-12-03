@@ -10,6 +10,11 @@ const passed = (result) => assert.equal(result.status, 0, result.stderr);
 
 test("cold stage executables authenticate native intent, ignore the large redundant snapshot and stage natives once", (t) => {
   const f = entryWorld(t, "stage", process.env.MQ_RELEASE_REHEARSAL_SOURCE);
+  f.env.MARKDOWN_QUALITY_CONSUMER_NPM ??= join(
+    f.job,
+    "unavailable-consumer",
+    "npm-cli.js",
+  );
   const journals = join(f.job, "staging-journal");
   passed(
     f.entry("prepare-publication-environment.js", ["--environment", f.bundle]),
@@ -23,6 +28,16 @@ test("cold stage executables authenticate native intent, ignore the large redund
       "@hadden-industries/markdown-quality-win32-x64",
       "@hadden-industries/markdown-quality-linux-x64",
     ],
+  );
+  const npmCalls = f
+    .state()
+    .calls.filter(({ args }) => args[1] === "view" || args[1] === "stage");
+  assert.ok(npmCalls.some(({ args }) => args[1] === "view"));
+  assert.equal(npmCalls.filter(({ args }) => args[1] === "stage").length, 2);
+  assert.ok(
+    npmCalls.every(
+      ({ args }) => args[0] === f.env.MARKDOWN_QUALITY_PRODUCER_NPM,
+    ),
   );
   const replay = f.entry("stage-release-package.js", [
     "win32-x64",

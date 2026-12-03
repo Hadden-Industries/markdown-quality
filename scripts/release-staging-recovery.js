@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { native, npmCommand } from "./commands.js";
+import { native, producerNpmCommand } from "./commands.js";
 import { hash } from "./release-bytes.js";
 import { verifyReleaseAcceptance } from "./release-acceptance.js";
 import { verifyReleaseTag } from "./verify-release-tag.js";
@@ -31,7 +31,7 @@ export function verifyPublishedStageOrigins(
   manifest,
   origins,
   archives,
-  command = npmCommand,
+  command = producerNpmCommand,
 ) {
   const directory = mkdtempSync(
     join(tmpdir(), "markdown-quality-stage-reconciliation-"),

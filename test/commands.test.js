@@ -52,6 +52,23 @@ test("producer selection refuses incomplete or relative retained identities", ()
     );
 });
 
+test("publisher and consumer commands execute their respective native npm", () => {
+  const producer = producerToolchain();
+  const consumerCli =
+    process.env.MARKDOWN_QUALITY_CONSUMER_NPM ??
+    (producer.executable === process.execPath ? producer.cli : npmCliPath());
+  const version = (executable, cli) =>
+    native(executable, [cli, "--version"]).trim();
+  assert.equal(
+    producerNpmCommand(["--version"]).trim(),
+    version(producer.executable, producer.cli),
+  );
+  assert.equal(
+    npmCommand(["--version"]).trim(),
+    version(process.execPath, consumerCli),
+  );
+});
+
 test("fixture packing retains producer npm while consumer selection remains independent", (t) => {
   const root = consumer(t, {
     "package.json": JSON.stringify({

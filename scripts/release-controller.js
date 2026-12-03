@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { native, npmCommand } from "./commands.js";
+import { native, producerNpmCommand } from "./commands.js";
 import {
   hash,
   readJson,
@@ -95,7 +95,7 @@ export function nativeReleaseProvider(
   return {
     api,
     gh: (args, options) => native("gh", args, options),
-    npm: npmCommand,
+    npm: producerNpmCommand,
     labels: (label, deadline, packages) =>
       readFamilyLabels(label, { deadline, now: Date.now, packages }),
     labelSets: (labels, deadline, packages) =>

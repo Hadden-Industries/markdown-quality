@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { native, npmCommand } from "./commands.js";
+import { native, producerNpmCommand } from "./commands.js";
 import { hash, readJson, regularBytes, repository } from "./release-assets.js";
 import { reportCiResult } from "./ci-result.js";
 import {
@@ -129,7 +129,7 @@ export function codeqlAuthority(release, directory) {
 /** Refresh advisories against an unchanged lock without installing dependencies or scripts. */
 export function auditRecipientLock(
   lock,
-  { command = npmCommand, release } = {},
+  { command = producerNpmCommand, release } = {},
 ) {
   const parsed = JSON.parse(lock);
   assert.equal(parsed.lockfileVersion, 3);
@@ -305,7 +305,7 @@ export function verifyCodeqlSarif(sarif, analysis) {
 export function refreshReleaseSecurity(
   qualified,
   logical,
-  { command = npmCommand, gh = (args) => native("gh", args) } = {},
+  { command = producerNpmCommand, gh = (args) => native("gh", args) } = {},
 ) {
   const original = readJson(join(logical, "codeql-analyses.json"));
   const manifestPath = join(logical, "release-manifest.json");

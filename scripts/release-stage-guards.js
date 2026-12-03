@@ -4,7 +4,7 @@ import { repository } from "./release-identity.js";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { native, npmCommand } from "./commands.js";
+import { native, producerNpmCommand } from "./commands.js";
 import { releaseBytes, hash } from "./release-bytes.js";
 import {
   releaseChannel,
@@ -98,7 +98,7 @@ export function verifyStageGuards(
   journals,
   {
     tags = readPackageTags,
-    command = npmCommand,
+    command = producerNpmCommand,
     gh = (args) => native("gh", args),
     history = [],
     latestStageWriteAt,

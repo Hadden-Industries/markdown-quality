@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Stage one frozen archive; the registry's owner approval remains a separate action. */
-import { npmCommand } from "./commands.js";
+import { producerNpmCommand } from "./commands.js";
 import assert from "node:assert/strict";
 import {
   appendFileSync,
@@ -32,7 +32,7 @@ export function stageReleaseArchive({
   origin,
   channel,
   decision,
-  command = npmCommand,
+  command = producerNpmCommand,
 }) {
   const tag = releaseStageChannel(archive.version, channel);
   verifyArchiveBytes(releaseBytes(path, 20_000_000), archive);

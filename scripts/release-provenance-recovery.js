@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { native, npmCommand } from "./commands.js";
+import { native, producerNpmCommand } from "./commands.js";
 import { verifyReleaseProvenance } from "./provenance.js";
 import { legacyPublicationSteps } from "./publication-steps.js";
 import { hash } from "./release-bytes.js";
@@ -719,7 +719,7 @@ export function createLegacyProvenanceResolver({
   baseline,
   runs = [],
   gh = (args) => native("gh", args),
-  npm = (args, options) => npmCommand(args, options),
+  npm = producerNpmCommand,
   readPackument = defaultReadPackument,
   tempRoot = tmpdir(),
 } = {}) {
