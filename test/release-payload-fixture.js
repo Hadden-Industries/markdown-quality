@@ -206,7 +206,7 @@ function installedFixture(layout, context) {
   return readInstalledLayoutEvidence(layout, context);
 }
 
-export function offlineCorePayload(t) {
+export function offlineCorePayload(t, { retainProducerInputs = false } = {}) {
   const pythonVersion = native(repositoryPython(root), ["--version"])
     .trim()
     .replace(/^Python /u, "");
@@ -237,6 +237,8 @@ export function offlineCorePayload(t) {
   const matrix = resolveQualificationMatrix();
   manifest.qualificationMatrix = matrix;
   manifest.runtimePolicy = nodeSupport;
+  if (retainProducerInputs)
+    manifest.sourcePackageFilename = "build-package.json";
   const manifestSha256 = put("release-manifest.json", manifest);
   const {
     version,
@@ -246,6 +248,22 @@ export function offlineCorePayload(t) {
   } = manifest;
   const fixtureDigest = hash(Buffer.from("independent fixture statement"));
   const evidence = {};
+  if (manifest.sourcePackageFilename) {
+    const name = manifest.sourcePackageFilename;
+    evidence[name] = put(
+      name,
+      retainProducerInputs
+        ? native("git", ["show", `${source}:package.json`], {
+            cwd: root,
+            encoding: null,
+          })
+        : readFileSync(join(archives, name)),
+    );
+    assert.equal(evidence[name], manifest.sourcePackageDigest);
+    const lock = "build-package-lock.json";
+    evidence[lock] = put(lock, readFileSync(join(archives, lock)));
+    assert.equal(evidence[lock], manifest.source.lockSha256);
+  }
   for (const [name, expected] of Object.entries(manifest.wasmEvidence)) {
     evidence[name] = put(name, readFileSync(join(archives, name)));
     assert.equal(evidence[name], expected);

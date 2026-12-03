@@ -369,6 +369,15 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
   assert.deepEqual(qualified.candidate.matrix, manifest.qualificationMatrix);
   assert.deepEqual(qualified.candidate.runtimePolicy, manifest.runtimePolicy);
   if (wasm) {
+    for (const { name, sha256 } of readDeclaredProducerInputs(
+      manifest,
+      directory,
+    ))
+      assert.equal(
+        qualified.evidence?.[name],
+        sha256,
+        `Release evidence does not bind producer original: ${name}`,
+      );
     assert.deepEqual(qualified.wasm, manifest.wasm);
     assert.equal(qualified.toolManifestSha256, manifest.toolManifestSha256);
     const pins = materialPins.wasmSource;
@@ -954,4 +963,9 @@ export function verifyInventory(release, assets, allowMissing = false) {
   return [...missing.values()];
 }
 
-import { hash, releaseBytes, verifyArchiveBytes } from "./release-bytes.js";
+import {
+  hash,
+  releaseBytes,
+  verifyArchiveBytes,
+  readDeclaredProducerInputs,
+} from "./release-bytes.js";

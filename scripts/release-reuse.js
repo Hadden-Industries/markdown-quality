@@ -18,7 +18,10 @@ import { selectQualificationArtifact } from "./github-job-execution.js";
 import { selectProof, verifyProof, repository } from "./ci-proof.js";
 import { createReleaseCollectionReader as createReleaseReuseReader } from "./github-evidence.js";
 import { downloadEvidence } from "./download-evidence.js";
-import { verifyArchiveBytes } from "./release-bytes.js";
+import {
+  readDeclaredProducerInputs,
+  verifyArchiveBytes,
+} from "./release-bytes.js";
 import { verifyPromotion } from "./release-qualification.js";
 import { verifyReleaseManifestMembership } from "./release-coordinates.js";
 
@@ -153,6 +156,7 @@ export function retainPromotedManifest(
     hash(readFileSync(join(directory, promoted.sbom.filename))),
     promoted.sbom.sha256,
   );
+  readDeclaredProducerInputs(promoted, directory);
   writeFileSync(join(directory, "build-manifest.json"), manifestBytes, {
     flag: "wx",
   });
@@ -270,14 +274,16 @@ export async function reuseQualification({
       await transfer(artifact, join(scratch, "evidence", name));
     }
     retainPromotedManifest(archives, promoted, manifestBytes, proofBytes);
-    const producerLockPath = join(archives, "build-package-lock.json");
-    const retainedLock = existsSync(producerLockPath);
-    const producerLock = readFileSync(
-      retainedLock ? producerLockPath : "package-lock.json",
-    );
-    assert.equal(hash(producerLock), promoted.source.lockSha256);
-    if (!retainedLock)
-      writeFileSync(producerLockPath, producerLock, { flag: "wx" });
+    if (promoted.sourcePackageFilename === undefined) {
+      const producerLockPath = join(archives, "build-package-lock.json");
+      const retainedLock = existsSync(producerLockPath);
+      const producerLock = readFileSync(
+        retainedLock ? producerLockPath : "package-lock.json",
+      );
+      assert.equal(hash(producerLock), promoted.source.lockSha256);
+      if (!retainedLock)
+        writeFileSync(producerLockPath, producerLock, { flag: "wx" });
+    }
     assert.equal((await read("/git/ref/heads/main")).object.sha, ctx.sha);
     admitted = true;
     cpSync(archives, destination, {

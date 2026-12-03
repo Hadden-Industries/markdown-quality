@@ -40,6 +40,7 @@ import { qualificationArtifactDirectory } from "./release-reuse-evidence.js";
 import { producedArtifacts } from "./release-job-artifacts.js";
 import { createReleaseCollectionReader } from "./github-evidence.js";
 import { verifyReleaseManifestMembership } from "./release-coordinates.js";
+import { readDeclaredProducerInputs } from "./release-bytes.js";
 
 assert.equal(
   process.argv.length,
@@ -219,11 +220,14 @@ try {
     Buffer.from(JSON.stringify(stage, null, 2) + "\n"),
   );
   evidence("signed-tag.json", join(frozen, "signed-tag.json"));
+  const producer = wasm ? readDeclaredProducerInputs(release, frozen) : [];
+  for (const { name, bytes } of producer)
+    qualified.evidence[name] = save(name, bytes);
   if (release.promotion)
     for (const name of [
       "build-manifest.json",
       "build-qualification.json",
-      "build-package-lock.json",
+      ...(producer.length ? [] : ["build-package-lock.json"]),
     ])
       evidence(name, join(frozen, name));
   for (const kind of ["candidate", "registry"])

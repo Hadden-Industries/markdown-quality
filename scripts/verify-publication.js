@@ -119,8 +119,10 @@ export function verifyPublication({
   assert.equal(metadata.publishConfig.access, "public");
   assert.equal(release.version, metadata.version);
   const contract = releaseContract(metadata.version);
-  if (contract.kind === "core-only")
+  if (contract.kind === "core-only") {
     verifyReleaseManifestMembership(release, metadata.version);
+    readDeclaredProducerInputs(release, directory);
+  }
   assert.equal(release.source.head, artifactSource);
   assert.equal(release.source.clean, true);
   assert.equal(
@@ -261,7 +263,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   process.stdout.write(JSON.stringify(result) + "\n");
 }
 
-import { releaseBytes, verifyArchiveBytes } from "./release-bytes.js";
+import {
+  readDeclaredProducerInputs,
+  releaseBytes,
+  verifyArchiveBytes,
+} from "./release-bytes.js";
 
 import {
   validatePublicationContext,

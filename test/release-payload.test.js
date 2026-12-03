@@ -18,6 +18,7 @@ import {
   verifyPayloads,
 } from "../scripts/release-assets.js";
 import { repositoryPython } from "../scripts/python-target.js";
+import { retainPromotedManifest } from "../scripts/release-reuse.js";
 import { releaseFixture } from "./release-fixture.js";
 import {
   missingCorePayload,
@@ -46,13 +47,14 @@ test(
     const {
       scratch,
       bundle,
+      input,
       sourceArchive,
       qualified,
       core,
       completeDistribution,
       coreBom,
       evidence,
-    } = offlineCorePayload(t);
+    } = offlineCorePayload(t, { retainProducerInputs: true });
     assert.ok(
       verifyBundle(qualified, bundle, sourceArchive).some(
         ({ name }) => name === "snapper-wasm.patch",
@@ -61,6 +63,8 @@ test(
     const names = releaseNames(qualified);
     assert.equal(names.filter((name) => name.endsWith(".tgz")).length, 1);
     assert.ok(names.includes("NOTICE"));
+    assert.ok(names.includes("build-package.json"));
+    assert.ok(names.includes("build-package-lock.json"));
     assert.ok(!names.includes("native-rights.json"));
     assert.throws(
       () =>
@@ -103,6 +107,60 @@ test(
     assert.equal(
       verifyPayloads(qualified, logical, sourceArchive).length,
       names.length,
+    );
+    const manifestBytes = readFileSync(join(input, "release-manifest.json"));
+    const manifest = JSON.parse(manifestBytes);
+    const promoted = { ...manifest, promotion: { fixture: true } };
+    const reused = join(scratch, "reused-build");
+    mkdirSync(reused);
+    for (const name of [
+      core.filename,
+      manifest.sbom.filename,
+      "build-package.json",
+      "build-package-lock.json",
+    ]) {
+      const raw = readFileSync(join(input, name));
+      writeFileSync(join(reused, name), raw);
+      if (name.startsWith("build-")) {
+        const path = join(logical, name);
+        assert.deepEqual(readFileSync(path), raw);
+        const substituted = Buffer.from("{}\n");
+        writeFileSync(path, substituted);
+        assert.throws(
+          () =>
+            verifyPayloads(
+              {
+                ...qualified,
+                evidence: { ...evidence, [name]: hash(substituted) },
+              },
+              logical,
+              sourceArchive,
+            ),
+          /Producer original digest differs/u,
+        );
+        writeFileSync(path, raw);
+      }
+    }
+    const reusedPackage = join(reused, "build-package.json");
+    const producerBytes = readFileSync(reusedPackage);
+    unlinkSync(reusedPackage);
+    assert.throws(
+      () =>
+        retainPromotedManifest(
+          reused,
+          promoted,
+          manifestBytes,
+          Buffer.alloc(0),
+        ),
+      { code: "ENOENT" },
+    );
+    assert.ok(!readdirSync(reused).includes("build-manifest.json"));
+    writeFileSync(reusedPackage, producerBytes);
+    retainPromotedManifest(reused, promoted, manifestBytes, Buffer.alloc(0));
+    assert.deepEqual(readFileSync(reusedPackage), producerBytes);
+    assert.deepEqual(
+      readFileSync(join(reused, "build-manifest.json")),
+      manifestBytes,
     );
     for (const changed of [
       { ...completeDistribution, releaseQualification: "incomplete" },
