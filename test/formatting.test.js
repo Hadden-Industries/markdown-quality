@@ -85,6 +85,16 @@ test("check-first byte identity avoids formatting only for the exact admitted Sn
   assert.equal(stable.result.output, input);
   assert.equal(stable.result.prechecked, true);
   assert.deepEqual(stable.calls, []);
+  const opaque = 'Alpha <span title="two  spaces">Beta</span>.\n';
+  const protectedInput = await observeFormatting(
+    opaque,
+    "identity",
+    null,
+    bindSentenceCheck(tool, opaque, clean),
+  );
+  assert.equal(protectedInput.result.output, opaque);
+  assert.equal(protectedInput.result.prechecked, undefined);
+  assert.deepEqual(protectedInput.calls, ["format"]);
   for (const changed of [
     { ...precheck, inputSha256: digest("Earlier.\n") },
     { ...precheck, report: { wouldReformat: true, diagnostics: [] } },

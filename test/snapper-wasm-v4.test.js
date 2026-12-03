@@ -11,7 +11,11 @@ import { consumer, fixtureCommandTimeoutMs } from "./helpers.js";
 import { loadConfiguration } from "../src/configuration.js";
 import { createDocumentAnalyzer } from "../src/document-analysis.js";
 import { analyzeOperation } from "../src/operation.js";
-import { runQuality, validateQualityResult } from "../src/quality.js";
+import {
+  processLogicalDocument,
+  runQuality,
+  validateQualityResult,
+} from "../src/quality.js";
 import {
   resolveSnapperTool,
   snapperEngineIdentity,
@@ -449,6 +453,64 @@ test("worker rejects stale parent and cached Snapper identities at the real boun
     ).prechecked,
     true,
   );
+});
+
+test("SDK and CLI check the sentence input that will actually be formatted", async (t) => {
+  const opaque = "<pre>\n  Keep.   These spaces.\n</pre>\n";
+  const originals = {
+    "html-break.md": "One\n<br />\nAnother one.\n",
+    "literal.md": opaque,
+    "plain.md": canonical,
+  };
+  const formatted = {
+    ...originals,
+    "html-break.md": "One <br /> Another one.\n",
+  };
+  const files = Object.keys(originals);
+  const root = consumer(t, originals);
+  const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
+  function command(mode, expected, ...flags) {
+    const child = spawnSync(
+      process.execPath,
+      [cli, mode, "--root", root, "--json", ...flags, "--", ...files],
+      { encoding: "utf8", timeout: fixtureCommandTimeoutMs, windowsHide: true },
+    );
+    assert.equal(
+      child.status,
+      expected,
+      child.error || child.stdout + child.stderr,
+    );
+    return validateQualityResult(JSON.parse(child.stdout), {
+      exitCode: expected,
+    });
+  }
+
+  const check = validateQualityResult(await runQuality({ root, files }), {
+    exitCode: 1,
+  });
+  assert.deepEqual(
+    check.diagnostics.map(({ path, rule }) => [path, rule]),
+    [["html-break.md", "layout"]],
+  );
+  assert.deepEqual(command("check", 1).diagnostics, check.diagnostics);
+  for (const [path, input] of Object.entries(originals)) {
+    const logical = validateQualityResult(
+      await processLogicalDocument({ root, path, content: Buffer.from(input) }),
+      { exitCode: 0 },
+    );
+    assert.equal(
+      Buffer.from(logical.document.contentBase64, "base64").toString("utf8"),
+      formatted[path],
+    );
+    assert.equal(readFileSync(join(root, path), "utf8"), input);
+  }
+
+  assert.deepEqual(command("format", 0, "--write").writtenPaths, [
+    "html-break.md",
+  ]);
+  for (const [path, output] of Object.entries(formatted))
+    assert.equal(readFileSync(join(root, path), "utf8"), output);
+  assert.deepEqual(command("check", 0).diagnostics, []);
 });
 
 test("original and restored document bytes own the document ceiling around masked literals", async (t) => {

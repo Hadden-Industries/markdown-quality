@@ -332,6 +332,20 @@ Bind a reusable precheck to `(inputIdentity, moduleSha256, glueSha256, sentenceP
 A cached clean report still supplies and validates its independent diagnostics.
 [Current group validator](https://github.com/Hadden-Industries/markdown-quality/blob/6acd484acad11d335a140880878857332753a850/src/native-checks.js) · [Batch protocol tests](https://github.com/Hadden-Industries/markdown-quality/blob/6acd484acad11d335a140880878857332753a850/test/native-checks.test.js) · [Resource overrides](../../test/resource-overrides.test.js) · [Current branch security regression suite](../../test/security-remediation.test.js)
 
+#### Physical SDK formatting around an HTML line break
+
+On 3 December 2026 the owner approved consistent CLI and SDK formatting for a paragraph broken around `<br />`.
+For the UTF-8 input `One\n<br />\nAnother one.\n`, the 3.0.4 CLI and logical-document SDK produced `One <br /> Another one.\n`.
+The 3.0.4 physical batch SDK could report the original file clean.
+In these examples, `\n` represents a line feed.
+
+The 4.0.0 physical check must report one `layout` finding for this fixture.
+Its preview and write must produce the same bytes as the CLI and logical SDK, including the final newline.
+A check of the written file must be clean.
+Reuse a grouped clean result only when its input matches the protected text sent to the formatter.
+Record this file's physical check and preview differences explicitly in the native comparison and continue to compare the remaining diagnostics, protected literals and corpus bytes against their original oracles.
+[Consumer migration guide](../migration-guide.md#formatting-around-an-html-line-break)
+
 ### D4 · Version the whole release and qualification contract
 
 Choose the expected distribution shape from the trusted, versioned release contract and source-bound manifest.

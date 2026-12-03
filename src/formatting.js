@@ -64,8 +64,8 @@ export async function prepareFormattedDocument(
     tabWidth: context.config.layout.tabWidth,
     plugins: [],
   };
-  async function layoutPolicy(source) {
-    const protectedLiterals = protectOpaqueLiterals(source, memo, endOfLine);
+  const protect = (source) => protectOpaqueLiterals(source, memo, endOfLine);
+  async function layoutPolicy(protectedLiterals) {
     return canonicalizePolicy(
       protectedLiterals.restore(
         await formatLayout(protectedLiterals.text, options, memo),
@@ -73,14 +73,14 @@ export async function prepareFormattedDocument(
       memo,
     );
   }
-  async function sentencePolicy(source) {
-    const protectedLiterals = protectOpaqueLiterals(source, memo, endOfLine);
-    return protectedLiterals.restore(
+  async function sentencePolicy(protectedLiterals) {
+    const output = protectedLiterals.restore(
       await engine.format(
         protectedLiterals.text,
         context.config.analyzerLimits,
       ),
     );
+    return layoutPolicy(protect(normalizeTrailingWhitespace(output, memo)));
   }
   // Equal-width emphasis repairs can avoid a second full printer pass. Admit
   // them only when parsed meaning agrees; list/fence/heading edits stay after
@@ -91,18 +91,20 @@ export async function prepareFormattedDocument(
     !isDeepStrictEqual(semantic(tree(normalized)), semantic(tree(layoutInput)))
   )
     layoutInput = normalized;
-  const layout = await layoutPolicy(layoutInput);
+  const protectedLayout = protect(layoutInput);
+  const layout = await layoutPolicy(protectedLayout);
+  const sentenceInput =
+    layout === layoutInput ? protectedLayout : protect(layout);
   if (
     layout === text &&
     engine.admitsPrecheck(text, precheck) &&
+    sentenceInput.text === text &&
     precheck.report.wouldReformat === false
   )
-    // Layout byte identity and the admitted Snapper identity prove a composed
-    // fixed point. The exact check still supplies prose findings and rechecks.
+    // Both layout and the actual sentence input have exact byte identity. The
+    // admitted raw check still supplies prose findings and list rechecks.
     return { output: text, prechecked: true };
-  const result = await layoutPolicy(
-    normalizeTrailingWhitespace(await sentencePolicy(layout), memo),
-  );
+  const result = await sentencePolicy(sentenceInput);
   // Byte identity proves preservation and an observed fixed point of the entire
   // deterministic formatter pipeline. The independent prose check still runs.
   if (result === text) return { output: result };
@@ -110,9 +112,7 @@ export async function prepareFormattedDocument(
     fail("PRESERVATION", "Formatting changed parsed meaning or a literal.");
   if (endOfLine === "lf" && result.includes("\r"))
     fail("PRESERVATION", "LF output contains a physical carriage return.");
-  const second = await layoutPolicy(
-    normalizeTrailingWhitespace(await sentencePolicy(result), memo),
-  );
+  const second = await sentencePolicy(protect(result));
   if (result !== second)
     fail("CONVERGENCE", "Formatter pipeline did not converge.");
   return { output: result };

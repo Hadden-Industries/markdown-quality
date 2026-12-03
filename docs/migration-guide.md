@@ -78,6 +78,22 @@ Validate each new operation result against the installed package's schema.
 To compare an archived version 1–5 result, pass its original schema and captured inputs to `compareCheckReports`.
 The comparison output retains schema 3.
 
+### Formatting around an HTML line break
+
+The 3.0.4 CLI and logical-document SDK joined the following three-line paragraph.
+In a physical batch, `runQuality` could report the same file clean and leave its bytes unchanged.
+
+```markdown
+One
+<br />
+Another one.
+```
+
+Starting in 4.0.0, the CLI and SDK agree on `One <br /> Another one.` followed by a newline.
+A physical check of the three-line input reports a `layout` finding.
+A format preview shows the change, and `format --write` applies it.
+A second check passes.
+
 ### Trusted Git qualification
 
 Replace the producer's native archive inputs with the single core archive, its exact SHA-256 and SHA-512 SRI, the installed lock digest and the WASM engine tuple in a trusted schema-3 profile.
