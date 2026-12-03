@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { pairedReleaseFixture } from "./paired-release-fixture.js";
+import {
+  decodePairedReleaseFixture,
+  pairedReleaseFixture,
+} from "./paired-release-fixture.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
@@ -144,7 +147,9 @@ test("the public-staging review requires the exact core and both platform gates"
     );
   };
   const alteredPerformance = (change) => (value) => {
-    const admission = JSON.parse(value.readiness.performanceAdmission);
+    const admission = decodePairedReleaseFixture(
+      value.readiness.performanceAdmission,
+    );
     change(admission);
     value.readiness.performanceAdmission = JSON.stringify(admission);
     value.readiness.performanceAdmissionSha256 = hash(
@@ -186,6 +191,69 @@ test("the public-staging review requires the exact core and both platform gates"
     change(value);
     assert.throws(() => admit(value));
   }
+});
+
+test("owner admission validates the canonical measured decision rather than its status label", () => {
+  const inspect = (edit, reason) => {
+    const record = review();
+    const value = decodePairedReleaseFixture(
+      record.readiness.performanceAdmission,
+    );
+    const lane = value.workloads["windows-x64"];
+    edit(lane["sdk-dirty-check-32"], lane["direct-check"]);
+    const original = JSON.stringify(value);
+    record.readiness.performanceAdmission = original;
+    record.readiness.performanceAdmissionSha256 = hash(original);
+    const bytes = Buffer.from(JSON.stringify(record));
+    const verify = () =>
+      verifyReleaseAcceptance(
+        bytes,
+        hash(bytes),
+        release,
+        manifestSha256,
+        "review",
+      );
+    if (reason) assert.throws(verify, reason);
+    else assert.equal(verify().schemaVersion, 3);
+  };
+  inspect((gate) => {
+    gate.pairs = 30;
+  });
+  inspect((_gate, direct) => {
+    direct.wasmMaxProcessMs = 45_000;
+  });
+  inspect((gate) => {
+    delete gate.wasmMaxMs;
+  }, /Incomplete measured decision/u);
+  inspect((gate) => {
+    gate.pairs = 14;
+  }, /observation count/u);
+  inspect((_gate, direct) => {
+    direct.pairs = 30;
+  }, /observation count/u);
+  inspect((gate) => {
+    gate.wasmMaxMs = 5000;
+  }, /Process wall time/u);
+  inspect((gate) => {
+    gate.wasmMaxProcessMs = 30_001;
+  }, /absolute envelope/u);
+  inspect((gate) => {
+    gate.wasmMaxTreeBytes = 536_870_913;
+  }, /absolute envelope/u);
+  inspect((gate) => {
+    gate.lower95 = 0.9;
+  }, /Invalid confidence interval/u);
+  inspect((gate) => {
+    gate.upper95 = 0.96;
+  }, /Confidence interval exceeds/u);
+  inspect((gate) => {
+    gate.upper95 = JSON.rawJSON("1e309");
+  }, /Invalid measurement/u);
+  inspect((gate) => {
+    gate.bootstrapSeed = JSON.rawJSON(
+      (BigInt(gate.bootstrapSeed.rawJSON) + 1n).toString(),
+    );
+  }, /Wrong bootstrap seed/u);
 });
 
 function operationFixture(kind, version, archives, priors) {
@@ -433,7 +501,9 @@ test("partial recovery attributes the original interrupted core-only request to 
   const accepted = review();
   accepted.manifestSha256 = hash(manifest);
   accepted.readiness.artifact.manifestSha256 = accepted.manifestSha256;
-  const performance = JSON.parse(accepted.readiness.performanceAdmission);
+  const performance = decodePairedReleaseFixture(
+    accepted.readiness.performanceAdmission,
+  );
   performance.candidateManifestSha256 = accepted.manifestSha256;
   accepted.readiness.performanceAdmission = JSON.stringify(performance);
   accepted.readiness.performanceAdmissionSha256 = hash(

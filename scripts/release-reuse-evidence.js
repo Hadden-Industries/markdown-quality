@@ -20,6 +20,7 @@ import { verifyRecipientOrigin } from "./distribution-recipient-origin.js";
 import { verifyRecipientSbom } from "./distribution-sbom.js";
 import { comparisonCorePackage } from "./comparison-consumer-lock.js";
 import { native } from "./commands.js";
+import { budgets } from "./qualification-budgets.js";
 import { releaseBytes, readDeclaredProducerInputs } from "./release-bytes.js";
 import {
   sourceNpmCensus,
@@ -161,6 +162,70 @@ export function verifyDistributionRecipientCoverage(
   return { core, sourceBom, recipients };
 }
 
+async function verifyRecipientGraphs({ core, recipients }, shipped) {
+  for (const { graph, bom, lock } of recipients) {
+    const { originSha256, ...declared } = graph;
+    assert.deepEqual(
+      await verifyRecipientNpmSbom(bom, lock, core, shipped),
+      declared,
+      `Recipient npm graph differs from its original lock: ${originSha256}`,
+    );
+  }
+}
+
+/** Reopen the npm virtual graphs through the normal synchronous archive reader. */
+export function verifyArchivedRecipientNpmGraphs(
+  directory,
+  manifestSha256,
+  evidenceSha256,
+) {
+  native(
+    process.execPath,
+    [
+      fileURLToPath(import.meta.url),
+      "verify-recipients",
+      resolve(directory),
+      manifestSha256,
+      evidenceSha256,
+    ],
+    {
+      timeout: budgets.pack,
+      maxBuffer: 256 * 1024,
+    },
+  );
+}
+
+async function verifyOriginalRecipientGraphs(
+  directory,
+  manifestSha256,
+  evidenceSha256,
+) {
+  for (const pin of [manifestSha256, evidenceSha256])
+    assert.match(pin, /^[a-f0-9]{64}$/u);
+  const manifest = releaseBytes(
+    join(directory, "release-manifest.json"),
+    1_048_576,
+  );
+  const evidence = releaseBytes(
+    join(directory, "distribution-evidence.json"),
+    4_194_304,
+  );
+  assert.equal(hash(manifest), manifestSha256);
+  assert.equal(hash(evidence), evidenceSha256);
+  const release = JSON.parse(manifest);
+  const reopened = verifyDistributionRecipientCoverage(
+    release,
+    JSON.parse(evidence),
+    { directory, manifestSha256 },
+  );
+  assert.ok(reopened, "Expected the core-only recipient graph contract");
+  const { core } = reopened;
+  await verifyRecipientGraphs(
+    reopened,
+    comparisonCorePackage(core, join(directory, core.filename)),
+  );
+}
+
 /** Reconcile the original dependency graphs before fresh collection or reuse. */
 export async function verifyRetainedDistributionNpmGraphs(
   release,
@@ -173,7 +238,7 @@ export async function verifyRetainedDistributionNpmGraphs(
     options,
   );
   if (!reopened) return;
-  const { core, sourceBom, recipients } = reopened;
+  const { core, sourceBom } = reopened;
   const source = options.sourceDirectory ?? options.directory;
   const retained = readDeclaredProducerInputs(release, source);
   const metadata =
@@ -194,14 +259,7 @@ export async function verifyRetainedDistributionNpmGraphs(
     complete: true,
     ...(await verifyArchivedSourceNpmSbom(sourceBom, lock, metadata, shipped)),
   });
-  for (const { graph, bom, lock: recipientLock } of recipients) {
-    const { originSha256, ...declared } = graph;
-    assert.deepEqual(
-      await verifyRecipientNpmSbom(bom, recipientLock, core),
-      declared,
-      `Recipient npm graph differs from its original lock: ${originSha256}`,
-    );
-  }
+  await verifyRecipientGraphs(reopened, shipped);
 }
 
 /** Resolve original qualification files without granting them new producer identity. */
@@ -338,12 +396,26 @@ export function retainRecipientEvidence(directory, output) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  assert.equal(process.argv.length, 5);
-  const [mode, directory, output] = process.argv.slice(2);
-  if (mode === "recipients")
-    retainRecipientEvidence(resolve(directory), resolve(output));
-  else {
-    assert.equal(mode, "distribution");
-    await reuseDistributionEvidence(resolve(directory), resolve(output));
+  const [mode, directory, output, evidenceSha256] = process.argv.slice(2);
+  if (mode === "verify-recipients") {
+    assert.equal(process.argv.length, 6);
+    try {
+      await verifyOriginalRecipientGraphs(
+        resolve(directory),
+        output,
+        evidenceSha256,
+      );
+    } catch (error) {
+      process.stderr.write(error.message + "\n");
+      process.exitCode = 1;
+    }
+  } else {
+    assert.equal(process.argv.length, 5);
+    if (mode === "recipients")
+      retainRecipientEvidence(resolve(directory), resolve(output));
+    else {
+      assert.equal(mode, "distribution");
+      await reuseDistributionEvidence(resolve(directory), resolve(output));
+    }
   }
 }

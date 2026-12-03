@@ -9,14 +9,15 @@ from pathlib import Path
 from statistics import median
 
 
-FIRST_PAIRS = 15
-EXTENDED_PAIRS = 30
-MAX_PUBLIC_MS = 30_000
-MAX_PUBLIC_BYTES = 512 * 1024 * 1024
-BOOTSTRAP_RESAMPLES = 20_000
-WORKLOAD_LIMITS = json.loads(
+POLICY = json.loads(
     Path(__file__).with_name("paired-performance-workloads.json").read_text(encoding="utf-8")
 )
+FIRST_PAIRS = POLICY["firstPairs"]
+EXTENDED_PAIRS = POLICY["extendedPairs"]
+MAX_PUBLIC_MS = POLICY["maxPublicMs"]
+MAX_PUBLIC_BYTES = POLICY["maxPublicBytes"]
+BOOTSTRAP_RESAMPLES = POLICY["bootstrapResamples"]
+WORKLOAD_LIMITS = POLICY["workloads"]
 
 
 def pair_order(number):

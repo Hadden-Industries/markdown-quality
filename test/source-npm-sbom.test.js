@@ -7,6 +7,7 @@ import test from "node:test";
 import {
   generateSourceNpmSbom,
   verifySourceNpmSbom,
+  verifyRecipientNpmSbom,
 } from "../scripts/source-npm-sbom.js";
 
 const integrity = "sha512-" + Buffer.alloc(64, 11).toString("base64");
@@ -96,5 +97,51 @@ test("the native source BOM preserves aliases, repeated versions, peer context a
     const wrong = structuredClone(sbom);
     change(wrong);
     await assert.rejects(verifySourceNpmSbom(wrong, root));
+  }
+});
+
+test("recipient locks must keep the original alias, optional and peer declarations before graph traversal", async () => {
+  const archive = {
+    package: "@fixture/candidate",
+    version: "4.0.0",
+    integrity: "sha512-fixture",
+  };
+  const shipped = {
+    name: archive.package,
+    version: archive.version,
+    dependencies: { normal: "^2.0.0", alias: "npm:@fixture/original@^1.0.0" },
+    optionalDependencies: { accelerator: "~3.0.0" },
+    peerDependencies: { plugin: "^5.0.0" },
+    peerDependenciesMeta: { plugin: { optional: true } },
+  };
+  for (const [field, replacement] of [
+    [
+      "dependencies",
+      { ...shipped.dependencies, alias: "npm:@fixture/foreign@^1.0.0" },
+    ],
+    ["optionalDependencies", {}],
+    ["peerDependencies", {}],
+    ["peerDependenciesMeta", { plugin: { optional: false } }],
+  ]) {
+    const lock = {
+      lockfileVersion: 3,
+      packages: {
+        "": { name: "consumer", version: "1.0.0" },
+        ["node_modules/" + archive.package]: {
+          ...shipped,
+          integrity: archive.integrity,
+          [field]: replacement,
+        },
+      },
+    };
+    await assert.rejects(
+      verifyRecipientNpmSbom(
+        null,
+        Buffer.from(JSON.stringify(lock)),
+        archive,
+        shipped,
+      ),
+      new RegExp(`Recipient core ${field} differ`, "u"),
+    );
   }
 });

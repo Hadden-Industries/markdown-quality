@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import test from "node:test";
+import { execFileSync, spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +20,7 @@ import {
   workflow,
 } from "../scripts/ci-proof.js";
 import { nodeSupport } from "../scripts/node-matrix.js";
+import { releaseContract } from "../scripts/release-coordinates.js";
 import { encodeConsumerLayoutReport } from "../scripts/ci-consumer.js";
 import { snapperEngineIdentity as engine } from "../src/snapper-tool.js";
 import {
@@ -64,6 +67,77 @@ const currentImage = `ubuntu${ubuntuRunnerPattern.exec(linuxRunner)[1]}`;
 const otherRunner =
   linuxRunner === "ubuntu-24.04" ? "ubuntu-26.04" : "ubuntu-24.04";
 const otherImage = `ubuntu${ubuntuRunnerPattern.exec(otherRunner)[1]}`;
+
+test("the actual manual CI record uses the authenticated checkout package and needs no provider credential", async (t) => {
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  const directory = await mkdtemp(
+    join(tmpdir(), "markdown-quality-manual-ci-"),
+  );
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const git = (...args) =>
+    execFileSync("git", args, {
+      cwd: root,
+      encoding: "utf8",
+      windowsHide: true,
+    }).trim();
+  const source = git("rev-parse", "HEAD");
+  const { version } = JSON.parse(git("show", `${source}:package.json`));
+  const nativeOutcome =
+    releaseContract(version).kind === "core-only" ? "skipped" : "success";
+  const event = join(directory, "event.json");
+  await writeFile(event, "{}\n");
+  const output = join(directory, "github-output.txt");
+  const needs = Object.fromEntries(
+    [
+      "policy",
+      "product",
+      "native",
+      "dependencies",
+      "codeql",
+      "distribution",
+    ].map((name) => [
+      name,
+      { result: name === "native" ? nativeOutcome : "success" },
+    ]),
+  );
+  const invoke = (results) =>
+    spawnSync(process.execPath, ["scripts/ci-command.js", "record"], {
+      cwd: root,
+      encoding: "utf8",
+      windowsHide: true,
+      env: {
+        ...process.env,
+        NODE_TEST_CONTEXT: "",
+        GITHUB_REPOSITORY: repository,
+        GITHUB_REPOSITORY_ID: "11",
+        GITHUB_RUN_ID: "71",
+        GITHUB_RUN_ATTEMPT: "1",
+        GITHUB_SHA: source,
+        GITHUB_EVENT_NAME: "workflow_dispatch",
+        GITHUB_REF: "refs/heads/main",
+        GITHUB_EVENT_PATH: event,
+        GITHUB_OUTPUT: output,
+        GITHUB_STEP_SUMMARY: "",
+        RUNNER_TEMP: directory,
+        GH_TOKEN: "",
+        GITHUB_TOKEN: "",
+        NEEDS_JSON: JSON.stringify(results),
+      },
+    });
+  const actual = invoke(needs);
+  assert.ifError(actual.error);
+  assert.equal(actual.status, 0, actual.stderr);
+  assert.equal(JSON.parse(actual.stdout).mode, "FULL");
+  assert.equal(await readFile(output, "utf8"), "mode=FULL\n");
+  const refused = invoke({
+    ...needs,
+    native: { result: nativeOutcome === "success" ? "skipped" : "success" },
+  });
+  assert.ifError(refused.error);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /Unexpected predecessor outcome: native/u);
+  assert.equal(await readFile(output, "utf8"), "mode=FULL\n");
+});
 
 test("an explicit Windows toolchain lane requires its exact hosted ImageOS", () => {
   const lane = "windows-2025-vs2026";

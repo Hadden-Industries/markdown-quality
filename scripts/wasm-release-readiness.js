@@ -5,7 +5,14 @@ import { readFileSync } from "node:fs";
 import { corePackage, nativeReleasePackages } from "./release-identity.js";
 import { hash } from "./release-bytes.js";
 
-const workloadLimits = JSON.parse(
+const {
+  firstPairs,
+  extendedPairs,
+  maxPublicMs,
+  maxPublicBytes,
+  bootstrapResamples,
+  workloads: workloadLimits,
+} = JSON.parse(
   readFileSync(new URL("./paired-performance-workloads.json", import.meta.url)),
 );
 const workloadNames = Object.keys(workloadLimits).sort();
@@ -22,6 +29,94 @@ const historicalIntegrities = Object.freeze({
 
 function digest(value) {
   assert.match(value, /^[a-f0-9]{64}$/u);
+}
+
+function verifyWorkloadDecision(result, name, limit, lane) {
+  const subject = `${lane}: ${name}`;
+  assert.deepEqual(
+    Object.keys(result).sort(),
+    [
+      "bootstrapResamples",
+      "bootstrapSeed",
+      "limit",
+      "lower95",
+      "median",
+      "pairs",
+      "status",
+      "upper95",
+      "wasmMaxMs",
+      "wasmMaxProcessMs",
+      "wasmMaxTreeBytes",
+      "workload",
+    ],
+    `Incomplete measured decision for ${subject}`,
+  );
+  assert.equal(
+    result.workload,
+    name,
+    `Wrong paired workload identity for ${subject}`,
+  );
+  assert.equal(
+    result.limit,
+    limit,
+    `Wrong paired workload threshold for ${subject}`,
+  );
+  assert.ok(
+    (limit === null ? [firstPairs] : [firstPairs, extendedPairs]).includes(
+      result.pairs,
+    ),
+    `Unrecognized paired observation count for ${subject}`,
+  );
+  assert.equal(
+    result.bootstrapResamples,
+    bootstrapResamples,
+    `Wrong bootstrap count for ${subject}`,
+  );
+  assert.equal(
+    result.bootstrapSeed,
+    BigInt("0x" + hash(name).slice(0, 16)),
+    `Wrong bootstrap seed for ${subject}`,
+  );
+  for (const value of [
+    result.lower95,
+    result.median,
+    result.upper95,
+    result.wasmMaxMs,
+    result.wasmMaxProcessMs,
+  ])
+    assert.ok(
+      Number.isFinite(value) && value > 0,
+      `Invalid measurement for ${subject}`,
+    );
+  assert.ok(
+    result.lower95 <= result.median && result.median <= result.upper95,
+    `Invalid confidence interval for ${subject}`,
+  );
+  assert.ok(
+    result.wasmMaxMs <= result.wasmMaxProcessMs,
+    `Process wall time does not cover the observed work for ${subject}`,
+  );
+  assert.ok(
+    Number.isSafeInteger(result.wasmMaxTreeBytes) &&
+      result.wasmMaxTreeBytes > 0,
+    `Invalid process memory for ${subject}`,
+  );
+  assert.equal(
+    result.status,
+    limit === null ? "recorded" : "passed",
+    `Incomplete paired workload gate for ${subject}`,
+  );
+  if (limit !== null) {
+    assert.ok(
+      result.upper95 <= limit,
+      `Confidence interval exceeds the paired threshold for ${subject}`,
+    );
+    assert.ok(
+      result.wasmMaxProcessMs <= maxPublicMs &&
+        result.wasmMaxTreeBytes <= maxPublicBytes,
+      `Public operation exceeds its absolute envelope for ${subject}`,
+    );
+  }
 }
 
 /** Require a measured Q1 pass everywhere and a rehearsal of the exact native restore. */
@@ -42,7 +137,25 @@ export function verifyWasmReleaseReadiness(readiness, release, manifestSha256) {
   );
   digest(readiness.performanceAdmissionSha256);
   assert.equal(hash(performance), readiness.performanceAdmissionSha256);
-  const admitted = JSON.parse(performance);
+  // Python writes the exact unsigned 64-bit seed. Preserve its integer text
+  // instead of comparing an IEEE 754 value that has already been rounded.
+  const admitted = JSON.parse(performance, (name, value, context) => {
+    if (name !== "bootstrapSeed") return value;
+    assert.ok(
+      typeof value === "number" &&
+        /^(?:0|[1-9]\d{0,19})$/u.test(context.source),
+      "Bootstrap seed must be a canonical unsigned integer",
+    );
+    return BigInt(context.source);
+  });
+  assert.deepEqual(Object.keys(admitted).sort(), [
+    "candidateCommit",
+    "candidateManifestSha256",
+    "laneEvidenceSha256",
+    "passed",
+    "schemaVersion",
+    "workloads",
+  ]);
   assert.equal(admitted.schemaVersion, 1);
   assert.equal(admitted.passed, true);
   assert.equal(admitted.candidateCommit, release.source.head);
@@ -63,24 +176,8 @@ export function verifyWasmReleaseReadiness(readiness, release, manifestSha256) {
       workloadNames,
       `Incomplete paired workloads for ${lane}`,
     );
-    for (const [name, limit] of Object.entries(workloadLimits)) {
-      const result = workloads[name];
-      assert.equal(
-        result.workload,
-        name,
-        `Wrong paired workload identity for ${lane}`,
-      );
-      assert.equal(
-        result.limit,
-        limit,
-        `Wrong paired workload threshold for ${lane}: ${name}`,
-      );
-      assert.equal(
-        result.status,
-        limit === null ? "recorded" : "passed",
-        `Incomplete paired workload gate for ${lane}: ${name}`,
-      );
-    }
+    for (const [name, limit] of Object.entries(workloadLimits))
+      verifyWorkloadDecision(workloads[name], name, limit, lane);
   }
   assert.notEqual(
     admitted.laneEvidenceSha256[performanceLanes[0]],

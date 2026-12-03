@@ -366,8 +366,33 @@ export function recipientBomPackage(metadata) {
 }
 
 /** Reconcile each native recipient BOM against its own installed lock, not the producer's versions. */
-export async function verifyRecipientNpmSbom(bom, lock, archive) {
-  const metadata = recipientBomPackage(JSON.parse(lock).packages[""]);
+export async function verifyRecipientNpmSbom(
+  bom,
+  lock,
+  archive,
+  shippedMetadata,
+) {
+  const { lockfileVersion, packages } = JSON.parse(lock);
+  assert.equal(lockfileVersion, 3);
+  const wrapper = packages["node_modules/" + archive.package];
+  assert.equal(shippedMetadata.name, archive.package);
+  assert.equal(shippedMetadata.version, archive.version);
+  assert.equal(wrapper.version, archive.version);
+  assert.equal(wrapper.integrity, archive.integrity);
+  // The consumer lock chooses locations and resolutions. The original shipped
+  // package owns the root edge specs, including aliases and optional peers.
+  for (const field of [
+    "dependencies",
+    "optionalDependencies",
+    "peerDependencies",
+    "peerDependenciesMeta",
+  ])
+    assert.deepEqual(
+      Object.hasOwn(wrapper, field) ? wrapper[field] : {},
+      Object.hasOwn(shippedMetadata, field) ? shippedMetadata[field] : {},
+      `Recipient core ${field} differ from the immutable packed package`,
+    );
+  const metadata = recipientBomPackage(packages[""]);
   return withOriginalLock(
     lock,
     async (root) => {

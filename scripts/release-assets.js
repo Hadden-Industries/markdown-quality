@@ -52,6 +52,7 @@ import {
 } from "./release-coordinates.js";
 import {
   verifyBuildEvidence,
+  verifyArchivedRecipientNpmGraphs,
   verifyDistributionRecipientCoverage,
 } from "./release-reuse-evidence.js";
 
@@ -657,7 +658,7 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
   }
   const names = releaseNames(qualified);
   assert.equal(new Set(names).size, names.length);
-  return names.map((name) => {
+  const payloads = names.map((name) => {
     const bytes = regularBytes(join(directory, name));
     return {
       name,
@@ -666,6 +667,13 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
       packageSource: qualified.source,
     };
   });
+  if (wasm)
+    verifyArchivedRecipientNpmGraphs(
+      directory,
+      qualified.manifestSha256,
+      qualified.evidence["distribution-evidence.json"],
+    );
+  return payloads;
 }
 
 export function verifyBundle(qualified, directory, sourceArchive) {

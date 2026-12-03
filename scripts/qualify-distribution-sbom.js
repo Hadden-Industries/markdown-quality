@@ -425,6 +425,7 @@ async function qualifyWindowsRecipients({
   release,
   archive,
   archiveBytes,
+  shippedMetadata,
   consumerCache,
   consumerLockSha256,
   validate,
@@ -606,7 +607,12 @@ async function qualifyWindowsRecipients({
     );
     if (ref[0].url === spec) ref[0].url = "file:" + copied;
     bindRecipientSbom(bom, release, "win32-x64", archives);
-    verified[layout] = await verifyRecipientNpmSbom(bom, lock, archive);
+    verified[layout] = await verifyRecipientNpmSbom(
+      bom,
+      lock,
+      archive,
+      shippedMetadata,
+    );
     const location = join(output, prefix + ".cdx.json");
     writeFileSync(location, JSON.stringify(bom, null, 2) + "\n", {
       flag: "wx",
@@ -822,7 +828,7 @@ export async function qualifyDistributionSbom(
       ]);
     const inputs = [];
     const coverage = [];
-    let coreBytes, sourceGraph;
+    let coreBytes, sourceGraph, shippedMetadata;
     for (const archive of release.archives) {
       assert.equal(
         archive.filename,
@@ -846,7 +852,7 @@ export async function qualifyDistributionSbom(
           ? verifyCoreTree(extracted, archive, release, wasm)
           : verifyExtractedArchive(extracted, archive);
       if (archive.name === "core" && wasm) {
-        const metadata = JSON.parse(readOwned(extracted, "package.json"));
+        shippedMetadata = JSON.parse(readOwned(extracted, "package.json"));
         try {
           sourceGraph = {
             complete: true,
@@ -854,7 +860,7 @@ export async function qualifyDistributionSbom(
               sourceSbom,
               sourceLock,
               sourceMetadata,
-              metadata,
+              shippedMetadata,
             )),
           };
         } catch (error) {
@@ -1008,6 +1014,7 @@ export async function qualifyDistributionSbom(
         release,
         archive: release.archives[0],
         archiveBytes: coreBytes,
+        shippedMetadata,
         consumerCache,
         consumerLockSha256,
         validate,
@@ -1033,6 +1040,7 @@ export async function qualifyDistributionSbom(
               bom,
               lockBytes,
               release.archives[0],
+              shippedMetadata,
             )),
             originSha256,
           };

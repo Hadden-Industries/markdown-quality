@@ -41,78 +41,67 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const json = (value) => Buffer.from(JSON.stringify(value, null, 2) + "\n");
 const archives = process.env.MARKDOWN_QUALITY_PAYLOAD_FIXTURE_ARCHIVES;
 const upstream = process.env.MARKDOWN_QUALITY_SNAPPER_SOURCE_ARCHIVE;
+const recipient = process.env.MARKDOWN_QUALITY_PAYLOAD_FIXTURE_RECIPIENT;
 export const missingCorePayload =
-  !(archives && upstream) &&
-  "Supply the frozen core tuple and checksum-pinned corresponding source";
+  !(archives && upstream && recipient) &&
+  "Supply the frozen core tuple, corresponding source and actual Windows recipient originals";
 
 function recipientFixtures(
   root,
   manifest,
+  originalManifestSha256,
   manifestSha256,
   matrix,
-  coreComponent,
 ) {
   const [core] = manifest.archives;
+  const windows = windowsRunner(nodeSupport);
+  const originalReceipt = JSON.parse(
+    readFileSync(join(recipient, "windows-distribution-evidence.json")),
+  );
+  assert.equal(originalReceipt.source, manifest.source.head);
+  assert.equal(originalReceipt.version, manifest.version);
+  assert.equal(originalReceipt.manifestSha256, originalManifestSha256);
+  const read = (name) => {
+    const bytes = readFileSync(join(recipient, name));
+    const entries = originalReceipt.payloads.filter(
+      (entry) => entry.name === name,
+    );
+    assert.equal(entries.length, 1);
+    assert.equal(hash(bytes), entries[0].sha256);
+    return JSON.parse(bytes);
+  };
   const originals = new Map();
+  // Use real Windows lock/BOM graphs. The fixture varies only the consumer
+  // root identity to model distinct provider slots, including the mock Ubuntu inputs.
   for (const runner of matrix.os)
     for (const layout of ["root", "isolated"]) {
       const directory = join(root, `recipient-${runner}`);
       mkdirSync(directory, { recursive: true });
       const platform = runner.startsWith("windows") ? "win32-x64" : "linux-x64";
-      const subject = `offline-${runner}-${layout}`;
-      const reference = `${subject}@1.0.0`;
-      const coreReference = `${core.package}@${core.version}`;
-      const spec = `file:archives/${core.filename}`;
-      const lockBytes = json({
-        name: subject,
-        version: "1.0.0",
-        lockfileVersion: 3,
-        packages: {
-          "": {
-            name: subject,
-            version: "1.0.0",
-            dependencies: { [core.package]: spec },
-          },
-          ["node_modules/" + core.package]: {
-            version: core.version,
-            integrity: core.integrity,
-            resolved: spec,
-          },
-        },
-      });
-      const bomBytes = json({
-        bomFormat: "CycloneDX",
-        specVersion: "1.5",
-        metadata: {
-          component: {
-            "bom-ref": reference,
-            name: subject,
-            type: "application",
-            version: "1.0.0",
-            purl: `pkg:npm/${subject}@1.0.0`,
-          },
-        },
-        components: [
-          {
-            ...coreComponent,
-            "bom-ref": coreReference,
-            purl: `pkg:npm/${core.package.split("/").map(encodeURIComponent).join("/")}@${core.version}`,
-            hashes: [
-              {
-                alg: "SHA-512",
-                content: Buffer.from(
-                  core.integrity.slice(7),
-                  "base64",
-                ).toString("hex"),
-              },
-            ],
-          },
-        ],
-        dependencies: [
-          { ref: reference, dependsOn: [coreReference] },
-          { ref: coreReference, dependsOn: [] },
-        ],
-      });
+      const prefix = `consumer-${windows}-${layout}`;
+      const lock = read(prefix + "-package-lock.json");
+      const bom = read(prefix + ".cdx.json");
+      const graph = originalReceipt.recipientNpmGraphs[windows][layout];
+      assert.ok(graph.packages > 100 && graph.identities > 100);
+      const base = bom.metadata.component;
+      const ref = base["bom-ref"];
+      const name = `offline-${runner}-${layout}`;
+      const newRef = `${name}@${base.version}`;
+      lock.name = name;
+      lock.version = base.version;
+      lock.packages[""].name = name;
+      lock.packages[""].version = base.version;
+      base.name = name;
+      base["bom-ref"] = newRef;
+      base.purl = `pkg:npm/${name}@${base.version}`;
+      for (const edge of bom.dependencies) {
+        if (edge.ref === ref) edge.ref = newRef;
+        edge.dependsOn = edge.dependsOn.map((target) =>
+          target === ref ? newRef : target,
+        );
+      }
+      const lockBytes = json(lock);
+      const bomBytes = json(bom);
       const scope = {
         layout,
         release: manifest,
@@ -134,10 +123,10 @@ function recipientFixtures(
           }),
         ),
       );
-      originals.set(
-        `${runner}-${layout}`,
-        readRecipientOrigin(directory, scope),
-      );
+      originals.set(`${runner}-${layout}`, {
+        ...readRecipientOrigin(directory, scope),
+        ...graph,
+      });
     }
   return originals;
 }
@@ -250,9 +239,10 @@ export function offlineCorePayload(t, { retainProducerInputs = false } = {}) {
     writeFileSync(join(input, name), bytes);
     return hash(bytes);
   };
-  const manifest = JSON.parse(
-    readFileSync(join(archives, "release-manifest.json")),
+  const originalManifest = readFileSync(
+    join(archives, "release-manifest.json"),
   );
+  const manifest = JSON.parse(originalManifest);
   const [core] = manifest.archives;
   assert.equal(
     put(core.filename, readFileSync(join(archives, core.filename))),
@@ -364,9 +354,9 @@ export function offlineCorePayload(t, { retainProducerInputs = false } = {}) {
   const recipientOriginals = recipientFixtures(
     scratch,
     manifest,
+    hash(originalManifest),
     manifestSha256,
     matrix,
-    coreRoot,
   );
   for (const [subject, original] of recipientOriginals) {
     payloads[`consumer-${subject}.cdx.json`] = original.bomBytes;
@@ -399,8 +389,9 @@ export function offlineCorePayload(t, { retainProducerInputs = false } = {}) {
           ["root", "isolated"].map((layout) => [
             layout,
             {
-              packages: 1,
-              identities: 1,
+              packages: recipientOriginals.get(`${runner}-${layout}`).packages,
+              identities: recipientOriginals.get(`${runner}-${layout}`)
+                .identities,
               originSha256: recipientOriginals.get(`${runner}-${layout}`)
                 .originSha256,
             },

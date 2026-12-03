@@ -31,15 +31,18 @@ import {
 } from "./installed-layout-evidence.js";
 import { releaseBytes } from "./release-bytes.js";
 
+function readGit(directory, ...args) {
+  return execFileSync("git", args, {
+    cwd: directory,
+    encoding: "utf8",
+    windowsHide: true,
+    timeout: budgets.read,
+    maxBuffer: 2 * 1024 * 1024,
+  }).trim();
+}
+
 export function gitSnapshot(directory = process.cwd()) {
-  const git = (...args) =>
-    execFileSync("git", args, {
-      cwd: directory,
-      encoding: "utf8",
-      windowsHide: true,
-      timeout: budgets.read,
-      maxBuffer: 2 * 1024 * 1024,
-    }).trim();
+  const git = (...args) => readGit(directory, ...args);
   const headers = git("cat-file", "commit", "HEAD")
     .split("\n\n")[0]
     .split("\n");
@@ -266,13 +269,17 @@ async function main(mode) {
     );
     return;
   }
-  const read = reader();
   if (mode === "record") {
     if (ctx.eventName === "workflow_dispatch") {
       assert.equal(process.env.GITHUB_REF, "refs/heads/main");
       assert.equal(ctx.snapshot.commit, ctx.sha);
       const metadata = JSON.parse(
-        git("show", `${ctx.snapshot.commit}:package.json`),
+        readGit(
+          process.cwd(),
+          "--no-replace-objects",
+          "show",
+          `${ctx.snapshot.commit}:package.json`,
+        ),
       );
       requireResults(JSON.parse(process.env.NEEDS_JSON), metadata.version);
       publishCiResult(
@@ -281,6 +288,7 @@ async function main(mode) {
       );
       return;
     }
+    const read = reader();
     const matrix = JSON.parse(process.env.CI_MATRIX);
     const inventory = await artifacts(read, ctx.runId, ctx.repositoryId);
     const records = [];
@@ -319,7 +327,7 @@ async function main(mode) {
     return;
   }
   if (mode === "observe") {
-    await observeQualification({ ctx, read });
+    await observeQualification({ ctx, read: reader() });
     return;
   }
   throw new Error("Expected lane, record or observe");

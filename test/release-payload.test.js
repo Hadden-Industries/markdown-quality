@@ -325,6 +325,106 @@ test(
       join(logical, "distribution-evidence.json"),
       json(completeDistribution),
     );
+    const assertIndependentRefusal = (changed, originalFiles, reason) => {
+      const output = json(changed);
+      writeFileSync(join(logical, distributionName), output);
+      const index = JSON.parse(
+        readFileSync(join(bundle, "release-evidence-manifest.json")),
+      );
+      index.schemaVersion = 1;
+      delete index.assets;
+      delete index.evidence;
+      writeFileSync(
+        join(logical, "release-evidence-manifest.json"),
+        json(index),
+      );
+      try {
+        const candidate = {
+          ...qualified,
+          evidence: {
+            ...evidence,
+            ...Object.fromEntries(
+              changed.payloads.map(({ name, sha256 }) => [name, sha256]),
+            ),
+            [distributionName]: hash(output),
+          },
+        };
+        assert.throws(
+          () => verifyPayloads(candidate, logical, sourceArchive),
+          reason,
+        );
+        assert.throws(
+          () => verifyBundle(candidate, logical, sourceArchive),
+          reason,
+        );
+      } finally {
+        for (const [file, contents] of originalFiles)
+          writeFileSync(join(logical, file), contents);
+        writeFileSync(
+          join(logical, distributionName),
+          json(completeDistribution),
+        );
+      }
+    };
+    const inventedCount = structuredClone(completeDistribution);
+    inventedCount.recipientNpmGraphs[runner].root.packages = 10_000;
+    assertIndependentRefusal(
+      inventedCount,
+      [],
+      /Recipient npm graph differs from its original lock/u,
+    );
+
+    const missingDeclarations = structuredClone(completeDistribution);
+    const recipientBytes = new Map();
+    const replace = (file, value) => {
+      const original = readFileSync(join(logical, file));
+      recipientBytes.set(file, original);
+      const replacement = json(value(JSON.parse(original)));
+      writeFileSync(join(logical, file), replacement);
+      missingDeclarations.payloads.find(({ name }) => name === file).sha256 =
+        hash(replacement);
+      return hash(replacement);
+    };
+    for (const [os, layouts] of Object.entries(
+      missingDeclarations.recipientNpmGraphs,
+    )) {
+      for (const [layout, graph] of Object.entries(layouts)) {
+        const prefix = `consumer-${os}-${layout}`;
+        const wrapper = `node_modules/${core.package}`;
+        const lockSha256 = replace(`${prefix}-package-lock.json`, (lock) => {
+          const { version, integrity, resolved } = lock.packages[wrapper];
+          lock.packages = {
+            "": lock.packages[""],
+            [wrapper]: { version, integrity, resolved },
+          };
+          return lock;
+        });
+        const bomSha256 = replace(`${prefix}.cdx.json`, (bom) => {
+          const root = bom.metadata.component["bom-ref"];
+          const installed = bom.components.find(
+            ({ name }) => name === core.package,
+          );
+          const reference = installed["bom-ref"];
+          bom.components = [installed];
+          bom.dependencies = [
+            { ref: root, dependsOn: [reference] },
+            { ref: reference, dependsOn: [] },
+          ];
+          return bom;
+        });
+        graph.packages = graph.identities = 1;
+        graph.originSha256 = replace(
+          `${prefix}-installation.json`,
+          (receipt) => ({ ...receipt, lockSha256, bomSha256 }),
+        );
+      }
+    }
+    assertIndependentRefusal(
+      missingDeclarations,
+      recipientBytes,
+      /Recipient core dependencies differ from the immutable packed package/u,
+    );
+
     const withoutProof = { ...evidence };
     delete withoutProof["wasm-embedded-rust-audit.json.gz"];
     assert.throws(() =>
