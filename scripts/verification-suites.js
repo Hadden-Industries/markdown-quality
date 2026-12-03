@@ -23,10 +23,8 @@ const producerOnly = new Set([
   "node-support",
   "npm-acquisition",
   "npm-label-request",
-  "packaging",
   "pack-retry",
   "qualification-cache",
-  "packed-qualification",
   "publication",
   "publication-attempts",
   "python-runtime",
@@ -51,9 +49,25 @@ const producerOnly = new Set([
   "wasm-distribution-graph",
   "governance",
 ]);
+const installedOnly = new Set(["packaging", "packed-qualification"]);
+
+export function qualificationTestPartitions(files = testFiles()) {
+  const parts = { producer: [], runtime: [], installed: [] };
+  for (const file of files) {
+    const name = file.slice("test/".length, -".test.js".length);
+    const partition = installedOnly.has(name)
+      ? "installed"
+      : producerOnly.has(name)
+        ? "producer"
+        : "runtime";
+    parts[partition].push(file);
+  }
+  return parts;
+}
+
 export function testFiles(runtimeOnly = false) {
-  return readdirSync(new URL("../test/", import.meta.url))
+  const files = readdirSync(new URL("../test/", import.meta.url))
     .filter((name) => name.endsWith(".test.js"))
-    .filter((name) => !runtimeOnly || !producerOnly.has(name.slice(0, -8)))
     .map((name) => `test/${name}`);
+  return runtimeOnly ? qualificationTestPartitions(files).runtime : files;
 }

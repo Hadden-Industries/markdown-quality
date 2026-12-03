@@ -7,7 +7,10 @@ import { digest, metadata } from "../src/contracts.js";
 import { pythonProbeArgs, repositoryPython } from "./python-target.js";
 import { observeCommand } from "./ci-observation.js";
 import { producerNpmCommand } from "./commands.js";
-import { testFiles } from "./verification-suites.js";
+import {
+  qualificationTestPartitions,
+  testFiles,
+} from "./verification-suites.js";
 import {
   resolveQualificationMatrix,
   validateFrozenMatrix,
@@ -18,7 +21,10 @@ import {
   admitVerificationJsonGeneration,
   withVerificationWorkspace,
 } from "./verify-inputs.js";
-import { releaseQualificationDirectory } from "./release-coordinates.js";
+import {
+  releaseContract,
+  releaseQualificationDirectory,
+} from "./release-coordinates.js";
 const root = fileURLToPath(new URL("../", import.meta.url));
 if (
   process.argv.length > 3 ||
@@ -28,6 +34,8 @@ if (
       "--runtime",
       "--source",
       "--qualification",
+      "--ci-producer-qualification",
+      "--ci-installed-qualification",
       "--test",
     ].includes(process.argv[2]))
 )
@@ -36,7 +44,10 @@ if (
   );
 const productOnly = process.argv[2] === "--product";
 const testOnly = process.argv[2] === "--test";
-const qualificationOnly = process.argv[2] === "--qualification";
+const producerPartition = process.argv[2] === "--ci-producer-qualification";
+const installedPartition = process.argv[2] === "--ci-installed-qualification";
+const qualificationOnly =
+  process.argv[2] === "--qualification" || producerPartition;
 function checkSourceQuality() {
   if (
     digest(readFileSync(new URL("../LICENSE", import.meta.url))) !==
@@ -119,15 +130,37 @@ async function checkFormatter() {
   ]);
 }
 function runPackageTests() {
+  const partition = producerPartition
+    ? "producer"
+    : installedPartition
+      ? "installed"
+      : undefined;
+  const files = partition
+    ? qualificationTestPartitions()[partition]
+    : testFiles();
   const tests = [
     "--test",
     "--test-reporter=./scripts/test-outcomes.js",
-    ...testFiles(),
+    ...files,
   ];
   const frozen = process.env.MARKDOWN_QUALITY_FROZEN_ARCHIVES;
   const consumer = process.env.MARKDOWN_QUALITY_FROZEN_CONSUMER;
   if (Boolean(frozen) !== Boolean(consumer))
     throw new Error("Supply the frozen archive and consumer lock together.");
+  if (
+    partition &&
+    (!frozen || releaseContract(metadata.version).kind !== "core-only")
+  )
+    throw new Error(
+      "CI test partitions require the frozen core-only archive and consumer lock.",
+    );
+  if (installedPartition) {
+    // Matrix inputs are transported data beside the checkout. The installed
+    // fixtures reopen the pinned archives and test both layouts directly.
+    admitVerificationConsumer({ archives: frozen, consumer });
+    node(tests);
+    return;
+  }
   if (testOnly && !frozen) {
     console.error(
       "Running source tests. Use check:product with verified producer originals or provide both frozen consumer inputs to run installed tests.",
@@ -219,7 +252,7 @@ async function verify() {
   // Existing product subprocesses inherit the same explicitly selected environment.
   process.env.VIRTUAL_ENV = dirname(dirname(python));
   process.env.PATH = dirname(python) + delimiter + process.env.PATH;
-  if (testOnly) {
+  if (testOnly || installedPartition) {
     runPackageTests();
     return;
   }

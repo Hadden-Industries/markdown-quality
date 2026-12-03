@@ -5,7 +5,10 @@ import { readFileSync, readdirSync } from "node:fs";
 import { parse } from "yaml";
 import { candidateJobNames } from "../scripts/node-matrix.js";
 import { windowsRunner } from "../scripts/runner-policy.js";
-import { testFiles } from "../scripts/verification-suites.js";
+import {
+  qualificationTestPartitions,
+  testFiles,
+} from "../scripts/verification-suites.js";
 import { nodeMatrixFixture } from "./node-matrix-fixture.js";
 const text = (path) =>
   readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -297,6 +300,68 @@ test("runtime inventory retains source behavior and unknown tests while avoiding
   assert.ok(verify.includes("scripts/check-architecture.js"));
 });
 
+test("core-only CI partitions the complete JavaScript inventory without dropping installed or newly authored tests", () => {
+  const full = testFiles();
+  const { producer, runtime, installed } = qualificationTestPartitions();
+  assert.deepEqual(
+    [...producer, ...runtime, ...installed].sort(),
+    [...full].sort(),
+  );
+  assert.equal(
+    new Set([...producer, ...runtime, ...installed]).size,
+    full.length,
+  );
+  assert.deepEqual(runtime, testFiles(true));
+  assert.deepEqual([...installed].sort(), [
+    "test/packaging.test.js",
+    "test/packed-qualification.test.js",
+  ]);
+  const added = "test/new-unclassified-coverage.test.js";
+  assert.deepEqual(qualificationTestPartitions([...full, added]).runtime, [
+    ...runtime,
+    added,
+  ]);
+  const producerSteps = workflow("qualification").jobs.producer.steps;
+  assert.equal(
+    producerSteps.find(({ run }) => run === "npm run check:qualification").if,
+    "steps.family.outputs.kind == 'native'",
+  );
+  const wasm = producerSteps.find(
+    ({ run }) => run === "node scripts/verify.js --ci-producer-qualification",
+  );
+  assert.equal(wasm.if, "steps.family.outputs.kind == 'core-only'");
+  assert.ok(
+    wasm.env.MARKDOWN_QUALITY_FROZEN_ARCHIVES &&
+      wasm.env.MARKDOWN_QUALITY_FROZEN_CONSUMER &&
+      wasm.env.MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY,
+  );
+  assert.ok(
+    producerSteps.some(
+      ({ run }) => run === "node scripts/qualify-json-packages.mjs",
+    ),
+  );
+});
+
+test("the Windows verifier job leaves time for setup and upload beyond its bounded children", () => {
+  const job = workflow("wasm-distribution-verifiers").jobs.verifiers;
+  assert.equal(job["runs-on"], windowsRunner());
+  assert.equal(job["timeout-minutes"], 120);
+  const upload = job.steps.find((step) => step.id === "upload");
+  assert.equal(upload["timeout-minutes"], 5);
+  const source = text("scripts/prepare-linux-wasm-verifiers.py");
+  const childLimits = [
+    ...source.matchAll(/subprocess\.run\([\s\S]*?timeout=(\d+)\)/gu),
+  ].map((match) => Number(match[1]));
+  assert.deepEqual(childLimits, [2400, 900, 1200]);
+  assert.match(source, /urlopen\(request, timeout=90\)/u);
+  assert.ok(
+    job["timeout-minutes"] -
+      upload["timeout-minutes"] -
+      childLimits.reduce((total, seconds) => total + seconds, 0) / 60 >=
+      40,
+  );
+});
+
 test("manual diagnostics and fixture qualification cannot masquerade as full CI", () => {
   for (const name of [
     "qualification-fixture",
@@ -465,10 +530,11 @@ test("normal qualification carries one installed archive and lock through every 
         /consumer-id/u.test(value["artifact-id"]),
     ),
   );
-  const installed = qualification.steps.find((step) =>
-    /test\/packed-qualification\.test\.js/u.test(step.run ?? ""),
+  const installed = qualification.steps.find(
+    (step) =>
+      step.run === "node scripts/verify.js --ci-installed-qualification",
   );
-  assert.match(installed.run, /test\/packaging\.test\.js/u);
+  assert.ok(installed);
   assert.equal(
     installed.env.MARKDOWN_QUALITY_FROZEN_ARCHIVES,
     "transported-release",

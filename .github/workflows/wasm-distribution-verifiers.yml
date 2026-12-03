@@ -11,7 +11,8 @@ permissions:
 jobs:
   verifiers:
     runs-on: windows-2025-vs2026
-    timeout-minutes: 60
+    # The three bounded children allow 75 minutes before setup and transfer.
+    timeout-minutes: 120
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:

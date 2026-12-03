@@ -176,16 +176,31 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
         `${path}: package qualification requires one blocking source gate with locked tools`,
       );
     }
-  const productChecks = workflows
-    .get("./.github/workflows/qualification.yml")
-    .jobs.producer.steps.filter(
-      (step) => step.run === "npm run check:qualification",
+  const qualification = workflows.get("./.github/workflows/qualification.yml");
+  for (const [command, kind] of [
+    ["npm run check:qualification", "native"],
+    ["node scripts/verify.js --ci-producer-qualification", "core-only"],
+  ]) {
+    const checks = qualification.jobs.producer.steps.filter(
+      (step) => step.run === command,
     );
+    assert.ok(
+      checks.length === 1 &&
+        checks[0].if === `steps.family.outputs.kind == '${kind}'` &&
+        !checks[0]["continue-on-error"],
+      `Reusable producer must prove the ${kind} qualification partition`,
+    );
+  }
+  const installed = qualification.jobs.qualification.steps.filter(
+    (step) =>
+      step.run === "node scripts/verify.js --ci-installed-qualification",
+  );
   assert.ok(
-    productChecks.length === 1 &&
-      !productChecks[0].if &&
-      !productChecks[0]["continue-on-error"],
-    "Reusable producer must run the complete remaining qualification phase",
+    installed.length === 1 &&
+      installed[0].if ===
+        "needs.producer.outputs.release-family == 'core-only'" &&
+      !installed[0]["continue-on-error"],
+    "Each core-only runtime lane needs the installed partition",
   );
   const security = workflows.get("./.github/workflows/security.yml");
   assert.equal(security.jobs.codeql.needs, "model");

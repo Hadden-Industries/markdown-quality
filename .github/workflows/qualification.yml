@@ -76,7 +76,8 @@ jobs:
           cp "$RUNNER_TEMP/consumer-input/consumer-fixture.json" "$RUNNER_TEMP/consumer-transport/"
           cp -R "$RUNNER_TEMP/consumer-input/seed" "$RUNNER_TEMP/consumer-transport/"
           cp -R "$RUNNER_TEMP/consumer-input/npm-cache/_cacache" "$RUNNER_TEMP/consumer-transport/npm-cache/"
-      - name: Qualify behavior after source admission and validate generated JSON
+      - name: Qualify historical behavior after source admission and validate generated JSON
+        if: steps.family.outputs.kind == 'native'
         env:
           NODE_QUALIFICATION_MATRIX: ${{ inputs.matrix }}
           MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY: ${{ runner.temp }}/wasm-producer-evidence/formatter
@@ -84,6 +85,15 @@ jobs:
           MARKDOWN_QUALITY_FROZEN_CONSUMER: ${{ steps.family.outputs.kind == 'core-only' && format('{0}/consumer-input', runner.temp) || '' }}
           MARKDOWN_QUALITY_CONSUMER_NPM: ${{ steps.family.outputs.kind == 'core-only' && format('{0}/consumer-npm/node_modules/npm/bin/npm-cli.js', runner.temp) || '' }}
         run: npm run check:qualification
+      - name: Qualify the core producer and validate generated JSON
+        if: steps.family.outputs.kind == 'core-only'
+        env:
+          NODE_QUALIFICATION_MATRIX: ${{ inputs.matrix }}
+          MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY: ${{ runner.temp }}/wasm-producer-evidence/formatter
+          MARKDOWN_QUALITY_FROZEN_ARCHIVES: dist/json-qualification-v4
+          MARKDOWN_QUALITY_FROZEN_CONSUMER: ${{ runner.temp }}/consumer-input
+          MARKDOWN_QUALITY_CONSUMER_NPM: ${{ runner.temp }}/consumer-npm/node_modules/npm/bin/npm-cli.js
+        run: node scripts/verify.js --ci-producer-qualification
       - id: consumer
         if: steps.family.outputs.kind == 'core-only'
         uses: ./.github/actions/upload-evidence
@@ -148,7 +158,8 @@ jobs:
           MARKDOWN_QUALITY_FROZEN_ARCHIVES: transported-release
           MARKDOWN_QUALITY_FROZEN_CONSUMER: transported-consumer
           MARKDOWN_QUALITY_ACCEPTANCE_EVIDENCE: installed-evidence
-        run: node --test test/packaging.test.js test/packed-qualification.test.js
+          NODE_QUALIFICATION_MATRIX: ${{ inputs.matrix }}
+        run: node scripts/verify.js --ci-installed-qualification
       - id: installed
         if: needs.producer.outputs.release-family == 'core-only'
         uses: ./.github/actions/upload-evidence
