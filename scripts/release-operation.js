@@ -4,6 +4,7 @@ import {
   corePackage,
   releasePackages,
   repository,
+  rollbackRelease,
 } from "./release-identity.js";
 import assert from "node:assert/strict";
 import {
@@ -12,6 +13,40 @@ import {
   releaseSemver,
 } from "./release-coordinates.js";
 import { ownerDispatchBytes } from "./release-decision-transport.js";
+
+/** Protected Actions accept current operations and the pinned cutover rollback. */
+export function verifyCurrentReleaseOperation(operation) {
+  if (releaseContract(operation.version).kind === "core-only") {
+    assert.ok(
+      !["align", "restore"].includes(operation.operation),
+      "Use the pinned cutover rollback",
+    );
+    if (operation.operation === "retire-pilot")
+      assert.equal(
+        releaseContract(operation.retired.version).kind,
+        "core-only",
+      );
+    return false;
+  }
+  assert.ok(
+    ["restore", "continue", "verify"].includes(operation.operation),
+    "Historical publication approvals are read-only",
+  );
+  assert.equal(operation.version, rollbackRelease.version);
+  assert.equal(operation.releaseId, rollbackRelease.releaseId);
+  assert.equal(
+    operation.qualificationSha256,
+    rollbackRelease.qualificationSha256,
+  );
+  assert.equal(operation.label, "latest");
+  if (operation.operation === "restore")
+    assert.equal(
+      operation.priors[corePackage],
+      "4.0.0",
+      "The rollback starts from the approved 4.0.0 cutover",
+    );
+  return true;
+}
 
 /** Request scope follows the retired subject for retirement and the qualified subject otherwise. */
 export function operationPackages(operation) {

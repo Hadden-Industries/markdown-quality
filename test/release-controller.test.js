@@ -56,8 +56,13 @@ import {
   verifyEffectSettlement,
   verifySettlementObservation,
 } from "../scripts/release-effects.js";
-import { readReleaseOperation } from "../scripts/release-operation.js";
+import {
+  readReleaseOperation,
+  verifyCurrentReleaseOperation,
+} from "../scripts/release-operation.js";
 import { reconcileReleaseEffect } from "../scripts/reconcile-release-effect.js";
+import { rollbackRelease } from "../scripts/release-identity.js";
+import { acquireReleaseInputs } from "../scripts/acquire-release-inputs.js";
 
 const repository = "Hadden-Industries/markdown-quality";
 function fixture(t, change = () => {}, version, supplied) {
@@ -370,6 +375,180 @@ function publicRegistryFixture(f) {
 
 const originalNativeArchives =
   process.env.MARKDOWN_QUALITY_ORIGINAL_NATIVE_FIXTURE;
+const rollbackQualification =
+  process.env.MARKDOWN_QUALITY_ROLLBACK_QUALIFICATION;
+const rollbackGithub = process.env.MARKDOWN_QUALITY_ROLLBACK_GITHUB_RELEASE;
+
+test("current release operations admit only the pinned native rollback", () => {
+  const operation = {
+    ...rollbackRelease,
+    operation: "restore",
+    label: "latest",
+    priors: { [releasePackages.at(-1)]: "4.0.0" },
+  };
+  assert.equal(verifyCurrentReleaseOperation(operation), true);
+  for (const change of [
+    { version: "3.0.3" },
+    { releaseId: 1 },
+    { qualificationSha256: "0".repeat(64) },
+    { operation: "align" },
+    { priors: { [releasePackages.at(-1)]: "3.0.3" } },
+    { label: "pilot" },
+  ])
+    assert.throws(() =>
+      verifyCurrentReleaseOperation({ ...operation, ...change }),
+    );
+  assert.equal(
+    verifyCurrentReleaseOperation({ version: "4.0.0", operation: "promote" }),
+    false,
+  );
+  assert.throws(() =>
+    verifyCurrentReleaseOperation({
+      version: "4.0.0",
+      operation: "retire-pilot",
+      retired: { version: "3.0.4" },
+    }),
+  );
+});
+
+test(
+  "the pinned rollback needs fresh owner authority and reads only the original package identities",
+  {
+    skip:
+      !(originalNativeArchives && rollbackQualification && rollbackGithub) &&
+      "Supply original 3.0.4 rollback inputs",
+  },
+  async (t) => {
+    const published = JSON.parse(readFileSync(rollbackGithub));
+    const original = readFileSync(rollbackQualification);
+    assert.equal(hash(original), rollbackRelease.qualificationSha256);
+    const qualified = JSON.parse(original);
+    const directory = mkdtempSync(join(tmpdir(), "mq-pinned-rollback-"));
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    for (const archive of qualified.archives) {
+      const filename = archive.filename.replace(/^hadden-industries-/u, "");
+      cpSync(
+        join(originalNativeArchives, filename),
+        join(directory, archive.filename),
+      );
+    }
+    const f = fixture(
+      t,
+      (operation, labels) => {
+        Object.assign(operation, {
+          operation: "restore",
+          releaseId: published.id,
+          targetGithubLatest: published.id,
+          priorGithubLatest: 91,
+          priorPrerelease: false,
+          noops: releasePackages.filter(
+            (name) => name !== operation.scope.npm.at(-1),
+          ),
+        });
+        Object.assign(labels, operation.targets, {
+          [releasePackages.at(-1)]: "4.0.0",
+        });
+        operation.priors = { ...labels };
+      },
+      undefined,
+      { directory, qualified, assets: [] },
+    );
+    Object.assign(f.release, published);
+    f.tags["git/ref/tags/v3.0.4"] = rollbackRelease.tagSha;
+    const providerApi = f.provider.api;
+    f.provider.api = async (path, deadline) => {
+      const value = await providerApi(path, deadline);
+      return path === "releases/latest" && value.id === 91
+        ? { ...value, tag_name: "v4.0.0", immutable: true }
+        : value;
+    };
+    f.provider.security = () =>
+      assert.fail(
+        "Completed historical approvals and audits do not authorize rollback",
+      );
+    const observedTag = [];
+    f.provider.verifyTag = (reference, _annotation, release) =>
+      observedTag.push([reference.object.sha, release.source.head]);
+    const acquisition = [];
+    await acquireReleaseInputs(join(directory, "acquired"), {
+      env: f.env,
+      read: async (path) => {
+        acquisition.push(path);
+        assert.equal(path, "/releases/" + published.id);
+        return published;
+      },
+      gh(args) {
+        acquisition.push(args[1]);
+        if (args[1] === "download") {
+          assert.equal(
+            args[args.indexOf("--pattern") + 1],
+            "qualification.json",
+          );
+          writeFileSync(
+            join(args[args.indexOf("--dir") + 1], "qualification.json"),
+            original,
+          );
+        } else assert.equal(args[1], "verify-asset");
+        return "{}";
+      },
+    });
+    assert.deepEqual(acquisition, [
+      "/releases/" + published.id,
+      "download",
+      "verify-asset",
+    ]);
+    const publicReads = publicRegistryFixture(f);
+
+    const { assets } = f.release;
+    f.release.assets = assets.filter(
+      ({ name }) => name !== qualified.archives[0].filename,
+    );
+    await assert.rejects(f.runPhase("admit"), /Incomplete release inventory/u);
+    assert.deepEqual(f.writes, []);
+    assert.deepEqual(publicReads, []);
+    f.release.assets = assets;
+    const authority = {
+      OPERATION_JSON: f.env.OPERATION_JSON,
+      OPERATION_SHA: f.env.OPERATION_SHA,
+    };
+    const pending = structuredClone(f.operation);
+    const companion = releasePackages[0];
+    const responseBytes = JSON.stringify([
+      { packageName: companion, id: "pending-companion", status: "pending" },
+    ]);
+    pending.stageInventory.packages[companion] = {
+      responseBytes,
+      sha256: hash(responseBytes),
+    };
+    f.env.OPERATION_JSON = JSON.stringify(pending);
+    f.env.OPERATION_SHA = hash(f.env.OPERATION_JSON);
+    await assert.rejects(
+      f.runPhase("admit"),
+      /Another npm stage can still move/u,
+    );
+    assert.deepEqual(f.writes, []);
+    Object.assign(f.env, authority);
+    publicReads.length = 0;
+
+    const accepted = await f.runPhase("admit");
+    assert.equal(accepted.archive.inventory.length, 3);
+    assert.equal(observedTag.at(-1)[0], rollbackRelease.tagSha);
+    assert.equal(observedTag.at(-1)[1], qualified.promotion.releaseCommit);
+    assert.equal(publicReads.length, 6);
+    await f.runPhase("npm");
+    await f.runPhase("github");
+    const completion = await f.runPhase("verify");
+    assert.equal(completion.status, "complete");
+    assert.deepEqual(completion.lastConfirmed.npm, f.operation.targets);
+    assert.equal(completion.lastConfirmed.github.latest.id, published.id);
+    assert.deepEqual(
+      f.writes
+        .filter(({ provider }) => provider === "npm")
+        .map(({ args }) => args.slice(0, 4)),
+      [["dist-tag", "add", releasePackages.at(-1) + "@3.0.4", "latest"]],
+    );
+  },
+);
 
 for (const channel of ["pilot", "latest"])
   test(

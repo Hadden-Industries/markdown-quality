@@ -25,6 +25,7 @@ import { verifyReleaseCompletion } from "./release-readback.js";
 import { admitPriorReleaseEffects } from "./release-history.js";
 import { archivePreflight } from "./release-decision-transport.js";
 import { verifyNoPendingStages } from "./release-stage-guards.js";
+import { verifyArchiveBytes } from "./release-bytes.js";
 import {
   repository,
   hash,
@@ -537,7 +538,7 @@ export async function verifyPublicRegistryArchives(
       redirect: "error",
     });
     assert.equal(tarball.status, 200);
-    assert.equal(hash(await body(tarball, 64 * 1024 * 1024)), archive.sha256);
+    verifyArchiveBytes(await body(tarball, 64 * 1024 * 1024), archive);
   }
 }
 

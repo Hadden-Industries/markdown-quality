@@ -57,8 +57,7 @@ Activate these policies through an owner-authorized provider cutover before a re
 
 Before a v4 writer, verify the main-only protected environments and the core package's staging and promotion OIDC bindings.
 Retain the historical companion bindings through the verified `3.0.4` restore.
-The staging workflow defaults to an owner-signed complete history checkpoint.
-Use `history-checkpoints` to select a newer complete checkpoint when the retained evidence advances.
+Supply `history-checkpoints` when an unsettled current operation needs evidence retained beyond Actions artifact expiry.
 The read-only admission job checks prior writer effects before staging can start.
 The staging job refreshes those checks before each request.
 No alternate npm token, personal signing key, automatic stage approval or direct-publish fallback belongs in Actions.
@@ -161,22 +160,8 @@ The existing `release-history-*` rules restrict tag creation to the owner and pr
 If the number was consumed by another dispatch, inspect that run before reserving a fresh number.
 Read-only completion, reconciliation and checkpoint export need no new writer intent.
 
-At cutover, keep the old writers quiescent and compare the 19 run IDs in `scripts/release-writer-baseline.json` with GitHub Actions and the release environments' deployment records.
-On 2026-11-15 the nine publish runs from 5–6 October 2026 in that baseline, `37381739004` through `37490858990`, returned no Actions artifacts.
-Run `37381739004` has no publisher job and `37413673170` skipped all three request steps.
-The other seven, `37391073949`, `37393670535`, `37408154658`, `37409484508`, `37412118242`, `37417063198` and `37490858990`, have completed `publish` jobs whose request steps ran.
-`scripts/release-provenance-recovery.js` discharges those seven closed baselined legacy `publish` runs strictly under the verified npm provenance contract without relaxing `stage`, `github-release.yml`, `promote-release.yml` or un-baselined runs:
-for each step, `"skipped"` requires zero npm SLSA provenance on that run, `"success"` and post-publish step failures (`37393670535`) require verified `npm audit signatures` SLSA v1 provenance bound to the run's `head_sha` commit `package.json` version and tarball `sha512`, and a pre-publish failure (`37391073949`) requires zero family publishes anywhere on that run plus verified SLSA v1 provenance naming a strictly later closed main `workflow_dispatch` publish run (`37393670535`).
-Run `release-history.yml` and sign the complete export via an annotated `release-history-*` tag before the remaining Actions writer artifacts expire, retaining the recovered `provenance-recovery.json` records alongside the live `stage`, `github-release.yml` and `promote-release.yml` writer journals.
-Account for any intervening runs in the baseline before enabling the controller.
-The baseline includes the original push-triggered publisher.
-The controller enumerates protected intent refs on every admission.
-A missing reserved run requires a complete owner-signed checkpoint that accounts for its original attempt and writer jobs, including an attempt that made no request.
-A signed observation of a reservation consumed on another ref preserves that run's ineligibility after deletion.
-Capture checkpoints before evidence expires.
-Older signed checkpoints still supply their original journals.
-For a legacy run, also capture the final completed run and every attempt after [GitHub's 30-day rerun window](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs) closes.
-If a legacy run disappears sooner, its last attempt is unproven and admission stops.
+Export the current operation's original signed history before its evidence expires.
+The original [3.0.4 runbook](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/release-operations.md) preserves the historical writer inventory and settlement procedure for audit.
 
 Acceptance includes a top-level `immutabilityObservation`, alongside `publicQualificationRun` and `publicQualificationAttempt`: repository URL, immutable-releases API endpoint, checkedAt, exact candidate version/source/manifest digest, raw responseBytes and their SHA-256.
 Nesting this observation inside a pilot decision or trial does not supply archival approval; read-only acceptance admission rejects that placement before the writer starts.
@@ -322,18 +307,18 @@ A null value means explicitly observed absence.
 Already-at-target scoped labels require explicit noops.
 An unchanged scoped GitHub classification requires githubNoop.
 
-| Operation    | Admitted scope                                                                                                           |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| promote      | Strictly newer stable version with coherent prior assignments; the version’s npm family and GitHub                       |
-| align        | Historical companion alignment when core and GitHub already identify the qualified stable target                         |
-| restore      | Previously qualified immutable stable family; full family plus GitHub; older version is allowed                          |
-| direct       | Reviewed latest staging already changed npm; no redundant npm requests; RC preserves prior GitHub stable line            |
-| continue     | Reconciled original effects stay guarded; only never-requested npm labels and outstanding GitHub classification proceed  |
-| partial      | Exactly the interrupted operation's attributable labels, restored to their individually qualified original priors        |
-| verify       | Explicitly scoped no-effect observation; does not authorize a prior writer                                               |
-| retire-pilot | Removes the evaluated `pilot` aliases, natives first; npm-only; the stable `latest` family and GitHub latest stay guards |
+| Operation    | Admitted scope                                                                                                |
+| ------------ | ------------------------------------------------------------------------------------------------------------- |
+| promote      | Advance the current core from an explicitly approved pilot to stable                                          |
+| restore      | Restore the three pinned 3.0.4 packages and the verified immutable GitHub release with a fresh owner decision |
+| direct       | Complete the reviewed latest stage without an npm label write                                                 |
+| continue     | Continue an attributable current release or cutover rollback at its untouched effects                         |
+| partial      | Restore only the attributable labels of an interrupted current operation                                      |
+| verify       | Observe the original protected operation without writer credentials                                           |
+| retire-pilot | Remove the current core pilot alias and guard the stable npm and GitHub defaults                              |
 
-Fresh admission verifies original public qualification/provenance, source/rights/distribution evidence, exact-source scans, current alert state, retained recipient-lock audits and current public package bytes.
+Current promotion admission verifies the original public qualification, source and rights, exact-source checks and retained recipient locks.
+Cutover rollback admission verifies the pinned original and the fresh guards below.
 It authenticates all surviving and signed retained writer observations as one consistent union.
 Missing writer history or target qualification blocks the dependent effect.
 An earlier family operation with effects blocks a different operation until authenticated read-only completion, reconciliation of the complete target state, or explicit partial recovery/continuation settles it.
@@ -360,9 +345,25 @@ At expiry, completion.json records completion-unconfirmed, last confirmed observ
 To rerun only final observation, select mode verify with the **original operation bytes/digest** and continuation-json containing admissionId, npmId, writerRun and writerAttempt, plus githubId when the operation has a GitHub writer.
 Use the final writer's actual attempt for writerAttempt.
 If admission or npm ran on an earlier attempt, supply its original admissionAttempt or npmAttempt.
-For historical operations with a single producing attempt, writerAttempt covers all three artifacts.
+When the original jobs share one attempt, `writerAttempt` identifies all three artifacts.
 Completion refuses a missing GitHub writer for an operation that has one and any GitHub writer for an npm-only retirement.
 The writer jobs are skipped and no OIDC or contents-write authority is granted.
+
+### Roll back the 4.0.0 cutover
+
+Use `promote-release.yml` with a fresh `restore` decision for `3.0.4` and GitHub release ID `450796016`.
+Use the exact original `qualification.json` SHA-256 `2d5b95d6eb41ff702c96bbc6ee83a95e29aa5ee4fdc0e6674dad1e9fb0fd13c6`.
+Leave `archive-run` and `archive-attempt` empty for this operation.
+Admission reads the original asset for its package and source identities, then verifies the signed landed tag and both digests of each original npm tarball.
+Historical owner approvals remain in their original archive.
+
+Capture the live `latest` values, GitHub latest and outstanding stages for the three exact rollback packages.
+Include an empty stage row when a package has no pending stage.
+Authorize the exact prior values, target SRI and scope in the current owner decision.
+Mark companions already at `3.0.4` as no-ops.
+After protected completion, confirm installation and check or format from the existing `3.0.4` consumer lock.
+
+Historical publication, approval and companion alignment procedures remain available in the original [3.0.4 runbook](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/release-operations.md).
 
 ### Retire an evaluated pilot alias
 
@@ -372,16 +373,12 @@ Refresh the registry and GitHub observations at that decision; if a newer pilot 
 Version-pinned installs and immutable release assets keep identifying their original versions after retirement.
 
 Use operation `retire-pilot` with label `pilot` and scope.github false.
-Set scope.npm to the retired subject’s family, including both native aliases for a historical subject and only core for v4.
-The archive inputs, version, releaseId and qualification digest identify the current stable subject, which must be GitHub latest and stable.
-Set priors to the observed pilot value of every package and targets and targetIntegrities to null.
-Each present alias needs an approvedDeletions entry naming package, current value and null target; each absent alias needs an approved no-op.
-`guards.latest` freezes the current stable family and the independently observed defaults for retired-only companions.
-For stable v4 retiring a native pilot, the core guard is the stable v4 version and each companion guard identifies its observed historical default or absence.
-`retired` names version, source, manifestSha256, qualificationSha256, releaseId and prerelease of the retired subject, which must be no later than the stable version.
-When it is the stable subject, admission reuses that verified stable evidence.
-An older subject must appear in a selected signed history checkpoint; admission checks its signed tag, immutable release ID and asset identities without executing or auditing its retired code again.
-The current stable target still receives its fresh security refresh.
+Set `scope.npm` to the current core only.
+Identify the current stable release in the archive inputs and guard its npm `latest` and GitHub latest.
+Bind the evaluated core in `retired` with its exact version, source, manifest, qualification and immutable GitHub release.
+Set the target and integrity to null.
+For a present alias, include the approved deletion with the exact observed prior value.
+For an absent alias, record the approved no-op.
 
 Admission publishes `github-writer=false` for this decision, so the GitHub job is skipped and never acquires contents-write permission.
 Immediately before each removal, the npm job rechecks the protected controller, stage guards, GitHub latest, the full pilot family and the full stable family from the same native tag reads.
@@ -398,7 +395,7 @@ Completion authenticates the npm writer alone, observes the pilot and stable fam
 | complete  | Read-only contents and actions               | Authenticated read-only completion                       |
 | reconcile | Read-only contents and actions               | Provider observation for one original request            |
 
-Before a live retirement, the owner verifies a matching trusted-publisher configuration for each of the three packages, naming this repository, `promote-release.yml`, the `npm-promotion` environment and dist-tag permission.
+Before removing the current pilot alias, verify the core package's trusted-publisher configuration for this repository, `promote-release.yml`, the `npm-promotion` environment and dist-tag permission.
 Read-only inspection and `npm whoami` cannot establish that OIDC mutation authority, and direct publication permission is configured separately.
 Restoring a removed alias is a new owner-reviewed availability operation with its own preimage and source evidence.
 Original successful writers are not replayed.
@@ -419,7 +416,7 @@ It cannot replay an ancestor's Windows or Linux request, change its channel, or 
 Archive effects retain a native release ID in archive-identity.json, and every dependent write rechecks that same draft ID and current main controller.
 A different draft at the same tag is a displacement, even if some assets match.
 If a lost creation response leaves the original native release ID unproven, preserve the receipt and stop; matching a tag alone cannot authorize recovery.
-Failed legacy archive recovery needs its exact signed original writer plus complete native immutable release/source/inventory proof or its authenticated terminal receipt.
+Completed historical archive operations remain available for read-only audit from their original releases.
 A complete signed original journal containing only the failed first `gh api repos/Hadden-Industries/markdown-quality/immutable-releases` GET proves no publication was requested.
 Extra arguments, another endpoint or any subsequent request do not qualify for this exception.
 A staging step that started remains a possible request unless an explicitly reviewed no-request recovery entry in `scripts/release-writer-baseline.json` binds its original run, attempt, controller, job, manifest and immutable artifact digest.

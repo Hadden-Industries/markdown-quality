@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Acquire original Actions inputs, or an immutable target backed by complete signed recovery evidence. */
-import { repository } from "./release-identity.js";
+import { repository, rollbackRelease } from "./release-identity.js";
 import assert from "node:assert/strict";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -10,7 +10,13 @@ import { hash } from "./release-bytes.js";
 import { downloadEvidence } from "./download-evidence.js";
 import { createRepositoryReader } from "./github-evidence.js";
 import { checkpointTargets, readSignedHistoryRefs } from "./release-history.js";
-import { acquireIndexedRelease } from "./release-archive-reader.js";
+import {
+  acquireImmutableAsset,
+  acquireIndexedRelease,
+  rollbackArchiveAssets,
+} from "./release-archive-reader.js";
+import { ownerDispatchBytes } from "./release-decision-transport.js";
+import { verifyCurrentReleaseOperation } from "./release-operation.js";
 import { budgets } from "./qualification-budgets.js";
 
 export async function acquireReleaseInputs(
@@ -22,9 +28,18 @@ export async function acquireReleaseInputs(
     read: suppliedRead,
   } = {},
 ) {
-  for (const key of ["ARCHIVE_RUN", "ARCHIVE_ATTEMPT"])
-    assert.match(env[key], /^[1-9]\d{0,15}$/u);
   assert.match(env.QUALIFICATION_SHA, /^[a-f0-9]{64}$/u);
+  const rollback =
+    env.OPERATION_JSON &&
+    verifyCurrentReleaseOperation(
+      JSON.parse(
+        ownerDispatchBytes({
+          ...env,
+          REVIEW_JSON: env.OPERATION_JSON,
+          REVIEW_SHA: env.OPERATION_SHA,
+        }),
+      ),
+    );
   const read =
     suppliedRead ??
     createRepositoryReader({
@@ -32,6 +47,37 @@ export async function acquireReleaseInputs(
       token: env.GH_TOKEN ?? env.GITHUB_TOKEN,
       budgetMs: budgets.collection,
     });
+  if (rollback) {
+    assert.ok(
+      !env.ARCHIVE_RUN && !env.ARCHIVE_ATTEMPT,
+      "Pinned rollback does not use a historical Actions run",
+    );
+    assert.equal(env.QUALIFICATION_SHA, rollbackRelease.qualificationSha256);
+    const release = await read(`/releases/${rollbackRelease.releaseId}`);
+    assert.equal(release.id, rollbackRelease.releaseId);
+    assert.equal(release.immutable, true);
+    assert.equal(release.draft, false);
+    assert.equal(release.tag_name, "v" + rollbackRelease.version);
+    const original = release.assets.find(
+      ({ name }) => name === "qualification.json",
+    );
+    assert.equal(original?.id, rollbackRelease.qualificationAssetId);
+    assert.equal(
+      original.digest,
+      "sha256:" + rollbackRelease.qualificationSha256,
+    );
+    mkdirSync(output);
+    const bytes = acquireImmutableAsset(
+      release,
+      output,
+      "qualification.json",
+      gh,
+    );
+    rollbackArchiveAssets(release, JSON.parse(bytes));
+    return { source: "pinned-rollback-release", releaseId: release.id };
+  }
+  for (const key of ["ARCHIVE_RUN", "ARCHIVE_ATTEMPT"])
+    assert.match(env[key], /^[1-9]\d{0,15}$/u);
   let run;
   try {
     run = await read(
@@ -173,6 +219,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.argv.length,
     3,
     "Usage: acquire-release-inputs.js NEW_OUTPUT",
+  );
+  assert.ok(
+    process.env.OPERATION_JSON,
+    "Current acquisition requires a fresh owner operation",
   );
   process.stdout.write(
     JSON.stringify(await acquireReleaseInputs(resolve(process.argv[2]))) + "\n",

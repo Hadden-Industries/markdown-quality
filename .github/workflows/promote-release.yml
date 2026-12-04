@@ -3,12 +3,12 @@ on:
   workflow_dispatch:
     inputs:
       archive-run:
-        description: Original immutable archival run
-        required: true
+        description: Original current-release archival run; omit for the pinned 3.0.4 rollback
+        required: false
         type: string
       archive-attempt:
-        description: Original archival attempt
-        required: true
+        description: Original current-release archival attempt; omit for the pinned 3.0.4 rollback
+        required: false
         type: string
       qualification-sha256:
         description: Exact qualification.json SHA-256
@@ -86,7 +86,7 @@ jobs:
       - uses: ./.github/actions/setup-python
       - run: node scripts/publication-npm.js isolate
       - run: node scripts/publication-npm.js acquire
-      - name: Acquire original archival inputs or complete signed recovery evidence
+      - name: Acquire current archival inputs or the pinned cutover rollback original
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/acquire-release-inputs.js archive-inputs

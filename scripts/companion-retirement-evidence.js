@@ -10,6 +10,7 @@ import {
   corePackage,
   nativeReleasePackages,
   repository,
+  rollbackRelease,
 } from "./release-identity.js";
 import { verifyQualification } from "./release-assets.js";
 import { verifyReleaseAcceptance } from "./release-acceptance.js";
@@ -18,6 +19,7 @@ import {
   verifyReleaseManifestMembership,
 } from "./release-coordinates.js";
 import { ownerDispatchBytes } from "./release-decision-transport.js";
+import { verifyCurrentReleaseOperation } from "./release-operation.js";
 import {
   checkpointTargets,
   mergeWriterHistory,
@@ -654,7 +656,11 @@ export function verifyRetirementEvidence(
   const stable = get("stable-qualification.json").value;
   const legacy = get("legacy-qualification.json").value;
   verifyQualification(stable);
-  verifyQualification(legacy);
+  assert.equal(
+    pins["legacy-qualification.json"],
+    rollbackRelease.qualificationSha256,
+    "Expected the pinned 3.0.4 rollback original",
+  );
   assert.equal(stable.schemaVersion, 3);
   assert.equal(stable.version, stableVersion);
   assert.equal(legacy.schemaVersion, 2);
@@ -783,21 +789,28 @@ export function verifyRetirementEvidence(
     pins["stable-qualification.json"],
     stableOperation.releaseId,
   );
-  const legacyArchive = admittedArchive(
-    checkpoints,
-    legacy,
-    pins["legacy-qualification.json"],
-    restoreOperation.releaseId,
+  verifyCurrentReleaseOperation(restoreOperation.original);
+  const rollbackArchive = restoreOperation.writerArchive;
+  assert.equal(restoreOperation.releaseId, rollbackRelease.releaseId);
+  assert.equal(rollbackArchive.tagSha, rollbackRelease.tagSha);
+  assert.deepEqual(
+    rollbackArchive.inventory
+      .map(({ name, size, digest }) => ({ name, size, digest }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+    legacy.archives
+      .map(({ filename: name, package: packageName, sha256 }) => ({
+        name,
+        size: retainedArchives[packageName].size,
+        digest: "sha256:" + sha256,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+    "The restore must retain all three pinned archive identities",
   );
-  for (const [operation, archive] of [
-    [stableOperation, stableArchive],
-    [restoreOperation, legacyArchive],
-    [repromotion, stableArchive],
-  ]) {
+  for (const operation of [stableOperation, repromotion]) {
     const { tagSha, inventory } = operation.writerArchive;
     assert.equal(
       tagSha,
-      archive.tagSha,
+      stableArchive.tagSha,
       "Protected writers used another signed archive tag",
     );
     const identities = (assets) =>
@@ -806,7 +819,7 @@ export function verifyRetirementEvidence(
         .sort((left, right) => left.id - right.id);
     assert.deepEqual(
       identities(inventory),
-      identities(archive.assets),
+      identities(stableArchive.assets),
       "Protected writers used another immutable archive inventory",
     );
   }

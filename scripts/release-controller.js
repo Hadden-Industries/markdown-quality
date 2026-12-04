@@ -29,6 +29,7 @@ import {
   retirementGuardPackages,
   retirementJournalVersion,
   readReleaseOperation,
+  verifyCurrentReleaseOperation,
 } from "./release-operation.js";
 import { readFamilyLabels, readFamilyLabelSets } from "./release-labels.js";
 import { createEffectJournal } from "./release-effects.js";
@@ -42,6 +43,8 @@ import {
 } from "./github-evidence.js";
 import { budgets } from "./qualification-budgets.js";
 import { releaseContract } from "./release-coordinates.js";
+import { rollbackRelease } from "./release-identity.js";
+import { rollbackArchiveAssets } from "./release-archive-reader.js";
 import { verifyNoPendingStages } from "./release-stage-guards.js";
 import {
   admitPriorReleaseEffects,
@@ -202,8 +205,16 @@ async function unchangedArchive(provider, admission, deadline) {
   assert.equal(release.immutable, true);
   assert.equal(release.draft, false);
   assert.equal(release.tag_name, `v${admission.operation.version}`);
+  const pinned =
+    admission.operation.qualificationSha256 ===
+    rollbackRelease.qualificationSha256;
+  const expected = new Set(admission.archive.inventory.map(({ name }) => name));
+  const assets = pinned
+    ? release.assets.filter(({ name }) => expected.has(name))
+    : release.assets;
+  if (pinned) assert.ok(assets.every(({ state }) => state === "uploaded"));
   assert.deepEqual(
-    release.assets.map(({ id, name, size, digest }) => ({
+    assets.map(({ id, name, size, digest }) => ({
       id,
       name,
       size,
@@ -287,6 +298,7 @@ export async function runReleaseController({
   output,
   env = process.env,
   provider = nativeReleaseProvider(env),
+  currentOnly = false,
   now = Date.now,
   sleep,
   random,
@@ -303,6 +315,9 @@ export async function runReleaseController({
     qualified,
     { allowHistoricalController: phase === "verify" },
   );
+  const rollback =
+    operation.qualificationSha256 === rollbackRelease.qualificationSha256;
+  if (currentOnly || rollback) verifyCurrentReleaseOperation(operation);
   const releasePackages = operationPackages(operation);
   const stageScope =
     operation.operation === "retire-pilot"
@@ -334,16 +349,11 @@ export async function runReleaseController({
     );
     try {
       const logical = join(scratch, "logical");
-      const assets = materializeReleaseBundle(
-        qualified,
-        join(input, "bundle"),
-        logical,
-        gitSource(qualified, process.cwd()),
-      );
       const reference = await provider.api(
         `git/ref/tags/v${qualified.version}`,
         deadline,
       );
+      if (rollback) assert.equal(reference.object.sha, rollbackRelease.tagSha);
       provider.verifyTag(
         reference,
         await provider.api(`git/tags/${reference.object.sha}`, deadline),
@@ -359,7 +369,15 @@ export async function runReleaseController({
       assert.equal(release.tag_name, `v${qualified.version}`);
       assert.equal(release.immutable, true);
       assert.equal(release.draft, false);
-      verifyInventory(release, assets);
+      const assets = rollback
+        ? rollbackArchiveAssets(release, qualified)
+        : materializeReleaseBundle(
+            qualified,
+            join(input, "bundle"),
+            logical,
+            gitSource(qualified, process.cwd()),
+          );
+      if (!rollback) verifyInventory(release, assets);
       provider.gh([
         "release",
         "verify",
@@ -369,7 +387,7 @@ export async function runReleaseController({
         "--format",
         "json",
       ]);
-      for (const asset of assets)
+      for (const asset of rollback ? [] : assets)
         provider.gh([
           "release",
           "verify-asset",
@@ -394,13 +412,27 @@ export async function runReleaseController({
               deadline,
             )
           : undefined;
-      const security = provider.security(qualified, logical);
+      const security = rollback
+        ? undefined
+        : provider.security(qualified, logical);
       await provider.publicBytes(qualified);
       const history = await provider.history(
         operation,
         env.HISTORY_CHECKPOINT,
         { qualified, qualificationSha256: env.QUALIFICATION_SHA },
       );
+      if (rollback && operation.operation === "continue") {
+        const origin = history.continuation?.at(-1);
+        assert.ok(
+          origin,
+          "A rollback continuation requires the original current restore decision",
+        );
+        const original = JSON.parse(
+          Buffer.from(origin.operationBase64, "base64"),
+        );
+        assert.equal(original.operation, "restore");
+        verifyCurrentReleaseOperation(original);
+      }
       verifyNoPendingStages(operation.stageInventory, {
         ...stageScope,
         latestStageWriteAt: history.latestStageWriteAt,
@@ -417,6 +449,10 @@ export async function runReleaseController({
         operation.priorGithubLatest,
         "GitHub prior differs from owner approval",
       );
+      if (rollback && operation.operation === "restore") {
+        assert.equal(latest.tag_name, "v4.0.0");
+        assert.equal(latest.immutable, true);
+      }
       assert.equal(release.prerelease, operation.priorPrerelease);
       const labels = await selectedFamily(provider, operation, deadline);
       for (const name of releasePackages) {
@@ -445,17 +481,19 @@ export async function runReleaseController({
         decisionSha256: hash(decisionBytes),
         qualificationSha256: hash(qualifiedBytes),
         context: contextFor("admit", operation, env),
-        security,
+        ...(security !== undefined && { security }),
         history,
         ...(retired ? { retired } : {}),
         archive: {
           tagSha: reference.object.sha,
-          inventory: release.assets.map(({ id, name, size, digest }) => ({
-            id,
-            name,
-            size,
-            digest,
-          })),
+          inventory: (rollback ? assets : release.assets).map(
+            ({ id, name, size, digest }) => ({
+              id,
+              name,
+              size,
+              digest,
+            }),
+          ),
         },
       };
       writeFileSync(

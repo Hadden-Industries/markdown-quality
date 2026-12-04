@@ -150,6 +150,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     phase: process.argv[2],
     input: resolve(process.argv[3]),
     output: resolve(process.argv[4]),
+    currentOnly: true,
   });
   process.stdout.write(JSON.stringify(result) + "\n");
   // The workflow schedules the GitHub writer from the authenticated decision,

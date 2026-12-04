@@ -25,6 +25,7 @@ import {
   corePackage,
   nativeReleasePackages,
   repository,
+  rollbackRelease,
 } from "../scripts/release-identity.js";
 import { releaseContract } from "../scripts/release-coordinates.js";
 import { nodeSupport } from "../scripts/node-matrix.js";
@@ -213,7 +214,7 @@ function completion(version, admission, operationName) {
   const targets = Object.fromEntries(
     Object.keys(targetIntegrities).map((name) => [name, version]),
   );
-  const releaseId = version === stableVersion ? 91 : 90;
+  const releaseId = version === stableVersion ? 91 : rollbackRelease.releaseId;
   const stable = version === stableVersion;
   const direct = operationName === "direct";
   const companions = Object.values(nativeReleasePackages);
@@ -230,7 +231,7 @@ function completion(version, admission, operationName) {
     qualificationSha256: admission.pin,
     scope: { npm: direct ? [] : Object.keys(targets), github: true },
     ...(stable ? {} : { noops: companions }),
-    priorGithubLatest: stable ? 90 : 91,
+    priorGithubLatest: stable ? rollbackRelease.releaseId : 91,
     priorPrerelease: stable,
     targetPrerelease: false,
     operationId: operationName + "-" + version,
@@ -519,28 +520,26 @@ function fixture(t, changes = {}) {
     ),
   };
   const archiveReadback = put("retained-archive-readback.json", archives);
-  const qualifiedLegacy = qualification(
-    legacyVersion,
-    witness,
-    witness,
-    witness,
-  );
+  const qualifiedLegacy = JSON.parse(legacyOriginals.qualification);
   if (changes.legacySha) qualifiedLegacy.archives[0].sha256 = "a".repeat(64);
-  const legacy = put("legacy-qualification.json", qualifiedLegacy);
+  const legacy = {
+    ...put(
+      "legacy-qualification.json",
+      changes.legacySha
+        ? qualifiedLegacy
+        : Buffer.from(legacyOriginals.qualification),
+    ),
+    value: qualifiedLegacy,
+  };
   const restoration = completion(legacyVersion, legacy, "restore");
   const signedWriters = [];
   const legacyArchive = {
-    releaseId: 90,
+    releaseId: rollbackRelease.releaseId,
     immutable: true,
-    tagSha: "7".repeat(40),
-    assets: [
-      {
-        id: 901,
-        name: "release-manifest.json",
-        size: 12,
-        digest: "sha256:" + legacy.value.manifestSha256,
-      },
-    ],
+    tagSha: rollbackRelease.tagSha,
+    assets: changes.missingPinnedArchive
+      ? legacyOriginals.assets.slice(1)
+      : legacyOriginals.assets,
   };
   if (changes.restorePreimage)
     restoration.operation.priors[corePackage] = legacyVersion;
@@ -873,7 +872,7 @@ function fixture(t, changes = {}) {
         [corePackage]: changes.initialDirect ? legacyVersion : null,
       },
       defaults: { [corePackage]: legacyVersion },
-      githubLatest: 90,
+      githubLatest: rollbackRelease.releaseId,
     },
   };
   const accepted = {
@@ -1059,11 +1058,6 @@ function fixture(t, changes = {}) {
           qualified: stable.value,
           qualificationSha256: stable.pin,
           archive: stableArchive,
-        },
-        {
-          qualified: legacy.value,
-          qualificationSha256: legacy.pin,
-          archive: legacyArchive,
         },
       ],
     },
@@ -1435,6 +1429,7 @@ test("independent pre-stage rehearsal and later completion preserve whole-family
     { foreignWriter: true },
     { restoreScope: true },
     { legacySha: true },
+    { missingPinnedArchive: true },
     { legacyLock: true },
     { continueRestore: true, invalidContinuation: true },
   ]) {
