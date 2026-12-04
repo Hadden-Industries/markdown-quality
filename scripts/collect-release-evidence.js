@@ -380,7 +380,15 @@ try {
       name,
       Buffer.from(
         JSON.stringify(
-          bindStagingReconciliation(journal, archive, origin, qualified),
+          bindStagingReconciliation(
+            journal,
+            archive,
+            origin,
+            qualified,
+            origin.reviewSha256 === qualified.decision.reviewSha256
+              ? undefined
+              : staged.file("provider/release-review.json").toString("utf8"),
+          ),
           null,
           2,
         ) + "\n",

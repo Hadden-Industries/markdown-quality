@@ -506,6 +506,17 @@ test(
     };
     const args = [...latest.args];
     assert.match(attempt(args.slice(0, 6)), /original acknowledged stage/u);
+    args[4] = "pilot";
+    assert.match(attempt(args.slice(0, 6)), /original acknowledged stage/u);
+    assert.match(attempt(args), /Recorded release channel differs/u);
+    args[4] = "latest";
+    assert.match(
+      attempt(args, {
+        ...latest.options,
+        now: () => Date.parse("2026-12-03T00:00:10Z"),
+      }),
+      /predates the authenticated review or stage acknowledgement/u,
+    );
     args[3] = "dbbc0e2d-8554-48b9-a5b9-5be54d700fea";
     assert.match(
       attempt(args),
@@ -539,6 +550,43 @@ test(
       latest.journal.toString("utf8").split("\n")[0] + "\n",
     );
     assert.match(attempt(latest.args), /no acknowledged stage ID/u);
+  },
+);
+
+test(
+  "an interrupted core stage keeps only its separately authenticated original review",
+  { skip: missingCorePayload },
+  (t) => {
+    const ordinary = offlineCorePayload(t);
+    const stagedRecord = (value) =>
+      JSON.parse(
+        readFileSync(join(value.input, "stage-core-reconciliation.json")),
+      );
+    assert.equal(stagedRecord(ordinary).originalReview, undefined);
+    assert.equal(ordinary.staged.check.tag, "pilot");
+    const recovered = offlineCorePayload(t, {
+      channel: "latest",
+      renewedReview: true,
+    });
+    const original = readFileSync(
+      join(recovered.staged.args[6], "provider/release-review.json"),
+      "utf8",
+    );
+    assert.equal(stagedRecord(recovered).originalReview, original);
+    assert.notEqual(hash(original), recovered.qualified.decision.reviewSha256);
+    assert.equal(hash(original), recovered.qualified.origins[0].reviewSha256);
+    assert.ok(
+      Date.parse(recovered.staged.check.checkedAt) <
+        Date.parse(
+          JSON.parse(readFileSync(join(recovered.input, "release-review.json")))
+            .acceptedAt,
+        ),
+    );
+    verifyBundle(
+      recovered.qualified,
+      recovered.bundle,
+      recovered.sourceArchive,
+    );
   },
 );
 
@@ -616,18 +664,40 @@ test(
     writeFileSync(join(logical, reconciliation), originalReconciliation);
     const acceptanceFile = join(logical, "release-acceptance.json");
     const acceptanceBytes = readFileSync(acceptanceFile);
-    const tampered = JSON.parse(acceptanceBytes);
-    tampered.stagedTarballCheck.stageId =
-      "dbbc0e2d-8554-48b9-a5b9-5be54d700fea";
-    const tamperedBytes = json(tampered);
-    writeFileSync(acceptanceFile, tamperedBytes);
-    const wrongCheck = structuredClone(qualified);
-    wrongCheck.evidence["release-acceptance.json"] = hash(tamperedBytes);
-    writeFileSync(join(logical, "qualification.json"), json(wrongCheck));
-    assert.throws(
-      () => verifyPayloads(wrongCheck, logical, sourceArchive),
-      /stage ID differs from the original acknowledgement/u,
-    );
+    for (const [field, value, refusal] of [
+      [
+        "stageId",
+        "dbbc0e2d-8554-48b9-a5b9-5be54d700fea",
+        /stage ID differs from the original acknowledgement/u,
+      ],
+      [
+        "checkedAt",
+        "1970-01-01T00:00:00Z",
+        /predates the authenticated review or stage acknowledgement/u,
+      ],
+      [
+        "checkedAt",
+        "2026-12-03T00:00:10Z",
+        /predates the authenticated review or stage acknowledgement/u,
+      ],
+      [
+        "checkedAt",
+        "2026-12-03T00:03:00Z",
+        /outside the original registry job/u,
+      ],
+    ]) {
+      const tampered = JSON.parse(acceptanceBytes);
+      tampered.stagedTarballCheck[field] = value;
+      const tamperedBytes = json(tampered);
+      writeFileSync(acceptanceFile, tamperedBytes);
+      const wrongCheck = structuredClone(qualified);
+      wrongCheck.evidence["release-acceptance.json"] = hash(tamperedBytes);
+      writeFileSync(join(logical, "qualification.json"), json(wrongCheck));
+      assert.throws(
+        () => verifyPayloads(wrongCheck, logical, sourceArchive),
+        refusal,
+      );
+    }
     writeFileSync(acceptanceFile, acceptanceBytes);
     writeFileSync(join(logical, "qualification.json"), json(qualified));
     const providerFile = join(logical, "publication-provider.json");
@@ -641,6 +711,29 @@ test(
     const checkedAt = JSON.parse(
       readFileSync(join(input, "release-acceptance.json")),
     ).stagedTarballCheck.checkedAt;
+    const reference = reports.get(windows);
+    const originalTime = reference.publicLatest.observedAt;
+    reference.publicLatest.observedAt = "2026-12-03T00:04:30.100Z";
+    verifyRegistryLatest(
+      manifest,
+      qualified.originsSha256,
+      provider,
+      reports,
+      checkedAt,
+    );
+    reference.publicLatest.observedAt = "2026-12-03T00:04:31.000Z";
+    assert.throws(
+      () =>
+        verifyRegistryLatest(
+          manifest,
+          qualified.originsSha256,
+          provider,
+          reports,
+          checkedAt,
+        ),
+      /outside the original registry job/u,
+    );
+    reference.publicLatest.observedAt = originalTime;
     const rerun = structuredClone(provider);
     rerun.run.run_attempt = 2;
     for (const job of rerun.jobs.jobs) {

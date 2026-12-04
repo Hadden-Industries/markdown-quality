@@ -37,9 +37,7 @@ import { verifyPublicRegistryArchives } from "../scripts/github-release.js";
 import { preparePublicationEnvironment } from "../scripts/prepare-publication-environment.js";
 import { publicationContext } from "../scripts/publication-context.js";
 import { admitOwnerDispatch } from "../scripts/release-decision-transport.js";
-import { stageReleaseArchive } from "../scripts/stage-release-package.js";
 import { verifyPublication } from "../scripts/verify-publication.js";
-import { checkStagedTarball } from "../scripts/verify-staged-tarball.js";
 import { admitServiceArtifact } from "../scripts/promotion-handoff.js";
 import {
   verifyRecoveryAttribution,
@@ -466,62 +464,14 @@ for (const channel of ["pilot", "latest"])
       );
       assert.equal(stage.STAGE_CORE, "true");
       assert.equal(stage.RELEASE_CHANNEL, channel);
-      if (payload.latest) {
-        assert.deepEqual(admission.publicationOrigins, payload.latest.origins);
-        assert.deepEqual(
-          payload.latest.calls.map((args) => args.slice(0, 3)),
-          [["stage", "publish", join(input, core.filename)]],
-        );
-        assert.ok(payload.latest.calls[0].includes("--tag=latest"));
-        assert.equal(payload.latest.check.status, "verified");
-        assert.equal(payload.latest.check.observed.integrity, core.integrity);
-      } else {
-        const writes = [];
-        const tarball = join(input, core.filename);
-        const staged = stageReleaseArchive({
-          archive: core,
-          path: tarball,
-          journalDirectory: join(payload.scratch, "fixture-stage"),
-          origin: admission.publicationOrigins.records[0],
-          command: (args) => {
-            writes.push(args);
-            return JSON.stringify({
-              [core.package]: {
-                name: core.package,
-                version: core.version,
-                integrity: core.integrity,
-                stageId: "fixture-core",
-              },
-            });
-          },
-          channel: stage.RELEASE_CHANNEL,
-          decision: admission.publicationOrigins.decision,
-        });
-        assert.deepEqual(
-          writes.map((args) => args.slice(0, 3)),
-          [["stage", "publish", tarball]],
-        );
-        let stagedReadback;
-        assert.equal(
-          checkStagedTarball(
-            [
-              manifestPath,
-              qualified.manifestSha256,
-              "core",
-              staged.stageId,
-              channel,
-              tarball,
-            ],
-            {
-              report: (result) => {
-                stagedReadback = result;
-              },
-            },
-          ),
-          0,
-        );
-        assert.equal(stagedReadback.observed.integrity, core.integrity);
-      }
+      assert.deepEqual(admission.publicationOrigins, payload.staged.origins);
+      assert.deepEqual(
+        payload.staged.calls.map((args) => args.slice(0, 3)),
+        [["stage", "publish", join(input, core.filename)]],
+      );
+      assert.ok(payload.staged.calls[0].includes("--tag=" + channel));
+      assert.equal(payload.staged.check.status, "verified");
+      assert.equal(payload.staged.check.observed.integrity, core.integrity);
 
       const modern = fixture(
         t,

@@ -1434,6 +1434,11 @@ export function qualifiedCoreStage(entry, file, qualified) {
     { ...archive, version: qualified.version },
     origin,
     qualified,
+    origin.reviewSha256 === qualified.decision.reviewSha256
+      ? undefined
+      : retainedFileBytes(entry.files["provider/release-review.json"]).toString(
+          "utf8",
+        ),
   );
   assert.equal(
     hash(Buffer.from(JSON.stringify(binding, null, 2) + "\n")),

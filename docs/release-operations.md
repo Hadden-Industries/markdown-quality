@@ -252,9 +252,8 @@ An explicit pilot review uses its recorded `pilot` channel.
    ```
 
 4. Run the existing checker on the downloaded `.tgz`.
-   For a core-only `latest` release, supply the original producing stage artifact and its authenticated origin-map digest.
-   The checker verifies the acknowledged stage ID, SHA-256, SHA-512 SRI and approved public defaults.
-   For an explicitly selected pilot or a historical native release, use the same command with the actual member and channel and omit the two final arguments.
+   For either current channel, supply the original producing stage artifact and its authenticated origin-map digest.
+   The checker verifies the acknowledged stage ID, recorded channel, SHA-256, SHA-512 SRI and approved public defaults.
 
    ```powershell
    node "C:/path/to/markdown-quality/scripts/verify-staged-tarball.js" `
@@ -271,7 +270,7 @@ An explicit pilot review uses its recorded `pilot` channel.
    ```
 
 For a missing or ambiguous stage ID, an unexpected label or altered bytes, [reconcile the original request](#interruption-partial-recovery-and-retained-proof) before taking another action.
-After both public platforms qualify, include the saved checker result as `stagedTarballCheck` in the existing owner acceptance for core-only `latest`.
+After both public platforms qualify, include the saved checker result as `stagedTarballCheck` in the existing owner acceptance.
 Archival checks the receipt against the original acknowledged journal and the independently produced registry reports.
 An intent-only journal can support reconciliation of an already observed public effect.
 Approval and stable archival require the documented private proof.

@@ -700,7 +700,7 @@ test("partial recovery attributes the original interrupted core-only request to 
   assert.equal(successfulReadbacks, 1);
 });
 
-test("one core pilot request can be inspected and an uncertain response cannot be replayed", (t) => {
+test("one core pilot request needs its authenticated origin and an uncertain response cannot be replayed", (t) => {
   const root = consumer(t);
   const bytes = Buffer.from("Opaque fixture archive");
   const archive = {
@@ -766,9 +766,9 @@ test("one core pilot request can be inspected and an uncertain response cannot b
       [manifestPath, sha256, "core", staged.stageId, "pilot", path],
       { report: (value) => observed.push(value) },
     ),
-    0,
+    1,
   );
-  assert.deepEqual(observed[0].observed, archiveDigests(bytes));
+  assert.match(observed[0].reason, /original acknowledged stage/u);
   assert.throws(() => stageReleaseArchive(stage), { code: "EEXIST" });
   assert.equal(requests, 1);
 
@@ -1176,6 +1176,7 @@ test("protected core recovery retains an attributable public stage without repea
     artifact,
     qualified.origins[0],
     qualified,
+    earlierReview.toString("utf8"),
   );
   qualified.evidence["stage-core-reconciliation.json"] = hash(
     Buffer.from(JSON.stringify(settled, null, 2) + "\n"),

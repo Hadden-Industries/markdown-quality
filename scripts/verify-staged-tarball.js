@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  isCoreLatest,
   verifyRecordedReleaseChannel,
   verifyReleaseManifestMembership,
 } from "./release-coordinates.js";
@@ -24,7 +23,7 @@ import {
 } from "./release-bytes.js";
 
 function inspectOriginalStage(
-  { directory, originsSha, release, manifestSha, archive, stageId },
+  { directory, originsSha, release, manifestSha, archive, stageId, channel },
   { read, tags, gh },
 ) {
   const raw = read(
@@ -38,7 +37,7 @@ function inspectOriginalStage(
   );
   const map = JSON.parse(raw);
   assert.equal(map.schemaVersion, 2);
-  assert.equal(map.decision.channel, "latest");
+  verifyRecordedReleaseChannel(channel, map.decision.channel);
   validatePublicationOrigins(
     map,
     {
@@ -81,20 +80,34 @@ function inspectOriginalStage(
   assert.equal(review.operationId, map.decision.operationId);
   assert.equal(String(review.candidate.run), map.candidateRun);
   verifyRecordedReleaseChannel(review.channel, map.decision.channel);
-  const prior =
-    tags(archive.package, {
-      allowAbsentPackage: review.guards.defaults[archive.package] === null,
-    }).latest ?? null;
-  verifyStageTagGuard(review, archive.package, "latest", {
-    selected: prior,
-    latest: prior,
+  const observed = tags(archive.package, {
+    allowAbsentPackage:
+      review.guards.defaults[archive.package] === null &&
+      review.guards.selectedLabels[archive.package] === null,
+  });
+  const selected = observed[channel] ?? null;
+  verifyStageTagGuard(review, archive.package, channel, {
+    selected,
+    latest: observed.latest ?? null,
   });
   assert.notEqual(
-    prior,
+    selected,
     release.version,
-    "The reviewed core is already public on latest",
+    "The reviewed core is already public on the selected channel",
   );
   verifyStageGithubGuard(review, gh);
+  return { acknowledgement, approvedAt: review.acceptedAt };
+}
+
+function verifyTime(checkedAt, ...earliest) {
+  const time = Date.parse(checkedAt);
+  assert.ok(Number.isFinite(time), "Missing private stage inspection time");
+  for (const bound of earliest)
+    if (bound !== undefined)
+      assert.ok(
+        time >= Date.parse(bound),
+        "Private inspection predates the authenticated review or stage acknowledgement",
+      );
 }
 
 /** Reopen the accepted receipt with the independently retained original acknowledgement. */
@@ -103,6 +116,7 @@ export function verifyStagedTarballCheck(
   archive,
   manifestSha,
   acknowledgement,
+  approvedAt,
 ) {
   assert.equal(
     acknowledgement?.state,
@@ -130,10 +144,7 @@ export function verifyStagedTarballCheck(
   const digests = { sha256: archive.sha256, integrity: archive.integrity };
   assert.deepEqual(check.expected, digests);
   assert.deepEqual(check.observed, digests);
-  assert.ok(
-    Number.isFinite(Date.parse(check.checkedAt)),
-    "Missing private stage inspection time",
-  );
+  verifyTime(check.checkedAt, approvedAt, acknowledgement.acknowledgedAt);
 }
 
 /** The owner independently checks the pending provider stage with npm stage view. */
@@ -214,13 +225,13 @@ export function checkStagedTarball(
     );
     result.observed = archiveDigests(bytes);
     verifyArchiveDigests(result.observed, result.expected);
-    if (isCoreLatest(manifest.version, channel)) {
+    if (contract.kind === "core-only") {
       assert.equal(
         args.length,
         8,
         "Supply the original acknowledged stage and its origin-map digest",
       );
-      inspectOriginalStage(
+      const { acknowledgement, approvedAt } = inspectOriginalStage(
         {
           directory,
           originsSha,
@@ -228,10 +239,12 @@ export function checkStagedTarball(
           manifestSha: manifestSha256,
           archive,
           stageId,
+          channel,
         },
         { read, tags, gh },
       );
       result.checkedAt = new Date(now()).toISOString();
+      verifyTime(result.checkedAt, approvedAt, acknowledgement.acknowledgedAt);
     } else assert.equal(args.length, 6);
     result.status = "verified";
   } catch (error) {

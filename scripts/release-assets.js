@@ -523,22 +523,29 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
   for (const [name, sha256] of Object.entries(qualified.evidence ?? {}))
     assert.equal(hash(regularBytes(join(directory, name))), sha256);
   if (qualified.schemaVersion !== 1) {
+    let originalReview;
     for (const archive of manifest.archives) {
       const origin = origins.records.find(
         (entry) => entry.package === archive.package,
       );
+      const reconciliation = readJson(
+        join(directory, `stage-${archive.name}-reconciliation.json`),
+      );
       assert.deepEqual(
-        readJson(join(directory, `stage-${archive.name}-reconciliation.json`)),
+        reconciliation,
         bindStagingReconciliation(
           regularBytes(join(directory, `stage-${archive.name}.jsonl`)),
           archive,
           origin,
           qualified,
+          reconciliation.originalReview,
         ),
         "Staging journal must be bound to the verified public tuple",
       );
+      if (archive.name === "core")
+        originalReview = reconciliation.originalReview;
     }
-    verifyReleaseAcceptance(
+    const review = verifyReleaseAcceptance(
       regularBytes(join(directory, "release-review.json")),
       qualified.evidence["release-review.json"],
       manifest,
@@ -557,7 +564,6 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
       qualified.evidence["release-review.json"],
     );
     if (acceptance.schemaVersion !== 1) {
-      const review = readJson(join(directory, "release-review.json"));
       for (const key of ["operationId", "controller", "controllerDeltaSha256"])
         assert.equal(acceptance[key], review[key]);
       assert.deepEqual(acceptance.guards, review.guards);
@@ -569,9 +575,22 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
       verifyRecordedReleaseChannel(acceptance.channel, channel);
       assert.equal(qualified.decision.reviewSha256, acceptance.reviewSha256);
     }
-    if (latest) {
+    if (wasm) {
       const [archive] = manifest.archives;
       const [origin] = origins.records;
+      const stagedReview =
+        originalReview === undefined
+          ? review
+          : verifyReleaseAcceptance(
+              Buffer.from(originalReview),
+              origin.reviewSha256,
+              manifest,
+              qualified.manifestSha256,
+              "review",
+            );
+      assert.equal(stagedReview.controller, origin.source);
+      assert.equal(stagedReview.operationId, qualified.decision.operationId);
+      verifyRecordedReleaseChannel(stagedReview.channel, qualified.channel);
       const acknowledgement = readStagingJournal(
         regularBytes(join(directory, "stage-core.jsonl")),
         archive,
@@ -584,14 +603,16 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
         archive,
         qualified.manifestSha256,
         acknowledgement,
+        stagedReview.acceptedAt,
       );
-      verifyRegistryLatest(
-        manifest,
-        qualified.originsSha256,
-        publicationProvider,
-        registryReports,
-        check.checkedAt,
-      );
+      if (latest)
+        verifyRegistryLatest(
+          manifest,
+          qualified.originsSha256,
+          publicationProvider,
+          registryReports,
+          check.checkedAt,
+        );
     }
     assert.equal(
       String(acceptance.publicQualificationRun),

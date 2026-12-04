@@ -33,6 +33,7 @@ export function stageReleaseArchive({
   channel,
   decision,
   command = producerNpmCommand,
+  now = Date.now,
 }) {
   const tag = releaseStageChannel(
     archive.version,
@@ -40,7 +41,7 @@ export function stageReleaseArchive({
   );
   if (decision) verifyRecordedReleaseChannel(tag, decision.channel);
   verifyArchiveBytes(releaseBytes(path, 20_000_000), archive);
-  const { members } = releaseContract(archive.version);
+  const { kind, members } = releaseContract(archive.version);
   assert.ok(Object.hasOwn(members, archive.name));
   assert.equal(archive.package, members[archive.name]);
   assert.match(origin.source, /^[a-f0-9]{40}$/u);
@@ -101,6 +102,9 @@ export function stageReleaseArchive({
       state: "staged-awaiting-owner",
       ...subject,
       stageId: staged.stageId,
+      ...(kind === "core-only" && {
+        acknowledgedAt: new Date(now()).toISOString(),
+      }),
     };
     appendFileSync(journal, JSON.stringify(result) + "\n", { flush: true });
     return result;

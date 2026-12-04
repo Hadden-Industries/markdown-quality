@@ -188,8 +188,29 @@ export function verifyNativeOriginArtifact({
     );
 }
 
-export function bindStagingReconciliation(journal, archive, origin, qualified) {
+export function bindStagingReconciliation(
+  journal,
+  archive,
+  origin,
+  qualified,
+  originalReview,
+) {
   const records = readStagingJournal(journal, archive, origin, qualified);
+  if (
+    releaseContract(archive.version).kind === "core-only" &&
+    origin.reviewSha256 !== qualified.decision.reviewSha256
+  ) {
+    assert.ok(
+      typeof originalReview === "string" &&
+        Buffer.byteLength(originalReview) <= 48 * 1024,
+      "Missing original interrupted-stage review",
+    );
+    assert.equal(
+      hash(originalReview),
+      origin.reviewSha256,
+      "Original interrupted-stage review differs",
+    );
+  } else assert.equal(originalReview, undefined);
   // Callers first verify the complete public reports and their successful native
   // provider jobs. This binding retains that proof without rewriting lost-response
   // history or implementing another signature verifier.
@@ -215,6 +236,7 @@ export function bindStagingReconciliation(journal, archive, origin, qualified) {
     },
     journalSha256: hash(journal),
     requestState: records.at(-1).state,
+    ...(originalReview !== undefined && { originalReview }),
     publicQualification: qualified.publication,
     reports,
   };

@@ -228,7 +228,7 @@ function installedFixture(layout, context) {
   return readInstalledLayoutEvidence(layout, context);
 }
 
-function latestStageFixture({
+function stageFixture({
   scratch,
   input,
   manifest,
@@ -237,10 +237,10 @@ function latestStageFixture({
   manifestSha,
   originsSha,
 }) {
-  const prior = "3.0.4";
+  const { channel } = origins.decision;
   const [core] = manifest.archives;
   const [origin] = origins.records;
-  const previous = join(scratch, "original-latest-stage");
+  const previous = join(scratch, "original-stage");
   const journalDirectory = join(previous, "staging-journal");
   const archive = join(input, core.filename);
   const reviewBytes = readFileSync(join(input, "release-review.json"));
@@ -259,6 +259,7 @@ function latestStageFixture({
     journalDirectory,
     origin,
     decision: origins.decision,
+    now: () => Date.parse(review.acceptedAt) + 30_000,
     command(args) {
       calls.push(args);
       return JSON.stringify({
@@ -273,7 +274,14 @@ function latestStageFixture({
   });
   const journal = readFileSync(join(journalDirectory, "core.jsonl"));
   const before = {
-    npm: { [core.package]: { latest: prior, pilot: "3.0.2" } },
+    npm: {
+      [core.package]: {
+        latest: review.guards.defaults[core.package],
+        ...(review.guards.selectedLabels[core.package] !== null && {
+          [channel]: review.guards.selectedLabels[core.package],
+        }),
+      },
+    },
     githubLatest: review.guards.githubLatest,
   };
   const download = join(scratch, "independently-downloaded-stage.tgz");
@@ -283,7 +291,7 @@ function latestStageFixture({
     manifestSha,
     "core",
     result.stageId,
-    "latest",
+    channel,
     download,
     previous,
     originsSha,
@@ -307,7 +315,7 @@ function latestStageFixture({
   const after = {
     ...before,
     npm: {
-      [core.package]: { ...before.npm[core.package], latest: core.version },
+      [core.package]: { ...before.npm[core.package], [channel]: core.version },
     },
   };
   return { calls, args, options, before, after, check, journal, origins };
@@ -353,7 +361,12 @@ function fixtureLatestRegistryReports(input, manifest, qualified, put) {
 
 export function offlineCorePayload(
   t,
-  { retainProducerInputs = false, channel = "pilot", omitChannel = false } = {},
+  {
+    retainProducerInputs = false,
+    channel = "pilot",
+    omitChannel = false,
+    renewedReview = false,
+  } = {},
 ) {
   const pythonVersion = native(repositoryPython(root), ["--version"])
     .trim()
@@ -863,44 +876,56 @@ export function offlineCorePayload(
     evidence,
     materials: {},
   };
-  const latest =
-    channel === "latest"
-      ? latestStageFixture({
-          scratch,
-          input,
-          manifest,
-          origins,
-          review: approval,
-          manifestSha: manifestSha256,
-          originsSha: originsSha256,
-        })
-      : undefined;
-  if (latest) {
-    acceptance.stagedTarballCheck = latest.check;
-    fixtureLatestRegistryReports(input, manifest, qualified, put);
+  const staged = stageFixture({
+    scratch,
+    input,
+    manifest,
+    origins,
+    review: approval,
+    manifestSha: manifestSha256,
+    originsSha: originsSha256,
+  });
+  const originalReview = renewedReview
+    ? readFileSync(join(input, "release-review.json"), "utf8")
+    : undefined;
+  if (renewedReview) {
+    const currentReviewSha = put("release-review.json", {
+      ...JSON.parse(originalReview),
+      acceptedAt: "2026-12-03T00:02:00Z",
+    });
+    const recovered = {
+      ...origins,
+      run: "13",
+      recovery: { run: origins.run, attempt: origins.attempt, originsSha256 },
+      decision: { ...decision, reviewSha256: currentReviewSha },
+      records: [{ ...origin, state: "retained" }],
+    };
+    Object.assign(qualified, {
+      decision: recovered.decision,
+      origins: recovered.records,
+      originsSha256: put("publication-origins.json", recovered),
+    });
+    evidence["release-review.json"] = currentReviewSha;
+    acceptance.reviewSha256 = currentReviewSha;
   }
+  acceptance.stagedTarballCheck = staged.check;
+  if (channel === "latest")
+    fixtureLatestRegistryReports(input, manifest, qualified, put);
   evidence["release-acceptance.json"] = put(
     "release-acceptance.json",
     acceptance,
   );
-  const journal =
-    latest?.journal ??
-    Buffer.from(
-      JSON.stringify({
-        state: "attempted",
-        package: core.package,
-        version,
-        sha256: core.sha256,
-        integrity: core.integrity,
-        tag: channel,
-        origin,
-        decision,
-      }) + "\n",
-    );
+  const { journal } = staged;
   evidence["stage-core.jsonl"] = put("stage-core.jsonl", journal);
   evidence["stage-core-reconciliation.json"] = put(
     "stage-core-reconciliation.json",
-    bindStagingReconciliation(journal, core, origin, qualified),
+    bindStagingReconciliation(
+      journal,
+      core,
+      qualified.origins[0],
+      qualified,
+      originalReview,
+    ),
   );
   qualified.materials["snapper-source.tar.gz"] = put(
     "snapper-source.tar.gz",
@@ -928,6 +953,7 @@ export function offlineCorePayload(
     completeDistribution,
     coreBom,
     evidence,
-    ...(latest ? { latest } : {}),
+    staged,
+    ...(channel === "latest" ? { latest: staged } : {}),
   };
 }
