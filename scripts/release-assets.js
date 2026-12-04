@@ -605,13 +605,24 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
         acknowledgement,
         stagedReview.acceptedAt,
       );
+      const observedAt = Date.parse(check.checkedAt);
+      const registryJobs = publicationProvider.jobs.jobs.filter(({ name }) =>
+        name.startsWith("registry ("),
+      );
+      assert.ok(
+        registryJobs.length > 0 &&
+          registryJobs.every(
+            ({ started_at }) => observedAt < Date.parse(started_at),
+          ) &&
+          observedAt <= Date.parse(acceptance.acceptedAt),
+        "Private stage inspection must precede public registry qualification and acceptance",
+      );
       if (latest)
         verifyRegistryLatest(
           manifest,
           qualified.originsSha256,
           publicationProvider,
           registryReports,
-          check.checkedAt,
         );
     }
     assert.equal(

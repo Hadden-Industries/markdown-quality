@@ -586,6 +586,9 @@ export function offlineCorePayload(
             name === "wasm-verifiers / verifiers"
               ? [windowsRunner(nodeSupport)]
               : fixtureJobLabels(name),
+          ...(name.startsWith("registry (") && {
+            started_at: "2026-12-03T00:02:30Z",
+          }),
           status: "completed",
           conclusion: skippedJobs.includes(name) ? "skipped" : "success",
         })),
@@ -817,6 +820,7 @@ export function offlineCorePayload(
   const acceptance = {
     ...approval,
     phase: "acceptance",
+    acceptedAt: "2026-12-03T00:05:00Z",
     reviewSha256,
     publicQualificationRun: "11",
     publicQualificationAttempt: "1",

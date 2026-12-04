@@ -3,112 +3,12 @@
 import { repository as releaseRepository } from "./release-identity.js";
 import assert from "node:assert/strict";
 import { verifyWasmReleaseReadiness } from "./wasm-release-readiness.js";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { hash, releaseBytes } from "./release-bytes.js";
-import { native } from "./commands.js";
+import { hash } from "./release-bytes.js";
 import {
   releaseChannel,
   releaseContract,
   releaseVersion,
 } from "./release-coordinates.js";
-
-/** Only the protected GitHub role can observe draft decisions. */
-export function readDraftDecisions(
-  release,
-  manifestSha,
-  decisions,
-  {
-    repository,
-    gh = (args) => native("gh", args),
-    allowImmutableRelease = false,
-  },
-) {
-  assert.equal(repository, releaseRepository);
-  const draft = JSON.parse(
-    gh([
-      "release",
-      "view",
-      `v${release.version}`,
-      "--repo",
-      repository,
-      "--json",
-      "isDraft,isPrerelease,tagName",
-    ]),
-  );
-  assert.equal(draft.tagName, `v${release.version}`);
-  if (draft.isDraft !== true) {
-    assert.equal(allowImmutableRelease, true, "Staging requires a live draft");
-    assert.equal(draft.isDraft, false);
-    const published = JSON.parse(
-      gh(["api", `repos/${repository}/releases/tags/v${release.version}`]),
-    );
-    assert.equal(published.tag_name, `v${release.version}`);
-    assert.equal(published.draft, false);
-    assert.equal(
-      published.immutable,
-      true,
-      "Archival recovery requires the immutable release",
-    );
-    assert.equal(published.prerelease, draft.isPrerelease);
-  }
-  const scratch = mkdtempSync(join(tmpdir(), "markdown-quality-decisions-"));
-  try {
-    const records = new Map(
-      decisions.map(({ name, digest, phase }) => {
-        assert.equal(
-          name,
-          phase === "review"
-            ? "release-review.json"
-            : "release-acceptance.json",
-        );
-        assert.ok(["review", "pilot", "acceptance"].includes(phase));
-        gh([
-          "release",
-          "download",
-          `v${release.version}`,
-          "--repo",
-          repository,
-          "--pattern",
-          name,
-          "--dir",
-          scratch,
-        ]);
-        const bytes = releaseBytes(join(scratch, name), 16 * 1024 * 1024);
-        const decision = verifyReleaseAcceptance(
-          bytes,
-          digest,
-          release,
-          manifestSha,
-          phase,
-        );
-        if (draft.isDraft)
-          assert.equal(
-            decision.schemaVersion,
-            1,
-            "Mutable drafts are only authorized for historical schema-1 decisions",
-          );
-        return [name, bytes];
-      }),
-    );
-    if (!draft.isPrerelease) {
-      const review = JSON.parse(records.get("release-review.json"));
-      const acceptance = JSON.parse(records.get("release-acceptance.json"));
-      assert.equal(draft.isDraft, false);
-      const schema =
-        releaseContract(release.version).kind === "core-only" ? 3 : 2;
-      assert.equal(review.schemaVersion, schema);
-      assert.equal(acceptance.schemaVersion, schema);
-      assert.equal(review.channel, "latest");
-      assert.equal(acceptance.channel, "latest");
-      releaseVersion(release.version, { stable: true });
-    }
-    return records;
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
-  }
-}
 
 export const reviewDecisions = [
   "semver",

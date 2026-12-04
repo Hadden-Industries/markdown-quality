@@ -71,8 +71,8 @@ test("read-only release preparation cannot depend on draft visibility", () => {
     step.run?.startsWith("node scripts/verify-release-tag.js"),
   );
   assert.ok(
-    tag.run.endsWith("--tag-only"),
-    "Read-only admission must not fetch draft decisions",
+    tag.run.endsWith("--owner-decision"),
+    "Read-only admission must authenticate the current owner review",
   );
   assert.equal(publish.jobs.admit.permissions.contents, "read");
   assert.equal(publish.jobs.admit.environment, undefined);

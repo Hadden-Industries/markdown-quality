@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stageReleaseArchive } from "../scripts/stage-release-package.js";
+import { publicationContext } from "../scripts/publication-context.js";
 import { verifyTagMetadata as verifyReleaseTag } from "../scripts/verify-release-tag.js";
 import { bindStagingReconciliation } from "../scripts/release-staging-evidence.js";
 import {
@@ -39,75 +40,99 @@ test("an unsigned source tag cannot authorize staging", () => {
   assert.throws(() => verifyReleaseTag(reference, annotation, release));
 });
 
-for (const outcome of [
-  "returned",
-  "timeout",
-  "wrong-integrity",
-  "missing-stage-id",
-])
-  test(`one staging request retains a durable ${outcome} result and cannot replay`, (t) => {
-    const directory = mkdtempSync(join(tmpdir(), "release-stage-"));
-    t.after(() => rmSync(directory, { recursive: true, force: true }));
-    const archive = {
-      name: "core",
-      package: "@hadden-industries/markdown-quality",
-      version: "2.0.0",
-      sha256: createHash("sha256").update("approved").digest("hex"),
-      integrity: `sha512-${createHash("sha512").update("approved").digest("base64")}`,
-    };
-    const path = join(directory, "archive.tgz");
-    writeFileSync(path, "approved");
-    const journalDirectory = join(directory, "journal");
-    let calls = 0;
-    const input = {
-      archive,
-      path,
-      journalDirectory,
-      origin: { source: "a".repeat(40), run: "123", attempt: "2" },
-      command(args) {
-        calls++;
-        assert.deepEqual(args, [
-          "stage",
-          "publish",
-          path,
-          "--ignore-scripts",
-          "--access=public",
-          "--tag=pilot",
-          "--provenance",
-          "--json",
-          "--registry=https://registry.npmjs.org/",
-        ]);
-        assert.equal(
-          JSON.parse(
-            readFileSync(join(journalDirectory, "core.jsonl"), "utf8").trim(),
-          ).state,
-          "attempted",
-          "Intent is durable before the external effect",
-        );
-        if (outcome === "timeout") throw new Error("provider outcome unknown");
-        return JSON.stringify({
-          [archive.package]: {
-            name: archive.package,
-            version: archive.version,
-            integrity:
-              outcome === "wrong-integrity" ? "different" : archive.integrity,
-            ...(outcome === "missing-stage-id"
-              ? {}
-              : { stageId: "provider-stage-123" }),
-          },
-        });
-      },
-    };
-    if (outcome === "returned")
-      assert.equal(stageReleaseArchive(input).state, "staged-awaiting-owner");
-    else assert.throws(() => stageReleaseArchive(input));
-    assert.equal(calls, 1);
-    const original = readFileSync(join(journalDirectory, "core.jsonl"));
-    const reconciliation = bindStagingReconciliation(
-      original,
-      archive,
-      input.origin,
-      {
+for (const [outcome, selectedChannel] of [
+  ["returned"],
+  ["timeout"],
+  ["wrong-integrity"],
+  ["missing-stage-id"],
+  ["returned", "pilot"],
+]) {
+  const expectedChannel = selectedChannel ?? "latest";
+  test(
+    "a current " +
+      expectedChannel +
+      " request retains a durable " +
+      outcome +
+      " result and cannot replay",
+    (t) => {
+      const directory = mkdtempSync(join(tmpdir(), "release-stage-"));
+      t.after(() => rmSync(directory, { recursive: true, force: true }));
+      const archive = {
+        name: "core",
+        package: "@hadden-industries/markdown-quality",
+        version: "4.0.0",
+        sha256: createHash("sha256").update("approved").digest("hex"),
+        integrity: `sha512-${createHash("sha512").update("approved").digest("base64")}`,
+      };
+      const path = join(directory, "archive.tgz");
+      writeFileSync(path, "approved");
+      const journalDirectory = join(directory, "journal");
+      let calls = 0;
+      // json-identity-contract: bytes; owner: stage-request fixture; reason: Bind the exact owner review transport bytes used by publicationContext.
+      const review = JSON.stringify({
+        version: archive.version,
+        operationId: "fixture-stage",
+        ...(selectedChannel && { channel: selectedChannel }),
+      });
+      const { decision } = publicationContext({
+        GITHUB_ACTOR: "maksymshostak",
+        REVIEW_JSON: review,
+        REVIEW_SHA: createHash("sha256").update(review).digest("hex"),
+      });
+      const input = {
+        archive,
+        path,
+        journalDirectory,
+        origin: {
+          source: "a".repeat(40),
+          run: "123",
+          attempt: "2",
+          reviewSha256: decision.reviewSha256,
+        },
+        decision,
+        command(args) {
+          calls++;
+          assert.deepEqual(args, [
+            "stage",
+            "publish",
+            path,
+            "--ignore-scripts",
+            "--access=public",
+            "--tag=" + expectedChannel,
+            "--provenance",
+            "--json",
+            "--registry=https://registry.npmjs.org/",
+          ]);
+          assert.equal(
+            JSON.parse(
+              readFileSync(join(journalDirectory, "core.jsonl"), "utf8").trim(),
+            ).state,
+            "attempted",
+            "Intent is durable before the external effect",
+          );
+          if (outcome === "timeout")
+            throw new Error("provider outcome unknown");
+          return JSON.stringify({
+            [archive.package]: {
+              name: archive.package,
+              version: archive.version,
+              integrity:
+                outcome === "wrong-integrity" ? "different" : archive.integrity,
+              ...(outcome === "missing-stage-id"
+                ? {}
+                : { stageId: "provider-stage-123" }),
+            },
+          });
+        },
+      };
+      if (outcome === "returned")
+        assert.equal(stageReleaseArchive(input).state, "staged-awaiting-owner");
+      else assert.throws(() => stageReleaseArchive(input));
+      assert.equal(calls, 1);
+      const original = readFileSync(join(journalDirectory, "core.jsonl"));
+      const qualification = {
+        channel: expectedChannel,
+        decision,
         publication: { run: "999", attempt: "1" },
         reports: {
           "registry.json": {
@@ -115,35 +140,42 @@ for (const outcome of [
             sha256: "b".repeat(64),
           },
         },
-      },
-    );
-    assert.equal(
-      reconciliation.journalSha256,
-      createHash("sha256").update(original).digest("hex"),
-    );
-    assert.equal(reconciliation.origin.run, "123");
-    assert.throws(() =>
-      bindStagingReconciliation(
+      };
+      const reconciliation = bindStagingReconciliation(
         original,
-        { ...archive, integrity: "replaced" },
+        archive,
         input.origin,
-        {},
-      ),
-    );
-    const journal = readFileSync(join(journalDirectory, "core.jsonl"), "utf8")
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line));
-    assert.deepEqual(
-      journal.map(({ state }) => state),
-      [
-        "attempted",
-        outcome === "returned" ? "staged-awaiting-owner" : "outcome-unknown",
-      ],
-    );
-    assert.throws(() => stageReleaseArchive(input));
-    assert.equal(calls, 1);
-  });
+        qualification,
+      );
+      assert.equal(
+        reconciliation.journalSha256,
+        createHash("sha256").update(original).digest("hex"),
+      );
+      assert.equal(reconciliation.origin.run, "123");
+      assert.throws(() =>
+        bindStagingReconciliation(
+          original,
+          { ...archive, integrity: "replaced" },
+          input.origin,
+          qualification,
+        ),
+      );
+      const journal = readFileSync(join(journalDirectory, "core.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      assert.deepEqual(
+        journal.map(({ state }) => state),
+        [
+          "attempted",
+          outcome === "returned" ? "staged-awaiting-owner" : "outcome-unknown",
+        ],
+      );
+      assert.throws(() => stageReleaseArchive(input));
+      assert.equal(calls, 1);
+    },
+  );
+}
 
 test("a replaced archive is rejected before any registry stage request", (t) => {
   const directory = mkdtempSync(join(tmpdir(), "release-stage-"));

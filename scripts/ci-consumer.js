@@ -280,7 +280,6 @@ export function verifyRegistryLatest(
   originsSha256,
   provider,
   reports,
-  checkedAt,
 ) {
   const { os, node } = release.qualificationMatrix;
   assert.deepEqual(
@@ -351,11 +350,10 @@ export function verifyRegistryLatest(
     );
     const observed = Date.parse(readback.observedAt);
     assert.ok(
-      Date.parse(checkedAt) < Date.parse(job.started_at) &&
-        Date.parse(job.started_at) <= Date.parse(report.observedAt) &&
+      Date.parse(job.started_at) <= Date.parse(report.observedAt) &&
         Date.parse(report.observedAt) <= observed &&
         observed < Date.parse(job.completed_at) + 1000,
-      "Public npm latest observation falls outside the original registry job or predates the private check",
+      "Public npm latest observation falls outside the original registry job",
     );
   }
 }

@@ -14,6 +14,7 @@ import {
   operationPackages,
   retirementGuardPackages,
   retirementJournalVersion,
+  verifyCurrentReleaseOperation,
 } from "./release-operation.js";
 import { releaseContract, releaseVersion } from "./release-coordinates.js";
 import { isDeepStrictEqual } from "node:util";
@@ -34,7 +35,7 @@ import { verifyReleaseCompletion } from "./release-readback.js";
 import { budgets } from "./qualification-budgets.js";
 import { verifyReleaseTag } from "./verify-release-tag.js";
 
-export function reconciliationSelection(env) {
+export function reconciliationSelection(env, currentOnly = false) {
   const operation = JSON.parse(
     ownerDispatchBytes({
       ...env,
@@ -52,6 +53,7 @@ export function reconciliationSelection(env) {
   assert.ok(
     Number.isSafeInteger(operation.releaseId) && operation.releaseId > 0,
   );
+  if (currentOnly) verifyCurrentReleaseOperation(operation);
   assert.ok(Buffer.byteLength(env.CONTINUATION_JSON ?? "") <= 4096);
   const selected = JSON.parse(env.CONTINUATION_JSON);
   assert.deepEqual(
@@ -105,9 +107,9 @@ function reconciliationHistory(
 
 export async function acquireReconciliation(
   output,
-  { env = process.env } = {},
+  { env = process.env, currentOnly = false } = {},
 ) {
-  const { selected, expected } = reconciliationSelection(env);
+  const { selected, expected } = reconciliationSelection(env, currentOnly);
   const deadline = Date.now() + reconciliationBudgetMs;
   const read = createRepositoryReader({
     repository,
@@ -327,9 +329,13 @@ export async function reconcileReleaseEffect(
     verifyTag = verifyReleaseTag,
     gh = (args, options) => native("gh", args, options),
     jobLog,
+    currentOnly = false,
   } = {},
 ) {
-  const { operation, selected, expected } = reconciliationSelection(env),
+  const { operation, selected, expected } = reconciliationSelection(
+      env,
+      currentOnly,
+    ),
     deadline = now() + reconciliationBudgetMs;
   const checkpoints = reconciliationHistory(
     env,
@@ -580,7 +586,9 @@ export async function reconcileReleaseEffect(
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (process.argv[2] === "acquire")
-    await acquireReconciliation(resolve(process.argv[3]));
+    await acquireReconciliation(resolve(process.argv[3]), {
+      currentOnly: true,
+    });
   else {
     assert.equal(
       process.argv.length,
@@ -590,6 +598,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     await reconcileReleaseEffect(
       resolve(process.argv[2]),
       resolve(process.argv[3]),
+      { currentOnly: true },
     );
   }
 }

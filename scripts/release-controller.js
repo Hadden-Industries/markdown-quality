@@ -249,14 +249,36 @@ async function selectedFamily(provider, operation, deadline) {
   );
 }
 
-/** Retirement keeps the stable GitHub latest release as an excluded guard. */
+/** Retirement and rollback keep the approved GitHub preimage until the npm phase finishes. */
 async function verifyStableGithubLatest(provider, operation, deadline) {
-  if (operation.operation !== "retire-pilot") return;
+  const rollback =
+    operation.qualificationSha256 === rollbackRelease.qualificationSha256;
+  if (operation.operation !== "retire-pilot" && !rollback) return;
+  const latest = await latestRelease(provider, false, deadline);
   assert.equal(
-    (await latestRelease(provider, false, deadline))?.id,
+    latest?.id,
     operation.priorGithubLatest,
-    "GitHub latest changed; stop before another pilot request",
+    "GitHub latest changed after the owner approved the npm operation",
   );
+  if (rollback) verifyRollbackGithubPrior(operation, latest);
+}
+
+function verifyRollbackGithubPrior(operation, latest) {
+  const unchanged = latest.id === rollbackRelease.releaseId;
+  assert.equal(
+    latest.tag_name,
+    unchanged ? "v" + rollbackRelease.version : "v4.0.0",
+    "Unexpected GitHub prior for the cutover rollback",
+  );
+  assert.equal(latest.immutable, true);
+  assert.equal(latest.draft, false);
+  assert.equal(latest.prerelease, false);
+  if (unchanged)
+    assert.equal(
+      operation.githubNoop,
+      true,
+      "The unchanged rollback GitHub release needs explicit approval",
+    );
 }
 
 /** An older retired subject keeps its admitted signed tag and immutable release classification. */
@@ -449,10 +471,8 @@ export async function runReleaseController({
         operation.priorGithubLatest,
         "GitHub prior differs from owner approval",
       );
-      if (rollback && operation.operation === "restore") {
-        assert.equal(latest.tag_name, "v4.0.0");
-        assert.equal(latest.immutable, true);
-      }
+      if (rollback && operation.operation !== "verify")
+        verifyRollbackGithubPrior(operation, latest);
       assert.equal(release.prerelease, operation.priorPrerelease);
       const labels = await selectedFamily(provider, operation, deadline);
       for (const name of releasePackages) {

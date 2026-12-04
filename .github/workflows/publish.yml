@@ -123,10 +123,6 @@ jobs:
         timeout-minutes: 15
       - name: Verify approved archives and bind publication origins before any effect
         run: node scripts/verify-publication.js frozen-release "$MANIFEST_SHA" provider
-      - name: Require the owner-created verified source tag before staging
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/verify-release-tag.js frozen-release/release-manifest.json provider --tag-only
       - name: Reconcile all prior publication attempts before granting any stage effect
         env:
           GH_TOKEN: ${{ github.token }}

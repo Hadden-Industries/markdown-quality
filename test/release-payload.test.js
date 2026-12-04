@@ -564,6 +564,26 @@ test(
       );
     assert.equal(stagedRecord(ordinary).originalReview, undefined);
     assert.equal(ordinary.staged.check.tag, "pilot");
+    const logical = join(ordinary.scratch, "pilot-late-check");
+    materializeReleaseBundle(
+      ordinary.qualified,
+      ordinary.bundle,
+      logical,
+      ordinary.sourceArchive,
+    );
+    const acceptancePath = join(logical, "release-acceptance.json");
+    const acceptance = JSON.parse(readFileSync(acceptancePath));
+    acceptance.stagedTarballCheck.checkedAt = "2026-12-03T00:06:00Z";
+    const raw = json(acceptance);
+    const late = structuredClone(ordinary.qualified);
+    late.evidence["release-acceptance.json"] = hash(raw);
+    writeFileSync(acceptancePath, raw);
+    writeFileSync(join(logical, "qualification.json"), json(late));
+    assert.throws(
+      () => verifyPayloads(late, logical, ordinary.sourceArchive),
+      /Private stage inspection must precede public registry/u,
+    );
+
     const recovered = offlineCorePayload(t, {
       channel: "latest",
       renewedReview: true,
@@ -683,7 +703,7 @@ test(
       [
         "checkedAt",
         "2026-12-03T00:03:00Z",
-        /outside the original registry job/u,
+        /Private stage inspection must precede public registry/u,
       ],
     ]) {
       const tampered = JSON.parse(acceptanceBytes);
@@ -708,19 +728,10 @@ test(
         JSON.parse(readFileSync(join(logical, name))),
       ]),
     );
-    const checkedAt = JSON.parse(
-      readFileSync(join(input, "release-acceptance.json")),
-    ).stagedTarballCheck.checkedAt;
     const reference = reports.get(windows);
     const originalTime = reference.publicLatest.observedAt;
     reference.publicLatest.observedAt = "2026-12-03T00:04:30.100Z";
-    verifyRegistryLatest(
-      manifest,
-      qualified.originsSha256,
-      provider,
-      reports,
-      checkedAt,
-    );
+    verifyRegistryLatest(manifest, qualified.originsSha256, provider, reports);
     reference.publicLatest.observedAt = "2026-12-03T00:04:31.000Z";
     assert.throws(
       () =>
@@ -729,7 +740,6 @@ test(
           qualified.originsSha256,
           provider,
           reports,
-          checkedAt,
         ),
       /outside the original registry job/u,
     );
@@ -740,25 +750,13 @@ test(
       job.run_attempt = 2;
       if (job.check_run_url) job.check_run_url = job.check_run_url + "0";
     }
-    verifyRegistryLatest(
-      manifest,
-      qualified.originsSha256,
-      rerun,
-      reports,
-      checkedAt,
-    );
+    verifyRegistryLatest(manifest, qualified.originsSha256, rerun, reports);
     rerun.jobs.jobs.find(
       ({ name }) => name === provider.registryLatestJobs[windows].name,
     ).runner_id++;
     assert.throws(
       () =>
-        verifyRegistryLatest(
-          manifest,
-          qualified.originsSha256,
-          rerun,
-          reports,
-          checkedAt,
-        ),
+        verifyRegistryLatest(manifest, qualified.originsSha256, rerun, reports),
       /stale job execution/u,
     );
     delete provider.registryLatestJobs[windows];

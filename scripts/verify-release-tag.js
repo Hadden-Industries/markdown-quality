@@ -6,8 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { native } from "./commands.js";
 import { repository, hash } from "./release-assets.js";
-import { readDraftDecisions } from "./release-acceptance.js";
-import { releaseVersion } from "./release-coordinates.js";
+import { releaseContract, releaseVersion } from "./release-coordinates.js";
 import { verifyOwnerTagSignature } from "./release-signature.js";
 import { admitOwnerDispatch } from "./release-decision-transport.js";
 import { releaseCommit } from "./release-qualification.js";
@@ -50,10 +49,20 @@ export function inspectReleaseTag(
     ownerDecision = false,
   } = {},
 ) {
+  assert.ok(
+    tagOnly || ownerDecision,
+    "Choose explicit tag inspection or current owner admission",
+  );
   const manifestBytes = readFileSync(manifestPath);
   const release = JSON.parse(manifestBytes);
   assert.equal(hash(manifestBytes), env.MANIFEST_SHA);
   releaseVersion(release.version);
+  if (!tagOnly)
+    assert.equal(
+      releaseContract(release.version).kind,
+      "core-only",
+      "Current owner admission requires the core-only release",
+    );
   const reference = JSON.parse(
     gh(["api", `repos/${repository}/git/ref/tags/v${release.version}`]),
   );
@@ -80,39 +89,24 @@ export function inspectReleaseTag(
       { flag: "wx" },
     );
   if (tagOnly) return;
-  if (ownerDecision) {
-    const candidate = JSON.parse(
-      readFileSync(join(providerDirectory, "run.json")),
-    );
-    const { bytes } = admitOwnerDispatch(
-      env,
-      release,
-      hash(manifestBytes),
-      candidate,
-    );
-    writeFileSync(join(providerDirectory, "release-review.json"), bytes, {
-      flag: "wx",
-    });
-    return;
-  }
-  const decisions = readDraftDecisions(
+  const candidate = JSON.parse(
+    readFileSync(join(providerDirectory, "run.json")),
+  );
+  const { bytes } = admitOwnerDispatch(
+    env,
     release,
     hash(manifestBytes),
-    [{ name: "release-review.json", digest: env.REVIEW_SHA, phase: "review" }],
-    { repository, gh },
+    candidate,
   );
-  writeFileSync(
-    join(providerDirectory, "release-review.json"),
-    decisions.get("release-review.json"),
-    { flag: "wx" },
-  );
+  writeFileSync(join(providerDirectory, "release-review.json"), bytes, {
+    flag: "wx",
+  });
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   assert.ok(
-    process.argv.length === 4 ||
-      (process.argv.length === 5 &&
-        ["--tag-only", "--owner-decision"].includes(process.argv[4])),
-    "Usage: verify-release-tag.js MANIFEST PROVIDER_DIRECTORY [--tag-only]",
+    process.argv.length === 5 &&
+      ["--tag-only", "--owner-decision"].includes(process.argv[4]),
+    "Usage: verify-release-tag.js MANIFEST PROVIDER_DIRECTORY --tag-only|--owner-decision",
   );
   inspectReleaseTag(process.argv[2], process.argv[3], {
     tagOnly: process.argv[4] === "--tag-only",

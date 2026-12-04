@@ -394,8 +394,8 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
     step.run?.startsWith("node scripts/verify-release-tag.js"),
   );
   assert.ok(
-    tagCheck?.run.endsWith("--tag-only"),
-    "Read-only tag admission must not read draft decisions",
+    tagCheck?.run.endsWith("--owner-decision"),
+    "Read-only tag admission must authenticate the current owner review",
   );
   assert.deepEqual(Object.keys(publication.jobs).sort(), ["admit", "stage"]);
   assert.equal(publication.jobs.admit.environment, undefined);
