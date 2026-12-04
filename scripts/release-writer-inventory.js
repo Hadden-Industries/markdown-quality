@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { native } from "./commands.js";
 import { verifyOwnerTagSignature } from "./release-signature.js";
 import { releaseContract, releaseVersion } from "./release-coordinates.js";
+import { attemptedPublicationJobs } from "./publication-attempts.js";
 
 export const writerWorkflowIds = Object.freeze({
   publish: 375858484,
@@ -123,12 +124,21 @@ export function readWriterIntents(
     assert.equal(tag.object.type, "commit");
     assert.match(tag.object.sha, /^[0-9a-f]{40}$/u);
     verify(tag);
+    const notes = [
+      ...(tag.verification?.payload ?? "").matchAll(
+        /^Consumed release run: (.*)$/gmu,
+      ),
+    ];
+    assert.ok(notes.length <= 1, "Ambiguous consumed release run");
+    const consumedRun = notes[0]?.[1].trim();
+    if (notes.length) assert.match(consumedRun, /^[1-9]\d{0,15}$/u);
     intents.push({
       workflow,
       number: Number(number),
       attempt: Number(attempt),
       decision,
       controller: tag.object.sha,
+      ...(consumedRun && { consumedRun }),
     });
   }
   return intents;
@@ -143,7 +153,7 @@ export function protectedControllerHistory(sha, command = native) {
   );
 }
 
-function controllerVersion(commit, command) {
+export function controllerVersion(commit, command = native) {
   assert.match(commit, /^[0-9a-f]{40}$/u);
   const metadata = JSON.parse(
     command("git", ["--no-replace-objects", "show", `${commit}:package.json`], {
@@ -160,15 +170,18 @@ export function readScopedWriterRuns(
     gh,
     retainedRuns = [],
     retainedAttempts = () => [],
+    currentRetainedOnly = false,
     approvedControllers,
     command = native,
     intents,
     verifyIntent,
+    admitSubject,
     workflows = Object.keys(writerJobs),
   },
 ) {
   const version = controllerVersion(env.GITHUB_SHA, command);
   assert.equal(releaseContract(version).kind, "core-only");
+  admitSubject?.(version);
   const protectedControllers =
     approvedControllers ?? protectedControllerHistory(env.GITHUB_SHA, command);
   const selectedIntents =
@@ -238,6 +251,33 @@ export function readScopedWriterRuns(
       `branch=main&status=${status}`,
       (run) => run.head_branch === "main" && run.status === status,
     );
+  for (const intent of selectedIntents.filter(
+    ({ consumedRun }) => consumedRun,
+  )) {
+    let run;
+    try {
+      run = read("/" + intent.consumedRun);
+    } catch (error) {
+      // A signed checkpoint can still carry the previously observed non-writer.
+      if (error.httpStatus !== 404) throw error;
+      continue;
+    }
+    assert.equal(String(run.id), intent.consumedRun);
+    assert.equal(workflowIdentity(run), intent.workflow);
+    assert.ok(
+      run.status === "completed" &&
+        outsideWriterRef(run) &&
+        run.run_number < intent.number &&
+        selectedIntents.some(
+          (prior) =>
+            prior.workflow === intent.workflow &&
+            prior.number === run.run_number &&
+            prior.attempt <= run.run_attempt,
+        ),
+      "Consumed reservation must be an earlier completed non-writer for this workflow",
+    );
+    add(run);
+  }
   const admittedIntents = [...selectedIntents];
   for (const id of explicit) {
     assert.match(id, /^[1-9]\d{0,15}$/u);
@@ -269,6 +309,10 @@ export function readScopedWriterRuns(
     );
     if (controllers.has(original.head_sha)) continue;
     const originalVersion = controllerVersion(original.head_sha, command);
+    assert.ok(
+      !currentRetainedOnly || version === originalVersion,
+      "Hosted export requires the current writer version",
+    );
     assert.equal(releaseContract(originalVersion).kind, "core-only");
     const declarations =
       intents ??
@@ -294,6 +338,7 @@ export function readScopedWriterRuns(
     ),
     intents: admittedIntents,
     approvedControllers: protectedControllers,
+    version,
     retains: (run) =>
       controllers.has(run.head_sha) || explicit.has(String(run.id)),
   };
@@ -344,23 +389,32 @@ export function verifyWriterInventory(
       )
     )
       continue;
-    const proof = observations
-      .map((record) => record.run)
-      .filter(
-        (r) =>
-          r.path === `.github/workflows/${workflow}.yml` &&
-          r.run_number === entry.number &&
-          r.run_attempt === entry.attempt,
-      );
+    const proof = observations.filter(
+      ({ run }) =>
+        run.path === `.github/workflows/${workflow}.yml` &&
+        run.run_number === entry.number &&
+        run.run_attempt === entry.attempt,
+    );
     assert.ok(
       proof.length,
       "Expected release run is missing; supply its complete signed attempt inventory",
     );
-    for (const original of proof) {
+    for (const { run: original } of proof) {
       writerWorkflow(original);
-      assert.equal(original.id, proof[0].id);
-      sameWriterRun(original, proof[0]);
+      assert.equal(original.head_sha, entry.controller);
+      sameWriterRun(original, proof[0].run);
     }
+    if (
+      workflow === "publish" &&
+      env.GITHUB_WORKFLOW_REF ===
+        `${repository}/.github/workflows/publish.yml@refs/heads/main`
+    )
+      assert.ok(
+        proof.every(
+          ({ inventory }) => attemptedPublicationJobs(inventory).length === 0,
+        ),
+        "An unavailable reserved stage may have written; name its exact original recovery run",
+      );
   }
   if (
     requireIntent &&

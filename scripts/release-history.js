@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Retain native writer observations and original target qualification under owner-signed history refs. */
-import { repository } from "./release-identity.js";
+import { repository, rollbackRelease } from "./release-identity.js";
 import { releaseContract } from "./release-coordinates.js";
 import { bindStagingReconciliation } from "./release-staging-evidence.js";
 import assert from "node:assert/strict";
@@ -47,6 +47,7 @@ import {
   retainedFileBytes,
 } from "./release-retained-artifacts.js";
 import {
+  controllerVersion,
   outsideWriterRef,
   readScopedWriterRuns,
   sameWriterRun,
@@ -60,6 +61,7 @@ import {
   operationPackages,
   retirementJournalVersion,
   resumesOperation,
+  verifyCurrentReleaseOperation,
 } from "./release-operation.js";
 
 const key = (entry) =>
@@ -156,6 +158,37 @@ export function checkpointTargets(checkpoint) {
     : [checkpoint.targetQualification];
 }
 
+function verifyCurrentWriterFiles(entry) {
+  if (writerNeverRequested(entry.job)) return;
+  const names =
+    {
+      stage: [
+        "frozen-release/release-manifest.json",
+        "frozen-release/publication-origins.json",
+        "provider/release-review.json",
+        "staging-journal/core.jsonl",
+      ],
+      archive: ["effects.jsonl", "release-acceptance.json"],
+      npm: ["effects.jsonl", "operation.json"],
+      github: ["effects.jsonl", "operation.json"],
+    }[entry.job.name] ?? [];
+  for (const name of names)
+    assert.ok(
+      entry.files[name],
+      `Missing original current writer file: ${name}`,
+    );
+  if (entry.job.name === "archive") {
+    const journal = retainedFileBytes(entry.files["effects.jsonl"]);
+    const first = JSON.parse(journal.toString("utf8").split("\n", 1)[0]);
+    assert.equal(first.schemaVersion, 2);
+    assert.equal(
+      hash(retainedFileBytes(entry.files["release-acceptance.json"])),
+      first.context.decisionSha256,
+      "Archive acceptance differs from the original writer journal",
+    );
+  }
+}
+
 /** Signed Git authenticates exact checkpoint bytes and permits no self-asserted signer identity. */
 export function verifySignedCheckpoint(
   bytes,
@@ -191,7 +224,47 @@ export function verifySignedCheckpoint(
     true,
     "Incomplete checkpoint cannot authorize recovery",
   );
-  assert.ok(checkpoint.writers?.length > 0, "Writer history is missing");
+  const currentWriter = checkpoint.currentWriter;
+  if (Object.hasOwn(checkpoint, "currentWriter")) {
+    assert.equal(checkpoint.schemaVersion, 2);
+    assert.ok(currentWriter && typeof currentWriter === "object");
+    assert.match(currentWriter.run, /^[1-9]\d{0,15}$/u);
+    assert.match(currentWriter.attempt, /^[1-9]\d?$/u);
+    const count = Number(currentWriter.attempt);
+    assert.ok(count <= 50);
+    assert.equal(releaseContract(currentWriter.version).kind, "core-only");
+    assert.equal(
+      controllerVersion(currentWriter.controller, command),
+      currentWriter.version,
+    );
+    assert.equal(
+      checkpoint.writerAttempts?.length,
+      count,
+      "Exact current writer attempt inventory is incomplete",
+    );
+    const attempts = [...checkpoint.writerAttempts].sort(
+      (a, b) => a.run.run_attempt - b.run.run_attempt,
+    );
+    for (const [index, { run }] of attempts.entries()) {
+      writerWorkflow(run);
+      assert.equal(String(run.id), currentWriter.run);
+      assert.equal(run.head_sha, currentWriter.controller);
+      assert.equal(run.run_attempt, index + 1);
+      assert.equal(run.status, "completed");
+      sameWriterRun(run, attempts[0].run);
+    }
+    assert.ok(
+      checkpoint.writers?.every(
+        ({ run, attempt }) =>
+          String(run.id) === currentWriter.run &&
+          run.head_sha === currentWriter.controller &&
+          Number.isSafeInteger(attempt) &&
+          attempt >= 1 &&
+          attempt <= count,
+      ),
+      "Unexpected writer outside the exact retained scope",
+    );
+  } else assert.ok(checkpoint.writers?.length > 0, "Writer history is missing");
   if (checkpoint.schemaVersion === 1)
     assert.equal(checkpoint.targetQualifications, undefined);
   else {
@@ -202,7 +275,9 @@ export function verifySignedCheckpoint(
     );
     assert.ok(
       Array.isArray(checkpoint.targetQualifications) &&
-        checkpoint.targetQualifications.length > 0,
+        (currentWriter
+          ? checkpoint.targetQualifications.length === 0
+          : checkpoint.targetQualifications.length > 0),
       "Original target qualification is missing",
     );
     assert.equal(
@@ -218,6 +293,13 @@ export function verifySignedCheckpoint(
   for (const target of checkpointTargets(checkpoint))
     verifyTargetQualification(target);
   for (const entry of checkpoint.writers) {
+    if (currentWriter)
+      sameWriterRun(
+        entry.run,
+        checkpoint.writerAttempts.find(
+          ({ run }) => run.run_attempt === entry.attempt,
+        ).run,
+      );
     const workflow = writerWorkflow(entry.run);
     assert.ok(writerJobs[workflow].includes(entry.job.name));
     assert.equal(entry.run.run_attempt, entry.attempt);
@@ -226,6 +308,7 @@ export function verifySignedCheckpoint(
     assert.equal(entry.job.run_attempt, entry.attempt);
     assert.equal(entry.job.status, "completed");
     assert.ok(entry.files && entry.artifact?.digest);
+    if (currentWriter) verifyCurrentWriterFiles(entry);
     for (const [name, file] of Object.entries(entry.files)) {
       if (file.encoding !== undefined)
         assert.equal(name, "provider/staging-history.json");
@@ -536,6 +619,7 @@ export function promotionGuard(runs, intents, env, admittedAttempt) {
       entry.attempt,
       entry.controller,
       entry.decision,
+      entry.consumedRun ?? null,
     ])
     .sort();
   return hash(Buffer.from(JSON.stringify([otherRuns, reservations])));
@@ -557,6 +641,23 @@ export async function authorizePromotionRetry(
     approvedControllers,
     command,
     retainedRuns: [String(admission.operation.originalWriter?.run ?? "")],
+    retainedAttempts: () => {
+      const expected = admission.operation.originalWriter;
+      const records = (admission.history.originalWriterAttempts ?? []).filter(
+        ({ run }) => String(run.id) === String(expected.run),
+      );
+      assert.ok(
+        records.some(
+          ({ run, inventory }) =>
+            String(run.run_attempt) === String(expected.attempt) &&
+            inventory.jobs.some(
+              (job) => String(job.id) === String(expected.job),
+            ),
+        ),
+        "Missing exact admitted original writer attempt",
+      );
+      return records;
+    },
   });
   assert.equal(
     promotionGuard(
@@ -682,26 +783,68 @@ export async function collectWriterHistory({
   intents: providedIntents,
   verifyIntent,
   requireIntent = false,
-  retainedRuns,
+  retainedRuns = [],
   command,
+  admitSubject,
+  only,
   capturePromotionGuard = false,
 } = {}) {
   const {
     runs: observedRuns,
     intents,
     approvedControllers: controllers,
+    version,
     retains,
   } = readScopedWriterRuns(env, {
     gh,
     intents: providedIntents,
     verifyIntent,
-    retainedRuns,
+    admitSubject,
+    retainedRuns: only ? [...retainedRuns, only.run] : retainedRuns,
+    currentRetainedOnly: Boolean(only),
     retainedAttempts: () =>
       checkpoints.flatMap((checkpoint) => checkpoint.writerAttempts ?? []),
     approvedControllers,
     command,
   });
-  const keep = ({ run }) => retains(run);
+  let currentWriter;
+  if (only) {
+    assert.match(only.run, /^[1-9]\d{0,15}$/u);
+    assert.match(only.attempt, /^[1-9]\d?$/u);
+    const selected = [...observedRuns.values()]
+      .flat()
+      .find((run) => String(run.id) === only.run);
+    assert.ok(
+      selected && Number(only.attempt) <= selected.run_attempt,
+      "Missing exact current writer attempt",
+    );
+    const workflow = writerWorkflow(selected);
+    assert.equal(
+      controllerVersion(selected.head_sha, command),
+      version,
+      "Hosted export requires the current writer version",
+    );
+    assert.ok(
+      intents.some(
+        (intent) =>
+          intent.workflow === workflow &&
+          intent.number === selected.run_number &&
+          intent.attempt === Number(only.attempt) &&
+          intent.controller === selected.head_sha,
+      ),
+      "Owner-signed reservation for the selected writer attempt is missing",
+    );
+    currentWriter = {
+      run: only.run,
+      attempt: only.attempt,
+      version,
+      controller: selected.head_sha,
+    };
+  }
+  const keep = ({ run }) =>
+    only
+      ? String(run.id) === only.run && run.run_attempt <= Number(only.attempt)
+      : retains(run);
   const retained = mergeWriterHistory(
     ...checkpoints.map((checkpoint) => checkpoint.writers.filter(keep)),
   );
@@ -731,14 +874,15 @@ export async function collectWriterHistory({
       const workflow = name + ".yml";
       const runs = observedRuns.get(name);
       if (capturePromotionGuard) promotionRuns.push(...runs);
-      verifyWriterInventory(
-        name,
-        runs,
-        checkpoints,
-        intents,
-        env,
-        requireIntent,
-      );
+      if (!only)
+        verifyWriterInventory(
+          name,
+          runs,
+          checkpoints,
+          intents,
+          env,
+          requireIntent,
+        );
       for (const run of runs) {
         const executions = [];
         const attemptHistory = [];
@@ -753,8 +897,9 @@ export async function collectWriterHistory({
             nonWriterRuns.set(run.id, run);
           continue;
         }
+        if (only && String(run.id) !== only.run) continue;
         const current = String(run.id) === String(env.GITHUB_RUN_ID);
-        if (!current)
+        if (!current && !only)
           assert.equal(
             run.status,
             "completed",
@@ -770,9 +915,11 @@ export async function collectWriterHistory({
             run.run_attempt > 0 &&
             run.run_attempt <= 50,
         );
-        const last = current
-          ? Number(env.GITHUB_RUN_ATTEMPT) - 1
-          : run.run_attempt;
+        const last = only
+          ? Number(only.attempt)
+          : current
+            ? Number(env.GITHUB_RUN_ATTEMPT) - 1
+            : run.run_attempt;
         for (let attempt = 1; attempt <= last; attempt++) {
           const retainedAttempt = retained.filter(
             (entry) =>
@@ -814,6 +961,12 @@ export async function collectWriterHistory({
           writerWorkflow(original);
           sameWriterRun(original, run);
           assert.equal(original.run_attempt, attempt);
+          if (only)
+            assert.equal(
+              original.status,
+              "completed",
+              "Wait for the selected writer attempt to complete",
+            );
           const jobs = readOriginal(
             [
               "api",
@@ -988,8 +1141,10 @@ export async function collectWriterHistory({
       }
       attempts.set(id, entry);
     }
+    const writers = mergeWriterHistory(retained, live);
+    if (only) for (const entry of writers) verifyCurrentWriterFiles(entry);
     return {
-      writers: mergeWriterHistory(retained, live),
+      writers,
       missing,
       writerAttempts: [...attempts.values()],
       ...(capturePromotionGuard
@@ -1003,6 +1158,7 @@ export async function collectWriterHistory({
           }
         : {}),
       nonWriterRuns: [...nonWriterRuns.values()],
+      ...(currentWriter && { currentWriter }),
     };
   } finally {
     rmSync(scratch, { recursive: true, force: true });
@@ -1326,6 +1482,26 @@ export async function admitPriorReleaseEffects(
     checkpoints,
     gh,
     requireIntent: true,
+    admitSubject: (version) => {
+      if (operation.version === version) return;
+      if (
+        operation.version === rollbackRelease.version &&
+        verifyCurrentReleaseOperation(operation)
+      )
+        return;
+      const retainedStage =
+        operation.operation === "stage" &&
+        stageContinuation?.map.version === operation.version &&
+        stageContinuation.map.recovery?.run &&
+        stageContinuation.map.records[0]?.state === "retained";
+      const resumedOperation =
+        resumesOperation(operation) && operation.originalWriter?.run;
+      assert.ok(
+        releaseContract(operation.version).kind === "core-only" &&
+          (retainedStage || resumedOperation),
+        "Fresh release subject must match the protected controller version",
+      );
+    },
     retainedRuns: [
       String(operation.originalWriter?.run ?? ""),
       String(stageContinuation?.map.recovery?.run ?? ""),
@@ -1620,6 +1796,12 @@ export async function admitPriorReleaseEffects(
     ...(observed.promotionGuard
       ? { promotionGuard: observed.promotionGuard }
       : {}),
+    ...(observed.promotionGuard &&
+      operation.originalWriter && {
+        originalWriterAttempts: observed.writerAttempts.filter(
+          ({ run }) => String(run.id) === String(operation.originalWriter.run),
+        ),
+      }),
   };
 }
 

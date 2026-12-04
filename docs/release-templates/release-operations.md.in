@@ -159,7 +159,8 @@ git ls-remote origin "refs/tags/$intent" "refs/tags/$intent^{}"
 
 Confirm the remote tag object and peeled controller match the local ones before dispatching on main.
 The existing `release-history-*` rules restrict tag creation to the owner and prevent updates or deletion.
-If another dispatch consumed the number, retain its original attempt inventory before reserving a fresh number.
+If an earlier reservation's number was consumed by a completed off-main run, add the signed annotation line `Consumed release run: ID` to the replacement reservation's message.
+The controller checks that exact run against the earlier reservation for the same workflow.
 Read-only completion, reconciliation and checkpoint export need no new writer intent.
 
 The controller reads reservations for its version, live conflicting main writers and the exact older run named by a current recovery.
@@ -466,7 +467,10 @@ The export retains original writer attempts/artifact identities separately from 
 A snapshot or admission result cannot stand in for a writer journal.
 Inspect summary.json for completeness, missing proof, retained targets and earliestExpiry.
 A successful immediate archive verification is different from recovery eligibility after expiry.
-The hosted exporter retains the current core qualification and its original writer evidence.
+Set `archive-run` and `archive-attempt` to the exact protected writer attempt.
+Leave `qualification-sha256` blank to retain original writer evidence before the release is archived.
+Provide the qualification digest for the completed immutable current release to retain its qualified target as well.
+The signed writer-only export retains the authenticated attempt inventory and original writer files. Published-target qualification requires its own archive-backed record.
 Automatic checkpoint preparation after archival or a family operation is not enabled.
 A workflow-run trigger does not carry the original dispatch inputs that the maintained reader authenticates, so preparation stays an explicit owner dispatch.
 

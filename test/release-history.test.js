@@ -11,7 +11,9 @@ import {
 import { join, dirname } from "node:path";
 import { releaseFixture } from "./release-fixture.js";
 import { native } from "../scripts/commands.js";
-import { hash } from "../scripts/release-bytes.js";
+import { archiveDigests, hash } from "../scripts/release-bytes.js";
+import { rollbackRelease } from "../scripts/release-identity.js";
+import { stageReleaseArchive } from "../scripts/stage-release-package.js";
 import {
   encodeHistoryCheckpoint,
   decodeHistoryCheckpoint,
@@ -53,7 +55,10 @@ import { stageInventory } from "./release-fixture.js";
 import { consumer } from "./helpers.js";
 import { verifyRecoveryAttribution } from "../scripts/release-history.js";
 import { releasePackages } from "../scripts/release-coordinates.js";
-import { readPublicationHistory } from "../scripts/publication-history.js";
+import {
+  readPublicationHistory,
+  verifyPublicationHistory,
+} from "../scripts/publication-history.js";
 import {
   retainedCheckpointTarget,
   retainedQualificationFiles,
@@ -182,14 +187,20 @@ function currentHistoryFixture() {
     command,
     verifyIntent: ({ object }) => verified.push(object.sha),
   };
-  const qualify = () =>
+  const qualify = (operation = {}, details = {}) =>
     admitPriorReleaseEffects(
-      { operation: "stage", operationId: "current-stage", version: "4.1.0" },
+      {
+        operation: "stage",
+        operationId: "current-stage",
+        version: "4.1.0",
+        ...operation,
+      },
       {
         env,
         gh,
+        ...details,
         collectHistory: (input) =>
-          collectWriterHistory({ ...input, ...options }),
+          collectWriterHistory({ ...options, ...input, ...details.collection }),
       },
     );
   return {
@@ -201,6 +212,7 @@ function currentHistoryFixture() {
     options,
     routes,
     reserve,
+    annotations,
     makeRun,
     qualify,
     verified,
@@ -280,6 +292,11 @@ test("current reservations cannot disappear or authorize an unrelated controller
   const missing = f.makeRun("publish", 109, 26, currentSource);
   f.reserve("4.1.0", missing, "d");
   await assert.rejects(f.qualify(), /Expected release run is missing/u);
+  const proof = {
+    writers: [],
+    writerAttempts: [{ run: missing, inventory: { total_count: 0, jobs: [] } }],
+  };
+  assert.deepEqual((await f.qualify({}, { checkpoints: [proof] })).writers, []);
   const mismatched = currentHistoryFixture();
   mismatched.reserve("4.1.0", missing, "d", priorSource);
   await assert.rejects(mismatched.qualify(), /another controller version/u);
@@ -383,6 +400,357 @@ test("publication preflight reopens an expired named attempt from complete retai
   await assert.rejects(observe([proof]), /Forbidden original/u);
 });
 
+test("the signed consumed-slot note clears only the earlier completed off-main run", async () => {
+  const f = currentHistoryFixture();
+  const consumed = f.makeRun("publish", 109, 26, absentSource);
+  consumed.head_branch = "topic";
+  f.reserve("4.1.0", consumed, "d", currentSource);
+  f.routes.set("actions/runs/109", consumed);
+  await assert.rejects(f.qualify(), /Expected release run is missing/u);
+
+  f.annotations.get("a".repeat(40)).verification = {
+    payload: "Original signed reservation\n\nConsumed release run: 109\n",
+  };
+  assert.deepEqual((await f.qualify()).writers, []);
+  assert.ok(f.calls.includes("actions/runs/109"));
+  assert.ok(!f.calls.some((route) => route.includes("/109/")));
+  assert.ok(
+    !f.calls.some((route) =>
+      /actions\/runs\/(101|105|106)(?:\/|$)/u.test(route),
+    ),
+  );
+  const archive = f.makeRun("publish", 110, 28, currentSource);
+  f.runs.push(archive);
+  f.reserve("4.1.0", archive, "b");
+  f.routes.set("actions/runs/110/attempts/1", archive);
+  f.routes.set("actions/runs/110/attempts/1/jobs?per_page=100", {
+    jobs: [],
+    total_count: 0,
+  });
+  f.routes.set("actions/runs/110/artifacts?per_page=100", [{ artifacts: [] }]);
+  const exported = await collectWriterHistory({
+    ...f.options,
+    env: {
+      ...f.env,
+      GITHUB_WORKFLOW_REF: `${archive.repository.full_name}/.github/workflows/release-history.yml@refs/heads/main`,
+    },
+    only: { run: "110", attempt: "1" },
+  });
+  assert.deepEqual(exported.nonWriterRuns, [consumed]);
+  assert.deepEqual(exported.currentWriter, {
+    run: "110",
+    attempt: "1",
+    controller: currentSource,
+    version: "4.1.0",
+  });
+  f.routes.set("actions/runs/105", f.prior);
+  await assert.rejects(
+    collectWriterHistory({ ...f.options, only: { run: "105", attempt: "1" } }),
+    /Hosted export requires the current writer version/u,
+  );
+  assert.ok(!f.calls.some((route) => route.includes("4.0.0_publish")));
+  consumed.head_branch = "main";
+  await assert.rejects(f.qualify(), /earlier completed non-writer/u);
+});
+
+function originalStage(t, run, version) {
+  const archiveBytes = Buffer.from("The original core target.");
+  const root = consumer(t, { "core.tgz": archiveBytes });
+  const archive = {
+    name: "core",
+    package: releasePackages.at(-1),
+    version,
+    ...archiveDigests(archiveBytes),
+  };
+  const manifest = { version, archives: [archive] };
+  const manifestBytes = Buffer.from(JSON.stringify(manifest));
+  const review = Buffer.from(
+    JSON.stringify({ operationId: "prior-stage", version }),
+  );
+  const origin = {
+    package: archive.package,
+    source: run.head_sha,
+    run: String(run.id),
+    attempt: "1",
+    reviewSha256: hash(review),
+    state: "planned",
+  };
+  const decision = {
+    channel: "latest",
+    reviewSha256: hash(review),
+    operationId: "prior-stage",
+  };
+  const origins = Buffer.from(
+    JSON.stringify({
+      version,
+      run: String(run.id),
+      attempt: "1",
+      controlSource: run.head_sha,
+      manifestSha: hash(manifestBytes),
+      records: [origin],
+    }),
+  );
+  let requests = 0;
+  stageReleaseArchive({
+    archive,
+    path: join(root, "core.tgz"),
+    origin,
+    decision,
+    journalDirectory: join(root, "journal"),
+    command: () => {
+      requests++;
+      return JSON.stringify({
+        [archive.package]: {
+          name: archive.package,
+          version,
+          integrity: archive.integrity,
+          stageId: "native-prior-stage",
+        },
+      });
+    },
+  });
+  const job = {
+    id: run.id + 100,
+    name: "stage",
+    run_id: run.id,
+    run_attempt: 1,
+    head_sha: run.head_sha,
+    runner_id: 8,
+    started_at: run.created_at,
+    completed_at: new Date().toISOString(),
+    status: "completed",
+    conclusion: "success",
+    steps: [
+      {
+        name: "Stage core-only archive under reviewed channel",
+        status: "completed",
+        conclusion: "success",
+      },
+    ],
+  };
+  const inventory = { total_count: 1, jobs: [job] };
+  const raw = {
+    "frozen-release/release-manifest.json": manifestBytes,
+    "frozen-release/publication-origins.json": origins,
+    "provider/release-review.json": review,
+    "staging-journal/core.jsonl": readFileSync(
+      join(root, "journal", "core.jsonl"),
+    ),
+  };
+  return {
+    entry: {
+      run,
+      attempt: 1,
+      job,
+      inventory,
+      artifact: {
+        id: 29,
+        name: "publication-source-and-manifest-1",
+        digest: "sha256:" + hash(raw["staging-journal/core.jsonl"]),
+      },
+      files: Object.fromEntries(
+        Object.entries(raw).map(([name, bytes]) => [
+          name,
+          { sha256: hash(bytes), base64: bytes.toString("base64") },
+        ]),
+      ),
+    },
+    manifest,
+    origin,
+    requests: () => requests,
+    download: ({ destination }) => {
+      for (const [name, bytes] of Object.entries(raw)) {
+        const path = join(destination, name);
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, bytes);
+      }
+    },
+  };
+}
+
+test("an absent current reserved stage with a signed original request still blocks replay", async (t) => {
+  const f = currentHistoryFixture();
+  const run = f.makeRun("publish", 109, 26, currentSource);
+  run.updated_at = run.created_at;
+  f.reserve("4.1.0", run, "d");
+  const staged = originalStage(t, run, "4.1.0");
+  const { entry } = staged;
+  const h = signedCheckpointHarness(t);
+  const scope = {
+    run: "109",
+    attempt: "1",
+    version: "4.1.0",
+    controller: currentSource,
+  };
+  const signed = {
+    schemaVersion: 2,
+    complete: true,
+    repository: run.repository.full_name,
+    currentWriter: scope,
+    writers: [entry],
+    writerAttempts: [{ run, inventory: entry.inventory }],
+    targetQualifications: [],
+  };
+  const checkpoints = [
+    h.verify(signed, encodeHistoryCheckpoint, f.options.command),
+  ];
+  const observe = (retainedRuns = []) =>
+    readPublicationHistory("108", f.options.gh, staged.download, {
+      ...f.options,
+      checkpoints,
+      retainedRuns,
+    });
+  await assert.rejects(
+    f.qualify({}, { checkpoints }),
+    /unavailable reserved stage may have written/u,
+  );
+  await assert.rejects(
+    observe(),
+    /unavailable reserved stage may have written/u,
+  );
+  assert.equal(staged.requests(), 1);
+  const gone = Object.assign(new Error("Original stage expired"), {
+    httpStatus: 404,
+  });
+  for (const route of [
+    "actions/runs/109",
+    "actions/runs/109/attempts/1",
+    "actions/runs/109/attempts/1/jobs?per_page=100",
+    "actions/runs/109/artifacts?per_page=100",
+  ])
+    f.routes.set(route, gone);
+  const recovered = await observe(["109"]);
+  const map = {
+    run: "108",
+    attempt: "1",
+    controlSource: currentSource,
+    records: [{ ...staged.origin, state: "retained" }],
+  };
+  verifyPublicationHistory(staged.manifest, map, recovered);
+  assert.throws(
+    () =>
+      verifyPublicationHistory(
+        staged.manifest,
+        { ...map, records: [staged.origin] },
+        recovered,
+      ),
+    /omitting recovery cannot authorize replay/u,
+  );
+  await f.qualify(
+    {},
+    {
+      checkpoints,
+      stageContinuation: {
+        map: {
+          ...map,
+          version: "4.1.0",
+          recovery: { run: "109", attempt: "1" },
+        },
+      },
+    },
+  );
+  assert.equal(staged.requests(), 1);
+  assert.throws(
+    () =>
+      h.verify(
+        { ...signed, writers: [] },
+        encodeHistoryCheckpoint,
+        f.options.command,
+      ),
+    /lacks its original writer evidence/u,
+  );
+});
+
+test("a fresh stage binds its target version and an exact retained stage may cross a controller bump", async (t) => {
+  const f = currentHistoryFixture();
+  await assert.rejects(
+    f.qualify({ version: "4.0.0" }),
+    /Fresh release subject must match/u,
+  );
+  assert.deepEqual(f.calls, []);
+  const staged = originalStage(t, f.prior, "4.0.0");
+  f.prior.updated_at = f.prior.created_at;
+  const gone = Object.assign(new Error("Prior current writer expired"), {
+    httpStatus: 404,
+  });
+  for (const route of [
+    "actions/runs/105",
+    "actions/runs/105/attempts/1",
+    "actions/runs/105/attempts/1/jobs?per_page=100",
+    "actions/runs/105/artifacts?per_page=100",
+  ])
+    f.routes.set(route, gone);
+  const { entry } = staged;
+  const checkpoints = [
+    {
+      writers: [entry],
+      writerAttempts: [{ run: f.prior, inventory: entry.inventory }],
+    },
+  ];
+  const recovery = (state) => ({
+    checkpoints,
+    stageContinuation: {
+      map: {
+        version: "4.0.0",
+        recovery: { run: "105", attempt: "1" },
+        records: [{ state }],
+      },
+    },
+  });
+  await assert.rejects(
+    f.qualify({ version: "4.0.0" }, recovery("planned")),
+    /Fresh release subject must match/u,
+  );
+  assert.equal(
+    (await f.qualify({ version: "4.0.0" }, recovery("retained"))).writers[0]
+      .run,
+    105,
+  );
+  assert.equal(staged.requests(), 1);
+});
+
+test("the current promotion admission binds the fresh pinned rollback exception", async () => {
+  const f = currentHistoryFixture();
+  const run = f.makeRun(
+    "promote-release",
+    120,
+    10,
+    currentSource,
+    "in_progress",
+  );
+  f.runs.splice(0, 1, run);
+  const env = {
+    ...f.env,
+    GITHUB_RUN_ID: "120",
+    GITHUB_RUN_NUMBER: "10",
+    GITHUB_WORKFLOW_REF: `${run.repository.full_name}/.github/workflows/promote-release.yml@refs/heads/main`,
+  };
+  const collection = {
+    intents: [
+      {
+        workflow: "promote-release",
+        number: 10,
+        attempt: 1,
+        controller: currentSource,
+        decision: operationSha,
+      },
+    ],
+  };
+  const operation = {
+    ...rollbackRelease,
+    operation: "restore",
+    label: "latest",
+    priors: { [releasePackages.at(-1)]: "4.0.0" },
+  };
+  assert.deepEqual(
+    (await f.qualify(operation, { env, collection })).writers,
+    [],
+  );
+  await assert.rejects(
+    f.qualify({ ...operation, releaseId: 1 }, { env, collection }),
+  );
+});
+
 test("current writer discovery rejects an incomplete scoped provider inventory", () => {
   const f = currentHistoryFixture();
   const gh = (args) =>
@@ -395,7 +763,7 @@ test("current writer discovery rejects an incomplete scoped provider inventory",
   );
 });
 
-test("promotion retries use the same scoped reservations as the original admission", async () => {
+test("promotion retries retain the admitted deleted ancestor and concurrent writer guard", async (t) => {
   const f = currentHistoryFixture();
   const current = f.makeRun(
     "promote-release",
@@ -419,17 +787,42 @@ test("promotion retries use the same scoped reservations as the original admissi
     controller: currentSource,
     decision: env.OPERATION_SHA,
   });
+  const ancestor = f.makeRun("publish", 119, 26, currentSource);
+  const staged = originalStage(t, ancestor, "4.1.0");
+  const originalWriter = { run: "119", attempt: "1", job: "219" };
+  const oldIntent = { ...declared(1), workflow: "publish", number: 26 };
+  const gone = Object.assign(new Error("Deleted admitted ancestor"), {
+    httpStatus: 404,
+  });
+  for (const route of [
+    "actions/runs/119",
+    "actions/runs/119/attempts/1",
+    "actions/runs/119/attempts/1/jobs?per_page=100",
+    "actions/runs/119/artifacts?per_page=100",
+  ])
+    f.routes.set(route, gone);
   const first = await collectWriterHistory({
     ...f.options,
     env,
     requireIntent: true,
     capturePromotionGuard: true,
-    intents: [declared(1)],
+    intents: [declared(1), oldIntent],
+    retainedRuns: ["119"],
+    checkpoints: [
+      {
+        writers: [staged.entry],
+        writerAttempts: [{ run: ancestor, inventory: staged.entry.inventory }],
+      },
+    ],
   });
+  const retained = first.writerAttempts.filter(({ run }) => run.id === 119);
   const admission = {
-    operation: { version: "4.1.0" },
+    operation: { version: "4.1.0", originalWriter },
     context: { attempt: "1" },
-    history: { promotionGuard: first.promotionGuard },
+    history: {
+      promotionGuard: first.promotionGuard,
+      originalWriterAttempts: retained,
+    },
   };
   current.run_attempt = 2;
   env.GITHUB_RUN_ATTEMPT = "2";
@@ -472,9 +865,21 @@ test("promotion retries use the same scoped reservations as the original admissi
       gh: f.options.gh,
       api,
       command: f.options.command,
-      intents: [declared(1), declared(2)],
+      intents: [declared(1), declared(2), oldIntent],
     });
   await retry();
+  admission.history.originalWriterAttempts = [];
+  await assert.rejects(
+    retry(),
+    /Missing exact admitted original writer attempt/u,
+  );
+  admission.history.originalWriterAttempts = retained;
+  f.routes.set(
+    "actions/runs/119",
+    Object.assign(new Error("Ancestor forbidden"), { httpStatus: 403 }),
+  );
+  await assert.rejects(retry(), /Ancestor forbidden/u);
+  f.routes.set("actions/runs/119", gone);
   f.runs.push(f.makeRun("publish", 122, 28, currentSource, "in_progress"));
   await assert.rejects(retry(), /Another release workflow can still write/u);
 });
@@ -1110,6 +1515,7 @@ function signedCheckpointHarness(t) {
   const verify = (
     value,
     serialize = (record) => Buffer.from(JSON.stringify(record)),
+    versionCommand,
   ) => {
     const bytes = serialize(value);
     return verifySignedCheckpoint(bytes, {
@@ -1118,6 +1524,8 @@ function signedCheckpointHarness(t) {
       signerPolicy: policy,
       command: (executable, args, options) => {
         if (executable === "git" && args[0] === "show") return bytes;
+        if (executable === "git" && versionCommand)
+          return versionCommand(executable, args);
         assert.equal(executable, "ssh-keygen");
         return native(executable, args, options);
       },
