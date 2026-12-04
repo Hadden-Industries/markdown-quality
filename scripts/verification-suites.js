@@ -32,6 +32,7 @@ const producerOnly = new Set([
   "rehearse-markdown-consumer",
   "release-continuation",
   "release-entrypoints",
+  "release-history-export",
   "release-payload",
   "release-membership",
   "release-promotion",

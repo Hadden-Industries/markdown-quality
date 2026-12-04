@@ -17,6 +17,7 @@ import {
 } from "./release-archive-reader.js";
 import { ownerDispatchBytes } from "./release-decision-transport.js";
 import { verifyCurrentReleaseOperation } from "./release-operation.js";
+import { writerWorkflow } from "./release-writer-inventory.js";
 import { budgets } from "./qualification-budgets.js";
 
 export async function acquireReleaseInputs(
@@ -88,10 +89,9 @@ export async function acquireReleaseInputs(
     run = null;
   }
   if (run) {
-    assert.equal(run.repository.full_name, repository);
-    assert.equal(run.path, ".github/workflows/github-release.yml");
-    assert.equal(run.head_branch, "main");
-    assert.equal(run.event, "workflow_dispatch");
+    assert.equal(writerWorkflow(run), "github-release");
+    assert.equal(String(run.id), env.ARCHIVE_RUN);
+    assert.equal(String(run.run_attempt), env.ARCHIVE_ATTEMPT);
     assert.equal(run.status, "completed");
   }
   const artifacts = [];
@@ -123,6 +123,7 @@ export async function acquireReleaseInputs(
       repositoryId: run.repository.id,
       headRepositoryId: run.head_repository.id,
       headSha: run.head_sha,
+      expectedArtifact: selected[0],
     });
     return { source: "original-actions-artifact", artifact: selected[0].id };
   }
@@ -149,10 +150,8 @@ export async function acquireReleaseInputs(
   );
   assert.equal(String(original.run.id), env.ARCHIVE_RUN);
   assert.equal(String(original.attempt), env.ARCHIVE_ATTEMPT);
-  assert.equal(original.run.path, ".github/workflows/github-release.yml");
-  assert.equal(original.run.repository.full_name, repository);
-  assert.equal(original.run.event, "workflow_dispatch");
-  assert.equal(original.run.head_branch, "main");
+  assert.equal(writerWorkflow(original.run), "github-release");
+  assert.equal(String(original.run.run_attempt), env.ARCHIVE_ATTEMPT);
   if (run)
     for (const key of ["id", "path", "head_sha", "event", "head_branch"])
       assert.deepEqual(
@@ -211,6 +210,7 @@ export async function acquireReleaseInputs(
   return {
     source: "signed-original-history-and-qualification",
     releaseId: release.id,
+    artifact: original.artifact.id,
   };
 }
 

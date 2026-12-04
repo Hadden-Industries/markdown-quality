@@ -96,11 +96,28 @@ export async function deliverRelease({
   let priorEffects = [];
   let latestStageWriteAt;
   let releaseId;
+  const acceptanceBytes = regularBytes(
+    join(directory, "release-acceptance.json"),
+  );
   const acceptance = archivePreflight(
     env,
     qualified,
-    readJson(join(directory, "release-acceptance.json")),
+    JSON.parse(acceptanceBytes),
   );
+  if (wasm) {
+    assert.equal(
+      hash(acceptanceBytes),
+      qualified.evidence["release-acceptance.json"],
+    );
+    writeFileSync(
+      join(evidenceDirectory, "release-acceptance.json"),
+      acceptanceBytes,
+      {
+        flag: "wx",
+        flush: true,
+      },
+    );
+  }
   if (acceptance.preflightBytes)
     writeFileSync(
       join(evidenceDirectory, "preflight.json"),

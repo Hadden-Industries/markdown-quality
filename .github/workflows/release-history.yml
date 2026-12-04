@@ -3,16 +3,16 @@ on:
   workflow_dispatch:
     inputs:
       archive-run:
-        description: Immutable archival run for the current core release
+        description: Current protected writer run, or its completed archival run
         required: true
         type: string
       archive-attempt:
-        description: Original archival attempt
+        description: Exact attempt of the selected run
         required: true
         type: string
       qualification-sha256:
-        description: Approved original qualification.json digest
-        required: true
+        description: Original qualification.json digest for a completed archive; leave empty to retain writer evidence only
+        required: false
         type: string
       history-checkpoints:
         description: Optional JSON array of signed history refs for current writer recovery
@@ -47,11 +47,7 @@ jobs:
       - run: node scripts/publication-npm.js isolate
       - run: node scripts/publication-npm.js acquire
       - uses: ./.github/actions/setup-python
-      - name: Acquire the original qualified archive
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/acquire-release-inputs.js archive-inputs
-      - name: Retain current writer attempts and separate public target qualification
+      - name: Retain the selected current writer or completed archive evidence
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/prepare-release-history.js archive-inputs release-history

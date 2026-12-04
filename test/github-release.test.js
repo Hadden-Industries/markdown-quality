@@ -837,11 +837,12 @@ test(
       core.package +
       "/-/" +
       core.filename.replace(/^hadden-industries-/u, "");
+    const journal = join(f.scratch, "latest-archive-journal");
     const result = await deliverRelease({
       qualified,
       directory: f.directory,
       cwd,
-      evidenceDirectory: join(f.scratch, "latest-archive-journal"),
+      evidenceDirectory: journal,
       gh: adapter.gh,
       verifyTag: verifyTagMetadata,
       registry: (value) =>
@@ -872,6 +873,16 @@ test(
         }),
       history: async () => ({ settledGithub: [] }),
     });
+    const original = readFileSync(join(journal, "release-acceptance.json"));
+    assert.ok(
+      original.equals(
+        readFileSync(join(f.directory, "release-acceptance.json")),
+      ),
+    );
+    const startup = JSON.parse(
+      readFileSync(join(journal, "effects.jsonl"), "utf8").split("\n", 1)[0],
+    );
+    assert.equal(startup.context.decisionSha256, hash(original));
     assert.equal(result.immutable, true);
     assert.equal(result.prerelease, false);
     assert.equal(result.npmTagsChanged, false);
