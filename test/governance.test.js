@@ -426,7 +426,6 @@ test("deliberate triggers and skip-resistant acceptance remain explicit", () => 
   assert.deepEqual(ci.jobs.acceptance.needs, [
     "policy",
     "product",
-    "native",
     "dependencies",
     "codeql",
     "distribution",

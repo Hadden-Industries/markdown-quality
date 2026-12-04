@@ -158,47 +158,44 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
       });
       const readOnlyVerifier = workflow.jobs["wasm-verifiers"];
       const wasmGate =
-        path === "./.github/workflows/ci.yml" &&
-        gates[0] === "policy" &&
-        readOnlyVerifier?.uses ===
-          "./.github/workflows/wasm-distribution-verifiers.yml" &&
-        readOnlyVerifier.needs === "policy" &&
-        readOnlyVerifier.if ===
-          "needs.policy.outputs.release-family == 'core-only'" &&
-        job.with?.["wasm-producer-artifact-id"] ===
-          "${{ needs.wasm-verifiers.outputs.artifact-id }}" &&
-        job.if ===
-          "always() && needs.policy.result == 'success' && (needs.policy.outputs.release-family == 'native' || needs.wasm-verifiers.result == 'success')";
+        path !== "./.github/workflows/ci.yml" ||
+        (gates[0] === "policy" &&
+          job.needs.includes("wasm-verifiers") &&
+          readOnlyVerifier?.uses ===
+            "./.github/workflows/wasm-distribution-verifiers.yml" &&
+          readOnlyVerifier.needs === "policy" &&
+          !Object.hasOwn(readOnlyVerifier, "if") &&
+          job.with?.["wasm-producer-artifact-id"] ===
+            "${{ needs.wasm-verifiers.outputs.artifact-id }}");
       assert.ok(
         gates.length === 1 &&
-          (!job.if || wasmGate) &&
+          !Object.hasOwn(job, "if") &&
+          wasmGate &&
           !job["continue-on-error"],
         `${path}: package qualification requires one blocking source gate with locked tools`,
       );
     }
   const qualification = workflows.get("./.github/workflows/qualification.yml");
-  for (const [command, kind] of [
-    ["npm run check:qualification", "native"],
-    ["node scripts/verify.js --ci-producer-qualification", "core-only"],
-  ]) {
-    const checks = qualification.jobs.producer.steps.filter(
-      (step) => step.run === command,
-    );
-    assert.ok(
-      checks.length === 1 &&
-        checks[0].if === `steps.family.outputs.kind == '${kind}'` &&
-        !checks[0]["continue-on-error"],
-      `Reusable producer must prove the ${kind} qualification partition`,
-    );
-  }
+  assert.equal(
+    qualification.on.workflow_call.inputs["wasm-producer-artifact-id"].required,
+    true,
+  );
+  const producerChecks = qualification.jobs.producer.steps.filter(
+    (step) => step.run === "node scripts/verify.js --ci-producer-qualification",
+  );
+  assert.ok(
+    producerChecks.length === 1 &&
+      !Object.hasOwn(producerChecks[0], "if") &&
+      !producerChecks[0]["continue-on-error"],
+    "Reusable producer must prove the current core qualification partition",
+  );
   const installed = qualification.jobs.qualification.steps.filter(
     (step) =>
       step.run === "node scripts/verify.js --ci-installed-qualification",
   );
   assert.ok(
     installed.length === 1 &&
-      installed[0].if ===
-        "needs.producer.outputs.release-family == 'core-only'" &&
+      !Object.hasOwn(installed[0], "if") &&
       !installed[0]["continue-on-error"],
     "Each core-only runtime lane needs the installed partition",
   );

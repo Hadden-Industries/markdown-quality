@@ -168,7 +168,7 @@ function coreOnlyFixture() {
       name === "wasm-verifiers / verifiers"
         ? [windowsRunner()]
         : fixtureJobLabels(name),
-    conclusion: name === "fresh / native" ? "skipped" : "success",
+    conclusion: "success",
   }));
   input.candidate.jobs.total_count = input.candidate.jobs.jobs.length;
   const map = JSON.parse(input.origins.bytes);

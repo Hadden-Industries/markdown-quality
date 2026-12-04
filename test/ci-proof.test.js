@@ -27,7 +27,6 @@ import {
   workflow,
 } from "../scripts/ci-proof.js";
 import { nodeSupport } from "../scripts/node-matrix.js";
-import { releaseContract } from "../scripts/release-coordinates.js";
 import { encodeConsumerLayoutReport } from "../scripts/ci-consumer.js";
 import { snapperEngineIdentity as engine } from "../src/snapper-tool.js";
 import {
@@ -101,24 +100,13 @@ test("the actual manual CI record uses the authenticated checkout package and ne
       windowsHide: true,
     }).trim();
   const source = git("rev-parse", "HEAD");
-  const { version } = JSON.parse(git("show", `${source}:package.json`));
-  const nativeOutcome =
-    releaseContract(version).kind === "core-only" ? "skipped" : "success";
   const event = join(directory, "event.json");
   await writeFile(event, "{}\n");
   const output = join(directory, "github-output.txt");
   const needs = Object.fromEntries(
-    [
-      "policy",
-      "product",
-      "native",
-      "dependencies",
-      "codeql",
-      "distribution",
-    ].map((name) => [
-      name,
-      { result: name === "native" ? nativeOutcome : "success" },
-    ]),
+    ["policy", "product", "dependencies", "codeql", "distribution"].map(
+      (name) => [name, { result: "success" }],
+    ),
   );
   const invoke = (results) =>
     spawnSync(process.execPath, ["scripts/ci-command.js", "record"], {
@@ -151,12 +139,28 @@ test("the actual manual CI record uses the authenticated checkout package and ne
   assert.equal(await readFile(output, "utf8"), "mode=FULL\n");
   const refused = invoke({
     ...needs,
-    native: { result: nativeOutcome === "success" ? "skipped" : "success" },
+    dependencies: { result: "skipped" },
   });
   assert.ifError(refused.error);
   assert.equal(refused.status, 1);
-  assert.match(refused.stderr, /Unexpected predecessor outcome: native/u);
+  assert.match(refused.stderr, /Unexpected predecessor outcome: dependencies/u);
   assert.equal(await readFile(output, "utf8"), "mode=FULL\n");
+});
+
+test("candidate intake accepts the checkout version and refuses the historical rollback target", async () => {
+  const script = fileURLToPath(
+    new URL("../scripts/qualification-process.js", import.meta.url),
+  );
+  const { version } = JSON.parse(
+    await readFile(new URL("../package.json", import.meta.url)),
+  );
+  const invoke = (requested) =>
+    spawnSync(process.execPath, [script, "current-package", requested], {
+      encoding: "utf8",
+      windowsHide: true,
+    });
+  assert.equal(invoke(version).status, 0);
+  assert.equal(invoke("3.0.4").status, 1);
 });
 
 test("an explicit Windows toolchain lane requires its exact hosted ImageOS", () => {
@@ -246,7 +250,7 @@ function fixture(attempt = 1, fork = false) {
     run_started_at: new Date(now - 10000).toISOString(),
     updated_at: new Date(now - 100).toISOString(),
   };
-  const original = jobNames(matrix, version).map((name, index) => ({
+  const original = jobNames(matrix).map((name, index) => ({
     id: index + 1,
     check_run_url:
       "https://api.github.com/repos/" +
@@ -259,7 +263,7 @@ function fixture(attempt = 1, fork = false) {
     head_sha: run.head_sha,
     runner_id: index + 1,
     status: "completed",
-    conclusion: name === "Native" ? "skipped" : "success",
+    conclusion: "success",
     started_at: new Date(now - 9000).toISOString(),
     completed_at: new Date(now - 2000).toISOString(),
   }));
@@ -429,17 +433,9 @@ function fixture(attempt = 1, fork = false) {
     }
   }
   const needs = Object.fromEntries(
-    [
-      "policy",
-      "product",
-      "native",
-      "dependencies",
-      "codeql",
-      "distribution",
-    ].map((name) => [
-      name,
-      { result: name === "native" ? "skipped" : "success" },
-    ]),
+    ["policy", "product", "dependencies", "codeql", "distribution"].map(
+      (name) => [name, { result: "success" }],
+    ),
   );
   const main = {
     ...ctx,
@@ -645,8 +641,7 @@ test("record and reuse bind the provider jobs and installed retry names to the a
     );
   const input = await proof(current);
   assert.ok(input.receipt.jobs.includes("wasm-verifiers / verifiers"));
-  assert.ok(input.receipt.jobs.includes("Native"));
-  assert.ok(!input.receipt.executions.some(({ job }) => job.name === "Native"));
+  assert.ok(!input.receipt.jobs.includes("Native"));
   assert.ok(
     input.receipt.executions.some(
       ({ job }) => job.name === "wasm-verifiers / verifiers",
@@ -674,9 +669,16 @@ test("record and reuse bind the provider jobs and installed retry names to the a
     verifyProof({ ...input, receipt: altered }),
     /original release version/u,
   );
-  current.jobs.find(({ name }) => name === "Native").conclusion = "success";
+
+  const verifiers = current.jobs.find(
+    ({ name }) => name === "wasm-verifiers / verifiers",
+  );
+  verifiers.conclusion = "skipped";
   await assert.rejects(verifyProof(input), /unexpected provider result/u);
-  current.jobs.find(({ name }) => name === "Native").conclusion = "skipped";
+  verifiers.conclusion = "success";
+  current.jobs.push({ ...verifiers, name: "Native" });
+  await assert.rejects(verifyProof(input), /Extra source jobs/u);
+  current.jobs.pop();
   await assert.rejects(
     verifyProof({
       ...input,
@@ -969,10 +971,10 @@ async function redirectedCoreQualification(t, attempt) {
     recordedAt: new Date(f.now).toISOString(),
     snapshot: f.ctx.snapshot,
     matrix: f.matrix,
-    jobs: jobNames(f.matrix, core.version),
+    jobs: jobNames(f.matrix),
     lanes: f.records,
     executions: first.jobs
-      .filter(({ name }) => name !== "CI / acceptance" && name !== "Native")
+      .filter(({ name }) => name !== "CI / acceptance")
       .map((job) => ({ runAttempt: 1, job })),
   };
   const compact = bytes(receipt);

@@ -175,7 +175,7 @@ export async function observeQualification({
       readRelease,
     });
     summary =
-      "REUSED: the qualified PR tree, JSON/policy/schema/native/generated inputs, runtime matrix and supported platform contracts match this merge; original runner images remain recorded.";
+      "REUSED: the qualified PR tree, JSON/policy/schema/generated inputs, runtime matrix and supported platform contracts match this merge; original runner images remain recorded.";
   } catch (error) {
     const reason = String(error.message)
       .split("\n")[0]
@@ -206,23 +206,21 @@ async function main(mode) {
       JSON.parse(manifestBytes),
       hash(manifestBytes).slice(7),
     );
-    const installed = release.engine
-      ? installedLayoutContext(
-          dirname(process.env.CI_RELEASE_MANIFEST),
-          process.env.CI_CONSUMER_DIRECTORY,
-          process.env.CI_INSTALLED_EVIDENCE_DIRECTORY,
-        )
-      : null;
+    assert.ok(release.engine, "Current CI lane requires a core-only archive");
+    const installed = installedLayoutContext(
+      dirname(process.env.CI_RELEASE_MANIFEST),
+      process.env.CI_CONSUMER_DIRECTORY,
+      process.env.CI_INSTALLED_EVIDENCE_DIRECTORY,
+    );
     validateConsumer(report, {
       source: ctx.sha,
       node: process.versions.node,
       os: process.env.CI_OS,
       release,
-      requireInstalled: Boolean(installed),
-      lockSha256: installed?.receipt.lockSha256,
-      readInstallation: installed
-        ? (layout) => readInstalledLayoutEvidence(layout, installed)
-        : undefined,
+      requireInstalled: true,
+      lockSha256: installed.receipt.lockSha256,
+      readInstallation: (layout) =>
+        readInstalledLayoutEvidence(layout, installed),
       readLayout: (filename) =>
         releaseBytes(
           join(process.env.CI_LAYOUT_DIRECTORY, filename),
@@ -246,10 +244,10 @@ async function main(mode) {
       );
     };
     const transport = await artifact(process.env.CI_ARCHIVE_ID);
-    const consumerTransport =
-      installed && (await artifact(process.env.CI_CONSUMER_ID));
-    const installedTransport =
-      installed && (await artifact(process.env.CI_INSTALLED_EVIDENCE_ID));
+    const consumerTransport = await artifact(process.env.CI_CONSUMER_ID);
+    const installedTransport = await artifact(
+      process.env.CI_INSTALLED_EVIDENCE_ID,
+    );
     const record = {
       schemaVersion: 2,
       status: "passed",
@@ -261,7 +259,8 @@ async function main(mode) {
       host: { ...hostIdentity(), node: process.versions.node, npm: report.npm },
       consumer: { ...report, archiveSha256: report.manifestSha256 },
       transport,
-      ...(installed && { consumerTransport, installedTransport }),
+      consumerTransport,
+      installedTransport,
     };
     const path = join(
       directory,

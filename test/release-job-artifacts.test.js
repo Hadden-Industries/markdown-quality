@@ -471,36 +471,6 @@ test("current candidate acquisition requires its reference producer acknowledgem
     status: "completed",
     conclusion: "success",
   };
-  const members = releaseQualificationJobNames(
-    matrix,
-    nodeSupport,
-    "fresh",
-    version,
-  );
-  const jobs = members.map((name, offset) => ({
-    name,
-    id: 100 + offset,
-    run_id: run.id,
-    run_attempt: 1,
-    head_sha: run.head_sha,
-    runner_id: 200 + offset,
-    status: "completed",
-    conclusion: name === "fresh / native" ? "skipped" : "success",
-    started_at: "2026-12-03T11:00:00Z",
-    completed_at: "2026-12-03T11:15:00Z",
-    labels:
-      name === "wasm-verifiers / verifiers"
-        ? [windowsRunner()]
-        : fixtureJobLabels(name),
-    check_run_url:
-      "https://api.github.com/repos/" +
-      repository.full_name +
-      "/check-runs/" +
-      (300 + offset),
-  }));
-  const producer = jobs.find(
-    ({ name }) => name === "fresh / product / Reference producer",
-  );
   const release = {
     schemaVersion: 2,
     version,
@@ -511,37 +481,73 @@ test("current candidate acquisition requires its reference producer acknowledgem
     qualificationMatrix: matrix,
     runtimePolicy: nodeSupport,
   };
-  const bytes = qualificationZip(t, {
-    "release-manifest.json": JSON.stringify(release),
-  });
-  const provider = qualificationArtifactProvider();
-  provider.source.set("/actions/runs/91", run);
-  const inventory = { total_count: jobs.length, jobs };
-  provider.source.set(
-    "/actions/runs/91/jobs?filter=latest&per_page=100",
-    inventory,
-  );
-  provider.source.set(
-    "/actions/runs/91/attempts/1/jobs?per_page=100",
-    inventory,
-  );
-  const original = provider.add({
-    run,
-    job: producer,
-    role: "qualified-producer",
-    name: "qualified-producer-1.zip",
-    workflow: ".github/workflows/qualification.yml",
-    bytes,
-  });
-  const read = () =>
-    createRepositoryReader({
-      repository: repository.full_name,
-      token: "fixture-token",
-      fetchImpl: provider.fetchImpl,
+  const prepare = (manifest, mode = "fresh") => {
+    const producerName =
+      mode === "fresh" ? "fresh / product / Reference producer" : "resolve";
+    const members = releaseQualificationJobNames(
+      matrix,
+      nodeSupport,
+      mode,
+      version,
+    );
+    const jobs = members.map((name, offset) => ({
+      name,
+      id: 100 + offset,
+      run_id: run.id,
+      run_attempt: 1,
+      head_sha: run.head_sha,
+      runner_id: 200 + offset,
+      status: "completed",
+      conclusion: ["fresh", "wasm-verifiers"].includes(name)
+        ? "skipped"
+        : "success",
+      started_at: "2026-12-03T11:00:00Z",
+      completed_at: "2026-12-03T11:15:00Z",
+      labels:
+        name === "wasm-verifiers / verifiers"
+          ? [windowsRunner()]
+          : fixtureJobLabels(name),
+      check_run_url:
+        "https://api.github.com/repos/" +
+        repository.full_name +
+        "/check-runs/" +
+        (300 + offset),
+    }));
+    const producer = jobs.find(({ name }) => name === producerName);
+    const bytes = qualificationZip(t, {
+      "release-manifest.json": JSON.stringify(manifest),
     });
+    const provider = qualificationArtifactProvider();
+    provider.source.set("/actions/runs/91", run);
+    const inventory = { total_count: jobs.length, jobs };
+    provider.source.set(
+      "/actions/runs/91/jobs?filter=latest&per_page=100",
+      inventory,
+    );
+    provider.source.set(
+      "/actions/runs/91/attempts/1/jobs?per_page=100",
+      inventory,
+    );
+    const original = provider.add({
+      run,
+      job: producer,
+      role: "qualified-producer",
+      name: "qualified-producer-1.zip",
+      workflow:
+        mode === "fresh" ? ".github/workflows/qualification.yml" : run.path,
+      bytes,
+    });
+    const read = () =>
+      createRepositoryReader({
+        repository: repository.full_name,
+        token: "fixture-token",
+        fetchImpl: provider.fetchImpl,
+      });
+    return { provider, read, original, producer };
+  };
   const directory = consumer(t);
   const admitted = join(directory, "admitted");
-  const rejected = join(directory, "rejected");
+  const { provider, original, producer, read } = prepare(release);
   assert.deepEqual(
     await acquireCandidateArchive(run.id, admitted, read()),
     release,
@@ -550,6 +556,46 @@ test("current candidate acquisition requires its reference producer acknowledgem
     JSON.parse(readFileSync(join(admitted, "release-manifest.json"))),
     release,
   );
+
+  const reused = {
+    ...release,
+    source: { head: "c".repeat(40), tree: "d".repeat(40), clean: true },
+    promotion: {
+      schemaVersion: 1,
+      buildCommit: "c".repeat(40),
+      releaseCommit: run.head_sha,
+      tree: "d".repeat(40),
+      parents: ["e".repeat(40), "f".repeat(40)],
+      proofSha256: "1".repeat(64),
+      buildManifestSha256: "2".repeat(64),
+      run: 71,
+      attempt: 1,
+      pullRequest: 17,
+    },
+  };
+  assert.deepEqual(
+    await acquireCandidateArchive(
+      run.id,
+      join(directory, "reused"),
+      prepare(reused, "reused").read(),
+    ),
+    reused,
+  );
+  for (const [label, source, refusal] of [
+    [
+      "foreign",
+      { ...release.source, head: "c".repeat(40) },
+      /source differs from the qualification run/u,
+    ],
+    ["dirty", { ...release.source, clean: false }, /source must be clean/u],
+  ]) {
+    const fixture = prepare({ ...release, source });
+    await assert.rejects(
+      acquireCandidateArchive(run.id, join(directory, label), fixture.read()),
+      refusal,
+    );
+  }
+
   provider.source.set("/actions/runs/91/artifacts?per_page=100", {
     total_count: 1,
     artifacts: [original],
@@ -557,6 +603,7 @@ test("current candidate acquisition requires its reference producer acknowledgem
   provider.annotations.get(
     Number(producer.check_run_url.split("/").at(-1)),
   ).length = 0;
+  const rejected = join(directory, "rejected");
   await assert.rejects(
     acquireCandidateArchive(run.id, rejected, read()),
     /Missing native upload acknowledgement/u,

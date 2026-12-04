@@ -15,8 +15,6 @@ jobs:
   family:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
-    outputs:
-      kind: ${{ steps.contract.outputs.kind }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,24 +23,19 @@ jobs:
         with:
           node-version-file: .node-version
           package-manager-cache: false
-      - id: contract
-        run: |
-          kind=$(node --input-type=module -e 'import {readFileSync} from "node:fs"; import {releaseContract} from "./scripts/release-coordinates.js"; console.log(releaseContract(JSON.parse(readFileSync("package.json")).version).kind);')
-          echo "kind=$kind" >> "$GITHUB_OUTPUT"
+      - name: Require the current core package
+        run: node scripts/qualification-process.js current-package
   verifiers:
     needs: family
-    if: needs.family.outputs.kind == 'core-only'
     uses: ./.github/workflows/wasm-distribution-verifiers.yml
   producer:
     name: Diagnostic pack
     runs-on: ubuntu-26.04
     timeout-minutes: 40
-    needs: [family, verifiers]
-    if: always() && needs.family.result == 'success' && (needs.family.outputs.kind == 'native' || needs.verifiers.result == 'success')
+    needs: verifiers
     outputs:
       artifact-id: ${{ steps.archive.outputs.artifact-id }}
       consumer-npm: ${{ steps.policy.outputs.consumer-npm }}
-      release-family: ${{ needs.family.outputs.kind }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,10 +45,7 @@ jobs:
         env:
           FROZEN_MATRIX: ${{ inputs.matrix }}
         run: npm run ci:node-policy
-      - if: needs.family.outputs.kind == 'native'
-        run: python scripts/acquire-native.py
-      - if: needs.family.outputs.kind == 'core-only'
-        uses: ./.github/actions/download-evidence
+      - uses: ./.github/actions/download-evidence
         timeout-minutes: 15
         with:
           artifact-id: ${{ needs.verifiers.outputs.artifact-id }}
@@ -66,7 +56,6 @@ jobs:
           MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY: ${{ format('{0}/wasm-producer-evidence/formatter', runner.temp) }}
         run: node scripts/installed-diagnostic.js pack "$RUNNER_TEMP/diagnostic/archives"
       - name: Freeze the independent consumer lock and its offline content cache
-        if: needs.family.outputs.kind == 'core-only'
         env:
           CONSUMER_NPM: ${{ steps.policy.outputs.consumer-npm }}
           MARKDOWN_QUALITY_CONSUMER_NPM: ${{ runner.temp }}/consumer-npm/node_modules/npm/bin/npm-cli.js
@@ -112,15 +101,7 @@ jobs:
           package-manager-cache: false
       - name: Verify transported bytes before installation
         run: node scripts/installed-diagnostic.js verify diagnostic-archives/archives
-      - name: Exercise the historical native and CLI corpus
-        if: needs.producer.outputs.release-family == 'native'
-        env:
-          MARKDOWN_QUALITY_CONSUMER_NPM: ${{ runner.temp }}/consumer-npm/node_modules/npm/bin/npm-cli.js
-        run: |
-          node scripts/qualify-public-registry.mjs --manifest diagnostic-archives/archives/release-manifest.json --archives diagnostic-archives/archives --layout-output diagnostic-layouts installed-diagnostic.json
-          node scripts/installed-diagnostic.js report installed-diagnostic.json
       - name: Exercise each installed layout and the public CLI and SDK with the frozen lock
-        if: needs.producer.outputs.release-family == 'core-only'
         env:
           MARKDOWN_QUALITY_CONSUMER_NPM: ${{ runner.temp }}/consumer-npm/node_modules/npm/bin/npm-cli.js
           MARKDOWN_QUALITY_FROZEN_ARCHIVES: diagnostic-archives/archives

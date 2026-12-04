@@ -39,7 +39,7 @@ export function releaseQualificationJobNames(
   if (mode === "fresh")
     return [
       "resolve",
-      ...(wasm ? ["wasm-verifiers / verifiers", "fresh / native"] : []),
+      ...(wasm ? ["wasm-verifiers / verifiers"] : []),
       ...releaseQualificationJobNames(matrix, policy)
         .filter(
           (name) =>
@@ -77,7 +77,7 @@ export function releaseQualificationJobNames(
 export function inactiveQualificationJobs(mode, version) {
   const wasm = releaseContract(version).kind === "core-only";
   if (mode === "reused") return wasm ? ["fresh", "wasm-verifiers"] : ["fresh"];
-  return mode === "fresh" && wasm ? ["fresh / native"] : [];
+  return [];
 }
 
 /** GitHub retains the separate manual-fixture branch as one inactive job. */

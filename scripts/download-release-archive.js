@@ -70,6 +70,18 @@ export async function acquireCandidateArchive(runId, destination, read) {
     verifyReleaseManifestMembership(release, release.version).kind,
     "core-only",
   );
+  if (!release.promotion) {
+    assert.equal(
+      release.source.clean,
+      true,
+      "Fresh candidate source must be clean",
+    );
+    assert.equal(
+      release.source.head,
+      run.head_sha,
+      "Fresh candidate source differs from the qualification run",
+    );
+  }
   verifyReleaseQualificationJobs(run, jobs, release);
   return release;
 }

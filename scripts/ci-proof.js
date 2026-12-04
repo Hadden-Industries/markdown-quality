@@ -40,10 +40,7 @@ export function matrixLanes(matrix) {
   validateFrozenMatrix(matrix, nodeSupport);
   return matrix.os.flatMap((os) => matrix.node.map((node) => ({ os, node })));
 }
-const skippedJobs = (version) =>
-  releaseContract(version).kind === "core-only" ? ["Native"] : [];
-
-export function jobNames(matrix, version) {
+export function jobNames(matrix) {
   return [
     "Candidate policy",
     "Dependencies",
@@ -55,29 +52,25 @@ export function jobNames(matrix, version) {
     referenceProducer,
     ...matrixLanes(matrix).map(laneProducer),
     "Product / Complete runtime qualification",
-    ...(skippedJobs(version).length
-      ? ["Native", "wasm-verifiers / verifiers"]
-      : ["Native / Validate win32-x64", "Native / Validate linux-x64"]),
+    "wasm-verifiers / verifiers",
     acceptance,
   ];
 }
 export function requireResults(needs, version) {
+  assert.equal(
+    releaseContract(version).kind,
+    "core-only",
+    "Current CI requires the core-only package",
+  );
   equal(
     Object.keys(needs).sort(),
-    [
-      "dependencies",
-      "native",
-      "policy",
-      "product",
-      "codeql",
-      "distribution",
-    ].sort(),
+    ["dependencies", "policy", "product", "codeql", "distribution"].sort(),
     "Incomplete mandatory predecessor graph",
   );
   for (const [name, value] of Object.entries(needs))
     assert.equal(
       value.result,
-      name === "native" && skippedJobs(version).length ? "skipped" : "success",
+      "success",
       `Unexpected predecessor outcome: ${name}`,
     );
 }
@@ -127,14 +120,7 @@ function runIdentity(
   assert.equal(run.event, "pull_request");
   assert.equal(run.path, workflow);
 }
-function inventory(
-  value,
-  run,
-  expected,
-  skipped,
-  complete = true,
-  registering = false,
-) {
+function inventory(value, run, expected, complete = true, registering = false) {
   assert.ok(Array.isArray(value.jobs));
   assert.equal(
     value.total_count,
@@ -161,36 +147,23 @@ function inventory(
     assert.equal(job.status, "completed");
     assert.equal(
       job.conclusion,
-      skipped.includes(job.name) ? "skipped" : "success",
+      "success",
       `${job.name} has an unexpected provider result`,
     );
-    if (skipped.includes(job.name))
-      assert.ok(
-        !job.steps?.length,
-        "A skipped release-family job recorded execution",
-      );
   }
   return value.jobs;
 }
 /** Native needs are already successful; wait only for their API registration. */
-async function receiptJobs(run, names, skipped, read, sleep) {
+async function receiptJobs(run, names, read, sleep) {
   const latestPath = `/actions/runs/${run.id}/jobs?filter=latest&per_page=100`;
   const attemptPath = `/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`;
   const expected = names.length;
   for (let observation = 0; observation < 3; observation++) {
-    const latest = inventory(
-      await read(latestPath),
-      run,
-      names,
-      skipped,
-      false,
-      true,
-    );
+    const latest = inventory(await read(latestPath), run, names, false, true);
     const attempt = inventory(
       await read(attemptPath, { refresh: true, registration: true }),
       run,
       names,
-      skipped,
       false,
       true,
     );
@@ -545,13 +518,7 @@ export async function createReceipt({
   let observations = records;
   if (!observations) {
     requireResults(needs, sourceVersion);
-    registeredJobs = await receiptJobs(
-      run,
-      jobNames(matrix, sourceVersion),
-      skippedJobs(sourceVersion),
-      provider,
-      sleep,
-    );
+    registeredJobs = await receiptJobs(run, jobNames(matrix), provider, sleep);
     observations = await readAcknowledgedLaneRecords({
       run,
       matrix,
@@ -575,17 +542,13 @@ export async function createReceipt({
       "Original archive version differs from the authenticated source",
     );
   requireResults(needs, version);
-  const expected = jobNames(matrix, version);
-  const skipped = skippedJobs(version);
+  const expected = jobNames(matrix);
   const executed = lanes(observations, ctx, matrix, original);
   assert.equal(executed[0].transport.workflow_run.head_sha, run.head_sha);
   const jobs =
-    registeredJobs ??
-    (await receiptJobs(run, expected, skipped, provider, sleep));
+    registeredJobs ?? (await receiptJobs(run, expected, provider, sleep));
   const executions = [];
-  for (const job of jobs.filter(
-    ({ name }) => name !== acceptance && !skipped.includes(name),
-  ))
+  for (const job of jobs.filter(({ name }) => name !== acceptance))
     executions.push(await originalExecution(job, run, provider));
   const producer = executions.find(
     (value) => value.job.name === referenceProducer,
@@ -764,8 +727,7 @@ export async function verifyProof({
     "Current proof requires a core-only archive",
   );
   if (expectedVersion !== undefined) assert.equal(version, expectedVersion);
-  const expected = jobNames(matrix, version);
-  const skipped = skippedJobs(version);
+  const expected = jobNames(matrix);
   equal(
     receipt.jobs,
     expected,
@@ -776,16 +738,13 @@ export async function verifyProof({
     await read(`/actions/runs/${run.id}/jobs?filter=latest&per_page=100`),
     run,
     expected,
-    skipped,
   );
   // Completed attempt inventories are shared by all jobs in this admission.
   // Mutable run and artifact observations below still use fresh native reads.
   assert.ok(Array.isArray(receipt.executions));
   equal(
     receipt.executions.map((value) => value.job.name).sort(),
-    expected
-      .filter((name) => name !== acceptance && !skipped.includes(name))
-      .sort(),
+    expected.filter((name) => name !== acceptance).sort(),
     "Incomplete original execution inventory",
   );
   for (const execution of receipt.executions) {

@@ -769,18 +769,20 @@ test("partial reruns authenticate original executions despite mutable attempt an
 });
 test("skipped mandatory work and incomplete audit data remain blocking", () => {
   const needs = Object.fromEntries(
-    [
-      "dependencies",
-      "native",
-      "policy",
-      "product",
-      "codeql",
-      "distribution",
-    ].map((name) => [name, { result: "success" }]),
+    ["dependencies", "policy", "product", "codeql", "distribution"].map(
+      (name) => [name, { result: "success" }],
+    ),
   );
-  requireResults(needs, "3.0.4");
-  needs.native.result = "skipped";
-  assert.throws(() => requireResults(needs, "3.0.4"));
+  requireResults(needs, "4.0.0");
+  assert.throws(
+    () => requireResults(needs, "3.0.4"),
+    /requires the core-only package/u,
+  );
+  needs.distribution.result = "skipped";
+  assert.throws(
+    () => requireResults(needs, "4.0.0"),
+    /predecessor outcome: distribution/u,
+  );
   assert.throws(() =>
     requireCleanAudit({
       auditReportVersion: 2,

@@ -133,7 +133,9 @@ test("one producer owns packing and both ordinary and release qualification use 
   assert.deepEqual(Object.keys(q.on), ["workflow_call"]);
   assert.equal(q.jobs.producer.name, "Reference producer");
   assert.ok(
-    q.jobs.producer.steps.some((s) => s.run === "npm run check:qualification"),
+    q.jobs.producer.steps.some(
+      (s) => s.run === "node scripts/verify.js --ci-producer-qualification",
+    ),
   );
   assert.equal(
     q.jobs.qualification.strategy.matrix,
@@ -194,7 +196,7 @@ test("one producer owns packing and both ordinary and release qualification use 
   );
   assert.match(
     release.jobs.fresh.if,
-    /needs\.resolve\.outputs\.release-family == 'native' \|\| needs\.wasm-verifiers\.result == 'success'/u,
+    /needs\.wasm-verifiers\.result == 'success'/u,
   );
   assert.equal(
     release.jobs["wasm-verifiers"].uses,
@@ -335,14 +337,10 @@ test("core-only CI partitions the complete JavaScript inventory without dropping
     added,
   ]);
   const producerSteps = workflow("qualification").jobs.producer.steps;
-  assert.equal(
-    producerSteps.find(({ run }) => run === "npm run check:qualification").if,
-    "steps.family.outputs.kind == 'native'",
-  );
   const wasm = producerSteps.find(
     ({ run }) => run === "node scripts/verify.js --ci-producer-qualification",
   );
-  assert.equal(wasm.if, "steps.family.outputs.kind == 'core-only'");
+  assert.ok(!Object.hasOwn(wasm, "if"));
   assert.ok(
     wasm.env.MARKDOWN_QUALITY_FROZEN_ARCHIVES &&
       wasm.env.MARKDOWN_QUALITY_FROZEN_CONSUMER &&
@@ -513,21 +511,32 @@ test("native upload admission has check read access at every caller boundary", (
   assert.equal(reusable.permissions.checks, "read");
 });
 
-test("release downloads have artifact-read permission and both graphs retain Windows text output", () => {
+test("current qualification graphs have artifact-read access and exclude historical native builds", () => {
   const release = workflow("release-qualification");
   for (const name of ["security", "distribution"])
     assert.equal(
       (release.jobs[name].permissions ?? release.permissions).actions,
       "read",
     );
-  assert.equal(
-    workflow("release-fresh-qualification").jobs.native.uses,
-    "./.github/workflows/native-qualification.yml",
-  );
-  assert.equal(
-    workflow("ci").jobs.native.uses,
-    "./.github/workflows/native-qualification.yml",
-  );
+
+  for (const name of [
+    "ci",
+    "qualification",
+    "release-qualification",
+    "release-fresh-qualification",
+    "installed-qualification",
+  ]) {
+    const jobs = workflow(name).jobs;
+    assert.ok(!Object.hasOwn(jobs, "native"));
+    for (const job of Object.values(jobs)) {
+      assert.notEqual(job.uses, "./.github/workflows/native-qualification.yml");
+      assert.ok(
+        !job.steps?.some(({ run }) =>
+          run?.includes("scripts/acquire-native.py"),
+        ),
+      );
+    }
+  }
   const native = workflow("native-qualification").jobs.validate;
   assert.ok(
     native.strategy.matrix.include.some((lane) => lane.os === windowsRunner()),
@@ -547,10 +556,6 @@ test("release downloads have artifact-read permission and both graphs retain Win
     );
   const windowsObservation = workflow("windows-observation");
   assert.equal(windowsObservation.permissions.actions, "read");
-  assert.equal(
-    workflow("ci").jobs.native.if,
-    "needs.policy.outputs.release-family == 'native'",
-  );
   const observation = workflow("windows-observation").jobs.observe;
   assert.equal(observation["runs-on"], windowsRunner());
   assert.ok(
@@ -575,7 +580,7 @@ test("core-only qualification repeats the Windows-specific rehearsal witness onl
   );
   assert.equal(
     steps[0].if,
-    "needs.producer.outputs.release-family == 'core-only' && startsWith(matrix.os, 'windows') && matrix.node == needs.producer.outputs.reference",
+    "startsWith(matrix.os, 'windows') && matrix.node == needs.producer.outputs.reference",
   );
   assert.equal(steps[0]["timeout-minutes"], 1);
   assert.ok(!producer.steps.some((step) => step.run?.includes(selector)));
@@ -629,7 +634,7 @@ test("normal qualification carries one installed archive and lock through every 
     installed.env.MARKDOWN_QUALITY_ACCEPTANCE_EVIDENCE,
     "installed-evidence",
   );
-  assert.doesNotMatch(installed.if, /reference/u);
+  assert.ok(!Object.hasOwn(installed, "if"));
   const receipt = qualification.steps.find((step) => step.id === "receipt");
   assert.equal(
     receipt.env.CI_RELEASE_MANIFEST,

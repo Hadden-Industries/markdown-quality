@@ -440,21 +440,26 @@ function fixture(t, version, changes = {}) {
 }
 
 test(
-  "normal CI lane reopens v4 and both orderings of a historical v3 archive summary",
-  { skip: process.platform !== "win32" },
+  "normal CI lane records the current core and rejects historical archive receipts",
+  {
+    skip: process.platform !== "win32",
+  },
   (t) => {
-    for (const [version, options] of [
-      ["4.0.0", {}],
-      ["3.0.4", {}],
-      ["3.0.4", { reverse: true }],
-    ]) {
-      const { child, output } = fixture(t, version, options);
-      assert.equal(child.status, 0, child.stderr || child.stdout);
-      const receipt = JSON.parse(readFileSync(output));
-      assert.equal(receipt.status, "passed");
-      assert.equal(receipt.consumer.version, version);
-      assert.equal(receipt.consumer.schemaVersion, version === "4.0.0" ? 2 : 1);
-      assert.equal(receipt.transport.id, 501);
+    const { child, output } = fixture(t, "4.0.0");
+    assert.equal(child.status, 0, child.stderr || child.stdout);
+    const receipt = JSON.parse(readFileSync(output));
+    assert.equal(receipt.status, "passed");
+    assert.equal(receipt.consumer.version, "4.0.0");
+    assert.equal(receipt.consumer.schemaVersion, 2);
+    assert.equal(receipt.transport.id, 501);
+    for (const options of [{}, { reverse: true }]) {
+      const historical = fixture(t, "3.0.4", options);
+      assert.equal(historical.child.status, 1);
+      assert.match(
+        historical.child.stderr,
+        /Current CI lane requires a core-only archive/u,
+      );
+      assert.equal(existsSync(historical.output), false);
     }
   },
 );
@@ -465,7 +470,6 @@ test(
   (t) => {
     for (const [version, options, reason] of [
       ["4.0.0", { layoutSchemaVersion: 1 }, /Layout evidence does not bind/u],
-      ["3.0.4", { layoutSchemaVersion: 2 }, /Layout evidence does not bind/u],
       [
         "4.0.0",
         { missingInstalled: true },
@@ -493,9 +497,9 @@ test(
       ["4.0.0", { wrongLayout: true }, /different layout lock path/u],
       ["4.0.0", { wrongHost: true }, /another host platform/u],
       ["4.0.0", { wrongArchitecture: true }, /another host architecture/u],
-      ["3.0.4", { missing: true }, /archive summary differs/u],
-      ["3.0.4", { extra: true }, /archive summary differs/u],
-      ["3.0.4", { duplicate: true }, /archive summary differs/u],
+      ["4.0.0", { missing: true }, /archive summary differs/u],
+      ["4.0.0", { extra: true }, /archive summary differs/u],
+      ["4.0.0", { duplicate: true }, /archive summary differs/u],
     ]) {
       const { child, output } = fixture(t, version, options);
       assert.equal(child.status, 1, child.stdout + child.stderr);
