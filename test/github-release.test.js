@@ -43,6 +43,7 @@ import { repositoryPython } from "../scripts/python-target.js";
 import { verifyTagMetadata } from "../scripts/verify-release-tag.js";
 import { acquireIndexedRelease } from "../scripts/release-archive-reader.js";
 import { verifyArchiveCompletion } from "../scripts/verify-archive-completion.js";
+import { admitPriorReleaseEffects } from "../scripts/release-history.js";
 
 const cwd = fileURLToPath(new URL("../", import.meta.url));
 import { releaseFixture as fixture } from "./release-fixture.js";
@@ -304,7 +305,8 @@ function providerAdapter(f, options = {}) {
           endpoint.includes("/jobs?") ? data.jobs : data.run,
         );
       }
-      if (endpoint === "releases/20") return JSON.stringify(release);
+      if (endpoint === `releases/${release?.id}`)
+        return JSON.stringify(release);
       if (endpoint === "releases/latest")
         return JSON.stringify({
           id:
@@ -354,6 +356,19 @@ function providerAdapter(f, options = {}) {
       return release;
     },
   };
+}
+function coreArchiveProvider(f, options) {
+  const provider = (name) => ({
+    data: JSON.parse(readFileSync(join(f.input, name + "-provider.json"))),
+  });
+  return providerAdapter(
+    {
+      ...f,
+      candidate: provider("candidate"),
+      publication: provider("publication"),
+    },
+    { previousLatest: f.latest.before.githubLatest, ...options },
+  );
 }
 const existingRelease = (f, draft = true) => ({
   id: 20,
@@ -816,20 +831,7 @@ test(
   async (t) => {
     const f = offlineCorePayload(t, { channel: "latest", omitChannel: true });
     const { qualified, latest, core } = f;
-    const fixtureProvider = (name) => {
-      const data = JSON.parse(
-        readFileSync(join(f.input, name + "-provider.json"), "utf8"),
-      );
-      return { data };
-    };
-    const adapter = providerAdapter(
-      {
-        ...f,
-        candidate: fixtureProvider("candidate"),
-        publication: fixtureProvider("publication"),
-      },
-      { previousLatest: latest.before.githubLatest },
-    );
+    const adapter = coreArchiveProvider(f);
     const registryObservations = [];
     const npmReads = [];
     const tarball =
@@ -894,5 +896,200 @@ test(
         .map((args) => args.includes("--latest")),
       [false, true],
     );
+  },
+);
+
+test(
+  "an interrupted core archive can continue under a newer controller only from its selected original",
+  { skip: missingCorePayload },
+  async (t) => {
+    const f = offlineCorePayload(t, { channel: "latest", omitChannel: true });
+    const original = join(f.scratch, "original-archive");
+    const workflow = ".github/workflows/github-release.yml";
+    const oldController = f.qualified.source;
+    const controller = "c".repeat(40);
+    const historyRef = "release-history-current-draft";
+    const env = {
+      GITHUB_WORKFLOW_REF: `${repository}/${workflow}@refs/heads/main`,
+      GITHUB_SHA: oldController,
+      GITHUB_RUN_ID: "13",
+      GITHUB_RUN_ATTEMPT: "1",
+    };
+    const common = {
+      ...f,
+      cwd,
+      verifyTag: verifyTagMetadata,
+      registry: async () => {},
+      family: () => ({ [f.core.package]: f.qualified.version }),
+    };
+    const invalidPreflight = join(f.scratch, "invalid-preflight");
+    await assert.rejects(
+      deliverRelease({
+        ...common,
+        evidenceDirectory: invalidPreflight,
+        env: {
+          ...env,
+          GITHUB_ACTOR: "maksymshostak",
+          PREFLIGHT_JSON: "{}",
+          PREFLIGHT_SHA: "a".repeat(64),
+        },
+        gh: () =>
+          assert.fail("Invalid preflight must stop before provider access"),
+      }),
+      /Owner dispatch bytes changed/u,
+    );
+    assert.ok(
+      readFileSync(join(invalidPreflight, "release-acceptance.json")).equals(
+        readFileSync(join(f.directory, "release-acceptance.json")),
+      ),
+    );
+    assert.deepEqual(
+      readFileSync(join(invalidPreflight, "effects.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line).state),
+      ["startup"],
+    );
+    const initial = coreArchiveProvider(f);
+    await assert.rejects(
+      deliverRelease({
+        ...common,
+        env,
+        evidenceDirectory: original,
+        history: async () => ({ settledGithub: [] }),
+        gh(args) {
+          const result = initial.gh(args);
+          if (args[1] === "upload")
+            throw new Error("Lost original upload response");
+          return result;
+        },
+      }),
+      /Lost original upload response/u,
+    );
+    const files = Object.fromEntries(
+      ["effects.jsonl", "release-acceptance.json", "archive-identity.json"].map(
+        (name) => {
+          const bytes = readFileSync(join(original, name));
+          return [
+            name,
+            { sha256: hash(bytes), base64: bytes.toString("base64") },
+          ];
+        },
+      ),
+    );
+    const writer = {
+      run: { id: 13, path: workflow, head_sha: oldController },
+      attempt: 1,
+      job: { id: 51, name: "archive", conclusion: "failure" },
+      files,
+    };
+    const checkpoint = {
+      schemaVersion: 2,
+      currentWriter: {
+        run: "13",
+        attempt: "1",
+        version: f.qualified.version,
+        controller: oldController,
+        decisions: { 1: files["release-acceptance.json"].sha256 },
+      },
+      targetQualifications: [],
+      writers: [writer],
+    };
+    const version = "4.1.0";
+    const resumed = async (label, existing, selected, pattern) => {
+      const observed = coreArchiveProvider(f, {
+        mainHead: controller,
+        existing,
+      });
+      const result = deliverRelease({
+        ...common,
+        env: {
+          ...env,
+          GITHUB_SHA: controller,
+          GITHUB_RUN_ID: "14",
+          HISTORY_CHECKPOINT: selected.length
+            ? JSON.stringify([historyRef])
+            : "[]",
+        },
+        evidenceDirectory: join(f.scratch, label),
+        gh: observed.gh,
+        readCheckpoints(refs) {
+          assert.deepEqual(refs, selected.length ? [historyRef] : []);
+          return selected;
+        },
+        history: (operation, options) =>
+          admitPriorReleaseEffects(operation, {
+            ...options,
+            collectHistory({ retainedRuns, admitSubject }) {
+              admitSubject(version);
+              assert.deepEqual(retainedRuns.filter(Boolean), ["13"]);
+              return { writers: [writer], writerAttempts: [], missing: [] };
+            },
+          }),
+      });
+      const writes = () =>
+        observed.calls.filter((args) =>
+          ["create", "upload", "edit"].includes(args[1]),
+        );
+      if (pattern) {
+        await assert.rejects(result, pattern);
+        assert.deepEqual(writes(), []);
+      } else {
+        assert.equal((await result).releaseId, initial.release.id);
+        assert.ok(!writes().some((args) => args[1] === "create"));
+        assert.equal(
+          writes().filter((args) => args[1] === "upload").length,
+          f.assets.length - 1,
+        );
+        assert.ok(
+          !writes().some(
+            (args) =>
+              args[1] === "upload" && args[3].endsWith(initialUploaded.name),
+          ),
+        );
+        assert.equal(writes().filter((args) => args[1] === "edit").length, 2);
+      }
+    };
+    const originalDraft = initial.release;
+    const [initialUploaded] = originalDraft.assets;
+    assert.ok(initialUploaded);
+    const stale = /Fresh release subject must match/u;
+    await resumed("fresh-stale", null, [], stale);
+    await resumed(
+      "wrong-decision",
+      structuredClone(originalDraft),
+      [
+        {
+          ...checkpoint,
+          writers: [
+            {
+              ...writer,
+              files: {
+                ...files,
+                "release-acceptance.json": {
+                  ...files["release-acceptance.json"],
+                  sha256: "a".repeat(64),
+                },
+              },
+            },
+          ],
+        },
+      ],
+      stale,
+    );
+    await resumed("unknown-draft", null, [checkpoint], stale);
+    await resumed(
+      "displaced-draft",
+      { ...originalDraft, id: 21 },
+      [checkpoint],
+      /Original archive draft was displaced/u,
+    );
+    await resumed(
+      "missing-upload",
+      { ...originalDraft, assets: [] },
+      [checkpoint],
+      /An unknown prior effect/u,
+    );
+    await resumed("continued", structuredClone(originalDraft), [checkpoint]);
   },
 );

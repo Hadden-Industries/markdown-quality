@@ -423,6 +423,10 @@ It cannot replay an ancestor's Windows or Linux request, change its channel, or 
 Archive effects retain a native release ID in archive-identity.json, and every dependent write rechecks that same draft ID and current main controller.
 A different draft at the same tag is a displacement, even if some assets match.
 If a lost creation response leaves the original native release ID unproven, preserve the receipt and stop; matching a tag alone cannot authorize recovery.
+Before advancing the controller version, retain a signed writer-only export for an interrupted archival attempt.
+For continuation, name the exact signed ref in `history-checkpoints`, use the original acceptance bytes and reserve the new archival attempt under the current controller.
+Refresh the stage inventory and immutability observation through the existing preflight fields when they expire.
+The writer binds the original journal and acceptance to the same live draft or immutable release awaiting classification before it continues with outstanding effects.
 Completed historical archive operations remain available for read-only audit from their original releases.
 A complete skipped request step proves the current stage made no request.
 If the request step may have run, retain the original journal, provider receipts and exact archive. Missing or uncertain evidence blocks another request.

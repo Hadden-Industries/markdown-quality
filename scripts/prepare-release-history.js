@@ -27,7 +27,6 @@ import {
 import { gitSource } from "./github-release.js";
 import { verifyReleaseTag } from "./verify-release-tag.js";
 import { acquireReleaseInputs } from "./acquire-release-inputs.js";
-import { writerWorkflow } from "./release-writer-inventory.js";
 import {
   checkpointTargets,
   collectWriterHistory,
@@ -35,6 +34,7 @@ import {
 } from "./release-history.js";
 import { requireManualControl } from "./release-continuation.js";
 import { encodeHistoryCheckpoint } from "./release-history-format.js";
+import { assertRetainedArtifactIdentity } from "./release-retained-artifacts.js";
 
 /** Preserve the prior representation of the exact current immutable target. */
 export function retainedCheckpointTarget(current, checkpoints) {
@@ -72,9 +72,9 @@ export function retainedCheckpointTarget(current, checkpoints) {
     if (original.archival && current.archival) {
       assert.equal(original.archival.run.id, current.archival.run.id);
       assert.equal(original.archival.attempt, current.archival.attempt);
-      assert.equal(
-        original.archival.artifact.digest,
-        current.archival.artifact.digest,
+      assertRetainedArtifactIdentity(
+        current.archival.artifact,
+        original.archival,
       );
     }
   }
@@ -111,11 +111,7 @@ export function retainedQualificationFiles(qualified, directory) {
   return files;
 }
 
-function completedArchive(
-  input,
-  version,
-  { env, gh, verifyTag, archiveInputId },
-) {
+function completedArchive(input, version, { env, gh, verifyTag, acquisition }) {
   const qualifiedBytes = regularBytes(join(input, "qualification.json"));
   assert.equal(hash(qualifiedBytes), env.QUALIFICATION_SHA);
   const qualified = JSON.parse(qualifiedBytes);
@@ -124,6 +120,9 @@ function completedArchive(
     version,
     "Hosted export requires the current release qualification",
   );
+  const archival =
+    acquisition?.retainedTarget?.archival ?? acquisition?.archivalInput;
+  assert.ok(archival, "Original archive preparation was not authenticated");
   const scratch = mkdtempSync(join(tmpdir(), "markdown-quality-checkpoint-"));
   try {
     const logical = join(scratch, "logical");
@@ -143,7 +142,32 @@ function completedArchive(
     const release = api(`releases/tags/v${qualified.version}`);
     assert.equal(release.immutable, true);
     assert.equal(release.draft, false);
+    assert.equal(release.tag_name, `v${qualified.version}`);
     verifyInventory(release, assets);
+    const archive = {
+      prerelease: release.prerelease,
+      latestId: (() => {
+        try {
+          return api("releases/latest").id;
+        } catch (error) {
+          if (error.httpStatus !== 404) throw error;
+          return null;
+        }
+      })(),
+      releaseId: release.id,
+      immutable: true,
+      tagSha: reference.object.sha,
+      assets: release.assets,
+    };
+    if (acquisition?.retainedTarget) {
+      const original = acquisition.retainedTarget;
+      assert.equal(
+        original.qualificationBase64,
+        qualifiedBytes.toString("base64"),
+      );
+      assert.deepEqual(original.qualified, qualified);
+      return { ...original, archive };
+    }
     gh([
       "release",
       "verify",
@@ -189,59 +213,6 @@ function completedArchive(
       }
       providers.push({ ...provider, artifacts });
     }
-    const archiveRun = api(
-      `actions/runs/${env.ARCHIVE_RUN}/attempts/${env.ARCHIVE_ATTEMPT}`,
-    );
-    const archiveJobs = api(
-      `actions/runs/${env.ARCHIVE_RUN}/attempts/${env.ARCHIVE_ATTEMPT}/jobs?per_page=100`,
-    );
-    assert.equal(writerWorkflow(archiveRun), "github-release");
-    verifyProvider(
-      { run: archiveRun, jobs: archiveJobs },
-      {
-        run: env.ARCHIVE_RUN,
-        attempt: env.ARCHIVE_ATTEMPT,
-        source: archiveRun.head_sha,
-        workflow: archiveRun.path,
-        event: "workflow_dispatch",
-        jobs: ["prepare", "archive", "Read-only archive completion"],
-      },
-    );
-    const archivePages = JSON.parse(
-      gh([
-        "api",
-        `repos/${repository}/actions/runs/${env.ARCHIVE_RUN}/artifacts?per_page=100`,
-        "--paginate",
-        "--slurp",
-      ]),
-    );
-    const archiveInputs = archivePages
-      .flatMap((page) => page.artifacts)
-      .filter(
-        (artifact) => artifact.name === `archive-inputs-${env.ARCHIVE_ATTEMPT}`,
-      );
-    assert.equal(archiveInputs.length, 1);
-    const [artifact] = archiveInputs;
-    if (archiveInputId !== undefined)
-      assert.equal(
-        artifact.id,
-        archiveInputId,
-        "Original archive input changed",
-      );
-    assert.match(artifact.digest, /^sha256:[a-f0-9]{64}$/u);
-    assert.equal(artifact.workflow_run.id, archiveRun.id);
-    assert.equal(artifact.workflow_run.head_sha, archiveRun.head_sha);
-    assert.equal(artifact.workflow_run.repository_id, archiveRun.repository.id);
-    assert.equal(
-      artifact.workflow_run.head_repository_id,
-      archiveRun.head_repository.id,
-    );
-    const archival = {
-      run: archiveRun,
-      attempt: Number(env.ARCHIVE_ATTEMPT),
-      inventory: archiveJobs,
-      artifact,
-    };
     const files = retainedQualificationFiles(qualified, logical);
     return {
       archival,
@@ -250,21 +221,7 @@ function completedArchive(
       qualificationSha256: hash(qualifiedBytes),
       providers,
       files,
-      archive: {
-        prerelease: release.prerelease,
-        latestId: (() => {
-          try {
-            return api("releases/latest").id;
-          } catch (error) {
-            if (error.httpStatus !== 404) throw error;
-            return null;
-          }
-        })(),
-        releaseId: release.id,
-        immutable: true,
-        tagSha: reference.object.sha,
-        assets: release.assets,
-      },
+      archive,
     };
   } finally {
     rmSync(scratch, { recursive: true, force: true });
@@ -281,7 +238,7 @@ export async function prepareReleaseHistory(
     history = collectWriterHistory,
     verifyTag = verifyReleaseTag,
     readCheckpoints = readSignedHistoryRefs,
-    archiveInputId,
+    acquisition,
   } = {},
 ) {
   const { version } = JSON.parse(
@@ -289,7 +246,7 @@ export async function prepareReleaseHistory(
   );
   assert.equal(releaseContract(version).kind, "core-only");
   const current = env.QUALIFICATION_SHA
-    ? completedArchive(input, version, { env, gh, verifyTag, archiveInputId })
+    ? completedArchive(input, version, { env, gh, verifyTag, acquisition })
     : undefined;
   const only = current
     ? undefined
@@ -297,10 +254,9 @@ export async function prepareReleaseHistory(
   if (only)
     for (const value of Object.values(only))
       assert.match(value, /^[1-9]\d{0,15}$/u);
-  const checkpoints = readCheckpoints(
-    JSON.parse(env.HISTORY_CHECKPOINT || "[]"),
-    gh,
-  );
+  const checkpoints =
+    acquisition?.checkpoints ??
+    readCheckpoints(JSON.parse(env.HISTORY_CHECKPOINT || "[]"), gh);
   const observed = await history({
     env,
     gh,
@@ -367,7 +323,9 @@ export async function prepareReleaseHistory(
     ...(only && { currentWriter: observed.currentWriter }),
     earliestExpiry: expiries[0] ?? null,
     immediateArchiveVerified: targetQualification !== undefined,
-    recoveryAfterExpiry: "unproven-until-owner-signs-a-complete-checkpoint",
+    recoveryAfterExpiry: acquisition?.retainedTarget
+      ? "verified-from-existing-signed-checkpoint"
+      : "unproven-until-owner-signs-a-complete-checkpoint",
   };
   writeFileSync(
     join(output, "summary.json"),
@@ -393,7 +351,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     ? await acquireReleaseInputs(input)
     : undefined;
   const result = await prepareReleaseHistory(input, resolve(process.argv[3]), {
-    archiveInputId: acquired?.artifact,
+    acquisition: acquired,
   });
   process.stdout.write(JSON.stringify(result) + "\n");
   if (!result.complete) process.exitCode = 1;

@@ -4,6 +4,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { hash } from "../scripts/release-bytes.js";
+import { repository } from "../scripts/release-identity.js";
+import { acquireReleaseInputs } from "../scripts/acquire-release-inputs.js";
+import { readEvidenceBytes } from "../scripts/download-evidence.js";
 import { prepareReleaseHistory } from "../scripts/prepare-release-history.js";
 import { decodeHistoryCheckpoint } from "../scripts/release-history-format.js";
 import { checkpointTargets } from "../scripts/release-history.js";
@@ -66,4 +69,115 @@ test("the hosted writer export requires the selected originals without an archiv
   assert.deepEqual(checkpointTargets(checkpoint), []);
   assert.deepEqual(checkpoint.writers, observed.writers);
   assert.equal(existsSync(archive), false);
+});
+
+test("archive input custody follows its original prepare execution across a partial rerun", async (t) => {
+  const head_sha = "b".repeat(40);
+  const account = { id: 21, full_name: repository };
+  const run = {
+    id: 13,
+    run_number: 13,
+    run_attempt: 2,
+    workflow_id: 387091669,
+    repository: account,
+    head_repository: account,
+    head_sha,
+    head_branch: "main",
+    path: ".github/workflows/github-release.yml",
+    event: "workflow_dispatch",
+    status: "completed",
+    conclusion: "success",
+  };
+  const upload = {
+    name: "Run actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+    status: "completed",
+    conclusion: "success",
+    started_at: "2026-12-03T00:02:30Z",
+    completed_at: "2026-12-03T00:02:45Z",
+  };
+  const prepare = {
+    id: 50,
+    name: "prepare",
+    run_id: 13,
+    run_attempt: 1,
+    head_sha,
+    runner_id: 210,
+    status: "completed",
+    conclusion: "success",
+    steps: [upload],
+    started_at: "2026-12-03T00:02:00Z",
+    completed_at: "2026-12-03T00:02:50Z",
+  };
+  const copied = { ...prepare, id: 55, run_attempt: 2 };
+  const inventory = {
+    total_count: 3,
+    jobs: [
+      copied,
+      { ...copied, id: 56, name: "archive", steps: [] },
+      { ...copied, id: 57, name: "Read-only archive completion", steps: [] },
+    ],
+  };
+  const bytes = Buffer.from("independent archive transport fixture");
+  const digest = hash(bytes);
+  const artifact = {
+    id: 104,
+    name: "archive-inputs-1",
+    size_in_bytes: bytes.length,
+    digest: "sha256:" + digest,
+    workflow_run: {
+      id: 13,
+      repository_id: 21,
+      head_repository_id: 21,
+      head_sha,
+    },
+    expired: false,
+  };
+  const acquire = (conflict = false) => {
+    let metadataReads = 0;
+    return acquireReleaseInputs(join(consumer(t), "archive-inputs"), {
+      env: {
+        ARCHIVE_RUN: "13",
+        ARCHIVE_ATTEMPT: "2",
+        QUALIFICATION_SHA: "c".repeat(64),
+      },
+      async read(path) {
+        switch (path) {
+          case "/actions/runs/13/attempts/2":
+            return run;
+          case "/actions/runs/13/attempts/2/jobs?per_page=100":
+            return inventory;
+          case "/actions/runs/13/attempts/1/jobs?per_page=100":
+            return { total_count: 1, jobs: [prepare] };
+          case "/actions/jobs/50/logs":
+            return Buffer.from(
+              [
+                "2026-12-03T00:02:32Z ##[group]" + upload.name,
+                "2026-12-03T00:02:34Z SHA256 digest of uploaded artifact is " +
+                  digest,
+                "2026-12-03T00:02:35Z Artifact archive-inputs-1 successfully finalized. Artifact ID 104",
+              ].join("\n"),
+            );
+          case "/actions/artifacts/104":
+            metadataReads++;
+            return conflict && metadataReads === 2
+              ? { ...artifact, size_in_bytes: artifact.size_in_bytes + 1 }
+              : artifact;
+          case "/actions/artifacts/104/zip":
+            return bytes;
+          default:
+            assert.fail("Unexpected metadata or copied upload job: " + path);
+        }
+      },
+      download: async (options) => (await readEvidenceBytes(options)).metadata,
+    });
+  };
+  const accepted = await acquire();
+  assert.deepEqual(accepted.archivalInput, {
+    run,
+    attempt: 2,
+    inventory,
+    prepare: { attempt: 1, job: prepare },
+    artifact,
+  });
+  await assert.rejects(acquire(true), /artifact identities disagree/u);
 });

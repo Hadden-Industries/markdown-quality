@@ -22,7 +22,11 @@ import {
   readArchiveFamily,
 } from "./release-archive-state.js";
 import { verifyReleaseCompletion } from "./release-readback.js";
-import { admitPriorReleaseEffects } from "./release-history.js";
+import {
+  admitPriorReleaseEffects,
+  readSignedHistoryRefs,
+} from "./release-history.js";
+import { retainedFileBytes } from "./release-retained-artifacts.js";
 import { archivePreflight } from "./release-decision-transport.js";
 import { verifyNoPendingStages } from "./release-stage-guards.js";
 import { verifyArchiveBytes } from "./release-bytes.js";
@@ -49,6 +53,52 @@ export function gitSource(qualified, cwd) {
   );
 }
 
+function retainedArchiveContinuation(qualified, live, checkpoints) {
+  if (!live || (!live.draft && !(live.immutable && live.prerelease))) return;
+  const decisionSha256 = qualified.evidence["release-acceptance.json"];
+  let original;
+  for (const { currentWriter, writers } of checkpoints) {
+    if (!currentWriter) continue;
+    for (const { run, attempt, job, files } of writers) {
+      if (
+        job.name !== "archive" ||
+        String(run.id) !== currentWriter.run ||
+        String(attempt) !== currentWriter.attempt ||
+        files["release-acceptance.json"]?.sha256 !== decisionSha256
+      )
+        continue;
+      assert.ok(
+        files["archive-identity.json"],
+        "Original archive release ID is unproven",
+      );
+      const identity = JSON.parse(
+        retainedFileBytes(files["archive-identity.json"]),
+      );
+      assert.equal(
+        identity.releaseId,
+        live.id,
+        "Original archive draft was displaced",
+      );
+      const selected = {
+        run: String(run.id),
+        attempt: String(attempt),
+        job: String(job.id),
+        decisionSha256,
+        journalSha256: files["effects.jsonl"].sha256,
+        releaseId: identity.releaseId,
+      };
+      if (original)
+        assert.deepEqual(
+          original,
+          selected,
+          "Select one exact original archive attempt",
+        );
+      original = selected;
+    }
+  }
+  return original;
+}
+
 export async function deliverRelease({
   qualified,
   directory,
@@ -59,16 +109,8 @@ export async function deliverRelease({
   verifyTag = verifyReleaseTag,
   family = readArchiveFamily,
   env = process.env,
-  history = (operation, archiveObservation) =>
-    admitPriorReleaseEffects(operation, {
-      env: {
-        ...env,
-        OPERATION_SHA: qualified.evidence["release-acceptance.json"],
-      },
-      checkpoint: env.HISTORY_CHECKPOINT,
-      archiveObservation,
-      stageQualification: qualified,
-    }),
+  history = admitPriorReleaseEffects,
+  readCheckpoints = readSignedHistoryRefs,
 }) {
   const wasm = releaseContract(qualified.version).kind === "core-only";
   assert.equal(
@@ -99,11 +141,6 @@ export async function deliverRelease({
   const acceptanceBytes = regularBytes(
     join(directory, "release-acceptance.json"),
   );
-  const acceptance = archivePreflight(
-    env,
-    qualified,
-    JSON.parse(acceptanceBytes),
-  );
   if (wasm) {
     assert.equal(
       hash(acceptanceBytes),
@@ -118,6 +155,11 @@ export async function deliverRelease({
       },
     );
   }
+  const acceptance = archivePreflight(
+    env,
+    qualified,
+    JSON.parse(acceptanceBytes),
+  );
   if (acceptance.preflightBytes)
     writeFileSync(
       join(evidenceDirectory, "preflight.json"),
@@ -266,7 +308,12 @@ export async function deliverRelease({
   const expectedPrerelease =
     initiallyImmutable && directStable ? release.prerelease : true;
   assert.equal(typeof expectedPrerelease, "boolean");
+  let checkpoints;
   const admitHistory = async (observation) => {
+    checkpoints ??= readCheckpoints(
+      JSON.parse(env.HISTORY_CHECKPOINT || "[]"),
+      gh,
+    );
     const result = await history(
       {
         operation: "archive",
@@ -276,7 +323,23 @@ export async function deliverRelease({
         manifestSha256: qualified.manifestSha256,
         settlements: acceptance.settlements ?? [],
       },
-      observation,
+      {
+        env: {
+          ...env,
+          OPERATION_SHA: qualified.evidence["release-acceptance.json"],
+        },
+        gh,
+        checkpoints,
+        stageQualification: qualified,
+        archiveObservation: observation,
+        archiveContinuation: wasm
+          ? retainedArchiveContinuation(
+              qualified,
+              observation?.archive,
+              checkpoints,
+            )
+          : undefined,
+      },
     );
     priorEffects = (result.settledGithub ?? []).filter(
       (effect) =>
