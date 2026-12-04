@@ -59,6 +59,16 @@ export function gitSnapshot(directory = process.cwd()) {
     workflow: git("rev-parse", `HEAD:${workflow}`),
   };
 }
+function checkoutReleaseVersion(ctx) {
+  return JSON.parse(
+    readGit(
+      process.cwd(),
+      "--no-replace-objects",
+      "show",
+      `${ctx.snapshot.commit}:package.json`,
+    ),
+  ).version;
+}
 function context() {
   return {
     repository: process.env.GITHUB_REPOSITORY,
@@ -129,6 +139,7 @@ export async function observeQualification({
   resolveMatrix = resolveQualificationMatrix,
   environment = process.env,
   now = Date.now,
+  expectedVersion,
   readRelease,
 }) {
   let result, summary;
@@ -158,6 +169,7 @@ export async function observeQualification({
       hosts,
       selection,
       receipt,
+      expectedVersion,
       read,
       now: now(),
       readRelease,
@@ -266,15 +278,10 @@ async function main(mode) {
     if (ctx.eventName === "workflow_dispatch") {
       assert.equal(process.env.GITHUB_REF, "refs/heads/main");
       assert.equal(ctx.snapshot.commit, ctx.sha);
-      const metadata = JSON.parse(
-        readGit(
-          process.cwd(),
-          "--no-replace-objects",
-          "show",
-          `${ctx.snapshot.commit}:package.json`,
-        ),
+      requireResults(
+        JSON.parse(process.env.NEEDS_JSON),
+        checkoutReleaseVersion(ctx),
       );
-      requireResults(JSON.parse(process.env.NEEDS_JSON), metadata.version);
       publishCiResult(
         { mode: "FULL" },
         "FULL: explicit main qualification and all mandatory predecessor graphs succeeded. This record cannot seed PR-result reuse.",
@@ -283,14 +290,6 @@ async function main(mode) {
     }
     const matrix = JSON.parse(process.env.CI_MATRIX);
     matrixLanes(matrix);
-    const metadata = JSON.parse(
-      readGit(
-        process.cwd(),
-        "--no-replace-objects",
-        "show",
-        `${ctx.snapshot.commit}:package.json`,
-      ),
-    );
     const read = reader("record", {
       platforms: matrix.os.length,
       runtimes: matrix.node.length,
@@ -298,7 +297,7 @@ async function main(mode) {
     const receipt = await createReceipt({
       ctx,
       matrix,
-      version: metadata.version,
+      version: checkoutReleaseVersion(ctx),
       readRaw: readRawProof,
       needs: JSON.parse(process.env.NEEDS_JSON),
       read,
@@ -326,7 +325,11 @@ async function main(mode) {
       platforms: nodeSupport.platforms.length,
       runtimes: nodeSupport.testedLtsMajors.length + 2,
     };
-    await observeQualification({ ctx, read: reader("observe", dimensions) });
+    await observeQualification({
+      ctx,
+      read: reader("observe", dimensions),
+      expectedVersion: checkoutReleaseVersion(ctx),
+    });
     return;
   }
   throw new Error("Expected lane, record or observe");

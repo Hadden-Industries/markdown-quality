@@ -3,55 +3,46 @@
 import { repository } from "./release-identity.js";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createRepositoryReader } from "./github-evidence.js";
 import { downloadEvidence } from "./download-evidence.js";
 import { originalExecution } from "./github-job-execution.js";
-import {
-  acknowledgedArtifactReader,
-  usesNativeUploadBinding,
-} from "./artifact-upload-binding.js";
-import { readFileSync } from "node:fs";
+import { acknowledgedArtifactReader } from "./artifact-upload-binding.js";
+import { releaseBytes } from "./release-bytes.js";
+import { verifyReleaseManifestMembership } from "./release-coordinates.js";
 import { join } from "node:path";
 import { verifyReleaseQualificationJobs } from "./release-qualification.js";
-const read = createRepositoryReader({
-  repository,
-  token: process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN,
-});
-const runId = Number(process.argv[2]);
-assert.ok(Number.isSafeInteger(runId) && runId > 0);
-const run = await read(`/actions/runs/${runId}`);
-assert.equal(run.repository.full_name, repository);
-assert.equal(run.head_repository.id, run.repository.id);
-assert.equal(run.path, ".github/workflows/release-qualification.yml");
-assert.equal(run.event, "workflow_dispatch");
-assert.equal(run.head_branch, "main");
-assert.ok(run.run_attempt <= 8);
-// Within the active qualification run the consumers download the known ID
-// directly; cross-run release effects require a completed successful source.
-assert.equal(run.status, "completed");
-assert.equal(run.conclusion, "success");
-const jobs = await read(
-  `/actions/runs/${runId}/jobs?filter=latest&per_page=100`,
-);
-assert.equal(jobs.total_count, jobs.jobs.length);
-const producer = jobs.jobs.filter((job) =>
-  [
-    "product / Reference producer",
-    "fresh / product / Reference producer",
-  ].includes(job.name),
-);
-// A reused run uploads unchanged archives from its successful trusted resolver.
-if (producer.length === 0)
-  producer.push(...jobs.jobs.filter((job) => job.name === "resolve"));
-assert.equal(producer.length, 1);
-const execution = await originalExecution(producer[0], run, read);
-const name = new RegExp(
-  `^qualified-producer-${execution.runAttempt}(?:-recovery-[23])?\\.zip$`,
-  "u",
-);
-let artifact;
-if (await usesNativeUploadBinding(run, read)) {
-  artifact = await acknowledgedArtifactReader(
+export async function acquireCandidateArchive(runId, destination, read) {
+  assert.ok(Number.isSafeInteger(runId) && runId > 0);
+  const run = await read(`/actions/runs/${runId}`);
+  assert.equal(run.id, runId);
+  assert.equal(run.repository.full_name, repository);
+  assert.equal(run.head_repository.id, run.repository.id);
+  assert.equal(run.path, ".github/workflows/release-qualification.yml");
+  assert.equal(run.event, "workflow_dispatch");
+  assert.equal(run.head_branch, "main");
+  assert.ok(run.run_attempt <= 8);
+  // Within the active qualification run the consumers download the known ID
+  // directly; cross-run release effects require a completed successful source.
+  assert.equal(run.status, "completed");
+  assert.equal(run.conclusion, "success");
+  const jobs = await read(
+    `/actions/runs/${runId}/jobs?filter=latest&per_page=100`,
+  );
+  assert.equal(jobs.total_count, jobs.jobs.length);
+  const producer = jobs.jobs.filter(
+    ({ name }) => name === "fresh / product / Reference producer",
+  );
+  // A reused run uploads unchanged archives from its successful trusted resolver.
+  if (producer.length === 0)
+    producer.push(...jobs.jobs.filter((job) => job.name === "resolve"));
+  assert.equal(producer.length, 1);
+  const execution = await originalExecution(producer[0], run, read);
+  const name = new RegExp(
+    `^qualified-producer-${execution.runAttempt}(?:-recovery-[23])?\\.zip$`,
+    "u",
+  );
+  const artifact = await acknowledgedArtifactReader(
     read,
     run,
   )({
@@ -63,26 +54,34 @@ if (await usesNativeUploadBinding(run, read)) {
         ? ".github/workflows/release-qualification.yml"
         : ".github/workflows/qualification.yml",
   });
-} else {
-  const inventory = await read(`/actions/runs/${runId}/artifacts?per_page=100`);
-  assert.equal(inventory.total_count, inventory.artifacts.length);
-  const selected = inventory.artifacts.filter((a) => name.test(a.name));
-  assert.equal(selected.length, 1, "Missing or conflicting original archive");
-  [artifact] = selected;
+  await downloadEvidence({
+    id: artifact.id,
+    expectedArtifact: artifact,
+    destination,
+    read,
+    runId,
+    repositoryId: run.repository.id,
+    headSha: run.head_sha,
+  });
+  const release = JSON.parse(
+    releaseBytes(join(destination, "release-manifest.json"), 1_048_576),
+  );
+  assert.equal(
+    verifyReleaseManifestMembership(release, release.version).kind,
+    "core-only",
+  );
+  verifyReleaseQualificationJobs(run, jobs, release);
+  return release;
 }
-await downloadEvidence({
-  id: artifact.id,
-  expectedArtifact: artifact,
-  destination: resolve(process.argv[3]),
-  read,
-  runId,
-  repositoryId: run.repository.id,
-  headSha: run.head_sha,
-});
-verifyReleaseQualificationJobs(
-  run,
-  jobs,
-  JSON.parse(
-    readFileSync(join(resolve(process.argv[3]), "release-manifest.json")),
-  ),
-);
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const read = createRepositoryReader({
+    repository,
+    token: process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN,
+  });
+  await acquireCandidateArchive(
+    Number(process.argv[2]),
+    resolve(process.argv[3]),
+    read,
+  );
+}

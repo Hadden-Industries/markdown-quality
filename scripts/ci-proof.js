@@ -12,10 +12,7 @@ import {
   originalExecution,
   readCompletedAttemptInventories,
 } from "./github-job-execution.js";
-import {
-  acknowledgedArtifactReader,
-  usesNativeUploadBinding,
-} from "./artifact-upload-binding.js";
+import { acknowledgedArtifactReader } from "./artifact-upload-binding.js";
 import { artifactLimits } from "./artifact-policy.js";
 import { assertHostedPlatform } from "./ci-host.js";
 import { budgets } from "./qualification-budgets.js";
@@ -320,6 +317,11 @@ async function readOriginalRelease(records, ctx, read) {
     const manifest = JSON.parse(manifestBytes);
     const release = consumerReleaseIdentity(manifest, hash(manifestBytes));
     assert.equal(
+      releaseContract(release.version).kind,
+      "core-only",
+      "Current proof requires a core-only archive",
+    );
+    assert.equal(
       release.source,
       ctx.sha,
       "Original archive manifest identifies different source",
@@ -337,7 +339,6 @@ async function readOriginalRelease(records, ctx, read) {
         archive,
       );
     }
-    if (!release.engine) return { release };
     const consumer = join(scratch, "consumer");
     await unpack(input.consumerTransport, consumer);
     const { receipt } = readFrozenCoreInputs(archives, consumer);
@@ -432,7 +433,7 @@ function lanes(records, ctx, matrix, { release, lockSha256 }) {
       ...lane,
       release,
       lockSha256,
-      requireInstalled: Boolean(release.engine),
+      requireInstalled: true,
     });
     if (lane.node === nodeSupport.reference)
       assert.equal(
@@ -441,24 +442,22 @@ function lanes(records, ctx, matrix, { release, lockSha256 }) {
         "Corpus interpreter differs from the recorded lane interpreter",
       );
     verifyTransport(record.transport, ctx);
-    if (release.engine) {
-      assert.match(lockSha256, /^[a-f0-9]{64}$/u);
-      verifyTransport(record.consumerTransport, ctx);
-      verifyTransport(record.installedTransport, ctx);
-      equal(
-        record.consumerTransport,
-        records[0].consumerTransport,
-        "Lanes did not consume the single frozen consumer lock artifact",
-      );
-      assert.equal(
-        record.consumerTransport.workflow_run.head_sha,
-        record.transport.workflow_run.head_sha,
-      );
-      assert.equal(
-        record.installedTransport.workflow_run.head_sha,
-        record.transport.workflow_run.head_sha,
-      );
-    }
+    assert.match(lockSha256, /^[a-f0-9]{64}$/u);
+    verifyTransport(record.consumerTransport, ctx);
+    verifyTransport(record.installedTransport, ctx);
+    equal(
+      record.consumerTransport,
+      records[0].consumerTransport,
+      "Lanes did not consume the single frozen consumer lock artifact",
+    );
+    assert.equal(
+      record.consumerTransport.workflow_run.head_sha,
+      record.transport.workflow_run.head_sha,
+    );
+    assert.equal(
+      record.installedTransport.workflow_run.head_sha,
+      record.transport.workflow_run.head_sha,
+    );
     if (records[0]) {
       equal(
         record.transport,
@@ -564,6 +563,11 @@ export async function createReceipt({
   }
   const original = await readRelease(observations, ctx, provider);
   const version = original.release.version;
+  assert.equal(
+    releaseContract(version).kind,
+    "core-only",
+    "Current receipt requires a core-only archive",
+  );
   if (sourceVersion !== undefined)
     assert.equal(
       version,
@@ -602,14 +606,13 @@ export async function createReceipt({
       provider,
     );
   }
-  if (original.release.engine)
-    await verifyOriginalTransports(
-      executed,
-      executions,
-      run,
-      provider,
-      acknowledged,
-    );
+  await verifyOriginalTransports(
+    executed,
+    executions,
+    run,
+    provider,
+    acknowledged,
+  );
   return {
     schemaVersion: 2,
     mode: "FULL",
@@ -672,77 +675,35 @@ export async function selectProof({ ctx, read, now = Date.now() }) {
   assert.equal(run.status, "completed");
   assert.equal(run.conclusion, "success");
   assert.equal(run.head_sha, pr.head.sha);
-  if (
-    await usesNativeUploadBinding(run, read, {
-      evaluatedWorkflow: ctx.snapshot.workflow,
-    })
-  ) {
-    const current = await read(
-      `/actions/runs/${run.id}/jobs?filter=latest&per_page=100`,
-    );
-    assert.equal(current.total_count, current.jobs.length);
-    const matches = current.jobs.filter(({ name }) => name === acceptance);
-    assert.equal(
-      matches.length,
-      1,
-      "Missing or ambiguous compact-proof producer",
-    );
-    const [job] = matches;
-    assert.equal(job.run_attempt, run.run_attempt);
-    assert.equal(job.status, "completed");
-    assert.equal(job.conclusion, "success");
-    const execution = await originalExecution(job, run, read);
-    const name = new RegExp(
-      `^ci-proof-${run.id}-${execution.runAttempt}(?:-recovery-[23])?\\.json$`,
-      "u",
-    );
-    const artifact = await acknowledgedArtifactReader(read, run, {
-      now: () => now,
-    })({
-      execution,
-      role: "ci-proof",
-      workflow,
-      name,
-      maximum: artifactLimits.proofBytes,
-    });
-    return { pr, run, artifact, proofAttempt: execution.runAttempt };
-  }
-  const artifacts = await read(
-    `/actions/runs/${run.id}/artifacts?per_page=100`,
+  const current = await read(
+    `/actions/runs/${run.id}/jobs?filter=latest&per_page=100`,
   );
-  assert.equal(artifacts.total_count, artifacts.artifacts.length);
-  assert.ok(artifacts.total_count < 100);
-  const matches = artifacts.artifacts.filter((item) =>
-    new RegExp(
-      `^ci-proof-${run.id}-${run.run_attempt}(?:-recovery-[23])?\\.json$`,
-      "u",
-    ).test(item.name),
-  );
-  assert.ok(
-    matches.length > 0 && matches.length <= 3,
-    "Missing or ambiguous compact full proof",
-  );
+  assert.equal(current.total_count, current.jobs.length);
+  const matches = current.jobs.filter(({ name }) => name === acceptance);
   assert.equal(
-    new Set(matches.map((item) => item.digest)).size,
+    matches.length,
     1,
-    "Conflicting compact full proofs",
+    "Missing or ambiguous compact-proof producer",
   );
-  const artifact = matches.sort((a, b) => a.id - b.id)[0];
-  assert.equal(artifact.expired, false);
-  assert.match(artifact.digest, /^sha256:[a-f0-9]{64}$/u);
-  const created = Date.parse(artifact.created_at),
-    expires = Date.parse(artifact.expires_at);
-  assert.ok(
-    Number.isFinite(created) &&
-      created >= Date.parse(run.run_started_at) &&
-      created <= Date.parse(run.updated_at),
+  const [job] = matches;
+  assert.equal(job.run_attempt, run.run_attempt);
+  assert.equal(job.status, "completed");
+  assert.equal(job.conclusion, "success");
+  const execution = await originalExecution(job, run, read);
+  const name = new RegExp(
+    `^ci-proof-${run.id}-${execution.runAttempt}(?:-recovery-[23])?\\.json$`,
+    "u",
   );
-  assert.ok(Number.isFinite(expires) && expires > now);
-  assert.equal(artifact.workflow_run.id, run.id);
-  assert.equal(artifact.workflow_run.repository_id, ctx.repositoryId);
-  assert.equal(artifact.workflow_run.head_repository_id, ctx.repositoryId);
-  assert.equal(artifact.workflow_run.head_sha, pr.head.sha);
-  return { pr, run, artifact };
+  const artifact = await acknowledgedArtifactReader(read, run, {
+    now: () => now,
+  })({
+    execution,
+    role: "ci-proof",
+    workflow,
+    name,
+    maximum: artifactLimits.proofBytes,
+  });
+  return { pr, run, artifact, proofAttempt: execution.runAttempt };
 }
 export async function verifyProof({
   ctx,
@@ -750,29 +711,23 @@ export async function verifyProof({
   hosts,
   selection,
   receipt,
+  expectedVersion,
   read,
   now = Date.now(),
   readRelease = readOriginalRelease,
 }) {
   context(ctx);
-  const selected = await selectProof({ ctx, read, now });
+  const readAttempt = readCompletedAttemptInventories(read);
+  const selected = await selectProof({ ctx, read: readAttempt, now });
   equal(selected, selection, "Provider selection changed during admission");
   const { run, pr } = selected;
   assert.equal(receipt.schemaVersion, 2);
   assert.equal(receipt.mode, "FULL");
-  const proofAttempt = selected.proofAttempt ?? run.run_attempt;
-  if (selected.proofAttempt === undefined)
-    assert.ok(
-      Date.parse(receipt.recordedAt) >= Date.parse(run.run_started_at) &&
-        Date.parse(receipt.recordedAt) <=
-          Date.parse(selection.artifact.created_at),
-      "Historical receipt timestamp is outside its producing run",
-    );
-  else
-    assert.ok(
-      Number.isFinite(Date.parse(receipt.recordedAt)),
-      "Invalid receipt diagnostic timestamp",
-    );
+  const { proofAttempt } = selected;
+  assert.ok(
+    Number.isFinite(Date.parse(receipt.recordedAt)),
+    "Invalid receipt diagnostic timestamp",
+  );
   for (const [key, value] of Object.entries({
     repository,
     repositoryId: ctx.repositoryId,
@@ -803,11 +758,12 @@ export async function verifyProof({
   };
   const original = await readRelease(receipt.lanes, proofContext, read);
   const version = original.release.version;
-  if (releaseContract(version).kind === "core-only")
-    assert.ok(
-      selected.proofAttempt,
-      "Core-only proof requires the native upload acknowledgement",
-    );
+  assert.equal(
+    releaseContract(version).kind,
+    "core-only",
+    "Current proof requires a core-only archive",
+  );
+  if (expectedVersion !== undefined) assert.equal(version, expectedVersion);
   const expected = jobNames(matrix, version);
   const skipped = skippedJobs(version);
   equal(
@@ -824,7 +780,6 @@ export async function verifyProof({
   );
   // Completed attempt inventories are shared by all jobs in this admission.
   // Mutable run and artifact observations below still use fresh native reads.
-  const readAttempt = readCompletedAttemptInventories(read);
   assert.ok(Array.isArray(receipt.executions));
   equal(
     receipt.executions.map((value) => value.job.name).sort(),
@@ -846,24 +801,13 @@ export async function verifyProof({
       readAttempt,
     );
   }
-  if (original.release.engine) {
-    await verifyOriginalTransports(
-      records,
-      receipt.executions,
-      run,
-      readAttempt,
-      acknowledgedArtifactReader(readAttempt, run, { now: () => now }),
-    );
-  } else {
-    const transport = records[0].transport;
-    const retained = await read(`/actions/artifacts/${transport.id}`);
-    assert.equal(retained.expired, false);
-    equal(
-      Object.fromEntries(artifactFields.map((key) => [key, retained[key]])),
-      transport,
-      "Frozen producer artifact changed",
-    );
-  }
+  await verifyOriginalTransports(
+    records,
+    receipt.executions,
+    run,
+    readAttempt,
+    acknowledgedArtifactReader(readAttempt, run, { now: () => now }),
+  );
   assert.equal(hosts.length, matrix.os.length);
   for (const lane of matrix.os) {
     const matches = hosts.filter((host) => host.lane === lane);

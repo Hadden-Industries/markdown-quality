@@ -9,35 +9,6 @@ import { artifactLimits } from "../scripts/artifact-policy.js";
 import { repositoryPython } from "../scripts/python-target.js";
 import { consumer } from "./helpers.js";
 
-export function fixtureBlob(path, data) {
-  const bytes = Buffer.from(data);
-  return {
-    path,
-    type: "file",
-    encoding: "base64",
-    size: bytes.length,
-    sha: createHash("sha1")
-      .update("blob " + bytes.length + "\0")
-      .update(bytes)
-      .digest("hex"),
-    content: bytes.toString("base64"),
-  };
-}
-
-export function historicalUploadBlob(path, version) {
-  const clean = path.split("?")[0].replace(/^\/contents\//u, "");
-  const data =
-    clean === "package.json"
-      ? JSON.stringify({ version })
-      : readFileSync(
-          new URL(
-            "./fixtures/native-artifact-history/" + clean.split("/").at(-1),
-            import.meta.url,
-          ),
-        );
-  return fixtureBlob(clean, data);
-}
-
 export function acknowledgement({ run, job, id, digest, role, workflow }) {
   const checkId = Number(job.check_run_url.split("/").at(-1));
   return {

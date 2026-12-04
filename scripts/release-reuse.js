@@ -18,10 +18,7 @@ import {
   readRawProofOriginal,
   publishCiResult,
 } from "./ci-command.js";
-import {
-  readCompletedAttemptInventories,
-  selectQualificationArtifact,
-} from "./github-job-execution.js";
+import { readCompletedAttemptInventories } from "./github-job-execution.js";
 import { acknowledgedArtifactReader } from "./artifact-upload-binding.js";
 import { selectProof, verifyProof, repository } from "./ci-proof.js";
 import {
@@ -37,8 +34,6 @@ import { verifyPromotion } from "./release-qualification.js";
 import { verifyReleaseManifestMembership } from "./release-coordinates.js";
 
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
-
-export { selectQualificationArtifact };
 
 export function createReleaseReuseReader(token, { matrix, ...options } = {}) {
   const request = matrix
@@ -74,41 +69,29 @@ export function promoteManifest({
   assert.deepEqual(original.qualificationMatrix, receipt.matrix);
   assert.equal(original.sbom.filename, "source-sbom.cdx.json");
   const contract = verifyReleaseManifestMembership(original, original.version);
-  for (const archive of original.archives) {
-    assert.match(
-      archive.package,
-      /^@hadden-industries\/markdown-quality(?:-win32-x64|-linux-x64)?$/u,
-    );
-    assert.equal(archive.version, original.version);
-    assert.equal(
-      archive.filename,
-      `${archive.package.slice(1).replace("/", "-")}-${original.version}.tgz`,
-    );
-  }
+  assert.equal(
+    contract.kind,
+    "core-only",
+    "Current release reuse requires a core-only archive",
+  );
+  const [core] = original.archives;
+  assert.equal(
+    core.filename,
+    `${core.package.slice(1).replace("/", "-")}-${original.version}.tgz`,
+  );
   for (const lane of receipt.lanes) {
     assert.equal(lane.consumer.manifestSha256, hash(manifestBytes));
     assert.equal(lane.consumer.version, original.version);
-    assert.deepEqual(
-      lane.consumer.archives.map(({ package: name }) => name),
-      Object.values(contract.members),
+    assert.deepEqual(lane.consumer.archives, [
+      { package: core.package, sha256: core.sha256 },
+    ]);
+    // The independently retained observation supplies the matching SRI.
+    const observed = lane.consumer.records.filter(
+      (item) => item.package === core.package,
     );
-    for (const archive of original.archives) {
-      const matches = lane.consumer.archives.filter(
-        (item) => item.package === archive.package,
-      );
-      assert.equal(matches.length, 1);
-      assert.equal(matches[0].sha256, archive.sha256);
-      if (contract.kind === "core-only") {
-        // The archive summary binds SHA-256. Its independently retained
-        // published-archive observation supplies the matching SRI.
-        const observed = lane.consumer.records.filter(
-          (item) => item.package === archive.package,
-        );
-        assert.equal(observed.length, 1);
-        assert.equal(observed[0].sha256, archive.sha256);
-        assert.equal(observed[0].integrity, archive.integrity);
-      }
-    }
+    assert.equal(observed.length, 1);
+    assert.equal(observed[0].sha256, core.sha256);
+    assert.equal(observed[0].integrity, core.integrity);
   }
   const promoted = {
     ...original,
@@ -121,7 +104,7 @@ export function promoteManifest({
       buildManifestSha256: hash(manifestBytes),
       proofSha256: hash(proofBytes),
       run: selection.run.id,
-      attempt: selection.proofAttempt ?? selection.run.run_attempt,
+      attempt: selection.proofAttempt,
       pullRequest: selection.pr.number,
     },
   };
@@ -234,22 +217,11 @@ export async function reuseQualification({
       hosts,
       selection,
       receipt,
+      expectedVersion: environment.RELEASE_VERSION,
       read,
       now: now(),
       readRelease,
     });
-    const nativeBinding = selection.proofAttempt !== undefined;
-    let legacyInventory;
-    if (!nativeBinding) {
-      legacyInventory = await read(
-        `/actions/runs/${selection.run.id}/artifacts?per_page=100`,
-      );
-      assert.equal(
-        legacyInventory.total_count,
-        legacyInventory.artifacts.length,
-      );
-      assert.ok(legacyInventory.total_count < 100);
-    }
     const transfer = async (artifact, path) =>
       download({
         id: artifact.id,
@@ -265,25 +237,6 @@ export async function reuseQualification({
     });
     const archives = join(scratch, "archives");
     const transport = receipt.lanes[0].transport;
-    if (nativeBinding) {
-      const producing = receipt.executions.find(
-        ({ job }) => job.name === "Product / Reference producer",
-      );
-      assert.ok(producing, "Missing the original reference producer");
-      const artifact = await acknowledged({
-        execution: producing,
-        role: "qualified-producer",
-        name: transport.name,
-        workflow: ".github/workflows/qualification.yml",
-      });
-      assert.deepEqual(
-        Object.fromEntries(
-          Object.keys(transport).map((field) => [field, artifact[field]]),
-        ),
-        transport,
-        "Reference archive transport differs from its native acknowledgement",
-      );
-    }
     await transfer(transport, archives);
     const manifestBytes = readFileSync(join(archives, "release-manifest.json"));
     const promoted = promoteManifest({
@@ -321,21 +274,15 @@ export async function reuseQualification({
     const distributionName = `release-distribution-${distribution.runAttempt}`;
     artifacts.push([distributionName, distribution]);
     for (const [name, producer] of artifacts) {
-      const artifact = nativeBinding
-        ? await acknowledged({
-            execution: producer,
-            name,
-            role: producer === distribution ? "release-distribution" : name,
-            workflow:
-              producer === distribution
-                ? ".github/workflows/ci.yml"
-                : ".github/workflows/qualification.yml",
-          })
-        : selectQualificationArtifact(
-            legacyInventory.artifacts,
-            name,
-            producer,
-          );
+      const artifact = await acknowledged({
+        execution: producer,
+        name,
+        role: producer === distribution ? "release-distribution" : name,
+        workflow:
+          producer === distribution
+            ? ".github/workflows/ci.yml"
+            : ".github/workflows/qualification.yml",
+      });
       await transfer(artifact, join(scratch, "evidence", name));
     }
     retainPromotedManifest(archives, promoted, manifestBytes, proofBytes);
@@ -365,7 +312,7 @@ export async function reuseQualification({
       reused: "true",
       source: promoted.source.head,
       originalRun: selection.run.id,
-      originalAttempt: selection.proofAttempt ?? selection.run.run_attempt,
+      originalAttempt: selection.proofAttempt,
       distribution: `release-distribution-${distribution.runAttempt}`,
     };
   } catch (error) {

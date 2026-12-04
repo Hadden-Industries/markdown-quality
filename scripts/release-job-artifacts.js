@@ -7,14 +7,10 @@ import { readFileSync } from "node:fs";
 import {
   originalExecution,
   readCompletedAttemptInventories,
-  selectQualificationArtifact,
 } from "./github-job-execution.js";
 import { downloadEvidence } from "./download-evidence.js";
 import { artifactLimits } from "./artifact-policy.js";
-import {
-  acknowledgedArtifactReader,
-  usesNativeUploadBinding,
-} from "./artifact-upload-binding.js";
+import { acknowledgedArtifactReader } from "./artifact-upload-binding.js";
 import { createReleaseCollectionReader } from "./github-evidence.js";
 import { repository } from "./release-identity.js";
 import { readProvider, requireManualControl } from "./release-continuation.js";
@@ -22,8 +18,6 @@ import {
   registryWorkflow,
   releaseQualificationWorkflow,
 } from "./release-qualification.js";
-
-const recipientStep = "Retain recipient security inputs for this execution";
 
 /** Dimension an archival reader from the authenticated registry job matrix. */
 export function registryArtifactDimensions(inventory) {
@@ -90,7 +84,6 @@ export function producedArtifacts(
       ? jobs
       : read(path, options),
   );
-  let nativeBinding;
   const acknowledged = acknowledgedArtifactReader(
     (path, options) =>
       path.startsWith(base + "/attempts/")
@@ -102,7 +95,7 @@ export function producedArtifacts(
     jobName,
     stem,
     destination,
-    { recipient = false, fixedName = false, producerWorkflow = run.path } = {},
+    { fixedName = false, producerWorkflow = run.path, onOriginalJob } = {},
   ) => {
     const matches = jobs.jobs.filter((job) => job.name === jobName);
     assert.equal(
@@ -118,58 +111,16 @@ export function producedArtifacts(
       "Latest release artifact producer did not succeed",
     );
     const original = await originalExecution(job, run, history);
-    const originalJob = (await history(jobPath(original.runAttempt))).jobs.find(
-      (entry) => entry.name === jobName,
-    );
-    nativeBinding ??= await usesNativeUploadBinding(run, read);
-    let name = fixedName ? stem : `${stem}-${original.runAttempt}`;
-    if (recipient && !nativeBinding && !fixedName) {
-      const steps = originalJob.steps.filter(
-        (step) => step.name === recipientStep,
-      );
-      if (steps.length) {
-        assert.equal(steps.length, 1);
-        assert.equal(steps[0].status, "completed");
-        assert.equal(steps[0].conclusion, "success");
-      } else {
-        // Historical registry workflows used two unnamed pinned uploads
-        // (qualification report, then the reference lane's recipient inputs).
-        const uploads = originalJob.steps.filter((step) =>
-          step.name.startsWith("Run actions/upload-artifact@"),
-        );
-        assert.equal(
-          uploads.length,
-          2,
-          "Unrecognized original recipient upload",
-        );
-        assert.ok(
-          uploads.every(
-            (step) =>
-              step.status === "completed" && step.conclusion === "success",
-          ),
-        );
-        name = stem;
-      }
-    }
-    let artifact;
-    if (nativeBinding) {
-      artifact = await acknowledged({
-        execution: original,
-        role: stem,
-        workflow: producerWorkflow,
-        name,
-      });
-    } else {
-      const listed = await read(
-        `${base}/artifacts?name=${encodeURIComponent(name)}&per_page=100`,
-      );
-      assert.equal(
-        listed.total_count,
-        1,
-        "Missing or ambiguous original release artifact",
-      );
-      artifact = selectQualificationArtifact(listed.artifacts, name, original);
-    }
+    let originalJob;
+    const artifact = await acknowledged({
+      execution: original,
+      role: stem,
+      workflow: producerWorkflow,
+      name: fixedName ? stem : `${stem}-${original.runAttempt}`,
+      onOriginalJob: (job) => {
+        originalJob = job;
+      },
+    });
     await download({
       id: artifact.id,
       expectedArtifact: artifact,
@@ -180,6 +131,7 @@ export function producedArtifacts(
       headRepositoryId: run.head_repository.id,
       headSha: run.head_sha,
     });
+    onOriginalJob?.(originalJob);
     return destination;
   };
 }
@@ -209,7 +161,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       `registry (${os}, ${release.runtimePolicy.reference})`,
       name,
       join("recipient-security", name),
-      { recipient: true },
     );
   }
 }

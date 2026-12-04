@@ -121,19 +121,3 @@ export async function originalExecution(job, run, read) {
   if (producer) return producer;
   throw new Error("No authenticated original job execution");
 }
-
-/** Bind a retained artifact to its original successful job, including partial reruns. */
-export function selectQualificationArtifact(inventory, name, execution) {
-  const matches = inventory.filter((artifact) => artifact.name === name);
-  assert.equal(matches.length, 1, `Missing or ambiguous retained ${name}`);
-  const artifact = matches[0];
-  assert.equal(artifact.expired, false);
-  assert.match(artifact.digest, /^sha256:[a-f0-9]{64}$/u);
-  const created = Date.parse(artifact.created_at);
-  assert.ok(
-    created >= Date.parse(execution.job.started_at) &&
-      created <= Date.parse(execution.job.completed_at),
-    `Retained ${name} differs from the original producing execution`,
-  );
-  return artifact;
-}

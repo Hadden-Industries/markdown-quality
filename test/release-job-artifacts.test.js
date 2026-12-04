@@ -3,26 +3,29 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { acquireCandidateArchive } from "../scripts/download-release-archive.js";
+import { releaseQualificationJobNames } from "../scripts/release-qualification.js";
+import { nodeSupport } from "../scripts/node-matrix.js";
+import { windowsRunner } from "../scripts/runner-policy.js";
+import { fixtureJobLabels, nodeMatrixFixture } from "./node-matrix-fixture.js";
 import {
   producedArtifacts,
   registryArtifactDimensions,
 } from "../scripts/release-job-artifacts.js";
-import { usesNativeUploadBinding } from "../scripts/artifact-upload-binding.js";
 import {
   createQualificationEvidenceReader,
+  createRepositoryReader,
   qualificationRequestLimit,
 } from "../scripts/github-evidence.js";
 import { consumer } from "./helpers.js";
 import {
   acknowledgement,
-  fixtureBlob,
-  historicalUploadBlob,
   nativeCheck,
   qualificationArtifactProvider,
   qualificationZip,
 } from "./native-upload-fixture.js";
 
-function fixture({ modern = false } = {}) {
+function fixture() {
   const repo = { id: 77, full_name: "Hadden-Industries/markdown-quality" };
   const run = {
     id: 123,
@@ -70,7 +73,6 @@ function fixture({ modern = false } = {}) {
     ["public-release-inputs-1", 100],
     ["recipient-windows-2", 101],
     ["public-release-security-2", 102],
-    ["recipient-windows", 103],
   ]);
   const acquired = [],
     lookups = [];
@@ -86,11 +88,7 @@ function fixture({ modern = false } = {}) {
     lookups.push(path);
     if (path === "/actions/runs/123/attempts/1/jobs?per_page=100")
       return earlier;
-    if (path.startsWith("/contents/"))
-      return modern
-        ? fixtureBlob(run.path, "modern checked-in workflow bytes")
-        : historicalUploadBlob(path, "3.0.4");
-    if (modern && path.startsWith("/check-runs/")) {
+    if (path.startsWith("/check-runs/")) {
       const match = /check-runs\/(\d+)(\/annotations)?/u.exec(path);
       const slot = completed.findIndex((job) =>
         job.check_run_url.endsWith("/" + match[1]),
@@ -114,7 +112,7 @@ function fixture({ modern = false } = {}) {
         }),
       ];
     }
-    if (modern && path.startsWith("/actions/artifacts/")) {
+    if (path.startsWith("/actions/artifacts/")) {
       const id = Number(path.split("/").at(-1));
       if (fault.denial)
         throw Object.assign(new Error("Forbidden native artifact"), {
@@ -140,25 +138,7 @@ function fixture({ modern = false } = {}) {
         },
       };
     }
-    const name = new URL(path, "https://api.github.com").searchParams.get(
-      "name",
-    );
-    if (!assets.has(name)) return { total_count: 0, artifacts: [] };
-    return {
-      total_count: 1,
-      artifacts: [
-        {
-          name,
-          id: assets.get(name),
-          expired: false,
-          digest: "sha256:" + "a".repeat(64),
-          created_at:
-            name === "public-release-inputs-1"
-              ? "2026-11-01T00:01:04Z"
-              : "2026-11-01T00:02:04Z",
-        },
-      ],
-    };
+    assert.fail("Unexpected historical artifact lookup: " + path);
   };
   const acquire = () =>
     producedArtifacts(
@@ -181,7 +161,14 @@ function fixture({ modern = false } = {}) {
 test("registry evidence selects the original immutable artifact for each latest successful job", async () => {
   const f = fixture(),
     acquire = f.acquire();
-  await acquire("admit", "public-release-inputs", "frozen");
+  let original;
+  await acquire("admit", "public-release-inputs", "frozen", {
+    onOriginalJob: (job) => {
+      original = job;
+    },
+  });
+  assert.equal(original.id, f.earlier.jobs[0].id);
+  assert.equal(original.run_attempt, 1);
   await acquire("registry (windows, 26)", "recipient-windows", "inputs", {
     recipient: true,
   });
@@ -198,7 +185,7 @@ test("registry evidence selects the original immutable artifact for each latest 
 });
 
 test("an absent modern recipient artifact cannot fall back to a stale legacy name", async () => {
-  const f = fixture({ modern: true });
+  const f = fixture();
   f.fault.noAck = true;
   await assert.rejects(
     f.acquire()("registry (windows, 26)", "recipient-windows", "unused", {
@@ -211,7 +198,7 @@ test("an absent modern recipient artifact cannot fall back to a stale legacy nam
 });
 
 test("the genuine late artifact remains bound to the copied job's original check", async () => {
-  const f = fixture({ modern: true });
+  const f = fixture();
   await f.acquire()("admit", "public-release-inputs", "frozen");
   assert.deepEqual(f.acquired[0].slice(0, 2), [100, "public-release-inputs-1"]);
   assert.ok(f.lookups.includes("/check-runs/710"));
@@ -226,7 +213,7 @@ test("native producers reject cross-job notices, wrong digests, expiry and ordin
     ["expired", true, /expired/u],
     ["denial", true, /Forbidden native artifact/u],
   ]) {
-    const f = fixture({ modern: true });
+    const f = fixture();
     f.fault[fault] = value;
     await assert.rejects(
       f.acquire()("admit", "public-release-inputs", "unused"),
@@ -257,27 +244,6 @@ test("a relabelled success cannot obscure an intervening failed execution", asyn
   await assert.rejects(
     acquire("admit", "public-release-inputs", "unused"),
     /superseded/u,
-  );
-});
-
-test("the original two successful legacy uploads keep their historic recipient name", async () => {
-  const f = fixture();
-  const steps = Array.from({ length: 2 }, () => ({
-    name: "Run actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
-    status: "completed",
-    conclusion: "success",
-  }));
-  f.latest.jobs[1].steps = steps;
-  await f.acquire()("registry (windows, 26)", "recipient-windows", "inputs", {
-    recipient: true,
-  });
-  assert.equal(f.acquired[0][0], 103);
-  steps.pop();
-  await assert.rejects(
-    f.acquire()("registry (windows, 26)", "recipient-windows", "inputs", {
-      recipient: true,
-    }),
-    /Unrecognized/u,
   );
 });
 
@@ -373,10 +339,6 @@ test("the archival acquisition opens all 26 artifacts of a fresh 2×4 matrix wit
         latest,
       );
     }
-    provider.source.set(
-      `/contents/${path}?ref=${run.head_sha}`,
-      fixtureBlob(path, "current workflow"),
-    );
     return { run, jobs: latest, original };
   };
   const registry = register(101, registryWorkflow, [
@@ -483,75 +445,130 @@ test("the archival acquisition opens all 26 artifacts of a fresh 2×4 matrix wit
   );
 
   const alreadyRead = provider.requests.length;
-  const immutable = `/contents/${registryWorkflow}?ref=${registry.run.head_sha}`;
+  const immutable = `/actions/runs/${registry.run.id}/attempts/1/jobs?per_page=100`;
   for (let i = alreadyRead; i < limit; i++) await read(immutable);
   await assert.rejects(read(immutable), { code: "LOOKUP_LIMIT_EXCEEDED" });
   assert.equal(provider.requests.length, limit);
 });
 
-test("only actual historical native workflow blobs can select the historical reader", async () => {
-  for (const [
+test("current candidate acquisition requires its reference producer acknowledgement", async (t) => {
+  const repository = {
+    id: 77,
+    full_name: "Hadden-Industries/markdown-quality",
+  };
+  const matrix = nodeMatrixFixture();
+  const version = "4.0.0";
+  const run = {
+    id: 91,
+    run_attempt: 1,
+    check_suite_id: 47,
+    path: ".github/workflows/release-qualification.yml",
+    repository,
+    head_repository: repository,
+    head_sha: "b".repeat(40),
+    head_branch: "main",
+    event: "workflow_dispatch",
+    status: "completed",
+    conclusion: "success",
+  };
+  const members = releaseQualificationJobNames(
+    matrix,
+    nodeSupport,
+    "fresh",
     version,
+  );
+  const jobs = members.map((name, offset) => ({
     name,
-    source = "a".repeat(40),
-    fixtureVersion = version,
-  ] of [
-    ["3.0.2", "ci", "39d80c30df1a19869f7cdb7fc0109eb3111d790b"],
-    [
-      "3.0.2",
-      "release-qualification",
-      "39d80c30df1a19869f7cdb7fc0109eb3111d790b",
+    id: 100 + offset,
+    run_id: run.id,
+    run_attempt: 1,
+    head_sha: run.head_sha,
+    runner_id: 200 + offset,
+    status: "completed",
+    conclusion: name === "fresh / native" ? "skipped" : "success",
+    started_at: "2026-12-03T11:00:00Z",
+    completed_at: "2026-12-03T11:15:00Z",
+    labels:
+      name === "wasm-verifiers / verifiers"
+        ? [windowsRunner()]
+        : fixtureJobLabels(name),
+    check_run_url:
+      "https://api.github.com/repos/" +
+      repository.full_name +
+      "/check-runs/" +
+      (300 + offset),
+  }));
+  const producer = jobs.find(
+    ({ name }) => name === "fresh / product / Reference producer",
+  );
+  const release = {
+    schemaVersion: 2,
+    version,
+    source: { head: run.head_sha, clean: true },
+    archives: [
+      { name: "core", package: "@hadden-industries/markdown-quality", version },
     ],
-    ["3.0.2", "release-registry", "39d80c30df1a19869f7cdb7fc0109eb3111d790b"],
-    [
-      "3.0.3",
-      "release-registry",
-      "59b866298df78995db91a72fcf98be131be447af",
-      "3.0.3-continuation",
-    ],
-    ["3.0.3", "ci"],
-    ["3.0.3", "release-registry"],
-    ["2.0.0", "release-registry"],
-    ["3.0.1", "release-qualification"],
-  ]) {
-    const path = ".github/workflows/" + name + ".yml";
-    const original = readFileSync(
-      new URL(
-        "./fixtures/native-artifact-history/" +
-          name +
-          "-" +
-          fixtureVersion +
-          ".yml",
-        import.meta.url,
-      ),
-    );
-    const run = { head_sha: source, path };
-    const reader = (candidate, version) => async (key) => {
-      if (key === "/contents/package.json?ref=" + source)
-        return fixtureBlob("package.json", JSON.stringify({ version }));
-      assert.equal(key, `/contents/${path}?ref=${source}`);
-      return fixtureBlob(path, candidate);
-    };
-    assert.equal(
-      await usesNativeUploadBinding(run, reader(original, version)),
-      false,
-    );
-    assert.equal(
-      await usesNativeUploadBinding(run, reader(original, version), {
-        evaluatedWorkflow: "1".repeat(40),
-      }),
-      true,
-    );
-    assert.equal(
-      await usesNativeUploadBinding(
-        run,
-        reader(Buffer.concat([original, Buffer.from("\n")]), version),
-      ),
-      true,
-    );
-    await assert.rejects(
-      usesNativeUploadBinding(run, reader(original, "4.0.0")),
-      /historical native workflow/u,
-    );
-  }
+    qualificationMatrix: matrix,
+    runtimePolicy: nodeSupport,
+  };
+  const bytes = qualificationZip(t, {
+    "release-manifest.json": JSON.stringify(release),
+  });
+  const provider = qualificationArtifactProvider();
+  provider.source.set("/actions/runs/91", run);
+  const inventory = { total_count: jobs.length, jobs };
+  provider.source.set(
+    "/actions/runs/91/jobs?filter=latest&per_page=100",
+    inventory,
+  );
+  provider.source.set(
+    "/actions/runs/91/attempts/1/jobs?per_page=100",
+    inventory,
+  );
+  const original = provider.add({
+    run,
+    job: producer,
+    role: "qualified-producer",
+    name: "qualified-producer-1.zip",
+    workflow: ".github/workflows/qualification.yml",
+    bytes,
+  });
+  const read = () =>
+    createRepositoryReader({
+      repository: repository.full_name,
+      token: "fixture-token",
+      fetchImpl: provider.fetchImpl,
+    });
+  const directory = consumer(t);
+  const admitted = join(directory, "admitted");
+  const rejected = join(directory, "rejected");
+  assert.deepEqual(
+    await acquireCandidateArchive(run.id, admitted, read()),
+    release,
+  );
+  assert.deepEqual(
+    JSON.parse(readFileSync(join(admitted, "release-manifest.json"))),
+    release,
+  );
+  provider.source.set("/actions/runs/91/artifacts?per_page=100", {
+    total_count: 1,
+    artifacts: [original],
+  });
+  provider.annotations.get(
+    Number(producer.check_run_url.split("/").at(-1)),
+  ).length = 0;
+  await assert.rejects(
+    acquireCandidateArchive(run.id, rejected, read()),
+    /Missing native upload acknowledgement/u,
+  );
+  assert.throws(() => readFileSync(join(rejected, "release-manifest.json")), {
+    code: "ENOENT",
+  });
+  assert.equal(
+    provider.requests.filter((key) => key.startsWith("redirect:")).length,
+    1,
+  );
+  assert.ok(
+    !provider.requests.includes("/actions/runs/91/artifacts?per_page=100"),
+  );
 });
