@@ -231,13 +231,17 @@ export function readReleaseOperation(
     operation.qualificationSha256 === rollbackRelease.qualificationSha256 &&
     ["restore", "continue"].includes(operation.operation)
   ) {
-    const unchanged = operation.scope.npm.filter(
-      (name) => operation.priors[name] === operation.targets[name],
-    );
-    assert.deepEqual(
-      (operation.noops ?? []).toSorted(),
-      unchanged.toSorted(),
-      "Rollback no-ops must match the approved unchanged npm labels",
+    // The pinned restore always changes the core. A continuation can carry
+    // unchanged companion declarations after their npm scope is complete.
+    const noops = operation.noops ?? [];
+    assert.ok(
+      new Set(noops).size === noops.length &&
+        noops.every(
+          (name) =>
+            name !== corePackage &&
+            operation.priors[name] === operation.targets[name],
+        ),
+      "Rollback no-ops must match the approved unchanged npm companions",
     );
     if (operation.githubNoop === true)
       assert.equal(

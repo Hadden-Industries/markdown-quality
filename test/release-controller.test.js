@@ -424,7 +424,8 @@ test("pinned rollback continuations and verification enforce their claimed no-op
   );
   f.tags["git/ref/tags/v3.0.4"] = rollbackRelease.tagSha;
   const core = releasePackages.at(-1);
-  const continueRollback = (noops) => {
+  const companions = releasePackages.slice(0, -1);
+  const continueRollback = (noops, changes) => {
     const raw = JSON.stringify({
       ...f.operation,
       operation: "continue",
@@ -435,6 +436,7 @@ test("pinned rollback continuations and verification enforce their claimed no-op
       originalJournalSha256: "b".repeat(64),
       originalDecisionSha256: "c".repeat(64),
       noops,
+      ...changes,
     });
     return readReleaseOperation(
       { ...f.env, OPERATION_JSON: raw, OPERATION_SHA: hash(raw) },
@@ -443,6 +445,31 @@ test("pinned rollback continuations and verification enforce their claimed no-op
   };
   assert.deepEqual(continueRollback([]).operation.scope.npm, [core]);
   assert.throws(() => continueRollback([core]), /Rollback no-ops must match/u);
+  const githubOnly = {
+    scope: { npm: [], github: true },
+    priors: f.operation.targets,
+    priorGithubLatest: 91,
+  };
+  assert.deepEqual(
+    continueRollback(companions, githubOnly).operation.noops,
+    companions,
+  );
+  assert.throws(
+    () => continueRollback([...companions, core], githubOnly),
+    /Rollback no-ops must match/u,
+  );
+  assert.throws(
+    () =>
+      continueRollback(companions, {
+        scope: { npm: [core, ...companions], github: false },
+        priors: {
+          ...f.operation.priors,
+          [core]: "4.0.0",
+          [companions[0]]: "3.0.3",
+        },
+      }),
+    /Rollback no-ops must match/u,
+  );
 
   const api = f.provider.api;
   f.provider.api = (path, deadline) =>
