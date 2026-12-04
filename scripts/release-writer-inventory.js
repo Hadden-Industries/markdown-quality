@@ -170,6 +170,7 @@ export function readScopedWriterRuns(
     gh,
     retainedRuns = [],
     retainedAttempts = () => [],
+    retainedNonWriterRuns = () => [],
     currentRetainedOnly = false,
     approvedControllers,
     command = native,
@@ -258,9 +259,21 @@ export function readScopedWriterRuns(
     try {
       run = read("/" + intent.consumedRun);
     } catch (error) {
-      // A signed checkpoint can still carry the previously observed non-writer.
       if (error.httpStatus !== 404) throw error;
-      continue;
+      const matching = retainedNonWriterRuns().filter(
+        ({ id }) => String(id) === intent.consumedRun,
+      );
+      assert.ok(
+        matching.length,
+        "Missing exact retained consumed reservation run",
+      );
+      run = matching[0];
+      for (const other of matching) {
+        sameWriterRun(run, other);
+        assert.equal(other.run_attempt, run.run_attempt);
+        assert.equal(other.status, run.status);
+        assert.equal(other.conclusion, run.conclusion);
+      }
     }
     assert.equal(String(run.id), intent.consumedRun);
     assert.equal(workflowIdentity(run), intent.workflow);

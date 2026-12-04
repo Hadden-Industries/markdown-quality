@@ -169,6 +169,8 @@ export async function readPublicationHistory(
       gh,
       retainedRuns,
       retainedAttempts,
+      retainedNonWriterRuns: () =>
+        originalCheckpoints().flatMap((record) => record.nonWriterRuns ?? []),
       approvedControllers,
       command,
       intents,

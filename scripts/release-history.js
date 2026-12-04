@@ -1,8 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Retain native writer observations and original target qualification under owner-signed history refs. */
 import { repository, rollbackRelease } from "./release-identity.js";
-import { releaseContract } from "./release-coordinates.js";
-import { bindStagingReconciliation } from "./release-staging-evidence.js";
+import {
+  releaseContract,
+  verifyRecordedReleaseChannel,
+  verifyReleaseManifestMembership,
+} from "./release-coordinates.js";
+import {
+  bindStagingReconciliation,
+  readStagingJournal,
+} from "./release-staging-evidence.js";
+import { validatePublicationOrigins } from "./publication-origins.js";
+import { verifyReleaseAcceptance } from "./release-acceptance.js";
 import assert from "node:assert/strict";
 import {
   decodeHistoryCheckpoint,
@@ -158,35 +167,186 @@ export function checkpointTargets(checkpoint) {
     : [checkpoint.targetQualification];
 }
 
-function verifyCurrentWriterFiles(entry) {
+function verifyWriterProducer(context, entry) {
+  for (const [name, expected] of Object.entries({
+    repository,
+    controller: entry.run.head_sha,
+    workflow: entry.run.path,
+    run: String(entry.run.id),
+    attempt: String(entry.attempt),
+    job: entry.job.name,
+  }))
+    assert.equal(
+      context[name],
+      expected,
+      "Journal identity differs from its original native producer",
+    );
+}
+
+function verifyCurrentWriterFiles(entry, version, reservedDecisions) {
   if (writerNeverRequested(entry.job)) return;
-  const names =
-    {
-      stage: [
-        "frozen-release/release-manifest.json",
-        "frozen-release/publication-origins.json",
-        "provider/release-review.json",
-        "staging-journal/core.jsonl",
-      ],
-      archive: ["effects.jsonl", "release-acceptance.json"],
-      npm: ["effects.jsonl", "operation.json"],
-      github: ["effects.jsonl", "operation.json"],
-    }[entry.job.name] ?? [];
-  for (const name of names)
+  const job = entry.job.name;
+  const decisionFile = {
+    stage: "provider/release-review.json",
+    archive: "release-acceptance.json",
+    npm: "operation.json",
+    github: "operation.json",
+  }[job];
+  if (!decisionFile) return;
+  const file = (name) => {
     assert.ok(
       entry.files[name],
       `Missing original current writer file: ${name}`,
     );
-  if (entry.job.name === "archive") {
-    const journal = retainedFileBytes(entry.files["effects.jsonl"]);
-    const first = JSON.parse(journal.toString("utf8").split("\n", 1)[0]);
-    assert.equal(first.schemaVersion, 2);
-    assert.equal(
-      hash(retainedFileBytes(entry.files["release-acceptance.json"])),
-      first.context.decisionSha256,
-      "Archive acceptance differs from the original writer journal",
+    return retainedFileBytes(entry.files[name]);
+  };
+  const approval = file(decisionFile);
+  const digest = hash(approval);
+
+  if (job === "stage") {
+    const manifestBytes = file("frozen-release/release-manifest.json");
+    const release = JSON.parse(manifestBytes);
+    verifyReleaseManifestMembership(release, version);
+    assert.equal(release.source.clean, true);
+    const manifestSha = hash(manifestBytes);
+    assert.ok(
+      reservedDecisions.includes(digest),
+      "Original stage review differs from the protected reservation",
     );
+    const review = verifyReleaseAcceptance(
+      approval,
+      digest,
+      release,
+      manifestSha,
+      "review",
+    );
+    assert.equal(review.controller, entry.run.head_sha);
+    const map = JSON.parse(file("frozen-release/publication-origins.json"));
+    assert.equal(map.schemaVersion, 2);
+    const channel = verifyRecordedReleaseChannel(
+      review.channel,
+      map.decision.channel,
+    );
+    const decision = {
+      channel,
+      operationId: review.operationId,
+      reviewSha256: digest,
+    };
+    validatePublicationOrigins(
+      map,
+      {
+        version,
+        artifactSource: release.source.head,
+        manifestSha,
+        candidateRun: review.candidate.run,
+        controlSource: entry.run.head_sha,
+        run: entry.run.id,
+        attempt: entry.attempt,
+        recovery: map.recovery,
+        decision,
+      },
+      release.archives,
+    );
+    const [origin] = map.records;
+    assert.equal(
+      origin.state,
+      "planned",
+      "The original request must belong to this staging producer",
+    );
+    const records = readStagingJournal(
+      file("staging-journal/core.jsonl"),
+      release.archives[0],
+      origin,
+      { channel, decision },
+    );
+    assert.ok(records.every((record) => record.schemaVersion === 2));
+    return digest;
   }
+
+  const journal = file("effects.jsonl");
+  const { context } = JSON.parse(journal.toString("utf8").split("\n", 1)[0]);
+  verifyWriterProducer(context, entry);
+  assert.equal(
+    digest,
+    context.decisionSha256,
+    job === "archive"
+      ? "Archive acceptance differs from the original writer journal"
+      : "Original operation differs from its writer journal",
+  );
+  assert.ok(
+    reservedDecisions.includes(digest),
+    "Original writer decision differs from the protected reservation",
+  );
+  const effects = verifyEffectJournal(journal, context);
+  if (job === "archive") {
+    const acceptance = JSON.parse(approval);
+    assert.equal(acceptance.schemaVersion, 3);
+    assert.equal(acceptance.phase, "acceptance");
+    assert.equal(acceptance.repository, repository);
+    assert.equal(acceptance.owner, "maksymshostak");
+    for (const name of ["version", "source", "manifestSha256", "operationId"])
+      assert.equal(
+        context[name],
+        acceptance[name],
+        "Journal differs from the original archive acceptance",
+      );
+    assert.ok(
+      effects.every(
+        ({ provider, subject }) =>
+          provider === "github" && subject === "v" + acceptance.version,
+      ),
+    );
+    return digest;
+  }
+
+  const operation = JSON.parse(approval);
+  const core = releaseContract(operation.version).kind === "core-only";
+  assert.equal(operation.schemaVersion, core ? 2 : 1);
+  verifyCurrentReleaseOperation(operation);
+  assert.equal(operation.repository, repository);
+  assert.equal(operation.owner, "maksymshostak");
+  assert.equal(operation.controller, entry.run.head_sha);
+  for (const name of ["source", "manifestSha256", "operationId"])
+    assert.equal(
+      context[name],
+      operation[name],
+      "Journal differs from the original operation context",
+    );
+  assert.equal(context.version, core ? operation.version : undefined);
+  assert.equal(context.retiredVersion, retirementJournalVersion(operation));
+  for (const effect of effects) {
+    assert.equal(effect.provider, job);
+    if (job === "npm") {
+      assert.ok(
+        operation.scope.npm.includes(effect.subject),
+        "Effect exceeds the original npm operation scope",
+      );
+      const target = operation.targets[effect.subject];
+      assert.equal(effect.target, target);
+      assert.equal(effect.prior, operation.priors[effect.subject]);
+      assert.equal(
+        effect.integrity,
+        operation.targetIntegrities[effect.subject],
+      );
+      assert.equal(
+        effect.operation,
+        target === null ? "delete-label" : "set-label",
+      );
+    } else {
+      assert.equal(operation.scope.github, true);
+      assert.equal(effect.operation, "classify-release");
+      assert.equal(effect.subject, operation.releaseId);
+      assert.deepEqual(effect.prior, {
+        latest: operation.priorGithubLatest,
+        prerelease: operation.priorPrerelease,
+      });
+      assert.deepEqual(effect.target, {
+        latest: operation.targetGithubLatest,
+        prerelease: operation.targetPrerelease,
+      });
+    }
+  }
+  return digest;
 }
 
 /** Signed Git authenticates exact checkpoint bytes and permits no self-asserted signer identity. */
@@ -224,10 +384,16 @@ export function verifySignedCheckpoint(
     true,
     "Incomplete checkpoint cannot authorize recovery",
   );
+  const validatedDecisions = {};
   const currentWriter = checkpoint.currentWriter;
   if (Object.hasOwn(checkpoint, "currentWriter")) {
     assert.equal(checkpoint.schemaVersion, 2);
     assert.ok(currentWriter && typeof currentWriter === "object");
+    assert.ok(
+      currentWriter.decisions &&
+        typeof currentWriter.decisions === "object" &&
+        !Array.isArray(currentWriter.decisions),
+    );
     assert.match(currentWriter.run, /^[1-9]\d{0,15}$/u);
     assert.match(currentWriter.attempt, /^[1-9]\d?$/u);
     const count = Number(currentWriter.attempt);
@@ -308,7 +474,12 @@ export function verifySignedCheckpoint(
     assert.equal(entry.job.run_attempt, entry.attempt);
     assert.equal(entry.job.status, "completed");
     assert.ok(entry.files && entry.artifact?.digest);
-    if (currentWriter) verifyCurrentWriterFiles(entry);
+    if (currentWriter) {
+      const digest = verifyCurrentWriterFiles(entry, currentWriter.version, [
+        currentWriter.decisions[entry.attempt],
+      ]);
+      if (digest) validatedDecisions[entry.attempt] = digest;
+    }
     for (const [name, file] of Object.entries(entry.files)) {
       if (file.encoding !== undefined)
         assert.equal(name, "provider/staging-history.json");
@@ -356,6 +527,8 @@ export function verifySignedCheckpoint(
       );
     }
   }
+  if (currentWriter)
+    assert.deepEqual(currentWriter.decisions, validatedDecisions);
   for (const run of checkpoint.nonWriterRuns ?? [])
     assert.ok(outsideWriterRef(run));
   return checkpoint;
@@ -391,7 +564,48 @@ function verifyTargetQualification(target) {
     assert.equal(jobs[0].run_attempt, original.attempt);
     assert.equal(jobs[0].run_id, original.run.id);
     assert.equal(jobs[0].head_sha, original.run.head_sha);
-    assert.equal(original.artifact.name, `archive-inputs-${original.attempt}`);
+    let producerAttempt = original.attempt;
+    if (original.prepare !== undefined) {
+      const { attempt, job } = original.prepare;
+      assert.equal(writerWorkflow(original.run), "github-release");
+      assert.ok(
+        Number.isSafeInteger(original.artifact.id) && original.artifact.id > 0,
+      );
+      assert.ok(
+        Number.isSafeInteger(original.artifact.size_in_bytes) &&
+          original.artifact.size_in_bytes > 0,
+      );
+      assert.equal(original.run.run_attempt, original.attempt);
+      assert.equal(original.run.status, "completed");
+      assert.equal(original.run.conclusion, "success");
+      assert.equal(jobs[0].status, "completed");
+      assert.ok(
+        Number.isSafeInteger(attempt) &&
+          attempt > 0 &&
+          attempt <= original.attempt,
+      );
+      assert.ok(Number.isSafeInteger(job.id) && job.id > 0);
+      assert.equal(job.name, "prepare");
+      assert.equal(job.run_attempt, attempt);
+      assert.equal(job.run_id, original.run.id);
+      assert.equal(job.head_sha, original.run.head_sha);
+      assert.equal(job.status, "completed");
+      assert.equal(job.conclusion, "success");
+      assert.ok(
+        sameJobExecution(jobs[0], job),
+        "Archive prepare execution differs from the original",
+      );
+      assert.equal(
+        original.artifact.workflow_run.repository_id,
+        original.run.repository.id,
+      );
+      assert.equal(
+        original.artifact.workflow_run.head_repository_id,
+        original.run.head_repository.id,
+      );
+      producerAttempt = attempt;
+    }
+    assert.equal(original.artifact.name, `archive-inputs-${producerAttempt}`);
     assert.equal(original.artifact.workflow_run.id, original.run.id);
     assert.equal(
       original.artifact.workflow_run.head_sha,
@@ -641,6 +855,7 @@ export async function authorizePromotionRetry(
     approvedControllers,
     command,
     retainedRuns: [String(admission.operation.originalWriter?.run ?? "")],
+    retainedNonWriterRuns: () => admission.history.nonWriterRuns ?? [],
     retainedAttempts: () => {
       const expected = admission.operation.originalWriter;
       const records = (admission.history.originalWriterAttempts ?? []).filter(
@@ -804,6 +1019,8 @@ export async function collectWriterHistory({
     currentRetainedOnly: Boolean(only),
     retainedAttempts: () =>
       checkpoints.flatMap((checkpoint) => checkpoint.writerAttempts ?? []),
+    retainedNonWriterRuns: () =>
+      checkpoints.flatMap((checkpoint) => checkpoint.nonWriterRuns ?? []),
     approvedControllers,
     command,
   });
@@ -839,6 +1056,7 @@ export async function collectWriterHistory({
       attempt: only.attempt,
       version,
       controller: selected.head_sha,
+      decisions: {},
     };
   }
   const keep = ({ run }) =>
@@ -1142,7 +1360,26 @@ export async function collectWriterHistory({
       attempts.set(id, entry);
     }
     const writers = mergeWriterHistory(retained, live);
-    if (only) for (const entry of writers) verifyCurrentWriterFiles(entry);
+    if (currentWriter)
+      for (const entry of writers) {
+        const reserved = intents
+          .filter(
+            (intent) =>
+              intent.workflow === writerWorkflow(entry.run) &&
+              intent.number === entry.run.run_number &&
+              intent.attempt === entry.attempt &&
+              intent.controller === entry.run.head_sha,
+          )
+          .map(({ decision }) => decision);
+        const digest = verifyCurrentWriterFiles(entry, version, reserved);
+        if (!digest) continue;
+        const previous = currentWriter.decisions[entry.attempt];
+        assert.ok(
+          previous === undefined || previous === digest,
+          "Conflicting decisions for the retained attempt",
+        );
+        currentWriter.decisions[entry.attempt] = digest;
+      }
     return {
       writers,
       missing,
@@ -1443,6 +1680,77 @@ export function latestPublicationWriteAt(writers) {
   return latest === undefined ? undefined : new Date(latest).toISOString();
 }
 
+function retainedArchiveContinuation(
+  operation,
+  observation,
+  original,
+  checkpoints,
+  decisionSha256,
+) {
+  if (!original) return undefined;
+  assert.equal(operation.operation, "archive");
+  const release = observation?.archive;
+  assert.ok(
+    Number.isSafeInteger(original.releaseId) &&
+      original.releaseId > 0 &&
+      release?.id === original.releaseId &&
+      release.tag_name === "v" + operation.version &&
+      (release.draft === true ||
+        (release.immutable === true && release.prerelease === true)),
+    "Archive continuation requires the original live draft or pending classification",
+  );
+  const matches = mergeWriterHistory(
+    ...checkpoints
+      .filter(
+        ({ currentWriter }) =>
+          currentWriter?.run === String(original.run) &&
+          currentWriter?.attempt === String(original.attempt),
+      )
+      .map(({ writers }) =>
+        writers.filter(
+          ({ run, attempt, job }) =>
+            String(run.id) === String(original.run) &&
+            String(attempt) === String(original.attempt) &&
+            String(job.id) === String(original.job) &&
+            job.name === "archive",
+        ),
+      ),
+  );
+  assert.equal(
+    matches.length,
+    1,
+    "Missing exact signed original archive writer",
+  );
+  const [entry] = matches;
+  const journal = retainedFileBytes(entry.files["effects.jsonl"]);
+  const acceptance = retainedFileBytes(entry.files["release-acceptance.json"]);
+  assert.equal(hash(journal), original.journalSha256);
+  assert.equal(hash(acceptance), original.decisionSha256);
+  assert.equal(original.decisionSha256, decisionSha256);
+  const { context } = JSON.parse(journal.toString("utf8").split("\n", 1)[0]);
+  verifyWriterProducer(context, entry);
+  assert.equal(context.decisionSha256, original.decisionSha256);
+  assert.equal(context.version, operation.version);
+  assert.equal(context.manifestSha256, operation.manifestSha256);
+  assert.equal(context.operationId, operation.operationId);
+  assert.ok(
+    verifyEffectJournal(journal, context).length,
+    "Original archive writer made no request",
+  );
+  const identity = JSON.parse(
+    retainedFileBytes(entry.files["archive-identity.json"]),
+  );
+  assert.deepEqual(identity, {
+    schemaVersion: 1,
+    releaseId: original.releaseId,
+    tag: release.tag_name,
+    source: context.source,
+    manifestSha256: context.manifestSha256,
+    operationId: context.operationId,
+  });
+  return String(original.run);
+}
+
 /**
  * Authenticate every prior writer effect before another release effect.
  * `checkpoint` names the owner-selected signed refs; a caller that already
@@ -1458,6 +1766,7 @@ export async function admitPriorReleaseEffects(
     gh = (args) => native("gh", args),
     admittedTarget,
     archiveObservation,
+    archiveContinuation,
     stageContinuation,
     stageQualification,
     collectHistory = collectWriterHistory,
@@ -1467,6 +1776,13 @@ export async function admitPriorReleaseEffects(
   const checkpoints =
     authenticatedCheckpoints ??
     readSignedHistoryRefs(checkpoint ? JSON.parse(checkpoint) : [], gh);
+  const priorArchive = retainedArchiveContinuation(
+    operation,
+    archiveObservation,
+    archiveContinuation,
+    checkpoints,
+    env.OPERATION_SHA,
+  );
   const workflow =
     operation.operation === "stage"
       ? "publish"
@@ -1498,13 +1814,14 @@ export async function admitPriorReleaseEffects(
         resumesOperation(operation) && operation.originalWriter?.run;
       assert.ok(
         releaseContract(operation.version).kind === "core-only" &&
-          (retainedStage || resumedOperation),
+          (retainedStage || resumedOperation || priorArchive),
         "Fresh release subject must match the protected controller version",
       );
     },
     retainedRuns: [
       String(operation.originalWriter?.run ?? ""),
       String(stageContinuation?.map.recovery?.run ?? ""),
+      priorArchive,
     ],
     capturePromotionGuard: workflow === "promote-release",
   });
@@ -1658,19 +1975,7 @@ export async function admitPriorReleaseEffects(
           "Original archive draft was displaced or disappeared",
         );
     }
-    for (const [name, expected] of Object.entries({
-      repository,
-      controller: entry.run.head_sha,
-      workflow: entry.run.path,
-      run: String(entry.run.id),
-      attempt: String(entry.attempt),
-      job: entry.job.name,
-    }))
-      assert.equal(
-        first.context[name],
-        expected,
-        "Journal identity differs from its original native producer",
-      );
+    verifyWriterProducer(first.context, entry);
     for (const effect of effects)
       if (effect.outcome !== "acknowledged") {
         const proofs = [
@@ -1794,7 +2099,10 @@ export async function admitPriorReleaseEffects(
     stagingReconciliations,
     latestStageWriteAt: latestPublicationWriteAt(observed.writers),
     ...(observed.promotionGuard
-      ? { promotionGuard: observed.promotionGuard }
+      ? {
+          promotionGuard: observed.promotionGuard,
+          nonWriterRuns: observed.nonWriterRuns,
+        }
       : {}),
     ...(observed.promotionGuard &&
       operation.originalWriter && {

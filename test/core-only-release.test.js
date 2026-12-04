@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import {
-  decodePairedReleaseFixture,
-  pairedReleaseFixture,
-} from "./paired-release-fixture.js";
+import { decodePairedReleaseFixture } from "./paired-release-fixture.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
@@ -24,7 +21,11 @@ import {
 import { preparePublicationEnvironment } from "../scripts/prepare-publication-environment.js";
 import { bindStagingReconciliation } from "../scripts/release-staging-evidence.js";
 import { admitPriorReleaseEffects } from "../scripts/release-history.js";
-import { stageInventory } from "./release-fixture.js";
+import {
+  coreReviewFixture,
+  coreReviewRestoreIntegrities as originalIntegrities,
+  stageInventory,
+} from "./release-fixture.js";
 import { checkStagedTarball } from "../scripts/verify-staged-tarball.js";
 import { planPublicationOrigins } from "../scripts/publication-origins.js";
 import { archiveDigests } from "../scripts/release-bytes.js";
@@ -45,14 +46,6 @@ import { nodeSupport } from "../scripts/node-matrix.js";
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const source = "a".repeat(40);
 const manifestSha256 = hash("fixture manifest");
-const originalIntegrities = {
-  [corePackage]:
-    "sha512-2YVWxoVT08deFuheG4GvmGPZYNs88sKl3cCarFYRHCEinvAM+KckfttubbMEN3plLzJJuTJ55MHy/nakHlytcg==",
-  [nativeReleasePackages["win32-x64"]]:
-    "sha512-/+fATMKrmf4guf5GAKEsL6Cs+swwn1UP4DzSHw6ojiYbcUrCmaBCE2iF+Tf66uyUPimQQY5T0C1sCfiKq34bgA==",
-  [nativeReleasePackages["linux-x64"]]:
-    "sha512-v/B5yLiMVhBSGBoUV5Y+xyOB7LY6BhZyeYRO08/NUPwDXcyMs0oJuCMUKLKtkbZGsyf/wrHz62DwiJO/30TkkQ==",
-};
 const fixtureIntegrity = "sha512-" + Buffer.alloc(64, 4).toString("base64");
 const platforms = ["win32-x64", "linux-x64"];
 const core = {
@@ -66,84 +59,7 @@ const release = {
   archives: [core],
 };
 
-function review() {
-  const performanceLanes = ["windows-x64", "ubuntu-26.04-x64"];
-  const performanceAdmission =
-    JSON.stringify({
-      schemaVersion: 1,
-      passed: true,
-      candidateCommit: source,
-      candidateManifestSha256: manifestSha256,
-      laneEvidenceSha256: Object.fromEntries(
-        performanceLanes.map((lane) => [lane, hash(lane)]),
-      ),
-      workloads: Object.fromEntries(
-        performanceLanes.map((lane) => [lane, pairedReleaseFixture()]),
-      ),
-    }) + "\n";
-  return {
-    schemaVersion: 3,
-    phase: "review",
-    version: release.version,
-    source,
-    manifestSha256,
-    owner: "maksymshostak",
-    repository,
-    acceptedAt: "2026-12-03T00:00:00Z",
-    operationId: "fixture-core-review",
-    controller: "b".repeat(40),
-    controllerDeltaSha256: hash("fixture controller delta"),
-    candidate: { run: "1", attempt: "1" },
-    channel: "pilot",
-    guards: {
-      selectedLabels: { [corePackage]: null },
-      defaults: { [corePackage]: "3.0.4" },
-      githubLatest: 99,
-    },
-    decisions: Object.fromEntries(
-      ["semver", "security", "wasmRights", "retention"].map((name) => [
-        name,
-        {
-          outcome: "accepted",
-          reviewer: "fixture reviewer",
-          rationale:
-            "Fixture evidence authenticates the exact reviewed candidate.",
-          independent: true,
-          evidence: [
-            { url: "https://example.test/fixture", sha256: hash(name) },
-          ],
-        },
-      ]),
-    ),
-    readiness: {
-      artifact: {
-        version: release.version,
-        source,
-        manifestSha256,
-        coreSha256: core.sha256,
-        coreIntegrity: core.integrity,
-      },
-      performanceAdmission,
-      performanceAdmissionSha256: hash(performanceAdmission),
-      restore: {
-        version: "3.0.4",
-        originalIntegrities,
-        observedAssignmentsSha256: hash("fixture assignments"),
-        platforms: Object.fromEntries(
-          platforms.map((platform) => [
-            platform,
-            {
-              freshInstall: true,
-              offlineLockReplay: true,
-              checkAndFormat: true,
-              originalsSha256: hash(platform),
-            },
-          ]),
-        ),
-      },
-    },
-  };
-}
+const review = () => coreReviewFixture(release, manifestSha256);
 
 test("the public-staging review requires the exact core and both platform gates", () => {
   const admit = (value) => {
@@ -1200,7 +1116,7 @@ test("protected core recovery retains an attributable public stage without repea
   });
   await assert.rejects(
     admitPriorReleaseEffects(archiveOp, { ...provider, env: archiveEnv }),
-    /exact independent public reconciliation/u,
+    /exact public reconciliation/u,
   );
   assert.equal(requests, 1);
 });

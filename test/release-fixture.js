@@ -33,8 +33,112 @@ import { deliverRelease, gitSource } from "../scripts/github-release.js";
 import { bindStagingReconciliation } from "../scripts/release-staging-evidence.js";
 import { pythonTarget } from "../scripts/python-target.js";
 import { verifyTagMetadata } from "../scripts/verify-release-tag.js";
+import {
+  corePackage,
+  nativeReleasePackages,
+} from "../scripts/release-identity.js";
+import { pairedReleaseFixture } from "./paired-release-fixture.js";
 
 const cwd = fileURLToPath(new URL("../", import.meta.url));
+
+export const coreReviewRestoreIntegrities = {
+  [corePackage]:
+    "sha512-2YVWxoVT08deFuheG4GvmGPZYNs88sKl3cCarFYRHCEinvAM+KckfttubbMEN3plLzJJuTJ55MHy/nakHlytcg==",
+  [nativeReleasePackages["win32-x64"]]:
+    "sha512-/+fATMKrmf4guf5GAKEsL6Cs+swwn1UP4DzSHw6ojiYbcUrCmaBCE2iF+Tf66uyUPimQQY5T0C1sCfiKq34bgA==",
+  [nativeReleasePackages["linux-x64"]]:
+    "sha512-v/B5yLiMVhBSGBoUV5Y+xyOB7LY6BhZyeYRO08/NUPwDXcyMs0oJuCMUKLKtkbZGsyf/wrHz62DwiJO/30TkkQ==",
+};
+export function coreReviewFixture(
+  release,
+  manifestSha256,
+  {
+    controller = "b".repeat(40),
+    candidate = { run: "1", attempt: "1" },
+    channel = "pilot",
+    operationId = "fixture-core-review",
+  } = {},
+) {
+  const { head: source } = release.source;
+  const [core] = release.archives;
+  const performanceLanes = ["windows-x64", "ubuntu-26.04-x64"];
+  const performanceAdmission =
+    JSON.stringify({
+      schemaVersion: 1,
+      passed: true,
+      candidateCommit: source,
+      candidateManifestSha256:
+        release.promotion?.buildManifestSha256 ?? manifestSha256,
+      laneEvidenceSha256: Object.fromEntries(
+        performanceLanes.map((lane) => [lane, hash(lane)]),
+      ),
+      workloads: Object.fromEntries(
+        performanceLanes.map((lane) => [lane, pairedReleaseFixture()]),
+      ),
+    }) + "\n";
+  return {
+    schemaVersion: 3,
+    phase: "review",
+    version: release.version,
+    source,
+    manifestSha256,
+    owner: "maksymshostak",
+    repository,
+    acceptedAt: "2026-12-03T00:00:00Z",
+    operationId,
+    controller,
+    controllerDeltaSha256: hash("fixture controller delta"),
+    candidate,
+    channel,
+    guards: {
+      selectedLabels: { [corePackage]: null },
+      defaults: { [corePackage]: "3.0.4" },
+      githubLatest: 99,
+    },
+    decisions: Object.fromEntries(
+      ["semver", "security", "wasmRights", "retention"].map((name) => [
+        name,
+        {
+          outcome: "accepted",
+          reviewer: "fixture reviewer",
+          rationale:
+            "Fixture evidence authenticates the exact reviewed candidate.",
+          independent: true,
+          evidence: [
+            { url: "https://example.test/fixture", sha256: hash(name) },
+          ],
+        },
+      ]),
+    ),
+    readiness: {
+      artifact: {
+        version: release.version,
+        source,
+        manifestSha256,
+        coreSha256: core.sha256,
+        coreIntegrity: core.integrity,
+      },
+      performanceAdmission,
+      performanceAdmissionSha256: hash(performanceAdmission),
+      restore: {
+        version: "3.0.4",
+        originalIntegrities: coreReviewRestoreIntegrities,
+        observedAssignmentsSha256: hash("fixture assignments"),
+        platforms: Object.fromEntries(
+          ["win32-x64", "linux-x64"].map((platform) => [
+            platform,
+            {
+              freshInstall: true,
+              offlineLockReplay: true,
+              checkAndFormat: true,
+              originalsSha256: hash(platform),
+            },
+          ]),
+        ),
+      },
+    },
+  };
+}
 
 export function stageInventory() {
   return {
