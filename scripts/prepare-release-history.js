@@ -2,10 +2,12 @@
 /** Prepare a complete public-safe checkpoint; the owner signs a fresh history ref separately. */
 import assert from "node:assert/strict";
 import { releaseCommit } from "./release-qualification.js";
+import { releaseContract } from "./release-coordinates.js";
 import {
   mkdtempSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   writeFileSync,
   rmSync,
 } from "node:fs";
@@ -32,14 +34,8 @@ import {
 import { requireManualControl } from "./release-continuation.js";
 import { encodeHistoryCheckpoint } from "./release-history-format.js";
 
-/**
- * Select the original qualified subjects a new checkpoint retains: the
- * current target first, then each owner-requested earlier subject copied from
- * the authenticated input checkpoints. Each subject is stored once and stays
- * attributable by its qualification digest; conflicting copies refuse, and a
- * requested subject that no input retains is reported missing.
- */
-export function retainedCheckpointTargets(current, checkpoints, requested) {
+/** Preserve the prior representation of the exact current immutable target. */
+export function retainedCheckpointTarget(current, checkpoints) {
   const previous = checkpoints
     .flatMap(checkpointTargets)
     .filter(
@@ -80,27 +76,7 @@ export function retainedCheckpointTargets(current, checkpoints, requested) {
       );
     }
   }
-  // Preserve the authenticated representation, including legacy file supersets,
-  // so earlier and later signed refs remain byte-equivalent recovery subjects.
-  const targets = [previous[0] ?? current],
-    missing = [];
-  for (const digest of requested) {
-    assert.match(digest, /^[a-f0-9]{64}$/u);
-    if (targets.some((target) => target.qualificationSha256 === digest))
-      continue;
-    const matches = checkpoints
-      .flatMap(checkpointTargets)
-      .filter((target) => target.qualificationSha256 === digest);
-    for (const other of matches)
-      assert.deepEqual(other, matches[0], "Conflicting retained subjects");
-    if (matches.length) targets.push(matches[0]);
-    else
-      missing.push({
-        qualificationSha256: digest,
-        reason: "retained-target-qualification-unavailable",
-      });
-  }
-  return { targets, missing };
+  return previous[0] ?? current;
 }
 
 /** Immutable assets keep verbose logs and build outputs; history retains admission receipts. */
@@ -148,6 +124,15 @@ export async function prepareReleaseHistory(
   const qualifiedBytes = regularBytes(join(input, "qualification.json"));
   assert.equal(hash(qualifiedBytes), env.QUALIFICATION_SHA);
   const qualified = JSON.parse(qualifiedBytes);
+  const { version } = JSON.parse(
+    readFileSync(new URL("../package.json", import.meta.url)),
+  );
+  assert.equal(releaseContract(version).kind, "core-only");
+  assert.equal(
+    qualified.version,
+    version,
+    "Hosted export requires the current release qualification",
+  );
   const scratch = mkdtempSync(join(tmpdir(), "markdown-quality-checkpoint-"));
   try {
     const logical = join(scratch, "logical");
@@ -213,13 +198,15 @@ export async function prepareReleaseHistory(
       }
       providers.push({ ...provider, artifacts });
     }
-    // One authenticated read of the input checkpoints serves both the writer
-    // history and the selection of earlier subjects to retain.
     const signed = readCheckpoints(
       JSON.parse(env.HISTORY_CHECKPOINT || "[]"),
       gh,
     );
-    const observed = await history({ env, gh, checkpoints: signed });
+    const observed = await history({
+      env,
+      gh,
+      checkpoints: signed,
+    });
     const archiveRun = api(
       `actions/runs/${env.ARCHIVE_RUN}/attempts/${env.ARCHIVE_ATTEMPT}`,
     );
@@ -278,26 +265,16 @@ export async function prepareReleaseHistory(
         assets: release.assets,
       },
     };
-    // A retirement of an older pilot retains that subject beside the current
-    // stable target; without a request the original single-target format stays.
-    const retained = retainedCheckpointTargets(
-      current,
-      signed,
-      JSON.parse(env.RETAINED_QUALIFICATIONS || "[]"),
-    );
-    missing.push(...retained.missing);
+    const targetQualification = retainedCheckpointTarget(current, signed);
     const checkpoint = {
-      schemaVersion: retained.targets.length === 1 ? 1 : 2,
+      schemaVersion: 1,
       repository,
       complete: missing.length === 0,
       preparedAt: new Date().toISOString(),
       writers: observed.writers,
       writerAttempts: observed.writerAttempts,
-      closedWriterRuns: observed.closedWriterRuns,
       nonWriterRuns: observed.nonWriterRuns,
-      ...(retained.targets.length === 1
-        ? { targetQualification: retained.targets[0] }
-        : { targetQualifications: retained.targets }),
+      targetQualification,
       missing,
     };
     mkdirSync(output);
@@ -316,10 +293,12 @@ export async function prepareReleaseHistory(
       checkpointBytes: bytes.length,
       complete: checkpoint.complete,
       missing,
-      targets: retained.targets.map((target) => ({
-        version: target.qualified.version,
-        qualificationSha256: target.qualificationSha256,
-      })),
+      targets: [
+        {
+          version: qualified.version,
+          qualificationSha256: targetQualification.qualificationSha256,
+        },
+      ],
       earliestExpiry: expiries[0] ?? null,
       immediateArchiveVerified: true,
       recoveryAfterExpiry: "unproven-until-owner-signs-a-complete-checkpoint",

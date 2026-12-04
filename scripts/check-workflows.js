@@ -402,19 +402,12 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
   assert.equal(publication.jobs.admit.permissions["id-token"], undefined);
   assert.equal(publication.jobs.admit["continue-on-error"], undefined);
   assert.equal(publication.on.workflow_dispatch.inputs.phase, undefined);
-  const checkpointDefault = JSON.parse(
-    publication.on.workflow_dispatch.inputs["history-checkpoints"].default ??
-      "[]",
-  );
+  const checkpoints =
+    publication.on.workflow_dispatch.inputs["history-checkpoints"];
+  assert.equal(checkpoints.required, false);
   assert.ok(
-    Array.isArray(checkpointDefault) &&
-      checkpointDefault.length > 0 &&
-      checkpointDefault.every(
-        (ref) =>
-          typeof ref === "string" &&
-          /^release-history-(?!intent-)[A-Za-z0-9._-]+$/u.test(ref),
-      ),
-    "Publication needs a signed history checkpoint default",
+    !checkpoints.default,
+    "Current publication must not require archived checkpoints",
   );
   assert.equal(
     publication.on.workflow_dispatch.inputs["review-json"].required,

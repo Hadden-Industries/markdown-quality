@@ -143,7 +143,8 @@ The retained 3.0.1 waiver and earlier schema-1 acceptances remain historical rec
 ### Reserve each release writer before dispatch
 
 Before dispatching staging, archival or a promotion in execute mode, the owner signs and pushes an annotated intent tag at the reviewed controller commit.
-Use `release-history-intent-WORKFLOW-NUMBER-ATTEMPT-DIGEST`, where WORKFLOW is `publish`, `github-release` or `promote-release` respectively.
+Use `release-history-intent-VERSION_WORKFLOW-NUMBER-ATTEMPT-DIGEST`, where WORKFLOW is `publish`, `github-release` or `promote-release` respectively.
+VERSION is read from the reviewed controller commit's package.json, including when that controller restores the pinned 3.0.4 packages.
 NUMBER is the next run number for that workflow across all refs and events; a new dispatch starts at ATTEMPT 1.
 Use the SHA-256 of the exact review bytes for staging, acceptance bytes for archival, or operation bytes for promotion.
 Reserve each dispatch for the reviewed core stage, archival or promotion action.
@@ -151,7 +152,8 @@ Reserve each dispatch for the reviewed core stage, archival or promotion action.
 For example, in PowerShell, set `$workflow`, `$number`, `$attempt`, `$digest` and `$controller` to the reviewed values, then run:
 
 ```powershell
-$intent = "release-history-intent-$workflow-$number-$attempt-$digest"
+$controllerVersion = (git --no-replace-objects show "${controller}:package.json" | ConvertFrom-Json).version
+$intent = "release-history-intent-${controllerVersion}_$workflow-$number-$attempt-$digest"
 git tag -s $intent $controller -m "Authorize $workflow run $number attempt $attempt"
 git push origin "refs/tags/$intent"
 git ls-remote origin "refs/tags/$intent" "refs/tags/$intent^{}"
@@ -159,9 +161,11 @@ git ls-remote origin "refs/tags/$intent" "refs/tags/$intent^{}"
 
 Confirm the remote tag object and peeled controller match the local ones before dispatching on main.
 The existing `release-history-*` rules restrict tag creation to the owner and prevent updates or deletion.
-If the number was consumed by another dispatch, inspect that run before reserving a fresh number.
+If another dispatch consumed the number, retain its original attempt inventory before reserving a fresh number.
 Read-only completion, reconciliation and checkpoint export need no new writer intent.
 
+The controller reads reservations for its version, live conflicting main writers and the exact older run named by a current recovery.
+Completed earlier releases use their immutable archives for audit.
 Export the current operation's original signed history before its evidence expires.
 The original [3.0.4 runbook](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/release-operations.md) preserves the historical writer inventory and settlement procedure for audit.
 
@@ -421,14 +425,9 @@ Archive effects retain a native release ID in archive-identity.json, and every d
 A different draft at the same tag is a displacement, even if some assets match.
 If a lost creation response leaves the original native release ID unproven, preserve the receipt and stop; matching a tag alone cannot authorize recovery.
 Completed historical archive operations remain available for read-only audit from their original releases.
-A complete signed original journal containing only the failed first `gh api repos/Hadden-Industries/markdown-quality/immutable-releases` GET proves no publication was requested.
-Extra arguments, another endpoint or any subsequent request do not qualify for this exception.
-A staging step that started remains a possible request unless an explicitly reviewed no-request recovery entry in `scripts/release-writer-baseline.json` binds its original run, attempt, controller, job, manifest and immutable artifact digest.
-Recovery authenticates that original artifact, requires the failed first staging step and skipped later steps, rejects any staging intent, and preserves the complete failed attempt inventory.
-Neither an empty npm stage list nor a missing journal alone authorizes replay; another run, rerun or changed artifact cannot inherit the decision.
-Before each stage request, prior-effect admission refreshes the latest original publication timestamp; the stage guard uses that authenticated summary to enforce private-inventory freshness.
-It does not reparse the full retained staging-history snapshot, which remains available for original-attempt recovery.
-New staging snapshots use compact JSON and omit duplicate manifests for reviewed no-request attempts; each exact original manifest remains in its authenticated original artifact and signed history.
+A complete skipped request step proves the current stage made no request.
+If the request step may have run, retain the original journal, provider receipts and exact archive. Missing or uncertain evidence blocks another request.
+Before each request, the stage guard compares fresh private-stage inventory against the latest authenticated current writer evidence.
 
 For an unknown family writer, dispatch mode `reconcile` with its original operation bytes/digest and continuation-json containing artifactId, writerRun, writerAttempt, service (`npm` or `github`), sequence and journalSha256.
 The read-only job authenticates the exact original artifact and records a typed `provider-observation.json` for that effect.
@@ -455,10 +454,6 @@ The original failed journal, the settlement and the fresh operation remain separ
 For partial recovery, bind originalOperationId, originalDecisionSha256, originalJournalSha256 and originalWriter run/attempt/job.
 Admission derives affected labels from that journal and current approved preimages.
 Each non-null target names its separate signed original qualification digest in targetQualifications.
-For interrupted native staging, select a previous fully qualified immutable archive as the normal controller input.
-Bind the affected unfinished candidate separately with affectedManifestSha256, the original review's digest in originalDecisionSha256, and originalJournals mapping every scoped package to its raw journal SHA-256.
-The original stage job, native provenance, exact affected manifest/review and observed public native archives establish attribution without requiring a complete public archive of the unfinished candidate.
-The admitted target archive may supply its own target qualification; other versions require their separately signed original qualification.
 An originally absent label requires an approvedDeletions preview naming package, current value and proposed null target.
 Excluded npm labels and GitHub remain exact guards.
 A completed stable family cannot be repaired by rolling core alone back to an RC; restore the qualified stable family or publish corrected bytes.
@@ -473,20 +468,13 @@ The export retains original writer attempts/artifact identities separately from 
 A snapshot or admission result cannot stand in for a writer journal.
 Inspect summary.json for completeness, missing proof, retained targets and earliestExpiry.
 A successful immediate archive verification is different from recovery eligibility after expiry.
-After retiring an older pilot, pass its qualification digest in retained-qualifications so the export keeps that subject beside the current stable target.
-The export then uses checkpoint schema 2 with `targetQualifications`, storing each subject once by its qualification digest; without that input it keeps the single-target schema 1 format.
-A requested subject that no selected signed ref retains is reported missing and leaves the export incomplete.
-Readers select each format explicitly and validate every retained subject in the same way.
+The hosted exporter retains the current core qualification and its original writer evidence.
 Automatic checkpoint preparation after archival or a family operation is not enabled.
 A workflow-run trigger does not carry the original dispatch inputs that the maintained reader authenticates, so preparation stays an explicit owner dispatch.
 
 Sign the exact complete export through a fresh annotated release-history-* tag whose commit contains release-history.json at its root.
 New exports use a gzip/base64 JSON envelope to retain complete evidence within the 48 MiB signed Git transport limit, with a 256 MiB expanded limit and an exact original-byte digest.
 Existing signed writer file maps remain unchanged during re-export.
-For new writers, the retained subject reader first authenticates the original receipt and snapshot; the recursive `provider/staging-history.json` copy can be omitted only when the receipt alone yields identical authenticated subjects.
-Legacy claims that still need original manifests retain that exact snapshot as `gzip+base64` with its original SHA-256 and expanded byte count, bounded at 64 MiB per snapshot.
-Cold readers authenticate the signed representation, decode it within that bound and verify the original bytes before use.
-Compression applies to this snapshot member only; it does not replace journals, original decisions, manifests, origins or provider identities.
 History retains admission reports, decisions, locks and reconciliation receipts; original package archives and verbose performance logs stay in the digest-bound immutable release assets.
 Readers verify the signed bytes before bounded decompression; original checkpoint schemas 1 and 2 and older plaintext exports keep their validation rules.
 Prepare that commit in a disposable directory or through the owner's existing evidence-signing route, preserving the current development checkout.

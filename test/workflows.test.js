@@ -65,6 +65,29 @@ test("native Python provisioning preserves the minimum selector and isolated hos
   assert.match(environment.run, /\$RUNNER_TEMP\/python\/bin/u);
 });
 
+test("protected dispatches need no historical checkpoint default or previous qualification export", () => {
+  for (const name of [
+    "publish",
+    "release-registry",
+    "github-release",
+    "promote-release",
+    "release-history",
+  ]) {
+    const input =
+      workflow(name).on.workflow_dispatch.inputs["history-checkpoints"];
+    assert.equal(input.required, false);
+    assert.ok(!Object.hasOwn(input, "default"));
+  }
+  const history = workflow("release-history");
+  assert.ok(
+    !Object.hasOwn(
+      history.on.workflow_dispatch.inputs,
+      "retained-qualifications",
+    ),
+  );
+  assert.ok(!Object.hasOwn(history.env, "RETAINED_QUALIFICATIONS"));
+});
+
 test("read-only release preparation cannot depend on draft visibility", () => {
   const publish = workflow("publish");
   const tag = publish.jobs.admit.steps.find((step) =>

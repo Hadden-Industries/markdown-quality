@@ -31,9 +31,8 @@ on:
         required: false
         type: string
       history-checkpoints:
-        description: JSON array of owner-signed complete history refs for earlier writers
+        description: Optional JSON array of signed history refs for current writer recovery
         required: false
-        default: '["release-history-20261117-3.0.3-47c17e1ab539"]'
         type: string
 permissions:
   contents: read

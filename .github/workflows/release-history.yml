@@ -1,9 +1,9 @@
-name: Prepare signed release history
+name: Prepare current release history
 on:
   workflow_dispatch:
     inputs:
       archive-run:
-        description: Original immutable archival run
+        description: Immutable archival run for the current core release
         required: true
         type: string
       archive-attempt:
@@ -15,11 +15,7 @@ on:
         required: true
         type: string
       history-checkpoints:
-        description: Optional JSON array of previous signed history refs
-        required: false
-        type: string
-      retained-qualifications:
-        description: Optional JSON array of earlier qualification.json SHA-256 digests to retain from those signed refs, such as a retired pilot subject
+        description: Optional JSON array of signed history refs for current writer recovery
         required: false
         type: string
 permissions:
@@ -34,7 +30,6 @@ env:
   ARCHIVE_ATTEMPT: ${{ inputs.archive-attempt }}
   QUALIFICATION_SHA: ${{ inputs.qualification-sha256 }}
   HISTORY_CHECKPOINT: ${{ inputs.history-checkpoints }}
-  RETAINED_QUALIFICATIONS: ${{ inputs.retained-qualifications }}
 jobs:
   prepare:
     if: github.repository == 'Hadden-Industries/markdown-quality' && github.ref == 'refs/heads/main'
@@ -56,7 +51,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/acquire-release-inputs.js archive-inputs
-      - name: Retain original writer attempts and separate public target qualification
+      - name: Retain current writer attempts and separate public target qualification
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/prepare-release-history.js archive-inputs release-history

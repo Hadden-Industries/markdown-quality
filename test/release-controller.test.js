@@ -49,7 +49,7 @@ import {
   authorizePromotionRetry,
   promotionGuard,
 } from "../scripts/release-history.js";
-import { writerBaseline } from "../scripts/release-writer-inventory.js";
+import { writerWorkflowIds } from "../scripts/release-writer-inventory.js";
 import {
   pilotTagDeleteEndpoint,
   createEffectJournal,
@@ -1191,7 +1191,7 @@ function bindPromotionAdmission(f) {
   Object.assign(run, {
     status: "in_progress",
     run_number: 9,
-    workflow_id: writerBaseline["promote-release"].workflowId,
+    workflow_id: writerWorkflowIds["promote-release"],
   });
   const history = f.provider.history;
   f.provider.history = async (...args) => ({
@@ -1205,7 +1205,7 @@ function promotionRerun(f, service) {
   Object.assign(attempt.run, {
     status: "completed",
     run_number: 9,
-    workflow_id: writerBaseline["promote-release"].workflowId,
+    workflow_id: writerWorkflowIds["promote-release"],
   });
   const target = attempt.jobs.jobs.find((job) => job.name === service);
   Object.assign(target, { conclusion: "skipped", steps: [] });
@@ -1243,10 +1243,20 @@ function promotionRerun(f, service) {
   f.provider.authorizeRetry = (role, admission, npmAttempt) =>
     authorizePromotionRetry(role, admission, npmAttempt, f.env, {
       intents: f.intents,
+      approvedControllers: new Set([f.env.GITHUB_SHA]),
+      command: () => '{"version":"4.0.0"}',
       gh: (args) => {
-        const runs = args[1].includes("/promote-release.yml/")
-          ? [{ ...latest.run, status: "in_progress" }, ...f.otherRuns]
-          : [];
+        const search = new URL("https://fixture.invalid/" + args[1])
+          .searchParams;
+        const runs = [
+          { ...latest.run, status: "in_progress" },
+          ...f.otherRuns,
+        ].filter((run) =>
+          search.has("head_sha")
+            ? run.head_sha === search.get("head_sha")
+            : run.head_branch === search.get("branch") &&
+              run.status === search.get("status"),
+        );
         return JSON.stringify([
           { total_count: runs.length, workflow_runs: runs },
         ]);

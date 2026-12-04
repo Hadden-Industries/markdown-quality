@@ -1,5 +1,16 @@
 # Implementation decisions and evidence
 
+## 4.0.0 source migration on 4 December 2026
+
+The [Snapper migration](plans/2026-12-03-snapper-wasm-migration-implementation-plan.md) ships the formatter in the core package.
+The [migration guide](migration-guide.md#from-304-to-400) covers changes for CLI and SDK users.
+Windows qualification exercised the four supported Node versions in both installation layouts.
+Hardware-backed Ubuntu qualification and public release are pending.
+
+Use the [current release runbook](release-operations.md#core-only-staging-and-restore) for a new release or a fresh rollback of the 4.0.0 cutover.
+The older writer procedures below describe their original releases.
+The [immutable 3.0.4 release](https://github.com/Hadden-Industries/markdown-quality/releases/tag/v3.0.4) retains its approvals, package archives and build evidence.
+
 ## Version 3.0.4
 
 ESLint and ESLint Markdown install as ordinary npm dependencies.

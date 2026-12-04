@@ -31,7 +31,7 @@ on:
         type: string
         required: false
       history-checkpoints:
-        description: Optional JSON array of owner-signed complete release-history refs
+        description: Optional JSON array of signed history refs for current writer recovery
         type: string
         required: false
 permissions:
