@@ -264,16 +264,16 @@ async function verifyStableGithubLatest(provider, operation, deadline) {
 }
 
 function verifyRollbackGithubPrior(operation, latest) {
-  const unchanged = latest.id === rollbackRelease.releaseId;
+  const unchanged = latest?.id === rollbackRelease.releaseId;
   assert.equal(
-    latest.tag_name,
+    latest?.tag_name,
     unchanged ? "v" + rollbackRelease.version : "v4.0.0",
     "Unexpected GitHub prior for the cutover rollback",
   );
   assert.equal(latest.immutable, true);
   assert.equal(latest.draft, false);
   assert.equal(latest.prerelease, false);
-  if (unchanged)
+  if (unchanged && operation.scope.github)
     assert.equal(
       operation.githubNoop,
       true,
@@ -471,8 +471,7 @@ export async function runReleaseController({
         operation.priorGithubLatest,
         "GitHub prior differs from owner approval",
       );
-      if (rollback && operation.operation !== "verify")
-        verifyRollbackGithubPrior(operation, latest);
+      if (rollback) verifyRollbackGithubPrior(operation, latest);
       assert.equal(release.prerelease, operation.priorPrerelease);
       const labels = await selectedFamily(provider, operation, deadline);
       for (const name of releasePackages) {

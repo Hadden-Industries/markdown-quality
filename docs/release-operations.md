@@ -200,8 +200,7 @@ Use the original release bytes throughout this sequence.
 
 ### Inspect a staged tarball before approval
 
-For 4.0.0, apply this procedure to the single `core` stage on `latest`.
-An explicit pilot review uses its recorded `pilot` channel.
+Use this procedure for the single `core` stage of 4.0.0 on either recorded channel.
 
 1. Obtain `release-manifest.json` from the original successful `release-qualification.yml` run and attempt named in the authenticated owner review.
    Take the approved `manifestSha256` and version from that review and the effective channel from the authenticated publication origin map.
@@ -211,7 +210,6 @@ An explicit pilot review uses its recorded `pilot` channel.
 2. Obtain `stageId` from that member's `staging-journal/<member>.jsonl` record in state `staged-awaiting-owner`, in the original producing `publish.yml` run and attempt's `publication-source-and-manifest-<attempt>` artifact.
    Require exactly one such record, matching the selected manifest package, version and digests, and `tag` equal to the reviewed channel.
    Match its `origin` to the member's admitted `publication-origins.json` record and the actual producing run, attempt and controller source; the map must bind the same qualified candidate and manifest.
-   Retained native origins remain their original producing attempts when a later dispatch stages core.
    A package/version search, the latest run and npm's upload acknowledgement do not establish the bytes under review.
 
 3. In the owner's authenticated npm session, inspect that exact private stage on the official registry.
@@ -220,7 +218,9 @@ An explicit pilot review uses its recorded `pilot` channel.
 
    ```powershell
    $stageId = "ORIGINAL_JOURNAL_STAGE_ID"
-   $channel = "latest"
+   $originalStage = "C:/approved/evidence/original-stage"
+   $originMap = Join-Path $originalStage "frozen-release/publication-origins.json"
+   $channel = (Get-Content -LiteralPath $originMap -Raw | ConvertFrom-Json).decision.channel
    npm stage view $stageId --json --registry=https://registry.npmjs.org/
    if ($LASTEXITCODE -ne 0) { throw "Stop: stage inspection failed" }
    ```
@@ -237,15 +237,14 @@ An explicit pilot review uses its recorded `pilot` channel.
    ```
 
 4. Run the existing checker on the downloaded `.tgz`.
-   For a core-only `latest` release, supply the original producing stage artifact and its authenticated origin-map digest.
-   The checker verifies the acknowledged stage ID, SHA-256, SHA-512 SRI and approved public defaults.
-   For an explicitly selected pilot or a historical native release, use the same command with the actual member and channel and omit the two final arguments.
+   For either `latest` or `pilot`, pass the original producing stage artifact directory and its authenticated origin-map SHA-256.
+   The checker verifies the acknowledged stage ID, recorded channel, SHA-256, SHA-512 SRI and approved public defaults.
 
    ```powershell
    node "C:/path/to/markdown-quality/scripts/verify-staged-tarball.js" `
      "C:/approved/evidence/release-manifest.json" "APPROVED_MANIFEST_SHA256" `
      "core" $stageId $channel "./ACTUAL_DOWNLOADED_FILENAME.tgz" `
-     "C:/approved/evidence/original-stage" "APPROVED_ORIGINS_SHA256" > "./staged-tarball-check.json"
+     $originalStage "APPROVED_ORIGINS_SHA256" > "./staged-tarball-check.json"
    if ($LASTEXITCODE -ne 0) { throw "Stage approval refused" }
    ```
 
@@ -256,10 +255,9 @@ An explicit pilot review uses its recorded `pilot` channel.
    ```
 
 For a missing or ambiguous stage ID, an unexpected label or altered bytes, [reconcile the original request](#interruption-partial-recovery-and-retained-proof) before taking another action.
-After both public platforms qualify, include the saved checker result as `stagedTarballCheck` in the existing owner acceptance for core-only `latest`.
+After both public platforms qualify, include the JSON object from `staged-tarball-check.json` as `stagedTarballCheck` in the owner acceptance for either channel.
 Archival checks the receipt against the original acknowledged journal and the independently produced registry reports.
 An intent-only journal can support reconciliation of an already observed public effect.
-Approval and stable archival require the documented private proof.
 Never automatically restage or approve a request.
 Private npm credentials and interactive approval remain outside Actions.
 The upload-time local archive and npm JSON receipt checks in `stage-release-package.js` remain separate from this owner-side comparison of downloaded bytes.

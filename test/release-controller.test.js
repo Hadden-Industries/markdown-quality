@@ -13,6 +13,7 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
 import {
   releaseFixture,
   interruptedStagingFixture,
@@ -381,6 +382,87 @@ const originalNativeArchives =
 const rollbackQualification =
   process.env.MARKDOWN_QUALITY_ROLLBACK_QUALIFICATION;
 const rollbackGithub = process.env.MARKDOWN_QUALITY_ROLLBACK_GITHUB_RELEASE;
+
+test("pinned rollback continuations and verification enforce their claimed no-ops", async (t) => {
+  const { qualification, assets } = JSON.parse(
+    gunzipSync(
+      readFileSync(
+        new URL("./fixtures/legacy-restore-originals.json.gz", import.meta.url),
+      ),
+    ),
+  );
+  assert.equal(hash(qualification), rollbackRelease.qualificationSha256);
+  const qualified = JSON.parse(qualification);
+  const root = mkdtempSync(join(tmpdir(), "mq-rollback-verify-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const directory = join(root, "originals");
+  mkdirSync(directory);
+  const f = fixture(
+    t,
+    (operation, labels) => {
+      Object.assign(labels, operation.targets);
+      Object.assign(operation, {
+        operation: "verify",
+        scope: { npm: [], github: false },
+        releaseId: rollbackRelease.releaseId,
+        priorGithubLatest: rollbackRelease.releaseId,
+        targetGithubLatest: rollbackRelease.releaseId,
+        priorPrerelease: false,
+        priors: { ...labels },
+      });
+    },
+    undefined,
+    {
+      directory,
+      qualified,
+      assets: assets.map(({ name, size, digest }) => ({
+        name,
+        size,
+        sha256: digest.slice(7),
+      })),
+    },
+  );
+  f.tags["git/ref/tags/v3.0.4"] = rollbackRelease.tagSha;
+  const core = releasePackages.at(-1);
+  const continueRollback = (noops) => {
+    const raw = JSON.stringify({
+      ...f.operation,
+      operation: "continue",
+      scope: { npm: [core], github: false },
+      priors: { ...f.operation.priors, [core]: "4.0.0" },
+      originalOperationId: "completed-prefix",
+      originalWriter: { run: "71", attempt: "1", job: "70" },
+      originalJournalSha256: "b".repeat(64),
+      originalDecisionSha256: "c".repeat(64),
+      noops,
+    });
+    return readReleaseOperation(
+      { ...f.env, OPERATION_JSON: raw, OPERATION_SHA: hash(raw) },
+      qualified,
+    );
+  };
+  assert.deepEqual(continueRollback([]).operation.scope.npm, [core]);
+  assert.throws(() => continueRollback([core]), /Rollback no-ops must match/u);
+
+  const api = f.provider.api;
+  f.provider.api = (path, deadline) =>
+    path === "releases/latest"
+      ? { ...f.release, tag_name: "v3.0.3" }
+      : api(path, deadline);
+  await assert.rejects(f.runPhase("admit"), /Unexpected GitHub prior/u);
+  f.provider.api = (path, deadline) =>
+    path === "releases/latest" ? f.release : api(path, deadline);
+  await f.runPhase("admit");
+  await f.runPhase("npm");
+  await f.runPhase("github");
+  const completion = await f.runPhase("verify");
+  assert.equal(completion.status, "complete");
+  assert.equal(
+    completion.lastConfirmed.github.latest.id,
+    rollbackRelease.releaseId,
+  );
+  assert.deepEqual(f.writes, []);
+});
 
 test("current release operations admit only the pinned native rollback", () => {
   const operation = {

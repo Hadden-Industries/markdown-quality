@@ -226,22 +226,25 @@ export function readReleaseOperation(
       "A completed stable release restores the whole family",
     );
     assert.equal(operation.scope.github, true);
-    if (operation.qualificationSha256 === rollbackRelease.qualificationSha256) {
-      const unchanged = operation.scope.npm.filter(
-        (name) => operation.priors[name] === operation.targets[name],
+  }
+  if (
+    operation.qualificationSha256 === rollbackRelease.qualificationSha256 &&
+    ["restore", "continue"].includes(operation.operation)
+  ) {
+    const unchanged = operation.scope.npm.filter(
+      (name) => operation.priors[name] === operation.targets[name],
+    );
+    assert.deepEqual(
+      (operation.noops ?? []).toSorted(),
+      unchanged.toSorted(),
+      "Rollback no-ops must match the approved unchanged npm labels",
+    );
+    if (operation.githubNoop === true)
+      assert.equal(
+        operation.priorGithubLatest,
+        operation.targetGithubLatest,
+        "A GitHub rollback no-op cannot change latest",
       );
-      assert.deepEqual(
-        (operation.noops ?? []).toSorted(),
-        unchanged.toSorted(),
-        "Rollback no-ops must match the approved unchanged npm labels",
-      );
-      if (operation.githubNoop === true)
-        assert.equal(
-          operation.priorGithubLatest,
-          operation.targetGithubLatest,
-          "A GitHub rollback no-op cannot change latest",
-        );
-    }
   }
   if (operation.operation === "direct") {
     assert.equal(qualified.channel, "latest");

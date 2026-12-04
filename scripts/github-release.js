@@ -549,7 +549,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     "Usage: node scripts/github-release.js QUALIFICATION_JSON BUNDLE_DIR NEW_EVIDENCE_DIR",
   );
   const qualified = readJson(resolve(process.argv[2]));
-  assert.equal(releaseContract(qualified.version).kind, "core-only", "Current archival requires the core-only release");
+  assert.equal(
+    releaseContract(qualified.version).kind,
+    "core-only",
+    "Current archival requires the core-only release",
+  );
   await deliverRelease({
     qualified,
     directory: resolve(process.argv[3]),
