@@ -43,12 +43,15 @@ test("cold current archival keeps historical releases read-only", (t) => {
 
 test("current writer admission verifies the exact signed owner intent", async (t) => {
   const f = entryWorld(t, "stage");
-  const observe = () => {
-    const { signerPolicy, routes } = f.state();
+  const { signerPolicy } = f.state();
+  const observe = (policy) => {
+    const { routes } = f.state();
     return collectWriterHistory({
       env: { ...f.env, OPERATION_SHA: f.env.REVIEW_SHA },
       requireIntent: true,
-      verifyIntent: (tag) => verifyOwnerTagSignature(tag, signerPolicy),
+      ...(policy && {
+        verifyIntent: (tag) => verifyOwnerTagSignature(tag, policy),
+      }),
       gh: ([command, endpoint]) => {
         assert.equal(command, "api");
         const route = endpoint.slice(
@@ -62,12 +65,13 @@ test("current writer admission verifies the exact signed owner intent", async (t
       },
     });
   };
-  assert.deepEqual((await observe()).writers, []);
+  assert.deepEqual((await observe(signerPolicy)).writers, []);
+  await assert.rejects(observe(), /ssh-keygen failed/u);
   f.change((state) => {
     state.routes[`git/tags/${"e".repeat(40)}`].verification.payload +=
       "tampered";
   });
-  await assert.rejects(observe(), /ssh-keygen failed/u);
+  await assert.rejects(observe(signerPolicy), /ssh-keygen failed/u);
   assert.deepEqual(f.state().requests, []);
 });
 
