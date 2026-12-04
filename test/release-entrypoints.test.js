@@ -5,6 +5,8 @@ import { readFileSync, writeFileSync, mkdirSync, cpSync } from "node:fs";
 import { join } from "node:path";
 import { entryWorld } from "./release-entry-fixture.mjs";
 import { budgets } from "../scripts/qualification-budgets.js";
+import { collectWriterHistory } from "../scripts/release-history.js";
+import { verifyOwnerTagSignature } from "../scripts/release-signature.js";
 
 const passed = (result) => assert.equal(result.status, 0, result.stderr);
 
@@ -39,19 +41,34 @@ test("cold current archival keeps historical releases read-only", (t) => {
   assert.deepEqual(f.state().requests, []);
 });
 
-test("an invalid owner intent signature refuses staging before any npm request", (t) => {
+test("current writer admission verifies the exact signed owner intent", async (t) => {
   const f = entryWorld(t, "stage");
+  const observe = () => {
+    const { signerPolicy, routes } = f.state();
+    return collectWriterHistory({
+      env: { ...f.env, OPERATION_SHA: f.env.REVIEW_SHA },
+      requireIntent: true,
+      verifyIntent: (tag) => verifyOwnerTagSignature(tag, signerPolicy),
+      gh: ([command, endpoint]) => {
+        assert.equal(command, "api");
+        const route = endpoint.slice(
+          `repos/${f.env.GITHUB_REPOSITORY}/`.length,
+        );
+        assert.ok(
+          Object.hasOwn(routes, route),
+          "Unexpected provider route " + route,
+        );
+        return JSON.stringify(routes[route]);
+      },
+    });
+  };
+  assert.deepEqual((await observe()).writers, []);
   f.change((state) => {
     state.routes[`git/tags/${"e".repeat(40)}`].verification.payload +=
       "tampered";
   });
-  const result = f.entry("stage-release-package.js", [
-    "win32-x64",
-    f.bundle,
-    join(f.job, "staging-journal"),
-  ]);
-  assert.notEqual(result.status, 0);
-  assert.equal(f.state().requests.length, 0);
+  await assert.rejects(observe(), /ssh-keygen failed/u);
+  assert.deepEqual(f.state().requests, []);
 });
 
 test("public tuple wrapper hands retained origins to its native qualifier under the registry deadline", (t) => {

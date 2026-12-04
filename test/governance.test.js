@@ -32,11 +32,31 @@ test("workflow contracts reject broken metadata, callers and shared deadline dri
   const download = ".github/actions/download-evidence/action.yml";
   const ci = ".github/workflows/ci.yml";
   const qualification = ".github/workflows/qualification.yml";
+  const promotion = ".github/workflows/promote-release.yml";
   const transfer = (data) =>
     data.jobs.producer.steps.find(
       (step) => step.uses === "./.github/actions/upload-evidence",
     );
   for (const [name, path, change, expected] of [
+    ...["archive-run", "archive-attempt"].map((coordinate) => [
+      `required promotion ${coordinate}`,
+      promotion,
+      (data) => {
+        data.on.workflow_dispatch.inputs[coordinate].required = true;
+      },
+      /Pinned rollback must allow archive-(?:run|attempt) to be omitted/u,
+    ]),
+    [
+      "rollback acquisition gated by the archival run",
+      promotion,
+      (data) => {
+        data.jobs.admit.steps.find(
+          ({ run }) =>
+            run === "node scripts/acquire-release-inputs.js archive-inputs",
+        ).if = "inputs.archive-run != ''";
+      },
+      /Pinned rollback must reach acquisition without archive coordinates/u,
+    ],
     [
       "skipped source admission",
       ci,

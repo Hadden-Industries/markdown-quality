@@ -323,6 +323,25 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
     "archival completion must refuse an unsuccessful writer before reading its evidence",
   );
   const promotion = workflows.get("./.github/workflows/promote-release.yml");
+  for (const name of ["archive-run", "archive-attempt"]) {
+    const coordinate = promotion.on.workflow_dispatch.inputs[name];
+    assert.ok(
+      coordinate?.type === "string" &&
+        (coordinate.required ?? false) === false &&
+        (coordinate.default ?? "") === "",
+      `Pinned rollback must allow ${name} to be omitted`,
+    );
+  }
+  const acquire = promotion.jobs.admit.steps.find(
+    ({ run }) =>
+      run === "node scripts/acquire-release-inputs.js archive-inputs",
+  );
+  assert.ok(
+    acquire &&
+      acquire.if === undefined &&
+      !/archive-(?:run|attempt)/u.test(promotion.jobs.admit.if ?? ""),
+    "Pinned rollback must reach acquisition without archive coordinates",
+  );
   // Only the authenticated admission decides that an operation is npm-only;
   // completion may accept a skipped GitHub writer for exactly that decision.
   const admitted = promotion.jobs.admit.steps.find(
