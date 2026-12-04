@@ -13,7 +13,10 @@ import {
 } from "./release-identity.js";
 import { verifyQualification } from "./release-assets.js";
 import { verifyReleaseAcceptance } from "./release-acceptance.js";
-import { verifyReleaseManifestMembership } from "./release-coordinates.js";
+import {
+  verifyRecordedReleaseChannel,
+  verifyReleaseManifestMembership,
+} from "./release-coordinates.js";
 import { ownerDispatchBytes } from "./release-decision-transport.js";
 import {
   checkpointTargets,
@@ -743,13 +746,17 @@ export function verifyRetirementEvidence(
   if (stableOperation.original.operation === "direct") {
     const message =
       "Direct stable release differs from the original latest staging decision";
-    assert.equal(review.channel, "latest", message);
-    assert.equal(acceptance.channel, review.channel, message);
+    const channel = verifyRecordedReleaseChannel(
+      review.channel,
+      stable.channel,
+    );
+    assert.equal(channel, "latest", message);
+    verifyRecordedReleaseChannel(acceptance.channel, channel);
     assert.equal(acceptance.operationId, review.operationId, message);
     assert.deepEqual(
       stable.decision,
       {
-        channel: review.channel,
+        channel,
         reviewSha256: acceptance.reviewSha256,
         operationId: review.operationId,
       },

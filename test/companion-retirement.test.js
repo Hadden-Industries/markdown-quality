@@ -12,9 +12,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { join, posix, win32 } from "node:path";
 import { gunzipSync } from "node:zlib";
 import test from "node:test";
+import { verifyStagedTarballCheck } from "../scripts/verify-staged-tarball.js";
 import { archiveDigests, hash } from "../scripts/release-bytes.js";
 import { directoryIdentity } from "../src/private-directory.js";
 import { createEffectJournal } from "../scripts/release-effects.js";
@@ -72,6 +73,33 @@ const bytes = (value) => Buffer.from(JSON.stringify(value, null, 2) + "\n");
 const witness = hash("disposable pinned original");
 const sha = (file) => hash(readFileSync(file));
 const registry = "https://registry.npmjs.org/@hadden-industries/";
+
+function retirementCachePath(
+  path,
+  platform,
+  local = process.platform + "-" + process.arch,
+) {
+  if (platform === local) return path;
+  const name = (local.startsWith("win32-") ? win32 : posix).basename(path);
+  return platform === "win32-x64"
+    ? win32.join("C:\\rehearsal", name)
+    : posix.join("/tmp/rehearsal", name);
+}
+
+test("retirement fixtures keep native paths and name foreign caches for their recorded platform", () => {
+  const windows = "D:\\fixture root\\fresh cache windows";
+  const ubuntu = "/tmp/fixture root/offline cache ubuntu";
+  assert.equal(retirementCachePath(windows, "win32-x64", "win32-x64"), windows);
+  assert.equal(retirementCachePath(ubuntu, "linux-x64", "linux-x64"), ubuntu);
+  assert.equal(
+    retirementCachePath(windows, "linux-x64", "win32-x64"),
+    "/tmp/rehearsal/fresh cache windows",
+  );
+  assert.equal(
+    retirementCachePath(ubuntu, "win32-x64", "linux-x64"),
+    "C:\\rehearsal\\offline cache ubuntu",
+  );
+});
 
 function archiveRows(version) {
   return Object.entries(releaseContract(version).members).map(([name, pkg]) => {
@@ -599,7 +627,7 @@ function fixture(t, changes = {}) {
         );
         const identity = directoryIdentity(path);
         return {
-          cachePath: activeWindows ? path : `/tmp/rehearsal/${basename(path)}`,
+          cachePath: retirementCachePath(path, platform),
           directoryIdentity: identity,
           cacheIdentitySha256: hash(identity),
         };
@@ -833,9 +861,13 @@ function fixture(t, changes = {}) {
     version: stableVersion,
     source: versionCommit[stableVersion],
     manifestSha256: manifest.pin,
-    channel: changes.initialDirect
-      ? (changes.directReviewChannel ?? "latest")
-      : "pilot",
+    ...(changes.omitDirectChannel
+      ? {}
+      : {
+          channel: changes.initialDirect
+            ? (changes.directReviewChannel ?? "latest")
+            : "pilot",
+        }),
     guards: {
       selectedLabels: {
         [corePackage]: changes.initialDirect ? legacyVersion : null,
@@ -900,9 +932,43 @@ function fixture(t, changes = {}) {
       },
     },
   });
+  let stagedTarballCheck;
+  if (changes.initialDirect) {
+    const [archive] = manifest.value.archives;
+    const acknowledgment = {
+      state: "staged-awaiting-owner",
+      stageId: "10000000-0000-4000-8000-000000000001",
+      tag: "latest",
+    };
+    stagedTarballCheck = {
+      status: "verified",
+      stageId: acknowledgment.stageId,
+      tag: acknowledgment.tag,
+      member: "core",
+      package: corePackage,
+      version: stableVersion,
+      manifestSha256: { expected: manifest.pin, observed: hash(manifest.body) },
+      expected: { sha256: archive.sha256, integrity: archive.integrity },
+      observed: archiveDigests(backendBody),
+      checkedAt: "2026-12-03T10:30:00Z",
+    };
+    verifyStagedTarballCheck(
+      stagedTarballCheck,
+      archive,
+      manifest.pin,
+      acknowledgment,
+    );
+  }
   const acceptance = put("stable-acceptance.json", {
     ...decision,
     phase: "acceptance",
+    ...(stagedTarballCheck && {
+      acceptedAt: "2026-12-03T10:55:00Z",
+      stagedTarballCheck,
+    }),
+    ...(changes.directAcceptanceChannel && {
+      channel: changes.directAcceptanceChannel,
+    }),
     decisions: {},
     reviewSha256: review.pin,
     publicQualificationRun: changes.initialDirect ? "62" : "63",
@@ -1495,33 +1561,47 @@ test("the completed restore and current npm move do not authorize retirement bef
 });
 
 test("direct latest staging needs no pilot alias before the protected restore and re-promotion", async (t) => {
-  const valid = fixture(t, { initialDirect: true });
-  assert.equal(valid.state[corePackage].distTags.latest, stableVersion);
-  assert.notEqual(valid.state[corePackage].distTags.pilot, stableVersion);
-  const completion = JSON.parse(
-    readFileSync(join(valid.evidenceDirectory, "stable-completion.json")),
-  );
-  assert.equal(completion.operation.operation, "direct");
-  assert.deepEqual(completion.operation.scope, { npm: [], github: true });
   const snapshot = (f) =>
     manualSnapshot(f, "after-repromotion", "2026-12-03T12:00:00Z");
   const now = () => new Date("2026-12-03T12:00:01Z");
-  const admitted = await reconcileManualRetirement({
-    ...manualArgs(valid),
-    ...snapshot(valid),
-    now,
-  });
-  assert.equal(admitted.state, "ready-for-owner-request");
-  assert.equal(
-    admitted.stablePublicReadback.repromotionOperation,
-    "repromote-qualified-core",
-  );
-  assert.deepEqual(valid.writes, []);
+  for (const omitDirectChannel of [false, true]) {
+    const valid = fixture(t, { initialDirect: true, omitDirectChannel });
+    for (const phase of ["review", "acceptance"]) {
+      const original = JSON.parse(
+        readFileSync(join(valid.evidenceDirectory, `stable-${phase}.json`)),
+      );
+      assert.equal(Object.hasOwn(original, "channel"), !omitDirectChannel);
+      if (phase === "acceptance")
+        assert.equal(original.stagedTarballCheck.status, "verified");
+    }
+    assert.equal(valid.state[corePackage].distTags.latest, stableVersion);
+    assert.notEqual(valid.state[corePackage].distTags.pilot, stableVersion);
+    const completion = JSON.parse(
+      readFileSync(join(valid.evidenceDirectory, "stable-completion.json")),
+    );
+    assert.equal(completion.operation.operation, "direct");
+    assert.deepEqual(completion.operation.scope, { npm: [], github: true });
+    const admitted = await reconcileManualRetirement({
+      ...manualArgs(valid),
+      ...snapshot(valid),
+      now,
+    });
+    assert.equal(admitted.state, "ready-for-owner-request");
+    assert.equal(
+      admitted.stablePublicReadback.repromotionOperation,
+      "repromote-qualified-core",
+    );
+    assert.deepEqual(valid.writes, []);
+  }
 
   for (const [changes, refusal] of [
     [{ missingRepromotion: true }, /both stable completions/u],
     [{ wrongDirectReviewPin: true }, /original latest staging decision/u],
-    [{ directReviewChannel: "pilot" }, /original latest staging decision/u],
+    [{ directReviewChannel: "pilot" }, /Recorded release channel differs/u],
+    [
+      { omitDirectChannel: true, directAcceptanceChannel: "pilot" },
+      /Recorded release channel differs/u,
+    ],
   ]) {
     const denied = fixture(t, { initialDirect: true, ...changes });
     const input = manualArgs(denied);
