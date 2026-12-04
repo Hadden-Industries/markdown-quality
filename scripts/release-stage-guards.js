@@ -40,9 +40,12 @@ export function readStageInventory(
       now - checkedAt <= 3600000,
     "Capture a fresh owner-authenticated npm stage inventory before dispatch",
   );
-  assert.equal(
-    captured.command,
-    "npm stage list --json --registry=https://registry.npmjs.org/",
+  const suffix = " --json --registry=https://registry.npmjs.org/";
+  assert.ok(
+    captured.command === "npm stage list" + suffix ||
+      (packages.length === 1 &&
+        captured.command === "npm stage list " + packages[0] + suffix),
+    "Unexpected native npm stage inventory command",
   );
   if (latestStageWriteAt)
     assert.ok(
@@ -170,14 +173,12 @@ export function verifyStageGuards(
     const selected = observed[channel] ?? null,
       latest = observed.latest ?? null;
     const allowedTarget = attributable && selected === release.version;
-    assert.ok(
-      selected === review.guards.selectedLabels[name] || allowedTarget,
-      `Unexpected ${channel} for ${name}`,
-    );
-    assert.ok(
-      latest === review.guards.defaults[name] ||
-        (channel === "latest" && allowedTarget),
-      `Unexpected npm default for ${name}`,
+    verifyStageTagGuard(
+      review,
+      name,
+      channel,
+      { selected, latest },
+      allowedTarget,
     );
     if (allowedTarget) {
       const integrity = JSON.parse(
@@ -199,6 +200,31 @@ export function verifyStageGuards(
       );
     }
   }
+  verifyStageGithubGuard(review, gh);
+}
+
+export function verifyStageTagGuard(
+  review,
+  name,
+  channel,
+  { selected, latest },
+  allowedTarget = false,
+) {
+  assert.ok(
+    selected === review.guards.selectedLabels[name] || allowedTarget,
+    "Unexpected " + channel + " for " + name,
+  );
+  assert.ok(
+    latest === review.guards.defaults[name] ||
+      (channel === "latest" && allowedTarget),
+    "Unexpected npm default for " + name,
+  );
+}
+
+export function verifyStageGithubGuard(
+  review,
+  gh = (args) => native("gh", args),
+) {
   let latest;
   try {
     latest = JSON.parse(gh(["api", `repos/${repository}/releases/latest`])).id;
@@ -209,7 +235,10 @@ export function verifyStageGuards(
     } catch {
       /* Preserve non-404 errors. */
     }
-    if (review.guards.githubLatest !== null || String(body?.status) !== "404")
+    if (
+      review.guards.githubLatest !== null ||
+      (error.httpStatus !== 404 && String(body?.status) !== "404")
+    )
       throw error;
     latest = null;
   }

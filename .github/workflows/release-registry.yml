@@ -22,14 +22,6 @@ on:
         description: Approved origin map from that core staging attempt
         required: true
         type: string
-      stage-approval-json:
-        description: Exact owner private inspection receipt, required for a core-only latest release
-        required: false
-        type: string
-      stage-approval-sha256:
-        description: SHA-256 of exact stage-approval-json bytes
-        required: false
-        type: string
       history-checkpoints:
         description: Optional JSON array of owner-signed original release-history refs
         required: false
@@ -95,8 +87,6 @@ jobs:
         name: Reconcile completed stage and original qualified identities
         env:
           GH_TOKEN: ${{ github.token }}
-          STAGE_APPROVAL_JSON: ${{ inputs.stage-approval-json }}
-          STAGE_APPROVAL_SHA: ${{ inputs.stage-approval-sha256 }}
         run: node scripts/release-continuation.js frozen-release previous-stage stage-provider
       - id: inputs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -146,6 +136,8 @@ jobs:
           digest-mismatch: error
       - name: Verify all public bytes and installed-platform provenance in both layouts
         env:
+          REGISTRY_OS: ${{ matrix.os }}
+          REGISTRY_CHECK_RUN_ID: ${{ job.check_run_id }}
           PROVENANCE_NODE: ${{ steps.provenance-tool.outputs.node-executable }}
           RELEASE_SECURITY_OUTPUT: ${{ matrix.node == needs.admit.outputs.reference && 'recipient-security' || '' }}
           MARKDOWN_QUALITY_CONSUMER_NPM: ${{ runner.temp }}/consumer-npm/node_modules/npm/bin/npm-cli.js

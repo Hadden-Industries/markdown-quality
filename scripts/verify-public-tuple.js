@@ -6,7 +6,10 @@ import { fileURLToPath } from "node:url";
 import { readJson } from "./release-assets.js";
 import { native } from "./commands.js";
 import { budgets } from "./qualification-budgets.js";
-import { releaseContract } from "./release-coordinates.js";
+import { isCoreLatest, releaseContract } from "./release-coordinates.js";
+import { requireManualControl } from "./release-continuation.js";
+import { requireReleaseOwner } from "./release-decision-transport.js";
+import { registryWorkflow } from "./release-qualification.js";
 
 export function publicTupleArguments(directory, context) {
   const map = context.origins;
@@ -40,19 +43,36 @@ export function publicTupleArguments(directory, context) {
   return args;
 }
 
+export function verifyPublicTuple(
+  directory,
+  output,
+  { env = process.env, command = native } = {},
+) {
+  const context = readJson(join(directory, "continuation.json"));
+  const args = publicTupleArguments(directory, context);
+  if (env.RELEASE_SECURITY_OUTPUT)
+    args.push("--security-output", env.RELEASE_SECURITY_OUTPUT);
+  if (
+    isCoreLatest(context.origins.version, context.origins.decision?.channel)
+  ) {
+    requireManualControl(env, registryWorkflow);
+    requireReleaseOwner(env);
+    assert.equal(env.GITHUB_JOB, "registry");
+    assert.equal(env.MANIFEST_SHA, context.manifestSha256);
+    assert.equal(env.ORIGINS_SHA, context.originsSha256);
+    args.push("--latest-origins-sha", context.originsSha256);
+  }
+  command(process.execPath, [...args, output], {
+    env: { ...env, CANDIDATE_RUN: context.origins.candidateRun },
+    timeout: budgets.registry,
+  });
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   assert.equal(
     process.argv.length,
     4,
     "Usage: verify-public-tuple.js ARCHIVES REPORT",
   );
-  const [directory, output] = process.argv.slice(2);
-  const context = readJson(join(directory, "continuation.json"));
-  const args = publicTupleArguments(directory, context);
-  if (process.env.RELEASE_SECURITY_OUTPUT)
-    args.push("--security-output", process.env.RELEASE_SECURITY_OUTPUT);
-  native(process.execPath, [...args, output], {
-    env: { ...process.env, CANDIDATE_RUN: context.origins.candidateRun },
-    timeout: budgets.registry,
-  });
+  verifyPublicTuple(...process.argv.slice(2));
 }

@@ -198,6 +198,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     "Usage: verify-publication.mjs RELEASE_DIRECTORY MANIFEST_SHA PROVIDER_DIRECTORY",
   );
   const [, , directory, manifestSha, providerDirectory] = process.argv;
+  const manifest = json(join(directory, "release-manifest.json"));
+  assert.equal(
+    releaseContract(manifest.version).kind,
+    "core-only",
+    "Current staging requires the core-only release",
+  );
   const result = verifyPublication({
     root:
       process.env.RECOVERY_RUN || process.env.REVIEW_JSON

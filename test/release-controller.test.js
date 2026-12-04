@@ -467,19 +467,14 @@ for (const channel of ["pilot", "latest"])
       assert.equal(stage.STAGE_CORE, "true");
       assert.equal(stage.RELEASE_CHANNEL, channel);
       if (payload.latest) {
-        assert.deepEqual(
-          admission.publicationOrigins,
-          payload.latest.authority.context.origins,
-        );
+        assert.deepEqual(admission.publicationOrigins, payload.latest.origins);
         assert.deepEqual(
           payload.latest.calls.map((args) => args.slice(0, 3)),
           [["stage", "publish", join(input, core.filename)]],
         );
         assert.ok(payload.latest.calls[0].includes("--tag=latest"));
-        assert.deepEqual(
-          payload.latest.originals.readback.observation,
-          payload.latest.after,
-        );
+        assert.equal(payload.latest.check.status, "verified");
+        assert.equal(payload.latest.check.observed.integrity, core.integrity);
       } else {
         const writes = [];
         const tarball = join(input, core.filename);

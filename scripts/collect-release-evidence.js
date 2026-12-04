@@ -33,11 +33,8 @@ import {
 } from "./release-qualification.js";
 import { prepareGithubRelease } from "./prepare-github-release.js";
 import { verifyReleaseAcceptance } from "./release-acceptance.js";
+import { ownerDispatchBytes } from "./release-decision-transport.js";
 import { bindStagingReconciliation } from "./release-staging-evidence.js";
-import {
-  latestStageEvidenceNames,
-  requiresLatestStageApproval,
-} from "./latest-stage-approval.js";
 import { acquirePublicationArtifact } from "./publication-artifact.js";
 import { readSignedHistoryRefs } from "./release-history.js";
 import {
@@ -50,7 +47,10 @@ import {
 } from "./release-job-artifacts.js";
 import { createQualificationEvidenceReader } from "./github-evidence.js";
 import { budgets } from "./qualification-budgets.js";
-import { verifyReleaseManifestMembership } from "./release-coordinates.js";
+import {
+  isCoreLatest,
+  verifyReleaseManifestMembership,
+} from "./release-coordinates.js";
 import { readDeclaredProducerInputs } from "./release-bytes.js";
 
 assert.equal(
@@ -79,26 +79,6 @@ try {
     process.env.REGISTRY_ATTEMPT,
     gh,
   );
-  const downloaded = new Map();
-  const download = (run, name) => {
-    assert.match(String(run), /^[1-9]\d{0,15}$/u);
-    assert.match(name, /^[a-zA-Z0-9._-]+$/u);
-    const path = join(scratch, `${run}-${name}`);
-    if (downloaded.has(path)) return path;
-    gh([
-      "run",
-      "download",
-      String(run),
-      "--repo",
-      repository,
-      "--name",
-      name,
-      "--dir",
-      path,
-    ]);
-    downloaded.set(path, true);
-    return path;
-  };
   const dimensions = registryArtifactDimensions(registry.jobs);
   const read = createQualificationEvidenceReader(
     process.env.GH_TOKEN,
@@ -117,7 +97,11 @@ try {
   assert.equal(hash(bytes), process.env.MANIFEST_SHA);
   const release = JSON.parse(bytes);
   const contract = verifyReleaseManifestMembership(release, release.version);
-  const wasm = contract.kind === "core-only";
+  assert.equal(
+    contract.kind,
+    "core-only",
+    "Current archival requires the core-only release",
+  );
   const context = readJson(join(frozen, "continuation.json"));
   const publication = providerFor(
     registry.run,
@@ -136,7 +120,7 @@ try {
     os,
     node = release.runtimePolicy.reference,
   ) => {
-    if (wasm && !release.promotion)
+    if (!release.promotion)
       return candidateArtifact(
         `fresh / product / Qualify ${os} / Node ${node}`,
         name,
@@ -149,9 +133,7 @@ try {
     return qualificationArtifactDirectory({
       release,
       frozen,
-      run: context.qualification.run,
       name,
-      download,
     });
   };
   let signed;
@@ -206,7 +188,7 @@ try {
     acquire: stagingArtifact,
   });
   const qualified = {
-    schemaVersion: wasm ? 3 : 2,
+    schemaVersion: 3,
     ...(context.origins.decision
       ? {
           channel: context.origins.decision.channel,
@@ -233,15 +215,8 @@ try {
       runtimePolicy: release.runtimePolicy,
     },
     publication,
-    ...(wasm
-      ? { wasm: release.wasm, toolManifestSha256: release.toolManifestSha256 }
-      : {
-          native: {
-            source: release.native.source.commit,
-            buildSource: release.native.build.workflowCommit,
-            buildRun: release.native.build.runId,
-          },
-        }),
+    wasm: release.wasm,
+    toolManifestSha256: release.toolManifestSha256,
     reports: {},
     materials: {},
     evidence: {},
@@ -265,16 +240,15 @@ try {
     "candidate-provider.json",
     Buffer.from(JSON.stringify(candidate, null, 2) + "\n"),
   );
-  save(
-    "publication-provider.json",
-    Buffer.from(JSON.stringify(registry, null, 2) + "\n"),
-  );
+  const registryLatestJobs = isCoreLatest(release.version, qualified.channel)
+    ? {}
+    : undefined;
   qualified.evidence["staging-provider.json"] = save(
     "staging-provider.json",
     Buffer.from(JSON.stringify(stage, null, 2) + "\n"),
   );
   evidence("signed-tag.json", join(frozen, "signed-tag.json"));
-  const producer = wasm ? readDeclaredProducerInputs(release, frozen) : [];
+  const producer = readDeclaredProducerInputs(release, frozen);
   for (const { name, bytes } of producer)
     qualified.evidence[name] = save(name, bytes);
   if (release.promotion)
@@ -293,6 +267,7 @@ try {
               ? `candidate-${os}`
               : `candidate-${os}-${node}`
             : `registry-${os}-${node}`;
+        const name = `${kind}-${os}-${node}.json`;
         const reportDirectory =
           kind === "candidate"
             ? await candidateEvidence(artifact, os, node)
@@ -300,11 +275,17 @@ try {
                 `registry (${os}, ${node})`,
                 artifact,
                 join(scratch, artifact),
+                registryLatestJobs && node === release.runtimePolicy.reference
+                  ? {
+                      onOriginalJob: (job) => {
+                        registryLatestJobs[name] = job;
+                      },
+                    }
+                  : undefined,
               );
         const reportBytes = regularBytes(
           join(reportDirectory, `${kind}-qualification.json`),
         );
-        const name = `${kind}-${os}-${node}.json`;
         qualified.reports[name] = {
           platform: os.startsWith("windows") ? "win32-x64" : "linux-x64",
           qualification:
@@ -315,6 +296,16 @@ try {
           sha256: save(name, reportBytes),
         };
       }
+  save(
+    "publication-provider.json",
+    Buffer.from(
+      JSON.stringify(
+        registryLatestJobs ? { ...registry, registryLatestJobs } : registry,
+        null,
+        2,
+      ) + "\n",
+    ),
+  );
   const distribution = await candidateArtifact(
     "distribution",
     "release-distribution",
@@ -359,7 +350,6 @@ try {
               `registry (${os}, ${release.runtimePolicy.reference})`,
               `recipient-${os}`,
               join(scratch, `public-recipient-${os}`),
-              { recipient: true },
             );
       for (const name of readdirSync(recipient))
         evidence(`${prefix}recipient-${os}-${name}`, join(recipient, name));
@@ -380,17 +370,6 @@ try {
     );
     const staged = await stagingArtifact(origin);
     assert.equal(staged.original.run.head_sha, origin.source);
-    if (requiresLatestStageApproval(release, qualified.channel)) {
-      const { originalReview } = latestStageEvidenceNames;
-      assert.ok(
-        regularBytes(join(frozen, originalReview)).equals(
-          staged.file("provider/release-review.json"),
-        ),
-        "Stage approval review differs from the original provider artifact",
-      );
-      for (const name of Object.values(latestStageEvidenceNames))
-        evidence(name, join(frozen, name));
-    }
     const journal = staged.file(`staging-journal/${archive.name}.jsonl`);
     qualified.evidence[`stage-${archive.name}.jsonl`] = save(
       `stage-${archive.name}.jsonl`,
@@ -412,7 +391,7 @@ try {
     "publication-history.json",
     coreStage.file("provider/publication-history.json"),
   );
-  const { wasmSource, nativeSource } = readJson(
+  const { wasmSource } = readJson(
     new URL("./release-materials.json", import.meta.url),
   );
   const fromGit = (path) =>
@@ -423,86 +402,48 @@ try {
     releaseMaterialPaths(qualified.version),
   ))
     qualified.materials[name] = hash(fromGit(path));
-  if (wasm) {
-    assert.equal(wasmSource.commit, qualified.wasm.source.commit);
-    const producer = JSON.parse(fromGit(wasmSource.inputs));
-    const { sourceArchive } = producer;
-    assert.equal(sourceArchive.file, wasmSource.filename);
-    assert.equal(sourceArchive.sha256, wasmSource.sha256);
-    const url = `https://codeload.github.com/${wasmSource.repository}/tar.gz/${wasmSource.commit}`;
-    assert.equal(sourceArchive.url, url);
-    const response = await fetch(url, {
-      redirect: "error",
-      signal: AbortSignal.timeout(60000),
-    });
-    assert.equal(response.status, 200);
-    const chunks = [];
-    let bytes = 0;
-    for await (const chunk of response.body) {
-      bytes += chunk.length;
-      assert.ok(
-        bytes <= 20_000_000,
-        "Corresponding source exceeds its acquisition bound",
-      );
-      chunks.push(chunk);
-    }
-    const source = Buffer.concat(chunks);
-    assert.equal(hash(source), wasmSource.sha256);
-    qualified.materials[wasmSource.filename] = save(
-      wasmSource.filename,
-      source,
+  assert.equal(wasmSource.commit, qualified.wasm.source.commit);
+  const { sourceArchive } = JSON.parse(fromGit(wasmSource.inputs));
+  assert.equal(sourceArchive.file, wasmSource.filename);
+  assert.equal(sourceArchive.sha256, wasmSource.sha256);
+  const url = `https://codeload.github.com/${wasmSource.repository}/tar.gz/${wasmSource.commit}`;
+  assert.equal(sourceArchive.url, url);
+  const response = await fetch(url, {
+    redirect: "error",
+    signal: AbortSignal.timeout(60000),
+  });
+  assert.equal(response.status, 200);
+  const chunks = [];
+  let receivedBytes = 0;
+  for await (const chunk of response.body) {
+    receivedBytes += chunk.length;
+    assert.ok(
+      receivedBytes <= 20_000_000,
+      "Corresponding source exceeds its acquisition bound",
     );
-    assert.deepEqual(
-      Object.keys(release.wasmEvidence).sort(),
-      [...wasmSource.archivalEvidence].sort(),
-    );
-    for (const name of wasmSource.archivalEvidence) {
-      evidence(name, join(frozen, name));
-      assert.equal(qualified.evidence[name], release.wasmEvidence[name]);
-    }
-  } else {
-    const materials = nativeSource;
-    assert.equal(materials.commit, qualified.native.source);
-    const nativeDirectory = join(scratch, "native-source");
-    gh([
-      "release",
-      "download",
-      materials.release,
-      "--repo",
-      materials.repository,
-      "--pattern",
-      materials.filename,
-      "--dir",
-      nativeDirectory,
-    ]);
-    const source = join(nativeDirectory, materials.filename);
-    const original = regularBytes(source);
-    assert.equal(hash(original), materials.sha256);
-    gh([
-      "release",
-      "verify-asset",
-      materials.release,
-      source,
-      "--repo",
-      materials.repository,
-      "--format",
-      "json",
-    ]);
-    qualified.materials[materials.filename] = save(
-      materials.filename,
-      original,
-    );
+    chunks.push(chunk);
   }
-  assert.ok(
-    process.env.RELEASE_DECISIONS_DIRECTORY,
-    "Protected draft decision snapshot is required",
+  const source = Buffer.concat(chunks);
+  assert.equal(hash(source), wasmSource.sha256);
+  qualified.materials[wasmSource.filename] = save(wasmSource.filename, source);
+  assert.deepEqual(
+    Object.keys(release.wasmEvidence).sort(),
+    [...wasmSource.archivalEvidence].sort(),
   );
-  const decisions = resolve(process.env.RELEASE_DECISIONS_DIRECTORY);
-  for (const [name, digest, phase] of [
-    ["release-review.json", process.env.REVIEW_SHA, "review"],
-    ["release-acceptance.json", process.env.ACCEPTANCE_SHA, "acceptance"],
+  for (const name of wasmSource.archivalEvidence) {
+    evidence(name, join(frozen, name));
+    assert.equal(qualified.evidence[name], release.wasmEvidence[name]);
+  }
+  const review = regularBytes(join(frozen, "release-review.json"));
+  const acceptance = ownerDispatchBytes({
+    ...process.env,
+    REVIEW_JSON: process.env.ACCEPTANCE_JSON,
+    REVIEW_SHA: process.env.ACCEPTANCE_SHA,
+  });
+  for (const [phase, bytes, digest] of [
+    ["review", review, qualified.decision.reviewSha256],
+    ["acceptance", acceptance, process.env.ACCEPTANCE_SHA],
   ]) {
-    const bytes = regularBytes(join(decisions, name));
     verifyReleaseAcceptance(
       bytes,
       digest,
@@ -510,13 +451,9 @@ try {
       qualified.manifestSha256,
       phase,
     );
+    const name = "release-" + phase + ".json";
     qualified.evidence[name] = save(name, bytes);
   }
-  if (qualified.decision)
-    assert.equal(
-      qualified.evidence["release-review.json"],
-      qualified.decision.reviewSha256,
-    );
   verifyQualification(qualified);
   const current = JSON.parse(
     gh(["api", `repos/${repository}/git/ref/heads/main`]),

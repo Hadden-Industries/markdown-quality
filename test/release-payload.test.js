@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import {
+  copyFileSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -11,13 +12,13 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { native } from "../scripts/commands.js";
-import {
-  captureLatestStageApproval,
-  latestStageEvidenceNames,
-} from "../scripts/latest-stage-approval.js";
-import { admitLatestOwnerApproval } from "../scripts/release-continuation.js";
+import { checkStagedTarball } from "../scripts/verify-staged-tarball.js";
+import { verifyPublicTuple } from "../scripts/verify-public-tuple.js";
+import { readRegistryLatest } from "../scripts/wait-registry-integrity.js";
+import { verifyRegistryLatest } from "../scripts/ci-consumer.js";
 import {
   hash,
+  materializeReleaseBundle,
   releaseNames,
   verifyBundle,
   verifyPayloads,
@@ -483,138 +484,293 @@ test(
 );
 
 test(
-  "latest stage evidence reopens original private bytes and refuses wrong owners or changed labels",
+  "the single private inspection requires the acknowledged stage and guarded default",
   { skip: missingCorePayload },
   (t) => {
-    const { latest, sourceArchive, bundle, qualified, core } =
-      offlineCorePayload(t, { channel: "latest" });
+    const { latest, sourceArchive, bundle, qualified } = offlineCorePayload(t, {
+      channel: "latest",
+    });
     verifyBundle(qualified, bundle, sourceArchive);
-    const retained = JSON.parse(
-      readFileSync(join(bundle, "release-evidence-manifest.json")),
-    ).payloads;
-    for (const name of Object.values(latestStageEvidenceNames))
-      assert.ok(
-        retained.some((entry) => entry.name === name),
-        name,
+    const attempt = (args, options = latest.options) => {
+      let result;
+      assert.equal(
+        checkStagedTarball(args, {
+          ...options,
+          report: (value) => {
+            result = value;
+          },
+        }),
+        1,
       );
-
-    const unrelated = Object.keys(latest.after.npm).find(
-      (name) => name !== core.package,
+      return result.reason;
+    };
+    const args = [...latest.args];
+    assert.match(attempt(args.slice(0, 6)), /original acknowledged stage/u);
+    args[3] = "dbbc0e2d-8554-48b9-a5b9-5be54d700fea";
+    assert.match(
+      attempt(args),
+      /ID differs from the original acknowledgement/u,
     );
-    for (const [change, refusal] of [
+    assert.match(
+      attempt(latest.args, {
+        ...latest.options,
+        tags: () => ({ latest: "4.0.0" }),
+      }),
+      /Unexpected latest/u,
+    );
+    assert.match(
+      attempt(latest.args, { ...latest.options, gh: () => '{"id":100}' }),
+      /GitHub latest changed/u,
+    );
+    const tarball = readFileSync(args[5]);
+    tarball[0] ^= 1;
+    writeFileSync(args[5], tarball);
+    assert.match(
+      attempt(latest.args, {
+        ...latest.options,
+        tags: () => assert.fail("Wrong bytes precede tags"),
+      }),
+      /Expected values/u,
+    );
+    tarball[0] ^= 1;
+    writeFileSync(args[5], tarball);
+    writeFileSync(
+      join(args[6], "staging-journal/core.jsonl"),
+      latest.journal.toString("utf8").split("\n")[0] + "\n",
+    );
+    assert.match(attempt(latest.args), /no acknowledged stage ID/u);
+  },
+);
+
+test(
+  "every latest registry report is attached to its own host and authenticated publication job",
+  { skip: missingCorePayload },
+  (t) => {
+    const { scratch, input, bundle, qualified, sourceArchive } =
+      offlineCorePayload(t, { channel: "latest" });
+    const manifest = JSON.parse(
+      readFileSync(join(input, "release-manifest.json")),
+    );
+    const names = manifest.qualificationMatrix.os.map(
+      (runner) =>
+        "registry-" + runner + "-" + manifest.runtimePolicy.reference + ".json",
+    );
+    const windows = names.find((name) => name.startsWith("registry-windows"));
+    const linux = names.find((name) => name.startsWith("registry-ubuntu"));
+    const logical = join(scratch, "latest-registry-logical");
+    materializeReleaseBundle(qualified, bundle, logical, sourceArchive);
+    const laneFile = join(logical, windows);
+    const original = readFileSync(laneFile);
+    const reconciliation = "stage-core-reconciliation.json";
+    const originalReconciliation = readFileSync(join(logical, reconciliation));
+    const other = JSON.parse(readFileSync(join(logical, linux)));
+    for (const [edit, refusal] of [
       [
-        (state) => {
-          state.npm[core.package].latest = "3.0.4";
+        (report) => {
+          delete report.publicLatest;
         },
-        /exactly the reviewed npm latest/u,
+        /Missing public latest observation/u,
       ],
       [
-        (state) => {
-          state.npm[core.package].pilot = "4.0.0";
+        (report) => {
+          report.publicLatest = other.publicLatest;
         },
-        /exactly the reviewed npm latest/u,
+        /another producing job/u,
       ],
       [
-        (state) => {
-          state.npm[unrelated].pilot = "4.0.0";
+        (report) => {
+          report.publicLatest.observedAt = "2026-12-03T00:02:20Z";
         },
-        /exactly the reviewed npm latest/u,
+        /outside the original registry job/u,
       ],
       [
-        (state) => {
-          state.githubLatest++;
+        (report) => {
+          report.publicLatest.version = "3.0.4";
         },
-        /GitHub latest changed/u,
+        /differs from the approved version/u,
       ],
       [
-        (state) => {
-          state.observedAt = "2020-01-01T00:00:00Z";
+        (report) => {
+          report.publicLatest.originsSha256 = "d".repeat(64);
         },
-        /predates the private stage/u,
+        /another approved stage/u,
       ],
     ]) {
-      const after = structuredClone(latest.after);
-      change(after);
+      const report = JSON.parse(original);
+      edit(report);
+      const rewritten = json(report);
+      writeFileSync(laneFile, rewritten);
+      const changed = structuredClone(qualified);
+      changed.reports[windows].sha256 = hash(rewritten);
+      const adjusted = JSON.parse(originalReconciliation);
+      adjusted.reports[windows] = changed.reports[windows].sha256;
+      const reconciliationBytes = json(adjusted);
+      writeFileSync(join(logical, reconciliation), reconciliationBytes);
+      changed.evidence[reconciliation] = hash(reconciliationBytes);
       assert.throws(
-        () => admitLatestOwnerApproval(latest.authority, () => after),
+        () => verifyPayloads(changed, logical, sourceArchive),
         refusal,
       );
     }
-    const unapproved = {
-      ...latest.authority,
-      env: { ...latest.authority.env, GITHUB_TRIGGERING_ACTOR: "other-owner" },
-    };
+    writeFileSync(laneFile, original);
+    writeFileSync(join(logical, reconciliation), originalReconciliation);
+    const acceptanceFile = join(logical, "release-acceptance.json");
+    const acceptanceBytes = readFileSync(acceptanceFile);
+    const tampered = JSON.parse(acceptanceBytes);
+    tampered.stagedTarballCheck.stageId =
+      "dbbc0e2d-8554-48b9-a5b9-5be54d700fea";
+    const tamperedBytes = json(tampered);
+    writeFileSync(acceptanceFile, tamperedBytes);
+    const wrongCheck = structuredClone(qualified);
+    wrongCheck.evidence["release-acceptance.json"] = hash(tamperedBytes);
+    writeFileSync(join(logical, "qualification.json"), json(wrongCheck));
     assert.throws(
-      () => admitLatestOwnerApproval(unapproved, () => latest.after),
-      /Only the owner/u,
+      () => verifyPayloads(wrongCheck, logical, sourceArchive),
+      /stage ID differs from the original acknowledgement/u,
     );
-    const digestDrift = {
-      ...latest.authority,
-      env: { ...latest.authority.env, STAGE_APPROVAL_SHA: "0".repeat(64) },
-    };
-    assert.throws(
-      () => admitLatestOwnerApproval(digestDrift, () => latest.after),
-      /dispatch bytes changed/u,
+    writeFileSync(acceptanceFile, acceptanceBytes);
+    writeFileSync(join(logical, "qualification.json"), json(qualified));
+    const providerFile = join(logical, "publication-provider.json");
+    const provider = JSON.parse(readFileSync(providerFile));
+    const reports = new Map(
+      names.map((name) => [
+        name,
+        JSON.parse(readFileSync(join(logical, name))),
+      ]),
     );
-
-    const args = [...latest.args];
-    args[4] = "dbbc0e2d-8554-48b9-a5b9-5be54d700fea";
-    assert.throws(() =>
-      captureLatestStageApproval(args, { observe: () => latest.before }),
+    const checkedAt = JSON.parse(
+      readFileSync(join(input, "release-acceptance.json")),
+    ).stagedTarballCheck.checkedAt;
+    const rerun = structuredClone(provider);
+    rerun.run.run_attempt = 2;
+    for (const job of rerun.jobs.jobs) {
+      job.run_attempt = 2;
+      if (job.check_run_url) job.check_run_url = job.check_run_url + "0";
+    }
+    verifyRegistryLatest(
+      manifest,
+      qualified.originsSha256,
+      rerun,
+      reports,
+      checkedAt,
     );
-    args[4] = latest.args[4];
-    const previous = args[1];
-    const journalPath = join(previous, "staging-journal/core.jsonl");
-    const [originalRequest] = latest.journal
-      .toString("utf8")
-      .trim()
-      .split("\n");
-    const unknownJournal = Buffer.from(originalRequest + "\n");
-    writeFileSync(journalPath, unknownJournal);
-    const receipt = captureLatestStageApproval(args, {
-      observe: () => latest.before,
-    });
-    const approvalBytes = json(receipt);
-    const orig = latest.authority.context.origins;
-    const context = {
-      manifestSha256: qualified.manifestSha256,
-      origins: {
-        ...orig,
-        records: [{ ...orig.records[0], state: "retained" }],
-        decision: { ...orig.decision, reviewSha256: "d".repeat(64) },
-      },
-    };
-    const recovery = {
-      ...latest.authority,
-      context,
-      journal: unknownJournal,
-      env: {
-        ...latest.authority.env,
-        STAGE_APPROVAL_JSON: approvalBytes.toString("utf8"),
-        STAGE_APPROVAL_SHA: hash(approvalBytes),
-      },
-    };
-    assert.deepEqual(
-      admitLatestOwnerApproval(recovery, () => latest.after).approval,
-      approvalBytes,
-    );
+    rerun.jobs.jobs.find(
+      ({ name }) => name === provider.registryLatestJobs[windows].name,
+    ).runner_id++;
     assert.throws(
       () =>
-        admitLatestOwnerApproval(
-          { ...recovery, journal: latest.journal },
-          () => latest.after,
+        verifyRegistryLatest(
+          manifest,
+          qualified.originsSha256,
+          rerun,
+          reports,
+          checkedAt,
         ),
-      /exact original staging journal/u,
+      /stale job execution/u,
     );
+    delete provider.registryLatestJobs[windows];
+    writeFileSync(providerFile, json(provider));
+    assert.throws(
+      () => verifyPayloads(qualified, logical, sourceArchive),
+      /authenticated registry latest jobs/u,
+    );
+  },
+);
 
-    const stagedBytes = readFileSync(args[5]);
-    stagedBytes[0] ^= 1;
-    writeFileSync(args[5], stagedBytes);
-    assert.throws(() =>
-      captureLatestStageApproval(args, {
-        observe: () =>
-          assert.fail("Byte mismatch should precede live provider reads"),
+test(
+  "the public tuple passes the approved origin to the Windows reference report",
+  {
+    skip:
+      missingCorePayload ||
+      (process.platform !== "win32" &&
+        "This test exercises the Windows host lane"),
+  },
+  async (t) => {
+    const f = offlineCorePayload(t, { channel: "latest" });
+    const directory = join(f.scratch, "registry-only-inputs");
+    mkdirSync(directory);
+    for (const name of ["release-manifest.json", "publication-origins.json"])
+      copyFileSync(join(f.input, name), join(directory, name));
+    writeFileSync(
+      join(directory, "continuation.json"),
+      json({
+        manifestSha256: f.qualified.manifestSha256,
+        origins: f.latest.origins,
+        schemaVersion: 2,
+        originsSha256: f.qualified.originsSha256,
       }),
     );
+    const manifest = JSON.parse(
+      readFileSync(join(f.input, "release-manifest.json")),
+    );
+    const windows = manifest.qualificationMatrix.os.find((os) =>
+      os.startsWith("windows"),
+    );
+    const ubuntu = manifest.qualificationMatrix.os.find((os) =>
+      os.startsWith("ubuntu"),
+    );
+    const report = JSON.parse(
+      readFileSync(
+        join(
+          f.input,
+          "registry-" + windows + "-" + process.versions.node + ".json",
+        ),
+      ),
+    );
+    const expected = report.publicLatest;
+    delete report.publicLatest;
+    const env = {
+      GITHUB_REPOSITORY: repository,
+      GITHUB_EVENT_NAME: "workflow_dispatch",
+      GITHUB_REF: "refs/heads/main",
+      GITHUB_WORKFLOW_REF:
+        repository + "/.github/workflows/release-registry.yml@refs/heads/main",
+      GITHUB_JOB: "registry",
+      GITHUB_SHA: f.qualified.source,
+      GITHUB_ACTOR: "maksymshostak",
+      GITHUB_TRIGGERING_ACTOR: "maksymshostak",
+      REGISTRY_CHECK_RUN_ID: expected.checkRunId,
+      REGISTRY_OS: windows,
+      MANIFEST_SHA: f.qualified.manifestSha256,
+      ORIGINS_SHA: f.qualified.originsSha256,
+    };
+    const options = {
+      env,
+      command(_exe, args) {
+        assert.ok(args.includes("--provenance"));
+        assert.equal(
+          args[args.indexOf("--latest-origins-sha") + 1],
+          expected.originsSha256,
+        );
+      },
+    };
+    verifyPublicTuple(directory, "registry-report.json", options);
+    assert.throws(
+      () =>
+        verifyPublicTuple(directory, "registry-report.json", {
+          ...options,
+          env: { ...env, GITHUB_TRIGGERING_ACTOR: "unrelated" },
+        }),
+      /Only the owner/u,
+    );
+    const expectedEndpoint =
+      "https://registry.npmjs.org/-/package/@hadden-industries%2fmarkdown-quality/dist-tags";
+    const observe = (os, latest) =>
+      readRegistryLatest(manifest, expected.originsSha256, {
+        env: { ...env, REGISTRY_OS: os },
+        lookup: async (url) => {
+          assert.equal(url, expectedEndpoint);
+          return { status: 200, metadata: { latest } };
+        },
+        now: () => Date.parse(expected.observedAt),
+      });
+    if (process.versions.node === manifest.runtimePolicy.reference) {
+      assert.deepEqual(await observe(windows, expected.version), expected);
+      await assert.rejects(observe(ubuntu, expected.version), /another host/u);
+      await assert.rejects(
+        observe(windows, "3.0.4"),
+        /differs from the approved version/u,
+      );
+    } else assert.equal(await observe(windows, expected.version), undefined);
   },
 );

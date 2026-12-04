@@ -12,6 +12,7 @@ import { artifactLimits } from "./artifact-policy.js";
 import { budgets } from "./qualification-budgets.js";
 import { createEffectJournal } from "./release-effects.js";
 import {
+  isCoreLatest,
   recordedReleaseChannel,
   releaseContract,
   releaseSemver,
@@ -24,7 +25,6 @@ import { verifyReleaseCompletion } from "./release-readback.js";
 import { admitPriorReleaseEffects } from "./release-history.js";
 import { archivePreflight } from "./release-decision-transport.js";
 import { verifyNoPendingStages } from "./release-stage-guards.js";
-import { requiresLatestStageApproval } from "./latest-stage-approval.js";
 import {
   repository,
   hash,
@@ -224,7 +224,7 @@ export async function deliverRelease({
     !releaseSemver.prerelease(qualified.version);
   const initiallyImmutable = release !== null && !release.draft;
   const checkLatestArchivePreimage = () => {
-    if (!requiresLatestStageApproval(qualified, qualified.channel)) return;
+    if (!isCoreLatest(qualified.version, qualified.channel)) return;
     const operation = archiveOperation(qualified, review, releaseId);
     assert.deepEqual(
       family(qualified, review, Date.now() + budgets.read),

@@ -13,6 +13,13 @@ import {
   verifyReleaseManifestMembership,
 } from "./release-coordinates.js";
 import { validateInstalledLayoutEvidence } from "./installed-layout-contract.js";
+import { sameJobExecution } from "./github-job-execution.js";
+import {
+  assertMatrixJobLabel,
+  ubuntuRunner,
+  windowsRunner,
+} from "./runner-policy.js";
+import { repository } from "./release-identity.js";
 
 /** Read the shared closed identity contract in jobs with only the Node toolchain. */
 function matchesEngineSchema(value, schema = snapperEngineIdentitySchema) {
@@ -265,4 +272,90 @@ export function validateConsumer(
     }
   }
   return report;
+}
+
+/** Match the selected default in every public report to its original native job. */
+export function verifyRegistryLatest(
+  release,
+  originsSha256,
+  provider,
+  reports,
+  checkedAt,
+) {
+  const { os, node } = release.qualificationMatrix;
+  assert.deepEqual(
+    os.toSorted(),
+    [
+      ubuntuRunner(release.runtimePolicy),
+      windowsRunner(release.runtimePolicy),
+    ].sort(),
+  );
+  const version = release.runtimePolicy.reference;
+  assert.ok(node.includes(version));
+  const files = os.map(
+    (runner) => "registry-" + runner + "-" + version + ".json",
+  );
+  const { registryLatestJobs, run } = provider;
+  assert.deepEqual(
+    Object.keys(registryLatestJobs ?? {}).sort(),
+    files.sort(),
+    "Missing or unexpected authenticated registry latest jobs",
+  );
+  for (const runner of os) {
+    const file = "registry-" + runner + "-" + version + ".json";
+    const job = registryLatestJobs[file];
+    const name = "registry (" + runner + ", " + version + ")";
+    const current = provider.jobs.jobs.find((entry) => entry.name === name);
+    assert.equal(job.name, name);
+    assertMatrixJobLabel(job);
+    assert.ok(
+      sameJobExecution(job, current),
+      "Registry latest report uses a stale job execution",
+    );
+    assert.equal(job.status, "completed");
+    assert.equal(job.conclusion, "success");
+    assert.equal(job.run_id, run.id);
+    assert.equal(job.head_sha, run.head_sha);
+    assert.ok(
+      Number.isSafeInteger(job.run_attempt) &&
+        job.run_attempt >= 1 &&
+        job.run_attempt <= run.run_attempt,
+    );
+    if (job.run_attempt === current.run_attempt) assert.deepEqual(job, current);
+    const report = reports.get(file);
+    const readback = report?.publicLatest;
+    assert.ok(readback, "Missing public latest observation for " + name);
+    assert.equal(
+      report.platform,
+      runner.startsWith("windows") ? "win32-x64" : "linux-x64",
+    );
+    assert.equal(report.node, "v" + version);
+    assert.equal(
+      readback.version,
+      release.version,
+      "Public npm latest differs from the approved version",
+    );
+    assert.equal(
+      readback.originsSha256,
+      originsSha256,
+      "Public latest observation belongs to another approved stage",
+    );
+    assert.match(readback.checkRunId, /^[1-9]\d{0,15}$/u);
+    assert.equal(
+      job.check_run_url,
+      "https://api.github.com/repos/" +
+        repository +
+        "/check-runs/" +
+        readback.checkRunId,
+      "Public latest observation belongs to another producing job",
+    );
+    const observed = Date.parse(readback.observedAt);
+    assert.ok(
+      Date.parse(checkedAt) < Date.parse(job.started_at) &&
+        Date.parse(job.started_at) <= Date.parse(report.observedAt) &&
+        Date.parse(report.observedAt) <= observed &&
+        observed <= Date.parse(job.completed_at),
+      "Public npm latest observation falls outside the original registry job or predates the private check",
+    );
+  }
 }

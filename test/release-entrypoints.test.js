@@ -8,108 +8,20 @@ import { budgets } from "../scripts/qualification-budgets.js";
 
 const passed = (result) => assert.equal(result.status, 0, result.stderr);
 
-test("cold stage executables authenticate native intent, ignore the large redundant snapshot and stage natives once", (t) => {
-  const f = entryWorld(t, "stage", process.env.MQ_RELEASE_REHEARSAL_SOURCE);
-  f.env.MARKDOWN_QUALITY_CONSUMER_NPM ??= join(
-    f.job,
-    "unavailable-consumer",
-    "npm-cli.js",
-  );
-  const journals = join(f.job, "staging-journal");
-  passed(
-    f.entry("prepare-publication-environment.js", ["--environment", f.bundle]),
-  );
-  assert.match(readFileSync(f.env.GITHUB_ENV, "utf8"), /STAGE_CORE=false/u);
-  for (const platform of ["win32-x64", "linux-x64"])
-    passed(f.entry("stage-release-package.js", [platform, f.bundle, journals]));
-  assert.deepEqual(
-    f.state().requests.map((item) => item.package),
-    [
-      "@hadden-industries/markdown-quality-win32-x64",
-      "@hadden-industries/markdown-quality-linux-x64",
-    ],
-  );
-  const npmCalls = f
-    .state()
-    .calls.filter(({ args }) => args[1] === "view" || args[1] === "stage");
-  assert.ok(npmCalls.some(({ args }) => args[1] === "view"));
-  assert.equal(npmCalls.filter(({ args }) => args[1] === "stage").length, 2);
-  assert.ok(
-    npmCalls.every(
-      ({ args }) => args[0] === f.env.MARKDOWN_QUALITY_PRODUCER_NPM,
-    ),
-  );
-  const replay = f.entry("stage-release-package.js", [
-    "win32-x64",
+test("cold current staging refuses a historical native candidate before contacting npm", (t) => {
+  const f = entryWorld(t, "stage");
+  const result = f.entry("stage-release-package.js", [
+    "core",
     f.bundle,
-    journals,
+    join(f.job, "staging-journal"),
   ]);
-  assert.notEqual(replay.status, 0);
-  assert.equal(f.state().requests.length, 2);
-  assert.notEqual(
-    f.entry("stage-release-package.js", ["core", f.bundle, journals]).status,
-    0,
-  );
-  assert.equal(f.state().requests.length, 2);
-});
-
-test("a lost stage acknowledgment remains unknown and the same workspace cannot replay it", (t) => {
-  const f = entryWorld(t, "stage");
-  f.change((state) => {
-    state.dropStageAck = true;
-  });
-  const args = ["win32-x64", f.bundle, join(f.job, "staging-journal")];
-  assert.notEqual(f.entry("stage-release-package.js", args).status, 0);
+  assert.notEqual(result.status, 0);
   assert.match(
-    readFileSync(join(args[2], "win32-x64.jsonl"), "utf8"),
-    /outcome-unknown/u,
+    result.stderr,
+    /Current staging requires the core-only release/u,
   );
-  assert.notEqual(f.entry("stage-release-package.js", args).status, 0);
-  assert.deepEqual(
-    f.state().requests.map(({ received, applied, acknowledged }) => ({
-      received,
-      applied,
-      acknowledged,
-    })),
-    [{ received: true, applied: true, acknowledged: false }],
-  );
+  assert.deepEqual(f.state().requests, []);
 });
-
-test("an attributable published native is checked with native JSON integrity before the next stage", (t) => {
-  const f = entryWorld(t, "stage");
-  const journals = join(f.job, "staging-journal");
-  passed(
-    f.entry("stage-release-package.js", ["win32-x64", f.bundle, journals]),
-  );
-  const staged = readFileSync(join(journals, "win32-x64.jsonl"), "utf8")
-    .trim()
-    .split("\n")
-    .map(JSON.parse)
-    .at(-1);
-  f.change((state) => {
-    state.approvals = [
-      {
-        actor: "fixture-owner",
-        stageId: staged.stageId,
-        integrity: staged.integrity,
-      },
-    ];
-    state.tags[staged.package].latest = f.manifest.version;
-  });
-  passed(
-    f.entry("stage-release-package.js", ["linux-x64", f.bundle, journals]),
-  );
-  assert.equal(
-    f
-      .state()
-      .calls.filter(
-        (call) => call.args[1] === "view" && call.args[3] === "dist.integrity",
-      ).length,
-    1,
-  );
-  assert.equal(f.state().requests.length, 2);
-});
-
 test("cold archive CLI consumes exact decisions and native signatures, publishes 18 assets and completes latest without npm relabelling", (t) => {
   const f = entryWorld(t, "archive");
   passed(f.entry("read-release-decisions.js", [join(f.job, "decisions")]));

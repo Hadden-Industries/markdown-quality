@@ -188,13 +188,7 @@ function coreOnlyFixture() {
   input.origins.bytes = Buffer.from(JSON.stringify(subjects));
   input.originsSha = hash(input.origins.bytes);
   const jobs = input.stage.jobs.jobs;
-  jobs[1].name = "decision";
-  jobs.splice(2, 2, {
-    ...jobs[2],
-    name: "retained",
-    labels: [],
-    conclusion: "skipped",
-  });
+  jobs.splice(1, 3);
   input.stage.jobs.total_count = jobs.length;
   jobs.at(-1).steps[0].name = "Stage core-only archive under reviewed channel";
   return input;
@@ -207,17 +201,15 @@ test("the core-only first stage admits its one original effect with no companion
     result.origins.records,
     JSON.parse(input.origins.bytes).records,
   );
-  assert.deepEqual(result.staging.skippedJobs, ["retained"]);
+  assert.equal(result.staging.skippedJobs, undefined);
   assert.ok(
     !publicTupleArguments("fixture", result).includes("--recovery-run"),
   );
-  input.stage.jobs.jobs[2].steps.push({
-    name: "Unattributed stage",
-    conclusion: "success",
-  });
+  input.stage.jobs.jobs.push({ ...input.stage.jobs.jobs[0], name: "retained" });
+  input.stage.jobs.total_count++;
   assert.throws(
     () => verifyStagingContinuation(input),
-    /Skipped prerequisite contained/u,
+    /Unexpected or omitted release jobs/u,
   );
 });
 

@@ -18,7 +18,10 @@ import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { verifyReleaseProvenance } from "./provenance.js";
 import { validatePublicationOrigins } from "./publication-origins.js";
-import { waitForRegistryIntegrity } from "./wait-registry-integrity.js";
+import {
+  readRegistryLatest,
+  waitForRegistryIntegrity,
+} from "./wait-registry-integrity.js";
 import { qualifyRuntime } from "./qualify-runtime.js";
 import { qualifyMinimalConsumer } from "./qualify-minimal-consumer.js";
 import { encodeConsumerLayoutReport } from "./ci-consumer.js";
@@ -44,6 +47,7 @@ const { values, positionals } = parseArgs({
     "publication-attempt": { type: "string" },
     "publication-source": { type: "string" },
     "publication-origins": { type: "string" },
+    "latest-origins-sha": { type: "string" },
     "recovery-run": { type: "string" },
     "recovery-attempt": { type: "string" },
     "recovery-origins-sha256": { type: "string" },
@@ -110,11 +114,12 @@ const installedContext = values["installed-evidence"]
 if (installedContext)
   assert.equal(installedContext.release.version, expected.version);
 const digest = (data) => createHash("sha256").update(data).digest("hex");
-const publicationOrigins = values["publication-origins"]
+const originBytes = values["publication-origins"]
+  ? boundedFile(resolve(values["publication-origins"]), 1_048_576)
+  : null;
+const publicationOrigins = originBytes
   ? validatePublicationOrigins(
-      JSON.parse(
-        boundedFile(resolve(values["publication-origins"]), 1_048_576),
-      ),
+      JSON.parse(originBytes),
       {
         version: expected.version,
         artifactSource: source,
@@ -700,6 +705,18 @@ try {
     provenanceRecords,
     records,
   };
+  if (values["latest-origins-sha"]) {
+    assert.ok(
+      wasm && values.provenance && !archives && !values["retained-only"],
+    );
+    assert.equal(publicationOrigins.decision.channel, "latest");
+    assert.equal(report.manifestSha256, process.env.MANIFEST_SHA);
+    assert.equal(digest(originBytes), values["latest-origins-sha"]);
+    report.publicLatest = await readRegistryLatest(
+      expected,
+      values["latest-origins-sha"],
+    );
+  }
   if (positionals.length)
     writeFileSync(
       resolve(positionals[0]),

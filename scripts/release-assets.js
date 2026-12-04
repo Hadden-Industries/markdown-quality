@@ -37,13 +37,16 @@ import {
   publicationWorkflow,
 } from "./publication-attempts.js";
 import { verifyReleaseAcceptance } from "./release-acceptance.js";
+import { verifyStagedTarballCheck } from "./verify-staged-tarball.js";
 import {
-  latestStageEvidenceNames,
-  requiresLatestStageApproval,
-  verifyLatestStageReadback,
-} from "./latest-stage-approval.js";
-import { bindStagingReconciliation } from "./release-staging-evidence.js";
-import { consumerReleaseIdentity, validateConsumer } from "./ci-consumer.js";
+  bindStagingReconciliation,
+  readStagingJournal,
+} from "./release-staging-evidence.js";
+import {
+  consumerReleaseIdentity,
+  validateConsumer,
+  verifyRegistryLatest,
+} from "./ci-consumer.js";
 import {
   reconcileMergedSbom,
   reconcileWasmRuntimeEdges,
@@ -52,6 +55,7 @@ import {
 } from "./distribution-sbom.js";
 import {
   releaseContract,
+  isCoreLatest,
   releaseChannel,
   recordedReleaseChannel,
   verifyRecordedReleaseChannel,
@@ -268,9 +272,6 @@ export function verifyQualification(qualified) {
       "signed-tag.json",
       "release-review.json",
       "release-acceptance.json",
-      ...(requiresLatestStageApproval(qualified, qualified.channel)
-        ? Object.values(latestStageEvidenceNames)
-        : []),
       ...Object.keys(contract.members).flatMap((name) => [
         `stage-${name}.jsonl`,
         `stage-${name}-reconciliation.json`,
@@ -443,10 +444,14 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
     assert.deepEqual(origins.decision, qualified.decision);
     assert.equal(qualified.channel, releaseChannel(origins.decision.channel));
   }
+  const latest = isCoreLatest(manifest.version, qualified.channel);
+  const registryReports = latest ? new Map() : undefined;
   for (const [name, expected] of Object.entries(qualified.reports)) {
     const bytes = regularBytes(join(directory, name));
     assert.equal(hash(bytes), expected.sha256);
     const report = JSON.parse(bytes);
+    if (latest && name.startsWith("registry-"))
+      registryReports.set(name, report);
     if (qualified.schemaVersion !== 1)
       validateConsumer(report, {
         source: qualified.source,
@@ -503,10 +508,10 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
     readJson(join(directory, "candidate-provider.json")),
     qualified.candidate,
   );
-  verifyProvider(
-    readJson(join(directory, "publication-provider.json")),
-    qualified.publication,
+  const publicationProvider = readJson(
+    join(directory, "publication-provider.json"),
   );
+  verifyProvider(publicationProvider, qualified.publication);
   assert.ok(
     regularBytes(
       join(directory, `markdown-quality-${qualified.version}-source.tar`),
@@ -564,19 +569,28 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
       verifyRecordedReleaseChannel(acceptance.channel, channel);
       assert.equal(qualified.decision.reviewSha256, acceptance.reviewSha256);
     }
-    if (requiresLatestStageApproval(manifest, qualified.channel)) {
-      const { approval, originalReview, readback } = latestStageEvidenceNames;
-      verifyLatestStageReadback(
-        regularBytes(join(directory, approval)),
-        {
-          release: manifest,
-          manifestSha: qualified.manifestSha256,
-          origin: origins.records[0],
-          decision: qualified.decision,
-          reviewBytes: regularBytes(join(directory, originalReview)),
-          journal: regularBytes(join(directory, "stage-core.jsonl")),
-        },
-        readJson(join(directory, readback)),
+    if (latest) {
+      const [archive] = manifest.archives;
+      const [origin] = origins.records;
+      const acknowledgement = readStagingJournal(
+        regularBytes(join(directory, "stage-core.jsonl")),
+        archive,
+        origin,
+        qualified,
+      ).at(-1);
+      const check = acceptance.stagedTarballCheck;
+      verifyStagedTarballCheck(
+        check,
+        archive,
+        qualified.manifestSha256,
+        acknowledgement,
+      );
+      verifyRegistryLatest(
+        manifest,
+        qualified.originsSha256,
+        publicationProvider,
+        registryReports,
+        check.checkedAt,
       );
     }
     assert.equal(

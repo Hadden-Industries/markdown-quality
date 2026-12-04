@@ -1,8 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-/** Compare an owner's downloaded stage bytes; never contact npm or approve a stage. */
+/** Check an owner's downloaded stage and its guarded public defaults before approval. */
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { verifyReleaseManifestMembership } from "./release-coordinates.js";
+import {
+  isCoreLatest,
+  verifyRecordedReleaseChannel,
+  verifyReleaseManifestMembership,
+} from "./release-coordinates.js";
+import { validatePublicationOrigins } from "./publication-origins.js";
+import { verifyReleaseAcceptance } from "./release-acceptance.js";
+import { readStagingJournal } from "./release-staging-evidence.js";
+import {
+  verifyStageGithubGuard,
+  verifyStageTagGuard,
+} from "./release-stage-guards.js";
+import { readPackageTags } from "./release-labels.js";
 import {
   archiveDigests,
   hash,
@@ -10,22 +23,145 @@ import {
   verifyArchiveDigests,
 } from "./release-bytes.js";
 
-/** The owner authenticates the stage identity and channel separately with npm stage view. */
+function inspectOriginalStage(
+  { directory, originsSha, release, manifestSha, archive, stageId },
+  { read, tags, gh },
+) {
+  const raw = read(
+    join(directory, "frozen-release/publication-origins.json"),
+    1_048_576,
+  );
+  assert.equal(
+    hash(raw),
+    originsSha,
+    "The original staging origin map differs",
+  );
+  const map = JSON.parse(raw);
+  assert.equal(map.schemaVersion, 2);
+  assert.equal(map.decision.channel, "latest");
+  validatePublicationOrigins(
+    map,
+    {
+      ...map,
+      version: release.version,
+      artifactSource: release.source.head,
+      manifestSha,
+    },
+    release.archives,
+  );
+  const [origin] = map.records;
+  assert.equal(
+    origin.state,
+    "planned",
+    "Use the original producing stage artifact",
+  );
+  const journal = read(join(directory, "staging-journal/core.jsonl"), 65536);
+  const acknowledgement = readStagingJournal(journal, archive, origin, {
+    channel: map.decision.channel,
+    decision: map.decision,
+  }).at(-1);
+  assert.equal(
+    acknowledgement.state,
+    "staged-awaiting-owner",
+    "The private request has no acknowledged stage ID",
+  );
+  assert.equal(
+    stageId,
+    acknowledgement.stageId,
+    "Private stage ID differs from the original acknowledgement",
+  );
+  const review = verifyReleaseAcceptance(
+    read(join(directory, "provider/release-review.json"), 48 * 1024),
+    origin.reviewSha256,
+    release,
+    manifestSha,
+    "review",
+  );
+  assert.equal(review.controller, origin.source);
+  assert.equal(review.operationId, map.decision.operationId);
+  assert.equal(String(review.candidate.run), map.candidateRun);
+  verifyRecordedReleaseChannel(review.channel, map.decision.channel);
+  const prior =
+    tags(archive.package, {
+      allowAbsentPackage: review.guards.defaults[archive.package] === null,
+    }).latest ?? null;
+  verifyStageTagGuard(review, archive.package, "latest", {
+    selected: prior,
+    latest: prior,
+  });
+  assert.notEqual(
+    prior,
+    release.version,
+    "The reviewed core is already public on latest",
+  );
+  verifyStageGithubGuard(review, gh);
+}
+
+/** Reopen the accepted receipt with the independently retained original acknowledgement. */
+export function verifyStagedTarballCheck(
+  check,
+  archive,
+  manifestSha,
+  acknowledgement,
+) {
+  assert.equal(
+    acknowledgement?.state,
+    "staged-awaiting-owner",
+    "The private request has no acknowledged stage ID",
+  );
+  assert.equal(
+    check?.status,
+    "verified",
+    "Missing the owner's private staged tarball check",
+  );
+  assert.equal(
+    check.stageId,
+    acknowledgement.stageId,
+    "Private stage ID differs from the original acknowledgement",
+  );
+  assert.equal(check.tag, acknowledgement.tag);
+  assert.equal(check.member, archive.name);
+  assert.equal(check.package, archive.package);
+  assert.equal(check.version, archive.version);
+  assert.deepEqual(check.manifestSha256, {
+    expected: manifestSha,
+    observed: manifestSha,
+  });
+  const digests = { sha256: archive.sha256, integrity: archive.integrity };
+  assert.deepEqual(check.expected, digests);
+  assert.deepEqual(check.observed, digests);
+  assert.ok(
+    Number.isFinite(Date.parse(check.checkedAt)),
+    "Missing private stage inspection time",
+  );
+}
+
+/** The owner independently checks the pending provider stage with npm stage view. */
 export function checkStagedTarball(
   args,
   {
     read = releaseBytes,
+    tags = readPackageTags,
+    gh,
+    now = Date.now,
     report = (result) => console.log(JSON.stringify(result, null, 2)),
   } = {},
 ) {
-  const [manifestPath, manifestSha256, member, stageId, channel, tarballPath] =
-    args;
+  const [
+    manifestPath,
+    manifestSha256,
+    member,
+    stageId,
+    channel,
+    tarballPath,
+    directory,
+    originsSha,
+  ] = args;
   const result = { status: "refused", stageId, tag: channel, member };
   try {
-    assert.equal(
-      args.length,
-      6,
-      "Usage: verify-staged-tarball.js MANIFEST MANIFEST_SHA256 MEMBER STAGE_ID CHANNEL DOWNLOADED_TGZ",
+    assert.ok(
+      args.length === 6 || args.length === 8,
+      "Usage: verify-staged-tarball.js MANIFEST MANIFEST_SHA256 MEMBER STAGE_ID CHANNEL DOWNLOADED_TGZ [ORIGINAL_STAGE ORIGINS_SHA256]",
     );
     assert.ok(
       ["pilot", "latest"].includes(channel),
@@ -78,6 +214,25 @@ export function checkStagedTarball(
     );
     result.observed = archiveDigests(bytes);
     verifyArchiveDigests(result.observed, result.expected);
+    if (isCoreLatest(manifest.version, channel)) {
+      assert.equal(
+        args.length,
+        8,
+        "Supply the original acknowledged stage and its origin-map digest",
+      );
+      inspectOriginalStage(
+        {
+          directory,
+          originsSha,
+          release: manifest,
+          manifestSha: manifestSha256,
+          archive,
+          stageId,
+        },
+        { read, tags, gh },
+      );
+      result.checkedAt = new Date(now()).toISOString();
+    } else assert.equal(args.length, 6);
     result.status = "verified";
   } catch (error) {
     result.reason = error.message;

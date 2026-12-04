@@ -453,19 +453,19 @@ test("workflow contracts reject draft-permission, dependency-order and snapshot 
     [
       "publish.yml",
       (doc) => {
-        doc.jobs.decision.permissions.contents = "write";
+        doc.jobs.admit.permissions.contents = "write";
       },
     ],
     [
       "publish.yml",
       (doc) => {
-        doc.jobs.decision.permissions["id-token"] = "write";
+        doc.jobs.admit.permissions["id-token"] = "write";
       },
     ],
     [
       "publish.yml",
       (doc) => {
-        doc.jobs.decision.environment = "npm-publication";
+        doc.jobs.admit.environment = "npm-publication";
       },
     ],
     [
@@ -477,7 +477,7 @@ test("workflow contracts reject draft-permission, dependency-order and snapshot 
     [
       "publish.yml",
       (doc) => {
-        doc.jobs.decision.steps = doc.jobs.decision.steps.filter(
+        doc.jobs.admit.steps = doc.jobs.admit.steps.filter(
           (step) => step.id !== "prior_effects",
         );
       },
@@ -485,7 +485,7 @@ test("workflow contracts reject draft-permission, dependency-order and snapshot 
     [
       "publish.yml",
       (doc) => {
-        doc.jobs.decision.steps.find((step) => step.id === "prior_effects")[
+        doc.jobs.admit.steps.find((step) => step.id === "prior_effects")[
           "continue-on-error"
         ] = true;
       },
@@ -500,7 +500,7 @@ test("workflow contracts reject draft-permission, dependency-order and snapshot 
       "publish.yml",
       (doc) => {
         doc.jobs.stage.if = doc.jobs.stage.if.replace(
-          "needs.decision.result == 'success'",
+          "needs.admit.result == 'success'",
           "true",
         );
       },
@@ -511,38 +511,32 @@ test("workflow contracts reject draft-permission, dependency-order and snapshot 
         doc.jobs.stage.steps.find(
           (step) =>
             step.with?.["artifact-ids"] ===
-            "${{ needs.decision.outputs.artifact-id }}",
+            "${{ needs.admit.outputs.artifact-id }}",
         ).with["digest-mismatch"] = "warn";
       },
     ],
     [
       "github-release.yml",
       (doc) => {
-        doc.jobs.decisions.permissions.contents = "write";
+        doc.jobs.prepare.permissions.contents = "write";
       },
     ],
     [
       "github-release.yml",
       (doc) => {
-        doc.jobs.prepare.needs = [];
+        doc.on.workflow_dispatch.inputs["acceptance-json"].required = false;
       },
     ],
     [
       "github-release.yml",
       (doc) => {
-        doc.jobs.prepare.steps.find(
-          (step) => step.with?.["artifact-ids"],
-        ).with = {
-          name: "release-decisions-${{ github.run_attempt }}",
-          path: "release-decisions",
-          "digest-mismatch": "error",
-        };
+        doc.on.workflow_dispatch.inputs["review-json"] = { type: "string" };
       },
     ],
     [
       "github-release.yml",
       (doc) => {
-        doc.jobs.decisions.outputs["artifact-id"] = "${{ github.run_attempt }}";
+        doc.jobs.prepare.outputs["artifact-id"] = "${{ github.run_attempt }}";
       },
     ],
     [
@@ -551,22 +545,6 @@ test("workflow contracts reject draft-permission, dependency-order and snapshot 
         doc.jobs.archive.steps.find((step) => step.with?.["artifact-ids"]).with[
           "artifact-ids"
         ] = "${{ github.run_attempt }}";
-      },
-    ],
-    [
-      "github-release.yml",
-      (doc) => {
-        delete doc.jobs.prepare.steps.find((step) =>
-          step.run?.includes("collect-release-evidence.js"),
-        ).env.RELEASE_DECISIONS_DIRECTORY;
-      },
-    ],
-    [
-      "github-release.yml",
-      (doc) => {
-        doc.jobs.decisions.steps.find((step) =>
-          step.uses?.startsWith("actions/upload-artifact@"),
-        ).if = "success()";
       },
     ],
     [

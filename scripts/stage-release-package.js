@@ -166,6 +166,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const manifestSha = createHash("sha256").update(manifestBytes).digest("hex");
   assert.equal(manifestSha, process.env.MANIFEST_SHA);
   const release = JSON.parse(manifestBytes);
+  assert.equal(
+    releaseContract(release.version).kind,
+    "core-only",
+    "Current staging requires the core-only release",
+  );
+  assert.ok(preflight || name === "core");
   const map = JSON.parse(
     readFileSync(join(directory, "publication-origins.json")),
   );

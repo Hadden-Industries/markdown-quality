@@ -34,6 +34,14 @@ test("release transfers bind the producing job outputs across partial reruns", (
     );
     assert.equal(transfer.with["digest-mismatch"], "error");
   }
+  const readback = registry.registry.steps.find(({ run }) =>
+    run?.startsWith("node scripts/verify-public-tuple.js"),
+  );
+  for (const [name, expression] of Object.entries({
+    REGISTRY_OS: "${{ matrix.os }}",
+    REGISTRY_CHECK_RUN_ID: "${{ job.check_run_id }}",
+  }))
+    assert.equal(readback.env[name], expression);
   const promotion = workflow("promote-release").jobs;
   for (const role of ["admit", "npm", "github"])
     assert.equal(
@@ -66,10 +74,10 @@ test("read-only release preparation cannot depend on draft visibility", () => {
     tag.run.endsWith("--tag-only"),
     "Read-only admission must not fetch draft decisions",
   );
-  assert.equal(publish.jobs.decision.permissions.contents, "read");
-  assert.equal(publish.jobs.decision.environment, undefined);
-  assert.equal(publish.jobs.decision.permissions["id-token"], undefined);
-  assert.ok(publish.jobs.stage.needs.includes("decision"));
+  assert.equal(publish.jobs.admit.permissions.contents, "read");
+  assert.equal(publish.jobs.admit.environment, undefined);
+  assert.equal(publish.jobs.admit.permissions["id-token"], undefined);
+  assert.equal(publish.jobs.stage.needs, "admit");
   assert.equal(
     publish.on.workflow_dispatch.inputs["review-json"].required,
     true,
@@ -79,14 +87,14 @@ test("read-only release preparation cannot depend on draft visibility", () => {
     archive.jobs.complete.if,
     "${{ !cancelled() && needs.prepare.result == 'success' }}",
   );
-  assert.equal(archive.jobs.decisions.permissions.contents, "read");
-  assert.equal(archive.jobs.decisions.environment, undefined);
-  assert.equal(archive.jobs["legacy-decisions"].permissions.contents, "write");
-  assert.equal(archive.jobs["legacy-decisions"].environment, "github-release");
-  assert.deepEqual(archive.jobs.prepare.needs, [
-    "decisions",
-    "legacy-decisions",
-  ]);
+  assert.equal(archive.jobs.prepare.permissions.contents, "read");
+  assert.equal(archive.jobs.prepare.environment, undefined);
+  assert.equal(
+    archive.on.workflow_dispatch.inputs["acceptance-json"].required,
+    true,
+  );
+  assert.equal(archive.on.workflow_dispatch.inputs["review-json"], undefined);
+  assert.equal(archive.jobs["legacy-decisions"], undefined);
 });
 
 test("release credentials stay separated from qualification and each other", () => {
@@ -111,7 +119,6 @@ test("release credentials stay separated from qualification and each other", () 
   assert.deepEqual(oidc.sort(), ["promote-release.npm", "publish.stage"]);
   assert.deepEqual(writes.sort(), [
     "github-release.archive",
-    "github-release.legacy-decisions",
     "promote-release.github",
   ]);
   assert.equal(workflow("publish").jobs.stage.environment, "npm-publication");
@@ -475,7 +482,7 @@ test("native upload admission has check read access at every caller boundary", (
     [
       "publish",
       "node scripts/download-release-archive.js ",
-      ["admit", "retained", "stage"],
+      ["admit", "stage"],
     ],
     ["release-qualification", "node scripts/release-reuse.js ", ["resolve"]],
     ["ci", "node scripts/ci-command.js record", ["acceptance"]],

@@ -31,8 +31,7 @@ export function verifyDispatchPayload(payload) {
   return { inputBytes: bytes };
 }
 
-/** Leave room for the other inputs in GitHub's 65,535-byte dispatch envelope. */
-export function ownerDispatchBytes(env) {
+export function requireReleaseOwner(env) {
   assert.equal(
     env.GITHUB_ACTOR?.toLowerCase(),
     "maksymshostak",
@@ -43,6 +42,11 @@ export function ownerDispatchBytes(env) {
     "maksymshostak",
     "Only the owner may rerun a release decision",
   );
+}
+
+/** Leave room for the other inputs in GitHub's 65,535-byte dispatch envelope. */
+export function ownerDispatchBytes(env) {
+  requireReleaseOwner(env);
   assert.equal(typeof env.REVIEW_JSON, "string");
   const bytes = Buffer.from(env.REVIEW_JSON, "utf8");
   assert.ok(

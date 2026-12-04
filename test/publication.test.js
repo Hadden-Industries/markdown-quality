@@ -1061,36 +1061,25 @@ test("only staging has OIDC; pilot approval and stable promotion remain separate
   assert.match(publisher, /id-token: write/u);
   assert.equal(
     (publisher.match(/stage-release-package.js /gu) || []).length,
-    4,
+    1,
   );
-  for (const name of reviewedChannelStagingSteps)
-    assert.ok(publisher.includes(`- name: ${name}\n`));
-  for (const key of ["WIN32_X64", "LINUX_X64", "CORE"])
-    assert.ok(
-      publisher.includes(
-        `if: steps.staging_history.outputs.admitted == 'true' && env.RELEASE_FAMILY != 'core-only' && env.STAGE_${key} == 'true'`,
-      ),
-    );
   assert.equal(
     (publisher.match(/wait-registry-integrity.js --absent/gu) || []).length,
-    4,
+    1,
   );
   assert.equal(
     (publisher.match(/--current-ref provider\/current-ref.json/gu) || [])
       .length,
-    4,
+    1,
   );
   assert.match(
     publisher,
-    /name: Stage core-only archive under reviewed channel\s+if: steps\.staging_history\.outputs\.admitted == 'true' && env\.RELEASE_FAMILY == 'core-only' && env\.STAGE_CORE == 'true'/u,
+    /name: Stage core-only archive under reviewed channel\s+if: steps\.staging_history\.outputs\.admitted == 'true' && env\.STAGE_CORE == 'true'/u,
   );
-  assert.ok(
-    publisher.indexOf("--native-only") <
-      publisher.indexOf("- name: Stage coherent core under reviewed channel"),
-  );
+  assert.ok(!publisher.includes("--native-only"));
   assert.ok(!text.includes("--tag latest"));
   assert.ok(!text.includes("distribution-tag:"));
-  assert.ok(text.includes("STAGING_PHASE: ${{ inputs.phase }}"));
+  assert.ok(!text.includes("STAGING_PHASE"));
   assert.ok(!text.includes("npm publish "));
   assert.ok(!text.includes("npm stage approve"));
   assert.ok(!text.includes("npm dist-tag"));

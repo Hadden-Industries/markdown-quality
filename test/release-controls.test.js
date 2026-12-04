@@ -245,6 +245,22 @@ test("only historical records can inherit a pilot channel", () => {
   );
 });
 
+test("core-only stage inventory accepts the package-filtered native command", () => {
+  const name = packages[2];
+  const inventory = stageInventory();
+  inventory.packages = { [name]: inventory.packages[name] };
+  inventory.command =
+    "npm stage list " + name + " --json --registry=https://registry.npmjs.org/";
+  assert.deepEqual(readStageInventory(inventory, { version: "4.0.0" }), {
+    [name]: [],
+  });
+  inventory.command = inventory.command.replace(name, packages[0]);
+  assert.throws(
+    () => readStageInventory(inventory, { version: "4.0.0" }),
+    /inventory command/u,
+  );
+});
+
 test("fresh archive observations retain the original decision digests and exact owner bytes", () => {
   const qualified = {
     version: "4.0.0",

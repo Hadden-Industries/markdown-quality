@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Offline shape fixtures bind actual archive/source bytes without claiming live qualification. */
 import { pairedReleaseFixture } from "./paired-release-fixture.js";
-import {
-  captureLatestStageApproval,
-  latestStageEvidenceNames,
-} from "../scripts/latest-stage-approval.js";
-import { admitLatestOwnerApproval } from "../scripts/release-continuation.js";
-import { releasePackages } from "../scripts/release-identity.js";
+import { checkStagedTarball } from "../scripts/verify-staged-tarball.js";
 import { stageReleaseArchive } from "../scripts/stage-release-package.js";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -277,80 +272,83 @@ function latestStageFixture({
     },
   });
   const journal = readFileSync(join(journalDirectory, "core.jsonl"));
-  const observedAt = Date.parse(review.acceptedAt) + 60_000;
-  const stage = {
-    id: result.stageId,
-    packageName: core.package,
-    version: core.version,
-    tag: "latest",
-    status: "pending",
-    createdAt: new Date(observedAt - 2000).toISOString(),
-  };
-  const responseBytes = JSON.stringify([stage]);
-  const inventory = join(scratch, "private-stage-inventory.json");
-  writeFileSync(
-    inventory,
-    json({
-      checkedAt: new Date(observedAt - 1000).toISOString(),
-      command: "npm stage list --json --registry=https://registry.npmjs.org/",
-      packages: {
-        [core.package]: { responseBytes, sha256: hash(responseBytes) },
-      },
-    }),
-  );
   const before = {
-    observedAt: new Date(observedAt).toISOString(),
-    npm: Object.fromEntries(
-      releasePackages.map((name) => [name, { latest: prior, pilot: "3.0.2" }]),
-    ),
+    npm: { [core.package]: { latest: prior, pilot: "3.0.2" } },
     githubLatest: review.guards.githubLatest,
   };
   const download = join(scratch, "independently-downloaded-stage.tgz");
   writeFileSync(download, readFileSync(archive));
   const args = [
-    input,
-    previous,
+    join(input, "release-manifest.json"),
     manifestSha,
-    originsSha,
+    "core",
     result.stageId,
+    "latest",
     download,
-    inventory,
+    previous,
+    originsSha,
   ];
-  const approval = captureLatestStageApproval(args, { observe: () => before });
-  const context = { manifestSha256: manifestSha, origins };
-  const approvalBytes = json(approval);
-  const env = {
-    GITHUB_ACTOR: "maksymshostak",
-    GITHUB_TRIGGERING_ACTOR: "maksymshostak",
-    STAGE_APPROVAL_JSON: approvalBytes.toString("utf8"),
-    STAGE_APPROVAL_SHA: hash(approvalBytes),
+  const options = {
+    tags: () => before.npm[core.package],
+    gh: () => JSON.stringify({ id: before.githubLatest }),
+    now: () => Date.parse(review.acceptedAt) + 60_000,
   };
-  const authority = { release: manifest, context, reviewBytes, journal, env };
+  let check;
+  assert.equal(
+    checkStagedTarball(args, {
+      ...options,
+      report: (value) => {
+        check = value;
+      },
+    }),
+    0,
+    check?.reason,
+  );
   const after = {
     ...before,
-    observedAt: new Date(observedAt + 60_000).toISOString(),
     npm: {
-      ...before.npm,
       [core.package]: { ...before.npm[core.package], latest: core.version },
     },
   };
-  // The disposable provider models the owner's interactive approval. Staging
-  // leaves the public aliases at the preimage and cannot admit qualification.
-  assert.throws(
-    () => admitLatestOwnerApproval(authority, () => before),
-    /exactly the reviewed npm latest/u,
-  );
-  const originals = admitLatestOwnerApproval(authority, () => after);
-  return {
-    calls,
-    args,
-    before,
-    after,
-    authority,
-    originals,
-    approval,
-    journal,
-  };
+  return { calls, args, options, before, after, check, journal, origins };
+}
+
+/** These disposable job rows include a projected Ubuntu fixture. */
+function fixtureLatestRegistryReports(input, manifest, qualified, put) {
+  const name = "publication-provider.json";
+  const provider = JSON.parse(readFileSync(join(input, name)));
+  const registryLatestJobs = {};
+  let id = 100;
+  const node = manifest.runtimePolicy.reference;
+  for (const runner of manifest.qualificationMatrix.os) {
+    const file = "registry-" + runner + "-" + node + ".json";
+    const job = provider.jobs.jobs.find(
+      (entry) => entry.name === "registry (" + runner + ", " + node + ")",
+    );
+    const checkRunId = String(id + 800);
+    Object.assign(job, {
+      id,
+      check_run_url:
+        "https://api.github.com/repos/" +
+        repository +
+        "/check-runs/" +
+        checkRunId,
+      runner_id: id++,
+      started_at: "2026-12-03T00:02:30Z",
+      completed_at: "2026-12-03T00:04:30Z",
+    });
+    registryLatestJobs[file] = job;
+    const report = JSON.parse(readFileSync(join(input, file)));
+    report.observedAt = "2026-12-03T00:02:50.000Z";
+    report.publicLatest = {
+      version: manifest.version,
+      observedAt: "2026-12-03T00:02:51.000Z",
+      originsSha256: qualified.originsSha256,
+      checkRunId,
+    };
+    qualified.reports[file].sha256 = put(file, report);
+  }
+  put(name, { ...provider, registryLatestJobs });
 }
 
 export function offlineCorePayload(
@@ -803,7 +801,7 @@ export function offlineCorePayload(
     },
   });
   const reviewSha256 = evidence["release-review.json"];
-  evidence["release-acceptance.json"] = put("release-acceptance.json", {
+  const acceptance = {
     ...approval,
     phase: "acceptance",
     reviewSha256,
@@ -823,7 +821,7 @@ export function offlineCorePayload(
       command: "npm stage list --json --registry=https://registry.npmjs.org/",
       packages: { [core.package]: { responseBytes: "[]", sha256: hash("[]") } },
     },
-  });
+  };
   const origin = {
     package: core.package,
     source,
@@ -877,9 +875,14 @@ export function offlineCorePayload(
           originsSha: originsSha256,
         })
       : undefined;
-  if (latest)
-    for (const [kind, name] of Object.entries(latestStageEvidenceNames))
-      evidence[name] = put(name, latest.originals[kind]);
+  if (latest) {
+    acceptance.stagedTarballCheck = latest.check;
+    fixtureLatestRegistryReports(input, manifest, qualified, put);
+  }
+  evidence["release-acceptance.json"] = put(
+    "release-acceptance.json",
+    acceptance,
+  );
   const journal =
     latest?.journal ??
     Buffer.from(

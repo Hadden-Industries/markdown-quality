@@ -102,6 +102,11 @@ export function releaseStageChannel(version, channel = "latest") {
   return releaseChannel(channel);
 }
 
+/** Only a core-only latest release requires the direct approval checks. */
+export function isCoreLatest(version, channel) {
+  return channel === "latest" && releaseContract(version).kind === "core-only";
+}
+
 /** A reviewed channel must agree with the authenticated origin. */
 export function verifyRecordedReleaseChannel(channel, recorded) {
   const selected = releaseChannel(recorded);

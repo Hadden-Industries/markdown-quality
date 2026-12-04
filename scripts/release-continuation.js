@@ -44,14 +44,8 @@ import { verifyArchiveBytes } from "./release-bytes.js";
 import { verifyReleaseTag } from "./verify-release-tag.js";
 import { stagingStepNames } from "./publication-steps.js";
 import { verifyReleaseAcceptance } from "./release-acceptance.js";
-import { ownerDispatchBytes } from "./release-decision-transport.js";
-import {
-  latestStageEvidenceNames,
-  observeLatestDefaults,
-  requiresLatestStageApproval,
-  verifyLatestStageApproval,
-  verifyLatestStageTransition,
-} from "./latest-stage-approval.js";
+import { requireReleaseOwner } from "./release-decision-transport.js";
+import { verifyStageGithubGuard } from "./release-stage-guards.js";
 import { readPackageTags } from "./release-labels.js";
 import { acquirePublicationArtifact } from "./publication-artifact.js";
 import { readSignedHistoryRefs } from "./release-history.js";
@@ -60,6 +54,7 @@ import {
   verifyNativeOriginArtifact,
 } from "./release-staging-evidence.js";
 import {
+  isCoreLatest,
   releaseContract,
   verifyRecordedReleaseChannel,
   verifyReleaseManifestMembership,
@@ -165,26 +160,25 @@ export function verifyStagingContinuation({
     stage.runnerPolicy.windows === legacyWindowsRunner
       ? "windows-latest"
       : stage.runnerPolicy.windows;
-  const retainedJobs =
-    wasm && !map.recovery
-      ? ["retained"]
-      : [
-          `retained (${retainedWindows})`,
-          `retained (${stage.runnerPolicy.ubuntu})`,
-        ];
+  const retainedJobs = wasm
+    ? []
+    : [
+        `retained (${retainedWindows})`,
+        `retained (${stage.runnerPolicy.ubuntu})`,
+      ];
   const staging = providerFor(
     stage.run,
     stage.jobs,
     ".github/workflows/publish.yml",
     [
       "admit",
-      map.schemaVersion === 2 ? "decision" : "review",
-      ...retainedJobs,
+      ...(wasm
+        ? []
+        : [map.schemaVersion === 2 ? "decision" : "review", ...retainedJobs]),
       "stage",
     ],
     stage.attempts,
     undefined,
-    wasm && !map.recovery ? retainedJobs : [],
   );
   validatePublicationOrigins(
     map,
@@ -299,7 +293,6 @@ export async function verifyRetainedOrigins({ release, context, acquire }) {
     assert.equal(origin.state, "retained");
     originals.set(`${origin.run}/${origin.attempt}`, origin);
   }
-  let coreApprovalInputs;
   for (const origin of originals.values()) {
     const { original, file } = await acquire(origin);
     assert.equal(original.run.head_sha, origin.source);
@@ -335,13 +328,6 @@ export async function verifyRetainedOrigins({ release, context, acquire }) {
         decision: context.origins.decision,
         channel: context.origins.decision.channel,
       });
-      if (
-        requiresLatestStageApproval(release, context.origins.decision.channel)
-      )
-        coreApprovalInputs = {
-          journal,
-          reviewBytes: file("provider/release-review.json"),
-        };
       continue;
     }
     verifyNativeOriginArtifact({
@@ -352,33 +338,6 @@ export async function verifyRetainedOrigins({ release, context, acquire }) {
       file,
     });
   }
-  return coreApprovalInputs;
-}
-
-/** The reusable public job observes the result of owner 2FA with read-only credentials. */
-export function admitLatestOwnerApproval(
-  { release, context, reviewBytes, journal, env },
-  observe = observeLatestDefaults,
-) {
-  const approval = ownerDispatchBytes({
-    ...env,
-    REVIEW_JSON: env.STAGE_APPROVAL_JSON,
-    REVIEW_SHA: env.STAGE_APPROVAL_SHA,
-  });
-  const stage = verifyLatestStageApproval(JSON.parse(approval), {
-    release,
-    manifestSha: context.manifestSha256,
-    origin: context.origins.records[0],
-    decision: context.origins.decision,
-    reviewBytes,
-    journal,
-  });
-  const readback = {
-    schemaVersion: 1,
-    approvalSha256: hash(approval),
-    observation: verifyLatestStageTransition(stage, observe()),
-  };
-  return { approval, originalReview: reviewBytes, readback };
 }
 
 export { verifyRetainedOrigins as verifyRetainedNativeOrigins };
@@ -397,6 +356,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   assert.match(process.env.MANIFEST_SHA, /^[a-f0-9]{64}$/u);
   assert.equal(hash(bytes), process.env.MANIFEST_SHA);
   const release = JSON.parse(bytes);
+  assert.equal(
+    releaseContract(release.version).kind,
+    "core-only",
+    "Current public qualification requires the core-only release",
+  );
   assert.deepEqual(
     readFileSync(join(previous, "frozen-release/release-manifest.json")),
     bytes,
@@ -431,10 +395,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const scratch = mkdtempSync(
     join(tmpdir(), "markdown-quality-retained-stages-"),
   );
-  let originalCore;
   try {
     let signed;
-    originalCore = await verifyRetainedOrigins({
+    await verifyRetainedOrigins({
       release,
       context,
       acquire: async (origin) => {
@@ -483,46 +446,25 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       review.channel,
       context.origins.decision.channel,
     );
-    if (requiresLatestStageApproval(release, channel)) {
-      const evidence = admitLatestOwnerApproval({
-        release,
-        context,
-        env: process.env,
-        ...(originalCore ?? {
-          reviewBytes,
-          journal: readFileSync(join(previous, "staging-journal/core.jsonl")),
-        }),
-      });
-      for (const [part, filename] of Object.entries(latestStageEvidenceNames)) {
-        const value = evidence[part];
-        writeFileSync(
-          join(directory, filename),
-          Buffer.isBuffer(value)
-            ? value
-            : JSON.stringify(value, null, 2) + "\n",
-          { flag: "wx" },
-        );
-      }
-    } else {
-      assert.ok(
-        !process.env.STAGE_APPROVAL_JSON && !process.env.STAGE_APPROVAL_SHA,
+    if (isCoreLatest(release.version, channel)) {
+      requireReleaseOwner(process.env);
+      verifyStageGithubGuard(review);
+    }
+    const deadline = performance.now() + 300000;
+    for (const archive of release.archives) {
+      const tags = readPackageTags(archive.package, { deadline });
+      assert.equal(
+        tags[channel],
+        release.version,
+        "Owner approval is not publicly visible",
       );
-      const deadline = performance.now() + 300000;
-      for (const archive of release.archives) {
-        const tags = readPackageTags(archive.package, { deadline });
-        assert.equal(
-          tags[channel],
-          release.version,
-          "Owner approval is not publicly visible",
-        );
-        assert.equal(
-          tags.latest ?? null,
-          channel === "latest"
-            ? release.version
-            : review.guards.defaults[archive.package],
-          "Unexpected npm default after staging",
-        );
-      }
+      assert.equal(
+        tags.latest ?? null,
+        channel === "latest"
+          ? release.version
+          : review.guards.defaults[archive.package],
+        "Unexpected npm default after staging",
+      );
     }
     writeFileSync(join(directory, "release-review.json"), reviewBytes, {
       flag: "wx",
