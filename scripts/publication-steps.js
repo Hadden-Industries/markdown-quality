@@ -31,26 +31,28 @@ export function stagingStepNames(job, version) {
     );
   const nativeActive =
     active(stagingSteps) || active(reviewedChannelStagingSteps);
-  const coreActive = active(coreOnlyStagingSteps);
+  const coreSteps =
+    job.steps?.filter(({ name }) => coreOnlyStagingSteps.includes(name)) ?? [];
+  if (coreSteps.length > 1) throw new Error("Duplicate core-only stage step");
+  const coreActive = coreSteps.some(
+    ({ conclusion }) => conclusion !== "skipped",
+  );
   if (nativeActive && coreActive)
     throw new Error("Mixed native and core-only stage requests");
   if (version !== undefined && releaseContract(version).kind === "core-only") {
-    if (
-      nativeActive ||
-      !job.steps?.some(({ name }) => coreOnlyStagingSteps.includes(name))
-    )
+    if (nativeActive || coreSteps.length !== 1)
       throw new Error("Job does not identify the core-only release contract");
-    return coreOnlyStagingSteps;
-  }
-  if (coreActive) {
-    if (version !== undefined)
-      throw new Error("Native release contains a core-only request");
     return coreOnlyStagingSteps;
   }
   const inventories = [stagingSteps, reviewedChannelStagingSteps].filter(
     (names) =>
       names.some((name) => job.steps?.some((step) => step.name === name)),
   );
+  if (coreActive || (coreSteps.length === 1 && inventories.length === 0)) {
+    if (version !== undefined)
+      throw new Error("Native release contains a core-only request");
+    return coreOnlyStagingSteps;
+  }
   if (inventories.length !== 1)
     throw new Error("Unknown or mixed staging step inventory");
   return inventories[0];

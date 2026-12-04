@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   authenticatePublicationAttempts,
+  assertPublicationRequestsCompleted,
   verifyFirstStagingAttempt,
   readPublicationAttempts,
   verifyNoPublicationEffects,
@@ -20,7 +21,8 @@ import {
   publicationHistoryFixture,
   stagedUpload,
 } from "./publication-history-fixture.js";
-import { providerFor } from "../scripts/release-continuation.js";
+import { providerFor, readProvider } from "../scripts/release-continuation.js";
+import { nodeSupport } from "../scripts/node-matrix.js";
 import { verifyProvider } from "../scripts/release-assets.js";
 import { reviewedChannelStagingSteps } from "../scripts/publication-steps.js";
 import { checkWorkflows } from "../scripts/check-workflows.js";
@@ -86,6 +88,87 @@ const context = (f) => ({
   publicationRun: String(f.run.id),
   publicationAttempt: String(f.run.run_attempt),
   job: "stage",
+});
+
+function skippedCoreStage(f, attempt, conclusion) {
+  const workflow = parse(
+    readFileSync(
+      new URL("../.github/workflows/publish.yml", import.meta.url),
+      "utf8",
+    ),
+  );
+  const [request] = workflow.jobs.stage.steps.filter(({ run }) =>
+    run?.includes("node scripts/stage-release-package.js core"),
+  );
+  assert.equal(request.name, "Stage core-only archive under reviewed channel");
+  return {
+    ...f.job(attempt, conclusion),
+    steps: [
+      {
+        name: "Acquire pinned hosted npm from selected Node installation",
+        status: "completed",
+        conclusion,
+      },
+      { name: request.name, status: "completed", conclusion: "skipped" },
+      {
+        name: "Upload original staging evidence",
+        status: "completed",
+        conclusion: "success",
+      },
+    ],
+  };
+}
+
+test("registry reopening admits the completed one-core run with no new staging request", () => {
+  const f = publicationHistoryFixture(1);
+  Object.assign(f.run, { status: "completed", conclusion: "success" });
+  f.attempts[0].run = { ...f.run };
+  const writer = skippedCoreStage(f, 1, "success");
+  f.set(1, [{ ...writer, id: 99, name: "admit", steps: [] }, writer]);
+  const reopened = readProvider("11", "1", (args) => {
+    const path = args[1];
+    if (path.endsWith("/attempts/1")) return JSON.stringify(f.run);
+    if (path.endsWith("/jobs?per_page=100"))
+      return JSON.stringify(f.attempts[0].jobs);
+    assert.ok(
+      path.endsWith(`/contents/assets/node-support.json?ref=${f.run.head_sha}`),
+    );
+    return JSON.stringify({
+      path: "assets/node-support.json",
+      encoding: "base64",
+      content: Buffer.from(JSON.stringify(nodeSupport)).toString("base64"),
+    });
+  });
+  assert.deepEqual(reopened.jobs, f.attempts[0].jobs);
+  assertPublicationRequestsCompleted(reopened.run, reopened.jobs);
+});
+
+test("failed setup with a skipped single-core effect leaves the first request safe to retry", () => {
+  const f = publicationHistoryFixture(2);
+  Object.assign(f.attempts[0].run, {
+    status: "completed",
+    conclusion: "failure",
+  });
+  const prior = skippedCoreStage(f, 1, "failure");
+  f.set(1, [prior]);
+  const original = { run: f.attempts[0].run, attempts: [f.attempts[0]] };
+  verifyNoPublicationEffects(original, {
+    run: "11",
+    attempt: "1",
+    source: f.run.head_sha,
+  });
+  verifyFirstStagingAttempt(f, context(f));
+  prior.steps.push({ ...prior.steps[1] });
+  assert.throws(
+    () => verifyFirstStagingAttempt(f, context(f)),
+    /Duplicate core-only/u,
+  );
+  prior.steps.pop();
+  prior.steps[1].conclusion = "failure";
+  assert.throws(
+    () => verifyFirstStagingAttempt(f, context(f)),
+    /explicit recovery/u,
+  );
 });
 
 for (const attempt of [1, 2, 3])
