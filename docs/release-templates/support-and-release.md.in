@@ -112,10 +112,8 @@ The [contract versions](centralized-contracts.md#contract-versions) section owns
 
 Do not republish existing archives or describe 2.0 behavior as the published 1.0.3 behavior.
 The owner reviews the staging channel for each release.
-Newly initiated releases default to `latest`.
-The owner can explicitly select `pilot` before staging.
-For {{release.version}}, the owner verifies the privately staged archive and current default, approves it with npm 2FA, and submits the exact public archive for both-platform qualification and immutable archival.
-Existing staged and archived releases retain their original approved channel.
+The owner follows the [staging and acceptance runbook](https://github.com/Hadden-Industries/markdown-quality/blob/main/docs/release-operations.md#core-only-staging-and-restore).
+Staged and archived releases retain their approved channel.
 `pilot` names a candidate that is actively being evaluated and may be absent between candidates.
 After an evaluated candidate is retired, an explicit `@pilot` install can fail until the next candidate is staged.
 Exact-version installs and immutable release assets keep identifying their original versions, so pin the exact qualified version.
@@ -195,30 +193,17 @@ Release security verifies the exact-source CodeQL result and installed recipient
 Distribution qualification verifies the shipped package inventories.
 Ordinary CI success alone cannot authorize staging.
 
-The owner prepares a verified signed exact-source tag and exact archive-bound review decisions through authenticated dispatch bytes.
-The stage-only npm connection uses publish.yml and the main-only npm-publication environment.
-
 Release qualification binds the exact committed version on `main`.
-It requires a three-part numeric version with a positive major and accepts no prerelease suffix.
-A v4 stage requires a deployed core-only controller and accepted qualification on Windows and hardware-backed Ubuntu 26.04.
-The owner then inspects and approves the single staged archive with 2FA for the reviewed channel.
-The historical 3.0.4 controller required both companion approvals and public readbacks before a separate core approval.
-[3.0.4 staged-tarball procedure](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/release-operations.md#inspect-a-staged-tarball-before-approval) The owner verifies the original stage identity and reviewed channel, downloads its actual tarball, and checks both SHA-256 and SHA-512 SRI before the separate 2FA approval.
-No long-lived publishing token, direct publish fallback, automatic approval or implicit latest label is used.
+The protected publisher stages the current core using its signed source tag and archive-bound owner review.
+The owner verifies the downloaded private archive once, then approves its acknowledged stage with interactive npm 2FA.
 
-A separate manual public-qualification workflow exercises every frozen runtime lane and both layouts with anonymous acquisition, frozen lock replay and native provenance verification.
-A later manual archival run requires its completed provider evidence and exact owner acceptance.
-OwlAPI/WebVOWL trials and timed recovery rehearsals are optional; both performance corpora remain mandatory.
-It verifies the complete logical archive, publishes an immutable release and verifies every outer asset and indexed member.
+Public qualification exercises every frozen runtime lane and both layouts with anonymous acquisition, frozen lock replay and native provenance verification.
+The reference job on each required OS also observes the selected npm default for a direct release.
+Archival binds those original reports to the acceptance and verifies the immutable release assets.
 
-Stable promotion, companion alignment and whole-family restoration use an owner-scoped operation with native npm labels first, core last where included, a sealed handoff to the separate GitHub writer, and independent read-only completion.
-Direct stable latest staging classifies the same immutable GitHub release stable/latest after public qualification.
-The downstream classification rules also handle an already qualified RC as npm's default while GitHub retains its prior stable release.
-The current control source can advance during an owner pause without changing original package bytes, provided the explicit continuation retains and verifies all original identities.
-
-An attempted or unknown staging outcome requires reconciliation; a 404 never authorizes replay.
-Use original run/attempt/manifest/origin identities in a new manual continuation.
-Read bounded native provider state before any repeat label or draft operation.
+An attempted or unknown current submission requires reconciliation against the original provider run, attempt and archive.
+Current Actions restore the cutover through the pinned published `3.0.4` packages with fresh owner authorization.
+Historical native approvals remain part of their original release evidence.
 Changed package bytes require a new version.
 
 Release transport artifacts request 90-day retention; export every required record before its actual expiry and retain it for the maintained lifetime plus three years after support ends.

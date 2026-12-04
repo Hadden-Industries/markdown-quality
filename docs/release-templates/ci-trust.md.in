@@ -80,9 +80,9 @@ Package tests and candidate/registry qualification have no registry secret or OI
 They install with lifecycle scripts disabled and qualify both OS targets.
 The separately dispatched publisher grants OIDC issuance only to its main-restricted npm-publication job.
 
-Its exact candidate/source/manifest gate precedes private staging on `latest` or on an explicitly selected `pilot`.
-For core-only `latest`, the owner verifies the exact private stage and prior labels before interactive 2FA approval.
-The public jobs independently check the approved default transition and qualify the exact public archive anonymously on both platforms before GitHub archival.
+The publisher stages the current core on the reviewed channel after verifying its exact source, archive and qualification.
+The owner inspects the privately downloaded archive and approves its acknowledged stage with interactive npm 2FA.
+For `latest`, the reference registry job on each required OS records its own readback after public archive verification.
 Moving an explicitly published pilot to stable requires a separate owner decision.
 Packed-consumer tests acquire public JavaScript dependencies before testing offline frozen-lock reinstallation and runtime execution.
 
