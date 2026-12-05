@@ -1017,41 +1017,44 @@ test("only the exact signed pending archive can continue after a controller bump
     operationId: operation.operationId,
     manifestSha256: operation.manifestSha256,
   };
-  const originalAcceptance = Buffer.from(
-    JSON.stringify({
-      schemaVersion: 3,
-      phase: "acceptance",
-      channel: "pilot",
-      owner: "maksymshostak",
-      repository: context.repository,
-      version: context.version,
-      source: context.source,
-      operationId: context.operationId,
-      manifestSha256: context.manifestSha256,
-    }),
-  );
+  const acceptance = {
+    schemaVersion: 3,
+    phase: "acceptance",
+    channel: "pilot",
+    stagedTarballCheck: { status: "verified", tag: "pilot" },
+    owner: "maksymshostak",
+    repository: context.repository,
+    version: context.version,
+    source: context.source,
+    operationId: context.operationId,
+    manifestSha256: context.manifestSha256,
+  };
+  const originalAcceptance = Buffer.from(JSON.stringify(acceptance));
   const decisionSha256 = hash(originalAcceptance);
   f.reserve("4.1.0", current, "e", currentSource, decisionSha256);
   f.reserve("4.0.0", prior, "d", priorSource, decisionSha256);
-  const journal = createEffectJournal(join(consumer(t), "journal"), {
-    ...context,
-    decisionSha256,
-  });
-  journal.write(
-    {
-      provider: "github",
-      subject: draft.tag_name,
-      operation: "create",
-      step: "archive/create",
-      prior: null,
-      target: archiveRequestArgs("create", context.version, "notes.md").slice(
-        2,
-      ),
-      releaseId: null,
-    },
-    () => draft,
-  );
-  const effectBytes = readFileSync(journal.path);
+  const startArchive = (digest) => {
+    const journal = createEffectJournal(join(consumer(t), "journal"), {
+      ...context,
+      decisionSha256: digest,
+    });
+    journal.write(
+      {
+        provider: "github",
+        subject: draft.tag_name,
+        operation: "create",
+        step: "archive/create",
+        prior: null,
+        target: archiveRequestArgs("create", context.version, "notes.md").slice(
+          2,
+        ),
+        releaseId: null,
+      },
+      () => draft,
+    );
+    return journal;
+  };
+  const effectBytes = readFileSync(startArchive(decisionSha256).path);
   const job = {
     id: 206,
     name: "archive",
@@ -1072,20 +1075,23 @@ test("only the exact signed pending archive can continue after a controller bump
     ],
   };
   const inventory = { total_count: 1, jobs: [job] };
+  const identity = {
+    schemaVersion: 1,
+    releaseId: draft.id,
+    tag: draft.tag_name,
+    source: context.source,
+    manifestSha256: context.manifestSha256,
+    operationId: context.operationId,
+  };
   const originals = {
     "effects.jsonl": effectBytes,
     "release-acceptance.json": originalAcceptance,
-    "archive-identity.json": Buffer.from(
-      JSON.stringify({
-        schemaVersion: 1,
-        releaseId: draft.id,
-        tag: draft.tag_name,
-        source: context.source,
-        manifestSha256: context.manifestSha256,
-        operationId: context.operationId,
-      }),
-    ),
+    "archive-identity.json": Buffer.from(JSON.stringify(identity)),
   };
+  const retain = (bytes) => ({
+    base64: bytes.toString("base64"),
+    sha256: hash(bytes),
+  });
   const writer = {
     run: prior,
     attempt: 1,
@@ -1097,10 +1103,7 @@ test("only the exact signed pending archive can continue after a controller bump
       digest: "sha256:" + hash(effectBytes),
     },
     files: Object.fromEntries(
-      Object.entries(originals).map(([name, bytes]) => [
-        name,
-        { base64: bytes.toString("base64"), sha256: hash(bytes) },
-      ]),
+      Object.entries(originals).map(([name, bytes]) => [name, retain(bytes)]),
     ),
   };
   const h = signedCheckpointHarness(t);
@@ -1123,34 +1126,69 @@ test("only the exact signed pending archive can continue after a controller bump
     encodeHistoryCheckpoint,
     f.options.command,
   );
-  journal.write(
-    {
-      provider: "github",
-      subject: draft.tag_name,
-      operation: "edit",
-      step: "archive/edit",
-      prior: "verified-draft",
-      target: [
-        draft.tag_name,
-        "--repo",
-        context.repository,
-        "--prerelease=false",
-        "--latest",
-      ],
-      releaseId: draft.id,
-    },
-    () => "offline fixture acknowledgement",
+  const verify = (packet) =>
+    h.verify(packet, encodeHistoryCheckpoint, f.options.command);
+  const unprovenCreate = structuredClone(checkpoint);
+  delete unprovenCreate.writers[0].files["archive-identity.json"];
+  assert.deepEqual(checkpointTargets(verify(unprovenCreate)), []);
+  const misattributedCreate = structuredClone(checkpoint);
+  misattributedCreate.writers[0].files["archive-identity.json"] = retain(
+    Buffer.from(JSON.stringify({ ...identity, tag: "v4.0.1" })),
   );
-  const classificationBytes = readFileSync(journal.path);
-  const pilotClassification = structuredClone(checkpoint);
-  pilotClassification.writers[0].files["effects.jsonl"] = {
-    base64: classificationBytes.toString("base64"),
-    sha256: hash(classificationBytes),
-  };
   assert.throws(
-    () =>
-      h.verify(pilotClassification, encodeHistoryCheckpoint, f.options.command),
-    /A pilot archive cannot classify the default release/u,
+    () => verify(misattributedCreate),
+    /Original archive identity differs from its writer journal/u,
+  );
+
+  const classify = (channel, tag, original = checkpoint) => {
+    const reviewed = Buffer.from(
+      JSON.stringify({
+        ...acceptance,
+        channel,
+        stagedTarballCheck: { ...acceptance.stagedTarballCheck, tag },
+      }),
+    );
+    const digest = hash(reviewed);
+    const journal = startArchive(digest);
+    journal.write(
+      {
+        provider: "github",
+        subject: draft.tag_name,
+        operation: "edit",
+        step: "archive/edit",
+        prior: "verified-draft",
+        target: [
+          draft.tag_name,
+          "--repo",
+          context.repository,
+          "--prerelease=false",
+          "--latest",
+        ],
+        releaseId: draft.id,
+      },
+      () => "offline fixture acknowledgement",
+    );
+    const classified = structuredClone(original);
+    classified.currentWriter.decisions[1] = digest;
+    classified.writers[0].files["release-acceptance.json"] = retain(reviewed);
+    classified.writers[0].files["effects.jsonl"] = retain(
+      readFileSync(journal.path),
+    );
+    return verify(classified);
+  };
+  assert.deepEqual(checkpointTargets(classify(undefined, "latest")), []);
+  assert.throws(
+    () => classify(undefined, "latest", unprovenCreate),
+    /Original archive release ID is unproven/u,
+  );
+  for (const channel of ["pilot", undefined])
+    assert.throws(
+      () => classify(channel, "pilot"),
+      /A pilot archive cannot classify the default release/u,
+    );
+  assert.throws(
+    () => classify("latest", "pilot"),
+    /Recorded release channel differs from the owner decision/u,
   );
   const [startup, intent, acknowledgement] = effectBytes
     .toString("utf8")
@@ -1255,6 +1293,60 @@ test("only the exact signed pending archive can continue after a controller bump
     [106],
   );
   assert.equal(continued.settledGithub[0].releaseId, draft.id);
+
+  const uploaded = startArchive(decisionSha256);
+  uploaded.write(
+    {
+      provider: "github",
+      subject: draft.tag_name,
+      operation: "upload",
+      step: "archive/upload",
+      prior: "verified-draft",
+      releaseId: draft.id,
+      target: [
+        draft.tag_name,
+        "bundle/original.tgz",
+        "--repo",
+        context.repository,
+      ],
+    },
+    () => "offline fixture acknowledgement",
+  );
+  const uploadReceipt = retain(readFileSync(uploaded.path));
+  const uploadedCheckpoint = structuredClone(checkpoint);
+  uploadedCheckpoint.writers[0].files["effects.jsonl"] = uploadReceipt;
+  const uploadedHistory = verify(uploadedCheckpoint);
+  const observeUpload = (expectedAssets, source = priorSource) =>
+    f.qualify(operation, {
+      env,
+      checkpoints: [uploadedHistory],
+      archiveContinuation: {
+        ...continuation,
+        journalSha256: uploadReceipt.sha256,
+      },
+      archiveObservation: {
+        archive: draft,
+        qualified: { ...operation, source },
+        expectedAssets,
+      },
+    });
+  const authenticatedUpload = await observeUpload([{ name: "original.tgz" }]);
+  assert.deepEqual(
+    authenticatedUpload.settledGithub.map(({ operation }) => operation),
+    ["create", "upload"],
+  );
+  await assert.rejects(
+    observeUpload([{ name: "other.tgz" }]),
+    /Original archive upload is outside the qualified bundle/u,
+  );
+  const unrelatedInventory = await observeUpload(
+    [{ name: "other.tgz" }],
+    currentSource,
+  );
+  assert.deepEqual(
+    unrelatedInventory.settledGithub,
+    authenticatedUpload.settledGithub,
+  );
 });
 
 test("the current promotion admission binds the fresh pinned rollback exception", async () => {

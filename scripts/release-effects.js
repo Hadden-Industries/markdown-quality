@@ -488,35 +488,62 @@ function verifyRejectionObservation(settlement, effect, context, observation) {
   );
 }
 
-/** Independently verified draft/immutable state may settle only the exact matching archive effect. */
-export function archiveEffectObserved(effect, context, proof) {
+function archiveEffectMatches(effect, context, proof) {
   if (
-    !proof ||
+    !proof?.qualified ||
     effect.provider !== "github" ||
     context.workflow !== ".github/workflows/github-release.yml"
   )
     return false;
   const tag = `v${proof.qualified.version}`,
     release = proof.archive;
+  return (
+    context.source === proof.qualified.source &&
+    context.manifestSha256 === proof.qualified.manifestSha256 &&
+    effect.subject === tag &&
+    effect.releaseId === release?.id &&
+    effect.target?.[0] === tag &&
+    release?.tag_name === tag &&
+    Number.isSafeInteger(release.id)
+  );
+}
+
+function archiveUploadAsset(effect, proof) {
+  const name = effect.target[1]?.split(/[\\/]/u).at(-1);
+  return proof.expectedAssets?.find((asset) => asset.name === name);
+}
+
+/** An acknowledged upload must target a member of its authenticated bundle when available. */
+export function verifyArchiveUploadMembership(effect, context, proofs) {
   if (
-    context.source !== proof.qualified.source ||
-    context.manifestSha256 !== proof.qualified.manifestSha256 ||
-    effect.subject !== tag ||
-    effect.releaseId !== release.id ||
-    effect.target?.[0] !== tag ||
-    release?.tag_name !== tag ||
-    !Number.isSafeInteger(release.id)
+    context.version === undefined ||
+    releaseContract(context.version).kind !== "core-only"
   )
-    return false;
+    return;
+  const proof = proofs.find(
+    (candidate) =>
+      candidate?.expectedAssets &&
+      archiveEffectMatches(effect, context, candidate),
+  );
+  if (proof)
+    assert.ok(
+      archiveUploadAsset(effect, proof),
+      "Original archive upload is outside the qualified bundle",
+    );
+}
+
+/** Independently verified draft/immutable state may settle only the exact matching archive effect. */
+export function archiveEffectObserved(effect, context, proof) {
+  if (!archiveEffectMatches(effect, context, proof)) return false;
+  const release = proof.archive;
   if (effect.operation === "create") return true;
   if (effect.operation === "upload") {
-    const name = effect.target[1]?.split(/[\\/]/u).at(-1);
-    const expected = proof.expectedAssets.find((asset) => asset.name === name);
+    const expected = archiveUploadAsset(effect, proof);
     return (
       !!expected &&
       release.assets.some(
         (asset) =>
-          asset.name === name &&
+          asset.name === expected.name &&
           asset.size === expected.size &&
           asset.digest === (expected.digest ?? `sha256:${expected.sha256}`),
       )

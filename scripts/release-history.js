@@ -38,6 +38,7 @@ import {
   verifyEffectSettlement,
   verifySettlementObservation,
   archiveEffectObserved,
+  verifyArchiveUploadMembership,
 } from "./release-effects.js";
 import { acquireIndexedRelease } from "./release-archive-reader.js";
 import { refreshReleaseSecurity } from "./qualify-release-security.js";
@@ -189,14 +190,18 @@ function readArchiveWriterIdentity(entry, context) {
   assert.ok(original, "Original archive release ID is unproven");
   const identity = JSON.parse(retainedFileBytes(original));
   assert.ok(Number.isSafeInteger(identity.releaseId) && identity.releaseId > 0);
-  assert.deepEqual(identity, {
-    schemaVersion: 1,
-    releaseId: identity.releaseId,
-    tag: "v" + context.version,
-    source: context.source,
-    manifestSha256: context.manifestSha256,
-    operationId: context.operationId,
-  });
+  assert.deepEqual(
+    identity,
+    {
+      schemaVersion: 1,
+      releaseId: identity.releaseId,
+      tag: "v" + context.version,
+      source: context.source,
+      manifestSha256: context.manifestSha256,
+      operationId: context.operationId,
+    },
+    "Original archive identity differs from its writer journal",
+  );
   return identity.releaseId;
 }
 
@@ -308,19 +313,28 @@ function verifyCurrentWriterFiles(entry, version, reservedDecisions) {
         "Journal differs from the original archive acceptance",
       );
     const followups = effects.filter(({ operation }) => operation !== "create");
-    if (followups.length) {
+    if (
+      followups.length ||
+      Object.hasOwn(entry.files, "archive-identity.json")
+    ) {
       const releaseId = readArchiveWriterIdentity(entry, context);
       assert.ok(
         followups.every((effect) => effect.releaseId === releaseId),
         "Archive request differs from the original release ID",
       );
     }
-    if (acceptance.channel === "pilot")
-      assert.ok(
-        !effects.some(
-          ({ operation, target }) =>
-            operation === "edit" && target.includes("--latest"),
+    if (
+      effects.some(
+        ({ operation, target }) =>
+          operation === "edit" && target.includes("--latest"),
+      )
+    )
+      assert.equal(
+        verifyRecordedReleaseChannel(
+          acceptance.channel,
+          acceptance.stagedTarballCheck?.tag,
         ),
+        "latest",
         "A pilot archive cannot classify the default release",
       );
     return digest;
@@ -1852,6 +1866,22 @@ export async function admitPriorReleaseEffects(
   const authenticated = [];
   const stagingReconciliations = [];
   const settlements = [...(operation.settlements ?? [])];
+  let archiveProofs;
+  const readArchiveProofs = () =>
+    (archiveProofs ??= [
+      archiveObservation,
+      ...checkpoints.flatMap(checkpointTargets).map((target) => ({
+        qualified: target.qualified,
+        archive: {
+          ...target.archive,
+          id: target.archive.releaseId,
+          tag_name: `v${target.qualified.version}`,
+          draft: false,
+        },
+        expectedAssets: target.archive.assets,
+        latestId: target.archive.latestId,
+      })),
+    ]);
   for (const entry of observed.writers) {
     const file = entry.files["operation.json"],
       journal = entry.files["effects.jsonl"];
@@ -1971,6 +2001,12 @@ export async function admitPriorReleaseEffects(
       for (const effect of effects) {
         if (effect.operation === "create") effect.releaseId = releaseId;
         else assert.equal(effect.releaseId, releaseId);
+        if (effect.operation === "upload" && effect.outcome === "acknowledged")
+          verifyArchiveUploadMembership(
+            effect,
+            first.context,
+            readArchiveProofs(),
+          );
       }
       if (
         operation.operation === "archive" &&
@@ -1985,22 +2021,8 @@ export async function admitPriorReleaseEffects(
     verifyWriterProducer(first.context, entry);
     for (const effect of effects)
       if (effect.outcome !== "acknowledged") {
-        const proofs = [
-          archiveObservation,
-          ...checkpoints.flatMap(checkpointTargets).map((target) => ({
-            qualified: target.qualified,
-            archive: {
-              ...target.archive,
-              id: target.archive.releaseId,
-              tag_name: `v${target.qualified.version}`,
-              draft: false,
-            },
-            expectedAssets: target.archive.assets,
-            latestId: target.archive.latestId,
-          })),
-        ];
         if (
-          proofs.some((proof) =>
+          readArchiveProofs().some((proof) =>
             archiveEffectObserved(effect, first.context, proof),
           )
         ) {
