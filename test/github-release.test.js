@@ -44,9 +44,198 @@ import { verifyTagMetadata } from "../scripts/verify-release-tag.js";
 import { acquireIndexedRelease } from "../scripts/release-archive-reader.js";
 import { verifyArchiveCompletion } from "../scripts/verify-archive-completion.js";
 import { admitPriorReleaseEffects } from "../scripts/release-history.js";
+import { prepareReleaseHistory } from "../scripts/prepare-release-history.js";
+import { decodeHistoryCheckpoint } from "../scripts/release-history-format.js";
+import { acquireReleaseInputs } from "../scripts/acquire-release-inputs.js";
+import { writerWorkflowIds } from "../scripts/release-writer-inventory.js";
 
 const cwd = fileURLToPath(new URL("../", import.meta.url));
 import { releaseFixture as fixture } from "./release-fixture.js";
+
+test(
+  "completed history re-export preserves signed qualification when only the archive input remains live",
+  { skip: missingCorePayload },
+  async (t) => {
+    const f = offlineCorePayload(t, { channel: "latest" });
+    const input = join(f.scratch, "archive-inputs");
+    cpSync(f.directory, join(input, "bundle"), { recursive: true });
+    const bytes = readFileSync(join(f.directory, "qualification.json"));
+    writeFileSync(join(input, "qualification.json"), bytes);
+    const { qualified } = f;
+    const tag = `v${qualified.version}`;
+    let tagSha = "d".repeat(40);
+    const release = {
+      id: 20,
+      tag_name: tag,
+      immutable: true,
+      draft: false,
+      prerelease: false,
+      assets: f.assets.map(({ name, size, sha256 }, index) => ({
+        id: 700 + index,
+        name,
+        size,
+        digest: `sha256:${sha256}`,
+        state: "uploaded",
+      })),
+    };
+    const archival = {
+      run: {
+        id: 13,
+        run_number: 14,
+        run_attempt: 2,
+        path: ".github/workflows/github-release.yml",
+        workflow_id: writerWorkflowIds["github-release"],
+        repository: { id: 42, full_name: repository },
+        head_repository: { id: 42, full_name: repository },
+        event: "workflow_dispatch",
+        head_branch: "main",
+        head_sha: qualified.source,
+      },
+      attempt: 2,
+      artifact: { id: 104 },
+    };
+    const target = {
+      qualificationSha256: hash(bytes),
+      qualificationBase64: bytes.toString("base64"),
+      qualified,
+      archival,
+      archive: {
+        releaseId: release.id,
+        tagSha,
+        immutable: true,
+        prerelease: false,
+        latestId: release.id,
+        assets: structuredClone(release.assets),
+      },
+      providers: [{ artifacts: [{ id: 500 }] }, { artifacts: [{ id: 501 }] }],
+      files: {},
+    };
+    const freshWriter = { artifact: { id: 820 }, files: {} };
+    const checkpoints = [
+      { targetQualification: target, writers: [] },
+      { schemaVersion: 2, targetQualifications: [], writers: [freshWriter] },
+    ];
+    const endpoints = [];
+    const options = {
+      env: {
+        ARCHIVE_RUN: "13",
+        ARCHIVE_ATTEMPT: "2",
+        QUALIFICATION_SHA: target.qualificationSha256,
+      },
+      verifyTag: verifyTagMetadata,
+      acquisition: { archivalInput: archival, checkpoints },
+      history: (request) => {
+        assert.deepEqual(request.checkpoints, checkpoints);
+        return {
+          writers: [freshWriter],
+          writerAttempts: [],
+          nonWriterRuns: [],
+          missing: [],
+        };
+      },
+      gh(args) {
+        if (args[0] === "release") {
+          if (args[1] === "download") {
+            const name = args[args.indexOf("--pattern") + 1];
+            const destination = args[args.indexOf("--dir") + 1];
+            copyFileSync(join(f.directory, name), join(destination, name));
+          } else assert.ok(["verify", "verify-asset"].includes(args[1]));
+          return "{}";
+        }
+        const path = args[1].slice(`repos/${repository}/`.length);
+        endpoints.push(path);
+        if (path === `git/ref/tags/${tag}`)
+          return JSON.stringify({
+            ref: `refs/tags/${tag}`,
+            object: { type: "tag", sha: tagSha },
+          });
+        if (path === `git/tags/${tagSha}`)
+          return JSON.stringify({
+            sha: tagSha,
+            tag,
+            object: { type: "commit", sha: qualified.source },
+            verification: { verified: true, reason: "valid" },
+          });
+        if (
+          [`releases/tags/${tag}`, "releases/latest", "releases/20"].includes(
+            path,
+          )
+        )
+          return JSON.stringify(release);
+        throw Object.assign(
+          new Error(`Original Actions record expired: ${path}`),
+          {
+            httpStatus: 410,
+          },
+        );
+      },
+    };
+    const output = join(f.scratch, "repeat-history");
+    const result = await prepareReleaseHistory(input, output, options);
+    assert.equal(result.complete, true);
+    assert.equal(
+      result.recoveryAfterExpiry,
+      "verified-from-existing-signed-checkpoint",
+    );
+    const history = decodeHistoryCheckpoint(
+      readFileSync(join(output, "release-history.json")),
+    );
+    assert.deepEqual(history.targetQualification, target);
+    assert.deepEqual(history.writers, [freshWriter]);
+    assert.ok(!endpoints.some((path) => path.startsWith("actions/")));
+
+    // The same subject can outlive the entire archival Actions attempt.
+    const restoredInput = join(f.scratch, "restored-archive-inputs");
+    release.assets.reverse();
+    const acquisition = await acquireReleaseInputs(restoredInput, {
+      ...options,
+      readCheckpoints: () => checkpoints,
+      read: async (path) => {
+        assert.equal(path, "/actions/runs/13/attempts/2");
+        throw Object.assign(new Error("Original archive attempt unavailable"), {
+          httpStatus: 404,
+        });
+      },
+    });
+    assert.equal(
+      acquisition.source,
+      "signed-original-history-and-qualification",
+    );
+    const restoredOutput = join(f.scratch, "restored-history");
+    assert.equal(
+      (
+        await prepareReleaseHistory(restoredInput, restoredOutput, {
+          ...options,
+          acquisition,
+        })
+      ).complete,
+      true,
+    );
+    assert.deepEqual(
+      decodeHistoryCheckpoint(
+        readFileSync(join(restoredOutput, "release-history.json")),
+      ).targetQualification,
+      target,
+    );
+
+    const rejected = join(f.scratch, "unverified-history");
+    release.immutable = false;
+    await assert.rejects(prepareReleaseHistory(input, rejected, options));
+    release.immutable = true;
+    tagSha = "e".repeat(40);
+    await assert.rejects(
+      prepareReleaseHistory(input, rejected, options),
+      /Original immutable target changed/u,
+    );
+    tagSha = target.archive.tagSha;
+    release.assets[0].id++;
+    await assert.rejects(
+      prepareReleaseHistory(input, rejected, options),
+      /Original immutable assets changed/u,
+    );
+    assert.equal(existsSync(rejected), false);
+  },
+);
 
 test("indexed archive conserves every logical byte including empty stderr and rejects a substituted member index", (t) => {
   const f = fixture(t);

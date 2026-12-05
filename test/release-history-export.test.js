@@ -132,17 +132,30 @@ test("archive input custody follows its original prepare execution across a part
     },
     expired: false,
   };
-  const acquire = (conflict = false) => {
+  const refs = ["release-history-completed", "release-history-writer"];
+  const qualified = "c".repeat(64);
+  const acquire = ({
+    conflict = false,
+    checkpoints = [],
+    attempt = "2",
+    refusal,
+  } = {}) => {
     let metadataReads = 0;
     return acquireReleaseInputs(join(consumer(t), "archive-inputs"), {
       env: {
         ARCHIVE_RUN: "13",
-        ARCHIVE_ATTEMPT: "2",
-        QUALIFICATION_SHA: "c".repeat(64),
+        ARCHIVE_ATTEMPT: attempt,
+        QUALIFICATION_SHA: qualified,
+        HISTORY_CHECKPOINT: JSON.stringify(refs),
+      },
+      readCheckpoints(selected) {
+        assert.deepEqual(selected, refs);
+        return checkpoints;
       },
       async read(path) {
         switch (path) {
           case "/actions/runs/13/attempts/2":
+            if (refusal) throw refusal;
             return run;
           case "/actions/runs/13/attempts/2/jobs?per_page=100":
             return inventory;
@@ -179,5 +192,52 @@ test("archive input custody follows its original prepare execution across a part
     prepare: { attempt: 1, job: prepare },
     artifact,
   });
-  await assert.rejects(acquire(true), /artifact identities disagree/u);
+  await assert.rejects(
+    acquire({ conflict: true }),
+    /artifact identities disagree/u,
+  );
+
+  const retained = {
+    qualificationSha256: qualified,
+    archival: accepted.archivalInput,
+  };
+  const combined = [
+    { schemaVersion: 1, targetQualification: retained },
+    {
+      schemaVersion: 2,
+      targetQualifications: [],
+      currentWriter: { run: "75", attempt: "1" },
+    },
+  ];
+  const mixed = await acquire({ checkpoints: combined });
+  assert.equal(mixed.source, "original-actions-artifact");
+  assert.deepEqual(mixed.checkpoints, combined);
+  await assert.rejects(
+    acquire({ checkpoints: combined, attempt: "1" }),
+    /Original archive attempt differs/u,
+  );
+  combined.push({ targetQualification: structuredClone(retained) });
+  const duplicate = await acquire({ checkpoints: combined });
+  assert.deepEqual(duplicate.checkpoints, combined);
+  combined.at(-1).targetQualification.archival.artifact.id++;
+  await assert.rejects(
+    acquire({ checkpoints: combined }),
+    /Conflicting retained subjects/u,
+  );
+  combined.pop();
+  for (const httpStatus of [401, 403, 503]) {
+    const refusal = Object.assign(new Error("Original archive read refused"), {
+      httpStatus,
+    });
+    await assert.rejects(
+      acquire({ checkpoints: combined, refusal }),
+      (error) => error === refusal,
+    );
+  }
+  const changed = structuredClone(retained);
+  changed.archival.artifact.size_in_bytes++;
+  await assert.rejects(
+    acquire({ checkpoints: [{ targetQualification: changed }] }),
+    /Live and signed artifact identities disagree/u,
+  );
 });

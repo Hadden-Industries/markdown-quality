@@ -26,27 +26,27 @@ import {
 } from "./release-assets.js";
 import { gitSource } from "./github-release.js";
 import { verifyReleaseTag } from "./verify-release-tag.js";
-import { acquireReleaseInputs } from "./acquire-release-inputs.js";
 import {
-  checkpointTargets,
+  acquireReleaseInputs,
+  assertArchiveSelection,
+  signedArchiveTarget,
+} from "./acquire-release-inputs.js";
+import {
   collectWriterHistory,
   readSignedHistoryRefs,
 } from "./release-history.js";
 import { requireManualControl } from "./release-continuation.js";
 import { encodeHistoryCheckpoint } from "./release-history-format.js";
 import { assertRetainedArtifactIdentity } from "./release-retained-artifacts.js";
+import { archiveAssetIdentities } from "./release-archive-reader.js";
 
 /** Preserve the prior representation of the exact current immutable target. */
 export function retainedCheckpointTarget(current, checkpoints) {
-  const previous = checkpoints
-    .flatMap(checkpointTargets)
-    .filter(
-      (target) => target.qualificationSha256 === current.qualificationSha256,
-    );
-  for (const other of previous)
-    assert.deepEqual(other, previous[0], "Conflicting retained subjects");
-  if (previous.length) {
-    const original = previous[0];
+  const original = signedArchiveTarget(
+    checkpoints,
+    current.qualificationSha256,
+  );
+  if (original) {
     assert.equal(original.qualificationBase64, current.qualificationBase64);
     assert.deepEqual(original.qualified, current.qualified);
     for (const name of ["releaseId", "tagSha", "immutable"])
@@ -55,18 +55,9 @@ export function retainedCheckpointTarget(current, checkpoints) {
         current.archive[name],
         "Original immutable target changed",
       );
-    const assetIdentity = (assets) =>
-      assets
-        .map((asset) => ({
-          id: asset.id,
-          name: asset.name,
-          size: asset.size,
-          digest: asset.digest ?? `sha256:${asset.sha256}`,
-        }))
-        .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     assert.deepEqual(
-      assetIdentity(original.archive.assets),
-      assetIdentity(current.archive.assets),
+      archiveAssetIdentities(original.archive.assets),
+      archiveAssetIdentities(current.archive.assets),
       "Original immutable assets changed",
     );
     if (original.archival && current.archival) {
@@ -78,7 +69,7 @@ export function retainedCheckpointTarget(current, checkpoints) {
       );
     }
   }
-  return previous[0] ?? current;
+  return original ?? current;
 }
 
 /** Immutable assets keep verbose logs and build outputs; history retains admission receipts. */
@@ -111,7 +102,11 @@ export function retainedQualificationFiles(qualified, directory) {
   return files;
 }
 
-function completedArchive(input, version, { env, gh, verifyTag, acquisition }) {
+function completedArchive(
+  input,
+  version,
+  { env, gh, verifyTag, acquisition, retainedTarget },
+) {
   const qualifiedBytes = regularBytes(join(input, "qualification.json"));
   assert.equal(hash(qualifiedBytes), env.QUALIFICATION_SHA);
   const qualified = JSON.parse(qualifiedBytes);
@@ -120,9 +115,9 @@ function completedArchive(input, version, { env, gh, verifyTag, acquisition }) {
     version,
     "Hosted export requires the current release qualification",
   );
-  const archival =
-    acquisition?.retainedTarget?.archival ?? acquisition?.archivalInput;
-  assert.ok(archival, "Original archive preparation was not authenticated");
+  const archival = acquisition?.archivalInput ?? retainedTarget?.archival;
+  assertArchiveSelection(archival, env);
+  if (retainedTarget) assertArchiveSelection(retainedTarget.archival, env);
   const scratch = mkdtempSync(join(tmpdir(), "markdown-quality-checkpoint-"));
   try {
     const logical = join(scratch, "logical");
@@ -132,6 +127,15 @@ function completedArchive(input, version, { env, gh, verifyTag, acquisition }) {
       logical,
       gitSource(qualified, process.cwd()),
     );
+    const qualificationAsset = assets.find(
+      ({ name }) => name === "qualification.json",
+    );
+    if (qualificationAsset)
+      assert.equal(
+        qualificationAsset.sha256,
+        env.QUALIFICATION_SHA,
+        "Archived qualification differs from the original qualification bytes",
+      );
     const api = (path) =>
       JSON.parse(gh(["api", `repos/${repository}/${path}`]));
     const reference = api(`git/ref/tags/v${qualified.version}`);
@@ -159,35 +163,38 @@ function completedArchive(input, version, { env, gh, verifyTag, acquisition }) {
       tagSha: reference.object.sha,
       assets: release.assets,
     };
-    if (acquisition?.retainedTarget) {
-      const original = acquisition.retainedTarget;
-      assert.equal(
-        original.qualificationBase64,
-        qualifiedBytes.toString("base64"),
-      );
-      assert.deepEqual(original.qualified, qualified);
-      return { ...original, archive };
-    }
-    gh([
-      "release",
-      "verify",
-      `v${qualified.version}`,
-      "--repo",
-      repository,
-      "--format",
-      "json",
-    ]);
-    for (const asset of assets)
+    // The fallback has already downloaded and verified each immutable asset.
+    // The live Actions path still needs independent GitHub verification.
+    if (!acquisition?.retainedTarget) {
       gh([
         "release",
-        "verify-asset",
+        "verify",
         `v${qualified.version}`,
-        join(input, "bundle", asset.name),
         "--repo",
         repository,
         "--format",
         "json",
       ]);
+      for (const asset of assets)
+        gh([
+          "release",
+          "verify-asset",
+          `v${qualified.version}`,
+          join(input, "bundle", asset.name),
+          "--repo",
+          repository,
+          "--format",
+          "json",
+        ]);
+    }
+    if (retainedTarget)
+      return {
+        ...retainedTarget,
+        archival,
+        archive,
+        qualified,
+        qualificationBase64: qualifiedBytes.toString("base64"),
+      };
     const providers = [];
     for (const expected of [qualified.candidate, qualified.publication]) {
       const path = `actions/runs/${expected.run}/attempts/${expected.attempt}`;
@@ -245,8 +252,23 @@ export async function prepareReleaseHistory(
     readFileSync(new URL("../package.json", import.meta.url)),
   );
   assert.equal(releaseContract(version).kind, "core-only");
+  const checkpoints =
+    acquisition?.checkpoints ??
+    readCheckpoints(JSON.parse(env.HISTORY_CHECKPOINT || "[]"), gh);
+  const retainedTarget = env.QUALIFICATION_SHA
+    ? signedArchiveTarget(checkpoints, env.QUALIFICATION_SHA)
+    : undefined;
   const current = env.QUALIFICATION_SHA
-    ? completedArchive(input, version, { env, gh, verifyTag, acquisition })
+    ? completedArchive(input, version, {
+        env,
+        gh,
+        verifyTag,
+        acquisition,
+        retainedTarget,
+      })
+    : undefined;
+  const targetQualification = current
+    ? retainedCheckpointTarget(current, checkpoints)
     : undefined;
   const only = current
     ? undefined
@@ -254,9 +276,6 @@ export async function prepareReleaseHistory(
   if (only)
     for (const value of Object.values(only))
       assert.match(value, /^[1-9]\d{0,15}$/u);
-  const checkpoints =
-    acquisition?.checkpoints ??
-    readCheckpoints(JSON.parse(env.HISTORY_CHECKPOINT || "[]"), gh);
   const observed = await history({
     env,
     gh,
@@ -271,10 +290,7 @@ export async function prepareReleaseHistory(
     assert.match(observed.currentWriter.controller, /^[0-9a-f]{40}$/u);
     assert.deepEqual(observed.missing, [], "Missing original writer evidence");
   }
-  const targetQualification = current
-    ? retainedCheckpointTarget(current, checkpoints)
-    : undefined;
-  const providers = current?.providers ?? [];
+  const providers = retainedTarget ? [] : (current?.providers ?? []);
   const missing = [...observed.missing];
   for (const provider of providers)
     for (const artifact of provider.artifacts)
@@ -323,7 +339,7 @@ export async function prepareReleaseHistory(
     ...(only && { currentWriter: observed.currentWriter }),
     earliestExpiry: expiries[0] ?? null,
     immediateArchiveVerified: targetQualification !== undefined,
-    recoveryAfterExpiry: acquisition?.retainedTarget
+    recoveryAfterExpiry: retainedTarget
       ? "verified-from-existing-signed-checkpoint"
       : "unproven-until-owner-signs-a-complete-checkpoint",
   };

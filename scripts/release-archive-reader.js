@@ -17,6 +17,18 @@ import { artifactLimits } from "./artifact-policy.js";
 import { releasePackages, rollbackRelease } from "./release-identity.js";
 import legacyInventory from "./legacy-companion-inventory.json" with { type: "json" };
 
+/** Compare immutable asset identities independently of provider presentation order. */
+export function archiveAssetIdentities(assets) {
+  return assets
+    .map(({ id, name, size, digest, sha256 }) => ({
+      id,
+      name,
+      size,
+      digest: digest ?? `sha256:${sha256}`,
+    }))
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
+
 /** Use immutable package identities without reopening historical owner approvals. */
 export function rollbackArchiveAssets(release, qualified) {
   assert.equal(release.id, rollbackRelease.releaseId);

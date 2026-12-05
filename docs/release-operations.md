@@ -476,9 +476,10 @@ Inspect summary.json for completeness, missing proof, retained targets and earli
 A successful immediate archive verification is different from recovery eligibility after expiry.
 Set `archive-run` and `archive-attempt` to the exact protected writer attempt.
 Leave `qualification-sha256` blank to retain original writer evidence before the release is archived.
-Provide the qualification digest for the completed immutable current release to retain its qualified target as well.
 The signed writer-only export retains the authenticated attempt inventory and original writer files.
-To qualify a published release target, provide its verified immutable archive.
+To retain a completed release, select its successful archive run and attempt and set `qualification-sha256` to the original `qualification.json` digest.
+If the original Actions inputs have expired, include a complete signed checkpoint for that archive attempt and qualification in `history-checkpoints`.
+The workflow verifies the live signed tag, immutable release and assets before retaining the qualified target.
 Automatic checkpoint preparation after archival or a family operation is not enabled.
 A workflow-run trigger does not carry the original dispatch inputs that the maintained reader authenticates, so preparation stays an explicit owner dispatch.
 
