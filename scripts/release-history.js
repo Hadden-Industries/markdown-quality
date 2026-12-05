@@ -63,6 +63,7 @@ import {
 } from "./release-retained-artifacts.js";
 import {
   controllerVersion,
+  mergeNonWriterRuns,
   outsideWriterRef,
   readScopedWriterRuns,
   sameWriterRun,
@@ -1139,11 +1140,10 @@ export async function collectWriterHistory({
   const writerAttempts = checkpoints.flatMap((checkpoint) =>
     (checkpoint.writerAttempts ?? []).filter(keep),
   );
-  const nonWriterRuns = new Map(
-    checkpoints
-      .flatMap((record) => record.nonWriterRuns ?? [])
-      .map((run) => [run.id, run]),
+  const signedNonWriterRuns = checkpoints.flatMap(
+    (record) => record.nonWriterRuns ?? [],
   );
+  const observedNonWriterRuns = [];
   for (const { run } of [...retained, ...writerAttempts]) {
     writerWorkflow(run);
     assert.ok(
@@ -1182,7 +1182,7 @@ export async function collectWriterHistory({
                 intent.workflow === name && intent.number === run.run_number,
             )
           )
-            nonWriterRuns.set(run.id, run);
+            observedNonWriterRuns.push(run);
           continue;
         }
         if (only && String(run.id) !== only.run) continue;
@@ -1451,7 +1451,10 @@ export async function collectWriterHistory({
             ),
           }
         : {}),
-      nonWriterRuns: [...nonWriterRuns.values()],
+      nonWriterRuns: mergeNonWriterRuns(
+        signedNonWriterRuns,
+        observedNonWriterRuns,
+      ),
       ...(currentWriter && { currentWriter }),
     };
   } finally {
@@ -2298,8 +2301,9 @@ export async function admitPriorReleaseEffects(
           settled[effect.subject] = effect.target;
     }
   }
+  let ancestors = [];
   if (resumesOperation(operation)) {
-    verifyRecoveryAttribution(operation, authenticated);
+    ancestors = verifyRecoveryAttribution(operation, authenticated);
     if (operation.operation === "partial")
       await admitRecoveryTargets(operation, checkpoints, gh, admittedTarget);
   }
@@ -2309,13 +2313,9 @@ export async function admitPriorReleaseEffects(
     observed.writers,
     authenticated,
   );
-  const continuation =
-    operation.operation === "continue"
-      ? recoveryLineage(operation, authenticated)
-      : undefined;
   const originalWriterRuns = new Set([
     ...recoveryRuns,
-    ...(continuation ?? []).map(({ entry }) => String(entry.run.id)),
+    ...ancestors.map(({ entry }) => String(entry.run.id)),
   ]);
   return {
     writers: observed.writers.map((entry) => ({
@@ -2325,8 +2325,8 @@ export async function admitPriorReleaseEffects(
       job: entry.job.id,
       artifact: entry.artifact,
     })),
-    ...(continuation && {
-      continuation: continuation.map((writer) => ({
+    ...(operation.operation === "continue" && {
+      continuation: ancestors.map((writer) => ({
         writer: {
           workflow: writer.entry.run.path,
           run: String(writer.entry.run.id),
@@ -2358,7 +2358,7 @@ export async function admitPriorReleaseEffects(
   };
 }
 
-/** A recovery scope is derived from authenticated original effects, never from matching live defaults alone. */
+/** Verify the recovery scope and return its exact authenticated writer lineage. */
 export function verifyRecoveryAttribution(operation, authenticated) {
   const originals = authenticated.filter(
     ({ entry, bytes, context }) =>
@@ -2495,7 +2495,9 @@ export function verifyRecoveryAttribution(operation, authenticated) {
       !lineageClassified,
       "The original GitHub effect already succeeded; run verification only",
     );
+    return ancestors;
   }
+  return recoveryLineage(operation, authenticated);
 }
 
 /**
@@ -2555,6 +2557,7 @@ function verifyRetirementResumption(operation, approved, authenticated) {
         "Resumed retirement changed a prior it did not remove",
       );
   }
+  return ancestors;
 }
 
 async function admitRecoveryTargets(

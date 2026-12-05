@@ -510,6 +510,22 @@ test("the signed consumed-slot note clears only the earlier completed off-main r
     () => recoverConsumed([consumed, { ...latest, status: "in_progress" }]),
     /earlier completed non-writer/u,
   );
+  f.routes.set(route, latest);
+  const exportHistory = (retained) =>
+    collectWriterHistory({
+      ...f.options,
+      only: { run: "110", attempt: "1" },
+      checkpoints: proof(retained),
+    });
+  assert.deepEqual((await exportHistory(consumed)).nonWriterRuns, [
+    consumed,
+    latest,
+  ]);
+  await assert.rejects(
+    exportHistory({ ...latest, conclusion: "success" }),
+    /Conflicting non-writer run outcomes/u,
+  );
+  f.routes.set(route, expired);
   const publication = (nonWriter) =>
     readPublicationHistory("108", f.options.gh, undefined, {
       ...f.options,
@@ -1796,6 +1812,47 @@ test("a second interrupted continuation preserves ancestor requests and the acti
     }),
     (error) => error === stop,
   );
+
+  const name = releasePackages.at(-1);
+  const retirement = {
+    ...approved,
+    operation: "retire-pilot",
+    operationId: "retirement-A",
+    label: "pilot",
+    retired: { version: "4.0.0" },
+  };
+  const original = parent(retirement, 83, name);
+  original.effects = [
+    {
+      provider: "npm",
+      subject: name,
+      outcome: "settled-rejected",
+      sequence: 1,
+    },
+  ];
+  const next = parent(
+    { ...retirement, ...refs(original), operationId: "retirement-B" },
+    84,
+    name,
+  );
+  const resumed = {
+    ...retirement,
+    ...refs(next),
+    operationId: "retirement-C",
+    priors: { [name]: null },
+    noops: [name],
+    settlements: [
+      {
+        disposition: "rejected",
+        journalSha256: hash(original.bytes),
+        sequence: 1,
+      },
+    ],
+  };
+  assert.deepEqual(verifyRecoveryAttribution(resumed, [original, next]), [
+    next,
+    original,
+  ]);
 });
 
 test("an archive with effects stays pending until its own read-only terminal proof", () => {
