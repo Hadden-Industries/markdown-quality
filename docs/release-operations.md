@@ -431,7 +431,8 @@ Refresh the stage inventory and immutability observation through the existing pr
 The writer binds the original journal and acceptance to the same live draft or immutable release awaiting classification before it continues with outstanding effects.
 Completed historical archive operations remain available for read-only audit from their original releases.
 A complete skipped request step proves the current stage made no request.
-If the request step may have run, retain the original journal, provider receipts and exact archive. Missing or uncertain evidence blocks another request.
+If the request step may have run, retain the original journal, provider receipts and exact archive.
+Missing or uncertain evidence blocks another request.
 Before each request, the stage guard compares fresh private-stage inventory against the latest authenticated current writer evidence.
 
 For an unknown family writer, dispatch mode `reconcile` with its original operation bytes/digest and continuation-json containing artifactId, writerRun, writerAttempt, service (`npm` or `github`), sequence and journalSha256.
@@ -476,7 +477,8 @@ A successful immediate archive verification is different from recovery eligibili
 Set `archive-run` and `archive-attempt` to the exact protected writer attempt.
 Leave `qualification-sha256` blank to retain original writer evidence before the release is archived.
 Provide the qualification digest for the completed immutable current release to retain its qualified target as well.
-The signed writer-only export retains the authenticated attempt inventory and original writer files. Published-target qualification requires its own archive-backed record.
+The signed writer-only export retains the authenticated attempt inventory and original writer files.
+To qualify a published release target, provide its verified immutable archive.
 Automatic checkpoint preparation after archival or a family operation is not enabled.
 A workflow-run trigger does not carry the original dispatch inputs that the maintained reader authenticates, so preparation stays an explicit owner dispatch.
 
