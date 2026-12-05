@@ -35,6 +35,51 @@ export const sameJobExecution = (first, second) => {
   return isDeepStrictEqual(identity, other);
 };
 
+/** Retain job and step execution fields independently of Actions presentation metadata. */
+export const jobIdentity = (job) =>
+  Object.fromEntries(
+    [
+      "id",
+      "name",
+      "run_id",
+      "run_attempt",
+      "head_sha",
+      "status",
+      "conclusion",
+      "runner_id",
+      "started_at",
+      "completed_at",
+      "steps",
+    ].map((name) => [
+      name,
+      name === "steps" && Array.isArray(job.steps)
+        ? job.steps.map(
+            ({
+              name,
+              number,
+              status,
+              conclusion,
+              started_at,
+              completed_at,
+            }) => ({
+              name,
+              number,
+              status,
+              conclusion,
+              started_at,
+              completed_at,
+            }),
+          )
+        : job[name],
+    ]),
+  );
+
+/** Compare original job inventories by identity rather than provider ordering. */
+export const inventoryIdentity = (inventory) => ({
+  total_count: inventory.total_count,
+  jobs: inventory.jobs.map(jobIdentity).sort((a, b) => a.id - b.id),
+});
+
 const attemptReaders = new WeakSet();
 
 /** Share settled original attempt inventories. Lists that are still registering remain live. */

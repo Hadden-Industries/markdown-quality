@@ -744,6 +744,61 @@ for (const archived of [false, true])
       );
       assert.deepEqual(f.writes, []);
       f.labels[core] = "4.0.0";
+      if (!archived) {
+        const lost = join(root, "lost-pinned-restore");
+        const npm = f.provider.npm;
+        f.provider.npm = (args) => {
+          npm(args);
+          throw new Error("fixture restore response lost");
+        };
+        try {
+          await assert.rejects(
+            f.runPhase("npm", lost),
+            /restore response lost/u,
+          );
+        } finally {
+          f.provider.npm = npm;
+        }
+        assert.equal(f.labels[core], rollbackRelease.version);
+        const journal = readFileSync(join(lost, "effects.jsonl"));
+        const observed = await reconcileReleaseEffect(
+          lost,
+          join(root, "observe-pinned-restore"),
+          {
+            env: {
+              ...f.env,
+              CONTINUATION_JSON: JSON.stringify({
+                artifactId: f.env.NPM_RESULT_ID,
+                writerRun: f.env.GITHUB_RUN_ID,
+                writerAttempt: f.env.GITHUB_RUN_ATTEMPT,
+                service: "npm",
+                sequence: "1",
+                journalSha256: hash(journal),
+              }),
+            },
+            now: () => 0,
+            authenticate: async () => {},
+            labels: f.provider.labels,
+            readQualification: () => original,
+            verifyTag: () => {},
+            api: (path) => f.provider.api(path.slice(1)),
+            gh: f.provider.gh,
+          },
+        );
+        assert.equal(observed.wholeOperationComplete, true);
+        assert.equal(observed.effect.outcome, "outcome-unknown");
+        assert.equal(
+          observed.originalAdmission?.sha256,
+          hash(readFileSync(join(f.env.ADMISSION_DIRECTORY, "admission.json"))),
+        );
+        assert.deepEqual(
+          observed.originalAdmission,
+          observed.effect.originalAdmission,
+        );
+        assert.equal(f.writes.length, 1);
+        f.writes.length = 0;
+        f.labels[core] = "4.0.0";
+      }
       await f.runPhase("npm");
       if (archived) await f.runPhase("github");
       else delete f.env.RELEASE_GITHUB_RESULT_ID;

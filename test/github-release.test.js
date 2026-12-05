@@ -208,6 +208,51 @@ test(
     assert.ok(!endpoints.some((path) => path.startsWith("actions/")));
 
     const observed = options.history({ checkpoints });
+    const earlierConsumed = {
+      schemaVersion: 2,
+      targetQualifications: [],
+      writers: [],
+      nonWriterRuns: [{ ...consumed, run_attempt: consumed.run_attempt - 1 }],
+    };
+    for (const [label, refs] of [
+      ["older-consumed-first", [earlierConsumed, ...checkpoints]],
+      ["older-consumed-last", [...checkpoints, earlierConsumed]],
+    ]) {
+      await t.test(label, async () => {
+        const summary = await prepareReleaseHistory(
+          input,
+          join(f.scratch, label),
+          {
+            ...options,
+            acquisition: { archivalInput: archival, checkpoints: refs },
+            history: () => observed,
+          },
+        );
+        assert.equal(
+          summary.recoveryAfterExpiry,
+          "verified-from-existing-signed-checkpoint",
+        );
+      });
+    }
+    await t.test("contradictory-consumed-attempt", async () => {
+      const conflicting = {
+        ...earlierConsumed,
+        nonWriterRuns: [{ ...consumed, conclusion: "failure" }],
+      };
+      const refused = join(f.scratch, "contradictory-consumed-attempt");
+      await assert.rejects(
+        prepareReleaseHistory(input, refused, {
+          ...options,
+          acquisition: {
+            archivalInput: archival,
+            checkpoints: [conflicting, ...checkpoints],
+          },
+          history: () => observed,
+        }),
+        /Conflicting non-writer run outcomes/u,
+      );
+      assert.equal(existsSync(refused), false);
+    });
     const liveWriter = { ...freshWriter, job: { id: 82, name: "archive" } };
     const absent = [{ reason: "missing-original-writer-artifact" }];
     for (const [label, original] of [

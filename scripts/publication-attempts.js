@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
 import { native } from "./commands.js";
-import { sameJobExecution } from "./github-job-execution.js";
+import { jobIdentity, sameJobExecution } from "./github-job-execution.js";
 import { publicationRepository } from "./publication-context.js";
 import {
   legacyPublicationSteps,
@@ -256,7 +256,10 @@ export function authenticatePublicationAttempts(run, attempts) {
         if (retained) {
           assert.ok(
             retained.conclusion === job.conclusion &&
-              isDeepStrictEqual(retained.steps, job.steps),
+              isDeepStrictEqual(
+                jobIdentity(retained).steps,
+                jobIdentity(job).steps,
+              ),
             "Retained publication execution changed",
           );
           original = retained;

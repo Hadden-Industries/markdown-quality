@@ -21,7 +21,10 @@ import {
 } from "../scripts/stage-release-package.js";
 import { preparePublicationEnvironment } from "../scripts/prepare-publication-environment.js";
 import { bindStagingReconciliation } from "../scripts/release-staging-evidence.js";
-import { admitPriorReleaseEffects } from "../scripts/release-history.js";
+import {
+  admitPriorReleaseEffects,
+  completedStagingRecovery,
+} from "../scripts/release-history.js";
 import {
   coreReviewFixture,
   coreReviewRestoreIntegrities as originalIntegrities,
@@ -36,7 +39,10 @@ import {
   readArchiveFamily,
 } from "../scripts/release-archive-state.js";
 import { verifyReleaseCompletion } from "../scripts/release-readback.js";
-import { createEffectJournal } from "../scripts/release-effects.js";
+import {
+  createEffectJournal,
+  verifyEffectJournal,
+} from "../scripts/release-effects.js";
 import {
   authenticatePinnedRollbackStage,
   authenticatePublishedCoreStage,
@@ -1243,7 +1249,7 @@ test("protected core recovery retains an attributable public stage without repea
         source: operation.source,
         workflow: restoreRun.path,
         run: String(restoreRun.id),
-        attempt: "1",
+        attempt: "2",
         job: "npm",
         manifestSha256: operation.manifestSha256,
         decisionSha256: hash(restoreBytes),
@@ -1261,18 +1267,24 @@ test("protected core recovery retains an attributable public stage without repea
         },
         () => "offline restore acknowledgement",
       );
-      const receipt = (id, name, files) => ({
-        run: restoreRun,
-        attempt: 1,
+      const receipt = (
+        id,
+        name,
+        files,
+        { producer = restoreRun, attempt = 1 } = {},
+      ) => ({
+        run: { ...producer, run_attempt: attempt },
+        attempt,
         job: {
           id,
           name,
           status: "completed",
           conclusion: "success",
-          run_id: restoreRun.id,
-          run_attempt: 1,
-          head_sha: restoreRun.head_sha,
+          run_id: producer.id,
+          run_attempt: attempt,
+          head_sha: producer.head_sha,
         },
+        artifact: { id: id + 100 },
         files,
       });
       const flow = {
@@ -1283,16 +1295,22 @@ test("protected core recovery retains an attributable public stage without repea
         ...flow,
         schemaVersion: 1,
         qualificationSha256: rollbackRelease.qualificationSha256,
-        context: { ...npmContext, job: "admit" },
+        context: { ...npmContext, job: "admit", attempt: "1" },
         history: { stagingReconciliations: result.stagingReconciliations },
       };
       const completion = {
         ...flow,
         status: "complete",
         operationId: operation.operationId,
+        originalAdmission: {
+          context: admission.context,
+          jobId: 51,
+          artifactId: 151,
+          sha256: hash(Buffer.from(JSON.stringify(admission))),
+        },
         originalWriters: { npm: npmContext, github: null },
       };
-      const follow = (observedAdmission, completionRecord) =>
+      const follow = (observedAdmission, completionRecord, reader) =>
         admit(
           [
             priorStage,
@@ -1301,15 +1319,25 @@ test("protected core recovery retains an attributable public stage without repea
                 Buffer.from(JSON.stringify(observedAdmission)),
               ),
             }),
-            receipt(52, "npm", {
-              "operation.json": file(restoreBytes),
-              "effects.jsonl": file(readFileSync(npm.path)),
-            }),
-            receipt(53, "Read-only release completion", {
-              "completion.json": file(
-                Buffer.from(JSON.stringify(completionRecord)),
-              ),
-            }),
+            receipt(
+              52,
+              "npm",
+              {
+                "operation.json": file(restoreBytes),
+                "effects.jsonl": file(readFileSync(npm.path)),
+              },
+              { attempt: 2 },
+            ),
+            receipt(
+              53,
+              "Read-only release completion",
+              {
+                "completion.json": file(
+                  Buffer.from(JSON.stringify(completionRecord)),
+                ),
+              },
+              reader,
+            ),
           ],
           {
             operation: "promote",
@@ -1318,10 +1346,14 @@ test("protected core recovery retains an attributable public stage without repea
           },
         );
       const liveChecks = observed.length;
-      assert.deepEqual(
-        (await follow(admission, completion)).stagingReconciliations,
-        [],
-      );
+      for (const reader of [
+        { producer: { ...restoreRun, id: 22 } },
+        { attempt: 3 },
+      ])
+        assert.deepEqual(
+          (await follow(admission, completion, reader)).stagingReconciliations,
+          [],
+        );
       const changed = structuredClone(admission);
       changed.history.stagingReconciliations[0].journalSha256 = hash(
         "different stage journal",
@@ -1329,6 +1361,26 @@ test("protected core recovery retains an attributable public stage without repea
       await assert.rejects(
         follow(changed, completion),
         /exact public reconciliation/u,
+      );
+      await assert.rejects(
+        follow(admission, {
+          ...completion,
+          originalAdmission: {
+            ...completion.originalAdmission,
+            artifactId: 152,
+          },
+        }),
+        /exact public reconciliation/u,
+      );
+      await assert.rejects(
+        follow(admission, {
+          ...completion,
+          originalWriters: {
+            npm: { ...npmContext, attempt: "3" },
+            github: null,
+          },
+        }),
+        /Completion is missing its exact original writer/u,
       );
       const otherDecision = hash("different decision");
       await assert.rejects(
@@ -1340,6 +1392,88 @@ test("protected core recovery retains an attributable public stage without repea
         },
       );
       assert.equal(observed.length, liveChecks);
+
+      const lost = createEffectJournal(
+        join(root, "lost-pinned-restore"),
+        npmContext,
+      );
+      assert.throws(
+        () =>
+          lost.write(
+            {
+              provider: "npm",
+              subject: corePackage,
+              operation: "set-label",
+              step: "npm/" + corePackage,
+              prior: candidate.version,
+              target: operation.version,
+              originalAdmission: completion.originalAdmission,
+            },
+            () => {
+              throw new Error("fixture restore response lost");
+            },
+          ),
+        /response lost/u,
+      );
+      const lostBytes = readFileSync(lost.path);
+      const [effect] = verifyEffectJournal(lostBytes, npmContext);
+      const readers = [
+        receipt(51, "admit", {
+          "admission.json": file(Buffer.from(JSON.stringify(admission))),
+        }),
+        receipt(
+          52,
+          "npm",
+          {
+            "operation.json": file(restoreBytes),
+            "effects.jsonl": file(lostBytes),
+          },
+          { attempt: 2 },
+        ),
+      ];
+      const terminal = {
+        kind: "release-effect-observation",
+        readerController: restoreRun.head_sha,
+        originalContext: npmContext,
+        originalArtifactId: 152,
+        journalSha256: hash(lostBytes),
+        sequence: effect.sequence,
+        effect,
+        originalAdmission: effect.originalAdmission,
+        observedState: "target-visible",
+        wholeOperationComplete: true,
+        completion: { status: "complete" },
+      };
+      const settledBy = (record) =>
+        completedStagingRecovery(priorStage, hash(journalBytes), [
+          ...readers,
+          receipt(
+            54,
+            "reconcile",
+            {
+              "provider-observation.json": file(
+                Buffer.from(JSON.stringify(record)),
+              ),
+            },
+            { producer: { ...restoreRun, id: 23 } },
+          ),
+        ]);
+      assert.equal(settledBy(terminal), true);
+      assert.equal(
+        settledBy({ ...terminal, originalAdmission: undefined }),
+        false,
+      );
+      assert.equal(
+        settledBy({ ...terminal, wholeOperationComplete: false }),
+        false,
+      );
+      assert.equal(
+        settledBy({
+          ...terminal,
+          journalSha256: hash("different restore journal"),
+        }),
+        false,
+      );
     },
   );
 

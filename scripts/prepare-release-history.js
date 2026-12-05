@@ -37,7 +37,7 @@ import {
   mergeWriterHistory,
   readSignedHistoryRefs,
 } from "./release-history.js";
-import { sameWriterRun } from "./release-writer-inventory.js";
+import { mergeNonWriterRuns } from "./release-writer-inventory.js";
 import { requireManualControl } from "./release-continuation.js";
 import { encodeHistoryCheckpoint } from "./release-history-format.js";
 import { assertRetainedArtifactIdentity } from "./release-retained-artifacts.js";
@@ -246,25 +246,15 @@ function retainsWriterHistory(checkpoints, observed) {
   const attempts = mergeWriterAttempts(
     ...checkpoints.map(({ writerAttempts }) => writerAttempts ?? []),
   );
-  const nonWriters = new Map(
-    checkpoints
-      .flatMap(({ nonWriterRuns }) => nonWriterRuns ?? [])
-      .map((run) => [run.id, run]),
+  const nonWriters = mergeNonWriterRuns(
+    ...checkpoints.map(({ nonWriterRuns }) => nonWriterRuns ?? []),
   );
   return (
     mergeWriterHistory(writers, observed.writers).length === writers.length &&
     mergeWriterAttempts(attempts, observed.writerAttempts).length ===
       attempts.length &&
-    observed.nonWriterRuns.every((run) => {
-      const retained = nonWriters.get(run.id);
-      if (!retained) return false;
-      sameWriterRun(run, retained);
-      return (
-        run.run_attempt === retained.run_attempt &&
-        run.status === retained.status &&
-        run.conclusion === retained.conclusion
-      );
-    })
+    mergeNonWriterRuns(nonWriters, observed.nonWriterRuns).length ===
+      nonWriters.length
   );
 }
 

@@ -27,7 +27,11 @@ import {
   authenticateArtifact,
   restoreRetainedFiles,
 } from "./release-retained-artifacts.js";
-import { checkpointTargets, readSignedHistoryRefs } from "./release-history.js";
+import {
+  checkpointTargets,
+  isPinnedNpmRollback,
+  readSignedHistoryRefs,
+} from "./release-history.js";
 import { releaseCommit } from "./release-qualification.js";
 import { downloadEvidence } from "./download-evidence.js";
 import { createRepositoryReader } from "./github-evidence.js";
@@ -575,6 +579,14 @@ export async function reconcileReleaseEffect(
     observedState: targetVisible ? "target-visible" : "completion-unconfirmed",
     wholeOperationComplete,
     completion: result,
+    ...(wholeOperationComplete &&
+      result.status === "complete" &&
+      effect.provider === "npm" &&
+      isPinnedNpmRollback(operation) &&
+      effect.originalAdmission && {
+        originalAdmission: effect.originalAdmission,
+        originalArtifactId: Number(selected.artifactId),
+      }),
   };
   mkdirSync(output);
   writeFileSync(

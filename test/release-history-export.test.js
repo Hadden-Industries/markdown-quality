@@ -9,8 +9,33 @@ import { acquireReleaseInputs } from "../scripts/acquire-release-inputs.js";
 import { readEvidenceBytes } from "../scripts/download-evidence.js";
 import { prepareReleaseHistory } from "../scripts/prepare-release-history.js";
 import { decodeHistoryCheckpoint } from "../scripts/release-history-format.js";
-import { checkpointTargets } from "../scripts/release-history.js";
+import {
+  checkpointTargets,
+  mergeWriterHistory,
+} from "../scripts/release-history.js";
 import { consumer } from "./helpers.js";
+import { publicationHistoryFixture } from "./publication-history-fixture.js";
+
+test("signed writer history merges display-only changes without admitting a changed step", () => {
+  const { run, job: makeJob } = publicationHistoryFixture(1);
+  const job = makeJob(1);
+  const writer = {
+    run,
+    attempt: 1,
+    job,
+    inventory: { total_count: 1, jobs: [job] },
+    artifact: { id: 70 },
+    files: {},
+  };
+  const live = structuredClone(writer);
+  live.job.steps[0].html_url = "https://example.invalid/step";
+  assert.deepEqual(mergeWriterHistory([writer], [live]), [live]);
+  live.job.steps[0].conclusion = "failure";
+  assert.throws(
+    () => mergeWriterHistory([writer], [live]),
+    /Conflicting live\/checkpoint writer observations/u,
+  );
+});
 
 test("the hosted writer export requires the selected originals without an archive or new owner decision", async (t) => {
   const { version } = JSON.parse(

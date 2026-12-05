@@ -50,6 +50,7 @@ import {
   admitPriorReleaseEffects,
   authorizePromotionRetry,
   admitRetiredQualification,
+  isPinnedNpmRollback,
   readSignedHistoryRefs,
 } from "./release-history.js";
 import {
@@ -528,9 +529,11 @@ export async function runReleaseController({
       rmSync(scratch, { recursive: true, force: true });
     }
   }
-  const admission = readJson(
+  const admissionBytes = regularBytes(
     join(env.ADMISSION_DIRECTORY ?? "promotion-admission", "admission.json"),
+    16 * 1024 * 1024,
   );
+  const admission = JSON.parse(admissionBytes);
   assert.deepEqual(admission.operation, operation);
   assert.equal(admission.decisionSha256, env.OPERATION_SHA);
   assert.equal(admission.qualificationSha256, env.QUALIFICATION_SHA);
@@ -553,7 +556,7 @@ export async function runReleaseController({
     admission.context.run,
     String(env.WRITER_RUN ?? env.GITHUB_RUN_ID),
   );
-  await artifactIdentity(
+  const admissionProducer = await artifactIdentity(
     provider,
     env.ADMISSION_ID,
     `promotion-admission-${admission.context.attempt}`,
@@ -562,6 +565,15 @@ export async function runReleaseController({
     env.ADMISSION_DIRECTORY ?? "promotion-admission",
     deadline,
   );
+  const originalAdmission = isPinnedNpmRollback(operation)
+    ? {
+        context: admissionContext,
+        jobId: admissionProducer.jobs.jobs.find(({ name }) => name === "admit")
+          .id,
+        artifactId: admissionProducer.artifact.id,
+        sha256: hash(admissionBytes),
+      }
+    : undefined;
   const serviceResult = (service, directory, id) => {
     const record = readJson(join(directory, `${service}-result.json`));
     const context = contextFor(service, operation, env, record.context);
@@ -633,7 +645,11 @@ export async function runReleaseController({
       },
       command: provider.npm,
       write: (effect, request, options) =>
-        effects.write(effect, request, options),
+        effects.write(
+          originalAdmission ? { ...effect, originalAdmission } : effect,
+          request,
+          options,
+        ),
       now,
       sleep,
       random,
@@ -646,6 +662,7 @@ export async function runReleaseController({
       labels,
       archive: admission.archive,
       qualificationSha256: env.QUALIFICATION_SHA,
+      ...(originalAdmission && { originalAdmission }),
     });
   }
   const npm = await serviceResult(
@@ -656,6 +673,12 @@ export async function runReleaseController({
   assert.deepEqual(npm.record.operation, operation);
   assert.deepEqual(npm.record.archive, admission.archive);
   assert.equal(npm.record.qualificationSha256, env.QUALIFICATION_SHA);
+  if (npm.record.originalAdmission !== undefined)
+    assert.deepEqual(
+      npm.record.originalAdmission,
+      originalAdmission,
+      "The selected admission differs from the original npm writer's admission",
+    );
   assert.deepEqual(npm.record.labels, operation.targets);
   assert.ok(
     npm.effects.every((effect) => operation.scope.npm.includes(effect.subject)),
@@ -845,6 +868,7 @@ export async function runReleaseController({
         ...(admission.history.continuation && {
           continuation: admission.history.continuation,
         }),
+        ...(npm.record.originalAdmission && { originalAdmission }),
         originalWriters: {
           npm: npm.record.context,
           github: github?.record.context ?? null,

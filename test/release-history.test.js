@@ -489,6 +489,27 @@ test("the signed consumed-slot note clears only the earlier completed off-main r
     /earlier completed non-writer/u,
   );
   assert.deepEqual((await observe(proof(consumed))).writers, []);
+  const latest = { ...consumed, run_attempt: 2, conclusion: "failure" };
+  const recoverConsumed = (retained) =>
+    readScopedWriterRuns(f.env, {
+      ...f.options,
+      retainedNonWriterRuns: () => retained,
+    })
+      .runs.get("publish")
+      .find(({ id }) => id === consumed.id);
+  for (const retained of [
+    [consumed, latest],
+    [latest, consumed],
+  ])
+    assert.deepEqual(recoverConsumed(retained), latest);
+  assert.throws(
+    () => recoverConsumed([latest, { ...latest, conclusion: "success" }]),
+    /Conflicting non-writer run outcomes/u,
+  );
+  assert.throws(
+    () => recoverConsumed([consumed, { ...latest, status: "in_progress" }]),
+    /earlier completed non-writer/u,
+  );
   const publication = (nonWriter) =>
     readPublicationHistory("108", f.options.gh, undefined, {
       ...f.options,
@@ -1492,7 +1513,7 @@ test("current writer discovery rejects an incomplete scoped provider inventory",
   );
 });
 
-test("promotion retries retain the admitted deleted ancestor and concurrent writer guard", async (t) => {
+test("promotion retries retain the admitted deleted ancestors and concurrent writer guard", async (t) => {
   const f = currentHistoryFixture();
   const current = f.makeRun(
     "promote-release",
@@ -1518,8 +1539,11 @@ test("promotion retries retain the admitted deleted ancestor and concurrent writ
   });
   const ancestor = f.makeRun("publish", 119, 26, currentSource);
   const staged = originalStage(t, ancestor, "4.1.0");
+  const earlier = f.makeRun("publish", 118, 24, currentSource);
+  const earlierStage = originalStage(t, earlier, "4.1.0");
   const originalWriter = { run: "119", attempt: "1", job: "219" };
   const oldIntent = { ...declared(1), workflow: "publish", number: 26 };
+  const earlierIntent = { ...oldIntent, number: 24 };
   const gone = Object.assign(new Error("Deleted admitted ancestor"), {
     httpStatus: 404,
   });
@@ -1528,6 +1552,10 @@ test("promotion retries retain the admitted deleted ancestor and concurrent writ
     "actions/runs/119/attempts/1",
     "actions/runs/119/attempts/1/jobs?per_page=100",
     "actions/runs/119/artifacts?per_page=100",
+    "actions/runs/118",
+    "actions/runs/118/attempts/1",
+    "actions/runs/118/attempts/1/jobs?per_page=100",
+    "actions/runs/118/artifacts?per_page=100",
   ])
     f.routes.set(route, gone);
   const first = await collectWriterHistory({
@@ -1535,21 +1563,27 @@ test("promotion retries retain the admitted deleted ancestor and concurrent writ
     env,
     requireIntent: true,
     capturePromotionGuard: true,
-    intents: [declared(1), oldIntent],
-    retainedRuns: ["119"],
+    intents: [declared(1), oldIntent, earlierIntent],
+    retainedRuns: ["119", "118"],
     checkpoints: [
       {
-        writers: [staged.entry],
-        writerAttempts: [{ run: ancestor, inventory: staged.entry.inventory }],
+        writers: [staged.entry, earlierStage.entry],
+        writerAttempts: [
+          { run: ancestor, inventory: staged.entry.inventory },
+          { run: earlier, inventory: earlierStage.entry.inventory },
+        ],
       },
     ],
   });
-  const retained = first.writerAttempts.filter(({ run }) => run.id === 119);
+  const retained = first.writerAttempts.filter(({ run }) =>
+    [119, 118].includes(run.id),
+  );
   const admission = {
     operation: { version: "4.1.0", originalWriter },
     context: { attempt: "1" },
     history: {
       promotionGuard: first.promotionGuard,
+      originalWriterRuns: ["119", "118"],
       originalWriterAttempts: retained,
     },
   };
@@ -1594,7 +1628,7 @@ test("promotion retries retain the admitted deleted ancestor and concurrent writ
       gh: f.options.gh,
       api,
       command: f.options.command,
-      intents: [declared(1), declared(2), oldIntent],
+      intents: [declared(1), declared(2), oldIntent, earlierIntent],
     });
   await retry();
   admission.history.originalWriterAttempts = [];

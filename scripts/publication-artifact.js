@@ -9,6 +9,7 @@ import { downloadEvidence } from "./download-evidence.js";
 import { publicationRepository } from "./publication-context.js";
 import { publicationUploadAcknowledgment } from "./publication-upload.js";
 import { budgets } from "./qualification-budgets.js";
+import { inventoryIdentity } from "./github-job-execution.js";
 import { sameWriterRun } from "./release-writer-inventory.js";
 import {
   authenticateArtifact,
@@ -318,10 +319,11 @@ export async function acquirePublicationArtifact({
       const prior = attempts.get(observed.run_attempt);
       if (prior) {
         sameWriterRun(observed, prior.run);
+        assert.equal(observed.status, prior.run.status);
         assert.equal(observed.conclusion, prior.run.conclusion);
         assert.deepEqual(
-          jobs,
-          prior.jobs,
+          inventoryIdentity(jobs),
+          inventoryIdentity(prior.jobs),
           "Conflicting signed publication attempt inventories",
         );
       } else attempts.set(observed.run_attempt, { run: observed, jobs });

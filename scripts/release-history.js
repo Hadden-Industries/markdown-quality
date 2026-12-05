@@ -18,7 +18,11 @@ import {
   historyTransportLimit,
 } from "./release-history-format.js";
 import { releaseCommit } from "./release-qualification.js";
-import { sameJobExecution } from "./github-job-execution.js";
+import {
+  inventoryIdentity,
+  jobIdentity,
+  sameJobExecution,
+} from "./github-job-execution.js";
 import { isDeepStrictEqual } from "node:util";
 import {
   existsSync,
@@ -77,49 +81,7 @@ import {
 
 const key = (entry) =>
   `${entry.run.path}/${entry.run.id}/${entry.attempt}/${entry.job.id}`;
-/** Execution and step fields retained independently of Actions presentation metadata. */
-export const jobIdentity = (job) =>
-  Object.fromEntries(
-    [
-      "id",
-      "name",
-      "run_id",
-      "run_attempt",
-      "head_sha",
-      "status",
-      "conclusion",
-      "runner_id",
-      "started_at",
-      "completed_at",
-      "steps",
-    ].map((name) => [
-      name,
-      name === "steps" && Array.isArray(job.steps)
-        ? job.steps.map(
-            ({
-              name,
-              number,
-              status,
-              conclusion,
-              started_at,
-              completed_at,
-            }) => ({
-              name,
-              number,
-              status,
-              conclusion,
-              started_at,
-              completed_at,
-            }),
-          )
-        : job[name],
-    ]),
-  );
-/** Compare original job inventories by identity rather than provider ordering. */
-export const inventoryIdentity = (inventory) => ({
-  total_count: inventory.total_count,
-  jobs: inventory.jobs.map(jobIdentity).sort((a, b) => a.id - b.id),
-});
+export { inventoryIdentity, jobIdentity };
 export const writerObservationIdentity = retainedObservationIdentity;
 
 const optionalReader = (name) =>
@@ -151,8 +113,8 @@ function originalExecution(job, executions) {
   if (inherited) {
     assert.equal(job.conclusion, inherited.conclusion);
     assert.deepEqual(
-      job.steps,
-      inherited.steps,
+      jobIdentity(job).steps,
+      jobIdentity(inherited).steps,
       "Inherited writer execution changed",
     );
     return false;
@@ -944,25 +906,35 @@ export async function authorizePromotionRetry(
 ) {
   const attempt = Number(env.GITHUB_RUN_ATTEMPT);
   assert.ok(Number.isSafeInteger(attempt) && attempt > 1 && attempt <= 50);
+  const original = admission.operation.originalWriter;
+  const retainedRuns =
+    admission.history.originalWriterRuns ??
+    (original ? [String(original.run)] : []);
   const observed = readScopedWriterRuns(env, {
     gh,
     intents,
     approvedControllers,
     command,
-    retainedRuns: [String(admission.operation.originalWriter?.run ?? "")],
+    retainedRuns,
     retainedNonWriterRuns: () => admission.history.nonWriterRuns ?? [],
     retainedAttempts: () => {
-      const expected = admission.operation.originalWriter;
+      const expected = [
+        original,
+        ...(admission.history.continuation ?? []).map(({ writer }) => writer),
+      ].filter((writer) => writer && retainedRuns.includes(String(writer.run)));
       const records = (admission.history.originalWriterAttempts ?? []).filter(
-        ({ run }) => String(run.id) === String(expected.run),
+        ({ run }) => retainedRuns.includes(String(run.id)),
       );
       assert.ok(
-        records.some(
-          ({ run, inventory }) =>
-            String(run.run_attempt) === String(expected.attempt) &&
-            inventory.jobs.some(
-              (job) => String(job.id) === String(expected.job),
-            ),
+        expected.every((writer) =>
+          records.some(
+            ({ run, inventory }) =>
+              String(run.id) === String(writer.run) &&
+              String(run.run_attempt) === String(writer.attempt) &&
+              inventory.jobs.some(
+                (job) => String(job.id) === String(writer.job),
+              ),
+          ),
         ),
         "Missing exact admitted original writer attempt",
       );
@@ -1069,7 +1041,10 @@ export function firstPromotionWrite(writerAttempts, env, service, npmAttempt) {
         assert.ok(
           original?.conclusion === "success" &&
             sameJobExecution(original, writer) &&
-            isDeepStrictEqual(original.steps, writer.steps),
+            isDeepStrictEqual(
+              jobIdentity(original).steps,
+              jobIdentity(writer).steps,
+            ),
           "Unexpected earlier npm execution before GitHub promotion",
         );
       } else {
@@ -1715,7 +1690,7 @@ export function qualifiedCoreStage(entry, file, qualified) {
   return true;
 }
 
-function isPinnedNpmRollback(operation) {
+export function isPinnedNpmRollback(operation) {
   return (
     operation?.operation === "restore" &&
     operation.version === rollbackRelease.version &&
@@ -1725,62 +1700,142 @@ function isPinnedNpmRollback(operation) {
   );
 }
 
+/** Recover terminal credit only from the exact intent named by reconciliation. */
+function reconciledPinnedRollback(candidate, writers) {
+  const file = candidate.files["provider-observation.json"];
+  if (!file) return;
+  const record = JSON.parse(retainedFileBytes(file));
+  const { originalAdmission: link, originalContext: npm } = record;
+  if (
+    !link ||
+    record.kind !== "release-effect-observation" ||
+    record.readerController !== candidate.run.head_sha ||
+    record.wholeOperationComplete !== true ||
+    record.completion?.status !== "complete" ||
+    record.observedState !== "target-visible"
+  )
+    return;
+  assert.equal(npm.job, "npm");
+  const matches = writers.filter(
+    (writer) =>
+      String(writer.run.id) === npm.run &&
+      String(writer.attempt) === npm.attempt &&
+      writer.job.name === "npm" &&
+      writer.artifact?.id === record.originalArtifactId &&
+      writer.files["effects.jsonl"]?.sha256 === record.journalSha256,
+  );
+  if (!matches.length) return;
+  assert.equal(matches.length, 1, "Ambiguous reconciled npm writer");
+  const [writer] = matches;
+  const approval = writer.files["operation.json"];
+  assert.equal(approval?.sha256, npm.decisionSha256);
+  const prior = JSON.parse(retainedFileBytes(approval));
+  if (!isPinnedNpmRollback(prior)) return;
+  verifyCurrentReleaseOperation(prior);
+  verifyWriterProducer(npm, writer);
+  assert.equal(npm.operationId, prior.operationId);
+  assert.equal(npm.manifestSha256, prior.manifestSha256);
+  const effects = verifyEffectJournal(
+    retainedFileBytes(writer.files["effects.jsonl"]),
+    npm,
+  );
+  const effect = effects.find(({ sequence }) => sequence === record.sequence);
+  assert.deepEqual(effect, record.effect);
+  assert.equal(effect.provider, "npm");
+  assert.deepEqual(effect.originalAdmission, link);
+  return { link, npm, prior, decisionSha256: npm.decisionSha256 };
+}
+
+/** Use the same authenticated admission binding for sealed and reconciled rollback. */
+function matchesPinnedStagingReceipt(
+  entry,
+  journalSha256,
+  writers,
+  { link, npm, prior, decisionSha256 },
+) {
+  if (!link) return false;
+  const admissions = writers.filter(
+    (writer) =>
+      String(writer.run.id) === link.context.run &&
+      String(writer.attempt) === link.context.attempt &&
+      writer.job.name === "admit" &&
+      writer.job.conclusion === "success" &&
+      writer.job.id === link.jobId &&
+      writer.artifact?.id === link.artifactId &&
+      writer.files["admission.json"]?.sha256 === link.sha256,
+  );
+  if (admissions.length === 0) return false;
+  assert.equal(admissions.length, 1, "Ambiguous original rollback admission");
+  const [admission] = admissions;
+  assert.equal(link.context.run, npm.run);
+  assert.ok(Number(link.context.attempt) <= Number(npm.attempt));
+  const original = JSON.parse(
+    retainedFileBytes(admission.files["admission.json"]),
+  );
+  verifyWriterProducer(original.context, admission);
+  assert.deepEqual(original.context, link.context);
+  assert.equal(original.schemaVersion, 1);
+  assert.deepEqual(original.operation, prior);
+  assert.equal(original.context.operationId, prior.operationId);
+  assert.equal(original.context.decisionSha256, decisionSha256);
+  assert.equal(original.decisionSha256, decisionSha256);
+  assert.equal(
+    original.qualificationSha256,
+    rollbackRelease.qualificationSha256,
+  );
+  const manifestFile = entry.files["frozen-release/release-manifest.json"];
+  const manifest = JSON.parse(retainedFileBytes(manifestFile));
+  const [archive] = manifest.archives;
+  return (original.history.stagingReconciliations ?? []).some(
+    (receipt) =>
+      receipt.kind === "original-core-stage-published" &&
+      receipt.run === String(entry.run.id) &&
+      receipt.attempt === String(entry.attempt) &&
+      receipt.job === String(entry.job.id) &&
+      receipt.journalSha256 === journalSha256 &&
+      receipt.manifestSha256 === manifestFile.sha256 &&
+      receipt.version === manifest.version &&
+      receipt.version === prior.priors[archive.package] &&
+      receipt.package === archive.package &&
+      receipt.channel === prior.label &&
+      receipt.integrity === archive.integrity &&
+      receipt.sha256 === archive.sha256,
+  );
+}
+
 export function completedStagingRecovery(entry, journalSha256, writers) {
   return writers.some((candidate) => {
+    if (candidate.job.conclusion !== "success") return false;
+    if (candidate.job.name === "reconcile") {
+      const reconciliation = reconciledPinnedRollback(candidate, writers);
+      return (
+        !!reconciliation &&
+        matchesPinnedStagingReceipt(
+          entry,
+          journalSha256,
+          writers,
+          reconciliation,
+        )
+      );
+    }
     if (
       candidate.job.name !== "Read-only release completion" ||
-      candidate.job.conclusion !== "success" ||
       !candidate.files["completion.json"]
     )
       return false;
     const completion = JSON.parse(
-        Buffer.from(candidate.files["completion.json"].base64, "base64"),
-      ),
-      prior = completion.operation;
+      Buffer.from(candidate.files["completion.json"].base64, "base64"),
+    );
+    const prior = completion.operation;
     if (completion.status !== "complete") return false;
     if (isPinnedNpmRollback(prior)) {
       assert.equal(completion.operationId, prior.operationId);
-      const admission = writers.find(
-        (writer) =>
-          writer.run.id === candidate.run.id &&
-          writer.attempt === candidate.attempt &&
-          writer.job.name === "admit" &&
-          writer.job.conclusion === "success" &&
-          writer.files["admission.json"],
-      );
-      if (!admission) return false;
-      sameWriterRun(admission.run, candidate.run);
-      const original = JSON.parse(
-        retainedFileBytes(admission.files["admission.json"]),
-      );
-      verifyWriterProducer(original.context, admission);
-      assert.equal(original.schemaVersion, 1);
-      assert.deepEqual(original.operation, prior);
-      assert.equal(original.context.operationId, prior.operationId);
-      assert.equal(original.context.decisionSha256, completion.decisionSha256);
-      assert.equal(original.decisionSha256, completion.decisionSha256);
-      assert.equal(
-        original.qualificationSha256,
-        rollbackRelease.qualificationSha256,
-      );
-      const manifestFile = entry.files["frozen-release/release-manifest.json"];
-      const manifest = JSON.parse(retainedFileBytes(manifestFile));
-      const [archive] = manifest.archives;
-      return (original.history.stagingReconciliations ?? []).some(
-        (receipt) =>
-          receipt.kind === "original-core-stage-published" &&
-          receipt.run === String(entry.run.id) &&
-          receipt.attempt === String(entry.attempt) &&
-          receipt.job === String(entry.job.id) &&
-          receipt.journalSha256 === journalSha256 &&
-          receipt.manifestSha256 === manifestFile.sha256 &&
-          receipt.version === manifest.version &&
-          receipt.version === prior.priors[archive.package] &&
-          receipt.package === archive.package &&
-          receipt.channel === prior.label &&
-          receipt.integrity === archive.integrity &&
-          receipt.sha256 === archive.sha256,
-      );
+      return matchesPinnedStagingReceipt(entry, journalSha256, writers, {
+        link: completion.originalAdmission,
+        npm: completion.originalWriters.npm,
+        prior,
+        decisionSha256: completion.decisionSha256,
+      });
     }
     if (prior?.operation !== "partial" || !prior.affectedManifestSha256)
       return false;
@@ -1959,6 +2014,7 @@ export async function admitPriorReleaseEffects(
     env.GITHUB_WORKFLOW_REF,
     `${repository}/.github/workflows/${workflow}.yml@refs/heads/main`,
   );
+  const recoveryRuns = retainedRecoveryRuns(operation, checkpoints);
   const observed = await collectHistory({
     env,
     checkpoints,
@@ -1985,7 +2041,7 @@ export async function admitPriorReleaseEffects(
       );
     },
     retainedRuns: [
-      ...retainedRecoveryRuns(operation, checkpoints),
+      ...recoveryRuns,
       String(stageContinuation?.map.recovery?.run ?? ""),
       priorArchive,
     ],
@@ -2253,6 +2309,14 @@ export async function admitPriorReleaseEffects(
     observed.writers,
     authenticated,
   );
+  const continuation =
+    operation.operation === "continue"
+      ? recoveryLineage(operation, authenticated)
+      : undefined;
+  const originalWriterRuns = new Set([
+    ...recoveryRuns,
+    ...(continuation ?? []).map(({ entry }) => String(entry.run.id)),
+  ]);
   return {
     writers: observed.writers.map((entry) => ({
       workflow: entry.run.path,
@@ -2261,8 +2325,8 @@ export async function admitPriorReleaseEffects(
       job: entry.job.id,
       artifact: entry.artifact,
     })),
-    ...(operation.operation === "continue" && {
-      continuation: recoveryLineage(operation, authenticated).map((writer) => ({
+    ...(continuation && {
+      continuation: continuation.map((writer) => ({
         writer: {
           workflow: writer.entry.run.path,
           run: String(writer.entry.run.id),
@@ -2286,8 +2350,9 @@ export async function admitPriorReleaseEffects(
       : {}),
     ...(observed.promotionGuard &&
       operation.originalWriter && {
-        originalWriterAttempts: observed.writerAttempts.filter(
-          ({ run }) => String(run.id) === String(operation.originalWriter.run),
+        originalWriterRuns: [...originalWriterRuns],
+        originalWriterAttempts: observed.writerAttempts.filter(({ run }) =>
+          originalWriterRuns.has(String(run.id)),
         ),
       }),
   };

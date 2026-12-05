@@ -78,6 +78,34 @@ export function sameWriterRun(left, right) {
   assert.equal(left.head_repository.id, right.head_repository.id);
 }
 
+/** Retain each native attempt of a consumed reservation and require consistent overlap. */
+export function mergeNonWriterRuns(...inventories) {
+  const runs = new Map(),
+    attempts = new Map();
+  for (const inventory of inventories)
+    for (const run of inventory) {
+      assert.ok(outsideWriterRef(run), "Expected a non-writer run");
+      const knownRun = runs.get(run.id);
+      if (knownRun) sameWriterRun(run, knownRun);
+      else runs.set(run.id, run);
+      const key = `${run.id}/${run.run_attempt}`;
+      const prior = attempts.get(key);
+      if (prior) {
+        assert.equal(
+          run.status,
+          prior.status,
+          "Conflicting non-writer run status",
+        );
+        assert.equal(
+          run.conclusion,
+          prior.conclusion,
+          "Conflicting non-writer run outcomes",
+        );
+      } else attempts.set(key, run);
+    }
+  return [...attempts.values()];
+}
+
 export function readWriterIntents(
   gh,
   version,
@@ -267,13 +295,9 @@ export function readScopedWriterRuns(
         matching.length,
         "Missing exact retained consumed reservation run",
       );
-      run = matching[0];
-      for (const other of matching) {
-        sameWriterRun(run, other);
-        assert.equal(other.run_attempt, run.run_attempt);
-        assert.equal(other.status, run.status);
-        assert.equal(other.conclusion, run.conclusion);
-      }
+      [run] = mergeNonWriterRuns(matching).sort(
+        (a, b) => b.run_attempt - a.run_attempt,
+      );
     }
     assert.equal(String(run.id), intent.consumedRun);
     assert.equal(workflowIdentity(run), intent.workflow);

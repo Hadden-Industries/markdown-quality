@@ -250,7 +250,14 @@ test("retained copies keep the actual publishing attempt and latest failed prere
   const f = publicationHistoryFixture(3);
   const original = f.job(2);
   f.set(2, [original]);
-  f.set(3, [{ ...original, id: 999, run_attempt: 3 }]);
+  f.set(3, [
+    {
+      ...original,
+      id: 999,
+      run_attempt: 3,
+      steps: original.steps.map((step) => ({ ...step, html_url: "updated" })),
+    },
+  ]);
   const observed = authenticatePublicationAttempts(f.run, f.attempts);
   assert.equal(observed.executions.length, 1);
   assert.equal(observed.jobs.jobs[0].run_attempt, 2);
@@ -681,7 +688,8 @@ test("complete signed staging inventory can supply the original bytes after Acti
   const f = publicationHistoryFixture(1);
   Object.assign(f.run, { status: "completed", conclusion: "failure" });
   const job = f.job(1, "failure");
-  const inventory = { total_count: 1, jobs: [job] };
+  const prerequisite = { ...f.job(1, "success", "decision"), id: job.id + 1 };
+  const inventory = { total_count: 2, jobs: [job, prerequisite] };
   const artifact = {
     id: 70,
     name: "publication-source-and-manifest-1",
@@ -743,8 +751,27 @@ test("complete signed staging inventory can supply the original bytes after Acti
     }),
     /identities disagree/u,
   );
-  const original = await acquirePublicationArtifact(input);
+  const overlap = {
+    ...inventory,
+    jobs: inventory.jobs.toReversed().map((record) => ({
+      ...record,
+      html_url: "https://example.invalid/job",
+      steps: record.steps.map((step) => ({ ...step, html_url: "updated" })),
+    })),
+  };
+  const recover = () =>
+    acquirePublicationArtifact({
+      ...input,
+      checkpoints: () => [
+        ...input.checkpoints(),
+        { writers: [], writerAttempts: [{ run: f.run, inventory: overlap }] },
+      ],
+    });
+  const original = await recover();
   assert.equal(original.publication.run.conclusion, "failure");
+  assert.equal(original.publication.attempts.length, 1);
   for (const name of Object.keys(entry.files))
     assert.deepEqual(readFileSync(join(input.destination, name)), bytes);
+  overlap.jobs[0].steps[0].conclusion = "failure";
+  await assert.rejects(recover(), /Conflicting signed publication attempt/u);
 });
