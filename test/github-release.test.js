@@ -110,10 +110,33 @@ test(
       providers: [{ artifacts: [{ id: 500 }] }, { artifacts: [{ id: 501 }] }],
       files: {},
     };
-    const freshWriter = { artifact: { id: 820 }, files: {} };
+    const writerJob = { id: 81, name: "archive" };
+    const writerInventory = { total_count: 1, jobs: [writerJob] };
+    const freshWriter = {
+      run: archival.run,
+      attempt: 2,
+      job: writerJob,
+      inventory: writerInventory,
+      artifact: { id: 820 },
+      files: {},
+    };
+    const writerAttempt = { run: archival.run, inventory: writerInventory };
+    const consumed = {
+      ...archival.run,
+      id: 12,
+      head_branch: "topic",
+      status: "completed",
+      conclusion: "skipped",
+    };
     const checkpoints = [
       { targetQualification: target, writers: [] },
-      { schemaVersion: 2, targetQualifications: [], writers: [freshWriter] },
+      {
+        schemaVersion: 2,
+        targetQualifications: [],
+        writers: [freshWriter],
+        writerAttempts: [writerAttempt],
+        nonWriterRuns: [consumed],
+      },
     ];
     const endpoints = [];
     const options = {
@@ -128,8 +151,8 @@ test(
         assert.deepEqual(request.checkpoints, checkpoints);
         return {
           writers: [freshWriter],
-          writerAttempts: [],
-          nonWriterRuns: [],
+          writerAttempts: [writerAttempt],
+          nonWriterRuns: [consumed],
           missing: [],
         };
       },
@@ -183,6 +206,42 @@ test(
     assert.deepEqual(history.targetQualification, target);
     assert.deepEqual(history.writers, [freshWriter]);
     assert.ok(!endpoints.some((path) => path.startsWith("actions/")));
+
+    const observed = options.history({ checkpoints });
+    const liveWriter = { ...freshWriter, job: { id: 82, name: "archive" } };
+    const absent = [{ reason: "missing-original-writer-artifact" }];
+    for (const [label, original] of [
+      ["live-writer", { ...observed, writers: [freshWriter, liveWriter] }],
+      [
+        "live-attempt-inventory",
+        {
+          ...observed,
+          writerAttempts: [
+            writerAttempt,
+            { ...writerAttempt, run: { ...archival.run, run_attempt: 1 } },
+          ],
+        },
+      ],
+      [
+        "live-consumed-reservation",
+        { ...observed, nonWriterRuns: [consumed, { ...consumed, id: 11 }] },
+      ],
+      ["incomplete-writer-history", { ...observed, missing: absent }],
+    ]) {
+      await t.test(label, async () => {
+        const summary = await prepareReleaseHistory(
+          input,
+          join(f.scratch, label),
+          { ...options, history: () => original },
+        );
+        assert.equal(summary.complete, original.missing.length === 0);
+        assert.equal(summary.immediateArchiveVerified, true);
+        assert.equal(
+          summary.recoveryAfterExpiry,
+          "unproven-until-owner-signs-a-complete-checkpoint",
+        );
+      });
+    }
 
     // The same subject can outlive the entire archival Actions attempt.
     const restoredInput = join(f.scratch, "restored-archive-inputs");
@@ -1118,6 +1177,7 @@ test(
         evidenceDirectory: invalidPreflight,
         env: {
           ...env,
+          GITHUB_RUN_ID: "12",
           GITHUB_ACTOR: "maksymshostak",
           PREFLIGHT_JSON: "{}",
           PREFLIGHT_SHA: "a".repeat(64),
@@ -1155,17 +1215,21 @@ test(
       }),
       /Lost original upload response/u,
     );
-    const files = Object.fromEntries(
-      ["effects.jsonl", "release-acceptance.json", "archive-identity.json"].map(
-        (name) => {
-          const bytes = readFileSync(join(original, name));
+    const retainedFiles = (directory, names) =>
+      Object.fromEntries(
+        names.map((name) => {
+          const bytes = readFileSync(join(directory, name));
           return [
             name,
             { sha256: hash(bytes), base64: bytes.toString("base64") },
           ];
-        },
-      ),
-    );
+        }),
+      );
+    const files = retainedFiles(original, [
+      "effects.jsonl",
+      "release-acceptance.json",
+      "archive-identity.json",
+    ]);
     const writer = {
       run: { id: 13, path: workflow, head_sha: oldController },
       attempt: 1,
@@ -1242,6 +1306,21 @@ test(
     const originalDraft = initial.release;
     const [initialUploaded] = originalDraft.assets;
     assert.ok(initialUploaded);
+    const startupOnly = {
+      ...checkpoint,
+      currentWriter: { ...checkpoint.currentWriter, run: "12" },
+      writers: [
+        {
+          ...writer,
+          run: { ...writer.run, id: 12 },
+          job: { ...writer.job, id: 50 },
+          files: retainedFiles(invalidPreflight, [
+            "effects.jsonl",
+            "release-acceptance.json",
+          ]),
+        },
+      ],
+    };
     const stale = /Fresh release subject must match/u;
     await resumed("fresh-stale", null, [], stale);
     await resumed(
@@ -1279,6 +1358,40 @@ test(
       [checkpoint],
       /An unknown prior effect/u,
     );
-    await resumed("continued", structuredClone(originalDraft), [checkpoint]);
+    await resumed(
+      "unidentified-request",
+      structuredClone(originalDraft),
+      [
+        {
+          ...checkpoint,
+          writers: [
+            {
+              ...writer,
+              files: retainedFiles(original, [
+                "effects.jsonl",
+                "release-acceptance.json",
+              ]),
+            },
+          ],
+        },
+      ],
+      /Original archive release ID is unproven/u,
+    );
+    await resumed(
+      "ambiguous-request",
+      structuredClone(originalDraft),
+      [
+        checkpoint,
+        {
+          ...checkpoint,
+          writers: [{ ...writer, job: { ...writer.job, id: 52 } }],
+        },
+      ],
+      /Select one exact original archive attempt/u,
+    );
+    await resumed("continued", structuredClone(originalDraft), [
+      startupOnly,
+      checkpoint,
+    ]);
   },
 );

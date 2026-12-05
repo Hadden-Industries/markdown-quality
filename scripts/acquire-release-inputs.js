@@ -9,7 +9,12 @@ import { native } from "./commands.js";
 import { hash } from "./release-bytes.js";
 import { downloadEvidence } from "./download-evidence.js";
 import { createRepositoryReader } from "./github-evidence.js";
-import { checkpointTargets, readSignedHistoryRefs } from "./release-history.js";
+import {
+  checkpointTargets,
+  inventoryIdentity,
+  jobIdentity,
+  readSignedHistoryRefs,
+} from "./release-history.js";
 import {
   acquireImmutableAsset,
   acquireIndexedRelease,
@@ -151,21 +156,33 @@ export async function acquireReleaseInputs(
         jobs: ["prepare", "archive", "Read-only archive completion"],
       },
     );
-    if (original) assert.deepEqual(inventory, original.inventory);
+    if (original)
+      assert.deepEqual(
+        inventoryIdentity(inventory),
+        inventoryIdentity(original.inventory),
+        "Live and signed archive inventories disagree",
+      );
     const visible = inventory.jobs.find(({ name }) => name === "prepare");
     const { runAttempt } = await originalExecution(visible, run, read);
     const originalJobs = await read(jobPath(runAttempt));
     const job = originalJobs.jobs.find(({ name }) => name === "prepare");
     const prepare = { attempt: runAttempt, job };
-    if (original)
+    if (original) {
+      const retainedPrepare = original.prepare ?? {
+        attempt: original.attempt,
+        job: original.inventory.jobs.find(({ name }) => name === "prepare"),
+      };
+      assert.equal(
+        prepare.attempt,
+        retainedPrepare.attempt,
+        "Live and signed prepare attempts disagree",
+      );
       assert.deepEqual(
-        prepare,
-        original.prepare ?? {
-          attempt: original.attempt,
-          job: original.inventory.jobs.find(({ name }) => name === "prepare"),
-        },
+        jobIdentity(prepare.job),
+        jobIdentity(retainedPrepare.job),
         "Live and signed prepare executions disagree",
       );
+    }
     const name = `archive-inputs-${runAttempt}`;
     const acknowledgment = await publicationUploadAcknowledgment(
       job,

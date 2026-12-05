@@ -513,23 +513,21 @@ function archiveUploadAsset(effect, proof) {
   return proof.expectedAssets?.find((asset) => asset.name === name);
 }
 
-/** An acknowledged upload must target a member of its authenticated bundle when available. */
+/** An acknowledged upload must belong to every matching authenticated inventory. */
 export function verifyArchiveUploadMembership(effect, context, proofs) {
   if (
     context.version === undefined ||
     releaseContract(context.version).kind !== "core-only"
   )
     return;
-  const proof = proofs.find(
-    (candidate) =>
-      candidate?.expectedAssets &&
-      archiveEffectMatches(effect, context, candidate),
-  );
-  if (proof)
+  for (const proof of proofs) {
+    if (!proof?.expectedAssets || !archiveEffectMatches(effect, context, proof))
+      continue;
     assert.ok(
       archiveUploadAsset(effect, proof),
       "Original archive upload is outside the qualified bundle",
     );
+  }
 }
 
 /** Independently verified draft/immutable state may settle only the exact matching archive effect. */

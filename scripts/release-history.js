@@ -45,6 +45,7 @@ import { refreshReleaseSecurity } from "./qualify-release-security.js";
 import { verifyPublicRegistryArchives } from "./github-release.js";
 import { verifyReleaseTag } from "./verify-release-tag.js";
 import {
+  authenticatePinnedRollbackStage,
   authenticatePublishedCoreStage,
   authenticateStagingRecovery,
 } from "./release-staging-recovery.js";
@@ -76,7 +77,8 @@ import {
 
 const key = (entry) =>
   `${entry.run.path}/${entry.run.id}/${entry.attempt}/${entry.job.id}`;
-const jobIdentity = (job) =>
+/** Execution and step fields retained independently of Actions presentation metadata. */
+export const jobIdentity = (job) =>
   Object.fromEntries(
     [
       "id",
@@ -90,9 +92,31 @@ const jobIdentity = (job) =>
       "started_at",
       "completed_at",
       "steps",
-    ].map((name) => [name, job[name]]),
+    ].map((name) => [
+      name,
+      name === "steps" && Array.isArray(job.steps)
+        ? job.steps.map(
+            ({
+              name,
+              number,
+              status,
+              conclusion,
+              started_at,
+              completed_at,
+            }) => ({
+              name,
+              number,
+              status,
+              conclusion,
+              started_at,
+              completed_at,
+            }),
+          )
+        : job[name],
+    ]),
   );
-const inventoryIdentity = (inventory) => ({
+/** Compare original job inventories by identity rather than provider ordering. */
+export const inventoryIdentity = (inventory) => ({
   total_count: inventory.total_count,
   jobs: inventory.jobs.map(jobIdentity).sort((a, b) => a.id - b.id),
 });
@@ -155,6 +179,36 @@ export function mergeWriterHistory(...inventories) {
       merged.set(identity, entry);
     }
   return [...merged.values()];
+}
+
+/** Merge exact observations of one Actions attempt from live and retained histories. */
+export function mergeWriterAttempts(...inventories) {
+  const attempts = new Map();
+  for (const inventory of inventories)
+    for (const entry of inventory) {
+      const id = `${entry.run.id}/${entry.run.run_attempt}`;
+      const prior = attempts.get(id);
+      if (prior) {
+        sameWriterRun(entry.run, prior.run);
+        assert.equal(
+          entry.run.status,
+          prior.run.status,
+          "Conflicting retained attempt status",
+        );
+        assert.equal(
+          entry.run.conclusion,
+          prior.run.conclusion,
+          "Conflicting retained attempt conclusion",
+        );
+        assert.deepEqual(
+          inventoryIdentity(entry.inventory),
+          inventoryIdentity(prior.inventory),
+          "Conflicting retained attempt inventory",
+        );
+      }
+      attempts.set(id, entry);
+    }
+  return [...attempts.values()];
 }
 
 /**
@@ -1195,7 +1249,7 @@ export async function collectWriterHistory({
             try {
               return JSON.parse(gh(args));
             } catch (error) {
-              if (error.httpStatus !== 404) throw error;
+              if (![404, 410].includes(error.httpStatus)) throw error;
               assert.ok(
                 retainedAttempt.length || signedAttempt,
                 "Deleted original attempt requires complete signed history",
@@ -1387,19 +1441,6 @@ export async function collectWriterHistory({
         }
       }
     }
-    const attempts = new Map();
-    for (const entry of writerAttempts) {
-      const id = `${entry.run.id}/${entry.run.run_attempt}`;
-      const prior = attempts.get(id);
-      if (prior) {
-        sameWriterRun(entry.run, prior.run);
-        assert.deepEqual(
-          inventoryIdentity(entry.inventory),
-          inventoryIdentity(prior.inventory),
-        );
-      }
-      attempts.set(id, entry);
-    }
     const writers = mergeWriterHistory(retained, live);
     if (currentWriter)
       for (const entry of writers) {
@@ -1424,7 +1465,7 @@ export async function collectWriterHistory({
     return {
       writers,
       missing,
-      writerAttempts: [...attempts.values()],
+      writerAttempts: mergeWriterAttempts(writerAttempts),
       ...(capturePromotionGuard
         ? {
             promotionGuard: promotionGuard(
@@ -1674,6 +1715,16 @@ export function qualifiedCoreStage(entry, file, qualified) {
   return true;
 }
 
+function isPinnedNpmRollback(operation) {
+  return (
+    operation?.operation === "restore" &&
+    operation.version === rollbackRelease.version &&
+    operation.qualificationSha256 === rollbackRelease.qualificationSha256 &&
+    operation.githubNoop === true &&
+    !githubWriterRequired(operation)
+  );
+}
+
 export function completedStagingRecovery(entry, journalSha256, writers) {
   return writers.some((candidate) => {
     if (
@@ -1686,11 +1737,52 @@ export function completedStagingRecovery(entry, journalSha256, writers) {
         Buffer.from(candidate.files["completion.json"].base64, "base64"),
       ),
       prior = completion.operation;
-    if (
-      completion.status !== "complete" ||
-      prior?.operation !== "partial" ||
-      !prior.affectedManifestSha256
-    )
+    if (completion.status !== "complete") return false;
+    if (isPinnedNpmRollback(prior)) {
+      assert.equal(completion.operationId, prior.operationId);
+      const admission = writers.find(
+        (writer) =>
+          writer.run.id === candidate.run.id &&
+          writer.attempt === candidate.attempt &&
+          writer.job.name === "admit" &&
+          writer.job.conclusion === "success" &&
+          writer.files["admission.json"],
+      );
+      if (!admission) return false;
+      sameWriterRun(admission.run, candidate.run);
+      const original = JSON.parse(
+        retainedFileBytes(admission.files["admission.json"]),
+      );
+      verifyWriterProducer(original.context, admission);
+      assert.equal(original.schemaVersion, 1);
+      assert.deepEqual(original.operation, prior);
+      assert.equal(original.context.operationId, prior.operationId);
+      assert.equal(original.context.decisionSha256, completion.decisionSha256);
+      assert.equal(original.decisionSha256, completion.decisionSha256);
+      assert.equal(
+        original.qualificationSha256,
+        rollbackRelease.qualificationSha256,
+      );
+      const manifestFile = entry.files["frozen-release/release-manifest.json"];
+      const manifest = JSON.parse(retainedFileBytes(manifestFile));
+      const [archive] = manifest.archives;
+      return (original.history.stagingReconciliations ?? []).some(
+        (receipt) =>
+          receipt.kind === "original-core-stage-published" &&
+          receipt.run === String(entry.run.id) &&
+          receipt.attempt === String(entry.attempt) &&
+          receipt.job === String(entry.job.id) &&
+          receipt.journalSha256 === journalSha256 &&
+          receipt.manifestSha256 === manifestFile.sha256 &&
+          receipt.version === manifest.version &&
+          receipt.version === prior.priors[archive.package] &&
+          receipt.package === archive.package &&
+          receipt.channel === prior.label &&
+          receipt.integrity === archive.integrity &&
+          receipt.sha256 === archive.sha256,
+      );
+    }
+    if (prior?.operation !== "partial" || !prior.affectedManifestSha256)
       return false;
     return (
       String(prior.originalWriter.run) === String(entry.run.id) &&
@@ -1782,6 +1874,48 @@ function retainedArchiveContinuation(
   return String(original.run);
 }
 
+/** Include the original runs named by already signed parents before scoping live history. */
+function retainedRecoveryRuns(operation, checkpoints) {
+  if (!operation.originalWriter) return [];
+  const runs = [];
+  const seen = new Set();
+  let selected = operation;
+  do {
+    const { run, attempt, job } = selected.originalWriter;
+    const identity = `${run}/${attempt}/${job}`;
+    assert.ok(
+      !seen.has(identity) && seen.size < 50,
+      "Cyclic or excessive recovery lineage",
+    );
+    seen.add(identity);
+    runs.push(String(run));
+    if (!resumesOperation(selected)) break;
+    const parents = mergeWriterHistory(
+      ...checkpoints.map(({ writers }) =>
+        writers.filter(
+          (entry) =>
+            String(entry.run.id) === String(run) &&
+            String(entry.attempt) === String(attempt) &&
+            String(entry.job.id) === String(job),
+        ),
+      ),
+    );
+    assert.ok(parents.length <= 1, "Ambiguous signed recovery ancestor");
+    const [parent] = parents;
+    const decision = parent?.files["operation.json"];
+    if (!decision) break;
+    assert.equal(
+      parent.files["effects.jsonl"]?.sha256,
+      selected.originalJournalSha256,
+    );
+    assert.equal(decision.sha256, selected.originalDecisionSha256);
+    const original = JSON.parse(retainedFileBytes(decision));
+    assert.equal(original.operationId, selected.originalOperationId);
+    selected = original;
+  } while (resumesOperation(selected));
+  return runs;
+}
+
 /**
  * Authenticate every prior writer effect before another release effect.
  * `checkpoint` names the owner-selected signed refs; a caller that already
@@ -1802,6 +1936,7 @@ export async function admitPriorReleaseEffects(
     stageQualification,
     collectHistory = collectWriterHistory,
     verifyPublishedStage = authenticatePublishedCoreStage,
+    verifyRollbackStage = authenticatePinnedRollbackStage,
   } = {},
 ) {
   const checkpoints =
@@ -1850,7 +1985,7 @@ export async function admitPriorReleaseEffects(
       );
     },
     retainedRuns: [
-      String(operation.originalWriter?.run ?? ""),
+      ...retainedRecoveryRuns(operation, checkpoints),
       String(stageContinuation?.map.recovery?.run ?? ""),
       priorArchive,
     ],
@@ -1865,6 +2000,8 @@ export async function admitPriorReleaseEffects(
     settledGithub = [];
   const authenticated = [];
   const stagingReconciliations = [];
+  const pinnedNpmRollback = isPinnedNpmRollback(operation);
+  let rollbackStageReconciled = false;
   const settlements = [...(operation.settlements ?? [])];
   let archiveProofs;
   const readArchiveProofs = () =>
@@ -1965,6 +2102,18 @@ export async function admitPriorReleaseEffects(
             latestStageWriteAt: latestPublicationWriteAt(observed.writers),
           }),
         );
+      } else if (!settled && pinnedNpmRollback) {
+        assert.ok(
+          !rollbackStageReconciled,
+          "Multiple uncertain staging requests block pinned cutover rollback",
+        );
+        stagingReconciliations.push(
+          await verifyRollbackStage(entry, operation, {
+            gh,
+            publicBytes: verifyPublicRegistryArchives,
+          }),
+        );
+        rollbackStageReconciled = true;
       } else
         assert.ok(
           settled,
@@ -2001,12 +2150,6 @@ export async function admitPriorReleaseEffects(
       for (const effect of effects) {
         if (effect.operation === "create") effect.releaseId = releaseId;
         else assert.equal(effect.releaseId, releaseId);
-        if (effect.operation === "upload" && effect.outcome === "acknowledged")
-          verifyArchiveUploadMembership(
-            effect,
-            first.context,
-            readArchiveProofs(),
-          );
       }
       if (
         operation.operation === "archive" &&
@@ -2081,9 +2224,17 @@ export async function admitPriorReleaseEffects(
               : "settled-not-applied";
       }
     authenticated.push({ entry, bytes, context: first.context, effects });
-    for (const effect of effects)
-      if (effect.provider === "github" && effect.outcome === "acknowledged")
-        settledGithub.push(effect);
+    for (const effect of effects) {
+      if (effect.provider !== "github" || effect.outcome !== "acknowledged")
+        continue;
+      if (effect.operation === "upload")
+        verifyArchiveUploadMembership(
+          effect,
+          first.context,
+          readArchiveProofs(),
+        );
+      settledGithub.push(effect);
+    }
     if (first.context.operationId === operation.operationId) {
       assert.equal(first.context.decisionSha256, env.OPERATION_SHA);
       for (const effect of effects)
@@ -2180,20 +2331,22 @@ export function verifyRecoveryAttribution(operation, authenticated) {
   );
   if (operation.operation === "retire-pilot")
     return verifyRetirementResumption(operation, approved, authenticated);
-  const completed = authenticated.some(
-    ({ context, effects }) =>
-      (context.operationId === approved.operationId ||
-        context.manifestSha256 ===
-          (operation.affectedManifestSha256 ?? operation.manifestSha256)) &&
-      effects.some(
-        (effect) =>
-          effect.provider === "github" &&
-          effect.outcome === "acknowledged" &&
-          (effect.target?.prerelease === false ||
-            effect.target?.includes?.("--prerelease=false")),
-      ),
-  );
+  const classified = ({ effects }) =>
+    effects.some(
+      (effect) =>
+        effect.provider === "github" &&
+        effect.outcome === "acknowledged" &&
+        (effect.target?.prerelease === false ||
+          effect.target?.includes?.("--prerelease=false")),
+    );
   if (operation.operation === "partial") {
+    const completed = authenticated.some(
+      (writer) =>
+        (writer.context.operationId === approved.operationId ||
+          writer.context.manifestSha256 ===
+            (operation.affectedManifestSha256 ?? operation.manifestSha256)) &&
+        classified(writer),
+    );
     assert.ok(
       !completed &&
         !(
@@ -2263,8 +2416,18 @@ export function verifyRecoveryAttribution(operation, authenticated) {
           ),
       );
     }
+    // A restore can put a previously classified release behind the current
+    // default. Only a classification in this continuation's lineage settles it.
+    const lineageClassified = authenticated.some(
+      (writer) =>
+        ancestors.some(
+          ({ context }) =>
+            writer.context.operationId === context.operationId &&
+            writer.context.decisionSha256 === context.decisionSha256,
+        ) && classified(writer),
+    );
     assert.ok(
-      !completed,
+      !lineageClassified,
       "The original GitHub effect already succeeded; run verification only",
     );
   }

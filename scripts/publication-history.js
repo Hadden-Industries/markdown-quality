@@ -27,7 +27,10 @@ import {
   verifyFirstStagingAttempt,
 } from "./publication-attempts.js";
 import { acquirePublicationArtifact } from "./publication-artifact.js";
-import { readSignedHistoryRefs } from "./release-history.js";
+import {
+  mergeWriterAttempts,
+  readSignedHistoryRefs,
+} from "./release-history.js";
 import {
   readScopedWriterRuns,
   verifyWriterInventory,
@@ -219,8 +222,9 @@ export async function readPublicationHistory(
           throw error;
         observed = authenticatePublicationAttempts(
           listed,
-          retainedAttempts()
-            .filter(({ run }) => run.id === listed.id)
+          mergeWriterAttempts(
+            retainedAttempts().filter(({ run }) => run.id === listed.id),
+          )
             .map(({ run, inventory }) => ({ run, jobs: inventory }))
             .sort((a, b) => a.run.run_attempt - b.run.run_attempt),
         );

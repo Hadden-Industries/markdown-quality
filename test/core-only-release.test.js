@@ -9,6 +9,7 @@ import {
   corePackage,
   nativeReleasePackages,
   repository,
+  rollbackRelease,
 } from "../scripts/release-identity.js";
 import { verifyReleaseAcceptance } from "../scripts/release-acceptance.js";
 import { readReleaseOperation } from "../scripts/release-operation.js";
@@ -37,6 +38,7 @@ import {
 import { verifyReleaseCompletion } from "../scripts/release-readback.js";
 import { createEffectJournal } from "../scripts/release-effects.js";
 import {
+  authenticatePinnedRollbackStage,
   authenticatePublishedCoreStage,
   authenticateStagingRecovery,
 } from "../scripts/release-staging-recovery.js";
@@ -796,7 +798,12 @@ test("protected core recovery retains an attributable public stage without repea
   };
   const path = join(root, artifact.filename);
   writeFileSync(path, bytes);
-  const candidate = { ...release, schemaVersion: 2, archives: [artifact] };
+  const candidate = {
+    ...release,
+    schemaVersion: 2,
+    source: { ...release.source, clean: true },
+    archives: [artifact],
+  };
   const manifest = Buffer.from(JSON.stringify(candidate));
   const manifestSha = hash(manifest);
   const prior = review();
@@ -1064,6 +1071,275 @@ test("protected core recovery retains an attributable public stage without repea
         hash(intent),
       );
       assert.deepEqual([requests, archives, proofs], [1, 2, 2]);
+    },
+  );
+
+  await t.test(
+    "pinned rollback reauthenticates a latest stage after a lost response",
+    async () => {
+      const latestReview = {
+        ...prior,
+        channel: "latest",
+        guards: {
+          ...prior.guards,
+          githubLatest: rollbackRelease.releaseId,
+          selectedLabels: { [corePackage]: rollbackRelease.version },
+        },
+      };
+      const reviewBytes = Buffer.from(JSON.stringify(latestReview));
+      const latestContext = {
+        ...first,
+        decision: {
+          ...first.decision,
+          channel: "latest",
+          reviewSha256: hash(reviewBytes),
+        },
+      };
+      const latestOrigins = planPublicationOrigins({
+        release: candidate,
+        manifestSha,
+        candidateRun: "1",
+        context: latestContext,
+      });
+      const directory = join(root, "uncertain-latest");
+      let stageRequests = 0;
+      assert.throws(
+        () =>
+          stageReleaseArchive({
+            archive: artifact,
+            path,
+            journalDirectory: directory,
+            origin: latestOrigins.records[0],
+            channel: "latest",
+            decision: latestContext.decision,
+            command() {
+              stageRequests++;
+              throw new Error("fixture response lost");
+            },
+          }),
+        /response lost/u,
+      );
+      const journalBytes = readFileSync(join(directory, "core.jsonl"));
+      const priorStage = {
+        ...entry,
+        files: {
+          ...entry.files,
+          "provider/release-review.json": file(reviewBytes),
+          "frozen-release/publication-origins.json": file(
+            Buffer.from(JSON.stringify(latestOrigins)),
+          ),
+          "staging-journal/core.jsonl": file(journalBytes),
+        },
+      };
+      const operation = {
+        ...rollbackRelease,
+        operation: "restore",
+        operationId: "fixture-pinned-restore",
+        source,
+        controller: first.head,
+        manifestSha256: hash("fixture native manifest"),
+        label: "latest",
+        githubNoop: true,
+        priorGithubLatest: rollbackRelease.releaseId,
+        targetGithubLatest: rollbackRelease.releaseId,
+        priorPrerelease: false,
+        targetPrerelease: false,
+        scope: {
+          npm: [corePackage, ...Object.values(nativeReleasePackages)],
+          github: true,
+        },
+        priors: { [corePackage]: candidate.version },
+        targets: { [corePackage]: rollbackRelease.version },
+      };
+      let alias = candidate.version;
+      const observed = [];
+      const admit = (writers = [priorStage], approval = operation) =>
+        admitPriorReleaseEffects(approval, {
+          env: {
+            GITHUB_WORKFLOW_REF:
+              repository +
+              "/.github/workflows/promote-release.yml@refs/heads/main",
+          },
+          authenticatedCheckpoints: [],
+          collectHistory: async () => ({ missing: [], writers }),
+          verifyRollbackStage: (writer, decision, options) =>
+            authenticatePinnedRollbackStage(writer, decision, {
+              ...options,
+              gh: ([command, url]) => {
+                assert.equal(command, "api");
+                const route = url.replace(`repos/${repository}/`, "");
+                if (route === "git/ref/tags/v4.0.0")
+                  return JSON.stringify({ object: { sha: "b".repeat(40) } });
+                if (route === `git/tags/${"b".repeat(40)}`) return "{}";
+                if (route === "releases/tags/v4.0.0")
+                  throw Object.assign(new Error("No archive yet"), {
+                    httpStatus: 404,
+                  });
+                assert.equal(route, "releases/latest");
+                return JSON.stringify({ id: rollbackRelease.releaseId });
+              },
+              verifyTag: (_ref, _tag, manifest) => {
+                assert.deepEqual(manifest, candidate);
+                observed.push("tag");
+              },
+              tags: (name) => {
+                assert.equal(name, corePackage);
+                return { latest: alias };
+              },
+              publicBytes: async (manifest) => {
+                assert.deepEqual(manifest, candidate);
+                observed.push("bytes");
+              },
+              publicProof: async (manifest, origins, members) => {
+                assert.deepEqual(manifest, candidate);
+                assert.deepEqual(origins, latestOrigins);
+                assert.deepEqual(members, [artifact]);
+                observed.push("provenance");
+                return { auditSha256: hash("fixture npm proof") };
+              },
+            }),
+        });
+      const result = await admit();
+      assert.equal(
+        result.stagingReconciliations[0].journalSha256,
+        hash(journalBytes),
+      );
+      assert.equal(result.stagingReconciliations[0].channel, "latest");
+      assert.deepEqual(observed, ["tag", "bytes", "provenance"]);
+      const missing = structuredClone(priorStage);
+      delete missing.files["frozen-release/publication-origins.json"];
+      await assert.rejects(
+        admit([missing]),
+        /Missing original stage evidence for frozen-release\/publication-origins\.json/u,
+      );
+      await assert.rejects(
+        admit([priorStage], { ...operation, githubNoop: false }),
+        /A current unknown stage requires its exact public reconciliation/u,
+      );
+      await assert.rejects(
+        admit([
+          priorStage,
+          { ...priorStage, job: { ...priorStage.job, id: 46 } },
+        ]),
+        /Multiple uncertain staging requests block pinned cutover rollback/u,
+      );
+      alias = rollbackRelease.version;
+      await assert.rejects(admit(), /not publicly visible/u);
+      assert.equal(stageRequests, 1);
+
+      const restoreBytes = Buffer.from(JSON.stringify(operation));
+      const repoIdentity = { id: 21, full_name: repository };
+      const restoreRun = {
+        ...run,
+        id: 21,
+        path: ".github/workflows/promote-release.yml",
+        conclusion: "success",
+        repository: repoIdentity,
+        head_repository: repoIdentity,
+      };
+      const npmContext = {
+        repository,
+        controller: operation.controller,
+        source: operation.source,
+        workflow: restoreRun.path,
+        run: String(restoreRun.id),
+        attempt: "1",
+        job: "npm",
+        manifestSha256: operation.manifestSha256,
+        decisionSha256: hash(restoreBytes),
+        operationId: operation.operationId,
+      };
+      const npm = createEffectJournal(join(root, "pinned-restore"), npmContext);
+      npm.write(
+        {
+          provider: "npm",
+          subject: corePackage,
+          operation: "set-label",
+          step: "npm/" + corePackage,
+          prior: candidate.version,
+          target: operation.version,
+        },
+        () => "offline restore acknowledgement",
+      );
+      const receipt = (id, name, files) => ({
+        run: restoreRun,
+        attempt: 1,
+        job: {
+          id,
+          name,
+          status: "completed",
+          conclusion: "success",
+          run_id: restoreRun.id,
+          run_attempt: 1,
+          head_sha: restoreRun.head_sha,
+        },
+        files,
+      });
+      const flow = {
+        operation,
+        decisionSha256: npmContext.decisionSha256,
+      };
+      const admission = {
+        ...flow,
+        schemaVersion: 1,
+        qualificationSha256: rollbackRelease.qualificationSha256,
+        context: { ...npmContext, job: "admit" },
+        history: { stagingReconciliations: result.stagingReconciliations },
+      };
+      const completion = {
+        ...flow,
+        status: "complete",
+        operationId: operation.operationId,
+        originalWriters: { npm: npmContext, github: null },
+      };
+      const follow = (observedAdmission, completionRecord) =>
+        admit(
+          [
+            priorStage,
+            receipt(51, "admit", {
+              "admission.json": file(
+                Buffer.from(JSON.stringify(observedAdmission)),
+              ),
+            }),
+            receipt(52, "npm", {
+              "operation.json": file(restoreBytes),
+              "effects.jsonl": file(readFileSync(npm.path)),
+            }),
+            receipt(53, "Read-only release completion", {
+              "completion.json": file(
+                Buffer.from(JSON.stringify(completionRecord)),
+              ),
+            }),
+          ],
+          {
+            operation: "promote",
+            operationId: "future-promotion",
+            version: "4.1.0",
+          },
+        );
+      const liveChecks = observed.length;
+      assert.deepEqual(
+        (await follow(admission, completion)).stagingReconciliations,
+        [],
+      );
+      const changed = structuredClone(admission);
+      changed.history.stagingReconciliations[0].journalSha256 = hash(
+        "different stage journal",
+      );
+      await assert.rejects(
+        follow(changed, completion),
+        /exact public reconciliation/u,
+      );
+      const otherDecision = hash("different decision");
+      await assert.rejects(
+        follow(admission, { ...completion, decisionSha256: otherDecision }),
+        {
+          code: "ERR_ASSERTION",
+          actual: admission.decisionSha256,
+          expected: otherDecision,
+        },
+      );
+      assert.equal(observed.length, liveChecks);
     },
   );
 

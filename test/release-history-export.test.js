@@ -139,6 +139,8 @@ test("archive input custody follows its original prepare execution across a part
     checkpoints = [],
     attempt = "2",
     refusal,
+    liveInventory = inventory,
+    livePrepare = prepare,
   } = {}) => {
     let metadataReads = 0;
     return acquireReleaseInputs(join(consumer(t), "archive-inputs"), {
@@ -158,9 +160,9 @@ test("archive input custody follows its original prepare execution across a part
             if (refusal) throw refusal;
             return run;
           case "/actions/runs/13/attempts/2/jobs?per_page=100":
-            return inventory;
+            return liveInventory;
           case "/actions/runs/13/attempts/1/jobs?per_page=100":
-            return { total_count: 1, jobs: [prepare] };
+            return { total_count: 1, jobs: [livePrepare] };
           case "/actions/jobs/50/logs":
             return Buffer.from(
               [
@@ -212,6 +214,36 @@ test("archive input custody follows its original prepare execution across a part
   const mixed = await acquire({ checkpoints: combined });
   assert.equal(mixed.source, "original-actions-artifact");
   assert.deepEqual(mixed.checkpoints, combined);
+  const liveInventory = {
+    ...inventory,
+    jobs: inventory.jobs.toReversed().map((job) => ({
+      ...job,
+      html_url: "https://example.invalid/job",
+      steps: job.steps.map((step) => ({ ...step, html_url: "updated" })),
+    })),
+  };
+  const livePrepare = {
+    ...prepare,
+    runner_name: "a different display name",
+    steps: [{ ...upload, html_url: "updated" }],
+  };
+  const refreshed = await acquire({
+    checkpoints: combined,
+    liveInventory,
+    livePrepare,
+  });
+  assert.equal(refreshed.source, "original-actions-artifact");
+  assert.deepEqual(refreshed.archivalInput.artifact, artifact);
+  await assert.rejects(
+    acquire({
+      checkpoints: combined,
+      livePrepare: {
+        ...livePrepare,
+        steps: [{ ...upload, conclusion: "failure" }],
+      },
+    }),
+    /Live and signed prepare executions disagree/u,
+  );
   await assert.rejects(
     acquire({ checkpoints: combined, attempt: "1" }),
     /Original archive attempt differs/u,

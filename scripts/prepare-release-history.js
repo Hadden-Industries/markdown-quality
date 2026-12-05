@@ -33,8 +33,11 @@ import {
 } from "./acquire-release-inputs.js";
 import {
   collectWriterHistory,
+  mergeWriterAttempts,
+  mergeWriterHistory,
   readSignedHistoryRefs,
 } from "./release-history.js";
+import { sameWriterRun } from "./release-writer-inventory.js";
 import { requireManualControl } from "./release-continuation.js";
 import { encodeHistoryCheckpoint } from "./release-history-format.js";
 import { assertRetainedArtifactIdentity } from "./release-retained-artifacts.js";
@@ -235,6 +238,36 @@ function completedArchive(
   }
 }
 
+/** A completed export can outlive Actions only when every observation is signed. */
+function retainsWriterHistory(checkpoints, observed) {
+  const writers = mergeWriterHistory(
+    ...checkpoints.map(({ writers }) => writers),
+  );
+  const attempts = mergeWriterAttempts(
+    ...checkpoints.map(({ writerAttempts }) => writerAttempts ?? []),
+  );
+  const nonWriters = new Map(
+    checkpoints
+      .flatMap(({ nonWriterRuns }) => nonWriterRuns ?? [])
+      .map((run) => [run.id, run]),
+  );
+  return (
+    mergeWriterHistory(writers, observed.writers).length === writers.length &&
+    mergeWriterAttempts(attempts, observed.writerAttempts).length ===
+      attempts.length &&
+    observed.nonWriterRuns.every((run) => {
+      const retained = nonWriters.get(run.id);
+      if (!retained) return false;
+      sameWriterRun(run, retained);
+      return (
+        run.run_attempt === retained.run_attempt &&
+        run.status === retained.status &&
+        run.conclusion === retained.conclusion
+      );
+    })
+  );
+}
+
 /** Retain selected writer originals separately from any completed target qualification. */
 export async function prepareReleaseHistory(
   input,
@@ -312,6 +345,10 @@ export async function prepareReleaseHistory(
       : { targetQualification }),
     missing,
   };
+  const signedRecoveryVerified =
+    retainedTarget &&
+    checkpoint.complete &&
+    retainsWriterHistory(checkpoints, observed);
   const bytes = encodeHistoryCheckpoint(checkpoint);
   mkdirSync(output);
   writeFileSync(join(output, "release-history.json"), bytes, { flag: "wx" });
@@ -339,7 +376,7 @@ export async function prepareReleaseHistory(
     ...(only && { currentWriter: observed.currentWriter }),
     earliestExpiry: expiries[0] ?? null,
     immediateArchiveVerified: targetQualification !== undefined,
-    recoveryAfterExpiry: retainedTarget
+    recoveryAfterExpiry: signedRecoveryVerified
       ? "verified-from-existing-signed-checkpoint"
       : "unproven-until-owner-signs-a-complete-checkpoint",
   };

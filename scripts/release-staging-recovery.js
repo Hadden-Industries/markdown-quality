@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Attribute a partial recovery to original staging before the candidate has a complete public archive. */
-import { repository } from "./release-identity.js";
+import {
+  corePackage,
+  repository,
+  rollbackRelease,
+} from "./release-identity.js";
 import {
   releaseContract,
   recordedReleaseChannel,
@@ -27,6 +31,11 @@ import { readPackageTags } from "./release-labels.js";
 import { verifyNoPendingStages } from "./release-stage-guards.js";
 import { stagingStepNames } from "./publication-steps.js";
 import { validatePublicationOrigins } from "./publication-origins.js";
+import {
+  githubWriterRequired,
+  verifyCurrentReleaseOperation,
+} from "./release-operation.js";
+import { retainedFileBytes } from "./release-retained-artifacts.js";
 
 /** npm owns tarball integrity and cryptographic provenance verification; no candidate code executes. */
 export function verifyPublishedStageOrigins(
@@ -87,28 +96,19 @@ export function verifyPublishedStageOrigins(
   }
 }
 
-/** An already public one-core stage can be retained without issuing another npm request. */
-export async function authenticatePublishedCoreStage(
-  entry,
-  { release, map, review },
-  {
-    gh,
-    publicBytes,
-    publicProof = verifyPublishedStageOrigins,
-    tags = readPackageTags,
-    latestStageWriteAt,
-  },
-) {
+/** Read the exact uncertain core request from an authenticated writer artifact. */
+function readUncertainCoreStage(entry) {
+  const file = (name) => {
+    const original = entry.files[name];
+    assert.ok(original, "Missing original stage evidence for " + name);
+    return retainedFileBytes(original);
+  };
+  const manifest = file("frozen-release/release-manifest.json");
+  const manifestSha = hash(manifest);
+  const release = JSON.parse(manifest);
   verifyReleaseManifestMembership(release, release.version);
   assert.equal(releaseContract(release.version).kind, "core-only");
   const [archive] = release.archives;
-  const [retained] = map.records;
-  assert.equal(retained.state, "retained");
-  assert.equal(map.recovery.run, String(entry.run.id));
-  assert.equal(map.recovery.attempt, String(entry.attempt));
-  assert.equal(retained.run, map.recovery.run);
-  assert.equal(retained.attempt, map.recovery.attempt);
-  assert.equal(retained.source, entry.run.head_sha);
   assert.equal(entry.run.path, ".github/workflows/publish.yml");
   assert.equal(entry.run.event, "workflow_dispatch");
   assert.equal(entry.run.head_branch, "main");
@@ -127,74 +127,94 @@ export async function authenticatePublishedCoreStage(
     ["failure", "cancelled", "timed_out"].includes(steps[0].conclusion),
     "Recover the actual uncertain core request",
   );
-  const file = (name) => {
-    const original = entry.files[name];
-    assert.ok(original, "Missing original stage evidence for " + name);
-    const bytes = Buffer.from(original.base64, "base64");
-    assert.equal(hash(bytes), original.sha256);
-    return bytes;
-  };
-  const manifest = file("frozen-release/release-manifest.json");
-  assert.equal(hash(manifest), map.manifestSha);
-  assert.deepEqual(JSON.parse(manifest), release);
   const originalMap = file("frozen-release/publication-origins.json");
-  assert.equal(hash(originalMap), map.recovery.originsSha256);
   const originals = JSON.parse(originalMap);
+  assert.equal(originals.schemaVersion, 2);
+  const priorReview = verifyReleaseAcceptance(
+    file("provider/release-review.json"),
+    originals.decision.reviewSha256,
+    release,
+    manifestSha,
+    "review",
+  );
+  assert.equal(priorReview.controller, entry.run.head_sha);
+  assert.equal(priorReview.operationId, originals.decision.operationId);
+  const channel = verifyRecordedReleaseChannel(
+    priorReview.channel,
+    originals.decision.channel,
+  );
   validatePublicationOrigins(
     originals,
     {
       version: release.version,
       artifactSource: release.source.head,
-      manifestSha: map.manifestSha,
-      candidateRun: map.candidateRun,
+      manifestSha,
+      candidateRun: priorReview.candidate.run,
       controlSource: entry.run.head_sha,
-      run: retained.run,
-      attempt: retained.attempt,
+      run: entry.run.id,
+      attempt: entry.attempt,
       recovery: originals.recovery,
       decision: originals.decision,
     },
     release.archives,
   );
   const [origin] = originals.records;
-  assert.equal(originals.schemaVersion, 2);
-  assert.equal(originals.manifestSha, map.manifestSha);
-  assert.equal(originals.version, release.version);
-  assert.equal(originals.controlSource, entry.run.head_sha);
-  assert.equal(String(originals.run), map.recovery.run);
-  assert.equal(String(originals.attempt), map.recovery.attempt);
-  assert.deepEqual(retained, { ...origin, state: "retained" });
   assert.equal(origin.state, "planned");
   assert.equal(origin.package, archive.package);
-  const priorReview = verifyReleaseAcceptance(
-    file("provider/release-review.json"),
-    originals.decision.reviewSha256,
-    release,
-    map.manifestSha,
-    "review",
-  );
-  assert.equal(priorReview.controller, origin.source);
-  assert.equal(priorReview.operationId, review.operationId);
-  const originalChannel = verifyRecordedReleaseChannel(
-    priorReview.channel,
-    originals.decision.channel,
-  );
-  assert.equal(originalChannel, review.channel);
   const journal = file("staging-journal/core.jsonl");
-  assert.deepEqual(
-    review.retainedStage,
-    {
-      run: retained.run,
-      attempt: retained.attempt,
+  const [, result] = readStagingJournal(journal, archive, origin, {
+    decision: originals.decision,
+    channel,
+  });
+  if (result) assert.equal(result.state, "outcome-unknown");
+  return {
+    release,
+    archive,
+    manifestSha,
+    priorReview,
+    originals,
+    origin,
+    channel,
+    originsSha256: hash(originalMap),
+    journalIdentity: {
+      run: String(entry.run.id),
+      attempt: String(entry.attempt),
       job: String(entry.job.id),
       journalSha256: hash(journal),
     },
+  };
+}
+
+/** An already public one-core stage can be retained without issuing another npm request. */
+export async function authenticatePublishedCoreStage(
+  entry,
+  { release, map, review },
+  {
+    gh,
+    publicBytes,
+    publicProof = verifyPublishedStageOrigins,
+    tags = readPackageTags,
+    latestStageWriteAt,
+  },
+) {
+  const original = readUncertainCoreStage(entry);
+  const { archive, channel, origin, priorReview, journalIdentity } = original;
+  assert.deepEqual(original.release, release);
+  assert.equal(original.manifestSha, map.manifestSha);
+  assert.equal(original.originals.candidateRun, map.candidateRun);
+  assert.deepEqual(map.recovery, {
+    run: journalIdentity.run,
+    attempt: journalIdentity.attempt,
+    originsSha256: original.originsSha256,
+  });
+  assert.deepEqual(map.records, [{ ...origin, state: "retained" }]);
+  assert.equal(priorReview.operationId, review.operationId);
+  assert.equal(channel, review.channel);
+  assert.deepEqual(
+    review.retainedStage,
+    journalIdentity,
     "Retaining an uncertain core stage requires the owner's exact original journal approval",
   );
-  const [, result] = readStagingJournal(journal, archive, origin, {
-    decision: originals.decision,
-    channel: originalChannel,
-  });
-  if (result) assert.equal(result.state, "outcome-unknown");
   verifyNoPendingStages(review.stageInventory, {
     version: release.version,
     latestStageWriteAt,
@@ -206,9 +226,30 @@ export async function authenticatePublishedCoreStage(
   assert.equal(review.guards.selectedLabels[archive.package], release.version);
   assert.equal(review.guards.defaults[archive.package], expectedLatest);
   assert.equal(review.guards.githubLatest, priorReview.guards.githubLatest);
+  return readPublishedCoreStage(
+    original,
+    expectedLatest,
+    review.guards.githubLatest,
+    {
+      gh,
+      tags,
+      publicBytes,
+      publicProof,
+    },
+  );
+}
+
+async function readPublishedCoreStage(
+  original,
+  expectedLatest,
+  githubLatest,
+  { gh, tags, publicBytes, publicProof },
+) {
+  const { release, archive, channel, originals, journalIdentity, manifestSha } =
+    original;
   const aliases = tags(archive.package);
   assert.equal(
-    aliases[review.channel] ?? null,
+    aliases[channel] ?? null,
     release.version,
     "The original stage is not publicly visible",
   );
@@ -231,27 +272,90 @@ export async function authenticatePublishedCoreStage(
         throw error;
       }
     }
-    if (code !== 404 || review.guards.githubLatest !== null) throw error;
+    if (code !== 404 || githubLatest !== null) throw error;
     latest = null;
   }
   assert.equal(
     latest,
-    review.guards.githubLatest,
+    githubLatest,
     "GitHub latest changed before core recovery",
   );
   await publicBytes(release);
   const provenance = await publicProof(release, originals, [archive]);
   return {
     kind: "original-core-stage-published",
-    ...review.retainedStage,
+    ...journalIdentity,
     version: release.version,
     package: archive.package,
-    channel: review.channel,
+    channel,
     integrity: archive.integrity,
     sha256: archive.sha256,
-    manifestSha256: map.manifestSha,
+    manifestSha256: manifestSha,
     ...provenance,
   };
+}
+
+/** Use the original latest-stage evidence when restoring the pinned npm cutover. */
+export async function authenticatePinnedRollbackStage(
+  entry,
+  operation,
+  {
+    gh,
+    publicBytes,
+    publicProof = verifyPublishedStageOrigins,
+    tags = readPackageTags,
+    verifyTag = verifyReleaseTag,
+  },
+) {
+  assert.equal(operation.operation, "restore");
+  assert.equal(verifyCurrentReleaseOperation(operation), true);
+  assert.equal(githubWriterRequired(operation), false);
+  assert.equal(operation.priorGithubLatest, rollbackRelease.releaseId);
+  assert.equal(operation.priorPrerelease, false);
+  assert.ok(operation.scope.npm.includes(corePackage));
+  assert.equal(operation.targets[corePackage], rollbackRelease.version);
+  const original = readUncertainCoreStage(entry);
+  const { release, priorReview } = original;
+  assert.equal(release.version, operation.priors[corePackage]);
+  assert.equal(release.source.clean, true);
+  assert.equal(original.channel, operation.label);
+  assert.equal(
+    priorReview.guards.selectedLabels[corePackage],
+    rollbackRelease.version,
+  );
+  assert.equal(
+    priorReview.guards.defaults[corePackage],
+    rollbackRelease.version,
+  );
+  assert.equal(priorReview.guards.githubLatest, operation.priorGithubLatest);
+  verifyStagedSource(release, gh, verifyTag);
+  return readPublishedCoreStage(
+    original,
+    release.version,
+    operation.priorGithubLatest,
+    {
+      gh,
+      tags,
+      publicBytes,
+      publicProof,
+    },
+  );
+}
+
+/** Confirm the signed source and exclude an already completed stable archive. */
+function verifyStagedSource(manifest, gh, verifyTag) {
+  const api = (path) => JSON.parse(gh(["api", `repos/${repository}/${path}`]));
+  const reference = api(`git/ref/tags/v${manifest.version}`);
+  verifyTag(reference, api(`git/tags/${reference.object.sha}`), manifest);
+  try {
+    const release = api(`releases/tags/v${manifest.version}`);
+    assert.ok(
+      !(release.immutable && !release.draft && release.prerelease === false),
+      "Completed stable releases require a whole-family restore",
+    );
+  } catch (error) {
+    if (error.httpStatus !== 404) throw error;
+  }
 }
 
 /** Original provider metadata has already been authenticated by collectWriterHistory. */
@@ -311,18 +415,7 @@ export async function authenticateStagingRecovery(
   );
   assert.equal(channel, operation.label);
   assert.equal(origins.manifestSha, hash(manifestBytes));
-  const api = (path) => JSON.parse(gh(["api", `repos/${repository}/${path}`]));
-  const reference = api(`git/ref/tags/v${manifest.version}`);
-  verifyTag(reference, api(`git/tags/${reference.object.sha}`), manifest);
-  try {
-    const release = api(`releases/tags/v${manifest.version}`);
-    assert.ok(
-      !(release.immutable && !release.draft && release.prerelease === false),
-      "Completed stable releases require a whole-family restore",
-    );
-  } catch (error) {
-    if (error.httpStatus !== 404) throw error;
-  }
+  verifyStagedSource(manifest, gh, verifyTag);
   assert.deepEqual(
     Object.keys(operation.originalJournals).sort(),
     [...operation.scope.npm].sort(),

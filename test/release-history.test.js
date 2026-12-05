@@ -48,6 +48,7 @@ import {
 import {
   archiveRequestArgs,
   createEffectJournal,
+  verifyArchiveUploadMembership,
   verifySettlementObservation,
 } from "../scripts/release-effects.js";
 import { planPublicationOrigins } from "../scripts/publication-origins.js";
@@ -404,6 +405,16 @@ test("publication preflight reopens an expired named attempt from complete retai
     (await observe([proof])).map(({ run }) => run.id),
     [108, 105],
   );
+  const overlap = structuredClone(proof);
+  overlap.writerAttempts[0].run.display_title = "Renamed retained run";
+  const recovered = await observe([proof, overlap]);
+  assert.deepEqual(
+    recovered.map(({ run }) => run.id),
+    [108, 105],
+  );
+  assert.equal(recovered[1].attempts.length, 1);
+  overlap.writerAttempts[0].run.conclusion = "success";
+  await assert.rejects(observe([proof, overlap]), /Conflicting/u);
   f.routes.set(
     request,
     Object.assign(new Error("Forbidden original"), { httpStatus: 403 }),
@@ -1252,10 +1263,15 @@ test("only the exact signed pending archive can continue after a controller bump
   for (const route of [
     "actions/runs/106",
     "actions/runs/106/attempts/1",
-    "actions/runs/106/attempts/1/jobs?per_page=100",
     "actions/runs/106/artifacts?per_page=100",
   ])
     f.routes.set(route, expired);
+  f.routes.set(
+    "actions/runs/106/attempts/1/jobs?per_page=100",
+    Object.assign(new Error("Original archive job inventory gone"), {
+      httpStatus: 410,
+    }),
+  );
   const env = {
     ...f.env,
     GITHUB_RUN_ID: "120",
@@ -1294,42 +1310,43 @@ test("only the exact signed pending archive can continue after a controller bump
   );
   assert.equal(continued.settledGithub[0].releaseId, draft.id);
 
+  const upload = {
+    provider: "github",
+    subject: draft.tag_name,
+    operation: "upload",
+    step: "archive/upload",
+    prior: "verified-draft",
+    releaseId: draft.id,
+    target: [
+      draft.tag_name,
+      "bundle/original.tgz",
+      "--repo",
+      context.repository,
+    ],
+  };
   const uploaded = startArchive(decisionSha256);
-  uploaded.write(
-    {
-      provider: "github",
-      subject: draft.tag_name,
-      operation: "upload",
-      step: "archive/upload",
-      prior: "verified-draft",
-      releaseId: draft.id,
-      target: [
-        draft.tag_name,
-        "bundle/original.tgz",
-        "--repo",
-        context.repository,
-      ],
-    },
-    () => "offline fixture acknowledgement",
-  );
-  const uploadReceipt = retain(readFileSync(uploaded.path));
-  const uploadedCheckpoint = structuredClone(checkpoint);
-  uploadedCheckpoint.writers[0].files["effects.jsonl"] = uploadReceipt;
-  const uploadedHistory = verify(uploadedCheckpoint);
-  const observeUpload = (expectedAssets, source = priorSource) =>
-    f.qualify(operation, {
+  uploaded.write(upload, () => "offline fixture acknowledgement");
+  const observeUpload = (
+    expectedAssets,
+    { source = priorSource, journal = uploaded, retainedTargets = [] } = {},
+  ) => {
+    const receipt = retain(readFileSync(journal.path));
+    const uploadCheckpoint = structuredClone(checkpoint);
+    uploadCheckpoint.writers[0].files["effects.jsonl"] = receipt;
+    return f.qualify(operation, {
       env,
-      checkpoints: [uploadedHistory],
+      checkpoints: [verify(uploadCheckpoint), ...retainedTargets],
       archiveContinuation: {
         ...continuation,
-        journalSha256: uploadReceipt.sha256,
+        journalSha256: receipt.sha256,
       },
       archiveObservation: {
-        archive: draft,
+        archive: { ...draft, assets: expectedAssets },
         qualified: { ...operation, source },
         expectedAssets,
       },
     });
+  };
   const authenticatedUpload = await observeUpload([{ name: "original.tgz" }]);
   assert.deepEqual(
     authenticatedUpload.settledGithub.map(({ operation }) => operation),
@@ -1339,14 +1356,86 @@ test("only the exact signed pending archive can continue after a controller bump
     observeUpload([{ name: "other.tgz" }]),
     /Original archive upload is outside the qualified bundle/u,
   );
-  const unrelatedInventory = await observeUpload(
-    [{ name: "other.tgz" }],
-    currentSource,
-  );
+  const unrelatedInventory = await observeUpload([{ name: "other.tgz" }], {
+    source: currentSource,
+  });
   assert.deepEqual(
     unrelatedInventory.settledGithub,
     authenticatedUpload.settledGithub,
   );
+
+  const interrupted = startArchive(decisionSha256);
+  assert.throws(
+    () =>
+      interrupted.write(upload, () => {
+        throw new Error("Missing provider response");
+      }),
+    /Missing provider response/u,
+  );
+  const assets = [
+    {
+      name: "original.tgz",
+      size: 12,
+      digest: `sha256:${hash("archive fixture")}`,
+    },
+  ];
+  assert.equal(
+    (await observeUpload(assets, { journal: interrupted })).settledGithub.at(-1)
+      .operation,
+    "upload",
+  );
+  await assert.rejects(
+    observeUpload(assets, {
+      journal: interrupted,
+      retainedTargets: [
+        {
+          schemaVersion: 1,
+          writers: [],
+          targetQualification: {
+            qualified: { ...operation, source: priorSource },
+            archive: { releaseId: draft.id, assets: [{ name: "other.tgz" }] },
+          },
+        },
+      ],
+    }),
+    /Original archive upload is outside the qualified bundle/u,
+  );
+});
+
+test("acknowledged archive uploads must belong to every matching inventory regardless of order", () => {
+  const context = {
+    workflow: ".github/workflows/github-release.yml",
+    version: "4.0.0",
+    source: priorSource,
+    manifestSha256: hash("the qualified manifest"),
+  };
+  const effect = {
+    operation: "upload",
+    provider: "github",
+    subject: "v4.0.0",
+    releaseId: 20,
+    target: ["v4.0.0", "bundle/original.tgz"],
+    outcome: "acknowledged",
+  };
+  const inventory = (names) => ({
+    qualified: context,
+    archive: { id: 20, tag_name: "v4.0.0" },
+    expectedAssets: names.map((name) => ({ name })),
+  });
+  const original = inventory(["original.tgz"]);
+  const agreeing = inventory(["original.tgz", "additional.tgz"]);
+  const conflicting = inventory(["other.tgz"]);
+  assert.doesNotThrow(() =>
+    verifyArchiveUploadMembership(effect, context, [original, agreeing]),
+  );
+  for (const proofs of [
+    [original, conflicting],
+    [conflicting, original],
+  ])
+    assert.throws(
+      () => verifyArchiveUploadMembership(effect, context, proofs),
+      /Original archive upload is outside the qualified bundle/u,
+    );
 });
 
 test("the current promotion admission binds the fresh pinned rollback exception", async () => {
@@ -1540,7 +1629,7 @@ test("the hosted history exporter rejects an archived subject before provider re
   );
 });
 
-test("a second interrupted continuation preserves ancestor requests and the active operation chain", () => {
+test("a second interrupted continuation preserves ancestor requests and the active operation chain", async () => {
   const labels = (version) =>
     Object.fromEntries(releasePackages.map((name) => [name, version]));
   const approved = {
@@ -1562,6 +1651,10 @@ test("a second interrupted continuation preserves ancestor requests and the acti
         attempt: 1,
         job: { id: run, name: "npm" },
         files: {
+          "effects.jsonl": {
+            sha256: hash(bytes),
+            base64: bytes.toString("base64"),
+          },
           "operation.json": {
             sha256: hash(raw),
             base64: raw.toString("base64"),
@@ -1625,6 +1718,50 @@ test("a second interrupted continuation preserves ancestor requests and the acti
     /cannot repeat/u,
   );
   assert.throws(() => recoveryLineage(decisionC, [b]), /Missing original/u);
+
+  const classification = (context) => ({
+    context: { ...context, manifestSha256: approved.manifestSha256 },
+    entry: { run: { id: 82 }, attempt: 1, job: { id: 82, name: "github" } },
+    effects: [
+      {
+        provider: "github",
+        outcome: "acknowledged",
+        target: { prerelease: false },
+      },
+    ],
+  });
+  assert.doesNotThrow(() =>
+    verifyRecoveryAttribution(decisionC, [
+      a,
+      b,
+      classification({
+        operationId: "previous-promotion",
+        decisionSha256: "b".repeat(64),
+      }),
+    ]),
+  );
+  for (const { context } of [a, b])
+    assert.throws(
+      () =>
+        verifyRecoveryAttribution(decisionC, [a, b, classification(context)]),
+      /The original GitHub effect already succeeded/u,
+    );
+
+  const stop = new Error("Writer scope verified");
+  await assert.rejects(
+    admitPriorReleaseEffects(decisionC, {
+      env: {
+        GITHUB_WORKFLOW_REF:
+          "Hadden-Industries/markdown-quality/.github/workflows/promote-release.yml@refs/heads/main",
+      },
+      checkpoints: [{ writers: [a.entry] }, { writers: [b.entry] }],
+      collectHistory(request) {
+        assert.deepEqual(request.retainedRuns.filter(Boolean), ["81", "80"]);
+        throw stop;
+      },
+    }),
+    (error) => error === stop,
+  );
 });
 
 test("an archive with effects stays pending until its own read-only terminal proof", () => {

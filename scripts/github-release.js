@@ -10,7 +10,11 @@ import { waitForReleaseAttestation } from "./release-attestation.js";
 import { verifyImmutabilityObservation } from "./release-immutability.js";
 import { artifactLimits } from "./artifact-policy.js";
 import { budgets } from "./qualification-budgets.js";
-import { archiveRequestArgs, createEffectJournal } from "./release-effects.js";
+import {
+  archiveRequestArgs,
+  createEffectJournal,
+  verifyEffectJournal,
+} from "./release-effects.js";
 import {
   isCoreLatest,
   recordedReleaseChannel,
@@ -67,6 +71,22 @@ function retainedArchiveContinuation(qualified, live, checkpoints) {
         files["release-acceptance.json"]?.sha256 !== decisionSha256
       )
         continue;
+      const journal = files["effects.jsonl"];
+      const effects = verifyEffectJournal(retainedFileBytes(journal), {
+        repository,
+        version: qualified.version,
+        controller: run.head_sha,
+        source: qualified.source,
+        workflow: ".github/workflows/github-release.yml",
+        run: String(run.id),
+        attempt: String(attempt),
+        job: "archive",
+        operationId:
+          qualified.decision?.operationId ?? `archive-${qualified.version}`,
+        manifestSha256: qualified.manifestSha256,
+        decisionSha256,
+      });
+      if (effects.length === 0) continue;
       assert.ok(
         files["archive-identity.json"],
         "Original archive release ID is unproven",
@@ -84,7 +104,7 @@ function retainedArchiveContinuation(qualified, live, checkpoints) {
         attempt: String(attempt),
         job: String(job.id),
         decisionSha256,
-        journalSha256: files["effects.jsonl"].sha256,
+        journalSha256: journal.sha256,
         releaseId: identity.releaseId,
       };
       if (original)
