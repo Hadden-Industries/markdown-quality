@@ -1,13 +1,16 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Windows-runnable tests of qualification receipts as data."""
 
+import base64
 import copy
 from datetime import datetime
 import hashlib
+import io
 import json
 from pathlib import Path
 import runpy
 import sys
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -335,9 +338,62 @@ class QualificationAdmissionTests(unittest.TestCase):
                   "tools": {"snapper": "0.11.9"}}
         tool = {"snapperVersion": "0.11.9"}
         validate = PAIRS["verify_report_identity"]
-        validate(record, "native", tool)
+        validate(record, "native", tool, "3.0.4")
         with self.assertRaisesRegex(ValueError, "admitted package"):
-            validate(record, "wasm", tool)
+            validate(record, "wasm", tool, "4.0.0")
+
+    def test_retained_candidate_version_is_bound_to_the_manifest_and_wrapper(self):
+        verify = PAIRS["verify_package_originals"]
+        package = "@hadden-industries/markdown-quality"
+        for version in ("4.0.0", "4.1.0", "4.1.0-rc.1"):
+            with self.subTest(version=version):
+                filename = f"hadden-industries-markdown-quality-{version}.tgz"
+                metadata = encoded({"name": package, "version": version})
+                member = tarfile.TarInfo("package/package.json")
+                member.size = len(metadata)
+                archive_path = self.root / filename
+                with tarfile.open(archive_path, "w:gz") as archive:
+                    archive.addfile(member, io.BytesIO(metadata))
+                archive_bytes = archive_path.read_bytes()
+                integrity = "sha512-" + base64.b64encode(hashlib.sha512(archive_bytes).digest()).decode("ascii")
+                core = {"name": "core", "package": package, "version": version, "filename": filename,
+                        "sha256": digest(archive_bytes), "integrity": integrity,
+                        "files": [{"path": "package.json", "size": len(metadata), "sha256": digest(metadata)}]}
+                source = {"head": "a" * 40, "clean": True}
+                tool = {"engine": {"backend": "wasm"}}
+                manifest = encoded({"schemaVersion": 2, "version": version, "source": source,
+                                    "archives": [core], "wasm": tool})
+                lock = encoded({"lockfileVersion": 3, "packages": {
+                    "": {"dependencies": {package: "file:" + filename}},
+                    "node_modules/" + package: {"version": version, "integrity": integrity,
+                                                "resolved": "file:" + filename},
+                }})
+                (self.root / "release-manifest.json").write_bytes(manifest)
+                (self.root / "package-lock.json").write_bytes(lock)
+                identity = {"version": version, "source": source, "archives": [core], "tool": tool,
+                            "manifestSha256": digest(manifest), "lockSha256": digest(lock)}
+                verify(self.root, identity, "wasm", {})
+                with self.assertRaisesRegex(ValueError, "frozen manifest"):
+                    verify(self.root, {**identity, "version": "4.2.0"}, "wasm", {})
+                with self.assertRaisesRegex(ValueError, "Evidence digest differs"):
+                    verify(self.root, {**identity, "manifestSha256": "0" * 64}, "wasm", {})
+
+        wrong_family = {**json.loads(manifest), "version": "5.0.0"}
+        (self.root / "release-manifest.json").write_bytes(encoded(wrong_family))
+        with self.assertRaisesRegex(ValueError, "core-only v4 package version"):
+            verify(self.root, {**identity, "version": "5.0.0", "manifestSha256": digest(encoded(wrong_family))},
+                   "wasm", {})
+
+    def test_wasm_result_names_the_exact_admitted_package_version(self):
+        validate = PAIRS["verify_report_identity"]
+        tool = {"snapperVersion": "0.11.9"}
+        report = {"schemaVersion": 6, "tools": {"snapper": "0.11.9"}, "engine": {"backend": "wasm"},
+                  "package": {"name": "@hadden-industries/markdown-quality", "version": "4.1.0"}}
+        with patch.dict(validate.__globals__, {"validate_recorded_engine": unittest.mock.Mock()}) as patched:
+            validate(report, "wasm", tool, "4.1.0")
+            with self.assertRaisesRegex(ValueError, "admitted package"):
+                validate(report, "wasm", tool, "4.0.0")
+            patched["validate_recorded_engine"].assert_called_once_with(report["engine"], tool)
 
     def test_empty_or_same_size_substituted_dependency_graph_refuses(self):
         for graph in ({}, {f"node_modules/substitute-{key}": {} for key in range(157)}):

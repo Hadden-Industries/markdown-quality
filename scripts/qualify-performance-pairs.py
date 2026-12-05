@@ -34,6 +34,10 @@ SHARED_LOCK_GRAPH_SHA256 = "75bd727b020bab0962c3e1c621ab9a9817cd866322baa6db7a03
 CONSUMER_NPM = '11.21.2'
 PACKAGE = Path("node_modules/@hadden-industries/markdown-quality")
 NATIVE_COMMIT = "47e65d53dfd373ee5b087130ee2219e2c6797f35"
+NATIVE_VERSION = "3.0.4"
+CORE_VERSION = re.compile(
+    r"4\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
+)
 NATIVE_EXECUTABLE = {
     WINDOWS: ("win32-x64", "11f8a035c85a3df479b07338b52b438e9e0160c3c0e7c1f3558bb4579230a9d2"),
     UBUNTU: ("linux-x64", "b8d1975d40fc28314ce0e1191b484960685c66f2dc2bca2f5352e5d7e5f4a429"),
@@ -138,14 +142,29 @@ def installed_wrapper(path, archive):
            f"Installed wrapper metadata differs: {archive['package']}")
 
 
-def validate_install(consumer, manifest_path, manifest_sha256, commit, version, backend, lane, expected_lock_sha256):
+def manifest_version(manifest, backend):
+    """Select the native control or a canonical v4 coordinate from the admitted manifest."""
+    version = manifest.get("version")
+    if backend == "native":
+        ensure(version == NATIVE_VERSION, "Release manifest differs from the frozen native control version.")
+    else:
+        match = CORE_VERSION.fullmatch(version) if isinstance(version, str) and len(version) <= 256 else None
+        ensure(match is not None and all(int(part) <= 2**53 - 1 for part in match.group(1, 2)),
+               "Expected a canonical core-only v4 package version.")
+        prerelease = match.group(3)
+        ensure(not prerelease or all(not part.isdecimal() or len(part) == 1 or part[0] != "0"
+                                     for part in prerelease.split(".")),
+               "Expected a canonical core-only v4 package version.")
+    return version
+
+
+def validate_install(consumer, manifest_path, manifest_sha256, commit, backend, lane, expected_lock_sha256):
     native_platform, native_sha256 = NATIVE_EXECUTABLE[lane]
-    ensure(file_digest(manifest_path).hexdigest() == manifest_sha256,
-           "Release manifest differs from its admitted digest.")
+    manifest = json.loads(pinned_bytes(manifest_path, manifest_sha256))
+    version = manifest_version(manifest, backend)
     consumer, manifest_path = consumer.resolve(strict=True), manifest_path.resolve(strict=True)
-    manifest = read(manifest_path)
     source = manifest["source"]
-    ensure(source["head"] == commit and source["clean"] is True and manifest["version"] == version,
+    ensure(source["head"] == commit and source["clean"] is True,
            "Benchmark installation is not bound to the requested clean source.")
     package = consumer / PACKAGE
     module_root = consumer / "node_modules"
@@ -223,8 +242,8 @@ def retain_package_originals(directory, lane, manifest_path, consumer_path):
 
 def verify_package_originals(directory, identity, backend, lock_graph):
     manifest = json.loads(pinned_bytes(directory / "release-manifest.json", identity["manifestSha256"]))
-    version = "3.0.4" if backend == "native" else "4.0.0"
-    ensure(manifest["version"] == identity["version"] == version and manifest["source"] == identity["source"]
+    version = manifest_version(manifest, backend)
+    ensure(identity["version"] == version and manifest["source"] == identity["source"]
            and manifest["archives"] == identity["archives"],
            "Captured release archives differ from their frozen manifest.")
     lock = json.loads(pinned_bytes(directory / "package-lock.json", identity["lockSha256"]))
@@ -408,6 +427,7 @@ def observe(node, package, backend, spec_path, output, observer, instrument_cli=
     stdout_path = output / "stdout.json"
     stderr_path = output / "stderr.txt"
     method = spec["method"]
+    version = read(Path(package) / "package.json")["version"] if method != "direct" else None
     worker_path = str(output / "worker-count.json")
     if method == "cli":
         cli = cli_path(package)
@@ -441,7 +461,7 @@ def observe(node, package, backend, spec_path, output, observer, instrument_cli=
     verify_inputs(spec)
     raw = read(stdout_path)
     if method != "direct":
-        verify_report_identity(raw, backend, read(Path(package) / "assets/tool-manifest.json"))
+        verify_report_identity(raw, backend, read(Path(package) / "assets/tool-manifest.json"), version)
         verify_public_workload(raw, spec, code)
         if method == "corpus":
             verify_corpus_outcome(raw, read(Path(spec["oracle"])), observer)
@@ -624,7 +644,7 @@ def verify_parity(directory, run):
                     returned = case["sha256"] if raw["operationStatus"] == "refused" else candidate["outputSha256"]
                     ensure(operation == "format" and candidate["inputSha256"] == case["sha256"]
                            and returned == sha256(document), f"Wrong prototype proposal bytes for {filename}.")
-                verify_report_identity(raw, backend, run[backend]["tool"])
+                verify_report_identity(raw, backend, run[backend]["tool"], run[backend]["version"])
                 identities.append(outcome_digest(raw, "sdk", backend))
                 report_hashes[backend + "/" + filename] = file_digest(original).hexdigest()
             ensure(len(set(identities)) == 1, f"Native and WASM fixture outcomes differ: {filename}.")
@@ -634,7 +654,7 @@ def verify_parity(directory, run):
         for name in ("formatter-timeout", "formatter-output", "first-pass", "second-pass"):
             original = root / (name + ".json")
             raw = read(original)
-            verify_report_identity(raw, backend, run[backend]["tool"])
+            verify_report_identity(raw, backend, run[backend]["tool"], run[backend]["version"])
             ensure(raw["operation"] == "format" and raw["dryRun"] is False,
                    f"Wrong physical format invocation for {backend}/{name}.")
             if name.startswith("formatter-"):
@@ -789,7 +809,7 @@ def verify_cli_worker_probes(directory, seal, run, outcomes):
             verify_public_workload(raw, run["workloadPreimages"][name], arm["exitCode"])
             ensure(arm["backend"] == backend and arm["outcomeSha256"] == outcomes[name],
                    "Instrumented CLI returned a different product outcome.")
-            verify_report_identity(raw, backend, run[backend]["tool"])
+            verify_report_identity(raw, backend, run[backend]["tool"], run[backend]["version"])
 
 
 def observer_process(command, stdout, stderr, observer):
@@ -834,10 +854,10 @@ def run_series(args):
     signed_commit(args.source_repository, args.candidate_commit)
     native, native_lock, native_identity = validate_install(
         args.native_consumer, args.native_manifest, args.native_manifest_sha256,
-        NATIVE_COMMIT, "3.0.4", "native", lane, args.native_lock_sha256)
+        NATIVE_COMMIT, "native", lane, args.native_lock_sha256)
     wasm, wasm_lock, wasm_identity = validate_install(
         args.wasm_consumer, args.wasm_manifest, args.wasm_manifest_sha256,
-        args.candidate_commit, "4.0.0", "wasm", lane, args.wasm_lock_sha256)
+        args.candidate_commit, "wasm", lane, args.wasm_lock_sha256)
     ensure(native_lock == wasm_lock, "The installed comparison dependency graphs differ.")
     output = args.output.resolve()
     output.mkdir()
@@ -1010,11 +1030,11 @@ def verify_six_corpora(directory, seal, run, observer):
                    and record["exitCode"] == quality["exitCode"] and record["version"] == run["wasm"]["version"]
                    and record["diagnostics"] == quality["diagnostics"] and not quality["errors"],
                    f"Invalid full corpus result: {name} sample {index}.")
-            verify_report_identity(quality, "wasm", run["wasm"]["tool"])
+            verify_report_identity(quality, "wasm", run["wasm"]["tool"], run["wasm"]["version"])
 
 
-def verify_report_identity(report, backend, tool):
-    version, schema = ("3.0.4", 5) if backend == "native" else ("4.0.0", 6)
+def verify_report_identity(report, backend, tool, version):
+    schema = 5 if backend == "native" else 6
     ensure(report["schemaVersion"] == schema
            and report["package"] == {"name": "@hadden-industries/markdown-quality", "version": version}
            and report["tools"]["snapper"] == tool["snapperVersion"],
@@ -1043,7 +1063,7 @@ def replay_gate(directory, evidence_sha256, commit, manifest_sha256):
     else:
         ensure(run["ubuntuProvenance"] is None, "Ubuntu provenance cannot qualify a Windows observation.")
     ensure(candidate["source"]["head"] == commit and candidate["source"]["clean"] is True
-           and candidate["manifestSha256"] == manifest_sha256 and candidate["version"] == "4.0.0"
+           and candidate["manifestSha256"] == manifest_sha256
            and [item["name"] for item in candidate["archives"]] == ["core"],
            "Gate evidence belongs to a different candidate.")
     native = run["native"]
@@ -1112,7 +1132,8 @@ def replay_gate(directory, evidence_sha256, commit, manifest_sha256):
                     ensure(sorted(result) == arm["resultFields"]
                            and result["schemaVersion"] == arm["resultSchemaVersion"],
                            "Captured arm violates its result schema contract.")
-                    verify_report_identity(result, arm["backend"], run[arm["backend"]]["tool"])
+                    identity = run[arm["backend"]]
+                    verify_report_identity(result, arm["backend"], identity["tool"], identity["version"])
                     if incumbent is not None:
                         verify_corpus_outcome(result, incumbent, observer)
                 outcome_hashes.add(arm["outcomeSha256"])
