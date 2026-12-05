@@ -95,6 +95,7 @@ def archive_preimage(archive, item):
 
 
 def verified_wrapper_members(archive, item):
+    """Verify the complete archive inventory and the wrapper coordinate in its package metadata."""
     reader = runpy.run_path(str(ROOT / "package-archive.py"))["read_archive_members"]
     archive_preimage(archive, item)
     _, _, members, bodies = reader(archive, expected_sha256=item["sha256"], package_only=True,
@@ -104,6 +105,10 @@ def verified_wrapper_members(archive, item):
            f"Tar membership differs from the frozen wrapper record: {item['name']}")
     ensure(all(len(bodies["package/" + row["path"]]) == row["size"] for row in item["files"]),
            f"Wrapper member size differs for {item['name']}")
+    ensure("package/package.json" in bodies, f"Archive lacks wrapper package.json: {item['name']}")
+    metadata = json.loads(bodies["package/package.json"])
+    ensure(isinstance(metadata, dict) and metadata.get("name") == item["package"]
+           and metadata.get("version") == item["version"], f"Archive wrapper metadata differs: {item['name']}")
 
 
 def wrapper_coordinates(manifest, version, backend):
@@ -419,7 +424,8 @@ def cli_path(package):
     return str(Path(package) / cli)
 
 
-def observe(node, package, backend, spec_path, output, observer, instrument_cli=False):
+def observe(node, package, backend, expected_version, spec_path, output, observer, instrument_cli=False):
+    """Record an arm and admit its public result only for the parent lane's frozen version."""
     spec = read(spec_path)
     root = Path(spec["root"])
     verify_inputs(spec)
@@ -427,7 +433,6 @@ def observe(node, package, backend, spec_path, output, observer, instrument_cli=
     stdout_path = output / "stdout.json"
     stderr_path = output / "stderr.txt"
     method = spec["method"]
-    version = read(Path(package) / "package.json")["version"] if method != "direct" else None
     worker_path = str(output / "worker-count.json")
     if method == "cli":
         cli = cli_path(package)
@@ -461,7 +466,7 @@ def observe(node, package, backend, spec_path, output, observer, instrument_cli=
     verify_inputs(spec)
     raw = read(stdout_path)
     if method != "direct":
-        verify_report_identity(raw, backend, read(Path(package) / "assets/tool-manifest.json"), version)
+        verify_report_identity(raw, backend, read(Path(package) / "assets/tool-manifest.json"), expected_version)
         verify_public_workload(raw, spec, code)
         if method == "corpus":
             verify_corpus_outcome(raw, read(Path(spec["oracle"])), observer)
@@ -759,7 +764,8 @@ def result_field_differences(arms, spec):
     return differences
 
 
-def collect_cli_worker_probes(output, specifications, node, package, observer):
+def collect_cli_worker_probes(output, specifications, node, package, identities, observer):
+    """Record separate CLI worker probes for the same admitted versions as the measured pairs."""
     directory = output / "cli-workers"
     directory.mkdir()
     observations = {}
@@ -771,7 +777,8 @@ def collect_cli_worker_probes(output, specifications, node, package, observer):
             dest = directory / name / backend
             dest.mkdir(parents=True)
             command = [sys.executable, "-B", str(Path(__file__).resolve()), "--observe-workers",
-                       node, str(package[backend]), backend, str(output / name / "spec.json"), str(dest)]
+                       node, str(package[backend]), backend, identities[backend]["version"],
+                       str(output / name / "spec.json"), str(dest)]
             with (dest / "observer-stdout.txt").open("xb") as stdout, (dest / "observer-stderr.txt").open("xb") as stderr:
                 code = observer_process(command, stdout, stderr, observer)
             ensure(code == 0, f"Separate CLI worker probe failed; see {dest}")
@@ -884,17 +891,18 @@ def run_series(args):
     git_sources = {"owlapi": args.owlapi_source, "webvowl": args.webvowl_source}
     specs, corpora = materialize(output, args.corpora, git_sources)
     package = {"native": native, "wasm": wasm}
+    identities = {"native": native_identity, "wasm": wasm_identity}
     if not args.prepare_only:
         parity = prove_parity(node, package, output, observer)
-        parity_record = verify_parity(parity, {"native": native_identity, "wasm": wasm_identity})
+        parity_record = verify_parity(parity, identities)
         write(parity / "verification.json", parity_record)
         # The timed second pass uses the actual first-pass bytes retained by the
         # independently verified real second-pass check, not an authored approximation.
         specs["sdk-idempotent-format"]["root"] = str(parity / "native/second-pass-data")
-    write(output / "run.json", {
+    run = {
         "schemaVersion": 2, "lane": lane, "node": REFERENCE_NODE, "npm": npm_version,
         "host": host, "ubuntuProvenance": provenance,
-        "native": native_identity, "wasm": wasm_identity, "corpora": corpora,
+        **identities, "corpora": corpora,
         "dependencyGraphSha256": canonical_digest(native_lock), "dependencyCount": len(native_lock),
         "dependencyReadbackSha256": file_digest(output / "dependency-readback.json").hexdigest(),
         "workloadPreimages": specs, "workloadPreimageSha256": workload_preimage(specs, corpora),
@@ -908,11 +916,16 @@ def run_series(args):
                   "Each direct adapter warms once in its own worker.",
         "workerMetric": "Worker creation events in SDK and corpus processes; direct adapter has one dedicated worker. "
                         "Separate unmeasured CLI probes trace worker starts and exits in the actual supervised child.",
-    })
+    }
+    write(output / "run.json", run)
     if args.prepare_only:
         print(json.dumps({"prepared": True, "lane": lane, "output": str(output)}))
         return 0
-    observer["qualify"](node, cli_path(wasm), args.corpora, output / "six-corpus", git_sources)
+    six_corpus = output / "six-corpus"
+    observer["qualify"](node, cli_path(wasm), args.corpora, six_corpus, git_sources)
+    six_corpus_sha256 = file_digest(six_corpus / "qualification.json").hexdigest()
+    # Apply the same frozen lane admission used by guard replay before timing pairs.
+    verify_six_corpora(six_corpus, six_corpus_sha256, run, observer)
     decisions = {}
     for name, spec in specs.items():
         workload = output / name
@@ -929,7 +942,8 @@ def run_series(args):
                 observation = workload / f"{index:02d}-{backend}"
                 observation.mkdir()
                 command = [sys.executable, "-B", str(Path(__file__).resolve()), "--observe",
-                           node, str(package[backend]), backend, str(spec_path), str(observation)]
+                           node, str(package[backend]), backend, identities[backend]["version"],
+                           str(spec_path), str(observation)]
                 with (observation / "observer-stdout.txt").open("xb") as stdout, \
                         (observation / "observer-stderr.txt").open("xb") as stderr:
                     code = observer_process(command, stdout, stderr, observer)
@@ -952,7 +966,7 @@ def run_series(args):
         decisions[name] = evaluate_completed(name, pairs)
         write(workload / "decision.json", decisions[name])
 
-    cli_worker_observations = collect_cli_worker_probes(output, specs, node, package, observer)
+    cli_worker_observations = collect_cli_worker_probes(output, specs, node, package, identities, observer)
     for name, archived in corpora.items():
         ensure(observer["manifest"](args.corpora / name, archived["revision"], git_sources[name]) == archived,
                f"Original corpus changed during qualification: {name}")
@@ -966,7 +980,7 @@ def run_series(args):
         "schemaVersion": 1, "lane": lane,
         "runSha256": file_digest(output / "run.json").hexdigest(),
         "gateSha256": file_digest(output / "gate.json").hexdigest(),
-        "sixCorpusSha256": file_digest(output / "six-corpus/qualification.json").hexdigest(),
+        "sixCorpusSha256": six_corpus_sha256,
         "parityVerificationSha256": file_digest(output / "parity/verification.json").hexdigest(),
         "cliWorkerObservations": cli_worker_observations,
         "ledgerSha256": {name: file_digest(output / name / "pairs.ndjson").hexdigest()
@@ -985,9 +999,9 @@ def verify_corpus_outcome(quality, incumbent, observer):
            "Corpus output differs from the frozen ordered result oracle.")
 
 
-def verify_six_corpora(directory, seal, run, observer):
-    source = directory / "six-corpus"
-    summary = json.loads(pinned_bytes(source / "qualification.json", seal["sixCorpusSha256"]))
+def verify_six_corpora(source, summary_sha256, run, observer):
+    """Admit the six-run corpus originals against the frozen lane and expected summary digest."""
+    summary = json.loads(pinned_bytes(source / "qualification.json", summary_sha256))
     ensure(summary["node"] == REFERENCE_NODE and summary["platform"] == run["host"]["system"]
            and set(summary["corpora"]) == set(run["corpora"]) == set(observer["CORPORA"]),
            "Both six-run reference corpus observations are required.")
@@ -1093,7 +1107,7 @@ def replay_gate(directory, evidence_sha256, commit, manifest_sha256):
                and re.fullmatch(r"[a-f0-9]{64}", actual["inventorySha256"]),
                f"Installed dependency receipt differs: {name}")
     verify_workload_preimages(directory, run, observer)
-    verify_six_corpora(directory, seal, run, observer)
+    verify_six_corpora(directory / "six-corpus", seal["sixCorpusSha256"], run, observer)
     observed_parity = verify_parity(directory / "parity", run)
     archived_parity = json.loads(pinned_bytes(directory / "parity/verification.json", seal["parityVerificationSha256"]))
     ensure(observed_parity == archived_parity, "The original prototype, fault and write evidence changed.")
@@ -1201,9 +1215,10 @@ def main():
         return 0 if result["passed"] else 2
     if len(sys.argv) > 1 and sys.argv[1] in ("--observe", "--observe-workers"):
         observer = runpy.run_path(str(ROOT / "qualify-performance.py"))
-        node, package, backend, spec_path, output = sys.argv[2:]
+        node, package, backend, expected_version, spec_path, output = sys.argv[2:]
         observer["observe_in_owned_scope"](
-            observe, node, package, backend, Path(spec_path), Path(output), observer, sys.argv[1] == "--observe-workers",
+            observe, node, package, backend, expected_version, Path(spec_path), Path(output), observer,
+            sys.argv[1] == "--observe-workers",
         )
         return 0
     parser = argparse.ArgumentParser(description=__doc__)

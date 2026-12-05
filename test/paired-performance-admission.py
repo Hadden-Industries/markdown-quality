@@ -19,6 +19,7 @@ from uuid import UUID
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 from performance_host import GITHUB, UBUNTU, VIRTUALBOX, WINDOWS, lane_for, ubuntu_provenance  # noqa: E402
+from wasm_report_identity import BUILD_FIELDS  # noqa: E402
 
 PAIRS = runpy.run_path(str(SCRIPTS / "qualify-performance-pairs.py"))
 OBSERVER = runpy.run_path(str(SCRIPTS / "qualify-performance.py"))
@@ -215,7 +216,7 @@ class QualificationAdmissionTests(unittest.TestCase):
         (pairs / "qualification.json").write_bytes(raw)
         run = {"host": {"system": "win32"}, "corpora": {}}
         with self.assertRaisesRegex(ValueError, "Both six-run"):
-            PAIRS["verify_six_corpora"](self.root, {"sixCorpusSha256": digest(raw)}, run, OBSERVER)
+            PAIRS["verify_six_corpora"](pairs, digest(raw), run, OBSERVER)
         with self.assertRaisesRegex(ValueError, "Both frozen corpora"):
             PAIRS["verify_workload_preimages"](self.root, run, OBSERVER)
         with self.assertRaisesRegex(ValueError, "substituted immutable corpus"):
@@ -345,10 +346,16 @@ class QualificationAdmissionTests(unittest.TestCase):
     def test_retained_candidate_version_is_bound_to_the_manifest_and_wrapper(self):
         verify = PAIRS["verify_package_originals"]
         package = "@hadden-industries/markdown-quality"
-        for version in ("4.0.0", "4.1.0", "4.1.0-rc.1"):
-            with self.subTest(version=version):
+        for version, internal_name, internal_version in (
+            ("4.1.0", package, "4.0.0"),
+            ("4.1.0", package + "-other", "4.1.0"),
+            ("4.0.0", package, "4.0.0"),
+            ("4.1.0", package, "4.1.0"),
+            ("4.1.0-rc.1", package, "4.1.0-rc.1"),
+        ):
+            with self.subTest(version=version, internal_name=internal_name, internal_version=internal_version):
                 filename = f"hadden-industries-markdown-quality-{version}.tgz"
-                metadata = encoded({"name": package, "version": version})
+                metadata = encoded({"name": internal_name, "version": internal_version})
                 member = tarfile.TarInfo("package/package.json")
                 member.size = len(metadata)
                 archive_path = self.root / filename
@@ -372,6 +379,10 @@ class QualificationAdmissionTests(unittest.TestCase):
                 (self.root / "package-lock.json").write_bytes(lock)
                 identity = {"version": version, "source": source, "archives": [core], "tool": tool,
                             "manifestSha256": digest(manifest), "lockSha256": digest(lock)}
+                if (internal_name, internal_version) != (package, version):
+                    with self.assertRaisesRegex(ValueError, "Archive wrapper metadata differs"):
+                        verify(self.root, identity, "wasm", {})
+                    continue
                 verify(self.root, identity, "wasm", {})
                 with self.assertRaisesRegex(ValueError, "frozen manifest"):
                     verify(self.root, {**identity, "version": "4.2.0"}, "wasm", {})
@@ -422,6 +433,64 @@ class QualificationAdmissionTests(unittest.TestCase):
         with patch.dict(events[3], {"pid": 7}), self.assertRaisesRegex(ValueError, "outside its supervised"):
             counts(lines(events))
 
+    def test_public_observer_rejects_a_result_from_the_changed_installation_version(self):
+        name = "@hadden-industries/markdown-quality"
+        package = self.root / "package"
+        (package / "assets").mkdir(parents=True)
+        engine = {"backend": "wasm", "target": "wasm32-unknown-unknown", "wasmSha256": "a" * 64,
+                  "glueSha256": "b" * 64, "sourceCommit": "c" * 40, "patchSha256": "d" * 64,
+                  "build": dict.fromkeys(BUILD_FIELDS, "build fixture")}
+        tool = {"snapperVersion": "0.11.9", "source": {"commit": engine["sourceCommit"]}, "engine": {
+            "backend": engine["backend"], "target": engine["target"], "patchSha256": engine["patchSha256"],
+            "build": engine["build"], "wasm": {"sha256": engine["wasmSha256"]},
+            "glue": {"sha256": engine["glueSha256"]},
+        }}
+        (package / "assets/tool-manifest.json").write_bytes(encoded(tool))
+        spec = self.root / "spec.json"
+        document = b"# Clean\n\nOne sentence.\n"
+        (self.root / "README.md").write_bytes(document)
+        spec.write_bytes(encoded({"root": str(self.root), "method": "cli", "mode": "check", "dryRun": False,
+                                  "exitCode": 0, "qualityStatus": "clean", "files": ["README.md"],
+                                  "inputSha256": {"README.md": digest(document)}}))
+
+        def run(_command, _root, _env, stdout, stderr):
+            stdout.write_bytes(encoded(raw))
+            stderr.write_bytes(b"")
+            return 0, 5, {"timedOut": False, "activeDescendants": 0}
+
+        # Substitute process boundaries so the actual acceptance decision runs without a benchmark.
+        observer = {"observe_in_owned_scope": lambda operation, *args: operation(*args), "observe_process": run,
+                    "isolated_environment": dict, "result_telemetry": OBSERVER["result_telemetry"]}
+        main = PAIRS["main"]
+        for observed_version in ("4.1.0", "4.0.0"):
+            package_data = {"name": name, "version": observed_version}
+            (package / "package.json").write_bytes(encoded({**package_data, "bin": {"markdown-quality": "cli.js"}}))
+            raw = {"schemaVersion": 6, "package": package_data, "engine": engine, "tools": {"snapper": "0.11.9"},
+                   "operation": "check", "dryRun": False, "updateLinks": False, "exitCode": 0,
+                   "operationStatus": "completed", "qualityStatus": "clean", "qualityBasis": "input",
+                   "document": None, "configuration": None, "selection": {"mode": "explicit", "files": ["README.md"]},
+                   "writtenPaths": [], "refusals": [], "errors": [], "documentResults": [{
+                       "path": "README.md", "analysisStatus": "completed", "writeStatus": "not-requested",
+                       "candidate": None,
+                   }]}
+            output = self.root / observed_version
+            output.mkdir()
+            argv = ["qualify-performance-pairs.py", "--observe", "node", str(package), "wasm", "4.1.0",
+                    str(spec), str(output)]
+            with self.subTest(observed_version=observed_version), patch.object(sys, "argv", argv), \
+                    patch.object(runpy, "run_path", return_value=observer), patch("subprocess.run") as validate_schema:
+                if observed_version == "4.1.0":
+                    self.assertEqual(main(), 0)
+                    self.assertEqual(PAIRS["read"](output / "observation.json")["version"], "4.1.0")
+                    validate_schema.assert_called_once()
+                else:
+                    with self.assertRaisesRegex(ValueError, "Captured result differs from the admitted package"):
+                        main()
+                    self.assertFalse((output / "observation.json").exists())
+                    validate_schema.assert_not_called()
+                self.assertEqual(PAIRS["read"](output / "stdout.json")["package"]["version"], observed_version)
+                self.assertTrue((output / "process-observation.json").is_file())
+
     def test_unexpected_exit_and_timeout_preserve_process_resources(self):
         observe = PAIRS["observe"]
         spec = self.root / "spec.json"
@@ -442,7 +511,7 @@ class QualificationAdmissionTests(unittest.TestCase):
 
             observer = {"observe_process": run, "isolated_environment": lambda: {}}
             with self.subTest(status=status), self.assertRaisesRegex(ValueError, "Unexpected benchmark exit|deadline"):
-                observe("node", str(self.root), "wasm", spec, output, observer)
+                observe("node", str(self.root), "wasm", "4.1.0", spec, output, observer)
             self.assertEqual(PAIRS["read"](output / "process-observation.json"), {
                 **resource, "processWallMs": 5, "exitCode": status,
                 "stdoutSha256": digest(b"partial output"), "stderrSha256": digest(b"observed error"),
