@@ -267,7 +267,7 @@ test("workflow contracts reject draft-permission, dependency-order and snapshot 
     [
       "publish.yml",
       (doc) => {
-        delete doc.on.workflow_dispatch.inputs["history-checkpoints"].default;
+        doc.on.workflow_dispatch.inputs["history-checkpoints"].default = "[]";
       },
     ],
     [
