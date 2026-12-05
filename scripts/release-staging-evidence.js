@@ -12,10 +12,26 @@ import { publicationUploadStep } from "./publication-upload.js";
 
 /** Validate the original request independently of later public reconciliation. */
 export function readStagingJournal(journal, archive, origin, qualified) {
-  const channel =
-    releaseContract(archive.version).kind === "native"
-      ? recordedReleaseChannel(qualified.channel)
-      : releaseChannel(qualified.channel);
+  const current = releaseContract(archive.version).kind === "core-only";
+  const channel = current
+    ? releaseChannel(qualified.channel)
+    : recordedReleaseChannel(qualified.channel);
+  let originalOrigin, originalDecision;
+  if (current) {
+    assert.equal(
+      journal.at(-1),
+      10,
+      "Incomplete original core staging journal",
+    );
+    assert.ok(qualified.decision, "Core staging decision is required");
+    originalOrigin =
+      origin.state === "retained" ? { ...origin, state: "planned" } : origin;
+    originalDecision = {
+      channel,
+      reviewSha256: origin.reviewSha256,
+      operationId: qualified.decision.operationId,
+    };
+  }
   const records = journal
     .toString("utf8")
     .trim()
@@ -38,13 +54,30 @@ export function readStagingJournal(journal, archive, origin, qualified) {
         `Staging journal ${key} mismatch`,
       );
     assert.equal(record.tag, channel);
-    if (qualified.decision) {
-      assert.equal(record.decision.reviewSha256, origin.reviewSha256);
-      assert.equal(record.decision.operationId, qualified.decision.operationId);
-      assert.equal(record.decision.channel, qualified.channel);
+    if (current) {
+      assert.equal(record.schemaVersion, 2);
+      assert.deepEqual(
+        record.origin,
+        originalOrigin,
+        "Original staging origin differs",
+      );
+      assert.deepEqual(
+        record.decision,
+        originalDecision,
+        "Original staging decision differs",
+      );
+    } else {
+      if (qualified.decision) {
+        assert.equal(record.decision.reviewSha256, origin.reviewSha256);
+        assert.equal(
+          record.decision.operationId,
+          qualified.decision.operationId,
+        );
+        assert.equal(record.decision.channel, qualified.channel);
+      }
+      for (const key of ["source", "run", "attempt"])
+        assert.equal(String(record.origin[key]), String(origin[key]));
     }
-    for (const key of ["source", "run", "attempt"])
-      assert.equal(String(record.origin[key]), String(origin[key]));
     if (record.state === "staged-awaiting-owner")
       assert.ok(
         typeof record.stageId === "string" &&

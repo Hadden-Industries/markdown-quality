@@ -183,6 +183,23 @@ function verifyWriterProducer(context, entry) {
     );
 }
 
+/** Bind the original provider release ID to this archive writer and approval. */
+function readArchiveWriterIdentity(entry, context) {
+  const original = entry.files["archive-identity.json"];
+  assert.ok(original, "Original archive release ID is unproven");
+  const identity = JSON.parse(retainedFileBytes(original));
+  assert.ok(Number.isSafeInteger(identity.releaseId) && identity.releaseId > 0);
+  assert.deepEqual(identity, {
+    schemaVersion: 1,
+    releaseId: identity.releaseId,
+    tag: "v" + context.version,
+    source: context.source,
+    manifestSha256: context.manifestSha256,
+    operationId: context.operationId,
+  });
+  return identity.releaseId;
+}
+
 function verifyCurrentWriterFiles(entry, version, reservedDecisions) {
   if (writerNeverRequested(entry.job)) return;
   const job = entry.job.name;
@@ -253,13 +270,12 @@ function verifyCurrentWriterFiles(entry, version, reservedDecisions) {
       "planned",
       "The original request must belong to this staging producer",
     );
-    const records = readStagingJournal(
+    readStagingJournal(
       file("staging-journal/core.jsonl"),
       release.archives[0],
       origin,
       { channel, decision },
     );
-    assert.ok(records.every((record) => record.schemaVersion === 2));
     return digest;
   }
 
@@ -282,6 +298,7 @@ function verifyCurrentWriterFiles(entry, version, reservedDecisions) {
     const acceptance = JSON.parse(approval);
     assert.equal(acceptance.schemaVersion, 3);
     assert.equal(acceptance.phase, "acceptance");
+    assert.equal(releaseContract(acceptance.version).kind, "core-only");
     assert.equal(acceptance.repository, repository);
     assert.equal(acceptance.owner, "maksymshostak");
     for (const name of ["version", "source", "manifestSha256", "operationId"])
@@ -290,12 +307,22 @@ function verifyCurrentWriterFiles(entry, version, reservedDecisions) {
         acceptance[name],
         "Journal differs from the original archive acceptance",
       );
-    assert.ok(
-      effects.every(
-        ({ provider, subject }) =>
-          provider === "github" && subject === "v" + acceptance.version,
-      ),
-    );
+    const followups = effects.filter(({ operation }) => operation !== "create");
+    if (followups.length) {
+      const releaseId = readArchiveWriterIdentity(entry, context);
+      assert.ok(
+        followups.every((effect) => effect.releaseId === releaseId),
+        "Archive request differs from the original release ID",
+      );
+    }
+    if (acceptance.channel === "pilot")
+      assert.ok(
+        !effects.some(
+          ({ operation, target }) =>
+            operation === "edit" && target.includes("--latest"),
+        ),
+        "A pilot archive cannot classify the default release",
+      );
     return digest;
   }
 
@@ -1737,17 +1764,7 @@ function retainedArchiveContinuation(
     verifyEffectJournal(journal, context).length,
     "Original archive writer made no request",
   );
-  const identity = JSON.parse(
-    retainedFileBytes(entry.files["archive-identity.json"]),
-  );
-  assert.deepEqual(identity, {
-    schemaVersion: 1,
-    releaseId: original.releaseId,
-    tag: release.tag_name,
-    source: context.source,
-    manifestSha256: context.manifestSha256,
-    operationId: context.operationId,
-  });
+  assert.equal(readArchiveWriterIdentity(entry, context), original.releaseId);
   return String(original.run);
 }
 
@@ -1950,20 +1967,10 @@ export async function admitPriorReleaseEffects(
       first.context.workflow === ".github/workflows/github-release.yml" &&
       effects.length
     ) {
-      const file = entry.files["archive-identity.json"];
-      assert.ok(
-        file,
-        "Original archive release ID is unproven; preserve the original receipt and reconcile its native identity before recovery",
-      );
-      const identity = JSON.parse(Buffer.from(file.base64, "base64"));
-      assert.equal(identity.operationId, first.context.operationId);
-      assert.equal(identity.source, first.context.source);
-      assert.equal(identity.manifestSha256, first.context.manifestSha256);
-      assert.ok(Number.isSafeInteger(identity.releaseId));
+      const releaseId = readArchiveWriterIdentity(entry, first.context);
       for (const effect of effects) {
-        if (effect.operation === "create")
-          effect.releaseId = identity.releaseId;
-        else assert.equal(effect.releaseId, identity.releaseId);
+        if (effect.operation === "create") effect.releaseId = releaseId;
+        else assert.equal(effect.releaseId, releaseId);
       }
       if (
         operation.operation === "archive" &&
@@ -1971,7 +1978,7 @@ export async function admitPriorReleaseEffects(
       )
         assert.equal(
           archiveObservation?.archive.id,
-          identity.releaseId,
+          releaseId,
           "Original archive draft was displaced or disappeared",
         );
     }

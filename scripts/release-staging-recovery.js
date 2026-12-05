@@ -180,7 +180,6 @@ export async function authenticatePublishedCoreStage(
   );
   assert.equal(originalChannel, review.channel);
   const journal = file("staging-journal/core.jsonl");
-  assert.equal(journal.at(-1), 10, "Incomplete original core staging journal");
   assert.deepEqual(
     review.retainedStage,
     {
@@ -191,17 +190,11 @@ export async function authenticatePublishedCoreStage(
     },
     "Retaining an uncertain core stage requires the owner's exact original journal approval",
   );
-  const [request, result] = readStagingJournal(journal, archive, origin, {
+  const [, result] = readStagingJournal(journal, archive, origin, {
     decision: originals.decision,
     channel: originalChannel,
   });
-  assert.deepEqual(request.origin, origin);
-  assert.deepEqual(request.decision, originals.decision);
-  if (result) {
-    assert.equal(result.state, "outcome-unknown");
-    assert.deepEqual(result.origin, origin);
-    assert.deepEqual(result.decision, originals.decision);
-  }
+  if (result) assert.equal(result.state, "outcome-unknown");
   verifyNoPendingStages(review.stageInventory, {
     version: release.version,
     latestStageWriteAt,

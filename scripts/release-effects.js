@@ -5,9 +5,107 @@ import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { hash, releaseBytes } from "./release-bytes.js";
 import { releasePackages, repository } from "./release-identity.js";
-import { releaseContract } from "./release-coordinates.js";
+import { releaseContract, releaseVersion } from "./release-coordinates.js";
+
+/** Build the four native requests used by the archive writer. */
+export function archiveRequestArgs(stage, version, path) {
+  const operation = {
+    create: "create",
+    upload: "upload",
+    publish: "edit",
+    classify: "edit",
+  }[stage];
+  assert.equal(typeof operation, "string", "Unknown archive request stage");
+  const args = ["release", operation, "v" + version];
+  const repo = ["--repo", repository];
+  if (stage === "create" || stage === "upload") {
+    assert.ok(
+      typeof path === "string" &&
+        !path.startsWith("-") &&
+        !/[\u0000\r\n]/u.test(path),
+      "Invalid archive request path",
+    );
+    const filename = path.split(/[\\/]/u).at(-1);
+    if (stage === "upload") {
+      assert.match(
+        filename,
+        /^[A-Za-z0-9][A-Za-z0-9._-]{0,240}$/u,
+        "Invalid archive asset name",
+      );
+      return [...args, path, ...repo];
+    }
+    assert.equal(filename, "notes.md");
+    return [
+      ...args,
+      ...repo,
+      "--verify-tag",
+      "--draft",
+      "--prerelease",
+      "--latest=false",
+      "--title",
+      "Markdown Quality " + version,
+      "--notes-file",
+      path,
+    ];
+  }
+  if (stage === "publish")
+    return [
+      ...args,
+      ...repo,
+      "--draft=false",
+      "--prerelease",
+      "--latest=false",
+    ];
+  releaseVersion(version, { stable: true });
+  return [...args, ...repo, "--prerelease=false", "--latest"];
+}
+
+function verifyArchiveRequest(context, effect) {
+  const { operation, target } = effect;
+  assert.equal(context.job, "archive");
+  assert.equal(effect.provider, "github");
+  assert.equal(effect.subject, "v" + context.version);
+  assert.ok(
+    ["create", "upload", "edit"].includes(operation),
+    "Unknown native archive request",
+  );
+  assert.equal(effect.step, "archive/" + operation);
+  assert.ok(Array.isArray(target));
+  const stage =
+    operation === "edit"
+      ? target.includes("--draft=false")
+        ? "publish"
+        : "classify"
+      : operation;
+  const path =
+    stage === "create"
+      ? target.at(-1)
+      : stage === "upload"
+        ? target[1]
+        : undefined;
+  assert.deepEqual(
+    target,
+    archiveRequestArgs(stage, context.version, path).slice(2),
+    "Original archive request differs from the native writer command",
+  );
+  if (stage === "create") {
+    assert.equal(effect.prior, null);
+    assert.equal(effect.releaseId, null);
+  } else {
+    assert.equal(effect.prior, "verified-draft");
+    assert.ok(Number.isSafeInteger(effect.releaseId) && effect.releaseId > 0);
+  }
+}
 
 function verifyEffectMembership(context, effect) {
+  if (
+    context.workflow === ".github/workflows/github-release.yml" &&
+    context.version !== undefined &&
+    releaseContract(context.version).kind === "core-only"
+  ) {
+    verifyArchiveRequest(context, effect);
+    return;
+  }
   if (effect.provider !== "npm") return;
   const { version, retiredVersion } = context;
   if (retiredVersion !== undefined) {

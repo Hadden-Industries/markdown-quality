@@ -46,6 +46,7 @@ import {
   retainPublicationSnapshot,
 } from "../scripts/release-retained-artifacts.js";
 import {
+  archiveRequestArgs,
   createEffectJournal,
   verifySettlementObservation,
 } from "../scripts/release-effects.js";
@@ -682,6 +683,39 @@ test("an absent current reserved stage with a signed original request still bloc
     () => h.verify(rehashedOrigin, encodeHistoryCheckpoint, f.options.command),
     /Publication map run mismatch/u,
   );
+  const journalName = "staging-journal/core.jsonl";
+  const complete = retainedFileBytes(entry.files[journalName]);
+  const signedWithJournal = (bytes) => {
+    const changed = structuredClone(signed);
+    changed.writers[0].files[journalName] = {
+      base64: bytes.toString("base64"),
+      sha256: hash(bytes),
+    };
+    return h.verify(changed, encodeHistoryCheckpoint, f.options.command);
+  };
+  assert.throws(
+    () => signedWithJournal(complete.subarray(0, -1)),
+    /Incomplete original core staging journal/u,
+  );
+  const [intent, result] = complete.toString("utf8").trimEnd().split("\n");
+  assert.deepEqual(
+    checkpointTargets(signedWithJournal(Buffer.from(intent + "\n"))),
+    [],
+  );
+  for (const [member, message] of [
+    ["origin", /Original staging origin differs/u],
+    ["decision", /Original staging decision differs/u],
+  ]) {
+    const changed = JSON.parse(result);
+    changed[member].extra = "substituted record";
+    assert.throws(
+      () =>
+        signedWithJournal(
+          Buffer.from(intent + "\n" + JSON.stringify(changed) + "\n"),
+        ),
+      message,
+    );
+  }
   const observe = (retainedRuns = []) =>
     readPublicationHistory("108", f.options.gh, staged.download, {
       ...f.options,
@@ -987,6 +1021,7 @@ test("only the exact signed pending archive can continue after a controller bump
     JSON.stringify({
       schemaVersion: 3,
       phase: "acceptance",
+      channel: "pilot",
       owner: "maksymshostak",
       repository: context.repository,
       version: context.version,
@@ -1009,7 +1044,10 @@ test("only the exact signed pending archive can continue after a controller bump
       operation: "create",
       step: "archive/create",
       prior: null,
-      target: [draft.tag_name],
+      target: archiveRequestArgs("create", context.version, "notes.md").slice(
+        2,
+      ),
+      releaseId: null,
     },
     () => draft,
   );
@@ -1085,6 +1123,91 @@ test("only the exact signed pending archive can continue after a controller bump
     encodeHistoryCheckpoint,
     f.options.command,
   );
+  journal.write(
+    {
+      provider: "github",
+      subject: draft.tag_name,
+      operation: "edit",
+      step: "archive/edit",
+      prior: "verified-draft",
+      target: [
+        draft.tag_name,
+        "--repo",
+        context.repository,
+        "--prerelease=false",
+        "--latest",
+      ],
+      releaseId: draft.id,
+    },
+    () => "offline fixture acknowledgement",
+  );
+  const classificationBytes = readFileSync(journal.path);
+  const pilotClassification = structuredClone(checkpoint);
+  pilotClassification.writers[0].files["effects.jsonl"] = {
+    base64: classificationBytes.toString("base64"),
+    sha256: hash(classificationBytes),
+  };
+  assert.throws(
+    () =>
+      h.verify(pilotClassification, encodeHistoryCheckpoint, f.options.command),
+    /A pilot archive cannot classify the default release/u,
+  );
+  const [startup, intent, acknowledgement] = effectBytes
+    .toString("utf8")
+    .trimEnd()
+    .split("\n");
+  for (const [changes, refusal] of [
+    [
+      {
+        operation: "upload",
+        step: "archive/upload",
+        prior: "verified-draft",
+        releaseId: draft.id,
+        target: archiveRequestArgs(
+          "upload",
+          "4.0.1",
+          "bundle/original.tgz",
+        ).slice(2),
+      },
+      /Original archive request differs from the native writer command/u,
+    ],
+    [
+      { operation: "delete", step: "archive/delete" },
+      /Unknown native archive request/u,
+    ],
+    [
+      {
+        operation: "upload",
+        step: "archive/upload",
+        prior: "verified-draft",
+        releaseId: draft.id + 1,
+        target: archiveRequestArgs(
+          "upload",
+          context.version,
+          "bundle/original.tgz",
+        ).slice(2),
+      },
+      /Archive request differs from the original release ID/u,
+    ],
+  ]) {
+    const replacement =
+      JSON.stringify({ ...JSON.parse(intent), ...changes }) + "\n";
+    const outcome =
+      JSON.stringify({
+        ...JSON.parse(acknowledgement),
+        intentSha256: hash(replacement),
+      }) + "\n";
+    const bytes = Buffer.from(startup + "\n" + replacement + outcome);
+    const changed = structuredClone(checkpoint);
+    changed.writers[0].files["effects.jsonl"] = {
+      base64: bytes.toString("base64"),
+      sha256: hash(bytes),
+    };
+    assert.throws(
+      () => h.verify(changed, encodeHistoryCheckpoint, f.options.command),
+      refusal,
+    );
+  }
   const expired = Object.assign(new Error("Original archive writer expired"), {
     httpStatus: 404,
   });

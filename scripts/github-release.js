@@ -10,7 +10,7 @@ import { waitForReleaseAttestation } from "./release-attestation.js";
 import { verifyImmutabilityObservation } from "./release-immutability.js";
 import { artifactLimits } from "./artifact-policy.js";
 import { budgets } from "./qualification-budgets.js";
-import { createEffectJournal } from "./release-effects.js";
+import { archiveRequestArgs, createEffectJournal } from "./release-effects.js";
 import {
   isCoreLatest,
   recordedReleaseChannel,
@@ -369,21 +369,7 @@ export async function deliverRelease({
       `Qualified npm ${recordedReleaseChannel(qualified.channel)} ${qualified.version}. Exact package source ${qualified.source}; candidate ${qualified.candidate.run}; publication ${qualified.publication.run}, attempt ${qualified.publication.attempt}. Original archives, corresponding source, notices and qualification evidence are attached. AGPL-3.0-only.`,
       { flag: "wx" },
     );
-    call([
-      "release",
-      "create",
-      tag,
-      "--repo",
-      repository,
-      "--verify-tag",
-      "--draft",
-      "--prerelease",
-      "--latest=false",
-      "--title",
-      `Markdown Quality ${qualified.version}`,
-      "--notes-file",
-      notes,
-    ]);
+    call(archiveRequestArgs("create", qualified.version, notes));
     release = lookup();
     assert.ok(
       release,
@@ -426,14 +412,11 @@ export async function deliverRelease({
         asset.sha256,
       );
       call(
-        [
-          "release",
+        archiveRequestArgs(
           "upload",
-          tag,
+          qualified.version,
           join(directory, asset.name),
-          "--repo",
-          repository,
-        ],
+        ),
         { timeout: budgets.upload },
       );
     }
@@ -464,16 +447,7 @@ export async function deliverRelease({
     // inventory/tag identity checks retain freshness without reparsing every proof.
     verifyInventory(api(`releases/${id}`), assets);
     checkLatestArchivePreimage();
-    call([
-      "release",
-      "edit",
-      tag,
-      "--repo",
-      repository,
-      "--draft=false",
-      "--prerelease",
-      "--latest=false",
-    ]);
+    call(archiveRequestArgs("publish", qualified.version));
   }
   release = api(`releases/${id}`);
   assert.equal(release.tag_name, tag);
@@ -547,15 +521,7 @@ export async function deliverRelease({
       "complete",
       "Npm success awaits propagation; retain the archive journal and use read-only verification before continuing classification",
     );
-    call([
-      "release",
-      "edit",
-      tag,
-      "--repo",
-      repository,
-      "--prerelease=false",
-      "--latest",
-    ]);
+    call(archiveRequestArgs("classify", qualified.version));
     release = api(`releases/${id}`);
   }
   const summary = {
