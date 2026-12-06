@@ -69,13 +69,27 @@ test("trusted staging treats candidate code/config as data and binds every stage
   if (process.platform === "win32") {
     const inspect = `
       $ErrorActionPreference = 'Stop'
-      $acl = [IO.Directory]::GetAccessControl('${outputRoot.replaceAll("'", "''")}')
       $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-      $rules = $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
-      if (!$acl.AreAccessRulesProtected -or $rules.Count -ne 1 -or $rules[0].IdentityReference.Value -ne $sid) { exit 1 }
+      $fullControl = [Security.AccessControl.FileSystemRights]::FullControl
+      function Assert-OwnerAccess($Descriptor, $Subject) {
+        $rights = 0
+        foreach ($rule in $Descriptor.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+          if ($rule.IdentityReference.Value -ne $sid -or $rule.AccessControlType -ne 'Allow') {
+            throw "$Subject has an unexpected access entry for $($rule.IdentityReference.Value) ($($rule.AccessControlType))"
+          }
+          if (!($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)) {
+            $rights = $rights -bor $rule.FileSystemRights
+          }
+        }
+        if (($rights -band $fullControl) -ne $fullControl) {
+          throw "$Subject does not give the running user full access"
+        }
+      }
+      $acl = [IO.Directory]::GetAccessControl('${outputRoot.replaceAll("'", "''")}')
+      if (!$acl.AreAccessRulesProtected) { throw 'Staging directory still inherits access' }
+      Assert-OwnerAccess $acl 'Staging directory'
       $leaf = [IO.File]::GetAccessControl('${join(outputRoot, "candidate.js").replaceAll("'", "''")}')
-      $leafRules = $leaf.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
-      if ($leafRules.Count -ne 1 -or $leafRules[0].IdentityReference.Value -ne $sid) { exit 1 }
+      Assert-OwnerAccess $leaf 'Staged candidate file'
     `;
     execFileSync(
       join(
