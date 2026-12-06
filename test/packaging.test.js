@@ -54,12 +54,20 @@ function phase(name, operation) {
   }
 }
 
+function hasVisibleText(node) {
+  if (["text", "inlineCode"].includes(node.type)) return /\S/u.test(node.value);
+  return node.children?.some(hasVisibleText) ?? false;
+}
+
 function visibleNoticeLink(readme, url) {
   return parse(readme).children.some(
     (block) =>
       block.type === "paragraph" &&
       block.children.every(({ type }) => type !== "html") &&
-      block.children.some((node) => node.type === "link" && node.url === url),
+      block.children.some(
+        (node) =>
+          node.type === "link" && node.url === url && hasVisibleText(node),
+      ),
   );
 }
 
@@ -70,6 +78,9 @@ test("the advisory reference is a link in the README's visible prose", () => {
   assert.ok(!visibleNoticeLink(`\`\`\`md\n${link}\n\`\`\``, url));
   assert.ok(!visibleNoticeLink(`<!--\n${link}\n-->`, url));
   assert.ok(!visibleNoticeLink(`\`${link}\``, url));
+  assert.ok(!visibleNoticeLink(`[](${url})`, url));
+  assert.ok(!visibleNoticeLink(`[ ](${url})`, url));
+  assert.ok(visibleNoticeLink(`[**KaTeX advisory**](${url})`, url));
 });
 
 test(
