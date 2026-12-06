@@ -202,6 +202,18 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
   const security = workflows.get("./.github/workflows/security.yml");
   assert.equal(security.jobs.codeql.needs, "model");
   assert.equal(security.jobs.model.name, "Validate Actions approval model");
+  assert.deepEqual(security.jobs.model.permissions, {
+    contents: "read",
+    "security-events": "read",
+  });
+  const setupCodeql = security.jobs.model.steps.find((step) =>
+    step.uses?.includes("codeql-action/setup-codeql@"),
+  );
+  const initCodeql = security.jobs.codeql.steps.find((step) =>
+    step.uses?.includes("codeql-action/init@"),
+  );
+  assert.equal(setupCodeql?.with?.tools, "linked");
+  assert.equal(initCodeql?.with?.tools, "linked");
   assert.ok(
     security.jobs.model.steps.some(
       (step) =>
@@ -212,9 +224,7 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
     ),
   );
   assert.equal(
-    security.jobs.codeql.steps.find((step) =>
-      step.uses?.includes("codeql-action/init@"),
-    )?.with?.["config-file"],
+    initCodeql?.with?.["config-file"],
     "${{ matrix.language == 'actions' && './.github/codeql/actions-config.yml' || '' }}",
   );
   const shared = workflows.get("./.github/workflows/markdown-quality.yml");
