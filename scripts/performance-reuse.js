@@ -4,7 +4,12 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hash, releaseBytes, verifyArchiveBytes } from "./release-bytes.js";
-import { verifyReleaseManifestMembership } from "./release-coordinates.js";
+import {
+  releaseVersion,
+  verifyReleaseManifestMembership,
+} from "./release-coordinates.js";
+import { readComparisonCorePackage } from "./comparison-consumer-lock.js";
+import { corePackage } from "./release-identity.js";
 
 const supplemental = new Set([
   "package.json",
@@ -80,6 +85,17 @@ export function retainedPerformanceComparison(archive, metadata) {
   })?.evidence;
 }
 
+/** Resolve reuse from the actual qualified tarball, independently of any lane claim. */
+export function retainedArchivePerformance(directory, core) {
+  assert.equal(core.package, corePackage);
+  const filename = `${corePackage.slice(1).replace("/", "-")}-${releaseVersion(core.version)}.tgz`;
+  assert.equal(core.filename, filename);
+  const path = join(directory, filename);
+  verifyArchiveBytes(releaseBytes(path, 20_000_000), core);
+  const { value, bytes } = readComparisonCorePackage(core, path);
+  return { bytes, comparison: retainedPerformanceComparison(core, value) };
+}
+
 export function verifyRetainedPerformanceWaiver(waiver, archive) {
   assert.deepEqual(Object.keys(waiver).sort(), [
     "candidateCommit",
@@ -142,12 +158,7 @@ if (
     "core-only",
   );
   const [core] = release.archives;
-  const archivePath = join(directory, core.filename);
-  verifyArchiveBytes(releaseBytes(archivePath, 20_000_000), core);
-  const { readComparisonCorePackage } =
-    await import("./comparison-consumer-lock.js");
-  const { value, bytes } = readComparisonCorePackage(core, archivePath);
-  const comparison = retainedPerformanceComparison(core, value);
+  const { comparison, bytes } = retainedArchivePerformance(directory, core);
   if (process.env.GITHUB_OUTPUT)
     appendFileSync(process.env.GITHUB_OUTPUT, `reuse=${Boolean(comparison)}\n`);
   if (rationale === undefined) {

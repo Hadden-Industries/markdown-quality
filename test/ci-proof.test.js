@@ -1261,6 +1261,35 @@ test("observer reruns ignore prior host attempts and partial probes remain FULL_
   );
 });
 
+test("a reference lane may omit measured performance for an independently matched archive", async () => {
+  const f = fixture();
+  for (const record of f.records)
+    if (record.lane.node === nodeSupport.reference)
+      delete record.consumer.performance;
+  const inputs = {
+    ctx: f.ctx,
+    matrix: f.matrix,
+    records: f.records,
+    needs: f.needs,
+    read: f.read,
+    now: f.now,
+    sleep: noWait,
+    readRelease,
+  };
+  await assert.rejects(createReceipt(inputs), /matching retained comparison/u);
+  const receipt = await createReceipt({
+    ...inputs,
+    readRelease: async (...args) => ({
+      ...(await readRelease(...args)),
+      retainedPerformance: { source: "4".repeat(40) },
+    }),
+  });
+  assert.equal(receipt.mode, "FULL");
+  assert.ok(
+    receipt.lanes.every(({ consumer }) => consumer.performance === undefined),
+  );
+});
+
 test("corpus evidence cannot omit or substitute the recorded Python interpreter", async () => {
   for (const invalid of [undefined, "0.1.0", newerPythonVersion]) {
     const f = fixture();

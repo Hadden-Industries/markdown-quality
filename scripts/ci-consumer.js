@@ -118,6 +118,7 @@ export function validateConsumer(
     release,
     readLayout,
     readInstallation,
+    readRetainedPerformance,
     lockSha256,
     requireInstalled = false,
   },
@@ -245,6 +246,13 @@ export function validateConsumer(
     node === policy.reference &&
     qualification === "transported candidate archives"
   ) {
+    if (wasm && report.performance === undefined) {
+      assert.ok(
+        readRetainedPerformance?.(),
+        "Reference lane needs measured performance or a matching retained comparison",
+      );
+      return report;
+    }
     assert.equal(report.performance?.schemaVersion, 1);
     assert.ok(
       supportsPython(report.performance.python),

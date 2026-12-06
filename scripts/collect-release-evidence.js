@@ -365,6 +365,10 @@ try {
     }
   }
   for (const os of release.qualificationMatrix.os) {
+    const report = readJson(
+      join(input, `candidate-${os}-${release.runtimePolicy.reference}.json`),
+    );
+    if (report.performance === undefined) continue;
     const performance = await candidateEvidence(`performance-${os}`, os);
     for (const entry of readdirSync(performance, { withFileTypes: true }))
       if (entry.isFile())

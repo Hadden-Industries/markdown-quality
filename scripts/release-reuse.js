@@ -263,11 +263,14 @@ export async function reuseQualification({
           reference ? `candidate-${os}` : `candidate-${os}-${node}`,
           producer,
         ]);
-        if (reference)
-          artifacts.push(
-            [`recipient-${os}`, producer],
-            [`performance-${os}`, producer],
+        if (reference) {
+          artifacts.push([`recipient-${os}`, producer]);
+          const record = receipt.lanes.find(
+            ({ lane }) => lane.os === os && lane.node === node,
           );
+          if (record.consumer.performance !== undefined)
+            artifacts.push([`performance-${os}`, producer]);
+        }
       }
     }
     const distribution = execution("Distribution");

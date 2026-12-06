@@ -34,6 +34,7 @@ import {
   readInstalledLayoutEvidence,
 } from "./installed-layout-evidence.js";
 import { releaseBytes } from "./release-bytes.js";
+import { retainedArchivePerformance } from "./performance-reuse.js";
 
 function readGit(directory, ...args) {
   return execFileSync("git", args, {
@@ -207,8 +208,9 @@ async function main(mode) {
       hash(manifestBytes).slice(7),
     );
     assert.ok(release.engine, "Current CI lane requires a core-only archive");
+    const archiveDirectory = dirname(process.env.CI_RELEASE_MANIFEST);
     const installed = installedLayoutContext(
-      dirname(process.env.CI_RELEASE_MANIFEST),
+      archiveDirectory,
       process.env.CI_CONSUMER_DIRECTORY,
       process.env.CI_INSTALLED_EVIDENCE_DIRECTORY,
     );
@@ -219,6 +221,8 @@ async function main(mode) {
       release,
       requireInstalled: true,
       lockSha256: installed.receipt.lockSha256,
+      readRetainedPerformance: () =>
+        retainedArchivePerformance(archiveDirectory, release.core).comparison,
       readInstallation: (layout) =>
         readInstalledLayoutEvidence(layout, installed),
       readLayout: (filename) =>

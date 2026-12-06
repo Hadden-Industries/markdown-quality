@@ -41,6 +41,7 @@ import {
   verifyReviewedCandidate,
 } from "./release-acceptance.js";
 import { retainedRestoreWaiverKind } from "./restore-reuse.js";
+import { retainedArchivePerformance } from "./performance-reuse.js";
 import { verifyStagedTarballCheck } from "./verify-staged-tarball.js";
 import {
   bindStagingReconciliation,
@@ -450,6 +451,7 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
   }
   const latest = isCoreLatest(manifest.version, qualified.channel);
   const registryReports = latest ? new Map() : undefined;
+  let retainedPerformance;
   for (const [name, expected] of Object.entries(qualified.reports)) {
     const bytes = regularBytes(join(directory, name));
     assert.equal(hash(bytes), expected.sha256);
@@ -474,6 +476,11 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
         ),
         requireInstalled:
           wasm && expected.qualification === "transported candidate archives",
+        readRetainedPerformance: () =>
+          (retainedPerformance ??= retainedArchivePerformance(
+            directory,
+            manifestCore,
+          ).comparison),
       });
     assert.equal(report.passed, true);
     if (qualified.schemaVersion !== 1)

@@ -21,6 +21,7 @@ import { downloadEvidence, readEvidenceBytes } from "./download-evidence.js";
 import { hash, releaseBytes, verifyArchiveBytes } from "./release-bytes.js";
 import { readFrozenCoreInputs } from "./frozen-core-inputs.js";
 import { releaseContract } from "./release-coordinates.js";
+import { retainedArchivePerformance } from "./performance-reuse.js";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -315,7 +316,15 @@ async function readOriginalRelease(records, ctx, read) {
     const consumer = join(scratch, "consumer");
     await unpack(input.consumerTransport, consumer);
     const { receipt } = readFrozenCoreInputs(archives, consumer);
-    return { release, lockSha256: receipt.lockSha256 };
+    const missingPerformance = records.some(
+      ({ lane, consumer }) =>
+        lane.node === nodeSupport.reference &&
+        consumer.performance === undefined,
+    );
+    const retainedPerformance = missingPerformance
+      ? retainedArchivePerformance(archives, release.core).comparison
+      : undefined;
+    return { release, lockSha256: receipt.lockSha256, retainedPerformance };
   } finally {
     if (realpathSync(scratch) === scratch)
       rmSync(scratch, { recursive: true, force: true });
@@ -373,7 +382,12 @@ async function verifyOriginalTransports(
   }
 }
 
-function lanes(records, ctx, matrix, { release, lockSha256 }) {
+function lanes(
+  records,
+  ctx,
+  matrix,
+  { release, lockSha256, retainedPerformance },
+) {
   assert.equal(
     records.length,
     matrixLanes(matrix).length,
@@ -407,8 +421,9 @@ function lanes(records, ctx, matrix, { release, lockSha256 }) {
       release,
       lockSha256,
       requireInstalled: true,
+      readRetainedPerformance: () => retainedPerformance,
     });
-    if (lane.node === nodeSupport.reference)
+    if (lane.node === nodeSupport.reference && record.consumer.performance)
       assert.equal(
         record.consumer.performance.python,
         record.host.python,
