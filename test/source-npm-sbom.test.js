@@ -145,3 +145,85 @@ test("recipient locks must keep the original alias, optional and peer declaratio
     );
   }
 });
+
+test("recipient graph readback keeps the original local archive across host paths", async () => {
+  const archive = {
+    package: "@fixture/candidate",
+    version: "4.0.0",
+    filename: "fixture-candidate-4.0.0.tgz",
+    integrity,
+  };
+  const shipped = { name: archive.package, version: archive.version };
+  const root = { name: "consumer", version: "1.0.0" };
+  const rootRef = "consumer@1.0.0";
+  const coreRef = "@fixture/candidate@4.0.0";
+  const hostPaths = [
+    [
+      `/home/runner/archives/${archive.filename}`,
+      `../../../home/runner/archives/${archive.filename}`,
+      `file:///home/runner/archives/${archive.filename}`,
+    ],
+    [
+      `D:\\a\\archives\\${archive.filename}`,
+      `D:/a/archives/${archive.filename}`,
+      `file:///D:/a/archives/${archive.filename}`,
+    ],
+    [
+      `archives/${archive.filename}`,
+      `archives/${archive.filename}`,
+      `file:///C:/archived/${archive.filename}`,
+    ],
+  ];
+  for (const [source, resolved, url] of hostPaths) {
+    const bom = {
+      metadata: {
+        component: {
+          ...root,
+          "bom-ref": rootRef,
+          purl: "pkg:npm/consumer@1.0.0",
+        },
+      },
+      components: [
+        {
+          ...shipped,
+          "bom-ref": coreRef,
+          purl: "pkg:npm/%40fixture/candidate@4.0.0",
+          hashes: [
+            { alg: "SHA-512", content: Buffer.alloc(64, 11).toString("hex") },
+          ],
+          externalReferences: [{ type: "distribution", url }],
+        },
+      ],
+      dependencies: [
+        { ref: rootRef, dependsOn: [coreRef] },
+        { ref: coreRef, dependsOn: [] },
+      ],
+    };
+    const lock = {
+      lockfileVersion: 3,
+      packages: {
+        "": {
+          ...root,
+          devDependencies: { [archive.package]: `file:${source}` },
+        },
+        [`node_modules/${archive.package}`]: {
+          ...shipped,
+          integrity,
+          dev: true,
+          resolved: `file:${resolved}`,
+        },
+      },
+    };
+    const verify = () =>
+      verifyRecipientNpmSbom(
+        bom,
+        Buffer.from(JSON.stringify(lock)),
+        archive,
+        shipped,
+      );
+    assert.deepEqual(await verify(), { packages: 1, identities: 1 });
+    lock.packages[`node_modules/${archive.package}`].resolved =
+      `file:../other/${archive.filename}`;
+    await assert.rejects(verify, /Recipient .*resolution differs/u);
+  }
+});

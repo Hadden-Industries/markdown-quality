@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, join, posix, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { producerToolchain } from "./commands.js";
 import { assertNativeNpmRuntime } from "./consumer-toolchain.js";
@@ -26,6 +26,46 @@ const algorithms = {
 };
 const packageRef = (node) => "npm:" + (node.location || ".");
 const ordered = (values) => [...values].sort();
+const absoluteFilePath = (path) => /^\/(?!\/)|^[A-Za-z]:\//u.test(path);
+const portablePath = (path) => posix.normalize(path.replaceAll("\\", "/"));
+
+/** Compare recorded paths without resolving the old lock against the new scratch directory. */
+function verifyRecipientArchiveEdge(edge, recipient) {
+  assert.equal(edge.to.location, `node_modules/${recipient.package}`);
+  assert.match(edge.spec, /^file:/u);
+  assert.match(edge.to.resolved, /^file:/u);
+  assert.match(recipient.lockResolved, /^file:/u);
+  const requested = portablePath(edge.spec.slice(5));
+  const locked = portablePath(recipient.lockResolved.slice(5));
+  const url = new URL(recipient.distributionUrl);
+  assert.ok(url.protocol === "file:" && !url.host && !url.search && !url.hash);
+  const windows = /^\/[A-Za-z]:\//u.test(url.pathname);
+  const distributed = portablePath(fileURLToPath(url, { windows }));
+  for (const path of [requested, locked, distributed])
+    assert.equal(posix.basename(path), recipient.filename);
+
+  if (absoluteFilePath(requested)) {
+    assert.equal(
+      requested,
+      distributed,
+      "Recipient request differs from the original distribution",
+    );
+    // npm may have stored a path relative to the original installation root.
+    const matches = absoluteFilePath(locked)
+      ? locked === distributed
+      : distributed.endsWith("/" + locked.replace(/^(?:\.\.\/)+/u, ""));
+    assert.ok(
+      matches,
+      "Recipient resolution differs from the original distribution",
+    );
+  } else {
+    assert.equal(
+      locked,
+      requested,
+      "Recipient relative resolution differs from its request",
+    );
+  }
+}
 
 async function productionGraph(
   root,
@@ -108,11 +148,14 @@ async function productionGraph(
         );
         continue;
       }
-      assert.equal(
-        edge.valid,
-        true,
-        "Invalid production npm edge: " + node.location + " -> " + edge.name,
-      );
+      if (recipient && node === tree && edge.name === recipient.package)
+        verifyRecipientArchiveEdge(edge, recipient);
+      else
+        assert.equal(
+          edge.valid,
+          true,
+          "Invalid production npm edge: " + node.location + " -> " + edge.name,
+        );
       edges.push({
         name: edge.name,
         type: edge.type,
@@ -393,11 +436,23 @@ export async function verifyRecipientNpmSbom(
       `Recipient core ${field} differ from the immutable packed package`,
     );
   const metadata = recipientBomPackage(packages[""]);
+  const distributions = bom.components
+    .find(({ name }) => name === archive.package)
+    ?.externalReferences.filter(({ type }) => type === "distribution");
+  assert.equal(
+    distributions?.length,
+    1,
+    "Ambiguous recipient archive distribution",
+  );
   return withOriginalLock(
     lock,
     async (root) => {
       const graph = await productionGraph(root, producerToolchain().cli, {
-        recipient: archive,
+        recipient: {
+          ...archive,
+          distributionUrl: distributions[0].url,
+          lockResolved: wrapper.resolved,
+        },
         omitOptional: true,
       });
       const nativeId = (node) => node.packageName + "@" + node.version;
