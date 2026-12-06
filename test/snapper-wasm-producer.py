@@ -152,6 +152,47 @@ class CompilerWorkspaceTest(unittest.TestCase):
         self.assertTrue(self.work.is_dir())
 
 
+class VerifierTransportTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.work = pathlib.Path(temporary.name)
+        self.channel = b'[pkg.fixture]\nversion = "1.2.3"\n'
+        self.spec = {'url': 'https://example.invalid/channel.toml',
+                     'sha256': hashlib.sha256(self.channel).hexdigest()}
+
+    def test_acquires_and_parses_the_pinned_channel(self):
+        path = self.work / 'channel.toml'
+        with (mock.patch.object(TRANSPORT['urllib'].request, 'urlopen', return_value=io.BytesIO(self.channel)),
+              mock.patch.object(pathlib.Path, 'open', autospec=True, side_effect=pathlib.Path.open) as open_file):
+            channel = TRANSPORT['acquire_channel'](self.spec, self.work)
+        self.assertEqual(open_file.call_args_list, [mock.call(path, 'xb'), mock.call(path, 'rb')])
+        self.assertEqual(channel, {'pkg': {'fixture': {'version': '1.2.3'}}})
+        self.assertEqual(path.read_bytes(), self.channel)
+
+    def test_refuses_unpinned_channel_before_parsing(self):
+        fixture = io.BytesIO(b'[pkg.fixture]\nversion = "2.0.0"\n')
+        with (mock.patch.object(TRANSPORT['urllib'].request, 'urlopen', return_value=fixture),
+              mock.patch.object(tomllib, 'loads') as parse):
+            with self.assertRaisesRegex(ValueError, 'Original input integrity failure: channel.toml'):
+                TRANSPORT['acquire_channel'](self.spec, self.work)
+        parse.assert_not_called()
+
+    def test_transport_requires_the_private_owner_before_acquiring_inputs(self):
+        prepare = TRANSPORT['prepare']
+        work = self.work / 'transport'
+        owner = mock.Mock(side_effect=ValueError('fixture work admission refused'))
+        with (mock.patch.dict(prepare.__globals__, exclusive_private_work=owner),
+              mock.patch.object(TRANSPORT['subprocess'], 'check_output', return_value='fixture\n'),
+              mock.patch.object(TRANSPORT['urllib'].request, 'urlopen',
+                                side_effect=AssertionError('unexpected fixture fetch')) as fetch):
+            with self.assertRaisesRegex(ValueError, 'fixture work admission refused'):
+                prepare(work, 'fixture')
+        owner.assert_called_once_with(work, create_parents=True)
+        fetch.assert_not_called()
+        self.assertFalse(work.exists())
+
+
 class CargoComponentGraphTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()

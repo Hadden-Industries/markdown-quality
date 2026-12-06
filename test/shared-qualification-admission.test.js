@@ -63,6 +63,7 @@ function checkerInputs(
     corePath = "core.tgz",
     resolved = `file:${corePath}`,
     dependencyAlgorithm = null,
+    dependencyRecords = {},
   } = {},
 ) {
   const core = Buffer.from("frozen checker archive fixture");
@@ -83,6 +84,7 @@ function checkerInputs(
           integrity: `${dependencyAlgorithm}-${createHash(dependencyAlgorithm).update(dependency).digest("base64")}`,
         },
       }),
+      ...dependencyRecords,
     },
   });
   const trusted = consumer(t, {
@@ -127,6 +129,65 @@ test("shared qualification preserves supported integrity algorithms for other lo
       ),
     );
   }
+});
+
+const registryDependency = {
+  version: "1.0.0",
+  resolved: "https://example.invalid/dependency-1.0.0.tgz",
+};
+const pinnedIntegrity = `sha512-${createHash("sha512").update("approved dependency fixture").digest("base64")}`;
+
+test("shared qualification requires strong integrity for every registry dependency", (t) => {
+  for (const entry of [
+    registryDependency,
+    { ...registryDependency, integrity: "sha512-invalid" },
+    {
+      ...registryDependency,
+      integrity: pinnedIntegrity,
+      resolved: "http://example.invalid/dependency-1.0.0.tgz",
+    },
+  ]) {
+    const { trusted, profile } = checkerInputs(t, {
+      dependencyRecords: { "node_modules/dependency": entry },
+    });
+    assert.throws(() => readTrustedInstallInputs(trusted, profile), {
+      code: "LOCK_CHANGED",
+    });
+  }
+});
+
+test("shared qualification requires a pin for an npm bundle fallback", (t) => {
+  const child = { version: "1.0.0", inBundle: true };
+  const nested = "node_modules/dependency/node_modules/bundled";
+  const approved = checkerInputs(t, {
+    dependencyRecords: {
+      "node_modules/dependency": {
+        ...registryDependency,
+        integrity: pinnedIntegrity,
+      },
+      [nested]: {
+        ...child,
+        resolved: "https://example.invalid/bundled-1.0.0.tgz",
+        integrity: pinnedIntegrity,
+      },
+    },
+  });
+  assert.doesNotThrow(() =>
+    readTrustedInstallInputs(approved.trusted, approved.profile),
+  );
+  const unpinned = checkerInputs(t, {
+    dependencyRecords: {
+      "node_modules/dependency": {
+        ...registryDependency,
+        integrity: pinnedIntegrity,
+      },
+      [nested]: child,
+    },
+  });
+  assert.throws(
+    () => readTrustedInstallInputs(unpinned.trusted, unpinned.profile),
+    { code: "LOCK_CHANGED" },
+  );
 });
 
 test("shared qualification refuses a noncanonical profile lock", (t) => {

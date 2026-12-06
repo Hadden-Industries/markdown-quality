@@ -26,19 +26,38 @@ import { corePackage, nativeReleasePackages } from "./release-identity.js";
 const memberName = (root, path) => relative(root, path).split(sep).join("/");
 
 /** Use the strongest supported digest stated by this dependency's lock entry. */
-function matchesArchiveIntegrity(bytes, integrity) {
-  if (typeof integrity !== "string") return false;
+function archiveIntegrity(integrity) {
+  if (typeof integrity !== "string") return undefined;
   const hashes = integrity.trim().split(/\s+/u);
-  for (const algorithm of ["sha512", "sha384", "sha256"]) {
+  for (const [algorithm, length] of [
+    ["sha512", 64],
+    ["sha384", 48],
+    ["sha256", 32],
+  ]) {
     const prefix = `${algorithm}-`;
-    const expected = hashes.filter((hash) => hash.startsWith(prefix));
-    if (expected.length) {
-      const observed =
-        prefix + createHash(algorithm).update(bytes).digest("base64");
-      return expected.some((hash) => hash.split("?", 1)[0] === observed);
-    }
+    const stated = hashes.filter((hash) => hash.startsWith(prefix));
+    if (!stated.length) continue;
+    const expected = stated
+      .map((hash) => hash.slice(prefix.length).split("?", 1)[0])
+      .filter((value) => {
+        if (value.length !== Math.ceil(length / 3) * 4) return false;
+        const bytes = Buffer.from(value, "base64");
+        return bytes.length === length && bytes.toString("base64") === value;
+      });
+    return expected.length ? { algorithm, expected } : undefined;
   }
-  return false;
+  return undefined;
+}
+
+function httpsArchive(value) {
+  if (
+    typeof value !== "string" ||
+    !value.startsWith("https://") ||
+    !URL.canParse(value)
+  )
+    return false;
+  const url = new URL(value);
+  return !url.username && !url.password;
 }
 
 /** Prepare the exact approved npm graph and its local archives for private installation. */
@@ -90,24 +109,28 @@ export function readTrustedInstallInputs(trustedRoot, profile) {
       "Trusted lock and core archive identities differ.",
     );
 
-  if (!locked.resolved?.startsWith("file:")) {
-    const url = URL.canParse(locked.resolved) ? new URL(locked.resolved) : null;
-    if (url?.protocol !== "https:" || url.username || url.password)
-      fail(
-        "PRODUCER_IDENTITY",
-        "The checker lock requires a local archive or HTTPS registry archive.",
-      );
-  }
-
   const archives = new Map([[coreFile, coreBytes]]);
   let total = lockBytes.length + coreBytes.length;
   for (const [location, entry] of Object.entries(lock.packages)) {
-    if (entry.link)
+    if (location === "") continue;
+    const local =
+      typeof entry?.resolved === "string" && entry.resolved.startsWith("file:");
+    const pin = archiveIntegrity(entry?.integrity);
+    // npm may fetch missing bundled packages separately. A bundle flag alone
+    // cannot bind the bytes of that fallback to the approved graph.
+    if (
+      entry?.link ||
+      !location.startsWith("node_modules/") ||
+      /[:\\]/u.test(location) ||
+      location.split("/").some((part) => ["", ".", ".."].includes(part)) ||
+      !pin ||
+      (!local && !httpsArchive(entry?.resolved))
+    )
       fail(
         "LOCK_CHANGED",
-        "Shared qualification requires locked archives without linked dependencies.",
+        `Trusted dependency requires a pinned local or HTTPS archive at ${location}.`,
       );
-    if (!entry.resolved?.startsWith("file:")) continue;
+    if (!local) continue;
     const name = decodeURIComponent(entry.resolved.slice("file:".length));
     if (!name || /^[/\\]|[:\\\u0000-\u001f]/u.test(name))
       fail(
@@ -132,7 +155,9 @@ export function readTrustedInstallInputs(trustedRoot, profile) {
     }
     if (
       entry !== locked &&
-      !matchesArchiveIntegrity(archives.get(path), entry.integrity)
+      !pin.expected.includes(
+        createHash(pin.algorithm).update(archives.get(path)).digest("base64"),
+      )
     )
       fail(
         "LOCK_CHANGED",

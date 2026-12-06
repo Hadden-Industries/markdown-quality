@@ -107,6 +107,7 @@ Shared qualification now additionally requires owner approval of its exact reque
 
 Shared qualification requires a single `package-lock.json` at the trusted install root.
 Local dependencies must be pinned archives at relative paths within the trusted checkout.
+The lock must pin integrity for each dependency archive npm can acquire, including bundle fallbacks.
 The driver installs the committed manifest and approved lock into a private directory with lifecycle scripts disabled.
 It compares the installed checker's files with the approved core archive before importing its entry point.
 

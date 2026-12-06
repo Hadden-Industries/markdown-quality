@@ -2,6 +2,7 @@
 """Transport one qualified WASM build and its independently compiled Linux verifiers."""
 
 import argparse
+import hashlib
 import json
 import os
 import pathlib
@@ -12,11 +13,12 @@ import tomllib
 import urllib.request
 from urllib.parse import urlparse
 
-from wasm_build_support import ROOT, require_real_work_parents, require_sha256, sha256, write_json
+from wasm_build_support import (MAX_ORIGINAL_BYTES, ROOT, exclusive_private_work, require_sha256,
+                                sha256, write_json)
 
 
-def acquire(spec, directory):
-    """Fetch one pinned original into an exclusive input directory."""
+def download(spec, directory):
+    """Save one bounded download as a new file in the private input directory."""
     name = spec.get('file') or pathlib.PurePosixPath(urlparse(spec['url']).path).name
     path = directory / name
     request = urllib.request.Request(spec['url'], headers={'User-Agent': 'markdown-quality-verifier-build'})
@@ -24,26 +26,43 @@ def acquire(spec, directory):
         total = 0
         while chunk := network.read(1_048_576):
             total += len(chunk)
-            if total > 200_000_000:
+            if total > MAX_ORIGINAL_BYTES:
                 raise ValueError(f'Verifier input exceeds its bound: {name}')
             disk.write(chunk)
+    return path
+
+
+def acquire(spec, directory):
+    """Check a downloaded original before handing it to the later build steps."""
+    path = download(spec, directory)
     require_sha256(path, spec['sha256'])
     return path
+
+
+def acquire_channel(spec, directory):
+    """Read the downloaded Rust channel once and parse those same pinned bytes."""
+    path = download(spec, directory)
+    with path.open('rb') as stream:
+        data = stream.read(MAX_ORIGINAL_BYTES + 1)
+    if len(data) > MAX_ORIGINAL_BYTES:
+        raise ValueError(f'Verifier input exceeds its bound: {path.name}')
+    if hashlib.sha256(data).hexdigest() != spec['sha256']:
+        raise ValueError(f'Original input integrity failure: {path.name}')
+    return tomllib.loads(data.decode('utf-8'))
 
 
 def prepare(work, source):
     signed = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     if signed != source:
         raise ValueError('Verifier checkout does not match the admitted source')
-    require_real_work_parents(work, create_parents=True)
-    work.mkdir(exist_ok=False)
+    exclusive_private_work(work, create_parents=True)
     inputs = work / 'inputs'
     inputs.mkdir()
     syft = json.loads((ROOT / 'scripts/snapper-wasm-syft.json').read_bytes())
     rust = json.loads((ROOT / 'scripts/snapper-rust-audit-info.json').read_bytes())
     wasm = json.loads((ROOT / 'scripts/snapper-wasm-build.json').read_bytes())
     native = json.loads((ROOT / 'assets/native-build.json').read_bytes())
-    channel = tomllib.loads(acquire(wasm['rustChannel'], inputs).read_text(encoding='utf-8'))
+    channel = acquire_channel(wasm['rustChannel'], inputs)
     host = native['tools']['win32-x64']['target']
     for spec in (syft['sourceArchive'], syft['go']['archive'], native['auditExtractor'],
                  rust['linuxTargetLibrary']):
