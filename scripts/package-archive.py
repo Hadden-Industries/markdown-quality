@@ -155,7 +155,15 @@ def verify_installed_core(archive_path, expected_sha256, installed, entry, name,
                 or path.resolve(strict=True) != path):
             raise ValueError(f'Installed checker member differs from the approved archive: {member.name}')
         with path.open('rb') as stream:
-            if hashlib.file_digest(stream, 'sha256').hexdigest() != inventory[member.name]:
+            digest = hashlib.sha256()
+            remaining = member.size
+            while remaining:
+                chunk = stream.read(min(65536, remaining))
+                if not chunk:
+                    break
+                digest.update(chunk)
+                remaining -= len(chunk)
+            if remaining or stream.read(1) or digest.hexdigest() != inventory[member.name]:
                 raise ValueError(f'Installed checker member differs from the approved archive: {member.name}')
     for directory, children, files in os.walk(installed, followlinks=False):
         root = Path(directory)

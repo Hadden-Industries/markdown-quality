@@ -61,18 +61,28 @@ function checkerInputs(
     lockName = "package-lock.json",
     shrinkwrap = false,
     corePath = "core.tgz",
+    resolved = `file:${corePath}`,
+    dependencyAlgorithm = null,
   } = {},
 ) {
   const core = Buffer.from("frozen checker archive fixture");
   const integrity = `sha512-${createHash("sha512").update(core).digest("base64")}`;
+  const dependency = Buffer.from("frozen sibling archive fixture");
   const lock = JSON.stringify({
     lockfileVersion: 3,
     packages: {
       [`node_modules/${name}`]: {
         version: "4.0.0",
-        resolved: `file:${corePath}`,
+        resolved,
         integrity,
       },
+      ...(dependencyAlgorithm && {
+        "node_modules/sibling": {
+          version: "1.0.0",
+          resolved: "file:sibling.tgz",
+          integrity: `${dependencyAlgorithm}-${createHash(dependencyAlgorithm).update(dependency).digest("base64")}`,
+        },
+      }),
     },
   });
   const trusted = consumer(t, {
@@ -80,6 +90,7 @@ function checkerInputs(
     "graph/core.tgz": core,
     ...(corePath !== "core.tgz" && { [`graph/${corePath}`]: core }),
     ...(shrinkwrap && { "graph/npm-shrinkwrap.json": lock }),
+    ...(dependencyAlgorithm && { "graph/sibling.tgz": dependency }),
   });
   const profile = {
     maxStagedDataBytes: 65536,
@@ -97,6 +108,25 @@ function checkerInputs(
 test("shared qualification admits the canonical locked core as data", (t) => {
   const { trusted, profile, core } = checkerInputs(t);
   assert.deepEqual(readTrustedInstallInputs(trusted, profile).coreBytes, core);
+});
+
+test("shared qualification accepts a registry lock that pins the same archived core", (t) => {
+  const { trusted, profile, core } = checkerInputs(t, {
+    resolved:
+      "https://registry.npmjs.org/@hadden-industries/markdown-quality/-/markdown-quality-4.0.0.tgz",
+  });
+  assert.deepEqual(readTrustedInstallInputs(trusted, profile).coreBytes, core);
+});
+
+test("shared qualification preserves supported integrity algorithms for other local archives", (t) => {
+  for (const dependencyAlgorithm of ["sha256", "sha384", "sha512"]) {
+    const { trusted, profile } = checkerInputs(t, { dependencyAlgorithm });
+    assert.ok(
+      readTrustedInstallInputs(trusted, profile).archives.has(
+        join(trusted, "graph/sibling.tgz"),
+      ),
+    );
+  }
 });
 
 test("shared qualification refuses a noncanonical profile lock", (t) => {
