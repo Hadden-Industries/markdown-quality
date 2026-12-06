@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import Ajv from "ajv";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -192,6 +192,41 @@ test("read-only report comparison requires identical captured source identities"
   );
 });
 
+test("selected-file comparison carries dependency-driven finding changes", async (t) => {
+  const selected = "# Guide\n\n[Usage](usage.md#usage).\n";
+  const root = consumer(t, { "guide.md": selected, "usage.md": "# Usage\n" });
+  const request = { root, files: ["guide.md"] };
+  const incumbent = await runQuality(request);
+  writeFileSync(join(root, "usage.md"), "# Overview\n");
+  const candidate = await runQuality(request);
+  assert.equal(incumbent.exitCode, 0);
+  assert.equal(candidate.exitCode, 1);
+  assert.deepEqual(candidate.selection.readDependencies, ["usage.md"]);
+  const inputs = [
+    {
+      path: "guide.md",
+      bytes: Buffer.byteLength(selected),
+      sha256: createHash("sha256").update(selected).digest("hex"),
+    },
+  ];
+  const result = compareCheckReports({
+    incumbent,
+    candidate,
+    incumbentSchema: currentSchema,
+    candidateSchema: currentSchema,
+    incumbentInputs: inputs,
+    candidateInputs: inputs,
+  });
+  assert.equal(
+    result.incumbent.inputManifestSha256,
+    result.candidate.inputManifestSha256,
+  );
+  assert.deepEqual(
+    result.added.map((d) => d.rule),
+    ["quality/unresolved-local-fragment"],
+  );
+});
+
 test("comparison preserves policy and distinguishes rewording from changed findings", () => {
   const original = createResult("check", true);
   Object.assign(original, { outcome: "findings", exitCode: 1 });
@@ -328,10 +363,11 @@ test("comparison preserves policy and distinguishes rewording from changed findi
   );
 });
 
-test("schema-5 complete check reports compare with current provenance identities", async (t) => {
+test("schema-6 complete check reports preserve the comparison contract", async (t) => {
   const root = consumer(t, { "a.md": "Alpha.\n" });
   const incumbent = await executeQualityRequest({ mode: "check", root });
-  assert.equal(incumbent.schemaVersion, 5);
+  assert.equal(incumbent.schemaVersion, 6);
+  assert.equal(incumbent.engine.backend, "wasm");
   assert.equal(incumbent.operationStatus, "completed");
   assert.equal(incumbent.qualityBasis, "input");
   const candidate = structuredClone(incumbent);
@@ -362,7 +398,7 @@ test("schema-5 complete check reports compare with current provenance identities
     candidateInputs: inputs,
   });
   assert.equal(comparison.schemaVersion, 3);
-  assert.equal(comparison.incumbent.reportSchemaVersion, 5);
+  assert.equal(comparison.incumbent.reportSchemaVersion, 6);
   assert.equal(
     comparison.incumbent.configurationBytesSha256,
     incumbent.configurationBytesSha256,
@@ -387,7 +423,7 @@ test("schema-5 complete check reports compare with current provenance identities
   const validate = new Ajv({ strict: true }).compile(comparisonSchema);
   assert.ok(validate(comparison), JSON.stringify(validate.errors));
   const repair = await runQuality({ mode: "format", root });
-  assert.equal(repair.schemaVersion, 5);
+  assert.equal(repair.schemaVersion, 6);
   assert.equal(repair.operation, "format");
   assert.throws(
     () =>
@@ -401,4 +437,30 @@ test("schema-5 complete check reports compare with current provenance identities
       }),
     /complete read-only/u,
   );
+});
+
+test("comparison keeps the version-1, version-2 and version-3 complete-check readers", () => {
+  const inputs = [{ path: "a.md", bytes: 7, sha256: "a".repeat(64) }];
+  for (const version of [1, 2, 3]) {
+    const historical = createResult("check", true);
+    historical.schemaVersion = version;
+    historical.selection.files = ["a.md"];
+    historical.unchanged = ["a.md"];
+    historical.outcome = "clean";
+    historical.exitCode = 0;
+    const sourceSchema = structuredClone(schema);
+    sourceSchema.properties.schemaVersion = { const: version };
+    const report = compareCheckReports({
+      incumbent: historical,
+      candidate: structuredClone(historical),
+      incumbentSchema: sourceSchema,
+      candidateSchema: sourceSchema,
+      incumbentInputs: inputs,
+      candidateInputs: inputs,
+    });
+    assert.equal(report.schemaVersion, 3);
+    assert.equal(report.incumbent.reportSchemaVersion, version);
+    assert.deepEqual(report.added, []);
+    assert.deepEqual(report.resolved, []);
+  }
 });

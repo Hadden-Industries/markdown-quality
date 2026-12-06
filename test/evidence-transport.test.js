@@ -41,7 +41,7 @@ test("a real SDK child failure retains classification for confirmed-absence reco
   const fixture = join(directory, "sdk-fixture.mjs");
   writeFileSync(
     fixture,
-    'console.log(JSON.stringify({sdkError:{code:"ETIMEDOUT",httpStatus:503}}));process.exit(1);',
+    'console.log(JSON.stringify({ok:false,error:{code:"ETIMEDOUT",httpStatus:503}}));process.exit(1);',
   );
   const names = [];
   const sha256 = "sha256:" + "a".repeat(64);
@@ -54,14 +54,79 @@ test("a real SDK child failure retains classification for confirmed-absence reco
     upload: async (name) => {
       names.push(name);
       if (names.length === 1)
-        return invokeArtifactSdk([], 30000, (_executable, _args, options) =>
-          native(process.execPath, [fixture], options),
+        return invokeArtifactSdk(
+          ["sdk-upload", name],
+          30000,
+          (_executable, _args, options) =>
+            native(process.execPath, [fixture], options),
         );
       return { id: 7, digest: sha256, size: 8 };
     },
   });
   assert.deepEqual(names, ["proof.json", "proof-recovery-2.json"]);
   assert.equal(result.id, 7);
+});
+
+test("SDK process tails and extra fields never cross the artifact boundary", (t) => {
+  const directory = consumer(t);
+  const fixture = join(directory, "sdk-tails-fixture.mjs");
+  const opaque = "private-fixture-url-sentinel";
+  const invoke = (program) => {
+    writeFileSync(fixture, program);
+    return invokeArtifactSdk(
+      ["sdk-upload", "proof.json"],
+      30000,
+      (_node, _args, options) => native(process.execPath, [fixture], options),
+    );
+  };
+  assert.throws(
+    () =>
+      invoke(
+        `console.log(${JSON.stringify(opaque)});console.error(${JSON.stringify(opaque)});process.exit(1)`,
+      ),
+    (error) =>
+      !JSON.stringify(error).includes(opaque) &&
+      !String(error.stack).includes(opaque) &&
+      !Object.hasOwn(error, "stdout") &&
+      !Object.hasOwn(error, "stderr") &&
+      !Object.hasOwn(error, "cause"),
+  );
+  assert.throws(
+    () =>
+      invoke(
+        `console.error(${JSON.stringify(opaque)});console.log(JSON.stringify({ok:false,error:{code:"ETIMEDOUT",httpStatus:503}}));process.exit(1)`,
+      ),
+    (error) =>
+      error.code === "ETIMEDOUT" &&
+      error.httpStatus === 503 &&
+      !String(error.stack).includes(opaque),
+  );
+  const result = {
+    id: 8,
+    name: "proof.json",
+    digest: "sha256:" + "c".repeat(64),
+    size: 23,
+  };
+  assert.throws(
+    () =>
+      invoke(
+        "console.log(JSON.stringify(" +
+          JSON.stringify({
+            ok: true,
+            result: { ...result, url: opaque },
+          }) +
+          "))",
+      ),
+    (error) => !String(error.stack).includes(opaque),
+  );
+  assert.deepEqual(
+    invoke(
+      "console.log(JSON.stringify(" +
+        JSON.stringify({ ok: true, result }) +
+        "))",
+    ),
+    result,
+  );
 });
 
 test("the pinned official SDK recognizes and extracts the public bundle format", async (t) => {
@@ -704,18 +769,20 @@ test("partial reruns authenticate original executions despite mutable attempt an
 });
 test("skipped mandatory work and incomplete audit data remain blocking", () => {
   const needs = Object.fromEntries(
-    [
-      "dependencies",
-      "native",
-      "policy",
-      "product",
-      "codeql",
-      "distribution",
-    ].map((name) => [name, { result: "success" }]),
+    ["dependencies", "policy", "product", "codeql", "distribution"].map(
+      (name) => [name, { result: "success" }],
+    ),
   );
-  requireResults(needs);
-  needs.native.result = "skipped";
-  assert.throws(() => requireResults(needs));
+  requireResults(needs, "4.0.0");
+  assert.throws(
+    () => requireResults(needs, "3.0.4"),
+    /requires the core-only package/u,
+  );
+  needs.distribution.result = "skipped";
+  assert.throws(
+    () => requireResults(needs, "4.0.0"),
+    /predecessor outcome: distribution/u,
+  );
   assert.throws(() =>
     requireCleanAudit({
       auditReportVersion: 2,

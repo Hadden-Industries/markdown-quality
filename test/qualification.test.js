@@ -12,24 +12,45 @@ import {
 } from "../src/quality.js";
 import { consumer } from "./helpers.js";
 import { packageQualificationEvidence } from "../src/qualification-evidence.js";
+import { snapperEngineIdentity } from "../src/snapper-tool.js";
+import { digest, metadata } from "../src/contracts.js";
 
 import {
   git,
   python,
   pythonVersion as version,
   freezeFixture,
+  coreQualificationFixture,
 } from "./qualification-host.js";
 const freeze = (root) => freezeFixture(root, "fixture");
 
+function fixtureProducer(root, { trustedProducer }) {
+  return {
+    ...trustedProducer,
+    package: { name: metadata.name, version: trustedProducer.packageVersion },
+    source: JSON.parse(
+      readFileSync(
+        join(
+          root,
+          "fixture-toolchain/node_modules/packed-core/assets/source-identity.json",
+        ),
+      ),
+    ),
+  };
+}
+
 test("bundled Windows/Linux observer runs real full trusted staging and detects blockers", (t) => {
   const trustedRoot = consumer(t, {
+    ".gitignore": "node_modules/\n",
     ".node-version": process.versions.node,
     ".python-version": version,
   });
+  const capability = coreQualificationFixture(trustedRoot);
   writeFileSync(
     join(trustedRoot, ".markdown-quality-execution.json"),
     JSON.stringify({
-      schemaVersion: 2,
+      schemaVersion: 3,
+      ...capability,
       requiredConsecutiveSamples: 2,
       executionTimeoutMs: 30000,
       sampleTimeoutMs: 60000,
@@ -58,13 +79,15 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
   });
   const scratch = consumer(t);
   const request = {
+    schemaVersion: 3,
+    engine: snapperEngineIdentity,
     candidateRoot,
     trustedRoot,
     candidateCommitId,
     trustedCommitId,
     gitExecutablePath: git,
     profile,
-    producer: { sourceCommitId: "a".repeat(40) },
+    producer: fixtureProducer(trustedRoot, capability),
   };
   for (const [name, mutation] of [
     ["passing", false],
@@ -116,11 +139,15 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
     assert.equal(
       report.passed,
       !mutation,
-      execution.stderr + JSON.stringify(report),
+      execution.stderr +
+        readFileSync(join(output, "sample-1", "stderr.txt"), "utf8") +
+        (report.failure ?? ""),
     );
     if (!mutation) {
       assert.equal(execution.status, 0);
-      assert.equal(report.schemaVersion, 2);
+      assert.equal(report.schemaVersion, 3);
+      assert.deepEqual(report.engine, snapperEngineIdentity);
+      assert.deepEqual(report.producer, request.producer);
       assert.equal(report.samples.length, 2);
       assert.equal(
         report.maxObservedCheckDurationMs,
@@ -133,7 +160,10 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
         assert.equal(sample.activeDescendants, 0);
         assert.ok(sample.peakObservedMemoryBytes > 0);
         assert.deepEqual(receipt.result.selection.files, ["README.md"]);
-        assert.equal(receipt.schemaVersion, 2);
+        assert.equal(receipt.schemaVersion, 3);
+        assert.deepEqual(receipt.engine, snapperEngineIdentity);
+        assert.deepEqual(receipt.result.engine, snapperEngineIdentity);
+        assert.deepEqual(receipt.producer, request.producer);
         assert.equal(receipt.candidate.commitId, candidateCommitId);
         assert.equal(receipt.trusted.commitId, trustedCommitId);
         assert.equal(receipt.result.operationStatus, "completed");
@@ -165,6 +195,166 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
         packaged.samples[0].manifestPath,
         packaged.samples[1].manifestPath,
       );
+      assert.equal(packaged.producerBinding, "trusted-profile");
+
+      // The window and sample copies corroborate a different producer using
+      // the same formatter. The independent profile still selects the original.
+      const alternative = join(scratch, "alternative-producer");
+      mkdirSync(alternative);
+      const switched = {
+        ...request.producer,
+        sourceCommitId: "f".repeat(40),
+        coreArchiveSha256: "f".repeat(64),
+        source: { ...request.producer.source, head: "f".repeat(40) },
+      };
+      const modifiedRequest = join(alternative, "request.json");
+      writeFileSync(
+        modifiedRequest,
+        JSON.stringify({ ...request, producer: switched }),
+      );
+      const switchedWindow = { ...structuredClone(report), producer: switched };
+      for (const sample of switchedWindow.samples) {
+        const receipt = JSON.parse(
+          readFileSync(join(output, sample.receiptPath)),
+        );
+        const bytes = Buffer.from(
+          JSON.stringify({ ...receipt, producer: switched }),
+        );
+        mkdirSync(join(alternative, `sample-${sample.index}`));
+        writeFileSync(join(alternative, sample.receiptPath), bytes);
+        sample.receiptSha256 = digest(bytes);
+      }
+      writeFileSync(
+        join(alternative, "window.json"),
+        JSON.stringify(switchedWindow),
+      );
+      assert.throws(
+        () =>
+          packageQualificationEvidence({
+            evidenceRoot: alternative,
+            outputRoot: join(scratch, "forged"),
+          }),
+        { code: "EVIDENCE_CHANGED" },
+      );
+      const attempt = spawnSync(
+        python,
+        [
+          "-I",
+          "-B",
+          "assets/qualification/observe.py",
+          process.execPath,
+          "src/qualification-runner.js",
+          modifiedRequest,
+          alternative,
+        ],
+        { timeout: 10000, encoding: "utf8", windowsHide: true },
+      );
+      assert.equal(attempt.status, 1);
+      assert.match(attempt.stderr, /Observation producer identity differs/u);
+      const runner = spawnSync(
+        process.execPath,
+        [
+          "src/qualification-runner.js",
+          modifiedRequest,
+          join(alternative, "data"),
+          join(alternative, "receipt.json"),
+        ],
+        { timeout: 10000, encoding: "utf8", windowsHide: true },
+      );
+      assert.equal(runner.status, 1);
+      assert.match(runner.stderr, /PRODUCER_IDENTITY/u);
+
+      // The exact same HEAD and installed tuple cannot turn a dirty capture into
+      // a passing qualification. An explicitly failed window retains its logs.
+      const dirty = {
+        ...request.producer,
+        source: { ...request.producer.source, clean: false },
+      };
+      const dirtyRequest = { ...request, producer: dirty };
+      writeFileSync(modifiedRequest, JSON.stringify(dirtyRequest));
+      const dirtyWindow = { ...structuredClone(report), producer: dirty };
+      for (const sample of dirtyWindow.samples) {
+        const receipt = JSON.parse(
+          readFileSync(join(output, sample.receiptPath)),
+        );
+        const bytes = Buffer.from(
+          JSON.stringify({ ...receipt, producer: dirty }),
+        );
+        writeFileSync(join(alternative, sample.receiptPath), bytes);
+        sample.receiptSha256 = digest(bytes);
+      }
+      writeFileSync(
+        join(alternative, "window.json"),
+        JSON.stringify(dirtyWindow),
+      );
+      assert.throws(
+        () =>
+          packageQualificationEvidence({
+            evidenceRoot: alternative,
+            outputRoot: join(scratch, "dirty-passed"),
+          }),
+        { code: "EVIDENCE_CHANGED", message: /producer evidence formats/u },
+      );
+      const dirtyRunner = spawnSync(
+        process.execPath,
+        [
+          "src/qualification-runner.js",
+          modifiedRequest,
+          join(alternative, "data"),
+          join(alternative, "receipt.json"),
+        ],
+        { timeout: 10000, encoding: "utf8", windowsHide: true },
+      );
+      assert.equal(dirtyRunner.status, 1);
+      assert.match(dirtyRunner.stderr, /PRODUCER_IDENTITY/u);
+      const dirtyObserver = spawnSync(
+        python,
+        [
+          "-I",
+          "-B",
+          "assets/qualification/observe.py",
+          process.execPath,
+          "src/qualification-runner.js",
+          modifiedRequest,
+          alternative,
+        ],
+        { timeout: 10000, encoding: "utf8", windowsHide: true },
+      );
+      assert.equal(dirtyObserver.status, 1);
+      assert.match(
+        dirtyObserver.stderr,
+        /Observation producer identity differs/u,
+      );
+      writeFileSync(
+        join(alternative, "window.json"),
+        JSON.stringify({ ...dirtyWindow, passed: false }),
+      );
+      const dirtyOutput = join(scratch, "dirty-diagnostics");
+      const dirtyDiagnostic = packageQualificationEvidence({
+        evidenceRoot: alternative,
+        outputRoot: dirtyOutput,
+      });
+      assert.equal(dirtyDiagnostic.passed, false);
+      assert.equal(dirtyDiagnostic.producerBinding, "unbound");
+
+      for (const [label, schemaVersion] of [
+        ["omitted", undefined],
+        ["null", null],
+      ]) {
+        writeFileSync(
+          modifiedRequest,
+          JSON.stringify({ ...request, schemaVersion }),
+        );
+        writeFileSync(join(alternative, "window.json"), JSON.stringify(report));
+        assert.throws(
+          () =>
+            packageQualificationEvidence({
+              evidenceRoot: alternative,
+              outputRoot: join(scratch, `request-version-${label}`),
+            }),
+          { code: "EVIDENCE_CHANGED", message: /producer evidence formats/u },
+        );
+      }
     } else {
       assert.notEqual(execution.status, 0);
       assert.match(
@@ -187,10 +377,40 @@ test("public qualifier rejects overlapping trusted/candidate/output roots before
   );
 });
 
-test("Linux observer retains failed qualification while waiting for descendant cleanup", () => {
+function cleanupObservationRequest(t, cleanupTimeoutMs) {
+  const root = consumer(t);
+  const capability = coreQualificationFixture(root);
+  const engine = snapperEngineIdentity;
+  return {
+    schemaVersion: 3,
+    engine,
+    producer: fixtureProducer(root, capability),
+    profile: {
+      schemaVersion: 3,
+      engine,
+      trustedProducer: capability.trustedProducer,
+      requiredConsecutiveSamples: 1,
+      sampleTimeoutMs: 15000,
+      maxObservedMemoryBytes: 536870912,
+      maxNodeOldGenerationMiB: 256,
+      maxOutputBytes: 8388608,
+      executionTimeoutMs: 10000,
+      cleanupTimeoutMs,
+      resourceLimitMode: "configured",
+      profileSha256: "a".repeat(64),
+    },
+  };
+}
+
+test("simulated process-group observation retains failed qualification while waiting for descendant cleanup", (t) => {
   const result = spawnSync(
     python,
-    ["-I", "-B", "test/qualification-observer.py"],
+    [
+      "-I",
+      "-B",
+      "test/qualification-observer.py",
+      JSON.stringify(cleanupObservationRequest(t, 5000)),
+    ],
     { timeout: 30000, encoding: "utf8", windowsHide: true },
   );
   assert.equal(result.status, 0, result.stdout + result.stderr);
@@ -203,19 +423,7 @@ test("observer refuses delayed descendants and retains attributable cleanup fail
   const requestPath = join(output, "request.json");
   writeFileSync(
     requestPath,
-    JSON.stringify({
-      profile: {
-        requiredConsecutiveSamples: 1,
-        sampleTimeoutMs: 15000,
-        maxObservedMemoryBytes: 536870912,
-        maxNodeOldGenerationMiB: 256,
-        maxOutputBytes: 8388608,
-        executionTimeoutMs: 10000,
-        cleanupTimeoutMs: null,
-        resourceLimitMode: "configured",
-        profileSha256: "a".repeat(64),
-      },
-    }),
+    JSON.stringify(cleanupObservationRequest(t, null)),
   );
   const script = join(scratch, "delayed.mjs");
   // Windows libuv normally kills its non-detached children with the parent;
@@ -238,6 +446,8 @@ test("observer refuses delayed descendants and retains attributable cleanup fail
     { timeout: 30000, encoding: "utf8", windowsHide: true },
   );
   const report = JSON.parse(readFileSync(join(output, "window.json"), "utf8"));
+  assert.equal(report.schemaVersion, 3);
+  assert.deepEqual(report.engine, snapperEngineIdentity);
   assert.notEqual(execution.status, 0);
   assert.equal(report.passed, false);
   assert.match(

@@ -1,12 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Repository-specific coverage reconciliation after native CycloneDX validation. */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { releaseContract } from "./release-coordinates.js";
+import { nativeReleasePackages } from "./release-identity.js";
 
-/** Reconcile every native core component against exact shipped package metadata. */
-export function bindCoreSbom(bom, { archive, inventory }) {
+/** Reconcile the core's JavaScript or hybrid inventory against its recorded bytes. */
+export function bindCoreSbom(bom, { archive, inventory, wasm }) {
+  if (wasm) return bindWasmCoreSbom(bom, archive, inventory, wasm);
+  return bindJavaScriptCoreSbom(bom, archive, inventory);
+}
+
+function bindJavaScriptCoreSbom(bom, archive, inventory) {
   const rootFile = archive.files.find(({ path }) => path === "package.json");
   assert.ok(rootFile);
   const expected = [
@@ -113,6 +121,302 @@ export function bindCoreSbom(bom, { archive, inventory }) {
   return bom;
 }
 
+function bindWasmCoreSbom(
+  bom,
+  archive,
+  inventory,
+  { manifest, embedded, components, build, auditOriginal },
+) {
+  assert.deepEqual(
+    embedded,
+    verifiedWasmAuditGraph(auditOriginal, build.files.rustAudit),
+    "Parsed Rust graph differs from the authenticated extractor original",
+  );
+  reconcileEmbeddedRustSbom(bom, embedded);
+  const expectedGraph = components.map(
+    ({ name, version, source, kind, root }) => {
+      assert.ok(
+        source === "snapper" ||
+          source === "registry+https://github.com/rust-lang/crates.io-index",
+      );
+      return JSON.stringify([
+        name,
+        version,
+        source === "snapper" ? "local" : "crates.io",
+        kind,
+        root === true,
+      ]);
+    },
+  );
+  const extractedGraph = embedded.packages.map(
+    ({ name, version, source, kind, root }) =>
+      JSON.stringify([name, version, source, kind ?? "runtime", root === true]),
+  );
+  assert.deepEqual(
+    extractedGraph.sort(),
+    expectedGraph.sort(),
+    "Embedded source, version and role coverage differs from the verified Cargo target graph",
+  );
+  const modulePath = "assets/wasm/snapper_bg.wasm";
+  const archiveFile = (name) => {
+    const matches = archive.files.filter(({ path }) => path === name);
+    assert.equal(
+      matches.length,
+      1,
+      `Missing or duplicate packaged file: ${name}`,
+    );
+    return matches[0];
+  };
+  const { wasm, glue, build: toolchain } = manifest.engine;
+  assert.equal(build.sbomChainPassed, true);
+  assert.equal(build.sourceCommit, manifest.source.commit);
+  for (const [path, asset, source] of [
+    [modulePath, wasm, build.files.module],
+    ["assets/wasm/snapper.js", glue, build.files.glue],
+  ]) {
+    const file = archiveFile(path);
+    assert.deepEqual(source, asset);
+    assert.deepEqual({ bytes: file.size, sha256: file.sha256 }, asset);
+  }
+  const notice = archiveFile("NOTICE");
+  assert.ok(notice.size > 0);
+  assert.match(notice.sha256, /^[a-f0-9]{64}$/u);
+
+  const rust = [];
+  const js = [];
+  let module;
+  let formatter;
+  const rights = new Map(
+    components.map((item) => [`${item.name}@${item.version}`, item]),
+  );
+  assert.equal(rights.size, components.length, "Duplicate Rust rights record");
+  for (const component of bom.components) {
+    if (component.purl?.startsWith("pkg:cargo/")) {
+      const locations = component.properties
+        ?.filter(({ name }) => /^syft:location:\d+:path$/u.test(name))
+        .map(({ value }) => value);
+      assert.deepEqual(locations, [`/${modulePath}`]);
+      const record = rights.get(`${component.name}@${component.version}`);
+      assert.ok(record?.kind === "runtime" && record.licenseExpression);
+      component.licenses = [{ expression: record.licenseExpression }];
+      if (record.root) {
+        assert.equal(formatter, undefined, "Duplicate Snapper runtime root");
+        assert.equal(record.name, "snapper-fmt");
+        assert.equal(record.version, manifest.snapperVersion);
+        assert.equal(record.source, "snapper");
+        formatter = component["bom-ref"];
+        assert.ok(formatter);
+        component.externalReferences = [
+          {
+            type: "vcs",
+            url: `${manifest.source.repository}/tree/${manifest.source.commit}`,
+          },
+        ];
+      } else {
+        assert.equal(
+          record.source,
+          "registry+https://github.com/rust-lang/crates.io-index",
+        );
+        assert.match(record.archiveSha256, /^[a-f0-9]{64}$/u);
+        const name = encodeURIComponent(record.name);
+        const version = encodeURIComponent(record.version);
+        component.externalReferences = [
+          {
+            type: "distribution",
+            url: `https://static.crates.io/crates/${name}/${name}-${version}.crate`,
+            hashes: [{ alg: "SHA-256", content: record.archiveSha256 }],
+          },
+        ];
+      }
+      rust.push(component);
+    } else if (
+      component.type === "file" &&
+      component.name.replaceAll("\\", "/").endsWith(`/${modulePath}`)
+    ) {
+      assert.equal(module, undefined, "Duplicate WASM module");
+      assert.ok(
+        component.hashes?.some(
+          ({ alg, content }) => alg === "SHA-256" && content === wasm.sha256,
+        ),
+      );
+      component.name = `package/${modulePath}`;
+      module = component;
+    } else js.push(component);
+  }
+  assert.ok(module, "Missing compiled WASM module");
+  assert.ok(formatter, "Missing Snapper runtime root");
+  bindJavaScriptCoreSbom({ ...bom, components: js }, archive, inventory);
+  bom.components = [...js, module, ...rust];
+
+  const runtimeLicenses = build.originals.filter(({ role }) =>
+    role.startsWith("rustLicense:"),
+  );
+  assert.deepEqual(runtimeLicenses.map(({ role }) => role).sort(), [
+    "rustLicense:LICENSE-APACHE",
+    "rustLicense:LICENSE-MIT",
+    "rustLicense:Unicode-3.0.txt",
+  ]);
+  for (const { sha256 } of runtimeLicenses)
+    assert.match(sha256, /^[a-f0-9]{64}$/u);
+  const copyright = build.noticeOriginals["COPYRIGHT-library.html"].sha256;
+  assert.match(copyright, /^[a-f0-9]{64}$/u);
+  const runtimeRef = `core:wasm-rust-standard-library@${toolchain.rustVersion}`;
+  bom.components.push({
+    "bom-ref": runtimeRef,
+    type: "library",
+    name: "Rust standard library",
+    version: toolchain.rustVersion,
+    externalReferences: runtimeLicenses.map(({ url, sha256 }) => ({
+      type: "license",
+      url,
+      hashes: [{ alg: "SHA-256", content: sha256 }],
+    })),
+    properties: [
+      { name: "markdown-quality:archival-copyright-sha256", value: copyright },
+    ],
+  });
+  const root = bom.metadata.component;
+  root.properties = [
+    {
+      name: "markdown-quality:coverage",
+      value:
+        "Packaged npm components and embedded Rust runtime crate inventory",
+    },
+    {
+      name: "markdown-quality:rust-dependency-graph",
+      value:
+        "Authenticated Rust extractor adjacency from the packaged .dep-v0 section",
+    },
+    { name: "markdown-quality:wasm-sha256", value: wasm.sha256 },
+    { name: "markdown-quality:glue-sha256", value: glue.sha256 },
+    { name: "markdown-quality:notice-sha256", value: notice.sha256 },
+  ];
+  reconcileWasmRuntimeEdges(bom, embedded, { enrich: true });
+  const dependencies = (bom.dependencies ??= []);
+  const rootRef = root["bom-ref"];
+  let rootDependencies = dependencies.find(({ ref }) => ref === rootRef);
+  if (!rootDependencies)
+    dependencies.push((rootDependencies = { ref: rootRef, dependsOn: [] }));
+  rootDependencies.dependsOn = [
+    ...new Set([...(rootDependencies.dependsOn ?? []), formatter, runtimeRef]),
+  ];
+  return bom;
+}
+
+/** Rust adjacency belongs to the exact extractor bytes retained by the producer. */
+export function verifiedWasmAuditGraph(bytes, record) {
+  assert.ok(Buffer.isBuffer(bytes));
+  assert.deepEqual(
+    {
+      bytes: bytes.length,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+    },
+    record,
+  );
+  return JSON.parse(bytes);
+}
+
+/** Enrich membership-only Syft output or verify every shipped Rust relationship. */
+export function reconcileWasmRuntimeEdges(
+  bom,
+  embedded,
+  { enrich = false } = {},
+) {
+  assert.equal(embedded.format, 1);
+  reconcileEmbeddedRustSbom(bom, embedded);
+  const packages = embedded.packages;
+  const key = ({ name, version }) => JSON.stringify([name, version]);
+  const references = new Map(
+    bom.components
+      .filter(({ purl }) => purl?.startsWith("pkg:cargo/"))
+      .map((component) => [key(component), component["bom-ref"]]),
+  );
+  const runtime = new Set(references.values());
+  assert.equal(
+    runtime.size,
+    references.size,
+    "Duplicate WASM runtime crate reference",
+  );
+  assert.ok([...runtime].every((ref) => typeof ref === "string" && ref.length));
+  assert.equal(
+    new Set(bom.components.map((component) => component["bom-ref"])).size,
+    bom.components.length,
+  );
+  const roots = [];
+  const expected = new Map();
+  for (const [index, crate] of packages.entries()) {
+    const kind = crate.kind ?? "runtime";
+    assert.ok(["runtime", "build"].includes(kind));
+    const edges = crate.dependencies ?? [];
+    assert.ok(
+      Array.isArray(edges) &&
+        new Set(edges).size === edges.length &&
+        edges.every(
+          (edge) =>
+            Number.isSafeInteger(edge) &&
+            edge >= 0 &&
+            edge < packages.length &&
+            edge !== index,
+        ),
+      "Invalid embedded Rust dependency index",
+    );
+    if (crate.root === true) {
+      assert.equal(kind, "runtime");
+      roots.push(references.get(key(crate)));
+    }
+    if (kind === "build") continue;
+    const ref = references.get(key(crate));
+    assert.ok(runtime.has(ref) && !expected.has(ref));
+    const dependencies = edges
+      .filter((edge) => packages[edge].kind !== "build")
+      .map((edge) => references.get(key(packages[edge])));
+    assert.ok(dependencies.every((dependency) => runtime.has(dependency)));
+    expected.set(ref, dependencies.sort());
+  }
+  assert.equal(roots.length, 1, "Expected one shipped Rust graph root");
+  const reached = new Set();
+  const queue = [...roots];
+  while (queue.length) {
+    const ref = queue.pop();
+    if (reached.has(ref)) continue;
+    reached.add(ref);
+    queue.push(...expected.get(ref));
+  }
+  assert.equal(
+    reached.size,
+    runtime.size,
+    "Embedded Rust dependency graph omits paths to shipped crates",
+  );
+  const dependencies = bom.dependencies ?? [];
+  const observed = new Map(
+    dependencies
+      .filter(({ ref }) => runtime.has(ref))
+      .map((row) => [row.ref, row]),
+  );
+  assert.equal(
+    observed.size,
+    dependencies.filter(({ ref }) => runtime.has(ref)).length,
+    "Duplicate Rust dependency relationship source",
+  );
+  for (const [ref, dependsOn] of expected) {
+    const observedRow = observed.get(ref);
+    const supplied = observedRow?.dependsOn ?? [];
+    assert.ok(Array.isArray(supplied));
+    if (!enrich || supplied.length)
+      assert.deepEqual(
+        [...supplied].sort(),
+        dependsOn,
+        "WASM runtime dependency relationships differ from the extracted graph",
+      );
+    if (enrich) {
+      if (observedRow) observedRow.dependsOn = dependsOn;
+      else dependencies.push({ ref, dependsOn });
+    } else assert.ok(observedRow, "Missing runtime dependency node");
+  }
+  if (enrich) bom.dependencies = dependencies;
+  return bom;
+}
+
 /** Native hierarchical composition must conserve components, rights and graph edges. */
 export function reconcileMergedSbom(merged, inputs) {
   assert.equal(merged.components.length, inputs.length);
@@ -196,6 +500,13 @@ export function reconcileMergedSbom(merged, inputs) {
 /** An observed recipient BOM must contain the actual core and installed native archive. */
 export function verifyRecipientSbom(bom, release, platform) {
   assert.equal(bom.bomFormat, "CycloneDX");
+  if (releaseContract(release.version).kind === "core-only") {
+    const companions = Object.values(nativeReleasePackages);
+    assert.ok(
+      !bom.components.some(({ name }) => companions.includes(name)),
+      "A core-only recipient installed a historical companion package",
+    );
+  }
   for (const archive of release.archives.filter(
     ({ name }) => name === "core" || name === platform,
   )) {
@@ -242,7 +553,7 @@ export function bindRecipientSbom(bom, release, platform, archives) {
 }
 
 /** Require every embedded runtime crate; build-only dependencies are not distribution claims. */
-export function reconcileNativeSbom(bom, embedded) {
+export function reconcileEmbeddedRustSbom(bom, embedded) {
   assert.ok(Array.isArray(bom.components));
   assert.ok(Array.isArray(embedded.packages));
   const expected = embedded.packages
@@ -257,7 +568,7 @@ export function reconcileNativeSbom(bom, embedded) {
   assert.deepEqual(
     actual,
     expected,
-    "Native runtime component coverage differs from the embedded build inventory",
+    "Embedded runtime component coverage differs from the build inventory",
   );
   return bom;
 }
@@ -267,7 +578,7 @@ export function bindNativeSbom(
   bom,
   { archive, native, embedded, inventory, build },
 ) {
-  reconcileNativeSbom(bom, embedded);
+  reconcileEmbeddedRustSbom(bom, embedded);
   const platform = native.platforms[archive.name];
   assert.equal(inventory.binarySha256, platform.sha256);
   assert.equal(build.binarySha256, platform.sha256);

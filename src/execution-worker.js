@@ -39,6 +39,7 @@ if (
   throw new Error("Bounded transport cannot write checkout documents.");
 const admitted = {
   ...options,
+  allowHardLinkedDocumentReads: internal.allowHardLinkedDocumentReads,
   ...(internal.invocation.resourceLimitMode === undefined
     ? {}
     : { resourceLimitMode: internal.invocation.resourceLimitMode }),

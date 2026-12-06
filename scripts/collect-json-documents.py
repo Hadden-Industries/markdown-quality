@@ -46,15 +46,32 @@ def identity(path, body):
     }
 
 
-def release_inventory():
-    path = "dist/json-qualification/release-manifest.json"
+def source_family():
+    package = json.loads(read_owned("package.json"))
+    manifest = json.loads(read_owned("assets/tool-manifest.json"))
+    major = int(package["version"].split(".", 1)[0])
+    if major == 4:
+        if manifest["schemaVersion"] != 3 or manifest["engine"]["backend"] != "wasm" or "platforms" in manifest:
+            raise ValueError("Core-only tool manifest differs from the source release family")
+        return package, 2, []
+    if major < 4 and list(manifest["platforms"]) == ["win32-x64", "linux-x64"]:
+        return package, 1, list(manifest["platforms"].items())
+    raise ValueError("Unsupported source release family")
+
+
+def release_directory(schema):
+    return "dist/json-qualification-v4" if schema == 2 else "dist/json-qualification"
+
+
+def release_inventory(package, schema, platforms):
+    path = release_directory(schema) + "/release-manifest.json"
     if not (ROOT / path).exists():
         return None
     release = json.loads(read_owned(path))
-    manifest = json.loads(read_owned("assets/tool-manifest.json"))
-    if {item["name"] for item in release["archives"]} != set(manifest["platforms"]) | {
-        "core"
-    } or len(release["archives"]) != 3:
+    members = [(name, spec["package"]) for name, spec in platforms] + [("core", package["name"])]
+    observed = [(item["name"], item["package"], item["version"]) for item in release["archives"]]
+    required = [(name, name_on_npm, package["version"]) for name, name_on_npm in members]
+    if release["version"] != package["version"] or release["schemaVersion"] != schema or observed != required:
         raise ValueError("Incomplete package tuple")
     for item in release["archives"]:
         filename = item["filename"]
@@ -68,20 +85,21 @@ def authority_paths():
     yield "test/fixtures/performance-oracles.json"
     for name in ("owlapi", "webvowl"):
         yield f"test/fixtures/performance-incumbents/{name}.json.gz"
-    manifest = json.loads(read_owned("assets/tool-manifest.json"))
-    for platform in manifest["platforms"]:
+    package, schema, platforms = source_family()
+    for platform, _ in platforms:
         yield f"packages/{platform}/MPL-SOURCE.tar.xz"
-    release = release_inventory()
+    release = release_inventory(package, schema, platforms)
     if release is not None:
-        yield "dist/json-qualification/release-manifest.json"
+        directory = release_directory(schema)
+        yield directory + "/release-manifest.json"
         for item in release["archives"]:
-            yield "dist/json-qualification/" + item["filename"]
+            yield directory + "/" + item["filename"]
 
 
 def admitted_documents():
     archive_owner = load("json_package_archive", "package-archive.py")
     performance_owner = load("json_performance_evidence", "qualify-performance.py")
-    manifest = json.loads(read_owned("assets/tool-manifest.json"))
+    package, schema, platforms = source_family()
     for name in ("owlapi", "webvowl"):
         path = f"test/fixtures/performance-incumbents/{name}.json.gz"
         source = read_owned(path)
@@ -90,7 +108,7 @@ def admitted_documents():
             raise ValueError("Incumbent changed during admission")
         yield path, name + ".json", body, identity(path, source)
         del body, source
-    for platform, spec in manifest["platforms"].items():
+    for platform, spec in platforms:
         path = f"packages/{platform}/MPL-SOURCE.tar.xz"
         source = read_owned(path)
         _, members, _, bodies = archive_owner.read_archive_members(
@@ -121,11 +139,11 @@ def admitted_documents():
                     "Native archive needs an accepted dialect/record contract"
                 )
         del bodies, members
-    release = release_inventory()
+    release = release_inventory(package, schema, platforms)
     if release is None:
         return
     for item in release["archives"]:
-        path = "dist/json-qualification/" + item["filename"]
+        path = release_directory(schema) + "/" + item["filename"]
         source = read_owned(path)
         _, members, inventory, bodies = archive_owner.read_archive_members(
             ROOT / path,

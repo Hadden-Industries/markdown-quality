@@ -11,7 +11,7 @@ A repository can start with the defaults and no configuration file.
 From the repository root, install the exact release version and run a check.
 
 ```sh
-npm install --save-dev --save-exact @hadden-industries/markdown-quality@3.0.4
+npm install --save-dev --save-exact @hadden-industries/markdown-quality@4.0.0
 npm exec -- markdown-quality check --root .
 ```
 
@@ -24,15 +24,18 @@ Run it through [npm exec](https://docs.npmjs.com/cli/v11/commands/npm-exec/), an
 Without `--root`, the root is the nearest Git checkout verified with host Git, else the nearest package root, else the current directory.
 The optional `.markdown-quality.json` is looked up only at that root.
 
-## What changed in 3.0.4
+## What changed in 4.0.0
+
+- Version 4.0.0 cuts the Markdown Quality download by **about 92%**, from roughly 10–11 MB for the 3.0.4 core and platform companion to about 0.8 MB.
+- In the Windows x64 benchmark, the SDK took **73% less time to check** 32 files that needed formatting and **70% less time to preview** their formatting changes.
 
 ESLint and ESLint Markdown install as ordinary npm dependencies.
 A patched Picomatch addresses the denial of service advisory in the glob matcher used for file selection.
 
 If `npm audit` reports KaTeX, the advisory notice explains how Markdown Quality uses the dependency.
-[Read the KaTeX audit notice](docs/katex-advisory.md)
+[Read the KaTeX audit notice](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/katex-advisory.md)
 
-[Upgrade from 3.0.3](docs/migration-guide.md#from-303-to-304) · [Read the 3.0.4 release notes](docs/support-and-release.md#version-304)
+[Upgrade from 3.0.4](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/migration-guide.md#from-304-to-400) · [Read the 4.0.0 release notes](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/support-and-release.md#version-400)
 
 ## Why use it
 
@@ -54,8 +57,8 @@ If `npm audit` reports KaTeX, the advisory notice explains how Markdown Quality 
 ## Runtime support
 
 The CLI and SDK run in Node.js for local development, builds and CI.
-They require filesystem access and platform-native executables; see the [supported runtimes and platforms](docs/support-and-release.md).
-Frontend projects can install the package as a development dependency and run it in their Node.js tooling.
+The package uses filesystem access and a locally verified Snapper WebAssembly module.
+[Supported runtimes and platforms](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/support-and-release.md#supported-runtimes-and-platforms) Frontend projects can install the package as a development dependency and run it in their Node.js tooling.
 
 Browser execution is not supported: conditional exports reject the SDK root in browser builds and environments without the `node` condition.
 The published JSON schemas remain available independently of the SDK.
@@ -155,26 +158,31 @@ Unlimited mode cannot remove Node, V8, operating-system or hosting-provider limi
 
 ## Guides
 
-- The [consumer guide](docs/consumer-guide.md) covers installation, configuration, defaults, links, normalization, resources and the library API.
-- The [migration guide](docs/migration-guide.md) covers upgrades from earlier releases, including CLI, SDK and configuration changes.
-- The [support and release guide](docs/support-and-release.md) describes compatibility and release gates.
-- The [centralized contracts guide](docs/centralized-contracts.md) and [CI trust guide](docs/ci-trust.md) describe logical documents, execution profiles and trusted qualification.
+- The [consumer guide](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/consumer-guide.md) covers installation, configuration, defaults, links, normalization, resources and the library API.
+- The [migration guide](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/migration-guide.md) covers upgrades from earlier releases, including CLI, SDK and configuration changes.
+- The [support and release guide](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/support-and-release.md) describes compatibility and release gates.
+- The [centralized contracts guide](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/centralized-contracts.md) and [CI trust guide](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/ci-trust.md) describe logical documents, execution profiles and trusted qualification.
 - The package is licensed under [AGPL-3.0-only](LICENSE).
   The [third-party notices](THIRD-PARTY-NOTICES.md) cover distributed upstream assets.
-- For development and proposals, read [Contributing](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).
-- Report vulnerabilities through the private channel in the [security policy](SECURITY.md).
+- For development and proposals, read [Contributing](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/CONTRIBUTING.md) and the [Code of Conduct](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/CODE_OF_CONDUCT.md).
+- Report vulnerabilities through the private channel in the [security policy](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/SECURITY.md).
+
+## Corresponding source
+
+The [source and build scripts for 4.0.0](https://github.com/Hadden-Industries/markdown-quality/tree/v4.0.0) and the [release source and build materials](https://github.com/Hadden-Industries/markdown-quality/releases/tag/v4.0.0) correspond to this npm package.
 
 ## Development
 
-Reference builds use the Node reference declared in [node-support.json](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/assets/node-support.json) and an existing stable Python interpreter at least as new as [.python-version](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/.python-version) for asset preparation.
+Reference builds from a source checkout use the Node version in `.node-version`, generated from that checkout's `assets/node-support.json`.
 That policy also owns the exact CI/producer npm and the separate consumer-qualification npm.
-Contributor installs enforce a local npm minimum, as described in [the runtime guide](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/node-runtime-compatibility.md#contributor-and-consumer-npm).
+The [runtime policy for 4.0.0](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/assets/node-support.json) records the release's pins.
+Use an existing stable Python interpreter at least as new as [.python-version](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/.python-version) for asset preparation.
+Contributor installs enforce a local npm minimum, as described in [the runtime guide](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/node-runtime-compatibility.md#contributor-and-consumer-npm).
 Ordinary checks and logical-document operations need no Python interpreter.
 Trusted candidate qualification additionally needs the Python version declared in its accepted execution profile.
 
 ```sh
 npm ci --ignore-scripts
-python scripts/prepare-native.py --archives /path/to/verified/archives
 npm test
 npm run format
 npm run check:markdown
@@ -182,7 +190,8 @@ npm run check:full
 node scripts/pack.js /path/to/output
 ```
 
-The builder accepts the frozen `snapper-windows.zip` and `snapper-linux.tar.xz` archives and verifies archive and executable hashes before copying fixed regular members.
-Product operations never acquire executables.
+Prepare the release formatter with the [controlled WASM producer](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/plans/2026-12-03-snapper-wasm-migration-implementation-plan.md#d2--build-trust-and-distribution-rights).
+Set the process-local `MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY` to the verified producer output before running the pack command.
+Ordinary checks use the shipped module offline.
 This repository dogfoods its current source: `format:markdown` performs guarded formatting and `check:markdown` checks the authored scope with Git inventory reconciliation.
 Published 1.x archives are immutable and keep their previous behavior.

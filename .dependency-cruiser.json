@@ -58,7 +58,7 @@
       "name": "foundations-stay-independent",
       "severity": "error",
       "from": {
-        "path": "^src/(contracts|preset|document-analysis-pool|native-tool|analyzer-limits|resource-controls|operational-boundaries|native-policy|native-protocol|path-containment|stat-fingerprint|regular-file)\\.js$"
+        "path": "^src/(contracts|preset|document-analysis-pool|snapper-tool|snapper-assets|analyzer-limits|resource-controls|operational-boundaries|path-containment|stat-fingerprint|regular-file)\\.js$"
       },
       "to": {
         "path": "^src/(cli|qualify-git-cli|quality|operation|execution|execution-worker|qualification|qualification-runner)\\.js$",
@@ -100,10 +100,10 @@
       "name": "runtime-leaves-stay-independent",
       "severity": "error",
       "from": {
-        "path": "^src/(analyzer-limits|native-policy|native-protocol|path-containment|stat-fingerprint|regular-file)\\.js$"
+        "path": "^src/(analyzer-limits|path-containment|stat-fingerprint|regular-file)\\.js$"
       },
       "to": {
-        "path": "^src/(configuration|contracts|preset|native-tool|native-staging|prose-diagnostics)\\.js$",
+        "path": "^src/(configuration|contracts|preset|snapper-tool|snapper-assets|prose-diagnostics)\\.js$",
         "reachable": true
       }
     }

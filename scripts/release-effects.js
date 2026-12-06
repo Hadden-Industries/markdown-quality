@@ -5,6 +5,127 @@ import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { hash, releaseBytes } from "./release-bytes.js";
 import { releasePackages, repository } from "./release-identity.js";
+import { releaseContract, releaseVersion } from "./release-coordinates.js";
+
+/** Build the four native requests used by the archive writer. */
+export function archiveRequestArgs(stage, version, path) {
+  const operation = {
+    create: "create",
+    upload: "upload",
+    publish: "edit",
+    classify: "edit",
+  }[stage];
+  assert.equal(typeof operation, "string", "Unknown archive request stage");
+  const args = ["release", operation, "v" + version];
+  const repo = ["--repo", repository];
+  if (stage === "create" || stage === "upload") {
+    assert.ok(
+      typeof path === "string" &&
+        !path.startsWith("-") &&
+        !/[\u0000\r\n]/u.test(path),
+      "Invalid archive request path",
+    );
+    const filename = path.split(/[\\/]/u).at(-1);
+    if (stage === "upload") {
+      assert.match(
+        filename,
+        /^[A-Za-z0-9][A-Za-z0-9._-]{0,240}$/u,
+        "Invalid archive asset name",
+      );
+      return [...args, path, ...repo];
+    }
+    assert.equal(filename, "notes.md");
+    return [
+      ...args,
+      ...repo,
+      "--verify-tag",
+      "--draft",
+      "--prerelease",
+      "--latest=false",
+      "--title",
+      "Markdown Quality " + version,
+      "--notes-file",
+      path,
+    ];
+  }
+  if (stage === "publish")
+    return [
+      ...args,
+      ...repo,
+      "--draft=false",
+      "--prerelease",
+      "--latest=false",
+    ];
+  releaseVersion(version, { stable: true });
+  return [...args, ...repo, "--prerelease=false", "--latest"];
+}
+
+function verifyArchiveRequest(context, effect) {
+  const { operation, target } = effect;
+  assert.equal(context.job, "archive");
+  assert.equal(effect.provider, "github");
+  assert.equal(effect.subject, "v" + context.version);
+  assert.ok(
+    ["create", "upload", "edit"].includes(operation),
+    "Unknown native archive request",
+  );
+  assert.equal(effect.step, "archive/" + operation);
+  assert.ok(Array.isArray(target));
+  const stage =
+    operation === "edit"
+      ? target.includes("--draft=false")
+        ? "publish"
+        : "classify"
+      : operation;
+  const path =
+    stage === "create"
+      ? target.at(-1)
+      : stage === "upload"
+        ? target[1]
+        : undefined;
+  assert.deepEqual(
+    target,
+    archiveRequestArgs(stage, context.version, path).slice(2),
+    "Original archive request differs from the native writer command",
+  );
+  if (stage === "create") {
+    assert.equal(effect.prior, null);
+    assert.equal(effect.releaseId, null);
+  } else {
+    assert.equal(effect.prior, "verified-draft");
+    assert.ok(Number.isSafeInteger(effect.releaseId) && effect.releaseId > 0);
+  }
+}
+
+function verifyEffectMembership(context, effect) {
+  if (
+    context.workflow === ".github/workflows/github-release.yml" &&
+    context.version !== undefined &&
+    releaseContract(context.version).kind === "core-only"
+  ) {
+    verifyArchiveRequest(context, effect);
+    return;
+  }
+  if (effect.provider !== "npm") return;
+  const { version, retiredVersion } = context;
+  if (retiredVersion !== undefined) {
+    assert.equal(context.workflow, ".github/workflows/promote-release.yml");
+    assert.equal(context.job, "npm");
+    assert.equal(releaseContract(version).kind, "core-only");
+    assert.equal(releaseContract(retiredVersion).kind, "native");
+    assert.equal(effect.operation, "delete-label");
+    assert.equal(effect.prior, retiredVersion);
+    assert.equal(effect.target, null);
+  }
+  const packages =
+    version === undefined
+      ? releasePackages
+      : Object.values(releaseContract(retiredVersion ?? version).members);
+  assert.ok(
+    packages.includes(effect.subject),
+    "Effect subject is outside the release family",
+  );
+}
 
 /** Context is frozen before startup; append and flush intent before entering native provider code. */
 export function createEffectJournal(directory, context) {
@@ -46,8 +167,7 @@ export function createEffectJournal(directory, context) {
      */
     write(effect, request, { diagnose } = {}) {
       assert.ok(["npm", "github"].includes(effect.provider));
-      if (effect.provider === "npm")
-        assert.ok(releasePackages.includes(effect.subject));
+      verifyEffectMembership(context, effect);
       assert.ok(
         Object.hasOwn(effect, "prior") &&
           Object.hasOwn(effect, "target") &&
@@ -74,7 +194,11 @@ export function createEffectJournal(directory, context) {
         return result;
       } catch (error) {
         const diagnostic = diagnose?.(error);
-        if (diagnostic) verifyRequestDiagnostic(diagnostic);
+        if (diagnostic)
+          verifyRequestDiagnostic(
+            diagnostic,
+            effect.provider === "npm" ? effect.subject : undefined,
+          );
         append({
           state: "outcome-unknown",
           sequence,
@@ -126,8 +250,7 @@ export function verifyEffectJournal(bytes, context) {
     if (record.state === "intent") {
       assert.equal(record.schemaVersion, 2);
       assert.ok(["npm", "github"].includes(record.provider));
-      if (record.provider === "npm")
-        assert.ok(releasePackages.includes(record.subject));
+      verifyEffectMembership(context, record);
       assert.ok(
         record.operation &&
           record.step &&
@@ -147,7 +270,11 @@ export function verifyEffectJournal(bytes, context) {
       assert.equal(record.intentSha256, intents.get(record.sequence).sha256);
       if (record.diagnostic !== undefined) {
         assert.equal(record.state, "outcome-unknown");
-        verifyRequestDiagnostic(record.diagnostic);
+        const intent = intents.get(record.sequence).record;
+        verifyRequestDiagnostic(
+          record.diagnostic,
+          intent.provider === "npm" ? intent.subject : undefined,
+        );
       }
       outcomes.set(record.sequence, record);
     }
@@ -163,7 +290,7 @@ export function verifyEffectJournal(bytes, context) {
 }
 
 /** A retained native diagnostic may also bind an exact, one-shot pilot DELETE. */
-export function verifyRequestDiagnostic(diagnostic) {
+export function verifyRequestDiagnostic(diagnostic, subject) {
   assert.deepEqual(Object.keys(diagnostic).sort(), [
     "exitStatus",
     "npmErrorCode",
@@ -188,7 +315,7 @@ export function verifyRequestDiagnostic(diagnostic) {
     assert.equal(diagnostic.refusal.method, "DELETE");
     assert.equal(diagnostic.refusal.status, 401);
     assert.ok(
-      releasePackages.some(
+      (subject === undefined ? releasePackages : [subject]).some(
         (name) => diagnostic.refusal.endpoint === pilotTagDeleteEndpoint(name),
       ),
     );
@@ -361,35 +488,60 @@ function verifyRejectionObservation(settlement, effect, context, observation) {
   );
 }
 
-/** Independently verified draft/immutable state may settle only the exact matching archive effect. */
-export function archiveEffectObserved(effect, context, proof) {
+function archiveEffectMatches(effect, context, proof) {
   if (
-    !proof ||
+    !proof?.qualified ||
     effect.provider !== "github" ||
     context.workflow !== ".github/workflows/github-release.yml"
   )
     return false;
   const tag = `v${proof.qualified.version}`,
     release = proof.archive;
+  return (
+    context.source === proof.qualified.source &&
+    context.manifestSha256 === proof.qualified.manifestSha256 &&
+    effect.subject === tag &&
+    effect.releaseId === release?.id &&
+    effect.target?.[0] === tag &&
+    release?.tag_name === tag &&
+    Number.isSafeInteger(release.id)
+  );
+}
+
+function archiveUploadAsset(effect, proof) {
+  const name = effect.target[1]?.split(/[\\/]/u).at(-1);
+  return proof.expectedAssets?.find((asset) => asset.name === name);
+}
+
+/** An acknowledged upload must belong to every matching authenticated inventory. */
+export function verifyArchiveUploadMembership(effect, context, proofs) {
   if (
-    context.source !== proof.qualified.source ||
-    context.manifestSha256 !== proof.qualified.manifestSha256 ||
-    effect.subject !== tag ||
-    effect.releaseId !== release.id ||
-    effect.target?.[0] !== tag ||
-    release?.tag_name !== tag ||
-    !Number.isSafeInteger(release.id)
+    context.version === undefined ||
+    releaseContract(context.version).kind !== "core-only"
   )
-    return false;
+    return;
+  for (const proof of proofs) {
+    if (!proof?.expectedAssets || !archiveEffectMatches(effect, context, proof))
+      continue;
+    assert.ok(
+      archiveUploadAsset(effect, proof),
+      "Original archive upload is outside the qualified bundle",
+    );
+  }
+}
+
+/** Independently verified draft/immutable state may settle only the exact matching archive effect. */
+export function archiveEffectObserved(effect, context, proof) {
+  if (!archiveEffectMatches(effect, context, proof)) return false;
+  const release = proof.archive;
   if (effect.operation === "create") return true;
   if (effect.operation === "upload") {
-    const name = effect.target[1]?.split(/[\\/]/u).at(-1);
-    const expected = proof.expectedAssets.find((asset) => asset.name === name);
+    const expected = archiveUploadAsset(effect, proof);
     return (
       !!expected &&
       release.assets.some(
         (asset) =>
-          asset.name === name &&
+          asset.name === expected.name &&
           asset.size === expected.size &&
           asset.digest === (expected.digest ?? `sha256:${expected.sha256}`),
       )

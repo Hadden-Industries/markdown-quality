@@ -1,24 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  cpSync,
-  mkdirSync,
-  writeFileSync,
-  readFileSync,
-  symlinkSync,
-} from "node:fs";
-import { join, dirname } from "node:path";
+import { copyFileSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import { consumer } from "./helpers.js";
 import { npmCommand } from "../scripts/commands.js";
-import { repositoryPython } from "../scripts/python-target.js";
-import { verifyInstalledDiagnosticArchives } from "../scripts/installed-diagnostic.js";
-import { nodeMatrixFixture } from "./node-matrix-fixture.js";
+import { verifyPublicationArchiveBytes } from "../scripts/prepare-publication-environment.js";
+import { digest, metadata } from "../src/contracts.js";
+import { snapperEngineIdentity } from "../src/snapper-tool.js";
+import { packageQualificationEvidence } from "../src/qualification-evidence.js";
+import {
+  acceptanceLayouts,
+  frozenCoreAvailable,
+  historicalNativeAvailable,
+  readAcceptanceCore,
+  readHistoricalNative,
+  retainedAcceptanceDirectory,
+} from "./frozen-core-consumer.js";
 
-const source = fileURLToPath(new URL("../", import.meta.url));
 import {
   git,
   python,
@@ -28,182 +30,460 @@ import {
 const freeze = (root) =>
   freezeFixture(root, "Frozen package qualification fixture");
 
-test("clean frozen source archives qualify through the installed public boundary without release publication", async (t) => {
-  const scratch = consumer(t);
-  const frozen = join(scratch, "producer");
-  mkdirSync(frozen);
-  const tracked = execFileSync(git, [
-    "-C",
-    source,
-    "ls-files",
-    "--cached",
-    "--others",
-    "--exclude-standard",
-    "-z",
-  ])
-    .toString("utf8")
-    .split("\0")
-    .filter(Boolean);
-  for (const file of new Set(tracked)) {
-    mkdirSync(dirname(join(frozen, file)), { recursive: true });
-    cpSync(join(source, file), join(frozen, file));
-  }
-  cpSync(join(source, "packages"), join(frozen, "packages"), {
-    recursive: true,
-  });
-  // Dependencies are existing trusted inputs; only the temporary source snapshot
-  // is committed. This never changes or commits the author's checkout.
-  symlinkSync(
-    join(source, "node_modules"),
-    join(frozen, "node_modules"),
-    process.platform === "win32" ? "junction" : "dir",
-  );
-  // Packing validates native inputs with the same approved producer interpreter.
-  symlinkSync(
-    dirname(dirname(repositoryPython(source))),
-    join(frozen, ".venv"),
-    process.platform === "win32" ? "junction" : "dir",
-  );
-  const sourceCommitId = freeze(frozen);
-  const { packRelease } = await import(
-    pathToFileURL(join(frozen, "scripts/pack.js"))
-  );
-  const archives = join(scratch, "archives");
-  const tuple = packRelease(archives, nodeMatrixFixture());
-  assert.equal(tuple.source.clean, true);
-  assert.equal(tuple.source.head, sourceCommitId);
-  const trustedRoot = consumer(t, {
-    ".gitignore": "node_modules/\n",
-    ".node-version": process.versions.node,
-    ".python-version": pythonVersion,
-  });
-  cpSync(archives, join(trustedRoot, "archives"), { recursive: true });
-  const core = tuple.archives.find((item) => item.name === "core");
-  verifyInstalledDiagnosticArchives(tuple, archives);
-  const packedPath = join(archives, core.filename),
-    originalBytes = readFileSync(packedPath);
-  writeFileSync(
-    packedPath,
-    Buffer.concat([originalBytes, Buffer.from("altered package transport")]),
-  );
-  try {
-    assert.notDeepEqual(readFileSync(packedPath), originalBytes);
-    assert.throws(() => verifyInstalledDiagnosticArchives(tuple, archives), {
-      code: "ERR_ASSERTION",
+test(
+  "the identical frozen core capability qualifies committed data through the installed SDK and CLI",
+  {
+    skip:
+      !frozenCoreAvailable &&
+      "Requires the frozen archive and prepared consumer lock inputs",
+  },
+  async (t) => {
+    const frozen = readAcceptanceCore();
+    const { release, core, receipt: input, env } = frozen;
+    assert.equal(release.version, metadata.version);
+    const engine = snapperEngineIdentity;
+    const candidateRoot = consumer(t, {
+      ".gitattributes": "* -text\n",
+      "README.md": "Alpha.\n",
+      "never-run.mjs": "throw new Error('Candidate code executed');",
     });
-  } finally {
-    writeFileSync(packedPath, originalBytes);
-  }
-  writeFileSync(
-    join(trustedRoot, "package.json"),
-    JSON.stringify({
-      name: "trusted-fixture",
-      version: "1.0.0",
-      private: true,
-      dependencies: { [core.package]: "file:archives/" + core.filename },
-      optionalDependencies: Object.fromEntries(
-        tuple.archives
-          .filter((item) => item.name !== "core")
-          .map((item) => [item.package, "file:archives/" + item.filename]),
+    const candidateCommitId = freeze(candidateRoot);
+    for (const layout of acceptanceLayouts)
+      await t.test(layout, async (t) => {
+        const scratch = consumer(t);
+        const trustedRoot = consumer(t, {
+          ".gitattributes": "* -text\n",
+          ".gitignore": "node_modules/\n",
+          ".node-version": process.versions.node + "\n",
+          ".python-version": pythonVersion + "\n",
+        });
+        const { install, installedCore, toolchain } = frozen.install(
+          trustedRoot,
+          layout,
+        );
+        const trustedProducer = {
+          packageVersion: release.version,
+          sourceCommitId: input.source.head,
+          coreArchiveSha256: input.coreSha256,
+          coreArchiveIntegrity: input.coreIntegrity,
+          lockSha256: input.lockSha256,
+          engine,
+        };
+        const profileName = ".markdown-quality-execution.json";
+        const profileBytes = Buffer.from(
+          JSON.stringify({
+            schemaVersion: 3,
+            engine,
+            requiredConsecutiveSamples: 6,
+            executionTimeoutMs: 30000,
+            sampleTimeoutMs: 60000,
+            maxObservedMemoryBytes: 536870912,
+            maxNodeOldGenerationMiB: 256,
+            maxOutputBytes: 8388608,
+            maxRuntimeProbeOutputBytes: 1024,
+            maxRequestBytes: 8388608,
+            maxStagedDataBytes: 134217728,
+            maxStagedEntries: 100000,
+            analyzerLimits: {},
+            runtimes: {
+              node: { file: ".node-version" },
+              python: { file: ".python-version" },
+            },
+            toolchain,
+            trustedProducer,
+          }) + "\n",
+        );
+        writeFileSync(join(trustedRoot, profileName), profileBytes, {
+          flag: "wx",
+        });
+        const narrowProfile = "narrow-runtime-probe.json";
+        writeFileSync(
+          join(trustedRoot, narrowProfile),
+          JSON.stringify({
+            ...JSON.parse(profileBytes),
+            maxRuntimeProbeOutputBytes: 128,
+          }) + "\n",
+          { flag: "wx" },
+        );
+        const trustedCommitId = freeze(trustedRoot);
+        execFileSync(
+          git,
+          [
+            "-C",
+            trustedRoot,
+            "ls-files",
+            "--error-unmatch",
+            profileName,
+            toolchain.lockFile,
+            toolchain.coreArchive,
+          ],
+          { windowsHide: true },
+        );
+        const fromInstall = createRequire(join(install, "package.json"));
+        const entry = fromInstall.resolve(core.package);
+        assert.equal(entry, join(installedCore, "src/quality.js"));
+        const {
+          qualifyGitMarkdown,
+          readExecutionProfile,
+          validateQualityResult,
+        } = await import(pathToFileURL(entry));
+        const profile = readExecutionProfile({
+          root: trustedRoot,
+          purpose: "qualification",
+        });
+        assert.deepEqual(profile.engine, engine);
+        assert.deepEqual(profile.trustedProducer, trustedProducer);
+        assert.equal(profile.profileSha256, digest(profileBytes));
+        assert.ok(
+          readFileSync(join(installedCore, "assets/tool-manifest.json"))
+            .length > profile.maxRuntimeProbeOutputBytes,
+        );
+        const request = {
+          candidateRoot,
+          trustedRoot,
+          candidateCommitId,
+          trustedCommitId,
+          gitExecutablePath: git,
+          pythonExecutablePath: python,
+          outputRoot: join(scratch, "sdk"),
+          producer: {
+            sourceCommitId: trustedProducer.sourceCommitId,
+            coreArchiveSha256: core.sha256,
+          },
+        };
+        const readJson = (output, file) =>
+          JSON.parse(readFileSync(join(output, file)));
+        const expectedProducer = {
+          ...trustedProducer,
+          package: { name: core.package, version: release.version },
+          source: release.source,
+        };
+        const observerSha256 = digest(
+          readFileSync(join(installedCore, "assets/qualification/observe.py")),
+        );
+        function verifyWindow(output, workflowCommitId) {
+          const observedRequest = readJson(output, "request.json");
+          const window = readJson(output, "window.json");
+          assert.equal(observedRequest.schemaVersion, 3);
+          assert.deepEqual(observedRequest.engine, engine);
+          assert.deepEqual(observedRequest.producer, expectedProducer);
+          assert.equal(observedRequest.candidateCommitId, candidateCommitId);
+          assert.equal(observedRequest.trustedCommitId, trustedCommitId);
+          assert.equal(
+            observedRequest.profile.profileSha256,
+            digest(profileBytes),
+          );
+          assert.equal(
+            observedRequest.workflow?.producerCommitId,
+            workflowCommitId,
+          );
+          assert.equal(window.schemaVersion, 3);
+          assert.equal(window.observerSha256, observerSha256);
+          assert.deepEqual(window.engine, engine);
+          assert.deepEqual(window.producer, expectedProducer);
+          assert.equal(window.passed, true, JSON.stringify(window));
+          assert.equal(window.samples.length, 6);
+          for (const sample of window.samples) {
+            const bytes = readFileSync(join(output, sample.receiptPath));
+            assert.equal(digest(bytes), sample.receiptSha256);
+            const receipt = JSON.parse(bytes);
+            assert.equal(receipt.schemaVersion, 3);
+            assert.equal(receipt.candidate.commitId, candidateCommitId);
+            assert.equal(receipt.trusted.commitId, trustedCommitId);
+            assert.deepEqual(receipt.producer, expectedProducer);
+            assert.deepEqual(receipt.engine, engine);
+            assert.deepEqual(receipt.result.engine, engine);
+            assert.equal(receipt.host.node, process.version);
+            assert.equal(sample.activeDescendants, 0);
+            assert.ok(sample.peakObservedMemoryBytes > 0);
+            assert.deepEqual(receipt.result.selection.files, ["README.md"]);
+            assert.deepEqual(receipt.result.writtenPaths, []);
+            assert.equal(receipt.result.operationStatus, "completed");
+            assert.equal(receipt.result.qualityBasis, "input");
+            validateQualityResult(receipt.result);
+          }
+          return window;
+        }
+        const sdk = await qualifyGitMarkdown(request);
+        assert.deepEqual(sdk, verifyWindow(request.outputRoot));
+        const cliOutput = join(scratch, "cli");
+        const cli = JSON.parse(
+          npmCommand(
+            [
+              "exec",
+              "--offline",
+              "--yes=false",
+              "--",
+              "markdown-quality-qualify-git",
+              "--candidate-root",
+              candidateRoot,
+              "--candidate-commit-id",
+              candidateCommitId,
+              "--trusted-root",
+              trustedRoot,
+              "--trusted-commit-id",
+              trustedCommitId,
+              "--git-executable-path",
+              git,
+              "--python-executable-path",
+              python,
+              "--producer-commit-id",
+              trustedProducer.sourceCommitId,
+              "--core-archive-sha256",
+              trustedProducer.coreArchiveSha256,
+              "--workflow-commit-id",
+              release.source.head,
+              "--output-root",
+              cliOutput,
+            ],
+            { cwd: install, env, timeout: 180_000 },
+          ),
+        );
+        assert.deepEqual(cli, {
+          passed: true,
+          failure: null,
+          profileSha256: digest(profileBytes),
+        });
+        verifyWindow(cliOutput, release.source.head);
+        assert.equal(
+          readFileSync(join(candidateRoot, "README.md"), "utf8"),
+          "Alpha.\n",
+        );
+        const output = retainedAcceptanceDirectory(layout, "git-qualification");
+        if (output) {
+          for (const [label, evidenceRoot] of [
+            ["sdk", request.outputRoot],
+            ["cli", cliOutput],
+          ])
+            assert.equal(
+              packageQualificationEvidence({
+                evidenceRoot,
+                outputRoot: join(output, label),
+              }).passed,
+              true,
+            );
+          for (const [label, root] of [
+            ["candidate", candidateRoot],
+            ["trusted", trustedRoot],
+          ])
+            execFileSync(
+              git,
+              [
+                "-C",
+                root,
+                "bundle",
+                "create",
+                join(output, `${label}.bundle`),
+                "HEAD",
+              ],
+              { windowsHide: true },
+            );
+        }
+        await assert.rejects(
+          qualifyGitMarkdown({
+            ...request,
+            profile: narrowProfile,
+            outputRoot: join(scratch, "probe-output-limit"),
+          }),
+          { code: "PRODUCER_IDENTITY" },
+        );
+        await assert.rejects(
+          qualifyGitMarkdown({
+            ...request,
+            outputRoot: join(scratch, "rejected"),
+            producer: {
+              ...request.producer,
+              coreArchiveSha256: "0".repeat(64),
+            },
+          }),
+          { code: "PRODUCER_IDENTITY" },
+        );
+        const copy = join(trustedRoot, toolchain.coreArchive);
+        const archive = readFileSync(copy);
+        try {
+          writeFileSync(
+            copy,
+            Buffer.concat([
+              archive,
+              Buffer.from("altered recipient transport"),
+            ]),
+          );
+          await assert.rejects(
+            qualifyGitMarkdown({
+              ...request,
+              outputRoot: join(scratch, "altered"),
+            }),
+            { code: "PRODUCER_IDENTITY" },
+          );
+        } finally {
+          writeFileSync(copy, archive);
+        }
+        const candidate = consumer(t, { "README.md": "Alpha.\n" });
+        const original = freeze(candidate);
+        writeFileSync(join(candidate, "uncommitted.md"), "Added.\n");
+        execFileSync(git, ["-C", candidate, "add", "uncommitted.md"], {
+          windowsHide: true,
+        });
+        await assert.rejects(
+          qualifyGitMarkdown({
+            ...request,
+            candidateRoot: candidate,
+            candidateCommitId: original,
+            outputRoot: join(scratch, "index-injection"),
+          }),
+          { code: "CHECKOUT_CHANGED" },
+        );
+      });
+  },
+);
+
+test(
+  "historical clean native archives qualify through their installed public boundary",
+  {
+    skip:
+      !historicalNativeAvailable &&
+      "Requires a historical native archive tuple",
+  },
+  async (t) => {
+    const scratch = consumer(t);
+    const { directory, release: tuple } = readHistoricalNative();
+    const sourceCommitId = tuple.source.head;
+    const trustedRoot = consumer(t, {
+      ".gitignore": "node_modules/\n",
+      ".node-version": process.versions.node,
+      ".python-version": pythonVersion,
+    });
+    const archives = join(trustedRoot, "archives");
+    mkdirSync(archives);
+    for (const { filename } of tuple.archives)
+      copyFileSync(join(directory, filename), join(archives, filename));
+    const core = tuple.archives.find((item) => item.name === "core");
+    verifyPublicationArchiveBytes(archives, tuple);
+    const packedPath = join(archives, core.filename),
+      originalBytes = readFileSync(packedPath);
+    writeFileSync(
+      packedPath,
+      Buffer.concat([originalBytes, Buffer.from("altered package transport")]),
+    );
+    try {
+      assert.notDeepEqual(readFileSync(packedPath), originalBytes);
+      assert.throws(() => verifyPublicationArchiveBytes(archives, tuple), {
+        code: "ERR_ASSERTION",
+      });
+    } finally {
+      writeFileSync(packedPath, originalBytes);
+    }
+    writeFileSync(
+      join(trustedRoot, "package.json"),
+      JSON.stringify({
+        name: "trusted-fixture",
+        version: "1.0.0",
+        private: true,
+        dependencies: { [core.package]: "file:archives/" + core.filename },
+        optionalDependencies: Object.fromEntries(
+          tuple.archives
+            .filter((item) => item.name !== "core")
+            .map((item) => [item.package, "file:archives/" + item.filename]),
+        ),
+      }),
+    );
+    npmCommand(["install", "--ignore-scripts", "--no-audit", "--no-fund"], {
+      cwd: trustedRoot,
+    });
+    const nativeArchives = Object.fromEntries(
+      tuple.archives
+        .filter((item) => item.name !== "core")
+        .map((item) => [item.name, "archives/" + item.filename]),
+    );
+    writeFileSync(
+      join(trustedRoot, ".markdown-quality-execution.json"),
+      JSON.stringify({
+        schemaVersion: 2,
+        requiredConsecutiveSamples: 6,
+        executionTimeoutMs: 30000,
+        sampleTimeoutMs: 60000,
+        maxObservedMemoryBytes: 536870912,
+        maxNodeOldGenerationMiB: 256,
+        maxOutputBytes: 8388608,
+        maxRequestBytes: 8388608,
+        maxStagedDataBytes: 134217728,
+        maxStagedEntries: 100000,
+        analyzerLimits: {},
+        runtimes: {
+          node: { file: ".node-version" },
+          python: { file: ".python-version" },
+        },
+        toolchain: {
+          lockFile: "package-lock.json",
+          coreArchive: "archives/" + core.filename,
+          nativeArchives,
+        },
+      }),
+    );
+    const trustedCommitId = freeze(trustedRoot);
+    const candidateRoot = consumer(t, {
+      "README.md": "Alpha.\n",
+      "never-run.mjs": "throw new Error('Candidate code executed');",
+    });
+    const candidateCommitId = freeze(candidateRoot);
+    const require = createRequire(join(trustedRoot, "package.json"));
+    const { qualifyGitMarkdown } = await import(
+      pathToFileURL(require.resolve("@hadden-industries/markdown-quality"))
+    );
+    const native = tuple.archives.find(
+      (item) => item.name === `${process.platform}-${process.arch}`,
+    );
+    const request = {
+      candidateRoot,
+      trustedRoot,
+      candidateCommitId,
+      trustedCommitId,
+      gitExecutablePath: git,
+      pythonExecutablePath: python,
+      outputRoot: join(scratch, "evidence"),
+      producer: {
+        sourceCommitId,
+        coreArchiveSha256: core.sha256,
+        nativeArchiveSha256: native.sha256,
+      },
+    };
+    const result = await qualifyGitMarkdown(request);
+    assert.equal(result.passed, true, JSON.stringify(result));
+    assert.equal(result.samples.length, 6);
+    const receipt = JSON.parse(
+      readFileSync(
+        join(request.outputRoot, result.samples[0].receiptPath),
+        "utf8",
       ),
-    }),
-  );
-  npmCommand(["install", "--ignore-scripts", "--no-audit", "--no-fund"], {
-    cwd: trustedRoot,
-  });
-  const nativeArchives = Object.fromEntries(
-    tuple.archives
-      .filter((item) => item.name !== "core")
-      .map((item) => [item.name, "archives/" + item.filename]),
-  );
-  writeFileSync(
-    join(trustedRoot, ".markdown-quality-execution.json"),
-    JSON.stringify({
-      schemaVersion: 2,
-      requiredConsecutiveSamples: 6,
-      executionTimeoutMs: 30000,
-      sampleTimeoutMs: 60000,
-      maxObservedMemoryBytes: 536870912,
-      maxNodeOldGenerationMiB: 256,
-      maxOutputBytes: 8388608,
-      maxRequestBytes: 8388608,
-      maxStagedDataBytes: 134217728,
-      maxStagedEntries: 100000,
-      analyzerLimits: {},
-      runtimes: {
-        node: { file: ".node-version" },
-        python: { file: ".python-version" },
-      },
-      toolchain: {
-        lockFile: "package-lock.json",
-        coreArchive: "archives/" + core.filename,
-        nativeArchives,
-      },
-    }),
-  );
-  const trustedCommitId = freeze(trustedRoot);
-  const candidateRoot = consumer(t, {
-    "README.md": "Alpha.\n",
-    "never-run.mjs": "throw new Error('Candidate code executed');",
-  });
-  const candidateCommitId = freeze(candidateRoot);
-  const require = createRequire(join(trustedRoot, "package.json"));
-  const { qualifyGitMarkdown } = await import(
-    pathToFileURL(require.resolve("@hadden-industries/markdown-quality"))
-  );
-  const native = tuple.archives.find(
-    (item) => item.name === `${process.platform}-${process.arch}`,
-  );
-  const request = {
-    candidateRoot,
-    trustedRoot,
-    candidateCommitId,
-    trustedCommitId,
-    gitExecutablePath: git,
-    pythonExecutablePath: python,
-    outputRoot: join(scratch, "evidence"),
-    producer: {
-      sourceCommitId,
-      coreArchiveSha256: core.sha256,
-      nativeArchiveSha256: native.sha256,
-    },
-  };
-  const result = await qualifyGitMarkdown(request);
-  assert.equal(result.passed, true, JSON.stringify(result));
-  assert.equal(result.samples.length, 6);
-  const receipt = JSON.parse(
-    readFileSync(
-      join(request.outputRoot, result.samples[0].receiptPath),
-      "utf8",
-    ),
-  );
-  assert.equal(receipt.producer.source.head, sourceCommitId);
-  assert.equal(receipt.producer.coreArchiveSha256, core.sha256);
-  assert.equal(receipt.schemaVersion, 2);
-  assert.equal(receipt.candidate.commitId, candidateCommitId);
-  assert.equal(receipt.trusted.commitId, trustedCommitId);
-  assert.deepEqual(receipt.result.writtenPaths, []);
-  assert.equal(receipt.result.operationStatus, "completed");
-  assert.equal(receipt.result.qualityBasis, "input");
-  assert.equal(
-    readFileSync(join(candidateRoot, "README.md"), "utf8"),
-    "Alpha.\n",
-  );
-  await assert.rejects(
-    qualifyGitMarkdown({
-      ...request,
-      outputRoot: join(scratch, "rejected"),
-      producer: { ...request.producer, coreArchiveSha256: "0".repeat(64) },
-    }),
-    { code: "PRODUCER_IDENTITY" },
-  );
-  writeFileSync(join(candidateRoot, "uncommitted.md"), "Added.\n");
-  execFileSync(git, ["-C", candidateRoot, "add", "uncommitted.md"]);
-  await assert.rejects(
-    qualifyGitMarkdown({
-      ...request,
-      outputRoot: join(scratch, "index-injection"),
-    }),
-    { code: "CHECKOUT_CHANGED" },
-  );
-});
+    );
+    assert.equal(receipt.producer.source.head, sourceCommitId);
+    assert.equal(receipt.producer.coreArchiveSha256, core.sha256);
+    assert.equal(receipt.schemaVersion, 2);
+    assert.equal(receipt.candidate.commitId, candidateCommitId);
+    assert.equal(receipt.trusted.commitId, trustedCommitId);
+    assert.deepEqual(receipt.result.writtenPaths, []);
+    assert.equal(receipt.result.operationStatus, "completed");
+    assert.equal(receipt.result.qualityBasis, "input");
+    assert.equal(
+      readFileSync(join(candidateRoot, "README.md"), "utf8"),
+      "Alpha.\n",
+    );
+    await assert.rejects(
+      qualifyGitMarkdown({
+        ...request,
+        outputRoot: join(scratch, "rejected"),
+        producer: { ...request.producer, coreArchiveSha256: "0".repeat(64) },
+      }),
+      { code: "PRODUCER_IDENTITY" },
+    );
+    writeFileSync(join(candidateRoot, "uncommitted.md"), "Added.\n");
+    execFileSync(git, ["-C", candidateRoot, "add", "uncommitted.md"]);
+    await assert.rejects(
+      qualifyGitMarkdown({
+        ...request,
+        outputRoot: join(scratch, "index-injection"),
+      }),
+      { code: "CHECKOUT_CHANGED" },
+    );
+  },
+);

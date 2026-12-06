@@ -11,21 +11,21 @@ Include affected release, environment, impact, reproduction and possible mitigat
 
 ## Supported releases
 
-Before the first stable release, security support covers the explicitly designated candidate, normally npm's `pilot` tag.
+Before the first stable release, security support covers the explicitly designated candidate on its reviewed npm channel.
 Thereafter the maintained security line is the most recently accepted stable GitHub release, unless an explicit policy accepts another line.
 The owner may place an RC under npm `latest`; that default does not replace the maintained stable security line.
 
 Consumers should pin exact versions and qualify upgrades.
 Older releases remaining downloadable does not imply maintenance or backport support.
 
-Version 3.0.4 declares Node `>=22.13.0` for Windows x64 and Linux x64 with glibc 2.39 or later.
+Version 4.0.0 declares Node `>=22.13.0` for Windows x64 and Linux x64 with glibc 2.39 or later.
 The [support policy](docs/support-and-release.md) describes the exact minimum, compatibility pins and producer reference used for qualification.
 Use current security patches within a supported family for ordinary operation.
 The historical 1.0.3 qualification covered Node 24.21.0 on Windows x64 and Ubuntu 24.04 x64 with glibc 2.39.
 
 ## Dependency advisories
 
-Version 3.0.4 uses a patched Picomatch to address CVE-2026-112366.
+Version 4.0.0 uses a patched Picomatch to address CVE-2026-112366.
 [Picomatch advisory](https://github.com/advisories/GHSA-fc5q-39xc-vjpf)
 
 Consumer audits can report GHSA-238p-pmpm-9mq7.
@@ -72,14 +72,18 @@ See the [consumer contract](docs/consumer-guide.md) and [CI trust decision](docs
 
 - Checking and link validation must not acquire tools, make network requests or modify documents.
   Local paths must remain contained within the selected root under the documented symlink, junction and hard-link restrictions.
+  Ordinary checks allow hard-linked documents by default and offer a trusted single-link policy.
+  The operator controls mounted directories and the account's filesystem access.
 - Native execution uses the owned configuration and verified executable identity, with consumer-selected input, output, diagnostic, time and worker resource ceilings.
   Consumers may raise or bypass package ceilings and own capacity consequences; explicit choices do not bypass quality, path or replacement checks.
   Untrusted text must not become executable arguments or process configuration.
 - Formatting must preserve literal content, validate convergence and preservation before replacement, and recheck each original file's identity and bytes before writing.
   Replacement is guarded per file, not a whole-batch transaction; a later failure must report written and pending paths truthfully.
+  Handled cancellation stops further replacements at the next file commit boundary.
 - Findings and operational failures must remain distinct exits `1` and `2`; missing tools, invalid configuration and stale or absent evidence must not become success.
   JSON output must retain its native result schema without exposing document bodies by default.
 - Candidate-as-data qualification must not execute candidate scripts or inherit registry, repository-write or OIDC credentials into checking.
+  The qualifier creates private outputs and verifies bounded evidence before using it.
   Package acquisition, native builds and publication are separate explicit operations.
 
 Path escape, unintended writes, source-triggered execution, literal corruption, bypass of a consumer-selected finite resource ceiling and compromised package/evidence admission are reportable security concerns when reachable.

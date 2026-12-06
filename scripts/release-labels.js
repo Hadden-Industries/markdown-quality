@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Native npm reads with an explicit shared deadline and explicit absence semantics. */
 import assert from "node:assert/strict";
-import { npmCommand } from "./commands.js";
+import { producerNpmCommand } from "./commands.js";
 import { budgets } from "./qualification-budgets.js";
 import { releasePackages } from "./release-identity.js";
 
@@ -11,7 +11,7 @@ export function readPackageTags(
   {
     deadline = performance.now() + budgets.read,
     now = () => performance.now(),
-    command = npmCommand,
+    command = producerNpmCommand,
     allowAbsentPackage = false,
   } = {},
 ) {
@@ -65,15 +65,13 @@ export function readFamilyLabels(label, options = {}) {
  */
 export function readFamilyLabelSets(labels, options = {}) {
   assert.ok(labels.length > 0 && new Set(labels).size === labels.length);
-  const tags = releasePackages.map((name) => readPackageTags(name, options));
+  const packages = options.packages ?? releasePackages;
+  const tags = packages.map((name) => readPackageTags(name, options));
   return Object.fromEntries(
     labels.map((label) => [
       label,
       Object.fromEntries(
-        releasePackages.map((name, index) => [
-          name,
-          tags[index][label] ?? null,
-        ]),
+        packages.map((name, index) => [name, tags[index][label] ?? null]),
       ),
     ]),
   );

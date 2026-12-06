@@ -1,23 +1,34 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
+import {
+  acknowledgement,
+  nativeCheck,
+  qualificationArtifactProvider,
+  qualificationZip,
+} from "./native-upload-fixture.js";
 import test from "node:test";
+import { execFileSync, spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import {
-  observeQualification,
+  observeQualification as observe,
   publishCiResult,
+  readRawProof,
 } from "../scripts/ci-command.js";
 import {
-  createReceipt,
+  createReceipt as create,
   selectProof,
-  verifyProof,
+  verifyProof as verify,
   jobNames,
   repository,
   workflow,
 } from "../scripts/ci-proof.js";
 import { nodeSupport } from "../scripts/node-matrix.js";
+import { encodeConsumerLayoutReport } from "../scripts/ci-consumer.js";
+import { snapperEngineIdentity as engine } from "../src/snapper-tool.js";
 import {
   assertHostedPlatform,
   hostIdentity,
@@ -30,8 +41,41 @@ import {
 } from "../scripts/runner-policy.js";
 import { budgets } from "../scripts/qualification-budgets.js";
 import { nodeMatrixFixture, nextPatchVersion } from "./node-matrix-fixture.js";
-import { reuseQualification } from "../scripts/release-reuse.js";
-import { mkdir } from "node:fs/promises";
+import {
+  createReleaseReuseReader,
+  reuseQualification,
+} from "../scripts/release-reuse.js";
+import {
+  createQualificationEvidenceReader,
+  qualificationRequestLimit,
+} from "../scripts/github-evidence.js";
+import { consumerPackage, receiptFor } from "../scripts/frozen-core-inputs.js";
+
+// Disposable provider fixtures supply independently authored core metadata.
+// Archive transport is exercised separately against actual ZIPs below.
+const version = "4.0.0";
+const locked = "a".repeat(64);
+const coreIdentity = {
+  package: "@hadden-industries/markdown-quality",
+  sha256: "f".repeat(64),
+  integrity: "sha512-" + Buffer.alloc(64).toString("base64"),
+};
+const toolManifestSha256 = "c".repeat(64);
+const readRelease = async (_records, ctx) => ({
+  release: {
+    version,
+    source: ctx.sha,
+    manifestSha256: "e".repeat(64),
+    archives: [{ package: coreIdentity.package, sha256: coreIdentity.sha256 }],
+    core: coreIdentity,
+    engine,
+    toolManifestSha256,
+  },
+  lockSha256: locked,
+});
+const createReceipt = (args) => create({ readRelease, ...args });
+const verifyProof = (args) => verify({ readRelease, ...args });
+const observeQualification = (args) => observe({ readRelease, ...args });
 
 const noWait = async () => {};
 const newerPythonVersion = nextPatchVersion(pythonVersion);
@@ -42,6 +86,82 @@ const currentImage = `ubuntu${ubuntuRunnerPattern.exec(linuxRunner)[1]}`;
 const otherRunner =
   linuxRunner === "ubuntu-24.04" ? "ubuntu-26.04" : "ubuntu-24.04";
 const otherImage = `ubuntu${ubuntuRunnerPattern.exec(otherRunner)[1]}`;
+
+test("the actual manual CI record uses the authenticated checkout package and needs no provider credential", async (t) => {
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  const directory = await mkdtemp(
+    join(tmpdir(), "markdown-quality-manual-ci-"),
+  );
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const git = (...args) =>
+    execFileSync("git", args, {
+      cwd: root,
+      encoding: "utf8",
+      windowsHide: true,
+    }).trim();
+  const source = git("rev-parse", "HEAD");
+  const event = join(directory, "event.json");
+  await writeFile(event, "{}\n");
+  const output = join(directory, "github-output.txt");
+  const needs = Object.fromEntries(
+    ["policy", "product", "dependencies", "codeql", "distribution"].map(
+      (name) => [name, { result: "success" }],
+    ),
+  );
+  const invoke = (results) =>
+    spawnSync(process.execPath, ["scripts/ci-command.js", "record"], {
+      cwd: root,
+      encoding: "utf8",
+      windowsHide: true,
+      env: {
+        ...process.env,
+        NODE_TEST_CONTEXT: "",
+        GITHUB_REPOSITORY: repository,
+        GITHUB_REPOSITORY_ID: "11",
+        GITHUB_RUN_ID: "71",
+        GITHUB_RUN_ATTEMPT: "1",
+        GITHUB_SHA: source,
+        GITHUB_EVENT_NAME: "workflow_dispatch",
+        GITHUB_REF: "refs/heads/main",
+        GITHUB_EVENT_PATH: event,
+        GITHUB_OUTPUT: output,
+        GITHUB_STEP_SUMMARY: "",
+        RUNNER_TEMP: directory,
+        GH_TOKEN: "",
+        GITHUB_TOKEN: "",
+        NEEDS_JSON: JSON.stringify(results),
+      },
+    });
+  const actual = invoke(needs);
+  assert.ifError(actual.error);
+  assert.equal(actual.status, 0, actual.stderr);
+  assert.equal(JSON.parse(actual.stdout).mode, "FULL");
+  assert.equal(await readFile(output, "utf8"), "mode=FULL\n");
+  const refused = invoke({
+    ...needs,
+    dependencies: { result: "skipped" },
+  });
+  assert.ifError(refused.error);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /Unexpected predecessor outcome: dependencies/u);
+  assert.equal(await readFile(output, "utf8"), "mode=FULL\n");
+});
+
+test("candidate intake accepts the checkout version and refuses the historical rollback target", async () => {
+  const script = fileURLToPath(
+    new URL("../scripts/qualification-process.js", import.meta.url),
+  );
+  const { version } = JSON.parse(
+    await readFile(new URL("../package.json", import.meta.url)),
+  );
+  const invoke = (requested) =>
+    spawnSync(process.execPath, [script, "current-package", requested], {
+      encoding: "utf8",
+      windowsHide: true,
+    });
+  assert.equal(invoke(version).status, 0);
+  assert.equal(invoke("3.0.4").status, 1);
+});
 
 test("an explicit Windows toolchain lane requires its exact hosted ImageOS", () => {
   const lane = "windows-2025-vs2026";
@@ -119,6 +239,7 @@ function fixture(attempt = 1, fork = false) {
   const run = {
     id: 71,
     run_attempt: attempt,
+    check_suite_id: 44,
     repository: repo,
     head_repository: pr.head.repo,
     event: "pull_request",
@@ -131,6 +252,11 @@ function fixture(attempt = 1, fork = false) {
   };
   const original = jobNames(matrix).map((name, index) => ({
     id: index + 1,
+    check_run_url:
+      "https://api.github.com/repos/" +
+      repository +
+      "/check-runs/" +
+      (300 + index),
     name,
     run_id: 71,
     run_attempt: 1,
@@ -148,7 +274,8 @@ function fixture(attempt = 1, fork = false) {
   }));
   const artifact = {
     id: 501,
-    name: `ci-proof-71-${attempt}.json`,
+    name: "ci-proof-71-1.json",
+    size_in_bytes: 4096,
     digest: "sha256:" + "a".repeat(64),
     expired: false,
     created_at: new Date(now - 500).toISOString(),
@@ -196,7 +323,7 @@ function fixture(attempt = 1, fork = false) {
       },
       transport,
       consumer: {
-        schemaVersion: 1,
+        schemaVersion: 2,
         passed: true,
         candidate: snapshot.commit,
         node: "v" + node,
@@ -205,15 +332,14 @@ function fixture(attempt = 1, fork = false) {
         platform: os.startsWith("windows") ? "win32-x64" : "linux-x64",
         archiveSha256: "e".repeat(64),
         manifestSha256: "e".repeat(64),
-        version: "1.0.3",
-        archives: ["", "-win32-x64", "-linux-x64"].map((suffix) => ({
-          package: "@hadden-industries/markdown-quality" + suffix,
-          sha256: "f".repeat(64),
-        })),
+        version,
+        archives: [
+          { package: coreIdentity.package, sha256: coreIdentity.sha256 },
+        ],
         records: ["root", "isolated"].map((layout) => ({
           layout,
           platform: os.startsWith("windows") ? "win32-x64" : "linux-x64",
-          installedVersion: "1.0.3",
+          installedVersion: version,
           allInstalledFileHashesVerified: true,
           frozenTransportedArchiveInstall: true,
           offlineFrozenLockReinstall: true,
@@ -251,30 +377,65 @@ function fixture(attempt = 1, fork = false) {
       },
     })),
   );
-  for (const record of records)
+  const consumerTransport = {
+    ...transport,
+    id: 503,
+    name: "qualified-consumer-1.zip",
+  };
+  const installedOriginals = new Map();
+  for (const [index, record] of records.entries()) {
+    record.consumerTransport = consumerTransport;
+    const id = 520 + index;
+    const name = `installed-${record.lane.os}-${record.lane.node}-${record.runAttempt}.zip`;
+    const bytes = Buffer.from("independent retained receipt: " + name);
+    installedOriginals.set(id, bytes);
+    record.installedTransport = {
+      ...transport,
+      id,
+      name,
+      size_in_bytes: bytes.length,
+      digest: "sha256:" + createHash("sha256").update(bytes).digest("hex"),
+    };
     for (const layout of record.consumer.records) {
+      const window = {
+        requestSha256: "1".repeat(64),
+        windowSha256: "2".repeat(64),
+        receipts: Array.from({ length: 6 }, (_value, index) =>
+          String(index + 3).repeat(64),
+        ),
+      };
+      layout.engine = engine;
+      layout.runtimeQualification.engine = engine;
+      layout.toolManifestSha256 = toolManifestSha256;
+      layout.installedQualification = {
+        layout: layout.layout,
+        platform: layout.platform,
+        node: `v${record.lane.node}`,
+        source: snapshot.commit,
+        manifestSha256: record.consumer.manifestSha256,
+        coreSha256: coreIdentity.sha256,
+        coreIntegrity: coreIdentity.integrity,
+        lockSha256: locked,
+        packageReceiptSha256: "e".repeat(64),
+        sdk: window,
+        cli: window,
+      };
       const { evidence, ...result } = layout;
       layout.evidence.sha256 = createHash("sha256")
         .update(
-          // json-identity-contract: bytes; owner: independent layout fixture; reason: The provider fixture binds the exact serialized layout envelope consumed by the byte verifier.
-          JSON.stringify({
-            schemaVersion: 1,
-            candidate: snapshot.commit,
-            node: "v" + record.lane.node,
-            ...result,
-          }) + "\n",
+          encodeConsumerLayoutReport(result, {
+            version,
+            source: snapshot.commit,
+            node: record.lane.node,
+          }),
         )
         .digest("hex");
     }
+  }
   const needs = Object.fromEntries(
-    [
-      "policy",
-      "product",
-      "native",
-      "dependencies",
-      "codeql",
-      "distribution",
-    ].map((name) => [name, { result: "success" }]),
+    ["policy", "product", "dependencies", "codeql", "distribution"].map(
+      (name) => [name, { result: "success" }],
+    ),
   );
   const main = {
     ...ctx,
@@ -294,15 +455,70 @@ function fixture(attempt = 1, fork = false) {
     },
   };
   const read = async (path) => {
+    if (path.startsWith("/check-runs/")) {
+      const checkId = path.split("/")[2];
+      const job = original.find((value) =>
+        value.check_run_url.endsWith("/" + checkId),
+      );
+      assert.ok(job, "Fixture check ID identifies an original job");
+      const record = records.find(
+        ({ lane }) =>
+          job.name === `Product / Qualify ${lane.os} / Node ${lane.node}`,
+      );
+      const uploads =
+        job.name === "CI / acceptance"
+          ? [["ci-proof", artifact]]
+          : job.name === "Product / Reference producer"
+            ? [
+                ["qualified-producer", transport],
+                ["qualified-consumer", consumerTransport],
+              ]
+            : [
+                [
+                  `installed-${record.lane.os}-${record.lane.node}`,
+                  record.installedTransport,
+                ],
+              ];
+      if (path === "/check-runs/" + checkId)
+        return nativeCheck(run, job, uploads.length);
+      assert.equal(
+        path,
+        "/check-runs/" + checkId + "/annotations?per_page=100&page=1",
+      );
+      return uploads.map(([role, { id, digest }]) =>
+        acknowledgement({
+          run,
+          job,
+          id,
+          digest,
+          role,
+          workflow:
+            role === "ci-proof"
+              ? workflow
+              : ".github/workflows/qualification.yml",
+        }),
+      );
+    }
     if (path === `/commits/${main.sha}/pulls?per_page=100`) return [pr];
     if (path === "/pulls/17") return pr;
     if (path.startsWith("/actions/workflows/ci.yml/runs?"))
       return { total_count: 1, workflow_runs: [run] };
-    if (path === "/actions/runs/71/artifacts?per_page=100")
-      return { total_count: 1, artifacts: [artifact] };
     if (path === "/actions/artifacts/501") return artifact;
-    if (path === "/actions/artifacts/502")
-      return { ...transport, expired: false };
+    const visible = { expired: false, expires_at: "2099-12-03T00:00:00Z" };
+    if (path === "/actions/artifacts/502") return { ...transport, ...visible };
+    if (path === "/actions/artifacts/503")
+      return { ...consumerTransport, ...visible };
+    if (path.endsWith("/zip")) {
+      const id = Number(path.split("/").at(-2));
+      if (installedOriginals.has(id)) return installedOriginals.get(id);
+    }
+    const matchingInstalled = records.find(
+      ({ installedTransport }) =>
+        installedTransport &&
+        path === `/actions/artifacts/${installedTransport.id}`,
+    );
+    if (matchingInstalled)
+      return { ...matchingInstalled.installedTransport, ...visible };
     if (path === "/actions/runs/71/jobs?filter=latest&per_page=100")
       return { total_count: jobs.length, jobs };
     if (path === "/actions/runs/71/attempts/1/jobs?per_page=100")
@@ -352,7 +568,7 @@ async function proof(f) {
     ctx: f.main,
     matrix: f.matrix,
     hosts: f.hosts,
-    receipt,
+    receipt: { ...receipt, runAttempt: selection.proofAttempt },
     selection,
     read: f.read,
     now: f.now,
@@ -411,6 +627,107 @@ async function observation(f, attempt = 1) {
   };
 }
 
+test("record and reuse bind the provider jobs and installed retry names to the authenticated release version", async () => {
+  const current = fixture(1);
+  current.records[0].installedTransport.name =
+    current.records[0].installedTransport.name.replace(
+      ".zip",
+      "-recovery-2.zip",
+    );
+  current.records[1].installedTransport.name =
+    current.records[1].installedTransport.name.replace(
+      ".zip",
+      "-recovery-3.zip",
+    );
+  const input = await proof(current);
+  assert.ok(input.receipt.jobs.includes("wasm-verifiers / verifiers"));
+  assert.ok(!input.receipt.jobs.includes("Native"));
+  assert.ok(
+    input.receipt.executions.some(
+      ({ job }) => job.name === "wasm-verifiers / verifiers",
+    ),
+  );
+  assert.equal((await verifyProof(input)).mode, "REUSED");
+  for (const name of [
+    "installed-wrong-slot-1-recovery-2.zip",
+    "installed-wrong-slot-2.zip",
+    "arbitrary.zip",
+  ]) {
+    const original = current.records[0].installedTransport.name;
+    current.records[0].installedTransport.name = name;
+    await assert.rejects(
+      verifyProof(input),
+      /Artifact name differs from the native producer role/u,
+    );
+    current.records[0].installedTransport.name = original;
+  }
+  const altered = structuredClone(input.receipt);
+  altered.jobs = altered.jobs.filter(
+    (name) => name !== "wasm-verifiers / verifiers",
+  );
+  await assert.rejects(
+    verifyProof({ ...input, receipt: altered }),
+    /original release version/u,
+  );
+
+  const verifiers = current.jobs.find(
+    ({ name }) => name === "wasm-verifiers / verifiers",
+  );
+  verifiers.conclusion = "skipped";
+  await assert.rejects(verifyProof(input), /unexpected provider result/u);
+  verifiers.conclusion = "success";
+  current.jobs.push({ ...verifiers, name: "Native" });
+  await assert.rejects(verifyProof(input), /Extra source jobs/u);
+  current.jobs.pop();
+  await assert.rejects(
+    verifyProof({
+      ...input,
+      readRelease: async (records, context) => {
+        const expected = await readRelease(records, context);
+        expected.release.version = "3.0.4";
+        return expected;
+      },
+    }),
+    /requires a core-only archive/u,
+  );
+});
+
+test("a copied acceptance job reuses its own compact proof even when upload metadata appeared later", async () => {
+  const f = fixture(2);
+  const checkJob = f.jobs.find(({ name }) => name === "CI / acceptance");
+  f.artifact.created_at = new Date(
+    Date.parse(checkJob.completed_at) + 1_000,
+  ).toISOString();
+  const admitted = await selectProof({ ctx: f.main, read: f.read, now: f.now });
+  assert.equal(admitted.proofAttempt, 1);
+  assert.equal(admitted.artifact.id, f.artifact.id);
+  let acknowledged;
+  const read = async (path) => {
+    const value = await f.read(path);
+    if (path.includes("/annotations?")) {
+      [acknowledged] = value;
+      return [
+        {
+          ...acknowledged,
+          message: JSON.stringify({
+            ...JSON.parse(acknowledged.message),
+            artifactDigest: "sha256:" + "0".repeat(64),
+          }),
+        },
+      ];
+    }
+    return value;
+  };
+  await assert.rejects(
+    selectProof({ ctx: f.main, read, now: f.now }),
+    /native upload acknowledgement/u,
+  );
+  assert.ok(acknowledged);
+  const first = await proof(fixture(1));
+  const copied = { ...first, selection: admitted, read: f.read };
+  assert.equal((await verifyProof(copied)).sourceAttempt, 1);
+});
+
 test("reuse shares completed attempt inventories but rechecks mutable run state", async () => {
   const input = await proof(fixture());
   const reads = new Map();
@@ -433,87 +750,263 @@ test("reuse shares completed attempt inventories but rechecks mutable run state"
   );
 });
 
-test("manual release consumes an authenticated merge's original archives without repacking", async (t) => {
-  const temporary = await mkdtemp(join(tmpdir(), "release-reuse-integration-"));
-  t.after(() => rm(temporary, { recursive: true, force: true }));
-  const f = fixture();
-  // Real producer receipts keep the lane beside the host identity, not inside it.
-  for (const record of f.records) delete record.host.lane;
-  const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
-  const archiveBytes = Buffer.from(
-    "independently authored, qualified package bytes",
-  );
-  const sbomBytes = Buffer.from("{}\n");
-  const lock = await readFile(new URL("../package-lock.json", import.meta.url));
-  const archives = ["win32-x64", "linux-x64", "core"].map((name) => {
-    const suffix = name === "core" ? "" : `-${name}`;
-    return {
-      name,
-      package: `@hadden-industries/markdown-quality${suffix}`,
-      version: "1.0.3",
-      filename: `hadden-industries-markdown-quality${suffix}-1.0.3.tgz`,
-      sha256: digest(archiveBytes),
-      integrity:
-        "sha512-" + createHash("sha512").update(archiveBytes).digest("base64"),
-    };
+async function redirectedCoreQualification(t, attempt) {
+  const f = fixture(attempt);
+  assert.deepEqual([f.matrix.os.length, f.matrix.node.length], [2, 4]);
+  const dimensions = {
+    platforms: f.matrix.os.length,
+    runtimes: f.matrix.node.length,
+  };
+  const bytes = (value) => Buffer.from(JSON.stringify(value));
+  const digest = (value) => createHash("sha256").update(value).digest("hex");
+  const archive = Buffer.from("independently authored exact core bytes");
+  const producerLock = bytes({
+    name: "independent-producer",
+    lockfileVersion: 3,
+    packages: {},
   });
-  const manifestBytes = Buffer.from(
-    // json-identity-contract: bytes; owner: release promotion fixture; reason: The independent producer bytes are hashed and must survive promotion unchanged.
-    JSON.stringify({
-      version: "1.0.3",
-      source: {
-        head: f.ctx.sha,
-        tree: f.ctx.snapshot.tree,
-        clean: true,
-        lockSha256: digest(lock),
+  const sbom = bytes({});
+  const core = {
+    name: "core",
+    package: "@hadden-industries/markdown-quality",
+    version: "4.0.0",
+    filename: "hadden-industries-markdown-quality-4.0.0.tgz",
+    sha256: digest(archive),
+    integrity:
+      "sha512-" + createHash("sha512").update(archive).digest("base64"),
+  };
+  const manifest = {
+    schemaVersion: 2,
+    version: core.version,
+    archives: [core],
+    source: {
+      head: f.ctx.sha,
+      tree: f.ctx.snapshot.tree,
+      clean: true,
+      lockSha256: digest(producerLock),
+    },
+    qualificationMatrix: f.matrix,
+    runtimePolicy: nodeSupport,
+    wasm: JSON.parse(
+      await readFile(new URL("../assets/tool-manifest.json", import.meta.url)),
+    ),
+    toolManifestSha256: "c".repeat(64),
+    sbom: { filename: "source-sbom.cdx.json", sha256: digest(sbom) },
+  };
+  const manifestBytes = bytes(manifest);
+  const pkg = bytes(consumerPackage(core));
+  const lock = bytes({
+    lockfileVersion: 3,
+    packages: {
+      "": { dependencies: consumerPackage(core).dependencies },
+      ["node_modules/" + core.package]: {
+        version: core.version,
+        integrity: core.integrity,
+        resolved: "file:archives/" + core.filename,
       },
-      qualificationMatrix: f.matrix,
-      runtimePolicy: nodeSupport,
-      sbom: { filename: "source-sbom.cdx.json", sha256: digest(sbomBytes) },
-      archives,
-    }) + "\n",
+    },
+  });
+  const consumer = receiptFor(
+    { release: manifest, core, manifestSha256: digest(manifestBytes) },
+    pkg,
+    lock,
   );
-  for (const record of f.records) {
-    record.consumer.manifestSha256 = digest(manifestBytes);
-    record.consumer.archiveSha256 = digest(manifestBytes);
-    record.consumer.archives = archives.map(
-      ({ package: packageName, sha256 }) => ({ package: packageName, sha256 }),
+  const packageZip = qualificationZip(t, {
+    "release-manifest.json": manifestBytes,
+    [core.filename]: archive,
+    "source-sbom.cdx.json": sbom,
+    "build-package-lock.json": producerLock,
+  });
+  const consumerZip = qualificationZip(t, {
+    "consumer-fixture.json": bytes(consumer),
+    "seed/package.json": pkg,
+    "seed/package-lock.json": lock,
+  });
+  const installedZip = qualificationZip(t, {
+    "installed.txt": "retained package and Git originals",
+  });
+  const predecessorZip = qualificationZip(t, {
+    "proof.txt": "redirected exact predecessor bytes",
+  });
+  const provider = qualificationArtifactProvider({ fallback: f.read });
+  const first = await f.read("/actions/runs/71/attempts/1/jobs?per_page=100");
+  const execution = (name) => first.jobs.find((job) => job.name === name);
+  for (let prior = 2; prior < attempt; prior++) {
+    const jobs = first.jobs.map((job) => ({
+      ...job,
+      run_attempt: prior,
+      id: job.id + 100 * prior,
+    }));
+    provider.source.set(
+      `/actions/runs/71/attempts/${prior}/jobs?per_page=100`,
+      { jobs, total_count: jobs.length },
     );
   }
-  const observationInput = await observation(f);
-  const { receipt } = await proof(f);
-  const extra = [];
-  let nextId = 800;
-  const add = (name, producing) =>
-    extra.push({
-      id: nextId++,
+  provider.source.set("/git/ref/heads/main", { object: { sha: f.main.sha } });
+  const artifact = (
+    job,
+    role,
+    name,
+    bytes,
+    artifactId,
+    path = ".github/workflows/qualification.yml",
+  ) =>
+    provider.add({
+      run: f.run,
+      job: execution(job),
+      role,
       name,
-      expired: false,
-      digest: "sha256:" + "a".repeat(64),
-      created_at: new Date(
-        Date.parse(producing.job.started_at) + 1,
-      ).toISOString(),
-      workflow_run: f.artifact.workflow_run,
+      workflow: path,
+      bytes,
+      artifactId,
+      pad: role === "qualified-producer" ? 100 : 0,
     });
-  for (const os of f.matrix.os)
-    for (const node of f.matrix.node) {
-      const producer = receipt.executions.find(
-        (item) => item.job.name === `Product / Qualify ${os} / Node ${node}`,
-      );
-      const reference = node === nodeSupport.reference;
-      add(reference ? `candidate-${os}` : `candidate-${os}-${node}`, producer);
-      if (reference) {
-        add(`recipient-${os}`, producer);
-        add(`performance-${os}`, producer);
-      }
-    }
-  add(
-    "release-distribution-1",
-    receipt.executions.find((item) => item.job.name === "Distribution"),
+  const transport = (artifact) =>
+    Object.fromEntries(
+      ["id", "name", "digest", "size_in_bytes", "workflow_run"].map((key) => [
+        key,
+        artifact[key],
+      ]),
+    );
+  const referenceJob = "Product / Reference producer";
+  const packed = transport(
+    artifact(
+      referenceJob,
+      "qualified-producer",
+      "qualified-producer-1.zip",
+      packageZip,
+      502,
+    ),
   );
-  let tamper = false;
-  const transfers = [];
-  const input = {
+  const seed = transport(
+    artifact(
+      referenceJob,
+      "qualified-consumer",
+      "qualified-consumer-1.zip",
+      consumerZip,
+      503,
+    ),
+  );
+  const expectedArchive = { package: core.package, sha256: core.sha256 };
+  const predecessorNames = [];
+  const retain = (job, role, name = role, path) => {
+    artifact(job, role, name, predecessorZip, undefined, path);
+    predecessorNames.push(name);
+  };
+  for (const [index, record] of f.records.entries()) {
+    const { os, node } = record.lane;
+    record.transport = packed;
+    record.consumerTransport = seed;
+    record.consumer.archiveSha256 = record.consumer.manifestSha256 =
+      digest(manifestBytes);
+    record.consumer.archives = [expectedArchive];
+    record.consumer.records.push({
+      ...expectedArchive,
+      integrity: core.integrity,
+    });
+    for (const layout of record.consumer.records.filter(
+      (value) => value.layout,
+    )) {
+      layout.lockSha256 = consumer.lockSha256;
+      layout.sha256 = core.sha256;
+      layout.integrity = core.integrity;
+      Object.assign(layout.installedQualification, {
+        manifestSha256: digest(manifestBytes),
+        coreSha256: core.sha256,
+        coreIntegrity: core.integrity,
+        lockSha256: consumer.lockSha256,
+      });
+      const { evidence, ...result } = layout;
+      layout.evidence.sha256 = digest(
+        encodeConsumerLayoutReport(result, {
+          version: core.version,
+          source: f.ctx.sha,
+          node,
+        }),
+      );
+    }
+    const job = `Product / Qualify ${os} / Node ${node}`;
+    const installedRole = `installed-${os}-${node}`;
+    record.installedTransport = transport(
+      artifact(
+        job,
+        installedRole,
+        installedRole + "-1.zip",
+        installedZip,
+        520 + index,
+      ),
+    );
+    const compactRole = `ci-lane-${os}-${node}`;
+    artifact(
+      job,
+      compactRole,
+      compactRole + "-71-1.json",
+      bytes(record),
+      560 + index,
+    );
+    const reference = node === nodeSupport.reference;
+    retain(job, reference ? "candidate-" + os : `candidate-${os}-${node}`);
+    if (reference) {
+      retain(job, "recipient-" + os);
+      retain(job, "performance-" + os);
+    }
+  }
+  retain(
+    "Distribution",
+    "release-distribution",
+    "release-distribution-1",
+    workflow,
+  );
+  assert.equal(predecessorNames.length, 13);
+  // The actual CI acceptance executed in attempt 1. Later provider attempts
+  // copied its job and are authenticated independently by the reuse path.
+  const receipt = {
+    schemaVersion: 2,
+    mode: "FULL",
+    repository,
+    repositoryId: f.ctx.repositoryId,
+    runId: f.run.id,
+    runAttempt: 1,
+    pullRequest: f.pr.number,
+    recordedAt: new Date(f.now).toISOString(),
+    snapshot: f.ctx.snapshot,
+    matrix: f.matrix,
+    jobs: jobNames(f.matrix),
+    lanes: f.records,
+    executions: first.jobs
+      .filter(({ name }) => name !== "CI / acceptance")
+      .map((job) => ({ runAttempt: 1, job })),
+  };
+  const compact = bytes(receipt);
+  artifact(
+    "CI / acceptance",
+    "ci-proof",
+    "ci-proof-71-1.json",
+    compact,
+    501,
+    workflow,
+  );
+  return { f, dimensions, provider, core, compact, receipt, predecessorNames };
+}
+
+test("manual reuse opens every predecessor of a 2×4 v4 qualification through a bounded redirected provider", async (t) => {
+  const { f, dimensions, provider, core, compact, predecessorNames } =
+    await redirectedCoreQualification(t, 4);
+  const temporary = await mkdtemp(
+    join(tmpdir(), "qualification-budget-reuse-"),
+  );
+  t.after(() => rm(temporary, { recursive: true, force: true }));
+  const read = createReleaseReuseReader("fixture-token", {
+    matrix: f.matrix,
+    fetchImpl: provider.fetchImpl,
+  });
+  const destination = join(temporary, "promoted");
+  const result = await reuseQualification({
+    matrix: f.matrix,
+    read,
+    destination,
+    snapshot: f.main.snapshot,
+    now: () => f.now,
     environment: {
       GITHUB_REPOSITORY: repository,
       GITHUB_REPOSITORY_ID: "11",
@@ -522,68 +1015,214 @@ test("manual release consumes an authenticated merge's original archives without
       GITHUB_SHA: f.main.sha,
       GITHUB_RUN_ID: "72",
       GITHUB_RUN_ATTEMPT: "1",
-      RELEASE_VERSION: "1.0.3",
+      RELEASE_VERSION: core.version,
     },
-    snapshot: f.main.snapshot,
-    matrix: f.matrix,
-    now: () => f.now,
-    destination: join(temporary, "promoted"),
-    read: async (path) => {
-      if (path === "/git/ref/heads/main")
-        return { object: { sha: f.main.sha } };
-      const value = await observationInput.read(path);
-      return path === "/actions/runs/71/artifacts?per_page=100"
-        ? { total_count: 1 + extra.length, artifacts: [f.artifact, ...extra] }
-        : value;
-    },
-    // The provider transfer boundary is synthetic; admission and all package-byte checks are real.
-    download: async ({ id, destination }) => {
-      transfers.push(id);
-      await mkdir(destination, { recursive: true });
-      if (id === 502) {
-        await writeFile(
-          join(destination, "release-manifest.json"),
-          manifestBytes,
-        );
-        await writeFile(join(destination, "source-sbom.cdx.json"), sbomBytes);
-        await writeFile(join(destination, "build-package-lock.json"), lock);
-        for (const archive of archives)
-          await writeFile(
-            join(destination, archive.filename),
-            tamper ? "substituted" : archiveBytes,
-          );
-      }
-    },
-  };
-  const result = await reuseQualification(input);
-  assert.equal(result.reused, "true", result.reason);
-  const promoted = JSON.parse(
-    await readFile(join(input.destination, "release-manifest.json")),
-  );
-  assert.equal(promoted.source.head, f.ctx.sha);
-  assert.equal(promoted.promotion.releaseCommit, f.main.sha);
-  assert.equal(promoted.promotion.buildManifestSha256, digest(manifestBytes));
-  assert.deepEqual(
-    await readFile(join(input.destination, "build-manifest.json")),
-    manifestBytes,
-  );
-  for (const archive of archives)
-    assert.deepEqual(
-      await readFile(join(input.destination, archive.filename)),
-      archiveBytes,
-    );
-  assert.equal(transfers.length, 1 + extra.length);
-  tamper = true;
-  const failed = await reuseQualification({
-    ...input,
-    destination: join(temporary, "refused"),
   });
-  assert.equal(failed.reused, "false");
-  await assert.rejects(
-    readFile(join(temporary, "refused", "release-manifest.json")),
-    { code: "ENOENT" },
+  assert.equal(result.reused, "true", result.reason);
+  assert.equal(result.originalAttempt, 1);
+  const promoted = JSON.parse(
+    await readFile(join(destination, "release-manifest.json")),
+  );
+  assert.equal(promoted.promotion.attempt, 1);
+  assert.deepEqual(
+    await readFile(join(destination, "build-qualification.json")),
+    compact,
+  );
+  for (const name of predecessorNames)
+    assert.equal(
+      await readFile(
+        join(destination, "qualification-evidence", name, "proof.txt"),
+        "utf8",
+      ),
+      "redirected exact predecessor bytes",
+    );
+  assert.equal(provider.checks.size, 11);
+  const redirects = provider.requests.filter((key) =>
+    key.startsWith("redirect:"),
+  ).length;
+  assert.equal(redirects, 25);
+  const limit = qualificationRequestLimit("reuse", dimensions);
+  assert.ok(
+    provider.requests.length > 128 && provider.requests.length <= limit,
+  );
+  assert.equal(
+    provider.requests.filter((key) => key === "/git/ref/heads/main").length,
+    2,
+  );
+  t.diagnostic(
+    `Reuse re-opened 13 predecessors, 8 installed proofs and 4 proof/producer payloads over ${provider.requests.length} requests (limit ${limit}), including ${redirects} redirects`,
   );
 });
+
+test("CI recording rechecks registration before opening the acknowledged 2×4 proofs", async (t) => {
+  for (const attempt of [4, 8]) {
+    const { f, dimensions, provider, core } = await redirectedCoreQualification(
+      t,
+      attempt,
+    );
+    const latestPath = "/actions/runs/71/jobs?filter=latest&per_page=100";
+    const currentPath = `/actions/runs/71/attempts/${attempt}/jobs?per_page=100`;
+    const delayed = f.jobs.find((job) =>
+      job.name.startsWith("Product / Qualify "),
+    );
+    f.run.status = "in_progress";
+    f.run.conclusion = null;
+    const waits = [];
+    let observations = 0;
+    const registered = () => {
+      const jobs = f.jobs
+        .filter((job) => job !== delayed || observations !== 1)
+        .map((job) =>
+          job.name === "CI / acceptance" ||
+          (job === delayed && observations === 2)
+            ? { ...job, status: "in_progress", conclusion: null }
+            : job,
+        );
+      return { total_count: jobs.length, jobs };
+    };
+    provider.source.set(latestPath, () => {
+      observations++;
+      return registered();
+    });
+    provider.source.set(currentPath, registered);
+    const read = createQualificationEvidenceReader(
+      "fixture-token",
+      "record",
+      dimensions,
+      {
+        fetchImpl: provider.fetchImpl,
+      },
+    );
+    const recorded = await create({
+      ctx: f.ctx,
+      matrix: f.matrix,
+      version: core.version,
+      readRaw: readRawProof,
+      needs: f.needs,
+      read,
+      now: f.now,
+      sleep: async (milliseconds) => {
+        assert.ok(
+          !provider.requests.some((request) =>
+            request.startsWith("/check-runs/"),
+          ),
+        );
+        waits.push(milliseconds);
+      },
+    });
+    assert.equal(recorded.runAttempt, attempt);
+    assert.deepEqual(recorded.lanes, f.records);
+    assert.ok(recorded.executions.every((value) => value.runAttempt === 1));
+    assert.deepEqual(waits, [budgets.read / 4, budgets.read / 4]);
+    assert.equal(observations, 3);
+    const redirects = provider.requests.filter((key) =>
+      key.startsWith("redirect:"),
+    ).length;
+    assert.equal(redirects, 18);
+    const limit = qualificationRequestLimit("record", dimensions);
+    assert.ok(
+      provider.requests.length > 64 && provider.requests.length <= limit,
+    );
+    for (let prior = 1; prior < attempt; prior++)
+      assert.equal(
+        provider.requests.filter(
+          (key) =>
+            key === `/actions/runs/71/attempts/${prior}/jobs?per_page=100`,
+        ).length,
+        1,
+      );
+    assert.ok(
+      provider.requests.filter((key) => key === currentPath).length >
+        observations,
+      "The running acceptance job prevents caching the active attempt inventory",
+    );
+    t.diagnostic(
+      `Attempt ${attempt} recorded 8 lane/installed pairs through ${provider.requests.length} requests (limit ${limit}), with ${redirects} redirects and two registration waits`,
+    );
+  }
+});
+
+test("v4 CI reuse refuses missing or substituted seed and installed upload originals", async (t) => {
+  const { f, dimensions, provider, receipt } =
+    await redirectedCoreQualification(t, 4);
+  const configure = () =>
+    createQualificationEvidenceReader("fixture-token", "observe", dimensions, {
+      fetchImpl: provider.fetchImpl,
+    });
+  const read = configure();
+  const selection = await selectProof({ ctx: f.main, read, now: f.now });
+  const input = {
+    ctx: f.main,
+    matrix: f.matrix,
+    hosts: f.hosts,
+    selection,
+    receipt,
+    now: f.now,
+  };
+  assert.equal((await verify({ ...input, read })).sourceAttempt, 1);
+  const notice = (role) =>
+    [...provider.annotations.values()].find((rows) =>
+      rows.some((row) => row.message && JSON.parse(row.message).role === role),
+    );
+  const lane = f.records[0].lane;
+  const installed = `installed-${lane.os}-${lane.node}`;
+  for (const [role, change, reason] of [
+    [
+      "qualified-consumer",
+      { role: "other-seed" },
+      /Missing native upload acknowledgement for qualified-consumer/u,
+    ],
+    [
+      "qualified-consumer",
+      { artifactId: 504 },
+      /Transport differs from the native upload acknowledgement: qualified-consumer/u,
+    ],
+    [
+      "qualified-consumer",
+      { artifactDigest: "sha256:" + "0".repeat(64) },
+      /Artifact digest differs/u,
+    ],
+    [
+      installed,
+      { role: "other-installed" },
+      /Missing native upload acknowledgement for installed/u,
+    ],
+    [
+      installed,
+      { artifactDigest: "sha256:" + "0".repeat(64) },
+      /Artifact digest differs/u,
+    ],
+    [installed, { attempt: 4 }, /names another run, attempt or check/u],
+    [
+      installed,
+      { checkRunId: Number(f.jobs.at(-1).check_run_url.split("/").at(-1)) },
+      /names another run, attempt or check/u,
+    ],
+  ]) {
+    const rows = notice(role);
+    const row = rows.find(
+      (item) => item.message && JSON.parse(item.message).role === role,
+    );
+    const original = row.message;
+    const pointer = JSON.parse(original);
+    if (change.artifactId) {
+      const retained = provider.artifacts.get(pointer.artifactId);
+      provider.artifacts.set(change.artifactId, {
+        ...retained,
+        artifact: { ...retained.artifact, id: change.artifactId },
+      });
+    }
+    row.message = JSON.stringify({ ...pointer, ...change });
+    await assert.rejects(verify({ ...input, read: configure() }), reason);
+    row.message = original;
+  }
+  const original = provider.artifacts.get(f.records[0].installedTransport.id);
+  const corrupted = Buffer.from(original.bytes);
+  corrupted[0] ^= 0x01;
+  original.bytes = corrupted;
+  await assert.rejects(verify({ ...input, read: configure() }), /sha256/u);
+});
+
 test("observer reruns ignore prior host attempts and partial probes remain FULL_REQUIRED", async () => {
   const input = await observation(fixture(), 2),
     read = input.read;
@@ -619,6 +1258,35 @@ test("observer reruns ignore prior host attempts and partial probes remain FULL_
     (await observeQualification({ ...input, read: partial, environment: {} }))
       .mode,
     "FULL_REQUIRED",
+  );
+});
+
+test("a reference lane may omit measured performance for an independently matched archive", async () => {
+  const f = fixture();
+  for (const record of f.records)
+    if (record.lane.node === nodeSupport.reference)
+      delete record.consumer.performance;
+  const inputs = {
+    ctx: f.ctx,
+    matrix: f.matrix,
+    records: f.records,
+    needs: f.needs,
+    read: f.read,
+    now: f.now,
+    sleep: noWait,
+    readRelease,
+  };
+  await assert.rejects(createReceipt(inputs), /matching retained comparison/u);
+  const receipt = await createReceipt({
+    ...inputs,
+    readRelease: async (...args) => ({
+      ...(await readRelease(...args)),
+      retainedPerformance: { source: "4".repeat(40) },
+    }),
+  });
+  assert.equal(receipt.mode, "FULL");
+  assert.ok(
+    receipt.lanes.every(({ consumer }) => consumer.performance === undefined),
   );
 });
 
@@ -779,6 +1447,56 @@ test("observer publishes verified reuse and never downgrades a publication failu
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("a same-named archived proof without a native acknowledgement requests fresh qualification", async () => {
+  const input = await observation(fixture());
+  const calls = [];
+  const read = async (path) => {
+    calls.push(path);
+    if (path === "/git/ref/heads/main")
+      return { object: { sha: input.ctx.sha } };
+    if (path.startsWith("/check-runs/") && !path.includes("/annotations?")) {
+      const check = await input.read(path);
+      return { ...check, output: { annotations_count: 0 } };
+    }
+    assert.ok(
+      !path.startsWith("/contents/") &&
+        !path.includes("/actions/runs/71/artifacts?"),
+    );
+    return input.read(path);
+  };
+  assert.equal(
+    (await observeQualification({ ...input, read, environment: {} })).mode,
+    "FULL_REQUIRED",
+  );
+  assert.ok(calls.some((path) => path.startsWith("/check-runs/")));
+  const destination = join(
+    tmpdir(),
+    "unused-obsolete-qualification-" + process.pid,
+  );
+  const result = await reuseQualification({
+    read,
+    destination,
+    matrix: fixture().matrix,
+    snapshot: input.ctx.snapshot,
+    now: input.now,
+    environment: {
+      GITHUB_REPOSITORY: repository,
+      GITHUB_REPOSITORY_ID: "11",
+      GITHUB_REF: "refs/heads/main",
+      GITHUB_EVENT_NAME: "workflow_dispatch",
+      GITHUB_SHA: input.ctx.sha,
+      GITHUB_RUN_ID: "72",
+      GITHUB_RUN_ATTEMPT: "1",
+      RELEASE_VERSION: version,
+    },
+  });
+  assert.equal(result.reused, "false");
+  assert.match(result.reason, /Missing native upload acknowledgement/u);
+  await assert.rejects(readFile(join(destination, "release-manifest.json")), {
+    code: "ENOENT",
+  });
 });
 
 test("observer still reports a genuine evidence lookup failure as FULL_REQUIRED", async () => {
@@ -1050,7 +1768,7 @@ test("partial rerun retains every mandatory job's authenticated original produce
     input.receipt.executions.every((record) => record.runAttempt === 1),
   );
   const result = await verifyProof(input);
-  assert.equal(result.sourceAttempt, 2);
+  assert.equal(result.sourceAttempt, 1);
   assert.equal(result.mode, "REUSED");
 });
 test("changed JSON/tree inputs, matrix, platform or absent lane reject reuse", async () => {

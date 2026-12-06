@@ -3,13 +3,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createDocumentAnalyzer } from "../src/document-analysis.js";
 import { loadConfiguration } from "../src/configuration.js";
-import { resolveTool } from "../src/native-tool.js";
+import { resolveSnapperTool } from "../src/snapper-tool.js";
 import { consumer } from "./helpers.js";
-import { createTestNativeStaging } from "./native-staging-helpers.js";
 
 test("group verification cannot renew an exhausted or invalid document deadline", async (t) => {
   const context = loadConfiguration({ root: consumer(t) });
-  const analyzer = createDocumentAnalyzer(context, resolveTool());
+  const analyzer = createDocumentAnalyzer(context, resolveSnapperTool());
   t.after(() => analyzer.close());
   for (const [elapsedMs, code] of [
     [30_001, "ANALYSIS_TIMEOUT"],
@@ -35,7 +34,7 @@ test("group verification cannot renew an exhausted or invalid document deadline"
 test("closing analysis rejects pending and queued requests without admitting provisional bytes", async (t) => {
   const analyzer = createDocumentAnalyzer(
     loadConfiguration({ root: consumer(t) }),
-    resolveTool(),
+    resolveSnapperTool(),
   );
   const pending = assert.rejects(
     analyzer.prepare({ text: "Alpha. Beta.\n", file: "a.md", mode: "format" }),
@@ -56,22 +55,17 @@ test("closing analysis rejects pending and queued requests without admitting pro
 
 test("check-first retains quoted-item and continuation verification and shares its budget", async (t) => {
   const root = consumer(t);
-  const staging = createTestNativeStaging(root);
-  assert.ok(staging);
   const analyzer = createDocumentAnalyzer(
     loadConfiguration({ root }),
-    resolveTool(),
+    resolveSnapperTool(),
   );
-  t.after(async () => {
-    await analyzer.close();
-    staging.close();
-  });
+  t.after(() => analyzer.close());
   const texts = [
     "> 1. First.\n>    Continuation.\n> 2. Second.\n",
     "Alpha.\n",
     "Alpha. Beta.\n",
   ];
-  const checked = await analyzer.precheck(texts, staging.token);
+  const checked = await analyzer.precheck(texts);
   assert.equal(checked.checks[1].report.wouldReformat, false);
   const outputs = [];
   for (const [index, text] of texts.entries()) {
@@ -92,10 +86,7 @@ test("check-first retains quoted-item and continuation verification and shares i
       elapsedMs: checked.elapsedMs[index],
     });
   }
-  assert.deepEqual(
-    (await analyzer.verify(outputs, staging.token)).diagnostics,
-    [[], [], []],
-  );
+  assert.deepEqual((await analyzer.verify(outputs)).diagnostics, [[], [], []]);
   await assert.rejects(
     analyzer.prepare({ text: "Alpha.\n", file: "a.md", mode: "check" }, 0),
     { code: "ANALYSIS_TIMEOUT" },

@@ -1,6 +1,6 @@
 {
   "name": "@hadden-industries/markdown-quality",
-  "version": "3.0.4",
+  "version": "4.0.0",
   "description": "Node.js-only, zero-config Markdown formatter and GFM checker with NFC prose repair, accessibility checks and local link and fragment validation",
   "type": "module",
   "license": "AGPL-3.0-only",
@@ -27,20 +27,14 @@
   "files": [
     "src",
     "schemas",
-    "assets",
+    "assets/tool-manifest.json",
+    "assets/qualification/observe.py",
+    "assets/wasm",
     "LICENSE",
+    "NOTICE",
     "LICENSES",
-    "SECURITY.md",
-    "CONTRIBUTING.md",
-    "CODE_OF_CONDUCT.md",
     "README.md",
-    "THIRD-PARTY-NOTICES.md",
-    "docs/consumer-guide.md",
-    "docs/migration-guide.md",
-    "docs/centralized-contracts.md",
-    "docs/ci-trust.md",
-    "docs/support-and-release.md",
-    "docs/katex-advisory.md"
+    "THIRD-PARTY-NOTICES.md"
   ],
   "publishConfig": {
     "access": "public"
@@ -75,7 +69,7 @@
     "check:version": "node scripts/project-package-version.js --check",
     "sync:node": "node scripts/project-node-support.js --write",
     "check:node": "node scripts/project-node-support.js --check",
-    "test": "node --test test/*.test.js",
+    "test": "node scripts/verify.js --test",
     "check:focused": "node --test test/contracts.test.js",
     "check:affected": "node scripts/affected-tests.js",
     "check:source": "node scripts/verify.js --source",
@@ -107,7 +101,7 @@
   "dependencies": {
     "@eslint/markdown": "^9.0.0",
     "ajv": "^8.20.0",
-    "eslint": "^10.15.0",
+    "eslint": "^10.16.0",
     "github-slugger": "^2.0.0",
     "mdast-util-from-markdown": "^2.1.0",
     "mdast-util-frontmatter": "^2.0.1",
@@ -116,22 +110,18 @@
     "micromark-extension-gfm": "^3.0.0",
     "parse5": "^8.1.1",
     "picomatch": "npm:@ryotsu/picomatch@^4.0.7",
-    "prettier": "^3.10.1"
+    "prettier": "^3.10.2"
   },
   "overrides": {
     "dependency-cruiser": {
       "picomatch": "$picomatch"
     },
     "fast-xml-parser": ">=5.12.1",
-    "glob": "14.0.6",
-    "minimatch": "11.0.9",
+    "glob": "14.0.7",
+    "minimatch": "11.0.10",
     "micromark-extension-math": {
       "katex": "0.19.1"
     }
-  },
-  "optionalDependencies": {
-    "@hadden-industries/markdown-quality-linux-x64": "file:packages/linux-x64",
-    "@hadden-industries/markdown-quality-win32-x64": "file:packages/win32-x64"
   },
   "devDependencies": {
     "@actions/artifact": ">=6.3.1",

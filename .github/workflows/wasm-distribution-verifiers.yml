@@ -1,0 +1,33 @@
+name: Prepare WASM distribution verifiers
+on:
+  workflow_call:
+    outputs:
+      artifact-id:
+        description: Immutable Linux verifier and producer receipt artifact
+        value: ${{ jobs.verifiers.outputs.artifact-id }}
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verifiers:
+    runs-on: windows-2025-vs2026
+    # The three bounded children allow 75 minutes before setup and transfer.
+    timeout-minutes: 120
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-producer
+      - name: Reproduce the pinned Linux verifier executables on Windows
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+        run: python scripts/prepare-linux-wasm-verifiers.py --work "$env:RUNNER_TEMP/markdown-quality-wasm-verifiers" --source "$env:SOURCE_SHA"
+      - id: upload
+        timeout-minutes: 5
+        uses: ./.github/actions/upload-evidence
+        with:
+          name: wasm-distribution-verifiers-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/markdown-quality-wasm-verifiers/artifacts
+          retention-days: 30

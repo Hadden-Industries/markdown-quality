@@ -47,6 +47,8 @@ export function releaseDocumentationProjection(version, read) {
   const repositoryPath = repository.pathname
     .replace(/\/$/u, "")
     .replace(/\.git$/u, "");
+  const repositoryUrl = `${repository.origin}${repositoryPath}`;
+  const versionTag = `v${encodeURIComponent(version)}`;
   const { minimum: nodeMinimum } = JSON.parse(read("assets/node-support.json"));
   assert.match(nodeMinimum, releaseVersionPattern);
   const lock = JSON.parse(read("package-lock.json"));
@@ -63,7 +65,9 @@ export function releaseDocumentationProjection(version, read) {
     previousVersion,
     versionAnchor: `version-${anchorVersion(version)}`,
     migrationAnchor: `from-${anchorVersion(previousVersion)}-to-${anchorVersion(version)}`,
-    sourceUrl: `${repository.origin}${repositoryPath}/blob/v${encodeURIComponent(version)}`,
+    sourceUrl: `${repositoryUrl}/blob/${versionTag}`,
+    sourceTreeUrl: `${repositoryUrl}/tree/${versionTag}`,
+    releaseUrl: `${repositoryUrl}/releases/tag/${versionTag}`,
     nodeMinimum,
     jsonQualityRange: core.devDependencies[jsonQualityPackage],
     jsonQualityVersion: jsonQuality.version,

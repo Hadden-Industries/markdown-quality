@@ -1,15 +1,85 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Repack frozen native assets; no upstream installer is executed."""
-import argparse, hashlib, io, json, pathlib, stat, sys, tarfile, zipfile
+import argparse, hashlib, io, json, os, pathlib, secrets, stat, sys, tarfile, zipfile
 
 # Status records and authored metadata must not inherit Windows text translation.
 sys.stdout.reconfigure(encoding='utf-8', newline='\n')
 root = pathlib.Path(__file__).resolve().parent.parent
 VOCABULARY = json.loads((pathlib.Path(__file__).resolve().parent / 'native-evidence-contract.json').read_text(encoding='utf-8'))
-manifest = json.loads((root / 'assets/tool-manifest.json').read_text(encoding='utf-8'))
+manifest = json.loads((root / 'scripts/legacy-native-tool-manifest.json').read_text(encoding='utf-8'))
+expected_executables = {'win32-x64': 'bin/snapper-fmt.exe', 'linux-x64': 'bin/snapper-fmt'}
+
+
+def redirected(info):
+    return bool(getattr(info, 'st_file_attributes', 0) & getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0))
+
+
+def owned_directory(path, *, create=False):
+    if create:
+        path.mkdir(exist_ok=True)
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or redirected(info) or path.resolve(strict=True) != path:
+        raise ValueError(f'Unexpected or redirected native package directory: {path.name}')
+    return info
+
+
+def owned_member(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode) or redirected(info) or info.st_nlink != 1:
+        raise ValueError(f'Unexpected or redirected native package member: {path.name}')
+    return info
+
+
+def stage_members(key, executable, files, component):
+    packages = root / 'packages'
+    package = packages / key
+    binary_dir = package / 'bin'
+    directories = {path: owned_directory(path, create=True) for path in (packages, package, binary_dir)}
+    payloads = {executable: files[pathlib.PurePosixPath(executable).name],
+                **{name: data for name, data in files.items() if name != pathlib.PurePosixPath(executable).name},
+                'LICENSE': (root / 'LICENSE').read_bytes(),
+                'component.json': (json.dumps(component, ensure_ascii=False, indent=2) + '\n').encode('utf-8')}
+    expected = {package / name: owned_member(package / name) for name in payloads}
+    for name, data in payloads.items():
+        target = package / name
+        temporary = target.parent / f'.prepare-native-{secrets.token_hex(16)}.tmp'
+        created = None
+        try:
+            if any(not os.path.samestat(info, owned_directory(path)) for path, info in directories.items()):
+                raise ValueError('Native package directory changed during preparation')
+            with temporary.open('xb') as writer:
+                created = os.fstat(writer.fileno())
+                writer.write(data)
+                writer.flush()
+                os.fsync(writer.fileno())
+            if not os.path.samestat(created, owned_member(temporary)):
+                raise ValueError('Native package staging member changed')
+            if name == executable:
+                temporary.chmod(0o755)
+            before, current = expected[target], owned_member(target)
+            if ((before is None) != (current is None) or
+                    (before is not None and (not os.path.samestat(before, current) or before.st_mtime_ns != current.st_mtime_ns)) or
+                    any(not os.path.samestat(info, owned_directory(path)) for path, info in directories.items()) or
+                    not os.path.samestat(created, owned_member(temporary))):
+                raise ValueError('Native package destination changed during preparation')
+            os.replace(temporary, target)
+        finally:
+            if created is not None:
+                made = owned_member(temporary)
+                if made is not None and os.path.samestat(created, made):
+                    temporary.unlink()
+
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--archives', type=pathlib.Path, required=True)
 args = parser.parse_args()
+if (manifest['schemaVersion'] not in (1, 2) or
+        set(manifest['platforms']) != expected_executables.keys() or
+        any(spec['executable'] != expected_executables[key] for key, spec in manifest['platforms'].items())):
+    raise ValueError('Unsupported native package layout')
 for key, spec in manifest['platforms'].items():
     archive_path = args.archives / (VOCABULARY['platformArchives'][key])
     with archive_path.open('rb') as archive_input:
@@ -53,18 +123,10 @@ for key, spec in manifest['platforms'].items():
             if (hashlib.sha256(files['rights-evidence.json']).hexdigest() != manifest['build']['rightsSupplementSha256']
                     or json.loads(files['rights-evidence.json']) != manifest['build']['rightsSupplement']):
                 raise ValueError('Repack rights supplement identity mismatch')
-        package = root / 'packages' / key
-        executable = package / spec['executable']
-        executable.parent.mkdir(exist_ok=True)
-        executable.write_bytes(files.pop(binary_name))
-        executable.chmod(0o755)
-        for name, data in files.items():
-            (package / name).write_bytes(data)
-        (package / 'LICENSE').write_bytes((root / 'LICENSE').read_bytes())
         component = {'schemaVersion': 2, 'upstream': manifest['source'], 'asset': spec,
                      'build': manifest['build'], 'repackedFiles': {spec['executable']: spec['sha256'], **spec['files']},
                      'nativeTransitiveRights': manifest['build']['rights']}
-        (package / 'component.json').write_text(json.dumps(component, ensure_ascii=False, indent=2) + '\n', encoding='utf-8', newline='\n')
+        stage_members(key, spec['executable'], files, component)
         print(json.dumps({'platform': key, 'sha256': spec['sha256']}))
         continue
     if key.startswith('win'):
@@ -91,13 +153,6 @@ for key, spec in manifest['platforms'].items():
             notice = archive.extractfile(prefix + 'LICENSE').read()
     if hashlib.sha256(data).hexdigest() != spec['sha256']:
         raise ValueError('Executable digest mismatch')
-    package = root / 'packages' / key
-    executable = package / spec['executable']
-    executable.parent.mkdir(exist_ok=True)
-    executable.write_bytes(data)
-    executable.chmod(0o755)
-    (package / 'LICENSE.snapper').write_bytes(notice)
-    (package / 'LICENSE').write_bytes((root / 'LICENSE').read_bytes())
     component = {'schemaVersion': 1, 'upstream': manifest['source'], 'asset': spec, 'repackedFiles': {spec['executable']: spec['sha256']}, 'extractor': 'Python ' + sys.version.split()[0] + ' zipfile/tarfile; fixed member reads', 'nativeTransitiveRights': 'pending complete upstream compiled-component inventory before registry release'}
-    (package / 'component.json').write_text(json.dumps(component, ensure_ascii=False, indent=2) + '\n', encoding='utf-8', newline='\n')
+    stage_members(key, spec['executable'], {pathlib.PurePosixPath(spec['executable']).name: data, 'LICENSE.snapper': notice}, component)
     print(json.dumps({'platform': key, 'sha256': spec['sha256']}))

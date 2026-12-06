@@ -11,6 +11,7 @@ import { stageCore } from "../scripts/core-package-stage.js";
 import {
   repositoryRoot,
   analyzerIdentity,
+  sha256,
 } from "../scripts/dependency-graph.js";
 import {
   mkdtempSync,
@@ -109,6 +110,27 @@ test("shipped JavaScript outside the captured authored roots fails explicitly", 
     () => checkArchitecture(fixture.root),
     /Missing runtime graph root: assets\/disconnected.js/u,
   );
+});
+
+test("the verified generated binding is the only additional asset graph root", (t) => {
+  const binding = "assets/wasm/snapper.js";
+  const glue = Buffer.from("export const binding = 1;\n");
+  const fixture = impactFixture(t, {
+    [binding]: glue,
+    "assets/disconnected.js": "export {};\n",
+    "assets/tool-manifest.json": JSON.stringify({
+      schemaVersion: 3,
+      engine: {
+        backend: "wasm",
+        glue: { bytes: glue.length, sha256: sha256(glue) },
+      },
+    }),
+  });
+  const paths = captureGraph(fixture.root).modules.map(({ source }) => source);
+  assert.ok(paths.includes(binding));
+  assert.ok(!paths.includes("assets/disconnected.js"));
+  fixture.put(binding, "export const binding = 2;\n");
+  assert.throws(() => captureGraph(fixture.root), /WASM glue digest/u);
 });
 
 test("a foreign native npm package result cannot qualify this candidate", (t) => {
@@ -267,7 +289,7 @@ for (const origin of [
   "contracts",
   "preset",
   "document-analysis-pool",
-  "native-tool",
+  "snapper-tool",
 ])
   test(`foundation ${origin} rejects an indirect orchestration dependency`, (t) => {
     const fixture = impactFixture(t, {

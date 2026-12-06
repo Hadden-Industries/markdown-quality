@@ -2,110 +2,15 @@
 /** Admit explicit owner decisions about the exact release; never infer them from passing CI. */
 import { repository as releaseRepository } from "./release-identity.js";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { hash, releaseBytes } from "./release-bytes.js";
-import { native } from "./commands.js";
+import { verifyWasmReleaseReadiness } from "./wasm-release-readiness.js";
+import { hash } from "./release-bytes.js";
+import { verifyReleaseQualificationJob } from "./release-qualification.js";
+import { retainedRestoreWaiverKind } from "./restore-reuse.js";
 import {
   releaseChannel,
-  releasePackages,
+  releaseContract,
   releaseVersion,
 } from "./release-coordinates.js";
-
-/** Only the protected GitHub role can observe draft decisions. */
-export function readDraftDecisions(
-  release,
-  manifestSha,
-  decisions,
-  {
-    repository,
-    gh = (args) => native("gh", args),
-    allowImmutableRelease = false,
-  },
-) {
-  assert.equal(repository, releaseRepository);
-  const draft = JSON.parse(
-    gh([
-      "release",
-      "view",
-      `v${release.version}`,
-      "--repo",
-      repository,
-      "--json",
-      "isDraft,isPrerelease,tagName",
-    ]),
-  );
-  assert.equal(draft.tagName, `v${release.version}`);
-  if (draft.isDraft !== true) {
-    assert.equal(allowImmutableRelease, true, "Staging requires a live draft");
-    assert.equal(draft.isDraft, false);
-    const published = JSON.parse(
-      gh(["api", `repos/${repository}/releases/tags/v${release.version}`]),
-    );
-    assert.equal(published.tag_name, `v${release.version}`);
-    assert.equal(published.draft, false);
-    assert.equal(
-      published.immutable,
-      true,
-      "Archival recovery requires the immutable release",
-    );
-    assert.equal(published.prerelease, draft.isPrerelease);
-  }
-  const scratch = mkdtempSync(join(tmpdir(), "markdown-quality-decisions-"));
-  try {
-    const records = new Map(
-      decisions.map(({ name, digest, phase }) => {
-        assert.equal(
-          name,
-          phase === "review"
-            ? "release-review.json"
-            : "release-acceptance.json",
-        );
-        assert.ok(["review", "pilot", "acceptance"].includes(phase));
-        gh([
-          "release",
-          "download",
-          `v${release.version}`,
-          "--repo",
-          repository,
-          "--pattern",
-          name,
-          "--dir",
-          scratch,
-        ]);
-        const bytes = releaseBytes(join(scratch, name), 16 * 1024 * 1024);
-        const decision = verifyReleaseAcceptance(
-          bytes,
-          digest,
-          release,
-          manifestSha,
-          phase,
-        );
-        if (draft.isDraft)
-          assert.equal(
-            decision.schemaVersion,
-            1,
-            "Mutable drafts are only authorized for historical schema-1 decisions",
-          );
-        return [name, bytes];
-      }),
-    );
-    if (!draft.isPrerelease) {
-      const review = JSON.parse(records.get("release-review.json"));
-      const acceptance = JSON.parse(records.get("release-acceptance.json"));
-      assert.equal(draft.isDraft, false);
-      assert.equal(review.schemaVersion, 2);
-      assert.equal(acceptance.schemaVersion, 2);
-      assert.equal(review.channel, "latest");
-      assert.equal(acceptance.channel, "latest");
-      releaseVersion(release.version, { stable: true });
-    }
-    return records;
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
-  }
-}
 
 export const reviewDecisions = [
   "semver",
@@ -114,6 +19,36 @@ export const reviewDecisions = [
   "retention",
 ];
 export const pilotDecisions = ["owlapi", "webvowl", "restoration"];
+
+/** Bind the reviewed candidate to provider metadata before staging or continuing. */
+export function verifyReviewedCandidate(review, run, jobs) {
+  assert.equal(
+    String(run.id),
+    String(review.candidate.run),
+    "Candidate qualification run differs from owner review",
+  );
+  assert.equal(
+    String(run.run_attempt),
+    String(review.candidate.attempt),
+    "Candidate qualification attempt differs from owner review",
+  );
+  const restore = review.readiness?.restore;
+  if (restore?.kind === retainedRestoreWaiverKind) {
+    const qualification = jobs?.jobs.filter(({ name }) => name === "qualified");
+    assert.equal(
+      qualification?.length,
+      1,
+      "Restore waiver requires the original completed qualification job",
+    );
+    const [job] = qualification;
+    verifyReleaseQualificationJob(run, job);
+    const { observedAt } = JSON.parse(restore.observedAssignments);
+    assert.ok(
+      Date.parse(job.completed_at) <= Date.parse(observedAt),
+      "Capture the restore assignment readback after candidate qualification completes",
+    );
+  }
+}
 
 export function verifyReleaseAcceptance(
   bytes,
@@ -129,8 +64,11 @@ export function verifyReleaseAcceptance(
     "Owner decision digest differs from the explicit dispatch input",
   );
   const record = JSON.parse(bytes);
+  const contract = releaseContract(release.version);
+  const wasm = contract.kind === "core-only";
+  const packages = Object.values(contract.members);
   assert.ok(
-    [1, 2].includes(record.schemaVersion),
+    (wasm ? [3] : [1, 2]).includes(record.schemaVersion),
     "Unsupported owner decision format",
   );
   assert.equal(
@@ -142,7 +80,7 @@ export function verifyReleaseAcceptance(
   assert.equal(record.manifestSha256, manifestSha);
   assert.equal(record.owner, "maksymshostak");
   assert.ok(Number.isFinite(Date.parse(record.acceptedAt)));
-  const current = record.schemaVersion === 2;
+  const current = record.schemaVersion !== 1;
   assert.ok(
     (current
       ? ["review", "acceptance"]
@@ -157,11 +95,11 @@ export function verifyReleaseAcceptance(
     assert.match(record.controllerDeltaSha256, /^[a-f0-9]{64}$/u);
     for (const value of [record.candidate?.run, record.candidate?.attempt])
       assert.match(String(value), /^[1-9]\d{0,15}$/u);
-    releaseChannel(record.channel);
+    if (record.channel !== undefined) releaseChannel(record.channel);
     for (const key of ["selectedLabels", "defaults"]) {
       assert.deepEqual(
         Object.keys(record.guards[key]).sort(),
-        [...releasePackages].sort(),
+        [...packages].sort(),
       );
       for (const value of Object.values(record.guards[key]))
         if (value !== null) releaseVersion(value);
@@ -172,8 +110,13 @@ export function verifyReleaseAcceptance(
           record.guards.githubLatest > 0),
     );
   }
+  const rights = wasm ? "wasmRights" : "nativeRights";
   const names =
-    phase === "review" ? reviewDecisions : current ? [] : pilotDecisions;
+    phase === "review"
+      ? reviewDecisions.map((name) => (name === "nativeRights" ? rights : name))
+      : current
+        ? []
+        : pilotDecisions;
   assert.deepEqual(
     Object.keys(record.decisions ?? {}).sort(),
     [...names].sort(),
@@ -207,10 +150,11 @@ export function verifyReleaseAcceptance(
       "Independent security review is required",
     );
     assert.equal(
-      record.decisions.nativeRights.independent,
+      record.decisions[rights].independent,
       true,
-      "Native contents/rights review is required",
+      "Independent formatter rights review is required",
     );
+    if (wasm) verifyWasmReleaseReadiness(record, release, manifestSha);
   } else {
     assert.match(record.reviewSha256, /^[a-f0-9]{64}$/u);
     assert.match(String(record.publicQualificationRun), /^[1-9]\d{0,15}$/u);

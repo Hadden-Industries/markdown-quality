@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import {
   existsSync,
   readFileSync,
@@ -9,15 +10,17 @@ import {
   mkdirSync,
   mkdtempSync,
   rmSync,
+  statSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as api from "../src/quality.js";
 import { canonicalJson } from "../src/contracts.js";
 import { consumer } from "./helpers.js";
+import { coreQualificationFixture } from "./qualification-host.js";
 
 const profile = {
-  schemaVersion: 2,
+  schemaVersion: 3,
   requiredConsecutiveSamples: 2,
   executionTimeoutMs: 30000,
   sampleTimeoutMs: 60000,
@@ -44,7 +47,7 @@ test("trusted staging treats candidate code/config as data and binds every stage
   );
   writeFileSync(
     join(trustedRoot, ".markdown-quality-execution.json"),
-    JSON.stringify(profile),
+    JSON.stringify({ ...profile, ...coreQualificationFixture(trustedRoot) }),
   );
   const candidateRoot = consumer(t, {
     "README.md": "Alpha.\n",
@@ -63,6 +66,49 @@ test("trusted staging treats candidate code/config as data and binds every stage
     trustedRoot,
     outputRoot,
   });
+  if (process.platform === "win32") {
+    const inspect = `
+      $ErrorActionPreference = 'Stop'
+      $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+      $fullControl = [Security.AccessControl.FileSystemRights]::FullControl
+      function Assert-OwnerAccess($Descriptor, $Subject) {
+        $rights = 0
+        foreach ($rule in $Descriptor.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+          if ($rule.IdentityReference.Value -ne $sid -or $rule.AccessControlType -ne 'Allow') {
+            throw "$Subject has an unexpected access entry for $($rule.IdentityReference.Value) ($($rule.AccessControlType))"
+          }
+          if (!($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)) {
+            $rights = $rights -bor $rule.FileSystemRights
+          }
+        }
+        if (($rights -band $fullControl) -ne $fullControl) {
+          throw "$Subject does not give the running user full access"
+        }
+      }
+      $acl = [IO.Directory]::GetAccessControl('${outputRoot.replaceAll("'", "''")}')
+      if (!$acl.AreAccessRulesProtected) { throw 'Staging directory still inherits access' }
+      Assert-OwnerAccess $acl 'Staging directory'
+      $leaf = [IO.File]::GetAccessControl('${join(outputRoot, "candidate.js").replaceAll("'", "''")}')
+      Assert-OwnerAccess $leaf 'Staged candidate file'
+    `;
+    execFileSync(
+      join(
+        process.env.SystemRoot,
+        "System32",
+        "WindowsPowerShell",
+        "v1.0",
+        "powershell.exe",
+      ),
+      ["-NoProfile", "-NonInteractive", "-Command", inspect],
+      { timeout: 15000, windowsHide: true },
+    );
+  } else {
+    assert.equal(statSync(outputRoot).mode & 0o777, 0o700);
+    assert.equal(
+      statSync(join(outputRoot, "candidate.js")).mode & 0o777,
+      0o600,
+    );
+  }
   assert.equal(
     staging.configPath,
     ".markdown-quality-trusted-inputs/policy.json",
@@ -76,7 +122,7 @@ test("trusted staging treats candidate code/config as data and binds every stage
   );
   const effective = JSON.parse(snapshot);
   assert.equal(snapshot, canonicalJson(effective) + "\n");
-  assert.equal(effective.schemaVersion, 3);
+  assert.equal(effective.schemaVersion, 4);
   assert.deepEqual(effective.exclude, ["docs/reviews/*"]);
   const result = await api.executeQualityRequest({
     mode: "check",
@@ -117,7 +163,7 @@ test("trusted absence of configuration stages package defaults and keeps candida
   writeFileSync(join(trustedRoot, ".python-version"), "3.15.0");
   writeFileSync(
     join(trustedRoot, ".markdown-quality-execution.json"),
-    JSON.stringify(profile),
+    JSON.stringify({ ...profile, ...coreQualificationFixture(trustedRoot) }),
   );
   // json-identity-contract: bytes; owner: candidate staging fixture; reason: The staged candidate file must retain these exact serialized bytes as data.
   const candidateConfig = JSON.stringify({
@@ -166,9 +212,13 @@ test("trusted staging rejects reserved inputs, links and admission overflow befo
     ".node-version": process.versions.node,
     ".python-version": "3.15.0",
   });
+  const trustedProfile = {
+    ...profile,
+    ...coreQualificationFixture(trustedRoot),
+  };
   writeFileSync(
     join(trustedRoot, ".markdown-quality-execution.json"),
-    JSON.stringify({ ...profile, maxStagedDataBytes: 4 }),
+    JSON.stringify({ ...trustedProfile, maxStagedDataBytes: 4 }),
   );
   const candidateRoot = consumer(t, { "README.md": "Alpha.\n" });
   const scratch = consumer(t);
@@ -184,7 +234,7 @@ test("trusted staging rejects reserved inputs, links and admission overflow befo
   assert.equal(existsSync(join(scratch, "staged")), false);
   writeFileSync(
     join(trustedRoot, ".markdown-quality-execution.json"),
-    JSON.stringify(profile),
+    JSON.stringify(trustedProfile),
   );
   mkdirSync(join(candidateRoot, ".markdown-quality-trusted-inputs"));
   assert.throws(

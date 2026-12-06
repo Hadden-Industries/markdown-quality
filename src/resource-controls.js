@@ -38,18 +38,17 @@ export const executionLimitKeys = Object.freeze([
 
 // Remaining fixed constants are not resource ceilings and never refuse work:
 // - Work units: 65,536-byte read chunks; 32-document and 4 MiB analysis and prose
-//   recheck batches (native-protocol nativeGroupCapacity, prose-diagnostics) flush
+//   recheck batches flush
 //   early rather than reject; normalization scans character references in 40-unit
 //   windows.
-// - Correctness or protocol: native report reservation estimates checked against
-//   maxNativeOutputBytes; Snapper's long_threshold, which disables its unrelated
-//   length advisory; CommonMark character-reference digit and name lengths.
+// - Correctness or protocol: Snapper's omitted long threshold suppresses its
+//   unrelated length advisory; CommonMark character-reference digit and name lengths.
 // - Representation bounds: timers clamp to Node's 2,147,483,647 ms maximum and
-//   re-arm. Diagnostic excerpts and native thread selection are public controls.
+//   re-arm. Snapper's fixed memory maximum is a property of the frozen module.
 
 /** Disclosed with every resolved policy; package modes cannot remove these. */
 export const externalResourceConstraints =
-  "Unlimited means no package-imposed ceilings. Node/V8 heap and stack defaults, JavaScript string and buffer representation limits, operating-system and filesystem constraints, and hosted-provider job or artifact limits still apply; a library cannot change its host process's startup heap.";
+  "Unlimited means no package-imposed ceilings. Node/V8 heap and stack defaults, the Snapper WebAssembly memory maximum, JavaScript string and buffer representation limits, operating-system and filesystem constraints, and hosted-provider job or artifact limits still apply; a library cannot change its host process's startup heap.";
 
 function checkedProduct(left, right) {
   const product = left * right;
@@ -83,8 +82,39 @@ export function resourceInvocation(options) {
   return layer;
 }
 
+const renamedAnalyzerLimits = Object.freeze({
+  nativeInvocationTimeoutMs: "sentenceFormatterTimeoutMs",
+  maxNativeOutputBytes: "maxSentenceFormatterOutputBytes",
+  nativeStagingAccessTimeoutMs: "privateDirectoryAccessTimeoutMs",
+  maxNativeStagingCommandOutputBytes: "maxPrivateDirectoryCommandOutputBytes",
+});
+
+/** Reject legacy analyzer resource keys before schema or precedence can hide them. */
+export function rejectRetiredAnalyzerLimits(
+  limits,
+  code = "INVALID_RESOURCE_POLICY",
+) {
+  if (!limits || typeof limits !== "object" || Array.isArray(limits)) return;
+  if (Object.hasOwn(limits, "nativeThreads"))
+    fail(
+      code,
+      "analyzerLimits.nativeThreads was removed. Use document-worker concurrency for parallel files.",
+    );
+  for (const [oldName, newName] of Object.entries(renamedAnalyzerLimits))
+    if (Object.hasOwn(limits, oldName))
+      fail(
+        code,
+        "analyzerLimits." +
+          oldName +
+          " was renamed to analyzerLimits." +
+          newName +
+          ".",
+      );
+}
+
 /** Validate one sparse layer; unknown keys were already rejected by its schema. */
 function admitLayer(layer) {
+  rejectRetiredAnalyzerLimits(layer.analyzerLimits);
   const mode = layer.resourceLimitMode;
   if (mode !== undefined && !["configured", "unlimited"].includes(mode))
     fail(

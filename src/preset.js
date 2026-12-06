@@ -84,8 +84,8 @@ export const formatterDefaults = Object.freeze({
   arrowParens: "always",
   htmlWhitespaceSensitivity: "css",
 });
-export { sentenceDefaults } from "./native-policy.js";
-import { sentenceDefaults } from "./native-policy.js";
+export { sentenceDefaults } from "./sentence-policy.js";
+import { sentenceDefaults } from "./sentence-policy.js";
 import { deepFreeze } from "./contracts.js";
 
 export const presetIdentity = "authored-gfm@2";
@@ -93,7 +93,7 @@ export const presetIdentity = "authored-gfm@2";
  * could corrupt their syntax, so they are refused rather than treated as Markdown.
  */
 export const refusedDialectExtensions = Object.freeze([".mdx"]);
-export const configurationSchemaVersion = 3;
+export const configurationSchemaVersion = 4;
 
 /** Package-owned declarative defaults. Sparse consumer input describes exceptions. */
 export const packageConfigurationDefaults = deepFreeze({

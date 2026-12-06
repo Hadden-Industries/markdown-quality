@@ -2,25 +2,24 @@
 import { Worker } from "node:worker_threads";
 import { OperationError } from "./contracts.js";
 import { defaultAnalyzerLimits } from "./analyzer-limits.js";
+
+/** Retain one protected worker and spend the formatter budget only during its work. */
 export function createDocumentAnalyzer(context, tool) {
-  const budgets = context.config.analyzerLimits ?? defaultAnalyzerLimits;
-  const worker = new Worker(new URL("./document-worker.js", import.meta.url), {
-    workerData: { context, tool },
-    // Omission removes the package request. An explicit negative old-generation
-    // value is clamped by Node to a tiny finite heap, not treated as unlimited.
-    resourceLimits: {
-      ...(budgets.maxWorkerOldGenerationMiB === null
-        ? {}
-        : { maxOldGenerationSizeMb: budgets.maxWorkerOldGenerationMiB }),
-      ...(budgets.workerStackMiB === null
-        ? {}
-        : { stackSizeMb: budgets.workerStackMiB }),
-    },
-    env: {},
-  });
-  let pending,
-    closed = false,
-    termination;
+  const limits = context.config.analyzerLimits ?? defaultAnalyzerLimits;
+  let worker, pending, retirement, closeReason;
+  const stopped = () =>
+    new OperationError("ANALYSIS_FAILURE", "Document analysis is unavailable.");
+  const documentTimeout = () =>
+    new OperationError(
+      "ANALYSIS_TIMEOUT",
+      "Document analysis exceeded the selected time limit.",
+    );
+  const formatterTimeout = () =>
+    new OperationError(
+      "NATIVE_FAILURE",
+      "Snapper WASM exceeded the selected time limit.",
+    );
+
   function settle(error, value) {
     if (!pending) return;
     const request = pending;
@@ -29,116 +28,208 @@ export function createDocumentAnalyzer(context, tool) {
     if (error) request.reject(error);
     else request.resolve(value);
   }
-  function close() {
-    closed = true;
-    settle(
-      new OperationError("ANALYSIS_FAILURE", "Document analysis stopped."),
-    );
-    return (termination ??= worker.terminate());
-  }
-  function deadline(milliseconds) {
-    clearTimeout(pending.timer);
-    if (milliseconds === null) return;
-    const end = performance.now() + milliseconds;
-    function expire() {
-      const remaining = end - performance.now();
-      if (remaining > 0) {
-        pending.timer = setTimeout(expire, Math.min(remaining, 2_147_483_647));
-        return;
-      }
-      settle(
-        new OperationError(
-          "ANALYSIS_TIMEOUT",
-          "Document analysis exceeded the selected time limit.",
-        ),
-      );
-      void close();
+
+  function retire() {
+    if (worker) {
+      const owned = worker;
+      worker = undefined;
+      retirement = owned.terminate();
     }
-    pending.timer = setTimeout(expire, Math.min(milliseconds, 2_147_483_647));
+    return retirement ?? Promise.resolve();
   }
-  worker.on("message", (value) => {
-    if (value.progress) {
-      if (!pending) return;
-      if (
-        !(
-          budgets.documentAnalysisTimeoutMs === null &&
-          value.remainingMs === null
-        ) &&
-        (!Number.isFinite(value.remainingMs) ||
-          value.remainingMs <= 0 ||
-          (budgets.documentAnalysisTimeoutMs !== null &&
-            value.remainingMs > budgets.documentAnalysisTimeoutMs))
-      ) {
-        settle(
-          new OperationError("ANALYSIS_FAILURE", "Invalid analysis deadline."),
-        );
-        void close();
-      } else deadline(value.remainingMs);
+
+  function close(reason) {
+    closeReason ??= reason ?? stopped();
+    settle(closeReason);
+    return retire();
+  }
+
+  function failRequest(error) {
+    clearTimeout(pending?.timer);
+    void retire().then(
+      () => settle(error),
+      () => settle(error),
+    );
+  }
+
+  function formatterEnd() {
+    return pending.formatterStarted === undefined ||
+      pending.formatterRemaining === null
+      ? Infinity
+      : pending.formatterStarted + pending.formatterRemaining;
+  }
+
+  function schedule() {
+    clearTimeout(pending.timer);
+    const engineEnd = formatterEnd();
+    const end = Math.min(engineEnd, pending.documentEnd);
+    if (!Number.isFinite(end)) return;
+    const remaining = end - performance.now();
+    if (remaining > 0) {
+      pending.timer = setTimeout(schedule, Math.min(remaining, 2_147_483_647));
+    } else {
+      failRequest(
+        engineEnd <= pending.documentEnd
+          ? formatterTimeout()
+          : documentTimeout(),
+      );
+    }
+  }
+
+  function formatterPhase(phase) {
+    if (phase.kind === "start" && pending.formatterStarted === undefined) {
+      pending.formatterStarted = performance.now();
+    } else if (
+      phase.kind === "finish" &&
+      pending.formatterStarted !== undefined &&
+      Number.isFinite(phase.elapsedMs) &&
+      phase.elapsedMs >= 0
+    ) {
+      pending.formatterStarted = undefined;
+      if (pending.formatterRemaining !== null) {
+        pending.formatterRemaining -= phase.elapsedMs;
+        if (pending.formatterRemaining < 0) {
+          failRequest(formatterTimeout());
+          return;
+        }
+      }
+    } else {
+      failRequest(
+        new OperationError("ANALYSIS_FAILURE", "Invalid formatter progress."),
+      );
       return;
     }
-    value.error
-      ? settle(new OperationError(value.error.code, value.error.message))
-      : settle(null, value);
-  });
-  worker.on("error", () => {
-    closed = true;
-    settle(
-      new OperationError(
+    schedule();
+  }
+
+  function updateDocumentDeadline(milliseconds) {
+    if (
+      !(limits.documentAnalysisTimeoutMs === null && milliseconds === null) &&
+      (!Number.isFinite(milliseconds) ||
+        milliseconds <= 0 ||
+        (limits.documentAnalysisTimeoutMs !== null &&
+          milliseconds > limits.documentAnalysisTimeoutMs))
+    ) {
+      failRequest(
+        new OperationError("ANALYSIS_FAILURE", "Invalid analysis deadline."),
+      );
+      return;
+    }
+    pending.documentEnd =
+      milliseconds === null ? Infinity : performance.now() + milliseconds;
+    schedule();
+  }
+
+  function start() {
+    const owned = new Worker(new URL("./document-worker.js", import.meta.url), {
+      workerData: { context, tool },
+      // V8 heap limits do not include the engine's linear memory.
+      resourceLimits: {
+        ...(limits.maxWorkerOldGenerationMiB === null
+          ? {}
+          : { maxOldGenerationSizeMb: limits.maxWorkerOldGenerationMiB }),
+        ...(limits.workerStackMiB === null
+          ? {}
+          : { stackSizeMb: limits.workerStackMiB }),
+      },
+      env: {},
+    });
+    owned.on("message", (value) => {
+      if (worker !== owned || !pending) return;
+      if (performance.now() >= pending.documentEnd) {
+        schedule();
+        return;
+      }
+      if (value.formatterPhase) {
+        formatterPhase(value.formatterPhase);
+        return;
+      }
+      if (value.progress) {
+        updateDocumentDeadline(value.remainingMs);
+        return;
+      }
+      if (pending.formatterStarted !== undefined) {
+        failRequest(
+          new OperationError(
+            "ANALYSIS_FAILURE",
+            "Formatter progress did not finish.",
+          ),
+        );
+        return;
+      }
+      const error = value.error
+        ? new OperationError(value.error.code, value.error.message)
+        : null;
+      if (!value.retireWorker) {
+        settle(error, value);
+        return;
+      }
+      clearTimeout(pending.timer);
+      void retire().then(
+        () => settle(error, value),
+        () =>
+          settle(
+            new OperationError(
+              "ANALYSIS_FAILURE",
+              "Document worker retirement failed.",
+            ),
+          ),
+      );
+    });
+    owned.on("error", () => {
+      if (worker !== owned) return;
+      closeReason = new OperationError(
         "ANALYSIS_FAILURE",
         "Document analysis failed or exceeded its memory limit.",
-      ),
-    );
-  });
-  worker.on("exit", () => {
-    closed = true;
-    settle(
-      new OperationError(
+      );
+      settle(closeReason);
+    });
+    owned.on("exit", () => {
+      if (worker !== owned) return;
+      worker = undefined;
+      closeReason ??= new OperationError(
         "ANALYSIS_FAILURE",
         "Document worker exited without a result.",
-      ),
-    );
-  });
-  function request(data, milliseconds = budgets.documentAnalysisTimeoutMs) {
-    if (closed || pending)
-      return Promise.reject(
-        new OperationError(
-          "ANALYSIS_FAILURE",
-          "Document analysis is unavailable.",
-        ),
       );
+      settle(closeReason);
+    });
+    return owned;
+  }
+
+  function request(data, milliseconds = limits.documentAnalysisTimeoutMs) {
+    if (closeReason || pending) return Promise.reject(closeReason ?? stopped());
     return new Promise((resolve, reject) => {
+      const documentEnd =
+        milliseconds === null ? Infinity : performance.now() + milliseconds;
+      worker ??= start();
       pending = {
         resolve,
         reject,
+        documentEnd,
+        formatterRemaining: limits.sentenceFormatterTimeoutMs,
       };
-      deadline(milliseconds);
-      worker.postMessage(data);
+      schedule();
+      if (worker) worker.postMessage(data);
     });
   }
+
   return {
-    prepare(data, milliseconds = budgets.documentAnalysisTimeoutMs) {
+    prepare(data, milliseconds = limits.documentAnalysisTimeoutMs) {
       if (
-        !(
-          budgets.documentAnalysisTimeoutMs === null && milliseconds === null
-        ) &&
+        !(limits.documentAnalysisTimeoutMs === null && milliseconds === null) &&
         (!Number.isFinite(milliseconds) ||
           milliseconds <= 0 ||
-          (budgets.documentAnalysisTimeoutMs !== null &&
-            milliseconds > budgets.documentAnalysisTimeoutMs))
+          (limits.documentAnalysisTimeoutMs !== null &&
+            milliseconds > limits.documentAnalysisTimeoutMs))
       )
-        return Promise.reject(
-          new OperationError(
-            "ANALYSIS_TIMEOUT",
-            "Document analysis exceeded the selected time limit.",
-          ),
-        );
+        return Promise.reject(documentTimeout());
       return request({ ...data, action: "prepare" }, milliseconds);
     },
-    precheck(documents, staging) {
-      return request({ documents, staging, action: "precheck" });
+    precheck(documents) {
+      return request({ documents, action: "precheck" });
     },
-    verify(documents, staging) {
-      return request({ documents, staging, action: "verify" });
+    verify(documents) {
+      return request({ documents, action: "verify" });
     },
     close,
   };

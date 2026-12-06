@@ -6,6 +6,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { hash, releaseBytes } from "./release-bytes.js";
 import { gzipSync, gunzipSync } from "node:zlib";
+import { inventoryIdentity, jobIdentity } from "./github-job-execution.js";
 
 /** Preserve legacy snapshots byte-for-byte without recursively expanding numeric Buffer arrays. */
 export function retainPublicationSnapshot(bytes) {
@@ -39,30 +40,11 @@ export function retainedFileBytes(file) {
 
 /** Provider presentation metadata may drift; original executions, artifacts and bytes may not. */
 export function retainedObservationIdentity(entry) {
-  const job = (value) =>
-    Object.fromEntries(
-      [
-        "id",
-        "name",
-        "run_id",
-        "run_attempt",
-        "head_sha",
-        "status",
-        "conclusion",
-        "runner_id",
-        "started_at",
-        "completed_at",
-        "steps",
-      ].map((name) => [name, value[name]]),
-    );
   return {
     attempt: entry.attempt,
     files: entry.files,
-    job: job(entry.job),
-    inventory: {
-      total_count: entry.inventory.total_count,
-      jobs: entry.inventory.jobs.map(job).sort((a, b) => a.id - b.id),
-    },
+    job: jobIdentity(entry.job),
+    inventory: inventoryIdentity(entry.inventory),
     run: Object.fromEntries(
       [
         "id",
@@ -162,7 +144,11 @@ export async function authenticateArtifact(
 ) {
   let retained;
   const original = () =>
-    (retained ??= retainedArtifact(checkpoints, id, expected));
+    (retained ??= retainedArtifact(
+      typeof checkpoints === "function" ? checkpoints() : checkpoints,
+      id,
+      expected,
+    ));
   const read = async (path, fallback) => {
     try {
       return await api(path);

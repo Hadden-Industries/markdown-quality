@@ -23,8 +23,8 @@ import { verifyReleaseTag } from "./verify-release-tag.js";
 import { createRepositoryReader } from "./github-evidence.js";
 import { readSignedHistoryRefs } from "./release-history.js";
 import { budgets } from "./qualification-budgets.js";
-import { releasePackages } from "./release-identity.js";
-import { readFamilyLabels } from "./release-labels.js";
+import { releaseContract } from "./release-coordinates.js";
+import { readFamilyLabels, readPackageTags } from "./release-labels.js";
 
 export async function verifyArchiveCompletion(
   input,
@@ -35,10 +35,12 @@ export async function verifyArchiveCompletion(
     gh = (args, options) => native("gh", args, options),
     read: suppliedRead,
     historicalFamily = readFamilyLabels,
+    tags = readPackageTags,
     verifyTag = verifyReleaseTag,
   } = {},
 ) {
   const qualified = readJson(join(input, "qualification.json"));
+  const contract = releaseContract(qualified.version);
   const record = readJson(join(journal, "github-result.json"));
   const deadline = Date.now() + 300000;
   const boundedGh = (args, options = {}) => {
@@ -54,6 +56,8 @@ export async function verifyArchiveCompletion(
     hash(Buffer.from(JSON.stringify(qualified))),
   );
   assert.equal(record.context.repository, repository);
+  if (contract.kind === "core-only")
+    assert.equal(record.context.version, qualified.version);
   assert.equal(record.context.workflow, ".github/workflows/github-release.yml");
   assert.equal(record.context.job, "archive");
   assert.equal(record.context.source, qualified.source);
@@ -105,6 +109,7 @@ export async function verifyArchiveCompletion(
     source: { head: releaseCommit(qualified) },
   });
   if (qualified.channel === undefined) {
+    assert.equal(contract.kind, "native");
     assert.ok(
       original.effects.every(
         (effect) =>
@@ -131,9 +136,14 @@ export async function verifyArchiveCompletion(
       "json",
     ]);
     assert.equal(record.nativeReleaseAndEveryAssetVerified, true);
-    const labels = historicalFamily("pilot", { deadline, now: Date.now });
-    for (const name of releasePackages)
-      assert.equal(labels[name], qualified.version);
+    const packages = Object.values(contract.members);
+    const labels = historicalFamily("pilot", {
+      deadline,
+      now: Date.now,
+      packages,
+    });
+    assert.deepEqual(Object.keys(labels).sort(), packages.toSorted());
+    for (const name of packages) assert.equal(labels[name], qualified.version);
     const result = {
       status: "complete",
       scope: "historical-pilot-archive",
@@ -153,7 +163,7 @@ export async function verifyArchiveCompletion(
     operation,
     now: Date.now,
     deadline,
-    readFamily: (end) => readArchiveFamily(qualified, review, end),
+    readFamily: (end) => readArchiveFamily(qualified, review, end, tags),
     readGithub: async () => {
       const release = await read(`/releases/${record.releaseId}`);
       verifyInventory(release, record.assets);

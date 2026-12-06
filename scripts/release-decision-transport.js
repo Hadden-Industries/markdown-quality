@@ -4,8 +4,12 @@ import { repository } from "./release-identity.js";
 import assert from "node:assert/strict";
 import { hash } from "./release-bytes.js";
 import { native } from "./commands.js";
-import { verifyReleaseAcceptance } from "./release-acceptance.js";
+import {
+  verifyReleaseAcceptance,
+  verifyReviewedCandidate,
+} from "./release-acceptance.js";
 import { releaseCommit } from "./release-qualification.js";
+import { releaseContract, releaseStageChannel } from "./release-coordinates.js";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -30,18 +34,27 @@ export function verifyDispatchPayload(payload) {
   return { inputBytes: bytes };
 }
 
-/** Leave room for the other inputs in GitHub's 65,535-byte dispatch envelope. */
-export function ownerDispatchBytes(env) {
+/** GitHub reruns use the original actor's privileges, so authenticate both actors. */
+export function requireReleaseOwner(env) {
   assert.equal(
     env.GITHUB_ACTOR?.toLowerCase(),
     "maksymshostak",
     "Only the authenticated owner may dispatch release decisions",
   );
+  const attempt = env.GITHUB_RUN_ATTEMPT ?? "1";
+  const triggeringActor =
+    env.GITHUB_TRIGGERING_ACTOR ??
+    (attempt === "1" ? env.GITHUB_ACTOR : undefined);
   assert.equal(
-    (env.GITHUB_TRIGGERING_ACTOR ?? env.GITHUB_ACTOR)?.toLowerCase(),
+    triggeringActor?.toLowerCase(),
     "maksymshostak",
     "Only the owner may rerun a release decision",
   );
+}
+
+/** Leave room for the other inputs in GitHub's 65,535-byte dispatch envelope. */
+export function ownerDispatchBytes(env) {
+  requireReleaseOwner(env);
   assert.equal(typeof env.REVIEW_JSON, "string");
   const bytes = Buffer.from(env.REVIEW_JSON, "utf8");
   assert.ok(
@@ -102,7 +115,7 @@ export function admitOwnerDispatch(
   release,
   manifestSha,
   candidate,
-  command = native,
+  { jobs, command = native } = {},
 ) {
   const bytes = ownerDispatchBytes(env);
   const decision = verifyReleaseAcceptance(
@@ -114,15 +127,13 @@ export function admitOwnerDispatch(
   );
   assert.equal(
     decision.schemaVersion,
-    2,
+    releaseContract(release.version).kind === "core-only" ? 3 : 2,
     "New staging requires the current owner decision",
   );
+  if (!env.RECOVERY_RUN || decision.channel !== undefined)
+    releaseStageChannel(release.version, decision.channel);
   assert.equal(decision.controller, env.GITHUB_SHA);
-  assert.equal(String(decision.candidate.run), String(candidate.id));
-  assert.equal(
-    String(decision.candidate.attempt),
-    String(candidate.run_attempt),
-  );
+  verifyReviewedCandidate(decision, candidate, jobs);
   const delta = command(
     "git",
     [

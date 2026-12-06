@@ -1,19 +1,28 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { spawn, execFileSync } from "node:child_process";
 import {
   readFileSync,
-  writeFileSync,
-  mkdirSync,
   lstatSync,
   realpathSync,
-  openSync,
   readSync,
   closeSync,
 } from "node:fs";
 import { resolve, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { safePath } from "./consumer-root.js";
+import { readBoundedFile, safePath } from "./consumer-root.js";
+import { openRegularFile } from "./regular-file.js";
+import {
+  createPrivateDirectory,
+  directoryIdentity,
+  verifyPrivateDirectory,
+} from "./private-directory.js";
+import {
+  qualificationReceiptPath,
+  readQualificationFile,
+  writeQualificationFile,
+} from "./qualification-files.js";
 import { readExecutionProfile } from "./execution-profile.js";
 import { executionEnvironment } from "./execution.js";
 import {
@@ -23,10 +32,17 @@ import {
   digest,
   exceeds,
   metadata,
+  packageRoot,
 } from "./contracts.js";
-import { resolveTool } from "./native-tool.js";
+import {
+  manifest,
+  resolveSnapperTool,
+  snapperEngineIdentity,
+} from "./snapper-tool.js";
+import { verifySnapperAssets } from "./snapper-assets.js";
 import { admitCheckEvidence } from "./result-validation.js";
 import { inspectCandidateData } from "./candidate-staging.js";
+import { matchesTrustedProducer } from "./qualification-producer.js";
 
 /** Native metadata-only Git reads; verify committed regular-file bytes without
  * status/diff filters, hooks or any candidate program. Linked trees fail closed.
@@ -38,6 +54,7 @@ export function checkoutIdentity(root, gitExecutablePath, expected, profile) {
       "Expected checkout requires a full Git commit identity.",
     );
   root = resolve(root);
+  const rootIdentity = directoryIdentity(root);
   const read = (...args) =>
     execFileSync(
       gitExecutablePath,
@@ -83,28 +100,40 @@ export function checkoutIdentity(root, gitExecutablePath, expected, profile) {
         "UNSAFE_STAGING",
         "Qualification requires regular committed files without submodules or links.",
       );
-    const path = safePath(root, match[3], { file: true }),
-      stat = lstatSync(path);
-    total += stat.size;
-    if (stat.nlink !== 1 || exceeds(total, profile.maxStagedDataBytes))
-      fail(
-        "STAGING_LIMIT",
-        "Committed checkout exceeds bounded regular-file admission.",
-      );
-    const blob = createHash(format).update("blob " + stat.size + "\0"),
-      fd = openSync(path, "r");
+    const path = safePath(root, match[3], { file: true });
+    const { descriptor: fd, stat } = openRegularFile(path);
     try {
-      let size;
-      while ((size = readSync(fd, chunk, 0, chunk.length, null)) > 0)
+      total += stat.size;
+      if (exceeds(total, profile.maxStagedDataBytes))
+        fail(
+          "STAGING_LIMIT",
+          "Committed checkout exceeds bounded regular-file admission.",
+        );
+      const blob = createHash(format).update("blob " + stat.size + "\0");
+      let size,
+        consumed = 0;
+      while (
+        (size = readSync(
+          fd,
+          chunk,
+          0,
+          Math.min(chunk.length, stat.size - consumed + 1),
+          null,
+        )) > 0
+      ) {
+        consumed += size;
+        if (consumed > stat.size)
+          fail("CHECKOUT_CHANGED", "Checkout file grew while being read.");
         blob.update(chunk.subarray(0, size));
+      }
+      if (consumed !== stat.size || blob.digest("hex") !== match[2])
+        fail(
+          "CHECKOUT_CHANGED",
+          "Checkout file bytes differ from the expected commit.",
+        );
     } finally {
       closeSync(fd);
     }
-    if (blob.digest("hex") !== match[2])
-      fail(
-        "CHECKOUT_CHANGED",
-        "Checkout file bytes differ from the expected commit.",
-      );
     hash.update(record + "\0");
     trackedPaths.push(match[3]);
   }
@@ -119,6 +148,8 @@ export function checkoutIdentity(root, gitExecutablePath, expected, profile) {
       parents.add(parts.slice(0, end).join("/"));
   }
   const actual = inspectCandidateData(root, profile);
+  if (directoryIdentity(root) !== rootIdentity)
+    fail("CHECKOUT_CHANGED", "Checkout directory changed during admission.");
   if (
     actual.records.some(
       (record) =>
@@ -259,23 +290,38 @@ export async function qualifyGitMarkdown(options, internal = {}) {
       "RUNTIME_MISMATCH",
       "Installed Python differs from the trusted runtime declaration.",
     );
+  const expected = profile.trustedProducer;
   if (
     !producer ||
-    !/^[a-f0-9]{40}$/u.test(producer.sourceCommitId ?? "") ||
-    !/^[a-f0-9]{64}$/u.test(producer.coreArchiveSha256 ?? "") ||
-    !/^[a-f0-9]{64}$/u.test(producer.nativeArchiveSha256 ?? "")
+    !isDeepStrictEqual(Object.keys(producer).sort(), [
+      "coreArchiveSha256",
+      "sourceCommitId",
+    ]) ||
+    producer.sourceCommitId !== expected.sourceCommitId ||
+    producer.coreArchiveSha256 !== expected.coreArchiveSha256 ||
+    metadata.version !== expected.packageVersion ||
+    !isDeepStrictEqual(snapperEngineIdentity, expected.engine)
   )
     fail(
       "PRODUCER_IDENTITY",
-      "Qualification requires the locked source/core/native archive tuple.",
+      "Qualification requires the trusted source, core archive and WASM engine tuple.",
     );
-  const sourceIdentityPath = new URL(
-    "../assets/source-identity.json",
-    import.meta.url,
-  );
+  const installedRoot = resolve(fileURLToPath(packageRoot));
+  const installedAsset = (path) =>
+    readBoundedFile(
+      installedRoot,
+      path,
+      profile.maxStagedDataBytes,
+      "PRODUCER_IDENTITY",
+      "Packaged capability metadata exceeds its admission bound.",
+    ).bytes;
   let installed;
+  let toolManifest;
   try {
-    installed = JSON.parse(readFileSync(sourceIdentityPath, "utf8"));
+    installed = JSON.parse(
+      decode(installedAsset("assets/source-identity.json")),
+    );
+    toolManifest = installedAsset("assets/tool-manifest.json");
   } catch {
     fail(
       "PRODUCER_IDENTITY",
@@ -287,45 +333,32 @@ export async function qualifyGitMarkdown(options, internal = {}) {
       "PRODUCER_IDENTITY",
       "Installed capability does not bind the requested clean producer revision.",
     );
-  if (!profile.toolchain)
-    fail(
-      "PRODUCER_IDENTITY",
-      "Qualification profile requires a trusted locked archive graph.",
-    );
-  const acquire = (name) => {
-    const path = safePath(trustedRoot, name, { file: true });
-    if (exceeds(lstatSync(path).size, profile.maxStagedDataBytes))
-      fail(
-        "STAGING_LIMIT",
-        "Trusted archive graph exceeds its admission bound.",
-      );
-    return readFileSync(path);
-  };
+  const acquire = (name) =>
+    readBoundedFile(
+      trustedRoot,
+      name,
+      profile.maxStagedDataBytes,
+      "STAGING_LIMIT",
+      "Trusted archive graph exceeds its admission bound.",
+    ).bytes;
   const coreBytes = acquire(profile.toolchain.coreArchive);
-  const nativeBytes = acquire(
-    profile.toolchain.nativeArchives[`${process.platform}-${process.arch}`],
-  );
   const lockBytes = acquire(profile.toolchain.lockFile);
   const lock = JSON.parse(decode(lockBytes));
   const coreRecord = lock.packages?.["node_modules/" + metadata.name];
-  const nativeSpec = resolveTool();
-  const nativeManifest = JSON.parse(
-    readFileSync(
-      new URL("../assets/tool-manifest.json", import.meta.url),
-      "utf8",
-    ),
-  );
-  const nativeName = nativeManifest.platforms[nativeSpec.key].package;
-  const nativeRecord = lock.packages?.["node_modules/" + nativeName];
-  const integrity = (bytes) =>
-    "sha512-" + createHash("sha512").update(bytes).digest("base64");
+  const packageIdentity = { name: metadata.name, version: metadata.version };
+  const integrity =
+    "sha512-" + createHash("sha512").update(coreBytes).digest("base64");
   if (
-    digest(coreBytes) !== producer.coreArchiveSha256 ||
-    digest(nativeBytes) !== producer.nativeArchiveSha256 ||
-    coreRecord?.integrity !== integrity(coreBytes) ||
-    nativeRecord?.integrity !== integrity(nativeBytes) ||
+    digest(coreBytes) !== expected.coreArchiveSha256 ||
+    digest(lockBytes) !== expected.lockSha256 ||
+    integrity !== expected.coreArchiveIntegrity ||
+    coreRecord?.integrity !== integrity ||
     coreRecord?.version !== metadata.version ||
-    nativeRecord?.version !== metadata.version
+    Object.keys(lock.packages ?? {}).some((name) =>
+      /(?:^|\/)node_modules\/@hadden-industries\/markdown-quality-(?:win32-x64|linux-x64)$/u.test(
+        name,
+      ),
+    )
   )
     fail(
       "PRODUCER_IDENTITY",
@@ -337,13 +370,73 @@ export async function qualifyGitMarkdown(options, internal = {}) {
     candidateCommitId,
     profile,
   );
+  const observer = fileURLToPath(
+    new URL("../assets/qualification/observe.py", import.meta.url),
+  );
+  let packed;
+  try {
+    packed = JSON.parse(
+      decode(
+        execFileSync(
+          pythonExecutablePath,
+          [
+            "-I",
+            "-B",
+            observer,
+            "--inspect-core",
+            String(profile.maxStagedDataBytes),
+            String(profile.maxStagedEntries),
+          ],
+          {
+            input: coreBytes,
+            env: executionEnvironment(),
+            windowsHide: true,
+            timeout: profile.runtimeProbeTimeoutMs ?? 0,
+            maxBuffer: profile.maxRuntimeProbeOutputBytes ?? Infinity,
+          },
+        ),
+      ),
+    );
+  } catch {
+    fail(
+      "PRODUCER_IDENTITY",
+      "Trusted core archive does not expose a complete packaged capability.",
+    );
+  }
+  if (
+    !isDeepStrictEqual(packed.package, packageIdentity) ||
+    !isDeepStrictEqual(packed.source, installed) ||
+    packed.toolManifestSha256 !== digest(toolManifest) ||
+    !isDeepStrictEqual(JSON.parse(decode(toolManifest)), manifest) ||
+    !isDeepStrictEqual(packed.wasm, manifest.engine.wasm) ||
+    !isDeepStrictEqual(packed.glue, manifest.engine.glue)
+  )
+    fail(
+      "PRODUCER_IDENTITY",
+      "Installed capability and exact core archive contain different WASM identities.",
+    );
+  resolveSnapperTool();
+  verifySnapperAssets();
   checkoutIdentity(trustedRoot, gitExecutablePath, trustedCommitId, profile);
-  const native = resolveTool();
-  mkdirSync(outputRoot);
+  const verifiedProducer = {
+    ...expected,
+    package: packageIdentity,
+    source: installed,
+  };
+  if (!matchesTrustedProducer(verifiedProducer, expected))
+    fail(
+      "PRODUCER_IDENTITY",
+      "Installed producer source identity is incomplete.",
+    );
+  const outputIdentity = createPrivateDirectory(
+    outputRoot,
+    profile.analyzerLimits,
+  );
   const requestPath = join(outputRoot, "request.json");
-  writeFileSync(
-    requestPath,
+  const requestBytes = Buffer.from(
     JSON.stringify({
+      schemaVersion: 3,
+      engine: profile.engine,
       candidateRoot,
       trustedRoot,
       candidateCommitId,
@@ -352,26 +445,28 @@ export async function qualifyGitMarkdown(options, internal = {}) {
       profile,
       profilePath,
       resourceInvocation: invocation,
-      producer: {
-        ...producer,
-        package: { name: metadata.name, version: metadata.version },
-        source: installed,
-        nativeExecutableSha256: native.sha256,
-        lockSha256: digest(lockBytes),
-      },
+      producer: verifiedProducer,
       workflow,
     }) + "\n",
-    { flag: "wx" },
   );
-  const observer = fileURLToPath(
-    new URL("../assets/qualification/observe.py", import.meta.url),
-  );
+  if (exceeds(requestBytes.length, profile.maxRequestBytes))
+    fail("REQUEST_LIMIT", "Qualification request exceeds its admission bound.");
+  writeQualificationFile(outputRoot, "request.json", requestBytes);
   const runner = fileURLToPath(
     new URL("./qualification-runner.js", import.meta.url),
   );
   const child = spawn(
     pythonExecutablePath,
-    ["-I", "-B", observer, process.execPath, runner, requestPath, outputRoot],
+    [
+      "-I",
+      "-B",
+      observer,
+      process.execPath,
+      runner,
+      requestPath,
+      outputRoot,
+      String(profile.maxRequestBytes),
+    ],
     {
       env: executionEnvironment(),
       windowsHide: true,
@@ -387,15 +482,21 @@ export async function qualifyGitMarkdown(options, internal = {}) {
     child.on("error", reject);
     child.on("close", done);
   });
-  const reportPath = join(outputRoot, "window.json");
-  if (exceeds(lstatSync(reportPath).size, profile.maxOutputBytes))
-    fail("REPORT_LIMIT", "Observation report exceeds its bound.");
-  const report = JSON.parse(decode(readFileSync(reportPath)));
+  verifyPrivateDirectory(outputRoot, outputIdentity);
+  const evidence = (member) =>
+    readQualificationFile(outputRoot, member, profile.maxOutputBytes, {
+      limitCode: "REPORT_LIMIT",
+    }).bytes;
+  const report = JSON.parse(decode(evidence("window.json")));
   if (
-    report.schemaVersion !== 2 ||
+    report.schemaVersion !== 3 ||
+    !isDeepStrictEqual(report.engine, profile.engine) ||
+    !isDeepStrictEqual(report.producer, verifiedProducer) ||
     report.profileSha256 !== profile.profileSha256 ||
     report.passed !== (status === 0) ||
     report.requiredConsecutiveSamples !== profile.requiredConsecutiveSamples ||
+    !Array.isArray(report.samples) ||
+    report.samples.length > profile.requiredConsecutiveSamples ||
     (report.passed &&
       (report.samples.length !== profile.requiredConsecutiveSamples ||
         report.samples.some((sample) => sample.activeDescendants !== 0)))
@@ -404,18 +505,27 @@ export async function qualifyGitMarkdown(options, internal = {}) {
       "INVALID_RESULT",
       "Observer exit/profile/completion evidence is inconsistent.",
     );
-  for (const sample of report.samples) {
-    if (sample.receiptPath !== `sample-${sample.index}/receipt.json`)
-      fail("INVALID_RESULT", "Observer returned an unexpected receipt path.");
-    const path = safePath(outputRoot, sample.receiptPath, { file: true });
-    if (exceeds(lstatSync(path).size, profile.maxOutputBytes))
-      fail("REPORT_LIMIT", "Sample receipt exceeds its bound.");
-    const bytes = readFileSync(path);
+  for (const [offset, sample] of report.samples.entries()) {
+    const member = qualificationReceiptPath(
+      sample,
+      offset + 1,
+      "INVALID_RESULT",
+    );
+    verifyPrivateDirectory(outputRoot, outputIdentity);
+    const bytes = evidence(member);
     if (digest(bytes) !== sample.receiptSha256)
       fail("INVALID_RESULT", "Sample receipt identity changed.");
     const receipt = JSON.parse(decode(bytes));
-    if (receipt.schemaVersion !== 2)
-      fail("INVALID_RESULT", "Sample receipt uses an unsupported schema.");
+    if (
+      receipt.schemaVersion !== 3 ||
+      !isDeepStrictEqual(receipt.engine, profile.engine) ||
+      !isDeepStrictEqual(receipt.producer, verifiedProducer) ||
+      !isDeepStrictEqual(receipt.result?.engine, expected.engine)
+    )
+      fail(
+        "INVALID_RESULT",
+        "Sample receipt differs from the trusted WASM producer or schema.",
+      );
     // Qualification evidence is a complete check; repair receipts never qualify.
     admitCheckEvidence(receipt.result, {
       exitCode: sample.exitCode,

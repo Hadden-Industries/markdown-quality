@@ -4,12 +4,16 @@ import { readFileSync, writeFileSync, mkdirSync, copyFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { releaseFixture, stageInventory } from "./release-fixture.js";
+import {
+  coreReviewFixture,
+  releaseFixture,
+  stageInventory,
+} from "./release-fixture.js";
 import { hash } from "../scripts/release-bytes.js";
 import { native, npmCliPath } from "../scripts/commands.js";
 import { planPublicationOrigins } from "../scripts/publication-origins.js";
 import { prepareGithubRelease } from "../scripts/prepare-github-release.js";
-import { writerBaseline } from "../scripts/release-writer-inventory.js";
+import { writerWorkflowIds } from "../scripts/release-writer-inventory.js";
 import { releaseCommit } from "../scripts/release-qualification.js";
 
 const repository = "Hadden-Industries/markdown-quality";
@@ -17,7 +21,7 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const hook = new URL("./release-provider-fixture-hook.mjs", import.meta.url)
   .href;
 
-export function entryWorld(t, phase, exactSource) {
+export function entryWorld(t, phase, exactSource, { coreStage = false } = {}) {
   const f = releaseFixture(t, true, "latest");
   const temporary = dirname(f.input),
     key = join(temporary, "fixture-key");
@@ -54,12 +58,33 @@ export function entryWorld(t, phase, exactSource) {
   const workflow = phase === "stage" ? "publish" : "github-release";
   const runId = phase === "stage" ? 99001 : 99002;
   const controller = f.qualified.source;
-  const number = writerBaseline[workflow].runs.length + 1;
-  const manifestBytes = readFileSync(
-    join(exactSource ?? f.input, "release-manifest.json"),
-  );
-  const manifest = JSON.parse(manifestBytes);
-  const review = JSON.parse(readFileSync(join(f.input, "release-review.json")));
+  const number = 1;
+  const controllerVersion = JSON.parse(
+    native(
+      "git",
+      ["--no-replace-objects", "show", `${controller}:package.json`],
+      { cwd: root },
+    ),
+  ).version;
+  const manifestPath = join(exactSource ?? f.input, "release-manifest.json");
+  const originalManifest = readFileSync(manifestPath);
+  const manifest = JSON.parse(originalManifest);
+  if (coreStage) {
+    manifest.version = "4.0.0";
+    manifest.schemaVersion = 2;
+    const core = manifest.archives.find(({ name }) => name === "core");
+    const original = join(f.input, core.filename);
+    core.version = manifest.version;
+    core.filename = `hadden-industries-markdown-quality-${manifest.version}.tgz`;
+    copyFileSync(original, join(f.input, core.filename));
+    manifest.archives = [core];
+  }
+  const manifestBytes = coreStage
+    ? Buffer.from(JSON.stringify(manifest))
+    : originalManifest;
+  const review = coreStage
+    ? coreReviewFixture(manifest, hash(manifestBytes), { channel: "latest" })
+    : JSON.parse(readFileSync(join(f.input, "release-review.json")));
   Object.assign(review, {
     version: manifest.version,
     source: manifest.source.head,
@@ -82,6 +107,15 @@ export function entryWorld(t, phase, exactSource) {
     candidate: { run: exactSource ? "43917797156" : "10", attempt: "1" },
     stageInventory: stageInventory(),
   });
+  if (coreStage) {
+    const [{ package: name }] = manifest.archives;
+    review.guards.selectedLabels[name] = "1.0.1";
+    review.guards.defaults[name] = "1.0.1";
+    review.guards.githubLatest = 15;
+    review.stageInventory.packages = {
+      [name]: review.stageInventory.packages[name],
+    };
+  }
   const reviewBytes = Buffer.from(JSON.stringify(review));
   const reviewSha = hash(reviewBytes);
   const state = {
@@ -92,7 +126,12 @@ export function entryWorld(t, phase, exactSource) {
     archives: manifest.archives,
     archiveDirectory: exactSource ?? f.input,
     priorLatest: 15,
-    routes: {},
+    routes: {
+      "git/ref/heads/main": {
+        ref: "refs/heads/main",
+        object: { sha: controller },
+      },
+    },
     calls: [],
     requests: [],
     assets: [],
@@ -139,11 +178,12 @@ export function entryWorld(t, phase, exactSource) {
   env.RUNNER_TEMP = job;
   env.GITHUB_ENV = join(job, "env");
   env.GITHUB_OUTPUT = join(job, "output");
+  env.GITHUB_STEP_SUMMARY = join(job, "summary");
   const run = (id, name, index) => ({
     id,
     run_number: index,
     run_attempt: 1,
-    workflow_id: writerBaseline[name].workflowId,
+    workflow_id: writerWorkflowIds[name],
     repository: { id: 1, full_name: repository },
     head_repository: { id: 1, full_name: repository },
     path: `.github/workflows/${name}.yml`,
@@ -154,28 +194,29 @@ export function entryWorld(t, phase, exactSource) {
     status: "completed",
     conclusion: "failure",
   });
-  for (const [name, baseline] of Object.entries(writerBaseline)) {
-    const runs = baseline.runs.map((id, i) => run(id, name, i + 1));
-    if (name === workflow)
-      runs.push({
-        ...run(runId, name, number),
-        status: "in_progress",
-        conclusion: null,
-      });
-    state.routes[`actions/workflows/${name}.yml/runs?per_page=100`] = [
-      { total_count: runs.length, workflow_runs: runs },
-    ];
-    for (const value of runs.filter((value) => value.id !== runId)) {
-      state.routes[`actions/runs/${value.id}/attempts/1`] = value;
-      state.routes[`actions/runs/${value.id}/attempts/1/jobs?per_page=100`] = {
-        total_count: 0,
-        jobs: [],
-      };
-      state.routes[`actions/runs/${value.id}/artifacts?per_page=100`] = [
-        { artifacts: [] },
-      ];
-    }
-  }
+  const currentWriter = {
+    ...run(runId, workflow, number),
+    status: "in_progress",
+    conclusion: null,
+  };
+  const page = (runs) => [{ total_count: runs.length, workflow_runs: runs }];
+  state.routes[`actions/runs?per_page=100&head_sha=${controller}`] = page([
+    currentWriter,
+  ]);
+  for (const status of [
+    "queued",
+    "in_progress",
+    "requested",
+    "waiting",
+    "pending",
+  ])
+    state.routes[`actions/runs?per_page=100&branch=main&status=${status}`] =
+      page(status === "in_progress" ? [currentWriter] : []);
+  state.routes[`actions/runs/${runId}`] = currentWriter;
+  state.routes[`actions/runs/${runId}/attempts/1/jobs?per_page=100`] = {
+    total_count: 0,
+    jobs: [],
+  };
   let bundle;
   if (phase === "stage") {
     const archives = join(job, "archives");
@@ -191,6 +232,7 @@ export function entryWorld(t, phase, exactSource) {
       manifestSha: env.MANIFEST_SHA,
       candidateRun: env.CANDIDATE_RUN,
       context: {
+        ...(coreStage && { phase: "core-only" }),
         head: controller,
         publicationRun: String(runId),
         publicationAttempt: "1",
@@ -230,10 +272,6 @@ export function entryWorld(t, phase, exactSource) {
     state.routes[`git/ref/tags/${tag}`] = reference;
     state.routes[`git/tags/${tagSha}`] = annotation;
     state.routes["immutable-releases"] = { enabled: true };
-    state.routes["git/ref/heads/main"] = {
-      ref: "refs/heads/main",
-      object: { sha: controller },
-    };
     for (const provider of [f.candidate, f.publication]) {
       state.routes[`actions/runs/${provider.data.run.id}/attempts/1`] =
         provider.data.run;
@@ -258,17 +296,18 @@ export function entryWorld(t, phase, exactSource) {
     };
   }
   const decisionSha = phase === "stage" ? reviewSha : env.ACCEPTANCE_SHA;
-  const intentTag = `release-history-intent-${workflow}-${number}-1-${decisionSha}`;
+  const intentTag = `release-history-intent-${controllerVersion}_${workflow}-${number}-1-${decisionSha}`;
   const intentSha = "e".repeat(40);
-  state.routes["git/matching-refs/tags/release-history-intent-?per_page=100"] =
+  state.routes[
+    `git/matching-refs/tags/release-history-intent-${controllerVersion}_?per_page=100`
+  ] = [
     [
-      [
-        {
-          ref: `refs/tags/${intentTag}`,
-          object: { type: "tag", sha: intentSha },
-        },
-      ],
-    ];
+      {
+        ref: `refs/tags/${intentTag}`,
+        object: { type: "tag", sha: intentSha },
+      },
+    ],
+  ];
   state.routes[`git/tags/${intentSha}`] = sign(
     intentTag,
     controller,

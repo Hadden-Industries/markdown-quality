@@ -6,7 +6,6 @@ import {
   realpathSync,
   existsSync,
   mkdirSync,
-  writeFileSync,
   openSync,
   readSync,
   writeSync,
@@ -30,7 +29,13 @@ import {
 } from "./operational-boundaries.js";
 const slash = (name) => name.replaceAll("\\", "/");
 import { fingerprint } from "./stat-fingerprint.js";
-import { statRegularFile } from "./regular-file.js";
+import { openRegularFile, statRegularFile } from "./regular-file.js";
+import {
+  createPrivateDirectory,
+  directoryIdentity,
+  verifyPrivateDirectory,
+} from "./private-directory.js";
+import { writeQualificationFile } from "./qualification-files.js";
 
 function tree(root, profile, strip = false) {
   const records = [];
@@ -121,19 +126,27 @@ function stagedIdentity(root, profile, includeManifest) {
       continue;
     }
     const fileHash = includeManifest ? createHash("sha256") : null;
-    const path = safePath(root, record.path, { file: true }),
-      fd = openSync(path, "r");
+    const path = safePath(root, record.path, { file: true });
+    const { descriptor: fd, stat } = openRegularFile(path);
     try {
-      if (fingerprint(fstatSync(fd)) !== record.fingerprint)
+      if (fingerprint(stat) !== record.fingerprint)
         fail("STAGED_DATA_CHANGED", "Data changed during identity capture.");
       let offset = 0,
         size;
-      while ((size = readSync(fd, chunk, 0, chunk.length, offset)) > 0) {
+      while (
+        (size = readSync(
+          fd,
+          chunk,
+          0,
+          Math.min(chunk.length, record.size - offset + 1),
+          offset,
+        )) > 0
+      ) {
+        if (size > record.size - offset)
+          fail("STAGED_DATA_CHANGED", "Data grew during identity capture.");
         hash.update(chunk.subarray(0, size));
         fileHash?.update(chunk.subarray(0, size));
         offset += size;
-        if (offset > record.size)
-          fail("STAGED_DATA_CHANGED", "Data grew during identity capture.");
       }
       if (
         offset !== record.size ||
@@ -259,23 +272,39 @@ export function stageCandidateData(options) {
       "STAGING_LIMIT",
       "Trusted overlay exceeds the staged admission bound.",
     );
-  mkdirSync(outputRoot);
+  const outputIdentity = createPrivateDirectory(
+    outputRoot,
+    profile.analyzerLimits,
+  );
+  const directories = new Map([[outputRoot, outputIdentity]]);
   const chunk = Buffer.alloc(65536);
   for (const record of inventory.records) {
     const destination = join(outputRoot, record.path);
+    const parent = dirname(destination);
+    verifyPrivateDirectory(parent, directories.get(parent));
     if (record.type === "directory") {
-      mkdirSync(destination);
+      mkdirSync(destination, { mode: 0o700 });
+      directories.set(destination, directoryIdentity(destination));
       continue;
     }
-    const source = safePath(candidateRoot, record.path, { file: true }),
-      input = openSync(source, "r"),
-      output = openSync(destination, "wx");
+    const source = safePath(candidateRoot, record.path, { file: true });
+    const { descriptor: input, stat } = openRegularFile(source);
+    let output;
     try {
-      if (fingerprint(fstatSync(input)) !== record.fingerprint)
+      if (fingerprint(stat) !== record.fingerprint)
         fail("CANDIDATE_CHANGED", "Candidate changed after staging admission.");
+      output = openSync(destination, "wx", 0o600);
       let offset = 0,
         size;
-      while ((size = readSync(input, chunk, 0, chunk.length, offset)) > 0) {
+      while (
+        (size = readSync(
+          input,
+          chunk,
+          0,
+          Math.min(chunk.length, record.size - offset + 1),
+          offset,
+        )) > 0
+      ) {
         offset += size;
         if (offset > record.size)
           fail("CANDIDATE_CHANGED", "Candidate grew during staging.");
@@ -290,12 +319,13 @@ export function stageCandidateData(options) {
         fail("CANDIDATE_CHANGED", "Candidate changed during staging.");
     } finally {
       closeSync(input);
-      closeSync(output);
+      if (output !== undefined) closeSync(output);
     }
   }
-  mkdirSync(join(outputRoot, reserved));
+  verifyPrivateDirectory(outputRoot, outputIdentity);
+  mkdirSync(join(outputRoot, reserved), { mode: 0o700 });
   const configPath = reserved + "/policy.json";
-  writeFileSync(join(outputRoot, configPath), snapshot, { flag: "wx" });
+  writeQualificationFile(outputRoot, configPath, snapshot);
   return {
     configPath,
     configurationSource,

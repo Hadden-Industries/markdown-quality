@@ -20,7 +20,7 @@ jobs:
     outputs:
       matrix: ${{ steps.policy.outputs.matrix }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-producer
@@ -33,38 +33,37 @@ jobs:
           DRAFT: ${{ github.event.pull_request.draft }}
         run: |
           node --input-type=module -e 'import assert from "node:assert/strict"; import {execFileSync} from "node:child_process"; const e=process.env; assert.ok(e.EVENT==="pull_request" && e.ACTION==="ready_for_review" && e.DRAFT==="false" || e.EVENT==="workflow_dispatch" && e.REF==="refs/heads/main"); assert.equal(execFileSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).trim(),e.EXPECTED_SHA);'
+      - name: Require the current core package
+        run: node scripts/qualification-process.js current-package
       - name: Check source presentation before fan-out
         run: npm run check:source
       - id: policy
         run: npm run ci:node-policy
   product:
     name: Product
-    needs: policy
+    needs: [policy, wasm-verifiers]
     uses: ./.github/workflows/qualification.yml
     with:
       matrix: ${{ needs.policy.outputs.matrix }}
       emit-proof: ${{ github.event_name == 'pull_request' }}
       release-mode: true
+      wasm-producer-artifact-id: ${{ needs.wasm-verifiers.outputs.artifact-id }}
     permissions:
       contents: read
       actions: read
-  native:
-    name: Native
-    needs: policy
-    uses: ./.github/workflows/native-qualification.yml
   dependencies:
     name: Dependencies
     needs: policy
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-producer
       - name: Reject vulnerable dependency additions
         if: github.event_name == 'pull_request'
-        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: moderate
           comment-summary-in-pr: never
@@ -78,14 +77,14 @@ jobs:
       security-events: write
   distribution:
     name: Distribution
-    needs: product
+    needs: [policy, product, wasm-verifiers]
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           package-manager-cache: false
@@ -95,35 +94,59 @@ jobs:
         with:
           artifact-id: ${{ needs.product.outputs.archive-id }}
           path: frozen-release
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: recipient-*
           path: recipient-security
           digest-mismatch: error
-      - name: Generate inventories once for the exact qualified archives
+      - uses: ./.github/actions/download-evidence
+        timeout-minutes: 15
+        with:
+          artifact-id: ${{ needs.wasm-verifiers.outputs.artifact-id }}
+          path: wasm-verifiers
+      - name: Reconcile the exact core and recipient inventories with both pinned WASM verifiers
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/qualify-distribution-sbom.js frozen-release distribution-evidence
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        run: node scripts/qualify-distribution-sbom.js frozen-release distribution-evidence recipient-security wasm-verifiers
+      - id: distribution-upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-distribution-${{ github.run_attempt }}
           path: distribution-evidence/
           if-no-files-found: error
           retention-days: 30
+      - name: Bind distribution-upload native upload
+        if: steps.distribution-upload.outputs.artifact-id != ''
+        env:
+          PRODUCER_ARTIFACT_ROLE: release-distribution
+          PRODUCER_WORKFLOW: .github/workflows/ci.yml
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.distribution-upload.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.distribution-upload.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
+  wasm-verifiers:
+    needs: policy
+    uses: ./.github/workflows/wasm-distribution-verifiers.yml
+    permissions:
+      contents: read
+      actions: read
   acceptance:
     name: CI / acceptance
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     if: always()
     needs:
       - policy
       - product
-      - native
       - dependencies
       - codeql
       - distribution
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-producer
@@ -134,7 +157,8 @@ jobs:
           CI_MATRIX: ${{ needs.policy.outputs.matrix }}
           GH_TOKEN: ${{ github.token }}
         run: node scripts/ci-command.js record
-      - name: Preserve compact independently checked PR proof
+      - id: proof-upload
+        name: Preserve compact independently checked PR proof
         if: github.event_name == 'pull_request' && steps.proof.outputs.path != ''
         timeout-minutes: 5
         uses: ./.github/actions/upload-evidence
@@ -142,3 +166,12 @@ jobs:
           mode: upload
           path: ${{ steps.proof.outputs.path }}
           retention-days: 30
+      - name: Bind proof-upload native upload
+        if: steps.proof-upload.outputs.artifact-id != ''
+        env:
+          PRODUCER_ARTIFACT_ROLE: ci-proof
+          PRODUCER_WORKFLOW: .github/workflows/ci.yml
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.proof-upload.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.proof-upload.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js

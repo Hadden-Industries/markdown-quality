@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Private operation owner shared by the public SDK, the CLI and the bounded transport.
 import { join } from "node:path";
+import { setImmediate as yieldTurn } from "node:timers/promises";
 import { loadConfiguration, recheckObservations } from "./configuration.js";
 import { safePath } from "./consumer-root.js";
 import {
@@ -8,11 +9,11 @@ import {
   readDocument,
   createPathDecision,
 } from "./documents.js";
-import { resolveTool } from "./native-tool.js";
+import { admitSnapperVersion, resolveSnapperTool } from "./snapper-tool.js";
+import { verifySnapperAssets } from "./snapper-assets.js";
 import { createDocumentAnalyzer } from "./document-analysis.js";
 import { createDocumentAnalyzerPool } from "./document-analysis-pool.js";
 import { replaceDocument, assertReplacementPreimage } from "./replacement.js";
-import { createNativeStaging } from "./native-staging.js";
 import { effectivePolicy } from "./preset.js";
 import { createLinter } from "./analysis.js";
 import { createLinkGraph } from "./link-graph.js";
@@ -44,6 +45,7 @@ const operationKeys = [
   "gitExecutablePath",
   "dryRun",
   "updateLinks",
+  "allowHardLinkedDocumentReads",
 ];
 /** Removed SDK spellings fail explicitly so they cannot silently restore a default. */
 const removedOperationKeys = Object.freeze({
@@ -73,9 +75,17 @@ export function admitOperationOptions(options, extra = []) {
   for (const key of ["root", "config", "gitExecutablePath"])
     if (options[key] !== undefined && typeof options[key] !== "string")
       fail("INVALID_OPTION", `Option ${key} must be a string.`);
-  for (const key of ["dryRun", "updateLinks"])
+  for (const key of ["dryRun", "updateLinks", "allowHardLinkedDocumentReads"])
     if (options[key] !== undefined && typeof options[key] !== "boolean")
       fail("INVALID_OPTION", `Option ${key} must be a boolean.`);
+  if (
+    options.allowHardLinkedDocumentReads === true &&
+    ![undefined, "check"].includes(options.mode)
+  )
+    fail(
+      "INVALID_OPTION",
+      "Allowing hard-linked document reads requires check mode.",
+    );
   if (
     (options.updateLinks && (options.mode ?? "check") !== "normalize") ||
     (options.dryRun &&
@@ -178,23 +188,26 @@ export async function analyzeOperation(
   const repair = mode === "format" || mode === "normalize";
   const dryRun = options?.dryRun === true;
   const physicalWrite = repair && !document && !dryRun;
+  const allowHardLinks =
+    mode === "check" && options?.allowHardLinkedDocumentReads !== false;
+  const { signal } = internal;
+  const cancellation = () =>
+    new OperationError("CANCELLED", "Markdown operation was cancelled.");
+  function assertActive() {
+    if (signal?.aborted) throw cancellation();
+  }
   let analyzer,
-    staging,
-    stagingAttempted = false,
+    analysisClose,
     analysisRequested = false;
   const records = new Map();
-  async function closeAnalysis() {
-    if (analyzer) {
-      const owned = analyzer;
-      analyzer = undefined;
-      await owned.close();
-    }
-    if (staging) {
-      const owned = staging;
-      staging = undefined;
-      owned.close();
-    }
+  async function closeAnalysis(reason) {
+    if (analyzer) await (analysisClose ??= analyzer.close(reason));
   }
+  function abortAnalysis() {
+    // The operation's finally block observes this same termination promise.
+    void closeAnalysis(cancellation()).catch(() => {});
+  }
+  signal?.addEventListener("abort", abortAnalysis, { once: true });
   function setRecords(paths) {
     result.documentResults = paths.map((path) => {
       const record = {
@@ -208,6 +221,8 @@ export async function analyzeOperation(
     });
   }
   try {
+    assertActive();
+    admitSnapperVersion();
     admitOperationOptions(options, document ? ["mode"] : []);
     if (options.strict !== undefined && typeof options.strict !== "boolean")
       fail("INVALID_STRICT", "Strict must be a boolean.");
@@ -274,7 +289,11 @@ export async function analyzeOperation(
         readDependencies: [],
       };
       if (reason === "selected")
-        safePath(context.root, document.path, { missing: true, file: true });
+        safePath(context.root, document.path, {
+          missing: true,
+          file: true,
+          document: true,
+        });
       context.logicalPath = document.path;
     } else
       result.selection = await selectDocuments(context, options.files, {
@@ -282,9 +301,12 @@ export async function analyzeOperation(
         gitExecutablePath: options.gitExecutablePath,
       });
     setRecords(result.selection.files);
-    // No native process or tool resolution is necessary for a zero selection.
+    // A zero selection needs no tool resolution.
     if (result.selection.files.length === 0 || mode === "inspect") {
-      if (result.selection.files.length) resolveTool();
+      if (result.selection.files.length) {
+        resolveSnapperTool();
+        verifySnapperAssets();
+      }
       recheckObservations(context.observations);
       result.operationStatus = dryRun ? "previewed" : "completed";
       result.qualityStatus = mode === "inspect" ? "not-checked" : "clean";
@@ -320,7 +342,8 @@ export async function analyzeOperation(
       result.exitCode = 1;
       return result;
     }
-    const tool = resolveTool();
+    assertActive();
+    const tool = resolveSnapperTool();
     analysisRequested = true;
     analyzer =
       concurrency === 1
@@ -344,7 +367,8 @@ export async function analyzeOperation(
           "Total document and link-dependency bytes exceed the limit.",
         );
     };
-    const graph = createLinkGraph(context, { admitBytes });
+    const graph = createLinkGraph(context, { admitBytes, allowHardLinks });
+    const strictReadObservations = [];
     let prepared = [],
       preparedBytes = 0;
     let inputs = [],
@@ -354,13 +378,6 @@ export async function analyzeOperation(
       const group = prepared;
       prepared = [];
       preparedBytes = 0;
-      if (group.length > 1 && !stagingAttempted) {
-        stagingAttempted = true;
-        const started = performance.now();
-        staging = createNativeStaging(context.root, budgets);
-        const elapsed = performance.now() - started;
-        for (const record of group) record.elapsedMs += elapsed;
-      }
       const verified = await analyzer.verify(
         group.map(({ formatted, elapsedMs, precheck }) => ({
           output: formatted.output,
@@ -368,7 +385,6 @@ export async function analyzeOperation(
           precheck: formatted.prechecked ? precheck : undefined,
           literalExclusions: formatted.literalExclusions,
         })),
-        staging?.token,
       );
       for (const [index, { file, item, formatted }] of group.entries()) {
         if (formatted.deferredError)
@@ -422,26 +438,14 @@ export async function analyzeOperation(
       const group = inputs;
       inputs = [];
       inputBytes = 0;
-      let setupMs = 0;
-      if (group.length > 1 && !stagingAttempted) {
-        stagingAttempted = true;
-        const started = performance.now();
-        staging = createNativeStaging(context.root, budgets);
-        setupMs = performance.now() - started;
-      }
-      let checks;
-      let overheadMs = setupMs;
-      if (staging) {
-        const started = performance.now();
-        checks = await analyzer.precheck(
-          group.map((record) => record.original),
-          staging.token,
-        );
-        overheadMs += Math.max(
-          0,
-          performance.now() - started - checks.workerMs,
-        );
-      }
+      const started = performance.now();
+      const checks = await analyzer.precheck(
+        group.map((record) => record.original),
+      );
+      const overheadMs = Math.max(
+        0,
+        performance.now() - started - checks.workerMs,
+      );
       const parallel =
         concurrency > 1
           ? await analyzer.prepareGroup(
@@ -450,20 +454,20 @@ export async function analyzeOperation(
                   text: original,
                   file,
                   mode,
-                  precheck: checks?.checks[index],
+                  precheck: checks.checks[index],
                 },
                 milliseconds:
                   budgets.documentAnalysisTimeoutMs === null
                     ? null
                     : budgets.documentAnalysisTimeoutMs -
                       overheadMs -
-                      (checks?.elapsedMs[index] ?? 0),
+                      checks.elapsedMs[index],
               })),
             )
           : undefined;
       for (const [index, { file, item, original }] of group.entries()) {
-        const precheck = checks?.checks[index];
-        let elapsedMs = overheadMs + (checks?.elapsedMs[index] ?? 0);
+        const precheck = checks.checks[index];
+        let elapsedMs = overheadMs + checks.elapsedMs[index];
         let formatted;
         try {
           if (parallel) {
@@ -507,16 +511,15 @@ export async function analyzeOperation(
     const readMember = (file) => {
       const item = document
         ? { bytes: document.content }
-        : readDocument(context.root, file, budgets);
-      if (repair && !document && item.stat.nlink !== 1n)
-        fail("HARD_LINK", "Hard-linked documents cannot be repaired.");
+        : readDocument(context.root, file, budgets, { allowHardLinks });
+      if (mode === "check" && !allowHardLinks && item.observation)
+        strictReadObservations.push(item.observation);
       total += item.bytes.length;
       if (exceeds(total, budgets.maxTotalDocumentBytes))
         fail("BATCH_LIMIT", "Total document bytes exceed the limit.");
       return { item, text: decode(item.bytes) };
     };
     let members, batch, reversePaths;
-    const memberObservations = [];
     if (mode === "normalize") {
       // The complete proposed batch, including dependent fragment edits, is known
       // before any member is analyzed or written.
@@ -551,13 +554,6 @@ export async function analyzeOperation(
         await flushInputs();
         throw error;
       }
-      if (repair && !document)
-        memberObservations.push({
-          role: "dependency",
-          kind: "file",
-          path: join(context.root, file),
-          sha256: digest(item.bytes),
-        });
       if (
         inputs.length >= 32 ||
         inputBytes + item.bytes.length > 4 * 1024 * 1024
@@ -568,8 +564,9 @@ export async function analyzeOperation(
     }
     await flushInputs();
     await flushPrepared();
-    // Quiesce the worker and remove private payloads before admitting any write.
+    // Quiesce every analysis worker before admitting any write.
     await closeAnalysis();
+    assertActive();
     // Cross-document fragments use every proposed batch output and captured
     // dependency content, never a partially written mixture.
     graph.resolve((diagnostic) => collector.push(diagnostic));
@@ -577,18 +574,25 @@ export async function analyzeOperation(
     const observations = [
       ...context.observations,
       ...graph.observations,
+      ...strictReadObservations,
       ...(batch?.observations ?? []),
     ];
     result.diagnostics.sort(sortDiagnostics);
     // Refuse stale success: policy and dependency inputs must still match.
-    recheckObservations([...observations, ...memberObservations]);
+    assertActive();
+    recheckObservations(observations);
     if (repair && !document)
       for (const candidate of candidates)
-        assertReplacementPreimage(context.root, candidate.item, budgets);
+        assertReplacementPreimage(
+          context.root,
+          candidate.item,
+          "DEPENDENCY_CHANGED",
+        );
     for (const candidate of candidates) {
       const output = Buffer.from(candidate.output);
       records.get(candidate.file).candidate = {
-        inputSha256: digest(candidate.item.bytes),
+        inputSha256:
+          candidate.item.observation?.sha256 ?? digest(candidate.item.bytes),
         inputBytes: candidate.item.bytes.length,
         outputSha256: digest(output),
         outputBytes: output.length,
@@ -669,16 +673,13 @@ export async function analyzeOperation(
           changed.push(candidate);
         }
       }
-      for (const [index, candidate] of changed.entries()) {
-        // Earlier replacements are this operation's own postimages; policy inputs
-        // are rechecked before every later write.
-        if (index > 0) recheckObservations(observations);
-        replaceDocument(
-          context.root,
-          candidate.item,
-          candidate.output,
-          budgets,
-        );
+      for (const candidate of changed) {
+        if (signal) await yieldTurn();
+        assertActive();
+        await replaceDocument(context.root, candidate.item, candidate.output, {
+          signal,
+          validateCommit: () => recheckObservations(observations),
+        });
         records.get(candidate.file).writeStatus = "written";
         result.writtenPaths.push(candidate.file);
       }
@@ -689,6 +690,7 @@ export async function analyzeOperation(
   } catch (error) {
     result.errors.push(reportedError(error));
   } finally {
+    signal?.removeEventListener("abort", abortAnalysis);
     try {
       await closeAnalysis();
     } catch (error) {

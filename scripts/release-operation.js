@@ -1,13 +1,84 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Owner-reviewed family operations and their exact preimages; no provider effects here. */
-import { repository } from "./release-identity.js";
+import {
+  corePackage,
+  releasePackages,
+  repository,
+  rollbackRelease,
+} from "./release-identity.js";
 import assert from "node:assert/strict";
 import {
-  releasePackages,
+  releaseContract,
   releaseVersion,
   releaseSemver,
 } from "./release-coordinates.js";
 import { ownerDispatchBytes } from "./release-decision-transport.js";
+
+/** Protected Actions accept current operations and the pinned cutover rollback. */
+export function verifyCurrentReleaseOperation(operation) {
+  if (releaseContract(operation.version).kind === "core-only") {
+    assert.ok(
+      !["align", "restore"].includes(operation.operation),
+      "Use the pinned cutover rollback",
+    );
+    if (operation.operation === "retire-pilot")
+      assert.equal(
+        releaseContract(operation.retired.version).kind,
+        "core-only",
+      );
+    return false;
+  }
+  assert.ok(
+    ["restore", "continue", "verify"].includes(operation.operation),
+    "Historical publication approvals are read-only",
+  );
+  assert.equal(operation.version, rollbackRelease.version);
+  assert.equal(operation.releaseId, rollbackRelease.releaseId);
+  assert.equal(
+    operation.qualificationSha256,
+    rollbackRelease.qualificationSha256,
+  );
+  assert.equal(operation.label, "latest");
+  if (operation.operation === "restore")
+    assert.equal(
+      operation.priors[corePackage],
+      "4.0.0",
+      "The rollback starts from the approved 4.0.0 cutover",
+    );
+  return true;
+}
+
+/** Request scope follows the retired subject for retirement and the qualified subject otherwise. */
+export function operationPackages(operation) {
+  const version =
+    operation.operation === "retire-pilot"
+      ? operation.retired?.version
+      : operation.version;
+  if (operation.operation === "retire-pilot") releaseVersion(version);
+  return version === undefined
+    ? releasePackages
+    : Object.values(releaseContract(version).members);
+}
+
+/** Record a cross-family retirement without relabeling its stable archive context. */
+export function retirementJournalVersion(operation) {
+  if (
+    operation.operation === "retire-pilot" &&
+    releaseContract(operation.version).kind !==
+      releaseContract(operation.retired.version).kind
+  )
+    return operation.retired.version;
+}
+
+/** Preserve every stable latest value observed alongside the retired family. */
+export function retirementGuardPackages(operation) {
+  return [
+    ...new Set([
+      ...operationPackages(operation),
+      ...Object.values(releaseContract(operation.version).members),
+    ]),
+  ];
+}
 
 /** Bind authenticated dispatch authority to one complete operation rather than caller-supplied hashes alone. */
 export function readReleaseOperation(
@@ -21,7 +92,9 @@ export function readReleaseOperation(
     REVIEW_SHA: env.OPERATION_SHA,
   });
   const operation = JSON.parse(bytes);
-  assert.equal(operation.schemaVersion, 1);
+  const contract = releaseContract(qualified.version);
+  assert.equal(operation.schemaVersion, contract.kind === "core-only" ? 2 : 1);
+  if (contract.kind === "core-only") assert.equal(qualified.schemaVersion, 3);
   assert.equal(operation.repository, repository);
   assert.equal(operation.owner, "maksymshostak");
   assert.match(operation.controller, /^[a-f0-9]{40}$/u);
@@ -29,6 +102,7 @@ export function readReleaseOperation(
     assert.equal(operation.controller, env.GITHUB_SHA);
   assert.equal(operation.source, qualified.source);
   assert.equal(operation.version, qualified.version);
+  const releasePackages = operationPackages(operation);
   assert.equal(operation.manifestSha256, qualified.manifestSha256);
   assert.equal(operation.qualificationSha256, env.QUALIFICATION_SHA);
   assert.match(operation.operationId, /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u);
@@ -134,7 +208,8 @@ export function readReleaseOperation(
     assert.equal(operation.scope.github, true);
   }
   if (operation.operation === "align") {
-    assert.equal(operation.priors[releasePackages[2]], qualified.version);
+    assert.equal(contract.kind, "native", "Companion alignment is historical");
+    assert.equal(operation.priors[corePackage], qualified.version);
     assert.equal(
       operation.priorGithubLatest,
       operation.releaseId,
@@ -142,7 +217,7 @@ export function readReleaseOperation(
     );
     assert.equal(operation.priorPrerelease, false);
     assert.equal(operation.scope.github, false);
-    assert.ok(!operation.scope.npm.includes(releasePackages[2]));
+    assert.ok(!operation.scope.npm.includes(corePackage));
   }
   if (operation.operation === "restore") {
     assert.deepEqual(
@@ -151,6 +226,29 @@ export function readReleaseOperation(
       "A completed stable release restores the whole family",
     );
     assert.equal(operation.scope.github, true);
+  }
+  if (
+    operation.qualificationSha256 === rollbackRelease.qualificationSha256 &&
+    ["restore", "continue"].includes(operation.operation)
+  ) {
+    // The pinned restore always changes the core. A continuation can carry
+    // unchanged companion declarations after their npm scope is complete.
+    const noops = operation.noops ?? [];
+    assert.ok(
+      new Set(noops).size === noops.length &&
+        noops.every(
+          (name) =>
+            name !== corePackage &&
+            operation.priors[name] === operation.targets[name],
+        ),
+      "Rollback no-ops must match the approved unchanged npm companions",
+    );
+    if (operation.githubNoop === true)
+      assert.equal(
+        operation.priorGithubLatest,
+        operation.targetGithubLatest,
+        "A GitHub rollback no-op cannot change latest",
+      );
   }
   if (operation.operation === "direct") {
     assert.equal(qualified.channel, "latest");
@@ -261,13 +359,15 @@ function requireApprovedDeletion(operation, name) {
 /**
  * Admit the npm-only retirement of an evaluated pilot alias family.
  * The qualified subject is the current stable release: it must be GitHub
- * latest and stable, and its three `latest` labels are frozen as guards.
+ * latest and stable, with the observed `latest` labels frozen as guards.
  * The retired subject is no later than that stable version; when it is the
  * same subject its identity must equal the admitted stable qualification.
  * Every present pilot alias needs an approved deletion and every absent alias
  * an approved no-op, so the whole family is explicitly accounted for.
  */
 function verifyPilotRetirement(operation, qualified) {
+  const releasePackages = operationPackages(operation);
+  const stable = Object.values(releaseContract(qualified.version).members);
   releaseVersion(qualified.version, { stable: true });
   assert.equal(operation.label, "pilot", "Retirement removes pilot aliases");
   assert.equal(operation.scope.github, false, "Retirement is npm-only");
@@ -280,14 +380,24 @@ function verifyPilotRetirement(operation, qualified) {
   );
   assert.deepEqual(
     Object.keys(operation.guards?.latest ?? {}).sort(),
-    [...releasePackages].sort(),
+    retirementGuardPackages(operation).toSorted(),
   );
-  for (const name of releasePackages)
-    assert.equal(
-      operation.guards.latest[name],
-      qualified.version,
-      "Retirement requires the coherent stable latest family",
-    );
+  for (const name of retirementGuardPackages(operation)) {
+    const latest = operation.guards.latest[name];
+    if (stable.includes(name))
+      assert.equal(
+        latest,
+        qualified.version,
+        "Retirement requires the coherent stable latest family",
+      );
+    else if (latest !== null) {
+      releaseVersion(latest);
+      assert.ok(
+        Object.values(releaseContract(latest).members).includes(name),
+        "An excluded companion default must identify its historical release family",
+      );
+    }
+  }
   const retired = operation.retired;
   assert.deepEqual(Object.keys(retired ?? {}).sort(), [
     "manifestSha256",
@@ -368,7 +478,15 @@ function verifyPilotRetirement(operation, qualified) {
  * including the zero-effect preflight of npm-only recovery variants.
  */
 export function githubWriterRequired(operation) {
-  return operation.operation !== "retire-pilot";
+  return (
+    operation.operation !== "retire-pilot" &&
+    !(
+      operation.qualificationSha256 === rollbackRelease.qualificationSha256 &&
+      operation.githubNoop === true &&
+      operation.priorGithubLatest === operation.targetGithubLatest &&
+      operation.priorPrerelease === operation.targetPrerelease
+    )
+  );
 }
 
 /**

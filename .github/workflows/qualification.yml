@@ -11,6 +11,9 @@ on:
       release-mode:
         type: boolean
         default: false
+      wasm-producer-artifact-id:
+        type: string
+        required: true
     outputs:
       archive-id:
         description: Immutable authoritative archive tuple
@@ -28,29 +31,85 @@ jobs:
     timeout-minutes: 120
     outputs:
       archive-id: ${{ steps.archive.outputs.artifact-id }}
+      consumer-id: ${{ steps.consumer.outputs.artifact-id }}
       reference: ${{ steps.policy.outputs.reference }}
       consumer-npm: ${{ steps.policy.outputs.consumer-npm }}
+      reuse-performance: ${{ steps.performance-policy.outputs.reuse }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-producer
+      - name: Require the current core package
+        run: node scripts/qualification-process.js current-package
       - id: policy
         env:
           FROZEN_MATRIX: ${{ inputs.matrix }}
         run: npm run ci:node-policy
-      - run: python scripts/acquire-native.py
-      - name: Qualify behavior after source admission and validate generated JSON
+      - uses: ./.github/actions/download-evidence
+        timeout-minutes: 15
+        with:
+          artifact-id: ${{ inputs.wasm-producer-artifact-id }}
+          path: ${{ runner.temp }}/wasm-producer-evidence
+      - name: Pack and verify the source JSON generation
         env:
           NODE_QUALIFICATION_MATRIX: ${{ inputs.matrix }}
-        run: npm run check:qualification
+          MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY: ${{ runner.temp }}/wasm-producer-evidence/formatter
+        run: node scripts/qualify-json-packages.mjs
+      - name: Check for a retained performance comparison
+        id: performance-policy
+        run: node scripts/performance-reuse.js dist/json-qualification-v4
+      - name: Freeze the common consumer lock and its offline content cache
+        env:
+          CONSUMER_NPM: ${{ steps.policy.outputs.consumer-npm }}
+          MARKDOWN_QUALITY_CONSUMER_NPM: ${{ runner.temp }}/consumer-npm/node_modules/npm/bin/npm-cli.js
+        run: |
+          node scripts/qualification-process.js consumer-npm "$RUNNER_TEMP/consumer-npm"
+          node scripts/installed-diagnostic.js prepare-core-consumer dist/json-qualification-v4 "$RUNNER_TEMP/consumer-input"
+          mkdir -p "$RUNNER_TEMP/consumer-transport/npm-cache"
+          cp "$RUNNER_TEMP/consumer-input/consumer-fixture.json" "$RUNNER_TEMP/consumer-transport/"
+          cp -R "$RUNNER_TEMP/consumer-input/seed" "$RUNNER_TEMP/consumer-transport/"
+          cp -R "$RUNNER_TEMP/consumer-input/npm-cache/_cacache" "$RUNNER_TEMP/consumer-transport/npm-cache/"
+      - name: Qualify the core producer and validate generated JSON
+        env:
+          NODE_QUALIFICATION_MATRIX: ${{ inputs.matrix }}
+          MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY: ${{ runner.temp }}/wasm-producer-evidence/formatter
+          MARKDOWN_QUALITY_FROZEN_ARCHIVES: dist/json-qualification-v4
+          MARKDOWN_QUALITY_FROZEN_CONSUMER: ${{ runner.temp }}/consumer-input
+          MARKDOWN_QUALITY_CONSUMER_NPM: ${{ runner.temp }}/consumer-npm/node_modules/npm/bin/npm-cli.js
+        run: node scripts/verify.js --ci-producer-qualification
+      - id: consumer
+        uses: ./.github/actions/upload-evidence
+        timeout-minutes: 5
+        with:
+          name: qualified-consumer-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/consumer-transport
+          retention-days: ${{ (inputs.release-mode || inputs.emit-proof) && 30 || 1 }}
+      - name: Bind consumer native upload
+        if: steps.consumer.outputs.artifact-id != ''
+        env:
+          PRODUCER_ARTIFACT_ROLE: qualified-consumer
+          PRODUCER_WORKFLOW: .github/workflows/qualification.yml
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.consumer.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.consumer.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
       - id: archive
         uses: ./.github/actions/upload-evidence
         timeout-minutes: 5
         with:
           name: qualified-producer-${{ github.run_attempt }}
-          path: dist/json-qualification
+          path: dist/json-qualification-v4
           retention-days: ${{ (inputs.release-mode || inputs.emit-proof) && 30 || 1 }}
+      - name: Bind archive native upload
+        if: steps.archive.outputs.artifact-id != ''
+        env:
+          PRODUCER_ARTIFACT_ROLE: qualified-producer
+          PRODUCER_WORKFLOW: .github/workflows/qualification.yml
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.archive.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.archive.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
   qualification:
     name: Qualify ${{ matrix.os }} / Node ${{ matrix.node }}
     needs: producer
@@ -64,7 +123,7 @@ jobs:
       GIT_CONFIG_KEY_0: core.longpaths
       GIT_CONFIG_VALUE_0: "true"
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-producer
@@ -77,26 +136,58 @@ jobs:
         with:
           artifact-id: ${{ needs.producer.outputs.archive-id }}
           path: transported-release
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: ./.github/actions/download-evidence
+        timeout-minutes: 15
+        with:
+          artifact-id: ${{ needs.producer.outputs.consumer-id }}
+          path: transported-consumer
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
-      - run: python scripts/acquire-native.py
       - name: Exercise runtime-sensitive source contracts
         env:
           MARKDOWN_QUALITY_CONSUMER_NPM: ${{ runner.temp }}/consumer-npm/node_modules/npm/bin/npm-cli.js
         run: node scripts/verify.js --runtime
+      - name: Verify Windows Job Object rehearsal cleanup
+        if: startsWith(matrix.os, 'windows') && matrix.node == needs.producer.outputs.reference
+        timeout-minutes: 1
+        run: python -I -B test/rehearse-markdown-consumer.py ConsumerRehearsalTest.test_timeout_keeps_partial_streams_and_terminates_nested_command
+      - name: Exercise installed packages and the strict Git SDK/bin in both layouts
+        env:
+          MARKDOWN_QUALITY_CONSUMER_NPM: ${{ runner.temp }}/consumer-npm/node_modules/npm/bin/npm-cli.js
+          MARKDOWN_QUALITY_FROZEN_ARCHIVES: transported-release
+          MARKDOWN_QUALITY_FROZEN_CONSUMER: transported-consumer
+          MARKDOWN_QUALITY_ACCEPTANCE_EVIDENCE: installed-evidence
+          NODE_QUALIFICATION_MATRIX: ${{ inputs.matrix }}
+        run: node scripts/verify.js --ci-installed-qualification
+      - id: installed
+        uses: ./.github/actions/upload-evidence
+        timeout-minutes: 5
+        with:
+          name: installed-${{ matrix.os }}-${{ matrix.node }}-${{ github.run_attempt }}
+          path: installed-evidence
+          retention-days: ${{ (inputs.release-mode || inputs.emit-proof) && 30 || 1 }}
+      - name: Bind installed native upload
+        if: steps.installed.outputs.artifact-id != ''
+        env:
+          PRODUCER_ARTIFACT_ROLE: installed-${{ matrix.os }}-${{ matrix.node }}
+          PRODUCER_WORKFLOW: .github/workflows/qualification.yml
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.installed.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.installed.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
       - name: Acquire full OwlAPI corpus as data
-        if: matrix.node == needs.producer.outputs.reference
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: needs.producer.outputs.reuse-performance != 'true' && matrix.node == needs.producer.outputs.reference
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Hadden-Industries/owlapi
           ref: 073beefb7805130bc0452472d1a9c801471fbaf1
           path: performance-corpora/owlapi
           persist-credentials: false
       - name: Acquire full WebVOWL corpus as data
-        if: matrix.node == needs.producer.outputs.reference
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: needs.producer.outputs.reuse-performance != 'true' && matrix.node == needs.producer.outputs.reference
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Hadden-Industries/webvowl
           ref: b0fe00404eedf12a59084871863500869474bd3a
@@ -106,9 +197,9 @@ jobs:
         env:
           MARKDOWN_QUALITY_CONSUMER_NPM: ${{ runner.temp }}/consumer-npm/node_modules/npm/bin/npm-cli.js
           RELEASE_SECURITY_OUTPUT: ${{ inputs.release-mode && 'recipient-security' || '' }}
-          PERFORMANCE_ENABLED: ${{ matrix.node == needs.producer.outputs.reference }}
+          PERFORMANCE_ENABLED: ${{ needs.producer.outputs.reuse-performance != 'true' && matrix.node == needs.producer.outputs.reference }}
         run: |
-          args=()
+          args=(--installed-evidence installed-evidence --frozen-consumer transported-consumer)
           if [[ "$PERFORMANCE_ENABLED" == "true" ]]; then
             args+=(--performance-corpora performance-corpora --performance-output performance-observations)
           fi
@@ -121,17 +212,33 @@ jobs:
           CI_ARCHIVE_ID: ${{ needs.producer.outputs.archive-id }}
           MARKDOWN_QUALITY_REPORT: candidate-qualification.json
           CI_LAYOUT_DIRECTORY: candidate-layouts
+          CI_RELEASE_MANIFEST: transported-release/release-manifest.json
+          CI_CONSUMER_ID: ${{ needs.producer.outputs.consumer-id }}
+          CI_CONSUMER_DIRECTORY: transported-consumer
+          CI_INSTALLED_EVIDENCE_ID: ${{ steps.installed.outputs.artifact-id }}
+          CI_INSTALLED_EVIDENCE_DIRECTORY: installed-evidence
           GH_TOKEN: ${{ github.token }}
         run: node scripts/ci-command.js lane
-      - if: inputs.emit-proof
+      - id: lane-upload
+        if: inputs.emit-proof
         uses: ./.github/actions/upload-evidence
         timeout-minutes: 5
         with:
           mode: upload
           path: ${{ steps.receipt.outputs.path }}
           retention-days: 30
-      - if: inputs.release-mode
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - name: Bind lane-upload native upload
+        if: steps.lane-upload.outputs.artifact-id != ''
+        env:
+          PRODUCER_ARTIFACT_ROLE: ci-lane-${{ matrix.os }}-${{ matrix.node }}
+          PRODUCER_WORKFLOW: .github/workflows/qualification.yml
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.lane-upload.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.lane-upload.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
+      - id: candidate-upload
+        if: inputs.release-mode
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.node == needs.producer.outputs.reference && format('candidate-{0}', matrix.os) || format('candidate-{0}-{1}', matrix.os, matrix.node) }}
           path: |
@@ -139,15 +246,35 @@ jobs:
             candidate-layouts/*.json
           if-no-files-found: error
           retention-days: 30
-      - if: inputs.release-mode && matrix.node == needs.producer.outputs.reference
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - name: Bind candidate-upload native upload
+        if: steps.candidate-upload.outputs.artifact-id != ''
+        env:
+          PRODUCER_ARTIFACT_ROLE: ${{ matrix.node == needs.producer.outputs.reference && format('candidate-{0}', matrix.os) || format('candidate-{0}-{1}', matrix.os, matrix.node) }}
+          PRODUCER_WORKFLOW: .github/workflows/qualification.yml
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.candidate-upload.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.candidate-upload.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
+      - id: recipient-upload
+        if: inputs.release-mode && matrix.node == needs.producer.outputs.reference
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: recipient-${{ matrix.os }}
           path: recipient-security
           if-no-files-found: error
           retention-days: 30
-      - if: always() && matrix.node == needs.producer.outputs.reference
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - name: Bind recipient-upload native upload
+        if: steps.recipient-upload.outputs.artifact-id != ''
+        env:
+          PRODUCER_ARTIFACT_ROLE: recipient-${{ matrix.os }}
+          PRODUCER_WORKFLOW: .github/workflows/qualification.yml
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.recipient-upload.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.recipient-upload.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
+      - id: performance-upload
+        if: always() && needs.producer.outputs.reuse-performance != 'true' && matrix.node == needs.producer.outputs.reference
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: performance-${{ matrix.os }}
           path: |
@@ -155,6 +282,15 @@ jobs:
             performance-observations/*.txt
           if-no-files-found: error
           retention-days: 30
+      - name: Bind performance-upload native upload
+        if: steps.performance-upload.outputs.artifact-id != ''
+        env:
+          PRODUCER_ARTIFACT_ROLE: performance-${{ matrix.os }}
+          PRODUCER_WORKFLOW: .github/workflows/qualification.yml
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.performance-upload.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.performance-upload.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
   complete:
     name: Complete runtime qualification
     needs:

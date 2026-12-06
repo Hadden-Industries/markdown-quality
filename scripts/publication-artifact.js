@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-/** Resolve the immutable archive from its actual staging attempt, including legacy names. */
+/** Resolve the immutable archive from its actual staging attempt, using its native upload binding. */
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -9,6 +9,7 @@ import { downloadEvidence } from "./download-evidence.js";
 import { publicationRepository } from "./publication-context.js";
 import { publicationUploadAcknowledgment } from "./publication-upload.js";
 import { budgets } from "./qualification-budgets.js";
+import { inventoryIdentity } from "./github-job-execution.js";
 import { sameWriterRun } from "./release-writer-inventory.js";
 import {
   authenticateArtifact,
@@ -42,9 +43,11 @@ const unavailable = (message) =>
 
 function originalPublicationJob(run, attempt, inventory) {
   assert.equal(inventory.total_count, inventory.jobs.length);
-  const writers = inventory.jobs.filter(({ name }) =>
-    ["stage", "publish"].includes(name),
+  assert.ok(
+    !inventory.jobs.some(({ name }) => name === "publish"),
+    "Historical publisher is outside the current control",
   );
+  const writers = inventory.jobs.filter(({ name }) => name === "stage");
   assert.ok(writers.length <= 1, "Ambiguous original publication writer");
   const [job] = writers;
   if (job) {
@@ -92,7 +95,7 @@ export async function downloadPublicationArtifact({
       maximum: 64 * 1024 * 1024,
       expectedArtifact: artifact,
     });
-  if (writer?.name === "stage") {
+  if (writer) {
     assert.equal(run.event, "workflow_dispatch");
     const acknowledgment = await publicationUploadAcknowledgment(
       writer,
@@ -110,12 +113,16 @@ export async function downloadPublicationArtifact({
     }
   }
 
-  // Only historical publish jobs used name-based artifact discovery. A modern
-  // upload with an unknown acknowledgment cannot fall back to a namesake.
-  if (writer?.name !== "publish" && !prewrite)
+  if (!prewrite)
     throw unavailable(
       `Missing original publication artifact for run ${run.id} attempt ${attempt}`,
     );
+  const proof = typeof prewrite === "function" ? prewrite() : prewrite;
+  verifyNoPublicationEffects(proof, {
+    run: run.id,
+    attempt,
+    source: run.head_sha,
+  });
   const artifacts = [];
   let total;
   for (let page = 1; page <= 5; page++) {
@@ -152,23 +159,9 @@ export async function downloadPublicationArtifact({
     artifacts.length,
     "Duplicate publication artifact IDs",
   );
-  const matching = (value) =>
-    artifacts.filter((artifact) => artifact.name === value);
-  const versioned = writer?.name === "publish" ? matching(name) : [];
-  let matches = versioned;
-  if (!matches.length && writer?.name === "publish" && Number(attempt) === 1)
-    matches = matching("publication-source-and-manifest");
-  let admissionOnly = false;
-  if (matches.length === 0 && prewrite) {
-    const proof = typeof prewrite === "function" ? prewrite() : prewrite;
-    verifyNoPublicationEffects(proof, {
-      run: run.id,
-      attempt,
-      source: run.head_sha,
-    });
-    matches = matching(`publication-admission-${attempt}`);
-    admissionOnly = matches.length > 0;
-  }
+  const matches = artifacts.filter(
+    (artifact) => artifact.name === `publication-admission-${attempt}`,
+  );
   if (matches.length === 0)
     throw unavailable(
       `Missing original publication artifact for run ${run.id} attempt ${attempt}`,
@@ -179,7 +172,7 @@ export async function downloadPublicationArtifact({
     "Missing or ambiguous original publication artifact",
   );
   await readArtifact(matches[0]);
-  return { ...matches[0], admissionOnly };
+  return { ...matches[0], admissionOnly: true };
 }
 
 /** Acquire one exact attempted publication, with a signed original for expiry. */
@@ -326,10 +319,11 @@ export async function acquirePublicationArtifact({
       const prior = attempts.get(observed.run_attempt);
       if (prior) {
         sameWriterRun(observed, prior.run);
+        assert.equal(observed.status, prior.run.status);
         assert.equal(observed.conclusion, prior.run.conclusion);
         assert.deepEqual(
-          jobs,
-          prior.jobs,
+          inventoryIdentity(jobs),
+          inventoryIdentity(prior.jobs),
           "Conflicting signed publication attempt inventories",
         );
       } else attempts.set(observed.run_attempt, { run: observed, jobs });

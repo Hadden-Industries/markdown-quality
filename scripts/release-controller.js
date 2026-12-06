@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { native, npmCommand } from "./commands.js";
+import { native, producerNpmCommand } from "./commands.js";
 import {
   hash,
   readJson,
@@ -25,7 +25,11 @@ import { requireManualControl } from "./release-continuation.js";
 import { verifyReleaseTag } from "./verify-release-tag.js";
 import {
   githubWriterRequired,
+  operationPackages,
+  retirementGuardPackages,
+  retirementJournalVersion,
   readReleaseOperation,
+  verifyCurrentReleaseOperation,
 } from "./release-operation.js";
 import { readFamilyLabels, readFamilyLabelSets } from "./release-labels.js";
 import { createEffectJournal } from "./release-effects.js";
@@ -33,13 +37,20 @@ import { admitServiceArtifact } from "./promotion-handoff.js";
 import { executeFamilyLabels } from "./family-labels.js";
 import { verifyReleaseCompletion } from "./release-readback.js";
 import { refreshReleaseSecurity } from "./qualify-release-security.js";
-import { createRepositoryReader } from "./github-evidence.js";
+import {
+  createRepositoryReader,
+  createReleaseCollectionReader,
+} from "./github-evidence.js";
 import { budgets } from "./qualification-budgets.js";
-import { releasePackages } from "./release-identity.js";
+import { releaseContract } from "./release-coordinates.js";
+import { rollbackRelease } from "./release-identity.js";
+import { rollbackArchiveAssets } from "./release-archive-reader.js";
 import { verifyNoPendingStages } from "./release-stage-guards.js";
 import {
   admitPriorReleaseEffects,
+  authorizePromotionRetry,
   admitRetiredQualification,
+  isPinnedNpmRollback,
   readSignedHistoryRefs,
 } from "./release-history.js";
 import {
@@ -88,11 +99,11 @@ export function nativeReleaseProvider(
   return {
     api,
     gh: (args, options) => native("gh", args, options),
-    npm: npmCommand,
-    labels: (label, deadline) =>
-      readFamilyLabels(label, { deadline, now: Date.now }),
-    labelSets: (labels, deadline) =>
-      readFamilyLabelSets(labels, { deadline, now: Date.now }),
+    npm: producerNpmCommand,
+    labels: (label, deadline, packages) =>
+      readFamilyLabels(label, { deadline, now: Date.now, packages }),
+    labelSets: (labels, deadline, packages) =>
+      readFamilyLabelSets(labels, { deadline, now: Date.now, packages }),
     retired: (operation, admitted, deadline) =>
       admitRetiredQualification(operation, {
         admitted,
@@ -112,6 +123,23 @@ export function nativeReleaseProvider(
         admittedTarget,
         checkpoints: checkpoints(Date.now() + budgets.collection),
       }),
+    authorizeRetry: (service, admission, npmAttempt, deadline) => {
+      const read = createReleaseCollectionReader(
+        env.GH_TOKEN ?? env.GITHUB_TOKEN,
+        { deadline },
+      );
+      return authorizePromotionRetry(service, admission, npmAttempt, env, {
+        api: (path) => read(`/${path}`),
+        gh: (args) => {
+          const timeout = Math.floor(deadline - Date.now());
+          assert.ok(
+            timeout > 0,
+            "Promotion writer admission deadline exhausted",
+          );
+          return native("gh", args, { timeout });
+        },
+      });
+    },
     checkpoints,
     service: (service, directory, id, expected, gh, deadline) =>
       admitServiceArtifact(service, directory, id, expected, gh, {
@@ -120,18 +148,25 @@ export function nativeReleaseProvider(
   };
 }
 
-const contextFor = (job, operation, env, origin = {}) => ({
-  repository,
-  controller: operation.controller,
-  source: operation.source,
-  workflow: ".github/workflows/promote-release.yml",
-  run: String(origin.run ?? env.GITHUB_RUN_ID),
-  attempt: String(origin.attempt ?? env.GITHUB_RUN_ATTEMPT),
-  job,
-  operationId: operation.operationId,
-  manifestSha256: operation.manifestSha256,
-  decisionSha256: env.OPERATION_SHA,
-});
+const contextFor = (job, operation, env, origin = {}) => {
+  const retiredVersion = retirementJournalVersion(operation);
+  return {
+    repository,
+    ...(releaseContract(operation.version).kind === "core-only"
+      ? { version: operation.version }
+      : {}),
+    ...(retiredVersion ? { retiredVersion } : {}),
+    controller: operation.controller,
+    source: operation.source,
+    workflow: ".github/workflows/promote-release.yml",
+    run: String(origin.run ?? env.GITHUB_RUN_ID),
+    attempt: String(origin.attempt ?? env.GITHUB_RUN_ATTEMPT),
+    job,
+    operationId: operation.operationId,
+    manifestSha256: operation.manifestSha256,
+    decisionSha256: env.OPERATION_SHA,
+  };
+};
 
 async function artifactIdentity(
   provider,
@@ -171,8 +206,16 @@ async function unchangedArchive(provider, admission, deadline) {
   assert.equal(release.immutable, true);
   assert.equal(release.draft, false);
   assert.equal(release.tag_name, `v${admission.operation.version}`);
+  const pinned =
+    admission.operation.qualificationSha256 ===
+    rollbackRelease.qualificationSha256;
+  const expected = new Set(admission.archive.inventory.map(({ name }) => name));
+  const assets = pinned
+    ? release.assets.filter(({ name }) => expected.has(name))
+    : release.assets;
+  if (pinned) assert.ok(assets.every(({ state }) => state === "uploaded"));
   assert.deepEqual(
-    release.assets.map(({ id, name, size, digest }) => ({
+    assets.map(({ id, name, size, digest }) => ({
       id,
       name,
       size,
@@ -189,28 +232,54 @@ async function unchangedArchive(provider, admission, deadline) {
  * returning when it differs from the owner's frozen guard.
  */
 async function selectedFamily(provider, operation, deadline) {
+  const packages = operationPackages(operation);
   if (operation.operation !== "retire-pilot")
-    return provider.labels(operation.label, deadline);
+    return provider.labels(operation.label, deadline, packages);
   const families = await provider.labelSets(
     [operation.label, "latest"],
     deadline,
+    retirementGuardPackages(operation),
   );
   assert.deepEqual(
     families.latest,
     operation.guards.latest,
     "Stable latest family changed; stop before another pilot request",
   );
-  return families[operation.label];
+  return Object.fromEntries(
+    packages.map((name) => [name, families[operation.label][name]]),
+  );
 }
 
-/** Retirement keeps the stable GitHub latest release as an excluded guard. */
+/** Retirement and rollback keep the approved GitHub preimage until the npm phase finishes. */
 async function verifyStableGithubLatest(provider, operation, deadline) {
-  if (operation.operation !== "retire-pilot") return;
+  const rollback =
+    operation.qualificationSha256 === rollbackRelease.qualificationSha256;
+  if (operation.operation !== "retire-pilot" && !rollback) return;
+  const latest = await latestRelease(provider, false, deadline);
   assert.equal(
-    (await latestRelease(provider, false, deadline))?.id,
+    latest?.id,
     operation.priorGithubLatest,
-    "GitHub latest changed; stop before another pilot request",
+    "GitHub latest changed after the owner approved the npm operation",
   );
+  if (rollback) verifyRollbackGithubPrior(operation, latest);
+}
+
+function verifyRollbackGithubPrior(operation, latest) {
+  const unchanged = latest?.id === rollbackRelease.releaseId;
+  assert.equal(
+    latest?.tag_name,
+    unchanged ? "v" + rollbackRelease.version : "v4.0.0",
+    "Unexpected GitHub prior for the cutover rollback",
+  );
+  assert.equal(latest.immutable, true);
+  assert.equal(latest.draft, false);
+  assert.equal(latest.prerelease, false);
+  if (unchanged && operation.scope.github)
+    assert.equal(
+      operation.githubNoop,
+      true,
+      "The unchanged rollback GitHub release needs explicit approval",
+    );
 }
 
 /** An older retired subject keeps its admitted signed tag and immutable release classification. */
@@ -252,6 +321,7 @@ export async function runReleaseController({
   output,
   env = process.env,
   provider = nativeReleaseProvider(env),
+  currentOnly = false,
   now = Date.now,
   sleep,
   random,
@@ -261,12 +331,21 @@ export async function runReleaseController({
   const qualifiedBytes = regularBytes(join(input, "qualification.json"));
   assert.equal(hash(qualifiedBytes), env.QUALIFICATION_SHA);
   const qualified = JSON.parse(qualifiedBytes);
-  assert.equal(qualified.schemaVersion, 2);
+  const contract = releaseContract(qualified.version);
+  assert.equal(qualified.schemaVersion, contract.kind === "core-only" ? 3 : 2);
   const { operation, bytes: decisionBytes } = readReleaseOperation(
     env,
     qualified,
     { allowHistoricalController: phase === "verify" },
   );
+  const rollback =
+    operation.qualificationSha256 === rollbackRelease.qualificationSha256;
+  if (currentOnly || rollback) verifyCurrentReleaseOperation(operation);
+  const releasePackages = operationPackages(operation);
+  const stageScope =
+    operation.operation === "retire-pilot"
+      ? { packages: retirementGuardPackages(operation) }
+      : { version: operation.version };
   let writerEffects;
   if (["npm", "github"].includes(phase)) {
     writerEffects = createEffectJournal(
@@ -277,11 +356,7 @@ export async function runReleaseController({
       flag: "wx",
       flush: true,
     });
-    assert.equal(
-      String(env.GITHUB_RUN_ATTEMPT),
-      "1",
-      "Writer reruns are forbidden; authenticate original effects in a fresh owner dispatch or rerun verification only",
-    );
+    assert.match(env.GITHUB_RUN_ATTEMPT, /^[1-9]\d*$/u);
   }
   let deadline = now() + (phase === "admit" ? budgets.collection : 300000);
   const checkController = async () => {
@@ -297,16 +372,11 @@ export async function runReleaseController({
     );
     try {
       const logical = join(scratch, "logical");
-      const assets = materializeReleaseBundle(
-        qualified,
-        join(input, "bundle"),
-        logical,
-        gitSource(qualified, process.cwd()),
-      );
       const reference = await provider.api(
         `git/ref/tags/v${qualified.version}`,
         deadline,
       );
+      if (rollback) assert.equal(reference.object.sha, rollbackRelease.tagSha);
       provider.verifyTag(
         reference,
         await provider.api(`git/tags/${reference.object.sha}`, deadline),
@@ -322,7 +392,15 @@ export async function runReleaseController({
       assert.equal(release.tag_name, `v${qualified.version}`);
       assert.equal(release.immutable, true);
       assert.equal(release.draft, false);
-      verifyInventory(release, assets);
+      const assets = rollback
+        ? rollbackArchiveAssets(release, qualified)
+        : materializeReleaseBundle(
+            qualified,
+            join(input, "bundle"),
+            logical,
+            gitSource(qualified, process.cwd()),
+          );
+      if (!rollback) verifyInventory(release, assets);
       provider.gh([
         "release",
         "verify",
@@ -332,7 +410,7 @@ export async function runReleaseController({
         "--format",
         "json",
       ]);
-      for (const asset of assets)
+      for (const asset of rollback ? [] : assets)
         provider.gh([
           "release",
           "verify-asset",
@@ -357,14 +435,29 @@ export async function runReleaseController({
               deadline,
             )
           : undefined;
-      const security = provider.security(qualified, logical);
+      const security = rollback
+        ? undefined
+        : provider.security(qualified, logical);
       await provider.publicBytes(qualified);
       const history = await provider.history(
         operation,
         env.HISTORY_CHECKPOINT,
         { qualified, qualificationSha256: env.QUALIFICATION_SHA },
       );
+      if (rollback && operation.operation === "continue") {
+        const origin = history.continuation?.at(-1);
+        assert.ok(
+          origin,
+          "A rollback continuation requires the original current restore decision",
+        );
+        const original = JSON.parse(
+          Buffer.from(origin.operationBase64, "base64"),
+        );
+        assert.equal(original.operation, "restore");
+        verifyCurrentReleaseOperation(original);
+      }
       verifyNoPendingStages(operation.stageInventory, {
+        ...stageScope,
         latestStageWriteAt: history.latestStageWriteAt,
       });
       deadline = now() + 300000;
@@ -379,6 +472,7 @@ export async function runReleaseController({
         operation.priorGithubLatest,
         "GitHub prior differs from owner approval",
       );
+      if (rollback) verifyRollbackGithubPrior(operation, latest);
       assert.equal(release.prerelease, operation.priorPrerelease);
       const labels = await selectedFamily(provider, operation, deadline);
       for (const name of releasePackages) {
@@ -407,17 +501,19 @@ export async function runReleaseController({
         decisionSha256: hash(decisionBytes),
         qualificationSha256: hash(qualifiedBytes),
         context: contextFor("admit", operation, env),
-        security,
+        ...(security !== undefined && { security }),
         history,
         ...(retired ? { retired } : {}),
         archive: {
           tagSha: reference.object.sha,
-          inventory: release.assets.map(({ id, name, size, digest }) => ({
-            id,
-            name,
-            size,
-            digest,
-          })),
+          inventory: (rollback ? assets : release.assets).map(
+            ({ id, name, size, digest }) => ({
+              id,
+              name,
+              size,
+              digest,
+            }),
+          ),
         },
       };
       writeFileSync(
@@ -433,9 +529,11 @@ export async function runReleaseController({
       rmSync(scratch, { recursive: true, force: true });
     }
   }
-  const admission = readJson(
+  const admissionBytes = regularBytes(
     join(env.ADMISSION_DIRECTORY ?? "promotion-admission", "admission.json"),
+    16 * 1024 * 1024,
   );
+  const admission = JSON.parse(admissionBytes);
   assert.deepEqual(admission.operation, operation);
   assert.equal(admission.decisionSha256, env.OPERATION_SHA);
   assert.equal(admission.qualificationSha256, env.QUALIFICATION_SHA);
@@ -446,11 +544,19 @@ export async function runReleaseController({
     admission.context,
   );
   assert.deepEqual(admission.context, admissionContext);
+  const upperAttempt = Number(env.WRITER_ATTEMPT ?? env.GITHUB_RUN_ATTEMPT);
+  assert.ok(
+    Number.isSafeInteger(Number(admissionContext.attempt)) &&
+      Number(admissionContext.attempt) > 0 &&
+      Number(admissionContext.attempt) <= upperAttempt,
+  );
+  if (env.ADMISSION_ATTEMPT)
+    assert.equal(admissionContext.attempt, env.ADMISSION_ATTEMPT);
   assert.equal(
     admission.context.run,
     String(env.WRITER_RUN ?? env.GITHUB_RUN_ID),
   );
-  await artifactIdentity(
+  const admissionProducer = await artifactIdentity(
     provider,
     env.ADMISSION_ID,
     `promotion-admission-${admission.context.attempt}`,
@@ -459,10 +565,27 @@ export async function runReleaseController({
     env.ADMISSION_DIRECTORY ?? "promotion-admission",
     deadline,
   );
+  const originalAdmission = isPinnedNpmRollback(operation)
+    ? {
+        context: admissionContext,
+        jobId: admissionProducer.jobs.jobs.find(({ name }) => name === "admit")
+          .id,
+        artifactId: admissionProducer.artifact.id,
+        sha256: hash(admissionBytes),
+      }
+    : undefined;
   const serviceResult = (service, directory, id) => {
     const record = readJson(join(directory, `${service}-result.json`));
     const context = contextFor(service, operation, env, record.context);
     assert.equal(context.run, String(env.WRITER_RUN ?? env.GITHUB_RUN_ID));
+    if (env.WRITER_RUN) {
+      assert.equal(
+        context.attempt,
+        service === "npm"
+          ? (env.NPM_RESULT_ATTEMPT ?? env.WRITER_ATTEMPT)
+          : env.WRITER_ATTEMPT,
+      );
+    }
     assert.ok(
       Number(context.attempt) <=
         Number(env.WRITER_ATTEMPT ?? env.GITHUB_RUN_ATTEMPT),
@@ -483,9 +606,24 @@ export async function runReleaseController({
       deadline,
     );
   };
+  if (writerEffects && env.GITHUB_RUN_ATTEMPT !== "1")
+    assert.ok(
+      provider.authorizeRetry,
+      "Writer reruns require authenticated first-write history",
+    );
+  const authorizeRetry = async (npmAttempt) => {
+    if (env.GITHUB_RUN_ATTEMPT === "1") return;
+    await provider.authorizeRetry(phase, admission, npmAttempt, deadline);
+    assert.ok(
+      now() < deadline,
+      "Promotion writer admission deadline exhausted",
+    );
+  };
   if (phase === "npm") {
+    await authorizeRetry();
     await checkController();
     verifyNoPendingStages(operation.stageInventory, {
+      ...stageScope,
       latestStageWriteAt: admission.history.latestStageWriteAt,
     });
     await unchangedArchive(provider, admission, deadline);
@@ -499,6 +637,7 @@ export async function runReleaseController({
       readLabels: async (end) => {
         await checkController();
         verifyNoPendingStages(operation.stageInventory, {
+          ...stageScope,
           latestStageWriteAt: admission.history.latestStageWriteAt,
         });
         await verifyStableGithubLatest(provider, operation, end);
@@ -506,7 +645,11 @@ export async function runReleaseController({
       },
       command: provider.npm,
       write: (effect, request, options) =>
-        effects.write(effect, request, options),
+        effects.write(
+          originalAdmission ? { ...effect, originalAdmission } : effect,
+          request,
+          options,
+        ),
       now,
       sleep,
       random,
@@ -519,6 +662,7 @@ export async function runReleaseController({
       labels,
       archive: admission.archive,
       qualificationSha256: env.QUALIFICATION_SHA,
+      ...(originalAdmission && { originalAdmission }),
     });
   }
   const npm = await serviceResult(
@@ -529,6 +673,12 @@ export async function runReleaseController({
   assert.deepEqual(npm.record.operation, operation);
   assert.deepEqual(npm.record.archive, admission.archive);
   assert.equal(npm.record.qualificationSha256, env.QUALIFICATION_SHA);
+  if (npm.record.originalAdmission !== undefined)
+    assert.deepEqual(
+      npm.record.originalAdmission,
+      originalAdmission,
+      "The selected admission differs from the original npm writer's admission",
+    );
   assert.deepEqual(npm.record.labels, operation.targets);
   assert.ok(
     npm.effects.every((effect) => operation.scope.npm.includes(effect.subject)),
@@ -559,8 +709,10 @@ export async function runReleaseController({
       githubWriterRequired(operation),
       "This npm-only operation has no GitHub writer",
     );
+    await authorizeRetry(npm.record.context.attempt);
     await checkController();
     verifyNoPendingStages(operation.stageInventory, {
+      version: operation.version,
       latestStageWriteAt: admission.history.latestStageWriteAt,
     });
     assert.ok(
@@ -712,6 +864,11 @@ export async function runReleaseController({
         operation,
         operationId: operation.operationId,
         decisionSha256: env.OPERATION_SHA,
+        verifiedAt: new Date(now()).toISOString(),
+        ...(admission.history.continuation && {
+          continuation: admission.history.continuation,
+        }),
+        ...(npm.record.originalAdmission && { originalAdmission }),
         originalWriters: {
           npm: npm.record.context,
           github: github?.record.context ?? null,

@@ -6,10 +6,13 @@ import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { releaseQualificationDirectory } from "../../scripts/release-coordinates.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
+const { version } = JSON.parse(readFileSync(resolve(root, "package.json")));
+const packed = releaseQualificationDirectory(version);
 
-test("the repository CLI checks its own root and includes required native evidence", () => {
+test("the repository CLI checks its own root and includes required one-core and retained performance evidence", () => {
   const result = spawnSync(
     process.execPath,
     [
@@ -36,13 +39,14 @@ test("the repository CLI checks its own root and includes required native eviden
   assert.equal(terminal.contractSatisfied, true);
 
   const release = JSON.parse(
-    readFileSync(
-      resolve(root, "dist/json-qualification/release-manifest.json"),
-      "utf8",
-    ),
+    readFileSync(resolve(root, packed, "release-manifest.json"), "utf8"),
   );
-  const core = release.archives.find((archive) => archive.name === "core");
-  assert.ok(core, "The release manifest must identify the core archive.");
+  assert.equal(release.schemaVersion, 2);
+  assert.deepEqual(
+    release.archives.map(({ name }) => name),
+    ["core"],
+  );
+  const [core] = release.archives;
   const paths = new Set(
     events
       .filter((event) => event.type === "source")
@@ -50,14 +54,15 @@ test("the repository CLI checks its own root and includes required native eviden
   );
   for (const path of [
     "docs/releases/1.0.3.json",
-    `dist/json-qualification/${core.filename}!/package/package.json`,
-    `dist/json-qualification/${core.filename}!/package/assets/tool-manifest.json`,
+    packed + "/release-manifest.json",
+    packed + "/source-sbom.cdx.json",
+    packed + "/wasm-build-evidence.json",
+    packed + "/wasm-embedded-components.json",
+    `${packed}/${core.filename}!/package/package.json`,
+    `${packed}/${core.filename}!/package/assets/tool-manifest.json`,
     "test/fixtures/performance-incumbents/owlapi.json.gz!/owlapi.json",
     "test/fixtures/performance-incumbents/webvowl.json.gz!/webvowl.json",
-    ...["linux-x64", "win32-x64"].map(
-      (platform) =>
-        `packages/${platform}/MPL-SOURCE.tar.xz!/webpki-roots-0.25.4/.cargo_vcs_info.json`,
-    ),
   ])
     assert.ok(paths.has(path), path);
+  assert.ok([...paths].every((path) => !path.includes("MPL-SOURCE.tar.xz!/")));
 });

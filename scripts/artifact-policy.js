@@ -6,4 +6,8 @@ export const artifactLimits = Object.freeze({
   envelopeBytes: 1024 * 1024,
   collectionBytes: 1024 * 1024 * 1024,
   metadataBytes: 16 * 1024 * 1024,
+  acknowledgementPages: 10,
+  acknowledgementPageSize: 100,
+  ciAttempts: 8,
+  releaseAttempts: 50,
 });

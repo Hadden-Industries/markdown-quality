@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { lstatSync, readFileSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { join } from "node:path";
 import Ajv from "ajv";
 import markdown from "@eslint/markdown";
 import {
@@ -22,8 +22,10 @@ import {
   readBoundedFile,
   safePath,
 } from "./consumer-root.js";
+import { directoryIdentity } from "./private-directory.js";
 import {
   bootstrapCeiling,
+  rejectRetiredAnalyzerLimits,
   resolveResourcePolicy,
 } from "./resource-controls.js";
 import { loadExecutionProfile, profileLayer } from "./execution-profile.js";
@@ -60,19 +62,18 @@ export function effectiveConfigurationSha256(config) {
   return digest(effectiveIdentityPrefix + canonicalJson(config));
 }
 
-const slash = (path) => path.split(sep).join("/");
-
 /** Old explicit markers and removed spellings fail with migration guidance. */
 function admitInput(value) {
   if (!value || typeof value !== "object" || Array.isArray(value))
     fail("INVALID_CONFIG", "Configuration must be a JSON object.");
+  rejectRetiredAnalyzerLimits(value.analyzerLimits, "INVALID_CONFIG");
   if (
     value.schemaVersion !== undefined &&
     value.schemaVersion !== configurationSchemaVersion
   )
     fail(
       "UNSUPPORTED_CONFIG_VERSION",
-      `Configuration schemaVersion ${JSON.stringify(value.schemaVersion)} is not supported; omit it or use 3 with preset ${presetIdentity}, renaming limits to analyzerLimits and links.localFiles to links.checkLocalTargets.`,
+      `Configuration schemaVersion ${JSON.stringify(value.schemaVersion)} is not supported; omit it or use ${configurationSchemaVersion} with preset ${presetIdentity}, renaming limits to analyzerLimits and links.localFiles to links.checkLocalTargets.`,
     );
   if (value.preset !== undefined && value.preset !== presetIdentity)
     fail(
@@ -99,7 +100,9 @@ function admitInput(value) {
   if (!validate(value))
     fail(
       "INVALID_CONFIG",
-      "Configuration does not match schema version 3: " +
+      "Configuration does not match schema version " +
+        configurationSchemaVersion +
+        ": " +
         JSON.stringify(validate.errors),
     );
   return value;
@@ -180,7 +183,13 @@ function readConfigurationInput(root, config, ceiling, snapshot) {
           source: null,
         },
         bytes: null,
-        observation: { role: "configuration", kind: "absent", path },
+        observation: {
+          role: "configuration",
+          kind: "absent",
+          root,
+          rootIdentity: directoryIdentity(root),
+          member: defaultConfigurationPath,
+        },
       };
     }
     if (stat.isSymbolicLink())
@@ -189,21 +198,22 @@ function readConfigurationInput(root, config, ceiling, snapshot) {
   }
   if (typeof config !== "string" || !config)
     fail("INVALID_CONFIG", "Configuration path must be a nonempty string.");
-  let path;
+  let input;
   try {
-    path = safePath(root, config, { file: true });
+    input = readBoundedFile(
+      root,
+      config,
+      ceiling,
+      "CONFIG_LIMIT",
+      "Configuration exceeds its admission ceiling.",
+    );
   } catch (error) {
     if (error.code === "ENOENT")
       fail("MISSING_CONFIG", "Explicit configuration file is missing.");
     throw error;
   }
-  const { bytes } = readBoundedFile(
-    path,
-    ceiling,
-    "CONFIG_LIMIT",
-    "Configuration exceeds its admission ceiling.",
-  );
-  const relativePath = slash(relative(root, path));
+  const { bytes, observation } = input;
+  const relativePath = observation.member;
   return {
     origin: snapshot
       ? { kind: "trusted-snapshot", path: relativePath, source: snapshot }
@@ -212,8 +222,7 @@ function readConfigurationInput(root, config, ceiling, snapshot) {
     observation: {
       role: "configuration",
       kind: "file",
-      path,
-      sha256: digest(bytes),
+      ...observation,
     },
   };
 }
@@ -276,7 +285,7 @@ export function loadConfiguration(options = {}, internal = {}) {
     config,
     provenance: deepFreeze({
       configurationOrigin: input.origin,
-      configurationBytesSha256: input.bytes ? digest(input.bytes) : null,
+      configurationBytesSha256: input.observation.sha256 ?? null,
       defaultConfigurationSha256,
       policyResolverInputsSha256,
       effectiveConfigurationSha256: effectiveConfigurationSha256(config),
@@ -298,7 +307,7 @@ export function loadConfiguration(options = {}, internal = {}) {
  * exact admitted bytes and unlinked regular identity. This is a cooperative
  * observation window, not protection against arbitrary same-user races.
  */
-export function recheckObservations(observations, budgets = {}) {
+export function recheckObservations(observations) {
   for (const observation of observations) {
     const code =
       observation.role === "configuration"
@@ -306,34 +315,35 @@ export function recheckObservations(observations, budgets = {}) {
         : observation.role === "profile"
           ? "PROFILE_CHANGED"
           : "DEPENDENCY_CHANGED";
-    let stat;
     try {
-      stat = lstatSync(observation.path);
-    } catch (error) {
-      if (error.code === "ENOENT" && observation.kind === "absent") continue;
-      fail(
-        code,
-        "A policy or dependency input disappeared or became unreadable.",
-      );
-    }
-    if (observation.kind === "absent")
-      fail(code, "An absent policy input appeared during the operation.");
-    if (stat.isSymbolicLink() || !stat.isFile())
-      fail(code, "A policy or dependency input became linked or irregular.");
-    let bytes;
-    try {
-      ({ bytes } = readBoundedFile(
-        observation.path,
-        budgets.maxBytes ?? null,
+      const { root, member } = observation;
+      if (observation.kind === "absent") {
+        if (directoryIdentity(root) !== observation.rootIdentity)
+          fail(code, "The root of an absent policy input changed.");
+        try {
+          safePath(root, member, { file: true });
+        } catch (error) {
+          if (error.code === "ENOENT") continue;
+          throw error;
+        }
+        fail(code, "An absent policy input appeared during the operation.");
+      }
+      readBoundedFile(
+        root,
+        member,
+        observation.maxBytes,
         code,
         "A policy or dependency input changed size.",
-      ));
+        {
+          allowHardLinks: observation.allowHardLinks,
+          document: observation.document,
+          expected: observation,
+        },
+      );
     } catch (error) {
       if (error.code === code) throw error;
       fail(code, "A policy or dependency input became unreadable.");
     }
-    if (digest(bytes) !== observation.sha256)
-      fail(code, "A policy or dependency input changed during the operation.");
   }
 }
 

@@ -334,3 +334,58 @@ test("unbound failed evidence uses only the caller's finite or null input ceilin
     );
   }
 });
+
+test("a surviving WASM window retains bounded diagnostics without its request", (t) => {
+  const scratch = consumer(t);
+  const evidenceRoot = join(scratch, "original");
+  mkdirSync(join(evidenceRoot, "sample-1"), { recursive: true });
+  const window = join(evidenceRoot, "window.json");
+  const failure = {
+    schemaVersion: 3,
+    passed: false,
+    samples: [],
+    enforcedProfile: { maxOutputBytes: null, requiredConsecutiveSamples: 100 },
+  };
+  writeFileSync(window, JSON.stringify(failure));
+  const original = Buffer.alloc(8000, 0x61);
+  writeFileSync(join(evidenceRoot, "sample-1", "stderr.txt"), original);
+  const outputRoot = join(scratch, "retained");
+  const retained = packageQualificationEvidence({
+    evidenceRoot,
+    outputRoot,
+    maxEvidenceInputBytes: 4096,
+    maxUnboundEvidenceSamples: 1,
+  });
+  assert.equal(retained.schemaVersion, 3);
+  assert.equal(retained.passed, false);
+  assert.equal(retained.producerBinding, "unbound");
+  assert.equal(retained.payloadRetention, "diagnostics-only");
+  assert.equal(retained.samples[0].complete, false);
+  assert.deepEqual(
+    readFileSync(join(outputRoot, "sample-1", "stderr.txt")),
+    original.subarray(0, 4096),
+  );
+  assert.deepEqual(
+    readFileSync(join(outputRoot, "window.json")),
+    readFileSync(window),
+  );
+  mkdirSync(join(evidenceRoot, "sample-2"));
+  assert.throws(
+    () =>
+      packageQualificationEvidence({
+        evidenceRoot,
+        outputRoot: join(scratch, "too-many"),
+        maxUnboundEvidenceSamples: 1,
+      }),
+    { code: "EVIDENCE_LIMIT" },
+  );
+  writeFileSync(window, JSON.stringify({ ...failure, passed: true }));
+  assert.throws(
+    () =>
+      packageQualificationEvidence({
+        evidenceRoot,
+        outputRoot: join(scratch, "unbound-pass"),
+      }),
+    { code: "EVIDENCE_CHANGED" },
+  );
+});

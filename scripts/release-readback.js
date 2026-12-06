@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { transientReadError, retryDelay } from "./github-evidence.js";
-import { releasePackages } from "./release-identity.js";
+import { operationPackages } from "./release-operation.js";
 
 /** Only native transport failures, temporary servers and identified rate limits can retry. */
 export function transientProviderRead(error) {
@@ -48,6 +48,7 @@ export async function verifyReleaseCompletion({
   deadline: selectedDeadline,
 }) {
   assert.ok(budgetMs > 0 && budgetMs <= 300000);
+  const packages = operationPackages(operation);
   const deadline = selectedDeadline ?? now() + budgetMs;
   let attempt = 0,
     lastConfirmed = {},
@@ -63,8 +64,8 @@ export async function verifyReleaseCompletion({
     let response;
     try {
       const labels = await readFamily(deadline);
-      assert.deepEqual(Object.keys(labels).sort(), [...releasePackages].sort());
-      for (const name of releasePackages)
+      assert.deepEqual(Object.keys(labels).sort(), [...packages].sort());
+      for (const name of packages)
         assert.ok(
           [operation.priors[name], operation.targets[name]].includes(
             labels[name],
@@ -96,9 +97,7 @@ export async function verifyReleaseCompletion({
       );
       lastConfirmed.github = github;
       const settled =
-        releasePackages.every(
-          (name) => labels[name] === operation.targets[name],
-        ) &&
+        packages.every((name) => labels[name] === operation.targets[name]) &&
         latestId === operation.targetGithubLatest &&
         github.release.prerelease === operation.targetPrerelease;
       if (now() < deadline && settled)

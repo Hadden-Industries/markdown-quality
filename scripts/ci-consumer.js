@@ -1,9 +1,110 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
+import { isDeepStrictEqual } from "node:util";
+import {
+  snapperEngineIdentityFor,
+  snapperEngineIdentitySchema,
+} from "../src/snapper-tool.js";
 import { nodeSupport } from "./node-matrix.js";
 import { createHash } from "node:crypto";
 import { supportsPython } from "./python-target.js";
-import { releasePackages } from "./release-identity.js";
+import {
+  releaseContract,
+  verifyReleaseManifestMembership,
+} from "./release-coordinates.js";
+import { validateInstalledLayoutEvidence } from "./installed-layout-contract.js";
+import { sameJobExecution } from "./github-job-execution.js";
+import {
+  assertMatrixJobLabel,
+  ubuntuRunner,
+  windowsRunner,
+} from "./runner-policy.js";
+import { repository } from "./release-identity.js";
+
+/** Read the shared closed identity contract in jobs with only the Node toolchain. */
+function matchesEngineSchema(value, schema = snapperEngineIdentitySchema) {
+  const keywords = Object.keys(schema).sort();
+  if (Object.hasOwn(schema, "const")) {
+    assert.deepEqual(keywords, ["const"]);
+    return isDeepStrictEqual(value, schema.const);
+  }
+  if (schema.type === "string") {
+    assert.deepEqual(keywords, ["pattern", "type"]);
+    return (
+      typeof value === "string" && new RegExp(schema.pattern, "u").test(value)
+    );
+  }
+  assert.deepEqual(keywords, [
+    "additionalProperties",
+    "properties",
+    "required",
+    "type",
+  ]);
+  assert.equal(schema.type, "object");
+  assert.equal(schema.additionalProperties, false);
+  assert.deepEqual(Object.keys(schema.properties), schema.required);
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.keys(value).length === schema.required.length &&
+    schema.required.every(
+      (name) =>
+        Object.hasOwn(value, name) &&
+        matchesEngineSchema(value[name], schema.properties[name]),
+    )
+  );
+}
+
+/** Serialize the exact LF envelope and property order shared across independent uploads and readers. */
+export function encodeConsumerLayoutReport(record, { version, source, node }) {
+  for (const field of ["schemaVersion", "candidate", "node"])
+    assert.ok(
+      !Object.hasOwn(record, field),
+      "Unexpected layout envelope field: " + field,
+    );
+  return Buffer.from(
+    JSON.stringify({
+      schemaVersion: releaseContract(version).consumerReportSchemaVersion,
+      candidate: source,
+      node: "v" + node,
+      ...record,
+    }) + "\n",
+  );
+}
+
+const archiveSummary = (archives) =>
+  archives
+    .map(({ package: name, sha256 }) => ({ package: name, sha256 }))
+    .sort((a, b) => a.package.localeCompare(b.package));
+
+/** Derive expected consumer identities from the authenticated producer manifest. */
+export function consumerReleaseIdentity(
+  manifest,
+  manifestSha256,
+  { admittedMembership = false } = {},
+) {
+  const contract = admittedMembership
+    ? releaseContract(manifest.version)
+    : verifyReleaseManifestMembership(manifest, manifest.version);
+  assert.match(manifestSha256, /^[a-f0-9]{64}$/u);
+  const source =
+    typeof manifest.source === "string"
+      ? manifest.source
+      : manifest.source.head;
+  assert.match(source, /^[a-f0-9]{40}$/u);
+  return {
+    version: manifest.version,
+    source,
+    manifestSha256,
+    archives: archiveSummary(manifest.archives),
+    core: manifest.archives.find(({ name }) => name === "core"),
+    ...(contract.kind === "core-only" && {
+      engine: snapperEngineIdentityFor(manifest.wasm),
+      toolManifestSha256: manifest.toolManifestSha256,
+    }),
+  };
+}
 
 /** Admission is independent of presentation and requires both actual installations. */
 export function validateConsumer(
@@ -14,9 +115,28 @@ export function validateConsumer(
     os,
     qualification = "transported candidate archives",
     policy = nodeSupport,
+    release,
+    readLayout,
+    readInstallation,
+    readRetainedPerformance,
+    lockSha256,
+    requireInstalled = false,
   },
 ) {
-  assert.equal(report.schemaVersion, 1);
+  const { version, engine, toolManifestSha256 } = release;
+  const contract = releaseContract(version);
+  const wasm = contract.kind === "core-only";
+  assert.equal(
+    release.source,
+    source,
+    "Consumer release identifies another source",
+  );
+  assert.equal(
+    report.version,
+    version,
+    "Consumer version differs from the transported manifest",
+  );
+  assert.equal(report.schemaVersion, contract.consumerReportSchemaVersion);
   assert.equal(report.passed, true);
   assert.equal(report.candidate, source);
   assert.equal(report.node, `v${node}`);
@@ -26,11 +146,15 @@ export function validateConsumer(
     report.platform,
     os.startsWith("windows") ? "win32-x64" : "linux-x64",
   );
-  assert.match(report.manifestSha256, /^[a-f0-9]{64}$/u);
-  assert.equal(report.archives.length, releasePackages.length);
+  assert.equal(
+    report.manifestSha256,
+    release.manifestSha256,
+    "Consumer manifest digest differs",
+  );
   assert.deepEqual(
-    report.archives.map((a) => a.package).sort(),
-    [...releasePackages].sort(),
+    archiveSummary(report.archives),
+    release.archives,
+    "Consumer archive summary differs from the transported manifest",
   );
   for (const archive of report.archives)
     assert.match(archive.sha256, /^[a-f0-9]{64}$/u);
@@ -56,6 +180,48 @@ export function validateConsumer(
       qualification === "transported candidate archives",
     );
     assert.equal(layout.lifecycleScripts, "disabled");
+    if (wasm) {
+      assert.ok(
+        matchesEngineSchema(layout.engine),
+        "Missing or invalid observed layout engine",
+      );
+      assert.deepEqual(
+        layout.runtimeQualification?.engine,
+        layout.engine,
+        "Installed CLI and SDK engine reports differ",
+      );
+      assert.match(layout.toolManifestSha256, /^[a-f0-9]{64}$/u);
+      assert.ok(engine, "Expected trusted manifest engine identity");
+      assert.deepEqual(
+        layout.engine,
+        engine,
+        "Engine differs from the trusted release manifest",
+      );
+      assert.equal(
+        layout.toolManifestSha256,
+        toolManifestSha256,
+        "Layout tool manifest differs from the trusted release",
+      );
+      if (requireInstalled || layout.installedQualification) {
+        assert.ok(
+          layout.installedQualification,
+          "Missing installed package and Git SDK/bin proof",
+        );
+        validateInstalledLayoutEvidence(layout.installedQualification, {
+          layout: layout.layout,
+          platform: layout.platform,
+          node,
+          release,
+          lockSha256,
+        });
+        if (readInstallation)
+          assert.deepEqual(
+            layout.installedQualification,
+            readInstallation(layout.layout),
+            "Installed observations differ from their admitted originals",
+          );
+      }
+    }
     assert.match(layout.lockSha256, /^[a-f0-9]{64}$/u);
     assert.ok(layout.runtimeQualification);
     assert.equal(
@@ -64,26 +230,29 @@ export function validateConsumer(
     );
     assert.match(layout.evidence.sha256, /^[a-f0-9]{64}$/u);
     const { evidence, ...record } = layout;
+    const bytes = encodeConsumerLayoutReport(record, { version, source, node });
     assert.equal(
-      createHash("sha256")
-        .update(
-          // json-identity-contract: bytes; owner: qualify-public-registry layout writer; reason: Reconstruct the exact LF wire envelope whose separate file was hashed before upload, retaining its recorded key order.
-          JSON.stringify({
-            schemaVersion: 1,
-            candidate: source,
-            node: `v${node}`,
-            ...record,
-          }) + "\n",
-        )
-        .digest("hex"),
+      createHash("sha256").update(bytes).digest("hex"),
       evidence.sha256,
       "Layout evidence does not bind its own attributed result",
     );
+    if (readLayout)
+      assert.ok(
+        readLayout(evidence.filename).equals(bytes),
+        "Layout original differs from its admitted receipt",
+      );
   }
   if (
     node === policy.reference &&
     qualification === "transported candidate archives"
   ) {
+    if (wasm && report.performance === undefined) {
+      assert.ok(
+        readRetainedPerformance?.(),
+        "Reference lane needs measured performance or a matching retained comparison",
+      );
+      return report;
+    }
     assert.equal(report.performance?.schemaVersion, 1);
     assert.ok(
       supportsPython(report.performance.python),
@@ -111,4 +280,88 @@ export function validateConsumer(
     }
   }
   return report;
+}
+
+/** Match the selected default in every public report to its original native job. */
+export function verifyRegistryLatest(
+  release,
+  originsSha256,
+  provider,
+  reports,
+) {
+  const { os, node } = release.qualificationMatrix;
+  assert.deepEqual(
+    os.toSorted(),
+    [
+      ubuntuRunner(release.runtimePolicy),
+      windowsRunner(release.runtimePolicy),
+    ].sort(),
+  );
+  const version = release.runtimePolicy.reference;
+  assert.ok(node.includes(version));
+  const files = os.map(
+    (runner) => "registry-" + runner + "-" + version + ".json",
+  );
+  const { registryLatestJobs, run } = provider;
+  assert.deepEqual(
+    Object.keys(registryLatestJobs ?? {}).sort(),
+    files.sort(),
+    "Missing or unexpected authenticated registry latest jobs",
+  );
+  for (const runner of os) {
+    const file = "registry-" + runner + "-" + version + ".json";
+    const job = registryLatestJobs[file];
+    const name = "registry (" + runner + ", " + version + ")";
+    const current = provider.jobs.jobs.find((entry) => entry.name === name);
+    assert.equal(job.name, name);
+    assertMatrixJobLabel(job);
+    assert.ok(
+      sameJobExecution(job, current),
+      "Registry latest report uses a stale job execution",
+    );
+    assert.equal(job.status, "completed");
+    assert.equal(job.conclusion, "success");
+    assert.equal(job.run_id, run.id);
+    assert.equal(job.head_sha, run.head_sha);
+    assert.ok(
+      Number.isSafeInteger(job.run_attempt) &&
+        job.run_attempt >= 1 &&
+        job.run_attempt <= run.run_attempt,
+    );
+    if (job.run_attempt === current.run_attempt) assert.deepEqual(job, current);
+    const report = reports.get(file);
+    const readback = report?.publicLatest;
+    assert.ok(readback, "Missing public latest observation for " + name);
+    assert.equal(
+      report.platform,
+      runner.startsWith("windows") ? "win32-x64" : "linux-x64",
+    );
+    assert.equal(report.node, "v" + version);
+    assert.equal(
+      readback.version,
+      release.version,
+      "Public npm latest differs from the approved version",
+    );
+    assert.equal(
+      readback.originsSha256,
+      originsSha256,
+      "Public latest observation belongs to another approved stage",
+    );
+    assert.match(readback.checkRunId, /^[1-9]\d{0,15}$/u);
+    assert.equal(
+      job.check_run_url,
+      "https://api.github.com/repos/" +
+        repository +
+        "/check-runs/" +
+        readback.checkRunId,
+      "Public latest observation belongs to another producing job",
+    );
+    const observed = Date.parse(readback.observedAt);
+    assert.ok(
+      Date.parse(job.started_at) <= Date.parse(report.observedAt) &&
+        Date.parse(report.observedAt) <= observed &&
+        observed < Date.parse(job.completed_at) + 1000,
+      "Public npm latest observation falls outside the original registry job",
+    );
+  }
 }

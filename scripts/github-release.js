@@ -10,16 +10,33 @@ import { waitForReleaseAttestation } from "./release-attestation.js";
 import { verifyImmutabilityObservation } from "./release-immutability.js";
 import { artifactLimits } from "./artifact-policy.js";
 import { budgets } from "./qualification-budgets.js";
-import { createEffectJournal } from "./release-effects.js";
-import { releaseSemver } from "./release-coordinates.js";
+import {
+  archiveRequestArgs,
+  createEffectJournal,
+  verifyEffectJournal,
+} from "./release-effects.js";
+import {
+  isCoreLatest,
+  recordedReleaseChannel,
+  releaseContract,
+  releaseSemver,
+} from "./release-coordinates.js";
 import {
   archiveOperation,
   readArchiveFamily,
 } from "./release-archive-state.js";
 import { verifyReleaseCompletion } from "./release-readback.js";
-import { admitPriorReleaseEffects } from "./release-history.js";
-import { archivePreflight } from "./release-decision-transport.js";
+import {
+  admitPriorReleaseEffects,
+  readSignedHistoryRefs,
+} from "./release-history.js";
+import { retainedFileBytes } from "./release-retained-artifacts.js";
+import {
+  archivePreflight,
+  requireReleaseOwner,
+} from "./release-decision-transport.js";
 import { verifyNoPendingStages } from "./release-stage-guards.js";
+import { verifyArchiveBytes } from "./release-bytes.js";
 import {
   repository,
   hash,
@@ -43,6 +60,68 @@ export function gitSource(qualified, cwd) {
   );
 }
 
+function retainedArchiveContinuation(qualified, live, checkpoints) {
+  if (!live || (!live.draft && !(live.immutable && live.prerelease))) return;
+  const decisionSha256 = qualified.evidence["release-acceptance.json"];
+  let original;
+  for (const { currentWriter, writers } of checkpoints) {
+    if (!currentWriter) continue;
+    for (const { run, attempt, job, files } of writers) {
+      if (
+        job.name !== "archive" ||
+        String(run.id) !== currentWriter.run ||
+        String(attempt) !== currentWriter.attempt ||
+        files["release-acceptance.json"]?.sha256 !== decisionSha256
+      )
+        continue;
+      const journal = files["effects.jsonl"];
+      const effects = verifyEffectJournal(retainedFileBytes(journal), {
+        repository,
+        version: qualified.version,
+        controller: run.head_sha,
+        source: qualified.source,
+        workflow: ".github/workflows/github-release.yml",
+        run: String(run.id),
+        attempt: String(attempt),
+        job: "archive",
+        operationId:
+          qualified.decision?.operationId ?? `archive-${qualified.version}`,
+        manifestSha256: qualified.manifestSha256,
+        decisionSha256,
+      });
+      if (effects.length === 0) continue;
+      assert.ok(
+        files["archive-identity.json"],
+        "Original archive release ID is unproven",
+      );
+      const identity = JSON.parse(
+        retainedFileBytes(files["archive-identity.json"]),
+      );
+      assert.equal(
+        identity.releaseId,
+        live.id,
+        "Original archive draft was displaced",
+      );
+      const selected = {
+        run: String(run.id),
+        attempt: String(attempt),
+        job: String(job.id),
+        decisionSha256,
+        journalSha256: journal.sha256,
+        releaseId: identity.releaseId,
+      };
+      if (original)
+        assert.deepEqual(
+          original,
+          selected,
+          "Select one exact original archive attempt",
+        );
+      original = selected;
+    }
+  }
+  return original;
+}
+
 export async function deliverRelease({
   qualified,
   directory,
@@ -53,25 +132,20 @@ export async function deliverRelease({
   verifyTag = verifyReleaseTag,
   family = readArchiveFamily,
   env = process.env,
-  history = (operation, archiveObservation) =>
-    admitPriorReleaseEffects(operation, {
-      env: {
-        ...env,
-        OPERATION_SHA: qualified.evidence["release-acceptance.json"],
-      },
-      checkpoint: env.HISTORY_CHECKPOINT,
-      archiveObservation,
-    }),
+  history = admitPriorReleaseEffects,
+  readCheckpoints = readSignedHistoryRefs,
 }) {
+  const wasm = releaseContract(qualified.version).kind === "core-only";
   assert.equal(
     qualified.schemaVersion,
-    2,
+    wasm ? 3 : 2,
     "Historical release evidence is read-only; current writes require deliberate staged qualification",
   );
   const tag = `v${qualified.version}`;
   const assets = verifyBundle(qualified, directory, gitSource(qualified, cwd));
   const effects = createEffectJournal(evidenceDirectory, {
     repository,
+    ...(wasm ? { version: qualified.version } : {}),
     controller: env.GITHUB_SHA ?? qualified.source,
     source: qualified.source,
     workflow: ".github/workflows/github-release.yml",
@@ -87,10 +161,27 @@ export async function deliverRelease({
   let priorEffects = [];
   let latestStageWriteAt;
   let releaseId;
+  const acceptanceBytes = regularBytes(
+    join(directory, "release-acceptance.json"),
+  );
+  if (wasm) {
+    assert.equal(
+      hash(acceptanceBytes),
+      qualified.evidence["release-acceptance.json"],
+    );
+    writeFileSync(
+      join(evidenceDirectory, "release-acceptance.json"),
+      acceptanceBytes,
+      {
+        flag: "wx",
+        flush: true,
+      },
+    );
+  }
   const acceptance = archivePreflight(
     env,
     qualified,
-    readJson(join(directory, "release-acceptance.json")),
+    JSON.parse(acceptanceBytes),
   );
   if (acceptance.preflightBytes)
     writeFileSync(
@@ -110,6 +201,8 @@ export async function deliverRelease({
     const write =
       args[0] === "release" && ["create", "upload", "edit"].includes(args[1]);
     if (write) {
+      // Retained preparation can carry the decision without a refreshed preflight.
+      if (wasm) requireReleaseOwner(env);
       if (env.GITHUB_SHA)
         assert.equal(
           api("git/ref/heads/main").object.sha,
@@ -124,6 +217,7 @@ export async function deliverRelease({
         );
       if (qualified.channel !== undefined)
         verifyNoPendingStages(acceptance.stageInventory, {
+          version: qualified.version,
           latestStageWriteAt,
         });
       const effect = {
@@ -214,10 +308,37 @@ export async function deliverRelease({
     qualified.channel === "latest" &&
     !releaseSemver.prerelease(qualified.version);
   const initiallyImmutable = release !== null && !release.draft;
+  const checkLatestArchivePreimage = () => {
+    if (!isCoreLatest(qualified.version, qualified.channel)) return;
+    const operation = archiveOperation(qualified, review, releaseId);
+    assert.deepEqual(
+      family(qualified, review, Date.now() + budgets.read),
+      operation.targets,
+      "The reviewed core is no longer the npm default",
+    );
+    let latest;
+    try {
+      latest = api("releases/latest");
+    } catch (error) {
+      if (operation.priorGithubLatest !== null || error.httpStatus !== 404)
+        throw error;
+      latest = null;
+    }
+    assert.equal(
+      latest?.id ?? null,
+      operation.priorGithubLatest,
+      "GitHub latest changed before archival",
+    );
+  };
   const expectedPrerelease =
     initiallyImmutable && directStable ? release.prerelease : true;
   assert.equal(typeof expectedPrerelease, "boolean");
+  let checkpoints;
   const admitHistory = async (observation) => {
+    checkpoints ??= readCheckpoints(
+      JSON.parse(env.HISTORY_CHECKPOINT || "[]"),
+      gh,
+    );
     const result = await history(
       {
         operation: "archive",
@@ -227,7 +348,23 @@ export async function deliverRelease({
         manifestSha256: qualified.manifestSha256,
         settlements: acceptance.settlements ?? [],
       },
-      observation,
+      {
+        env: {
+          ...env,
+          OPERATION_SHA: qualified.evidence["release-acceptance.json"],
+        },
+        gh,
+        checkpoints,
+        stageQualification: qualified,
+        archiveObservation: observation,
+        archiveContinuation: wasm
+          ? retainedArchiveContinuation(
+              qualified,
+              observation?.archive,
+              checkpoints,
+            )
+          : undefined,
+      },
     );
     priorEffects = (result.settledGithub ?? []).filter(
       (effect) =>
@@ -242,34 +379,22 @@ export async function deliverRelease({
   // published release's own immutability and attestations using the job token.
   if (release === null || release.draft) checkImmutability();
   await registry(qualified, directory);
-  if (!initiallyImmutable)
+  if (!initiallyImmutable) {
     await admitHistory(
       release
         ? { qualified, archive: release, expectedAssets: assets }
         : undefined,
     );
+    checkLatestArchivePreimage();
+  }
   if (release === null) {
     const notes = join(evidenceDirectory, "notes.md");
     writeFileSync(
       notes,
-      `Qualified npm ${qualified.channel ?? "pilot"} ${qualified.version}. Exact package source ${qualified.source}; candidate ${qualified.candidate.run}; publication ${qualified.publication.run}, attempt ${qualified.publication.attempt}. Original archives, corresponding source, notices and qualification evidence are attached. AGPL-3.0-only.`,
+      `Qualified npm ${recordedReleaseChannel(qualified.channel)} ${qualified.version}. Exact package source ${qualified.source}; candidate ${qualified.candidate.run}; publication ${qualified.publication.run}, attempt ${qualified.publication.attempt}. Original archives, corresponding source, notices and qualification evidence are attached. AGPL-3.0-only.`,
       { flag: "wx" },
     );
-    call([
-      "release",
-      "create",
-      tag,
-      "--repo",
-      repository,
-      "--verify-tag",
-      "--draft",
-      "--prerelease",
-      "--latest=false",
-      "--title",
-      `Markdown Quality ${qualified.version}`,
-      "--notes-file",
-      notes,
-    ]);
+    call(archiveRequestArgs("create", qualified.version, notes));
     release = lookup();
     assert.ok(
       release,
@@ -312,14 +437,11 @@ export async function deliverRelease({
         asset.sha256,
       );
       call(
-        [
-          "release",
+        archiveRequestArgs(
           "upload",
-          tag,
+          qualified.version,
           join(directory, asset.name),
-          "--repo",
-          repository,
-        ],
+        ),
         { timeout: budgets.upload },
       );
     }
@@ -349,16 +471,8 @@ export async function deliverRelease({
     // The admitted logical archive is fixed. Effect-time hashes and provider
     // inventory/tag identity checks retain freshness without reparsing every proof.
     verifyInventory(api(`releases/${id}`), assets);
-    call([
-      "release",
-      "edit",
-      tag,
-      "--repo",
-      repository,
-      "--draft=false",
-      "--prerelease",
-      "--latest=false",
-    ]);
+    checkLatestArchivePreimage();
+    call(archiveRequestArgs("publish", qualified.version));
   }
   release = api(`releases/${id}`);
   assert.equal(release.tag_name, tag);
@@ -432,15 +546,7 @@ export async function deliverRelease({
       "complete",
       "Npm success awaits propagation; retain the archive journal and use read-only verification before continuing classification",
     );
-    call([
-      "release",
-      "edit",
-      tag,
-      "--repo",
-      repository,
-      "--prerelease=false",
-      "--latest",
-    ]);
+    call(archiveRequestArgs("classify", qualified.version));
     release = api(`releases/${id}`);
   }
   const summary = {
@@ -464,7 +570,16 @@ export async function deliverRelease({
 }
 
 /** Refresh public version/tarball bytes without repeating the frozen consumer matrix. */
-export async function verifyPublicRegistryArchives(qualified) {
+export async function verifyPublicRegistryArchives(
+  qualified,
+  { request = fetch } = {},
+) {
+  const { members } = releaseContract(qualified.version);
+  assert.deepEqual(
+    qualified.archives.map(({ package: name }) => name),
+    Object.values(members),
+    "Public verification must cover the complete version-owned release family",
+  );
   const body = async (response, maximum) => {
     const chunks = [];
     let total = 0;
@@ -477,7 +592,7 @@ export async function verifyPublicRegistryArchives(qualified) {
   };
   for (const archive of qualified.archives) {
     const base = `https://registry.npmjs.org/${encodeURIComponent(archive.package)}`;
-    const response = await fetch(`${base}/${qualified.version}`, {
+    const response = await request(`${base}/${qualified.version}`, {
       signal: AbortSignal.timeout(30_000),
       redirect: "error",
     });
@@ -489,12 +604,12 @@ export async function verifyPublicRegistryArchives(qualified) {
     const basename = archive.package.split("/")[1];
     const url = `https://registry.npmjs.org/${archive.package}/-/${basename}-${qualified.version}.tgz`;
     assert.equal(metadata.dist.tarball, url);
-    const tarball = await fetch(url, {
+    const tarball = await request(url, {
       signal: AbortSignal.timeout(60_000),
       redirect: "error",
     });
     assert.equal(tarball.status, 200);
-    assert.equal(hash(await body(tarball, 64 * 1024 * 1024)), archive.sha256);
+    verifyArchiveBytes(await body(tarball, 64 * 1024 * 1024), archive);
   }
 }
 
@@ -505,6 +620,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     "Usage: node scripts/github-release.js QUALIFICATION_JSON BUNDLE_DIR NEW_EVIDENCE_DIR",
   );
   const qualified = readJson(resolve(process.argv[2]));
+  assert.equal(
+    releaseContract(qualified.version).kind,
+    "core-only",
+    "Current archival requires the core-only release",
+  );
   await deliverRelease({
     qualified,
     directory: resolve(process.argv[3]),

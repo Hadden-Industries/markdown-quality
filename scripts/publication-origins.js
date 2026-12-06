@@ -10,7 +10,14 @@ import {
   stagingStepNames,
 } from "./publication-steps.js";
 import { verifyNoPublicationEffects } from "./publication-attempts.js";
-import { releaseChannel } from "./release-coordinates.js";
+import {
+  releaseChannel,
+  recordedReleaseChannel,
+  releaseStageChannel,
+  verifyRecordedReleaseChannel,
+  releaseContract,
+  verifyReleaseManifestMembership,
+} from "./release-coordinates.js";
 export { legacyPublicationSteps, stagingSteps };
 const keys = (value, expected) => {
   assert.ok(value && typeof value === "object" && !Array.isArray(value));
@@ -118,6 +125,15 @@ export function planPublicationOrigins({
   context,
   previous,
 }) {
+  const wasm = releaseContract(release.version).kind === "core-only";
+  if (wasm) {
+    verifyReleaseManifestMembership(release, release.version);
+    assert.equal(context.phase, "core-only");
+    assert.ok(
+      context.decision,
+      "A core-only stage requires the reviewed owner decision",
+    );
+  }
   const recovery = context.recoveryRun
     ? {
         run: String(context.recoveryRun),
@@ -134,8 +150,13 @@ export function planPublicationOrigins({
     run: String(context.publicationRun),
     attempt: String(context.publicationAttempt),
     recovery,
-    ...(context.decision ? { decision: context.decision } : {}),
+    ...(context.decision ? { decision: { ...context.decision } } : {}),
   };
+  if (expected.decision && !recovery)
+    expected.decision.channel = releaseStageChannel(
+      release.version,
+      expected.decision.channel,
+    );
   let retained = [];
   if (recovery) {
     assert.ok(
@@ -143,6 +164,11 @@ export function planPublicationOrigins({
       "Recovery requires retained provider and manifest evidence",
     );
     const { run, jobs, manifestBytes, originsBytes } = previous;
+    if (wasm)
+      assert.ok(
+        originsBytes,
+        "A core-only recovery requires its authenticated original origin map",
+      );
     const prewrite = previous.prewrite;
     if (prewrite) {
       verifyNoPublicationEffects(prewrite, {
@@ -179,11 +205,16 @@ export function planPublicationOrigins({
     );
     assert.ok(prewrite ? effectJobs.length <= 1 : effectJobs.length === 1);
     const job = effectJobs[0];
+    if (wasm)
+      assert.ok(
+        !job || job.name === "stage",
+        "Core-only recovery cannot borrow a legacy publisher",
+      );
     const effectSteps =
       job?.name === "stage"
         ? prewrite
           ? stagingSteps
-          : stagingStepNames(job)
+          : stagingStepNames(job, release.version)
         : legacyPublicationSteps;
     if (job) {
       assert.equal(job.status, "completed");
@@ -203,11 +234,11 @@ export function planPublicationOrigins({
         recovery.originsSha256,
       );
       const prior = JSON.parse(originsBytes);
+      if (wasm) assert.equal(prior.schemaVersion, 2);
       if (prior.schemaVersion === 2 && context.decision) {
-        assert.equal(
-          prior.decision.channel,
+        expected.decision.channel = verifyRecordedReleaseChannel(
           context.decision.channel,
-          "A retained stage cannot change channel",
+          prior.decision.channel,
         );
         assert.equal(prior.decision.operationId, context.decision.operationId);
       }
@@ -223,6 +254,11 @@ export function planPublicationOrigins({
         },
         release.archives,
       );
+      if (prior.schemaVersion === 1 && expected.decision)
+        expected.decision.channel = verifyRecordedReleaseChannel(
+          context.decision.channel,
+          recordedReleaseChannel(),
+        );
       if (
         context.phase === "core" &&
         !prewrite &&
@@ -245,6 +281,11 @@ export function planPublicationOrigins({
         release.source.head,
         "Legacy recovery requires the original same-source publisher",
       );
+      if (expected.decision)
+        expected.decision.channel = verifyRecordedReleaseChannel(
+          context.decision.channel,
+          recordedReleaseChannel(),
+        );
       priorRecords = release.archives.map((archive) => ({
         package: archive.package,
         source: run.head_sha,

@@ -12,15 +12,32 @@ defaults:
   run:
     shell: bash
 jobs:
+  family:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Require the current core package
+        run: node scripts/qualification-process.js current-package
+  verifiers:
+    needs: family
+    uses: ./.github/workflows/wasm-distribution-verifiers.yml
   producer:
     name: Diagnostic pack
     runs-on: ubuntu-26.04
     timeout-minutes: 40
+    needs: verifiers
     outputs:
       artifact-id: ${{ steps.archive.outputs.artifact-id }}
       consumer-npm: ${{ steps.policy.outputs.consumer-npm }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-producer
@@ -28,17 +45,33 @@ jobs:
         env:
           FROZEN_MATRIX: ${{ inputs.matrix }}
         run: npm run ci:node-policy
-      - run: python scripts/acquire-native.py
+      - uses: ./.github/actions/download-evidence
+        timeout-minutes: 15
+        with:
+          artifact-id: ${{ needs.verifiers.outputs.artifact-id }}
+          path: ${{ runner.temp }}/wasm-producer-evidence
       - name: Pack the frozen tuple once
         env:
           FROZEN_MATRIX: ${{ inputs.matrix }}
-        run: node scripts/installed-diagnostic.js pack dist/installed-diagnostic
+          MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY: ${{ format('{0}/wasm-producer-evidence/formatter', runner.temp) }}
+        run: node scripts/installed-diagnostic.js pack "$RUNNER_TEMP/diagnostic/archives"
+      - name: Freeze the independent consumer lock and its offline content cache
+        env:
+          CONSUMER_NPM: ${{ steps.policy.outputs.consumer-npm }}
+          MARKDOWN_QUALITY_CONSUMER_NPM: ${{ runner.temp }}/consumer-npm/node_modules/npm/bin/npm-cli.js
+        run: |
+          node scripts/qualification-process.js consumer-npm "$RUNNER_TEMP/consumer-npm"
+          node scripts/installed-diagnostic.js prepare-core-consumer "$RUNNER_TEMP/diagnostic/archives" "$RUNNER_TEMP/consumer-input"
+          mkdir -p "$RUNNER_TEMP/diagnostic/consumer/npm-cache"
+          cp "$RUNNER_TEMP/consumer-input/consumer-fixture.json" "$RUNNER_TEMP/diagnostic/consumer/"
+          cp -R "$RUNNER_TEMP/consumer-input/seed" "$RUNNER_TEMP/diagnostic/consumer/"
+          cp -R "$RUNNER_TEMP/consumer-input/npm-cache/_cacache" "$RUNNER_TEMP/diagnostic/consumer/npm-cache/"
       - id: archive
         uses: ./.github/actions/upload-evidence
         timeout-minutes: 5
         with:
           name: installed-diagnostic-${{ github.run_attempt }}
-          path: dist/installed-diagnostic
+          path: ${{ runner.temp }}/diagnostic
           retention-days: 1
   installed:
     name: Diagnostic ${{ matrix.os }} / Node ${{ matrix.node }}
@@ -49,7 +82,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-producer
@@ -62,20 +95,22 @@ jobs:
         with:
           artifact-id: ${{ needs.producer.outputs.artifact-id }}
           path: diagnostic-archives
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
-      - run: python scripts/acquire-native.py
       - name: Verify transported bytes before installation
-        run: node scripts/installed-diagnostic.js verify diagnostic-archives
-      - name: Exercise both installed layouts, native and CLI corpus and offline replay
+        run: node scripts/installed-diagnostic.js verify diagnostic-archives/archives
+      - name: Exercise each installed layout and the public CLI and SDK with the frozen lock
         env:
           MARKDOWN_QUALITY_CONSUMER_NPM: ${{ runner.temp }}/consumer-npm/node_modules/npm/bin/npm-cli.js
+          MARKDOWN_QUALITY_FROZEN_ARCHIVES: diagnostic-archives/archives
+          MARKDOWN_QUALITY_FROZEN_CONSUMER: diagnostic-archives/consumer
+          MARKDOWN_QUALITY_ACCEPTANCE_EVIDENCE: diagnostic-layouts
         run: |
-          node scripts/qualify-public-registry.mjs --manifest diagnostic-archives/release-manifest.json --archives diagnostic-archives --layout-output diagnostic-layouts installed-diagnostic.json
-          node scripts/installed-diagnostic.js report installed-diagnostic.json
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+          node --test test/packaging.test.js test/packed-qualification.test.js
+          node --input-type=module -e 'import {readFileSync,writeFileSync} from "node:fs"; import {installedDiagnosticReport} from "./scripts/installed-diagnostic.js"; const fixture=JSON.parse(readFileSync("diagnostic-archives/consumer/consumer-fixture.json")); writeFileSync("installed-diagnostic.json",JSON.stringify(installedDiagnosticReport({passed:true,fixture,node:process.version}),null,2)+"\n",{flag:"wx"});'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: installed-diagnostic-${{ matrix.os }}-${{ matrix.node }}-${{ github.run_attempt }}

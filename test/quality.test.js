@@ -3,7 +3,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync, linkSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
-import { runQuality } from "../src/quality.js";
+import {
+  executeQualityRequest,
+  processLogicalDocument,
+  runQuality,
+} from "../src/quality.js";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { consumer } from "./helpers.js";
 import { defaultAnalyzerLimits as limits } from "../src/analyzer-limits.js";
 
@@ -217,6 +223,77 @@ test("hard links reject formatting; linked parents cannot become explicit input"
   const link = await runQuality({ root, files: ["linked/a.md"] });
   assert.equal(link.exitCode, 2);
   assert.equal(link.errors[0].code, "UNSAFE_PATH");
+});
+
+test("ordinary hard-linked reads retain their default and admit a trusted single-link policy", async (t) => {
+  const root = consumer(t, {
+    "a.md": "# Guide\n\n[Usage](usage.md#usage).\n",
+    "usage.md": "# Usage\n",
+  });
+  linkSync(join(root, "usage.md"), join(root, "usage-copy.md"));
+  const request = { root, files: ["a.md"] };
+  const current = await runQuality(request);
+  const permissive = await runQuality({
+    ...request,
+    allowHardLinkedDocumentReads: true,
+  });
+  assert.equal(current.exitCode, 0, JSON.stringify(current.errors));
+  assert.deepEqual(permissive.diagnostics, current.diagnostics);
+  assert.deepEqual(permissive.selection.readDependencies, ["usage.md"]);
+  const strict = await executeQualityRequest(request, {
+    allowHardLinkedDocumentReads: false,
+  });
+  assert.equal(strict.exitCode, 2);
+  assert.equal(strict.errors[0].code, "HARD_LINK");
+  const strictMember = await runQuality({
+    root,
+    files: ["usage.md"],
+    allowHardLinkedDocumentReads: false,
+  });
+  assert.equal(strictMember.errors[0].code, "HARD_LINK");
+  const logical = await processLogicalDocument({
+    root,
+    mode: "check",
+    path: "virtual.md",
+    content: Buffer.from("# Guide\n\n[Usage](usage.md#usage).\n"),
+    allowHardLinkedDocumentReads: false,
+  });
+  assert.equal(logical.errors[0].code, "HARD_LINK");
+  await assert.rejects(
+    () =>
+      executeQualityRequest(
+        {
+          ...request,
+          allowHardLinkedDocumentReads: true,
+        },
+        { allowHardLinkedDocumentReads: false },
+      ),
+    { code: "INVALID_EXECUTION" },
+  );
+  assert.equal(readFileSync(join(root, "usage-copy.md"), "utf8"), "# Usage\n");
+});
+
+test("the CLI admits one explicit hard-link policy on checks", (t) => {
+  const root = consumer(t, { "a.md": "# Guide\n" });
+  linkSync(join(root, "a.md"), join(root, "copy.md"));
+  const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
+  const allow = "--allow-hard-linked-document-reads";
+  const reject = "--reject-hard-linked-document-reads";
+  for (const [flags, status, code] of [
+    [[], 0],
+    [[allow], 0],
+    [[reject], 2, "HARD_LINK"],
+    [[allow, reject], 2, "CLI_INPUT"],
+  ]) {
+    const result = spawnSync(
+      process.execPath,
+      [cli, "check", "--root", root, "--json", ...flags, "--", "a.md"],
+      { encoding: "utf8", timeout: 20000, windowsHide: true },
+    );
+    assert.ifError(result.error);
+    assert.equal(result.status, status, result.stdout + result.stderr);
+    assert.equal(JSON.parse(result.stdout).errors[0]?.code, code);
+  }
 });
 test("literal code, explicit hard breaks, HTML, tasks and nested quotes remain exact", async (t) => {
   const text =

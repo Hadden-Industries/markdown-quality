@@ -2,17 +2,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { releaseQualificationDirectory } from "../../scripts/release-coordinates.js";
 import {
   resolveJsonQualityPolicy,
   resolveJsonSourceContract,
 } from "@hadden-industries/json-quality";
 
+const { version } = JSON.parse(
+  readFileSync(new URL("../../package.json", import.meta.url)),
+);
+const packed = releaseQualificationDirectory(version);
 const policy = resolveJsonQualityPolicy(
   JSON.parse(
     readFileSync(new URL("../../.json-quality.json", import.meta.url)),
   ),
 );
-const archive = "dist/json-qualification/hadden-industries-markdown-quality-";
 
 test("repository policy keeps release JSON ordinary and pins only verified attribution exceptions", () => {
   for (const path of [
@@ -28,51 +32,49 @@ test("repository policy keeps release JSON ordinary and pins only verified attri
     assert.deepEqual(contract.exceptions, []);
   }
 
-  for (const platform of ["linux", "win32"])
-    assert.equal(
-      resolveJsonSourceContract(
-        `${archive}${platform}-x64-9.9.9-rc.1.tgz!/package/component.json`,
-        policy,
-      ).formatContract,
-      "producer-json-indent",
-    );
+  for (const path of [
+    packed + "/release-manifest.json",
+    packed + "/source-sbom.cdx.json",
+    packed + "/wasm-build-evidence.json",
+    packed + "/wasm-embedded-components.json",
+  ]) {
+    const contract = resolveJsonSourceContract(path, policy);
+    assert.equal(contract.formatContract, "producer-json-indent", path);
+    assert.equal(contract.allowSourceRewrites, false, path);
+    assert.equal(contract.normalization, "NFC", path);
+    assert.equal(contract.nfcExemptStringValues, undefined, path);
+  }
 
   const originalNotices = resolveJsonSourceContract(
     "packages/linux-x64/cargo-notices.json",
     policy,
   );
-  assert.equal(originalNotices.nfcExemptStringValues.length, 2);
-  const { version } = JSON.parse(
-    readFileSync(new URL("../../package.json", import.meta.url)),
-  );
-  const packedNotices = resolveJsonSourceContract(
-    `${archive}linux-x64-${version}.tgz!/package/cargo-notices.json`,
-    policy,
-  );
-  assert.equal(packedNotices.normalization, "NFC");
-  assert.equal(packedNotices.allowSourceRewrites, false);
-  assert.deepEqual(
-    packedNotices.nfcExemptStringValues,
-    originalNotices.nfcExemptStringValues,
-    "Packed notices must preserve only the same two pinned source values",
-  );
+  assert.equal(originalNotices.allowSourceRewrites, false);
+  assert.deepEqual(originalNotices.nfcExemptStringValues, [
+    {
+      pointer: "/licenses/25/used_by/0/crate/authors/1",
+      sha256:
+        "f7a46979f4c152096032b17774ded243fdb9cfe324a381e8a8a4a2a8e32a2cc5",
+      byteLength: "35",
+    },
+    {
+      pointer: "/crates/92/package/authors/1",
+      sha256:
+        "f7a46979f4c152096032b17774ded243fdb9cfe324a381e8a8a4a2a8e32a2cc5",
+      byteLength: "35",
+    },
+  ]);
   assert.equal(
     resolveJsonSourceContract(
-      `${archive}linux-x64-9.9.9-rc.1.tgz!/package/cargo-notices.json`,
+      "dist/json-qualification/hadden-industries-markdown-quality-linux-x64-9.9.9-rc.1.tgz!/package/cargo-notices.json",
       policy,
     ).nfcExemptStringValues,
     undefined,
   );
 });
 
-test("repository policy preserves only the declared original archive members", () => {
-  assert.deepEqual(
-    policy.preserveSourcePresentation.flatMap((rule) => rule.paths).sort(),
-    [
-      "packages/linux-x64/MPL-SOURCE.tar.xz!/webpki-roots-0.25.4/.cargo_vcs_info.json",
-      "packages/win32-x64/MPL-SOURCE.tar.xz!/webpki-roots-0.25.4/.cargo_vcs_info.json",
-    ],
-  );
+test("current source policy carries no historical MPL member-format exception", () => {
+  assert.deepEqual(policy.preserveSourcePresentation ?? [], []);
 });
 
 test("repository policy prunes untracked installations and protects tracked files", () => {

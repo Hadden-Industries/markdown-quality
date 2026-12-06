@@ -1,25 +1,21 @@
-name: Prepare signed release history
+name: Prepare current release history
 on:
   workflow_dispatch:
     inputs:
       archive-run:
-        description: Original immutable archival run
+        description: Current protected writer run, or its completed archival run
         required: true
         type: string
       archive-attempt:
-        description: Original archival attempt
+        description: Exact attempt of the selected run
         required: true
         type: string
       qualification-sha256:
-        description: Approved original qualification.json digest
-        required: true
-        type: string
-      history-checkpoints:
-        description: Optional JSON array of previous signed history refs
+        description: Original qualification.json digest for a completed archive; leave empty to retain writer evidence only
         required: false
         type: string
-      retained-qualifications:
-        description: Optional JSON array of earlier qualification.json SHA-256 digests to retain from those signed refs, such as a retired pilot subject
+      history-checkpoints:
+        description: Optional JSON array of signed history refs for current writer recovery
         required: false
         type: string
 permissions:
@@ -34,33 +30,28 @@ env:
   ARCHIVE_ATTEMPT: ${{ inputs.archive-attempt }}
   QUALIFICATION_SHA: ${{ inputs.qualification-sha256 }}
   HISTORY_CHECKPOINT: ${{ inputs.history-checkpoints }}
-  RETAINED_QUALIFICATIONS: ${{ inputs.retained-qualifications }}
 jobs:
   prepare:
     if: github.repository == 'Hadden-Industries/markdown-quality' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           package-manager-cache: false
       - run: node scripts/publication-npm.js isolate
       - run: node scripts/publication-npm.js acquire
       - uses: ./.github/actions/setup-python
-      - name: Acquire the original qualified archive
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/acquire-release-inputs.js archive-inputs
-      - name: Retain original writer attempts and separate public target qualification
+      - name: Retain the selected current writer or completed archive evidence
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/prepare-release-history.js archive-inputs release-history
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: release-history-${{ github.run_id }}-${{ github.run_attempt }}

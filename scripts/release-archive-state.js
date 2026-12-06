@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Selected npm channel and GitHub stable-line guards for new-format archival. */
 import assert from "node:assert/strict";
-import { releasePackages, releaseSemver } from "./release-coordinates.js";
+import { releaseContract, releaseSemver } from "./release-coordinates.js";
 import { readPackageTags } from "./release-labels.js";
 
 export function archiveOperation(qualified, review, releaseId) {
+  const packages = Object.values(releaseContract(qualified.version).members);
   const stable =
     qualified.channel === "latest" &&
     !releaseSemver.prerelease(qualified.version);
@@ -14,7 +15,7 @@ export function archiveOperation(qualified, review, releaseId) {
     label: qualified.channel,
     priors: review.guards.selectedLabels,
     targets: Object.fromEntries(
-      releasePackages.map((name) => [name, qualified.version]),
+      packages.map((name) => [name, qualified.version]),
     ),
     priorGithubLatest: review.guards.githubLatest,
     targetGithubLatest: stable ? releaseId : review.guards.githubLatest,
@@ -29,8 +30,9 @@ export function readArchiveFamily(
   deadline,
   tags = readPackageTags,
 ) {
+  const packages = Object.values(releaseContract(qualified.version).members);
   return Object.fromEntries(
-    releasePackages.map((name) => {
+    packages.map((name) => {
       const result = tags(name, {
         deadline,
         now: Date.now,

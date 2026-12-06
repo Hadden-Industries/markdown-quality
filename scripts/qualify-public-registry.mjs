@@ -18,18 +18,25 @@ import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { verifyReleaseProvenance } from "./provenance.js";
 import { validatePublicationOrigins } from "./publication-origins.js";
-import { waitForRegistryIntegrity } from "./wait-registry-integrity.js";
+import {
+  readRegistryLatest,
+  waitForRegistryIntegrity,
+} from "./wait-registry-integrity.js";
 import { qualifyRuntime } from "./qualify-runtime.js";
 import { qualifyMinimalConsumer } from "./qualify-minimal-consumer.js";
+import { encodeConsumerLayoutReport } from "./ci-consumer.js";
+import {
+  installedLayoutContext,
+  readInstalledLayoutEvidence,
+} from "./installed-layout-evidence.js";
+import { snapperEngineIdentityFor } from "../src/snapper-tool.js";
 import { bindRecipientSbom } from "./distribution-sbom.js";
+import { recipientOrigin } from "./distribution-recipient-origin.js";
 import { reportCiResult } from "./ci-result.js";
 import { repositoryPython, supportsPython } from "./python-target.js";
-import { releaseVersion } from "./release-coordinates.js";
-import {
-  corePackage,
-  nativeReleasePlatforms,
-  releasePackages,
-} from "./release-identity.js";
+import { verifyReleaseManifestMembership } from "./release-coordinates.js";
+import { verifyWasmAssets } from "./core-package-stage.js";
+import { corePackage, nativeReleasePlatforms } from "./release-identity.js";
 
 const { values, positionals } = parseArgs({
   options: {
@@ -40,6 +47,7 @@ const { values, positionals } = parseArgs({
     "publication-attempt": { type: "string" },
     "publication-source": { type: "string" },
     "publication-origins": { type: "string" },
+    "latest-origins-sha": { type: "string" },
     "recovery-run": { type: "string" },
     "recovery-attempt": { type: "string" },
     "recovery-origins-sha256": { type: "string" },
@@ -48,6 +56,8 @@ const { values, positionals } = parseArgs({
     "performance-corpora": { type: "string" },
     "performance-output": { type: "string" },
     "layout-output": { type: "string" },
+    "installed-evidence": { type: "string" },
+    "frozen-consumer": { type: "string" },
     "security-output": {
       type: "string",
       default: process.env.RELEASE_SECURITY_OUTPUT,
@@ -75,14 +85,41 @@ const expected = JSON.parse(manifestBytes);
 const source =
   typeof expected.source === "string" ? expected.source : expected.source.head;
 assert.match(source, /^[a-f0-9]{40}$/u);
-releaseVersion(expected.version);
+const contract = verifyReleaseManifestMembership(expected, expected.version, {
+  allowUnversionedNative: true,
+});
+const wasm = contract.kind === "core-only";
+const expectedEngine = wasm
+  ? snapperEngineIdentityFor(expected.wasm)
+  : undefined;
+if (wasm) {
+  assert.equal(
+    values["native-only"],
+    false,
+    "A core-only release has no native-only lane",
+  );
+}
 const archives = values.archives ? resolve(values.archives) : null;
+assert.equal(
+  Boolean(values["installed-evidence"]),
+  Boolean(values["frozen-consumer"]),
+);
+const installedContext = values["installed-evidence"]
+  ? installedLayoutContext(
+      archives,
+      resolve(values["frozen-consumer"]),
+      resolve(values["installed-evidence"]),
+    )
+  : null;
+if (installedContext)
+  assert.equal(installedContext.release.version, expected.version);
 const digest = (data) => createHash("sha256").update(data).digest("hex");
-const publicationOrigins = values["publication-origins"]
+const originBytes = values["publication-origins"]
+  ? boundedFile(resolve(values["publication-origins"]), 1_048_576)
+  : null;
+const publicationOrigins = originBytes
   ? validatePublicationOrigins(
-      JSON.parse(
-        boundedFile(resolve(values["publication-origins"]), 1_048_576),
-      ),
+      JSON.parse(originBytes),
       {
         version: expected.version,
         artifactSource: source,
@@ -119,11 +156,11 @@ assert.ok(
 if (publicationOrigins) {
   assert.deepEqual(
     expected.archives.map((a) => a.name),
-    ["win32-x64", "linux-x64", "core"],
+    Object.keys(contract.members),
   );
   assert.deepEqual(
     expected.archives.map((a) => a.package),
-    releasePackages,
+    Object.values(contract.members),
   );
 }
 const selectedArchives = values["retained-only"]
@@ -235,6 +272,7 @@ try {
       NPM_CONFIG_USERCONFIG: config,
       NPM_CONFIG_GLOBALCONFIG: join(home, "global-npmrc"),
       NPM_CONFIG_CACHE: join(home, "cache"),
+      ...(wasm ? { NPM_CONFIG_OMIT: "optional" } : {}),
     });
     writeFileSync(environment.NPM_CONFIG_GLOBALCONFIG, "");
     writeFileSync(
@@ -256,7 +294,7 @@ try {
                   )
                 : expected.version,
             },
-        ...(archives
+        ...(archives && !wasm
           ? {
               optionalDependencies: Object.fromEntries(
                 expected.archives
@@ -329,6 +367,7 @@ try {
         flag: "wx",
       });
     }
+    let toolManifestSha256, observedCoreFiles;
     const verifyFiles = () => {
       for (const archive of active) {
         const directory = join(install, "node_modules", archive.package);
@@ -338,6 +377,13 @@ try {
         assert.equal(metadata.publishConfig.access, "public");
         assert.equal(metadata.license, "AGPL-3.0-only");
         assert.equal(metadata.version, expected.version);
+        if (wasm) {
+          toolManifestSha256 = digest(
+            readFileSync(join(directory, "assets/tool-manifest.json")),
+          );
+          assert.equal(toolManifestSha256, expected.toolManifestSha256);
+          verifyWasmAssets(directory, expected.wasm);
+        }
         if (archive.name === "linux-x64")
           assert.ok(
             statSync(join(directory, "bin/snapper-fmt")).mode & 0o111,
@@ -351,12 +397,14 @@ try {
           lock.packages[`node_modules/${archive.package}`].integrity,
           archive.integrity,
         );
-        for (const file of archive.files)
-          assert.equal(
-            digest(readFileSync(join(directory, file.path))),
-            file.sha256,
-            `${archive.package}/${file.path}`,
-          );
+        const observed = archive.files.map((file) => {
+          const bytes = readFileSync(join(directory, file.path));
+          const sha256 = digest(bytes);
+          assert.equal(sha256, file.sha256, archive.package + "/" + file.path);
+          if (wasm) assert.equal(bytes.length, file.size);
+          return { path: file.path, size: bytes.length, sha256 };
+        });
+        if (wasm) observedCoreFiles = observed;
       }
     };
     verifyFiles();
@@ -381,7 +429,7 @@ try {
         nativeAudit: audit,
       });
     }
-    let run, runtimeQualification, dependencyOnlyConsumer;
+    let run, runtimeQualification, dependencyOnlyConsumer, observedEngine;
     if (includesCore) {
       // Dependency-only consumer: no policy file, wrapper or script; package
       // defaults and hard operational boundaries own the scope.
@@ -424,15 +472,27 @@ try {
         assert.equal(report.operationStatus, "completed");
         assert.equal(report.qualityStatus, "clean");
         assert.equal(report.configurationOrigin.kind, "default-absent");
+        if (wasm)
+          assert.deepEqual(
+            report.engine,
+            expectedEngine,
+            "CLI engine differs from the transported manifest",
+          );
         return report;
       };
       const checked = run("check");
+      observedEngine = checked.engine;
       assert.deepEqual(checked.selection.files, ["a.md"]);
       assert.equal(readFileSync(document, "utf8"), original);
       run("format");
       assert.equal(readFileSync(document, "utf8"), original);
       assert.deepEqual(run("format").writtenPaths, []);
-      runtimeQualification = qualifyRuntime(cli, consumer, runtimeEnvironment);
+      runtimeQualification = qualifyRuntime(
+        cli,
+        consumer,
+        runtimeEnvironment,
+        expectedEngine,
+      );
       // Exact public npm exec shapes from the real installation root, offline.
       dependencyOnlyConsumer = qualifyMinimalConsumer({
         install,
@@ -544,6 +604,34 @@ try {
           "Complete parity": result.completeDiagnosticAndSelectedSourceParity,
         });
     }
+    if (wasm && values["security-output"]) {
+      const directory = resolve(values["security-output"]);
+      const basename = layout + "-sbom.cdx.json";
+      const bomBytes = boundedFile(join(directory, basename), 8 * 1024 * 1024);
+      const npm = npmCommand(["--version"], {
+        cwd: install,
+        env: environment,
+      }).trim();
+      writeFileSync(
+        join(directory, layout + "-installation.json"),
+        JSON.stringify(
+          recipientOrigin({
+            layout,
+            release: expected,
+            manifestSha256: digest(manifestBytes),
+            platform,
+            node: process.version,
+            npm,
+            installedFiles: observedCoreFiles,
+            lockBytes,
+            bomBytes,
+          }),
+          null,
+          2,
+        ) + "\n",
+        { flag: "wx" },
+      );
+    }
     const layoutRecord = {
       layout,
       platform,
@@ -551,6 +639,13 @@ try {
       allInstalledFileHashesVerified: true,
       lockSha256: digest(lockBytes),
       lifecycleScripts: "disabled",
+      ...(wasm && { engine: observedEngine, toolManifestSha256 }),
+      ...(installedContext && {
+        installedQualification: readInstalledLayoutEvidence(
+          layout,
+          installedContext,
+        ),
+      }),
       anonymousFreshCacheInstall: !archives,
       frozenTransportedArchiveInstall: Boolean(archives),
       offlineFrozenLockReinstall: true,
@@ -565,21 +660,18 @@ try {
     };
     if (layoutOutput) {
       const filename = `${layout}-qualification.json`;
-      const bytes = Buffer.from(
-        JSON.stringify({
-          schemaVersion: 1,
-          candidate: source,
-          node: process.version,
-          ...layoutRecord,
-        }) + "\n",
-      );
+      const bytes = encodeConsumerLayoutReport(layoutRecord, {
+        version: expected.version,
+        source,
+        node: process.versions.node,
+      });
       writeFileSync(join(layoutOutput, filename), bytes, { flag: "wx" });
       layoutRecord.evidence = { filename, sha256: digest(bytes) };
     }
     records.push(layoutRecord);
   }
   const report = {
-    schemaVersion: 1,
+    schemaVersion: contract.consumerReportSchemaVersion,
     candidate: source,
     qualification: archives
       ? "transported candidate archives"
@@ -613,6 +705,18 @@ try {
     provenanceRecords,
     records,
   };
+  if (values["latest-origins-sha"]) {
+    assert.ok(
+      wasm && values.provenance && !archives && !values["retained-only"],
+    );
+    assert.equal(publicationOrigins.decision.channel, "latest");
+    assert.equal(report.manifestSha256, process.env.MANIFEST_SHA);
+    assert.equal(digest(originBytes), values["latest-origins-sha"]);
+    report.publicLatest = await readRegistryLatest(
+      expected,
+      values["latest-origins-sha"],
+    );
+  }
   if (positionals.length)
     writeFileSync(
       resolve(positionals[0]),

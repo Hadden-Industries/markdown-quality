@@ -3,6 +3,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -14,19 +15,28 @@ spec.loader.exec_module(observer)
 
 
 class ObserverCleanupTests(unittest.TestCase):
+    def test_bounded_reads_and_exclusive_outputs_preserve_owned_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            report = root / "report.json"
+            payload = b'{"complete":true}\n'
+            identity = observer.directory_identity(root)
+            with observer.create_evidence(report, identity) as output:
+                output.write(payload)
+            self.assertEqual(observer.read_evidence(report, identity, len(payload)), payload)
+            with self.assertRaisesRegex(ValueError, "exceeds its bound"):
+                observer.read_evidence(report, identity, len(payload) - 1)
+            with self.assertRaises(FileExistsError):
+                observer.create_evidence(report, identity)
+            self.assertEqual(report.read_bytes(), payload)
+
     def exercise(self, behavior):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             request = root / "request.json"
             output = root / "observation"
             output.mkdir()
-            request.write_text(json.dumps({"profile": {
-                "requiredConsecutiveSamples": 1, "sampleTimeoutMs": 15000,
-                "maxObservedMemoryBytes": 536870912,
-                "maxNodeOldGenerationMiB": 256, "maxOutputBytes": 8388608,
-                "executionTimeoutMs": 10000, "cleanupTimeoutMs": 5000,
-                "resourceLimitMode": "configured", "profileSha256": "a" * 64,
-            }}), encoding="utf-8")
+            request.write_text(json.dumps(self.request), encoding="utf-8")
             clock = [0.0]
             state = {"kill_requested": False, "observations_after_kill": 0}
 
@@ -81,6 +91,8 @@ class ObserverCleanupTests(unittest.TestCase):
             report = json.loads((output / "window.json").read_text(encoding="utf-8"))
             self.assertEqual(status, 1)
             self.assertFalse(report["passed"])
+            self.assertEqual(report["schemaVersion"], 3)
+            self.assertEqual(report["engine"], self.request["engine"])
             self.assertIn("Descendants did not quiesce", report["failure"])
             self.assertEqual(report["samples"], [])
             self.assertTrue(state["kill_requested"])
@@ -104,4 +116,5 @@ class ObserverCleanupTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    ObserverCleanupTests.request = json.loads(sys.argv[1])
+    unittest.main(argv=[sys.argv[0]])

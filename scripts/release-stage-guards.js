@@ -4,26 +4,48 @@ import { repository } from "./release-identity.js";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { native, npmCommand } from "./commands.js";
+import { native, producerNpmCommand } from "./commands.js";
 import { releaseBytes, hash } from "./release-bytes.js";
-import { releaseChannel, releasePackages } from "./release-coordinates.js";
+import {
+  releaseStageChannel,
+  verifyRecordedReleaseChannel,
+  releaseContract,
+  releasePackages,
+} from "./release-coordinates.js";
 import { readPackageTags } from "./release-labels.js";
 
 /** The sole owner captures private native npm state; OIDC publishing grants no account-token fallback. */
 export function readStageInventory(
   captured,
-  { history = [], currentRun, latestStageWriteAt } = {},
+  {
+    history = [],
+    currentRun,
+    latestStageWriteAt,
+    now = Date.now(),
+    version,
+    packages = version === undefined
+      ? releasePackages
+      : Object.values(releaseContract(version).members),
+  } = {},
 ) {
+  assert.ok(
+    packages.length > 0 &&
+      new Set(packages).size === packages.length &&
+      packages.every((name) => releasePackages.includes(name)),
+  );
   const checkedAt = Date.parse(captured?.checkedAt);
   assert.ok(
     Number.isFinite(checkedAt) &&
-      checkedAt <= Date.now() &&
-      Date.now() - checkedAt <= 3600000,
+      checkedAt <= now &&
+      now - checkedAt <= 3600000,
     "Capture a fresh owner-authenticated npm stage inventory before dispatch",
   );
-  assert.equal(
-    captured.command,
-    "npm stage list --json --registry=https://registry.npmjs.org/",
+  const suffix = " --json --registry=https://registry.npmjs.org/";
+  assert.ok(
+    captured.command === "npm stage list" + suffix ||
+      (packages.length === 1 &&
+        captured.command === "npm stage list " + packages[0] + suffix),
+    "Unexpected native npm stage inventory command",
   );
   if (latestStageWriteAt)
     assert.ok(
@@ -40,13 +62,10 @@ export function readStageInventory(
         Date.parse(entry.run.updated_at) <= checkedAt,
         "Another publication changed after the owner inspected pending stages; refresh the decision",
       );
-  assert.deepEqual(
-    Object.keys(captured.packages).sort(),
-    [...releasePackages].sort(),
-  );
+  assert.deepEqual(Object.keys(captured.packages).sort(), [...packages].sort());
   const inventory = {},
     ids = new Set();
-  for (const name of releasePackages) {
+  for (const name of packages) {
     const observation = captured.packages[name],
       bytes = Buffer.from(observation.responseBytes);
     assert.ok(bytes.length <= 65536);
@@ -84,22 +103,26 @@ export function verifyStageGuards(
   journals,
   {
     tags = readPackageTags,
-    command = npmCommand,
+    command = producerNpmCommand,
     gh = (args) => native("gh", args),
     history = [],
     latestStageWriteAt,
   } = {},
 ) {
-  const channel = releaseChannel(review.channel),
-    current = releasePackages.indexOf(archive.package);
+  const channel = map.decision
+      ? verifyRecordedReleaseChannel(review.channel, map.decision.channel)
+      : releaseStageChannel(release.version, review.channel),
+    packages = Object.values(releaseContract(release.version).members),
+    current = packages.indexOf(archive.package);
   assert.ok(current >= 0);
   const deadline = performance.now() + 300000;
   const inventory = readStageInventory(review.stageInventory, {
     history,
     currentRun: map.run,
     latestStageWriteAt,
+    version: release.version,
   });
-  for (const [index, name] of releasePackages.entries()) {
+  for (const [index, name] of packages.entries()) {
     const subject = release.archives.find((value) => value.package === name);
     const origin = map.records.find((value) => value.package === name);
     let attributable = index < current && origin.state === "retained";
@@ -150,14 +173,12 @@ export function verifyStageGuards(
     const selected = observed[channel] ?? null,
       latest = observed.latest ?? null;
     const allowedTarget = attributable && selected === release.version;
-    assert.ok(
-      selected === review.guards.selectedLabels[name] || allowedTarget,
-      `Unexpected ${channel} for ${name}`,
-    );
-    assert.ok(
-      latest === review.guards.defaults[name] ||
-        (channel === "latest" && allowedTarget),
-      `Unexpected npm default for ${name}`,
+    verifyStageTagGuard(
+      review,
+      name,
+      channel,
+      { selected, latest },
+      allowedTarget,
     );
     if (allowedTarget) {
       const integrity = JSON.parse(
@@ -179,6 +200,31 @@ export function verifyStageGuards(
       );
     }
   }
+  verifyStageGithubGuard(review, gh);
+}
+
+export function verifyStageTagGuard(
+  review,
+  name,
+  channel,
+  { selected, latest },
+  allowedTarget = false,
+) {
+  assert.ok(
+    selected === review.guards.selectedLabels[name] || allowedTarget,
+    "Unexpected " + channel + " for " + name,
+  );
+  assert.ok(
+    latest === review.guards.defaults[name] ||
+      (channel === "latest" && allowedTarget),
+    "Unexpected npm default for " + name,
+  );
+}
+
+export function verifyStageGithubGuard(
+  review,
+  gh = (args) => native("gh", args),
+) {
   let latest;
   try {
     latest = JSON.parse(gh(["api", `repos/${repository}/releases/latest`])).id;
@@ -189,7 +235,10 @@ export function verifyStageGuards(
     } catch {
       /* Preserve non-404 errors. */
     }
-    if (review.guards.githubLatest !== null || String(body?.status) !== "404")
+    if (
+      review.guards.githubLatest !== null ||
+      (error.httpStatus !== 404 && String(body?.status) !== "404")
+    )
       throw error;
     latest = null;
   }

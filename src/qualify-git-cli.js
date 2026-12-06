@@ -45,7 +45,6 @@ export async function main(args = process.argv.slice(2)) {
         producer: {
           sourceCommitId: values["producer-commit-id"],
           coreArchiveSha256: values["core-archive-sha256"],
-          nativeArchiveSha256: values["native-archive-sha256"],
         },
         workflow: {
           producerCommitId: values["workflow-commit-id"],

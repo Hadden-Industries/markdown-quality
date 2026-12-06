@@ -1,0 +1,10 @@
+diff --git a/syft/pkg/cataloger/rust/cataloger.go b/syft/pkg/cataloger/rust/cataloger.go
+--- a/syft/pkg/cataloger/rust/cataloger.go
++++ b/syft/pkg/cataloger/rust/cataloger.go
+@@ -19,5 +19,5 @@ func NewCargoLockCataloger() pkg.Cataloger {
+ // in binaries produced with https://github.com/Shnatsel/rust-audit
+ func NewAuditBinaryCataloger() pkg.Cataloger {
+ 	return generic.NewCataloger("cargo-auditable-binary-cataloger").
+-		WithParserByMimeTypes(parseAuditBinary, mimetype.ExecutableMIMETypeSet.List()...)
++		WithParserByMimeTypes(parseAuditBinary, append(mimetype.ExecutableMIMETypeSet.List(), "application/wasm")...)
+ }

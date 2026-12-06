@@ -9,7 +9,6 @@ import { parse } from "../src/analysis.js";
 import { checkLocalLinks } from "../src/local-links.js";
 import { createLinkGraph } from "../src/link-graph.js";
 import { diagnosticCollector, diagnosticExcerpt } from "../src/contracts.js";
-import { nativeThreadEnvironment } from "../src/native-policy.js";
 import { runQuality } from "../src/quality.js";
 
 test("diagnostic excerpts honor finite, raised and unlimited caller controls without splitting scalars", (t) => {
@@ -67,26 +66,21 @@ test("diagnostic excerpts honor finite, raised and unlimited caller controls wit
   );
 });
 
-test("native thread selection is caller owned and unlimited mode removes the environment constraint", (t) => {
+test("retired thread controls fail explicitly and unlimited excerpt limits remain independent", (t) => {
   const root = consumer(t);
-  for (const nativeThreads of [1, 3, null]) {
-    const context = loadConfiguration({
-      root,
-      analyzerLimits: { nativeThreads },
-    });
-    assert.deepEqual(
-      nativeThreadEnvironment(context.config.analyzerLimits),
-      nativeThreads === null
-        ? {}
-        : { RAYON_NUM_THREADS: String(nativeThreads) },
+  for (const nativeThreads of [1, 3, null])
+    assert.throws(
+      () => loadConfiguration({ root, analyzerLimits: { nativeThreads } }),
+      /Use document-worker concurrency/u,
     );
-  }
   const context = loadConfiguration({ root, resourceLimitMode: "unlimited" });
-  assert.deepEqual(nativeThreadEnvironment(context.config.analyzerLimits), {});
+  assert.equal(
+    Object.hasOwn(context.config.analyzerLimits, "nativeThreads"),
+    false,
+  );
   assert.equal(context.config.analyzerLimits.maxLinkDiagnosticCodePoints, null);
   assert.equal(context.config.analyzerLimits.maxPathDiagnosticCodePoints, null);
   for (const key of [
-    "nativeThreads",
     "maxLinkDiagnosticCodePoints",
     "maxPathDiagnosticCodePoints",
   ])
@@ -96,19 +90,18 @@ test("native thread selection is caller owned and unlimited mode removes the env
     );
 });
 
-test("real native file checks preserve raised and unlimited thread selections", async (t) => {
-  const root = consumer(t);
-  writeFileSync(join(root, "README.md"), "# Heading\n\nOne sentence.\n");
-  for (const nativeThreads of [2, null]) {
-    const result = await runQuality({
-      root,
-      files: ["README.md"],
-      analyzerLimits: { nativeThreads },
-    });
+test("real Wasm checks use caller-selected document concurrency", async (t) => {
+  const root = consumer(t, {
+    "a.md": "# Heading\n\nOne sentence.\n",
+    "b.md": "# Other\n\nAnother sentence.\n",
+  });
+  for (const concurrency of [1, 2]) {
+    const result = await runQuality({ root, concurrency });
     assert.equal(result.exitCode, 0, JSON.stringify(result.errors));
+    assert.deepEqual(result.selection.files, ["a.md", "b.md"]);
     assert.equal(
-      result.configuration.analyzerLimits.nativeThreads,
-      nativeThreads,
+      Object.hasOwn(result.configuration.analyzerLimits, "nativeThreads"),
+      false,
     );
   }
 });

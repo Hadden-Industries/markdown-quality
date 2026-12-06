@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "target": "wasm32-unknown-unknown",
+  "features": [
+    "wasm"
+  ],
+  "profile": "release",
+  "maxMemoryBytes": 268435456,
+  "canonicalWorkDirectory": "C:\\ProgramData\\markdown-quality-wasm-build",
+  "reproducibleOutputs": {
+    "wasmSha256": "336241cb53be79a6ba4b7ee5a7b496ecb07fac63e6178ab809191bb5c7e27717",
+    "glueSha256": "48384231a723e8a5af88e92c5e4ee8bae7bef84264a453aa544d96174a9d209f"
+  },
+  "patchSha256": "ba5bc1dc880eb6ac709605baea2750ed96956de250057596d240060dce7137d8",
+  "sourceArchive": {
+    "url": "https://codeload.github.com/TurtleTech-ehf/snapper/tar.gz/407c2beb04607f6ccb421e6f6418dcc00e4c1e94",
+    "file": "snapper-source.tar.gz",
+    "sha256": "20a7d3f3ab07f507e8c7d6f800fba1966e202ab32ce11e991cbb92c06b56a0cb"
+  },
+  "rustChannel": {
+    "url": "https://static.rust-lang.org/dist/channel-rust-1.98.1.toml",
+    "sha256": "a7c8774a5fd8441c997d94c029776cbc5eb111e9d72ab5d256fa69866644347e"
+  },
+  "cargoAuditable": {
+    "version": "0.7.7",
+    "sourceCommit": "3d3bb574f97dc09a264cfc666ec5d40790f6b3ba"
+  },
+  "rustAuditInfoVersion": "0.5.4",
+  "wasmBindgen": {
+    "version": "0.2.126",
+    "sourceCommit": "21ac804a96c0c5c5d6459084686a9a17a8a3c865",
+    "url": "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.126/wasm-bindgen-0.2.126-x86_64-pc-windows-msvc.tar.gz",
+    "sha256": "5a3773c7e69cfb2d865e235e9210de184c8c3af1787720646ec1a8bbe09c6179"
+  }
+}

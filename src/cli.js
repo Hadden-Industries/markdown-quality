@@ -107,7 +107,11 @@ export async function main(args = process.argv.slice(2)) {
     if (raw) {
       const { canonicalRelativePath } = await import("./documents.js");
       canonicalRelativePath(values["stdin-filepath"]);
-      safePath(root, values["stdin-filepath"], { missing: true, file: true });
+      safePath(root, values["stdin-filepath"], {
+        missing: true,
+        file: true,
+        document: true,
+      });
     }
     cancellation = new AbortController();
     process.once("SIGINT", cancel);
@@ -218,13 +222,18 @@ export async function main(args = process.argv.slice(2)) {
             executionLimits: invocation.executionLimits,
           },
           null,
-          trusted,
+          { ...trusted, signal: cancellation.signal },
         )
       : await runQualityRequest(
           request,
           {
             ...invocation.executionLimits,
             ...(mode === undefined ? {} : { resourceLimitMode: mode }),
+            ...(values["reject-hard-linked-document-reads"]
+              ? { allowHardLinkedDocumentReads: false }
+              : values["allow-hard-linked-document-reads"]
+                ? { allowHardLinkedDocumentReads: true }
+                : {}),
             ...(raw && limits.executionTimeoutMs !== null
               ? {
                   executionTimeoutMs: Math.max(
@@ -246,6 +255,17 @@ export async function main(args = process.argv.slice(2)) {
         result.resourcePolicy?.executionLimits.maxOutputBytes ??
         limits.maxOutputBytes,
     };
+    async function deliver(stream, content) {
+      if (physicalWrite && cancellation.signal.aborted) {
+        // A settled writer already knows its effects. Give that receipt its own bounded delivery.
+        const error = await writeFailure(
+          content,
+          { ...failureDelivery, maxOutputBytes: delivery.maxOutputBytes },
+          stream,
+        );
+        if (error) throw error;
+      } else await writeOutput(stream, content, delivery);
+    }
     if (rawTransform && result.exitCode === 0) {
       const bytes = Buffer.from(result.document.contentBase64, "base64");
       const candidate = result.documentResults[0]?.candidate;
@@ -269,19 +289,14 @@ export async function main(args = process.argv.slice(2)) {
       await writeOutput(process.stdout, bytes, delivery);
     } else if (json) {
       outputStarted = true;
-      await writeOutput(
-        process.stdout,
-        JSON.stringify(result) + "\n",
-        delivery,
-      );
+      await deliver(process.stdout, JSON.stringify(result) + "\n");
     } else
-      await writeOutput(
+      await deliver(
         process.stderr,
         renderSummary(result, {
           diagnosticLevel: values["diagnostic-display-level"],
           quiet: values.quiet,
         }),
-        delivery,
       );
     process.exitCode = result.exitCode;
   } catch (error) {

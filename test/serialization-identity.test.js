@@ -2,12 +2,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createDocumentMemo } from "../src/document-memo.js";
-import { formatDocument } from "../src/formatting.js";
-import { resolveTool } from "../src/native-tool.js";
+import { prepareFormattedDocument } from "../src/formatting.js";
+import { resolveSnapperTool } from "../src/snapper-tool.js";
+import { createSnapperRuntime } from "../src/wasm-tool.js";
+import { defaultAnalyzerLimits } from "../src/analyzer-limits.js";
 
 const input = "#   Title\n\nAlpha.\n";
 const expected = "# Title\n\nAlpha.\n";
-const context = { config: { layout: { endOfLine: "lf", tabWidth: 2 } } };
+const context = {
+  config: {
+    layout: { endOfLine: "lf", tabWidth: 2 },
+    analyzerLimits: defaultAnalyzerLimits,
+  },
+};
+const runtime = await createSnapperRuntime(resolveSnapperTool());
+const engine = { format: runtime.format, admitsPrecheck: () => false };
 
 function decorateRealTrees(t, mutation) {
   const memo = createDocumentMemo();
@@ -32,9 +41,9 @@ test("format preservation ignores object insertion order in actual parsed trees"
     );
   };
   const memo = decorateRealTrees(t, reorder);
-  // The native formatter and parser remain real; only object member insertion
+  // The Snapper formatter and Markdown parser remain real; only object member insertion
   // order varies. The expected Markdown is independently authored above.
-  const result = await formatDocument(input, context, resolveTool(), memo);
+  const result = await prepareFormattedDocument(input, context, engine, memo);
   assert.equal(result.output, expected);
 });
 
@@ -46,7 +55,10 @@ for (const mutation of ["changed value", "ordered children"])
       else tree.children.reverse();
       return tree;
     });
-    await assert.rejects(formatDocument(input, context, resolveTool(), memo), {
-      code: "PRESERVATION",
-    });
+    await assert.rejects(
+      prepareFormattedDocument(input, context, engine, memo),
+      {
+        code: "PRESERVATION",
+      },
+    );
   });

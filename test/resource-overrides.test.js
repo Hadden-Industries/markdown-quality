@@ -17,6 +17,7 @@ import {
   resourceInvocation,
 } from "../src/resource-controls.js";
 import { defaultExecutionLimits } from "../src/execution-defaults.js";
+import { coreQualificationFixture } from "./qualification-host.js";
 const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
 const qualifier = fileURLToPath(
   new URL("../src/qualify-git-cli.js", import.meta.url),
@@ -38,7 +39,11 @@ function qualificationFixture(t) {
   writeFileSync(join(candidateRoot, "payload.txt"), "Candidate data.\n");
   writeFileSync(join(trustedRoot, ".node-version"), process.versions.node);
   writeFileSync(join(trustedRoot, ".python-version"), "3.15.2");
+  const inputs = coreQualificationFixture(trustedRoot);
   const profile = {
+    schemaVersion: 3,
+    engine: inputs.trustedProducer.engine,
+    ...inputs,
     requiredConsecutiveSamples: 1,
     sampleTimeoutMs: null,
     maxObservedMemoryBytes: null,
@@ -58,6 +63,10 @@ function qualificationFixture(t) {
     trustedRoot,
     profile: "profile.json",
     profilePath,
+    producer: {
+      sourceCommitId: inputs.trustedProducer.sourceCommitId,
+      coreArchiveSha256: inputs.trustedProducer.coreArchiveSha256,
+    },
   };
 }
 test("independent CLI resource controls agree with the owning resolver and reject malformed controls", () => {
@@ -119,6 +128,7 @@ test("public qualifier bootstrap admits raised and null caller ceilings but neve
     trustedRoot: fixture.trustedRoot,
     outputRoot: join(fixture.root, "output"),
     profile: fixture.profile,
+    producer: fixture.producer,
   };
   await assert.rejects(qualifyGitMarkdown(options), { code: "PROFILE_LIMIT" });
   for (const override of [
@@ -144,7 +154,11 @@ test("public qualifier bootstrap admits raised and null caller ceilings but neve
     "--profile",
     fixture.profile,
     "--workflow-commit-id",
-    "a".repeat(40),
+    fixture.producer.sourceCommitId,
+    "--producer-commit-id",
+    fixture.producer.sourceCommitId,
+    "--core-archive-sha256",
+    fixture.producer.coreArchiveSha256,
   ];
   assert.match(run(qualifier, args).stderr, /PROFILE_LIMIT/u);
   const raised = run(qualifier, [...args, "--max-profile-bytes", "null"]);

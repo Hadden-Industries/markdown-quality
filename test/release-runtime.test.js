@@ -6,7 +6,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -18,11 +17,6 @@ import { parse } from "yaml";
 import { hash } from "../scripts/release-bytes.js";
 import { npmCliPath } from "../scripts/commands.js";
 import {
-  readDraftDecisions,
-  reviewDecisions,
-  pilotDecisions,
-} from "../scripts/release-acceptance.js";
-import {
   inspectReleaseTag as inspectTag,
   verifyTagMetadata,
 } from "../scripts/verify-release-tag.js";
@@ -30,246 +24,49 @@ import {
 // admission is exercised independently in release-signing.test.js.
 const inspectReleaseTag = (manifest, output, options) =>
   inspectTag(manifest, output, { verifyTag: verifyTagMetadata, ...options });
-import { collectDraftDecisions } from "../scripts/read-release-decisions.js";
 import { checkWorkflows } from "../scripts/check-workflows.js";
 import { waitForReleaseAttestation } from "../scripts/release-attestation.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const repository = "Hadden-Industries/markdown-quality";
-function fixture(t) {
-  const directory = mkdtempSync(
-    join(tmpdir(), "markdown-quality-release-runtime-"),
-  );
+test("tag-only inspection reads the original signed source with no approval authority", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "mq-release-tag-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const release = { version: "2.0.0", source: { head: "a".repeat(40) } };
-  const manifest = Buffer.from(JSON.stringify(release) + "\n");
-  const manifestSha = hash(manifest);
-  const decision = (phase) =>
-    Buffer.from(
-      JSON.stringify({
-        schemaVersion: 1,
-        phase,
-        version: release.version,
-        source: release.source.head,
-        manifestSha256: manifestSha,
-        owner: "maksymshostak",
-        acceptedAt: "2026-10-31T00:00:00Z",
-        ...(phase === "pilot"
-          ? {
-              reviewSha256: "b".repeat(64),
-              publicQualificationRun: "17",
-              publicQualificationAttempt: "1",
-            }
-          : {}),
-        decisions: Object.fromEntries(
-          (phase === "review" ? reviewDecisions : pilotDecisions).map(
-            (name) => [
-              name,
-              {
-                outcome: "accepted",
-                rationale:
-                  "Owner accepted this exact release's original evidence.",
-                reviewer: "fixture owner",
-                independent: true,
-                ...(phase === "pilot"
-                  ? { subject: "exact public npm pilot" }
-                  : {}),
-                evidence: [
-                  {
-                    url: "https://example.test/original",
-                    sha256: "c".repeat(64),
-                  },
-                ],
-              },
-            ],
-          ),
-        ),
-      }) + "\n",
-    );
-  const records = {
-    "release-review.json": decision("review"),
-    "release-acceptance.json": decision("pilot"),
-  };
   const manifestPath = join(directory, "release-manifest.json");
+  const source = "a".repeat(40);
+  const manifest = Buffer.from(
+    JSON.stringify({ version: "2.0.0", source: { head: source } }),
+  );
   writeFileSync(manifestPath, manifest);
   const calls = [];
-  const gh = (args) => {
-    calls.push(args);
-    if (args[0] === "api") {
-      const reference = {
-        ref: "refs/tags/v2.0.0",
-        object: { type: "tag", sha: "d".repeat(40) },
-      };
-      const annotation = {
-        sha: reference.object.sha,
-        tag: "v2.0.0",
-        object: { type: "commit", sha: release.source.head },
-        verification: { verified: true, reason: "valid" },
-      };
+  const reference = {
+    ref: "refs/tags/v2.0.0",
+    object: { type: "tag", sha: "d".repeat(40) },
+  };
+  const annotation = {
+    sha: reference.object.sha,
+    tag: "v2.0.0",
+    object: { type: "commit", sha: source },
+    verification: { verified: true, reason: "valid" },
+  };
+  const options = {
+    env: { MANIFEST_SHA: hash(manifest) },
+    gh(args) {
+      calls.push(args);
+      assert.equal(args[0], "api");
       return JSON.stringify(
         args[1].includes("git/ref/") ? reference : annotation,
       );
-    }
-    if (args[0] === "run")
-      writeFileSync(join(args.at(-1), "release-manifest.json"), manifest);
-    else if (args[1] === "view")
-      return JSON.stringify({
-        isDraft: true,
-        isPrerelease: true,
-        tagName: "v2.0.0",
-      });
-    else if (args[1] === "download")
-      writeFileSync(
-        join(args.at(-1), args[args.indexOf("--pattern") + 1]),
-        records[args[args.indexOf("--pattern") + 1]],
-      );
-    else throw new Error("Unexpected native operation");
-    return "";
-  };
-  const env = {
-    GITHUB_REPOSITORY: repository,
-    GITHUB_REF: "refs/heads/main",
-    GITHUB_EVENT_NAME: "workflow_dispatch",
-    REGISTRY_RUN: "17",
-    REGISTRY_ATTEMPT: "1",
-    MANIFEST_SHA: manifestSha,
-    REVIEW_SHA: hash(records["release-review.json"]),
-    ACCEPTANCE_SHA: hash(records["release-acceptance.json"]),
-  };
-  return {
-    directory,
-    release,
-    manifestPath,
-    manifestSha,
-    records,
-    calls,
-    gh,
-    env,
-  };
-}
-
-test("read-only admission verifies the signed original source without any draft API access", (t) => {
-  const f = fixture(t);
-  const provider = join(f.directory, "provider");
-  mkdirSync(provider);
-  inspectReleaseTag(f.manifestPath, provider, {
-    tagOnly: true,
-    env: f.env,
-    gh: (args) => {
-      assert.equal(args[0], "api", "Read-only token cannot see draft releases");
-      return f.gh(args);
     },
-  });
-  assert.equal(f.calls.length, 2);
-  assert.ok(existsSync(join(provider, "signed-tag.json")));
-  assert.ok(!existsSync(join(provider, "release-review.json")));
-  inspectReleaseTag(f.manifestPath, provider, { env: f.env, gh: f.gh });
-  assert.deepEqual(
-    readFileSync(join(provider, "release-review.json")),
-    f.records["release-review.json"],
-  );
-});
-
-test("the protected reader transfers exact owner bytes and refuses a different candidate or decision", (t) => {
-  const f = fixture(t);
-  const output = join(f.directory, "decisions");
-  collectDraftDecisions(output, f.env, f.gh);
-  assert.deepEqual(readdirSync(output).sort(), [
-    "release-acceptance.json",
-    "release-review.json",
-  ]);
-  for (const [name, bytes] of Object.entries(f.records))
-    assert.deepEqual(readFileSync(join(output, name)), bytes);
-  for (const field of ["MANIFEST_SHA", "REVIEW_SHA", "ACCEPTANCE_SHA"]) {
-    const rejected = join(f.directory, field);
-    assert.throws(() =>
-      collectDraftDecisions(
-        rejected,
-        { ...f.env, [field]: "0".repeat(64) },
-        f.gh,
-      ),
-    );
-    assert.ok(!existsSync(rejected));
-  }
-});
-
-test("draft absence, denied visibility and wrong draft identity never become approval", (t) => {
-  const f = fixture(t);
-  const decisions = [
-    { name: "release-review.json", digest: f.env.REVIEW_SHA, phase: "review" },
-  ];
-  for (const draft of [
-    null,
-    { isDraft: false, isPrerelease: true, tagName: "v2.0.0" },
-    { isDraft: true, isPrerelease: false, tagName: "v2.0.0" },
-    { isDraft: true, isPrerelease: true, tagName: "v3.0.0" },
-  ]) {
-    assert.throws(() =>
-      readDraftDecisions(f.release, f.manifestSha, decisions, {
-        repository,
-        gh: () => JSON.stringify(draft),
-      }),
-    );
-  }
-  const denied = new Error("HTTP403: draft visibility denied");
-  assert.throws(
-    () =>
-      readDraftDecisions(f.release, f.manifestSha, decisions, {
-        repository,
-        gh: () => {
-          throw denied;
-        },
-      }),
-    (error) => error === denied,
-  );
-});
-
-test("archival decisions preserve published immutable recovery while staging still requires a draft", (t) => {
-  const f = fixture(t);
-  const published = {
-    tag_name: "v2.0.0",
-    draft: false,
-    immutable: true,
-    prerelease: true,
   };
-  const read = (state) => (args) => {
-    if (args[0] === "release" && args[1] === "view")
-      return JSON.stringify({
-        isDraft: false,
-        isPrerelease: true,
-        tagName: "v2.0.0",
-      });
-    if (args[0] === "api") return JSON.stringify(state);
-    return f.gh(args);
-  };
-  const output = join(f.directory, "published-decisions");
-  collectDraftDecisions(output, f.env, read(published));
-  assert.deepEqual(
-    readFileSync(join(output, "release-acceptance.json")),
-    f.records["release-acceptance.json"],
-  );
-  const provider = join(f.directory, "published-staging");
-  mkdirSync(provider);
+  inspectReleaseTag(manifestPath, directory, { ...options, tagOnly: true });
+  assert.equal(calls.length, 2);
+  assert.ok(existsSync(join(directory, "signed-tag.json")));
+  assert.ok(!existsSync(join(directory, "release-review.json")));
   assert.throws(
-    () =>
-      inspectReleaseTag(f.manifestPath, provider, {
-        env: f.env,
-        gh: (args) => (args[0] === "api" ? f.gh(args) : read(published)(args)),
-      }),
-    /live draft/u,
+    () => inspectReleaseTag(manifestPath, directory, options),
+    /Choose explicit tag inspection/u,
   );
-  for (const changed of [
-    { ...published, immutable: false },
-    { ...published, prerelease: false },
-    { ...published, tag_name: "v3.0.0" },
-  ]) {
-    const rejected = join(
-      f.directory,
-      `rejected-${Object.values(changed).join("-")}`,
-    );
-    assert.throws(() => collectDraftDecisions(rejected, f.env, read(changed)));
-    assert.ok(!existsSync(rejected));
-  }
 });
 
 function attestationFixture() {
@@ -415,7 +212,6 @@ test("publication commands load without project-installed packages while retaini
     "github-release",
     "promote-release",
     "verify-release-tag",
-    "read-release-decisions",
     "prepare-publication-environment",
     "verify-publication",
     "github-evidence",
@@ -453,31 +249,31 @@ test("workflow contracts reject draft-permission, dependency-order and snapshot 
     [
       "publish.yml",
       (doc) => {
-        doc.jobs.decision.permissions.contents = "write";
+        doc.jobs.admit.permissions.contents = "write";
       },
     ],
     [
       "publish.yml",
       (doc) => {
-        doc.jobs.decision.permissions["id-token"] = "write";
+        doc.jobs.admit.permissions["id-token"] = "write";
       },
     ],
     [
       "publish.yml",
       (doc) => {
-        doc.jobs.decision.environment = "npm-publication";
+        doc.jobs.admit.environment = "npm-publication";
       },
     ],
     [
       "publish.yml",
       (doc) => {
-        delete doc.on.workflow_dispatch.inputs["history-checkpoints"].default;
+        doc.on.workflow_dispatch.inputs["history-checkpoints"].default = "[]";
       },
     ],
     [
       "publish.yml",
       (doc) => {
-        doc.jobs.decision.steps = doc.jobs.decision.steps.filter(
+        doc.jobs.admit.steps = doc.jobs.admit.steps.filter(
           (step) => step.id !== "prior_effects",
         );
       },
@@ -485,7 +281,7 @@ test("workflow contracts reject draft-permission, dependency-order and snapshot 
     [
       "publish.yml",
       (doc) => {
-        doc.jobs.decision.steps.find((step) => step.id === "prior_effects")[
+        doc.jobs.admit.steps.find((step) => step.id === "prior_effects")[
           "continue-on-error"
         ] = true;
       },
@@ -500,7 +296,7 @@ test("workflow contracts reject draft-permission, dependency-order and snapshot 
       "publish.yml",
       (doc) => {
         doc.jobs.stage.if = doc.jobs.stage.if.replace(
-          "needs.decision.result == 'success'",
+          "needs.admit.result == 'success'",
           "true",
         );
       },
@@ -511,38 +307,32 @@ test("workflow contracts reject draft-permission, dependency-order and snapshot 
         doc.jobs.stage.steps.find(
           (step) =>
             step.with?.["artifact-ids"] ===
-            "${{ needs.decision.outputs.artifact-id }}",
+            "${{ needs.admit.outputs.artifact-id }}",
         ).with["digest-mismatch"] = "warn";
       },
     ],
     [
       "github-release.yml",
       (doc) => {
-        doc.jobs.decisions.permissions.contents = "write";
+        doc.jobs.prepare.permissions.contents = "write";
       },
     ],
     [
       "github-release.yml",
       (doc) => {
-        doc.jobs.prepare.needs = [];
+        doc.on.workflow_dispatch.inputs["acceptance-json"].required = false;
       },
     ],
     [
       "github-release.yml",
       (doc) => {
-        doc.jobs.prepare.steps.find(
-          (step) => step.with?.["artifact-ids"],
-        ).with = {
-          name: "release-decisions-${{ github.run_attempt }}",
-          path: "release-decisions",
-          "digest-mismatch": "error",
-        };
+        doc.on.workflow_dispatch.inputs["review-json"] = { type: "string" };
       },
     ],
     [
       "github-release.yml",
       (doc) => {
-        doc.jobs.decisions.outputs["artifact-id"] = "${{ github.run_attempt }}";
+        doc.jobs.prepare.outputs["artifact-id"] = "${{ github.run_attempt }}";
       },
     ],
     [
@@ -551,22 +341,6 @@ test("workflow contracts reject draft-permission, dependency-order and snapshot 
         doc.jobs.archive.steps.find((step) => step.with?.["artifact-ids"]).with[
           "artifact-ids"
         ] = "${{ github.run_attempt }}";
-      },
-    ],
-    [
-      "github-release.yml",
-      (doc) => {
-        delete doc.jobs.prepare.steps.find((step) =>
-          step.run?.includes("collect-release-evidence.js"),
-        ).env.RELEASE_DECISIONS_DIRECTORY;
-      },
-    ],
-    [
-      "github-release.yml",
-      (doc) => {
-        doc.jobs.decisions.steps.find((step) =>
-          step.uses?.startsWith("actions/upload-artifact@"),
-        ).if = "success()";
       },
     ],
     [

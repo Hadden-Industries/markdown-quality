@@ -68,7 +68,10 @@ def project_native_workflow(source):
     if end not in remaining:
         raise ValueError('Native checkout projection markers are out of order')
     _, _, suffix = remaining.partition(end)
-    checkout = re.search(r'(?m)^      - uses: (actions/checkout@[0-9a-f]{40})$', prefix)
+    # The action catalog owns the release comment. Carry it with the literal SHA.
+    checkout = re.search(
+        r'(?m)^      - uses: (actions/checkout@[0-9a-f]{40}(?:[ \t]+#[^\r\n]*)?)$',
+        prefix)
     if checkout is None:
         raise ValueError('Missing pinned repository checkout action')
     steps = []

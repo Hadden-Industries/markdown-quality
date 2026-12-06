@@ -152,7 +152,7 @@ export function snapshot(root) {
           true,
         ),
       ),
-      ...authoredRoots(root),
+      ...graphRoots(root),
     ]),
   ].sort();
   if (paths.length > limits.files) throw new Error("Inventory limit");
@@ -188,8 +188,8 @@ export function snapshot(root) {
   };
 }
 
-/** Independently discover all executable JS-family roots, including standalone modules. */
-function authoredRoots(root) {
+/** Discover authored JavaScript roots and the verified generated Snapper binding. */
+function graphRoots(root) {
   const files = [];
   let entries = 0;
   function visit(path) {
@@ -213,6 +213,25 @@ function authoredRoots(root) {
   }
   for (const path of ["src", "scripts", "test"]) visit(path);
   if (existsSync(join(root, "tooling"))) visit("tooling");
+  const toolManifestName = "assets/tool-manifest.json";
+  if (existsSync(join(root, toolManifestName))) {
+    const manifest = JSON.parse(readOwned(root, toolManifestName));
+    if (manifest.schemaVersion === 3) {
+      const binding = "assets/wasm/snapper.js";
+      const bytes = readOwned(root, binding);
+      if (
+        manifest.engine?.backend !== "wasm" ||
+        bytes.length !== manifest.engine.glue?.bytes ||
+        sha256(bytes) !== manifest.engine.glue.sha256
+      )
+        throw new Error(
+          "WASM glue digest or size differs from the tool manifest",
+        );
+      if (++entries > limits.files || files.length >= limits.files)
+        throw new Error("Graph inventory limit");
+      files.push(binding);
+    }
+  }
   if (existsSync(join(root, "eslint.config.mjs"))) {
     if (++entries > limits.files)
       throw new Error("Graph directory inventory limit");
@@ -255,7 +274,7 @@ export function captureGraph(
       input: JSON.stringify({
         root,
         config,
-        roots: authoredRoots(root),
+        roots: graphRoots(root),
         modules: join(repositoryRoot, "node_modules"),
         metrics,
       }),

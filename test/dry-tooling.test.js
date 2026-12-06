@@ -80,6 +80,7 @@ test("common publication controls decode supplied environments and revalidate mu
       "STAGING_PHASE",
     ].map((key, index) => [key, String(index)]),
   );
+  env.STAGING_PHASE = "natives";
   assert.deepEqual(publicationContext(env), {
     repository: "0",
     event: "1",
@@ -92,7 +93,7 @@ test("common publication controls decode supplied environments and revalidate mu
     recoveryRun: "8",
     recoveryAttempt: "9",
     recoveryOriginsSha: "10",
-    phase: "11",
+    phase: "core-only",
   });
   const context = {
     repository: "Hadden-Industries/markdown-quality",

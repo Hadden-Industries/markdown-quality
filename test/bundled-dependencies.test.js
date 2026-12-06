@@ -7,17 +7,20 @@ import { stageCore } from "../scripts/core-package-stage.js";
 import {
   bundleInventoryPath,
   verifyBundledShipment,
+  verifyCoreShipment,
 } from "../scripts/bundled-dependencies.js";
+import { producerNpmCommand } from "../scripts/commands.js";
 import { repositoryRoot, sha256 } from "../scripts/dependency-graph.js";
 import { consumer } from "./helpers.js";
 
-test("core staging preserves ordinary dependencies and strips producer overrides", (t) => {
+test("core staging preserves ordinary dependencies and strips producer metadata", (t) => {
   const core = join(consumer(t), "core");
   const manifest = readFileSync(join(repositoryRoot, "package.json"));
   const lock = readFileSync(join(repositoryRoot, "package-lock.json"));
   const { metadata, sourceIdentity } = stageCore(repositoryRoot, core);
   assert.deepEqual(metadata.dependencies, JSON.parse(manifest).dependencies);
   assert.equal(metadata.overrides, undefined);
+  assert.equal(metadata.devDependencies, undefined);
   assert.equal(metadata.bundleDependencies, undefined);
   assert.equal(sourceIdentity.lockSha256, sha256(lock));
   assert.ok(!existsSync(join(core, "node_modules")));
@@ -48,6 +51,52 @@ test("core staging preserves ordinary dependencies and strips producer overrides
       ),
     );
   }
+});
+
+test("the core pack requires the verified formatter and recipient notices in the actual npm inventory", (t) => {
+  const core = join(consumer(t), "core");
+  const { metadata, sourceIdentity } = stageCore(repositoryRoot, core);
+  const packed = JSON.parse(
+    producerNpmCommand(["pack", "--dry-run", "--json", "--ignore-scripts"], {
+      cwd: core,
+    }),
+  );
+  const [{ files }] = Object.values(packed);
+  const shipped = new Set(files.map(({ path }) => path));
+  const verify = (members) =>
+    verifyCoreShipment(core, members, metadata, sourceIdentity.lockSha256);
+  assert.equal(verify(files), null);
+  for (const path of [
+    "CONTRIBUTING.md",
+    "CODE_OF_CONDUCT.md",
+    "SECURITY.md",
+    "assets/node-support.json",
+    "src/.npmignore",
+    "src/qualification-evidence.js",
+  ])
+    assert.ok(!shipped.has(path), `Unexpected shipment member: ${path}`);
+  assert.ok(!files.some(({ path }) => path.startsWith("docs/")));
+  assert.ok(shipped.has("README.md"));
+  assert.ok(shipped.has("LICENSES/MIT-universal-ontology.txt"));
+  for (const required of [
+    "assets/wasm/snapper_bg.wasm",
+    "assets/wasm/snapper.js",
+    "NOTICE",
+    "assets/wasm/LICENSE.snapper",
+  ]) {
+    assert.ok(shipped.has(required));
+    assert.throws(
+      () => verify(files.filter(({ path }) => path !== required)),
+      /Missing core shipment asset/u,
+    );
+  }
+  assert.throws(
+    () => verify([...files, { path: "bin/snapper-fmt.exe", size: 1 }]),
+    /companion executable/u,
+  );
+  const glue = join(core, "assets/wasm/snapper.js");
+  writeFileSync(glue, Buffer.alloc(readFileSync(glue).length));
+  assert.throws(() => verify(files), /identity mismatch/u);
 });
 
 test("retained archives still verify the exact files in their historical bundle", (t) => {

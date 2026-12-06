@@ -1,0 +1,21 @@
+{
+  "legacyQualification": {
+    "version": "3.0.4",
+    "source": "6aa351382055177a8b19669170b6c8eb478e00bb",
+    "sha256": "2d5b95d6eb41ff702c96bbc6ee83a95e29aa5ee4fdc0e6674dad1e9fb0fd13c6",
+    "registryPlatforms": [
+      "linux-x64",
+      "win32-x64"
+    ]
+  },
+  "windowsRehearsal": {
+    "platform": "win32-x64",
+    "installMode": "offline",
+    "candidateSource": "470b2cf86e362b6773fa461376d28d48a6f65eb8",
+    "candidateManifestSha256": "9b1f600ad9bee99549519ed8fa239a4aa7c512778972f27640afa99f9ebd49ab",
+    "candidateArchiveSha256": "43a5ca9122ada67b15864580609534cfc677403b9dfd56153fa3d9ad49f92738",
+    "candidateConsumerLockSha256": "4df0848011e5bf0d0b97478463a8b491aea7b41dd309e164b1643c847f5644c7",
+    "legacyConsumerLockSha256": "d317c2e40de4ae0f593f3572cb32904c7fe7e45fa4bd04e8c83219fdeb20a1ff",
+    "receiptSha256": "0b5335a3ceb2915d397b7e97aa20235de43fe2ea484cf22f618f4ded383c4ed4"
+  }
+}

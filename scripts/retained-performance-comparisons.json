@@ -1,0 +1,108 @@
+[
+  {
+    "implementation": {
+      "packageContract": {
+        "type": "module",
+        "exports": {
+          ".": {
+            "browser": null,
+            "node": "./src/quality.js",
+            "default": null
+          },
+          "./configuration-schema": "./schemas/configuration.schema.json",
+          "./result-schema": "./schemas/result.schema.json",
+          "./effective-configuration-schema": "./schemas/effective-configuration.schema.json",
+          "./comparison-schema": "./schemas/comparison.schema.json",
+          "./execution-schema": "./schemas/execution.schema.json",
+          "./qualification-observer": "./assets/qualification/observe.py"
+        },
+        "bin": {
+          "markdown-quality": "src/cli.js",
+          "markdown-quality-qualify-git": "src/qualify-git-cli.js"
+        },
+        "engines": {
+          "node": ">=22.13.0"
+        }
+      },
+      "files": {
+        "assets/qualification/observe.py": "022eab86d6bede56b296e289e0aba99f3a587f214044e23b6ab0c18c221d1b33",
+        "assets/tool-manifest.json": "c0bdfb46bc46043216d8fe3fc13610624e0c26623a83ec09d068c12b08879f09",
+        "assets/wasm/snapper.js": "48384231a723e8a5af88e92c5e4ee8bae7bef84264a453aa544d96174a9d209f",
+        "assets/wasm/snapper_bg.wasm": "336241cb53be79a6ba4b7ee5a7b496ecb07fac63e6178ab809191bb5c7e27717",
+        "schemas/comparison.schema.json": "d3664fce8cabed4970bb811d4b11afd8c4fbead61371156ae5ac5274aad6013f",
+        "schemas/configuration.schema.json": "0fc1eadb40f4c33fe9592ac41e671375d9b622022c563c2fb8a7b875bd101c35",
+        "schemas/effective-configuration.schema.json": "31839f666d3ad652871eec78b8c3cfcc232978071ef92cd596d512050922e72c",
+        "schemas/execution.schema.json": "8f6079294b088d6764b1bb189848972bf94cbab3713273191869469b17f6e05d",
+        "schemas/result.schema.json": "c4a88293de5ac771afa6f3684eb1fbf3920640e3051f9e9e84f2545dc4f435fc",
+        "src/analysis.js": "10b49c7dc1bb00fe246733db457442d2bbd058747bdc5e76d7cb891cade79012",
+        "src/analyzer-limits.js": "3f90dad6abdce637e0c73203130d4d7a90c4fa220211e8841950ec9f6250e028",
+        "src/anchors.js": "f0e6120e5c26017241b63829846909dea08373585a57b72f92da6bbf00ae5109",
+        "src/candidate-staging.js": "80534edbcb8dd75491c9e546e7851553a271fbce46c6417c217eff1244226872",
+        "src/cli-admission.js": "9150034ca49ec6b4570eb9deb4edd02f630c06e99fc7d0c599c03552e27255b2",
+        "src/cli-output-worker.js": "a896412888b60f3586218d80b74b246a0c2d3bf2b265594525e4653c1f748a79",
+        "src/cli-output.js": "dbf402d49e208fcf906e259197f849f1a0018678fdf307853e008ecda39c0ddd",
+        "src/cli-streams.js": "db6d30fa2067449c8b9082c5a63e765632f20ac072a4c2059bc47ce59f63e855",
+        "src/cli.js": "7a71cb51d96af8ead1914e7feb44e922b66f7ca0d4060c9db0187f1077a69cb2",
+        "src/configuration.js": "26697d27914e916591cbdef89f19b78bf1de054363e9973a682c9c1ec6b87375",
+        "src/consumer-root.js": "fe3b4ab9fb8eebecbbb9ba69baa5835c6a4411fe25fec0ce172f613adb526f07",
+        "src/contracts.js": "b81aff73f0a7b8c39d1e04b687141b0e2cc4e286537ad9b4760bae4dd057846e",
+        "src/document-analysis-pool.js": "ae679feab6027d69a0b1be92b9133d9b6bce5e37674e6465907e9ad3f10012c0",
+        "src/document-analysis.js": "c4110c4da3222c49d88696310c19c188a5739be18ccd01109a040465f132edd9",
+        "src/document-memo.js": "21fb3692d88877ad78038dcafed28b8ff329ab62a9f791ab966a612292ff2aa6",
+        "src/document-worker.js": "0577ac24d79851b9a6f49f133d9fff6ef755642f45089dbef3b87ba7621feead",
+        "src/documents.js": "4b17eedfa500bb26dad3dc8aa5be5797fa14b46d5478e126aa42cef0c1cf4670",
+        "src/execution-defaults.js": "9514a43b895e1f1c4f72df82c4d907509b03bf227b4276f95ae0cf62cedb39f9",
+        "src/execution-profile.js": "eeeb18bc9e16c7236dd1375f99b1a8ac24b41e064da070cc7a8d2febe09cab8d",
+        "src/execution-worker.js": "65ca6f158cb2a2b52962969e0698a9505eab31ef9771a4caf15c09d220d4a041",
+        "src/execution.js": "9577d955006e0a5f95223516318ad3d0841dc57b07afb8851105c8c29bfb88f3",
+        "src/formatting.js": "edba1e616302819c4d2c2e6195624af9751ba321d94ce7bd77cdddfeb0e4d60c",
+        "src/host-git.js": "9d6e241739efe06384ae3aecd990e1cafa3fe4d1042179559c650ea7c985d93e",
+        "src/html-policy.js": "2fc07a56d3bf85e86db5815851b790915f5be37d80f04a22930c3de43429c33a",
+        "src/link-graph.js": "2062a4be084ff2483b489b9b6cceef02378b751d3d7d1b3716373c38dbf5ea61",
+        "src/literal-layout.js": "5465f5285d8c91c91d0eb3ebea07375ce7f9b2bd7c2d77067bfabba2a744d4c5",
+        "src/literal-protection.js": "9ce2cfac350217eaa66806b2f411713e76b5eef7a2fa435c03fbd293aad8dfcb",
+        "src/local-links.js": "e2c14b50a365c19d03438bad5e1e1fcf4ee7fd1e1a298c66e98087786e5fea46",
+        "src/normalization.js": "3747fc7c85aa9d2b9579907c8351a6ec3c5419513e5af31126fbb6e8193f9001",
+        "src/normalize-batch.js": "b6b8bde2775e4c4243024b757e0120b5a4f813898f5899adf832621cd355afc1",
+        "src/operation.js": "d58080deb545e9e7b23d0e1018c4357f88c648f77f8a3d2469067d6f5ce6cdc5",
+        "src/operational-boundaries.js": "e86a1a4bf3eb624927c94c2b755cb040722b65fd26a4b42e213b21a356e098a5",
+        "src/path-containment.js": "013c2fb00fad0267b9008f84ed51d14347457ad252dd9a8ea36d3a29b3541d85",
+        "src/policy-formatting.js": "b700a661d7314003a5d713ba32fcaa57f601b9a03a0b1885e733036f1e34c977",
+        "src/preset.js": "c63cc25bcd99eb14b8ed5380c255876790f30ebc52ab01ab702f13659d316853",
+        "src/private-directory.js": "4dbe599cda277ca2e7c9f076465fd035a4c965dd6648e83ee874d05cd78258cd",
+        "src/prose-diagnostics.js": "941f6b16df2ef8a2ea25758fca5530c7d0bef1e1a546a4d35e2e06993b0987aa",
+        "src/prose-runs.js": "1edd915df4ffb1d253df1f21bed809f36b3d2aad45230d51a79e06dfb61e93d3",
+        "src/qualification-files.js": "c0c9523f3ef87b277b2979dc24fed32a54527e3ffd150982f5e82c2545680164",
+        "src/qualification-producer.js": "986d643a7cf79d181682da06ea5a167133f4c1cb6321d95759d0bb0fca078860",
+        "src/qualification-runner.js": "95e001729c83cbc8d55c77b75b905d3e4b87aa25137ce3afaa73f935834e1132",
+        "src/qualification.js": "547088c8205387bc9dfea0ced2c5913ca1ade16c4feb29f4332c0aa18d1290b0",
+        "src/qualify-git-cli.js": "fa05ffb0a35563fff83ba47fb9430dc6d0b4f5ca616d73eded3ff9b97fd301b2",
+        "src/quality-diagnostics.js": "b2f355a932b35f654823d46b35f530c062f141c2295efe64a86963bd9a86f669",
+        "src/quality.js": "295e8fa77aa4fd3d065753161e4934f30a9054fea9e8edda9b7123636efd385c",
+        "src/regular-file.js": "de240634ecae2dfd6ac1007a83973ad29b8204a3b1d3b3ddd904e3db0ae56c72",
+        "src/replacement.js": "9f5f8822f9aa4a8c822250713f169b8d5cc15b95141f5e5c3b071a16767f276e",
+        "src/report-comparison.js": "a1dd0b00d009f79f4080cd30d91f86b9887e8f3c31b7089893888a82e4e9fc1a",
+        "src/resource-controls.js": "71550338bcb3330573a110f1b99e65783b9c58607e567a3f1281d75951c7a876",
+        "src/result-construction.js": "428f4510fb280da4bf2798b35785f37e0f48db24495cee62a191d1bf1f4c5ba5",
+        "src/result-validation.js": "06c2fb1c2b06bdeaea4b61882c662fc663a86f3c555287225895f8273254191a",
+        "src/sentence-checks.js": "3de0368aed7aa978589fd8059deab15a7604832f1a3204c55100041ec39a42ee",
+        "src/sentence-policy.js": "d6b7ff6066ac57f751c85dcfe78426eeb767d63985fa10a36af855674db6899a",
+        "src/snapper-assets.js": "ae33f84a8509ec6510e7bfb5bdc5f7f22dcb0ed8ec9ff41d74b52d3fc2421940",
+        "src/snapper-tool.js": "6438db8b4b52a8526673352f5814f75b49963814aa234bb453d22e75fee85c44",
+        "src/stat-fingerprint.js": "278e77e601096caef337ce91c4867aa88dc1268c89829bc377d63bcf0b95f149",
+        "src/tool-versions.js": "d740b9e24860ead1f50fbeb20c808ee2fa7eb0a181b79fe5ca99c0a4ed02bc39",
+        "src/wasm-tool.js": "d637eccf6684de4e21bfd168d77826a341ff1fa982beb1b8266a4549f404b81c",
+        "src/whitespace.js": "011f24239885de76663a9dca2ac5c3137b925284cfdce4baa2424cadb95b392a"
+      }
+    },
+    "evidence": {
+      "source": "470b2cf86e362b6773fa461376d28d48a6f65eb8",
+      "manifestSha256": "9b1f600ad9bee99549519ed8fa239a4aa7c512778972f27640afa99f9ebd49ab",
+      "archiveSha256": "43a5ca9122ada67b15864580609534cfc677403b9dfd56153fa3d9ad49f92738",
+      "consumerLockSha256": "4df0848011e5bf0d0b97478463a8b491aea7b41dd309e164b1643c847f5644c7",
+      "lane": "windows-x64",
+      "evidenceSha256": "78d8deb5bc9b1eb0f34d930d37c2fe715962a47d5a15e6963b1377aa0dd10c26",
+      "evidenceBundleSha256": "e9dd588ab52edeaea0384d3e97e02ea97e3d894820523ca3a13bc7faa6cd732b"
+    }
+  }
+]

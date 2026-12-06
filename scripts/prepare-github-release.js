@@ -12,6 +12,8 @@ import {
   verifyPayloads,
   verifyBundle,
   compactReleaseBundle,
+  formatterReleaseEvidence,
+  releaseMaterialPaths,
 } from "./release-assets.js";
 import { native } from "./commands.js";
 import { gitSource } from "./github-release.js";
@@ -19,13 +21,7 @@ import { gitSource } from "./github-release.js";
 export function prepareGithubRelease(qualified, input, output, cwd) {
   const names = releaseNames(qualified);
   const sourceName = `markdown-quality-${qualified.version}-source.tar`;
-  const materialPaths = {
-    "native-build.json": "assets/native-build.json",
-    "native-rights.json": "assets/native-rights.json",
-    "tool-manifest.json": "assets/tool-manifest.json",
-    LICENSE: "LICENSE",
-    "THIRD-PARTY-NOTICES.md": "THIRD-PARTY-NOTICES.md",
-  };
+  const materialPaths = releaseMaterialPaths(qualified.version);
   const source = gitSource(qualified, cwd);
   // Exclusive output; interruption leaves a visible stage, never overwrites it.
   mkdirSync(output);
@@ -54,7 +50,7 @@ export function prepareGithubRelease(qualified, input, output, cwd) {
         version: qualified.version,
         tag: `v${qualified.version}`,
         source: qualified.source,
-        native: qualified.native,
+        ...formatterReleaseEvidence(qualified),
         candidate: qualified.candidate,
         publication: qualified.publication,
         origins: qualified.origins,

@@ -1,8 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { fixtureCommandTimeoutMs } from "./helpers.js";
 import test from "node:test";
+import { executionProfileSchemaVersion } from "../src/execution-profile.js";
 import assert from "node:assert/strict";
-import { writeFileSync, readFileSync, existsSync } from "node:fs";
+import {
+  writeFileSync,
+  readFileSync,
+  existsSync,
+  watch,
+  readdirSync,
+} from "node:fs";
 import { join } from "node:path";
 import { spawnSync, spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
@@ -169,6 +176,43 @@ test("bounded execution rejects checkout writes before launching a killable work
   assert.equal(readFileSync(join(root, "README.md"), "utf8"), original);
 });
 
+test("bounded multi-document checks create no Snapper staging files", async (t) => {
+  const root = consumer(t, { "a.md": "# Alpha\n", "b.md": "# Beta\n" });
+  const scratch = consumer(t);
+  const environment = Object.fromEntries(
+    ["TEMP", "TMP", "TMPDIR"].map((key) => [key, process.env[key]]),
+  );
+  t.after(() => {
+    for (const [key, value] of Object.entries(environment))
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+  });
+  for (const key of Object.keys(environment)) process.env[key] = scratch;
+  const observed = new Set();
+  const watcher = watch(scratch, (_, name) => observed.add(name));
+  try {
+    for (const processGroup of ["owned", "inherit"]) {
+      const result = await api.executeQualityRequest(
+        {
+          root,
+          files: ["a.md", "b.md"],
+          analyzerLimits: { privateDirectoryAccessTimeoutMs: 30000 },
+        },
+        { processGroup },
+      );
+      assert.equal(result.exitCode, 0, JSON.stringify(result.errors));
+      assert.deepEqual(result.selection.files, ["a.md", "b.md"]);
+    }
+    assert.ok(
+      ![...observed, ...readdirSync(scratch)].some((name) =>
+        name?.startsWith("markdown-quality-native-"),
+      ),
+    );
+  } finally {
+    watcher.close();
+  }
+});
+
 test("CLI installed metadata failures use operational exit without fabricated version keys", (t) => {
   const root = consumer(t);
   const script = join(root, "metadata-failure.mjs");
@@ -221,7 +265,7 @@ test("nested CLI invocations discover the policy root before binding tracked inv
   writeFileSync(
     join(root, ".markdown-quality-execution.json"),
     JSON.stringify({
-      schemaVersion: 2,
+      schemaVersion: executionProfileSchemaVersion,
       requiredConsecutiveSamples: 1,
       executionTimeoutMs: 1,
       sampleTimeoutMs: 30000,
@@ -264,7 +308,7 @@ test("execution profile resolves only bounded trusted runtime declarations and a
     "runtime.json": JSON.stringify({ python: "3.15.0" }),
   });
   const profile = {
-    schemaVersion: 2,
+    schemaVersion: executionProfileSchemaVersion,
     requiredConsecutiveSamples: 2,
     executionTimeoutMs: 30000,
     sampleTimeoutMs: 60000,
@@ -287,7 +331,7 @@ test("execution profile resolves only bounded trusted runtime declarations and a
   const resolved = api.readExecutionProfile({ root });
   assert.equal(resolved.runtimes.node, process.versions.node);
   assert.equal(resolved.runtimes.python, "3.15.0");
-  assert.equal(resolved.schemaVersion, 2);
+  assert.equal(resolved.schemaVersion, executionProfileSchemaVersion);
   assert.equal(resolved.analyzerLimits.maxDocumentDiagnostics, 1000);
   assert.equal(resolved.requiredConsecutiveSamples, 2);
   assert.equal(resolved.executionTimeoutMs, 30000);
@@ -355,11 +399,12 @@ test("execution profile resolves only bounded trusted runtime declarations and a
     api.readExecutionProfile({ root }).analyzerLimits.maxDocumentDiagnostics,
     null,
   );
-  // Removed schema-1 keys and invalid ceilings are refused, not ignored.
+  // Refuse old profile versions, removed keys and invalid ceilings.
   for (const invalid of [
     { limits: {} },
     { checkerMs: 30000 },
     { schemaVersion: 1 },
+    { schemaVersion: 2 },
     { executionTimeoutMs: 0 },
     { executionTimeoutMs: 120000 },
     { analyzerLimits: { maxDocumentDiagnostics: 0 } },

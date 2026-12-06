@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Stage one frozen archive; the registry's owner approval remains a separate action. */
-import { npmCommand } from "./commands.js";
+import { native, producerNpmCommand } from "./commands.js";
 import assert from "node:assert/strict";
 import {
   appendFileSync,
@@ -12,13 +12,20 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { releaseBytes, verifyArchiveBytes } from "./release-bytes.js";
 import { publicationContext } from "./publication-context.js";
-import { preparePublicationEnvironment } from "./prepare-publication-environment.js";
+import {
+  preparePublicationEnvironment,
+  verifyCurrentPublicationRef,
+} from "./prepare-publication-environment.js";
 import { createHash } from "node:crypto";
-import { releaseChannel, releaseVersion } from "./release-coordinates.js";
+import {
+  releaseContract,
+  releaseStageChannel,
+  verifyRecordedReleaseChannel,
+  releaseVersion,
+} from "./release-coordinates.js";
 import { verifyReleaseAcceptance } from "./release-acceptance.js";
 import { verifyStageGuards } from "./release-stage-guards.js";
 import { admitPriorReleaseEffects } from "./release-history.js";
-import { releaseMemberNames, releaseMembers } from "./release-identity.js";
 
 /** Persist intent before a single native request; any ambiguous result forbids replay. */
 export function stageReleaseArchive({
@@ -28,13 +35,18 @@ export function stageReleaseArchive({
   origin,
   channel,
   decision,
-  command = npmCommand,
+  command = producerNpmCommand,
+  now = Date.now,
 }) {
-  const tag = releaseChannel(channel);
+  const tag = releaseStageChannel(
+    archive.version,
+    channel === undefined ? decision?.channel : channel,
+  );
+  if (decision) verifyRecordedReleaseChannel(tag, decision.channel);
   verifyArchiveBytes(releaseBytes(path, 20_000_000), archive);
-  assert.ok(releaseMemberNames.includes(archive.name));
-  assert.equal(archive.package, releaseMembers[archive.name]);
-  releaseVersion(archive.version);
+  const { kind, members } = releaseContract(archive.version);
+  assert.ok(Object.hasOwn(members, archive.name));
+  assert.equal(archive.package, members[archive.name]);
   assert.match(origin.source, /^[a-f0-9]{40}$/u);
   for (const value of [origin.run, origin.attempt])
     assert.match(String(value), /^[1-9]\d{0,15}$/u);
@@ -93,6 +105,9 @@ export function stageReleaseArchive({
       state: "staged-awaiting-owner",
       ...subject,
       stageId: staged.stageId,
+      ...(kind === "core-only" && {
+        acknowledgedAt: new Date(now()).toISOString(),
+      }),
     };
     appendFileSync(journal, JSON.stringify(result) + "\n", { flush: true });
     return result;
@@ -111,6 +126,41 @@ export function stageReleaseArchive({
   }
 }
 
+/** Shared admission for protected preflight and the real stage job. */
+export function preflightStageHistory(
+  release,
+  manifestSha,
+  map,
+  review,
+  env,
+  options = {},
+) {
+  return admitPriorReleaseEffects(
+    {
+      operation: "stage",
+      operationId: review.operationId,
+      version: release.version,
+      manifestSha256: manifestSha,
+      settlements: review.settlements ?? [],
+    },
+    {
+      env: { ...env, OPERATION_SHA: env.REVIEW_SHA },
+      checkpoint: env.HISTORY_CHECKPOINT,
+      stageContinuation: {
+        release,
+        map,
+        review: {
+          ...review,
+          channel: map.decision
+            ? verifyRecordedReleaseChannel(review.channel, map.decision.channel)
+            : releaseStageChannel(release.version, review.channel),
+        },
+      },
+      ...options,
+    },
+  );
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [name, directory, journalDirectory] = process.argv.slice(2);
   const preflight = name === "--preflight";
@@ -123,6 +173,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const manifestSha = createHash("sha256").update(manifestBytes).digest("hex");
   assert.equal(manifestSha, process.env.MANIFEST_SHA);
   const release = JSON.parse(manifestBytes);
+  assert.equal(
+    releaseContract(release.version).kind,
+    "core-only",
+    "Current staging requires the core-only release",
+  );
+  assert.ok(preflight || name === "core");
   const map = JSON.parse(
     readFileSync(join(directory, "publication-origins.json")),
   );
@@ -151,20 +207,17 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     manifestSha,
     "review",
   );
-  assert.equal(review.schemaVersion, 2);
+  assert.equal(
+    review.schemaVersion,
+    releaseContract(release.version).kind === "core-only" ? 3 : 2,
+  );
   assert.equal(map.decision.reviewSha256, process.env.REVIEW_SHA);
-  const admission = await admitPriorReleaseEffects(
-    {
-      operation: "stage",
-      operationId: review.operationId,
-      version: release.version,
-      manifestSha256: manifestSha,
-      settlements: review.settlements ?? [],
-    },
-    {
-      env: { ...process.env, OPERATION_SHA: process.env.REVIEW_SHA },
-      checkpoint: process.env.HISTORY_CHECKPOINT,
-    },
+  const admission = await preflightStageHistory(
+    release,
+    manifestSha,
+    map,
+    review,
+    process.env,
   );
   if (!preflight) {
     const archive = release.archives.find(
@@ -175,6 +228,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       // freshness proof instead of reparsing the full retained history snapshot.
       latestStageWriteAt: admission.latestStageWriteAt,
     });
+    // The branch can advance while registry checks and writer admission run.
+    verifyCurrentPublicationRef(
+      JSON.parse(
+        native("gh", ["api", `repos/${context.repository}/git/ref/heads/main`]),
+      ),
+      context,
+    );
     const result = stageReleaseArchive({
       archive,
       path: resolve(directory, archive.filename),

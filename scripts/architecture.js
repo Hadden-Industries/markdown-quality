@@ -14,7 +14,7 @@ import {
 } from "./dependency-graph.js";
 import { stageCore } from "./core-package-stage.js";
 import { producerNpmCommand } from "./commands.js";
-import { verifyBundledShipment } from "./bundled-dependencies.js";
+import { verifyCoreShipment } from "./bundled-dependencies.js";
 
 /** Validate native npm membership and source/stage equality without resolving imports again. */
 export function shipmentErrors(root, core, files, graph, metadata) {
@@ -36,7 +36,7 @@ export function shipmentErrors(root, core, files, graph, metadata) {
     if (readOwned(core, path).length !== size)
       throw new Error("Shipment size mismatch");
   }
-  verifyBundledShipment(
+  verifyCoreShipment(
     core,
     files,
     metadata,

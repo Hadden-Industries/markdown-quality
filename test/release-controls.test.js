@@ -8,12 +8,19 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { stageReleaseArchive } from "../scripts/stage-release-package.js";
 import {
-  readDraftDecisions,
+  recordedReleaseChannel,
+  releaseChannel,
+  releaseStageChannel,
+  verifyRecordedReleaseChannel,
+} from "../scripts/release-coordinates.js";
+import { readStagingJournal } from "../scripts/release-staging-evidence.js";
+import {
   verifyReleaseAcceptance,
   reviewDecisions,
 } from "../scripts/release-acceptance.js";
 import { hash } from "../scripts/release-bytes.js";
 import { governance } from "../scripts/github-governance.js";
+import { observeReleaseDefaults } from "../scripts/report-release-defaults.js";
 import {
   verifyNoPendingStages,
   readStageInventory,
@@ -114,47 +121,58 @@ test("fresh owner stage inventories block old-version pending requests and inter
   );
 });
 
-test("staging guards consume the authenticated admission timestamp without reopening the history snapshot", (t) => {
-  const directory = mkdtempSync(join(tmpdir(), "release-guard-"));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const review = {
-    channel: "latest",
-    stageInventory: stageInventory(),
-    guards: {
-      selectedLabels: Object.fromEntries(
-        packages.map((name) => [name, "3.0.1"]),
-      ),
-      defaults: Object.fromEntries(packages.map((name) => [name, "3.0.1"])),
-      githubLatest: 70,
-    },
-  };
-  const release = {
-    version: "4.0.0",
-    archives: packages.map((name, index) => ({
-      name: ["win32-x64", "linux-x64", "core"][index],
-      package: name,
-    })),
-  };
-  const map = {
-    run: "20",
-    records: packages.map((name) => ({ package: name, state: "planned" })),
-  };
-  let observations = 0;
-  const options = {
-    tags: () => {
-      observations++;
-      return { latest: "3.0.1" };
-    },
-    gh: () => JSON.stringify({ id: 70 }),
-    command: () => {
-      throw new Error("No npm effect or integrity request expected");
-    },
-    latestStageWriteAt: new Date(
-      Date.parse(review.stageInventory.checkedAt) + 1000,
-    ).toISOString(),
-  };
-  assert.throws(
-    () =>
+for (const [family, version, members] of [
+  ["historical native", "3.0.4", ["win32-x64", "linux-x64", "core"]],
+  ["standalone WASM", "4.0.0", ["core"]],
+])
+  test(`${family} staging uses the authenticated admission timestamp and only its member labels`, (t) => {
+    const directory = mkdtempSync(join(tmpdir(), "release-guard-"));
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const names = members.map((name) =>
+      name === "core"
+        ? packages[2]
+        : packages.find((pkg) => pkg.endsWith(`-${name}`)),
+    );
+    const inventory = stageInventory();
+    inventory.packages = Object.fromEntries(
+      names.map((name) => [name, inventory.packages[name]]),
+    );
+    const latest = Object.fromEntries(names.map((name) => [name, "3.0.1"]));
+    const review = {
+      stageInventory: inventory,
+      guards: {
+        selectedLabels: latest,
+        defaults: latest,
+        githubLatest: 70,
+      },
+    };
+    const release = {
+      version,
+      archives: members.map((name, index) => ({
+        name,
+        package: names[index],
+        version,
+      })),
+    };
+    const map = {
+      run: "20",
+      records: names.map((name) => ({ package: name, state: "planned" })),
+    };
+    const observations = [];
+    const options = {
+      tags: (name) => {
+        observations.push(name);
+        return { latest: "3.0.1", pilot: "3.0.2" };
+      },
+      gh: () => JSON.stringify({ id: 70 }),
+      command: () => {
+        throw new Error("No npm effect or integrity request expected");
+      },
+      latestStageWriteAt: new Date(
+        Date.parse(inventory.checkedAt) + 1000,
+      ).toISOString(),
+    };
+    const verify = () =>
       verifyStageGuards(
         review,
         release,
@@ -162,26 +180,84 @@ test("staging guards consume the authenticated admission timestamp without reope
         map,
         directory,
         options,
-      ),
-    /last publication/u,
+      );
+    assert.throws(verify, /last publication/u);
+    assert.deepEqual(
+      observations,
+      [],
+      "Stale inventory is refused before provider observations",
+    );
+    options.latestStageWriteAt = new Date(
+      Date.parse(inventory.checkedAt) - 1000,
+    ).toISOString();
+    verify();
+    assert.deepEqual(observations, names);
+
+    map.decision = { channel: "latest" };
+    verify();
+    map.decision = {};
+    assert.throws(verify, /Unknown release channel/u);
+    map.decision = { channel: "pilot" };
+    assert.throws(verify, /Unexpected pilot/u);
+    review.guards.selectedLabels = Object.fromEntries(
+      names.map((name) => [name, "3.0.2"]),
+    );
+    verify();
+  });
+
+test("only historical records can inherit a pilot channel", () => {
+  assert.throws(() => releaseChannel(), /Unknown release channel/u);
+  assert.throws(
+    () => verifyRecordedReleaseChannel(),
+    /Unknown release channel/u,
+  );
+  assert.equal(releaseStageChannel("3.0.4"), "latest");
+  assert.equal(releaseStageChannel("4.0.0"), "latest");
+  assert.equal(recordedReleaseChannel(), "pilot");
+
+  const archive = {
+    package: packages[0],
+    version: "3.0.4",
+    sha256: hash("historical archive"),
+    integrity: "historical integrity",
+  };
+  const origin = { source: "a".repeat(40), run: "31", attempt: "1" };
+  const journal = Buffer.from(
+    JSON.stringify({
+      state: "attempted",
+      ...archive,
+      origin,
+      tag: "pilot",
+    }) + "\n",
   );
   assert.equal(
-    observations,
-    0,
-    "Stale inventory is refused before provider observations",
+    readStagingJournal(journal, archive, origin, {})[0].tag,
+    "pilot",
   );
-  options.latestStageWriteAt = new Date(
-    Date.parse(review.stageInventory.checkedAt) - 1000,
-  ).toISOString();
-  verifyStageGuards(
-    review,
-    release,
-    release.archives[0],
-    map,
-    directory,
-    options,
+  assert.throws(() =>
+    readStagingJournal(journal, archive, origin, { channel: "latest" }),
   );
-  assert.equal(observations, 3);
+  const modern = { ...archive, package: packages[2], version: "4.0.0" };
+  assert.throws(
+    () => readStagingJournal(journal, modern, origin, {}),
+    /Unknown release channel/u,
+  );
+});
+
+test("core-only stage inventory accepts the package-filtered native command", () => {
+  const name = packages[2];
+  const inventory = stageInventory();
+  inventory.packages = { [name]: inventory.packages[name] };
+  inventory.command =
+    "npm stage list " + name + " --json --registry=https://registry.npmjs.org/";
+  assert.deepEqual(readStageInventory(inventory, { version: "4.0.0" }), {
+    [name]: [],
+  });
+  inventory.command = inventory.command.replace(name, packages[0]);
+  assert.throws(
+    () => readStageInventory(inventory, { version: "4.0.0" }),
+    /inventory command/u,
+  );
 });
 
 test("fresh archive observations retain the original decision digests and exact owner bytes", () => {
@@ -194,6 +270,8 @@ test("fresh archive observations retain the original decision digests and exact 
       "release-acceptance.json": "d".repeat(64),
     },
   };
+  const inventory = stageInventory();
+  inventory.packages = { [packages[2]]: inventory.packages[packages[2]] };
   const record = {
     schemaVersion: 1,
     repository: "Hadden-Industries/markdown-quality",
@@ -203,7 +281,7 @@ test("fresh archive observations retain the original decision digests and exact 
     manifestSha256: qualified.manifestSha256,
     reviewSha256: qualified.evidence["release-review.json"],
     acceptanceSha256: qualified.evidence["release-acceptance.json"],
-    stageInventory: stageInventory(),
+    stageInventory: inventory,
     immutabilityObservation: { fresh: true },
   };
   // json-identity-contract: bytes; owner: archive-preflight dispatch; reason: Preserve the exact owner wire bytes for the independently supplied digest.
@@ -229,55 +307,62 @@ test("fresh archive observations retain the original decision digests and exact 
   );
 });
 
-for (const version of ["4.0.0", "4.0.0-rc.1"])
-  for (const channel of [undefined, "latest"])
-    test(`native stage preserves ${version} and ${channel ?? "default pilot"}`, (t) => {
+for (const [version, name, packageName] of [
+  ["3.0.4", "win32-x64", packages[0]],
+  ["3.0.4-rc.1", "win32-x64", packages[0]],
+  ["4.0.0", "core", packages[2]],
+  ["4.0.0-rc.1", "core", packages[2]],
+])
+  for (const channel of [undefined, "latest", "pilot"])
+    test(`${name} stage preserves ${version} on ${channel ?? "default latest"}`, (t) => {
       const directory = mkdtempSync(join(tmpdir(), "release-channel-"));
       t.after(() => rmSync(directory, { recursive: true, force: true }));
-      const bytes = Buffer.from("independently frozen native archive");
-      const path = join(directory, `native-${version}.tgz`);
+      const bytes = Buffer.from(`frozen ${name} fixture bytes`);
+      const path = join(directory, `${name}-${version}.tgz`);
       writeFileSync(path, bytes);
       const archive = {
-        name: "win32-x64",
-        package: packages[0],
+        name,
+        package: packageName,
         version,
         sha256: hash(bytes),
         integrity: `sha512-${createHash("sha512").update(bytes).digest("base64")}`,
       };
       const calls = [];
-      const result = stageReleaseArchive({
-        archive,
-        path,
-        channel,
-        journalDirectory: join(directory, "journal"),
-        origin: { source: "a".repeat(40), run: "12", attempt: "1" },
-        command(args) {
-          calls.push(args);
-          return JSON.stringify({
-            [archive.package]: {
-              ...archive,
-              name: archive.package,
-              stageId: "original-stage",
-            },
-          });
-        },
-      });
+      const attempt = () =>
+        stageReleaseArchive({
+          archive,
+          path,
+          channel,
+          journalDirectory: join(directory, "journal"),
+          origin: { source: "a".repeat(40), run: "12", attempt: "1" },
+          command(args) {
+            calls.push(args);
+            return JSON.stringify({
+              [archive.package]: {
+                ...archive,
+                name: archive.package,
+                stageId: "original-stage",
+              },
+            });
+          },
+        });
+      const result = attempt();
       assert.equal(calls.length, 1);
-      assert.ok(calls[0].includes(`--tag=${channel ?? "pilot"}`));
-      assert.equal(result.tag, channel ?? "pilot");
+      assert.ok(calls[0].includes(`--tag=${channel ?? "latest"}`));
+      assert.equal(result.tag, channel ?? "latest");
       const journal = readFileSync(
-        join(directory, "journal/win32-x64.jsonl"),
+        join(directory, "journal", `${name}.jsonl`),
         "utf8",
       );
-      assert.equal(JSON.parse(journal.split("\n")[0]).tag, channel ?? "pilot");
+      assert.equal(JSON.parse(journal.split("\n")[0]).tag, channel ?? "latest");
     });
 
-test("new acceptance permits omitted trials while retaining exact qualification and independent review", () => {
-  const release = { version: "4.0.0-rc.1", source: { head: "a".repeat(40) } };
+test("historical native acceptance permits omitted trials while retaining exact qualification and independent review", () => {
+  const release = { version: "3.0.4-rc.1", source: { head: "a".repeat(40) } };
   const common = {
     schemaVersion: 2,
     repository: "Hadden-Industries/markdown-quality",
-    operationId: "release-4.0.0-rc.1",
+    operationId: `release-${release.version}`,
     owner: "maksymshostak",
     version: release.version,
     source: release.source.head,
@@ -356,47 +441,6 @@ test("new acceptance permits omitted trials while retaining exact qualification 
     );
   };
   assert.equal(check(acceptance).channel, "latest");
-  const acceptanceBytes = Buffer.from(JSON.stringify(acceptance));
-  const records = new Map([
-    ["release-review.json", reviewBytes],
-    ["release-acceptance.json", acceptanceBytes],
-  ]);
-  for (const isDraft of [true, false]) {
-    const gh = (args) => {
-      if (args[0] === "api")
-        return JSON.stringify({
-          tag_name: `v${release.version}`,
-          draft: false,
-          immutable: true,
-          prerelease: true,
-        });
-      if (args[1] === "view")
-        return JSON.stringify({
-          tagName: `v${release.version}`,
-          isDraft,
-          isPrerelease: true,
-        });
-      const name = args[args.indexOf("--pattern") + 1];
-      writeFileSync(join(args.at(-1), name), records.get(name));
-    };
-    for (const [name, bytes] of records) {
-      const read = () =>
-        readDraftDecisions(
-          release,
-          common.manifestSha256,
-          [
-            {
-              name,
-              digest: hash(bytes),
-              phase: name === "release-review.json" ? "review" : "acceptance",
-            },
-          ],
-          { repository: common.repository, gh, allowImmutableRelease: true },
-        );
-      if (isDraft) assert.throws(read, /historical schema-1/u);
-      else assert.deepEqual(read().get(name), bytes);
-    }
-  }
   const { immutabilityObservation, ...missingObservation } = acceptance;
   for (const misplaced of [
     missingObservation,
@@ -423,6 +467,27 @@ test("new acceptance permits omitted trials while retaining exact qualification 
   const rejected = structuredClone(review);
   rejected.decisions.security.independent = false;
   assert.throws(() => check(rejected, "review"), /independent/iu);
+});
+
+test("failed admission still captures the shared core default without guessing the family", () => {
+  for (const version of [undefined, "4.0.0", "3.0.4"]) {
+    const reads = [];
+    const result = observeReleaseDefaults({
+      version,
+      needs: { admit: { result: "failure" } },
+      readTags(name) {
+        reads.push(name);
+        return { latest: "9.0.0" };
+      },
+      readGithub: () => ({ id: 70 }),
+    });
+    assert.deepEqual(reads, version === "3.0.4" ? packages : [packages[2]]);
+    assert.equal(result.npm[packages[2]].latest, "9.0.0");
+    assert.equal(result.subjectVersion, version);
+    assert.equal(result.qualified, false);
+    if (!version)
+      assert.match(result.npmObservation, /Release family unknown/u);
+  }
 });
 
 test("tag creation authority cannot bypass separately managed tag update and deletion rules", () => {

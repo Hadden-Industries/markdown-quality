@@ -2,11 +2,36 @@
 /** Bind an unchanged request journal to the independently verified public tuple. */
 import assert from "node:assert/strict";
 import { hash } from "./release-bytes.js";
+import {
+  recordedReleaseChannel,
+  releaseChannel,
+  releaseContract,
+} from "./release-coordinates.js";
 import { stagingStepNames } from "./publication-steps.js";
 import { publicationUploadStep } from "./publication-upload.js";
 
 /** Validate the original request independently of later public reconciliation. */
 export function readStagingJournal(journal, archive, origin, qualified) {
+  const current = releaseContract(archive.version).kind === "core-only";
+  const channel = current
+    ? releaseChannel(qualified.channel)
+    : recordedReleaseChannel(qualified.channel);
+  let originalOrigin, originalDecision;
+  if (current) {
+    assert.equal(
+      journal.at(-1),
+      10,
+      "Incomplete original core staging journal",
+    );
+    assert.ok(qualified.decision, "Core staging decision is required");
+    originalOrigin =
+      origin.state === "retained" ? { ...origin, state: "planned" } : origin;
+    originalDecision = {
+      channel,
+      reviewSha256: origin.reviewSha256,
+      operationId: qualified.decision.operationId,
+    };
+  }
   const records = journal
     .toString("utf8")
     .trim()
@@ -28,14 +53,31 @@ export function readStagingJournal(journal, archive, origin, qualified) {
         archive[key],
         `Staging journal ${key} mismatch`,
       );
-    assert.equal(record.tag, qualified.channel ?? "pilot");
-    if (qualified.decision) {
-      assert.equal(record.decision.reviewSha256, origin.reviewSha256);
-      assert.equal(record.decision.operationId, qualified.decision.operationId);
-      assert.equal(record.decision.channel, qualified.channel);
+    assert.equal(record.tag, channel);
+    if (current) {
+      assert.equal(record.schemaVersion, 2);
+      assert.deepEqual(
+        record.origin,
+        originalOrigin,
+        "Original staging origin differs",
+      );
+      assert.deepEqual(
+        record.decision,
+        originalDecision,
+        "Original staging decision differs",
+      );
+    } else {
+      if (qualified.decision) {
+        assert.equal(record.decision.reviewSha256, origin.reviewSha256);
+        assert.equal(
+          record.decision.operationId,
+          qualified.decision.operationId,
+        );
+        assert.equal(record.decision.channel, qualified.channel);
+      }
+      for (const key of ["source", "run", "attempt"])
+        assert.equal(String(record.origin[key]), String(origin[key]));
     }
-    for (const key of ["source", "run", "attempt"])
-      assert.equal(String(record.origin[key]), String(origin[key]));
     if (record.state === "staged-awaiting-owner")
       assert.ok(
         typeof record.stageId === "string" &&
@@ -179,8 +221,29 @@ export function verifyNativeOriginArtifact({
     );
 }
 
-export function bindStagingReconciliation(journal, archive, origin, qualified) {
+export function bindStagingReconciliation(
+  journal,
+  archive,
+  origin,
+  qualified,
+  originalReview,
+) {
   const records = readStagingJournal(journal, archive, origin, qualified);
+  if (
+    releaseContract(archive.version).kind === "core-only" &&
+    origin.reviewSha256 !== qualified.decision.reviewSha256
+  ) {
+    assert.ok(
+      typeof originalReview === "string" &&
+        Buffer.byteLength(originalReview) <= 48 * 1024,
+      "Missing original interrupted-stage review",
+    );
+    assert.equal(
+      hash(originalReview),
+      origin.reviewSha256,
+      "Original interrupted-stage review differs",
+    );
+  } else assert.equal(originalReview, undefined);
   // Callers first verify the complete public reports and their successful native
   // provider jobs. This binding retains that proof without rewriting lost-response
   // history or implementing another signature verifier.
@@ -206,6 +269,7 @@ export function bindStagingReconciliation(journal, archive, origin, qualified) {
     },
     journalSha256: hash(journal),
     requestState: records.at(-1).state,
+    ...(originalReview !== undefined && { originalReview }),
     publicQualification: qualified.publication,
     reports,
   };

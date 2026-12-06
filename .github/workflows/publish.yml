@@ -15,17 +15,9 @@ on:
         required: true
         type: string
       review-json:
-        description: Exact schema-2 owner review JSON; pilot is the default channel
+        description: Exact versioned owner review JSON; new releases default to latest
         required: true
         type: string
-      phase:
-        description: Stage native packages first; core requires completed owner approvals and an explicit continuation
-        required: true
-        default: natives
-        type: choice
-        options:
-          - natives
-          - core
       recovery-run:
         description: Optional completed publication run to reconcile without republishing
         required: false
@@ -35,13 +27,12 @@ on:
         required: false
         type: string
       recovery-origins-sha256:
-        description: Independently approved prior origin-map SHA-256; blank only for original legacy publication
+        description: Independently approved prior origin-map SHA-256
         required: false
         type: string
       history-checkpoints:
-        description: JSON array of owner-signed complete history refs for earlier writers
+        description: Optional JSON array of signed history refs for current writer recovery
         required: false
-        default: '["release-history-20261117-3.0.3-47c17e1ab539"]'
         type: string
 permissions:
   contents: read
@@ -55,7 +46,6 @@ env:
   REVIEW_SHA: ${{ inputs.review-sha256 }}
   REVIEW_JSON: ${{ inputs.review-json }}
   HISTORY_CHECKPOINT: ${{ inputs.history-checkpoints }}
-  STAGING_PHASE: ${{ inputs.phase }}
   RECOVERY_RUN: ${{ inputs.recovery-run }}
   RECOVERY_ATTEMPT: ${{ inputs.recovery-attempt }}
   RECOVERY_ORIGINS_SHA: ${{ inputs.recovery-origins-sha256 }}
@@ -66,18 +56,23 @@ env:
   NODE_OPTIONS: ""
 jobs:
   admit:
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     if: github.repository == 'Hadden-Industries/markdown-quality' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     outputs:
       artifact-id: ${{ steps.admission.outputs.artifact-id }}
+      candidate-attempt: ${{ steps.candidate.outputs.candidate-attempt }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
           ref: ${{ github.sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           package-manager-cache: false
@@ -88,14 +83,10 @@ jobs:
         run: |
           [[ "$CANDIDATE_RUN" =~ ^[1-9][0-9]{0,15}$ ]]
           [[ "$MANIFEST_SHA" =~ ^[a-f0-9]{64}$ ]]
-          [[ "$STAGING_PHASE" == natives || "$STAGING_PHASE" == core ]]
-          if [[ "$STAGING_PHASE" == core ]]; then
-            [[ -n "$RECOVERY_RUN" && -n "$RECOVERY_ORIGINS_SHA" ]]
-          fi
           if [[ -n "$RECOVERY_RUN" ]]; then
             [[ "$RECOVERY_RUN" =~ ^[1-9][0-9]{0,15}$ ]]
             [[ "$RECOVERY_ATTEMPT" =~ ^[1-9][0-9]{0,15}$ ]]
-            [[ -z "$RECOVERY_ORIGINS_SHA" || "$RECOVERY_ORIGINS_SHA" =~ ^[a-f0-9]{64}$ ]]
+            [[ "$RECOVERY_ORIGINS_SHA" =~ ^[a-f0-9]{64}$ ]]
           else
             [[ -z "$RECOVERY_ATTEMPT" && -z "$RECOVERY_ORIGINS_SHA" ]]
           fi
@@ -112,7 +103,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CANDIDATE_ATTEMPT: ${{ steps.candidate.outputs.candidate-attempt }}
         run: gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN/attempts/$CANDIDATE_ATTEMPT/jobs?per_page=100" > provider/jobs.json
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ steps.candidate.outputs.artifact-source }}
@@ -121,8 +112,9 @@ jobs:
       - name: Acquire the authenticated original qualification archive
         env:
           GH_TOKEN: ${{ github.token }}
+          CANDIDATE_ATTEMPT: ${{ steps.candidate.outputs.candidate-attempt }}
         shell: bash
-        run: node scripts/download-release-archive.js "$CANDIDATE_RUN" "frozen-release"
+        run: node scripts/download-release-archive.js "$CANDIDATE_RUN" "frozen-release" "$CANDIDATE_ATTEMPT"
         timeout-minutes: 15
       - name: Acquire the original prior staging attempt
         if: inputs.recovery-run != ''
@@ -132,16 +124,23 @@ jobs:
         timeout-minutes: 15
       - name: Verify approved archives and bind publication origins before any effect
         run: node scripts/verify-publication.js frozen-release "$MANIFEST_SHA" provider
-      - name: Require the owner-created verified source tag before staging
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/verify-release-tag.js frozen-release/release-manifest.json provider --tag-only
       - name: Reconcile all prior publication attempts before granting any stage effect
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/publication-history.js frozen-release provider/publication-history.json
+      - name: Authenticate exact owner review and source-to-controller delta
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/verify-release-tag.js frozen-release/release-manifest.json provider --owner-decision
+      - run: node scripts/publication-npm.js isolate
+      - run: node scripts/publication-npm.js acquire
+      - id: prior_effects
+        name: Preflight all prior release writer effects
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/stage-release-package.js --preflight frozen-release
       - id: admission
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: publication-admission-${{ github.run_attempt }}
@@ -152,136 +151,24 @@ jobs:
             previous-publication/frozen-release/*.json
           if-no-files-found: error
           retention-days: 90
-  decision:
-    needs: admit
-    runs-on: ubuntu-26.04
-    timeout-minutes: 120
-    outputs:
-      artifact-id: ${{ steps.review.outputs.artifact-id }}
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version-file: .node-version
-          package-manager-cache: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          artifact-ids: ${{ needs.admit.outputs.artifact-id }}
-          merge-multiple: true
-          digest-mismatch: error
-      - name: Authenticate the owner dispatch and exact reviewed source-to-controller delta
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/verify-release-tag.js frozen-release/release-manifest.json provider --owner-decision
-      - name: Select isolated npm configuration
-        shell: bash
-        run: node scripts/publication-npm.js isolate
-      - uses: ./.github/actions/setup-python
-      - name: Acquire pinned hosted npm for history preflight
-        shell: bash
-        run: node scripts/publication-npm.js acquire
-      - id: prior_effects
-        name: Preflight all prior release writer effects
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/stage-release-package.js --preflight frozen-release
-      - id: review
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always()
-        with:
-          name: publication-review-${{ github.run_attempt }}
-          path: provider/release-review.json
-          if-no-files-found: error
-          retention-days: 90
-  retained:
-    needs: admit
-    if: inputs.recovery-run != ''
-    permissions:
-      contents: read
-      actions: read
-    strategy:
-      fail-fast: false
-      matrix:
-        os:
-          - windows-2025-vs2026
-          - ubuntu-26.04
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          ref: ${{ github.sha }}
-          # Retained qualification reads signed checkpoint commits from local Git.
-          fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version-file: .node-version
-          package-manager-cache: false
-      - name: Select isolated npm configuration
-        shell: bash
-        run: node scripts/publication-npm.js isolate
-      - uses: ./.github/actions/setup-python
-      - name: Acquire the authenticated original qualification archive
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: node scripts/download-release-archive.js "$CANDIDATE_RUN" "frozen-release"
-        timeout-minutes: 15
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          artifact-ids: ${{ needs.admit.outputs.artifact-id }}
-          merge-multiple: true
-          digest-mismatch: error
-      - name: Authenticate this attempt before rebinding never-attempted origins
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/publication-history.js --admit-attempt frozen-release
-        timeout-minutes: 5
-      - name: Revalidate exact admitted origin-map context
-        run: node scripts/prepare-publication-environment.js --environment frozen-release
-      - name: Acquire pinned hosted npm from selected Node installation
-        shell: bash
-        run: node scripts/publication-npm.js acquire
-      - name: Qualify retained archives and installed-platform provenance before publication
-        run: node scripts/qualify-public-registry.mjs --manifest frozen-release/release-manifest.json --provenance --publication-origins frozen-release/publication-origins.json --publication-source "$GITHUB_SHA" --publication-run "$GITHUB_RUN_ID" --publication-attempt "$GITHUB_RUN_ATTEMPT" --recovery-run "$RECOVERY_RUN" --recovery-attempt "$RECOVERY_ATTEMPT" --recovery-origins-sha256 "$RECOVERY_ORIGINS_SHA" --retained-only retained-qualification.json
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always()
-        with:
-          name: retained-registry-${{ matrix.os }}-${{ github.run_attempt }}
-          path: retained-qualification.json
-          if-no-files-found: error
-          retention-days: 90
   stage:
-    needs:
-      - admit
-      - decision
-      - retained
-    if: always() && needs.admit.result == 'success' && needs.decision.result == 'success' && (needs.retained.result == 'success' || (needs.retained.result == 'skipped' && inputs.recovery-run == '')) && github.repository == 'Hadden-Industries/markdown-quality' && github.ref == 'refs/heads/main'
+    needs: admit
+    if: always() && needs.admit.result == 'success' && github.repository == 'Hadden-Industries/markdown-quality' && github.ref == 'refs/heads/main'
     environment: npm-publication
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     permissions:
       contents: read
       actions: read
+      checks: read
       id-token: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
           fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           package-manager-cache: false
@@ -292,10 +179,11 @@ jobs:
       - name: Acquire the authenticated original qualification archive
         env:
           GH_TOKEN: ${{ github.token }}
+          CANDIDATE_ATTEMPT: ${{ needs.admit.outputs.candidate-attempt }}
         shell: bash
-        run: node scripts/download-release-archive.js "$CANDIDATE_RUN" "frozen-release"
+        run: node scripts/download-release-archive.js "$CANDIDATE_RUN" "frozen-release" "$CANDIDATE_ATTEMPT"
         timeout-minutes: 15
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.admit.outputs.artifact-id }}
           merge-multiple: true
@@ -303,12 +191,6 @@ jobs:
       - name: Acquire pinned hosted npm from selected Node installation
         shell: bash
         run: node scripts/publication-npm.js acquire
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          artifact-ids: ${{ needs.decision.outputs.artifact-id }}
-          merge-multiple: true
-          path: provider
-          digest-mismatch: error
       - id: staging_history
         name: Authenticate this attempt before any staging write
         env:
@@ -317,28 +199,7 @@ jobs:
         timeout-minutes: 5
       - name: Revalidate exact admitted origin-map context
         run: node scripts/prepare-publication-environment.js --environment frozen-release
-      - name: Stage Windows package under reviewed channel
-        if: steps.staging_history.outputs.admitted == 'true' && env.STAGE_WIN32_X64 == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" > provider/current-ref.json
-          node scripts/prepare-publication-environment.js --current-ref provider/current-ref.json
-          node scripts/wait-registry-integrity.js --absent @hadden-industries/markdown-quality-win32-x64 "$RELEASE_VERSION"
-          node scripts/stage-release-package.js win32-x64 frozen-release staging-journal
-      - name: Stage Linux package under reviewed channel
-        if: steps.staging_history.outputs.admitted == 'true' && env.STAGE_LINUX_X64 == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" > provider/current-ref.json
-          node scripts/prepare-publication-environment.js --current-ref provider/current-ref.json
-          node scripts/wait-registry-integrity.js --absent @hadden-industries/markdown-quality-linux-x64 "$RELEASE_VERSION"
-          node scripts/stage-release-package.js linux-x64 frozen-release staging-journal
-      - name: Verify both native archives before core staging
-        if: steps.staging_history.outputs.admitted == 'true' && env.STAGE_CORE == 'true'
-        run: node scripts/qualify-public-registry.mjs --manifest frozen-release/release-manifest.json --provenance --publication-origins frozen-release/publication-origins.json --publication-source "$GITHUB_SHA" --publication-run "$GITHUB_RUN_ID" --publication-attempt "$GITHUB_RUN_ATTEMPT" --recovery-run "$RECOVERY_RUN" --recovery-attempt "$RECOVERY_ATTEMPT" --recovery-origins-sha256 "$RECOVERY_ORIGINS_SHA" --native-only native-before-core.json
-      - name: Stage coherent core under reviewed channel
+      - name: Stage core-only archive under reviewed channel
         if: steps.staging_history.outputs.admitted == 'true' && env.STAGE_CORE == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -347,7 +208,7 @@ jobs:
           node scripts/prepare-publication-environment.js --current-ref provider/current-ref.json
           node scripts/wait-registry-integrity.js --absent @hadden-industries/markdown-quality "$RELEASE_VERSION"
           node scripts/stage-release-package.js core frozen-release staging-journal
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: publication-source-and-manifest-${{ github.run_attempt }}
@@ -355,7 +216,6 @@ jobs:
             provider/*.json
             frozen-release/release-manifest.json
             frozen-release/publication-origins.json
-            native-before-core.json
             staging-journal/
           if-no-files-found: error
           retention-days: 90

@@ -15,11 +15,25 @@ See [CI and tooling](#ci-and-tooling) to update the pin or reproduce the test ma
 Compatibility floor: Node >=22.13.0.
 Tested LTS families: 22, 24, 26.
 Other engine-compatible releases receive best-effort compatibility.
-Producer npm: 12.2.3; consumer npm: 11.21.2.
+Producer npm: 12.2.3; consumer npm: 11.21.3.
 
-Development/release reference: 26.13.1.
+Development/release reference: 26.14.0.
 
 <!-- node-support:end -->
+
+### Operating systems for the WASM core
+
+Version 4.0.0 supports Windows x64 and Linux x64 with glibc 2.39 or later.
+The same package supplies the local Snapper module on both hosts.
+The 3.0.4 Windows executable imported `VCRUNTIME140.dll` and Windows Universal CRT API sets.
+The native Linux producer checked the executable's glibc symbol requirements against the 2.39 floor.
+Those executable dependencies belong to the archived companions.
+[Native build inputs](../assets/native-build.json) · [Native build verification](native-builds.md)
+
+Node supplies the WebAssembly runtime and has its own operating-system requirements.
+Both the minimum and reference Node releases list x64 Windows 10 or Server 2016 and later, and x64 GNU/Linux with kernel 4.18 and glibc 2.28 or later, in their Tier 1 platform tables.
+Markdown Quality qualification uses its own supported hosts and pinned Node matrix.
+[Node 22.13.0 platforms](https://github.com/nodejs/node/blob/v22.13.0/BUILDING.md#supported-platforms) · [Node 26.14.0 platforms](https://github.com/nodejs/node/blob/v26.14.0/BUILDING.md#supported-platforms)
 
 ### Contributor and consumer npm
 

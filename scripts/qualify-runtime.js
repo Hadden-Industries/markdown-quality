@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 /** Exercise exact output, preservation and failure contracts with the selected Node. */
-export function qualifyRuntime(cli, consumer, environment) {
+export function qualifyRuntime(cli, consumer, environment, engine) {
   const root = mkdtempSync(join(consumer, "runtime-corpus-"));
   const formatted = [];
   const failures = [];
@@ -40,6 +40,7 @@ export function qualifyRuntime(cli, consumer, environment) {
     assert.equal(result.status, status, result.stdout + result.stderr);
     const report = JSON.parse(result.stdout);
     assert.equal(report.exitCode, status);
+    if (engine) assert.deepEqual(report.engine, engine);
     return report;
   }
   try {
@@ -69,6 +70,11 @@ assert.equal(Buffer.from(result.document.contentBase64,'base64').toString(),'Alp
 assert.deepEqual(result.writtenPaths,[]);
 assert.equal(result.operationStatus,'completed');
 assert.equal(result.qualityBasis,'candidate');
+const engine = ${JSON.stringify(engine ?? null)};
+if (engine) {
+  assert.deepEqual(result.engine, engine);
+  console.log(JSON.stringify(result.engine));
+}
 `,
     );
     const publicExecution = spawnSync(
@@ -81,6 +87,10 @@ assert.equal(result.qualityBasis,'candidate');
       0,
       publicExecution.stdout + publicExecution.stderr,
     );
+    const observedEngine = engine
+      ? JSON.parse(publicExecution.stdout)
+      : undefined;
+    if (engine) assert.deepEqual(observedEngine, engine);
     // Authored expected bytes are independent of the formatter's returned output.
     const cases = [
       {
@@ -178,8 +188,7 @@ assert.equal(result.qualityBasis,'candidate');
       );
       failures.push(fixture.name);
     }
-    // A multi-document selection exercises private native batch staging. Single
-    // document probes cannot detect Windows fstat/lstat identity regressions.
+    // A multi-document selection exercises cross-document worker coordination.
     const grouped = [
       {
         name: "group-one.md",
@@ -211,6 +220,7 @@ assert.equal(result.qualityBasis,'candidate');
     assert.deepEqual(run("format", names, 0).writtenPaths, []);
     return {
       node: process.version,
+      ...(engine ? { engine: observedEngine } : {}),
       formatted,
       failures,
       groupedDocuments: grouped.map((fixture) => ({

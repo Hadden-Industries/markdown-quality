@@ -1,6 +1,6 @@
 # Consumer guide
 
-This guide covers version {{release.version}}, with configuration schema 3, preset `authored-gfm@2` and result schema 5.
+This guide covers version {{release.version}}, with configuration schema 4, preset `authored-gfm@2` and result schema 6.
 For an existing installation, [upgrade from {{release.previousVersion}}](migration-guide.md#{{release.migrationAnchor}}).
 Published 1.x archives are immutable and keep their previous behavior; the [migration guide](migration-guide.md) maps old names to these contracts.
 
@@ -9,7 +9,8 @@ To resolve findings, see [local links and fragments](#links-fragments-path-case-
 
 ## Runtime support
 
-The CLI and SDK require Node.js, filesystem access and the [supported platform-native executables](support-and-release.md).
+The CLI and SDK require Node.js and filesystem access on a [supported platform](support-and-release.md).
+The core includes the formatter module and loads its verified bytes from the local installation.
 Use the package in local development, builds and CI, including as a development dependency of a frontend project.
 Follow the [{{release.version}} consumer runtime policy]({{release.sourceUrl}}/docs/node-runtime-compatibility.md#consumer-bounds) for your project.
 The contributor npm floor applies to development in the Markdown Quality repository.
@@ -78,7 +79,8 @@ A missing link requires a content edit; `ANCHOR_CHANGE_REQUIRES_UPDATE_LINKS` re
 Repairs do not infer meaning, labels or alternative text.
 
 Both physical repair commands require exactly one of `--write` or `--dry-run`, even for an empty selection.
-Both previews report result-5 candidate hashes, byte counts and change decisions without changing sources; successful previews are not formatting-check verdicts.
+Both previews leave the source files untouched and report input and proposed-output hashes, byte counts and whether each file would change.
+Run a check for the policy verdict.
 
 Selected, empty and supplied-buffer checks establish only their actual scope, with dependency reads listed separately.
 For filesystem input, an explicit `--files-json '[]'` or a trailing `--` selects no files in `check`, `format`, `normalize` and `inspect`; neither spelling falls back to discovery.
@@ -90,7 +92,7 @@ Delivery failure is exit 2: discard partial stdout, and inspect confirmed physic
 ## Sparse configuration
 
 Every key is optional, and `{}` is equivalent to no file.
-When present, `schemaVersion` must be `3` and `preset` must be `authored-gfm@2`; older markers fail with migration guidance.
+When present, `schemaVersion` must be `4` and `preset` must be `authored-gfm@2`; older markers fail with migration guidance.
 
 | Key                       | Default                                              | Merge rule                                                         |
 | ------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------ |
@@ -115,7 +117,7 @@ Keep a narrow authored scope with one rule exemption and front matter disabled:
 
 ```json
 {
-  "schemaVersion": 3,
+  "schemaVersion": 4,
   "preset": "authored-gfm@2",
   "include": ["*.md", "docs/**/*.md"],
   "exclude": ["docs/reviews/**"],
@@ -194,7 +196,15 @@ MDX is a different dialect: a named `.mdx` file or an include pattern that names
 Exclusions are tested against a path and every ancestor directory identically in full, explicit and logical requests.
 Hard operational boundaries `.git`, `node_modules`, `.venv`, `venv`, `.hi` and `.markdown-quality-trusted-inputs` can never be selected or read and are not erased by `exclude: []`.
 Directory traversal never follows symbolic links or Windows junctions, and explicit linked paths fail.
-Formatting hard-linked files is refused.
+Ordinary checks allow hard-linked documents and their Markdown dependencies by default.
+Use `check --reject-hard-linked-document-reads` to require a single link before reading document contents.
+`check --allow-hard-linked-document-reads` explicitly selects the default.
+Both flags together are invalid.
+Repair, preview and trusted qualification require single-link inputs and do not accept the permissive flag.
+
+An operator-controlled root can include deliberately mounted directories.
+The root admission and per-file freshness checks assume a cooperative filesystem.
+Use an independently controlled, stable workspace when other principals can change the tree or introduce external file aliases.
 
 `selection.omissions` records each omitted discovered path with reason `excluded`, `not-included` or `operational-boundary`, plus the matching pattern and matched path or ancestor.
 With `--reconcile-inventory git`, `selection.reconciliationDecisions` explains every tracked Markdown path, as discovery defines it, as `selected`, `excluded`, `not-included` or `operational-boundary`.
@@ -207,6 +217,7 @@ Path and fragment are percent-decoded separately exactly once; malformed encodin
 
 Contained files and directories are valid targets; root-relative `/path` links fail unless `links.rootRelative` is `"consumer-root"`.
 Each local path component must match the directory entry's exact spelling on every platform, reported as `quality/local-path-case-mismatch`; files are never renamed.
+Link checks refuse protected operational paths before inspecting the target or its directory contents.
 
 Fragments are validated against `.md` targets and targets that `include` opts in, using one anchor model:
 
@@ -303,7 +314,7 @@ If a later file fails, `qualityStatus` is `incomplete`.
 ## Execution profiles and resource controls
 
 Ordinary operations auto-discover an optional sparse `.markdown-quality-execution.json` at the root; `--execution-profile PATH` selects another file.
-Its `schemaVersion`, when present, must be `2`.
+Its `schemaVersion`, when present, must be `3`.
 Persist an unlimited default for one consumer:
 
 ```json
@@ -334,28 +345,28 @@ Inspection and results report each effective ceiling, its origin and `resourceLi
 
 Analyzer ceilings, in configuration `analyzerLimits`, the profile's `analyzerLimits` or invocation options:
 
-| Key                                  |    Default | Unit and population                                                              |
-| ------------------------------------ | ---------: | -------------------------------------------------------------------------------- |
-| `maxDocumentBytes`                   |  2,097,152 | Bytes of each selected input, read dependency and proposed output                |
-| `maxTotalDocumentBytes`              | 33,554,432 | Bytes of the unique input union, and separately of proposed outputs              |
-| `maxPathsPerSelectionStage`          |     10,000 | Paths in each explicit input, reconciliation inventory and final selection stage |
-| `maxEnumeratedEntries`               |    100,000 | Directory entries enumerated, including skipped entries                          |
-| `maxConfigurationBytes`              |    262,144 | Configuration input bytes                                                        |
-| `nativeInvocationTimeoutMs`          |     15,000 | Milliseconds per native process invocation, including grouped invocations        |
-| `maxNativeOutputBytes`               |  8,388,608 | Output bytes per native invocation                                               |
-| `maxTotalDiagnostics`                |     10,000 | Diagnostics per operation                                                        |
-| `maxDocumentDiagnostics`             |      1,000 | Diagnostics per document                                                         |
-| `maxDiagnosticJsonBytes`             |  4,194,304 | UTF-8 JSON array bytes, separately per document and per operation                |
-| `maxInventoryBytes`                  |  4,194,304 | Inventory output and candidate path bytes                                        |
-| `documentAnalysisTimeoutMs`          |     30,000 | Milliseconds per document across analysis phases                                 |
-| `maxWorkerOldGenerationMiB`          |        128 | Worker V8 old generation in MiB, not total process memory                        |
-| `workerStackMiB`                     |          4 | Worker stack in MiB                                                              |
-| `nativeStagingAccessTimeoutMs`       |      1,000 | Milliseconds to establish private Windows native scratch access                  |
-| `maxNativeStagingCommandOutputBytes` |     65,536 | Output bytes of native scratch-access setup commands                             |
-| `maxPatternsPerList`                 |        100 | Entries in `include` and in `exclude`, independently                             |
-| `maxPatternCodePoints`               |        512 | Unicode code points per glob                                                     |
-| `maxRuleOverrideCount`               |         60 | Supplied `lint` entries                                                          |
-| `maxReadDependencyDocuments`         |     10,000 | Unique additional Markdown documents read for targets or reverse references      |
+| Key                                     |    Default | Unit and population                                                              |
+| --------------------------------------- | ---------: | -------------------------------------------------------------------------------- |
+| `maxDocumentBytes`                      |  2,097,152 | Bytes of each selected input, read dependency and proposed output                |
+| `maxTotalDocumentBytes`                 | 33,554,432 | Bytes of the unique input union, and separately of proposed outputs              |
+| `maxPathsPerSelectionStage`             |     10,000 | Paths in each explicit input, reconciliation inventory and final selection stage |
+| `maxEnumeratedEntries`                  |    100,000 | Directory entries enumerated, including skipped entries                          |
+| `maxConfigurationBytes`                 |    262,144 | Configuration input bytes                                                        |
+| `sentenceFormatterTimeoutMs`            |     15,000 | Milliseconds of Snapper engine work per group, including initialization          |
+| `maxSentenceFormatterOutputBytes`       |  8,388,608 | UTF-8 bytes per Snapper engine result or compact check group                     |
+| `maxTotalDiagnostics`                   |     10,000 | Diagnostics per operation                                                        |
+| `maxDocumentDiagnostics`                |      1,000 | Diagnostics per document                                                         |
+| `maxDiagnosticJsonBytes`                |  4,194,304 | UTF-8 JSON array bytes, separately per document and per operation                |
+| `maxInventoryBytes`                     |  4,194,304 | Inventory output and candidate path bytes                                        |
+| `documentAnalysisTimeoutMs`             |     30,000 | Milliseconds per document across analysis phases                                 |
+| `maxWorkerOldGenerationMiB`             |        128 | Worker V8 old generation in MiB, not total process memory                        |
+| `workerStackMiB`                        |          4 | Worker stack in MiB                                                              |
+| `privateDirectoryAccessTimeoutMs`       |      5,000 | Milliseconds to establish Windows private-directory access                       |
+| `maxPrivateDirectoryCommandOutputBytes` |     65,536 | Output bytes of private-directory access commands                                |
+| `maxPatternsPerList`                    |        100 | Entries in `include` and in `exclude`, independently                             |
+| `maxPatternCodePoints`                  |        512 | Unicode code points per glob                                                     |
+| `maxRuleOverrideCount`                  |         60 | Supplied `lint` entries                                                          |
+| `maxReadDependencyDocuments`            |     10,000 | Unique additional Markdown documents read for targets or reverse references      |
 
 Execution ceilings, as profile keys or SDK execution options:
 
@@ -417,15 +428,23 @@ const result = await runQuality({ root: ".", mode: "check" });
 - `inspectSelection(options)` returns policy and selection with `qualityStatus: "not-checked"`.
 - `processLogicalDocument({ content, path, requestId, ...options })` processes supplied Buffer bytes at a logical path, defaulting to `format`, and never writes the checkout; excluded input is returned unchanged.
 - `executeQualityRequest(request, options)` runs one request in a fresh Node process with `signal`, `processGroup`, `resourceLimitMode` and execution ceilings; it refuses physical repairs and is not a sandbox.
+- Set `allowHardLinkedDocumentReads: false` in the options to `runQuality` or `processLogicalDocument` in check mode to require single-link reads.
+  For `executeQualityRequest`, pass the setting in the trusted second argument.
+  Omission and `true` have the same behaviour for ordinary checks.
+  The setting does not come from the project file, execution profile or logical request envelope.
 - `readExecutionProfile({ root, profile, invocation, purpose })` resolves a profile's resource policy without analysis.
-- `validateQualityResult(report, expected)` validates a result against schema 5 and returns the original report.
+- `validateQualityResult(report, expected)` validates a result against schema 6 and returns the original report.
 - `compareCheckReports({ incumbent, candidate, incumbentSchema, candidateSchema, incumbentInputs, candidateInputs })` compares complete read-only check reports and refuses repair or preview receipts.
 - `stageCandidateData` and `qualifyGitMarkdown` support trusted qualification; see the [centralized contracts guide](centralized-contracts.md) and [CI trust guide](ci-trust.md).
 
 Unknown and removed option keys fail rather than restoring defaults.
 Schemas are exported as `./configuration-schema`, `./effective-configuration-schema`, `./result-schema`, `./execution-schema` and `./comparison-schema`.
 
-## Result schema 5 essentials
+## Result schema 6 essentials
+
+`engine` identifies the module, bindings, upstream source, patch and build used by this package.
+If neither Snapper version declaration is usable, a failed operation reports `TOOL_VERSION` and `tools.snapper` is `unavailable`.
+Successful operations report the admitted Snapper version.
 
 | Field              | Meaning                                                                                                                                       |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |

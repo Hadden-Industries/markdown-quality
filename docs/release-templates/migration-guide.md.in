@@ -1,51 +1,161 @@
 # Migration guide
 
-Choose the version you are upgrading from.
-
 - [{{release.previousVersion}} to {{release.version}}](#{{release.migrationAnchor}})
-- [3.0.2 to 3.0.3](#from-302-to-303)
-- [3.0.1 to 3.0.2](#from-301-to-302)
-- [3.0.0 to 3.0.1](#from-300-to-301)
+- [Historical migrations to 3.x](#historical-migrations-to-3x)
 - [2.x to 3.0](#from-20-to-30)
 - [1.x or development schema 2 to 2.0](#from-1x-to-20)
 
-Read the intervening notes when upgrading across several versions.
-
 ## From {{release.previousVersion}} to {{release.version}}
 
-Existing CLI commands, SDK calls and configuration schema 3 work with {{release.version}}.
+Update the exact core package pin and the consumer lock together.
+Remove direct dependencies on `@hadden-industries/markdown-quality-win32-x64` and `@hadden-industries/markdown-quality-linux-x64` if your project declared them.
+The core contains the locally verified Snapper WebAssembly module and its bindings.
+
+```sh
+npm install --save-dev --save-exact --ignore-scripts --omit=optional @hadden-industries/markdown-quality@{{release.version}}
+npm exec -- markdown-quality check --root . --concurrency 4
+```
+
+Replay the resulting lock with `npm ci --offline --ignore-scripts --omit=optional` when its archives are cached.
+For an isolated installation, run npm in the tooling directory and pass the repository root to the CLI.
+[Installation examples](consumer-guide.md#installation)
+
+### Configuration and worker controls
+
+Omit the configuration schema version or set `schemaVersion` to `4`.
+The existing `authored-gfm@2` preset still applies.
+Execution profiles use schema 3.
+Rename these keys inside `analyzerLimits`.
+
+| In 3.x                               | In 4.0.0                                |
+| ------------------------------------ | --------------------------------------- |
+| `nativeInvocationTimeoutMs`          | `sentenceFormatterTimeoutMs`            |
+| `maxNativeOutputBytes`               | `maxSentenceFormatterOutputBytes`       |
+| `nativeStagingAccessTimeoutMs`       | `privateDirectoryAccessTimeoutMs`       |
+| `maxNativeStagingCommandOutputBytes` | `maxPrivateDirectoryCommandOutputBytes` |
+
+Snapper uses one engine thread per document worker.
+Remove `nativeThreads` even if its value is `null`.
+Set `--concurrency` in the CLI or `concurrency` in the SDK to analyze multiple documents in parallel.
+
+```json
+{
+  "schemaVersion": 4,
+  "preset": "authored-gfm@2",
+  "analyzerLimits": {
+    "sentenceFormatterTimeoutMs": 15000,
+    "maxSentenceFormatterOutputBytes": 8388608
+  }
+}
+```
+
+The formatter timer covers engine initialization and work in each group.
+The document analysis deadline also covers layout, lint and link processing.
+The formatter output ceiling counts UTF-8 bytes, including compact check group framing.
+Use `null` to disable an individual package limit.
+Configuration, execution-profile and invocation overrides apply in that order over the package defaults.
+The result records the origin of each resolved control.
+
+```js
+import { runQuality } from "@hadden-industries/markdown-quality";
+
+const report = await runQuality({
+  root: process.cwd(),
+  mode: "check",
+  concurrency: 4,
+  analyzerLimits: { sentenceFormatterTimeoutMs: 15000 },
+});
+process.exitCode = report.exitCode;
+```
+
+### Results and archived evidence
+
+The effective configuration uses schema 4 and operation results use schema 6.
+Results still report the Snapper version in `tools.snapper` and add the Wasm backend and artifact provenance in `engine`.
+Validate each new operation result against the installed package's schema.
+To compare an archived version 1–5 result, pass its original schema and captured inputs to `compareCheckReports`.
+The comparison output retains schema 3.
+
+### Formatting around an HTML line break
+
+The 3.0.4 CLI joined the following paragraph when formatting the file on its own.
+The logical-document SDK produced the same output.
+When the file was part of a physical batch, the 3.0.4 SDK and multi-file CLI could report it clean and leave its bytes unchanged.
+
+```markdown
+One
+<br />
+Another one.
+```
+
+Starting in 4.0.0, the CLI and SDK agree on `One <br /> Another one.` followed by a newline.
+A physical check of the three-line input reports a `layout` finding.
+A format preview shows the change, and `format --write` applies it.
+A second check passes.
+
+### Trusted Git qualification
+
+Replace the producer's native archive inputs with the single core archive, its exact SHA-256 and SHA-512 SRI, the installed lock digest and the WASM engine tuple in a trusted schema-3 profile.
+Remove `--native-archive-sha256` from the qualification CLI invocation and `nativeArchiveSha256` from the SDK's producer argument.
+The qualifier checks the actual archived and installed WASM identities before staging candidate data.
+
+Follow the [trusted profile example](centralized-contracts.md#one-trusted-execution-profile) to generate the profile from admitted source and artifact evidence.
+[Git qualification CLI and SDK](centralized-contracts.md#trusted-staging-and-observation)
+
+### Check the archive and keep a rollback copy
+
+For download sizes and Windows timings against 3.0.4, see [package size and performance](support-and-release.md#package-size-and-performance).
+Read the exact archive SHA-256, SHA-512 integrity and member inventory from the manifest for the version you install.
+
+See the [runtime policy](../assets/node-support.json) for the reference Node release, the compatibility floor and the exact LTS test pins.
+Promotion requires paired Windows x64 and hardware-backed Ubuntu 26.04 results for both dirty-file SDK workloads, plus the cold, clean, large-file and corpus gates.
+[Release approval and promotion](support-and-release.md#release-approval-and-promotion)
+
+Before a pilot, save the previous consumer manifest, lock, profiles, workflow pins, document bytes and unrelated-file sentinels.
+To return to 3.0.4, restore those preimages and run `npm ci --offline --ignore-scripts` with its original archives in the npm cache.
+Its lock selects the matching native companion for the host.
+Run the original check and compare the restored bytes and report to the pre-pilot records.
+
+## Historical migrations to 3.x
+
+These mappings describe earlier package and schema versions.
+Apply the 4.x migration after upgrading through them.
+
+### From 3.0.3 to 3.0.4
+
+Existing CLI commands, SDK calls and configuration schema 3 work with 3.0.4.
 Update the exact package pin and lockfile from the npm project root.
 
 ```sh
-npm install --save-dev --save-exact @hadden-industries/markdown-quality@{{release.version}}
+npm install --save-dev --save-exact @hadden-industries/markdown-quality@3.0.4
 npm exec -- markdown-quality check --root .
 ```
 
 If the package is installed under `tooling/markdown`, update it there and pass the actual repository path to `--root` when checking.
 [Root and isolated installation](consumer-guide.md#installation)
 
-### Review file selection
+#### Review file selection
 
 The patched Picomatch matcher handles bracket negation according to POSIX glob syntax and can treat complex repeated extglobs as literal text.
 Compare the selected files after updating if your include or exclude rules use those patterns.
 [File selection patterns](consumer-guide.md#selection-boundaries-and-omissions)
 
-### Read the audit notice
+#### Read the audit notice
 
 The project lockfile records ESLint and ESLint Markdown after installation.
-The resulting audit can report {{release.katexAdvisory}} for KaTeX.
+The resulting audit can report GHSA-238p-pmpm-9mq7 for KaTeX.
 The advisory notice explains where Markdown Quality's parsing and formatting stop.
 [Read the KaTeX audit notice](katex-advisory.md)
 
-[Read the {{release.version}} release notes](support-and-release.md#{{release.versionAnchor}}) · [Review the release runbook]({{release.sourceUrl}}/docs/release-operations.md#manual-workflow-sequence)
+[Read the 3.0.4 release notes](support-and-release.md#version-304) · [Review the release runbook](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/release-operations.md#manual-workflow-sequence)
 
-## From 3.0.2 to 3.0.3
+### From 3.0.2 to 3.0.3
 
 Version 3.0.3 updated the producer toolchain and bundled ESLint and ESLint Markdown.
 It added release preparation from eligible CI archives and retained evidence through approval and recovery.
 [Read the 3.0.3 migration guide](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.3/docs/migration-guide.md#from-302-to-303)
 
-## From 3.0.1 to 3.0.2
+### From 3.0.1 to 3.0.2
 
 Version 3.0.2 is a compatible patch release.
 Use the [installation example](consumer-guide.md#installation) to upgrade.
@@ -57,7 +167,7 @@ That source enforces `fast-xml-parser >=5.12.0`; its lock resolves 5.12.0.
 The 3.0.2 source lock selects JSON Quality 1.0.1 for repository development checks.
 Release maintainers should use the [3.0.2 release runbook](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.2/docs/release-operations.md) for coordinated family staging, qualification, archival and promotion.
 
-## From 3.0.0 to 3.0.1
+### From 3.0.0 to 3.0.1
 
 Version 3.0.1 introduced the compatible repairs below.
 No CLI, SDK, configuration, preset or contract-version migration is required from 3.0.0.
@@ -66,11 +176,11 @@ The result schema remains version 5, with its logical identifier corrected to th
 Fragment resolution, NFC planning, change reporting and path spelling avoid repeated work while retaining their existing findings and preservation rules.
 
 The 3.0.1 source adopted JSON Quality 1.0.0 with configuration schema 4, event schema 5 and cohort 6.
-The [current JSON development guide]({{release.sourceUrl}}/docs/json-quality.md) describes the repository checks.
+The [current JSON development guide](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/json-quality.md) describes the repository checks.
 
-## From 2.0 to 3.0
+### From 2.0 to 3.0
 
-The 3.0 CLI and SDK contracts introduced the following major-version changes, retained by {{release.version}}.
+The 3.0 CLI and SDK contracts introduced the following major-version changes, retained by 3.0.4.
 Configuration schema 3, `authored-gfm@2`, execution schema 2, comparison schema 3 and Snapper 0.11.9 are retained.
 
 - Import the SDK from Node.js code only; the package root now explicitly rejects browser and unmatched resolver environments.
@@ -101,7 +211,7 @@ Do not redirect transformed output over its input file; use a separate destinati
 Consumers using open-ended dependency ranges such as `>=2.0.0` must migrate commands before refreshing locks to 3.0.0.
 No other repository's dependency range is changed by this implementation.
 
-## From 1.x to 2.0
+### From 1.x to 2.0
 
 The following tables describe **the 2.0 destination** for published 1.x releases and unreleased configuration schema 2.
 Version 2.0 uses configuration schema 3, preset `authored-gfm@2` and result schema 4.
@@ -110,13 +220,13 @@ Old names in the tables below come from 1.0.3 or from that unreleased developmen
 The new names are not aliases: removed keys, flags, markers and options fail with guidance instead of being ignored.
 The [consumer guide](consumer-guide.md) describes the current contracts in full.
 
-## What published 1.0.3 keeps
+### What published 1.0.3 keeps
 
 Published 1.0.3 archives are immutable and keep their behavior: configuration schema 1 with `ignoreFiles`, preset `authored-gfm@1`, result schema 1, the `check`, `format` and `inspect` commands, and the `runQuality` and `createResult` exports.
 Pinning `1.0.3` continues to select that behavior.
 Archived release records, reports and their schema identities are not rewritten.
 
-## Schema family
+### Schema family
 
 | Contract                | Before 2.0                     | In 2.0                                       |
 | ----------------------- | ------------------------------ | -------------------------------------------- |
@@ -129,7 +239,7 @@ Archived release records, reports and their schema identities are not rewritten.
 | Observer window/receipt | 1                              | 2                                            |
 | Evidence artifact index | 1                              | 2                                            |
 
-## Configuration
+### Configuration
 
 | Old                                                | Current                                                        |
 | -------------------------------------------------- | -------------------------------------------------------------- |
@@ -172,7 +282,7 @@ Analyzer limit leaves keep their defaults, populations and `null` meaning:
 
 `maxReadDependencyDocuments` is new: it bounds the cross-document targets read as dependencies, which also count once toward the shared byte totals.
 
-## Simplifying a configuration without broadening scope
+### Simplifying a configuration without broadening scope
 
 Compare effective configurations with `inspect --json` before and after each edit; `effectiveConfigurationSha256` must stay equal unless a change is intended.
 Remove markers and values only where they equal the new defaults.
@@ -209,7 +319,7 @@ simplifies to:
 }
 ```
 
-## CLI
+### CLI
 
 | Old                                          | Current                                                                                |
 | -------------------------------------------- | -------------------------------------------------------------------------------------- |
@@ -224,7 +334,7 @@ Published 1.0.3 offers only `check`, `format` and `inspect` with `--root`, `--co
 Relative to 1.0.3, the `normalize` and `inspect-profile` commands are new, as are `--reconcile-inventory`, `--concurrency`, `--strict`, `--no-analyzer-limits`, `--diagnostic-display-level`, `--execution-profile`, `--resource-limit-mode`, `--max-profile-bytes`, `--stdin-request`, `--dry-run` and `--update-links`.
 The development-source `document`, qualifier `profile` and qualifier `candidate` commands remain removed.
 
-## SDK exports and options
+### SDK exports and options
 
 | Old                        | Current                   |
 | -------------------------- | ------------------------- |
@@ -246,7 +356,7 @@ Published 1.0.3 exports only `runQuality` and `createResult`.
 `runQuality` keeps its name; `inspectSelection`, `readExecutionProfile` and `validateQualityResult` keep their development-source names, and the other exports in the [library API](consumer-guide.md#library-api) are new relative to 1.0.3.
 Relative to the development source, the new operation options are `executionProfile`, `executionLimits`, `resourceLimitMode`, `dryRun` and `updateLinks`.
 
-## Execution profile keys
+### Execution profile keys
 
 | Old (schema 1)   | Current (schema 2)           |
 | ---------------- | ---------------------------- |
@@ -264,7 +374,7 @@ Relative to the development source, the new operation options are `executionProf
 Profiles are now sparse; ordinary operations need no runtime, toolchain or sample declarations.
 `resourceLimitMode` and the execution ceilings in the consumer guide are new keys.
 
-## Result fields
+### Result fields
 
 | Old                        | Current                                                                                                                                       |
 | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -283,7 +393,7 @@ New fields include `dryRun`, `updateLinks`, `runtime`, `root`, `resourcePolicy`,
 Scripts that read `outcome` or treat any exit `0` as clean must instead require a complete `check` result with `operationStatus: "completed"` and the expected `qualityStatus`.
 A successful format, normalize or preview result is never check evidence, even when it exits `0`.
 
-## Report comparison
+### Report comparison
 
 | Old (schema 2)                       | Current (schema 3)                 |
 | ------------------------------------ | ---------------------------------- |
@@ -293,10 +403,10 @@ A successful format, normalize or preview result is never check evidence, even w
 | `scripts/compare-quality-reports.js` | `scripts/compare-check-reports.js` |
 
 Version 2.0 read check reports with result schemas 1 through 4.
-Version {{release.version}} also reads result schema 5 and continues to refuse repair or preview receipts.
+Version 3.0.4 also reads result schema 5 and continues to refuse repair or preview receipts.
 `formattingDriftPaths` lists paths with formatter-layout diagnostics; it does not predict that formatting will succeed.
 
-## Qualification identities, workflow inputs and environment
+### Qualification identities, workflow inputs and environment
 
 | Old                                                                          | Current                                                                                             |
 | ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
@@ -312,7 +422,7 @@ Version {{release.version}} also reads result schema 5 and continues to refuse r
 
 Commit-ID validation and retention periods are unchanged.
 
-## Observer fields
+### Observer fields
 
 | Old                        | Current                      |
 | -------------------------- | ---------------------------- |
@@ -323,7 +433,7 @@ Commit-ID validation and retention periods are unchanged.
 
 `maxObservedCheckDurationMs` is the maximum over all samples, not a P95 value; the calculation is unchanged.
 
-## npm scripts in this repository
+### npm scripts in this repository
 
 | Old                 | Current                         |
 | ------------------- | ------------------------------- |
@@ -332,13 +442,13 @@ Commit-ID validation and retention periods are unchanged.
 | `inspect:json`      | Removed; use `check:json`       |
 | `format:json:check` | Removed; use `check:json`       |
 
-## Adopting the stricter defaults
+### Adopting the stricter defaults
 
 Capture package, lock, configuration and workflow identities and exact document preimages before upgrading.
 Then run each step and review its result before the next:
 
 ```sh
-npm install --save-dev --save-exact @hadden-industries/markdown-quality@{{release.version}}
+npm install --save-dev --save-exact @hadden-industries/markdown-quality@3.0.4
 npm exec -- markdown-quality inspect --root . --json
 npm exec -- markdown-quality check --root .
 npm exec -- markdown-quality normalize --root . --dry-run
@@ -347,7 +457,7 @@ npm exec -- markdown-quality format --write --root .
 npm exec -- markdown-quality check --root .
 ```
 
-The install pins {{release.version}} in the manifest and lock regardless of the current npm distribution tags.
+The install pins 3.0.4 in the manifest and lock regardless of the current npm distribution tags.
 `inspect` confirms the root, selection, omissions and effective policy.
 
 The first `check` reports the new default errors: non-NFC prose, generic link text, duplicate sibling headings, bare URLs, unresolved fragments, path case, image alternatives and disallowed HTML.

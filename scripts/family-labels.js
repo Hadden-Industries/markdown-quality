@@ -2,8 +2,8 @@
 /** Native-first npm label effects with approved preimages and no inferred attribution. */
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
-import { npmCommand } from "./commands.js";
-import { releasePackages } from "./release-identity.js";
+import { producerNpmCommand } from "./commands.js";
+import { operationPackages } from "./release-operation.js";
 import { transientProviderRead } from "./release-readback.js";
 import { retryDelay } from "./github-evidence.js";
 import { pilotTagDeleteEndpoint } from "./release-effects.js";
@@ -54,7 +54,7 @@ export function npmRequestDiagnostic(error, expectedDelete) {
 export async function executeFamilyLabels({
   operation,
   readLabels,
-  command = npmCommand,
+  command = producerNpmCommand,
   record = () => {},
   write = (_effect, request) => request(),
   settled = {},
@@ -63,6 +63,7 @@ export async function executeFamilyLabels({
   random = Math.random,
   deadline: selectedDeadline,
 }) {
+  const packages = operationPackages(operation);
   const deadline = selectedDeadline ?? now() + 300000,
     required = new Set(
       Object.keys(settled).filter(
@@ -84,11 +85,8 @@ export async function executeFamilyLabels({
         if (!response) throw error;
       }
       if (labels) {
-        assert.deepEqual(
-          Object.keys(labels).sort(),
-          [...releasePackages].sort(),
-        );
-        for (const name of releasePackages) {
+        assert.deepEqual(Object.keys(labels).sort(), [...packages].sort());
+        for (const name of packages) {
           assert.ok(
             [operation.priors[name], operation.targets[name]].includes(
               labels[name],
@@ -124,7 +122,7 @@ export async function executeFamilyLabels({
     }
   };
   await observe();
-  for (const name of releasePackages) {
+  for (const name of packages) {
     const labels = await observe();
     if (!operation.scope.npm.includes(name)) continue;
     const target = operation.targets[name];

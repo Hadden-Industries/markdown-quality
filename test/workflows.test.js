@@ -5,11 +5,50 @@ import { readFileSync, readdirSync } from "node:fs";
 import { parse } from "yaml";
 import { candidateJobNames } from "../scripts/node-matrix.js";
 import { windowsRunner } from "../scripts/runner-policy.js";
-import { testFiles } from "../scripts/verification-suites.js";
+import {
+  qualificationTestPartitions,
+  testFiles,
+} from "../scripts/verification-suites.js";
 import { nodeMatrixFixture } from "./node-matrix-fixture.js";
 const text = (path) =>
   readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const workflow = (name) => parse(text(`.github/workflows/${name}.yml`));
+
+test("release transfers bind the producing job outputs across partial reruns", () => {
+  const registry = workflow("release-registry").jobs;
+  const inputs = registry.admit.steps.find((step) => step.id === "inputs");
+  assert.ok(inputs.uses.startsWith("actions/upload-artifact@"));
+  assert.equal(
+    registry.admit.outputs["artifact-id"],
+    "${{ steps.inputs.outputs.artifact-id }}",
+  );
+  for (const job of [registry.registry, registry.security]) {
+    const transfer = job.steps.find(
+      (step) =>
+        step.with?.path === "frozen-release" &&
+        step.uses?.startsWith("actions/download-artifact@"),
+    );
+    assert.equal(
+      transfer.with["artifact-ids"],
+      "${{ needs.admit.outputs.artifact-id }}",
+    );
+    assert.equal(transfer.with["digest-mismatch"], "error");
+  }
+  const readback = registry.registry.steps.find(({ run }) =>
+    run?.startsWith("node scripts/verify-public-tuple.js"),
+  );
+  for (const [name, expression] of Object.entries({
+    REGISTRY_OS: "${{ matrix.os }}",
+    REGISTRY_CHECK_RUN_ID: "${{ job.check_run_id }}",
+  }))
+    assert.equal(readback.env[name], expression);
+  const promotion = workflow("promote-release").jobs;
+  for (const role of ["admit", "npm", "github"])
+    assert.equal(
+      promotion[role].outputs["producer-attempt"],
+      "${{ github.run_attempt }}",
+    );
+});
 
 test("native Python provisioning preserves the minimum selector and isolated hosted environment", () => {
   const action = parse(text(".github/actions/setup-python/action.yml"));
@@ -26,19 +65,42 @@ test("native Python provisioning preserves the minimum selector and isolated hos
   assert.match(environment.run, /\$RUNNER_TEMP\/python\/bin/u);
 });
 
+test("protected dispatches need no historical checkpoint default or previous qualification export", () => {
+  for (const name of [
+    "publish",
+    "release-registry",
+    "github-release",
+    "promote-release",
+    "release-history",
+  ]) {
+    const input =
+      workflow(name).on.workflow_dispatch.inputs["history-checkpoints"];
+    assert.equal(input.required, false);
+    assert.ok(!Object.hasOwn(input, "default"));
+  }
+  const history = workflow("release-history");
+  assert.ok(
+    !Object.hasOwn(
+      history.on.workflow_dispatch.inputs,
+      "retained-qualifications",
+    ),
+  );
+  assert.ok(!Object.hasOwn(history.env, "RETAINED_QUALIFICATIONS"));
+});
+
 test("read-only release preparation cannot depend on draft visibility", () => {
   const publish = workflow("publish");
   const tag = publish.jobs.admit.steps.find((step) =>
     step.run?.startsWith("node scripts/verify-release-tag.js"),
   );
   assert.ok(
-    tag.run.endsWith("--tag-only"),
-    "Read-only admission must not fetch draft decisions",
+    tag.run.endsWith("--owner-decision"),
+    "Read-only admission must authenticate the current owner review",
   );
-  assert.equal(publish.jobs.decision.permissions.contents, "read");
-  assert.equal(publish.jobs.decision.environment, undefined);
-  assert.equal(publish.jobs.decision.permissions["id-token"], undefined);
-  assert.ok(publish.jobs.stage.needs.includes("decision"));
+  assert.equal(publish.jobs.admit.permissions.contents, "read");
+  assert.equal(publish.jobs.admit.environment, undefined);
+  assert.equal(publish.jobs.admit.permissions["id-token"], undefined);
+  assert.equal(publish.jobs.stage.needs, "admit");
   assert.equal(
     publish.on.workflow_dispatch.inputs["review-json"].required,
     true,
@@ -48,14 +110,14 @@ test("read-only release preparation cannot depend on draft visibility", () => {
     archive.jobs.complete.if,
     "${{ !cancelled() && needs.prepare.result == 'success' }}",
   );
-  assert.equal(archive.jobs.decisions.permissions.contents, "read");
-  assert.equal(archive.jobs.decisions.environment, undefined);
-  assert.equal(archive.jobs["legacy-decisions"].permissions.contents, "write");
-  assert.equal(archive.jobs["legacy-decisions"].environment, "github-release");
-  assert.deepEqual(archive.jobs.prepare.needs, [
-    "decisions",
-    "legacy-decisions",
-  ]);
+  assert.equal(archive.jobs.prepare.permissions.contents, "read");
+  assert.equal(archive.jobs.prepare.environment, undefined);
+  assert.equal(
+    archive.on.workflow_dispatch.inputs["acceptance-json"].required,
+    true,
+  );
+  assert.equal(archive.on.workflow_dispatch.inputs["review-json"], undefined);
+  assert.equal(archive.jobs["legacy-decisions"], undefined);
 });
 
 test("release credentials stay separated from qualification and each other", () => {
@@ -80,7 +142,6 @@ test("release credentials stay separated from qualification and each other", () 
   assert.deepEqual(oidc.sort(), ["promote-release.npm", "publish.stage"]);
   assert.deepEqual(writes.sort(), [
     "github-release.archive",
-    "github-release.legacy-decisions",
     "promote-release.github",
   ]);
   assert.equal(workflow("publish").jobs.stage.environment, "npm-publication");
@@ -95,7 +156,9 @@ test("one producer owns packing and both ordinary and release qualification use 
   assert.deepEqual(Object.keys(q.on), ["workflow_call"]);
   assert.equal(q.jobs.producer.name, "Reference producer");
   assert.ok(
-    q.jobs.producer.steps.some((s) => s.run === "npm run check:qualification"),
+    q.jobs.producer.steps.some(
+      (s) => s.run === "node scripts/verify.js --ci-producer-qualification",
+    ),
   );
   assert.equal(
     q.jobs.qualification.strategy.matrix,
@@ -132,7 +195,7 @@ test("one producer owns packing and both ordinary and release qualification use 
   assert.match(consumer.run, /--performance-corpora performance-corpora/u);
   assert.equal(
     consumer.env.PERFORMANCE_ENABLED,
-    "${{ matrix.node == needs.producer.outputs.reference }}",
+    "${{ needs.producer.outputs.reuse-performance != 'true' && matrix.node == needs.producer.outputs.reference }}",
   );
   assert.equal(q.jobs.complete.if, "always()");
   assert.deepEqual(q.jobs.complete.needs, ["producer", "qualification"]);
@@ -148,7 +211,20 @@ test("one producer owns packing and both ordinary and release qualification use 
     release.jobs.fresh.uses,
     "./.github/workflows/release-fresh-qualification.yml",
   );
-  assert.equal(release.jobs.fresh.if, "needs.resolve.outputs.reused != 'true'");
+  assert.deepEqual(release.jobs.fresh.needs, ["resolve", "wasm-verifiers"]);
+  assert.match(release.jobs.fresh.if, /needs\.resolve\.result == 'success'/u);
+  assert.match(
+    release.jobs.fresh.if,
+    /needs\.resolve\.outputs\.reused != 'true'/u,
+  );
+  assert.match(
+    release.jobs.fresh.if,
+    /needs\.wasm-verifiers\.result == 'success'/u,
+  );
+  assert.equal(
+    release.jobs["wasm-verifiers"].uses,
+    "./.github/workflows/wasm-distribution-verifiers.yml",
+  );
   assert.ok(!Object.hasOwn(release.jobs, "candidate"));
   for (const key of ["security", "distribution"])
     assert.ok(
@@ -161,7 +237,18 @@ test("one producer owns packing and both ordinary and release qualification use 
 });
 
 test("both platform corpus checkouts retain the frozen complete data sources", () => {
-  const steps = workflow("qualification").jobs.qualification.steps;
+  const { producer, qualification } = workflow("qualification").jobs;
+  assert.equal(
+    producer.outputs["reuse-performance"],
+    "${{ steps.performance-policy.outputs.reuse }}",
+  );
+  assert.equal(
+    producer.steps.find(({ id }) => id === "performance-policy").run,
+    "node scripts/performance-reuse.js dist/json-qualification-v4",
+  );
+  const steps = qualification.steps;
+  const whenMeasured =
+    "needs.producer.outputs.reuse-performance != 'true' && matrix.node == needs.producer.outputs.reference";
   const corpora = steps.filter((s) =>
     s.with?.path?.startsWith("performance-corpora/"),
   );
@@ -173,9 +260,13 @@ test("both platform corpus checkouts retain the frozen complete data sources", (
     ],
   );
   for (const s of corpora) {
-    assert.equal(s.if, "matrix.node == needs.producer.outputs.reference");
+    assert.equal(s.if, whenMeasured);
     assert.equal(s.with["persist-credentials"], false);
   }
+  assert.equal(
+    steps.find(({ id }) => id === "performance-upload").if,
+    `always() && ${whenMeasured}`,
+  );
 });
 
 test("main observation never invokes a product suite or silently requests full qualification", () => {
@@ -234,7 +325,7 @@ test("runtime inventory retains source behavior and unknown tests while avoiding
   const runtime = testFiles(true);
   for (const path of [
     "test/contracts.test.js",
-    "test/native-staging.test.js",
+    "test/private-directory.test.js",
     "test/resource-limits.test.js",
     "test/qualification.test.js",
   ])
@@ -243,6 +334,7 @@ test("runtime inventory retains source behavior and unknown tests while avoiding
     "test/node-support.test.js",
     "test/packed-qualification.test.js",
     "test/python-runtime.test.js",
+    "test/rehearse-markdown-consumer.test.js",
   ]) {
     assert.ok(!runtime.includes(path), path);
     assert.ok(testFiles().includes(path), path);
@@ -254,6 +346,69 @@ test("runtime inventory retains source behavior and unknown tests while avoiding
       verify.indexOf("scripts/qualify-json-packages.mjs"),
   );
   assert.ok(verify.includes("scripts/check-architecture.js"));
+});
+
+test("core-only CI partitions the complete JavaScript inventory without dropping installed or newly authored tests", () => {
+  const full = testFiles();
+  const { producer, runtime, installed } = qualificationTestPartitions();
+  assert.deepEqual(
+    [...producer, ...runtime, ...installed].sort(),
+    [...full].sort(),
+  );
+  assert.equal(
+    new Set([...producer, ...runtime, ...installed]).size,
+    full.length,
+  );
+  assert.deepEqual(runtime, testFiles(true));
+  assert.ok(producer.includes("test/rehearse-markdown-consumer.test.js"));
+  const impactPolicy = JSON.parse(text(".test-impact.json"));
+  assert.ok(
+    impactPolicy.fullFiles.includes("test/rehearse-markdown-consumer.py"),
+  );
+  assert.deepEqual([...installed].sort(), [
+    "test/packaging.test.js",
+    "test/packed-qualification.test.js",
+  ]);
+  const added = "test/new-unclassified-coverage.test.js";
+  assert.deepEqual(qualificationTestPartitions([...full, added]).runtime, [
+    ...runtime,
+    added,
+  ]);
+  const producerSteps = workflow("qualification").jobs.producer.steps;
+  const wasm = producerSteps.find(
+    ({ run }) => run === "node scripts/verify.js --ci-producer-qualification",
+  );
+  assert.ok(!Object.hasOwn(wasm, "if"));
+  assert.ok(
+    wasm.env.MARKDOWN_QUALITY_FROZEN_ARCHIVES &&
+      wasm.env.MARKDOWN_QUALITY_FROZEN_CONSUMER &&
+      wasm.env.MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY,
+  );
+  assert.ok(
+    producerSteps.some(
+      ({ run }) => run === "node scripts/qualify-json-packages.mjs",
+    ),
+  );
+});
+
+test("the Windows verifier job leaves time for setup and upload beyond its bounded children", () => {
+  const job = workflow("wasm-distribution-verifiers").jobs.verifiers;
+  assert.equal(job["runs-on"], windowsRunner());
+  assert.equal(job["timeout-minutes"], 120);
+  const upload = job.steps.find((step) => step.id === "upload");
+  assert.equal(upload["timeout-minutes"], 5);
+  const source = text("scripts/prepare-linux-wasm-verifiers.py");
+  const childLimits = [
+    ...source.matchAll(/subprocess\.run\([\s\S]*?timeout=(\d+)\)/gu),
+  ].map((match) => Number(match[1]));
+  assert.deepEqual(childLimits, [2400, 900, 1200]);
+  assert.match(source, /urlopen\(request, timeout=90\)/u);
+  assert.ok(
+    job["timeout-minutes"] -
+      upload["timeout-minutes"] -
+      childLimits.reduce((total, seconds) => total + seconds, 0) / 60 >=
+      40,
+  );
 });
 
 test("manual diagnostics and fixture qualification cannot masquerade as full CI", () => {
@@ -353,21 +508,86 @@ test("clean release runners install their interpreters and default observations 
   });
 });
 
-test("release downloads have artifact-read permission and both graphs retain Windows text output", () => {
+test("native upload admission has check read access at every caller boundary", () => {
+  for (const [file, command, expectedJobs] of [
+    ["release-registry", "node scripts/release-continuation.js ", ["admit"]],
+    [
+      "publish",
+      "node scripts/download-release-archive.js ",
+      ["admit", "stage"],
+    ],
+    ["release-qualification", "node scripts/release-reuse.js ", ["resolve"]],
+    ["ci", "node scripts/ci-command.js record", ["acceptance"]],
+    ["main-qualification", "node scripts/ci-command.js observe", ["observe"]],
+  ]) {
+    const source = workflow(file);
+    const jobs = Object.entries(source.jobs).filter(([, job]) =>
+      job.steps?.some(({ run }) => run?.startsWith(command)),
+    );
+    assert.deepEqual(
+      jobs.map(([name]) => name).sort(),
+      [...expectedJobs].sort(),
+    );
+    for (const [, job] of jobs) {
+      const permissions = job.permissions ?? source.permissions;
+      assert.equal(permissions.checks, "read");
+      assert.equal(permissions.actions, "read");
+      assert.ok(
+        job.steps.some(
+          ({ run, env }) =>
+            run?.startsWith(command) && env?.GH_TOKEN === "${{ github.token }}",
+        ),
+      );
+    }
+  }
+  const reusable = workflow("main-qualification").jobs.full;
+  assert.equal(reusable.uses, "./.github/workflows/ci.yml");
+  assert.equal(reusable.permissions.checks, "read");
+});
+
+test("both publication jobs download the same resolved candidate attempt", () => {
+  const { admit, stage } = workflow("publish").jobs;
+  const acquire = (job) =>
+    job.steps.find(({ run }) =>
+      run?.startsWith("node scripts/download-release-archive.js "),
+    );
+  const candidateAttempt = "${{ steps.candidate.outputs.candidate-attempt }}";
+  assert.equal(admit.outputs["candidate-attempt"], candidateAttempt);
+  assert.equal(acquire(admit).env.CANDIDATE_ATTEMPT, candidateAttempt);
+  assert.equal(
+    acquire(stage).env.CANDIDATE_ATTEMPT,
+    "${{ needs.admit.outputs.candidate-attempt }}",
+  );
+  for (const job of [admit, stage])
+    assert.match(acquire(job).run, /"\$CANDIDATE_ATTEMPT"$/u);
+});
+
+test("current qualification graphs have artifact-read access and exclude historical native builds", () => {
   const release = workflow("release-qualification");
   for (const name of ["security", "distribution"])
     assert.equal(
       (release.jobs[name].permissions ?? release.permissions).actions,
       "read",
     );
-  assert.equal(
-    workflow("release-fresh-qualification").jobs.native.uses,
-    "./.github/workflows/native-qualification.yml",
-  );
-  assert.equal(
-    workflow("ci").jobs.native.uses,
-    "./.github/workflows/native-qualification.yml",
-  );
+
+  for (const name of [
+    "ci",
+    "qualification",
+    "release-qualification",
+    "release-fresh-qualification",
+    "installed-qualification",
+  ]) {
+    const jobs = workflow(name).jobs;
+    assert.ok(!Object.hasOwn(jobs, "native"));
+    for (const job of Object.values(jobs)) {
+      assert.notEqual(job.uses, "./.github/workflows/native-qualification.yml");
+      assert.ok(
+        !job.steps?.some(({ run }) =>
+          run?.includes("scripts/acquire-native.py"),
+        ),
+      );
+    }
+  }
   const native = workflow("native-qualification").jobs.validate;
   assert.ok(
     native.strategy.matrix.include.some((lane) => lane.os === windowsRunner()),
@@ -385,6 +605,8 @@ test("release downloads have artifact-read permission and both graphs retain Win
       1,
       "Every native exit must reach the Actions step boundary",
     );
+  const windowsObservation = workflow("windows-observation");
+  assert.equal(windowsObservation.permissions.actions, "read");
   const observation = workflow("windows-observation").jobs.observe;
   assert.equal(observation["runs-on"], windowsRunner());
   assert.ok(
@@ -393,4 +615,84 @@ test("release downloads have artifact-read permission and both graphs retain Win
     ),
   );
   assert.ok(!observation.steps.some((step) => step.with?.["node-version"]));
+});
+
+test("core-only qualification repeats the Windows-specific rehearsal witness only on the Windows reference lane", () => {
+  const { producer, qualification } = workflow("qualification").jobs;
+  const selector =
+    "ConsumerRehearsalTest.test_timeout_keeps_partial_streams_and_terminates_nested_command";
+  const steps = qualification.steps.filter((step) =>
+    step.run?.includes(selector),
+  );
+  assert.equal(steps.length, 1);
+  assert.equal(
+    steps[0].run,
+    `python -I -B test/rehearse-markdown-consumer.py ${selector}`,
+  );
+  assert.equal(
+    steps[0].if,
+    "startsWith(matrix.os, 'windows') && matrix.node == needs.producer.outputs.reference",
+  );
+  assert.equal(steps[0]["timeout-minutes"], 1);
+  assert.ok(!producer.steps.some((step) => step.run?.includes(selector)));
+  assert.ok(
+    qualificationTestPartitions().producer.includes(
+      "test/rehearse-markdown-consumer.test.js",
+    ),
+  );
+  assert.ok(
+    !testFiles(true).includes("test/rehearse-markdown-consumer.test.js"),
+  );
+});
+
+test("normal qualification carries one installed archive and lock through every matrix lane", () => {
+  const { producer, qualification } = workflow("qualification").jobs;
+  assert.match(
+    producer.outputs["consumer-id"],
+    /steps\.consumer\.outputs\.artifact-id/u,
+  );
+  const downloads = qualification.steps.filter(
+    (step) => step.uses === "./.github/actions/download-evidence",
+  );
+  assert.ok(
+    downloads.some(
+      ({ with: value }) =>
+        value.path === "transported-release" &&
+        /archive-id/u.test(value["artifact-id"]),
+    ),
+  );
+  assert.ok(
+    downloads.some(
+      ({ with: value }) =>
+        value.path === "transported-consumer" &&
+        /consumer-id/u.test(value["artifact-id"]),
+    ),
+  );
+  const installed = qualification.steps.find(
+    (step) =>
+      step.run === "node scripts/verify.js --ci-installed-qualification",
+  );
+  assert.ok(installed);
+  assert.equal(
+    installed.env.MARKDOWN_QUALITY_FROZEN_ARCHIVES,
+    "transported-release",
+  );
+  assert.equal(
+    installed.env.MARKDOWN_QUALITY_FROZEN_CONSUMER,
+    "transported-consumer",
+  );
+  assert.equal(
+    installed.env.MARKDOWN_QUALITY_ACCEPTANCE_EVIDENCE,
+    "installed-evidence",
+  );
+  assert.ok(!Object.hasOwn(installed, "if"));
+  const receipt = qualification.steps.find((step) => step.id === "receipt");
+  assert.equal(
+    receipt.env.CI_RELEASE_MANIFEST,
+    "transported-release/release-manifest.json",
+  );
+  assert.match(
+    receipt.env.CI_INSTALLED_EVIDENCE_ID,
+    /steps\.installed\.outputs\.artifact-id/u,
+  );
 });

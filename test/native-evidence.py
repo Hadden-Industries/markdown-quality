@@ -51,24 +51,49 @@ class BuildConfigurationTests(unittest.TestCase):
 
     def test_changed_configuration_projects_a_new_pin_and_preserves_the_surrounding_workflow(self):
         source = (ROOT / '.github/workflows/native.yml').read_text(encoding='utf-8')
+        accepted, candidate = builder.BUILD_CONFIGS
+        accepted_bytes = (ROOT / accepted).read_bytes()
+        shared_commit = json.loads(accepted_bytes)['sourceCommit']
+        candidate_value = json.loads((ROOT / candidate).read_bytes())
+        new_commit = 'a' * 40
+        candidate_guard = f"        if: inputs.build-config == '{candidate}'\n"
+        prefix, guard, remaining = source.partition(candidate_guard)
+        step, end, suffix = remaining.partition('      # native-source-checkouts:end\n')
+        self.assertTrue(guard and end, 'Candidate guard and end marker required')
+        old_ref = f"          ref: {candidate_value['sourceCommit']}\n"
+        self.assertEqual(step.count(old_ref), 1)
+        self.assertNotEqual(shared_commit, new_commit)
+        shared_ref = f'          ref: {shared_commit}\n'
+        shared_source = prefix + guard + step.replace(old_ref, shared_ref) + end + suffix
+        self.assertEqual(shared_source.count(shared_ref), 2)
+        expected = prefix + guard + step.replace(old_ref, f'          ref: {new_commit}\n') + end + suffix
         with tempfile.TemporaryDirectory() as temporary:
             base = pathlib.Path(temporary)
-            for name in builder.BUILD_CONFIGS:
-                path = base / name
+            accepted_path, candidate_path = base / accepted, base / candidate
+            for path in (accepted_path, candidate_path):
                 path.parent.mkdir(parents=True, exist_ok=True)
-                value = json.loads((ROOT / name).read_bytes())
-                if name == builder.BUILD_CONFIGS[1]:
-                    value['sourceCommit'] = 'a' * 40
-                path.write_bytes(json.dumps(value).encode('utf-8'))
+            accepted_path.write_bytes(accepted_bytes)
+            candidate_value['sourceCommit'] = shared_commit
+            candidate_path.write_text(json.dumps(candidate_value), encoding='utf-8')
             with patch.object(builder, 'ROOT', base):
-                projected = builder.project_native_workflow(source)
-                self.assertIn('          ref: ' + 'a' * 40 + '\n', projected)
-                self.assertNotEqual(source, projected)
+                self.assertEqual(builder.project_native_workflow(shared_source), shared_source)
+                candidate_value['sourceCommit'] = new_commit
+                candidate_path.write_text(json.dumps(candidate_value), encoding='utf-8')
+                projected = builder.project_native_workflow(shared_source)
+                self.assertEqual(projected, expected)
                 self.assertEqual(builder.project_native_workflow(projected), projected)
-            for marker, index in [('      # native-source-checkouts:start\n', 0),
-                                  ('      # native-source-checkouts:end\n', 1)]:
-                self.assertEqual(source.split(marker)[index], projected.split(marker)[index])
-            self.assertNotIn('\r', projected)
+
+    def test_workflow_projection_rejects_an_unpinned_repository_checkout(self):
+        source = (ROOT / '.github/workflows/native.yml').read_text(encoding='utf-8')
+        checkout_prefix = '      - uses: actions/checkout@'
+        catalog = json.loads((ROOT / 'docs/release/action-versions.json').read_bytes())
+        pinned_checkout = checkout_prefix + catalog['actions']['actions/checkout']['revision']
+        self.assertEqual(source.count(pinned_checkout), 1)
+        for ref in ('v7', 'a' * 41, 'a' * 40 + '#not-a-comment'):
+            with self.subTest(ref=ref):
+                drifted = source.replace(pinned_checkout, checkout_prefix + ref)
+                with self.assertRaisesRegex(ValueError, 'Missing pinned repository checkout action'):
+                    builder.project_native_workflow(drifted)
 
     def test_missing_or_ambiguous_workflow_markers_fail_closed(self):
         source = (ROOT / '.github/workflows/native.yml').read_text(encoding='utf-8')
@@ -284,7 +309,7 @@ class ArtifactBindingTests(unittest.TestCase):
     def test_selected_candidate_changes_output_identity_without_relabeling_accepted_inputs(self):
         config_path = ROOT / 'scripts/native-build-next.json'
         config = json.loads(config_path.read_bytes())
-        accepted_path = ROOT / 'assets/tool-manifest.json'
+        accepted_path = ROOT / 'scripts/legacy-native-tool-manifest.json'
         accepted = accepted_path.read_bytes()
         with tempfile.TemporaryDirectory() as temporary:
             base = pathlib.Path(temporary)

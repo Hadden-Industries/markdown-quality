@@ -1,0 +1,274 @@
+{
+  "schemaVersion": 2,
+  "observedAt": "2026-12-03T17:22:50.359243+00:00",
+  "packages": {
+    "@hadden-industries/markdown-quality": {
+      "registry": "https://registry.npmjs.org/@hadden-industries%2Fmarkdown-quality",
+      "versions": {
+        "0.1.0-alpha.2": {
+          "integrity": "sha512-JcyLJKnyRxZ+Qk3o37jd2ZE/FOYBnuwCfpgn1HFweAp3bzleA6RtC85urLjG1/b6747Mz3EaPeu8wqIaQKgITQ==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality/-/markdown-quality-0.1.0-alpha.2.tgz",
+          "sha256": "6ff255eaa33709df0f8571d4a3f84bc44b82358a4dbb64025ff77ab7195cb418",
+          "size": 108486
+        },
+        "0.1.0-alpha.3": {
+          "integrity": "sha512-iB++cRnbYj2PX4iURkGUbijAL0kCyyDlnzKO60qICXIyS89EWjvi4PAeUYHF758NKM4UGuWpU7iTN6u88gvoTw==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality/-/markdown-quality-0.1.0-alpha.3.tgz",
+          "sha256": "6430d3337dc834659ae71ed5cd1cbf5c66319d1c6385a49608dc0bdf2b52cf64",
+          "size": 108709
+        },
+        "0.1.0-alpha.4": {
+          "integrity": "sha512-0IQ5m1R9AgONW6oQPiOjJ8kJqBK4daryAjjx2af2ySxlVbjpzsl3P1yVCKxnssBBRVvIi7zwhwtGOS046sOC7A==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality/-/markdown-quality-0.1.0-alpha.4.tgz",
+          "sha256": "a257d6eef2b9d0322697b80438506a93163d350fa8ddeb89f0a3f1165df3a969",
+          "size": 111719
+        },
+        "1.0.0": {
+          "integrity": "sha512-mDo/5skSexH1dDJz06RcFQPoBVqc7xqUf5c9vulWLg2ABKA13m/Mamfx+W5B0xYuUkN9OSWuZu7K4MsLxRJ/Gg==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality/-/markdown-quality-1.0.0.tgz",
+          "sha256": "d61619884614fc891436ff4b756bb290450d470fe8138e6837a7ec52a8c1d589",
+          "size": 112080
+        },
+        "1.0.1": {
+          "integrity": "sha512-8h5ohbiokCwH8P8RSOFa5gy+8HdxFgj69sF0RKnz1fVgjXwfX9tk1yZb19suApeim1VxGxMaFdfPRPTSKfgFzA==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality/-/markdown-quality-1.0.1.tgz",
+          "sha256": "cad47ab1b7fffcc0e552b92243ad4ac5b852b0d2857bd238a9c01529bd38cae1",
+          "size": 114301
+        },
+        "1.0.2": {
+          "integrity": "sha512-+PxFhirro4Gf2mI2Tb324PzRgHV1Nh3qvuxXpNzjTXhOJkNQSmHhMGGnLG9xT0PgmtG69+fFIeEQ5LmtaZD84w==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality/-/markdown-quality-1.0.2.tgz",
+          "sha256": "768c9f6954325ac3e35c845085ff1cab71c61fcc40ea65b1d6ea3c57d11b6eba",
+          "size": 114777
+        },
+        "1.0.3": {
+          "integrity": "sha512-0+quxNmE67zUkWK8IlG2C0fpKarct6ET9BHhCrS+XbsPgkHcUSjurqSnibI/q7q4D1OXYz0aP46cszceqNjxUg==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality/-/markdown-quality-1.0.3.tgz",
+          "sha256": "6a27f4ba6964df31773875933f88daca900e6cf362e480dac5a781859b264b49",
+          "size": 125060
+        },
+        "2.0.0": {
+          "integrity": "sha512-xRViE59gwiJ/hAqHZFuInMshqf+CT4SvlqykgFhvESiKbpfgm7ffDBDzdArAiPdfRk7a03JPo5AYJzeif6mP7w==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality/-/markdown-quality-2.0.0.tgz",
+          "sha256": "6458286dcab8729299afd9fcca4288a259147f518c727ed955da0567fa9b9fc0",
+          "size": 4863683
+        },
+        "3.0.0": {
+          "integrity": "sha512-jGIhDhQ4z8zTZEDB5qYVO1zwMv1it3gFnBYtEThp1EoGXe1mdZvK8wY1fTvbM+yKlvIopf1N03BvJezsMhnNZw==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality/-/markdown-quality-3.0.0.tgz",
+          "sha256": "69552ffd39dfd6f05251b34a7fbe27619e1e1dc0ed4ad2ab790d643b6fb6317b",
+          "size": 4875995
+        },
+        "3.0.1": {
+          "integrity": "sha512-HuLQ8mCvR8RBqs73aPwAu3vUk4428pUHg4IepydXTr4yoGxYFa7e2mRDYgYUjDkEpj0NxUE/wRdKgjU3blyOsA==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality/-/markdown-quality-3.0.1.tgz",
+          "sha256": "7838c1792f07606369cd8d24bf54f53f9fae7e768c33cd2bd05af188cc535626",
+          "size": 4878894
+        },
+        "3.0.3": {
+          "integrity": "sha512-xBPg3TAWhTiRJ7aM0cBu+GNKkS14wimpVGcPRxxyUDBIy4+KI710sTWmk+HRFkhvGWjas1f6tmwoT+PxSI7Tdg==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality/-/markdown-quality-3.0.3.tgz",
+          "sha256": "aa0ce47e8af8d51732575d9c2f3bb46ef4d66070e645f58228773bfd7f934c95",
+          "size": 4941794
+        },
+        "3.0.4": {
+          "integrity": "sha512-2YVWxoVT08deFuheG4GvmGPZYNs88sKl3cCarFYRHCEinvAM+KckfttubbMEN3plLzJJuTJ55MHy/nakHlytcg==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality/-/markdown-quality-3.0.4.tgz",
+          "sha256": "303c83bc8284d7977695c395d0da4ea6b16c6d8f32f1392de3d54b76fa9aab54",
+          "size": 253443
+        }
+      }
+    },
+    "@hadden-industries/markdown-quality-win32-x64": {
+      "registry": "https://registry.npmjs.org/@hadden-industries%2Fmarkdown-quality-win32-x64",
+      "versions": {
+        "0.1.0-alpha.2": {
+          "integrity": "sha512-c4LoCbCPTsYbDfcfUZCKwvaV5t8MdlqwzmPdi/v1nJgWDSJEQLq5irn7N41qY3G+DXzwAHicZnlSoCwQLFvm3A==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality-win32-x64/-/markdown-quality-win32-x64-0.1.0-alpha.2.tgz",
+          "sha256": "8026aa0034b50fd68e613ca200d4ade3678566d2528a7dd368f5eede0541940b",
+          "size": 10289823
+        },
+        "0.1.0-alpha.3": {
+          "integrity": "sha512-OisZOnFexsQgKpTQrUGI+TSDCG6Ux58ijGMifMcgIsD9Rci7jB4ApTE3wqX/noNV9ORjYameRK7lNVCHjJOm2Q==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality-win32-x64/-/markdown-quality-win32-x64-0.1.0-alpha.3.tgz",
+          "sha256": "a35171f415d8468749d20b8387ed6bab5e43a6ece11d6627ce0c3d038acf0f29",
+          "size": 10289823
+        },
+        "0.1.0-alpha.4": {
+          "integrity": "sha512-2a8fBXJ0XA27C5vjT5nTLkapcpJYh4urKnwEySOopDxTA0Z0iVLcxibfRaFgVQlYRJIcCits2HYnXfeJOPWslg==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality-win32-x64/-/markdown-quality-win32-x64-0.1.0-alpha.4.tgz",
+          "sha256": "976e9259f817d94efb4cae886ade196253cfc50399f959bb76d9cf86a3b60ab3",
+          "size": 10289821
+        },
+        "1.0.0": {
+          "integrity": "sha512-pS94PuXuh0t7iNSJaZsTtlFvm8VS1OJUdfsoMJs3KZe8W42uDEw6oFJ6NUx3cN2jo4hNqPCgYkbMnoAr5jsXKA==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality-win32-x64/-/markdown-quality-win32-x64-1.0.0.tgz",
+          "sha256": "24b43e0d1638e09df5d5d759cde58304a3bbdd44354ec3fda14826cd3333c0c3",
+          "size": 10289818
+        },
+        "1.0.1": {
+          "integrity": "sha512-L8DA6Rjg+r5A0I1An/2UIvaqxIPvCBmJc0p7zaCta1Qzx+kok8C/YNPc5zJq6gPITcPhqARihzmIQD1gC66A8A==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality-win32-x64/-/markdown-quality-win32-x64-1.0.1.tgz",
+          "sha256": "6e3c135759394fab7c866ffa79da69c43c38fbf2fb678fe4dca7f49a4a522830",
+          "size": 10289817
+        },
+        "1.0.2": {
+          "integrity": "sha512-KAgLcOcRPJFSozF5qFxNtl2+hSDOJhSEO+70ZzXGaqkf+QvHUmkqdncO7Fy1svCGkCjuJA5xLOtcRsl6hyEzXw==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality-win32-x64/-/markdown-quality-win32-x64-1.0.2.tgz",
+          "sha256": "5dae39c316e8d127423d9e6c004402eea7de5b5e1a2db69fe0aa4bac0379ba8d",
+          "size": 10289817
+        },
+        "1.0.3": {
+          "integrity": "sha512-DUpbrupwJGDlND60uLcxi6+koWWjdZ8T6Dog73WkuwlbBg4QQU9N3Ty17xMDjwEZguzSsOzgpZsY4WLW+cQM9w==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality-win32-x64/-/markdown-quality-win32-x64-1.0.3.tgz",
+          "sha256": "bc025572c66ae57d1f05d12be43360ac4de52c7a304c581a77c1ea85e7f280bc",
+          "size": 10289817
+        },
+        "2.0.0": {
+          "integrity": "sha512-7Gfjhr4FFkXnnw8C7l6VWtmlEgDDgKSn1wt3PHLSTW9fRUwclTfzV8wSVcOKuRH4eZJukB/JVC5OT9mLu/OfmA==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality-win32-x64/-/markdown-quality-win32-x64-2.0.0.tgz",
+          "sha256": "4a227a6c5f6e41de19a2695b0e44c8fd2dfe3081e186f00fe860065d70d7f706",
+          "size": 10331323
+        },
+        "3.0.0": {
+          "integrity": "sha512-oBnxBZVaq6C78+zZ95PiJMWnNKOKSXYWi2A9j7W41w10/PlTWx6g4WkzaXIc9zvkRYL7lWJknE4Zzxvg8yGQzQ==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality-win32-x64/-/markdown-quality-win32-x64-3.0.0.tgz",
+          "sha256": "42b83441572d5d28541927fa8fa6c5610a11226248176f7adcedb9dcf42eb1fa",
+          "size": 10331323
+        },
+        "3.0.1": {
+          "integrity": "sha512-Ch+RMEGhuiUbWoXDSuQM8p1n+lnDhGKik+2+CBZ8Ttpu7Hno7Y1/qDKsvYugjMwdIggZtd/AORjpA/d+Vgt9Ew==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality-win32-x64/-/markdown-quality-win32-x64-3.0.1.tgz",
+          "sha256": "3f699fd55258d63930ff26ff291c162eb25b12ab68db0199287ed20fb9d67533",
+          "size": 10331323
+        },
+        "3.0.3": {
+          "integrity": "sha512-4JSKgqJMURbV7b2zxuqtZhtqbz3PktpZ2p7Os10elXjwcEgqlkRHCYaXVPZqYdcJ3Jhfpsx21uf6gtY7GLtnxw==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality-win32-x64/-/markdown-quality-win32-x64-3.0.3.tgz",
+          "sha256": "77b95516a6750f4ec3009fd91498cc3b7c40b47417594c4de28e194e0e73d587",
+          "size": 10331320
+        },
+        "3.0.4": {
+          "integrity": "sha512-/+fATMKrmf4guf5GAKEsL6Cs+swwn1UP4DzSHw6ojiYbcUrCmaBCE2iF+Tf66uyUPimQQY5T0C1sCfiKq34bgA==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality-win32-x64/-/markdown-quality-win32-x64-3.0.4.tgz",
+          "sha256": "0173aecdf64c4aba5f50dfe78fe7c971633ac8ef3174d657d8e7a3010e0735e5",
+          "size": 10331320
+        }
+      }
+    },
+    "@hadden-industries/markdown-quality-linux-x64": {
+      "registry": "https://registry.npmjs.org/@hadden-industries%2Fmarkdown-quality-linux-x64",
+      "versions": {
+        "0.1.0-alpha.2": {
+          "integrity": "sha512-X/6w+yX4898jGqAXVKunXq8VoD+R1rCvWW7q6yvK9j66q2RzRNvLG5WgnHcse/B1+ohSwAQ8kCSokpssRPUNvQ==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality-linux-x64/-/markdown-quality-linux-x64-0.1.0-alpha.2.tgz",
+          "sha256": "c506b5929af45c13a17e3e59a4c4725d76c293ad21444af020dde76e8a2c78bd",
+          "size": 9977921
+        },
+        "0.1.0-alpha.3": {
+          "integrity": "sha512-MBlkXLptyUKtuf/godOOwmhXuRx5WHrfbBmqLJRul+FQqtdrdojfeTWXcK+VNOoaeevl2fUe1KF1NHOQzT/AHQ==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality-linux-x64/-/markdown-quality-linux-x64-0.1.0-alpha.3.tgz",
+          "sha256": "d2349b5216f56dc7c45238c6dc47dade7c49c9dc9a2f7036bbb453f9038082ba",
+          "size": 9814139
+        },
+        "0.1.0-alpha.4": {
+          "integrity": "sha512-9zNJ66jvaMxqpOZe0b8aprIpkyx3asbpqu0HHGE4XLZ/oXKet6q/Nt+Hp6PmjRV6XK2zKJSVBXoLquWBR23WDw==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality-linux-x64/-/markdown-quality-linux-x64-0.1.0-alpha.4.tgz",
+          "sha256": "1a7779fcc07f5246895a2c46aa61e98f1816853c242a6548a7a105905f9cba0c",
+          "size": 9814139
+        },
+        "1.0.0": {
+          "integrity": "sha512-YaozXTzz02HtcQmJM4QXqym7z1GSwk1+FMFSUSEjr6UaDNMofF4GDwL7MQoHHfRilawamuHSmBywofsURkOssg==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality-linux-x64/-/markdown-quality-linux-x64-1.0.0.tgz",
+          "sha256": "1ef0928220d9fcdafdc7eb85dfb75ffc7e0e33b4c9aefd65eeeeca43895b4924",
+          "size": 9814133
+        },
+        "1.0.1": {
+          "integrity": "sha512-sQFvE8CEcnYM1cOdLf6tIuLuumXoDTt0ZvW5e3588xJouvPC+eotOYWoF2w97HYGsRIVzM7lkAHTnlKuhpMy3A==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality-linux-x64/-/markdown-quality-linux-x64-1.0.1.tgz",
+          "sha256": "aa960149093a13ea7636fe3e652d422806764886364b16f2586353bef03045b6",
+          "size": 9814131
+        },
+        "1.0.2": {
+          "integrity": "sha512-M+sqaX2IKZYYdoiCPzJuSTlWX7Gz/M6+Nbcn21YNRQ6iAd6z1SeiP8WO6flmfoTQBjvwzSgleWbavfx5R0xyXw==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality-linux-x64/-/markdown-quality-linux-x64-1.0.2.tgz",
+          "sha256": "23d71a8f0fa34e81b3e8de1c5e4cc339840b3518c9dc7facb3cf4f6f9ab0876b",
+          "size": 9814131
+        },
+        "1.0.3": {
+          "integrity": "sha512-rTIUU3oRgNvYotIhysDoNgZ3UN7+ilBJrgBX1xxl6K/vAEKko0iePO0Hm0Il7uWN1BPU7W0lZUHTbwLkyHSUmg==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality-linux-x64/-/markdown-quality-linux-x64-1.0.3.tgz",
+          "sha256": "2c76fcc1263a54ff5be8bccf27d14bc671406e5dbfbf41fff6fd92b3a2e1f893",
+          "size": 9814133
+        },
+        "2.0.0": {
+          "integrity": "sha512-eoFEIKHnrRTkyLUU6ZEv6ZNDUwgvXxTXuROI4DYEWsct4cWardI9OFrcmLMEYT2MqOFCUMlJNiXKp3PcgPuwpg==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality-linux-x64/-/markdown-quality-linux-x64-2.0.0.tgz",
+          "sha256": "d28f71b3940d82d2bb6222cfd5cc917cfa575c7246f18a6e4ddca3c9f2635fed",
+          "size": 9936112
+        },
+        "3.0.0": {
+          "integrity": "sha512-btoBX2sGP5ggSiSyZNwN4Ud33dQs2HT1lU5/78YjvEJbf3nWK0aMEB5wwXLIffIVti5Eq6VFFKEV2G7AEH/hdA==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality-linux-x64/-/markdown-quality-linux-x64-3.0.0.tgz",
+          "sha256": "e9e44f0b18ce2b0dda4b9c77789835008b40aed0637a9cac5cf0c128f4d8e16c",
+          "size": 9936111
+        },
+        "3.0.1": {
+          "integrity": "sha512-KaaidtIs3r9+XkcdFrK9vbauyckTA4wNdYGoNrSuu0pt27rjW9M58Yst+OWnKja/2tPctYlrQe1ATiMjRqS+Mw==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality-linux-x64/-/markdown-quality-linux-x64-3.0.1.tgz",
+          "sha256": "f7458c974f0336e29208926b9e81143aafc5904138560c24d7778c3c1356d989",
+          "size": 9936111
+        },
+        "3.0.3": {
+          "integrity": "sha512-d63v+8xBdor9VqbezmZTMPjkbrHreJWOYPH0EgL6TpFeHcpOT1K7avogWPVjqtgXPI8c4RyWSugFjshyF9y7RQ==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality-linux-x64/-/markdown-quality-linux-x64-3.0.3.tgz",
+          "sha256": "5b4e093c043034737a0fef124ea8446de1d11e86398ab6231e56f7fa91d62abf",
+          "size": 9936109
+        },
+        "3.0.4": {
+          "integrity": "sha512-v/B5yLiMVhBSGBoUV5Y+xyOB7LY6BhZyeYRO08/NUPwDXcyMs0oJuCMUKLKtkbZGsyf/wrHz62DwiJO/30TkkQ==",
+          "originalDeprecation": null,
+          "tarball": "https://registry.npmjs.org/@hadden-industries/markdown-quality-linux-x64/-/markdown-quality-linux-x64-3.0.4.tgz",
+          "sha256": "8ec8054716971db8da42c309743b4e67f1c7cdf3010ae4c12e1353ea3e47ac38",
+          "size": 9936109
+        }
+      }
+    }
+  },
+  "retainedArchiveReadbackSha256": "32add41b29ee8263e50560cceb425e55b359a88d0cb3c597c3e8d48f505670a5"
+}

@@ -6,6 +6,7 @@ from pathlib import Path
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 import sys
 
 sys.dont_write_bytecode = True
@@ -31,6 +32,20 @@ def write_core_archive(path, files):
 
 
 class PackageModeTests(unittest.TestCase):
+    def test_installed_checker_uses_the_profile_interpreters_baseline_hash_api(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            archive = root / 'core.tgz'
+            installed = root / 'installed'
+            installed.mkdir()
+            files = {'package.json': b'{"name":"checker","version":"4.0.0"}',
+                     'index.js': b'export const data = true;\n'}
+            digest, _ = write_core_archive(archive, files)
+            for name, body in files.items():
+                (installed / name).write_bytes(body)
+            with patch.object(hashlib, 'file_digest', side_effect=AssertionError('Requires Python 3.11'), create=True):
+                module.verify_installed_core(archive, digest, installed, 'index.js', 'checker', '4.0.0')
+
     def test_core_requires_exact_inventory_without_raising_native_member_bound(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'core.tgz'

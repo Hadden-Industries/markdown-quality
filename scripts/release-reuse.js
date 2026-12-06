@@ -13,41 +13,41 @@ import {
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
-import { gitSnapshot, readRawProof, publishCiResult } from "./ci-command.js";
+import {
+  gitSnapshot,
+  readRawProofOriginal,
+  publishCiResult,
+} from "./ci-command.js";
+import { readCompletedAttemptInventories } from "./github-job-execution.js";
+import { acknowledgedArtifactReader } from "./artifact-upload-binding.js";
 import { selectProof, verifyProof, repository } from "./ci-proof.js";
-import { createRepositoryReader } from "./github-evidence.js";
+import {
+  createQualificationEvidenceReader,
+  createReleaseCollectionReader,
+} from "./github-evidence.js";
 import { downloadEvidence } from "./download-evidence.js";
-import { verifyArchiveBytes } from "./release-bytes.js";
+import {
+  readDeclaredProducerInputs,
+  verifyArchiveBytes,
+} from "./release-bytes.js";
 import { verifyPromotion } from "./release-qualification.js";
-import { budgets } from "./qualification-budgets.js";
+import { verifyReleaseManifestMembership } from "./release-coordinates.js";
 
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-/** One bounded collection covers the original proof and its retained bundles. */
-export function createReleaseReuseReader(token, options = {}) {
-  return createRepositoryReader({
-    ...options,
-    repository,
-    token,
-    budgetMs: budgets.collection,
-    maximumRequests: 128,
-  });
-}
-
-/** Bind a retained artifact to its original successful job, including partial reruns. */
-export function selectQualificationArtifact(inventory, name, execution) {
-  const matches = inventory.filter((artifact) => artifact.name === name);
-  assert.equal(matches.length, 1, `Missing or ambiguous retained ${name}`);
-  const artifact = matches[0];
-  assert.equal(artifact.expired, false);
-  assert.match(artifact.digest, /^sha256:[a-f0-9]{64}$/u);
-  const created = Date.parse(artifact.created_at);
-  assert.ok(
-    created >= Date.parse(execution.job.started_at) &&
-      created <= Date.parse(execution.job.completed_at),
-    `Retained ${name} differs from the original producing execution`,
-  );
-  return artifact;
+export function createReleaseReuseReader(token, { matrix, ...options } = {}) {
+  const request = matrix
+    ? createQualificationEvidenceReader(
+        token,
+        "reuse",
+        {
+          platforms: matrix.os.length,
+          runtimes: matrix.node.length,
+        },
+        options,
+      )
+    : createReleaseCollectionReader(token, options);
+  return readCompletedAttemptInventories(request);
 }
 
 /** Add promotion authorization to a new manifest; original manifest and archive bytes survive. */
@@ -68,28 +68,30 @@ export function promoteManifest({
   assert.equal(original.source.tree, receipt.snapshot.tree);
   assert.deepEqual(original.qualificationMatrix, receipt.matrix);
   assert.equal(original.sbom.filename, "source-sbom.cdx.json");
-  assert.equal(original.archives.length, 3);
-  for (const archive of original.archives) {
-    assert.match(
-      archive.package,
-      /^@hadden-industries\/markdown-quality(?:-win32-x64|-linux-x64)?$/u,
-    );
-    assert.equal(archive.version, original.version);
-    assert.equal(
-      archive.filename,
-      `${archive.package.slice(1).replace("/", "-")}-${original.version}.tgz`,
-    );
-  }
+  const contract = verifyReleaseManifestMembership(original, original.version);
+  assert.equal(
+    contract.kind,
+    "core-only",
+    "Current release reuse requires a core-only archive",
+  );
+  const [core] = original.archives;
+  assert.equal(
+    core.filename,
+    `${core.package.slice(1).replace("/", "-")}-${original.version}.tgz`,
+  );
   for (const lane of receipt.lanes) {
     assert.equal(lane.consumer.manifestSha256, hash(manifestBytes));
     assert.equal(lane.consumer.version, original.version);
-    for (const archive of original.archives) {
-      const matches = lane.consumer.archives.filter(
-        (item) => item.package === archive.package,
-      );
-      assert.equal(matches.length, 1);
-      assert.equal(matches[0].sha256, archive.sha256);
-    }
+    assert.deepEqual(lane.consumer.archives, [
+      { package: core.package, sha256: core.sha256 },
+    ]);
+    // The independently retained observation supplies the matching SRI.
+    const observed = lane.consumer.records.filter(
+      (item) => item.package === core.package,
+    );
+    assert.equal(observed.length, 1);
+    assert.equal(observed[0].sha256, core.sha256);
+    assert.equal(observed[0].integrity, core.integrity);
   }
   const promoted = {
     ...original,
@@ -102,7 +104,7 @@ export function promoteManifest({
       buildManifestSha256: hash(manifestBytes),
       proofSha256: hash(proofBytes),
       run: selection.run.id,
-      attempt: selection.run.run_attempt,
+      attempt: selection.proofAttempt,
       pullRequest: selection.pr.number,
     },
   };
@@ -163,6 +165,7 @@ export function retainPromotedManifest(
     hash(readFileSync(join(directory, promoted.sbom.filename))),
     promoted.sbom.sha256,
   );
+  readDeclaredProducerInputs(promoted, directory);
   writeFileSync(join(directory, "build-manifest.json"), manifestBytes, {
     flag: "wx",
   });
@@ -183,6 +186,7 @@ export async function reuseQualification({
   read,
   destination,
   download = downloadEvidence,
+  readRelease,
   now = Date.now,
 }) {
   assert.equal(
@@ -198,7 +202,10 @@ export async function reuseQualification({
     const ctx = mergeQualificationContext(environment, snapshot);
     assert.equal((await read("/git/ref/heads/main")).object.sha, ctx.sha);
     const selection = await selectProof({ ctx, read, now: now() });
-    const receipt = await readRawProof(selection.artifact, read);
+    const { receipt, bytes: proofBytes } = await readRawProofOriginal(
+      selection.artifact,
+      read,
+    );
     // These are recorded supported-platform contracts, not newly allocated runners.
     const hosts = matrix.os.map((os) => ({
       ...receipt.lanes.find((lane) => lane.lane.os === os)?.host,
@@ -210,15 +217,11 @@ export async function reuseQualification({
       hosts,
       selection,
       receipt,
+      expectedVersion: environment.RELEASE_VERSION,
       read,
       now: now(),
+      readRelease,
     });
-    const proofBytes = Buffer.from(JSON.stringify(receipt) + "\n");
-    const inventory = await read(
-      `/actions/runs/${selection.run.id}/artifacts?per_page=100`,
-    );
-    assert.equal(inventory.total_count, inventory.artifacts.length);
-    assert.ok(inventory.total_count < 100);
     const transfer = async (artifact, path) =>
       download({
         id: artifact.id,
@@ -229,6 +232,9 @@ export async function reuseQualification({
         headSha: selection.run.head_sha,
         expectedArtifact: artifact,
       });
+    const acknowledged = acknowledgedArtifactReader(read, selection.run, {
+      now,
+    });
     const archives = join(scratch, "archives");
     const transport = receipt.lanes[0].transport;
     await transfer(transport, archives);
@@ -257,35 +263,42 @@ export async function reuseQualification({
           reference ? `candidate-${os}` : `candidate-${os}-${node}`,
           producer,
         ]);
-        if (reference)
-          artifacts.push(
-            [`recipient-${os}`, producer],
-            [`performance-${os}`, producer],
+        if (reference) {
+          artifacts.push([`recipient-${os}`, producer]);
+          const record = receipt.lanes.find(
+            ({ lane }) => lane.os === os && lane.node === node,
           );
+          if (record.consumer.performance !== undefined)
+            artifacts.push([`performance-${os}`, producer]);
+        }
       }
     }
     const distribution = execution("Distribution");
-    artifacts.push([
-      `release-distribution-${distribution.runAttempt}`,
-      distribution,
-    ]);
+    const distributionName = `release-distribution-${distribution.runAttempt}`;
+    artifacts.push([distributionName, distribution]);
     for (const [name, producer] of artifacts) {
-      const artifact = selectQualificationArtifact(
-        inventory.artifacts,
+      const artifact = await acknowledged({
+        execution: producer,
         name,
-        producer,
-      );
+        role: producer === distribution ? "release-distribution" : name,
+        workflow:
+          producer === distribution
+            ? ".github/workflows/ci.yml"
+            : ".github/workflows/qualification.yml",
+      });
       await transfer(artifact, join(scratch, "evidence", name));
     }
     retainPromotedManifest(archives, promoted, manifestBytes, proofBytes);
-    const producerLockPath = join(archives, "build-package-lock.json");
-    const retainedLock = existsSync(producerLockPath);
-    const producerLock = readFileSync(
-      retainedLock ? producerLockPath : "package-lock.json",
-    );
-    assert.equal(hash(producerLock), promoted.source.lockSha256);
-    if (!retainedLock)
-      writeFileSync(producerLockPath, producerLock, { flag: "wx" });
+    if (promoted.sourcePackageFilename === undefined) {
+      const producerLockPath = join(archives, "build-package-lock.json");
+      const retainedLock = existsSync(producerLockPath);
+      const producerLock = readFileSync(
+        retainedLock ? producerLockPath : "package-lock.json",
+      );
+      assert.equal(hash(producerLock), promoted.source.lockSha256);
+      if (!retainedLock)
+        writeFileSync(producerLockPath, producerLock, { flag: "wx" });
+    }
     assert.equal((await read("/git/ref/heads/main")).object.sha, ctx.sha);
     admitted = true;
     cpSync(archives, destination, {
@@ -302,7 +315,7 @@ export async function reuseQualification({
       reused: "true",
       source: promoted.source.head,
       originalRun: selection.run.id,
-      originalAttempt: selection.run.run_attempt,
+      originalAttempt: selection.proofAttempt,
       distribution: `release-distribution-${distribution.runAttempt}`,
     };
   } catch (error) {
@@ -322,7 +335,7 @@ export async function reuseQualification({
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const matrix = JSON.parse(process.env.RELEASE_MATRIX);
-  const read = createReleaseReuseReader(process.env.GH_TOKEN);
+  const read = createReleaseReuseReader(process.env.GH_TOKEN, { matrix });
   const result =
     process.env.FORCE_FRESH === "true"
       ? { reused: "false", reason: "Owner requested fresh qualification" }

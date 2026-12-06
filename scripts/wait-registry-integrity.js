@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
+import { corePackage } from "./release-identity.js";
+import { ubuntuRunner, windowsRunner } from "./runner-policy.js";
 
 async function registryLookup(url, timeout, accept = "application/json") {
   const response = await fetch(url, {
@@ -31,6 +33,41 @@ async function registryLookup(url, timeout, accept = "application/json") {
   return {
     status: 200,
     metadata: JSON.parse(Buffer.concat(chunks).toString("utf8")),
+  };
+}
+
+/** The existing reference jobs observe the default after checking their core bytes. */
+export async function readRegistryLatest(
+  release,
+  originsSha256,
+  { env = process.env, lookup = registryLookup, now = Date.now } = {},
+) {
+  if (process.versions.node !== release.runtimePolicy.reference) return;
+  const runner = process.platform === "win32" ? windowsRunner : ubuntuRunner;
+  assert.ok(
+    ["win32", "linux"].includes(process.platform) && process.arch === "x64",
+  );
+  assert.equal(
+    env.REGISTRY_OS,
+    runner(release.runtimePolicy),
+    "Registry qualification runs on another host",
+  );
+  assert.match(env.REGISTRY_CHECK_RUN_ID, /^[1-9]\d{0,15}$/u);
+  const { status, metadata } = await lookup(
+    `https://registry.npmjs.org/-/package/${encodeURIComponent(corePackage)}/dist-tags`,
+    10_000,
+  );
+  assert.equal(status, 200, "Anonymous npm latest read failed");
+  assert.equal(
+    metadata?.latest,
+    release.version,
+    "Public npm latest differs from the approved version",
+  );
+  return {
+    version: metadata.latest,
+    observedAt: new Date(now()).toISOString(),
+    originsSha256,
+    checkRunId: env.REGISTRY_CHECK_RUN_ID,
   };
 }
 

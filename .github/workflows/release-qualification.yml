@@ -24,15 +24,16 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
       pull-requests: read
     outputs:
       reused: ${{ steps.reuse.outputs.reused }}
       archive-id: ${{ steps.archive.outputs.artifact-id }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           package-manager-cache: false
@@ -42,7 +43,7 @@ jobs:
         env:
           RELEASE_VERSION: ${{ inputs.version }}
         run: |
-          node --input-type=module -e 'import assert from "node:assert/strict"; import {readFileSync} from "node:fs"; assert.match(process.env.RELEASE_VERSION,/^[1-9]\d*\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u); assert.equal(JSON.parse(readFileSync("package.json")).version,process.env.RELEASE_VERSION);'
+          node scripts/qualification-process.js current-package "$RELEASE_VERSION"
           matrix=$(node scripts/node-matrix.js)
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
       - name: Reuse complete original CI qualification when eligible
@@ -65,12 +66,22 @@ jobs:
           name: qualified-producer-${{ github.run_attempt }}
           path: reused-release
           retention-days: 30
+      - name: Bind archive native upload
+        if: steps.archive.outputs.artifact-id != ''
+        env:
+          PRODUCER_ARTIFACT_ROLE: qualified-producer
+          PRODUCER_WORKFLOW: .github/workflows/release-qualification.yml
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.archive.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.archive.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
   fresh:
-    needs: resolve
-    if: needs.resolve.outputs.reused != 'true'
+    needs: [resolve, wasm-verifiers]
+    if: always() && needs.resolve.result == 'success' && needs.resolve.outputs.reused != 'true' && needs.wasm-verifiers.result == 'success'
     uses: ./.github/workflows/release-fresh-qualification.yml
     with:
       version: ${{ inputs.version }}
+      wasm-producer-artifact-id: ${{ needs.wasm-verifiers.outputs.artifact-id }}
     permissions:
       contents: read
       actions: read
@@ -88,10 +99,10 @@ jobs:
       actions: read
       security-events: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           package-manager-cache: false
@@ -103,7 +114,7 @@ jobs:
         with:
           artifact-id: ${{ needs.resolve.outputs.archive-id || needs.fresh.outputs.archive-id }}
           path: frozen-release
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.resolve.outputs.reused != 'true'
         with:
           pattern: recipient-*
@@ -116,25 +127,36 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/qualify-release-security.js frozen-release release-security
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - id: security-upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: release-security-${{ github.run_attempt }}
           path: release-security/
           if-no-files-found: error
           retention-days: 90
+      - name: Bind security-upload native upload
+        if: steps.security-upload.outputs.artifact-id != ''
+        env:
+          PRODUCER_ARTIFACT_ROLE: release-security
+          PRODUCER_WORKFLOW: .github/workflows/release-qualification.yml
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.security-upload.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.security-upload.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
   distribution:
     needs:
       - resolve
       - fresh
-    if: always() && needs.resolve.result == 'success' && (needs.resolve.outputs.reused == 'true' || needs.fresh.result == 'success')
+      - wasm-verifiers
+    if: always() && needs.resolve.result == 'success' && (needs.resolve.outputs.reused == 'true' || (needs.fresh.result == 'success' && needs.wasm-verifiers.result == 'success'))
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           package-manager-cache: false
@@ -144,27 +166,50 @@ jobs:
         with:
           artifact-id: ${{ needs.resolve.outputs.archive-id || needs.fresh.outputs.archive-id }}
           path: frozen-release
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.resolve.outputs.reused != 'true'
         with:
           pattern: recipient-*
           path: recipient-security
           digest-mismatch: error
-      - name: Generate inventories for freshly qualified archives
+      - uses: ./.github/actions/download-evidence
+        if: needs.resolve.outputs.reused != 'true'
+        timeout-minutes: 15
+        with:
+          artifact-id: ${{ needs.wasm-verifiers.outputs.artifact-id }}
+          path: wasm-verifiers
+      - name: Reconcile the exact core and recipient inventories with both pinned WASM verifiers
         if: needs.resolve.outputs.reused != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/qualify-distribution-sbom.js frozen-release distribution-evidence
+        run: node scripts/qualify-distribution-sbom.js frozen-release distribution-evidence recipient-security wasm-verifiers
       - name: Reuse inventories of the unchanged original archives
         if: needs.resolve.outputs.reused == 'true'
         run: node scripts/release-reuse-evidence.js distribution frozen-release distribution-evidence
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - id: distribution-upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: release-distribution-${{ github.run_attempt }}
           path: distribution-evidence/
           if-no-files-found: error
           retention-days: 90
+      - name: Bind distribution-upload native upload
+        if: steps.distribution-upload.outputs.artifact-id != ''
+        env:
+          PRODUCER_ARTIFACT_ROLE: release-distribution
+          PRODUCER_WORKFLOW: .github/workflows/release-qualification.yml
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.distribution-upload.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.distribution-upload.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
+  wasm-verifiers:
+    needs: resolve
+    if: needs.resolve.outputs.reused != 'true'
+    uses: ./.github/workflows/wasm-distribution-verifiers.yml
+    permissions:
+      contents: read
+      actions: read
   qualified:
     needs:
       - resolve

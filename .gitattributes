@@ -2,3 +2,8 @@
 # - Auto-detect text vs binary files
 # - Normalise text files to LF on commit and keep LF on checkout
 * text=auto eol=lf
+# Unified diffs prefix both blank and tab-indented context lines with a space.
+scripts/snapper-wasm*.patch whitespace=-blank-at-eol,-space-before-tab
+# The producer and recipients hash these files, including original notice line endings.
+assets/wasm/* -text !eol
+assets/wasm/THIRD_PARTY_RUST_NOTICES.txt whitespace=cr-at-eol

@@ -106,6 +106,31 @@ test("recipient audits retain the original report and record only the scoped KaT
   assert.deepEqual(audit, original);
 });
 
+test("the lean core disposition verifies the archived README and versioned advisory link", () => {
+  const { audit, lock, release } = katexRecipient();
+  const [core] = release.archives;
+  release.version = "4.0.0";
+  lock.packages[`node_modules/${product}`].version = release.version;
+  const notice =
+    "https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/katex-advisory.md";
+  const readme = Buffer.from(
+    `Read the [KaTeX audit notice](${notice}) for details.\n`,
+  );
+  core.files = [
+    { path: "README.md", size: readme.length, sha256: hash(readme) },
+  ];
+  const verify = (bytes) =>
+    verifyRecipientAudit(audit, { lock, release, readme: bytes });
+  assert.equal(verify(readme).notice, notice);
+  assert.throws(() => verify(undefined), /README/u);
+  const wrongVersion = Buffer.from(
+    readme.toString().replace("v4.0.0", "v4.0.1"),
+  );
+  assert.throws(() => verify(wrongVersion), /README/u);
+  core.files[0].sha256 = hash(wrongVersion);
+  assert.throws(() => verify(wrongVersion), /versioned KaTeX advisory/u);
+});
+
 test("KaTeX disposition refuses unreviewed archives, graphs and findings", () => {
   const changes = [
     ({ release }) => {

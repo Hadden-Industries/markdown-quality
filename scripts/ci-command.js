@@ -7,10 +7,14 @@ import {
   writeFileSync,
   mkdirSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { createRepositoryReader } from "./github-evidence.js";
+import {
+  createQualificationEvidenceReader,
+  createRepositoryReader,
+} from "./github-evidence.js";
+import { readCompletedAttemptInventories } from "./github-job-execution.js";
 import {
   createReceipt,
   selectProof,
@@ -20,21 +24,30 @@ import {
   matrixLanes,
   requireResults,
 } from "./ci-proof.js";
-import { resolveQualificationMatrix } from "./node-matrix.js";
+import { nodeSupport, resolveQualificationMatrix } from "./node-matrix.js";
 import { hostIdentity } from "./ci-host.js";
 import { budgets } from "./qualification-process.js";
 import { artifactLimits } from "./artifact-policy.js";
-import { validateConsumer } from "./ci-consumer.js";
+import { consumerReleaseIdentity, validateConsumer } from "./ci-consumer.js";
+import {
+  installedLayoutContext,
+  readInstalledLayoutEvidence,
+} from "./installed-layout-evidence.js";
+import { releaseBytes } from "./release-bytes.js";
+import { retainedArchivePerformance } from "./performance-reuse.js";
+
+function readGit(directory, ...args) {
+  return execFileSync("git", args, {
+    cwd: directory,
+    encoding: "utf8",
+    windowsHide: true,
+    timeout: budgets.read,
+    maxBuffer: 2 * 1024 * 1024,
+  }).trim();
+}
 
 export function gitSnapshot(directory = process.cwd()) {
-  const git = (...args) =>
-    execFileSync("git", args, {
-      cwd: directory,
-      encoding: "utf8",
-      windowsHide: true,
-      timeout: budgets.read,
-      maxBuffer: 2 * 1024 * 1024,
-    }).trim();
+  const git = (...args) => readGit(directory, ...args);
   const headers = git("cat-file", "commit", "HEAD")
     .split("\n\n")[0]
     .split("\n");
@@ -46,6 +59,16 @@ export function gitSnapshot(directory = process.cwd()) {
       .map((line) => line.slice(7)),
     workflow: git("rev-parse", `HEAD:${workflow}`),
   };
+}
+function checkoutReleaseVersion(ctx) {
+  return JSON.parse(
+    readGit(
+      process.cwd(),
+      "--no-replace-objects",
+      "show",
+      `${ctx.snapshot.commit}:package.json`,
+    ),
+  ).version;
 }
 function context() {
   return {
@@ -73,18 +96,12 @@ export function publishCiResult(values, summary, environment = process.env) {
   if (environment.GITHUB_STEP_SUMMARY)
     appendFileSync(environment.GITHUB_STEP_SUMMARY, summary + "\n");
 }
-function reader() {
-  const request = createRepositoryReader({
-    repository,
-    token: process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN,
-  });
-  const historical = new Map();
-  return (path, options) => {
-    if (!/\/attempts\/\d+\/jobs\?/u.test(path)) return request(path, options);
-    if (options?.refresh) historical.delete(path);
-    if (!historical.has(path)) historical.set(path, request(path, options));
-    return historical.get(path);
-  };
+function reader(mode, dimensions) {
+  const token = process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN;
+  const request = mode
+    ? createQualificationEvidenceReader(token, mode, dimensions)
+    : createRepositoryReader({ repository, token });
+  return readCompletedAttemptInventories(request);
 }
 async function artifacts(read, runId, repositoryId) {
   const inventory = await read(`/actions/runs/${runId}/artifacts?per_page=100`);
@@ -96,7 +113,7 @@ async function artifacts(read, runId, repositoryId) {
   }
   return inventory.artifacts;
 }
-export async function readRawProof(artifact, read) {
+export async function readRawProofOriginal(artifact, read) {
   assert.equal(artifact.expired, false);
   assert.match(artifact.digest, /^sha256:[a-f0-9]{64}$/u);
   assert.ok(
@@ -109,18 +126,13 @@ export async function readRawProof(artifact, read) {
   });
   assert.equal(bytes.length, artifact.size_in_bytes);
   assert.equal(hash(bytes), artifact.digest, "Artifact digest mismatch");
-  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  const receipt = JSON.parse(
+    new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+  );
+  return { bytes, receipt };
 }
-function newestRecords(records, key) {
-  const groups = new Map();
-  for (const value of records) {
-    const name = key(value);
-    const prior = groups.get(name);
-    if (!prior || value.runAttempt > prior.runAttempt) groups.set(name, value);
-    else if (value.runAttempt === prior.runAttempt)
-      assert.deepEqual(value, prior, "Conflicting compact receipts");
-  }
-  return [...groups.values()];
+export async function readRawProof(artifact, read) {
+  return (await readRawProofOriginal(artifact, read)).receipt;
 }
 export async function observeQualification({
   ctx,
@@ -128,6 +140,8 @@ export async function observeQualification({
   resolveMatrix = resolveQualificationMatrix,
   environment = process.env,
   now = Date.now,
+  expectedVersion,
+  readRelease,
 }) {
   let result, summary;
   try {
@@ -156,11 +170,13 @@ export async function observeQualification({
       hosts,
       selection,
       receipt,
+      expectedVersion,
       read,
       now: now(),
+      readRelease,
     });
     summary =
-      "REUSED: the qualified PR tree, JSON/policy/schema/native/generated inputs, runtime matrix and supported platform contracts match this merge; original runner images remain recorded.";
+      "REUSED: the qualified PR tree, JSON/policy/schema/generated inputs, runtime matrix and supported platform contracts match this merge; original runner images remain recorded.";
   } catch (error) {
     const reason = String(error.message)
       .split("\n")[0]
@@ -183,32 +199,59 @@ async function main(mode) {
     const report = JSON.parse(
       readFileSync(process.env.MARKDOWN_QUALITY_REPORT),
     );
+    const manifestBytes = releaseBytes(
+      process.env.CI_RELEASE_MANIFEST,
+      1_048_576,
+    );
+    const release = consumerReleaseIdentity(
+      JSON.parse(manifestBytes),
+      hash(manifestBytes).slice(7),
+    );
+    assert.ok(release.engine, "Current CI lane requires a core-only archive");
+    const archiveDirectory = dirname(process.env.CI_RELEASE_MANIFEST);
+    const installed = installedLayoutContext(
+      archiveDirectory,
+      process.env.CI_CONSUMER_DIRECTORY,
+      process.env.CI_INSTALLED_EVIDENCE_DIRECTORY,
+    );
     validateConsumer(report, {
       source: ctx.sha,
       node: process.versions.node,
       os: process.env.CI_OS,
+      release,
+      requireInstalled: true,
+      lockSha256: installed.receipt.lockSha256,
+      readRetainedPerformance: () =>
+        retainedArchivePerformance(archiveDirectory, release.core).comparison,
+      readInstallation: (layout) =>
+        readInstalledLayoutEvidence(layout, installed),
+      readLayout: (filename) =>
+        releaseBytes(
+          join(process.env.CI_LAYOUT_DIRECTORY, filename),
+          1_048_576,
+        ),
     });
-    for (const record of report.records.filter((value) => value.layout)) {
-      const bytes = readFileSync(
-        join(process.env.CI_LAYOUT_DIRECTORY, record.evidence.filename),
+    const read = reader();
+    const artifact = async (id) => {
+      const expected = Number(id);
+      assert.ok(Number.isSafeInteger(expected) && expected > 0);
+      const transport = await read("/actions/artifacts/" + expected);
+      assert.equal(transport.id, expected);
+      assert.equal(transport.expired, false);
+      assert.equal(transport.workflow_run.id, ctx.runId);
+      assert.equal(transport.workflow_run.repository_id, ctx.repositoryId);
+      return Object.fromEntries(
+        ["id", "name", "digest", "size_in_bytes", "workflow_run"].map((key) => [
+          key,
+          transport[key],
+        ]),
       );
-      assert.equal(
-        createHash("sha256").update(bytes).digest("hex"),
-        record.evidence.sha256,
-      );
-      const { evidence, ...layout } = record;
-      assert.deepEqual(JSON.parse(bytes), {
-        schemaVersion: 1,
-        candidate: ctx.sha,
-        node: process.version,
-        ...layout,
-      });
-    }
-    const transport = await reader()(
-      `/actions/artifacts/${Number(process.env.CI_ARCHIVE_ID)}`,
+    };
+    const transport = await artifact(process.env.CI_ARCHIVE_ID);
+    const consumerTransport = await artifact(process.env.CI_CONSUMER_ID);
+    const installedTransport = await artifact(
+      process.env.CI_INSTALLED_EVIDENCE_ID,
     );
-    assert.equal(transport.expired, false);
-    assert.equal(transport.workflow_run.id, ctx.runId);
     const record = {
       schemaVersion: 2,
       status: "passed",
@@ -219,12 +262,9 @@ async function main(mode) {
       lane: { os: process.env.CI_OS, node: process.versions.node },
       host: { ...hostIdentity(), node: process.versions.node, npm: report.npm },
       consumer: { ...report, archiveSha256: report.manifestSha256 },
-      transport: Object.fromEntries(
-        ["id", "name", "digest", "size_in_bytes", "workflow_run"].map((key) => [
-          key,
-          transport[key],
-        ]),
-      ),
+      transport,
+      consumerTransport,
+      installedTransport,
     };
     const path = join(
       directory,
@@ -237,11 +277,14 @@ async function main(mode) {
     );
     return;
   }
-  const read = reader();
   if (mode === "record") {
     if (ctx.eventName === "workflow_dispatch") {
       assert.equal(process.env.GITHUB_REF, "refs/heads/main");
-      requireResults(JSON.parse(process.env.NEEDS_JSON));
+      assert.equal(ctx.snapshot.commit, ctx.sha);
+      requireResults(
+        JSON.parse(process.env.NEEDS_JSON),
+        checkoutReleaseVersion(ctx),
+      );
       publishCiResult(
         { mode: "FULL" },
         "FULL: explicit main qualification and all mandatory predecessor graphs succeeded. This record cannot seed PR-result reuse.",
@@ -249,21 +292,16 @@ async function main(mode) {
       return;
     }
     const matrix = JSON.parse(process.env.CI_MATRIX);
-    const inventory = await artifacts(read, ctx.runId, ctx.repositoryId);
-    const records = [];
-    for (const artifact of inventory.filter((value) =>
-      /^ci-lane-[a-z0-9.-]+-\d+-\d+(?:-recovery-[23])?\.json$/u.test(
-        value.name,
-      ),
-    ))
-      records.push(await readRawProof(artifact, read));
+    matrixLanes(matrix);
+    const read = reader("record", {
+      platforms: matrix.os.length,
+      runtimes: matrix.node.length,
+    });
     const receipt = await createReceipt({
       ctx,
       matrix,
-      records: newestRecords(
-        records,
-        (value) => `${value.lane?.os}/${value.lane?.node}`,
-      ),
+      version: checkoutReleaseVersion(ctx),
+      readRaw: readRawProof,
       needs: JSON.parse(process.env.NEEDS_JSON),
       read,
     });
@@ -286,7 +324,15 @@ async function main(mode) {
     return;
   }
   if (mode === "observe") {
-    await observeQualification({ ctx, read });
+    const dimensions = {
+      platforms: nodeSupport.platforms.length,
+      runtimes: nodeSupport.testedLtsMajors.length + 2,
+    };
+    await observeQualification({
+      ctx,
+      read: reader("observe", dimensions),
+      expectedVersion: checkoutReleaseVersion(ctx),
+    });
     return;
   }
   throw new Error("Expected lane, record or observe");

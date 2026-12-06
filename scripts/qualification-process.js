@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Frozen tooling identities; public runtime limits have separate owners. */
 import assert from "node:assert/strict";
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { resolve, join, isAbsolute } from "node:path";
 import { native, npmCliPath } from "./commands.js";
@@ -12,7 +12,21 @@ export { native, budgets };
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { nodeSupport } = await import("./node-matrix.js");
   const operation = process.argv[2];
-  if (operation === "retain") {
+  if (operation === "current-package") {
+    const { releaseContract, releaseVersion } =
+      await import("./release-coordinates.js");
+    const { version } = JSON.parse(
+      readFileSync(new URL("../package.json", import.meta.url)),
+    );
+    assert.equal(
+      releaseContract(version).kind,
+      "core-only",
+      "Current Actions require the core-only package",
+    );
+    const requested = process.argv[3];
+    if (requested !== undefined)
+      assert.equal(releaseVersion(requested, { stable: true }), version);
+  } else if (operation === "retain") {
     assert.ok(process.env.GITHUB_ENV);
     const npm = process.env.npm_execpath;
     assert.ok(npm, "Retain through the selected producer npm");
@@ -55,5 +69,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         (process.platform === "win32" ? prefix : join(prefix, "bin")) + "\n",
       );
     }
-  } else throw new Error("Expected retain, producer-npm or consumer-npm");
+  } else
+    throw new Error(
+      "Expected current-package, retain, producer-npm or consumer-npm",
+    );
 }

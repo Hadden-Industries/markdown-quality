@@ -16,21 +16,19 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import Ajv from "ajv";
-import { runQuality } from "../src/quality.js";
+import { processLogicalDocument, runQuality } from "../src/quality.js";
 import { loadConfiguration } from "../src/configuration.js";
 import { createLinter } from "../src/analysis.js";
 import { parse } from "../src/analysis.js";
 import { consumer } from "./helpers.js";
 import markdown from "@eslint/markdown";
 import { checkQualityRules } from "../src/quality-diagnostics.js";
-import { formatDocument } from "../src/formatting.js";
-import { resolveTool } from "../src/native-tool.js";
 
-test("current configurations inspect explicit replacement defaults and report schema 4", async (t) => {
+test("current configurations inspect explicit replacement defaults and report schema 6", async (t) => {
   const root = consumer(t);
   const result = await runQuality({ root, mode: "inspect", files: [] });
   assert.equal(result.exitCode, 0);
-  assert.equal(result.schemaVersion, 5);
+  assert.equal(result.schemaVersion, 6);
   assert.equal(result.preset, "authored-gfm@2");
   assert.equal(result.configuration.layout.endOfLine, "lf");
   assert.equal(result.configuration.syntax.frontmatter, "yaml");
@@ -165,7 +163,7 @@ test("mixed EOL, Unicode separators and explicit file-level overrides", async (t
   }
 });
 
-test("front matter selection has consistent native and literal recognition", async (t) => {
+test("front matter selection has consistent Snapper and literal recognition", async (t) => {
   for (const [frontmatter, metadata] of [
     ["yaml", "---\n# comment\ntitle: A  \n---"],
     ["toml", "+++\n# comment\ntitle = 'A'  \n+++"],
@@ -177,12 +175,17 @@ test("front matter selection has consistent native and literal recognition", asy
     const formatted = await runQuality({ root, mode: "format" });
     assert.equal(formatted.exitCode, 0, JSON.stringify(formatted));
     assert.equal(readFileSync(join(root, "a.md"), "utf8"), source);
-    const standalone = await formatDocument(
+    const standalone = await processLogicalDocument({
+      root,
+      path: "a.md",
+      content: Buffer.from(source),
+      mode: "format",
+    });
+    assert.equal(standalone.exitCode, 0, JSON.stringify(standalone.errors));
+    assert.equal(
+      Buffer.from(standalone.document.contentBase64, "base64").toString("utf8"),
       source,
-      loadConfiguration({ root }),
-      resolveTool(),
     );
-    assert.equal(standalone.output, source);
     assert.deepEqual(standalone.diagnostics, []);
   }
   const body = "# A\n\n---\n\nBody.\n";

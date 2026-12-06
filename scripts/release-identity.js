@@ -20,3 +20,13 @@ export const releaseMembers = Object.freeze({
 });
 export const releaseMemberNames = Object.freeze(Object.keys(releaseMembers));
 export const releasePackages = Object.freeze(Object.values(releaseMembers));
+
+/** Immutable original for the owner-authorized 4.0.0 cutover rollback. */
+export const rollbackRelease = Object.freeze({
+  version: "3.0.4",
+  releaseId: 450796016,
+  tagSha: "0170b6cdd9e9f618d9147b8211a65ae8ee4a08c2",
+  qualificationAssetId: 765864967,
+  qualificationSha256:
+    "2d5b95d6eb41ff702c96bbc6ee83a95e29aa5ee4fdc0e6674dad1e9fb0fd13c6",
+});

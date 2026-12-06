@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -202,6 +203,47 @@ test("spelling observation never descends through a linked component", async (t)
     report.diagnostics.map((d) => d.rule),
     ["local-target"],
   );
+});
+
+test("link checks reject protected metadata and preserve ordinary excluded dependencies", async (t) => {
+  const root = consumer(
+    t,
+    {
+      "a.md":
+        "# A\n\n[Internal asset](node_modules/report.txt).\n\n[Guide](notes/guide.md#guide).\n",
+      "node_modules/report.txt": "Internal.\n",
+      "notes/guide.md": "# Guide\n",
+    },
+    { exclude: ["notes/**"] },
+  );
+  const result = await runQuality({ root, files: ["a.md"] });
+  assert.deepEqual(findings(result, linkRules), ["a.md:3:local-target"]);
+  assert.deepEqual(result.selection.readDependencies, ["notes/guide.md"]);
+  assert.equal(
+    createSpellingObserver(root, { maxEnumeratedEntries: 3 })(
+      "node_modules/report.txt",
+    ),
+    undefined,
+  );
+});
+
+test("a dependency replaced with equal bytes invalidates its observation", (t) => {
+  const root = consumer(t, {
+    "notes/guide.md": "# Guide\n",
+    "replacement.md": "# Guide\n",
+  });
+  const graph = createLinkGraph(loadConfiguration({ root }), {
+    admitBytes() {},
+  });
+  graph.addDocument("a.md", { generated: [], explicit: [], headings: [] }, [
+    { target: "notes/guide.md", fragment: "guide", line: 1, column: 1 },
+  ]);
+  graph.resolve(() => assert.fail("The known heading should resolve."));
+  recheckObservations(graph.observations);
+  renameSync(join(root, "replacement.md"), join(root, "notes", "guide.md"));
+  assert.throws(() => recheckObservations(graph.observations), {
+    code: "DEPENDENCY_CHANGED",
+  });
 });
 
 test("spelling snapshots reuse enumeration budgets while checking live components", (t) => {

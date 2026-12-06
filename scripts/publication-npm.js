@@ -20,7 +20,7 @@ export function npmIsolation(temp) {
 }
 export function acquireHostedNpm(
   env,
-  command = npmCommand,
+  command = (args, options) => npmCommand(args, options, executable),
   executable = process.execPath,
   platform = process.platform,
 ) {

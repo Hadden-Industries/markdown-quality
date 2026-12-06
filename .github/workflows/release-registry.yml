@@ -11,7 +11,7 @@ on:
         required: true
         type: string
       staging-run:
-        description: Completed core staging continuation after both native approvals
+        description: Completed original stage or its authenticated no-replay continuation
         required: true
         type: string
       staging-attempt:
@@ -23,7 +23,7 @@ on:
         required: true
         type: string
       history-checkpoints:
-        description: Optional JSON array of owner-signed original release-history refs
+        description: Optional JSON array of signed history refs for current writer recovery
         required: false
         type: string
 permissions:
@@ -46,48 +46,58 @@ env:
   HISTORY_CHECKPOINT: ${{ inputs.history-checkpoints }}
 jobs:
   admit:
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     if: github.repository == 'Hadden-Industries/markdown-quality' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     outputs:
+      artifact-id: ${{ steps.inputs.outputs.artifact-id }}
       runtimes: ${{ steps.admit.outputs.runtimes }}
       reference: ${{ steps.admit.outputs.reference }}
       consumer-npm: ${{ steps.admit.outputs.consumer-npm }}
       source: ${{ steps.admit.outputs.source }}
+      version: ${{ steps.admit.outputs.version }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           package-manager-cache: false
       - run: node scripts/publication-npm.js isolate
       - run: node scripts/publication-npm.js acquire
       - uses: ./.github/actions/setup-python
-      - name: Acquire the authenticated original qualification archive
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: node scripts/download-release-archive.js "$CANDIDATE_RUN" "frozen-release"
-        timeout-minutes: 15
       - name: Acquire the original staging attempt
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/publication-artifact.js "$STAGING_RUN" "$STAGING_ATTEMPT" previous-stage stage-provider
         timeout-minutes: 15
       - id: admit
-        name: Reconcile completed stage and original qualified identities
+        name: Acquire the reviewed qualification and reconcile the completed stage
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/release-continuation.js frozen-release previous-stage stage-provider
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - id: inputs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: public-release-inputs-${{ github.run_attempt }}
           path: frozen-release/
           if-no-files-found: error
           retention-days: 90
+      - name: Bind inputs native upload
+        if: steps.inputs.outputs.artifact-id != ''
+        env:
+          PRODUCER_ARTIFACT_ROLE: public-release-inputs
+          PRODUCER_WORKFLOW: .github/workflows/release-registry.yml
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.inputs.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.inputs.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
   registry:
     needs: admit
     runs-on: ${{ matrix.os }}
@@ -96,10 +106,10 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.admit.outputs.runtimes) }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ needs.admit.outputs.reference }}
           package-manager-cache: false
@@ -109,34 +119,57 @@ jobs:
       - run: node scripts/qualification-process.js consumer-npm "${{ runner.temp }}/consumer-npm"
         env:
           CONSUMER_NPM: ${{ needs.admit.outputs.consumer-npm }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: public-release-inputs-${{ github.run_attempt }}
+          artifact-ids: ${{ needs.admit.outputs.artifact-id }}
           path: frozen-release
           digest-mismatch: error
       - name: Verify all public bytes and installed-platform provenance in both layouts
         env:
+          REGISTRY_OS: ${{ matrix.os }}
+          REGISTRY_CHECK_RUN_ID: ${{ job.check_run_id }}
           PROVENANCE_NODE: ${{ steps.provenance-tool.outputs.node-executable }}
           RELEASE_SECURITY_OUTPUT: ${{ matrix.node == needs.admit.outputs.reference && 'recipient-security' || '' }}
           MARKDOWN_QUALITY_CONSUMER_NPM: ${{ runner.temp }}/consumer-npm/node_modules/npm/bin/npm-cli.js
         run: node scripts/verify-public-tuple.js frozen-release registry-qualification.json
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - id: registry-upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: registry-${{ matrix.os }}-${{ matrix.node }}-${{ github.run_attempt }}
           path: registry-qualification.json
           if-no-files-found: error
           retention-days: 90
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - name: Bind registry-upload native upload
+        if: steps.registry-upload.outputs.artifact-id != ''
+        env:
+          PRODUCER_ARTIFACT_ROLE: registry-${{ matrix.os }}-${{ matrix.node }}
+          PRODUCER_WORKFLOW: .github/workflows/release-registry.yml
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.registry-upload.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.registry-upload.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
+      - id: recipient-upload
+        name: Retain recipient security inputs for this execution
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && matrix.node == needs.admit.outputs.reference
         with:
-          name: recipient-${{ matrix.os }}
+          name: recipient-${{ matrix.os }}-${{ github.run_attempt }}
           path: recipient-security/
           if-no-files-found: error
           retention-days: 90
+      - name: Bind recipient-upload native upload
+        if: steps.recipient-upload.outputs.artifact-id != ''
+        env:
+          PRODUCER_ARTIFACT_ROLE: recipient-${{ matrix.os }}
+          PRODUCER_WORKFLOW: .github/workflows/release-registry.yml
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.recipient-upload.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.recipient-upload.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
   security:
     needs:
       - admit
@@ -145,39 +178,52 @@ jobs:
     timeout-minutes: 120
     permissions:
       contents: read
+      actions: read
+      checks: read
       security-events: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           package-manager-cache: false
       - run: node scripts/publication-npm.js isolate
       - run: node scripts/publication-npm.js acquire
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: public-release-inputs-${{ github.run_attempt }}
+          artifact-ids: ${{ needs.admit.outputs.artifact-id }}
           path: frozen-release
           digest-mismatch: error
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          pattern: recipient-*
-          path: recipient-security
-          digest-mismatch: error
+      - name: Set up Python for verified archive extraction
+        uses: ./.github/actions/setup-python
+      - name: Download the selected recipient artifacts by immutable ID
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release-job-artifacts.js
       - name: Recheck exact package source and the publicly resolved recipient graph
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_SOURCE: ${{ needs.admit.outputs.source }}
         run: node scripts/qualify-release-security.js frozen-release release-security
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - id: security-upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: public-release-security-${{ github.run_attempt }}
           path: release-security/
           if-no-files-found: error
           retention-days: 90
+      - name: Bind security-upload native upload
+        if: steps.security-upload.outputs.artifact-id != ''
+        env:
+          PRODUCER_ARTIFACT_ROLE: public-release-security
+          PRODUCER_WORKFLOW: .github/workflows/release-registry.yml
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.security-upload.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.security-upload.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js
   qualified:
     needs:
       - admit
@@ -187,10 +233,10 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           package-manager-cache: false
@@ -199,9 +245,10 @@ jobs:
       - name: Report actual public defaults even after a failed matrix
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
+          QUALIFIED_RELEASE_VERSION: ${{ needs.admit.outputs.version }}
           GH_TOKEN: ${{ github.token }}
         run: node scripts/report-release-defaults.js
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: observed-defaults-${{ github.run_attempt }}

@@ -5,6 +5,11 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseDocument } from "yaml";
+import {
+  ACTION_CATALOG_PATH,
+  checkActionProjections,
+  readActionCatalog,
+} from "./project-action-versions.mjs";
 import { budgets } from "./qualification-budgets.js";
 import { qualificationEnvironment } from "./shared-qualification-admission.js";
 
@@ -16,6 +21,7 @@ const transferBudgets = new Map([
 
 /** Check every local caller before expensive hosted fan-out, including dormant release paths. */
 export function checkWorkflows({ root = repository, overrides = {} } = {}) {
+  const actionVersions = readActionCatalog(root).actions;
   const read = (path) => {
     const document = parseDocument(
       overrides[path] ?? readFileSync(resolve(root, path), "utf8"),
@@ -26,12 +32,19 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
   };
   const actions = new Map();
   const pinned = (path, uses) => {
-    if (uses && !uses.startsWith("./"))
-      assert.match(
-        uses,
-        /^[\w.-]+\/[\w./-]+@[a-f0-9]{40}$/u,
-        `${path}: external action needs a full reviewed SHA`,
-      );
+    if (!uses || uses.startsWith("./")) return;
+    assert.match(
+      uses,
+      /^[\w.-]+\/[\w./-]+@[a-f0-9]{40}$/u,
+      `${path}: external action needs a full reviewed SHA`,
+    );
+    const [action, revision] = uses.split("@");
+    const name = action.split("/").slice(0, 2).join("/");
+    assert.equal(
+      actionVersions[name]?.revision,
+      revision,
+      `${path}: ${name} drifts from ${ACTION_CATALOG_PATH}`,
+    );
   };
   for (const entry of readdirSync(resolve(root, ".github/actions"), {
     withFileTypes: true,
@@ -143,25 +156,64 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
             )
         );
       });
+      const readOnlyVerifier = workflow.jobs["wasm-verifiers"];
+      const wasmGate =
+        path !== "./.github/workflows/ci.yml" ||
+        (gates[0] === "policy" &&
+          job.needs.includes("wasm-verifiers") &&
+          readOnlyVerifier?.uses ===
+            "./.github/workflows/wasm-distribution-verifiers.yml" &&
+          readOnlyVerifier.needs === "policy" &&
+          !Object.hasOwn(readOnlyVerifier, "if") &&
+          job.with?.["wasm-producer-artifact-id"] ===
+            "${{ needs.wasm-verifiers.outputs.artifact-id }}");
       assert.ok(
-        gates.length === 1 && !job.if && !job["continue-on-error"],
+        gates.length === 1 &&
+          !Object.hasOwn(job, "if") &&
+          wasmGate &&
+          !job["continue-on-error"],
         `${path}: package qualification requires one blocking source gate with locked tools`,
       );
     }
-  const productChecks = workflows
-    .get("./.github/workflows/qualification.yml")
-    .jobs.producer.steps.filter(
-      (step) => step.run === "npm run check:qualification",
-    );
+  const qualification = workflows.get("./.github/workflows/qualification.yml");
+  assert.equal(
+    qualification.on.workflow_call.inputs["wasm-producer-artifact-id"].required,
+    true,
+  );
+  const producerChecks = qualification.jobs.producer.steps.filter(
+    (step) => step.run === "node scripts/verify.js --ci-producer-qualification",
+  );
   assert.ok(
-    productChecks.length === 1 &&
-      !productChecks[0].if &&
-      !productChecks[0]["continue-on-error"],
-    "Reusable producer must run the complete remaining qualification phase",
+    producerChecks.length === 1 &&
+      !Object.hasOwn(producerChecks[0], "if") &&
+      !producerChecks[0]["continue-on-error"],
+    "Reusable producer must prove the current core qualification partition",
+  );
+  const installed = qualification.jobs.qualification.steps.filter(
+    (step) =>
+      step.run === "node scripts/verify.js --ci-installed-qualification",
+  );
+  assert.ok(
+    installed.length === 1 &&
+      !Object.hasOwn(installed[0], "if") &&
+      !installed[0]["continue-on-error"],
+    "Each core-only runtime lane needs the installed partition",
   );
   const security = workflows.get("./.github/workflows/security.yml");
   assert.equal(security.jobs.codeql.needs, "model");
   assert.equal(security.jobs.model.name, "Validate Actions approval model");
+  assert.deepEqual(security.jobs.model.permissions, {
+    contents: "read",
+    "security-events": "read",
+  });
+  const setupCodeql = security.jobs.model.steps.find((step) =>
+    step.uses?.includes("codeql-action/setup-codeql@"),
+  );
+  const initCodeql = security.jobs.codeql.steps.find((step) =>
+    step.uses?.includes("codeql-action/init@"),
+  );
+  assert.equal(setupCodeql?.with?.tools, "linked");
+  assert.equal(initCodeql?.with?.tools, "linked");
   assert.ok(
     security.jobs.model.steps.some(
       (step) =>
@@ -172,9 +224,7 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
     ),
   );
   assert.equal(
-    security.jobs.codeql.steps.find((step) =>
-      step.uses?.includes("codeql-action/init@"),
-    )?.with?.["config-file"],
+    initCodeql?.with?.["config-file"],
     "${{ matrix.language == 'actions' && './.github/codeql/actions-config.yml' || '' }}",
   );
   const shared = workflows.get("./.github/workflows/markdown-quality.yml");
@@ -283,6 +333,25 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
     "archival completion must refuse an unsuccessful writer before reading its evidence",
   );
   const promotion = workflows.get("./.github/workflows/promote-release.yml");
+  for (const name of ["archive-run", "archive-attempt"]) {
+    const coordinate = promotion.on.workflow_dispatch.inputs[name];
+    assert.ok(
+      coordinate?.type === "string" &&
+        (coordinate.required ?? false) === false &&
+        (coordinate.default ?? "") === "",
+      `Pinned rollback must allow ${name} to be omitted`,
+    );
+  }
+  const acquire = promotion.jobs.admit.steps.find(
+    ({ run }) =>
+      run === "node scripts/acquire-release-inputs.js archive-inputs",
+  );
+  assert.ok(
+    acquire &&
+      acquire.if === undefined &&
+      !/archive-(?:run|attempt)/u.test(promotion.jobs.admit.if ?? ""),
+    "Pinned rollback must reach acquisition without archive coordinates",
+  );
   // Only the authenticated admission decides that an operation is npm-only;
   // completion may accept a skipped GitHub writer for exactly that decision.
   const admitted = promotion.jobs.admit.steps.find(
@@ -310,7 +379,7 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
   );
   for (const [workflow, roles] of [
     [publication, []],
-    [archival, ["legacy-decisions", "archive"]],
+    [archival, ["archive"]],
     [promotion, ["github"]],
   ]) {
     assert.equal(workflow.permissions.contents, "read");
@@ -354,32 +423,26 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
     step.run?.startsWith("node scripts/verify-release-tag.js"),
   );
   assert.ok(
-    tagCheck?.run.endsWith("--tag-only"),
-    "Read-only tag admission must not read draft decisions",
+    tagCheck?.run.endsWith("--owner-decision"),
+    "Read-only tag admission must authenticate the current owner review",
   );
-  assert.equal(publication.jobs.decision.needs, "admit");
-  assert.equal(publication.jobs.decision.permissions?.["id-token"], undefined);
-  assert.equal(publication.jobs.decision.environment, undefined);
-  assert.equal(publication.jobs.decision["continue-on-error"], undefined);
-  const checkpointDefault = JSON.parse(
-    publication.on.workflow_dispatch.inputs["history-checkpoints"].default ??
-      "[]",
-  );
+  assert.deepEqual(Object.keys(publication.jobs).sort(), ["admit", "stage"]);
+  assert.equal(publication.jobs.admit.environment, undefined);
+  assert.equal(publication.jobs.admit.permissions["id-token"], undefined);
+  assert.equal(publication.jobs.admit["continue-on-error"], undefined);
+  assert.equal(publication.on.workflow_dispatch.inputs.phase, undefined);
+  const checkpoints =
+    publication.on.workflow_dispatch.inputs["history-checkpoints"];
+  assert.equal(checkpoints.required, false);
   assert.ok(
-    Array.isArray(checkpointDefault) &&
-      checkpointDefault.length > 0 &&
-      checkpointDefault.every(
-        (ref) =>
-          typeof ref === "string" &&
-          /^release-history-(?!intent-)[A-Za-z0-9._-]+$/u.test(ref),
-      ),
-    "Publication needs a signed history checkpoint default",
+    !checkpoints.default,
+    "Current publication must not require archived checkpoints",
   );
   assert.equal(
     publication.on.workflow_dispatch.inputs["review-json"].required,
     true,
   );
-  const decisionSteps = publication.jobs.decision.steps;
+  const decisionSteps = publication.jobs.admit.steps;
   const ownerDecision = decisionSteps.findIndex(
     (step) =>
       step.run ===
@@ -397,7 +460,7 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
   const historyIndex = decisionSteps.indexOf(historyPreflight);
   assert.ok(
     historyIndex > ownerDecision &&
-      historyIndex < decisionSteps.findIndex((step) => step.id === "review"),
+      historyIndex < decisionSteps.findIndex((step) => step.id === "admission"),
     "History must pass after owner authentication and before staging admission",
   );
   assert.equal(
@@ -408,69 +471,35 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
   assert.equal(historyPreflight["continue-on-error"], undefined);
   assert.equal(historyPreflight["working-directory"], undefined);
   assert.deepEqual(historyPreflight.env, { GH_TOKEN: "${{ github.token }}" });
+  assert.equal(publication.jobs.stage.needs, "admit");
   assert.ok(
-    publication.jobs.stage.needs.includes("decision"),
-    "Staging requires the protected review",
+    publication.jobs.stage.if.includes("needs.admit.result == 'success'"),
   );
-  assert.ok(
-    publication.jobs.stage.if.includes("needs.decision.result == 'success'"),
-    "Failed draft review must block staging",
+  assert.equal(
+    publication.jobs.admit.outputs["artifact-id"],
+    "${{ steps.admission.outputs.artifact-id }}",
   );
-  assert.ok(
-    publication.jobs.stage.steps.some(
-      (step) =>
-        step.with?.["artifact-ids"] ===
-          "${{ needs.decision.outputs.artifact-id }}" &&
-        step.with?.["merge-multiple"] === true &&
-        step.with.path === "provider" &&
-        step.with["digest-mismatch"] === "error",
-    ),
-    "Staging must retain the exact review snapshot",
+  const sourceUpload = decisionSteps.find((step) => step.id === "admission");
+  assert.equal(
+    sourceUpload.with.name,
+    "publication-admission-${{ github.run_attempt }}",
   );
-  for (const [role, id] of [
-    ["admit", "admission"],
-    ["decision", "review"],
-  ]) {
-    const job = publication.jobs[role];
-    assert.equal(
-      job.outputs?.["artifact-id"],
-      `\${{ steps.${id}.outputs.artifact-id }}`,
-    );
-    const upload = job.steps.filter((step) => step.id === id);
-    assert.equal(upload.length, 1, "Missing publication artifact producer");
-    assert.equal(
-      upload[0].with?.name,
-      `publication-${id === "admission" ? "admission" : "review"}-\${{ github.run_attempt }}`,
-    );
-  }
-  for (const role of ["decision", "retained", "stage"]) {
-    const transfers = publication.jobs[role].steps.filter((step) =>
-      step.uses?.startsWith("actions/download-artifact@"),
-    );
-    assert.ok(
-      transfers.some(
-        (step) =>
-          step.with?.["artifact-ids"] ===
-            "${{ needs.admit.outputs.artifact-id }}" &&
-          step.with?.["merge-multiple"] === true,
-      ),
-      "Publication must consume the original admission artifact ID",
-    );
-    assert.ok(
-      transfers.every((step) => !step.with?.name),
-      "Publication downloads must retain original producer IDs",
-    );
-  }
-  for (const role of ["retained", "stage"]) {
-    const checkout = publication.jobs[role].steps.find((step) =>
+  assert.ok(sourceUpload.with.path.includes("provider/*.json"));
+  const transfers = publication.jobs.stage.steps.filter((step) =>
+    step.uses?.startsWith("actions/download-artifact@"),
+  );
+  assert.equal(transfers.length, 1);
+  assert.equal(
+    transfers[0].with["artifact-ids"],
+    "${{ needs.admit.outputs.artifact-id }}",
+  );
+  assert.equal(transfers[0].with["digest-mismatch"], "error");
+  assert.equal(
+    publication.jobs.stage.steps.find((step) =>
       step.uses?.startsWith("actions/checkout@"),
-    );
-    assert.equal(
-      checkout?.with?.["fetch-depth"],
-      0,
-      `Publication ${role} must fetch full history for signed checkpoints`,
-    );
-  }
+    ).with["fetch-depth"],
+    0,
+  );
   const stageSteps = publication.jobs.stage.steps;
   const guards = stageSteps.filter((step) => step.id === "staging_history");
   assert.equal(guards.length, 1, "Missing publication attempt admission");
@@ -491,110 +520,63 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
   );
   assert.equal(guard["working-directory"], undefined);
   assert.deepEqual(guard.env, { GH_TOKEN: "${{ github.token }}" });
-  for (const [name, key] of [
-    ["Stage Windows package under reviewed channel", "WIN32_X64"],
-    ["Stage Linux package under reviewed channel", "LINUX_X64"],
-    ["Stage coherent core under reviewed channel", "CORE"],
-  ]) {
-    const writes = stageSteps.filter((step) => step.name === name);
-    assert.equal(writes.length, 1);
-    assert.ok(
-      stageSteps.indexOf(guard) < stageSteps.indexOf(writes[0]),
-      "History admission must precede every staging write",
-    );
-    assert.equal(
-      writes[0].if,
-      `steps.staging_history.outputs.admitted == 'true' && env.STAGE_${key} == 'true'`,
-    );
-  }
-  const retained = publication.jobs.retained.steps;
-  assert.equal(
-    retained.at(-1).with?.name,
-    "retained-registry-${{ matrix.os }}-${{ github.run_attempt }}",
+  const writes = stageSteps.filter(({ run }) =>
+    run?.includes("node scripts/stage-release-package.js "),
   );
+  assert.equal(writes.length, 1);
   assert.ok(
-    retained.some(
-      (step) =>
-        step.run === guard.run && !step.if && !step["continue-on-error"],
-    ),
-    "Retained qualification must authenticate the current controller attempt",
+    stageSteps.indexOf(guard) < stageSteps.indexOf(writes[0]),
+    "History must precede staging",
+  );
+  assert.equal(
+    writes[0].if,
+    "steps.staging_history.outputs.admitted == 'true' && env.STAGE_CORE == 'true'",
+  );
+  assert.match(
+    writes[0].run,
+    /stage-release-package\.js core frozen-release staging-journal/u,
   );
   assert.equal(
     stageSteps.at(-1).with?.name,
     "publication-source-and-manifest-${{ github.run_attempt }}",
   );
-  assert.deepEqual(archival.jobs.prepare.needs, [
-    "decisions",
-    "legacy-decisions",
+
+  assert.deepEqual(Object.keys(archival.jobs).sort(), [
+    "archive",
+    "complete",
+    "prepare",
   ]);
+  assert.equal(
+    archival.on.workflow_dispatch.inputs["acceptance-json"].required,
+    true,
+  );
+  assert.equal(archival.on.workflow_dispatch.inputs["review-json"], undefined);
   assert.ok(
-    archival.jobs.decisions.steps.some(
-      (step) =>
-        step.run === "node scripts/read-release-decisions.js release-decisions",
+    archival.jobs.prepare.steps.some(
+      ({ run }) =>
+        run === "node scripts/collect-release-evidence.js archive-inputs",
     ),
-    "Read-only decisions must authenticate raw dispatch bytes",
+  );
+  assert.equal(
+    archival.jobs.prepare.outputs["artifact-id"],
+    "${{ steps.inputs.outputs.artifact-id }}",
   );
   assert.ok(
     archival.jobs.prepare.steps.some(
-      (step) =>
-        step.with?.["artifact-ids"] ===
-          "${{ needs.decisions.outputs.artifact-id || needs.legacy-decisions.outputs.artifact-id }}" &&
-        step.with.path === "release-decisions" &&
-        step.with["digest-mismatch"] === "error",
+      ({ id, uses }) =>
+        id === "inputs" && uses?.startsWith("actions/upload-artifact@"),
     ),
-    "Read-only assembly requires the decision snapshot",
   );
-  for (const [producer, consumer, stepId] of [
-    ["decisions", "prepare", "decisions"],
-    ["prepare", "archive", "inputs"],
-  ]) {
-    assert.equal(
-      archival.jobs[producer].outputs?.["artifact-id"],
-      `\${{ steps.${stepId}.outputs.artifact-id }}`,
-      "Archive transfer must retain its producing artifact ID",
-    );
-    assert.ok(
-      archival.jobs[producer].steps.some(
-        (step) =>
-          step.id === stepId &&
-          step.uses?.startsWith("actions/upload-artifact@"),
-      ),
-    );
-    assert.ok(
-      archival.jobs[consumer].steps.some(
-        (step) =>
-          step.with?.["artifact-ids"] ===
-            (producer === "decisions"
-              ? "${{ needs.decisions.outputs.artifact-id || needs.legacy-decisions.outputs.artifact-id }}"
-              : `\${{ needs.${producer}.outputs.artifact-id }}`) &&
-          !step.with.name &&
-          step.with["digest-mismatch"] === "error",
-      ),
-      "Archive readback must use the producer ID, not the consuming attempt",
-    );
-  }
+  assert.ok(
+    archival.jobs.archive.steps.some(
+      ({ with: transfer }) =>
+        transfer?.["artifact-ids"] ===
+          "${{ needs.prepare.outputs.artifact-id }}" &&
+        !transfer.name &&
+        transfer["digest-mismatch"] === "error",
+    ),
+  );
   assert.equal(archival.jobs.archive.permissions.attestations, "read");
-  assert.equal(
-    archival.jobs.prepare.steps.find(
-      (step) =>
-        step.run === "node scripts/collect-release-evidence.js archive-inputs",
-    )?.env.RELEASE_DECISIONS_DIRECTORY,
-    "release-decisions",
-  );
-  for (const [job, directory] of [
-    [publication.jobs.decision, "provider/release-review.json"],
-    [archival.jobs.decisions, "release-decisions/"],
-  ]) {
-    assert.ok(
-      job.steps.some(
-        (step) =>
-          step.if === "always()" &&
-          step.with?.path === directory &&
-          step.with["if-no-files-found"] === "error",
-      ),
-      "Draft failure evidence must remain visible",
-    );
-  }
   let callers = 0;
   for (const [path, workflow] of workflows) {
     for (const job of Object.values(workflow.jobs ?? {})) {
@@ -663,5 +645,9 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
   };
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url))
-  console.log(JSON.stringify(checkWorkflows()));
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const summary = checkWorkflows();
+  const violations = checkActionProjections();
+  if (violations.length) throw new Error(violations.join("\n"));
+  console.log(JSON.stringify(summary));
+}

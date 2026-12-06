@@ -7,6 +7,7 @@
     "package",
     "preset",
     "tools",
+    "engine",
     "runtime",
     "operation",
     "dryRun",
@@ -38,7 +39,7 @@
   ],
   "properties": {
     "schemaVersion": {
-      "const": 5
+      "const": 6
     },
     "package": {
       "type": "object",
@@ -893,5 +894,5 @@
       }
     }
   },
-  "$id": "urn:hadden-industries:markdown-quality:result:5"
+  "$id": "urn:hadden-industries:markdown-quality:result:6"
 }

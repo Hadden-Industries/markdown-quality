@@ -4,8 +4,6 @@ import { repository } from "./release-identity.js";
 import assert from "node:assert/strict";
 import {
   appendFileSync,
-  existsSync,
-  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -16,8 +14,6 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { native } from "./commands.js";
 import { hash } from "./release-bytes.js";
-import { releaseVersion } from "./release-coordinates.js";
-import { legacyPublicationSteps, stagingSteps } from "./publication-origins.js";
 import { stagingStepNames } from "./publication-steps.js";
 import {
   publicationContext,
@@ -26,47 +22,23 @@ import {
 import { preparePublicationEnvironment } from "./prepare-publication-environment.js";
 import {
   attemptedPublicationJobs,
+  authenticatePublicationAttempts,
   readPublicationAttempts,
   verifyFirstStagingAttempt,
 } from "./publication-attempts.js";
 import { acquirePublicationArtifact } from "./publication-artifact.js";
 import {
-  publicationSubject,
-  readPublicationSubjects,
-  matchPublicationSubject,
-  readArchivedPublicationSubjects,
-} from "./publication-subjects.js";
-import { readSignedHistoryRefs } from "./release-history.js";
-import { retainedFileBytes } from "./release-retained-artifacts.js";
-import { writerBaseline } from "./release-writer-inventory.js";
+  mergeWriterAttempts,
+  readSignedHistoryRefs,
+} from "./release-history.js";
 import {
-  createLegacyProvenanceResolver,
-  verifyRecoveredProvenanceWriter,
-} from "./release-provenance-recovery.js";
+  readScopedWriterRuns,
+  verifyWriterInventory,
+  sameWriterRun,
+} from "./release-writer-inventory.js";
 
 export { attemptedPublicationJobs } from "./publication-attempts.js";
 
-// Serialized subject fields are observations, not authority. Only this live
-// authenticated collector can admit a lookup for the corresponding entry.
-const admittedSubjects = new WeakMap();
-const admitSubject = (entry, subject) => {
-  entry.subject = Object.freeze({ ...subject });
-  admittedSubjects.set(entry, entry.subject);
-};
-function mergePublicationSubject(left, right) {
-  assert.equal(
-    left.version,
-    right.version,
-    "Conflicting publication version evidence",
-  );
-  if (left.manifestSha256 && right.manifestSha256)
-    assert.equal(
-      left.manifestSha256,
-      right.manifestSha256,
-      "Conflicting publication version evidence",
-    );
-  return left.manifestSha256 ? left : right;
-}
 export function verifyPublicationHistory(release, map, history) {
   assert.match(String(map.attempt), /^[1-9]\d{0,15}$/u);
   const current = history.filter(
@@ -103,13 +75,6 @@ export function verifyPublicationHistory(release, map, history) {
       "completed",
       "Prior publication must be quiescent",
     );
-    const subject = admittedSubjects.get(entry);
-    if (subject && subject.version !== release.version) {
-      assert.deepEqual(entry.subject, subject);
-      if (manifestBytes)
-        assert.deepEqual(publicationSubject(manifestBytes), subject);
-      continue;
-    }
     assert.ok(
       manifestBytes,
       "Missing prior manifest; restore evidence before staging",
@@ -123,7 +88,8 @@ export function verifyPublicationHistory(release, map, history) {
       assert.equal(String(priorMap.run), String(run.id));
     }
     for (const job of effects) {
-      if (job.name === "stage") assert.equal(run.event, "workflow_dispatch");
+      assert.equal(job.name, "stage");
+      assert.equal(run.event, "workflow_dispatch");
       assert.equal(String(job.run_id), String(run.id));
       assert.equal(job.head_sha, run.head_sha);
       assert.equal(job.status, "completed");
@@ -135,8 +101,7 @@ export function verifyPublicationHistory(release, map, history) {
         );
         assert.equal(priorMap.controlSource, job.head_sha);
       }
-      const names =
-        job.name === "stage" ? stagingStepNames(job) : legacyPublicationSteps;
+      const names = stagingStepNames(job, release.version);
       for (let index = 0; index < release.archives.length; index++) {
         const steps = job.steps.filter((step) => step.name === names[index]);
         assert.equal(steps.length, 1, "Incomplete prior publication steps");
@@ -178,331 +143,142 @@ export function verifyPublicationHistory(release, map, history) {
   }
 }
 
-function checkpointPublicationSubjects(signedCheckpoints, scratch) {
-  const subjects = [];
-  for (const checkpoint of signedCheckpoints) {
-    const attemptsByRun = new Map();
-    for (const attempt of checkpoint.writerAttempts ?? []) {
-      const list = attemptsByRun.get(attempt.run.id) ?? [];
-      list.push({ run: attempt.run, jobs: attempt.inventory });
-      attemptsByRun.set(attempt.run.id, list);
-    }
-    for (const list of attemptsByRun.values())
-      list.sort((a, b) => a.run.run_attempt - b.run.run_attempt);
-    for (const entry of checkpoint.writers) {
-      if (entry.run.path !== ".github/workflows/publish.yml") continue;
-      const recoveryDoc = verifyRecoveredProvenanceWriter(entry);
-      const attempts = attemptsByRun.get(entry.run.id) ?? [
-        { run: entry.run, jobs: entry.inventory },
-      ];
-      if (recoveryDoc) {
-        subjects.push({
-          run: entry.run,
-          attempts,
-          subject: { version: recoveryDoc.version },
-        });
-        continue;
-      }
-      const manifestFile = entry.files["frozen-release/release-manifest.json"];
-      if (!manifestFile) continue;
-      const manifestBytes = Buffer.from(manifestFile.base64, "base64");
-      subjects.push({
-        run: entry.run,
-        attempts,
-        subject: publicationSubject(manifestBytes),
-      });
-      if (
-        entry.run.status === "completed" &&
-        entry.run.conclusion === "success" &&
-        entry.files["provider/publication-history.json"]
-      ) {
-        const dir = mkdtempSync(join(scratch, "checkpoint-"));
-        mkdirSync(join(dir, "frozen-release"), { recursive: true });
-        mkdirSync(join(dir, "provider"), { recursive: true });
-        writeFileSync(
-          join(dir, "frozen-release/release-manifest.json"),
-          manifestBytes,
-        );
-        writeFileSync(
-          join(dir, "provider/publication-history.json"),
-          Buffer.from(
-            entry.files["provider/publication-history.json"].base64,
-            "base64",
-          ),
-        );
-        if (entry.files["provider/staging-history.json"])
-          writeFileSync(
-            join(dir, "provider/staging-history.json"),
-            retainedFileBytes(entry.files["provider/staging-history.json"]),
-          );
-        subjects.push(
-          ...readPublicationSubjects(
-            dir,
-            { run: entry.run, attempt: entry.attempt, attempts },
-            manifestBytes,
-          ),
-        );
-      }
-    }
-  }
-  return subjects;
-}
-
+/** Preserve exact same-subject stage attempts before any first or continued request. */
 export async function readPublicationHistory(
   currentRun,
   gh = (args) => native("gh", args),
   download,
   {
-    version,
-    archives = readArchivedPublicationSubjects,
     env = process.env,
+    retainedRuns = [],
+    approvedControllers,
+    command,
     checkpoints,
-    baseline,
-    npm,
-    readPackument,
-    recoverSubject,
+    intents,
+    verifyIntent,
   } = {},
 ) {
-  if (version !== undefined) releaseVersion(version);
-  const pages = JSON.parse(
-    gh([
-      "api",
-      `repos/${repository}/actions/workflows/publish.yml/runs?per_page=100`,
-      "--paginate",
-      "--slurp",
-    ]),
-  );
-  const runs = pages.flatMap((page) => page.workflow_runs);
-  assert.equal(
-    runs.length,
-    pages[0].total_count,
-    "Incomplete native workflow history",
-  );
-  assert.equal(new Set(runs.map((run) => run.id)).size, runs.length);
-  const current = runs.find((run) => String(run.id) === String(currentRun));
-  assert.ok(current, "Current run absent from native history");
   let signed = checkpoints;
   const originalCheckpoints = () =>
-    (signed ??= env.HISTORY_CHECKPOINT
-      ? readSignedHistoryRefs(JSON.parse(env.HISTORY_CHECKPOINT), gh)
-      : []);
+    (signed ??= readSignedHistoryRefs(
+      JSON.parse(env.HISTORY_CHECKPOINT || "[]"),
+      gh,
+    ));
+  const retainedAttempts = () =>
+    originalCheckpoints().flatMap((record) => record.writerAttempts ?? []);
+  const observed = readScopedWriterRuns(
+    { ...env, GITHUB_RUN_ID: String(currentRun) },
+    {
+      gh,
+      retainedRuns,
+      retainedAttempts,
+      retainedNonWriterRuns: () =>
+        originalCheckpoints().flatMap((record) => record.nonWriterRuns ?? []),
+      approvedControllers,
+      command,
+      intents,
+      verifyIntent,
+      workflows: ["publish"],
+    },
+  );
+  const runs = observed.runs.get("publish");
+  assert.ok(
+    runs.some((run) => String(run.id) === String(currentRun)),
+    "Current run absent from publication history",
+  );
+  const possiblyMissing = observed.intents.some(
+    ({ number }) => !runs.some((run) => run.run_number === number),
+  );
+  verifyWriterInventory(
+    "publish",
+    runs,
+    possiblyMissing ? originalCheckpoints() : [],
+    observed.intents,
+    env,
+    false,
+  );
   const scratch = mkdtempSync(join(tmpdir(), "publication-history-"));
   try {
     const history = [];
     for (const listed of runs) {
-      const observed = readPublicationAttempts(listed.id, undefined, gh);
-      assert.equal(observed.run.head_sha, listed.head_sha);
+      if (
+        listed.head_branch !== "main" ||
+        listed.head_repository.full_name !== repository
+      )
+        continue;
+      const current = String(listed.id) === String(currentRun);
+      assert.ok(
+        current || listed.status === "completed",
+        "Another publication may still execute",
+      );
+      let observed;
+      try {
+        observed = readPublicationAttempts(listed.id, undefined, gh);
+      } catch (error) {
+        if (
+          error.httpStatus !== 404 ||
+          !retainedRuns.includes(String(listed.id))
+        )
+          throw error;
+        observed = authenticatePublicationAttempts(
+          listed,
+          mergeWriterAttempts(
+            retainedAttempts().filter(({ run }) => run.id === listed.id),
+          )
+            .map(({ run, inventory }) => ({ run, jobs: inventory }))
+            .sort((a, b) => a.run.run_attempt - b.run.run_attempt),
+        );
+      }
+      const { run } = observed;
+      sameWriterRun(run, listed);
       assert.equal(
-        observed.run.run_attempt,
+        run.status,
+        listed.status,
+        "Publication status changed during collection",
+      );
+      assert.equal(
+        run.run_attempt,
         listed.run_attempt,
         "Publication history changed during collection",
       );
-      const { run } = observed;
-      const entry = { ...observed };
-      if (String(run.id) === String(currentRun)) {
-        history.push(entry);
+      if (current) {
+        history.push(observed);
         continue;
       }
-      for (const attempt of observed.attempts)
-        attemptedPublicationJobs(attempt.jobs);
       const effects = observed.executions.filter(
         (job) =>
           attemptedPublicationJobs({ total_count: 1, jobs: [job] }).length,
       );
-      // Keep every distinct possible write, even when a newer job failed before writing.
-      entry.jobs = { total_count: effects.length, jobs: effects };
+      assert.ok(
+        effects.length <= 1,
+        "Multiple publication executions require reconciliation",
+      );
+      const entry = {
+        ...observed,
+        jobs: { total_count: effects.length, jobs: effects },
+      };
       if (effects.length) {
-        assert.equal(run.head_branch, "main", "Historical writes require main");
-        assert.equal(
-          effects.length,
-          1,
-          "Multiple publication executions require reconciliation",
+        const attempt = effects[0].run_attempt;
+        const original = entry.attempts[attempt - 1];
+        const destination = join(scratch, String(run.id));
+        if (download) await download({ run, attempt, destination });
+        else
+          await acquirePublicationArtifact({
+            runId: run.id,
+            attempt,
+            destination,
+            observed: { run: original.run, inventory: original.jobs },
+            checkpoints: originalCheckpoints,
+          });
+        entry.manifestBytes = readFileSync(
+          join(destination, "frozen-release/release-manifest.json"),
+        );
+        entry.originsBytes = readFileSync(
+          join(destination, "frozen-release/publication-origins.json"),
         );
       }
       history.push(entry);
     }
-    const subjects = [],
-      missing = new Map();
-    const classify = (entry) => {
-      const matches = subjects.filter((cached) =>
-        matchPublicationSubject(cached, entry),
-      );
-      for (const cached of matches)
-        admitSubject(
-          entry,
-          entry.subject
-            ? mergePublicationSubject(entry.subject, cached.subject)
-            : cached.subject,
-        );
-      return version && entry.subject && entry.subject.version !== version;
-    };
-    for (const entry of history) {
-      if (
-        String(entry.run.id) === String(currentRun) ||
-        !entry.jobs.jobs.length ||
-        !attemptedPublicationJobs(entry.jobs).length
-      )
-        continue;
-      if (classify(entry)) continue;
-      const directory = join(scratch, String(entry.run.id));
-      const attempt = entry.jobs.jobs[0].run_attempt;
-      let originalArtifact;
-      try {
-        if (download)
-          originalArtifact = await download({
-            run: entry.run,
-            attempt,
-            destination: directory,
-          });
-        else {
-          const original = entry.attempts[attempt - 1];
-          originalArtifact = await acquirePublicationArtifact({
-            runId: entry.run.id,
-            attempt,
-            destination: directory,
-            observed: { run: original.run, inventory: original.jobs },
-            checkpoints: originalCheckpoints,
-          });
-        }
-      } catch (error) {
-        // Only authenticated unavailability can be discharged by an independently
-        // verified other-version subject; digest/provider/ambiguity failures stop here.
-        if (
-          ![404, 410].includes(error.httpStatus) &&
-          ![
-            "PUBLICATION_ARTIFACT_MISSING",
-            "EVIDENCE_ARTIFACT_EXPIRED",
-          ].includes(error.code)
-        )
-          throw error;
-        missing.set(entry, error);
-        continue;
-      }
-      entry.manifestBytes = readFileSync(
-        join(directory, "frozen-release/release-manifest.json"),
-      );
-      const reviewed = (
-        baseline ?? writerBaseline
-      ).publish.noRequestAttempts?.find(
-        (record) => record.run === entry.run.id && record.attempt === attempt,
-      );
-      if (reviewed) {
-        // This is an explicit reviewed recovery decision about one immutable
-        // original artifact, not an inference from absent npm metadata or logs.
-        const job = entry.jobs.jobs[0];
-        const artifact = originalArtifact?.artifact;
-        assert.ok(
-          entry.run.status === "completed" &&
-            entry.run.conclusion === "failure" &&
-            entry.run.run_attempt === attempt &&
-            entry.run.head_sha === reviewed.controller &&
-            job.name === "stage" &&
-            job.id === reviewed.job &&
-            job.conclusion === "failure" &&
-            artifact?.id === reviewed.artifactId &&
-            artifact.name === `publication-source-and-manifest-${attempt}` &&
-            artifact.digest === reviewed.artifactDigest &&
-            hash(entry.manifestBytes) === reviewed.manifestSha256,
-          "Original staging evidence differs from the reviewed no-request decision",
-        );
-        const names = stagingStepNames(job);
-        for (const [index, name] of names.entries()) {
-          const steps = job.steps.filter((step) => step.name === name);
-          assert.ok(
-            steps.length === 1 &&
-              steps[0].status === "completed" &&
-              steps[0].conclusion === (index === 0 ? "failure" : "skipped"),
-            "Staging steps differ from the reviewed no-request decision",
-          );
-        }
-        assert.ok(
-          !existsSync(join(directory, "staging-journal")),
-          "A staging intent cannot use no-request recovery",
-        );
-        entry.reviewedNoRequest = reviewed;
-        // Preserve the complete failed attempt above. Only the possible-effect
-        // projection changes; later reruns and other attempts cannot inherit it.
-        entry.jobs = { total_count: 0, jobs: [] };
-        // The exact manifest remains in its original authenticated artifact.
-        // A settled no-request entry needs no duplicate package-source payload.
-        delete entry.manifestBytes;
-        continue;
-      }
-      const subject = publicationSubject(entry.manifestBytes);
-      admitSubject(
-        entry,
-        entry.subject
-          ? mergePublicationSubject(entry.subject, subject)
-          : subject,
-      );
-      try {
-        entry.originsBytes = readFileSync(
-          join(directory, "frozen-release/publication-origins.json"),
-        );
-      } catch (error) {
-        if (error.code !== "ENOENT") throw error;
-      }
-      if (
-        entry.run.status === "completed" &&
-        entry.run.conclusion === "success"
-      )
-        subjects.push(
-          ...readPublicationSubjects(
-            directory,
-            { run: entry.run, attempt, attempts: entry.attempts },
-            entry.manifestBytes,
-          ),
-        );
-    }
-    if (version && [...missing.keys()].some((entry) => !classify(entry)))
-      subjects.push(...archives(gh, scratch));
-    if (version && [...missing.keys()].some((entry) => !classify(entry))) {
-      const signedCheckpoints = originalCheckpoints();
-      if (signedCheckpoints.length)
-        subjects.push(
-          ...checkpointPublicationSubjects(signedCheckpoints, scratch),
-        );
-    }
-    if (version && [...missing.keys()].some((entry) => !classify(entry))) {
-      const resolveSubject =
-        recoverSubject ??
-        createLegacyProvenanceResolver({
-          repository,
-          baseline,
-          runs: history.map((item) => item.run),
-          gh,
-          npm,
-          readPackument,
-          tempRoot: env.RUNNER_TEMP ?? tmpdir(),
-        }).recoverSubject;
-      for (const [entry] of missing) {
-        if (classify(entry)) continue;
-        const job = entry.jobs.jobs[0];
-        const attemptRecord = entry.attempts.find(
-          (candidate) => candidate.run.run_attempt === job.run_attempt,
-        );
-        const recovered = await resolveSubject({
-          run: entry.run,
-          attempt: job.run_attempt,
-          job,
-          inventory: attemptRecord?.jobs ?? entry.jobs,
-          publishRuns: history.map((item) => item.run),
-        });
-        if (recovered)
-          subjects.push({
-            run: entry.run,
-            attempts: entry.attempts,
-            subject: recovered,
-          });
-      }
-    }
-    for (const entry of history)
-      if (
-        String(entry.run.id) !== String(currentRun) &&
-        attemptedPublicationJobs(entry.jobs).length
-      )
-        classify(entry);
-    for (const [entry, error] of missing) if (!classify(entry)) throw error;
     return history;
   } finally {
     rmSync(scratch, { recursive: true, force: true });
@@ -519,7 +295,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const originalBytes = readFileSync(
       join(directory, "publication-origins.json"),
     );
-    assert.ok(["stage", "retained"].includes(process.env.GITHUB_JOB));
+    assert.equal(process.env.GITHUB_JOB, "stage");
     const context = {
       ...publicationContext(process.env),
       job: process.env.GITHUB_JOB,
@@ -528,7 +304,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       context.publicationRun,
       undefined,
       undefined,
-      { version: release.version },
+      {
+        retainedRuns: [process.env.RECOVERY_RUN],
+      },
     );
     const map = admitStagingAttempt({
       release,
@@ -537,14 +315,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       context,
       history,
     });
-    writeFileSync("provider/admission-origins.json", originalBytes, {
-      flag: "wx",
-    });
-    writeFileSync(
-      "provider/staging-history.json",
-      JSON.stringify(history) + "\n",
-      { flag: "wx" },
-    );
     assert.deepEqual(
       readFileSync(join(directory, "publication-origins.json")),
       originalBytes,
@@ -571,7 +341,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       map.run,
       undefined,
       undefined,
-      { version: release.version },
+      {
+        retainedRuns: [process.env.RECOVERY_RUN],
+      },
     );
     verifyPublicationHistory(release, map, history);
     writeFileSync(
@@ -588,21 +360,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
             readFileSync(join(directory, "publication-origins.json")),
           ),
           history: history.map(
-            ({
+            ({ run, jobs, attempts, manifestBytes, originsBytes }) => ({
               run,
               jobs,
               attempts,
-              subject,
-              manifestBytes,
-              originsBytes,
-            }) => ({
-              run,
-              jobs,
-              attempts,
-              subject: subject?.manifestSha256 ? subject : null,
-              manifestSha256: manifestBytes
-                ? hash(manifestBytes)
-                : (subject?.manifestSha256 ?? null),
+              manifestSha256: manifestBytes ? hash(manifestBytes) : null,
               originsSha256: originsBytes ? hash(originsBytes) : null,
             }),
           ),

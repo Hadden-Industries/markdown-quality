@@ -14,10 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import {
-  createReleaseReuseReader,
-  selectQualificationArtifact,
-} from "../scripts/release-reuse.js";
+import { createReleaseReuseReader } from "../scripts/release-reuse.js";
 import {
   verifyBuildEvidence,
   reuseDistributionEvidence,
@@ -88,6 +85,7 @@ function promoted() {
     head_sha: "a".repeat(40),
   };
   const release = {
+    version: "3.0.4",
     source: { head: "b".repeat(40), tree: "c".repeat(40), clean: true },
     qualificationMatrix: nodeMatrixFixture(),
     runtimePolicy: nodeSupport,
@@ -141,41 +139,6 @@ test("promotion refuses missing, failed, forged-source and duplicate gates", () 
       verifyReleaseQualificationJobs(f.run, f.jobs, f.release),
     );
   }
-});
-
-test("retained artifacts must belong to the original producing interval", () => {
-  const execution = {
-    job: {
-      started_at: "2026-11-16T10:00:00Z",
-      completed_at: "2026-11-16T10:05:00Z",
-    },
-  };
-  const artifact = {
-    id: 1,
-    name: "candidate-linux",
-    expired: false,
-    digest: "sha256:" + "a".repeat(64),
-    created_at: "2026-11-16T10:04:00Z",
-  };
-  assert.equal(
-    selectQualificationArtifact([artifact], artifact.name, execution).id,
-    1,
-  );
-  assert.throws(() =>
-    selectQualificationArtifact([artifact, artifact], artifact.name, execution),
-  );
-  for (const change of [
-    { expired: true },
-    { created_at: "2026-11-16T10:06:00Z" },
-    { digest: "substituted" },
-  ])
-    assert.throws(() =>
-      selectQualificationArtifact(
-        [{ ...artifact, ...change }],
-        artifact.name,
-        execution,
-      ),
-    );
 });
 
 function retained(t) {
@@ -246,11 +209,11 @@ function retained(t) {
   return { directory, release, payload, inventory };
 }
 
-test("distribution promotion preserves inventories and authenticates the original manifest", (t) => {
+test("distribution promotion preserves inventories and authenticates the original manifest", async (t) => {
   const f = retained(t);
   assert.equal(verifyBuildEvidence(f.release, f.directory).runId, 20);
   const output = join(f.directory, "distribution");
-  reuseDistributionEvidence(f.directory, output);
+  await reuseDistributionEvidence(f.directory, output);
   assert.deepEqual(
     readFileSync(join(output, "distribution-sbom.cdx.json")),
     f.payload,
@@ -268,7 +231,7 @@ test("distribution promotion preserves inventories and authenticates the origina
     f.release.promotion.buildManifestSha256,
   );
   writeFileSync(join(f.inventory, "distribution-sbom.cdx.json"), "substituted");
-  assert.throws(() =>
+  await assert.rejects(
     reuseDistributionEvidence(f.directory, join(f.directory, "refused")),
   );
   writeFileSync(join(f.directory, "build-qualification.json"), "{}");

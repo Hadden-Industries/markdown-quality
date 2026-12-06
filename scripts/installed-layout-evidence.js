@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+/** Reopen the two actual installed qualification entry points for a candidate layout. */
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { hash, releaseBytes } from "./release-bytes.js";
+import { readFrozenCoreInputs } from "./frozen-core-inputs.js";
+import { snapperEngineIdentityFor } from "../src/snapper-tool.js";
+
+/** Authenticate the exposed package/archive and prepared consumer lock before reading any observations. */
+export function installedLayoutContext(archives, consumer, directory) {
+  const { release, core, receipt } = readFrozenCoreInputs(archives, consumer);
+  return {
+    directory,
+    release,
+    core,
+    receipt,
+    node: process.version,
+    platform: process.platform + "-" + process.arch,
+    engine: snapperEngineIdentityFor(release.wasm),
+  };
+}
+
+function original(root, member) {
+  const bytes = releaseBytes(join(root, member), 8 * 1024 * 1024);
+  return { value: JSON.parse(bytes), sha256: hash(bytes), size: bytes.length };
+}
+
+function verifyWindow(root, label, producer, engine, context) {
+  const { node, platform, lockFile } = context;
+  const [os, architecture] = platform.split("-");
+  const index = original(root, "artifact-index.json").value;
+  assert.equal(index.schemaVersion, 3);
+  assert.equal(index.passed, true);
+  assert.equal(index.producerBinding, "trusted-profile");
+  assert.deepEqual(index.problems, []);
+  const member = (name) => {
+    const matches = index.files.filter(({ path }) => path === name);
+    assert.equal(
+      matches.length,
+      1,
+      "Missing or duplicate installed evidence original: " + name,
+    );
+    const observed = original(root, name);
+    assert.equal(observed.sha256, matches[0].sha256);
+    assert.equal(observed.size, matches[0].size);
+    assert.ok(!matches[0].truncated);
+    return observed;
+  };
+  const request = member("request.json");
+  const window = member("window.json");
+  for (const observed of [request.value, window.value]) {
+    assert.equal(observed.schemaVersion, 3);
+    assert.deepEqual(observed.producer, producer);
+    assert.deepEqual(observed.engine, engine);
+  }
+  assert.equal(
+    request.value.workflow?.producerCommitId,
+    label === "cli" ? producer.sourceCommitId : undefined,
+  );
+  assert.equal(
+    request.value.profile?.toolchain?.lockFile,
+    lockFile,
+    "Installed request used a different layout lock path",
+  );
+  assert.equal(window.value.passed, true);
+  assert.equal(window.value.samples.length, 6);
+  assert.equal(index.samples.length, 6);
+  const receipts = window.value.samples.map((sample, offset) => {
+    const indexRecord = index.samples[offset];
+    const expected = "sample-" + (offset + 1) + "/receipt.json";
+    assert.equal(sample.receiptPath, expected);
+    assert.equal(indexRecord.receiptPath, expected);
+    assert.equal(indexRecord.complete, true);
+    assert.equal(sample.activeDescendants, 0);
+    const record = member(expected);
+    assert.equal(record.sha256, sample.receiptSha256);
+    const actual = record.value;
+    assert.equal(actual.schemaVersion, 3);
+    assert.equal(actual.host.node, node);
+    assert.equal(
+      actual.host.platform,
+      os,
+      "Installed receipt names another host platform",
+    );
+    assert.equal(
+      actual.host.architecture,
+      architecture,
+      "Installed receipt names another host architecture",
+    );
+    assert.deepEqual(actual.producer, producer);
+    assert.deepEqual(actual.engine, engine);
+    assert.deepEqual(actual.result.engine, engine);
+    assert.deepEqual(actual.result.selection.files, ["README.md"]);
+    assert.deepEqual(actual.result.writtenPaths, []);
+    assert.equal(actual.result.operationStatus, "completed");
+    assert.equal(actual.candidate.commitId, request.value.candidateCommitId);
+    assert.equal(actual.trusted.commitId, request.value.trustedCommitId);
+    return record.sha256;
+  });
+  return {
+    requestSha256: request.sha256,
+    windowSha256: window.sha256,
+    receipts,
+  };
+}
+
+/** Derive compact evidence only from the actual package, SDK and bin test originals. */
+export function readInstalledLayoutEvidence(layout, context) {
+  assert.ok(["root", "isolated"].includes(layout));
+  const { directory, release, core, receipt, engine, node, platform } = context;
+  const root = join(directory, platform, node.slice(1), layout);
+  const installed = original(root, "package/installed.json");
+  const packageResult = installed.value;
+  assert.equal(packageResult.layout, layout);
+  assert.equal(packageResult.node, node);
+  assert.deepEqual(packageResult.fixture, receipt);
+  assert.deepEqual(packageResult.engine, engine);
+  assert.deepEqual(packageResult.runtime.engine, engine);
+  assert.deepEqual(packageResult.installedFiles, core.files);
+  assert.equal(
+    packageResult.graph.dependencies[core.package].version,
+    release.version,
+  );
+  assert.ok(packageResult.commands.length >= 30);
+  const producer = {
+    packageVersion: release.version,
+    sourceCommitId: release.source.head,
+    coreArchiveSha256: core.sha256,
+    coreArchiveIntegrity: core.integrity,
+    lockSha256: receipt.lockSha256,
+    engine,
+    package: { name: core.package, version: release.version },
+    source: release.source,
+  };
+  const observation = {
+    node,
+    platform,
+    lockFile:
+      layout === "root"
+        ? "package-lock.json"
+        : "tooling/markdown/package-lock.json",
+  };
+  return {
+    layout,
+    platform,
+    node,
+    source: release.source.head,
+    manifestSha256: receipt.manifestSha256,
+    coreSha256: core.sha256,
+    coreIntegrity: core.integrity,
+    lockSha256: receipt.lockSha256,
+    packageReceiptSha256: installed.sha256,
+    sdk: verifyWindow(
+      join(root, "git-qualification/sdk"),
+      "sdk",
+      producer,
+      engine,
+      observation,
+    ),
+    cli: verifyWindow(
+      join(root, "git-qualification/cli"),
+      "cli",
+      producer,
+      engine,
+      observation,
+    ),
+  };
+}

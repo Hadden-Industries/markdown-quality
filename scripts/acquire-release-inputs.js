@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Acquire original Actions inputs, or an immutable target backed by complete signed recovery evidence. */
-import { repository } from "./release-identity.js";
+import { repository, rollbackRelease } from "./release-identity.js";
 import assert from "node:assert/strict";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -9,9 +9,56 @@ import { native } from "./commands.js";
 import { hash } from "./release-bytes.js";
 import { downloadEvidence } from "./download-evidence.js";
 import { createRepositoryReader } from "./github-evidence.js";
-import { checkpointTargets, readSignedHistoryRefs } from "./release-history.js";
-import { acquireIndexedRelease } from "./release-archive-reader.js";
+import {
+  checkpointTargets,
+  inventoryIdentity,
+  jobIdentity,
+  readSignedHistoryRefs,
+} from "./release-history.js";
+import {
+  acquireImmutableAsset,
+  acquireIndexedRelease,
+  archiveAssetIdentities,
+  rollbackArchiveAssets,
+} from "./release-archive-reader.js";
+import { ownerDispatchBytes } from "./release-decision-transport.js";
+import { verifyCurrentReleaseOperation } from "./release-operation.js";
+import { sameWriterRun, writerWorkflow } from "./release-writer-inventory.js";
 import { budgets } from "./qualification-budgets.js";
+import { artifactLimits } from "./artifact-policy.js";
+import { regularBytes, verifyProvider } from "./release-assets.js";
+import {
+  originalExecution,
+  readCompletedAttemptInventories,
+} from "./github-job-execution.js";
+import { publicationUploadAcknowledgment } from "./publication-upload.js";
+import { assertRetainedArtifactIdentity } from "./release-retained-artifacts.js";
+
+/** Read the same qualified subject from any number of identical signed originals. */
+export function signedArchiveTarget(checkpoints, qualificationSha256) {
+  const targets = checkpoints
+    .flatMap(checkpointTargets)
+    .filter((target) => target.qualificationSha256 === qualificationSha256);
+  for (const other of targets.slice(1))
+    assert.deepEqual(other, targets[0], "Conflicting retained subjects");
+  return targets[0];
+}
+
+/** The completed target belongs to exactly the archive attempt named at dispatch. */
+export function assertArchiveSelection(archival, env) {
+  assert.ok(archival, "Original archive preparation was not authenticated");
+  assert.equal(
+    String(archival.run.id),
+    env.ARCHIVE_RUN,
+    "Original archive run differs",
+  );
+  assert.equal(
+    String(archival.attempt),
+    env.ARCHIVE_ATTEMPT,
+    "Original archive attempt differs",
+  );
+  assert.equal(archival.run.run_attempt, archival.attempt);
+}
 
 export async function acquireReleaseInputs(
   output,
@@ -20,137 +67,191 @@ export async function acquireReleaseInputs(
     gh = (args) => native("gh", args),
     download = downloadEvidence,
     read: suppliedRead,
+    readCheckpoints = readSignedHistoryRefs,
   } = {},
 ) {
+  assert.match(env.QUALIFICATION_SHA, /^[a-f0-9]{64}$/u);
+  const rollback =
+    env.OPERATION_JSON &&
+    verifyCurrentReleaseOperation(
+      JSON.parse(
+        ownerDispatchBytes({
+          ...env,
+          REVIEW_JSON: env.OPERATION_JSON,
+          REVIEW_SHA: env.OPERATION_SHA,
+        }),
+      ),
+    );
+  const read = readCompletedAttemptInventories(
+    suppliedRead ??
+      createRepositoryReader({
+        repository,
+        token: env.GH_TOKEN ?? env.GITHUB_TOKEN,
+        budgetMs: budgets.collection,
+      }),
+  );
+  if (rollback) {
+    assert.ok(
+      !env.ARCHIVE_RUN && !env.ARCHIVE_ATTEMPT,
+      "Pinned rollback does not use a historical Actions run",
+    );
+    assert.equal(env.QUALIFICATION_SHA, rollbackRelease.qualificationSha256);
+    const release = await read(`/releases/${rollbackRelease.releaseId}`);
+    assert.equal(release.id, rollbackRelease.releaseId);
+    assert.equal(release.immutable, true);
+    assert.equal(release.draft, false);
+    assert.equal(release.tag_name, "v" + rollbackRelease.version);
+    const original = release.assets.find(
+      ({ name }) => name === "qualification.json",
+    );
+    assert.equal(original?.id, rollbackRelease.qualificationAssetId);
+    assert.equal(
+      original.digest,
+      "sha256:" + rollbackRelease.qualificationSha256,
+    );
+    mkdirSync(output);
+    const bytes = acquireImmutableAsset(
+      release,
+      output,
+      "qualification.json",
+      gh,
+    );
+    rollbackArchiveAssets(release, JSON.parse(bytes));
+    return { source: "pinned-rollback-release", releaseId: release.id };
+  }
   for (const key of ["ARCHIVE_RUN", "ARCHIVE_ATTEMPT"])
     assert.match(env[key], /^[1-9]\d{0,15}$/u);
-  assert.match(env.QUALIFICATION_SHA, /^[a-f0-9]{64}$/u);
-  const read =
-    suppliedRead ??
-    createRepositoryReader({
-      repository,
-      token: env.GH_TOKEN ?? env.GITHUB_TOKEN,
-      budgetMs: budgets.collection,
-    });
-  let run;
+  assert.ok(Number(env.ARCHIVE_ATTEMPT) <= artifactLimits.releaseAttempts);
+  const checkpoints = readCheckpoints(
+    JSON.parse(env.HISTORY_CHECKPOINT || "[]"),
+    gh,
+  );
+  const target = signedArchiveTarget(checkpoints, env.QUALIFICATION_SHA);
+  const original = target?.archival;
+  if (target) {
+    assertArchiveSelection(original, env);
+    assert.equal(writerWorkflow(original.run), "github-release");
+  }
+  const jobPath = (attempt) =>
+    `/actions/runs/${env.ARCHIVE_RUN}/attempts/${attempt}/jobs?per_page=100`;
   try {
-    run = await read(
+    const run = await read(
       `/actions/runs/${env.ARCHIVE_RUN}/attempts/${env.ARCHIVE_ATTEMPT}`,
     );
-  } catch (error) {
-    if (error.httpStatus !== 404) throw error;
-    run = null;
-  }
-  if (run) {
-    assert.equal(run.repository.full_name, repository);
-    assert.equal(run.path, ".github/workflows/github-release.yml");
-    assert.equal(run.head_branch, "main");
-    assert.equal(run.event, "workflow_dispatch");
+    assert.equal(writerWorkflow(run), "github-release");
+    assert.equal(String(run.id), env.ARCHIVE_RUN);
+    assert.equal(String(run.run_attempt), env.ARCHIVE_ATTEMPT);
     assert.equal(run.status, "completed");
-  }
-  const artifacts = [];
-  for (let page = 1; run; page++) {
-    const inventory = await read(
-      `/actions/runs/${run.id}/artifacts?per_page=100&page=${page}`,
+    assert.equal(run.conclusion, "success");
+    if (original) sameWriterRun(run, original.run);
+    const inventory = await read(jobPath(env.ARCHIVE_ATTEMPT));
+    verifyProvider(
+      { run, jobs: inventory },
+      {
+        run: env.ARCHIVE_RUN,
+        attempt: env.ARCHIVE_ATTEMPT,
+        source: run.head_sha,
+        workflow: run.path,
+        event: "workflow_dispatch",
+        jobs: ["prepare", "archive", "Read-only archive completion"],
+      },
     );
-    artifacts.push(...inventory.artifacts);
-    if (artifacts.length >= inventory.total_count) {
-      assert.equal(artifacts.length, inventory.total_count);
-      break;
+    if (original)
+      assert.deepEqual(
+        inventoryIdentity(inventory),
+        inventoryIdentity(original.inventory),
+        "Live and signed archive inventories disagree",
+      );
+    const visible = inventory.jobs.find(({ name }) => name === "prepare");
+    const { runAttempt } = await originalExecution(visible, run, read);
+    const originalJobs = await read(jobPath(runAttempt));
+    const job = originalJobs.jobs.find(({ name }) => name === "prepare");
+    const prepare = { attempt: runAttempt, job };
+    if (original) {
+      const retainedPrepare = original.prepare ?? {
+        attempt: original.attempt,
+        job: original.inventory.jobs.find(({ name }) => name === "prepare"),
+      };
+      assert.equal(
+        prepare.attempt,
+        retainedPrepare.attempt,
+        "Live and signed prepare attempts disagree",
+      );
+      assert.deepEqual(
+        jobIdentity(prepare.job),
+        jobIdentity(retainedPrepare.job),
+        "Live and signed prepare executions disagree",
+      );
     }
-    assert.equal(
-      inventory.artifacts.length,
-      100,
-      "Truncated archival artifact inventory",
-    );
-  }
-  const selected = artifacts.filter(
-    (artifact) => artifact.name === `archive-inputs-${env.ARCHIVE_ATTEMPT}`,
-  );
-  assert.ok(selected.length <= 1, "Ambiguous original archival input");
-  if (selected.length && !selected[0].expired) {
-    await download({
-      id: selected[0].id,
-      destination: output,
+    const name = `archive-inputs-${runAttempt}`;
+    const acknowledgment = await publicationUploadAcknowledgment(
+      job,
+      name,
       read,
+    );
+    assert.ok(
+      acknowledgment,
+      "Original archive preparation upload acknowledgment is missing",
+    );
+    if (original)
+      for (const field of ["id", "name", "digest"])
+        assert.deepEqual(
+          acknowledgment[field],
+          original.artifact[field],
+          "Original upload acknowledgment conflicts with signed archive input",
+        );
+    const metadataPath = `/actions/artifacts/${acknowledgment.id}`;
+    let metadata;
+    const artifact = await download({
+      id: acknowledgment.id,
+      destination: output,
+      read: async (path, options) => {
+        const value = await read(path, options);
+        if (path === metadataPath) {
+          if (original) assertRetainedArtifactIdentity(value, original);
+          if (metadata)
+            assertRetainedArtifactIdentity(value, { artifact: metadata });
+          metadata = value;
+        }
+        return value;
+      },
       runId: run.id,
       repositoryId: run.repository.id,
       headRepositoryId: run.head_repository.id,
       headSha: run.head_sha,
+      expectedArtifact: acknowledgment,
     });
-    return { source: "original-actions-artifact", artifact: selected[0].id };
+    return {
+      source: "original-actions-artifact",
+      artifact: artifact.id,
+      checkpoints,
+      archivalInput: {
+        run,
+        attempt: run.run_attempt,
+        inventory,
+        prepare,
+        artifact,
+      },
+    };
+  } catch (error) {
+    const unavailable =
+      error.httpStatus === undefined
+        ? error.code === "EVIDENCE_ARTIFACT_EXPIRED"
+        : [404, 410].includes(error.httpStatus);
+    if (!unavailable) throw error;
+    assert.ok(
+      target,
+      "Expired source artifacts need complete signed original qualification and writer history",
+    );
   }
-  const checkpoints = readSignedHistoryRefs(
-    JSON.parse(env.HISTORY_CHECKPOINT || "[]"),
-    gh,
-  );
-  // A subject may be retained by several signed checkpoints; every copy must
-  // be the same original record before its archival provenance is reused.
-  const matches = checkpoints
-    .flatMap(checkpointTargets)
-    .filter((target) => target.qualificationSha256 === env.QUALIFICATION_SHA);
-  assert.ok(
-    matches.length > 0,
-    "Expired source artifacts need complete signed original qualification and writer history",
-  );
-  for (const other of matches)
-    assert.deepEqual(other, matches[0], "Conflicting retained subjects");
-  const target = matches[0];
-  const original = target.archival;
-  assert.ok(
-    original,
-    "Signed fallback must retain the original archival provider and input artifact",
-  );
-  assert.equal(String(original.run.id), env.ARCHIVE_RUN);
-  assert.equal(String(original.attempt), env.ARCHIVE_ATTEMPT);
-  assert.equal(original.run.path, ".github/workflows/github-release.yml");
-  assert.equal(original.run.repository.full_name, repository);
-  assert.equal(original.run.event, "workflow_dispatch");
-  assert.equal(original.run.head_branch, "main");
-  if (run)
-    for (const key of ["id", "path", "head_sha", "event", "head_branch"])
-      assert.deepEqual(
-        run[key],
-        original.run[key],
-        "Surviving archival metadata conflicts with signed original",
-      );
-  if (run)
-    for (const name of ["repository", "head_repository"])
-      for (const field of ["id", "full_name"])
-        assert.equal(
-          run[name][field],
-          original.run[name][field],
-          "Surviving archival repository identity changed",
-        );
-  if (selected.length)
-    for (const field of [
-      "id",
-      "name",
-      "digest",
-      "size_in_bytes",
-      "workflow_run",
-    ])
-      assert.deepEqual(
-        selected[0][field],
-        original.artifact[field],
-        "Expired archival artifact conflicts with signed original",
-      );
   const release = JSON.parse(
     gh(["api", `repos/${repository}/releases/${target.archive.releaseId}`]),
   );
+  assert.equal(release.id, target.archive.releaseId);
   assert.deepEqual(
-    release.assets.map(({ id, name, size, digest }) => ({
-      id,
-      name,
-      size,
-      digest,
-    })),
-    target.archive.assets.map(({ id, name, size, digest }) => ({
-      id,
-      name,
-      size,
-      digest,
-    })),
+    archiveAssetIdentities(release.assets),
+    archiveAssetIdentities(target.archive.assets),
+    "Original immutable assets changed",
   );
   mkdirSync(output);
   const acquired = acquireIndexedRelease(release, output, gh, {
@@ -160,11 +261,21 @@ export async function acquireReleaseInputs(
   assert.deepEqual(acquired.qualified, target.qualified);
   const bytes = Buffer.from(target.qualificationBase64, "base64");
   assert.equal(hash(bytes), env.QUALIFICATION_SHA);
+  if (release.assets.some(({ name }) => name === "qualification.json"))
+    assert.ok(
+      regularBytes(join(acquired.directory, "qualification.json")).equals(
+        bytes,
+      ),
+      "Live qualification bytes differ from the signed original",
+    );
   writeFileSync(join(output, "qualification.json"), bytes, { flag: "wx" });
   renameSync(acquired.directory, join(output, "bundle"));
   return {
     source: "signed-original-history-and-qualification",
     releaseId: release.id,
+    artifact: original.artifact.id,
+    retainedTarget: target,
+    checkpoints,
   };
 }
 
@@ -174,7 +285,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     3,
     "Usage: acquire-release-inputs.js NEW_OUTPUT",
   );
-  process.stdout.write(
-    JSON.stringify(await acquireReleaseInputs(resolve(process.argv[2]))) + "\n",
+  assert.ok(
+    process.env.OPERATION_JSON,
+    "Current acquisition requires a fresh owner operation",
   );
+  const { source, releaseId, artifact } = await acquireReleaseInputs(
+    resolve(process.argv[2]),
+  );
+  process.stdout.write(JSON.stringify({ source, releaseId, artifact }) + "\n");
 }

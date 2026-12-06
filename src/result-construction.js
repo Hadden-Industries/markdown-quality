@@ -4,10 +4,13 @@
 // operation records either a completed outcome or an actual failure.
 import { metadata } from "./contracts.js";
 import { installedToolVersions } from "./tool-versions.js";
-import { manifest } from "./native-tool.js";
+import {
+  provisionalSnapperVersion,
+  snapperEngineIdentity,
+} from "./snapper-tool.js";
 import { presetIdentity } from "./preset.js";
 
-export const resultSchemaVersion = 5;
+export const resultSchemaVersion = 6;
 export const operations = Object.freeze([
   "check",
   "format",
@@ -33,7 +36,8 @@ export function createInitialQualityResult(
     schemaVersion: resultSchemaVersion,
     package: { name: metadata.name, version: metadata.version },
     preset: presetIdentity,
-    tools: installedToolVersions(manifest.snapperVersion),
+    tools: installedToolVersions(provisionalSnapperVersion),
+    engine: structuredClone(snapperEngineIdentity),
     runtime: runtimeIdentity(),
     operation: operations.includes(mode) ? mode : "unknown",
     dryRun: dryRun === true,

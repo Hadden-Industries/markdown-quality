@@ -11,23 +11,27 @@ import {
 import { join, dirname } from "node:path";
 import { releaseFixture } from "./release-fixture.js";
 import { native } from "../scripts/commands.js";
-import { hash } from "../scripts/release-bytes.js";
+import { archiveDigests, hash } from "../scripts/release-bytes.js";
+import { rollbackRelease } from "../scripts/release-identity.js";
+import { stageReleaseArchive } from "../scripts/stage-release-package.js";
 import {
   encodeHistoryCheckpoint,
   decodeHistoryCheckpoint,
 } from "../scripts/release-history-format.js";
 import {
   readWriterIntents,
-  verifyWriterInventory,
+  writerWorkflowIds,
+  readScopedWriterRuns,
 } from "../scripts/release-writer-inventory.js";
 import {
   verifySignedCheckpoint,
   mergeWriterHistory,
   verifyActiveOperations,
   collectWriterHistory,
+  admitPriorReleaseEffects,
+  authorizePromotionRetry,
   recoveryLineage,
   writerNeverRequested,
-  legacyArchiveSettled,
   checkpointTargets,
   admitRetiredQualification,
   latestPublicationWriteAt,
@@ -41,24 +45,1641 @@ import {
   retainedFileBytes,
   retainPublicationSnapshot,
 } from "../scripts/release-retained-artifacts.js";
-import { verifySettlementObservation } from "../scripts/release-effects.js";
-import { stagedUpload } from "./publication-history-fixture.js";
-import { publicationHistoryFixture } from "./publication-history-fixture.js";
 import {
-  publicationSubject,
-  readPublicationSubjects,
-} from "../scripts/publication-subjects.js";
-import { readStageInventory } from "../scripts/release-stage-guards.js";
-import { stageInventory } from "./release-fixture.js";
+  archiveRequestArgs,
+  createEffectJournal,
+  verifyArchiveUploadMembership,
+  verifySettlementObservation,
+} from "../scripts/release-effects.js";
+import { planPublicationOrigins } from "../scripts/publication-origins.js";
+import {
+  readStageInventory,
+  verifyNoPendingStages,
+  verifyStageGuards,
+} from "../scripts/release-stage-guards.js";
+import { coreReviewFixture, stageInventory } from "./release-fixture.js";
+import { consumer } from "./helpers.js";
 import { verifyRecoveryAttribution } from "../scripts/release-history.js";
 import { releasePackages } from "../scripts/release-coordinates.js";
 import {
-  retainedCheckpointTargets,
+  readPublicationHistory,
+  verifyPublicationHistory,
+} from "../scripts/publication-history.js";
+import {
+  retainedCheckpointTarget,
   retainedQualificationFiles,
   prepareReleaseHistory,
 } from "../scripts/prepare-release-history.js";
 
-test("a second interrupted continuation preserves ancestor requests and the active operation chain", () => {
+const priorSource = "4".repeat(40);
+const currentSource = "e".repeat(40);
+const absentSource = "3".repeat(40);
+const operationSha = "c".repeat(64);
+
+function currentHistoryFixture() {
+  const repository = {
+    id: 21,
+    full_name: "Hadden-Industries/markdown-quality",
+  };
+  const makeRun = (workflow, id, number, head_sha, status = "completed") => ({
+    id,
+    run_number: number,
+    run_attempt: 1,
+    workflow_id: writerWorkflowIds[workflow],
+    repository,
+    head_repository: repository,
+    head_sha,
+    head_branch: "main",
+    path: ".github/workflows/" + workflow + ".yml",
+    event: "workflow_dispatch",
+    status,
+    conclusion: status === "completed" ? "success" : null,
+    created_at: "2026-12-03T11:00:00Z",
+  });
+  const current = makeRun("publish", 108, 27, currentSource, "in_progress");
+  const prior = makeRun("publish", 105, 25, priorSource);
+  const runs = [current, prior, makeRun("github-release", 106, 6, priorSource)];
+  const calls = [],
+    annotations = new Map(),
+    refs = [];
+  const reserve = (
+    version,
+    run,
+    prefix,
+    source = run.head_sha,
+    decision = operationSha,
+  ) => {
+    const workflow = run.path.split("/").at(-1).slice(0, -4);
+    const tag =
+      "release-history-intent-" +
+      version +
+      "_" +
+      workflow +
+      "-" +
+      run.run_number +
+      "-1-" +
+      decision;
+    const sha = prefix.repeat(40);
+    annotations.set(sha, { sha, tag, object: { type: "commit", sha: source } });
+    refs.push({ ref: "refs/tags/" + tag, object: { sha, type: "tag" } });
+  };
+  reserve("4.1.0", current, "a");
+  reserve("4.0.0", prior, "b");
+  const routes = new Map([
+    ["actions/runs/108", current],
+    [
+      "actions/runs/108/attempts/1/jobs?per_page=100",
+      { jobs: [], total_count: 0 },
+    ],
+  ]);
+  const gh = (args) => {
+    const route = args[1].slice(("repos/" + repository.full_name + "/").length);
+    calls.push(route);
+    const query = new URL("https://fixture.invalid/" + route);
+    if (query.pathname === "/actions/runs") {
+      const expected = query.searchParams;
+      const matches = runs.filter((run) =>
+        expected.has("head_sha")
+          ? run.head_sha === expected.get("head_sha")
+          : run.head_branch === expected.get("branch") &&
+            run.status === expected.get("status"),
+      );
+      return JSON.stringify([
+        { total_count: matches.length, workflow_runs: matches },
+      ]);
+    }
+    if (route.startsWith("git/matching-refs/")) {
+      const prefix = route.slice("git/matching-refs/".length).split("?")[0];
+      assert.match(
+        prefix,
+        /^tags\/release-history-intent-4\.(1\.0_|0\.0_(publish|github-release)-\d+-)/u,
+      );
+      return JSON.stringify([
+        refs.filter(({ ref }) => ref.startsWith("refs/" + prefix)),
+      ]);
+    }
+    const annotation = annotations.get(route.slice("git/tags/".length));
+    if (route.startsWith("git/tags/") && annotation)
+      return JSON.stringify(annotation);
+    assert.ok(
+      routes.has(route),
+      "Unavailable historical job, approval or artifact requested: " + route,
+    );
+    const value = routes.get(route);
+    if (value instanceof Error) throw value;
+    return JSON.stringify(value);
+  };
+  const command = (exe, args) => {
+    assert.equal(exe, "git");
+    assert.equal(args[0], "--no-replace-objects");
+    if (args[1] === "rev-list")
+      return [currentSource, priorSource, absentSource].join("\n");
+    assert.equal(args[1], "show");
+    return JSON.stringify({
+      version: new Map([
+        [currentSource, "4.1.0"],
+        [priorSource, "4.0.0"],
+        [absentSource, "3.0.4"],
+      ]).get(args[2].split(":")[0]),
+    });
+  };
+  const env = {
+    GITHUB_SHA: currentSource,
+    GITHUB_RUN_ID: "108",
+    GITHUB_RUN_ATTEMPT: "1",
+    GITHUB_RUN_NUMBER: "27",
+    OPERATION_SHA: operationSha,
+    GITHUB_WORKFLOW_REF:
+      repository.full_name + "/.github/workflows/publish.yml@refs/heads/main",
+  };
+  const verified = [];
+  const options = {
+    env,
+    gh,
+    command,
+    verifyIntent: ({ object }) => verified.push(object.sha),
+  };
+  const qualify = (operation = {}, details = {}) =>
+    admitPriorReleaseEffects(
+      {
+        operation: "stage",
+        operationId: "current-stage",
+        version: "4.1.0",
+        ...operation,
+      },
+      {
+        env,
+        gh,
+        ...details,
+        collectHistory: (input) =>
+          collectWriterHistory({ ...options, ...input, ...details.collection }),
+      },
+    );
+  return {
+    current,
+    prior,
+    runs,
+    calls,
+    env,
+    options,
+    routes,
+    reserve,
+    annotations,
+    makeRun,
+    qualify,
+    verified,
+  };
+}
+
+test("fresh 4.1 admission uses present 4.0 public state and never looks up an earlier completed writer", async (t) => {
+  const f = currentHistoryFixture();
+  assert.deepEqual((await f.qualify()).writers, []);
+  assert.deepEqual(f.verified, [currentSource]);
+  assert.deepEqual(
+    (
+      await readPublicationHistory("108", f.options.gh, undefined, f.options)
+    ).map(({ run }) => run.id),
+    [108],
+  );
+  assert.ok(
+    !f.calls.some(
+      (route) =>
+        route.includes("4.0.0") ||
+        /actions\/runs\/(101|105|106)(?:\/|$)/u.test(route),
+    ),
+  );
+  const pkg = releasePackages.at(-1);
+  const captured = stageInventory();
+  captured.packages = { [pkg]: captured.packages[pkg] };
+  const prior = {
+    id: 14,
+    tag_name: "v4.0.0",
+    immutable: true,
+    draft: false,
+    prerelease: false,
+  };
+  const review = {
+    stageInventory: captured,
+    guards: {
+      githubLatest: prior.id,
+      selectedLabels: { [pkg]: "4.0.0" },
+      defaults: { [pkg]: "4.0.0" },
+    },
+  };
+  const archive = { name: "core", package: pkg };
+  const checkPublic = (latest = "4.0.0") =>
+    verifyStageGuards(
+      review,
+      { version: "4.1.0", archives: [archive] },
+      archive,
+      {
+        run: "108",
+        records: [{ package: pkg, state: "planned" }],
+        decision: { channel: "latest" },
+      },
+      consumer(t),
+      { tags: () => ({ latest }), gh: () => JSON.stringify(prior) },
+    );
+  checkPublic();
+  assert.throws(() => checkPublic("4.0.1"), /Unexpected latest/u);
+  const pending = Buffer.from(
+    JSON.stringify([
+      {
+        id: "prior-private-stage",
+        packageName: pkg,
+        version: "4.0.0",
+        status: "pending",
+      },
+    ]),
+  );
+  captured.packages[pkg] = { responseBytes: pending, sha256: hash(pending) };
+  assert.throws(
+    () => verifyNoPendingStages(captured, { version: "4.1.0" }),
+    /Another npm stage can still move/u,
+  );
+});
+
+test("current reservations cannot disappear or authorize an unrelated controller", async () => {
+  const f = currentHistoryFixture();
+  const missing = f.makeRun("publish", 109, 26, currentSource);
+  f.reserve("4.1.0", missing, "d");
+  await assert.rejects(f.qualify(), /Expected release run is missing/u);
+  const proof = {
+    writers: [],
+    writerAttempts: [{ run: missing, inventory: { total_count: 0, jobs: [] } }],
+  };
+  assert.deepEqual((await f.qualify({}, { checkpoints: [proof] })).writers, []);
+  const mismatched = currentHistoryFixture();
+  mismatched.reserve("4.1.0", missing, "d", priorSource);
+  await assert.rejects(mismatched.qualify(), /another controller version/u);
+});
+
+test("an earlier controller cannot have a live writer and current uncertain writes remain pending", async () => {
+  const f = currentHistoryFixture();
+  f.prior.status = "waiting";
+  await assert.rejects(
+    f.qualify(),
+    /Another release operation can still execute/u,
+  );
+  f.prior.status = "completed";
+  const run = f.makeRun("publish", 109, 26, currentSource);
+  run.conclusion = "failure";
+  f.runs.push(run);
+  f.routes.set("actions/runs/109/attempts/1", run);
+  f.routes.set("actions/runs/109/attempts/1/jobs?per_page=100", {
+    total_count: 1,
+    jobs: [
+      {
+        id: 209,
+        name: "stage",
+        run_id: 109,
+        run_attempt: 1,
+        head_sha: currentSource,
+        runner_id: 9,
+        started_at: run.created_at,
+        completed_at: "2026-12-03T11:01:00Z",
+        status: "completed",
+        conclusion: "failure",
+        steps: [
+          {
+            name: "Stage core-only archive under reviewed channel",
+            status: "completed",
+            conclusion: "failure",
+          },
+        ],
+      },
+    ],
+  });
+  f.routes.set("actions/runs/109/artifacts?per_page=100", [{ artifacts: [] }]);
+  await assert.rejects(f.qualify(), /Original writer evidence expired/u);
+});
+
+test("a current recovery can reopen just its exact earlier signed reservation", () => {
+  const f = currentHistoryFixture();
+  f.routes.set("actions/runs/105", f.prior);
+  const observe = () =>
+    readScopedWriterRuns(f.env, { ...f.options, retainedRuns: ["105"] });
+  const observed = observe();
+  assert.deepEqual(
+    observed.runs.get("publish").map(({ id }) => id),
+    [108, 105],
+  );
+  assert.deepEqual(f.verified, [currentSource, priorSource]);
+  assert.ok(
+    f.calls.includes(
+      "git/matching-refs/tags/release-history-intent-4.0.0_publish-25-?per_page=100",
+    ),
+  );
+  const absent = currentHistoryFixture();
+  absent.routes.set("actions/runs/105", { ...f.prior, run_number: 24 });
+  assert.throws(
+    () =>
+      readScopedWriterRuns(absent.env, {
+        ...absent.options,
+        retainedRuns: ["105"],
+      }),
+    /Missing protected reservation/u,
+  );
+});
+
+test("publication preflight reopens an expired named attempt from complete retained evidence", async () => {
+  const f = currentHistoryFixture();
+  f.prior.conclusion = "failure";
+  const request = "actions/runs/105";
+  f.routes.set(
+    request,
+    Object.assign(new Error("Original attempt expired"), { httpStatus: 404 }),
+  );
+  const retainedRuns = ["105"];
+  const observe = (checkpoints) =>
+    readPublicationHistory("108", f.options.gh, undefined, {
+      ...f.options,
+      retainedRuns,
+      checkpoints,
+    });
+  await assert.rejects(observe([]), /Missing current retained writer/u);
+  const proof = {
+    writerAttempts: [{ run: f.prior, inventory: { total_count: 0, jobs: [] } }],
+  };
+  assert.deepEqual(
+    (await observe([proof])).map(({ run }) => run.id),
+    [108, 105],
+  );
+  const overlap = structuredClone(proof);
+  overlap.writerAttempts[0].run.display_title = "Renamed retained run";
+  const recovered = await observe([proof, overlap]);
+  assert.deepEqual(
+    recovered.map(({ run }) => run.id),
+    [108, 105],
+  );
+  assert.equal(recovered[1].attempts.length, 1);
+  overlap.writerAttempts[0].run.conclusion = "success";
+  await assert.rejects(observe([proof, overlap]), /Conflicting/u);
+  f.routes.set(
+    request,
+    Object.assign(new Error("Forbidden original"), { httpStatus: 403 }),
+  );
+  await assert.rejects(observe([proof]), /Forbidden original/u);
+});
+
+test("the signed consumed-slot note clears only the earlier completed off-main run", async () => {
+  const f = currentHistoryFixture();
+  const consumed = f.makeRun("publish", 109, 26, absentSource);
+  consumed.head_branch = "topic";
+  f.reserve("4.1.0", consumed, "d", currentSource);
+  f.routes.set("actions/runs/109", consumed);
+  await assert.rejects(f.qualify(), /Expected release run is missing/u);
+
+  f.annotations.get("a".repeat(40)).verification = {
+    payload: "Original signed reservation\n\nConsumed release run: 109\n",
+  };
+  assert.deepEqual((await f.qualify()).writers, []);
+  assert.ok(f.calls.includes("actions/runs/109"));
+  assert.ok(!f.calls.some((route) => route.includes("/109/")));
+  assert.ok(
+    !f.calls.some((route) =>
+      /actions\/runs\/(101|105|106)(?:\/|$)/u.test(route),
+    ),
+  );
+  const archive = f.makeRun("publish", 110, 28, currentSource);
+  f.runs.push(archive);
+  f.reserve("4.1.0", archive, "b");
+  f.routes.set("actions/runs/110", archive);
+  f.routes.set("actions/runs/110/attempts/1", archive);
+  f.routes.set("actions/runs/110/attempts/1/jobs?per_page=100", {
+    jobs: [],
+    total_count: 0,
+  });
+  f.routes.set("actions/runs/110/artifacts?per_page=100", [{ artifacts: [] }]);
+  const exported = await collectWriterHistory({
+    ...f.options,
+    env: {
+      ...f.env,
+      GITHUB_WORKFLOW_REF: `${archive.repository.full_name}/.github/workflows/release-history.yml@refs/heads/main`,
+    },
+    only: { run: "110", attempt: "1" },
+  });
+  assert.deepEqual(exported.nonWriterRuns, [consumed]);
+  assert.deepEqual(exported.currentWriter, {
+    run: "110",
+    attempt: "1",
+    controller: currentSource,
+    version: "4.1.0",
+    decisions: {},
+  });
+  f.routes.set("actions/runs/105", f.prior);
+  await assert.rejects(
+    collectWriterHistory({ ...f.options, only: { run: "105", attempt: "1" } }),
+    /Hosted export requires the current writer version/u,
+  );
+  assert.ok(!f.calls.some((route) => route.includes("4.0.0_publish")));
+  const route = "actions/runs/109";
+  const expired = Object.assign(new Error("Named consumed run expired"), {
+    httpStatus: 404,
+  });
+  f.routes.set(route, expired);
+  const proof = (nonWriter) => [{ writers: [], nonWriterRuns: [nonWriter] }];
+  const observe = (checkpoints) => f.qualify({}, { checkpoints });
+  await assert.rejects(
+    observe(proof({ ...consumed, id: 111 })),
+    /Missing exact retained consumed reservation run/u,
+  );
+  await assert.rejects(
+    observe(proof({ ...consumed, status: "in_progress" })),
+    /earlier completed non-writer/u,
+  );
+  assert.deepEqual((await observe(proof(consumed))).writers, []);
+  const latest = { ...consumed, run_attempt: 2, conclusion: "failure" };
+  const recoverConsumed = (retained) =>
+    readScopedWriterRuns(f.env, {
+      ...f.options,
+      retainedNonWriterRuns: () => retained,
+    })
+      .runs.get("publish")
+      .find(({ id }) => id === consumed.id);
+  for (const retained of [
+    [consumed, latest],
+    [latest, consumed],
+  ])
+    assert.deepEqual(recoverConsumed(retained), latest);
+  assert.throws(
+    () => recoverConsumed([latest, { ...latest, conclusion: "success" }]),
+    /Conflicting non-writer run outcomes/u,
+  );
+  assert.throws(
+    () => recoverConsumed([consumed, { ...latest, status: "in_progress" }]),
+    /earlier completed non-writer/u,
+  );
+  f.routes.set(route, latest);
+  const exportHistory = (retained) =>
+    collectWriterHistory({
+      ...f.options,
+      only: { run: "110", attempt: "1" },
+      checkpoints: proof(retained),
+    });
+  assert.deepEqual((await exportHistory(consumed)).nonWriterRuns, [
+    consumed,
+    latest,
+  ]);
+  await assert.rejects(
+    exportHistory({ ...latest, conclusion: "success" }),
+    /Conflicting non-writer run outcomes/u,
+  );
+  f.routes.set(route, expired);
+  const publication = (nonWriter) =>
+    readPublicationHistory("108", f.options.gh, undefined, {
+      ...f.options,
+      checkpoints: proof(nonWriter),
+    });
+  await assert.rejects(
+    publication({ ...consumed, id: 111 }),
+    /Missing exact retained consumed reservation run/u,
+  );
+  assert.deepEqual(
+    (await publication(consumed)).map(({ run }) => run.id),
+    [108, 110],
+  );
+  f.routes.set(
+    route,
+    Object.assign(new Error("Named consumed run forbidden"), {
+      httpStatus: 403,
+    }),
+  );
+  await assert.rejects(
+    observe(proof(consumed)),
+    /Named consumed run forbidden/u,
+  );
+  f.routes.set(route, consumed);
+  consumed.head_branch = "main";
+  await assert.rejects(f.qualify(), /earlier completed non-writer/u);
+});
+
+function originalStage(t, run, version, candidateRun = "1") {
+  const archiveBytes = Buffer.from("The original core target.");
+  const root = consumer(t, { "core.tgz": archiveBytes });
+  const archive = {
+    name: "core",
+    package: releasePackages.at(-1),
+    version,
+    ...archiveDigests(archiveBytes),
+  };
+  const manifest = {
+    schemaVersion: 2,
+    version,
+    source: { head: run.head_sha, clean: true },
+    archives: [archive],
+  };
+  const manifestBytes = Buffer.from(JSON.stringify(manifest));
+  const manifestSha = hash(manifestBytes);
+  const review = Buffer.from(
+    JSON.stringify(
+      coreReviewFixture(manifest, manifestSha, {
+        controller: run.head_sha,
+        candidate: { run: candidateRun, attempt: "1" },
+        channel: "latest",
+        operationId: "prior-stage",
+      }),
+    ),
+  );
+  const decision = {
+    channel: "latest",
+    reviewSha256: hash(review),
+    operationId: "prior-stage",
+  };
+  const origins = Buffer.from(
+    JSON.stringify(
+      planPublicationOrigins({
+        release: manifest,
+        manifestSha,
+        candidateRun,
+        context: {
+          phase: "core-only",
+          head: run.head_sha,
+          publicationRun: String(run.id),
+          publicationAttempt: "1",
+          decision,
+        },
+      }),
+    ),
+  );
+  const [origin] = JSON.parse(origins).records;
+  let requests = 0;
+  stageReleaseArchive({
+    archive,
+    path: join(root, "core.tgz"),
+    origin,
+    decision,
+    journalDirectory: join(root, "journal"),
+    command: () => {
+      requests++;
+      return JSON.stringify({
+        [archive.package]: {
+          name: archive.package,
+          version,
+          integrity: archive.integrity,
+          stageId: "native-prior-stage",
+        },
+      });
+    },
+  });
+  const job = {
+    id: run.id + 100,
+    name: "stage",
+    run_id: run.id,
+    run_attempt: 1,
+    head_sha: run.head_sha,
+    runner_id: 8,
+    started_at: run.created_at,
+    completed_at: new Date().toISOString(),
+    status: "completed",
+    conclusion: "success",
+    steps: [
+      {
+        name: "Stage core-only archive under reviewed channel",
+        status: "completed",
+        conclusion: "success",
+      },
+    ],
+  };
+  const inventory = { total_count: 1, jobs: [job] };
+  const raw = {
+    "frozen-release/release-manifest.json": manifestBytes,
+    "frozen-release/publication-origins.json": origins,
+    "provider/release-review.json": review,
+    "staging-journal/core.jsonl": readFileSync(
+      join(root, "journal", "core.jsonl"),
+    ),
+  };
+  return {
+    entry: {
+      run,
+      attempt: 1,
+      job,
+      inventory,
+      artifact: {
+        id: 29,
+        name: "publication-source-and-manifest-1",
+        digest: "sha256:" + hash(raw["staging-journal/core.jsonl"]),
+      },
+      files: Object.fromEntries(
+        Object.entries(raw).map(([name, bytes]) => [
+          name,
+          { sha256: hash(bytes), base64: bytes.toString("base64") },
+        ]),
+      ),
+    },
+    manifest,
+    origin,
+    requests: () => requests,
+    download: ({ destination }) => {
+      for (const [name, bytes] of Object.entries(raw)) {
+        const path = join(destination, name);
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, bytes);
+      }
+    },
+  };
+}
+
+test("an absent current reserved stage with a signed original request still blocks replay", async (t) => {
+  const f = currentHistoryFixture();
+  const run = f.makeRun("publish", 109, 26, currentSource);
+  run.updated_at = run.created_at;
+  const staged = originalStage(t, run, "4.1.0");
+  f.reserve("4.1.0", run, "d", run.head_sha, staged.origin.reviewSha256);
+  const { entry } = staged;
+  const h = signedCheckpointHarness(t);
+  const scope = {
+    run: "109",
+    attempt: "1",
+    version: "4.1.0",
+    controller: currentSource,
+    decisions: { 1: staged.origin.reviewSha256 },
+  };
+  const signed = {
+    schemaVersion: 2,
+    complete: true,
+    repository: run.repository.full_name,
+    currentWriter: scope,
+    writers: [entry],
+    writerAttempts: [{ run, inventory: entry.inventory }],
+    targetQualifications: [],
+  };
+  const checkpoints = [
+    h.verify(signed, encodeHistoryCheckpoint, f.options.command),
+  ];
+  const alternate = originalStage(t, run, "4.1.0", "2");
+  assert.throws(
+    () =>
+      h.verify(
+        { ...signed, writers: [alternate.entry] },
+        encodeHistoryCheckpoint,
+        f.options.command,
+      ),
+    /Original stage review differs from the protected reservation/u,
+  );
+  const rehashedOrigin = structuredClone(signed);
+  const name = "frozen-release/publication-origins.json";
+  const mapValue = JSON.parse(retainedFileBytes(entry.files[name]));
+  mapValue.run = "205";
+  const rawMap = Buffer.from(JSON.stringify(mapValue));
+  rehashedOrigin.writers[0].files[name] = {
+    base64: rawMap.toString("base64"),
+    sha256: hash(rawMap),
+  };
+  assert.throws(
+    () => h.verify(rehashedOrigin, encodeHistoryCheckpoint, f.options.command),
+    /Publication map run mismatch/u,
+  );
+  const journalName = "staging-journal/core.jsonl";
+  const complete = retainedFileBytes(entry.files[journalName]);
+  const signedWithJournal = (bytes) => {
+    const changed = structuredClone(signed);
+    changed.writers[0].files[journalName] = {
+      base64: bytes.toString("base64"),
+      sha256: hash(bytes),
+    };
+    return h.verify(changed, encodeHistoryCheckpoint, f.options.command);
+  };
+  assert.throws(
+    () => signedWithJournal(complete.subarray(0, -1)),
+    /Incomplete original core staging journal/u,
+  );
+  const [intent, result] = complete.toString("utf8").trimEnd().split("\n");
+  assert.deepEqual(
+    checkpointTargets(signedWithJournal(Buffer.from(intent + "\n"))),
+    [],
+  );
+  for (const [member, message] of [
+    ["origin", /Original staging origin differs/u],
+    ["decision", /Original staging decision differs/u],
+  ]) {
+    const changed = JSON.parse(result);
+    changed[member].extra = "substituted record";
+    assert.throws(
+      () =>
+        signedWithJournal(
+          Buffer.from(intent + "\n" + JSON.stringify(changed) + "\n"),
+        ),
+      message,
+    );
+  }
+  const observe = (retainedRuns = []) =>
+    readPublicationHistory("108", f.options.gh, staged.download, {
+      ...f.options,
+      checkpoints,
+      retainedRuns,
+    });
+  await assert.rejects(
+    f.qualify({}, { checkpoints }),
+    /unavailable reserved stage may have written/u,
+  );
+  await assert.rejects(
+    observe(),
+    /unavailable reserved stage may have written/u,
+  );
+  assert.equal(staged.requests(), 1);
+  const gone = Object.assign(new Error("Original stage expired"), {
+    httpStatus: 404,
+  });
+  for (const route of [
+    "actions/runs/109",
+    "actions/runs/109/attempts/1",
+    "actions/runs/109/attempts/1/jobs?per_page=100",
+    "actions/runs/109/artifacts?per_page=100",
+  ])
+    f.routes.set(route, gone);
+  const recovered = await observe(["109"]);
+  const map = {
+    run: "108",
+    attempt: "1",
+    controlSource: currentSource,
+    records: [{ ...staged.origin, state: "retained" }],
+  };
+  verifyPublicationHistory(staged.manifest, map, recovered);
+  assert.throws(
+    () =>
+      verifyPublicationHistory(
+        staged.manifest,
+        { ...map, records: [staged.origin] },
+        recovered,
+      ),
+    /omitting recovery cannot authorize replay/u,
+  );
+  await f.qualify(
+    {},
+    {
+      checkpoints,
+      stageContinuation: {
+        map: {
+          ...map,
+          version: "4.1.0",
+          recovery: { run: "109", attempt: "1" },
+        },
+      },
+    },
+  );
+  assert.equal(staged.requests(), 1);
+  assert.throws(
+    () =>
+      h.verify(
+        { ...signed, writers: [] },
+        encodeHistoryCheckpoint,
+        f.options.command,
+      ),
+    /lacks its original writer evidence/u,
+  );
+});
+
+test("signed promotion writers retain their exact original decision and effect context", (t) => {
+  const f = currentHistoryFixture();
+  const h = signedCheckpointHarness(t);
+  const run = f.makeRun("promote-release", 120, 10, currentSource);
+  const core = releasePackages.at(-1);
+  const operation = {
+    schemaVersion: 2,
+    repository: run.repository.full_name,
+    owner: "maksymshostak",
+    controller: currentSource,
+    source: currentSource,
+    version: "4.1.0",
+    operation: "promote",
+    operationId: "approved-promotion",
+    manifestSha256: hash("the reviewed manifest"),
+    releaseId: 20,
+    priorGithubLatest: 10,
+    targetGithubLatest: 20,
+    priorPrerelease: true,
+    targetPrerelease: false,
+    scope: { npm: [core], github: true },
+    priors: { [core]: "4.0.0" },
+    targets: { [core]: "4.1.0" },
+    targetIntegrities: {
+      [core]: archiveDigests(Buffer.from("the core archive")).integrity,
+    },
+  };
+  const writes = {
+    npm: {
+      provider: "npm",
+      subject: core,
+      operation: "set-label",
+      step: "npm/" + core,
+      prior: "4.0.0",
+      target: "4.1.0",
+      integrity: operation.targetIntegrities[core],
+    },
+    github: {
+      provider: "github",
+      subject: 20,
+      operation: "classify-release",
+      step: "github/classification",
+      prior: { latest: 10, prerelease: true },
+      target: { latest: 20, prerelease: false },
+    },
+  };
+  const step = {
+    npm: "Change only approved npm labels, natives first",
+    github:
+      "Authenticate the sealed npm result before the isolated GitHub effect",
+  };
+  const produce = (job, decision, effect) => {
+    const bytes = Buffer.from(JSON.stringify(decision));
+    const digest = hash(bytes);
+    const journal = createEffectJournal(join(consumer(t), "journal"), {
+      repository: operation.repository,
+      version: operation.version,
+      controller: currentSource,
+      source: operation.source,
+      workflow: run.path,
+      run: "120",
+      attempt: "1",
+      job,
+      operationId: decision.operationId,
+      manifestSha256: operation.manifestSha256,
+      decisionSha256: digest,
+    });
+    journal.write(effect, () => "disposable acknowledged response");
+    const files = Object.fromEntries(
+      Object.entries({
+        "operation.json": bytes,
+        "effects.jsonl": readFileSync(journal.path),
+      }).map(([name, raw]) => [
+        name,
+        { base64: raw.toString("base64"), sha256: hash(raw) },
+      ]),
+    );
+    return { digest, files };
+  };
+  for (const [index, job] of ["npm", "github"].entries()) {
+    const observed = {
+      id: index + 221,
+      name: job,
+      run_id: 120,
+      run_attempt: 1,
+      head_sha: currentSource,
+      runner_id: 9,
+      started_at: run.created_at,
+      completed_at: new Date().toISOString(),
+      status: "completed",
+      conclusion: "success",
+      steps: [{ name: step[job], status: "completed", conclusion: "success" }],
+    };
+    const inventory = { total_count: 1, jobs: [observed] };
+    const original = produce(job, operation, writes[job]);
+    const entry = {
+      run,
+      job: observed,
+      attempt: 1,
+      inventory,
+      artifact: {
+        id: index + 321,
+        name: job + "-operation-1",
+        digest: "sha256:" + hash(job),
+      },
+      files: original.files,
+    };
+    const checkpoint = {
+      schemaVersion: 2,
+      complete: true,
+      repository: operation.repository,
+      currentWriter: {
+        run: "120",
+        attempt: "1",
+        controller: currentSource,
+        version: "4.1.0",
+        decisions: { 1: original.digest },
+      },
+      writerAttempts: [{ run, inventory }],
+      writers: [entry],
+      targetQualifications: [],
+    };
+    const verify = (value) =>
+      h.verify(value, encodeHistoryCheckpoint, f.options.command);
+    assert.deepEqual(checkpointTargets(verify(checkpoint)), []);
+    const alternate = produce(
+      job,
+      { ...operation, operationId: "another-approved-promotion" },
+      writes[job],
+    );
+    assert.throws(
+      () =>
+        verify({
+          ...checkpoint,
+          writers: [{ ...entry, files: alternate.files }],
+        }),
+      /Original writer decision differs from the protected reservation/u,
+    );
+    const substituted = produce(job, operation, {
+      ...writes[job],
+      target: job === "npm" ? "4.1.1" : { latest: 21, prerelease: false },
+    });
+    assert.throws(() =>
+      verify({
+        ...checkpoint,
+        writers: [{ ...entry, files: substituted.files }],
+      }),
+    );
+  }
+});
+
+test("a fresh stage binds its target version and an exact retained stage may cross a controller bump", async (t) => {
+  const f = currentHistoryFixture();
+  await assert.rejects(
+    f.qualify({ version: "4.0.0" }),
+    /Fresh release subject must match/u,
+  );
+  assert.deepEqual(f.calls, []);
+  const staged = originalStage(t, f.prior, "4.0.0");
+  f.prior.updated_at = f.prior.created_at;
+  const gone = Object.assign(new Error("Prior current writer expired"), {
+    httpStatus: 404,
+  });
+  for (const route of [
+    "actions/runs/105",
+    "actions/runs/105/attempts/1",
+    "actions/runs/105/attempts/1/jobs?per_page=100",
+    "actions/runs/105/artifacts?per_page=100",
+  ])
+    f.routes.set(route, gone);
+  const { entry } = staged;
+  const checkpoints = [
+    {
+      writers: [entry],
+      writerAttempts: [{ run: f.prior, inventory: entry.inventory }],
+    },
+  ];
+  const recovery = (state) => ({
+    checkpoints,
+    stageContinuation: {
+      map: {
+        version: "4.0.0",
+        recovery: { run: "105", attempt: "1" },
+        records: [{ state }],
+      },
+    },
+  });
+  await assert.rejects(
+    f.qualify({ version: "4.0.0" }, recovery("planned")),
+    /Fresh release subject must match/u,
+  );
+  assert.equal(
+    (await f.qualify({ version: "4.0.0" }, recovery("retained"))).writers[0]
+      .run,
+    105,
+  );
+  assert.equal(staged.requests(), 1);
+});
+
+test("only the exact signed pending archive can continue after a controller bump", async (t) => {
+  const f = currentHistoryFixture();
+  const prior = f.runs.find(({ id }) => id === 106);
+  const current = f.makeRun(
+    "github-release",
+    120,
+    10,
+    currentSource,
+    "in_progress",
+  );
+  f.runs.push(current);
+  f.current.status = "completed";
+  f.current.conclusion = "failure";
+  f.routes.set("actions/runs/108/attempts/1", f.current);
+  f.routes.set("actions/runs/108/artifacts?per_page=100", [{ artifacts: [] }]);
+
+  const operation = {
+    operation: "archive",
+    version: "4.0.0",
+    operationId: "pending-archive",
+    manifestSha256: hash("reviewed manifest"),
+  };
+  const draft = { id: 20, tag_name: "v4.0.0", draft: true };
+  const context = {
+    repository: prior.repository.full_name,
+    version: operation.version,
+    controller: priorSource,
+    source: priorSource,
+    workflow: prior.path,
+    run: "106",
+    attempt: "1",
+    job: "archive",
+    operationId: operation.operationId,
+    manifestSha256: operation.manifestSha256,
+  };
+  const acceptance = {
+    schemaVersion: 3,
+    phase: "acceptance",
+    channel: "pilot",
+    stagedTarballCheck: { status: "verified", tag: "pilot" },
+    owner: "maksymshostak",
+    repository: context.repository,
+    version: context.version,
+    source: context.source,
+    operationId: context.operationId,
+    manifestSha256: context.manifestSha256,
+  };
+  const originalAcceptance = Buffer.from(JSON.stringify(acceptance));
+  const decisionSha256 = hash(originalAcceptance);
+  f.reserve("4.1.0", current, "e", currentSource, decisionSha256);
+  f.reserve("4.0.0", prior, "d", priorSource, decisionSha256);
+  const startArchive = (digest) => {
+    const journal = createEffectJournal(join(consumer(t), "journal"), {
+      ...context,
+      decisionSha256: digest,
+    });
+    journal.write(
+      {
+        provider: "github",
+        subject: draft.tag_name,
+        operation: "create",
+        step: "archive/create",
+        prior: null,
+        target: archiveRequestArgs("create", context.version, "notes.md").slice(
+          2,
+        ),
+        releaseId: null,
+      },
+      () => draft,
+    );
+    return journal;
+  };
+  const effectBytes = readFileSync(startArchive(decisionSha256).path);
+  const job = {
+    id: 206,
+    name: "archive",
+    run_id: 106,
+    run_attempt: 1,
+    head_sha: priorSource,
+    runner_id: 9,
+    started_at: prior.created_at,
+    completed_at: new Date().toISOString(),
+    status: "completed",
+    conclusion: "failure",
+    steps: [
+      {
+        name: "Verify evidence and publish immutable selected-channel archive",
+        status: "completed",
+        conclusion: "failure",
+      },
+    ],
+  };
+  const inventory = { total_count: 1, jobs: [job] };
+  const identity = {
+    schemaVersion: 1,
+    releaseId: draft.id,
+    tag: draft.tag_name,
+    source: context.source,
+    manifestSha256: context.manifestSha256,
+    operationId: context.operationId,
+  };
+  const originals = {
+    "effects.jsonl": effectBytes,
+    "release-acceptance.json": originalAcceptance,
+    "archive-identity.json": Buffer.from(JSON.stringify(identity)),
+  };
+  const retain = (bytes) => ({
+    base64: bytes.toString("base64"),
+    sha256: hash(bytes),
+  });
+  const writer = {
+    run: prior,
+    attempt: 1,
+    job,
+    inventory,
+    artifact: {
+      id: 306,
+      name: "archive-journal-1",
+      digest: "sha256:" + hash(effectBytes),
+    },
+    files: Object.fromEntries(
+      Object.entries(originals).map(([name, bytes]) => [name, retain(bytes)]),
+    ),
+  };
+  const h = signedCheckpointHarness(t);
+  const checkpoint = h.verify(
+    {
+      schemaVersion: 2,
+      complete: true,
+      repository: context.repository,
+      currentWriter: {
+        run: "106",
+        attempt: "1",
+        controller: priorSource,
+        version: "4.0.0",
+        decisions: { 1: decisionSha256 },
+      },
+      writers: [writer],
+      writerAttempts: [{ run: prior, inventory }],
+      targetQualifications: [],
+    },
+    encodeHistoryCheckpoint,
+    f.options.command,
+  );
+  const verify = (packet) =>
+    h.verify(packet, encodeHistoryCheckpoint, f.options.command);
+  const unprovenCreate = structuredClone(checkpoint);
+  delete unprovenCreate.writers[0].files["archive-identity.json"];
+  assert.deepEqual(checkpointTargets(verify(unprovenCreate)), []);
+  const misattributedCreate = structuredClone(checkpoint);
+  misattributedCreate.writers[0].files["archive-identity.json"] = retain(
+    Buffer.from(JSON.stringify({ ...identity, tag: "v4.0.1" })),
+  );
+  assert.throws(
+    () => verify(misattributedCreate),
+    /Original archive identity differs from its writer journal/u,
+  );
+
+  const classify = (channel, tag, original = checkpoint) => {
+    const reviewed = Buffer.from(
+      JSON.stringify({
+        ...acceptance,
+        channel,
+        stagedTarballCheck: { ...acceptance.stagedTarballCheck, tag },
+      }),
+    );
+    const digest = hash(reviewed);
+    const journal = startArchive(digest);
+    journal.write(
+      {
+        provider: "github",
+        subject: draft.tag_name,
+        operation: "edit",
+        step: "archive/edit",
+        prior: "verified-draft",
+        target: [
+          draft.tag_name,
+          "--repo",
+          context.repository,
+          "--prerelease=false",
+          "--latest",
+        ],
+        releaseId: draft.id,
+      },
+      () => "offline fixture acknowledgement",
+    );
+    const classified = structuredClone(original);
+    classified.currentWriter.decisions[1] = digest;
+    classified.writers[0].files["release-acceptance.json"] = retain(reviewed);
+    classified.writers[0].files["effects.jsonl"] = retain(
+      readFileSync(journal.path),
+    );
+    return verify(classified);
+  };
+  assert.deepEqual(checkpointTargets(classify(undefined, "latest")), []);
+  assert.throws(
+    () => classify(undefined, "latest", unprovenCreate),
+    /Original archive release ID is unproven/u,
+  );
+  for (const channel of ["pilot", undefined])
+    assert.throws(
+      () => classify(channel, "pilot"),
+      /A pilot archive cannot classify the default release/u,
+    );
+  assert.throws(
+    () => classify("latest", "pilot"),
+    /Recorded release channel differs from the owner decision/u,
+  );
+  const [startup, intent, acknowledgement] = effectBytes
+    .toString("utf8")
+    .trimEnd()
+    .split("\n");
+  for (const [changes, refusal] of [
+    [
+      {
+        operation: "upload",
+        step: "archive/upload",
+        prior: "verified-draft",
+        releaseId: draft.id,
+        target: archiveRequestArgs(
+          "upload",
+          "4.0.1",
+          "bundle/original.tgz",
+        ).slice(2),
+      },
+      /Original archive request differs from the native writer command/u,
+    ],
+    [
+      { operation: "delete", step: "archive/delete" },
+      /Unknown native archive request/u,
+    ],
+    [
+      {
+        operation: "upload",
+        step: "archive/upload",
+        prior: "verified-draft",
+        releaseId: draft.id + 1,
+        target: archiveRequestArgs(
+          "upload",
+          context.version,
+          "bundle/original.tgz",
+        ).slice(2),
+      },
+      /Archive request differs from the original release ID/u,
+    ],
+  ]) {
+    const replacement =
+      JSON.stringify({ ...JSON.parse(intent), ...changes }) + "\n";
+    const outcome =
+      JSON.stringify({
+        ...JSON.parse(acknowledgement),
+        intentSha256: hash(replacement),
+      }) + "\n";
+    const bytes = Buffer.from(startup + "\n" + replacement + outcome);
+    const changed = structuredClone(checkpoint);
+    changed.writers[0].files["effects.jsonl"] = {
+      base64: bytes.toString("base64"),
+      sha256: hash(bytes),
+    };
+    assert.throws(
+      () => h.verify(changed, encodeHistoryCheckpoint, f.options.command),
+      refusal,
+    );
+  }
+  const expired = Object.assign(new Error("Original archive writer expired"), {
+    httpStatus: 404,
+  });
+  for (const route of [
+    "actions/runs/106",
+    "actions/runs/106/attempts/1",
+    "actions/runs/106/artifacts?per_page=100",
+  ])
+    f.routes.set(route, expired);
+  f.routes.set(
+    "actions/runs/106/attempts/1/jobs?per_page=100",
+    Object.assign(new Error("Original archive job inventory gone"), {
+      httpStatus: 410,
+    }),
+  );
+  const env = {
+    ...f.env,
+    GITHUB_RUN_ID: "120",
+    GITHUB_RUN_NUMBER: "10",
+    OPERATION_SHA: decisionSha256,
+    GITHUB_WORKFLOW_REF: `${context.repository}/.github/workflows/github-release.yml@refs/heads/main`,
+  };
+  const continuation = {
+    run: "106",
+    attempt: "1",
+    job: "206",
+    decisionSha256,
+    journalSha256: hash(effectBytes),
+    releaseId: 20,
+  };
+  const observe = (archiveContinuation, archive = draft) =>
+    f.qualify(operation, {
+      env,
+      checkpoints: [checkpoint],
+      archiveContinuation,
+      archiveObservation: { archive },
+    });
+  await assert.rejects(observe(), /Fresh release subject must match/u);
+  await assert.rejects(
+    observe(continuation, { ...draft, id: 21 }),
+    /original live draft/u,
+  );
+  await assert.rejects(
+    observe({ ...continuation, job: "207" }),
+    /Missing exact signed original archive writer/u,
+  );
+  const continued = await observe(continuation);
+  assert.deepEqual(
+    continued.writers.map(({ run }) => run),
+    [106],
+  );
+  assert.equal(continued.settledGithub[0].releaseId, draft.id);
+
+  const upload = {
+    provider: "github",
+    subject: draft.tag_name,
+    operation: "upload",
+    step: "archive/upload",
+    prior: "verified-draft",
+    releaseId: draft.id,
+    target: [
+      draft.tag_name,
+      "bundle/original.tgz",
+      "--repo",
+      context.repository,
+    ],
+  };
+  const uploaded = startArchive(decisionSha256);
+  uploaded.write(upload, () => "offline fixture acknowledgement");
+  const observeUpload = (
+    expectedAssets,
+    { source = priorSource, journal = uploaded, retainedTargets = [] } = {},
+  ) => {
+    const receipt = retain(readFileSync(journal.path));
+    const uploadCheckpoint = structuredClone(checkpoint);
+    uploadCheckpoint.writers[0].files["effects.jsonl"] = receipt;
+    return f.qualify(operation, {
+      env,
+      checkpoints: [verify(uploadCheckpoint), ...retainedTargets],
+      archiveContinuation: {
+        ...continuation,
+        journalSha256: receipt.sha256,
+      },
+      archiveObservation: {
+        archive: { ...draft, assets: expectedAssets },
+        qualified: { ...operation, source },
+        expectedAssets,
+      },
+    });
+  };
+  const authenticatedUpload = await observeUpload([{ name: "original.tgz" }]);
+  assert.deepEqual(
+    authenticatedUpload.settledGithub.map(({ operation }) => operation),
+    ["create", "upload"],
+  );
+  await assert.rejects(
+    observeUpload([{ name: "other.tgz" }]),
+    /Original archive upload is outside the qualified bundle/u,
+  );
+  const unrelatedInventory = await observeUpload([{ name: "other.tgz" }], {
+    source: currentSource,
+  });
+  assert.deepEqual(
+    unrelatedInventory.settledGithub,
+    authenticatedUpload.settledGithub,
+  );
+
+  const interrupted = startArchive(decisionSha256);
+  assert.throws(
+    () =>
+      interrupted.write(upload, () => {
+        throw new Error("Missing provider response");
+      }),
+    /Missing provider response/u,
+  );
+  const assets = [
+    {
+      name: "original.tgz",
+      size: 12,
+      digest: `sha256:${hash("archive fixture")}`,
+    },
+  ];
+  assert.equal(
+    (await observeUpload(assets, { journal: interrupted })).settledGithub.at(-1)
+      .operation,
+    "upload",
+  );
+  await assert.rejects(
+    observeUpload(assets, {
+      journal: interrupted,
+      retainedTargets: [
+        {
+          schemaVersion: 1,
+          writers: [],
+          targetQualification: {
+            qualified: { ...operation, source: priorSource },
+            archive: { releaseId: draft.id, assets: [{ name: "other.tgz" }] },
+          },
+        },
+      ],
+    }),
+    /Original archive upload is outside the qualified bundle/u,
+  );
+});
+
+test("acknowledged archive uploads must belong to every matching inventory regardless of order", () => {
+  const context = {
+    workflow: ".github/workflows/github-release.yml",
+    version: "4.0.0",
+    source: priorSource,
+    manifestSha256: hash("the qualified manifest"),
+  };
+  const effect = {
+    operation: "upload",
+    provider: "github",
+    subject: "v4.0.0",
+    releaseId: 20,
+    target: ["v4.0.0", "bundle/original.tgz"],
+    outcome: "acknowledged",
+  };
+  const inventory = (names) => ({
+    qualified: context,
+    archive: { id: 20, tag_name: "v4.0.0" },
+    expectedAssets: names.map((name) => ({ name })),
+  });
+  const original = inventory(["original.tgz"]);
+  const agreeing = inventory(["original.tgz", "additional.tgz"]);
+  const conflicting = inventory(["other.tgz"]);
+  assert.doesNotThrow(() =>
+    verifyArchiveUploadMembership(effect, context, [original, agreeing]),
+  );
+  for (const proofs of [
+    [original, conflicting],
+    [conflicting, original],
+  ])
+    assert.throws(
+      () => verifyArchiveUploadMembership(effect, context, proofs),
+      /Original archive upload is outside the qualified bundle/u,
+    );
+});
+
+test("the current promotion admission binds the fresh pinned rollback exception", async () => {
+  const f = currentHistoryFixture();
+  const run = f.makeRun(
+    "promote-release",
+    120,
+    10,
+    currentSource,
+    "in_progress",
+  );
+  f.runs.splice(0, 1, run);
+  const env = {
+    ...f.env,
+    GITHUB_RUN_ID: "120",
+    GITHUB_RUN_NUMBER: "10",
+    GITHUB_WORKFLOW_REF: `${run.repository.full_name}/.github/workflows/promote-release.yml@refs/heads/main`,
+  };
+  const collection = {
+    intents: [
+      {
+        workflow: "promote-release",
+        number: 10,
+        attempt: 1,
+        controller: currentSource,
+        decision: operationSha,
+      },
+    ],
+  };
+  const operation = {
+    ...rollbackRelease,
+    operation: "restore",
+    label: "latest",
+    priors: { [releasePackages.at(-1)]: "4.0.0" },
+  };
+  assert.deepEqual(
+    (await f.qualify(operation, { env, collection })).writers,
+    [],
+  );
+  await assert.rejects(
+    f.qualify({ ...operation, releaseId: 1 }, { env, collection }),
+  );
+});
+
+test("current writer discovery rejects an incomplete scoped provider inventory", () => {
+  const f = currentHistoryFixture();
+  const gh = (args) =>
+    args[1].includes("head_sha=")
+      ? JSON.stringify([{ total_count: 2, workflow_runs: [f.current] }])
+      : f.options.gh(args);
+  assert.throws(
+    () => readScopedWriterRuns(f.env, { ...f.options, gh }),
+    /Incomplete or changed scoped workflow inventory/u,
+  );
+});
+
+test("promotion retries retain the admitted deleted ancestors and concurrent writer guard", async (t) => {
+  const f = currentHistoryFixture();
+  const current = f.makeRun(
+    "promote-release",
+    120,
+    10,
+    currentSource,
+    "in_progress",
+  );
+  f.runs.splice(0, 1, current);
+  const env = {
+    ...f.env,
+    GITHUB_RUN_ID: "120",
+    GITHUB_RUN_NUMBER: "10",
+    GITHUB_JOB: "npm",
+    GITHUB_WORKFLOW_REF: `${current.repository.full_name}/.github/workflows/promote-release.yml@refs/heads/main`,
+  };
+  const declared = (attempt) => ({
+    workflow: "promote-release",
+    number: 10,
+    attempt,
+    controller: currentSource,
+    decision: env.OPERATION_SHA,
+  });
+  const ancestor = f.makeRun("publish", 119, 26, currentSource);
+  const staged = originalStage(t, ancestor, "4.1.0");
+  const earlier = f.makeRun("publish", 118, 24, currentSource);
+  const earlierStage = originalStage(t, earlier, "4.1.0");
+  const originalWriter = { run: "119", attempt: "1", job: "219" };
+  const oldIntent = { ...declared(1), workflow: "publish", number: 26 };
+  const earlierIntent = { ...oldIntent, number: 24 };
+  const gone = Object.assign(new Error("Deleted admitted ancestor"), {
+    httpStatus: 404,
+  });
+  for (const route of [
+    "actions/runs/119",
+    "actions/runs/119/attempts/1",
+    "actions/runs/119/attempts/1/jobs?per_page=100",
+    "actions/runs/119/artifacts?per_page=100",
+    "actions/runs/118",
+    "actions/runs/118/attempts/1",
+    "actions/runs/118/attempts/1/jobs?per_page=100",
+    "actions/runs/118/artifacts?per_page=100",
+  ])
+    f.routes.set(route, gone);
+  const first = await collectWriterHistory({
+    ...f.options,
+    env,
+    requireIntent: true,
+    capturePromotionGuard: true,
+    intents: [declared(1), oldIntent, earlierIntent],
+    retainedRuns: ["119", "118"],
+    checkpoints: [
+      {
+        writers: [staged.entry, earlierStage.entry],
+        writerAttempts: [
+          { run: ancestor, inventory: staged.entry.inventory },
+          { run: earlier, inventory: earlierStage.entry.inventory },
+        ],
+      },
+    ],
+  });
+  const retained = first.writerAttempts.filter(({ run }) =>
+    [119, 118].includes(run.id),
+  );
+  const admission = {
+    operation: { version: "4.1.0", originalWriter },
+    context: { attempt: "1" },
+    history: {
+      promotionGuard: first.promotionGuard,
+      originalWriterRuns: ["119", "118"],
+      originalWriterAttempts: retained,
+    },
+  };
+  current.run_attempt = 2;
+  env.GITHUB_RUN_ATTEMPT = "2";
+  const skipped = {
+    id: 700,
+    name: "npm",
+    head_sha: currentSource,
+    run_id: current.id,
+    run_attempt: 1,
+    status: "completed",
+    conclusion: "skipped",
+    steps: [],
+  };
+  const api = async (endpoint) => {
+    if (endpoint === "actions/runs/120/attempts/1")
+      return {
+        ...current,
+        run_attempt: 1,
+        status: "completed",
+        conclusion: "failure",
+      };
+    if (endpoint.endsWith("attempts/1/jobs?per_page=100"))
+      return { total_count: 1, jobs: [skipped] };
+    assert.ok(endpoint.endsWith("attempts/2/jobs?per_page=100"));
+    return {
+      total_count: 1,
+      jobs: [
+        {
+          ...skipped,
+          id: 701,
+          run_attempt: 2,
+          status: "in_progress",
+          conclusion: null,
+        },
+      ],
+    };
+  };
+  const retry = () =>
+    authorizePromotionRetry("npm", admission, undefined, env, {
+      gh: f.options.gh,
+      api,
+      command: f.options.command,
+      intents: [declared(1), declared(2), oldIntent, earlierIntent],
+    });
+  await retry();
+  admission.history.originalWriterAttempts = [];
+  await assert.rejects(
+    retry(),
+    /Missing exact admitted original writer attempt/u,
+  );
+  admission.history.originalWriterAttempts = retained;
+  f.routes.set(
+    "actions/runs/119",
+    Object.assign(new Error("Ancestor forbidden"), { httpStatus: 403 }),
+  );
+  await assert.rejects(retry(), /Ancestor forbidden/u);
+  f.routes.set("actions/runs/119", gone);
+  f.runs.push(f.makeRun("publish", 122, 28, currentSource, "in_progress"));
+  await assert.rejects(retry(), /Another release workflow can still write/u);
+});
+
+test("the hosted history exporter rejects an archived subject before provider reads", async (t) => {
+  const historical = Buffer.from('{"version":"3.0.4"}');
+  const root = consumer(t, { "qualification.json": historical });
+  await assert.rejects(
+    prepareReleaseHistory(root, join(root, "checkpoint"), {
+      env: { QUALIFICATION_SHA: hash(historical) },
+      gh: () =>
+        assert.fail(
+          "Archived approvals are out of scope for the hosted exporter",
+        ),
+      history: () => assert.fail("Must stop before collecting writers"),
+    }),
+    /requires the current release qualification/u,
+  );
+});
+
+test("a second interrupted continuation preserves ancestor requests and the active operation chain", async () => {
   const labels = (version) =>
     Object.fromEntries(releasePackages.map((name) => [name, version]));
   const approved = {
@@ -80,6 +1701,10 @@ test("a second interrupted continuation preserves ancestor requests and the acti
         attempt: 1,
         job: { id: run, name: "npm" },
         files: {
+          "effects.jsonl": {
+            sha256: hash(bytes),
+            base64: bytes.toString("base64"),
+          },
           "operation.json": {
             sha256: hash(raw),
             base64: raw.toString("base64"),
@@ -143,147 +1768,91 @@ test("a second interrupted continuation preserves ancestor requests and the acti
     /cannot repeat/u,
   );
   assert.throws(() => recoveryLineage(decisionC, [b]), /Missing original/u);
-});
 
-test("a signed legacy archive that stopped at its first immutable-releases GET made no publication request", () => {
-  const records = [
-    {
-      id: 1,
-      state: "attempted",
-      args: [
-        "api",
-        "repos/Hadden-Industries/markdown-quality/immutable-releases",
-      ],
-    },
-    { id: 1, state: "failed-or-unknown", message: "GitHub returned HTTP 403" },
-  ];
-  const entryFor = (journal) => {
-    const raw = Buffer.from(
-      journal.map((record) => JSON.stringify(record)).join("\n") + "\n",
-    );
-    return {
-      attempt: 1,
-      run: { id: 80, path: ".github/workflows/github-release.yml" },
-      job: { id: 90, name: "archive", conclusion: "failure" },
-      inventory: { total_count: 0, jobs: [] },
-      artifact: { id: 200 },
-      files: {
-        "effects.jsonl": { sha256: hash(raw), base64: raw.toString("base64") },
-      },
-    };
-  };
-  const checkpointFor = (writers) => ({
-    writers,
-    targetQualification: {
-      qualified: { version: "3.0.1", source: "a".repeat(40) },
-      archive: { releaseId: 70, immutable: true, assets: [] },
-    },
-  });
-  const entry = entryFor(records);
-  assert.equal(legacyArchiveSettled(entry, [checkpointFor([entry])]), true);
-  assert.equal(legacyArchiveSettled(entry, [checkpointFor([])]), false);
-  for (const args of [
-    [
-      "api",
-      "repos/Hadden-Industries/markdown-quality/immutable-releases",
-      "--method",
-      "PUT",
-    ],
-    [
-      "api",
-      "repos/Hadden-Industries/markdown-quality/immutable-releases",
-      "-f",
-      "enabled=true",
-    ],
-    ["api", "repos/Hadden-Industries/markdown-quality/releases"],
-    ["release", "create", "v3.0.3"],
-  ]) {
-    const changed = entryFor([{ ...records[0], args }, records[1]]);
-    assert.equal(
-      legacyArchiveSettled(changed, [checkpointFor([changed])]),
-      false,
-    );
-  }
-  const laterWrite = entryFor([
-    ...records,
-    { id: 2, state: "attempted", args: ["release", "create", "v3.0.3"] },
-  ]);
-  assert.equal(
-    legacyArchiveSettled(laterWrite, [checkpointFor([laterWrite])]),
-    false,
-  );
-  const wrongResponse = entryFor([records[0], { ...records[1], id: 2 }]);
-  assert.equal(
-    legacyArchiveSettled(wrongResponse, [checkpointFor([wrongResponse])]),
-    false,
-  );
-});
-
-test("a legacy failed archive needs its exact signed native release ID, complete inventory and original source", () => {
-  const qualified = {
-    version: "4.0.0",
-    source: "a".repeat(40),
-    manifestSha256: "b".repeat(64),
-  };
-  const assets = [
-    {
-      name: "release-manifest.json",
-      size: 100,
-      digest: `sha256:${qualified.manifestSha256}`,
-    },
-  ];
-  const file = (value) => {
-    const raw = Buffer.from(JSON.stringify(value));
-    return { sha256: hash(raw), base64: raw.toString("base64") };
-  };
-  const entry = {
-    attempt: 1,
-    run: { id: 80, path: ".github/workflows/github-release.yml" },
-    job: { id: 90, name: "archive" },
-    inventory: { total_count: 0, jobs: [] },
-    artifact: { id: 200 },
-    files: {
-      "release.txt": file({
-        id: 70,
-        tag_name: "v4.0.0",
-        draft: false,
-        immutable: true,
-        assets,
-      }),
-      "tag.txt": file({
-        tag: "v4.0.0",
-        object: { sha: qualified.source, type: "commit" },
-        verification: { verified: true, reason: "valid" },
-      }),
-    },
-  };
-  const checkpoint = {
-    writers: [entry],
-    targetQualification: {
-      qualified,
-      archive: { releaseId: 70, immutable: true, assets },
-    },
-  };
-  assert.equal(legacyArchiveSettled(entry, [checkpoint]), true);
-  assert.equal(
-    legacyArchiveSettled(entry, [
+  const classification = (context) => ({
+    context: { ...context, manifestSha256: approved.manifestSha256 },
+    entry: { run: { id: 82 }, attempt: 1, job: { id: 82, name: "github" } },
+    effects: [
       {
-        ...checkpoint,
-        targetQualification: {
-          ...checkpoint.targetQualification,
-          archive: { ...checkpoint.targetQualification.archive, releaseId: 71 },
-        },
+        provider: "github",
+        outcome: "acknowledged",
+        target: { prerelease: false },
       },
+    ],
+  });
+  assert.doesNotThrow(() =>
+    verifyRecoveryAttribution(decisionC, [
+      a,
+      b,
+      classification({
+        operationId: "previous-promotion",
+        decisionSha256: "b".repeat(64),
+      }),
     ]),
-    false,
   );
-  assert.equal(
-    legacyArchiveSettled(
-      { ...entry, files: { "tag.txt": entry.files["tag.txt"] } },
-      [checkpoint],
-    ),
-    false,
+  for (const { context } of [a, b])
+    assert.throws(
+      () =>
+        verifyRecoveryAttribution(decisionC, [a, b, classification(context)]),
+      /The original GitHub effect already succeeded/u,
+    );
+
+  const stop = new Error("Writer scope verified");
+  await assert.rejects(
+    admitPriorReleaseEffects(decisionC, {
+      env: {
+        GITHUB_WORKFLOW_REF:
+          "Hadden-Industries/markdown-quality/.github/workflows/promote-release.yml@refs/heads/main",
+      },
+      checkpoints: [{ writers: [a.entry] }, { writers: [b.entry] }],
+      collectHistory(request) {
+        assert.deepEqual(request.retainedRuns.filter(Boolean), ["81", "80"]);
+        throw stop;
+      },
+    }),
+    (error) => error === stop,
   );
+
+  const name = releasePackages.at(-1);
+  const retirement = {
+    ...approved,
+    operation: "retire-pilot",
+    operationId: "retirement-A",
+    label: "pilot",
+    retired: { version: "4.0.0" },
+  };
+  const original = parent(retirement, 83, name);
+  original.effects = [
+    {
+      provider: "npm",
+      subject: name,
+      outcome: "settled-rejected",
+      sequence: 1,
+    },
+  ];
+  const next = parent(
+    { ...retirement, ...refs(original), operationId: "retirement-B" },
+    84,
+    name,
+  );
+  const resumed = {
+    ...retirement,
+    ...refs(next),
+    operationId: "retirement-C",
+    priors: { [name]: null },
+    noops: [name],
+    settlements: [
+      {
+        disposition: "rejected",
+        journalSha256: hash(original.bytes),
+        sequence: 1,
+      },
+    ],
+  };
+  assert.deepEqual(verifyRecoveryAttribution(resumed, [original, next]), [
+    next,
+    original,
+  ]);
 });
 
 test("an archive with effects stays pending until its own read-only terminal proof", () => {
@@ -334,517 +1903,26 @@ test("a complete native skipped request inventory proves setup failed before eff
   );
 });
 
-test("native history retains inherited original executions and signed missing attempts without accepting metadata conflicts", async () => {
-  const repository = "Hadden-Industries/markdown-quality",
-    sha = "a".repeat(40);
-  const run = {
-    id: 80,
-    run_attempt: 2,
-    run_number: 1,
-    workflow_id: 387091671,
-    head_branch: "main",
-    event: "workflow_dispatch",
-    created_at: "2020-01-01T00:00:00Z",
-    path: ".github/workflows/promote-release.yml",
-    head_sha: sha,
-    status: "completed",
-    conclusion: "success",
-    repository: { id: 1, full_name: repository, description: "updated" },
-    head_repository: { id: 1, full_name: repository },
-  };
-  const job = {
-    id: 901,
-    name: "npm",
-    run_id: 80,
-    run_attempt: 1,
-    head_sha: sha,
-    status: "completed",
-    conclusion: "success",
-    runner_id: 77,
-    started_at: "2026-11-13T00:00:00Z",
-    completed_at: "2026-11-13T00:01:00Z",
-    steps: [],
-  };
-  const artifact = {
-    id: 200,
-    name: "npm-operation-1",
-    size_in_bytes: 100,
-    digest: `sha256:${"b".repeat(64)}`,
-    workflow_run: {
-      id: 80,
-      repository_id: 1,
-      head_repository_id: 1,
-      head_sha: sha,
-    },
-  };
-  let listed = true,
-    branch = "main",
-    originalSha = sha;
-  let missing = false,
-    denial = false,
-    downloads = 0;
-  const gh = (args) => {
-    const path = args[1];
-    if (path.includes("/actions/workflows/"))
-      return JSON.stringify([
-        {
-          total_count: Number(listed && path.includes("promote-release.yml")),
-          workflow_runs:
-            listed && path.includes("promote-release.yml")
-              ? [{ ...run, head_branch: branch }]
-              : [],
-        },
-      ]);
-    if (path.includes("/artifacts?"))
-      return JSON.stringify([
-        { artifacts: [{ ...artifact, expired: missing }] },
-      ]);
-    const attempt = Number(/attempts\/(\d+)/u.exec(path)?.[1]);
-    assert.ok(attempt);
-    if (missing && attempt === 1)
-      throw Object.assign(new Error("original unavailable"), {
-        httpStatus: denial ? 403 : 404,
-      });
-    return JSON.stringify(
-      path.includes("/jobs?")
-        ? {
-            total_count: 1,
-            jobs: [{ ...job, id: 900 + attempt, run_attempt: attempt }],
-          }
-        : { ...run, head_sha: originalSha, run_attempt: attempt },
-    );
-  };
-  const download = async ({ destination }) => {
-    downloads++;
-    mkdirSync(destination);
-    writeFileSync(join(destination, "original.txt"), "original bytes");
-  };
-  const options = {
-    env: { GH_TOKEN: "fixture" },
-    gh,
-    download,
-    approvedControllers: new Set([sha]),
-    intents: [],
-    baseline: {
-      publish: { runs: [] },
-      "github-release": { runs: [] },
-      "promote-release": { workflowId: run.workflow_id, runs: [] },
-    },
-  };
-  const live = await collectWriterHistory(options);
-  assert.equal(live.writers.length, 1);
-  assert.equal(live.missing.length, 0);
-  assert.equal(downloads, 1);
-  missing = true;
-  const signed = structuredClone(live.writers[0]);
-  signed.run.repository.description = "before edit";
-  const retained = await collectWriterHistory({
-    ...options,
-    checkpoints: [{ writers: [signed] }],
+test("current stage freshness rejects missing or newer writer times", () => {
+  const writer = (updated_at) => ({
+    run: { path: ".github/workflows/publish.yml", updated_at },
   });
-  assert.equal(retained.writers.length, 1);
-  assert.equal(retained.missing.length, 0);
-  assert.equal(downloads, 1);
-  assert.equal(mergeWriterHistory(live.writers, [signed]).length, 1);
-  denial = true;
-  await assert.rejects(
-    collectWriterHistory({ ...options, checkpoints: [{ writers: [signed] }] }),
-    /original unavailable/u,
-  );
-  missing = false;
-  branch = "feature";
-  assert.equal((await collectWriterHistory(options)).writers.length, 0);
-  assert.equal(downloads, 1);
-  branch = "main";
-  await assert.rejects(
-    collectWriterHistory({ ...options, approvedControllers: new Set() }),
-    /protected main history/u,
-  );
-  originalSha = "b".repeat(40);
-  await assert.rejects(collectWriterHistory(options), /identity changed/u);
-  originalSha = sha;
-  listed = false;
-  const intent = {
-    workflow: "promote-release",
-    number: 1,
-    attempt: 1,
-    controller: sha,
-    decision: "d".repeat(64),
-  };
-  await assert.rejects(
-    collectWriterHistory({ ...options, intents: [intent] }),
-    /Expected release run is missing/u,
-  );
-  const recovered = await collectWriterHistory({
-    ...options,
-    intents: [intent],
-    checkpoints: [{ writers: [signed], writerAttempts: live.writerAttempts }],
-  });
-  assert.equal(recovered.writers.length, 1);
-  assert.equal(recovered.writerAttempts.length, 2);
-  const legacy = {
-    ...options.baseline,
-    "promote-release": { workflowId: run.workflow_id, runs: [run.id] },
-  };
-  const checkpoint = {
-    writers: [signed],
-    writerAttempts: live.writerAttempts,
-    closedWriterRuns: live.closedWriterRuns,
-  };
-  const restoreLegacy = (record) =>
-    collectWriterHistory({
-      ...options,
-      baseline: legacy,
-      checkpoints: [record],
-    });
-  await restoreLegacy(checkpoint);
-  await assert.rejects(
-    restoreLegacy({ ...checkpoint, closedWriterRuns: [] }),
-    /rerun window/u,
-  );
-  await assert.rejects(
-    restoreLegacy({
-      ...checkpoint,
-      writerAttempts: checkpoint.writerAttempts.slice(0, 1),
-    }),
-    /omits a legacy writer attempt/u,
-  );
-  listed = true;
-  branch = "feature";
-  const collision = await collectWriterHistory({
-    ...options,
-    intents: [intent],
-  });
-  assert.equal(collision.nonWriterRuns.length, 1);
-  listed = false;
-  assert.equal(
-    (
-      await collectWriterHistory({
-        ...options,
-        intents: [intent],
-        checkpoints: [{ writers: [], nonWriterRuns: collision.nonWriterRuns }],
-      })
-    ).writers.length,
-    0,
-  );
-  const env = {
-    GITHUB_WORKFLOW_REF: `${repository}/${run.path}@refs/heads/main`,
-    GITHUB_RUN_ID: String(run.id),
-    GITHUB_RUN_ATTEMPT: "2",
-    GITHUB_RUN_NUMBER: "1",
-    GITHUB_SHA: sha,
-    OPERATION_SHA: intent.decision,
-  };
-  const valid = { ...intent, attempt: 2 };
-  const verify = (intents) =>
-    verifyWriterInventory(
-      "promote-release",
-      [run],
-      [],
-      intents,
-      env,
-      true,
-      options.baseline,
-    );
-  verify([valid]);
-  for (const change of [
-    { controller: "b".repeat(40) },
-    { decision: "c".repeat(64) },
-    { attempt: 1 },
-    { workflow: "publish" },
-  ]) {
+  const recent = new Date(Date.now() + 1000).toISOString();
+  for (const bad of [undefined, "malformed"])
     assert.throws(
-      () => verify([{ ...valid, ...change }]),
-      /owner-signed intent/u,
+      () => latestPublicationWriteAt([writer(recent), writer(bad)]),
+      /timestamp is missing/u,
     );
-  }
-  assert.throws(() => verify([]), /owner-signed intent/u);
-});
-
-function nativeStagingHistoryFixture() {
-  const repository = "Hadden-Industries/markdown-quality",
-    sha = "c".repeat(40);
-  // Mirrors E-03: both native requests completed, then the evidence step failed.
-  const run = {
-    id: 456,
-    run_attempt: 1,
-    run_number: 1,
-    workflow_id: 375858484,
-    head_branch: "main",
-    event: "workflow_dispatch",
-    created_at: new Date().toISOString(),
-    path: ".github/workflows/publish.yml",
-    head_sha: sha,
-    status: "completed",
-    conclusion: "failure",
-    repository: { id: 1, full_name: repository },
-    head_repository: { id: 1, full_name: repository },
-  };
-  const stage = {
-    id: 9001,
-    name: "stage",
-    run_id: run.id,
-    run_attempt: 1,
-    head_sha: sha,
-    status: "completed",
-    conclusion: "failure",
-    runner_id: 41,
-    started_at: "2026-11-14T00:00:00Z",
-    completed_at: "2026-11-14T00:05:00Z",
-    steps: [
-      ["Stage Windows package under reviewed channel", "success"],
-      ["Stage Linux package under reviewed channel", "success"],
-      ["Verify both native archives before core staging", "skipped"],
-      ["Stage coherent core under reviewed channel", "skipped"],
-    ].map(([name, conclusion]) => ({ name, status: "completed", conclusion })),
-  };
-  const artifact = {
-    id: 3001,
-    name: "publication-source-and-manifest-1",
-    size_in_bytes: 512,
-    digest: `sha256:${"e".repeat(64)}`,
-    expired: false,
-    workflow_run: {
-      id: run.id,
-      repository_id: 1,
-      head_repository_id: 1,
-      head_sha: sha,
-    },
-  };
-  const receipt = stagedUpload(stage, artifact, "failure");
-  stage.steps.push(receipt.step);
-  let artifacts = [artifact],
-    downloads = 0;
-  const gh = (args) => {
-    const path = args[1];
-    if (path.includes("/actions/workflows/"))
-      return JSON.stringify([
-        {
-          total_count: Number(path.includes("publish.yml")),
-          workflow_runs: path.includes("publish.yml") ? [run] : [],
-        },
-      ]);
-    if (path.includes("/artifacts?"))
-      return JSON.stringify([{ artifacts: structuredClone(artifacts) }]);
-    if (path.endsWith("/jobs?per_page=100"))
-      return JSON.stringify({ total_count: 1, jobs: [stage] });
-    return JSON.stringify(run);
-  };
-  const options = {
-    env: { GH_TOKEN: "fixture" },
-    gh,
-    readEvidence: async (path) => {
-      assert.equal(path, `/actions/jobs/${stage.id}/logs`);
-      return receipt.log;
-    },
-    download: async ({ id, destination }) => {
-      assert.equal(id, artifact.id);
-      downloads++;
-      mkdirSync(join(destination, "staging-journal"), { recursive: true });
-      writeFileSync(
-        join(destination, "staging-journal", "win32-x64.jsonl"),
-        '{"state":"attempted"}\n{"state":"staged-awaiting-owner"}\n',
-      );
-    },
-    approvedControllers: new Set([sha]),
-    intents: [],
-    baseline: {
-      publish: { workflowId: run.workflow_id, runs: [] },
-      "github-release": { runs: [] },
-      "promote-release": { runs: [] },
-    },
-  };
-  return {
-    options,
-    run,
-    stage,
-    artifact,
-    get downloads() {
-      return downloads;
-    },
-    removeArtifact() {
-      artifacts = [];
-    },
-  };
-}
-
-test("authenticated writer freshness refuses missing timestamps even beside a newer publication", async () => {
-  const f = nativeStagingHistoryFixture();
-  const observed = await collectWriterHistory(f.options);
-  const newer = structuredClone(observed.writers[0]);
-  newer.run.id += 1;
-  newer.job.run_id = newer.run.id;
-  newer.artifact.workflow_run.id = newer.run.id;
-  newer.run.updated_at = new Date(Date.now() + 1000).toISOString();
-  assert.throws(
-    () => latestPublicationWriteAt([...observed.writers, newer]),
-    /timestamp is missing/u,
-  );
-  observed.writers[0].run.updated_at = "malformed";
-  assert.throws(
-    () => latestPublicationWriteAt([newer, ...observed.writers]),
-    /timestamp is missing/u,
-  );
-  observed.writers[0].run.updated_at = "2026-01-01T00:00:00+03:00";
-  const newest = latestPublicationWriteAt([newer, ...observed.writers]);
-  assert.equal(newest, newer.run.updated_at);
+  assert.equal(latestPublicationWriteAt([]), undefined);
+  const newest = latestPublicationWriteAt([
+    writer("2026-01-01T00:10:00+03:00"),
+    writer(recent),
+  ]);
+  assert.equal(newest, recent);
   assert.throws(
     () => readStageInventory(stageInventory(), { latestStageWriteAt: newest }),
     /last publication/u,
   );
-  assert.equal(latestPublicationWriteAt([]), undefined);
-  assert.equal(
-    latestPublicationWriteAt([
-      { run: { path: f.run.path, updated_at: "2026-01-01T00:10:00+03:00" } },
-      { run: { path: f.run.path, updated_at: "2026-01-01T00:00:00Z" } },
-    ]),
-    "2026-01-01T00:00:00.000Z",
-  );
-});
-
-test("a failed native staging writer whose requests completed is exported with its original evidence and never inferred without it", async () => {
-  const f = nativeStagingHistoryFixture();
-  const { options, run, stage } = f;
-  const exported = await collectWriterHistory(options);
-  assert.equal(f.downloads, 1);
-  assert.deepEqual(exported.missing, []);
-  assert.equal(exported.writers.length, 1);
-  const [writer] = exported.writers;
-  assert.equal(writer.run.conclusion, "failure", "Original failure retained");
-  assert.equal(writer.job.conclusion, "failure");
-  assert.deepEqual(Object.keys(writer.files), [
-    "staging-journal/win32-x64.jsonl",
-  ]);
-  assert.deepEqual(exported.writerAttempts, [
-    { run, inventory: { total_count: 1, jobs: [stage] } },
-  ]);
-  f.removeArtifact();
-  const unproven = await collectWriterHistory(options);
-  assert.equal(
-    f.downloads,
-    1,
-    "No evidence is fabricated for a missing writer",
-  );
-  assert.deepEqual(unproven.writers, []);
-  assert.deepEqual(unproven.missing, [
-    {
-      workflow: run.path,
-      run: run.id,
-      attempt: 1,
-      job: stage.id,
-      reason: "missing-original-writer-artifact",
-    },
-  ]);
-});
-
-test("new retained writers omit recursive snapshots only when the cold subject consumer proves equivalence", async (t) => {
-  const f = nativeStagingHistoryFixture();
-  const originalDownload = f.options.download;
-  const ownManifest = Buffer.from('{"version":"3.0.3"}');
-  const snapshots = Array.from({ length: 6 }, (_, i) => {
-    const prior = publicationHistoryFixture(1);
-    Object.assign(prior.run, {
-      id: 10 + i,
-      status: "completed",
-      conclusion: "failure",
-    });
-    prior.attempts[0].run = { ...prior.run };
-    prior.set(1, [prior.job(1, "failure")]);
-    const bytes = Buffer.from(
-      JSON.stringify({ version: `1.0.${i}`, padding: "a".repeat(950000) }),
-    );
-    return {
-      run: prior.run,
-      attempts: prior.attempts,
-      manifestSha256: hash(bytes),
-      manifestBytes: bytes.toJSON(),
-      subject: publicationSubject(bytes),
-    };
-  });
-  const expectedSubjects = snapshots.map(
-    ({ manifestBytes, ...entry }) => entry,
-  );
-  // json-identity-contract: bytes; owner: retained snapshot fixture; reason: Bind the exact original transport bytes before retention and cold restoration.
-  const snapshotBytes = Buffer.from(JSON.stringify(snapshots));
-  assert.ok(snapshotBytes.length > 16 * 1024 * 1024);
-  const receipt = {
-    schemaVersion: 1,
-    run: String(f.run.id),
-    attempt: "1",
-    manifestSha256: hash(ownManifest),
-    history: expectedSubjects,
-  };
-  let legacy = false;
-  let contradictory = false;
-  f.options.download = async (request) => {
-    await originalDownload(request);
-    const root = request.destination;
-    mkdirSync(join(root, "provider"));
-    mkdirSync(join(root, "frozen-release"));
-    writeFileSync(
-      join(root, "frozen-release/release-manifest.json"),
-      ownManifest,
-    );
-    const header = structuredClone(receipt);
-    if (legacy) delete header.history[0].subject;
-    if (contradictory) header.history[0].subject.version = "9.9.9";
-    writeFileSync(
-      join(root, "provider/publication-history.json"),
-      JSON.stringify(header),
-    );
-    writeFileSync(join(root, "provider/staging-history.json"), snapshotBytes);
-    if (!contradictory)
-      assert.deepEqual(
-        readPublicationSubjects(root, { run: f.run, attempt: 1 }, ownManifest),
-        expectedSubjects,
-      );
-  };
-  const compact = await collectWriterHistory(f.options);
-  const [writer] = compact.writers;
-  assert.equal(Boolean(writer.files["provider/staging-history.json"]), false);
-  assert.ok(writer.files["frozen-release/release-manifest.json"]);
-  assert.ok(writer.files["staging-journal/win32-x64.jsonl"]);
-  const fixture = releaseFixture(t);
-  const restored = join(fixture.input, "cold");
-  restoreRetainedFiles(restored, writer);
-  assert.deepEqual(
-    readPublicationSubjects(restored, { run: f.run, attempt: 1 }, ownManifest),
-    expectedSubjects,
-  );
-  const old = structuredClone(writer);
-  old.files["provider/staging-history.json"] = {
-    sha256: hash(snapshotBytes),
-    base64: snapshotBytes.toString("base64"),
-  };
-  const overlap = await collectWriterHistory({
-    ...f.options,
-    checkpoints: [{ writers: [old] }],
-  });
-  assert.deepEqual(
-    overlap.writers[0],
-    old,
-    "Earlier signed representation stays exact",
-  );
-  legacy = true;
-  const historical = await collectWriterHistory(f.options);
-  const retainedSnapshot =
-    historical.writers[0].files["provider/staging-history.json"];
-  assert.equal(retainedSnapshot.encoding, "gzip+base64");
-  assert.deepEqual(retainedFileBytes(retainedSnapshot), snapshotBytes);
-  assert.ok(retainedSnapshot.base64.length < snapshotBytes.length / 20);
-  const legacyCold = join(fixture.input, "legacy-cold");
-  restoreRetainedFiles(legacyCold, historical.writers[0]);
-  assert.deepEqual(
-    readPublicationSubjects(
-      legacyCold,
-      { run: f.run, attempt: 1 },
-      ownManifest,
-    ),
-    expectedSubjects,
-  );
-  legacy = false;
-  contradictory = true;
-  await assert.rejects(collectWriterHistory(f.options), /deep|equal/u);
 });
 
 test("signed compressed snapshots retain exact cold bytes and reject corrupt or unbounded representations", (t) => {
@@ -886,7 +1964,7 @@ test("intent refs bind the protected tag name and exact annotated controller to 
   const controller = "a".repeat(40),
     tagSha = "b".repeat(40),
     digest = "c".repeat(64);
-  const name = `release-history-intent-publish-17-1-${digest}`;
+  const name = `release-history-intent-4.1.0_publish-17-1-${digest}`;
   const ref = {
     ref: `refs/tags/${name}`,
     object: { type: "tag", sha: tagSha },
@@ -900,7 +1978,7 @@ test("intent refs bind the protected tag name and exact annotated controller to 
     JSON.stringify(args[1].includes("/matching-refs/") ? [[ref]] : annotation);
   let verified = 0;
   assert.deepEqual(
-    readWriterIntents(read, (tag) => {
+    readWriterIntents(read, "4.1.0", (tag) => {
       assert.deepEqual(tag, annotation);
       verified++;
     }),
@@ -917,14 +1995,14 @@ test("intent refs bind the protected tag name and exact annotated controller to 
   assert.equal(verified, 1);
   assert.throws(
     () =>
-      readWriterIntents(read, () => {
+      readWriterIntents(read, "4.1.0", () => {
         throw Error("signature refused");
       }),
     /signature refused/u,
   );
   annotation.tag += "-other";
   assert.throws(() =>
-    readWriterIntents(read, () => assert.fail("Wrong tag identity")),
+    readWriterIntents(read, "4.1.0", () => assert.fail("Wrong tag identity")),
   );
 });
 
@@ -1305,6 +2383,7 @@ function signedCheckpointHarness(t) {
   const verify = (
     value,
     serialize = (record) => Buffer.from(JSON.stringify(record)),
+    versionCommand,
   ) => {
     const bytes = serialize(value);
     return verifySignedCheckpoint(bytes, {
@@ -1313,6 +2392,8 @@ function signedCheckpointHarness(t) {
       signerPolicy: policy,
       command: (executable, args, options) => {
         if (executable === "git" && args[0] === "show") return bytes;
+        if (executable === "git" && versionCommand)
+          return versionCommand(executable, args);
         assert.equal(executable, "ssh-keygen");
         return native(executable, args, options);
       },
@@ -1590,6 +2671,73 @@ test("an extended checkpoint keeps distinct stable and retired subjects attribut
   }
 });
 
+test("signed completed archives retain the original prepare artifact across reruns", (t) => {
+  const h = signedCheckpointHarness(t);
+  const writer = h.checkpoint.writers[0];
+  const run = {
+    ...writer.run,
+    id: 810,
+    path: ".github/workflows/github-release.yml",
+    workflow_id: writerWorkflowIds["github-release"],
+    run_attempt: 2,
+    status: "completed",
+    conclusion: "success",
+  };
+  const prepare = {
+    ...writer.job,
+    id: 421,
+    name: "prepare",
+    run_id: 810,
+    run_attempt: 1,
+  };
+  const copied = { ...prepare, id: 422, run_attempt: 2 };
+  const artifact = {
+    id: 519,
+    name: "archive-inputs-1",
+    digest: "sha256:" + hash("the archived input"),
+    size_in_bytes: 420,
+    workflow_run: {
+      id: 810,
+      head_sha: run.head_sha,
+      repository_id: run.repository.id,
+      head_repository_id: run.head_repository.id,
+    },
+  };
+  const archival = {
+    run,
+    attempt: 2,
+    inventory: { total_count: 1, jobs: [copied] },
+    prepare: { attempt: 1, job: prepare },
+    artifact,
+  };
+  const read = (original) =>
+    h.verify({
+      ...h.checkpoint,
+      targetQualification: {
+        ...h.checkpoint.targetQualification,
+        archival: original,
+      },
+    }).targetQualification.archival;
+  assert.deepEqual(read(archival), archival);
+  assert.throws(() =>
+    read({ ...archival, artifact: { ...artifact, name: "archive-inputs-2" } }),
+  );
+  assert.throws(
+    () =>
+      read({
+        ...archival,
+        prepare: { ...archival.prepare, job: { ...prepare, runner_id: 777 } },
+      }),
+    /Archive prepare execution differs/u,
+  );
+  const historical = {
+    ...archival,
+    artifact: { ...artifact, name: "archive-inputs-2" },
+  };
+  delete historical.prepare;
+  assert.deepEqual(read(historical), historical);
+});
+
 test("re-export preserves an authenticated subject despite a smaller current receipt selection", (t) => {
   const h = signedCheckpointHarness(t);
   const original = h.checkpoint.targetQualification;
@@ -1606,18 +2754,14 @@ test("re-export preserves an authenticated subject despite a smaller current rec
         name.endsWith("-package-lock.json"),
     ),
   );
-  const selected = retainedCheckpointTargets(
-    current,
-    [h.verify(h.checkpoint)],
-    [],
-  );
+  const selected = retainedCheckpointTarget(current, [h.verify(h.checkpoint)]);
   assert.equal(
-    hash(Buffer.from(JSON.stringify(selected.targets[0]))),
+    hash(Buffer.from(JSON.stringify(selected))),
     hash(Buffer.from(JSON.stringify(original))),
   );
   const exported = h.verify({
     ...h.checkpoint,
-    targetQualification: selected.targets[0],
+    targetQualification: selected,
   });
   assert.deepEqual(exported.targetQualification, original);
   for (const mutate of [
@@ -1634,186 +2778,7 @@ test("re-export preserves an authenticated subject despite a smaller current rec
     const changed = structuredClone(current);
     mutate(changed);
     assert.throws(() =>
-      retainedCheckpointTargets(changed, [h.verify(h.checkpoint)], []),
+      retainedCheckpointTarget(changed, [h.verify(h.checkpoint)]),
     );
   }
-});
-
-test("actual single-target export preserves signed subjects when asset download counters change", async (t) => {
-  const h = signedCheckpointHarness(t);
-  const source = h.f.qualified.source;
-  const previous = structuredClone(h.checkpoint);
-  const assetRows = h.f.assets.map((asset, index) => ({
-    id: 1000 + index,
-    name: asset.name,
-    size: asset.size,
-    digest: `sha256:${asset.sha256}`,
-    state: "uploaded",
-    download_count: 1,
-  }));
-  previous.targetQualification.archive = {
-    ...previous.targetQualification.archive,
-    tagSha: "c".repeat(40),
-    assets: assetRows,
-  };
-  const archiveRun = {
-    id: 40,
-    repository: { full_name: "Hadden-Industries/markdown-quality" },
-    path: ".github/workflows/github-release.yml",
-    event: "workflow_dispatch",
-    head_branch: "main",
-    head_sha: source,
-  };
-  const archiveJobs = {
-    total_count: 1,
-    jobs: [
-      {
-        name: "prepare",
-        conclusion: "success",
-        run_attempt: 1,
-        run_id: 40,
-        head_sha: source,
-      },
-    ],
-  };
-  const archiveArtifact = {
-    id: 400,
-    name: "archive-inputs-1",
-    digest: `sha256:${"a".repeat(64)}`,
-    expired: false,
-    workflow_run: { id: 40, head_sha: source },
-  };
-  previous.targetQualification.archival = {
-    run: archiveRun,
-    attempt: 1,
-    inventory: archiveJobs,
-    artifact: archiveArtifact,
-  };
-  const signed = h.verify(previous);
-  const input = join(h.root, "export-inputs"),
-    output = join(h.root, "export-result");
-  mkdirSync(input);
-  cpSync(h.f.directory, join(input, "bundle"), { recursive: true });
-  writeFileSync(
-    join(input, "qualification.json"),
-    Buffer.from(signed.targetQualification.qualificationBase64, "base64"),
-  );
-  const gh = (args) => {
-    if (args[0] === "release") return "{}";
-    const path = args[1].replace(
-      "repos/Hadden-Industries/markdown-quality/",
-      "",
-    );
-    if (path.startsWith("git/ref/"))
-      return JSON.stringify({ object: { sha: "c".repeat(40) } });
-    if (path.startsWith("git/tags/")) return "{}";
-    if (path === "releases/latest")
-      return JSON.stringify({
-        id: previous.targetQualification.archive.releaseId,
-      });
-    if (path.startsWith("releases/tags/"))
-      return JSON.stringify({
-        id: previous.targetQualification.archive.releaseId,
-        immutable: true,
-        draft: false,
-        prerelease: false,
-        assets: assetRows.map((asset) => ({ ...asset, download_count: 2 })),
-      });
-    for (const provider of [h.f.candidate, h.f.publication]) {
-      const prefix = `actions/runs/${provider.expected.run}`;
-      if (path === `${prefix}/attempts/1`)
-        return JSON.stringify(provider.data.run);
-      if (path === `${prefix}/attempts/1/jobs?per_page=100`)
-        return JSON.stringify(provider.data.jobs);
-      if (path === `${prefix}/artifacts?per_page=100`)
-        return JSON.stringify([
-          {
-            artifacts: [
-              {
-                id: Number(provider.expected.run),
-                expired: false,
-                digest: `sha256:${"b".repeat(64)}`,
-                workflow_run: {
-                  id: Number(provider.expected.run),
-                  head_sha: source,
-                },
-              },
-            ],
-          },
-        ]);
-    }
-    if (path === "actions/runs/40/attempts/1")
-      return JSON.stringify(archiveRun);
-    if (path === "actions/runs/40/attempts/1/jobs?per_page=100")
-      return JSON.stringify(archiveJobs);
-    if (path === "actions/runs/40/artifacts?per_page=100")
-      return JSON.stringify([{ artifacts: [archiveArtifact] }]);
-    throw new Error(`Unexpected provider read: ${path}`);
-  };
-  await prepareReleaseHistory(input, output, {
-    env: {
-      QUALIFICATION_SHA: signed.targetQualification.qualificationSha256,
-      ARCHIVE_RUN: "40",
-      ARCHIVE_ATTEMPT: "1",
-    },
-    gh,
-    verifyTag: () => {},
-    readCheckpoints: () => [signed],
-    history: async () => ({
-      writers: [h.writer],
-      writerAttempts: [],
-      closedWriterRuns: [],
-      nonWriterRuns: [],
-      missing: [],
-    }),
-  });
-  const exported = decodeHistoryCheckpoint(
-    readFileSync(join(output, "release-history.json")),
-  );
-  assert.equal(
-    hash(Buffer.from(JSON.stringify(exported.targetQualification))),
-    hash(Buffer.from(JSON.stringify(signed.targetQualification))),
-  );
-});
-
-test("a new checkpoint carries requested earlier subjects once each and reports unavailable ones", (t) => {
-  const h = signedCheckpointHarness(t);
-  const older = h.target(releaseFixture(t, true, undefined, "1.0.1"));
-  const current = h.checkpoint.targetQualification;
-  const earlier = structuredClone(h.checkpoint);
-  earlier.targetQualification = older;
-  const signed = [h.verify(earlier), h.verify(h.checkpoint)];
-  const unknown = "0".repeat(64);
-  const selected = retainedCheckpointTargets(current, signed, [
-    older.qualificationSha256,
-    current.qualificationSha256,
-    older.qualificationSha256,
-    unknown,
-  ]);
-  assert.deepEqual(
-    selected.targets.map((target) => target.qualificationSha256),
-    [current.qualificationSha256, older.qualificationSha256],
-  );
-  assert.deepEqual(selected.missing, [
-    {
-      qualificationSha256: unknown,
-      reason: "retained-target-qualification-unavailable",
-    },
-  ]);
-  assert.deepEqual(retainedCheckpointTargets(current, signed, []), {
-    targets: [current],
-    missing: [],
-  });
-  const conflicting = structuredClone(earlier);
-  conflicting.targetQualification.archive.releaseId = 61;
-  assert.throws(
-    () =>
-      retainedCheckpointTargets(
-        current,
-        [...signed, conflicting],
-        [older.qualificationSha256],
-      ),
-    /Conflicting retained subjects/u,
-  );
-  assert.throws(() => retainedCheckpointTargets(current, signed, ["F00"]));
 });

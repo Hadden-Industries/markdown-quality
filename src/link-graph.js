@@ -3,20 +3,16 @@
 // is checked against B's proposed output when B is in the batch and against captured
 // original content otherwise. Targets are read as dependencies only: they are never
 // linted, formatted or recursively traversed, and graph cycles cannot cause a crawl.
-import { join } from "node:path";
 import { parse } from "./analysis.js";
 import { collectAnchors, createFragmentResolver } from "./anchors.js";
-import {
-  decode,
-  digest,
-  exceeds,
-  fail,
-  diagnosticExcerpt,
-} from "./contracts.js";
+import { decode, exceeds, fail, diagnosticExcerpt } from "./contracts.js";
 import { readDocument } from "./documents.js";
 import { qualityRuleDefaults } from "./preset.js";
 
-export function createLinkGraph(context, { admitBytes }) {
+export function createLinkGraph(
+  context,
+  { admitBytes, allowHardLinks = true },
+) {
   const { root, config } = context;
   const budgets = config.analyzerLimits;
   const bounded = (value) =>
@@ -34,17 +30,14 @@ export function createLinkGraph(context, { admitBytes }) {
         "Unique link-target dependencies exceed maxReadDependencyDocuments.",
       );
     // Hard operational boundaries and size ceilings apply to dependency reads too.
-    const { bytes } = readDocument(root, path, budgets);
+    const { bytes, observation } = readDocument(root, path, budgets, {
+      allowHardLinks,
+    });
     admitBytes(bytes.length);
     const anchors = collectAnchors(parse(decode(bytes), config.syntax));
     const document = { anchors, resolveFragment: undefined };
     dependencies.set(path, document);
-    observations.push({
-      role: "dependency",
-      kind: "file",
-      path: join(root, path),
-      sha256: digest(bytes),
-    });
+    observations.push(observation);
     return document;
   }
   return {

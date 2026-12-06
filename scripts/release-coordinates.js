@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { npmCliPath } from "./commands.js";
+import { corePackage, releaseMembers } from "./release-identity.js";
 
 export { releasePackages } from "./release-identity.js";
 export const releaseSemver = createRequire(npmCliPath())("semver");
@@ -24,8 +25,96 @@ export function releaseVersion(version, { stable = false } = {}) {
   return version;
 }
 
-/** Omission means pilot even though the native npm CLI defaults to latest. */
-export function releaseChannel(channel = "pilot") {
+const nativeContract = Object.freeze({
+  kind: "native",
+  manifestSchemaVersion: 1,
+  consumerReportSchemaVersion: 1,
+  qualificationSchemaVersions: Object.freeze([1, 2]),
+  members: releaseMembers,
+});
+const coreContract = Object.freeze({
+  kind: "core-only",
+  manifestSchemaVersion: 2,
+  consumerReportSchemaVersion: 2,
+  qualificationSchemaVersions: Object.freeze([3]),
+  members: Object.freeze({ core: corePackage }),
+});
+
+/** Select archive membership from the authenticated npm release version. */
+export function releaseContract(version) {
+  const major = releaseSemver.major(releaseVersion(version));
+  if (major < 4) return nativeContract;
+  assert.equal(major, 4, "Unsupported release family");
+  return coreContract;
+}
+
+/** The current core cache lives apart from original native material. */
+export function releaseQualificationDirectory(version) {
+  return releaseContract(version).kind === "core-only"
+    ? "dist/json-qualification-v4"
+    : "dist/json-qualification";
+}
+
+/** Bind a producer manifest to the trusted version and its ordered archive roles. */
+export function verifyReleaseManifestMembership(
+  manifest,
+  version,
+  { allowUnversionedNative = false } = {},
+) {
+  const contract = releaseContract(version);
+  assert.equal(manifest.version, version);
+  if (!(
+    allowUnversionedNative &&
+    contract.kind === "native" &&
+    manifest.schemaVersion === undefined
+  ))
+    assert.equal(manifest.schemaVersion, contract.manifestSchemaVersion);
+  assert.deepEqual(
+    manifest.archives.map((archive) => [
+      archive.name,
+      archive.package,
+      archive.version,
+    ]),
+    Object.entries(contract.members).map(([name, packageName]) => [
+      name,
+      packageName,
+      version,
+    ]),
+    "Release archive membership differs from the versioned contract",
+  );
+  return contract;
+}
+
+/** Validate an explicit release channel. */
+export function releaseChannel(channel) {
   assert.ok(["pilot", "latest"].includes(channel), "Unknown release channel");
   return channel;
+}
+
+/** Historic journals recorded an omitted channel as pilot. */
+export function recordedReleaseChannel(channel = "pilot") {
+  return releaseChannel(channel);
+}
+
+/** A new stage defaults to latest under the current owner policy. */
+export function releaseStageChannel(version, channel = "latest") {
+  releaseContract(version);
+  return releaseChannel(channel);
+}
+
+/** Only a core-only latest release requires the direct approval checks. */
+export function isCoreLatest(version, channel) {
+  return channel === "latest" && releaseContract(version).kind === "core-only";
+}
+
+/** A reviewed channel must agree with the authenticated origin. */
+export function verifyRecordedReleaseChannel(channel, recorded) {
+  const selected = releaseChannel(recorded);
+  if (channel !== undefined)
+    assert.equal(
+      channel,
+      selected,
+      "Recorded release channel differs from the owner decision",
+    );
+  return selected;
 }

@@ -6,8 +6,10 @@ export function createDocumentAnalyzerPool(createAnalyzer, concurrency) {
   const analyzers = [];
   let closed = false,
     preparing = false,
-    termination;
+    termination,
+    closeReason;
   const stopped = () =>
+    closeReason ??
     new OperationError("ANALYSIS_FAILURE", "Document analysis is unavailable.");
   function analyzerAt(index) {
     if (closed) throw stopped();
@@ -55,10 +57,11 @@ export function createDocumentAnalyzerPool(createAnalyzer, concurrency) {
       preparing = false;
     }
   }
-  function close() {
+  function close(reason) {
     closed = true;
+    closeReason ??= reason;
     return (termination ??= Promise.allSettled(
-      analyzers.map(async (analyzer) => analyzer.close()),
+      analyzers.map(async (analyzer) => analyzer.close(closeReason)),
     ).then((results) => {
       const rejected = results.find((result) => result.status === "rejected");
       if (rejected) throw rejected.reason;

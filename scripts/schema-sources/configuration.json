@@ -4,7 +4,7 @@
   "additionalProperties": false,
   "properties": {
     "schemaVersion": {
-      "const": 3
+      "const": 4
     },
     "preset": {
       "const": "authored-gfm@2"
@@ -83,5 +83,5 @@
       }
     }
   },
-  "$id": "urn:hadden-industries:markdown-quality:configuration:3"
+  "$id": "urn:hadden-industries:markdown-quality:configuration:4"
 }

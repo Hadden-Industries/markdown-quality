@@ -8,7 +8,7 @@ import { runQuality } from "../src/quality.js";
 import { loadConfiguration, safePath } from "../src/configuration.js";
 import { readDocument } from "../src/documents.js";
 import { terminalText } from "../src/contracts.js";
-import { validateDiagnostics } from "../src/native-tool.js";
+import { validateSentenceReport } from "../src/sentence-checks.js";
 import { consumer } from "./helpers.js";
 const schema = JSON.parse(
   readFileSync(
@@ -36,36 +36,37 @@ test("configuration rejects executable extensions, unknown versions and rules", 
     assert.throws(() => loadConfiguration({ root }));
   }
 });
-test("native success with diagnostics remains findings, unknown reports fail", () => {
+test("Snapper wire reports reject unknown, malformed or misattributed findings", () => {
+  const text = "Alpha. Beta.\n";
   const report = {
-    would_reformat: false,
+    wouldReformat: true,
     diagnostics: [{ kind: "fused", line: 1, excerpt: "Alpha. Beta." }],
   };
   assert.equal(
-    validateDiagnostics(
-      { status: 0, stdout: Buffer.from(JSON.stringify([report])) },
-      "Alpha. Beta.\n",
-    ).length,
+    validateSentenceReport(JSON.stringify(report), text).diagnostics.length,
     1,
   );
-  for (const value of [
-    { ...report, diagnostics: [{ kind: "unexpected", line: 1, excerpt: "" }] },
-    { ...report, diagnostics: [{ kind: "wrap", line: 99, excerpt: "" }] },
-    {},
+  for (const diagnostic of [
+    { ...report.diagnostics[0], kind: "unknown" },
+    { ...report.diagnostics[0], line: 2 },
+    { ...report.diagnostics[0], excerpt: false },
   ])
-    assert.throws(() =>
-      validateDiagnostics(
-        { status: 0, stdout: Buffer.from(JSON.stringify([value])) },
-        "Alpha.\n",
-      ),
+    assert.throws(
+      () =>
+        validateSentenceReport(
+          JSON.stringify({ ...report, diagnostics: [diagnostic] }),
+          text,
+        ),
+      { code: "NATIVE_REPORT" },
     );
-  assert.throws(() =>
-    validateDiagnostics(
-      { status: 0, stdout: Buffer.from("[broken") },
-      "Alpha.\n",
-    ),
-  );
+  assert.throws(() => validateSentenceReport("[broken", text), {
+    code: "NATIVE_REPORT",
+  });
+  assert.throws(() => validateSentenceReport("{}", text), {
+    code: "NATIVE_REPORT",
+  });
 });
+
 test("UTF-8 failure is operational, full check preserves original bytes", async (t) => {
   const root = consumer(t, { "bad.md": Buffer.from([0xff, 0xfe]) });
   const before = readFileSync(join(root, "bad.md"));
