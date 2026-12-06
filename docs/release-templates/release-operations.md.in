@@ -20,7 +20,7 @@ The [previous guide at its integration baseline](https://github.com/Hadden-Indus
 
 1. Qualify the exact candidate and retain the release manifest, core archive, producer evidence and original recipient locks.
    Keep both platform observations and the exact `--admit-release` output with its SHA-256 when measuring performance afresh.
-   An owner decision can [reuse a retained comparison](#reuse-performance-evidence) for a matching implementation.
+   An owner decision can [reuse a retained comparison](#reuse-performance-evidence) for a matching implementation or an archive with an approved exception.
    Rehearse restoring the original `3.0.4` archives on both platforms or record an [owner-approved reuse of the retained rehearsal](companion-retirement-rehearsal.md#reuse-retained-restore-evidence).
 2. With the protected controller deployed, submit the schema-3 owner review to `publish.yml` on `main` with the exact `candidate-run`, `manifest-sha256`, `review-json` and `review-sha256`.
    The signed release tag, completed qualification, unused core version and owner stage inventory must agree before one core request can be issued.
@@ -157,7 +157,20 @@ node scripts/performance-reuse.js /approved/evidence/release \
 
 Bind those exact bytes and their SHA-256 in `readiness.performanceAdmission` and `readiness.performanceAdmissionSha256`.
 The waiver records the earlier comparison without giving it a measured pass for the new archive.
-If the packaged implementation or entry points differ, supply a fresh paired qualification.
+
+Changed implementations require fresh paired qualification unless the registry pins an exception for the exact qualified manifest.
+An exception uses the retained comparison alongside the passing Windows and Ubuntu corpus reports from the original CI attempt.
+In the owner rationale, accept the risk that the implementation changes may affect performance.
+Generate the waiver from the frozen qualification bundle containing the original CI proof and both reports.
+
+```sh
+node scripts/performance-reuse.js /approved/evidence/release \
+  "Accept the performance risk of the reviewed changes and reuse the earlier comparison with the passing CI results." \
+  --accept-corpus-reuse > performance-admission.json
+```
+
+Bind the resulting bytes and SHA-256 in the same owner review fields.
+The exception applies to the recorded archive only.
 
 ### Reserve each release writer before dispatch
 

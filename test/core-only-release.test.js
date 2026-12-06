@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { decodePairedReleaseFixture } from "./paired-release-fixture.js";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   corePackage,
   nativeReleasePackages,
@@ -320,6 +322,101 @@ test("an owner can reuse the retained comparison across versions with the same i
   assert.throws(() =>
     verify({ changeWaiver: (waiver) => (waiver.passed = true) }),
   );
+});
+
+test("an owner can reuse a retained comparison with CI evidence for the approved release archive", () => {
+  const approvedManifest =
+    "67590047cb8bc63f6f352f36f6fd211cff0b61245d55dd80d6bc2cd7b75d3f14";
+  const buildManifestSha256 = hash("CI build manifest fixture");
+  const ci = {
+    run: 47690937259,
+    attempt: 1,
+    proofSha256:
+      "1e0f20fe0245c043fcb00aba5dfe3afa0a4793bfbc0458bb41551e80963641f6",
+    reports: {
+      "ubuntu-26.04":
+        "a3b107b174a6921f235c148b00f493d6a13a618b0bb1180016c84a0ee01a6908",
+      "windows-2025-vs2026":
+        "50204bb2c1a1671ed03c1b34ebc1147a7cddd4a0277fb7317ea337736b0c235b",
+    },
+  };
+  function verify({
+    manifest = approvedManifest,
+    changePromotion,
+    changeWaiver,
+  } = {}) {
+    const promotion = {
+      buildManifestSha256,
+      run: ci.run,
+      attempt: ci.attempt,
+      proofSha256: ci.proofSha256,
+    };
+    changePromotion?.(promotion);
+    const proposed = { ...release, promotion };
+    const decision = coreReviewFixture(proposed, manifest);
+    const waiver = {
+      schemaVersion: 1,
+      kind: "retained-comparison-corpus-waiver",
+      candidateCommit: proposed.source.head,
+      candidateManifestSha256: buildManifestSha256,
+      qualifiedManifestSha256: manifest,
+      comparison: structuredClone(comparisons[0].evidence),
+      ci: structuredClone(ci),
+      rationale:
+        "Accept changed Windows path handling with the retained comparison and passing exact-archive corpus checks.",
+    };
+    changeWaiver?.(waiver);
+    decision.readiness.performanceAdmission = JSON.stringify(waiver);
+    decision.readiness.performanceAdmissionSha256 = hash(
+      decision.readiness.performanceAdmission,
+    );
+    const bytes = Buffer.from(JSON.stringify(decision));
+    return verifyReleaseAcceptance(
+      bytes,
+      hash(bytes),
+      proposed,
+      manifest,
+      "review",
+    );
+  }
+
+  assert.equal(verify().manifestSha256, approvedManifest);
+  assert.throws(
+    () => verify({ manifest: hash("a different qualification manifest") }),
+    /No approved corpus performance reuse for this release manifest/u,
+  );
+  assert.throws(
+    () => verify({ changePromotion: (promotion) => (promotion.attempt += 1) }),
+    /Approved corpus evidence differs from the original CI qualification/u,
+  );
+  assert.throws(
+    () =>
+      verify({
+        changeWaiver: (waiver) => delete waiver.ci.reports["ubuntu-26.04"],
+      }),
+    /Corpus performance waiver differs from the approved evidence/u,
+  );
+  assert.throws(
+    () =>
+      verify({
+        changeWaiver: (waiver) => (waiver.comparison.lane = "ubuntu-26.04-x64"),
+      }),
+    /Corpus performance waiver differs from the approved evidence/u,
+  );
+});
+
+test("the corpus performance waiver switch requires a separate owner rationale", () => {
+  const command = fileURLToPath(
+    new URL("../scripts/performance-reuse.js", import.meta.url),
+  );
+  const result = spawnSync(
+    process.execPath,
+    [command, "dist/json-qualification-v4", "--accept-corpus-reuse"],
+    { encoding: "utf8" },
+  );
+  assert.equal(result.stdout, "");
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Use performance-reuse\.js ARCHIVES/u);
 });
 
 test("the public-staging review requires the exact core and both platform gates", () => {

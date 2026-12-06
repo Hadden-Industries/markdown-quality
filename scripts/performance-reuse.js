@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { appendFileSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { artifactLimits } from "./artifact-policy.js";
 import { hash, releaseBytes, verifyArchiveBytes } from "./release-bytes.js";
 import {
   releaseVersion,
@@ -45,6 +46,17 @@ const contractFields = [
   "sideEffects",
 ];
 
+export const retainedCorpusWaiverKind = "retained-comparison-corpus-waiver";
+
+function retainedComparisons() {
+  return JSON.parse(
+    readFileSync(
+      new URL("./retained-performance-comparisons.json", import.meta.url),
+      "utf8",
+    ),
+  );
+}
+
 /** Match shipped code and its public loading contract across package versions. */
 export function packagedImplementation(archive, metadata) {
   return {
@@ -73,13 +85,7 @@ export function retainedPerformanceComparison(archive, metadata) {
   const implementation = JSON.stringify(
     packagedImplementation(archive, metadata),
   );
-  const records = JSON.parse(
-    readFileSync(
-      new URL("./retained-performance-comparisons.json", import.meta.url),
-      "utf8",
-    ),
-  );
-  return records.find((record) => {
+  return retainedComparisons().find((record) => {
     // json-identity-contract: bytes; owner: performance reuse; reason: Compare the retained implementation in the same resolution order.
     return JSON.stringify(record.implementation) === implementation;
   })?.evidence;
@@ -96,6 +102,13 @@ export function retainedArchivePerformance(directory, core) {
   return { bytes, comparison: retainedPerformanceComparison(core, value) };
 }
 
+function verifyReuseRationale(rationale) {
+  assert.ok(
+    typeof rationale === "string" && rationale.trim().length >= 20,
+    "Performance reuse requires a meaningful owner rationale",
+  );
+}
+
 export function verifyRetainedPerformanceWaiver(waiver, archive) {
   assert.deepEqual(Object.keys(waiver).sort(), [
     "candidateCommit",
@@ -106,11 +119,7 @@ export function verifyRetainedPerformanceWaiver(waiver, archive) {
     "rationale",
     "schemaVersion",
   ]);
-  assert.ok(
-    typeof waiver.rationale === "string" &&
-      waiver.rationale.trim().length >= 20,
-    "Performance reuse requires a meaningful owner rationale",
-  );
+  verifyReuseRationale(waiver.rationale);
   assert.equal(typeof waiver.packageJson, "string");
   const bytes = Buffer.from(waiver.packageJson, "utf8");
   const member = archive.files.find(({ path }) => path === "package.json");
@@ -139,14 +148,96 @@ export function verifyRetainedPerformanceWaiver(waiver, archive) {
   );
 }
 
+function retainedCorpusWaiver(release, manifestSha256, rationale) {
+  const approvals = retainedComparisons()
+    .flatMap(({ evidence, corpusReuse = [] }) =>
+      corpusReuse.map((approval) => ({ ...approval, comparison: evidence })),
+    )
+    .filter(
+      ({ qualifiedManifestSha256 }) =>
+        qualifiedManifestSha256 === manifestSha256,
+    );
+  assert.equal(
+    approvals.length,
+    1,
+    "No approved corpus performance reuse for this release manifest",
+  );
+  const [{ ci, comparison }] = approvals;
+  const { run, attempt, proofSha256, buildManifestSha256 } =
+    release.promotion ?? {};
+  assert.deepEqual(
+    { run, attempt, proofSha256 },
+    { run: ci.run, attempt: ci.attempt, proofSha256: ci.proofSha256 },
+    "Approved corpus evidence differs from the original CI qualification",
+  );
+  verifyReuseRationale(rationale);
+  return {
+    schemaVersion: 1,
+    kind: retainedCorpusWaiverKind,
+    candidateCommit: release.source.head,
+    candidateManifestSha256: buildManifestSha256,
+    qualifiedManifestSha256: manifestSha256,
+    comparison,
+    ci,
+    rationale,
+  };
+}
+
+/** An explicit owner exception applies only to the pinned qualified manifest and its original CI proof. */
+export function verifyRetainedCorpusWaiver(waiver, release, manifestSha256) {
+  assert.deepEqual(
+    waiver,
+    retainedCorpusWaiver(release, manifestSha256, waiver.rationale),
+    "Corpus performance waiver differs from the approved evidence",
+  );
+}
+
+function verifyCorpusReportFiles(directory, ci) {
+  const proof = releaseBytes(
+    join(directory, "build-qualification.json"),
+    artifactLimits.proofBytes,
+  );
+  assert.equal(hash(proof), ci.proofSha256, "Original CI proof digest differs");
+  const reports = JSON.parse(proof).lanes.filter(
+    ({ consumer }) => consumer.performance,
+  );
+  assert.deepEqual(
+    Object.fromEntries(
+      reports.map(({ lane, consumer }) => [
+        lane.os,
+        consumer.performance.reportSha256,
+      ]),
+    ),
+    ci.reports,
+    "Corpus reports differ from the original CI qualification",
+  );
+  for (const [platform, expected] of Object.entries(ci.reports)) {
+    const path = join(
+      directory,
+      "qualification-evidence",
+      `performance-${platform}`,
+      "qualification.json",
+    );
+    assert.equal(
+      hash(releaseBytes(path, 64 * 1024 * 1024)),
+      expected,
+      `Original ${platform} corpus report differs`,
+    );
+  }
+}
+
 if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
-  const [directory, rationale, ...extra] = process.argv.slice(2);
+  const corpusReuseOption = "--accept-corpus-reuse";
+  const [directory, rationale, option, ...extra] = process.argv.slice(2);
   assert.ok(
-    directory && extra.length === 0,
-    "Use performance-reuse.js ARCHIVES [RATIONALE]",
+    directory &&
+      extra.length === 0 &&
+      rationale !== corpusReuseOption &&
+      (option === undefined || option === corpusReuseOption),
+    "Use performance-reuse.js ARCHIVES [RATIONALE [--accept-corpus-reuse]]",
   );
   const manifestBytes = releaseBytes(
     join(directory, "release-manifest.json"),
@@ -157,11 +248,16 @@ if (
     verifyReleaseManifestMembership(release, release.version).kind,
     "core-only",
   );
+  const manifestSha256 = hash(manifestBytes);
   const [core] = release.archives;
   const { comparison, bytes } = retainedArchivePerformance(directory, core);
   if (process.env.GITHUB_OUTPUT)
     appendFileSync(process.env.GITHUB_OUTPUT, `reuse=${Boolean(comparison)}\n`);
-  if (rationale === undefined) {
+  if (option === corpusReuseOption) {
+    const waiver = retainedCorpusWaiver(release, manifestSha256, rationale);
+    verifyCorpusReportFiles(directory, waiver.ci);
+    console.log(JSON.stringify(waiver));
+  } else if (rationale === undefined) {
     console.log(JSON.stringify({ retainedComparison: comparison ?? null }));
   } else {
     const waiver = {
@@ -169,7 +265,7 @@ if (
       kind: "retained-comparison-waiver",
       candidateCommit: release.source.head,
       candidateManifestSha256:
-        release.promotion?.buildManifestSha256 ?? hash(manifestBytes),
+        release.promotion?.buildManifestSha256 ?? manifestSha256,
       comparison,
       packageJson: bytes.toString("utf8"),
       rationale,

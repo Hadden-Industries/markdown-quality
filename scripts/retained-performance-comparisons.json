@@ -103,6 +103,20 @@
       "lane": "windows-x64",
       "evidenceSha256": "78d8deb5bc9b1eb0f34d930d37c2fe715962a47d5a15e6963b1377aa0dd10c26",
       "evidenceBundleSha256": "e9dd588ab52edeaea0384d3e97e02ea97e3d894820523ca3a13bc7faa6cd732b"
-    }
+    },
+    "corpusReuse": [
+      {
+        "qualifiedManifestSha256": "67590047cb8bc63f6f352f36f6fd211cff0b61245d55dd80d6bc2cd7b75d3f14",
+        "ci": {
+          "run": 47690937259,
+          "attempt": 1,
+          "proofSha256": "1e0f20fe0245c043fcb00aba5dfe3afa0a4793bfbc0458bb41551e80963641f6",
+          "reports": {
+            "ubuntu-26.04": "a3b107b174a6921f235c148b00f493d6a13a618b0bb1180016c84a0ee01a6908",
+            "windows-2025-vs2026": "50204bb2c1a1671ed03c1b34ebc1147a7cddd4a0277fb7317ea337736b0c235b"
+          }
+        }
+      }
+    ]
   }
 ]
