@@ -3,6 +3,7 @@
 
 import hashlib
 import json
+import os
 import pathlib
 import shutil
 import stat
@@ -13,6 +14,32 @@ from urllib.parse import urlparse
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+MAX_ORIGINAL_BYTES = 200_000_000
+
+
+def exclusive_private_work(work, *, create_parents=False):
+    """Create a fresh Windows build root using the repository's private-directory owner."""
+    for parent in reversed(work.parents):
+        if create_parents:
+            parent.mkdir(exist_ok=True)
+        state = parent.lstat()
+        if not stat.S_ISDIR(state.st_mode) or state.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise ValueError(f'Linked or redirected build directory ancestor: {parent}')
+    if os.path.lexists(work):
+        raise ValueError(f'Build work directory already exists: {work}')
+    subprocess.run(
+        ['node', '--input-type=module', '-e',
+         'import { pathToFileURL } from "node:url";'
+         'const [owner, directory] = process.argv.slice(1);'
+         'const { createPrivateDirectory } = await import(pathToFileURL(owner));'
+         'createPrivateDirectory(directory);', '--',
+         str(ROOT / 'src/private-directory.js'), str(work)],
+        cwd=ROOT, check=True, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    state = work.lstat()
+    if (not stat.S_ISDIR(state.st_mode) or state.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            or work.resolve(strict=True) != work):
+        raise ValueError('Private build root changed or resolved elsewhere')
 
 
 def sha256(path):
@@ -25,17 +52,40 @@ def require_sha256(path, expected):
         raise ValueError(f'Original input integrity failure: {path.name}')
 
 
-def verified_inputs(directory, specs):
-    """Open only explicitly pinned archives from the supplied input directory."""
+def verified_inputs(directory, specs, staging):
+    """Copy pinned originals into an exclusive, private staging directory owned by the caller."""
     paths = {}
     records = []
     for role, spec in specs.items():
         name = spec.get('file') or pathlib.PurePosixPath(urlparse(spec['url']).path).name
-        path = directory / name
-        require_sha256(path, spec['sha256'])
-        paths[role] = path
+        if not name or name.endswith(('.', ' ')) or any(char in name for char in '/\\:'):
+            raise ValueError(f'Expected an original input basename: {name}')
+        original = directory / name
+        failure = f'Original input integrity failure: {name}'
+        try:
+            state = original.lstat()
+        except FileNotFoundError as error:
+            raise ValueError(failure) from error
+        if (not stat.S_ISREG(state.st_mode)
+                or getattr(state, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise ValueError(failure)
+        staged = staging / name
+        size = 0
+        digest = hashlib.sha256()
+        with original.open('rb') as source, staged.open('xb') as destination:
+            if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                raise ValueError(failure)
+            while chunk := source.read(1_048_576):
+                size += len(chunk)
+                if size > MAX_ORIGINAL_BYTES:
+                    raise ValueError(f'Original input exceeds its bound: {name}')
+                destination.write(chunk)
+                digest.update(chunk)
+        if digest.hexdigest() != spec['sha256']:
+            raise ValueError(failure)
+        paths[role] = staged
         records.append({'role': role, 'file': name, 'url': spec['url'],
-                        'sha256': spec['sha256'], 'bytes': path.stat().st_size})
+                        'sha256': spec['sha256'], 'bytes': size})
     return paths, records
 
 

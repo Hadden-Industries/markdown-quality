@@ -6,12 +6,12 @@ import json
 import os
 import pathlib
 import platform
-import runpy
 import struct
+import tempfile
 import tomllib
 
-from wasm_build_support import (ROOT, extract_tar, require_sha256, run_logged,
-                                sha256, verified_inputs, write_json)
+from wasm_build_support import (ROOT, exclusive_private_work, extract_tar, require_sha256,
+                                run_logged, sha256, verified_inputs, write_json)
 
 
 HOST = 'x86_64-pc-windows-msvc'
@@ -49,8 +49,6 @@ def build(inputs):
         raise ValueError('Extractor versions differ between platform roles')
     expected = pin['executables']['linux-x64']
     target = expected['target']
-    channel, channel_records = verified_inputs(inputs, {'channel': wasm['rustChannel']})
-    packages = tomllib.loads(channel['channel'].read_text(encoding='utf-8'))['pkg']
     source = native['auditExtractor']
     components = (
         ('rustc', 'rustc', HOST),
@@ -58,28 +56,31 @@ def build(inputs):
         ('hostStd', 'rust-std', HOST),
         ('linuxStd', 'rust-std', target),
     )
-    specs = {'crate': source}
-    for role, name, triple in components:
-        package = packages[name]
-        if package['git_commit_hash'] != native['rustSourceCommit']:
-            raise ValueError('Unexpected Rust component source revision')
-        component = package['target'][triple]
-        specs[role] = {'url': component['xz_url'], 'sha256': component['xz_hash']}
-    if specs['linuxStd'] != pin['linuxTargetLibrary']:
-        raise ValueError('Pinned Linux standard library differs from the Rust channel')
-    originals, records = verified_inputs(inputs, specs)
     work = pathlib.Path(pin['canonicalWorkDirectory'])
-    owner = runpy.run_path(str(ROOT / 'scripts/build-wasm.py'))['exclusive_private_work']
-    owner(work)
+    exclusive_private_work(work)
     logs = work / 'logs'
-    logs.mkdir()
     rust, extractor = work / 'rust', work / 'extractor'
-    for role, name, triple in components:
-        label = f"{name}-{native['rust']}-{triple}"
-        prefix = (f'{name}-{triple}' if name == 'rust-std' else name,)
-        extract_tar(originals[role], rust, label, prefix,
-                    payload_roots=('bin', 'lib', 'libexec', 'share', 'etc'))
-    extract_tar(originals['crate'], extractor, f"rust-audit-info-{pin['version']}")
+    with tempfile.TemporaryDirectory(dir=work, prefix='inputs-') as staged:
+        staging = pathlib.Path(staged)
+        channel, channel_records = verified_inputs(inputs, {'channel': wasm['rustChannel']}, staging)
+        packages = tomllib.loads(channel['channel'].read_text(encoding='utf-8'))['pkg']
+        specs = {'crate': source}
+        for role, name, triple in components:
+            package = packages[name]
+            if package['git_commit_hash'] != native['rustSourceCommit']:
+                raise ValueError('Unexpected Rust component source revision')
+            component = package['target'][triple]
+            specs[role] = {'url': component['xz_url'], 'sha256': component['xz_hash']}
+        if specs['linuxStd'] != pin['linuxTargetLibrary']:
+            raise ValueError('Pinned Linux standard library differs from the Rust channel')
+        originals, records = verified_inputs(inputs, specs, staging)
+        logs.mkdir()
+        for role, name, triple in components:
+            label = f"{name}-{native['rust']}-{triple}"
+            prefix = (f'{name}-{triple}' if name == 'rust-std' else name,)
+            extract_tar(originals[role], rust, label, prefix,
+                        payload_roots=('bin', 'lib', 'libexec', 'share', 'etc'))
+        extract_tar(originals['crate'], extractor, f"rust-audit-info-{pin['version']}")
     require_sha256(extractor / 'Cargo.lock', pin['lockSha256'])
     revision = json.loads((extractor / '.cargo_vcs_info.json').read_bytes())
     if revision['git']['sha1'] != source['sourceCommit']:

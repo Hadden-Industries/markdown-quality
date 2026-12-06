@@ -13,12 +13,11 @@ import os
 import pathlib
 import platform
 import shutil
-import stat
-import subprocess
+import tempfile
 import tomllib
 
-from wasm_build_support import (ROOT, extract_tar, extract_zip, require_sha256,
-                                run_logged, sha256, verified_inputs, write_json)
+from wasm_build_support import (ROOT, exclusive_private_work, extract_tar, extract_zip,
+                                require_sha256, run_logged, sha256, verified_inputs, write_json)
 
 
 HOST = 'win32-x64'
@@ -26,32 +25,9 @@ AUDIT_CATALOGER = 'cargo-auditable-binary-cataloger'
 REGISTRY = 'registry+https://github.com/rust-lang/crates.io-index'
 
 
-def exclusive_private_work(work):
-    """Create the build root using the repository's Windows private-directory owner."""
-    for parent in reversed(work.parents):
-        state = parent.lstat()
-        if not stat.S_ISDIR(state.st_mode) or state.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-            raise ValueError(f'Linked or redirected build directory ancestor: {parent}')
-    if os.path.lexists(work):
-        raise ValueError(f'Build work directory already exists: {work}')
-    subprocess.run(
-        ['node', '--input-type=module', '-e',
-         'import { pathToFileURL } from "node:url";'
-         'const [owner, directory] = process.argv.slice(1);'
-         'const { createPrivateDirectory } = await import(pathToFileURL(owner));'
-         'createPrivateDirectory(directory);',
-         str(ROOT / 'src/private-directory.js'), str(work)],
-        cwd=ROOT, check=True, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW,
-    )
-    state = work.lstat()
-    if (not stat.S_ISDIR(state.st_mode) or state.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
-            or work.resolve(strict=True) != work):
-        raise ValueError('Private build root changed or resolved elsewhere')
-
-
-def original_inputs(inputs, config, native):
+def original_inputs(inputs, staging, config, native):
     """Resolve the compiler and both standard libraries from the pinned channel."""
-    channel_paths, records = verified_inputs(inputs, {'rustChannel': config['rustChannel']})
+    channel_paths, records = verified_inputs(inputs, {'rustChannel': config['rustChannel']}, staging)
     channel = tomllib.loads(channel_paths['rustChannel'].read_text(encoding='utf-8'))
     host = native['tools'][HOST]['target']
     components = (
@@ -77,7 +53,7 @@ def original_inputs(inputs, config, native):
         specs[f'rustLicense:{basename}'] = {
             **license, 'file': f'Rust-{basename}',
         }
-    files, originals = verified_inputs(inputs, specs)
+    files, originals = verified_inputs(inputs, specs, staging)
     return files, records + originals, components
 
 
@@ -217,18 +193,13 @@ def inventory_difference(report, records, wasm_sha256):
             'unexpected': sorted(observed - expected), 'buildOnlyMisclassified': sorted(observed & build)}
 
 
-def collect_notices(run, source, paths, rust, tools, work, selected_features):
+def collect_notices(run, source, rust, tools, notices, selected_features):
     """Retain the original notice files and the full Cargo report outside the module."""
-    notices = work / 'notice-originals'
-    notices.mkdir()
     shutil.copyfile(source / 'LICENSE', notices / 'LICENSE.snapper')
     copyright = rust / 'share/doc/rust/COPYRIGHT-library.html'
     if not copyright.is_file():
         copyright = rust / 'share/doc/rustc/COPYRIGHT-library.html'
     shutil.copyfile(copyright, notices / 'COPYRIGHT-library.html')
-    for role, path in paths.items():
-        if role.startswith('rustLicense:'):
-            shutil.copyfile(path, notices / path.name)
     config = notices / 'about.toml'
     config.write_text('accepted = ["MIT", "Apache-2.0", "Unicode-3.0", "Zlib", "Unlicense"]\n'
                       'ignore-dev-dependencies = true\nignore-build-dependencies = false\n'
@@ -288,11 +259,20 @@ def build(inputs, work, verifier, *, experimental=False):
     require_sha256(patch, config['patchSha256'])
     verifier_pin = verifier_config['executables'][HOST]
     require_sha256(verifier, verifier_pin['sha256'])
-    paths, originals, components = original_inputs(inputs, config, native)
     exclusive_private_work(work)
     logs = work / 'logs'
-    logs.mkdir()
-    source, rust, tools, extractor = install_verified_inputs(paths, components, config, native, work)
+    notice_originals = work / 'notice-originals'
+    runtime_licenses = []
+    with tempfile.TemporaryDirectory(dir=work, prefix='inputs-') as staged:
+        paths, originals, components = original_inputs(inputs, pathlib.Path(staged), config, native)
+        logs.mkdir()
+        source, rust, tools, extractor = install_verified_inputs(paths, components, config, native, work)
+        notice_originals.mkdir()
+        for role, path in paths.items():
+            if role.startswith('rustLicense:'):
+                notice = notice_originals / path.name
+                shutil.copyfile(path, notice)
+                runtime_licenses.append(notice)
     env = producer_environment(work, rust, tools)
     syft = tools / verifier_pin['file']
     shutil.copyfile(verifier, syft)
@@ -330,7 +310,7 @@ def build(inputs, work, verifier, *, experimental=False):
     lock = tomllib.loads((source / 'Cargo.lock').read_text(encoding='utf-8'))
     cargo_metadata = run('cargo-target-metadata', [cargo, 'metadata', '--locked',
                          '--format-version', '1', '--filter-platform', target, *feature_flags], source)
-    notices = collect_notices(run, source, paths, rust, tools, work, features)
+    notices = collect_notices(run, source, rust, tools, notice_originals, features)
     run('build-rust-audit-info', [cargo, 'build', '--locked', '--release', '--jobs', '4'], extractor)
     rust_audit_info = work / 'candidate-target/release/rust-audit-info.exe'
     linker_flags = (f'--remap-path-prefix={work}=/snapper-build',
@@ -367,9 +347,7 @@ def build(inputs, work, verifier, *, experimental=False):
         raise ValueError('Missing expected Snapper package in the embedded graph')
     write_json(work / 'embedded-components.json', records)
     compact = work / 'THIRD_PARTY_RUST_NOTICES.txt'
-    compact_rust_notices(work / 'notice-originals/cargo-notices.json',
-                         [path for role, path in paths.items() if role.startswith('rustLicense:')],
-                         records, compact)
+    compact_rust_notices(notice_originals / 'cargo-notices.json', runtime_licenses, records, compact)
     syft_config = work / 'syft.yaml'
     syft_config.write_text('check-for-app-update: false\n', encoding='utf-8', newline='\n')
     scan_flags = ('--config', syft_config, '--override-default-catalogers',

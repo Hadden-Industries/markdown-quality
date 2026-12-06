@@ -10,9 +10,10 @@ import json
 import os
 import pathlib
 import platform
+import tempfile
 
-from wasm_build_support import (ROOT, extract_tar, extract_zip, require_sha256,
-                                run_logged, sha256, verified_inputs, write_json)
+from wasm_build_support import (ROOT, exclusive_private_work, extract_tar, extract_zip,
+                                require_sha256, run_logged, sha256, verified_inputs, write_json)
 
 
 def build(inputs, work):
@@ -21,19 +22,21 @@ def build(inputs, work):
     stock = json.loads((ROOT / 'scripts/release-sbom-tools.json').read_bytes())['syft']
     if (config['baseTag'], config['baseSource']) != (stock['tag'], stock['source']):
         raise ValueError('WASM Syft base does not match the reviewed upstream release')
-    paths, sources = verified_inputs(inputs, {
+    specs = {
         'syft': config['sourceArchive'],
         'go': config['go']['archive'],
-    })
-    work.mkdir(parents=True, exist_ok=False)
+    }
+    exclusive_private_work(work, create_parents=True)
     source = work / 'source'
     goroot = work / 'go'
     logs = work / 'logs'
-    logs.mkdir()
-    # Upstream test fixtures contain Unix links, including deliberately invalid
-    # ones. Keep them in the verified archive without creating them on Windows.
-    extract_tar(paths['syft'], source, f"syft-{config['baseSource']}", omit_test_links=True)
-    extract_zip(paths['go'], goroot, root='go')
+    with tempfile.TemporaryDirectory(dir=work, prefix='inputs-') as staged:
+        paths, sources = verified_inputs(inputs, specs, pathlib.Path(staged))
+        logs.mkdir()
+        # Upstream test fixtures contain Unix links, including deliberately invalid
+        # ones. Keep them in the verified archive without creating them on Windows.
+        extract_tar(paths['syft'], source, f"syft-{config['baseSource']}", omit_test_links=True)
+        extract_zip(paths['go'], goroot, root='go')
     for name, digest in config['sourceFiles'].items():
         require_sha256(source / name, digest)
 
