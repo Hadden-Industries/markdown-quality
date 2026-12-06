@@ -94,6 +94,12 @@ function restrictWindowsAccess(path, budgets) {
       maxBuffer: budgets.maxPrivateDirectoryCommandOutputBytes ?? Infinity,
     },
   );
-  if (result.error || result.signal || result.status !== 0)
-    throw Error("Private access unavailable.");
+  if (result.error?.code === "ETIMEDOUT")
+    throw Error("Private access deadline exceeded.");
+  if (result.error || result.signal || result.status !== 0) {
+    const outcome = result.error?.code ?? result.signal ?? result.status;
+    throw Error(`Private access unavailable (${outcome}).`, {
+      cause: result.error,
+    });
+  }
 }

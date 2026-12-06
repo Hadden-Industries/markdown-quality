@@ -363,7 +363,7 @@ Analyzer ceilings, in configuration `analyzerLimits`, the profile's `analyzerLim
 | `documentAnalysisTimeoutMs`             |     30,000 | Milliseconds per document across analysis phases                                 |
 | `maxWorkerOldGenerationMiB`             |        128 | Worker V8 old generation in MiB, not total process memory                        |
 | `workerStackMiB`                        |          4 | Worker stack in MiB                                                              |
-| `privateDirectoryAccessTimeoutMs`       |      1,000 | Milliseconds to establish Windows private-directory access                       |
+| `privateDirectoryAccessTimeoutMs`       |      5,000 | Milliseconds to establish Windows private-directory access                       |
 | `maxPrivateDirectoryCommandOutputBytes` |     65,536 | Output bytes of private-directory access commands                                |
 | `maxPatternsPerList`                    |        100 | Entries in `include` and in `exclude`, independently                             |
 | `maxPatternCodePoints`                  |        512 | Unicode code points per glob                                                     |

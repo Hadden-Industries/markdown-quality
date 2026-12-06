@@ -39,15 +39,18 @@ def exclusive_private_work(work, *, create_parents=False):
     require_real_work_parents(work, create_parents=create_parents)
     if os.path.lexists(work):
         raise ValueError(f'Build work directory already exists: {work}')
-    subprocess.run(
+    admission = subprocess.run(
         ['node', '--input-type=module', '-e',
          'import { pathToFileURL } from "node:url";'
          'const [owner, directory] = process.argv.slice(1);'
          'const { createPrivateDirectory } = await import(pathToFileURL(owner));'
          'createPrivateDirectory(directory);', '--',
          str(ROOT / 'src/private-directory.js'), str(work)],
-        cwd=ROOT, check=True, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW,
+        cwd=ROOT, capture_output=True, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW,
     )
+    if admission.returncode:
+        detail = admission.stderr.decode('utf-8', errors='replace').strip()[-4096:]
+        raise ValueError(f'Private build directory admission failed: {detail or admission.returncode}')
     state = work.lstat()
     if not _is_real_directory(state) or work.resolve(strict=True) != work:
         raise ValueError('Private build root changed or resolved elsewhere')

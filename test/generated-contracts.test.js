@@ -32,7 +32,7 @@ const expectedLimits = {
   documentAnalysisTimeoutMs: 30000,
   maxWorkerOldGenerationMiB: 128,
   workerStackMiB: 4,
-  privateDirectoryAccessTimeoutMs: 1000,
+  privateDirectoryAccessTimeoutMs: 5000,
   maxPrivateDirectoryCommandOutputBytes: 65536,
   maxPatternsPerList: 100,
   maxPatternCodePoints: 512,

@@ -17,7 +17,7 @@ export const defaultAnalyzerLimits = Object.freeze({
   documentAnalysisTimeoutMs: 30_000,
   maxWorkerOldGenerationMiB: 128,
   workerStackMiB: 4,
-  privateDirectoryAccessTimeoutMs: 1_000,
+  privateDirectoryAccessTimeoutMs: 5_000,
   maxPrivateDirectoryCommandOutputBytes: 65_536,
   maxPatternsPerList: 100,
   maxPatternCodePoints: 512,
