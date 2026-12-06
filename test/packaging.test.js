@@ -20,6 +20,7 @@ import { qualifyRuntime } from "../scripts/qualify-runtime.js";
 import { qualifyMinimalConsumer } from "../scripts/qualify-minimal-consumer.js";
 import {
   katexNoticePath,
+  verifyKaTeXNotice,
   verifyRecipientAudit,
 } from "../scripts/qualify-release-security.js";
 import { verifyKaTeXReachability } from "./fixtures/katex-consumer-probe.mjs";
@@ -135,13 +136,19 @@ test(
         for (const name of Object.values(nativeReleasePackages))
           assert.equal(graph.dependencies[name], undefined);
         for (const file of [
-          katexNoticePath,
+          "README.md",
           "NOTICE",
           "LICENSE",
           "assets/wasm/snapper.js",
           "assets/wasm/snapper_bg.wasm",
         ])
           assert.ok(installedFiles.includes(file), file);
+        assert.ok(!installedFiles.some((path) => path.startsWith("docs/")));
+        verifyKaTeXNotice(
+          release,
+          core,
+          readFileSync(join(installedCore, "README.md")),
+        );
         assert.ok(
           installedFiles.every(
             (path) =>

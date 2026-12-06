@@ -14,9 +14,9 @@ const dependencies = [
   "peerDependencies",
 ];
 
-/** Use npm's tar reader on the already admitted core archive. */
-export function readComparisonCorePackage(archive, path) {
-  const member = archive.files.find(({ path }) => path === "package.json");
+/** Use npm's tar reader to reopen one bounded member of the admitted core. */
+export function readCoreArchiveMember(archive, path, memberPath) {
+  const member = archive.files.find(({ path }) => path === memberPath);
   assert.ok(member && member.size > 0 && member.size <= 65_536);
   const tar = createRequire(npmCliPath())("tar");
   const chunks = [];
@@ -26,7 +26,7 @@ export function readComparisonCorePackage(archive, path) {
     sync: true,
     strict: true,
     onentry(entry) {
-      if (entry.path !== "package/package.json") return;
+      if (entry.path !== `package/${memberPath}`) return;
       assert.equal(++occurrences, 1);
       assert.equal(entry.size, member.size);
       entry.on("data", (part) => chunks.push(part));
@@ -35,6 +35,11 @@ export function readComparisonCorePackage(archive, path) {
   const bytes = Buffer.concat(chunks);
   assert.equal(bytes.length, member.size);
   assert.equal(digest(bytes), member.sha256);
+  return bytes;
+}
+
+export function readComparisonCorePackage(archive, path) {
+  const bytes = readCoreArchiveMember(archive, path, "package.json");
   const value = JSON.parse(bytes);
   assert.equal(value.name, archive.package);
   assert.equal(value.version, archive.version);

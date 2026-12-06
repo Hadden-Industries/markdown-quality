@@ -20,13 +20,72 @@ import {
   releaseCommit,
 } from "./release-qualification.js";
 import { verifyBuildEvidence } from "./release-reuse-evidence.js";
-import { corePackage } from "./release-identity.js";
+import { corePackage, repositoryUrl } from "./release-identity.js";
+import { releaseContract } from "./release-coordinates.js";
+import { verifyArchiveBytes } from "./release-bytes.js";
+import { readCoreArchiveMember } from "./comparison-consumer-lock.js";
 import katexReview from "./katex-advisory-review.json" with { type: "json" };
 
 // Review the version and integrity of each edge independently of recipient locks.
 export const katexNoticePath = katexReview.notice;
 const reviewedKaTeX = katexReview.chain.at(-1);
 assert.equal(reviewedKaTeX.name, "katex");
+
+const containsKaTeXNotice = (core) =>
+  core.files.some(({ path }) => path === katexNoticePath);
+
+/** Verify the recipient can reach the advisory from the exact published bytes. */
+export function verifyKaTeXNotice(release, core, readme) {
+  assert.equal(
+    core?.package,
+    corePackage,
+    "Recipient dependencies require security disposition",
+  );
+  if (containsKaTeXNotice(core)) return katexNoticePath;
+  assert.equal(
+    releaseContract(release.version).kind,
+    "core-only",
+    "Historical recipient requires its packaged advisory",
+  );
+  const member = core.files.find(({ path }) => path === "README.md");
+  assert.ok(
+    member &&
+      Buffer.isBuffer(readme) &&
+      readme.length === member.size &&
+      hash(readme) === member.sha256,
+    "Recipient README differs from the qualified archive",
+  );
+  const notice = `${repositoryUrl}/blob/v${encodeURIComponent(release.version)}/${katexNoticePath}`;
+  const link = `](${notice})`;
+  assert.ok(
+    readme
+      .toString("utf8")
+      .split(/\r?\n/u)
+      .some(
+        (line) =>
+          line.startsWith("[") &&
+          line.endsWith(link) &&
+          line.indexOf("](") === line.length - link.length,
+      ),
+    "Recipient README must link to the versioned KaTeX advisory",
+  );
+  return notice;
+}
+
+function readRecipientReadme(release, directory) {
+  const core = release?.archives?.find(({ name }) => name === "core");
+  if (
+    !core ||
+    releaseContract(release.version).kind !== "core-only" ||
+    containsKaTeXNotice(core)
+  )
+    return undefined;
+  const filename = `${corePackage.slice(1).replace("/", "-")}-${release.version}.tgz`;
+  assert.equal(core.filename, filename);
+  const path = join(directory, filename);
+  verifyArchiveBytes(regularBytes(path, 20_000_000), core);
+  return readCoreArchiveMember(core, path, "README.md");
+}
 
 /** Resolve the immutable producer graph before consulting current advisories. */
 export function qualifiedProducerLock(
@@ -129,7 +188,7 @@ export function codeqlAuthority(release, directory) {
 /** Refresh advisories against an unchanged lock without installing dependencies or scripts. */
 export function auditRecipientLock(
   lock,
-  { command = producerNpmCommand, release } = {},
+  { command = producerNpmCommand, release, readme } = {},
 ) {
   const parsed = JSON.parse(lock);
   assert.equal(parsed.lockfileVersion, 3);
@@ -153,7 +212,7 @@ export function auditRecipientLock(
       ],
       { cwd: directory },
     );
-    verifyRecipientAudit(JSON.parse(raw), { lock: parsed, release });
+    verifyRecipientAudit(JSON.parse(raw), { lock: parsed, release, readme });
     assert.ok(readFileSync(join(directory, "package-lock.json")).equals(lock));
     return raw;
   } finally {
@@ -162,7 +221,7 @@ export function auditRecipientLock(
 }
 
 /** Admit the one reviewed advisory on the exact packed recipient dependency path. */
-export function verifyRecipientAudit(audit, { lock, release } = {}) {
+export function verifyRecipientAudit(audit, { lock, release, readme } = {}) {
   assert.equal(audit.auditReportVersion, 2);
   assert.ok(!audit.error, "Recipient audit did not complete");
   const reported = audit.metadata?.vulnerabilities?.total;
@@ -172,11 +231,7 @@ export function verifyRecipientAudit(audit, { lock, release } = {}) {
   }
 
   const core = release?.archives?.find(({ name }) => name === "core");
-  assert.ok(
-    core?.package === corePackage &&
-      core.files.some(({ path }) => path === katexNoticePath),
-    "Recipient dependencies require security disposition",
-  );
+  const notice = verifyKaTeXNotice(release, core, readme);
   assert.equal(lock?.lockfileVersion, 3);
   const chain = [core.package, ...katexReview.chain.map(({ name }) => name)];
   assert.deepEqual(
@@ -253,7 +308,7 @@ export function verifyRecipientAudit(audit, { lock, release } = {}) {
     advisory: katexReview.advisory,
     package: reviewedKaTeX.name,
     version: reviewedKaTeX.version,
-    notice: katexNoticePath,
+    notice,
   };
 }
 
@@ -312,6 +367,7 @@ export function refreshReleaseSecurity(
   const manifest = existsSync(manifestPath) ? regularBytes(manifestPath) : null;
   if (manifest) assert.equal(hash(manifest), qualified.manifestSha256);
   const release = manifest ? JSON.parse(manifest) : undefined;
+  const readme = readRecipientReadme(release, logical);
   const scans = verifyCodeqlAnalyses(
     original,
     qualified.source,
@@ -342,11 +398,12 @@ export function refreshReleaseSecurity(
           qualified.evidence[name],
           "Retained recipient lock changed",
         );
-        const raw = auditRecipientLock(lock, { command, release });
+        const raw = auditRecipientLock(lock, { command, release, readme });
         const audit = JSON.parse(raw);
         const acceptedAdvisory = verifyRecipientAudit(audit, {
           lock: JSON.parse(lock),
           release,
+          readme,
         });
         audits.push({
           name,
@@ -384,6 +441,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.env.RELEASE_SOURCE ? release.source.head : releaseCommit(release),
     process.env.RELEASE_SOURCE || process.env.GITHUB_SHA,
   );
+  const readme = readRecipientReadme(release, directory);
   const record = (name, value) =>
     writeFileSync(join(output, name), JSON.stringify(value, null, 2) + "\n", {
       flag: "wx",
@@ -451,11 +509,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         join(recipientDirectory, `${layout}-package-lock.json`),
       );
       const audit = release.promotion
-        ? JSON.parse(auditRecipientLock(lock, { release }))
+        ? JSON.parse(auditRecipientLock(lock, { release, readme }))
         : readJson(join(recipientDirectory, name));
       const acceptedAdvisory = verifyRecipientAudit(audit, {
         lock: JSON.parse(lock),
         release,
+        readme,
       });
       record(`${platform}-${layout}-audit.json`, audit);
       recipient.push({
