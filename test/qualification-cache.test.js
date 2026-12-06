@@ -35,8 +35,8 @@ const fingerprints = (directory) =>
       .map((name) => [name, digest(readFileSync(join(directory, name)))]),
   );
 
-// The subprocess runs the real rotator. Pause immediately after an observed
-// rename and terminate only this test-owned process while it holds its lease.
+// The subprocess runs the real rotator. Pause at a filesystem checkpoint and
+// terminate only this test-owned process while it holds its lease.
 const pauseAfterRename = `import os, pathlib, runpy, sys, time
 script, output, phase, signal = sys.argv[1:]
 path = pathlib.Path(output)
@@ -296,10 +296,27 @@ test(
           },
           () => {
             assert.ok(existsSync(output));
+            const activeManifest = join(output, "release-manifest.json");
+            // POSIX pauses after linking the original, before unlinking it.
+            const parkedLink =
+              phase === "parked" && process.platform !== "win32";
             assert.equal(
-              existsSync(join(output, "release-manifest.json")),
-              !["parked", "progress"].includes(phase),
+              existsSync(activeManifest),
+              parkedLink || !["parked", "progress"].includes(phase),
             );
+            if (parkedLink) {
+              const parkedManifest = join(
+                workspace,
+                "cache.advance-v2",
+                "original",
+                "release-manifest.json",
+              );
+              assert.deepEqual(
+                identity(activeManifest),
+                identity(parkedManifest),
+              );
+              assert.equal(lstatSync(parkedManifest).nlink, 2);
+            }
             if (phase === "unavailable") {
               assert.deepEqual(fingerprints(generation), after);
               for (const name of Object.keys(after))
