@@ -54,9 +54,7 @@ export async function readRegistryLatest(
   );
   assert.match(env.REGISTRY_CHECK_RUN_ID, /^[1-9]\d{0,15}$/u);
   const { status, metadata } = await lookup(
-    "https://registry.npmjs.org/-/package/" +
-      corePackage.replace("/", "%2f") +
-      "/dist-tags",
+    `https://registry.npmjs.org/-/package/${encodeURIComponent(corePackage)}/dist-tags`,
     10_000,
   );
   assert.equal(status, 200, "Anonymous npm latest read failed");

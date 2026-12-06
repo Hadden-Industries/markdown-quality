@@ -857,7 +857,7 @@ test(
       /Only the owner/u,
     );
     const expectedEndpoint =
-      "https://registry.npmjs.org/-/package/@hadden-industries%2fmarkdown-quality/dist-tags";
+      "https://registry.npmjs.org/-/package/%40hadden-industries%2Fmarkdown-quality/dist-tags";
     const observe = (os, latest) =>
       readRegistryLatest(manifest, expected.originsSha256, {
         env: { ...env, REGISTRY_OS: os },

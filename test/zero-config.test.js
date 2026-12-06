@@ -24,9 +24,22 @@ import { loadConfiguration } from "../src/configuration.js";
 import { discoverConsumerRoot } from "../src/consumer-root.js";
 import { canonicalJson } from "../src/contracts.js";
 import { resolveResourcePolicy } from "../src/resource-controls.js";
+import { operationalBoundary } from "../src/operational-boundaries.js";
 import { fixtureCommandTimeoutMs } from "./helpers.js";
 
 const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
+
+test("operational paths follow Windows trailing dot and space handling", () => {
+  assert.equal(
+    operationalBoundary("docs/node_modules/file.md"),
+    "docs/node_modules/",
+  );
+  assert.equal(
+    operationalBoundary("docs/node_modules. ./file.md"),
+    process.platform === "win32" ? "docs/node_modules. ./" : undefined,
+  );
+  assert.equal(operationalBoundary("docs/node_modules\t/file.md"), undefined);
+});
 
 function fixture(t, files = {}) {
   const root = realpathSync(

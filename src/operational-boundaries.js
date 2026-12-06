@@ -24,8 +24,13 @@ export function operationalBoundary(path) {
   return index < 0 ? undefined : parts.slice(0, index + 1).join("/") + "/";
 }
 
-const filesystemName = (name) =>
-  process.platform === "win32" ? name.replace(/[. ]+$/u, "") : name;
+function filesystemName(name) {
+  if (process.platform !== "win32") return name;
+  // Trim only Win32's trailing dot and space aliases in one reverse pass.
+  let end = name.length;
+  while (name[end - 1] === "." || name[end - 1] === " ") end--;
+  return name.slice(0, end);
+}
 
 function isOperationalName(name) {
   return discoveryBoundaries.has(filesystemName(name));
