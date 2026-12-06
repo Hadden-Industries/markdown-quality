@@ -9,7 +9,9 @@ import shutil
 import stat
 import subprocess
 import tarfile
+import tempfile
 import zipfile
+from contextlib import contextmanager, suppress
 from urllib.parse import urlparse
 
 
@@ -17,14 +19,24 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 MAX_ORIGINAL_BYTES = 200_000_000
 
 
-def exclusive_private_work(work, *, create_parents=False):
-    """Create a fresh Windows build root using the repository's private-directory owner."""
+def require_real_work_parents(work, *, create_parents=False):
+    """Check lexical work ancestors before following them to a new directory."""
     for parent in reversed(work.parents):
         if create_parents:
             parent.mkdir(exist_ok=True)
         state = parent.lstat()
-        if not stat.S_ISDIR(state.st_mode) or state.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        if not _is_real_directory(state):
             raise ValueError(f'Linked or redirected build directory ancestor: {parent}')
+
+
+def _is_real_directory(state):
+    return (stat.S_ISDIR(state.st_mode)
+            and not getattr(state, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def exclusive_private_work(work, *, create_parents=False):
+    """Create a fresh Windows build root and return its filesystem identity."""
+    require_real_work_parents(work, create_parents=create_parents)
     if os.path.lexists(work):
         raise ValueError(f'Build work directory already exists: {work}')
     subprocess.run(
@@ -37,9 +49,28 @@ def exclusive_private_work(work, *, create_parents=False):
         cwd=ROOT, check=True, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW,
     )
     state = work.lstat()
-    if (not stat.S_ISDIR(state.st_mode) or state.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
-            or work.resolve(strict=True) != work):
+    if not _is_real_directory(state) or work.resolve(strict=True) != work:
         raise ValueError('Private build root changed or resolved elsewhere')
+    return state
+
+
+@contextmanager
+def private_input_staging(work, *, create_parents=False):
+    """Stage inputs privately and release an empty owned root after a refusal."""
+    identity = exclusive_private_work(work, create_parents=create_parents)
+    try:
+        with tempfile.TemporaryDirectory(dir=work, prefix='inputs-') as staged:
+            yield pathlib.Path(staged)
+    except Exception:
+        # Preserve the input failure and any existing extraction logs or outputs.
+        with suppress(OSError):
+            state = work.lstat()
+            if (_is_real_directory(state) and os.path.samestat(identity, state)
+                    and work.resolve(strict=True) == work and not any(work.iterdir())):
+                state = work.lstat()
+                if _is_real_directory(state) and os.path.samestat(identity, state):
+                    work.rmdir()
+        raise
 
 
 def sha256(path):

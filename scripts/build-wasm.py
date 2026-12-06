@@ -13,11 +13,10 @@ import os
 import pathlib
 import platform
 import shutil
-import tempfile
 import tomllib
 
-from wasm_build_support import (ROOT, exclusive_private_work, extract_tar, extract_zip,
-                                require_sha256, run_logged, sha256, verified_inputs, write_json)
+from wasm_build_support import (ROOT, extract_tar, extract_zip, private_input_staging, require_sha256,
+                                run_logged, sha256, verified_inputs, write_json)
 
 
 HOST = 'win32-x64'
@@ -259,12 +258,11 @@ def build(inputs, work, verifier, *, experimental=False):
     require_sha256(patch, config['patchSha256'])
     verifier_pin = verifier_config['executables'][HOST]
     require_sha256(verifier, verifier_pin['sha256'])
-    exclusive_private_work(work)
     logs = work / 'logs'
     notice_originals = work / 'notice-originals'
     runtime_licenses = []
-    with tempfile.TemporaryDirectory(dir=work, prefix='inputs-') as staged:
-        paths, originals, components = original_inputs(inputs, pathlib.Path(staged), config, native)
+    with private_input_staging(work) as staging:
+        paths, originals, components = original_inputs(inputs, staging, config, native)
         logs.mkdir()
         source, rust, tools, extractor = install_verified_inputs(paths, components, config, native, work)
         notice_originals.mkdir()

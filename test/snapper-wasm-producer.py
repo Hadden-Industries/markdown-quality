@@ -3,6 +3,7 @@
 
 import hashlib
 import io
+import os
 import pathlib
 import runpy
 import sys
@@ -11,6 +12,7 @@ import tempfile
 import tomllib
 import unittest
 import zipfile
+from unittest import mock
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -18,6 +20,8 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 import wasm_build_support
 
 PRODUCER = runpy.run_path(str(ROOT / 'scripts/build-wasm.py'))
+SYFT = runpy.run_path(str(ROOT / 'scripts/build-wasm-syft.py'))
+TRANSPORT = runpy.run_path(str(ROOT / 'scripts/prepare-linux-wasm-verifiers.py'))
 REGISTRY = PRODUCER['REGISTRY']
 
 
@@ -73,6 +77,79 @@ class OriginalInputsTest(unittest.TestCase):
                 'sha256': hashlib.sha256(b'expected fixture').hexdigest()}
         with self.assertRaisesRegex(ValueError, 'Original input integrity failure: fixture.txt'):
             wasm_build_support.verified_inputs(self.originals, {'fixture': spec}, self.staging)
+
+
+class CompilerWorkspaceTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = pathlib.Path(temporary.name).resolve()
+        self.work = self.root / 'work'
+
+    def test_syft_main_preserves_lexical_work_coordinates(self):
+        work = pathlib.Path('producer-fixture') / '..' / 'syft-work'
+        arguments = ['build-wasm-syft.py', '--inputs', str(self.root), '--work', str(work)]
+        main = SYFT['main']
+        build = mock.Mock()
+        with (mock.patch.object(sys, 'argv', arguments),
+              mock.patch.object(SYFT['platform'], 'system', return_value='Windows'),
+              mock.patch.object(SYFT['platform'], 'machine', return_value='AMD64'),
+              mock.patch.dict(main.__globals__, build=build),
+              mock.patch.object(pathlib.Path, 'resolve', autospec=True, return_value=self.root)):
+            main()
+        build.assert_called_once_with(self.root, pathlib.Path(os.path.abspath(work)))
+
+    def test_transport_main_preserves_the_parent_of_syft_work(self):
+        work = pathlib.Path('producer-fixture') / '..' / 'verifier-work'
+        arguments = ['prepare-linux-wasm-verifiers.py', '--work', str(work), '--source', 'fixture']
+        main = TRANSPORT['main']
+        prepare = mock.Mock()
+        with (mock.patch.object(sys, 'argv', arguments),
+              mock.patch.dict(main.__globals__, prepare=prepare),
+              mock.patch.object(pathlib.Path, 'resolve', autospec=True, return_value=self.root)):
+            main()
+        prepare.assert_called_once_with(pathlib.Path(os.path.abspath(work)), 'fixture')
+
+    @unittest.skipUnless(sys.platform == 'win32', 'The compiler ACL owner requires Windows')
+    def test_input_refusal_allows_retry(self):
+        source = self.root / 'fixture.txt'
+        content = b'pinned fixture'
+        spec = {'url': 'https://example.invalid/fixture.txt',
+                'sha256': hashlib.sha256(content).hexdigest()}
+        source.write_bytes(b'wrong input fixture')
+        with self.assertRaisesRegex(ValueError, 'Original input integrity failure: fixture.txt'):
+            with wasm_build_support.private_input_staging(self.work) as staging:
+                wasm_build_support.verified_inputs(self.root, {'fixture': spec}, staging)
+        self.assertFalse(self.work.exists())
+        source.write_bytes(content)
+        with wasm_build_support.private_input_staging(self.work) as staging:
+            paths, _ = wasm_build_support.verified_inputs(self.root, {'fixture': spec}, staging)
+            self.assertEqual(paths['fixture'].read_bytes(), content)
+        self.assertEqual(list(self.work.iterdir()), [])
+
+    @unittest.skipUnless(sys.platform == 'win32', 'The compiler ACL owner requires Windows')
+    def test_keeps_existing_or_nonempty_work(self):
+        self.work.mkdir()
+        with self.assertRaisesRegex(ValueError, 'already exists'):
+            with wasm_build_support.private_input_staging(self.work):
+                self.fail('Admitted an existing build root')
+        self.assertTrue(self.work.is_dir())
+        self.work.rmdir()
+
+        with self.assertRaisesRegex(ValueError, 'fixture extraction stopped'):
+            with wasm_build_support.private_input_staging(self.work):
+                (self.work / 'logs').mkdir()
+                raise ValueError('fixture extraction stopped')
+        self.assertEqual(list(self.work.iterdir()), [self.work / 'logs'])
+
+    @unittest.skipUnless(sys.platform == 'win32', 'The compiler ACL owner requires Windows')
+    def test_keeps_root_when_identity_check_detects_change(self):
+        with mock.patch.object(wasm_build_support.os.path, 'samestat', return_value=False) as same:
+            with self.assertRaisesRegex(ValueError, 'fixture input refused'):
+                with wasm_build_support.private_input_staging(self.work):
+                    raise ValueError('fixture input refused')
+            same.assert_called()
+        self.assertTrue(self.work.is_dir())
 
 
 class CargoComponentGraphTest(unittest.TestCase):

@@ -7,10 +7,9 @@ import os
 import pathlib
 import platform
 import struct
-import tempfile
 import tomllib
 
-from wasm_build_support import (ROOT, exclusive_private_work, extract_tar, require_sha256,
+from wasm_build_support import (ROOT, extract_tar, private_input_staging, require_sha256,
                                 run_logged, sha256, verified_inputs, write_json)
 
 
@@ -57,11 +56,9 @@ def build(inputs):
         ('linuxStd', 'rust-std', target),
     )
     work = pathlib.Path(pin['canonicalWorkDirectory'])
-    exclusive_private_work(work)
     logs = work / 'logs'
     rust, extractor = work / 'rust', work / 'extractor'
-    with tempfile.TemporaryDirectory(dir=work, prefix='inputs-') as staged:
-        staging = pathlib.Path(staged)
+    with private_input_staging(work) as staging:
         channel, channel_records = verified_inputs(inputs, {'channel': wasm['rustChannel']}, staging)
         packages = tomllib.loads(channel['channel'].read_text(encoding='utf-8'))['pkg']
         specs = {'crate': source}

@@ -10,10 +10,9 @@ import json
 import os
 import pathlib
 import platform
-import tempfile
 
-from wasm_build_support import (ROOT, exclusive_private_work, extract_tar, extract_zip,
-                                require_sha256, run_logged, sha256, verified_inputs, write_json)
+from wasm_build_support import (ROOT, extract_tar, extract_zip, private_input_staging, require_sha256,
+                                run_logged, sha256, verified_inputs, write_json)
 
 
 def build(inputs, work):
@@ -26,12 +25,11 @@ def build(inputs, work):
         'syft': config['sourceArchive'],
         'go': config['go']['archive'],
     }
-    exclusive_private_work(work, create_parents=True)
     source = work / 'source'
     goroot = work / 'go'
     logs = work / 'logs'
-    with tempfile.TemporaryDirectory(dir=work, prefix='inputs-') as staged:
-        paths, sources = verified_inputs(inputs, specs, pathlib.Path(staged))
+    with private_input_staging(work, create_parents=True) as staging:
+        paths, sources = verified_inputs(inputs, specs, staging)
         logs.mkdir()
         # Upstream test fixtures contain Unix links, including deliberately invalid
         # ones. Keep them in the verified archive without creating them on Windows.
@@ -123,7 +121,7 @@ def main():
     args = parser.parse_args()
     if platform.system() != 'Windows' or platform.machine() != 'AMD64':
         parser.error('This recipe builds the pinned Windows x64 verifier.')
-    build(args.inputs.resolve(), args.work.resolve())
+    build(args.inputs.resolve(), pathlib.Path(os.path.abspath(args.work)))
 
 
 if __name__ == '__main__':

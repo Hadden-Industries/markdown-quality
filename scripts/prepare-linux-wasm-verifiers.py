@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -11,7 +12,7 @@ import tomllib
 import urllib.request
 from urllib.parse import urlparse
 
-from wasm_build_support import ROOT, require_sha256, sha256, write_json
+from wasm_build_support import ROOT, require_real_work_parents, require_sha256, sha256, write_json
 
 
 def acquire(spec, directory):
@@ -34,7 +35,8 @@ def prepare(work, source):
     signed = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     if signed != source:
         raise ValueError('Verifier checkout does not match the admitted source')
-    work.mkdir(parents=True, exist_ok=False)
+    require_real_work_parents(work, create_parents=True)
+    work.mkdir(exist_ok=False)
     inputs = work / 'inputs'
     inputs.mkdir()
     syft = json.loads((ROOT / 'scripts/snapper-wasm-syft.json').read_bytes())
@@ -98,9 +100,13 @@ def prepare(work, source):
     })
 
 
-if __name__ == '__main__':
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--work', type=pathlib.Path, required=True)
     parser.add_argument('--source', required=True)
     args = parser.parse_args()
-    prepare(args.work.resolve(), args.source)
+    prepare(pathlib.Path(os.path.abspath(args.work)), args.source)
+
+
+if __name__ == '__main__':
+    main()
