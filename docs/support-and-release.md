@@ -9,11 +9,42 @@ To prepare or promote a package, follow the [release runbook](https://github.com
 
 ## Version 4.0.0
 
-### Dependencies and file selection
+### Package size and performance
 
-- **Single core package.**
-  The package contains its verified Snapper WebAssembly module and bindings.
-  Windows and glibc Linux consumers install the same archive.
+Version 4.0.0 embeds the Snapper formatter as WebAssembly in a single npm archive for Windows x64 and glibc Linux x64.
+
+#### Package size
+
+The Markdown Quality download is about 92% smaller, and its unpacked files take about 94–95% less space.
+The 3.0.4 figures include the core and its platform companion.
+The 4.0.0 sizes are for the archive used in the Windows benchmark.
+Sizes exclude separately installed JavaScript dependencies.
+
+| Platform and measure |    3.0.4 |   4.0.0 |
+| -------------------- | -------: | ------: |
+| Windows x64 download | 10.58 MB | 0.82 MB |
+| Windows x64 unpacked | 47.13 MB | 2.52 MB |
+| Linux x64 download   | 10.19 MB | 0.82 MB |
+| Linux x64 unpacked   | 44.59 MB | 2.52 MB |
+
+#### Windows x64 performance
+
+The benchmark used a batch of 32 files that needed formatting.
+The 4.0.0 SDK checked them in **73% less time** and previewed formatting changes in **70% less time**.
+Both builds used Node 26.14.0 and matching JavaScript dependencies.
+The baseline was a rebuilt native 3.0.4 package.
+The table reports median SDK call times after startup.
+
+| SDK workload   | 3.0.4 median | 4.0.0 median |
+| -------------- | -----------: | -----------: |
+| Check          |       1.78 s |       0.47 s |
+| Format preview |       1.87 s |       0.55 s |
+
+A one-file CLI check in a fresh process took about 3% less time.
+The CLI and SDK checks of a 257 KB test document took about 4% longer.
+[Benchmark setup and Windows results](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/performance-paired-qualification.md#build-470b2cf)
+
+### Dependencies and file selection
 
 - **Compatible npm dependency updates.**
   The package declares caret ranges for its JavaScript runtime dependencies, including ESLint and ESLint Markdown.
@@ -48,7 +79,7 @@ If file-selection patterns use bracket negation or complex repeated extglobs, re
 ## Version 3.0.4
 
 The published 3.0.4 core retains its matching Windows and Linux companion versions and original tarballs.
-[Read the 3.0.4 release notes](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/support-and-release.md#version-304)
+[3.0.4 release notes](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/support-and-release.md#version-304) · [3.0.4 publishing runbook](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/release-operations.md)
 
 ## Version 3.0.3
 
@@ -128,19 +159,7 @@ Publication is never repeated by this availability check.
 
 ## Historical pilot evidence
 
-Version 1.0.2 was published under the pilot tag and passed complete Windows/Linux registry qualification in run `37417063198`.
-Its stable promotion policy required the same qualified tuple on both platforms, public registry readback and unauthenticated installation, both pilot acceptances, and a timed restoration exercise.
-The explicit 1.0.3 exception below preserved qualification while separating the paused consumer migrations.
-
-The 1.0.1 corrective candidate restored checking and formatting of literal code lines containing trailing or whitespace-only spaces.
-The original 1.0.1 tuple was published under `pilot` and passed both-platform complete registry qualification in recovery run `37413673170`, without republishing any package.
-
-The 1.0.2 correction compared inline-code line endings as spaces under CommonMark, retaining meaningful interior whitespace and the strict fenced/indented-code guard.
-This repair changed shipped JavaScript and required a new coordinated patch version.
-The unchanged 1.0.0 tuple completed registry qualification separately in recovery run `37409484508`.
-
-The earlier literal-preservation releases retained their exact platform, registry and pilot gates; their qualification does not establish delivery or consumer adoption of a later version.
-Changed/referrer mode and later fleet adoptions remain deferred.
+The [tagged 3.0.4 guide](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/support-and-release.md#historical-pilot-evidence) records the 1.x pilot and registry qualification.
 
 ## Prepare and inspect the package family
 
@@ -168,24 +187,6 @@ The source JS SBOM is accompanied by a distribution SBOM reconciled against the 
 An upstream Cargo lock is a superset of features and development inputs and does not prove exact shipped component coverage.
 The original upstream license and per-asset repack identity are retained.
 
-### Native publication history
-
-The owner selected public distribution after npm rejected the private publication with E402.
-The 3.0.4 core and both native companions were published at version 3.0.4.
-Its native packages carry the `snapper-0.11.9-build.2` executables from native run `38742809829`: the Linux executable is byte-identical to its reconciled predecessor and the Windows rebuild keeps the same system DLL imports.
-
-The published 1.0.3 tuple retained alpha.4's qualified native executable/source/notice bytes and added bounded request-local reuse, native checking batches and exact-input check-first formatting while retaining independent prose checks and preservation/convergence checks.
-The first alpha.3 hosted OWLAPI shadow checks passed correctness but exceeded the accepted 30-second budget on both platforms.
-
-Alpha.3 and alpha.4 remain immutable historical evidence.
-Every new source tuple requires transported-archive qualification; registry qualification applies when that tuple is publicly published.
-Exact-version public pilot qualification remains governed by the applicable owner release decision.
-The public alpha.2 archives remain immutable historical delivery evidence and are unqualified for Linux execution.
-
-The packer normalizes the Linux npm member's executable mode with Python tarfile, verifies all member bytes are unchanged, and recomputes the final archive integrity.
-Qualify the exact transported release archives on both platforms, rather than each platform's independently generated package.
-The unpublished private alpha.1 candidate and all rejected attempts remain historical evidence.
-
 ## Release approval and promotion
 
 The current supported path is the [deliberate release operation](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/release-operations.md).
@@ -209,7 +210,6 @@ Historical native approvals remain part of their original release evidence.
 Changed package bytes require a new version.
 
 Release transport artifacts request 90-day retention; export every required record before its actual expiry and retain it for the maintained lifetime plus three years after support ends.
-Historical direct-publish evidence and the owner-authorized 1.0.3 exception remain read-only history and grant no current publishing authority.
 
 For recovery, retain the exact consumer base revision, old manifest and lock, workflows, selected document preimages, and unrelated-file sentinels.
 Restore only migration-owned changes.
@@ -217,7 +217,6 @@ Verify byte identities and required checks, then record elapsed restoration time
 
 Downgrading a package cannot restore formatted document bytes.
 Current release decisions may elect a consumer rehearsal; its absence does not waive package, matrix, corpus, provenance, security or rights gates.
-The owner's exact 1.0.3 waiver remains historical evidence.
 
 Security reports use GitHub's private vulnerability reporting route when enabled; otherwise contact the repository owner through the project's existing private channel.
 No unattended observation service is assumed.

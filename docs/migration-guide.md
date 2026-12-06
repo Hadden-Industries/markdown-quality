@@ -106,9 +106,8 @@ Follow the [trusted profile example](centralized-contracts.md#one-trusted-execut
 
 ### Check the archive and keep a rollback copy
 
-At source checkpoint `62117bb6`, the Windows producer packed the core into 822,635 bytes, with 2,510,579 bytes unpacked.
-Those measurements cover the Markdown Quality archive and exclude its separately installed JavaScript dependencies.
-Read the exact archive SHA-256, SHA-512 integrity and member inventory from the release manifest for the candidate you install.
+For download sizes and Windows timings against 3.0.4, see [package size and performance](support-and-release.md#package-size-and-performance).
+Read the exact archive SHA-256, SHA-512 integrity and member inventory from the manifest for the version you install.
 
 See the [runtime policy](../assets/node-support.json) for the reference Node release, the compatibility floor and the exact LTS test pins.
 Promotion requires paired Windows x64 and hardware-backed Ubuntu 26.04 results for both dirty-file SDK workloads, plus the cold, clean, large-file and corpus gates.

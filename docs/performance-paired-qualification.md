@@ -73,6 +73,38 @@ This reopens both sets of manifests and archives, lockfiles, pinned corpus and p
 It recomputes the shared gate and requires matching workload, dependency, candidate and behavioral identities across both lanes.
 Incomplete evidence blocks release admission.
 
+## Build 470b2cf
+
+The Windows x64 run compared the rebuilt native 3.0.4 control `47e65d53` with the 4.0.0 WASM build from commit `470b2cf` under Node 26.14.0 and npm 11.21.2.
+Both installed arms used the same 157 shared dependency records.
+All ten required workloads passed.
+The large SDK check used 30 paired observations, and each other required workload used 15.
+
+The ratios divide WASM elapsed time by native elapsed time for each pair.
+The release notes report percentage changes from the median paired ratios and elapsed-time medians for the two arms.
+The SDK rows for files needing formatting time the initialized SDK call.
+
+| Workload                                 | Median ratio | 95% confidence interval |
+| ---------------------------------------- | -----------: | ----------------------: |
+| 32 files needing formatting, SDK check   |        0.265 |             0.263–0.271 |
+| 32 files needing formatting, SDK preview |        0.295 |             0.290–0.299 |
+| 32 clean files, SDK check                |        0.961 |             0.935–0.979 |
+| One file, cold CLI check                 |        0.969 |             0.959–0.975 |
+| One file, cold SDK check                 |        0.961 |             0.945–0.997 |
+| Large document, CLI check                |        1.044 |             1.009–1.057 |
+| Large document, SDK check                |        1.044 |             1.027–1.056 |
+| Second format pass on 32 files, SDK      |        0.953 |             0.914–0.965 |
+| OwlAPI corpus, CLI check                 |        1.000 |             0.978–1.012 |
+| WebVOWL corpus, CLI check                |        0.789 |             0.778–0.798 |
+
+The WASM archive used for the benchmark measured 824,696 bytes compressed and 2,515,989 bytes unpacked.
+The published 3.0.4 core and platform companion total 10,584,763 compressed and 47,129,258 unpacked bytes on Windows x64.
+On Linux x64 they total 10,189,552 compressed and 44,585,125 unpacked bytes.
+
+The WASM archive has SHA-256 `43a5ca9122ada67b15864580609534cfc677403b9dfd56153fa3d9ad49f92738`.
+The original Windows `evidence.json` has SHA-256 `78d8deb5bc9b1eb0f34d930d37c2fe715962a47d5a15e6963b1377aa0dd10c26`.
+Release admission also requires the independently measured hardware-backed Ubuntu 26.04 lane.
+
 ## Recorded Windows qualification
 
 The Windows x64 run compared the signed native control `47e65d53` with the core-only candidate `af76bdea` under Node 26.14.0 and npm 11.21.2.

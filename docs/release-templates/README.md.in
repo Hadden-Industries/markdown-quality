@@ -24,6 +24,9 @@ The optional `.markdown-quality.json` is looked up only at that root.
 
 ## What changed in {{release.version}}
 
+- Version 4.0.0 cuts the Markdown Quality download by **about 92%**, from roughly 10–11 MB for the 3.0.4 core and platform companion to about 0.8 MB.
+- In the Windows x64 benchmark, the SDK took **73% less time to check** 32 files that needed formatting and **70% less time to preview** their formatting changes.
+
 ESLint and ESLint Markdown install as ordinary npm dependencies.
 A patched Picomatch addresses the denial of service advisory in the glob matcher used for file selection.
 

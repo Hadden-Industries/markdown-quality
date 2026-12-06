@@ -5,7 +5,7 @@
 The [Snapper migration](plans/2026-12-03-snapper-wasm-migration-implementation-plan.md) ships the formatter in the core package.
 The [migration guide](migration-guide.md#from-304-to-400) covers changes for CLI and SDK users.
 Windows qualification exercised the four supported Node versions in both installation layouts.
-Hardware-backed Ubuntu qualification and public release are pending.
+The [Windows benchmark record](performance-paired-qualification.md#build-470b2cf) identifies the measured build and its results.
 
 Use the [current release runbook](release-operations.md#core-only-staging-and-restore) for a new release or a fresh rollback of the 4.0.0 cutover.
 The older writer procedures below describe their original releases.
@@ -115,7 +115,7 @@ Dated evidence below remains bound to its original candidate.
 
 ## Zero-config opinionated policy source
 
-Current source requires no configuration file and applies the `authored-gfm@2` preset, with configuration schema 3, result schema 5, execution schema 2 and comparison schema 3.
+Version 4.0.0 requires no configuration file and applies the `authored-gfm@2` preset, with configuration schema 4, result schema 6, execution schema 3 and comparison schema 3.
 Public names follow the naming migration: `processLogicalDocument`, `executeQualityRequest`, `stageCandidateData`, `qualifyGitMarkdown`, `compareCheckReports` and the `markdown-quality-qualify-git` bin.
 Repository scripts are renamed to `check:formatting-and-markdown` and `check:dependency-audit`; `inspect:json` and `format:json:check` are removed.
 The [centralized contracts guide](centralized-contracts.md) owns the current contract details; the dated sections below remain historical records of 1.0.x behavior.

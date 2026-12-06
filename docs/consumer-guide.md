@@ -81,7 +81,8 @@ A missing link requires a content edit; `ANCHOR_CHANGE_REQUIRES_UPDATE_LINKS` re
 Repairs do not infer meaning, labels or alternative text.
 
 Both physical repair commands require exactly one of `--write` or `--dry-run`, even for an empty selection.
-Both previews report result-5 candidate hashes, byte counts and change decisions without changing sources; successful previews are not formatting-check verdicts.
+Both previews leave the source files untouched and report input and proposed-output hashes, byte counts and whether each file would change.
+Run a check for the policy verdict.
 
 Selected, empty and supplied-buffer checks establish only their actual scope, with dependency reads listed separately.
 For filesystem input, an explicit `--files-json '[]'` or a trailing `--` selects no files in `check`, `format`, `normalize` and `inspect`; neither spelling falls back to discovery.

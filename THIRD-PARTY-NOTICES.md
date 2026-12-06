@@ -77,6 +77,7 @@ Release materials bind those files to the module and retain the exact upstream s
 ## Historical native packages
 
 The 3.x native packages retain `LICENSE.snapper` and a fixed executable/repack component record.
+The AGPL declaration applies to the packaging implementation and does not relabel upstream executable bytes.
 
 Controlled native build run `38742809829`, published as the `snapper-0.11.9-build.2` acquisition prerelease, binds Snapper source, Cargo inputs, Rust toolchain and the exact Windows/Linux executable hashes.
 It retains the original component/runtime notices and dependency graphs reconciled for the earlier run `37274204161`; its recipient Cargo reports remove only duplicate boolean `doctest` entries and conserve every typed value, component, license and association.

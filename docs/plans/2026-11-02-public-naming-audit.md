@@ -214,7 +214,7 @@ Keep `path`, `pattern`, `matchedPath`, `decision`, `reason`, `requestId`, `conte
 No scalar count is hidden behind an array name after the specified measurement/count migrations.
 
 Retain existing upstream `markdown/*` IDs and native Snapper keys/kinds at their owned boundaries.
-The [native policy adapter](https://github.com/Hadden-Industries/markdown-quality/blob/047c1c71749554a8046a1c9fe84ccba0c4cb92df/src/native-policy.js) intentionally uses upstream `max_width`/`clause_breaks` and command spelling.
+The [native policy adapter](../../src/native-policy.js) intentionally uses upstream `max_width`/`clause_breaks` and command spelling.
 Keep package `quality/non-nfc-prose`, generic-link-text, duplicate-sibling-heading, heading-trailing-punctuation, long-prose-line and formatter/links diagnostic identities whose scopes remain accurate.
 The explicit punctuation set and long-line exemptions belong in rule documentation; the names need not encode every predicate.
 Update severity-dependent messages: a long-line diagnostic must not assert it is informational when configured as an error, and NFC text must not claim no normalization occurred after an explicit repair.

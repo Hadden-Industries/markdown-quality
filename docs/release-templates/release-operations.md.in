@@ -166,7 +166,6 @@ Read-only completion, reconciliation and checkpoint export need no new writer in
 The controller reads reservations for its version, live conflicting main writers and the exact older run named by a current recovery.
 Completed earlier releases use their immutable archives for audit.
 Export the current operation's original signed history before its evidence expires.
-The original [3.0.4 runbook](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/release-operations.md) preserves the historical writer inventory and settlement procedure for audit.
 
 Acceptance includes a top-level `immutabilityObservation`, alongside `publicQualificationRun` and `publicQualificationAttempt`: repository URL, immutable-releases API endpoint, checkedAt, exact candidate version/source/manifest digest, raw responseBytes and their SHA-256.
 Nesting this observation inside a pilot decision or trial does not supply archival approval; read-only acceptance admission rejects that placement before the writer starts.
@@ -369,8 +368,6 @@ If the GitHub stable classification has not occurred, confirm that GitHub latest
 That rollback resets npm while the existing GitHub latest stays in place.
 After GitHub classifies `v4.0.0` as stable, authorize restoring the previous GitHub default as well.
 After protected completion, confirm installation and check or format from the existing `3.0.4` consumer lock.
-
-Historical publication, approval and companion alignment procedures remain available in the original [3.0.4 runbook](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/release-operations.md).
 
 ### Retire an evaluated pilot alias
 
