@@ -171,7 +171,7 @@ test("recipient graph readback keeps the original local archive across host path
     [
       `archives/${archive.filename}`,
       `archives/${archive.filename}`,
-      `file:///C:/archived/${archive.filename}`,
+      `file:///C:/archived/archives/${archive.filename}`,
     ],
   ];
   for (const [source, resolved, url] of hostPaths) {
@@ -222,6 +222,12 @@ test("recipient graph readback keeps the original local archive across host path
         shipped,
       );
     assert.deepEqual(await verify(), { packages: 1, identities: 1 });
+    bom.components[0].externalReferences[0].url = `file:///other/${archive.filename}`;
+    await assert.rejects(
+      verify,
+      /Recipient .*differs from the original distribution/u,
+    );
+    bom.components[0].externalReferences[0].url = url;
     lock.packages[`node_modules/${archive.package}`].resolved =
       `file:../other/${archive.filename}`;
     await assert.rejects(verify, /Recipient .*resolution differs/u);

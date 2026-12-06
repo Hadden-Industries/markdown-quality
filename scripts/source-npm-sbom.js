@@ -43,6 +43,8 @@ function verifyRecipientArchiveEdge(edge, recipient) {
   const distributed = portablePath(fileURLToPath(url, { windows }));
   for (const path of [requested, locked, distributed])
     assert.equal(posix.basename(path), recipient.filename);
+  const matchesSuffix = (path) =>
+    distributed.endsWith("/" + path.replace(/^(?:\.\.\/)+/u, ""));
 
   if (absoluteFilePath(requested)) {
     assert.equal(
@@ -53,7 +55,7 @@ function verifyRecipientArchiveEdge(edge, recipient) {
     // npm may have stored a path relative to the original installation root.
     const matches = absoluteFilePath(locked)
       ? locked === distributed
-      : distributed.endsWith("/" + locked.replace(/^(?:\.\.\/)+/u, ""));
+      : matchesSuffix(locked);
     assert.ok(
       matches,
       "Recipient resolution differs from the original distribution",
@@ -63,6 +65,10 @@ function verifyRecipientArchiveEdge(edge, recipient) {
       locked,
       requested,
       "Recipient relative resolution differs from its request",
+    );
+    assert.ok(
+      matchesSuffix(locked),
+      "Recipient relative resolution differs from the original distribution",
     );
   }
 }
