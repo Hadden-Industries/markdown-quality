@@ -50,6 +50,7 @@ import {
 } from "../scripts/release-staging-recovery.js";
 import { verifyDistributionRecipientCoverage } from "../scripts/release-reuse-evidence.js";
 import { nodeSupport } from "../scripts/node-matrix.js";
+import comparisons from "../scripts/retained-performance-comparisons.json" with { type: "json" };
 
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const source = "a".repeat(40);
@@ -68,6 +69,113 @@ const release = {
 };
 
 const review = () => coreReviewFixture(release, manifestSha256);
+
+test("an owner can reuse the retained comparison across versions with the same implementation", () => {
+  const [retained] = comparisons;
+  const version = "4.1.0";
+  const metadata = {
+    name: corePackage,
+    version,
+    ...retained.implementation.packageContract,
+    dependencies: { prettier: "^3.10.2" },
+  };
+  function verify({ changePackage, changeFiles, changeWaiver } = {}) {
+    const pkg = structuredClone(metadata);
+    changePackage?.(pkg);
+    const packageJson = JSON.stringify(pkg);
+    const files = Object.entries(retained.implementation.files).map(
+      ([path, sha256]) => ({ path, sha256 }),
+    );
+    changeFiles?.(files);
+    files.push({
+      path: "package.json",
+      size: Buffer.byteLength(packageJson),
+      sha256: hash(packageJson),
+    });
+    const proposed = {
+      ...release,
+      version,
+      archives: [{ ...core, version, files }],
+    };
+    const decision = coreReviewFixture(proposed, manifestSha256);
+    const waiver = {
+      schemaVersion: 1,
+      kind: "retained-comparison-waiver",
+      candidateCommit: proposed.source.head,
+      candidateManifestSha256: manifestSha256,
+      comparison: structuredClone(retained.evidence),
+      packageJson,
+      rationale:
+        "Accept the earlier Windows comparison and the dependency changes.",
+    };
+    changeWaiver?.(waiver);
+    decision.readiness.performanceAdmission = JSON.stringify(waiver);
+    decision.readiness.performanceAdmissionSha256 = hash(
+      decision.readiness.performanceAdmission,
+    );
+    const bytes = Buffer.from(JSON.stringify(decision));
+    return verifyReleaseAcceptance(
+      bytes,
+      hash(bytes),
+      proposed,
+      manifestSha256,
+      "review",
+    );
+  }
+  assert.equal(verify().version, version);
+  assert.equal(
+    verify({
+      changeFiles: (files) =>
+        files.push({
+          path: "docs/migration-guide.md",
+          sha256: hash("new guide"),
+        }),
+    }).version,
+    version,
+  );
+  assert.throws(
+    () =>
+      verify({
+        changeFiles: (files) =>
+          (files.find(({ path }) => path === "src/cli.js").sha256 =
+            hash("changed runtime")),
+      }),
+    /No retained comparison matches/u,
+  );
+  assert.throws(
+    () =>
+      verify({
+        changePackage: (pkg) =>
+          (pkg.bin["markdown-quality"] = "src/quality.js"),
+      }),
+    /No retained comparison matches/u,
+  );
+  assert.throws(
+    () =>
+      verify({
+        changePackage: (pkg) => {
+          const conditions = pkg.exports["."];
+          pkg.exports["."] = { node: conditions.node, ...conditions };
+        },
+      }),
+    /No retained comparison matches/u,
+  );
+  assert.throws(
+    () => verify({ changeWaiver: (waiver) => (waiver.packageJson += " ") }),
+    /waiver package\.json size differs/u,
+  );
+  assert.throws(
+    () =>
+      verify({
+        changeWaiver: (waiver) =>
+          (waiver.comparison.evidenceSha256 = hash("different run")),
+      }),
+    /Historical comparison identity differs/u,
+  );
+  assert.throws(() =>
+    verify({ changeWaiver: (waiver) => (waiver.passed = true) }),
+  );
+});
 
 test("the public-staging review requires the exact core and both platform gates", () => {
   const admit = (value) => {

@@ -378,16 +378,35 @@ test("version projection preserves dependency resolution and validates all input
   assert.ok(readmeBytes.includes("markdown-quality@4.1.0"));
   assert.ok(readmeBytes.includes("#from-400-to-410"));
   const sourceUrl = "https://github.com/example/markdown-sample/blob/v4.1.0";
-  for (const [path, document] of [
-    ["README.md", readmeBytes.toString("utf8")],
-    ["CONTRIBUTING.md", readFileSync(join(root, "CONTRIBUTING.md"), "utf8")],
+  assert.ok(
+    readmeBytes.includes(
+      `[consumer guide](${sourceUrl}/docs/consumer-guide.md)`,
+    ),
+  );
+  assert.ok(
+    readmeBytes.includes(
+      "https://github.com/example/markdown-sample/tree/v4.1.0",
+    ),
+  );
+  assert.ok(
+    readmeBytes.includes(
+      "https://github.com/example/markdown-sample/releases/tag/v4.1.0",
+    ),
+  );
+  for (const [path, document, checkoutPolicy] of [
+    ["README.md", readmeBytes.toString("utf8"), "`assets/node-support.json`"],
+    [
+      "CONTRIBUTING.md",
+      readFileSync(join(root, "CONTRIBUTING.md"), "utf8"),
+      "](assets/node-support.json)",
+    ],
   ]) {
     const checkoutInstruction = document
       .split("\n")
       .find((line) => line.includes("`.node-version`"));
     assert.ok(
-      checkoutInstruction?.includes("](assets/node-support.json)"),
-      `${path} must link checkout setup to the local Node policy`,
+      checkoutInstruction?.includes(checkoutPolicy),
+      `${path} must identify the checkout's Node policy`,
     );
     assert.ok(
       document.includes(

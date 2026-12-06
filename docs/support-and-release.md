@@ -191,7 +191,7 @@ The original upstream license and per-asset repack identity are retained.
 
 The current supported path is the [deliberate release operation](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/release-operations.md).
 Ordinary direct-main development remains available after local tests.
-A manual release qualification reuses eligible CI evidence or runs the full source, product, runtime and performance checks.
+A manual release qualification reuses eligible CI evidence or runs the full source, product and runtime checks and any required performance measurements.
 Release security verifies the exact-source CodeQL result and installed recipient audits.
 Distribution qualification verifies the shipped package inventories.
 Ordinary CI success alone cannot authorize staging.

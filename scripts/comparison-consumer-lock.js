@@ -15,7 +15,7 @@ const dependencies = [
 ];
 
 /** Use npm's tar reader on the already admitted core archive. */
-export function comparisonCorePackage(archive, path) {
+export function readComparisonCorePackage(archive, path) {
   const member = archive.files.find(({ path }) => path === "package.json");
   assert.ok(member && member.size > 0 && member.size <= 65_536);
   const tar = createRequire(npmCliPath())("tar");
@@ -39,7 +39,11 @@ export function comparisonCorePackage(archive, path) {
   assert.equal(value.name, archive.package);
   assert.equal(value.version, archive.version);
   assert.equal(value.optionalDependencies, undefined);
-  return value;
+  return { bytes, value };
+}
+
+export function comparisonCorePackage(archive, path) {
+  return readComparisonCorePackage(archive, path).value;
 }
 
 function admittedLock(bytes, expected) {

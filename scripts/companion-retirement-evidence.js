@@ -32,7 +32,6 @@ import {
 
 const sha256 = /^[a-f0-9]{64}$/u;
 const platforms = ["win32-x64", "linux-x64"];
-const q1Lanes = ["ubuntu-26.04-x64", "windows-x64"];
 const originalNames = [
   "legacy-qualification.json",
   "legacy-restore-completion.json",
@@ -724,19 +723,6 @@ export function verifyRetirementEvidence(
     review.readiness.performanceAdmission,
     performance.bytes.toString("utf8"),
   );
-  assert.equal(performance.value.schemaVersion, 1);
-  assert.equal(performance.value.passed, true);
-  assert.equal(performance.value.candidateCommit, stable.source);
-  assert.equal(
-    performance.value.candidateManifestSha256,
-    manifest.promotion?.buildManifestSha256 ?? stable.manifestSha256,
-  );
-  assert.deepEqual(
-    Object.keys(performance.value.laneEvidenceSha256).sort(),
-    q1Lanes,
-  );
-  for (const value of Object.values(performance.value.laneEvidenceSha256))
-    assert.match(value, sha256);
 
   const checkpoints = readHistory(historyRefs);
   const writers = mergeWriterHistory(

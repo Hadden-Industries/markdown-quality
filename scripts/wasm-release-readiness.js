@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { corePackage, nativeReleasePackages } from "./release-identity.js";
 import { hash } from "./release-bytes.js";
+import { verifyRetainedPerformanceWaiver } from "./performance-reuse.js";
 
 const {
   firstPairs,
@@ -119,17 +120,7 @@ function verifyWorkloadDecision(result, name, limit, lane) {
   }
 }
 
-/** Require a measured Q1 pass everywhere and a rehearsal of the exact native restore. */
-export function verifyWasmReleaseReadiness(readiness, release, manifestSha256) {
-  const [core] = release.archives;
-  assert.equal(core?.package, corePackage);
-  assert.deepEqual(readiness?.artifact, {
-    version: release.version,
-    source: release.source.head,
-    manifestSha256,
-    coreSha256: core.sha256,
-    coreIntegrity: core.integrity,
-  });
+function verifyPerformanceAdmission(readiness, release, manifestSha256, core) {
   const performance = Buffer.from(readiness.performanceAdmission, "utf8");
   assert.ok(
     performance.length <= 65_536,
@@ -148,6 +139,16 @@ export function verifyWasmReleaseReadiness(readiness, release, manifestSha256) {
     );
     return BigInt(context.source);
   });
+  assert.equal(admitted.schemaVersion, 1);
+  assert.equal(admitted.candidateCommit, release.source.head);
+  assert.equal(
+    admitted.candidateManifestSha256,
+    release.promotion?.buildManifestSha256 ?? manifestSha256,
+  );
+  if (admitted.kind === "retained-comparison-waiver") {
+    verifyRetainedPerformanceWaiver(admitted, core);
+    return;
+  }
   assert.deepEqual(Object.keys(admitted).sort(), [
     "candidateCommit",
     "candidateManifestSha256",
@@ -156,13 +157,7 @@ export function verifyWasmReleaseReadiness(readiness, release, manifestSha256) {
     "schemaVersion",
     "workloads",
   ]);
-  assert.equal(admitted.schemaVersion, 1);
   assert.equal(admitted.passed, true);
-  assert.equal(admitted.candidateCommit, release.source.head);
-  assert.equal(
-    admitted.candidateManifestSha256,
-    release.promotion?.buildManifestSha256 ?? manifestSha256,
-  );
   assert.deepEqual(
     Object.keys(admitted.laneEvidenceSha256).sort(),
     performanceLanes,
@@ -183,6 +178,20 @@ export function verifyWasmReleaseReadiness(readiness, release, manifestSha256) {
     admitted.laneEvidenceSha256[performanceLanes[0]],
     admitted.laneEvidenceSha256[performanceLanes[1]],
   );
+}
+
+/** Verify the exact archive, its performance decision and the native restore evidence. */
+export function verifyWasmReleaseReadiness(readiness, release, manifestSha256) {
+  const [core] = release.archives;
+  assert.equal(core?.package, corePackage);
+  assert.deepEqual(readiness?.artifact, {
+    version: release.version,
+    source: release.source.head,
+    manifestSha256,
+    coreSha256: core.sha256,
+    coreIntegrity: core.integrity,
+  });
+  verifyPerformanceAdmission(readiness, release, manifestSha256, core);
   const restore = readiness.restore;
   assert.equal(restore.version, "3.0.4");
   assert.deepEqual(restore.originalIntegrities, historicalIntegrities);

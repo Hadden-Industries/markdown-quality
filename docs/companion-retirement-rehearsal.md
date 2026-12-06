@@ -1,6 +1,6 @@
 # Companion retention and Windows consumer rehearsals
 
-The retirement order is two-platform performance admission, accepted core-only publication, protected completion of stable promotion, protected completion of the 3.0.4 restore, and protected completion of re-promotion of the same stable release.
+The retirement order is owner acceptance of the performance evidence, accepted core-only publication, protected completion of stable promotion, protected completion of the 3.0.4 restore, and protected completion of re-promotion of the same stable release.
 Companion deprecation follows live verified stable readback after that sequence.
 Credential withdrawal and native job retirement require the completed historical install and restoration proof.
 The public versions and their tarballs remain available.
@@ -16,6 +16,7 @@ The preview carries no authorization.
 
 The owner-approved decision for the provider boundary binds the plan digest and the independently acquired S005 originals.
 Those originals include the stable qualification, release manifest, accepted decisions, canonical S004 admission, first stable completion, actual three-member restore completion and post-restore stable re-promotion completion.
+Retain the exact `performance-admission.json` bound by the review, which records either fresh measurements or the retained-comparison waiver.
 The schema-3 retirement approval identifies their exact digests and the owner-signed checkpoint refs in `historyRefs`.
 Retain both immutable qualification subjects, the three independent completion jobs, their exact protected npm and GitHub writer records, and any original continuation lineage in those checkpoints.
 The previous native install and check receipts for both platforms are located by their approved digests.

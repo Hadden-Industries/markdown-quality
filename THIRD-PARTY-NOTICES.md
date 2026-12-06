@@ -6,7 +6,7 @@ The narrow list-boundary recheck in `src/prose-diagnostics.js` adapts OwlAPI's a
 Copyright 2026 Hadden Industries Ltd; original MIT terms are retained in `LICENSES/MIT-universal-ontology.txt`.
 The qualification tests are authored here.
 
-The repository's [Code of Conduct](CODE_OF_CONDUCT.md) adapts the [Steam Community BBCode policy](https://github.com/MaksymShostak/steam-community-bbcode/blob/9db3103d71a4b3a608b9609dba10280890d873d7/CODE_OF_CONDUCT.md), derived from OwlAPI and Contributor Covenant 3.0.
+The repository's [Code of Conduct](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/CODE_OF_CONDUCT.md) adapts the [Steam Community BBCode policy](https://github.com/MaksymShostak/steam-community-bbcode/blob/9db3103d71a4b3a608b9609dba10280890d873d7/CODE_OF_CONDUCT.md), derived from OwlAPI and Contributor Covenant 3.0.
 That policy text retains CC BY-SA 4.0, its attribution and the indicated changes; it does not change the code's AGPL-3.0-only license.
 
 The table records the source lockfile versions for npm packages and the shipped Snapper version.
@@ -46,7 +46,7 @@ The development-only transitive dependency `bare-buffer` 3.7.4 declares Apache-2
 Acorn 8.19.0 is explicitly declared for the conservative syntax guard; its installed MIT notice credits the contributors listed in its AUTHORS file.
 
 micromark 4.0.3 and micromark-extension-math 3.1.0 are explicitly declared for security regression tests; their installed MIT notices credit Titus Wormer.
-Developer scripts and analyzer code are excluded from consumer archives and runtime dependencies; packed development metadata can remain visible.
+The source checkout retains the developer scripts and analyzer dependencies.
 The development-only Actions cache-poisoning query copies GitHub CodeQL at commit `a1575b98a8cc19bcfa7bb6cb41be688cb3dae65c` under its original MIT terms, retained in `.github/codeql/actions/LICENSE-MIT.txt`.
 
 Its stock query metadata and body are unchanged except for importing the repository's approval model; the complete stock rule inventory remains mandatory.
@@ -60,7 +60,7 @@ The producer's scoped dependency override resolves KaTeX 0.19.1, which uses Comm
 Their installed `LICENSE` files retain the original MIT terms and copyright notices: Khan Academy and other contributors (KaTeX), and TJ Holowaychuk (Commander).
 Those terms permit use and redistribution subject to retaining the notices.
 Consumers resolve ESLint Markdown and its dependencies through their npm lockfiles.
-[KaTeX dependency advisory](docs/katex-advisory.md)
+[KaTeX dependency advisory](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/katex-advisory.md)
 
 The producer lockfile resolves `picomatch` to `@ryotsu/picomatch@4.0.7` from npm.
 This MIT-licensed fork retains the upstream license and patches CVE-2026-112366.

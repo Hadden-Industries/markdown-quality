@@ -146,8 +146,10 @@ export function stageCore(root, core) {
   delete publishable.packageManager;
   delete publishable.devEngines;
   delete publishable.overrides;
-  if (contract.kind === "core-only")
+  if (contract.kind === "core-only") {
+    delete publishable.devDependencies;
     publishable.files = [...metadata.files, "assets/source-identity.json"];
+  }
   if (contract.kind === "native")
     publishable.optionalDependencies = Object.fromEntries(
       Object.values(manifest.platforms).map((spec) => [

@@ -154,6 +154,7 @@ They bind each record to the producing workflow, source, run, attempt and job be
 
 Performance artifacts retain all top-level JSON observations and text driver logs under their existing names and layout.
 The upload omits the copied corpus directories; the release collector never consumed those trees.
+For a matching implementation, the producer can select a retained comparison and the owner records the [reuse decision](release-operations.md#reuse-performance-evidence).
 
 Original receipts still contain the complete corpus manifests and identity checks needed to verify reconstruction.
 Package archives, native original license evidence, distribution and recipient SBOMs, security records, package proof/reuse transfers, and staging/recovery journals keep their existing file contracts and retention periods.

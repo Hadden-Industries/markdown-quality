@@ -1,5 +1,7 @@
 # Paired Snapper release qualification
 
+An owner may [reuse a retained comparison](release-operations.md#reuse-performance-evidence) when the shipped implementation and entry points match.
+
 Run [the paired qualifier](../scripts/qualify-performance-pairs.py) on Windows x64 and hardware-backed Ubuntu 26.04 AMD64 after the runtime and packaging slices are signed.
 Both lanes use Node 26.14.0, the clean native control at commit 47e65d53dfd373ee5b087130ee2219e2c6797f35 and the same exact clean core-only candidate.
 Keep both consumers' npm locks and install from the admitted archives with lifecycle scripts disabled.

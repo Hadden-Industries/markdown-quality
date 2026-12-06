@@ -21,7 +21,8 @@ The [previous guide at its integration baseline](https://github.com/Hadden-Indus
 ## Core-only staging and restore
 
 1. Qualify the exact candidate and retain the release manifest, core archive, producer evidence and original recipient locks.
-   Keep both platform observations and the exact `--admit-release` performance output with its SHA-256.
+   Keep both platform observations and the exact `--admit-release` output with its SHA-256 when measuring performance afresh.
+   An owner decision can [reuse a retained comparison](#reuse-performance-evidence) for a matching implementation.
    Rehearse restoring the original `3.0.4` archives on both platforms and retain each fresh and offline install with its check and format results.
 2. With the protected controller deployed, submit the schema-3 owner review to `publish.yml` on `main` with the exact `candidate-run`, `manifest-sha256`, `review-json` and `review-sha256`.
    The signed release tag, completed qualification, unused core version and owner stage inventory must agree before one core request can be issued.
@@ -75,7 +76,7 @@ Dispatch `release-qualification.yml` on `main` with the exact committed version.
 The workflow requires a three-part numeric version with a positive major and accepts no prerelease suffix.
 The workflow first looks for complete successful CI qualification of the same ordinary merged PR.
 It authenticates the original run and producing attempts, complete tree and ordered parents, current runtime matrix and retained artifact digests.
-Eligible qualification supplies the original core archive, source/product/architecture/JSON checks and WASM verification, both installed layouts and both pinned OwlAPI/WebVOWL performance corpora without repeating them.
+Eligible qualification supplies the original core archive, source/product/architecture/JSON checks and WASM verification, both installed layouts and the required performance evidence.
 CI also retains recipient locks, candidate reports and distribution inventories for that tuple.
 The release gate refreshes current vulnerability observations and audits the retained locks without reinstalling dependencies.
 Original Actions/JavaScript/Python CodeQL analyses retain their build commit, PR ref, workflow and execution identities.
@@ -137,8 +138,27 @@ Dispatch those exact checked bytes; do not add a preflight record afterward with
 Acceptance binds that review, source/controller/candidate/channel/guards and completed publicQualificationRun/Attempt.
 Its trials may record OwlAPI, WebVOWL or restoration as accepted with the exact tuple/evidence, or skipped with a reason.
 Downstream adoption and timed rehearsal are optional.
-Both performance corpora remain mandatory release evidence.
+Fresh performance qualification retains both pinned corpora.
 The retained 3.0.1 waiver and earlier schema-1 acceptances remain historical records.
+
+### Reuse performance evidence
+
+The producer checks the exact shipped implementation and public package entry points against retained benchmark records.
+When they match, the qualification workflow omits fresh timing runs on the OwlAPI and WebVOWL corpora.
+The owner review must explicitly accept reuse for the current archive, including any dependency changes.
+The retained record identifies the original archive, consumer lock and measured platform.
+Add independently verified comparisons to the [retained comparison registry](../scripts/retained-performance-comparisons.json) with their original file hashes, package contract and evidence digests.
+
+Generate the archive-bound waiver using the qualified archive and the owner's actual rationale.
+
+```sh
+node scripts/performance-reuse.js /approved/evidence/release \
+  "Accept the earlier comparison and the reviewed dependency changes." > performance-admission.json
+```
+
+Bind those exact bytes and their SHA-256 in `readiness.performanceAdmission` and `readiness.performanceAdmissionSha256`.
+The waiver records the earlier comparison without giving it a measured pass for the new archive.
+If the packaged implementation or entry points differ, supply a fresh paired qualification.
 
 ### Reserve each release writer before dispatch
 
