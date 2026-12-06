@@ -5,7 +5,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { acquireCandidateArchive } from "../scripts/download-release-archive.js";
 import { releaseQualificationJobNames } from "../scripts/release-qualification.js";
-import { nodeSupport } from "../scripts/node-matrix.js";
+import {
+  nodeSupport,
+  resolveQualificationMatrix,
+} from "../scripts/node-matrix.js";
 import { windowsRunner } from "../scripts/runner-policy.js";
 import { fixtureJobLabels, nodeMatrixFixture } from "./node-matrix-fixture.js";
 import {
@@ -275,9 +278,8 @@ test("an older successful producer cannot replace missing, failed, ambiguous or 
 
 test("the archival acquisition opens all 26 artifacts of a fresh 2×4 matrix within one production budget", async (t) => {
   const owns = { id: 77, full_name: "Hadden-Industries/markdown-quality" };
-  const platforms = ["ubuntu-26.04", "windows-2025-vs2026"];
-  const runtimes = ["22.13.0", "22.23.4", "24.22.2", "26.14.0"];
-  const reference = runtimes.at(-1);
+  const { os: platforms, node: runtimes } = resolveQualificationMatrix();
+  const { reference } = nodeSupport;
   const registryWorkflow = ".github/workflows/release-registry.yml";
   const qualificationWorkflow = ".github/workflows/release-qualification.yml";
   const lanes = platforms.flatMap((os) => runtimes.map((node) => [os, node]));

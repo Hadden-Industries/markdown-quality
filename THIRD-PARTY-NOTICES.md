@@ -14,8 +14,8 @@ Your project's npm lockfile records the versions used by your installation.
 
 | Direct runtime dependency       | Version | Declared license                  |
 | ------------------------------- | ------- | --------------------------------- |
-| Prettier                        | 3.10.1  | MIT                               |
-| ESLint                          | 10.15.0 | MIT                               |
+| Prettier                        | 3.10.2  | MIT                               |
+| ESLint                          | 10.16.0 | MIT                               |
 | ESLint Markdown                 | 9.0.0   | MIT                               |
 | Ajv                             | 8.20.0  | MIT                               |
 | mdast-util-from-markdown        | 2.1.0   | MIT                               |
@@ -37,12 +37,12 @@ github-slugger was already installed through ESLint Markdown and is now imported
 The development-only conformance fixtures in `test/fixtures/unicode/` are the unchanged Unicode `NormalizationTest.txt` files for Unicode 16.0.0 and 17.0.0, stored gzip-compressed with their original SHA-256 identities.
 
 They are © Unicode, Inc. under the Unicode License V3, retained in `test/fixtures/unicode/LICENSE-Unicode-3.0.txt`, and are not shipped in consumer archives.
-Development analysis uses dependency-cruiser 18.8.0 under MIT, copyright 2016-2026 Sander Verweij.
+Development analysis uses dependency-cruiser 18.9.0 under MIT, copyright 2016-2026 Sander Verweij.
 Its installed `LICENSE` retains the original permission and copyright notice; no analyzer source is vendored or modified.
 
 The exact developer dependency graph and its integrity identities are frozen in the lockfile, and installed transitive components retain their own upstream notices.
 The compatible developer refresh also adopts `graceful-fs` 4.2.12 under its upstream BlueOak-1.0.0 terms instead of the earlier ISC declaration; its complete `LICENSE.md` is retained in the installed archive.
-The development-only transitive dependency `bare-buffer` 3.7.3 declares Apache-2.0 and is excluded from the consumer shipment.
+The development-only transitive dependency `bare-buffer` 3.7.4 declares Apache-2.0 and is excluded from the consumer shipment.
 Acorn 8.19.0 is explicitly declared for the conservative syntax guard; its installed MIT notice credits the contributors listed in its AUTHORS file.
 
 micromark 4.0.3 and micromark-extension-math 3.1.0 are explicitly declared for security regression tests; their installed MIT notices credit Titus Wormer.

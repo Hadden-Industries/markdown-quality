@@ -108,7 +108,7 @@ At source checkpoint `62117bb6`, the Windows producer packed the core into 822,6
 Those measurements cover the Markdown Quality archive and exclude its separately installed JavaScript dependencies.
 Read the exact archive SHA-256, SHA-512 integrity and member inventory from the release manifest for the candidate you install.
 
-The reference runtime is Node 26.14.0, with compatibility runs at 22.13.0, 22.23.4 and 24.22.2.
+See the [runtime policy](../assets/node-support.json) for the reference Node release, the compatibility floor and the exact LTS test pins.
 Promotion requires paired Windows x64 and hardware-backed Ubuntu 26.04 results for both dirty-file SDK workloads, plus the cold, clean, large-file and corpus gates.
 [Release approval and promotion](support-and-release.md#release-approval-and-promotion)
 

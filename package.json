@@ -111,7 +111,7 @@
   "dependencies": {
     "@eslint/markdown": "^9.0.0",
     "ajv": "^8.20.0",
-    "eslint": "^10.15.0",
+    "eslint": "^10.16.0",
     "github-slugger": "^2.0.0",
     "mdast-util-from-markdown": "^2.1.0",
     "mdast-util-frontmatter": "^2.0.1",
@@ -120,15 +120,15 @@
     "micromark-extension-gfm": "^3.0.0",
     "parse5": "^8.1.1",
     "picomatch": "npm:@ryotsu/picomatch@^4.0.7",
-    "prettier": "^3.10.1"
+    "prettier": "^3.10.2"
   },
   "overrides": {
     "dependency-cruiser": {
       "picomatch": "$picomatch"
     },
     "fast-xml-parser": ">=5.12.1",
-    "glob": "14.0.6",
-    "minimatch": "11.0.9",
+    "glob": "14.0.7",
+    "minimatch": "11.0.10",
     "micromark-extension-math": {
       "katex": "0.19.1"
     }
