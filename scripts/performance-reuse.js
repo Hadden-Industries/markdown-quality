@@ -230,11 +230,13 @@ if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
+  const corpusReuseOption = "--accept-corpus-reuse";
   const [directory, rationale, option, ...extra] = process.argv.slice(2);
   assert.ok(
     directory &&
       extra.length === 0 &&
-      (option === undefined || option === "--accept-corpus-reuse"),
+      rationale !== corpusReuseOption &&
+      (option === undefined || option === corpusReuseOption),
     "Use performance-reuse.js ARCHIVES [RATIONALE [--accept-corpus-reuse]]",
   );
   const manifestBytes = releaseBytes(
@@ -251,7 +253,7 @@ if (
   const { comparison, bytes } = retainedArchivePerformance(directory, core);
   if (process.env.GITHUB_OUTPUT)
     appendFileSync(process.env.GITHUB_OUTPUT, `reuse=${Boolean(comparison)}\n`);
-  if (option === "--accept-corpus-reuse") {
+  if (option === corpusReuseOption) {
     const waiver = retainedCorpusWaiver(release, manifestSha256, rationale);
     verifyCorpusReportFiles(directory, waiver.ci);
     console.log(JSON.stringify(waiver));

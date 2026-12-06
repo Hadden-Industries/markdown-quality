@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { decodePairedReleaseFixture } from "./paired-release-fixture.js";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   corePackage,
   nativeReleasePackages,
@@ -401,6 +403,20 @@ test("an owner can reuse a retained comparison with CI evidence for the approved
       }),
     /Corpus performance waiver differs from the approved evidence/u,
   );
+});
+
+test("the corpus performance waiver switch requires a separate owner rationale", () => {
+  const command = fileURLToPath(
+    new URL("../scripts/performance-reuse.js", import.meta.url),
+  );
+  const result = spawnSync(
+    process.execPath,
+    [command, "dist/json-qualification-v4", "--accept-corpus-reuse"],
+    { encoding: "utf8" },
+  );
+  assert.equal(result.stdout, "");
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Use performance-reuse\.js ARCHIVES/u);
 });
 
 test("the public-staging review requires the exact core and both platform gates", () => {
