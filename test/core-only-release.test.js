@@ -13,6 +13,7 @@ import {
 } from "../scripts/release-identity.js";
 import { verifyReleaseAcceptance } from "../scripts/release-acceptance.js";
 import { admitOwnerDispatch } from "../scripts/release-decision-transport.js";
+import { verifyStageTagGuard } from "../scripts/release-stage-guards.js";
 import { readReleaseOperation } from "../scripts/release-operation.js";
 import { executeFamilyLabels } from "../scripts/family-labels.js";
 import { stagingStepNames } from "../scripts/publication-steps.js";
@@ -155,26 +156,15 @@ test("the owner can waive a new restore rehearsal for the pinned rollback target
   );
 });
 
-test("restore waiver freshness is relative to the signed review time", () => {
-  const observedAt = (time) =>
-    restoreWaiverReview({
-      changeReadback: (readback) => (readback.observedAt = time),
-    });
-  verifyCoreReview(observedAt("2026-12-02T23:00:00.000Z"));
-  assert.throws(
-    () => verifyCoreReview(observedAt("2026-12-02T22:59:59.999Z")),
-    /within one hour of owner review/u,
-  );
-});
-
 test("the restore waiver assignment agrees with the approved core default", () => {
   const record = restoreWaiverReview();
   record.guards.defaults[corePackage] = "3.0.3";
   assert.throws(() => verifyCoreReview(record), /approved core default/u);
 });
 
-test("protected admission requires the restore readback after the exact qualification job", () => {
+test("protected admission allows a delayed review of a readback after qualification", () => {
   const record = restoreWaiverReview();
+  record.acceptedAt = "2026-12-05T00:00:00Z";
   const reviewJson = JSON.stringify(record);
   const candidate = {
     id: Number(record.candidate.run),
@@ -207,9 +197,15 @@ test("protected admission requires the restore readback after the exact qualific
       },
     );
 
-  assert.equal(
-    admit([qualified]).decision.readiness.restore.kind,
-    "retained-restore-waiver",
+  const { decision } = admit([qualified]);
+  assert.equal(decision.readiness.restore.kind, "retained-restore-waiver");
+  assert.throws(
+    () =>
+      verifyStageTagGuard(decision, corePackage, decision.channel, {
+        selected: null,
+        latest: "3.0.3",
+      }),
+    /Unexpected npm default/u,
   );
   assert.throws(
     () => admit([{ ...qualified, completed_at: "2026-12-03T00:00:00Z" }]),

@@ -12,7 +12,6 @@ import {
 } from "./release-identity.js";
 
 export const retainedRestoreWaiverKind = "retained-restore-waiver";
-const maximumReadbackAgeMs = 60 * 60 * 1000;
 const retained = JSON.parse(
   readFileSync(
     new URL("./retained-restore-evidence.json", import.meta.url),
@@ -83,15 +82,10 @@ function verifyRetainedRestoreWaiver(restore, artifact, acceptedAt) {
   assert.equal(readback.restoreSource, retained.legacyQualification.source);
   assert.equal(readback.restoreVersion, rollbackRelease.version);
   assert.deepEqual(readback.assignments, assignments);
-  const observedAt = Date.parse(readback.observedAt);
-  const reviewedAt = Date.parse(acceptedAt);
   assert.ok(
-    typeof readback.observedAt === "string" && observedAt <= reviewedAt,
+    typeof readback.observedAt === "string" &&
+      Date.parse(readback.observedAt) <= Date.parse(acceptedAt),
     "Restore assignment readback must precede owner review",
-  );
-  assert.ok(
-    reviewedAt - observedAt <= maximumReadbackAgeMs,
-    "Capture the restore assignment readback within one hour of owner review",
   );
   return readback;
 }
