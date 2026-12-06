@@ -82,7 +82,7 @@ Record the current archive's `candidate` identity, `restoreSource`, `restoreVers
 Capture it after the candidate qualification job completes and before owner review.
 The observed npm `latest` for core must match the review's `guards.defaults` entry for core.
 The staging workflow checks the live npm tag against that approved default before requesting a stage.
-Public qualification and archival use the same reviewed GitHub Actions run and attempt.
+Staging, public qualification and archival use the same reviewed GitHub Actions run and attempt.
 Generate `readiness.restore` using the readback and the owner's actual rationale.
 
 ```sh

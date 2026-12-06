@@ -545,6 +545,23 @@ test("native upload admission has check read access at every caller boundary", (
   assert.equal(reusable.permissions.checks, "read");
 });
 
+test("both publication jobs download the same resolved candidate attempt", () => {
+  const { admit, stage } = workflow("publish").jobs;
+  const acquire = (job) =>
+    job.steps.find(({ run }) =>
+      run?.startsWith("node scripts/download-release-archive.js "),
+    );
+  const candidateAttempt = "${{ steps.candidate.outputs.candidate-attempt }}";
+  assert.equal(admit.outputs["candidate-attempt"], candidateAttempt);
+  assert.equal(acquire(admit).env.CANDIDATE_ATTEMPT, candidateAttempt);
+  assert.equal(
+    acquire(stage).env.CANDIDATE_ATTEMPT,
+    "${{ needs.admit.outputs.candidate-attempt }}",
+  );
+  for (const job of [admit, stage])
+    assert.match(acquire(job).run, /"\$CANDIDATE_ATTEMPT"$/u);
+});
+
 test("current qualification graphs have artifact-read access and exclude historical native builds", () => {
   const release = workflow("release-qualification");
   for (const name of ["security", "distribution"])

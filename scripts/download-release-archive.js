@@ -105,13 +105,16 @@ export async function acquireCandidateArchive(
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  assert.ok(
+    [4, 5].includes(process.argv.length),
+    "Usage: download-release-archive.js RUN ARCHIVES [ATTEMPT]",
+  );
+  const [run, destination, attempt] = process.argv.slice(2);
   const read = createRepositoryReader({
     repository,
     token: process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN,
   });
-  await acquireCandidateArchive(
-    Number(process.argv[2]),
-    resolve(process.argv[3]),
-    read,
-  );
+  await acquireCandidateArchive(Number(run), resolve(destination), read, {
+    attempt: attempt === undefined ? undefined : Number(attempt),
+  });
 }
