@@ -4,7 +4,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { corePackage } from "./release-identity.js";
 import { hash } from "./release-bytes.js";
-import { verifyRetainedPerformanceWaiver } from "./performance-reuse.js";
+import {
+  retainedCorpusWaiverKind,
+  verifyRetainedCorpusWaiver,
+  verifyRetainedPerformanceWaiver,
+} from "./performance-reuse.js";
 import { verifyRestoreReadiness } from "./restore-reuse.js";
 
 const {
@@ -139,6 +143,10 @@ function verifyPerformanceAdmission(readiness, release, manifestSha256, core) {
   );
   if (admitted.kind === "retained-comparison-waiver") {
     verifyRetainedPerformanceWaiver(admitted, core);
+    return;
+  }
+  if (admitted.kind === retainedCorpusWaiverKind) {
+    verifyRetainedCorpusWaiver(admitted, release, manifestSha256);
     return;
   }
   assert.deepEqual(Object.keys(admitted).sort(), [
