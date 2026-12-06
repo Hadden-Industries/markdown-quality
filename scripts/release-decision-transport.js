@@ -31,14 +31,19 @@ export function verifyDispatchPayload(payload) {
   return { inputBytes: bytes };
 }
 
+/** GitHub reruns use the original actor's privileges, so authenticate both actors. */
 export function requireReleaseOwner(env) {
   assert.equal(
     env.GITHUB_ACTOR?.toLowerCase(),
     "maksymshostak",
     "Only the authenticated owner may dispatch release decisions",
   );
+  const attempt = env.GITHUB_RUN_ATTEMPT ?? "1";
+  const triggeringActor =
+    env.GITHUB_TRIGGERING_ACTOR ??
+    (attempt === "1" ? env.GITHUB_ACTOR : undefined);
   assert.equal(
-    (env.GITHUB_TRIGGERING_ACTOR ?? env.GITHUB_ACTOR)?.toLowerCase(),
+    triggeringActor?.toLowerCase(),
     "maksymshostak",
     "Only the owner may rerun a release decision",
   );

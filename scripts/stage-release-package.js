@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Stage one frozen archive; the registry's owner approval remains a separate action. */
-import { producerNpmCommand } from "./commands.js";
+import { native, producerNpmCommand } from "./commands.js";
 import assert from "node:assert/strict";
 import {
   appendFileSync,
@@ -12,7 +12,10 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { releaseBytes, verifyArchiveBytes } from "./release-bytes.js";
 import { publicationContext } from "./publication-context.js";
-import { preparePublicationEnvironment } from "./prepare-publication-environment.js";
+import {
+  preparePublicationEnvironment,
+  verifyCurrentPublicationRef,
+} from "./prepare-publication-environment.js";
 import { createHash } from "node:crypto";
 import {
   releaseContract,
@@ -225,6 +228,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       // freshness proof instead of reparsing the full retained history snapshot.
       latestStageWriteAt: admission.latestStageWriteAt,
     });
+    // The branch can advance while registry checks and writer admission run.
+    verifyCurrentPublicationRef(
+      JSON.parse(
+        native("gh", ["api", `repos/${context.repository}/git/ref/heads/main`]),
+      ),
+      context,
+    );
     const result = stageReleaseArchive({
       archive,
       path: resolve(directory, archive.filename),

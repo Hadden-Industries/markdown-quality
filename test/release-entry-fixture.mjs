@@ -4,7 +4,11 @@ import { readFileSync, writeFileSync, mkdirSync, copyFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { releaseFixture, stageInventory } from "./release-fixture.js";
+import {
+  coreReviewFixture,
+  releaseFixture,
+  stageInventory,
+} from "./release-fixture.js";
 import { hash } from "../scripts/release-bytes.js";
 import { native, npmCliPath } from "../scripts/commands.js";
 import { planPublicationOrigins } from "../scripts/publication-origins.js";
@@ -17,7 +21,7 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const hook = new URL("./release-provider-fixture-hook.mjs", import.meta.url)
   .href;
 
-export function entryWorld(t, phase, exactSource) {
+export function entryWorld(t, phase, exactSource, { coreStage = false } = {}) {
   const f = releaseFixture(t, true, "latest");
   const temporary = dirname(f.input),
     key = join(temporary, "fixture-key");
@@ -62,11 +66,25 @@ export function entryWorld(t, phase, exactSource) {
       { cwd: root },
     ),
   ).version;
-  const manifestBytes = readFileSync(
-    join(exactSource ?? f.input, "release-manifest.json"),
-  );
-  const manifest = JSON.parse(manifestBytes);
-  const review = JSON.parse(readFileSync(join(f.input, "release-review.json")));
+  const manifestPath = join(exactSource ?? f.input, "release-manifest.json");
+  const originalManifest = readFileSync(manifestPath);
+  const manifest = JSON.parse(originalManifest);
+  if (coreStage) {
+    manifest.version = "4.0.0";
+    manifest.schemaVersion = 2;
+    const core = manifest.archives.find(({ name }) => name === "core");
+    const original = join(f.input, core.filename);
+    core.version = manifest.version;
+    core.filename = `hadden-industries-markdown-quality-${manifest.version}.tgz`;
+    copyFileSync(original, join(f.input, core.filename));
+    manifest.archives = [core];
+  }
+  const manifestBytes = coreStage
+    ? Buffer.from(JSON.stringify(manifest))
+    : originalManifest;
+  const review = coreStage
+    ? coreReviewFixture(manifest, hash(manifestBytes), { channel: "latest" })
+    : JSON.parse(readFileSync(join(f.input, "release-review.json")));
   Object.assign(review, {
     version: manifest.version,
     source: manifest.source.head,
@@ -89,6 +107,15 @@ export function entryWorld(t, phase, exactSource) {
     candidate: { run: exactSource ? "43917797156" : "10", attempt: "1" },
     stageInventory: stageInventory(),
   });
+  if (coreStage) {
+    const [{ package: name }] = manifest.archives;
+    review.guards.selectedLabels[name] = "1.0.1";
+    review.guards.defaults[name] = "1.0.1";
+    review.guards.githubLatest = 15;
+    review.stageInventory.packages = {
+      [name]: review.stageInventory.packages[name],
+    };
+  }
   const reviewBytes = Buffer.from(JSON.stringify(review));
   const reviewSha = hash(reviewBytes);
   const state = {
@@ -99,7 +126,12 @@ export function entryWorld(t, phase, exactSource) {
     archives: manifest.archives,
     archiveDirectory: exactSource ?? f.input,
     priorLatest: 15,
-    routes: {},
+    routes: {
+      "git/ref/heads/main": {
+        ref: "refs/heads/main",
+        object: { sha: controller },
+      },
+    },
     calls: [],
     requests: [],
     assets: [],
@@ -146,6 +178,7 @@ export function entryWorld(t, phase, exactSource) {
   env.RUNNER_TEMP = job;
   env.GITHUB_ENV = join(job, "env");
   env.GITHUB_OUTPUT = join(job, "output");
+  env.GITHUB_STEP_SUMMARY = join(job, "summary");
   const run = (id, name, index) => ({
     id,
     run_number: index,
@@ -199,6 +232,7 @@ export function entryWorld(t, phase, exactSource) {
       manifestSha: env.MANIFEST_SHA,
       candidateRun: env.CANDIDATE_RUN,
       context: {
+        ...(coreStage && { phase: "core-only" }),
         head: controller,
         publicationRun: String(runId),
         publicationAttempt: "1",
@@ -238,10 +272,6 @@ export function entryWorld(t, phase, exactSource) {
     state.routes[`git/ref/tags/${tag}`] = reference;
     state.routes[`git/tags/${tagSha}`] = annotation;
     state.routes["immutable-releases"] = { enabled: true };
-    state.routes["git/ref/heads/main"] = {
-      ref: "refs/heads/main",
-      object: { sha: controller },
-    };
     for (const provider of [f.candidate, f.publication]) {
       state.routes[`actions/runs/${provider.data.run.id}/attempts/1`] =
         provider.data.run;

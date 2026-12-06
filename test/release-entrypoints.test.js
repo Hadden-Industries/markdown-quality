@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFileSync, writeFileSync, mkdirSync, cpSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { entryWorld } from "./release-entry-fixture.mjs";
 import { budgets } from "../scripts/qualification-budgets.js";
@@ -24,6 +24,51 @@ test("cold current staging refuses a historical native candidate before contacti
   );
   assert.deepEqual(f.state().requests, []);
 });
+
+for (const advanced of [false, true])
+  test(`cold core staging ${advanced ? "refuses when main advances during registry checks" : "stages after validating current main"}`, (t) => {
+    const f = entryWorld(t, "stage", undefined, { coreStage: true });
+    const stagingJournal = join(f.job, "staging-journal");
+    const main = "git/ref/heads/main";
+    assert.equal(f.state().routes[main].object.sha, f.env.GITHUB_SHA);
+    if (advanced)
+      f.change((state) => {
+        state.advanceMainAtRegistryRead = "f".repeat(40);
+      });
+    const result = f.entry("stage-release-package.js", [
+      "core",
+      f.bundle,
+      stagingJournal,
+    ]);
+    if (advanced) {
+      assert.notEqual(result.status, 0, result.stderr);
+      assert.match(result.stderr, /Default branch advanced after admission/u);
+      assert.deepEqual(f.state().requests, []);
+      assert.equal(existsSync(stagingJournal), false);
+    } else {
+      passed(result);
+      assert.deepEqual(
+        f.state().requests.map(({ operation }) => operation),
+        ["stage"],
+      );
+    }
+    const { calls } = f.state();
+    const refRead = calls.findIndex(({ args }) =>
+      args[1]?.endsWith(`/${main}`),
+    );
+    const registryRead = calls.findIndex(({ args }) => args[3] === "dist-tags");
+    const githubRead = calls.findIndex(({ args }) =>
+      args[1]?.endsWith("/releases/latest"),
+    );
+    assert.ok(
+      registryRead >= 0 && githubRead > registryRead && refRead > githubRead,
+    );
+    if (!advanced) {
+      const stage = calls.findIndex(({ args }) => args[1] === "stage");
+      assert.equal(stage, refRead + 1);
+    }
+  });
+
 test("cold current archival keeps historical releases read-only", (t) => {
   const f = entryWorld(t, "archive");
   const qualification = join(f.job, "qualification.json");

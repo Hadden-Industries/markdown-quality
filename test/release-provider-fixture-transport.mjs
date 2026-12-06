@@ -33,7 +33,9 @@ export function spawnSync(executable, args, options = {}) {
   const name = basename(executable).replace(/\.exe$/u, "");
   if (
     name === "git" &&
-    ["archive", "show", "rev-list", "diff"].includes(args[0])
+    ["archive", "show", "rev-list", "diff"].includes(
+      args[0] === "--no-replace-objects" ? args[1] : args[0],
+    )
   )
     return realSpawnSync(executable, args, {
       ...options,
@@ -69,6 +71,11 @@ export function spawnSync(executable, args, options = {}) {
           `${item.package}@${state.version}` === command[1],
       );
       if (!subject) throw Error("Unexpected fixture npm subject");
+      if (state.advanceMainAtRegistryRead) {
+        state.routes["git/ref/heads/main"].object.sha =
+          state.advanceMainAtRegistryRead;
+        save(state);
+      }
       return ok(
         command[2] === "dist.integrity"
           ? JSON.stringify(subject.integrity)

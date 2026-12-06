@@ -31,7 +31,10 @@ import {
   readSignedHistoryRefs,
 } from "./release-history.js";
 import { retainedFileBytes } from "./release-retained-artifacts.js";
-import { archivePreflight } from "./release-decision-transport.js";
+import {
+  archivePreflight,
+  requireReleaseOwner,
+} from "./release-decision-transport.js";
 import { verifyNoPendingStages } from "./release-stage-guards.js";
 import { verifyArchiveBytes } from "./release-bytes.js";
 import {
@@ -198,6 +201,8 @@ export async function deliverRelease({
     const write =
       args[0] === "release" && ["create", "upload", "edit"].includes(args[1]);
     if (write) {
+      // Retained preparation can carry the decision without a refreshed preflight.
+      if (wasm) requireReleaseOwner(env);
       if (env.GITHUB_SHA)
         assert.equal(
           api("git/ref/heads/main").object.sha,

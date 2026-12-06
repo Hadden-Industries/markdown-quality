@@ -1138,6 +1138,7 @@ test(
       directory: f.directory,
       cwd,
       evidenceDirectory: journal,
+      env: { GITHUB_ACTOR: "maksymshostak", GITHUB_RUN_ATTEMPT: "1" },
       gh: adapter.gh,
       verifyTag: verifyTagMetadata,
       registry: (value) =>
@@ -1189,6 +1190,29 @@ test(
         .map((args) => args.includes("--latest")),
       [false, true],
     );
+
+    const readback = coreArchiveProvider(f, { existing: adapter.release });
+    const completed = await deliverRelease({
+      ...f,
+      cwd,
+      evidenceDirectory: join(f.scratch, "read-only-archive"),
+      env: {
+        GITHUB_ACTOR: "maksymshostak",
+        GITHUB_TRIGGERING_ACTOR: "another-collaborator",
+        GITHUB_RUN_ATTEMPT: "2",
+      },
+      gh: readback.gh,
+      verifyTag: verifyTagMetadata,
+      registry: async () => {},
+    });
+    assert.equal(completed.releaseId, result.releaseId);
+    assert.ok(
+      !readback.calls.some(
+        ([command, action]) =>
+          command === "release" &&
+          ["create", "upload", "edit"].includes(action),
+      ),
+    );
   },
 );
 
@@ -1205,6 +1229,8 @@ test(
     const env = {
       GITHUB_WORKFLOW_REF: `${repository}/${workflow}@refs/heads/main`,
       GITHUB_SHA: oldController,
+      GITHUB_ACTOR: "maksymshostak",
+      GITHUB_TRIGGERING_ACTOR: "maksymshostak",
       GITHUB_RUN_ID: "13",
       GITHUB_RUN_ATTEMPT: "1",
     };
@@ -1294,7 +1320,8 @@ test(
       writers: [writer],
     };
     const version = "4.1.0";
-    const resumed = async (label, existing, selected, pattern) => {
+    const resumed = async (label, existing, selected, pattern, actors = {}) => {
+      const evidenceDirectory = join(f.scratch, label);
       const observed = coreArchiveProvider(f, {
         mainHead: controller,
         existing,
@@ -1303,13 +1330,15 @@ test(
         ...common,
         env: {
           ...env,
+          ...actors,
           GITHUB_SHA: controller,
           GITHUB_RUN_ID: "14",
+          GITHUB_RUN_ATTEMPT: "2",
           HISTORY_CHECKPOINT: selected.length
             ? JSON.stringify([historyRef])
             : "[]",
         },
-        evidenceDirectory: join(f.scratch, label),
+        evidenceDirectory,
         gh: observed.gh,
         readCheckpoints(refs) {
           assert.deepEqual(refs, selected.length ? [historyRef] : []);
@@ -1332,6 +1361,14 @@ test(
       if (pattern) {
         await assert.rejects(result, pattern);
         assert.deepEqual(writes(), []);
+        const states = readFileSync(
+          join(evidenceDirectory, "effects.jsonl"),
+          "utf8",
+        )
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line).state);
+        assert.ok(!states.includes("intent"));
       } else {
         assert.equal((await result).releaseId, initial.release.id);
         assert.ok(!writes().some((args) => args[1] === "create"));
@@ -1434,6 +1471,30 @@ test(
       ],
       /Select one exact original archive attempt/u,
     );
+    for (const [label, actors, diagnostic] of [
+      [
+        "different-dispatcher",
+        { GITHUB_ACTOR: "another-collaborator" },
+        /Only the authenticated owner may dispatch release decisions/u,
+      ],
+      [
+        "different-triggering-actor",
+        { GITHUB_TRIGGERING_ACTOR: "another-collaborator" },
+        /Only the owner may rerun a release decision/u,
+      ],
+      [
+        "missing-triggering-actor",
+        { GITHUB_TRIGGERING_ACTOR: undefined },
+        /Only the owner may rerun a release decision/u,
+      ],
+    ])
+      await resumed(
+        label,
+        structuredClone(originalDraft),
+        [startupOnly, checkpoint],
+        diagnostic,
+        actors,
+      );
     await resumed("continued", structuredClone(originalDraft), [
       startupOnly,
       checkpoint,
