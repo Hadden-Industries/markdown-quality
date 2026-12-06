@@ -174,10 +174,9 @@ function verifyPerformanceAdmission(readiness, release, manifestSha256, core) {
 
 /** Verify the exact archive, its performance decision and the native restore evidence. */
 export function verifyWasmReleaseReadiness(
-  readiness,
+  { readiness, acceptedAt, guards },
   release,
   manifestSha256,
-  acceptedAt,
 ) {
   const [core] = release.archives;
   assert.equal(core?.package, corePackage);
@@ -189,5 +188,15 @@ export function verifyWasmReleaseReadiness(
     coreIntegrity: core.integrity,
   });
   verifyPerformanceAdmission(readiness, release, manifestSha256, core);
-  verifyRestoreReadiness(readiness.restore, readiness.artifact, acceptedAt);
+  const readback = verifyRestoreReadiness(
+    readiness.restore,
+    readiness.artifact,
+    acceptedAt,
+  );
+  if (readback)
+    assert.equal(
+      readback.assignments[corePackage],
+      guards.defaults[corePackage],
+      "Restore assignment readback differs from the approved core default",
+    );
 }

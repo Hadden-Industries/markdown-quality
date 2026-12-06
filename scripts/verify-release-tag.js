@@ -92,11 +92,13 @@ export function inspectReleaseTag(
   const candidate = JSON.parse(
     readFileSync(join(providerDirectory, "run.json")),
   );
+  const jobs = JSON.parse(readFileSync(join(providerDirectory, "jobs.json")));
   const { bytes } = admitOwnerDispatch(
     env,
     release,
     hash(manifestBytes),
     candidate,
+    { jobs },
   );
   writeFileSync(join(providerDirectory, "release-review.json"), bytes, {
     flag: "wx",

@@ -79,6 +79,8 @@ The owner may waive repeating the rehearsal for the pinned 3.0.4 rollback archiv
 
 Capture a fresh assignment readback as `legacy-restore-rehearsal.json` with `schemaVersion` 1 and `kind` `pre-stage-restore-readback`.
 Record the current archive's `candidate` identity, `restoreSource`, `restoreVersion`, `assignments` and `observedAt` as above.
+Capture it after the candidate qualification job completes and within the hour before owner review.
+The observed npm `latest` for core must match the review's `guards.defaults` entry for core.
 Generate `readiness.restore` using the readback and the owner's actual rationale.
 
 ```sh

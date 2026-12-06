@@ -12,6 +12,7 @@ import {
   rollbackRelease,
 } from "../scripts/release-identity.js";
 import { verifyReleaseAcceptance } from "../scripts/release-acceptance.js";
+import { admitOwnerDispatch } from "../scripts/release-decision-transport.js";
 import { readReleaseOperation } from "../scripts/release-operation.js";
 import { executeFamilyLabels } from "../scripts/family-labels.js";
 import { stagingStepNames } from "../scripts/publication-steps.js";
@@ -71,46 +72,52 @@ const release = {
 
 const review = () => coreReviewFixture(release, manifestSha256);
 
+function restoreWaiverReview({ changeReadback, changeRestore } = {}) {
+  const record = review();
+  const { artifact, restore } = record.readiness;
+  const readback = {
+    schemaVersion: 1,
+    kind: "pre-stage-restore-readback",
+    candidate: structuredClone(artifact),
+    observedAt: new Date(Date.parse(record.acceptedAt) - 1000).toISOString(),
+    restoreSource: retainedRestore.legacyQualification.source,
+    restoreVersion: rollbackRelease.version,
+    assignments: Object.fromEntries(
+      Object.keys(restore.originalIntegrities).map((name) => [
+        name,
+        rollbackRelease.version,
+      ]),
+    ),
+  };
+  changeReadback?.(readback);
+  const observedAssignments = JSON.stringify(readback);
+  record.readiness.restore = {
+    version: restore.version,
+    originalIntegrities: restore.originalIntegrities,
+    kind: "retained-restore-waiver",
+    evidence: structuredClone(retainedRestore),
+    rationale:
+      "Accept the earlier offline restore evidence for the pinned legacy subject.",
+    observedAssignments,
+    observedAssignmentsSha256: hash(observedAssignments),
+  };
+  changeRestore?.(record.readiness.restore);
+  return record;
+}
+
+function verifyCoreReview(record) {
+  const bytes = Buffer.from(JSON.stringify(record));
+  return verifyReleaseAcceptance(
+    bytes,
+    hash(bytes),
+    release,
+    manifestSha256,
+    "review",
+  );
+}
+
 test("the owner can waive a new restore rehearsal for the pinned rollback target", () => {
-  function admit({ changeReadback, changeRestore } = {}) {
-    const record = review();
-    const { artifact, restore } = record.readiness;
-    const readback = {
-      schemaVersion: 1,
-      kind: "pre-stage-restore-readback",
-      candidate: structuredClone(artifact),
-      observedAt: new Date(Date.parse(record.acceptedAt) - 1000).toISOString(),
-      restoreSource: retainedRestore.legacyQualification.source,
-      restoreVersion: rollbackRelease.version,
-      assignments: Object.fromEntries(
-        Object.keys(restore.originalIntegrities).map((name) => [
-          name,
-          rollbackRelease.version,
-        ]),
-      ),
-    };
-    changeReadback?.(readback);
-    const observedAssignments = JSON.stringify(readback);
-    record.readiness.restore = {
-      version: restore.version,
-      originalIntegrities: restore.originalIntegrities,
-      kind: "retained-restore-waiver",
-      evidence: structuredClone(retainedRestore),
-      rationale:
-        "Accept the earlier offline restore evidence for the pinned legacy subject.",
-      observedAssignments,
-      observedAssignmentsSha256: hash(observedAssignments),
-    };
-    changeRestore?.(record.readiness.restore);
-    const bytes = Buffer.from(JSON.stringify(record));
-    return verifyReleaseAcceptance(
-      bytes,
-      hash(bytes),
-      release,
-      manifestSha256,
-      "review",
-    );
-  }
+  const admit = (changes) => verifyCoreReview(restoreWaiverReview(changes));
   assert.equal(admit().readiness.restore.kind, "retained-restore-waiver");
   assert.throws(
     () =>
@@ -146,6 +153,70 @@ test("the owner can waive a new restore rehearsal for the pinned rollback target
   assert.throws(() =>
     admit({ changeRestore: (restore) => (restore.platforms = {}) }),
   );
+});
+
+test("restore waiver freshness is relative to the signed review time", () => {
+  const observedAt = (time) =>
+    restoreWaiverReview({
+      changeReadback: (readback) => (readback.observedAt = time),
+    });
+  verifyCoreReview(observedAt("2026-12-02T23:00:00.000Z"));
+  assert.throws(
+    () => verifyCoreReview(observedAt("2026-12-02T22:59:59.999Z")),
+    /within one hour of owner review/u,
+  );
+});
+
+test("the restore waiver assignment agrees with the approved core default", () => {
+  const record = restoreWaiverReview();
+  record.guards.defaults[corePackage] = "3.0.3";
+  assert.throws(() => verifyCoreReview(record), /approved core default/u);
+});
+
+test("protected admission requires the restore readback after the exact qualification job", () => {
+  const record = restoreWaiverReview();
+  const reviewJson = JSON.stringify(record);
+  const candidate = {
+    id: Number(record.candidate.run),
+    run_attempt: Number(record.candidate.attempt),
+    head_sha: source,
+  };
+  const qualified = {
+    name: "qualified",
+    status: "completed",
+    conclusion: "success",
+    head_sha: candidate.head_sha,
+    run_id: candidate.id,
+    run_attempt: candidate.run_attempt,
+    completed_at: "2026-12-02T23:59:58Z",
+  };
+  const admit = (jobs) =>
+    admitOwnerDispatch(
+      {
+        GITHUB_ACTOR: record.owner,
+        GITHUB_SHA: record.controller,
+        REVIEW_JSON: reviewJson,
+        REVIEW_SHA: hash(reviewJson),
+      },
+      release,
+      manifestSha256,
+      candidate,
+      {
+        jobs: { jobs },
+        command: () => Buffer.from("fixture controller delta"),
+      },
+    );
+
+  assert.equal(
+    admit([qualified]).decision.readiness.restore.kind,
+    "retained-restore-waiver",
+  );
+  assert.throws(
+    () => admit([{ ...qualified, completed_at: "2026-12-03T00:00:00Z" }]),
+    /after candidate qualification completes/u,
+  );
+  assert.throws(() => admit([{ ...qualified, run_attempt: 2 }]));
+  assert.throws(() => admit([]), /original completed qualification job/u);
 });
 
 test("an owner can reuse the retained comparison across versions with the same implementation", () => {

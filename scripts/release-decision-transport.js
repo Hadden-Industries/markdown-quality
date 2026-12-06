@@ -5,8 +5,12 @@ import assert from "node:assert/strict";
 import { hash } from "./release-bytes.js";
 import { native } from "./commands.js";
 import { verifyReleaseAcceptance } from "./release-acceptance.js";
-import { releaseCommit } from "./release-qualification.js";
+import {
+  releaseCommit,
+  verifyReleaseQualificationJob,
+} from "./release-qualification.js";
 import { releaseContract, releaseStageChannel } from "./release-coordinates.js";
+import { retainedRestoreWaiverKind } from "./restore-reuse.js";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -112,7 +116,7 @@ export function admitOwnerDispatch(
   release,
   manifestSha,
   candidate,
-  command = native,
+  { jobs, command = native } = {},
 ) {
   const bytes = ownerDispatchBytes(env);
   const decision = verifyReleaseAcceptance(
@@ -135,6 +139,22 @@ export function admitOwnerDispatch(
     String(decision.candidate.attempt),
     String(candidate.run_attempt),
   );
+  const restore = decision.readiness?.restore;
+  if (restore?.kind === retainedRestoreWaiverKind) {
+    const qualification = jobs?.jobs.filter(({ name }) => name === "qualified");
+    assert.equal(
+      qualification?.length,
+      1,
+      "Restore waiver requires the original completed qualification job",
+    );
+    const [job] = qualification;
+    verifyReleaseQualificationJob(candidate, job);
+    const { observedAt } = JSON.parse(restore.observedAssignments);
+    assert.ok(
+      Date.parse(job.completed_at) <= Date.parse(observedAt),
+      "Capture the restore assignment readback after candidate qualification completes",
+    );
+  }
   const delta = command(
     "git",
     [
