@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, existsSync, cpSync } from "node:fs";
+import { readFileSync, existsSync, cpSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { consumer } from "./helpers.js";
 import { npmCommand } from "../scripts/commands.js";
 import { checkWorkflows } from "../scripts/check-workflows.js";
+import {
+  readTrustedInstallInputs,
+  withTrustedQualificationInstall,
+} from "../scripts/shared-qualification-install.js";
+import { repositoryPython } from "../scripts/python-target.js";
 import {
   admitSharedQualification,
   qualificationRequest,
@@ -45,6 +51,199 @@ const approved = () => [
     environments: [{ id: 17, name: qualificationEnvironment }],
   },
 ];
+
+const name = "@hadden-industries/markdown-quality";
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+function checkerInputs(
+  t,
+  {
+    lockName = "package-lock.json",
+    shrinkwrap = false,
+    corePath = "core.tgz",
+  } = {},
+) {
+  const core = Buffer.from("frozen checker archive fixture");
+  const integrity = `sha512-${createHash("sha512").update(core).digest("base64")}`;
+  const lock = JSON.stringify({
+    lockfileVersion: 3,
+    packages: {
+      [`node_modules/${name}`]: {
+        version: "4.0.0",
+        resolved: `file:${corePath}`,
+        integrity,
+      },
+    },
+  });
+  const trusted = consumer(t, {
+    [`graph/${lockName}`]: lock,
+    "graph/core.tgz": core,
+    ...(corePath !== "core.tgz" && { [`graph/${corePath}`]: core }),
+    ...(shrinkwrap && { "graph/npm-shrinkwrap.json": lock }),
+  });
+  const profile = {
+    maxStagedDataBytes: 65536,
+    toolchain: { lockFile: `graph/${lockName}`, coreArchive: "graph/core.tgz" },
+    trustedProducer: {
+      packageVersion: "4.0.0",
+      coreArchiveSha256: sha256(core),
+      coreArchiveIntegrity: integrity,
+      lockSha256: sha256(lock),
+    },
+  };
+  return { trusted, profile, core };
+}
+
+test("shared qualification admits the canonical locked core as data", (t) => {
+  const { trusted, profile, core } = checkerInputs(t);
+  assert.deepEqual(readTrustedInstallInputs(trusted, profile).coreBytes, core);
+});
+
+test("shared qualification refuses a noncanonical profile lock", (t) => {
+  const { trusted, profile } = checkerInputs(t, {
+    lockName: "frozen-lock.json",
+  });
+  assert.throws(() => readTrustedInstallInputs(trusted, profile), {
+    code: "LOCK_CHANGED",
+  });
+});
+
+test("shared qualification refuses a competing npm shrinkwrap", (t) => {
+  const { trusted, profile } = checkerInputs(t, { shrinkwrap: true });
+  assert.throws(() => readTrustedInstallInputs(trusted, profile), {
+    code: "LOCK_CHANGED",
+  });
+});
+
+test("shared qualification binds the local core path in the lock to the profile archive", (t) => {
+  const { trusted, profile } = checkerInputs(t, { corePath: "alternate.tgz" });
+  assert.throws(() => readTrustedInstallInputs(trusted, profile), {
+    code: "PRODUCER_IDENTITY",
+  });
+});
+
+test("shared qualification verifies a private npm install before admitting its entry point", async (t) => {
+  const contents = 'export const fixture = "approved";\n';
+  const version = "4.0.0";
+  const checker = consumer(t, {
+    "package.json": JSON.stringify({
+      name,
+      version,
+      type: "module",
+      exports: "./index.js",
+    }),
+    "index.js": contents,
+    "NOTICE.txt": "Reviewed checker fixture.\n",
+  });
+  const scratch = consumer(t);
+  const packed = JSON.parse(
+    npmCommand(
+      [
+        "pack",
+        "--json",
+        "--offline",
+        "--ignore-scripts",
+        "--pack-destination",
+        scratch,
+      ],
+      { cwd: checker },
+    ),
+  );
+  const [{ filename }] = Array.isArray(packed) ? packed : Object.values(packed);
+  const core = readFileSync(join(scratch, filename));
+  const integrity = `sha512-${createHash("sha512").update(core).digest("base64")}`;
+  const declared = {
+    name: "trusted-qualification",
+    version: "1.0.0",
+    dependencies: { [name]: "file:../archives/core.tgz" },
+  };
+  const packageBytes = JSON.stringify({ ...declared, private: true });
+  const lockBytes = JSON.stringify({
+    name: declared.name,
+    version: declared.version,
+    lockfileVersion: 3,
+    packages: {
+      "": declared,
+      [`node_modules/${name}`]: {
+        version,
+        integrity,
+        resolved: "file:../archives/core.tgz",
+      },
+    },
+  });
+  const profileBytes = "approved profile fixture\n";
+  const trusted = consumer(t, {
+    "graph/package.json": packageBytes,
+    "graph/package-lock.json": lockBytes,
+    "archives/core.tgz": core,
+    "profile.json": profileBytes,
+  });
+  const profile = {
+    profilePath: "profile.json",
+    profileSha256: sha256(profileBytes),
+    maxStagedDataBytes: 1024 * 1024,
+    toolchain: {
+      lockFile: "graph/package-lock.json",
+      coreArchive: "archives/core.tgz",
+    },
+    trustedProducer: {
+      packageVersion: version,
+      lockSha256: sha256(lockBytes),
+      coreArchiveSha256: sha256(core),
+      coreArchiveIntegrity: integrity,
+    },
+  };
+  const run = (install, qualify) =>
+    withTrustedQualificationInstall(
+      {
+        trustedRoot: trusted,
+        profile,
+        readApproved: (member) => readFileSync(join(trusted, member)),
+        python: repositoryPython(),
+        temporaryRoot: scratch,
+        install,
+      },
+      qualify,
+    );
+  const npm = (args, options) => {
+    assert.ok(args.includes("--ignore-scripts"));
+    assert.ok(existsSync(join(options.cwd, "package-lock.json")));
+    assert.equal(existsSync(join(options.cwd, "npm-shrinkwrap.json")), false);
+    assert.notEqual(options.cwd, join(trusted, "graph"));
+    npmCommand([...args, "--offline"], options);
+  };
+  let observedEntry;
+  await run(npm, (entry) => {
+    observedEntry = entry;
+    assert.equal(readFileSync(entry, "utf8"), contents);
+  });
+  assert.equal(existsSync(observedEntry), false);
+  assert.equal(existsSync(join(trusted, "graph/node_modules")), false);
+
+  for (const [member, bytes, reason] of [
+    [
+      "NOTICE.txt",
+      "Different fixture data.\n",
+      /Installed checker member differs/u,
+    ],
+    [
+      "extra.txt",
+      "Unapproved fixture data.\n",
+      /Unexpected file in installed checker/u,
+    ],
+  ])
+    await assert.rejects(
+      run(
+        (args, options) => {
+          npm(args, options);
+          writeFileSync(join(options.cwd, "node_modules", name, member), bytes);
+        },
+        () =>
+          assert.fail("An unverified checker reached the execution boundary"),
+      ),
+      reason,
+    );
+});
 
 test("approval uses only the caller repository's current environment and this run's native review", async () => {
   const paths = [];

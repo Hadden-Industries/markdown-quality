@@ -107,6 +107,11 @@ Trusted policy review is required for any change to required scope or exclusions
 The owner accepted a manual trusted-run boundary for the two pilots on 2026-10-05.
 Shared qualification now additionally requires owner approval of its exact request through the protected `markdown-quality-trusted-qualification` environment before the trusted graph executes.
 
+Shared qualification requires a single `package-lock.json` at the trusted install root.
+Local dependencies must be pinned archives at relative paths within the trusted checkout.
+The driver installs the committed manifest and approved lock into a private directory with lifecycle scripts disabled.
+It compares the installed checker's files with the approved core archive before importing its entry point.
+
 Required reviewers and disabled administrator bypass are checked live, together with this workflow run's approval history; a named but unprotected environment does not authorize execution.
 The [Actions analysis model](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/.github/codeql/README.md) recognizes this exact admission sequence for manual workflows while preserving the native rule inventory and unchanged zero-result release gates.
 

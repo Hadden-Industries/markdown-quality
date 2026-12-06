@@ -8,6 +8,7 @@ import lzma
 import os
 from pathlib import Path
 import re
+import stat
 import sys
 import tarfile
 import tempfile
@@ -56,7 +57,8 @@ def verify_bundled_json(bodies):
             raise ValueError(f"Invalid required bundled JSON: {name}: expected an object")
 
 
-def read_archive_members(archive_path: Path, expected_sha256=None, package_only=False, core_inventory=None):
+def read_archive_members(archive_path: Path, expected_sha256=None, package_only=False, core_inventory=None,
+                         *, maximum_members=None):
     """Admit complete native/package tar membership before any caller uses bytes.
 
     No extraction occurs. Case aliases, links, sparse/extended payload metadata,
@@ -87,6 +89,8 @@ def read_archive_members(archive_path: Path, expected_sha256=None, package_only=
     if expected_sha256 is not None and source_sha256 != expected_sha256:
         raise ValueError('Native archive identity mismatch')
     maximum_expanded = 134217728
+    member_limit = (len(declared) if declared is not None else
+                    maximum_members or (100 if package_only else 10000))
     if source.startswith(b'\x1f\x8b'):
         decoder = gzip.GzipFile(fileobj=io.BytesIO(source))
     elif source.startswith(b'\xfd7zXZ\x00'):
@@ -105,7 +109,7 @@ def read_archive_members(archive_path: Path, expected_sha256=None, package_only=
         folded = set()
         for member in archive:
             expanded_size += member.size
-            if len(members) >= (len(declared) if declared is not None else 100 if package_only else 10000) or expanded_size > maximum_expanded:
+            if len(members) >= member_limit or expanded_size > maximum_expanded:
                 raise ValueError('Generated package archive exceeds limits')
             if declared is not None and (member.name not in declared or member.size != declared[member.name][0]):
                 raise ValueError('Core archive differs from exact declared membership')
@@ -130,6 +134,44 @@ def read_archive_members(archive_path: Path, expected_sha256=None, package_only=
                 raise ValueError('Core archive omitted declared members')
             verify_bundled_json(bodies)
     return source_sha256, members, inventory, bodies
+
+
+def verify_installed_core(archive_path, expected_sha256, installed, entry, name, version):
+    """Verify every checker file before the resolved entry point can execute."""
+    _, members, inventory, bodies = read_archive_members(
+        archive_path, expected_sha256, package_only=True, maximum_members=4096,
+    )
+    manifest = json.loads(bodies['package/package.json'], object_pairs_hook=unique_json_keys)
+    if manifest.get('name') != name or manifest.get('version') != version or 'package/' + entry not in inventory:
+        raise ValueError('Installed checker does not resolve to the approved package and archive entry')
+    if not installed.is_dir() or installed.resolve(strict=True) != installed:
+        raise ValueError('Installed checker requires a real package directory')
+    directories = set()
+    for member in members:
+        path = installed.joinpath(*member.name.split('/')[1:])
+        directories.update(parent for parent in path.parents if parent.is_relative_to(installed))
+        info = path.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size != member.size
+                or path.resolve(strict=True) != path):
+            raise ValueError(f'Installed checker member differs from the approved archive: {member.name}')
+        with path.open('rb') as stream:
+            if hashlib.file_digest(stream, 'sha256').hexdigest() != inventory[member.name]:
+                raise ValueError(f'Installed checker member differs from the approved archive: {member.name}')
+    for directory, children, files in os.walk(installed, followlinks=False):
+        root = Path(directory)
+        # npm owns this subtree through the verified lock. Any archive-owned
+        # members of it were checked above.
+        if root == installed and 'node_modules' in children:
+            dependencies = root / 'node_modules'
+            if dependencies.resolve(strict=True) != dependencies:
+                raise ValueError('Installed checker dependencies require a real directory')
+            children.remove('node_modules')
+        for child in children:
+            if root / child not in directories:
+                raise ValueError(f'Unexpected directory in installed checker: {root / child}')
+        for child in files:
+            if 'package/' + (root / child).relative_to(installed).as_posix() not in inventory:
+                raise ValueError(f'Unexpected file in installed checker: {root / child}')
 
 
 def normalize_executable(archive_path: Path, member_name: str, binary_sha256: str):
@@ -163,6 +205,10 @@ def normalize_executable(archive_path: Path, member_name: str, binary_sha256: st
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+    if len(sys.argv) == 8 and sys.argv[1] == '--verify-installed-core':
+        archive, expected, installed, entry, name, version = sys.argv[2:]
+        verify_installed_core(Path(archive), expected, Path(installed), entry, name, version)
+        sys.exit(0)
     if len(sys.argv) != 4:
         raise ValueError("Usage: package-archive.py ARCHIVE MEMBER BINARY_SHA256")
     print(json.dumps(normalize_executable(Path(sys.argv[1]), sys.argv[2], sys.argv[3])))

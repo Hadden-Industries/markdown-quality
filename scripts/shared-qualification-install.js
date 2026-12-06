@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import {
+  lstatSync,
+  mkdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { readBoundedFile, safePath } from "../src/consumer-root.js";
+import { decode, digest, exceeds, fail } from "../src/contracts.js";
+import { executionEnvironment } from "../src/execution.js";
+import {
+  createPrivateDirectory,
+  verifyPrivateDirectory,
+} from "../src/private-directory.js";
+import { npmCommand } from "./commands.js";
+import { archiveDigests } from "./release-bytes.js";
+import { corePackage, nativeReleasePackages } from "./release-identity.js";
+
+const memberName = (root, path) => relative(root, path).split(sep).join("/");
+
+/** Prepare the exact approved npm graph and its local archives for private installation. */
+export function readTrustedInstallInputs(trustedRoot, profile) {
+  const { toolchain, trustedProducer } = profile;
+  const lockFile = safePath(trustedRoot, toolchain.lockFile, { file: true });
+  const graph = dirname(lockFile);
+  if (
+    basename(lockFile) !== "package-lock.json" ||
+    lstatSync(join(graph, "npm-shrinkwrap.json"), { throwIfNoEntry: false })
+  )
+    fail(
+      "LOCK_CHANGED",
+      "Shared qualification requires a single canonical package-lock.json.",
+    );
+  const coreFile = safePath(trustedRoot, toolchain.coreArchive, { file: true });
+  const read = (file) =>
+    readBoundedFile(
+      trustedRoot,
+      file,
+      profile.maxStagedDataBytes,
+      "STAGING_LIMIT",
+      "Trusted install input exceeds its admission bound.",
+    ).bytes;
+  const lockBytes = read(lockFile);
+  if (digest(lockBytes) !== trustedProducer.lockSha256)
+    fail(
+      "LOCK_CHANGED",
+      "Frozen trusted lock differs from the profile producer.",
+    );
+  const lock = JSON.parse(decode(lockBytes));
+  const coreBytes = read(coreFile);
+  const core = archiveDigests(coreBytes);
+  const locked = lock.packages?.[`node_modules/${corePackage}`];
+  if (
+    ![2, 3].includes(lock.lockfileVersion) ||
+    core.sha256 !== trustedProducer.coreArchiveSha256 ||
+    core.integrity !== trustedProducer.coreArchiveIntegrity ||
+    locked?.integrity !== core.integrity ||
+    locked.version !== trustedProducer.packageVersion ||
+    Object.keys(lock.packages).some((location) =>
+      Object.values(nativeReleasePackages).some((name) =>
+        location.endsWith(`node_modules/${name}`),
+      ),
+    )
+  )
+    fail(
+      "PRODUCER_IDENTITY",
+      "Trusted lock and core archive identities differ.",
+    );
+
+  const archives = new Map([
+    [coreFile, { bytes: coreBytes, integrity: core.integrity }],
+  ]);
+  let total = lockBytes.length + coreBytes.length;
+  for (const [location, entry] of Object.entries(lock.packages)) {
+    if (entry.link)
+      fail(
+        "LOCK_CHANGED",
+        "Shared qualification requires locked archives without linked dependencies.",
+      );
+    if (!entry.resolved?.startsWith("file:")) continue;
+    const name = decodeURIComponent(entry.resolved.slice("file:".length));
+    if (!name || /^[/\\]|[:\\\u0000-\u001f]/u.test(name))
+      fail(
+        "LOCK_CHANGED",
+        "Local locked archives require relative, portable paths.",
+      );
+    const path = safePath(trustedRoot, resolve(graph, name), { file: true });
+    if (entry === locked && path !== coreFile)
+      fail(
+        "PRODUCER_IDENTITY",
+        "The effective core lock entry points to another archive.",
+      );
+    if (!archives.has(path)) {
+      const bytes = read(path);
+      total += bytes.length;
+      if (exceeds(total, profile.maxStagedDataBytes))
+        fail(
+          "STAGING_LIMIT",
+          "Trusted local archives exceed the install admission bound.",
+        );
+      archives.set(path, { bytes, integrity: archiveDigests(bytes).integrity });
+    }
+    if (entry.integrity !== archives.get(path).integrity)
+      fail(
+        "LOCK_CHANGED",
+        `Local archive integrity differs from the frozen lock at ${location}.`,
+      );
+  }
+  if (
+    !locked.resolved?.startsWith("file:") ||
+    exceeds(total, profile.maxStagedDataBytes)
+  )
+    fail(
+      "PRODUCER_IDENTITY",
+      "The frozen checker must use its approved local core archive.",
+    );
+
+  return {
+    archives,
+    coreFile,
+    coreBytes,
+    graph,
+    lockBytes,
+    lockMember: memberName(trustedRoot, lockFile),
+  };
+}
+
+/** Keep dependency acquisition and checker execution inside one verified install. */
+export async function withTrustedQualificationInstall(
+  {
+    trustedRoot,
+    profile,
+    readApproved,
+    python,
+    temporaryRoot = tmpdir(),
+    install = npmCommand,
+  },
+  qualify,
+) {
+  if (digest(readApproved(profile.profilePath)) !== profile.profileSha256)
+    fail(
+      "PRODUCER_IDENTITY",
+      "The execution profile differs from the approved trusted commit.",
+    );
+  const input = readTrustedInstallInputs(trustedRoot, profile);
+  const packageMember = memberName(
+    trustedRoot,
+    join(input.graph, "package.json"),
+  );
+  const manifest = readApproved(packageMember);
+  const temporary = join(
+    realpathSync(temporaryRoot),
+    `mq-checker-${randomUUID()}`,
+  );
+  const identity = createPrivateDirectory(temporary, profile.analyzerLimits);
+  const stage = (member, bytes) => {
+    const path = safePath(temporary, member, { missing: true });
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, bytes, { flag: "wx", mode: 0o600 });
+    return path;
+  };
+  try {
+    const packagePath = stage(packageMember, manifest);
+    const lockPath = stage(input.lockMember, input.lockBytes);
+    for (const [path, { bytes }] of input.archives)
+      stage(memberName(trustedRoot, path), bytes);
+    const graph = dirname(packagePath);
+    install(
+      [
+        "ci",
+        "--prefix",
+        graph,
+        "--global=false",
+        "--workspaces=false",
+        "--ignore-scripts",
+        "--omit=optional",
+        "--no-audit",
+        "--no-fund",
+      ],
+      { cwd: graph },
+    );
+    verifyPrivateDirectory(temporary, identity);
+    if (
+      !input.lockBytes.equals(
+        readBoundedFile(
+          graph,
+          lockPath,
+          input.lockBytes.length,
+          "LOCK_CHANGED",
+          "Installed graph lock changed.",
+        ).bytes,
+      )
+    )
+      fail("LOCK_CHANGED", "Frozen trusted lock changed during acquisition.");
+
+    const installed = safePath(graph, `node_modules/${corePackage}`);
+    const entry = createRequire(packagePath).resolve(corePackage);
+    safePath(installed, entry, { file: true });
+    const archive = safePath(
+      temporary,
+      memberName(trustedRoot, input.coreFile),
+      { file: true },
+    );
+    execFileSync(
+      python,
+      [
+        "-I",
+        "-B",
+        fileURLToPath(new URL("./package-archive.py", import.meta.url)),
+        "--verify-installed-core",
+        archive,
+        profile.trustedProducer.coreArchiveSha256,
+        installed,
+        memberName(installed, entry),
+        corePackage,
+        profile.trustedProducer.packageVersion,
+      ],
+      {
+        cwd: temporary,
+        env: executionEnvironment(),
+        stdio: "pipe",
+        timeout: profile.runtimeProbeTimeoutMs ?? 0,
+        maxBuffer: profile.maxRuntimeProbeOutputBytes ?? Infinity,
+        windowsHide: true,
+      },
+    );
+    return await qualify(entry);
+  } finally {
+    verifyPrivateDirectory(temporary, identity);
+    rmSync(temporary, { recursive: true });
+  }
+}
