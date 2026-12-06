@@ -258,7 +258,8 @@ Producer overrides apply only to the repository's own install.
 
 Fresh root and isolated consumers must install without lifecycle scripts or overrides, retain a valid native dependency tree, pass the KaTeX reachability tests, and reinstall offline from their frozen locks.
 Release qualification retains the raw recipient audits alongside the distribution and recipient SBOMs.
-The release gate accepts only the reviewed KaTeX advisory and dependency chain documented in the package.
+The release gate accepts only the reviewed KaTeX advisory and its exact dependency chain.
+The README shipped with the npm package links to the versioned advisory.
 [KaTeX dependency advisory](katex-advisory.md)
 
 Tooling qualification allows twenty minutes per npm install or ci operation, thirty minutes per Node test suite and up to 120 minutes per enclosing job.

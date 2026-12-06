@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { npmCommand } from "../scripts/commands.js";
-import { checkLinks } from "../src/analysis.js";
+import { checkLinks, parse } from "../src/analysis.js";
 import { digest, metadata } from "../src/contracts.js";
 import { qualifyRuntime } from "../scripts/qualify-runtime.js";
 import { qualifyMinimalConsumer } from "../scripts/qualify-minimal-consumer.js";
@@ -53,6 +53,24 @@ function phase(name, operation) {
     );
   }
 }
+
+function visibleNoticeLink(readme, url) {
+  return parse(readme).children.some(
+    (block) =>
+      block.type === "paragraph" &&
+      block.children.every(({ type }) => type !== "html") &&
+      block.children.some((node) => node.type === "link" && node.url === url),
+  );
+}
+
+test("the advisory reference is a link in the README's visible prose", () => {
+  const url = "https://example.test/advisory.md";
+  const link = `[KaTeX advisory](${url})`;
+  assert.ok(visibleNoticeLink(`Read the ${link} for details.`, url));
+  assert.ok(!visibleNoticeLink(`\`\`\`md\n${link}\n\`\`\``, url));
+  assert.ok(!visibleNoticeLink(`<!--\n${link}\n-->`, url));
+  assert.ok(!visibleNoticeLink(`\`${link}\``, url));
+});
 
 test(
   "the same frozen core archive and npm lock install in root and isolated consumers without lifecycle scripts",
@@ -144,11 +162,9 @@ test(
         ])
           assert.ok(installedFiles.includes(file), file);
         assert.ok(!installedFiles.some((path) => path.startsWith("docs/")));
-        verifyKaTeXNotice(
-          release,
-          core,
-          readFileSync(join(installedCore, "README.md")),
-        );
+        const readme = readFileSync(join(installedCore, "README.md"));
+        const notice = verifyKaTeXNotice(release, core, readme);
+        assert.ok(visibleNoticeLink(readme.toString("utf8"), notice));
         assert.ok(
           installedFiles.every(
             (path) =>

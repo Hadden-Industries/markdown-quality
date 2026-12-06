@@ -34,7 +34,7 @@ assert.equal(reviewedKaTeX.name, "katex");
 const containsKaTeXNotice = (core) =>
   core.files.some(({ path }) => path === katexNoticePath);
 
-/** Verify the recipient can reach the advisory from the exact published bytes. */
+/** Bind the audited package to its qualified advisory reference. */
 export function verifyKaTeXNotice(release, core, readme) {
   assert.equal(
     core?.package,
@@ -56,17 +56,10 @@ export function verifyKaTeXNotice(release, core, readme) {
     "Recipient README differs from the qualified archive",
   );
   const notice = `${repositoryUrl}/blob/v${encodeURIComponent(release.version)}/${katexNoticePath}`;
-  const link = `](${notice})`;
+  // Installed qualification verifies that the reference renders as a link.
+  // The audit reopens those same archive bytes without installing dependencies.
   assert.ok(
-    readme
-      .toString("utf8")
-      .split(/\r?\n/u)
-      .some(
-        (line) =>
-          line.startsWith("[") &&
-          line.endsWith(link) &&
-          line.indexOf("](") === line.length - link.length,
-      ),
+    readme.toString("utf8").includes(`](${notice})`),
     "Recipient README must link to the versioned KaTeX advisory",
   );
   return notice;

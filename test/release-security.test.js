@@ -113,7 +113,9 @@ test("the lean core disposition verifies the archived README and versioned advis
   lock.packages[`node_modules/${product}`].version = release.version;
   const notice =
     "https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/katex-advisory.md";
-  const readme = Buffer.from(`[Read the KaTeX audit notice](${notice})\n`);
+  const readme = Buffer.from(
+    `Read the [KaTeX audit notice](${notice}) for details.\n`,
+  );
   core.files = [
     { path: "README.md", size: readme.length, sha256: hash(readme) },
   ];

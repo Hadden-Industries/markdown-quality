@@ -30,7 +30,8 @@ A positive control verifies that a render call would be detected.
 ## How the release audit records the finding
 
 Release qualification keeps the original audit report and records the approved disposition separately.
-The exception covers this advisory and this exact dependency chain for the release archive containing this notice.
+The exception covers this advisory and this exact dependency chain for the qualified release.
+The README shipped with the npm package links to this notice.
 Other findings still require disposition.
 Consumer audits continue to report the advisory while their lockfile selects an affected version.
 Reassess the exception at each release and whenever the dependency chain or rendering behavior changes.
