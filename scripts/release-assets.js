@@ -451,6 +451,7 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
   }
   const latest = isCoreLatest(manifest.version, qualified.channel);
   const registryReports = latest ? new Map() : undefined;
+  const coreArchive = manifest.archives.find(({ name }) => name === "core");
   let retainedPerformance;
   for (const [name, expected] of Object.entries(qualified.reports)) {
     const bytes = regularBytes(join(directory, name));
@@ -479,7 +480,7 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
         readRetainedPerformance: () =>
           (retainedPerformance ??= retainedArchivePerformance(
             directory,
-            manifestCore,
+            coreArchive,
           ).comparison),
       });
     assert.equal(report.passed, true);

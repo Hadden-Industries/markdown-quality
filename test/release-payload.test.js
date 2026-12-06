@@ -67,6 +67,18 @@ test("a historical schema-2 payload cannot mark a required security or distribut
 });
 
 test(
+  "archive admission reopens an exact matching core without fresh lane performance",
+  { skip: missingCorePayload },
+  (t) => {
+    const { qualified, bundle, sourceArchive } = offlineCorePayload(t, {
+      retainedPerformance: true,
+    });
+    const accepted = verifyBundle(qualified, bundle, sourceArchive);
+    assert.ok(accepted.length > 0);
+  },
+);
+
+test(
   "the offline one-core payload preserves actual archive and extractor bytes",
   { skip: missingCorePayload },
   async (t) => {

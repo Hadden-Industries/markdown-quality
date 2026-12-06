@@ -366,6 +366,7 @@ export function offlineCorePayload(
     channel = "pilot",
     omitChannel = false,
     renewedReview = false,
+    retainedPerformance = false,
   } = {},
 ) {
   const pythonVersion = native(repositoryPython(root), ["--version"])
@@ -684,7 +685,9 @@ export function offlineCorePayload(
           }),
         ];
         const performance =
-          kind === "candidate" && node === nodeSupport.reference
+          !retainedPerformance &&
+          kind === "candidate" &&
+          node === nodeSupport.reference
             ? {
                 schemaVersion: 1,
                 python: pythonVersion,
