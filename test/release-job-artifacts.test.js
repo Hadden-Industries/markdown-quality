@@ -558,6 +558,25 @@ test("current candidate acquisition requires its reference producer acknowledgem
     JSON.parse(readFileSync(join(admitted, "release-manifest.json"))),
     release,
   );
+  const pinned = prepare(release);
+  pinned.provider.source.set("/actions/runs/91/attempts/1", run);
+  pinned.provider.source.set("/actions/runs/91", {
+    ...run,
+    run_attempt: 2,
+    conclusion: "failure",
+  });
+  assert.deepEqual(
+    await acquireCandidateArchive(
+      run.id,
+      join(directory, "pinned"),
+      pinned.read(),
+      {
+        attempt: 1,
+      },
+    ),
+    release,
+  );
+  assert.ok(!pinned.provider.requests.includes("/actions/runs/91"));
 
   const reused = {
     ...release,

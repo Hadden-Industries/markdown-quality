@@ -24,6 +24,7 @@ import {
 import {
   hash,
   readJson,
+  regularBytes,
   repository,
   verifyProvider,
 } from "./release-assets.js";
@@ -43,7 +44,12 @@ import {
 import { verifyArchiveBytes } from "./release-bytes.js";
 import { verifyReleaseTag } from "./verify-release-tag.js";
 import { stagingStepNames } from "./publication-steps.js";
-import { verifyReleaseAcceptance } from "./release-acceptance.js";
+import {
+  verifyReleaseAcceptance,
+  verifyReviewedCandidate,
+} from "./release-acceptance.js";
+import { acquireCandidateArchive } from "./download-release-archive.js";
+import { createRepositoryReader } from "./github-evidence.js";
 import { requireReleaseOwner } from "./release-decision-transport.js";
 import { verifyStageGithubGuard } from "./release-stage-guards.js";
 import { readPackageTags } from "./release-labels.js";
@@ -126,6 +132,7 @@ export function verifyStagingContinuation({
   originsSha,
   candidate,
   stage,
+  review,
 }) {
   assert.equal(hash(Buffer.from(origins.bytes)), originsSha);
   const map = JSON.parse(origins.bytes);
@@ -133,6 +140,7 @@ export function verifyStagingContinuation({
   if (wasm) {
     verifyReleaseManifestMembership(release, release.version);
     assert.equal(map.schemaVersion, 2);
+    verifyReviewedCandidate(review, candidate.run, candidate.jobs);
   }
   assert.equal(release.source.clean, true);
   assert.equal(releaseCommit(release), candidate.run.head_sha);
@@ -245,6 +253,7 @@ export function readProvider(
   const path = `repos/${repository}/actions/runs/${runId}${attempt ? `/attempts/${attempt}` : ""}`;
   const run = JSON.parse(gh(["api", path]));
   assert.equal(String(run.id), String(runId));
+  if (attempt) assert.equal(String(run.run_attempt), String(attempt));
   if (run.path === publicationWorkflow) {
     return publicationRunnerPolicy(
       readPublicationAttempts(runId, attempt, gh),
@@ -352,17 +361,45 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [directory, previous, providerDirectory] = process.argv
     .slice(2)
     .map((path) => resolve(path));
-  const bytes = readFileSync(join(directory, "release-manifest.json"));
-  assert.match(process.env.MANIFEST_SHA, /^[a-f0-9]{64}$/u);
-  assert.equal(hash(bytes), process.env.MANIFEST_SHA);
+  const manifestSha = process.env.MANIFEST_SHA;
+  const originsSha = process.env.ORIGINS_SHA;
+  const bytes = regularBytes(
+    join(previous, "frozen-release/release-manifest.json"),
+  );
+  assert.match(manifestSha, /^[a-f0-9]{64}$/u);
+  assert.equal(hash(bytes), manifestSha);
   const release = JSON.parse(bytes);
   assert.equal(
     releaseContract(release.version).kind,
     "core-only",
     "Current public qualification requires the core-only release",
   );
+  const originBytes = regularBytes(
+    join(previous, "frozen-release/publication-origins.json"),
+  );
+  assert.equal(hash(originBytes), originsSha);
+  const reviewBytes = regularBytes(
+    join(previous, "provider/release-review.json"),
+    48 * 1024,
+  );
+  const review = verifyReleaseAcceptance(
+    reviewBytes,
+    JSON.parse(originBytes).decision.reviewSha256,
+    release,
+    manifestSha,
+    "review",
+  );
+  const { run, attempt } = review.candidate;
+  assert.equal(String(run), process.env.CANDIDATE_RUN);
+  const read = createRepositoryReader({
+    repository,
+    token: process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN,
+  });
+  await acquireCandidateArchive(Number(run), directory, read, {
+    attempt: Number(attempt),
+  });
   assert.deepEqual(
-    readFileSync(join(previous, "frozen-release/release-manifest.json")),
+    regularBytes(join(directory, "release-manifest.json")),
     bytes,
   );
   for (const archive of release.archives)
@@ -370,7 +407,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       readFileSync(join(directory, archive.filename)),
       archive,
     );
-  const candidate = readProvider(process.env.CANDIDATE_RUN);
+  const candidate = readProvider(run, attempt);
   const retainedPath = join(
     providerDirectory,
     "previous-publication-provider.json",
@@ -381,16 +418,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     undefined,
     existsSync(retainedPath) ? readJson(retainedPath) : undefined,
   );
-  const originBytes = readFileSync(
-    join(previous, "frozen-release/publication-origins.json"),
-  );
   const context = verifyStagingContinuation({
     release,
-    manifestSha: hash(bytes),
+    manifestSha,
     origins: { bytes: originBytes },
-    originsSha: process.env.ORIGINS_SHA,
+    originsSha,
     candidate,
     stage,
+    review,
   });
   const scratch = mkdtempSync(
     join(tmpdir(), "markdown-quality-retained-stages-"),
@@ -432,16 +467,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const annotation = api(`git/tags/${reference.object.sha}`);
   verifyReleaseTag(reference, annotation, release);
   if (context.origins.decision) {
-    const reviewBytes = readFileSync(
-      join(previous, "provider/release-review.json"),
-    );
-    const review = verifyReleaseAcceptance(
-      reviewBytes,
-      context.origins.decision.reviewSha256,
-      release,
-      hash(bytes),
-      "review",
-    );
     const channel = verifyRecordedReleaseChannel(
       review.channel,
       context.origins.decision.channel,

@@ -6,16 +6,32 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRepositoryReader } from "./github-evidence.js";
 import { downloadEvidence } from "./download-evidence.js";
-import { originalExecution } from "./github-job-execution.js";
+import {
+  originalExecution,
+  readCompletedAttemptInventories,
+} from "./github-job-execution.js";
 import { acknowledgedArtifactReader } from "./artifact-upload-binding.js";
 import { releaseBytes } from "./release-bytes.js";
 import { verifyReleaseManifestMembership } from "./release-coordinates.js";
 import { join } from "node:path";
 import { verifyReleaseQualificationJobs } from "./release-qualification.js";
-export async function acquireCandidateArchive(runId, destination, read) {
+export async function acquireCandidateArchive(
+  runId,
+  destination,
+  reader,
+  { attempt } = {},
+) {
   assert.ok(Number.isSafeInteger(runId) && runId > 0);
-  const run = await read(`/actions/runs/${runId}`);
+  assert.ok(
+    attempt === undefined || (Number.isSafeInteger(attempt) && attempt > 0),
+  );
+  const read = readCompletedAttemptInventories(reader);
+  const path = `/actions/runs/${runId}`;
+  const run = await read(
+    attempt === undefined ? path : `${path}/attempts/${attempt}`,
+  );
   assert.equal(run.id, runId);
+  if (attempt !== undefined) assert.equal(run.run_attempt, attempt);
   assert.equal(run.repository.full_name, repository);
   assert.equal(run.head_repository.id, run.repository.id);
   assert.equal(run.path, ".github/workflows/release-qualification.yml");
@@ -27,7 +43,9 @@ export async function acquireCandidateArchive(runId, destination, read) {
   assert.equal(run.status, "completed");
   assert.equal(run.conclusion, "success");
   const jobs = await read(
-    `/actions/runs/${runId}/jobs?filter=latest&per_page=100`,
+    attempt === undefined
+      ? `${path}/jobs?filter=latest&per_page=100`
+      : `${path}/attempts/${attempt}/jobs?per_page=100`,
   );
   assert.equal(jobs.total_count, jobs.jobs.length);
   const producer = jobs.jobs.filter(

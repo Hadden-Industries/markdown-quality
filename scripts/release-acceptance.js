@@ -4,6 +4,8 @@ import { repository as releaseRepository } from "./release-identity.js";
 import assert from "node:assert/strict";
 import { verifyWasmReleaseReadiness } from "./wasm-release-readiness.js";
 import { hash } from "./release-bytes.js";
+import { verifyReleaseQualificationJob } from "./release-qualification.js";
+import { retainedRestoreWaiverKind } from "./restore-reuse.js";
 import {
   releaseChannel,
   releaseContract,
@@ -17,6 +19,36 @@ export const reviewDecisions = [
   "retention",
 ];
 export const pilotDecisions = ["owlapi", "webvowl", "restoration"];
+
+/** Bind the reviewed candidate to provider metadata before staging or continuing. */
+export function verifyReviewedCandidate(review, run, jobs) {
+  assert.equal(
+    String(run.id),
+    String(review.candidate.run),
+    "Candidate qualification run differs from owner review",
+  );
+  assert.equal(
+    String(run.run_attempt),
+    String(review.candidate.attempt),
+    "Candidate qualification attempt differs from owner review",
+  );
+  const restore = review.readiness?.restore;
+  if (restore?.kind === retainedRestoreWaiverKind) {
+    const qualification = jobs?.jobs.filter(({ name }) => name === "qualified");
+    assert.equal(
+      qualification?.length,
+      1,
+      "Restore waiver requires the original completed qualification job",
+    );
+    const [job] = qualification;
+    verifyReleaseQualificationJob(run, job);
+    const { observedAt } = JSON.parse(restore.observedAssignments);
+    assert.ok(
+      Date.parse(job.completed_at) <= Date.parse(observedAt),
+      "Capture the restore assignment readback after candidate qualification completes",
+    );
+  }
+}
 
 export function verifyReleaseAcceptance(
   bytes,

@@ -36,7 +36,11 @@ import {
   assertPublicationRequestsCompleted,
   publicationWorkflow,
 } from "./publication-attempts.js";
-import { verifyReleaseAcceptance } from "./release-acceptance.js";
+import {
+  verifyReleaseAcceptance,
+  verifyReviewedCandidate,
+} from "./release-acceptance.js";
+import { retainedRestoreWaiverKind } from "./restore-reuse.js";
 import { verifyStagedTarballCheck } from "./verify-staged-tarball.js";
 import {
   bindStagingReconciliation,
@@ -504,10 +508,10 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
         "Core-only consumer evidence has extra packages",
       );
   }
-  verifyProvider(
-    readJson(join(directory, "candidate-provider.json")),
-    qualified.candidate,
+  const candidateProvider = readJson(
+    join(directory, "candidate-provider.json"),
   );
+  verifyProvider(candidateProvider, qualified.candidate);
   const publicationProvider = readJson(
     join(directory, "publication-provider.json"),
   );
@@ -576,6 +580,12 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
       assert.equal(qualified.decision.reviewSha256, acceptance.reviewSha256);
     }
     if (wasm) {
+      if (review.readiness.restore.kind === retainedRestoreWaiverKind)
+        verifyReviewedCandidate(
+          review,
+          candidateProvider.run,
+          candidateProvider.jobs,
+        );
       const [archive] = manifest.archives;
       const [origin] = origins.records;
       const stagedReview =

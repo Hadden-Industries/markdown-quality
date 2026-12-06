@@ -510,11 +510,7 @@ test("clean release runners install their interpreters and default observations 
 
 test("native upload admission has check read access at every caller boundary", () => {
   for (const [file, command, expectedJobs] of [
-    [
-      "release-registry",
-      "node scripts/download-release-archive.js ",
-      ["admit"],
-    ],
+    ["release-registry", "node scripts/release-continuation.js ", ["admit"]],
     [
       "publish",
       "node scripts/download-release-archive.js ",

@@ -103,6 +103,14 @@ try {
     "Current archival requires the core-only release",
   );
   const context = readJson(join(frozen, "continuation.json"));
+  const review = regularBytes(join(frozen, "release-review.json"), 48 * 1024);
+  const stageReview = verifyReleaseAcceptance(
+    review,
+    context.origins.decision.reviewSha256,
+    release,
+    hash(bytes),
+    "review",
+  );
   const publication = providerFor(
     registry.run,
     registry.jobs,
@@ -110,8 +118,8 @@ try {
     registryJobNames(release.qualificationMatrix),
   );
   const candidate = readProvider(
-    context.qualification.run,
-    context.qualification.attempt,
+    stageReview.candidate.run,
+    stageReview.candidate.attempt,
     gh,
   );
   const candidateArtifact = producedArtifacts(candidate, { read });
@@ -179,6 +187,7 @@ try {
       originsSha: context.originsSha256,
       candidate,
       stage,
+      review: stageReview,
     }),
     context,
   );
@@ -442,26 +451,26 @@ try {
     evidence(name, join(frozen, name));
     assert.equal(qualified.evidence[name], release.wasmEvidence[name]);
   }
-  const review = regularBytes(join(frozen, "release-review.json"));
   const acceptance = ownerDispatchBytes({
     ...process.env,
     REVIEW_JSON: process.env.ACCEPTANCE_JSON,
     REVIEW_SHA: process.env.ACCEPTANCE_SHA,
   });
-  for (const [phase, bytes, digest] of [
-    ["review", review, qualified.decision.reviewSha256],
-    ["acceptance", acceptance, process.env.ACCEPTANCE_SHA],
-  ]) {
-    verifyReleaseAcceptance(
-      bytes,
-      digest,
-      release,
-      qualified.manifestSha256,
-      phase,
-    );
-    const name = "release-" + phase + ".json";
-    qualified.evidence[name] = save(name, bytes);
-  }
+  verifyReleaseAcceptance(
+    acceptance,
+    process.env.ACCEPTANCE_SHA,
+    release,
+    qualified.manifestSha256,
+    "acceptance",
+  );
+  qualified.evidence["release-review.json"] = save(
+    "release-review.json",
+    review,
+  );
+  qualified.evidence["release-acceptance.json"] = save(
+    "release-acceptance.json",
+    acceptance,
+  );
   verifyQualification(qualified);
   const current = JSON.parse(
     gh(["api", `repos/${repository}/git/ref/heads/main`]),

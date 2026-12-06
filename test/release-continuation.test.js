@@ -171,6 +171,9 @@ function coreOnlyFixture() {
     conclusion: "success",
   }));
   input.candidate.jobs.total_count = input.candidate.jobs.jobs.length;
+  input.review = {
+    candidate: { run: String(input.candidate.run.id), attempt: "1" },
+  };
   const map = JSON.parse(input.origins.bytes);
   const review = {
     channel: "pilot",
@@ -210,6 +213,17 @@ test("the core-only first stage admits its one original effect with no companion
   assert.throws(
     () => verifyStagingContinuation(input),
     /Unexpected or omitted release jobs/u,
+  );
+});
+
+test("core-only continuation keeps the owner-reviewed qualification attempt", () => {
+  const input = coreOnlyFixture();
+  assert.equal(verifyStagingContinuation(input).qualification.attempt, "1");
+  input.candidate.run.run_attempt = 2;
+  for (const job of input.candidate.jobs.jobs) job.run_attempt = 2;
+  assert.throws(
+    () => verifyStagingContinuation(input),
+    /qualification attempt differs from owner review/u,
   );
 });
 

@@ -72,19 +72,13 @@ jobs:
       - run: node scripts/publication-npm.js isolate
       - run: node scripts/publication-npm.js acquire
       - uses: ./.github/actions/setup-python
-      - name: Acquire the authenticated original qualification archive
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: node scripts/download-release-archive.js "$CANDIDATE_RUN" "frozen-release"
-        timeout-minutes: 15
       - name: Acquire the original staging attempt
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/publication-artifact.js "$STAGING_RUN" "$STAGING_ATTEMPT" previous-stage stage-provider
         timeout-minutes: 15
       - id: admit
-        name: Reconcile completed stage and original qualified identities
+        name: Acquire the reviewed qualification and reconcile the completed stage
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/release-continuation.js frozen-release previous-stage stage-provider
