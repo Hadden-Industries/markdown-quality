@@ -59,43 +59,41 @@ export function createPrivateDirectory(path, budgets) {
 }
 
 function restrictWindowsAccess(path, budgets) {
-  const deadline =
-    budgets.privateDirectoryAccessTimeoutMs === null
-      ? Infinity
-      : performance.now() + budgets.privateDirectoryAccessTimeoutMs;
   const systemRoot = process.env.SystemRoot ?? process.env.WINDIR;
   if (!systemRoot || !isAbsolute(systemRoot))
     throw Error("No system directory.");
-  const system = join(systemRoot, "System32");
-  const options = {
-    cwd: fileURLToPath(new URL("../assets/", import.meta.url)),
-    env: { SystemRoot: systemRoot, WINDIR: systemRoot },
-    shell: false,
-    windowsHide: true,
-    maxBuffer: budgets.maxPrivateDirectoryCommandOutputBytes ?? Infinity,
-  };
-  function run(command, args) {
-    const remaining =
-      deadline === Infinity ? 0 : Math.floor(deadline - performance.now());
-    if (deadline !== Infinity && remaining <= 0)
-      throw Error("Private access deadline exceeded.");
-    return spawnSync(command, args, { ...options, timeout: remaining });
-  }
-  const user = run(join(system, "whoami.exe"), ["/user", "/fo", "csv", "/nh"]);
-  if (user.error || user.signal || user.status !== 0)
-    throw Error("Identity unavailable.");
-  const sid = /"(S-1-(?:\d+-)*\d+)"\s*$/u.exec(
-    user.stdout.toString("utf8").trim(),
-  )?.[1];
-  if (!sid) throw Error("Identity unavailable.");
-  // A new directory has its parent's inherited entries. Remove those entries
-  // and give only the current SID inheritable full access before writing bytes.
-  const result = run(join(system, "icacls.exe"), [
-    path,
-    "/inheritance:r",
-    "/grant:r",
-    `*${sid}:(OI)(CI)F`,
-  ]);
+  // Replace the access list as a whole. A newly created directory can also
+  // have explicit grants, which disabling inheritance alone leaves in place.
+  const command = `
+    $ErrorActionPreference = 'Stop'
+    $access = [Security.AccessControl.DirectorySecurity]::new()
+    $access.SetAccessRuleProtection($true, $false)
+    $inherit = [Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit
+    $rule = [Security.AccessControl.FileSystemAccessRule]::new(
+      [Security.Principal.WindowsIdentity]::GetCurrent().User,
+      [Security.AccessControl.FileSystemRights]::FullControl,
+      $inherit,
+      [Security.AccessControl.PropagationFlags]::None,
+      [Security.AccessControl.AccessControlType]::Allow)
+    $access.AddAccessRule($rule)
+    [IO.Directory]::SetAccessControl($env:MARKDOWN_QUALITY_PRIVATE_DIRECTORY, $access)
+  `;
+  const result = spawnSync(
+    join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+    ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command],
+    {
+      cwd: fileURLToPath(new URL("../assets/", import.meta.url)),
+      env: {
+        SystemRoot: systemRoot,
+        WINDIR: systemRoot,
+        MARKDOWN_QUALITY_PRIVATE_DIRECTORY: path,
+      },
+      shell: false,
+      windowsHide: true,
+      timeout: budgets.privateDirectoryAccessTimeoutMs ?? 0,
+      maxBuffer: budgets.maxPrivateDirectoryCommandOutputBytes ?? Infinity,
+    },
+  );
   if (result.error || result.signal || result.status !== 0)
     throw Error("Private access unavailable.");
 }

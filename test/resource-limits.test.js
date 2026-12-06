@@ -460,7 +460,7 @@ test("private-directory budgets and worker memory reach actual runtime calls wit
         helpers.map((call) =>
           call.command.split(/[\\/]/u).at(-1).toLowerCase(),
         ),
-        ["whoami.exe", "icacls.exe"],
+        ["powershell.exe"],
       );
       assert.ok(
         helpers.every(
