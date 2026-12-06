@@ -21,7 +21,7 @@ The [previous guide at its integration baseline](https://github.com/Hadden-Indus
 1. Qualify the exact candidate and retain the release manifest, core archive, producer evidence and original recipient locks.
    Keep both platform observations and the exact `--admit-release` output with its SHA-256 when measuring performance afresh.
    An owner decision can [reuse a retained comparison](#reuse-performance-evidence) for a matching implementation.
-   Rehearse restoring the original `3.0.4` archives on both platforms and retain each fresh and offline install with its check and format results.
+   Rehearse restoring the original `3.0.4` archives on both platforms or record an [owner-approved reuse of the retained rehearsal](companion-retirement-rehearsal.md#reuse-retained-restore-evidence).
 2. With the protected controller deployed, submit the schema-3 owner review to `publish.yml` on `main` with the exact `candidate-run`, `manifest-sha256`, `review-json` and `review-sha256`.
    The signed release tag, completed qualification, unused core version and owner stage inventory must agree before one core request can be issued.
    Stage {{release.version}} on `latest`.
@@ -125,7 +125,8 @@ An absent label is an approved preimage, not an inference from a failed read.
 Its `decisions` records semver, security, WASM rights and retention under `semver`, `security`, `wasmRights` and `retention`.
 Each accepted decision names its reviewer, rationale and HTTPS evidence digest.
 Security and WASM rights require independent review.
-The review binds the canonical performance admission bytes and SHA-256 under `readiness.performanceAdmission` and `readiness.performanceAdmissionSha256`, and the two-platform restore under `readiness.restore`.
+The review binds the canonical performance admission bytes and SHA-256 under `readiness.performanceAdmission` and `readiness.performanceAdmissionSha256`.
+Record the two-platform restore evidence or the retained-rehearsal waiver under `readiness.restore`.
 The historical schema-1 and schema-2 decisions retain their original scope and `nativeRights` review.
 
 Before v4 archival, supply the same raw review plus schema-3 `release-acceptance.json` and its digest.

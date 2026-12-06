@@ -123,7 +123,12 @@ export function verifyReleaseAcceptance(
       "Independent formatter rights review is required",
     );
     if (wasm)
-      verifyWasmReleaseReadiness(record.readiness, release, manifestSha);
+      verifyWasmReleaseReadiness(
+        record.readiness,
+        release,
+        manifestSha,
+        record.acceptedAt,
+      );
   } else {
     assert.match(record.reviewSha256, /^[a-f0-9]{64}$/u);
     assert.match(String(record.publicQualificationRun), /^[1-9]\d{0,15}$/u);

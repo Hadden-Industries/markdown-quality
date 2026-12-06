@@ -2,9 +2,10 @@
 /** Admit the performance and restore facts bound by an authenticated owner review. */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { corePackage, nativeReleasePackages } from "./release-identity.js";
+import { corePackage } from "./release-identity.js";
 import { hash } from "./release-bytes.js";
 import { verifyRetainedPerformanceWaiver } from "./performance-reuse.js";
+import { verifyRestoreReadiness } from "./restore-reuse.js";
 
 const {
   firstPairs,
@@ -18,15 +19,6 @@ const {
 );
 const workloadNames = Object.keys(workloadLimits).sort();
 const performanceLanes = ["ubuntu-26.04-x64", "windows-x64"];
-const platforms = ["win32-x64", "linux-x64"];
-const historicalIntegrities = Object.freeze({
-  [corePackage]:
-    "sha512-2YVWxoVT08deFuheG4GvmGPZYNs88sKl3cCarFYRHCEinvAM+KckfttubbMEN3plLzJJuTJ55MHy/nakHlytcg==",
-  [nativeReleasePackages["win32-x64"]]:
-    "sha512-/+fATMKrmf4guf5GAKEsL6Cs+swwn1UP4DzSHw6ojiYbcUrCmaBCE2iF+Tf66uyUPimQQY5T0C1sCfiKq34bgA==",
-  [nativeReleasePackages["linux-x64"]]:
-    "sha512-v/B5yLiMVhBSGBoUV5Y+xyOB7LY6BhZyeYRO08/NUPwDXcyMs0oJuCMUKLKtkbZGsyf/wrHz62DwiJO/30TkkQ==",
-});
 
 function digest(value) {
   assert.match(value, /^[a-f0-9]{64}$/u);
@@ -181,7 +173,12 @@ function verifyPerformanceAdmission(readiness, release, manifestSha256, core) {
 }
 
 /** Verify the exact archive, its performance decision and the native restore evidence. */
-export function verifyWasmReleaseReadiness(readiness, release, manifestSha256) {
+export function verifyWasmReleaseReadiness(
+  readiness,
+  release,
+  manifestSha256,
+  acceptedAt,
+) {
   const [core] = release.archives;
   assert.equal(core?.package, corePackage);
   assert.deepEqual(readiness?.artifact, {
@@ -192,18 +189,5 @@ export function verifyWasmReleaseReadiness(readiness, release, manifestSha256) {
     coreIntegrity: core.integrity,
   });
   verifyPerformanceAdmission(readiness, release, manifestSha256, core);
-  const restore = readiness.restore;
-  assert.equal(restore.version, "3.0.4");
-  assert.deepEqual(restore.originalIntegrities, historicalIntegrities);
-  assert.deepEqual(
-    Object.keys(restore.platforms).sort(),
-    [...platforms].sort(),
-  );
-  for (const result of Object.values(restore.platforms)) {
-    assert.equal(result.freshInstall, true);
-    assert.equal(result.offlineLockReplay, true);
-    assert.equal(result.checkAndFormat, true);
-    digest(result.originalsSha256);
-  }
-  digest(restore.observedAssignmentsSha256);
+  verifyRestoreReadiness(readiness.restore, readiness.artifact, acceptedAt);
 }

@@ -14,6 +14,7 @@ import {
 } from "./release-identity.js";
 import { verifyQualification } from "./release-assets.js";
 import { verifyReleaseAcceptance } from "./release-acceptance.js";
+import { retainedRestoreWaiverKind } from "./restore-reuse.js";
 import {
   verifyRecordedReleaseChannel,
   verifyReleaseManifestMembership,
@@ -850,13 +851,19 @@ export function verifyRetirementEvidence(
     3,
     "Stable promotion, actual restore and re-promotion require distinct operations",
   );
-  const rehearsal = readPinned(
+  const restore = review.readiness.restore;
+  const waived = restore.kind === retainedRestoreWaiverKind;
+  const rehearsalOriginal = readPinned(
     directory,
     "legacy-restore-rehearsal.json",
-    review.readiness.restore.observedAssignmentsSha256,
-  ).value;
+    restore.observedAssignmentsSha256,
+  );
+  const rehearsal = rehearsalOriginal.value;
   assert.equal(rehearsal.schemaVersion, 1);
-  assert.equal(rehearsal.kind, "pre-stage-restore-rehearsal");
+  assert.equal(
+    rehearsal.kind,
+    waived ? "pre-stage-restore-readback" : "pre-stage-restore-rehearsal",
+  );
   assert.deepEqual(rehearsal.candidate, review.readiness.artifact);
   assert.equal(rehearsal.restoreSource, legacy.source);
   assert.equal(rehearsal.restoreVersion, legacy.version);
@@ -866,7 +873,6 @@ export function verifyRetirementEvidence(
       legacy.archives.map(({ package: name }) => [name, legacy.version]),
     ),
   );
-  assert.deepEqual(rehearsal.platforms, review.readiness.restore.platforms);
   assert.ok(
     observedTime(rehearsal.observedAt) <= observedTime(review.acceptedAt),
     "Restore rehearsal postdates the pre-stage review",
@@ -875,25 +881,35 @@ export function verifyRetirementEvidence(
     observedTime(review.acceptedAt) <= stableOperation.introduced,
     "Stable promotion predates the pre-stage review",
   );
-  assert.deepEqual(
-    review.readiness.restore.originalIntegrities,
-    qualifiedArchives(legacy),
-  );
-  for (const platform of platforms) {
-    const source = review.readiness.restore.platforms[platform];
-    const receipt = readPinned(
-      directory,
-      "legacy-restore-" + platform + ".json",
-      source.originalsSha256,
-    ).value;
-    verifyLegacyInstallOriginals(
-      directory,
-      receipt,
-      platform,
-      legacy,
-      retainedArchives,
-      manifest.runtimePolicy,
+  assert.deepEqual(restore.originalIntegrities, qualifiedArchives(legacy));
+  if (waived) {
+    assert.equal(
+      rehearsalOriginal.bytes.toString("utf8"),
+      restore.observedAssignments,
     );
+    readPinned(
+      directory,
+      "retained-windows-restore.json",
+      restore.evidence.windowsRehearsal.receiptSha256,
+    );
+  } else {
+    assert.deepEqual(rehearsal.platforms, restore.platforms);
+    for (const platform of platforms) {
+      const source = restore.platforms[platform];
+      const receipt = readPinned(
+        directory,
+        "legacy-restore-" + platform + ".json",
+        source.originalsSha256,
+      ).value;
+      verifyLegacyInstallOriginals(
+        directory,
+        receipt,
+        platform,
+        legacy,
+        retainedArchives,
+        manifest.runtimePolicy,
+      );
+    }
   }
   return {
     version: stable.version,

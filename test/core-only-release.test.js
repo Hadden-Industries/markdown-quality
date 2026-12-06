@@ -51,6 +51,7 @@ import {
 import { verifyDistributionRecipientCoverage } from "../scripts/release-reuse-evidence.js";
 import { nodeSupport } from "../scripts/node-matrix.js";
 import comparisons from "../scripts/retained-performance-comparisons.json" with { type: "json" };
+import retainedRestore from "../scripts/retained-restore-evidence.json" with { type: "json" };
 
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const source = "a".repeat(40);
@@ -69,6 +70,83 @@ const release = {
 };
 
 const review = () => coreReviewFixture(release, manifestSha256);
+
+test("the owner can waive a new restore rehearsal for the pinned rollback target", () => {
+  function admit({ changeReadback, changeRestore } = {}) {
+    const record = review();
+    const { artifact, restore } = record.readiness;
+    const readback = {
+      schemaVersion: 1,
+      kind: "pre-stage-restore-readback",
+      candidate: structuredClone(artifact),
+      observedAt: new Date(Date.parse(record.acceptedAt) - 1000).toISOString(),
+      restoreSource: retainedRestore.legacyQualification.source,
+      restoreVersion: rollbackRelease.version,
+      assignments: Object.fromEntries(
+        Object.keys(restore.originalIntegrities).map((name) => [
+          name,
+          rollbackRelease.version,
+        ]),
+      ),
+    };
+    changeReadback?.(readback);
+    const observedAssignments = JSON.stringify(readback);
+    record.readiness.restore = {
+      version: restore.version,
+      originalIntegrities: restore.originalIntegrities,
+      kind: "retained-restore-waiver",
+      evidence: structuredClone(retainedRestore),
+      rationale:
+        "Accept the earlier offline restore evidence for the pinned legacy subject.",
+      observedAssignments,
+      observedAssignmentsSha256: hash(observedAssignments),
+    };
+    changeRestore?.(record.readiness.restore);
+    const bytes = Buffer.from(JSON.stringify(record));
+    return verifyReleaseAcceptance(
+      bytes,
+      hash(bytes),
+      release,
+      manifestSha256,
+      "review",
+    );
+  }
+  assert.equal(admit().readiness.restore.kind, "retained-restore-waiver");
+  assert.throws(
+    () =>
+      admit({
+        changeReadback: (readback) =>
+          (readback.candidate.coreSha256 = hash("different archive")),
+      }),
+    /another archive/u,
+  );
+  assert.throws(() =>
+    admit({
+      changeReadback: (readback) =>
+        (readback.assignments[corePackage] = "3.0.3"),
+    }),
+  );
+  assert.throws(
+    () =>
+      admit({
+        changeReadback: (readback) =>
+          (readback.observedAt = "2099-01-01T00:00:00Z"),
+      }),
+    /must precede owner review/u,
+  );
+  assert.throws(
+    () =>
+      admit({
+        changeRestore: (restore) =>
+          (restore.evidence.windowsRehearsal.receiptSha256 =
+            hash("other trial")),
+      }),
+    /Retained restore evidence differs/u,
+  );
+  assert.throws(() =>
+    admit({ changeRestore: (restore) => (restore.platforms = {}) }),
+  );
+});
 
 test("an owner can reuse the retained comparison across versions with the same implementation", () => {
   const [retained] = comparisons;

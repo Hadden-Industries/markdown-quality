@@ -55,6 +55,11 @@ const history = JSON.parse(
 const materialPins = JSON.parse(
   readFileSync(new URL("../scripts/release-materials.json", import.meta.url)),
 );
+const retainedRestoreEvidence = JSON.parse(
+  readFileSync(
+    new URL("../scripts/retained-restore-evidence.json", import.meta.url),
+  ),
+);
 const legacyOriginals = JSON.parse(
   gunzipSync(
     readFileSync(
@@ -895,7 +900,9 @@ function fixture(t, changes = {}) {
     "legacy-restore-rehearsal.json",
     {
       schemaVersion: 1,
-      kind: "pre-stage-restore-rehearsal",
+      kind: changes.retainedRestore
+        ? "pre-stage-restore-readback"
+        : "pre-stage-restore-rehearsal",
       candidate: subject,
       observedAt: changes.lateRehearsal
         ? "2026-12-03T10:01:00Z"
@@ -903,7 +910,7 @@ function fixture(t, changes = {}) {
       restoreSource: qualifiedLegacy.source,
       restoreVersion: legacyVersion,
       assignments: restoration.operation.targets,
-      platforms: legacyProofs,
+      ...(!changes.retainedRestore && { platforms: legacyProofs }),
     },
     false,
   );
@@ -922,12 +929,18 @@ function fixture(t, changes = {}) {
       performanceAdmissionSha256: performance.pin,
       restore: {
         version: legacyVersion,
-        originalsSha256: witness,
         originalIntegrities: restoration.operation.targetIntegrities,
         observedAssignmentsSha256: changes.chronologyCycle
           ? restore.pin
           : rehearsal.pin,
-        platforms: legacyProofs,
+        ...(changes.retainedRestore
+          ? {
+              kind: "retained-restore-waiver",
+              evidence: retainedRestoreEvidence,
+              observedAssignments: rehearsal.body.toString("utf8"),
+              rationale: "The pinned rollback archives are unchanged.",
+            }
+          : { originalsSha256: witness, platforms: legacyProofs }),
       },
     },
   });
@@ -1437,6 +1450,29 @@ test("independent pre-stage rehearsal and later completion preserve whole-family
     await assert.rejects(executeCompanionRetirement(refused.args));
     assert.deepEqual(refused.calls, []);
   }
+});
+
+test("the waiver requires the original receipt and protected re-promotion", async (t) => {
+  const retained = fixture(t, { retainedRestore: true });
+  writeFileSync(
+    join(retained.evidenceDirectory, "retained-windows-restore.json"),
+    "{}",
+  );
+  await assert.rejects(
+    executeCompanionRetirement(retained.args),
+    /Retirement original differs: retained-windows-restore\.json/u,
+  );
+  assert.deepEqual(retained.calls, []);
+
+  const incomplete = fixture(t, {
+    retainedRestore: true,
+    missingRepromotion: true,
+  });
+  await assert.rejects(
+    executeCompanionRetirement(incomplete.args),
+    /both stable completions/u,
+  );
+  assert.deepEqual(incomplete.calls, []);
 });
 
 test("restore uses the actual old result schema, lock preimage, separate caches and Ubuntu host bytes", async (t) => {

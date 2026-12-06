@@ -19,7 +19,7 @@ Those originals include the stable qualification, release manifest, accepted dec
 Retain the exact `performance-admission.json` bound by the review, which records either fresh measurements or the retained-comparison waiver.
 The schema-3 retirement approval identifies their exact digests and the owner-signed checkpoint refs in `historyRefs`.
 Retain both immutable qualification subjects, the three independent completion jobs, their exact protected npm and GitHub writer records, and any original continuation lineage in those checkpoints.
-The previous native install and check receipts for both platforms are located by their approved digests.
+The approved digests locate the two-platform install and check receipts or the retained rehearsal originals.
 The provider boundary reopens the signed archive and confirms current GitHub latest, npm latest and public core bytes before each new intent.
 An npm-only move back to v4 during re-promotion carries no deprecation authority.
 The earlier pre-stage restore rehearsal proves the expected restoration procedure independently of this later release sequence.
@@ -34,7 +34,7 @@ Retain all original receipts and each journal entry.
 
 ## Restore evidence before and after publication
 
-Complete and retain the old-family rehearsal before the pre-publication owner review.
+For a fresh rehearsal, complete and retain the old-family rehearsal before the pre-publication owner review.
 Record the exact proposed core identity, original 3.0.4 source and version, and verified assignments of all three native-family defaults.
 Keep the rehearsal as `legacy-restore-rehearsal.json` and pin its bytes in `readiness.restore.observedAssignmentsSha256`.
 Use `schemaVersion` 1 and `kind` `pre-stage-restore-rehearsal`.
@@ -71,6 +71,25 @@ Use the `legacy-restore-PLATFORM-` prefix on the actual files beside the platfor
 
 Use the historical source checkout's verified 3.0.4 objects for the legacy result schema and package declarations.
 If those objects are unavailable, retain the exact published `schemas/result.schema.json` and `package.json` from the official 3.0.4 core archive as `legacy-result.schema.json` and `legacy-core-package.json` in the evidence directory.
+
+### Reuse retained restore evidence
+
+The [retained evidence](../scripts/retained-restore-evidence.json) identifies the Windows offline cutover rehearsal and the original 3.0.4 registry qualification for Windows and Ubuntu.
+The owner may waive repeating the rehearsal for the pinned 3.0.4 rollback archives.
+
+Capture a fresh assignment readback as `legacy-restore-rehearsal.json` with `schemaVersion` 1 and `kind` `pre-stage-restore-readback`.
+Record the current archive's `candidate` identity, `restoreSource`, `restoreVersion`, `assignments` and `observedAt` as above.
+Generate `readiness.restore` using the readback and the owner's actual rationale.
+
+```sh
+node scripts/restore-reuse.js legacy-restore-rehearsal.json \
+  "Accept the retained Windows rehearsal and the published rollback qualification."
+```
+
+Keep the original offline rehearsal receipt as `retained-windows-restore.json` in the retirement evidence directory.
+The waiver binds the readback for the current archive and identifies the earlier rehearsal by its original digest.
+
+### Complete and verify the protected restore
 
 After protected stable readback is verified, authorize the actual 3.0.4 restoration with the observed stable release ID and v4 core default as its prior.
 Retain that successful protected completion as `legacy-restore-completion.json`.
