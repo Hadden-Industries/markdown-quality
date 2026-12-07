@@ -2,7 +2,7 @@
 
 # KaTeX dependency advisory
 
-An npm audit of Markdown Quality 4.0.0 can report GHSA-238p-pmpm-9mq7 (CVE-2026-103923).
+An npm audit of Markdown Quality 4.0.1 can report GHSA-238p-pmpm-9mq7 (CVE-2026-103923).
 The reviewed dependency path from Markdown Quality is `@eslint/markdown@9.0.0` → `micromark-extension-math@3.1.0` → `katex@0.16.47`.
 The math extension declares the KaTeX range `^0.16.0`.
 The advisory lists `0.18.2` as the first patched version.
@@ -25,7 +25,7 @@ The packed-consumer tests install the package in both a repository root and an i
 They pass harmless inline and display math through CLI checking and formatting and through the public SDK.
 A temporary renderer replacement records KaTeX imports and fails on a render call from any process or document worker.
 A positive control verifies that a render call would be detected.
-[Packed-consumer tests for 4.0.0](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/test/packaging.test.js)
+[Packed-consumer tests for 4.0.1](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/test/packaging.test.js)
 
 ## How the release audit records the finding
 

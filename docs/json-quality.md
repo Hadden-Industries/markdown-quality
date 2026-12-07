@@ -5,7 +5,7 @@
 Markdown Quality declares `@hadden-industries/json-quality` as an ordinary `>=1.0.2` devDependency in the root [package.json](../package.json).
 Root `npm ci --ignore-scripts` installs it and its matching optional platform package using the root npm lockfile.
 Npm owns dependency resolution and package integrity, as it does for the other development dependencies.
-The 4.0.0 source lockfile resolves JSON Quality to 1.0.2.
+The 4.0.1 source lockfile resolves JSON Quality to 1.0.2.
 
 It is development tooling, outside product dependencies, exports and npm contents.
 The package's public API owns discovery, parsing, quality rules, formatting, normalization, budgets, guarded writes and streamed completion.
@@ -13,7 +13,7 @@ Repository Python owners supply original admitted compressed/archive bytes and p
 
 Use the producer Node and npm versions in [node-support.json](../assets/node-support.json) to reproduce the repository's JSON checks.
 The locked JSON Quality package declares Node.js `>=22.13.0`.
-Markdown Quality 4.0.0 declares Node.js `>=22.13.0`.
+Markdown Quality 4.0.1 declares Node.js `>=22.13.0`.
 
 The [runtime compatibility record](node-runtime-compatibility.md) separates consumer minima from development tooling.
 After installation, `node scripts/runRepositoryJsonQuality.mjs --version` prints the version used by the repository's JSON commands.
@@ -81,7 +81,7 @@ Membership and bytes were independently verified inside the registry-SRI-checked
 Semantic checks still apply to these original members; the native supplier rejects changed identity.
 
 The archive reader reconciles package contents with the paths, sizes and hashes in the release manifest.
-Version 4.0.0 uses npm dependencies outside the core tarball.
+Version 4.0.1 uses npm dependencies outside the core tarball.
 For retained archives with bundles, the reader also checks bundled manifests and the ESLint and Ajv runtime JSON used by those archives.
 
 Exact generated native documents use their producer's JSON indentation contract and receive all semantic checks.

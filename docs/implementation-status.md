@@ -1,5 +1,10 @@
 # Implementation decisions and evidence
 
+## Cross-realm SDK repair
+
+The [implementation plan](plans/2026-12-07-cross-realm-result-validation-implementation-plan.md) records the result contract and the regression cases for Jest and Node VM contexts.
+The [release notes](support-and-release.md#cross-realm-validation-and-normalization) also cover the normalization repair.
+
 ## 4.0.0 source migration on 4 December 2026
 
 The [Snapper migration](plans/2026-12-03-snapper-wasm-migration-implementation-plan.md) ships the formatter in the core package.

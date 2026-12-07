@@ -2,11 +2,11 @@
 
 # Deliberate release operations
 
-This runbook covers the 4.0.0 core-only release.
+This runbook covers the 4.0.1 core-only release.
 The versioned contract and signed source manifest determine its archive membership.
 The [3.0.4 runbook](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/release-operations.md) records the historical three-member routes.
 Qualification and release decisions bind that exact version and source tuple.
-For changes since 3.0.4, [read the 4.0.0 release notes](support-and-release.md#version-400).
+For changes since 4.0.0, [read the 4.0.1 release notes](support-and-release.md#version-401).
 
 Use the current workflow sequence below for new releases.
 A v4 provider stage requires a deployed core-only controller, a qualified archive, accepted Windows and hardware-backed Ubuntu 26.04 results, and the release owner's approvals.
@@ -26,7 +26,7 @@ The [previous guide at its integration baseline](https://github.com/Hadden-Indus
    Rehearse restoring the original `3.0.4` archives on both platforms or record an [owner-approved reuse of the retained rehearsal](companion-retirement-rehearsal.md#reuse-retained-restore-evidence).
 2. With the protected controller deployed, submit the schema-3 owner review to `publish.yml` on `main` with the exact `candidate-run`, `manifest-sha256`, `review-json` and `review-sha256`.
    The signed release tag, completed qualification, unused core version and owner stage inventory must agree before one core request can be issued.
-   Stage 4.0.0 on `latest`.
+   Stage 4.0.1 on `latest`.
    Newly initiated releases default to `latest` when the review omits `channel`.
    An owner who wants a separate evaluation explicitly selects `pilot` before staging.
 3. [Inspect the private stage](#inspect-a-staged-tarball-before-approval), verify its exact bytes and capture the guarded `latest` preimage.
@@ -41,7 +41,7 @@ The [previous guide at its integration baseline](https://github.com/Hadden-Indus
    Archive the original evidence with `github-release.yml`.
    The protected GitHub writer verifies the signed tag, public npm archive and default, then archives and classifies a stable `latest` release.
    An explicitly staged `pilot` uses a separate approved `promote` operation if it later becomes stable.
-5. To restore `3.0.4`, use a fresh owner `restore` decision for the pinned original three-member release.
+5. To roll back the original 4.0.0 cutover to `3.0.4`, use a fresh owner `restore` decision for the pinned original three-member release.
    Capture the current defaults and GitHub release classification, including companions already at `3.0.4` as approved no-ops.
    Give the restore operation scope over all three archived members and use read-only verification of the original writer results before closing it.
 
@@ -238,7 +238,7 @@ Use the original release bytes throughout this sequence.
 
 ### Inspect a staged tarball before approval
 
-Use this procedure for the single `core` stage of 4.0.0 on either recorded channel.
+Use this procedure for the single `core` stage of 4.0.1 on either recorded channel.
 
 1. Obtain `release-manifest.json` from the original successful `release-qualification.yml` run and attempt named in the authenticated owner review.
    Take the approved `manifestSha256` and version from that review and the effective channel from the authenticated publication origin map.
@@ -252,7 +252,7 @@ Use this procedure for the single `core` stage of 4.0.0 on either recorded chann
 
 3. In the owner's authenticated npm session, inspect that exact private stage on the official registry.
    Use `$stageId` from the journal and `$channel` from the authenticated origin map.
-   The example is the 4.0.0 core.
+   The example is the 4.0.1 core.
 
    ```powershell
    $stageId = "ORIGINAL_JOURNAL_STAGE_ID"

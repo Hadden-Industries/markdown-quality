@@ -100,7 +100,10 @@ Each document worker uses its own instance of the verified Snapper WebAssembly m
 Formatter deadlines cover a complete group and terminate its executing worker on expiry.
 Qualification uses an observer-owned process group so all descendants remain observable.
 
-`validateQualityResult` validates the installed schema and semantic consistency: package/request/exit identity, diagnostic scope, unique per-document accounting, status/write agreement, selection decisions and no writes for read-only or logical operations.
+`validateQualityResult` checks the installed schema, package, request and exit identities.
+It checks diagnostic scope, per-document accounting, selection decisions and path order.
+Reported status must agree with recorded writes, and read-only and logical operations must report no writes.
+It accepts ordinary JSON report records and arrays from another JavaScript realm and returns the supplied report object.
 `operationStatus` is `completed`, `previewed`, `refused` or `failed`; `qualityStatus` is `clean`, `findings`, `incomplete` or `not-checked`.
 `qualityBasis` names whether findings describe the `input`, a previewed `candidate` or `applied` content.
 

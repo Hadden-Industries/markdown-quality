@@ -1,6 +1,7 @@
 # Migration guide
 
 - [{{release.previousVersion}} to {{release.version}}](#{{release.migrationAnchor}})
+- [3.0.4 to 4.0.0](#from-304-to-400)
 - [Historical migrations to 3.x](#historical-migrations-to-3x)
 - [2.x to 3.0](#from-20-to-30)
 - [1.x or development schema 2 to 2.0](#from-1x-to-20)
@@ -8,11 +9,26 @@
 ## From {{release.previousVersion}} to {{release.version}}
 
 Update the exact core package pin and the consumer lock together.
+
+```sh
+npm install --save-dev --save-exact --ignore-scripts --omit=optional @hadden-industries/markdown-quality@{{release.version}}
+npm exec -- markdown-quality check --root .
+```
+
+Keep configuration schema 4, execution profile schema 3, result schema 6 and the `authored-gfm@2` preset.
+Use the installed validator for new results from that package version.
+If you call the SDK in Jest's Node environment, pass the report returned by `runQuality` directly to `validateQualityResult`.
+Consumers that use the serialized JSON contract can continue to parse reports before validating them.
+[Release notes](support-and-release.md#{{release.versionAnchor}})
+
+## From 3.0.4 to 4.0.0
+
+Update the exact core package pin and the consumer lock together.
 Remove direct dependencies on `@hadden-industries/markdown-quality-win32-x64` and `@hadden-industries/markdown-quality-linux-x64` if your project declared them.
 The core contains the locally verified Snapper WebAssembly module and its bindings.
 
 ```sh
-npm install --save-dev --save-exact --ignore-scripts --omit=optional @hadden-industries/markdown-quality@{{release.version}}
+npm install --save-dev --save-exact --ignore-scripts --omit=optional @hadden-industries/markdown-quality@4.0.0
 npm exec -- markdown-quality check --root . --concurrency 4
 ```
 

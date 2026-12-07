@@ -7,6 +7,25 @@ To prepare or promote a package, follow the [release runbook]({{release.sourceUr
 
 ## Version {{release.version}}
 
+### Cross-realm validation and normalization
+
+`validateQualityResult` accepts the result returned by `runQuality` directly in Jest's Node environment.
+It also accepts ordinary schema-6 JSON reports containing records or arrays created in another JavaScript realm and returns the supplied report object.
+
+The validator checks the exact installed engine identity, request, ordered paths and recorded writes.
+Engine records and report arrays must be ordinary JSON-compatible data.
+The exported result and execution schemas retain their existing formats.
+
+`normalize` verifies that the repaired document preserves its structure even when the host supplies `structuredClone` from another realm.
+This also applies to the verification of supported link and definition destination updates.
+
+### Upgrade from {{release.previousVersion}}
+
+Update the package pin and lockfile, then run the project's Markdown checks.
+[Migration guide](migration-guide.md#{{release.migrationAnchor}})
+
+## Version 4.0.0
+
 ### Package size and performance
 
 Version 4.0.0 embeds the Snapper formatter as WebAssembly in a single npm archive for Windows x64 and glibc Linux x64.
@@ -40,7 +59,7 @@ The table reports median SDK call times after startup.
 
 A one-file CLI check in a fresh process took about 3% less time.
 The CLI and SDK checks of a 257 KB test document took about 4% longer.
-[Benchmark setup and Windows results]({{release.sourceUrl}}/docs/performance-paired-qualification.md#build-470b2cf)
+[4.0.0 benchmark setup and Windows results](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/performance-paired-qualification.md#build-470b2cf)
 
 ### Dependencies and file selection
 
@@ -54,12 +73,12 @@ The CLI and SDK checks of a 257 KB test document took about 4% longer.
   The CLI and SDK load KaTeX through a dependency and leave its renderer unused.
   [Read the advisory and reachability evidence](katex-advisory.md)
 
-### Upgrade
+### Upgrade from 3.0.4
 
 Update the exact package pin and lockfile, then run the project's Markdown checks.
 Use configuration schema 4 and review the changed analyzer controls in the migration guide.
 If file-selection patterns use bracket negation or complex repeated extglobs, review which files the check selects.
-[Upgrade from {{release.previousVersion}}](migration-guide.md#{{release.migrationAnchor}})
+[4.0.0 migration guide](migration-guide.md#from-304-to-400)
 
 ### Release operations
 

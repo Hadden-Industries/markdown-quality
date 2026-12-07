@@ -39,7 +39,7 @@ The [previous guide at its integration baseline](https://github.com/Hadden-Indus
    Archive the original evidence with `github-release.yml`.
    The protected GitHub writer verifies the signed tag, public npm archive and default, then archives and classifies a stable `latest` release.
    An explicitly staged `pilot` uses a separate approved `promote` operation if it later becomes stable.
-5. To restore `3.0.4`, use a fresh owner `restore` decision for the pinned original three-member release.
+5. To roll back the original 4.0.0 cutover to `3.0.4`, use a fresh owner `restore` decision for the pinned original three-member release.
    Capture the current defaults and GitHub release classification, including companions already at `3.0.4` as approved no-ops.
    Give the restore operation scope over all three archived members and use read-only verification of the original writer results before closing it.
 
