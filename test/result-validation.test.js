@@ -39,6 +39,16 @@ test("worker results validate directly when the host clone allocates in another 
   assert.equal(report.operationStatus, "completed");
   assert.equal(report.documentResults[0].analysisStatus, "completed");
   assert.equal(
+    Object.getPrototypeOf(report.engine),
+    Object.prototype,
+    "The result owns an engine object allocated in the producer realm",
+  );
+  assert.equal(
+    Object.getPrototypeOf(report.engine.build),
+    Object.prototype,
+    "The result owns a build record allocated in the producer realm",
+  );
+  assert.equal(
     Object.getPrototypeOf(report.engine.build.cargoFeatures),
     Array.prototype,
     "The result owns features allocated in the producer realm",
@@ -95,11 +105,127 @@ test("the exported schema and SDK validate a report from another realm", async (
   assert.throws(() => validateQualityResult(dateEngine), {
     code: "RESULT_IDENTITY",
   });
+  const dateBuild = freshReport();
+  dateBuild.engine.build = Object.assign(new Date(0), dateBuild.engine.build);
+  assert.equal(validate(dateBuild), true);
+  assert.throws(() => validateQualityResult(dateBuild), {
+    code: "RESULT_IDENTITY",
+  });
+  const foreignDateEngine = freshReport();
+  foreignDateEngine.engine = runInNewContext(
+    "(src) => Object.assign(new Date(0), JSON.parse(src))",
+  )(JSON.stringify(local.engine));
+  assert.equal(validate(foreignDateEngine), true);
+  assert.throws(() => validateQualityResult(foreignDateEngine), {
+    code: "RESULT_IDENTITY",
+  });
+  for (const exotic of [
+    new Date(0),
+    /a/u,
+    new Error("x"),
+    new Number(1),
+    new Map([["k", 1]]),
+    new Set([1]),
+    new Uint8Array(0),
+  ]) {
+    const reparented = freshReport();
+    Object.assign(exotic, reparented.engine);
+    Object.setPrototypeOf(exotic, Object.prototype);
+    Object.defineProperty(exotic, Symbol.toStringTag, { value: "Object" });
+    reparented.engine = exotic;
+    assert.throws(() => validateQualityResult(reparented), {
+      code: "RESULT_IDENTITY",
+    });
+  }
+  const proxiedDateEngine = freshReport();
+  const dateBase = Object.assign(new Date(0), proxiedDateEngine.engine);
+  proxiedDateEngine.engine = new Proxy(dateBase, {
+    getPrototypeOf() {
+      return Object.prototype;
+    },
+    get(target, property) {
+      if (property === Symbol.toStringTag) return "Object";
+      return Reflect.get(target, property, target);
+    },
+  });
+  assert.throws(() => validateQualityResult(proxiedDateEngine), {
+    code: "RESULT_IDENTITY",
+  });
+  let proxyProtoTrapped = false;
+  const proxyPrototype = new Proxy(Object.create(null), {
+    getOwnPropertyDescriptor() {
+      proxyProtoTrapped = true;
+      throw new Error("proxy prototype trap should not execute");
+    },
+  });
+  const inheritedProxyProto = freshReport();
+  inheritedProxyProto.engine = Object.assign(
+    Object.create(proxyPrototype),
+    inheritedProxyProto.engine,
+  );
+  assert.throws(() => validateQualityResult(inheritedProxyProto), {
+    code: "RESULT_IDENTITY",
+  });
+  assert.equal(proxyProtoTrapped, false);
+  const throwingTagEngine = freshReport();
+  Object.defineProperty(throwingTagEngine.engine, Symbol.toStringTag, {
+    get() {
+      throw new Error("toStringTag getter should not execute");
+    },
+  });
+  assert.throws(() => validateQualityResult(throwingTagEngine), {
+    code: "RESULT_IDENTITY",
+  });
+  const taggedOrdinaryEngine = freshReport();
+  Object.defineProperty(taggedOrdinaryEngine.engine, Symbol.toStringTag, {
+    value: "Date",
+  });
+  assert.throws(() => validateQualityResult(taggedOrdinaryEngine), {
+    code: "RESULT_IDENTITY",
+  });
+  const nullProtoEngine = freshReport();
+  nullProtoEngine.engine = Object.assign(
+    Object.create(null),
+    nullProtoEngine.engine,
+  );
+  assert.throws(() => validateQualityResult(nullProtoEngine), {
+    code: "RESULT_IDENTITY",
+  });
+  const symbolEngine = freshReport();
+  symbolEngine.engine[Symbol("extra")] = true;
+  assert.throws(() => validateQualityResult(symbolEngine), {
+    code: "RESULT_IDENTITY",
+  });
   const customFeatures = freshReport();
   class FeatureList extends Array {}
   customFeatures.engine.build.cargoFeatures = new FeatureList("wasm");
   assert.equal(validate(customFeatures), true);
   assert.throws(() => validateQualityResult(customFeatures), {
+    code: "RESULT_IDENTITY",
+  });
+  const foreignCustomFeatures = freshReport();
+  foreignCustomFeatures.engine.build.cargoFeatures = runInNewContext(
+    "class FeatureList extends Array {}; new FeatureList('wasm')",
+  );
+  assert.equal(validate(foreignCustomFeatures), true);
+  assert.throws(() => validateQualityResult(foreignCustomFeatures), {
+    code: "RESULT_IDENTITY",
+  });
+  const proxiedFeatures = freshReport();
+  proxiedFeatures.engine.build.cargoFeatures = new Proxy(
+    new FeatureList("wasm"),
+    {
+      getPrototypeOf() {
+        return Array.prototype;
+      },
+    },
+  );
+  assert.throws(() => validateQualityResult(proxiedFeatures), {
+    code: "RESULT_IDENTITY",
+  });
+  const symbolFeatureProperty = freshReport();
+  symbolFeatureProperty.engine.build.cargoFeatures[Symbol("extra")] = true;
+  assert.throws(() => validateQualityResult(symbolFeatureProperty), {
     code: "RESULT_IDENTITY",
   });
   const differentDigest = freshReport();
@@ -194,6 +320,72 @@ test("cross-realm path comparisons still bind order, write effects and request s
     code: "INVALID_RESULT",
     message: /confirmed document writes/u,
   });
+
+  class PathList extends Array {}
+  class SpeciesPathList extends Array {
+    static get [Symbol.species]() {
+      return Array;
+    }
+  }
+  const subclassSelection = structuredClone(report);
+  subclassSelection.selection.files = new PathList(...files);
+  assert.throws(() => validateQualityResult(subclassSelection), {
+    code: "INVALID_RESULT",
+  });
+  const extraSelectionProp = structuredClone(report);
+  extraSelectionProp.selection.files.note = true;
+  assert.throws(() => validateQualityResult(extraSelectionProp), {
+    code: "INVALID_RESULT",
+  });
+  const failedPhysical = await runQuality({ root, config: "missing.json" });
+  assert.equal(failedPhysical.exitCode, 2);
+  const failedSubclassSelection = structuredClone(failedPhysical);
+  failedSubclassSelection.selection.files = new PathList();
+  assert.throws(() => validateQualityResult(failedSubclassSelection), {
+    code: "INVALID_RESULT",
+  });
+  const failedExtraSelection = structuredClone(failedPhysical);
+  failedExtraSelection.selection.files.note = true;
+  assert.throws(() => validateQualityResult(failedExtraSelection), {
+    code: "INVALID_RESULT",
+  });
+  const subclassWritten = structuredClone(report);
+  subclassWritten.writtenPaths = new PathList();
+  assert.throws(() => validateQualityResult(subclassWritten), {
+    code: "INVALID_RESULT",
+  });
+  const speciesDocuments = structuredClone(report);
+  speciesDocuments.documentResults = new SpeciesPathList(
+    ...report.documentResults,
+  );
+  assert.throws(() => validateQualityResult(speciesDocuments), {
+    code: "INVALID_RESULT",
+  });
+  const extraExpectedFiles = [...files];
+  extraExpectedFiles.note = true;
+  const symbolExpectedFiles = [...files];
+  symbolExpectedFiles[Symbol("extra")] = true;
+  const sparseExpectedFiles = [];
+  sparseExpectedFiles[1] = "b.md";
+  const proxiedExpectedFiles = new Proxy(new PathList(...files), {
+    getPrototypeOf() {
+      return Array.prototype;
+    },
+  });
+  for (const badExpected of [
+    new PathList(...files),
+    proxiedExpectedFiles,
+    extraExpectedFiles,
+    symbolExpectedFiles,
+    sparseExpectedFiles,
+    null,
+    undefined,
+    "a.md",
+    { 0: "a.md", length: 1 },
+  ])
+    assert.throws(() => admitCheckEvidence(report, { files: badExpected }), {
+      code: "INVALID_RESULT",
+    });
 });
 
 test("completed results require policy and resource evidence in the exported schema and SDK", async (t) => {

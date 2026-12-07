@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { readFileSync } from "node:fs";
+import { types } from "node:util";
 import Ajv from "ajv";
 import { fail, metadata, digest } from "./contracts.js";
 import {
@@ -25,20 +26,75 @@ const constructorSource = (constructor) =>
 const objectConstructorSource = constructorSource(Object);
 const arrayConstructorSource = constructorSource(Array);
 
-/** Match the object's own realm's built-in prototype, excluding subclasses. */
-function hasNativePrototype(value, expectedSource) {
+const exoticObjectChecks = [
+  types.isDate,
+  types.isRegExp,
+  types.isNativeError,
+  types.isBoxedPrimitive,
+  types.isMap,
+  types.isSet,
+  types.isWeakMap,
+  types.isWeakSet,
+  types.isPromise,
+  types.isAnyArrayBuffer,
+  types.isArrayBufferView,
+  types.isArgumentsObject,
+  types.isGeneratorObject,
+  types.isMapIterator,
+  types.isSetIterator,
+  types.isModuleNamespaceObject,
+  types.isExternal,
+  types.isCryptoKey,
+  types.isKeyObject,
+];
+
+/** Match the object's own realm's built-in prototype, excluding subclasses and proxies. */
+function nativePrototypeOf(value, localPrototype, expectedSource) {
+  if (types.isProxy(value)) return null;
   const prototype = Object.getPrototypeOf(value);
-  if (prototype === null) return false;
+  if (prototype === localPrototype) return prototype;
+  if (prototype === null || types.isProxy(prototype)) return null;
+  if (
+    localPrototype === Object.prototype &&
+    Object.getPrototypeOf(prototype) !== null
+  )
+    return null;
+  if (localPrototype === Array.prototype && !Array.isArray(prototype))
+    return null;
   const constructor = Object.getOwnPropertyDescriptor(
     prototype,
     "constructor",
   )?.value;
-  return (
-    typeof constructor === "function" &&
+  return typeof constructor === "function" &&
+    !types.isProxy(constructor) &&
     Object.getOwnPropertyDescriptor(constructor, "prototype")?.value ===
       prototype &&
     constructorSource(constructor) === expectedSource
+    ? prototype
+    : null;
+}
+
+function isOrdinaryRecord(value) {
+  if (
+    value === null ||
+    typeof value !== "object" ||
+    types.isProxy(value) ||
+    Array.isArray(value) ||
+    exoticObjectChecks.some((check) => check(value))
+  )
+    return false;
+  const prototype = nativePrototypeOf(
+    value,
+    Object.prototype,
+    objectConstructorSource,
   );
+  if (prototype === null) return false;
+  if (
+    Object.getOwnPropertyDescriptor(value, Symbol.toStringTag) !== undefined ||
+    Object.getOwnPropertyDescriptor(prototype, Symbol.toStringTag) !== undefined
+  )
+    return false;
+  return Object.prototype.toString.call(value) === "[object Object]";
 }
 
 /** Call after checking that every array index is present. */
@@ -58,24 +114,33 @@ function hasExtraArrayMembers(values) {
   });
 }
 
+function isOrdinaryArray(values) {
+  if (
+    types.isProxy(values) ||
+    !Array.isArray(values) ||
+    nativePrototypeOf(values, Array.prototype, arrayConstructorSource) === null
+  )
+    return false;
+  for (let index = 0; index < values.length; index++)
+    if (!Object.hasOwn(values, index)) return false;
+  return !hasExtraArrayMembers(values);
+}
+
 /** Compare ordered JSON arrays using the same rules in each realm. */
 function sameOrderedItems(actual, expected) {
   if (
+    types.isProxy(actual) ||
+    types.isProxy(expected) ||
     !Array.isArray(actual) ||
     !Array.isArray(expected) ||
     actual.length !== expected.length ||
-    !hasNativePrototype(actual, arrayConstructorSource) ||
-    !hasNativePrototype(expected, arrayConstructorSource)
+    !isOrdinaryArray(actual) ||
+    !isOrdinaryArray(expected)
   )
     return false;
   for (let index = 0; index < expected.length; index++)
-    if (
-      !Object.hasOwn(actual, index) ||
-      !Object.hasOwn(expected, index) ||
-      actual[index] !== expected[index]
-    )
-      return false;
-  return !hasExtraArrayMembers(actual) && !hasExtraArrayMembers(expected);
+    if (actual[index] !== expected[index]) return false;
+  return true;
 }
 
 /** Compare only the schema-admitted shape of the small installed engine identity. */
@@ -83,13 +148,7 @@ function matchesInstalledIdentity(actual, installed) {
   if (Array.isArray(installed)) return sameOrderedItems(actual, installed);
   if (installed === null || typeof installed !== "object")
     return actual === installed;
-  if (
-    actual === null ||
-    typeof actual !== "object" ||
-    !hasNativePrototype(actual, objectConstructorSource) ||
-    Object.prototype.toString.call(actual) !== "[object Object]"
-  )
-    return false;
+  if (!isOrdinaryRecord(actual)) return false;
   const keys = Object.keys(installed);
   return (
     Reflect.ownKeys(actual).filter((key) => isEnumerable(actual, key))
@@ -161,6 +220,12 @@ export function validateQualityResult(report, expected = {}) {
         "Quality result does not match the requested " + key + ".",
       );
   const { selection, documentResults } = report;
+  if (
+    !isOrdinaryArray(selection.files) ||
+    !isOrdinaryArray(documentResults) ||
+    !isOrdinaryArray(report.writtenPaths)
+  )
+    invalid("Result path and document collections must be ordinary arrays.");
   // Scope is reused across diagnostics, omissions and per-document records;
   // indexing once avoids rescanning the whole selection for each item.
   const selectedPaths = new Set(selection.files);
@@ -235,29 +300,22 @@ export function validateQualityResult(report, expected = {}) {
   for (const decision of selection.reconciliationDecisions)
     if ((decision.decision === "selected") !== selectedPaths.has(decision.path))
       invalid("Tracked path decision differs from actual selection.");
+  const documentPaths = Array.from(documentResults, (record) => record.path);
   if (
     report.operationStatus !== "failed" &&
-    !sameOrderedItems(
-      documentResults.map((record) => record.path),
-      selection.files,
-    )
+    !sameOrderedItems(documentPaths, selection.files)
   )
     invalid("Document results must describe every selected path in order.");
   if (
-    new Set(documentResults.map((record) => record.path)).size !==
-      documentResults.length ||
+    new Set(documentPaths).size !== documentResults.length ||
     documentResults.some((record) => !selectedPaths.has(record.path))
   )
     invalid("Document results contain duplicate or unselected identities.");
   // writtenPaths is a projection of confirmed writes, never a second source of truth.
-  if (
-    !sameOrderedItems(
-      report.writtenPaths,
-      documentResults
-        .filter((record) => record.writeStatus === "written")
-        .map((record) => record.path),
-    )
-  )
+  const confirmedWrites = [];
+  for (const record of documentResults)
+    if (record.writeStatus === "written") confirmedWrites.push(record.path);
+  if (!sameOrderedItems(report.writtenPaths, confirmedWrites))
     invalid("Written paths disagree with confirmed document writes.");
   const physical =
     ["format", "normalize"].includes(report.operation) &&
