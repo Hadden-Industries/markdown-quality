@@ -35,7 +35,7 @@ import {
 } from "../scripts/release-qualification.js";
 import { ubuntuRunner, windowsRunner } from "../scripts/runner-policy.js";
 import { bindStagingReconciliation } from "../scripts/release-staging-evidence.js";
-import { consumer } from "./helpers.js";
+import { consumer, measuredCorpusOriginal } from "./helpers.js";
 import { fixtureJobLabels } from "./node-matrix-fixture.js";
 import { repositoryPython } from "../scripts/python-target.js";
 import corpusOracles from "./fixtures/performance-oracles.json" with { type: "json" };
@@ -692,7 +692,6 @@ export function offlineCorePayload(
             ? {
                 schemaVersion: 1,
                 python: pythonVersion,
-                reportSha256: hash(`measured corpus report ${os}`),
                 corpora: Object.fromEntries(
                   Object.entries(corpusOracles.corpora).map(
                     ([name, pinned]) => [
@@ -716,6 +715,17 @@ export function offlineCorePayload(
                 ),
               }
             : undefined;
+        if (performance) {
+          const original = `performance-${os}-qualification.json`;
+          const reportSha256 = put(
+            original,
+            measuredCorpusOriginal(performance, {
+              platform,
+              node: header.node,
+            }),
+          );
+          performance.reportSha256 = evidence[original] = reportSha256;
+        }
         const name = `${kind}-${os}-${node}.json`;
         reports[name] = {
           platform,

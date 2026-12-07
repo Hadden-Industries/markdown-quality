@@ -20,6 +20,7 @@ import {
   resolveQualificationMatrix,
 } from "../scripts/node-matrix.js";
 import corpusOracles from "./fixtures/performance-oracles.json" with { type: "json" };
+import { measuredCorpusOriginal } from "./helpers.js";
 
 const repository = "Hadden-Industries/markdown-quality";
 const core = "@hadden-industries/markdown-quality";
@@ -338,6 +339,37 @@ function fixture(t, version, changes = {}) {
   if (changes.extra)
     archives.push({ package: "@other/companion", sha256: "8".repeat(64) });
   if (changes.duplicate) archives[1] = archives[0];
+  const performance = process.versions.node === nodeSupport.reference &&
+    !changes.omitPerformance && {
+      schemaVersion: 1,
+      python: "3.15.2",
+      corpora: Object.fromEntries(
+        Object.entries(corpusOracles.corpora).map(([name, pinned]) => [
+          name,
+          {
+            observations: Array.from({ length: 6 }, () => ({
+              elapsedMs: 100,
+              peakTreeBytes: 1234,
+              activeDescendants: 0,
+              resultSha256: sha256(`measured ${name} result`),
+            })),
+            completeDiagnosticAndSelectedSourceParity: true,
+            manifestSha256: pinned.manifestSha256,
+            incumbentResultSha256WithoutVersion:
+              pinned.resultSha256WithoutVersion,
+            observedP95Ms: 100,
+            peakTreeBytes: 1234,
+          },
+        ]),
+      ),
+    };
+  const measuredOriginal =
+    performance &&
+    put(
+      "measured-corpora.json",
+      measuredCorpusOriginal(performance, { platform, node: process.version }),
+    );
+  if (performance) performance.reportSha256 = measuredOriginal.sha256;
   const report = put("consumer.json", {
     schemaVersion: changes.reportSchemaVersion ?? schemaVersion,
     version: changes.reportVersion ?? version,
@@ -350,33 +382,7 @@ function fixture(t, version, changes = {}) {
     manifestSha256: manifest.sha256,
     archives,
     records: layouts,
-    ...(process.versions.node === nodeSupport.reference &&
-      !changes.omitPerformance && {
-        performance: {
-          schemaVersion: 1,
-          python: "3.15.2",
-          reportSha256: sha256("measured corpus report"),
-          corpora: Object.fromEntries(
-            Object.entries(corpusOracles.corpora).map(([name, pinned]) => [
-              name,
-              {
-                observations: Array.from({ length: 6 }, () => ({
-                  elapsedMs: 100,
-                  peakTreeBytes: 1234,
-                  activeDescendants: 0,
-                  resultSha256: sha256(`measured ${name} result`),
-                })),
-                completeDiagnosticAndSelectedSourceParity: true,
-                manifestSha256: pinned.manifestSha256,
-                incumbentResultSha256WithoutVersion:
-                  pinned.resultSha256WithoutVersion,
-                observedP95Ms: 100,
-                peakTreeBytes: 1234,
-              },
-            ]),
-          ),
-        },
-      }),
+    ...(performance && { performance }),
     ...(changes.corpusCorrectness && {
       corpusCorrectness: changes.corpusCorrectness,
     }),
@@ -448,6 +454,7 @@ function fixture(t, version, changes = {}) {
     CI_INSTALLED_EVIDENCE_ID: "503",
     CI_INSTALLED_EVIDENCE_DIRECTORY: join(root, "installed"),
     MARKDOWN_QUALITY_REPORT: report.file,
+    ...(measuredOriginal && { CI_PERFORMANCE_REPORT: measuredOriginal.file }),
   };
   const child = spawnSync(
     process.execPath,

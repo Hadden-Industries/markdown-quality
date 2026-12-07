@@ -486,26 +486,22 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
             directory,
             coreArchive,
           ).comparison),
-        readArchivedCorpusEvidence: (reportSha256) => {
-          if (
-            !matchesArchivedCorpusReport(
-              manifest,
-              qualified.manifestSha256,
-              os,
-              reportSha256,
-            )
-          )
-            return undefined;
-          const original = regularBytes(
-            join(directory, `performance-${os}-qualification.json`),
-          );
+        readMeasuredCorpusEvidence: () => {
+          const original = `performance-${os}-qualification.json`;
           assert.equal(
-            hash(original),
-            reportSha256,
-            "Original archived corpus report differs",
+            qualified.evidence?.[original],
+            report.performance.reportSha256,
+            "Release evidence differs from the original runner report digest",
           );
-          return JSON.parse(original).corpora;
+          return regularBytes(join(directory, original));
         },
+        allowsArchivedIncumbent: (reportSha256) =>
+          matchesArchivedCorpusReport(
+            manifest,
+            qualified.manifestSha256,
+            os,
+            reportSha256,
+          ),
       });
     }
     assert.equal(report.passed, true);

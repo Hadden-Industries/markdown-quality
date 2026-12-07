@@ -214,6 +214,7 @@ jobs:
           CI_OS: ${{ matrix.os }}
           CI_ARCHIVE_ID: ${{ needs.producer.outputs.archive-id }}
           MARKDOWN_QUALITY_REPORT: candidate-qualification.json
+          CI_PERFORMANCE_REPORT: performance-observations/qualification.json
           CI_LAYOUT_DIRECTORY: candidate-layouts
           CI_RELEASE_MANIFEST: transported-release/release-manifest.json
           CI_CONSUMER_ID: ${{ needs.producer.outputs.consumer-id }}

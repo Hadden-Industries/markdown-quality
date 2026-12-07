@@ -432,7 +432,11 @@ def describe_mismatch(wanted, actual):
     if isinstance(diagnostic, dict):
         path = mismatch_text(diagnostic.get("path", MISSING))
         if len(path) > 96:
-            path = path[:40] + "..." + path[-53:]
+            _, separator, basename = path.rpartition("/")
+            if separator and len(basename) <= 91:
+                path = path[:92 - len(basename)] + ".../" + basename
+            else:
+                path = path[:40] + "..." + path[-53:]
         rule = mismatch_excerpt(mismatch_text(diagnostic.get("rule", MISSING)))
         line = mismatch_excerpt(mismatch_text(diagnostic.get("line", MISSING)))
         detail = f" Diagnostic path {path}, rule {rule}, line {line}."

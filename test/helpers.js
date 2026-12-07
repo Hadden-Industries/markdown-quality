@@ -15,6 +15,22 @@ export const moduleMockExportOption =
     ? "namedExports"
     : "exports";
 
+export function measuredCorpusOriginal(performance, { platform, node }) {
+  return {
+    schemaVersion: performance.schemaVersion,
+    platform: platform.split("-")[0],
+    node,
+    corpora: Object.fromEntries(
+      Object.entries(performance.corpora).map(
+        ([name, { manifestSha256, ...result }]) => [
+          name,
+          { ...structuredClone(result), manifest: { sha256: manifestSha256 } },
+        ],
+      ),
+    ),
+  };
+}
+
 export function consumer(t, files = {}, config = {}) {
   const root = mkdtempSync(join(tmpdir(), "markdown-quality-test-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));

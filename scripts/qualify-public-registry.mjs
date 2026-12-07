@@ -24,7 +24,10 @@ import {
 } from "./wait-registry-integrity.js";
 import { qualifyRuntime } from "./qualify-runtime.js";
 import { qualifyMinimalConsumer } from "./qualify-minimal-consumer.js";
-import { encodeConsumerLayoutReport } from "./ci-consumer.js";
+import {
+  encodeConsumerLayoutReport,
+  projectMeasuredCorpora,
+} from "./ci-consumer.js";
 import {
   installedLayoutContext,
   readInstalledLayoutEvidence,
@@ -597,33 +600,7 @@ try {
           schemaVersion: corpusReport.schemaVersion,
           python: actualPython,
           reportSha256: digest(reportBytes),
-          corpora: Object.fromEntries(
-            corpora.map(([name, result]) => [
-              name,
-              {
-                completeDiagnosticAndSelectedSourceParity:
-                  result.completeDiagnosticAndSelectedSourceParity,
-                observedP95Ms: result.observedP95Ms,
-                peakTreeBytes: result.peakTreeBytes,
-                manifestSha256: result.manifest.sha256,
-                incumbentResultSha256WithoutVersion:
-                  result.incumbentResultSha256WithoutVersion,
-                observations: result.observations.map(
-                  ({
-                    elapsedMs,
-                    peakTreeBytes,
-                    activeDescendants,
-                    resultSha256,
-                  }) => ({
-                    elapsedMs,
-                    peakTreeBytes,
-                    activeDescendants,
-                    resultSha256,
-                  }),
-                ),
-              },
-            ]),
-          ),
+          corpora: projectMeasuredCorpora(corpusReport.corpora),
         };
       }
       for (const [corpus, result] of corpora)

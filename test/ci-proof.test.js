@@ -54,6 +54,7 @@ import {
 } from "../scripts/github-evidence.js";
 import { consumerPackage, receiptFor } from "../scripts/frozen-core-inputs.js";
 import corpusOracles from "./fixtures/performance-oracles.json" with { type: "json" };
+import { measuredCorpusOriginal } from "./helpers.js";
 
 // Disposable provider fixtures supply independently authored core metadata.
 // Archive transport is exercised separately against actual ZIPs below.
@@ -1335,31 +1336,80 @@ test("corpus evidence cannot omit or substitute the recorded Python interpreter"
   }
 });
 
-test("archived corpus admission recovers incumbent pins from the original observations", async () => {
+test("measured admission binds the runner original, samples and aggregate limits", async () => {
   const f = fixture();
   const { lane, consumer } = f.records.find(
     ({ lane }) => lane.node === nodeSupport.reference,
   );
   const { release, lockSha256 } = await readRelease(f.records, f.ctx);
-  const archived = structuredClone(consumer.performance.corpora);
-  for (const corpus of Object.values(consumer.performance.corpora))
-    delete corpus.incumbentResultSha256WithoutVersion;
+  const performance = consumer.performance;
+  const original = measuredCorpusOriginal(performance, consumer);
+  const encodeOriginal = (value) => Buffer.from(JSON.stringify(value));
+  const reportBytes = encodeOriginal(original);
+  const reportSha256 = createHash("sha256").update(reportBytes).digest("hex");
+  performance.reportSha256 = reportSha256;
   const inputs = {
     ...lane,
     source: f.ctx.sha,
     release,
     lockSha256,
     requireInstalled: true,
-    readArchivedCorpusEvidence: (reportSha256) => {
-      assert.equal(reportSha256, consumer.performance.reportSha256);
-      return archived;
-    },
+    readMeasuredCorpusEvidence: () => reportBytes,
   };
   assert.equal(validateConsumer(consumer, inputs), consumer);
-  archived.owlapi.observations[0].resultSha256 = "f".repeat(64);
+  const otherPlatform = original.platform === "linux" ? "win32" : "linux";
+  const otherReport = encodeOriginal({ ...original, platform: otherPlatform });
+  performance.reportSha256 = createHash("sha256")
+    .update(otherReport)
+    .digest("hex");
   assert.throws(
     () => validateConsumer(consumer, inputs),
-    /owlapi measured result digests differ from the original archive/u,
+    /original runner report digest/u,
+  );
+  assert.throws(
+    () =>
+      validateConsumer(consumer, {
+        ...inputs,
+        readMeasuredCorpusEvidence: () => otherReport,
+      }),
+    /another platform/u,
+  );
+  performance.reportSha256 = reportSha256;
+  const [sample] = performance.corpora.owlapi.observations;
+  const { elapsedMs, peakTreeBytes } = sample;
+  sample.elapsedMs = elapsedMs - 1;
+  assert.throws(
+    () => validateConsumer(consumer, inputs),
+    /owlapi measured receipt differs/u,
+  );
+  sample.elapsedMs = 31000;
+  assert.throws(
+    () => validateConsumer(consumer, inputs),
+    /observed p95 differs from the maximum sample/u,
+  );
+  sample.elapsedMs = elapsedMs;
+  sample.peakTreeBytes = peakTreeBytes + 1;
+  assert.throws(
+    () => validateConsumer(consumer, inputs),
+    /peak memory differs from the maximum sample/u,
+  );
+  sample.peakTreeBytes = peakTreeBytes;
+  const webvowl = performance.corpora.webvowl;
+  delete webvowl.incumbentResultSha256WithoutVersion;
+  assert.throws(
+    () => validateConsumer(consumer, inputs),
+    /webvowl corpus incumbent differs/u,
+  );
+  const archivedInputs = {
+    ...inputs,
+    allowsArchivedIncumbent: (digest) => digest === reportSha256,
+  };
+  assert.equal(validateConsumer(consumer, archivedInputs), consumer);
+  for (const observation of webvowl.observations)
+    observation.resultSha256 = "f".repeat(64);
+  assert.throws(
+    () => validateConsumer(consumer, archivedInputs),
+    /webvowl measured receipt differs from the original runner report/u,
   );
 });
 

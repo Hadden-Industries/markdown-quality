@@ -64,6 +64,32 @@ function verifyCorpusCorrectness(evidence) {
   }
 }
 
+/** Use the same projection when recording and reopening a measured original. */
+export function projectMeasuredCorpora(corpora) {
+  return Object.fromEntries(
+    Object.entries(corpora).map(([name, result]) => [
+      name,
+      {
+        completeDiagnosticAndSelectedSourceParity:
+          result.completeDiagnosticAndSelectedSourceParity,
+        observedP95Ms: result.observedP95Ms,
+        peakTreeBytes: result.peakTreeBytes,
+        manifestSha256: result.manifest.sha256,
+        incumbentResultSha256WithoutVersion:
+          result.incumbentResultSha256WithoutVersion,
+        observations: result.observations.map(
+          ({ elapsedMs, peakTreeBytes, activeDescendants, resultSha256 }) => ({
+            elapsedMs,
+            peakTreeBytes,
+            activeDescendants,
+            resultSha256,
+          }),
+        ),
+      },
+    ]),
+  );
+}
+
 /** Read the shared closed identity contract in jobs with only the Node toolchain. */
 function matchesEngineSchema(value, schema = snapperEngineIdentitySchema) {
   const keywords = Object.keys(schema).sort();
@@ -178,7 +204,8 @@ export function validateConsumer(
     readLayout,
     readInstallation,
     readRetainedPerformance,
-    readArchivedCorpusEvidence,
+    readMeasuredCorpusEvidence,
+    allowsArchivedIncumbent,
     lockSha256,
     requireInstalled = false,
   },
@@ -337,32 +364,60 @@ export function validateConsumer(
       Object.keys(corpusOracles.corpora).sort(),
       "Corpus evidence must cover both OwlAPI and WebVOWL",
     );
-    let archivedCorpora;
+    let originalCorpora;
+    let recoverIncumbent = false;
     if (wasm) {
       assert.match(
         performance.reportSha256,
         /^[a-f0-9]{64}$/u,
         "Invalid measured reportSha256",
       );
-      if (
-        Object.values(performance.corpora).some(
-          (corpus) => corpus.incumbentResultSha256WithoutVersion === undefined,
-        )
-      )
-        archivedCorpora = readArchivedCorpusEvidence?.(
+      if (readMeasuredCorpusEvidence) {
+        const bytes = readMeasuredCorpusEvidence();
+        assert.equal(
+          createHash("sha256").update(bytes).digest("hex"),
           performance.reportSha256,
+          "Measured receipt differs from the original runner report digest",
         );
+        const original = JSON.parse(bytes);
+        assert.equal(original.schemaVersion, performance.schemaVersion);
+        assert.equal(
+          original.platform,
+          report.platform.split("-")[0],
+          "Measured original belongs to another platform",
+        );
+        assert.equal(
+          original.node,
+          report.node,
+          "Measured original belongs to another Node version",
+        );
+        assert.equal(
+          original.mode,
+          undefined,
+          "Measured receipt requires a measured original",
+        );
+        originalCorpora = projectMeasuredCorpora(original.corpora);
+        assert.deepEqual(
+          Object.keys(originalCorpora).sort(),
+          Object.keys(corpusOracles.corpora).sort(),
+        );
+        recoverIncumbent =
+          Object.values(performance.corpora).some(
+            (corpus) =>
+              corpus.incumbentResultSha256WithoutVersion === undefined,
+          ) && allowsArchivedIncumbent?.(performance.reportSha256);
+      }
     }
     for (const [name, pinned] of Object.entries(corpusOracles.corpora)) {
       const corpus = performance.corpora[name];
+      const original = originalCorpora?.[name];
+      const incumbent = corpus.incumbentResultSha256WithoutVersion;
+      const archivedIncumbent =
+        recoverIncumbent && incumbent === undefined
+          ? original?.incumbentResultSha256WithoutVersion
+          : undefined;
       assert.equal(corpus.completeDiagnosticAndSelectedSourceParity, true);
-      if (wasm)
-        verifyPinnedCorpus(
-          name,
-          corpus,
-          pinned,
-          archivedCorpora?.[name]?.incumbentResultSha256WithoutVersion,
-        );
+      if (wasm) verifyPinnedCorpus(name, corpus, pinned, archivedIncumbent);
       assert.ok(Array.isArray(corpus.observations));
       assert.equal(corpus.observations.length, 6);
       assert.ok(
@@ -384,19 +439,43 @@ export function validateConsumer(
           /^[a-f0-9]{64}$/u,
           `Invalid ${name} measured resultSha256`,
         );
-        for (const sample of corpus.observations)
+        for (const sample of corpus.observations) {
+          assert.ok(
+            Number.isFinite(sample.elapsedMs) && sample.elapsedMs > 0,
+            `Invalid ${name} measured elapsedMs`,
+          );
+          assert.ok(
+            Number.isSafeInteger(sample.peakTreeBytes) &&
+              sample.peakTreeBytes > 0,
+            `Invalid ${name} measured peakTreeBytes`,
+          );
           assert.equal(
             sample.resultSha256,
             first.resultSha256,
             `${name} measured result digests differ`,
           );
-        if (archivedCorpora)
+        }
+        assert.equal(
+          corpus.observedP95Ms,
+          Math.max(...corpus.observations.map(({ elapsedMs }) => elapsedMs)),
+          `${name} observed p95 differs from the maximum sample`,
+        );
+        assert.equal(
+          corpus.peakTreeBytes,
+          Math.max(
+            ...corpus.observations.map(({ peakTreeBytes }) => peakTreeBytes),
+          ),
+          `${name} peak memory differs from the maximum sample`,
+        );
+        if (original)
           assert.deepEqual(
-            corpus.observations.map(({ resultSha256 }) => resultSha256),
-            archivedCorpora[name].observations.map(
-              ({ resultSha256 }) => resultSha256,
-            ),
-            `${name} measured result digests differ from the original archive`,
+            {
+              ...corpus,
+              incumbentResultSha256WithoutVersion:
+                incumbent ?? archivedIncumbent,
+            },
+            original,
+            `${name} measured receipt differs from the original runner report`,
           );
       }
     }

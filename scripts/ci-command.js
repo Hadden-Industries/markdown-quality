@@ -223,6 +223,8 @@ async function main(mode) {
       lockSha256: installed.receipt.lockSha256,
       readRetainedPerformance: () =>
         retainedArchivePerformance(archiveDirectory, release.core).comparison,
+      readMeasuredCorpusEvidence: () =>
+        releaseBytes(process.env.CI_PERFORMANCE_REPORT, 64 * 1024 * 1024),
       readInstallation: (layout) =>
         readInstalledLayoutEvidence(layout, installed),
       readLayout: (filename) =>
