@@ -89,6 +89,19 @@ test("the exported schema and SDK validate a report from another realm", async (
   assert.throws(() => validateQualityResult(missing), {
     code: "INVALID_RESULT",
   });
+  const dateEngine = freshReport();
+  dateEngine.engine = Object.assign(new Date(0), dateEngine.engine);
+  assert.equal(validate(dateEngine), true);
+  assert.throws(() => validateQualityResult(dateEngine), {
+    code: "RESULT_IDENTITY",
+  });
+  const customFeatures = freshReport();
+  class FeatureList extends Array {}
+  customFeatures.engine.build.cargoFeatures = new FeatureList("wasm");
+  assert.equal(validate(customFeatures), true);
+  assert.throws(() => validateQualityResult(customFeatures), {
+    code: "RESULT_IDENTITY",
+  });
   const differentDigest = freshReport();
   differentDigest.engine.wasmSha256 = "0".repeat(64);
   assert.equal(validate(differentDigest), true);

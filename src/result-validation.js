@@ -20,6 +20,27 @@ const invalid = (message) => fail("INVALID_RESULT", message);
 const isEnumerable = (value, key) =>
   Object.prototype.propertyIsEnumerable.call(value, key);
 
+const constructorSource = (constructor) =>
+  Function.prototype.toString.call(constructor);
+const objectConstructorSource = constructorSource(Object);
+const arrayConstructorSource = constructorSource(Array);
+
+/** Match the object's own realm's built-in prototype, excluding subclasses. */
+function hasNativePrototype(value, expectedSource) {
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype === null) return false;
+  const constructor = Object.getOwnPropertyDescriptor(
+    prototype,
+    "constructor",
+  )?.value;
+  return (
+    typeof constructor === "function" &&
+    Object.getOwnPropertyDescriptor(constructor, "prototype")?.value ===
+      prototype &&
+    constructorSource(constructor) === expectedSource
+  );
+}
+
 /** Call after checking that every array index is present. */
 function hasExtraArrayMembers(values) {
   const keys = Reflect.ownKeys(values);
@@ -37,12 +58,14 @@ function hasExtraArrayMembers(values) {
   });
 }
 
-/** Compare ordered JSON lists without consulting their realm's constructor. */
+/** Compare ordered JSON arrays using the same rules in each realm. */
 function sameOrderedItems(actual, expected) {
   if (
     !Array.isArray(actual) ||
     !Array.isArray(expected) ||
-    actual.length !== expected.length
+    actual.length !== expected.length ||
+    !hasNativePrototype(actual, arrayConstructorSource) ||
+    !hasNativePrototype(expected, arrayConstructorSource)
   )
     return false;
   for (let index = 0; index < expected.length; index++)
@@ -60,7 +83,12 @@ function matchesInstalledIdentity(actual, installed) {
   if (Array.isArray(installed)) return sameOrderedItems(actual, installed);
   if (installed === null || typeof installed !== "object")
     return actual === installed;
-  if (actual === null || typeof actual !== "object" || Array.isArray(actual))
+  if (
+    actual === null ||
+    typeof actual !== "object" ||
+    !hasNativePrototype(actual, objectConstructorSource) ||
+    Object.prototype.toString.call(actual) !== "[object Object]"
+  )
     return false;
   const keys = Object.keys(installed);
   return (
