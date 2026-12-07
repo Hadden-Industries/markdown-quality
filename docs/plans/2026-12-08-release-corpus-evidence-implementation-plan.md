@@ -28,7 +28,7 @@ The affected readers are [CI receipt admission](../../scripts/ci-consumer.js), [
 
 The maintainer approved closing the blocked repair execution without verification credit and reopening it on this checkout with its eleven implementation edits preserved. The new `hisew-verification.json` declares the local source-test suite as a native Node matrix using `test/*.test.js`. This is the same 110-file set that `scripts/verification-suites.js` passes to Node for `npm test` when frozen package inputs are absent. The declaration leaves the package scripts and their installed-package path intact.
 
-Validate the new inventory against that source-file set. Obtain named evidence for the six findings through the reopened execution. Earlier diagnostic runs remain attributable to their original Work allocations. The engine's current verification and review checkpoints govern this implementation commit.
+Validate the new inventory against that source-file set. The HISEW slice uses the `node:source-tests` check, with the six named test files covered inside its matrix. The declaration uses the repository's existing 30-minute source-test limit. Earlier diagnostic runs remain attributable to their original Work allocations. The engine's current verification and review checkpoints govern this implementation commit.
 
 ## SLICE-001. Verify the same evidence at every release boundary
 

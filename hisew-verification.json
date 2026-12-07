@@ -14,7 +14,8 @@
           "--test",
           "test/*.test.js"
         ]
-      }
+      },
+      "timeoutSeconds": 1800
     }
   }
 }
