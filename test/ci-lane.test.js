@@ -356,13 +356,16 @@ function fixture(t, version, changes = {}) {
           schemaVersion: 1,
           python: "3.15.2",
           corpora: Object.fromEntries(
-            ["owlapi", "webvowl"].map((name) => [
+            Object.entries(corpusOracles.corpora).map(([name, pinned]) => [
               name,
               {
                 observations: Array.from({ length: 6 }, () => ({
                   activeDescendants: 0,
                 })),
                 completeDiagnosticAndSelectedSourceParity: true,
+                manifestSha256: pinned.manifestSha256,
+                incumbentResultSha256WithoutVersion:
+                  pinned.resultSha256WithoutVersion,
                 observedP95Ms: 100,
                 peakTreeBytes: 1234,
               },

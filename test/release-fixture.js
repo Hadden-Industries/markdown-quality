@@ -38,6 +38,7 @@ import {
   nativeReleasePackages,
 } from "../scripts/release-identity.js";
 import { pairedReleaseFixture } from "./paired-release-fixture.js";
+import corpusOracles from "./fixtures/performance-oracles.json" with { type: "json" };
 
 const cwd = fileURLToPath(new URL("../", import.meta.url));
 
@@ -421,17 +422,22 @@ export function releaseFixture(
                       schemaVersion: 1,
                       python: pythonTarget(),
                       corpora: Object.fromEntries(
-                        ["owlapi", "webvowl"].map((name) => [
-                          name,
-                          {
-                            observations: Array.from({ length: 6 }, () => ({
-                              activeDescendants: 0,
-                            })),
-                            completeDiagnosticAndSelectedSourceParity: true,
-                            observedP95Ms: 1000,
-                            peakTreeBytes: 1234,
-                          },
-                        ]),
+                        Object.entries(corpusOracles.corpora).map(
+                          ([name, pinned]) => [
+                            name,
+                            {
+                              observations: Array.from({ length: 6 }, () => ({
+                                activeDescendants: 0,
+                              })),
+                              completeDiagnosticAndSelectedSourceParity: true,
+                              manifestSha256: pinned.manifestSha256,
+                              incumbentResultSha256WithoutVersion:
+                                pinned.resultSha256WithoutVersion,
+                              observedP95Ms: 1000,
+                              peakTreeBytes: 1234,
+                            },
+                          ],
+                        ),
                       ),
                     },
                   }

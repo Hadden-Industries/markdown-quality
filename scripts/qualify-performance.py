@@ -413,22 +413,43 @@ def outcome(result):
     return "findings" if result["diagnostics"] else "clean"
 
 
-def mismatch_preview(item):
-    if item is None:
-        return "<missing>"
-    # Put the document and diagnostic identity before potentially long text.
-    if isinstance(item, dict):
-        item = {key: item[key] for key in ("path", "line", "column", "rule", "severity", "source", "message")
-                if key in item}
-    preview = json.dumps(item, ensure_ascii=True)
-    return preview if len(preview) <= 256 else preview[:253] + "..."
+MISSING = object()
+
+
+def mismatch_text(value):
+    return "<missing>" if value is MISSING else json.dumps(value, ensure_ascii=True, sort_keys=True)
+
+
+def mismatch_excerpt(text, offset=0):
+    start = max(0, offset - 40)
+    end = offset + 96
+    return ("..." if start else "") + text[start:end] + ("..." if end < len(text) else "")
+
+
+def describe_mismatch(wanted, actual):
+    detail = ""
+    diagnostic = wanted if isinstance(wanted, dict) else actual
+    if isinstance(diagnostic, dict):
+        identity = {key: diagnostic[key] for key in ("path", "rule", "line") if key in diagnostic}
+        detail = f" Diagnostic {mismatch_excerpt(mismatch_text(identity))}."
+    if isinstance(wanted, dict) and isinstance(actual, dict):
+        field = next(key for key in sorted(wanted.keys() | actual.keys())
+                     if wanted.get(key, MISSING) != actual.get(key, MISSING))
+        detail += f" Field {mismatch_excerpt(mismatch_text(field))}."
+        wanted, actual = wanted.get(field, MISSING), actual.get(field, MISSING)
+    before, after = mismatch_text(wanted), mismatch_text(actual)
+    # Find the offset in escaped text so even the displayed excerpts stay bounded.
+    offset = next((index for index, (left, right) in enumerate(zip(before, after)) if left != right),
+                  min(len(before), len(after)))
+    return f"{detail} Expected {mismatch_excerpt(before, offset)}. Observed {mismatch_excerpt(after, offset)}."
 
 
 def verify_corpus_sequence(name, label, expected, observed):
-    for index, (wanted, actual) in enumerate(zip_longest(expected, observed), start=1):
+    ensure(isinstance(expected, list) and isinstance(observed, list),
+           f"{name} {label} must be JSON arrays.")
+    for index, (wanted, actual) in enumerate(zip_longest(expected, observed, fillvalue=MISSING), start=1):
         if wanted != actual:
-            raise ValueError(f"{name} {label} differ at item {index}. "
-                             f"Expected {mismatch_preview(wanted)}. Observed {mismatch_preview(actual)}.")
+            raise ValueError(f"{name} {label} differ at item {index}.{describe_mismatch(wanted, actual)}")
 
 
 def qualify(node, cli, corpus_parent, output, git_sources=None, *, correctness_only=False):
@@ -505,8 +526,9 @@ def qualify(node, cli, corpus_parent, output, git_sources=None, *, correctness_o
                    f"{name} diagnostic count differs from the pinned count.")
             ensure(dict(Counter(d["rule"] for d in observation["diagnostics"])) == pinned["diagnosticsByRule"],
                    f"{name} diagnostic counts by rule differ from the pinned counts.")
+            # Reopen the physical inputs after the child exits, before the next observation.
+            inventory["verify_corpus_staging"](staged, before, policy_bytes)
             observations.append(observation)
-        inventory["verify_corpus_staging"](staged, before, policy_bytes)
         ensure(manifest(corpus, revision, source) == before, f"{name} original corpus changed during qualification.")
         evidence = {"manifest": before, "observations": observations,
                     "policySource": ORACLES["policySource"],

@@ -606,6 +606,8 @@ try {
                 observedP95Ms: result.observedP95Ms,
                 peakTreeBytes: result.peakTreeBytes,
                 manifestSha256: result.manifest.sha256,
+                incumbentResultSha256WithoutVersion:
+                  result.incumbentResultSha256WithoutVersion,
                 observations: result.observations.map(
                   ({
                     elapsedMs,

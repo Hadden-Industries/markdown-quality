@@ -23,6 +23,28 @@ import {
 import { repository } from "./release-identity.js";
 import corpusOracles from "../test/fixtures/performance-oracles.json" with { type: "json" };
 
+function verifyPinnedCorpus(
+  name,
+  corpus,
+  pinned,
+  { requireIncumbent = true } = {},
+) {
+  assert.equal(
+    corpus.manifestSha256,
+    pinned.manifestSha256,
+    `${name} corpus manifest differs from the pinned identity`,
+  );
+  if (
+    requireIncumbent ||
+    corpus.incumbentResultSha256WithoutVersion !== undefined
+  )
+    assert.equal(
+      corpus.incumbentResultSha256WithoutVersion,
+      pinned.resultSha256WithoutVersion,
+      `${name} corpus incumbent differs from the pinned oracle`,
+    );
+}
+
 function verifyCorpusCorrectness(evidence) {
   assert.equal(
     evidence?.schemaVersion,
@@ -41,16 +63,7 @@ function verifyCorpusCorrectness(evidence) {
   for (const [name, pinned] of Object.entries(corpusOracles.corpora)) {
     const corpus = evidence.corpora[name];
     assert.equal(corpus.completeDiagnosticAndSelectedSourceParity, true);
-    assert.equal(
-      corpus.manifestSha256,
-      pinned.manifestSha256,
-      `${name} corpus manifest differs from the pinned identity`,
-    );
-    assert.equal(
-      corpus.incumbentResultSha256WithoutVersion,
-      pinned.resultSha256WithoutVersion,
-      `${name} corpus incumbent differs from the pinned oracle`,
-    );
+    verifyPinnedCorpus(name, corpus, pinned);
     assert.match(
       corpus.resultSha256,
       /^[a-f0-9]{64}$/u,
@@ -301,10 +314,11 @@ export function validateConsumer(
     qualification === "transported candidate archives"
   ) {
     const { corpusCorrectness, performance } = report;
+    const performanceRequired = wasm && requiresReleasePerformance(version);
     if (wasm && corpusCorrectness !== undefined)
       verifyCorpusCorrectness(corpusCorrectness);
     if (wasm && performance === undefined) {
-      if (requiresReleasePerformance(version))
+      if (performanceRequired)
         assert.ok(
           readRetainedPerformance?.(),
           "Reference lane needs measured performance or a matching retained comparison",
@@ -330,8 +344,14 @@ export function validateConsumer(
       Object.keys(corpusOracles.corpora).sort(),
       "Corpus evidence must cover both OwlAPI and WebVOWL",
     );
-    for (const corpus of Object.values(performance.corpora)) {
+    for (const [name, pinned] of Object.entries(corpusOracles.corpora)) {
+      const corpus = performance.corpora[name];
       assert.equal(corpus.completeDiagnosticAndSelectedSourceParity, true);
+      // Archived major-release measurements predate the incumbent field.
+      if (wasm)
+        verifyPinnedCorpus(name, corpus, pinned, {
+          requireIncumbent: !performanceRequired,
+        });
       assert.equal(corpus.observations.length, 6);
       assert.ok(
         Number.isFinite(corpus.observedP95Ms) &&

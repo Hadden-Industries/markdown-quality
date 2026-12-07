@@ -360,17 +360,20 @@ function fixture(attempt = 1, fork = false, candidateVersion = version) {
                 schemaVersion: 1,
                 python: pythonVersion,
                 corpora: Object.fromEntries(
-                  ["owlapi", "webvowl"].map((corpus) => [
-                    corpus,
-                    {
-                      observations: Array.from({ length: 6 }, () => ({
-                        activeDescendants: 0,
-                      })),
-                      completeDiagnosticAndSelectedSourceParity: true,
-                      observedP95Ms: 1000,
-                      peakTreeBytes: 1234,
-                    },
-                  ]),
+                  Object.entries(corpusOracles.corpora).map(
+                    ([name, pinned]) => [
+                      name,
+                      {
+                        observations: Array.from({ length: 6 }, () => ({
+                          activeDescendants: 0,
+                        })),
+                        completeDiagnosticAndSelectedSourceParity: true,
+                        manifestSha256: pinned.manifestSha256,
+                        observedP95Ms: 1000,
+                        peakTreeBytes: 1234,
+                      },
+                    ],
+                  ),
                 ),
               },
             }
@@ -1333,14 +1336,6 @@ test("patch qualification binds corpus correctness to the named pins and referen
   );
   const referenceConsumer = referenceLanes[0].consumer;
   const measured = referenceConsumer.performance;
-  for (const { consumer } of referenceLanes) {
-    delete consumer.performance;
-    consumer.corpusCorrectness = {
-      schemaVersion: 1,
-      python: pythonVersion,
-      corpora: { ...corpora },
-    };
-  }
   const inputs = {
     ctx: f.ctx,
     matrix: f.matrix,
@@ -1354,6 +1349,44 @@ test("patch qualification binds corpus correctness to the named pins and referen
       return { ...inputs, release: { ...inputs.release, version: patch } };
     },
   };
+  for (const { consumer } of referenceLanes)
+    for (const [name, pinned] of Object.entries(corpusOracles.corpora))
+      consumer.performance.corpora[name].incumbentResultSha256WithoutVersion =
+        pinned.resultSha256WithoutVersion;
+  assert.equal((await createReceipt(inputs)).mode, "FULL");
+  const measuredWebvowl = measured.corpora.webvowl;
+  const withoutManifest = { ...measuredWebvowl };
+  delete withoutManifest.manifestSha256;
+  const withoutIncumbent = { ...measuredWebvowl };
+  delete withoutIncumbent.incumbentResultSha256WithoutVersion;
+  for (const [wrong, reason] of [
+    [withoutManifest, /webvowl corpus manifest differs/u],
+    [
+      { ...measuredWebvowl, manifestSha256: corpora.owlapi.manifestSha256 },
+      /webvowl corpus manifest differs/u,
+    ],
+    [withoutIncumbent, /webvowl corpus incumbent differs/u],
+    [
+      {
+        ...measuredWebvowl,
+        incumbentResultSha256WithoutVersion:
+          corpora.owlapi.incumbentResultSha256WithoutVersion,
+      },
+      /webvowl corpus incumbent differs/u,
+    ],
+  ]) {
+    measured.corpora.webvowl = wrong;
+    await assert.rejects(createReceipt(inputs), reason);
+  }
+  measured.corpora.webvowl = measuredWebvowl;
+  for (const { consumer } of referenceLanes) {
+    delete consumer.performance;
+    consumer.corpusCorrectness = {
+      schemaVersion: 1,
+      python: pythonVersion,
+      corpora: { ...corpora },
+    };
+  }
   const receipt = await createReceipt(inputs);
   assert.equal(receipt.mode, "FULL");
   assert.equal(

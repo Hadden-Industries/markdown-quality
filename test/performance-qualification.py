@@ -172,6 +172,31 @@ class QualificationTests(unittest.TestCase):
             with self.subTest(mutate=mutate.__name__), self.assertRaisesRegex(ValueError, reason):
                 self.exercise(mutate=mutate, correctness_only=True)
 
+    def test_correctness_requires_diagnostic_and_selected_path_arrays(self):
+        def object_diagnostics(result):
+            result["diagnostics"] = {"message": "Expected an array"}
+
+        def object_selection(result):
+            result["selection"]["files"] = {"README.md": None}
+
+        for mutate, label in [(object_diagnostics, "diagnostics"), (object_selection, "selected paths")]:
+            with self.subTest(label=label), self.assertRaisesRegex(ValueError, f"owlapi {label} must be JSON arrays"):
+                self.exercise(mutate=mutate, correctness_only=True)
+
+    def test_bounded_preview_centers_on_the_first_change_after_a_long_prefix(self):
+        prefix = "same context " * 100 + "\n"
+        wanted = {"path": "docs/example.md", "line": 12, "rule": "layout", "message": prefix + "expected ending"}
+        actual = {**wanted, "message": prefix + "observed ending"}
+        with self.assertRaisesRegex(ValueError, r'Field "message"\.') as failure:
+            qualifier.verify_corpus_sequence("owlapi", "diagnostics", [wanted], [actual])
+        message = str(failure.exception)
+        self.assertIn("docs/example.md", message)
+        self.assertIn("expected ending", message)
+        self.assertIn("observed ending", message)
+        self.assertIn("\\n", message)
+        self.assertNotIn("\n", message)
+        self.assertLess(len(message), 600)
+
     def test_untimed_qualifier_rejects_changes_to_the_staged_inputs(self):
         def edit_document(staged):
             path = staged / "README.md"
@@ -192,6 +217,24 @@ class QualificationTests(unittest.TestCase):
                                (remove_document, "membership differs.*README.md")]:
             with self.subTest(change=change.__name__), self.assertRaisesRegex(ValueError, reason):
                 self.exercise(change_stage=change, correctness_only=True)
+
+    def test_measured_qualifier_checks_staging_before_starting_the_next_observation(self):
+        attempts = 0
+
+        def change_then_restore(staged):
+            nonlocal attempts
+            if staged.name != "owlapi-data":
+                return
+            attempts += 1
+            document = staged / "README.md"
+            if attempts == 1:
+                document.write_bytes(b"! owlapi\n")
+            elif attempts == 2:
+                document.write_bytes(b"# owlapi\n")
+
+        with self.assertRaisesRegex(ValueError, "Staged corpus file differs.*README.md"):
+            self.exercise(change_stage=change_then_restore)
+        self.assertEqual(attempts, 1)
 
 
 if __name__ == "__main__":
