@@ -23,26 +23,18 @@ import {
 import { repository } from "./release-identity.js";
 import corpusOracles from "../test/fixtures/performance-oracles.json" with { type: "json" };
 
-function verifyPinnedCorpus(
-  name,
-  corpus,
-  pinned,
-  { requireIncumbent = true } = {},
-) {
+function verifyPinnedCorpus(name, corpus, pinned, archivedIncumbent) {
   assert.equal(
     corpus.manifestSha256,
     pinned.manifestSha256,
     `${name} corpus manifest differs from the pinned identity`,
   );
-  if (
-    requireIncumbent ||
-    corpus.incumbentResultSha256WithoutVersion !== undefined
-  )
-    assert.equal(
-      corpus.incumbentResultSha256WithoutVersion,
-      pinned.resultSha256WithoutVersion,
-      `${name} corpus incumbent differs from the pinned oracle`,
-    );
+  const incumbent = corpus.incumbentResultSha256WithoutVersion;
+  assert.equal(
+    incumbent === undefined ? archivedIncumbent : incumbent,
+    pinned.resultSha256WithoutVersion,
+    `${name} corpus incumbent differs from the pinned oracle`,
+  );
 }
 
 function verifyCorpusCorrectness(evidence) {
@@ -186,6 +178,7 @@ export function validateConsumer(
     readLayout,
     readInstallation,
     readRetainedPerformance,
+    readArchivedCorpusEvidence,
     lockSha256,
     requireInstalled = false,
   },
@@ -344,14 +337,33 @@ export function validateConsumer(
       Object.keys(corpusOracles.corpora).sort(),
       "Corpus evidence must cover both OwlAPI and WebVOWL",
     );
+    let archivedCorpora;
+    if (wasm) {
+      assert.match(
+        performance.reportSha256,
+        /^[a-f0-9]{64}$/u,
+        "Invalid measured reportSha256",
+      );
+      if (
+        Object.values(performance.corpora).some(
+          (corpus) => corpus.incumbentResultSha256WithoutVersion === undefined,
+        )
+      )
+        archivedCorpora = readArchivedCorpusEvidence?.(
+          performance.reportSha256,
+        );
+    }
     for (const [name, pinned] of Object.entries(corpusOracles.corpora)) {
       const corpus = performance.corpora[name];
       assert.equal(corpus.completeDiagnosticAndSelectedSourceParity, true);
-      // Archived major-release measurements predate the incumbent field.
       if (wasm)
-        verifyPinnedCorpus(name, corpus, pinned, {
-          requireIncumbent: !performanceRequired,
-        });
+        verifyPinnedCorpus(
+          name,
+          corpus,
+          pinned,
+          archivedCorpora?.[name]?.incumbentResultSha256WithoutVersion,
+        );
+      assert.ok(Array.isArray(corpus.observations));
       assert.equal(corpus.observations.length, 6);
       assert.ok(
         Number.isFinite(corpus.observedP95Ms) &&
@@ -365,6 +377,28 @@ export function validateConsumer(
       );
       for (const sample of corpus.observations)
         assert.equal(sample.activeDescendants, 0);
+      if (wasm) {
+        const [first] = corpus.observations;
+        assert.match(
+          first.resultSha256,
+          /^[a-f0-9]{64}$/u,
+          `Invalid ${name} measured resultSha256`,
+        );
+        for (const sample of corpus.observations)
+          assert.equal(
+            sample.resultSha256,
+            first.resultSha256,
+            `${name} measured result digests differ`,
+          );
+        if (archivedCorpora)
+          assert.deepEqual(
+            corpus.observations.map(({ resultSha256 }) => resultSha256),
+            archivedCorpora[name].observations.map(
+              ({ resultSha256 }) => resultSha256,
+            ),
+            `${name} measured result digests differ from the original archive`,
+          );
+      }
     }
   }
   return report;

@@ -27,7 +27,10 @@ import {
   workflow,
 } from "../scripts/ci-proof.js";
 import { nodeSupport } from "../scripts/node-matrix.js";
-import { encodeConsumerLayoutReport } from "../scripts/ci-consumer.js";
+import {
+  encodeConsumerLayoutReport,
+  validateConsumer,
+} from "../scripts/ci-consumer.js";
 import { snapperEngineIdentity as engine } from "../src/snapper-tool.js";
 import {
   assertHostedPlatform,
@@ -359,16 +362,26 @@ function fixture(attempt = 1, fork = false, candidateVersion = version) {
               performance: {
                 schemaVersion: 1,
                 python: pythonVersion,
+                reportSha256: createHash("sha256")
+                  .update(`report ${os}`)
+                  .digest("hex"),
                 corpora: Object.fromEntries(
                   Object.entries(corpusOracles.corpora).map(
                     ([name, pinned]) => [
                       name,
                       {
                         observations: Array.from({ length: 6 }, () => ({
+                          elapsedMs: 1000,
+                          peakTreeBytes: 1234,
                           activeDescendants: 0,
+                          resultSha256: createHash("sha256")
+                            .update(`result ${name}`)
+                            .digest("hex"),
                         })),
                         completeDiagnosticAndSelectedSourceParity: true,
                         manifestSha256: pinned.manifestSha256,
+                        incumbentResultSha256WithoutVersion:
+                          pinned.resultSha256WithoutVersion,
                         observedP95Ms: 1000,
                         peakTreeBytes: 1234,
                       },
@@ -1267,9 +1280,9 @@ test("observer reruns ignore prior host attempts and partial probes remain FULL_
 
 test("a reference lane may omit measured performance for an independently matched archive", async () => {
   const f = fixture();
-  for (const record of f.records)
-    if (record.lane.node === nodeSupport.reference)
-      delete record.consumer.performance;
+  const referenceLanes = f.records.filter(
+    ({ lane }) => lane.node === nodeSupport.reference,
+  );
   const inputs = {
     ctx: f.ctx,
     matrix: f.matrix,
@@ -1280,6 +1293,13 @@ test("a reference lane may omit measured performance for an independently matche
     sleep: noWait,
     readRelease,
   };
+  delete referenceLanes[0].consumer.performance.corpora.owlapi
+    .incumbentResultSha256WithoutVersion;
+  await assert.rejects(
+    createReceipt(inputs),
+    /owlapi corpus incumbent differs/u,
+  );
+  for (const { consumer } of referenceLanes) delete consumer.performance;
   await assert.rejects(createReceipt(inputs), /matching retained comparison/u);
   const receipt = await createReceipt({
     ...inputs,
@@ -1313,6 +1333,34 @@ test("corpus evidence cannot omit or substitute the recorded Python interpreter"
       /Python|interpreter/u,
     );
   }
+});
+
+test("archived corpus admission recovers incumbent pins from the original observations", async () => {
+  const f = fixture();
+  const { lane, consumer } = f.records.find(
+    ({ lane }) => lane.node === nodeSupport.reference,
+  );
+  const { release, lockSha256 } = await readRelease(f.records, f.ctx);
+  const archived = structuredClone(consumer.performance.corpora);
+  for (const corpus of Object.values(consumer.performance.corpora))
+    delete corpus.incumbentResultSha256WithoutVersion;
+  const inputs = {
+    ...lane,
+    source: f.ctx.sha,
+    release,
+    lockSha256,
+    requireInstalled: true,
+    readArchivedCorpusEvidence: (reportSha256) => {
+      assert.equal(reportSha256, consumer.performance.reportSha256);
+      return archived;
+    },
+  };
+  assert.equal(validateConsumer(consumer, inputs), consumer);
+  archived.owlapi.observations[0].resultSha256 = "f".repeat(64);
+  assert.throws(
+    () => validateConsumer(consumer, inputs),
+    /owlapi measured result digests differ from the original archive/u,
+  );
 });
 
 test("patch qualification binds corpus correctness to the named pins and reference interpreter", async () => {
@@ -1349,16 +1397,17 @@ test("patch qualification binds corpus correctness to the named pins and referen
       return { ...inputs, release: { ...inputs.release, version: patch } };
     },
   };
-  for (const { consumer } of referenceLanes)
-    for (const [name, pinned] of Object.entries(corpusOracles.corpora))
-      consumer.performance.corpora[name].incumbentResultSha256WithoutVersion =
-        pinned.resultSha256WithoutVersion;
   assert.equal((await createReceipt(inputs)).mode, "FULL");
+  const { reportSha256 } = measured;
+  delete measured.reportSha256;
+  await assert.rejects(createReceipt(inputs), /Invalid measured reportSha256/u);
+  measured.reportSha256 = reportSha256;
   const measuredWebvowl = measured.corpora.webvowl;
   const withoutManifest = { ...measuredWebvowl };
   delete withoutManifest.manifestSha256;
   const withoutIncumbent = { ...measuredWebvowl };
   delete withoutIncumbent.incumbentResultSha256WithoutVersion;
+  const [first, ...later] = measuredWebvowl.observations;
   for (const [wrong, reason] of [
     [withoutManifest, /webvowl corpus manifest differs/u],
     [
@@ -1373,6 +1422,24 @@ test("patch qualification binds corpus correctness to the named pins and referen
           corpora.owlapi.incumbentResultSha256WithoutVersion,
       },
       /webvowl corpus incumbent differs/u,
+    ],
+    [
+      {
+        ...measuredWebvowl,
+        observations: [{ activeDescendants: 0 }, ...later],
+      },
+      /Invalid webvowl measured resultSha256/u,
+    ],
+    [
+      {
+        ...measuredWebvowl,
+        observations: [
+          first,
+          ...later.slice(0, -1),
+          { ...first, resultSha256: "9".repeat(64) },
+        ],
+      },
+      /webvowl measured result digests differ/u,
     ],
   ]) {
     measured.corpora.webvowl = wrong;

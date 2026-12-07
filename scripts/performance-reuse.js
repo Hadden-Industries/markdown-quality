@@ -58,6 +58,27 @@ function retainedComparisons() {
   );
 }
 
+/** Identify the archive-bound measurements whose original reports can supply missing fields. */
+export function matchesArchivedCorpusReport(
+  release,
+  manifestSha256,
+  os,
+  reportSha256,
+) {
+  const { run, attempt, proofSha256 } = release.promotion ?? {};
+  return retainedComparisons().some(({ corpusReuse = [] }) =>
+    corpusReuse.some(
+      ({ qualifiedManifestSha256, ci }) =>
+        qualifiedManifestSha256 === manifestSha256 &&
+        ci.run === run &&
+        ci.attempt === attempt &&
+        ci.proofSha256 === proofSha256 &&
+        Object.hasOwn(ci.reports, os) &&
+        ci.reports[os] === reportSha256,
+    ),
+  );
+}
+
 /** Match shipped code and its public loading contract across package versions. */
 export function packagedImplementation(archive, metadata) {
   return {

@@ -41,7 +41,10 @@ import {
   verifyReviewedCandidate,
 } from "./release-acceptance.js";
 import { retainedRestoreWaiverKind } from "./restore-reuse.js";
-import { retainedArchivePerformance } from "./performance-reuse.js";
+import {
+  matchesArchivedCorpusReport,
+  retainedArchivePerformance,
+} from "./performance-reuse.js";
 import { verifyStagedTarballCheck } from "./verify-staged-tarball.js";
 import {
   bindStagingReconciliation,
@@ -459,13 +462,14 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
     const report = JSON.parse(bytes);
     if (latest && name.startsWith("registry-"))
       registryReports.set(name, report);
-    if (qualified.schemaVersion !== 1)
+    if (qualified.schemaVersion !== 1) {
+      const os = expected.platform.startsWith("win32")
+        ? windowsRunner(qualified.candidate.runtimePolicy)
+        : ubuntuRunner(qualified.candidate.runtimePolicy);
       validateConsumer(report, {
         source: qualified.source,
         node: expected.node,
-        os: expected.platform.startsWith("win32")
-          ? windowsRunner(qualified.candidate.runtimePolicy)
-          : ubuntuRunner(qualified.candidate.runtimePolicy),
+        os,
         qualification: expected.qualification,
         policy: qualified.candidate.runtimePolicy,
         release: consumerReleaseIdentity(
@@ -482,7 +486,28 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
             directory,
             coreArchive,
           ).comparison),
+        readArchivedCorpusEvidence: (reportSha256) => {
+          if (
+            !matchesArchivedCorpusReport(
+              manifest,
+              qualified.manifestSha256,
+              os,
+              reportSha256,
+            )
+          )
+            return undefined;
+          const original = regularBytes(
+            join(directory, `performance-${os}-qualification.json`),
+          );
+          assert.equal(
+            hash(original),
+            reportSha256,
+            "Original archived corpus report differs",
+          );
+          return JSON.parse(original).corpora;
+        },
       });
+    }
     assert.equal(report.passed, true);
     if (qualified.schemaVersion !== 1)
       assert.equal(

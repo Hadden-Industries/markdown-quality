@@ -355,12 +355,16 @@ function fixture(t, version, changes = {}) {
         performance: {
           schemaVersion: 1,
           python: "3.15.2",
+          reportSha256: sha256("measured corpus report"),
           corpora: Object.fromEntries(
             Object.entries(corpusOracles.corpora).map(([name, pinned]) => [
               name,
               {
                 observations: Array.from({ length: 6 }, () => ({
+                  elapsedMs: 100,
+                  peakTreeBytes: 1234,
                   activeDescendants: 0,
+                  resultSha256: sha256(`measured ${name} result`),
                 })),
                 completeDiagnosticAndSelectedSourceParity: true,
                 manifestSha256: pinned.manifestSha256,

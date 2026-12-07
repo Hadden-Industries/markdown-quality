@@ -421,13 +421,17 @@ export function releaseFixture(
                     performance: {
                       schemaVersion: 1,
                       python: pythonTarget(),
+                      reportSha256: hash(`measured corpus report ${platform}`),
                       corpora: Object.fromEntries(
                         Object.entries(corpusOracles.corpora).map(
                           ([name, pinned]) => [
                             name,
                             {
                               observations: Array.from({ length: 6 }, () => ({
+                                elapsedMs: 1000,
+                                peakTreeBytes: 1234,
                                 activeDescendants: 0,
+                                resultSha256: hash(`measured ${name} result`),
                               })),
                               completeDiagnosticAndSelectedSourceParity: true,
                               manifestSha256: pinned.manifestSha256,

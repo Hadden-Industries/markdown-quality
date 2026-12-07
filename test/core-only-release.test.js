@@ -57,6 +57,7 @@ import { verifyDistributionRecipientCoverage } from "../scripts/release-reuse-ev
 import { nodeSupport } from "../scripts/node-matrix.js";
 import { npmCliPath } from "../scripts/commands.js";
 import comparisons from "../scripts/retained-performance-comparisons.json" with { type: "json" };
+import { matchesArchivedCorpusReport } from "../scripts/performance-reuse.js";
 import retainedRestore from "../scripts/retained-restore-evidence.json" with { type: "json" };
 
 const hash = (value) => createHash("sha256").update(value).digest("hex");
@@ -420,6 +421,61 @@ test("an owner can reuse the retained comparison across versions with the same i
   );
   assert.throws(() =>
     verify({ changeWaiver: (waiver) => (waiver.passed = true) }),
+  );
+});
+
+test("archived corpus measurements require the pinned release, proof and lane report", () => {
+  const { qualifiedManifestSha256, ci } = comparisons[0].corpusReuse[0];
+  const [runner, reportSha256] = Object.entries(ci.reports)[0];
+  const { run, attempt, proofSha256 } = ci;
+  const release = {
+    version: "4.0.0",
+    promotion: { run, attempt, proofSha256 },
+  };
+  assert.equal(
+    matchesArchivedCorpusReport(
+      release,
+      qualifiedManifestSha256,
+      runner,
+      reportSha256,
+    ),
+    true,
+  );
+  assert.equal(
+    matchesArchivedCorpusReport(
+      { version: release.version },
+      qualifiedManifestSha256,
+      runner,
+      reportSha256,
+    ),
+    false,
+  );
+  assert.equal(
+    matchesArchivedCorpusReport(
+      { ...release, promotion: { run, attempt: attempt + 1, proofSha256 } },
+      qualifiedManifestSha256,
+      runner,
+      reportSha256,
+    ),
+    false,
+  );
+  assert.equal(
+    matchesArchivedCorpusReport(
+      release,
+      hash("another archive"),
+      runner,
+      reportSha256,
+    ),
+    false,
+  );
+  assert.equal(
+    matchesArchivedCorpusReport(
+      release,
+      qualifiedManifestSha256,
+      runner,
+      hash("another lane report"),
+    ),
+    false,
   );
 });
 

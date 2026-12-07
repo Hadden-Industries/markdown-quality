@@ -430,8 +430,12 @@ def describe_mismatch(wanted, actual):
     detail = ""
     diagnostic = wanted if isinstance(wanted, dict) else actual
     if isinstance(diagnostic, dict):
-        identity = {key: diagnostic[key] for key in ("path", "rule", "line") if key in diagnostic}
-        detail = f" Diagnostic {mismatch_excerpt(mismatch_text(identity))}."
+        path = mismatch_text(diagnostic.get("path", MISSING))
+        if len(path) > 96:
+            path = path[:40] + "..." + path[-53:]
+        rule = mismatch_excerpt(mismatch_text(diagnostic.get("rule", MISSING)))
+        line = mismatch_excerpt(mismatch_text(diagnostic.get("line", MISSING)))
+        detail = f" Diagnostic path {path}, rule {rule}, line {line}."
     if isinstance(wanted, dict) and isinstance(actual, dict):
         field = next(key for key in sorted(wanted.keys() | actual.keys())
                      if wanted.get(key, MISSING) != actual.get(key, MISSING))

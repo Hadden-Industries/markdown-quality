@@ -197,6 +197,18 @@ class QualificationTests(unittest.TestCase):
         self.assertNotIn("\n", message)
         self.assertLess(len(message), 600)
 
+    def test_long_diagnostic_path_retains_the_filename_rule_and_line(self):
+        wanted = next(diagnostic for diagnostic in qualifier.load_incumbent("webvowl")["diagnostics"]
+                      if diagnostic["path"].endswith("auditor-v2/README.md"))
+        actual = {**wanted, "message": "Changed report"}
+        with self.assertRaisesRegex(ValueError, 'Field "message"') as failure:
+            qualifier.verify_corpus_sequence("webvowl", "diagnostics", [wanted], [actual])
+        message = str(failure.exception)
+        self.assertIn("auditor-v2/README.md", message)
+        self.assertIn(wanted["rule"], message)
+        self.assertIn(f"line {wanted['line']}", message)
+        self.assertLess(len(message), 600)
+
     def test_untimed_qualifier_rejects_changes_to_the_staged_inputs(self):
         def edit_document(staged):
             path = staged / "README.md"

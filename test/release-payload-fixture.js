@@ -692,13 +692,17 @@ export function offlineCorePayload(
             ? {
                 schemaVersion: 1,
                 python: pythonVersion,
+                reportSha256: hash(`measured corpus report ${os}`),
                 corpora: Object.fromEntries(
                   Object.entries(corpusOracles.corpora).map(
                     ([name, pinned]) => [
                       name,
                       {
                         observations: Array.from({ length: 6 }, () => ({
+                          elapsedMs: 1000,
+                          peakTreeBytes: 1200,
                           activeDescendants: 0,
+                          resultSha256: hash(`measured ${name} result`),
                         })),
                         completeDiagnosticAndSelectedSourceParity: true,
                         manifestSha256: pinned.manifestSha256,
