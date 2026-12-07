@@ -211,6 +211,7 @@ The original upstream license and per-asset repack identity are retained.
 The current supported path is the [deliberate release operation](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/release-operations.md).
 Ordinary direct-main development remains available after local tests.
 A manual release qualification reuses eligible CI evidence or runs the full source, product and runtime checks and any required performance measurements.
+Performance measurements are optional for minor and patch releases of the Wasm core.
 Release security verifies the exact-source CodeQL result and installed recipient audits.
 Distribution qualification verifies the shipped package inventories.
 Ordinary CI success alone cannot authorize staging.
@@ -235,7 +236,8 @@ Restore only migration-owned changes.
 Verify byte identities and required checks, then record elapsed restoration time.
 
 Downgrading a package cannot restore formatted document bytes.
-Current release decisions may elect a consumer rehearsal; its absence does not waive package, matrix, corpus, provenance, security or rights gates.
+Current release decisions may elect a consumer rehearsal.
+Package, matrix, provenance, security, rights and any applicable corpus gates still apply.
 
 Security reports use GitHub's private vulnerability reporting route when enabled; otherwise contact the repository owner through the project's existing private channel.
 No unattended observation service is assumed.

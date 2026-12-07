@@ -124,7 +124,7 @@ For download sizes and Windows timings against 3.0.4, see [package size and perf
 Read the exact archive SHA-256, SHA-512 integrity and member inventory from the manifest for the version you install.
 
 See the [runtime policy](../assets/node-support.json) for the reference Node release, the compatibility floor and the exact LTS test pins.
-Promotion requires paired Windows x64 and hardware-backed Ubuntu 26.04 results for both dirty-file SDK workloads, plus the cold, clean, large-file and corpus gates.
+The 4.0.0 cutover performance policy covers paired Windows x64 and hardware-backed Ubuntu 26.04 results for both dirty-file SDK workloads, plus the cold, clean, large-file and corpus gates.
 [Release approval and promotion](support-and-release.md#release-approval-and-promotion)
 
 Before a pilot, save the previous consumer manifest, lock, profiles, workflow pins, document bytes and unrelated-file sentinels.

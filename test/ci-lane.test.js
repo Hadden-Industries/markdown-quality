@@ -58,7 +58,7 @@ function fixture(t, version, changes = {}) {
   };
   const manifestDigest = "2".repeat(64);
   const archiveBytes = Buffer.from("independent archive identity fixture");
-  const filename = "hadden-industries-markdown-quality-4.0.0.tgz";
+  const filename = `hadden-industries-markdown-quality-${version}.tgz`;
   const integrity =
     "sha512-" + createHash("sha512").update(archiveBytes).digest("base64");
   const manifestArchives = (native ? nativeNames : [core]).map(
@@ -337,25 +337,26 @@ function fixture(t, version, changes = {}) {
     manifestSha256: manifest.sha256,
     archives,
     records: layouts,
-    ...(process.versions.node === nodeSupport.reference && {
-      performance: {
-        schemaVersion: 1,
-        python: "3.15.2",
-        corpora: Object.fromEntries(
-          ["owlapi", "webvowl"].map((name) => [
-            name,
-            {
-              observations: Array.from({ length: 6 }, () => ({
-                activeDescendants: 0,
-              })),
-              completeDiagnosticAndSelectedSourceParity: true,
-              observedP95Ms: 100,
-              peakTreeBytes: 1234,
-            },
-          ]),
-        ),
-      },
-    }),
+    ...(process.versions.node === nodeSupport.reference &&
+      !changes.omitPerformance && {
+        performance: {
+          schemaVersion: 1,
+          python: "3.15.2",
+          corpora: Object.fromEntries(
+            ["owlapi", "webvowl"].map((name) => [
+              name,
+              {
+                observations: Array.from({ length: 6 }, () => ({
+                  activeDescendants: 0,
+                })),
+                completeDiagnosticAndSelectedSourceParity: true,
+                observedP95Ms: 100,
+                peakTreeBytes: 1234,
+              },
+            ]),
+          ),
+        },
+      }),
   });
   const event = put("event.json", {});
   const metadata = {
@@ -466,6 +467,34 @@ test(
       );
       assert.equal(existsSync(historical.output), false);
     }
+  },
+);
+
+test(
+  "reference lanes accept minor and patch releases without performance observations",
+  {
+    skip:
+      process.platform !== "win32" ||
+      process.versions.node !== nodeSupport.reference,
+  },
+  (t) => {
+    for (const version of ["4.0.1", "4.1.0"]) {
+      const { child, output } = fixture(t, version, { omitPerformance: true });
+      assert.equal(child.status, 0, child.stderr || child.stdout);
+      const receipt = JSON.parse(readFileSync(output));
+      assert.equal(receipt.status, "passed");
+      assert.equal(receipt.consumer.version, version);
+      assert.equal(receipt.consumer.performance, undefined);
+    }
+    const incomplete = fixture(t, "4.0.1", {
+      omitPerformance: true,
+      missingInstalled: true,
+    });
+    assert.equal(incomplete.child.status, 1);
+    assert.match(
+      incomplete.child.stderr,
+      /Missing installed package and Git SDK/u,
+    );
   },
 );
 

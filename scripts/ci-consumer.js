@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { supportsPython } from "./python-target.js";
 import {
   releaseContract,
+  requiresReleasePerformance,
   verifyReleaseManifestMembership,
 } from "./release-coordinates.js";
 import { validateInstalledLayoutEvidence } from "./installed-layout-contract.js";
@@ -264,7 +265,7 @@ export function validateConsumer(
   ) {
     if (wasm && report.performance === undefined) {
       assert.ok(
-        readRetainedPerformance?.(),
+        !requiresReleasePerformance(version) || readRetainedPerformance?.(),
         "Reference lane needs measured performance or a matching retained comparison",
       );
       return report;

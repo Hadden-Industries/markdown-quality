@@ -34,7 +34,7 @@ jobs:
       consumer-id: ${{ steps.consumer.outputs.artifact-id }}
       reference: ${{ steps.policy.outputs.reference }}
       consumer-npm: ${{ steps.policy.outputs.consumer-npm }}
-      reuse-performance: ${{ steps.performance-policy.outputs.reuse }}
+      collect-performance: ${{ steps.performance-policy.outputs.collect }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,7 +56,7 @@ jobs:
           NODE_QUALIFICATION_MATRIX: ${{ inputs.matrix }}
           MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY: ${{ runner.temp }}/wasm-producer-evidence/formatter
         run: node scripts/qualify-json-packages.mjs
-      - name: Check for a retained performance comparison
+      - name: Decide whether to collect performance evidence
         id: performance-policy
         run: node scripts/performance-reuse.js dist/json-qualification-v4
       - name: Freeze the common consumer lock and its offline content cache
@@ -178,7 +178,7 @@ jobs:
           PRODUCER_ARTIFACT_DIGEST: ${{ steps.installed.outputs.artifact-digest }}
         run: node scripts/artifact-upload-binding.js
       - name: Acquire full OwlAPI corpus as data
-        if: needs.producer.outputs.reuse-performance != 'true' && matrix.node == needs.producer.outputs.reference
+        if: needs.producer.outputs.collect-performance == 'true' && matrix.node == needs.producer.outputs.reference
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Hadden-Industries/owlapi
@@ -186,7 +186,7 @@ jobs:
           path: performance-corpora/owlapi
           persist-credentials: false
       - name: Acquire full WebVOWL corpus as data
-        if: needs.producer.outputs.reuse-performance != 'true' && matrix.node == needs.producer.outputs.reference
+        if: needs.producer.outputs.collect-performance == 'true' && matrix.node == needs.producer.outputs.reference
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Hadden-Industries/webvowl
@@ -197,7 +197,7 @@ jobs:
         env:
           MARKDOWN_QUALITY_CONSUMER_NPM: ${{ runner.temp }}/consumer-npm/node_modules/npm/bin/npm-cli.js
           RELEASE_SECURITY_OUTPUT: ${{ inputs.release-mode && 'recipient-security' || '' }}
-          PERFORMANCE_ENABLED: ${{ needs.producer.outputs.reuse-performance != 'true' && matrix.node == needs.producer.outputs.reference }}
+          PERFORMANCE_ENABLED: ${{ needs.producer.outputs.collect-performance == 'true' && matrix.node == needs.producer.outputs.reference }}
         run: |
           args=(--installed-evidence installed-evidence --frozen-consumer transported-consumer)
           if [[ "$PERFORMANCE_ENABLED" == "true" ]]; then
@@ -273,7 +273,7 @@ jobs:
           PRODUCER_ARTIFACT_DIGEST: ${{ steps.recipient-upload.outputs.artifact-digest }}
         run: node scripts/artifact-upload-binding.js
       - id: performance-upload
-        if: always() && needs.producer.outputs.reuse-performance != 'true' && matrix.node == needs.producer.outputs.reference
+        if: always() && needs.producer.outputs.collect-performance == 'true' && matrix.node == needs.producer.outputs.reference
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: performance-${{ matrix.os }}

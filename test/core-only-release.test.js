@@ -108,16 +108,79 @@ function restoreWaiverReview({ changeReadback, changeRestore } = {}) {
   return record;
 }
 
-function verifyCoreReview(record) {
+function verifyCoreReview(record, candidate = release) {
   const bytes = Buffer.from(JSON.stringify(record));
   return verifyReleaseAcceptance(
     bytes,
     hash(bytes),
-    release,
+    candidate,
     manifestSha256,
     "review",
   );
 }
+
+test("owner review may omit performance admission for minor and patch releases", () => {
+  for (const version of ["4.0.1", "4.1.0", "4.0.0"]) {
+    const candidate = { ...release, version };
+    const record = coreReviewFixture(candidate, manifestSha256);
+    const { performanceAdmission } = record.readiness;
+    delete record.readiness.performanceAdmission;
+    delete record.readiness.performanceAdmissionSha256;
+    if (version === "4.0.0") {
+      assert.throws(
+        () => verifyCoreReview(record, candidate),
+        /Performance admission is required/u,
+      );
+      continue;
+    }
+    assert.equal(verifyCoreReview(record, candidate).version, version);
+    const invalidRestore = structuredClone(record);
+    invalidRestore.readiness.restore.platforms["win32-x64"].offlineLockReplay =
+      false;
+    assert.throws(() => verifyCoreReview(invalidRestore, candidate), {
+      code: "ERR_ASSERTION",
+      actual: false,
+      expected: true,
+    });
+    record.readiness.performanceAdmission = performanceAdmission;
+    assert.throws(
+      () => verifyCoreReview(record, candidate),
+      /supplied together/u,
+    );
+    record.readiness.performanceAdmissionSha256 = hash(performanceAdmission);
+    assert.equal(verifyCoreReview(record, candidate).version, version);
+    record.readiness.performanceAdmissionSha256 = hash("wrong evidence");
+    assert.throws(() => verifyCoreReview(record, candidate));
+  }
+});
+
+test("qualification skips performance collection for minor and patch releases", (t) => {
+  const root = consumer(t);
+  const output = join(root, "workflow-output");
+  const command = fileURLToPath(
+    new URL("../scripts/performance-reuse.js", import.meta.url),
+  );
+  for (const version of ["4.0.1", "4.1.0"]) {
+    writeFileSync(
+      join(root, "release-manifest.json"),
+      JSON.stringify({
+        schemaVersion: 2,
+        version,
+        archives: [{ ...core, name: "core", version }],
+      }),
+    );
+    writeFileSync(output, "");
+    const result = spawnSync(process.execPath, [command, root], {
+      encoding: "utf8",
+      env: { ...process.env, GITHUB_OUTPUT: output },
+      windowsHide: true,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).required, false);
+    assert.equal(readFileSync(output, "utf8"), "collect=false\n");
+  }
+});
 
 test("the owner can waive a new restore rehearsal for the pinned rollback target", () => {
   const admit = (changes) => verifyCoreReview(restoreWaiverReview(changes));

@@ -127,7 +127,7 @@ An absent label is an approved preimage, not an inference from a failed read.
 Its `decisions` records semver, security, WASM rights and retention under `semver`, `security`, `wasmRights` and `retention`.
 Each accepted decision names its reviewer, rationale and HTTPS evidence digest.
 Security and WASM rights require independent review.
-The review binds the canonical performance admission bytes and SHA-256 under `readiness.performanceAdmission` and `readiness.performanceAdmissionSha256`.
+When the review includes performance admission, bind its canonical bytes and SHA-256 under `readiness.performanceAdmission` and `readiness.performanceAdmissionSha256`.
 Record the two-platform restore evidence or the retained-rehearsal waiver under `readiness.restore`.
 The historical schema-1 and schema-2 decisions retain their original scope and `nativeRights` review.
 
@@ -143,6 +143,13 @@ Fresh performance qualification retains both pinned corpora.
 The retained 3.0.1 waiver and earlier schema-1 acceptances remain historical records.
 
 ### Reuse performance evidence
+
+Major releases of the Wasm core require performance admission.
+Minor and patch releases can proceed through qualification and publication with both performance admission fields omitted.
+Hosted qualification skips corpus measurements for these releases, while package, runtime and security qualification still applies.
+Run benchmarks separately when performance measurements would help the release decision.
+[Paired benchmark procedure](performance-paired-qualification.md)
+Any performance admission included in the review must meet the same evidence checks.
 
 The producer checks the exact shipped implementation and public package entry points against retained benchmark records.
 When they match, the qualification workflow omits fresh timing runs on the OwlAPI and WebVOWL corpora.
@@ -160,7 +167,7 @@ node scripts/performance-reuse.js /approved/evidence/release \
 Bind those exact bytes and their SHA-256 in `readiness.performanceAdmission` and `readiness.performanceAdmissionSha256`.
 The waiver records the earlier comparison without giving it a measured pass for the new archive.
 
-Changed implementations require fresh paired qualification unless the registry pins an exception for the exact qualified manifest.
+When performance admission is required, changed implementations require fresh paired qualification unless the registry pins an exception for the exact qualified manifest.
 An exception uses the retained comparison alongside the passing Windows and Ubuntu corpus reports from the original CI attempt.
 In the owner rationale, accept the risk that the implementation changes may affect performance.
 Generate the waiver from the frozen qualification bundle containing the original CI proof and both reports.

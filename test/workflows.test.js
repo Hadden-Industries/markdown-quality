@@ -195,7 +195,7 @@ test("one producer owns packing and both ordinary and release qualification use 
   assert.match(consumer.run, /--performance-corpora performance-corpora/u);
   assert.equal(
     consumer.env.PERFORMANCE_ENABLED,
-    "${{ needs.producer.outputs.reuse-performance != 'true' && matrix.node == needs.producer.outputs.reference }}",
+    "${{ needs.producer.outputs.collect-performance == 'true' && matrix.node == needs.producer.outputs.reference }}",
   );
   assert.equal(q.jobs.complete.if, "always()");
   assert.deepEqual(q.jobs.complete.needs, ["producer", "qualification"]);
@@ -239,8 +239,8 @@ test("one producer owns packing and both ordinary and release qualification use 
 test("both platform corpus checkouts retain the frozen complete data sources", () => {
   const { producer, qualification } = workflow("qualification").jobs;
   assert.equal(
-    producer.outputs["reuse-performance"],
-    "${{ steps.performance-policy.outputs.reuse }}",
+    producer.outputs["collect-performance"],
+    "${{ steps.performance-policy.outputs.collect }}",
   );
   assert.equal(
     producer.steps.find(({ id }) => id === "performance-policy").run,
@@ -248,7 +248,7 @@ test("both platform corpus checkouts retain the frozen complete data sources", (
   );
   const steps = qualification.steps;
   const whenMeasured =
-    "needs.producer.outputs.reuse-performance != 'true' && matrix.node == needs.producer.outputs.reference";
+    "needs.producer.outputs.collect-performance == 'true' && matrix.node == needs.producer.outputs.reference";
   const corpora = steps.filter((s) =>
     s.with?.path?.startsWith("performance-corpora/"),
   );

@@ -20,7 +20,10 @@ import { consumerReleaseIdentity, validateConsumer } from "./ci-consumer.js";
 import { downloadEvidence, readEvidenceBytes } from "./download-evidence.js";
 import { hash, releaseBytes, verifyArchiveBytes } from "./release-bytes.js";
 import { readFrozenCoreInputs } from "./frozen-core-inputs.js";
-import { releaseContract } from "./release-coordinates.js";
+import {
+  releaseContract,
+  requiresReleasePerformance,
+} from "./release-coordinates.js";
 import { retainedArchivePerformance } from "./performance-reuse.js";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -316,11 +319,13 @@ async function readOriginalRelease(records, ctx, read) {
     const consumer = join(scratch, "consumer");
     await unpack(input.consumerTransport, consumer);
     const { receipt } = readFrozenCoreInputs(archives, consumer);
-    const missingPerformance = records.some(
-      ({ lane, consumer }) =>
-        lane.node === nodeSupport.reference &&
-        consumer.performance === undefined,
-    );
+    const missingPerformance =
+      requiresReleasePerformance(release.version) &&
+      records.some(
+        ({ lane, consumer }) =>
+          lane.node === nodeSupport.reference &&
+          consumer.performance === undefined,
+      );
     const retainedPerformance = missingPerformance
       ? retainedArchivePerformance(archives, release.core).comparison
       : undefined;

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { corePackage } from "./release-identity.js";
 import { hash } from "./release-bytes.js";
+import { requiresReleasePerformance } from "./release-coordinates.js";
 import {
   retainedCorpusWaiverKind,
   verifyRetainedCorpusWaiver,
@@ -195,7 +196,19 @@ export function verifyWasmReleaseReadiness(
     coreSha256: core.sha256,
     coreIntegrity: core.integrity,
   });
-  verifyPerformanceAdmission(readiness, release, manifestSha256, core);
+  const hasPerformance = Object.hasOwn(readiness, "performanceAdmission");
+  assert.equal(
+    hasPerformance,
+    Object.hasOwn(readiness, "performanceAdmissionSha256"),
+    "Performance admission bytes and digest must be supplied together",
+  );
+  if (hasPerformance)
+    verifyPerformanceAdmission(readiness, release, manifestSha256, core);
+  else
+    assert.ok(
+      !requiresReleasePerformance(release.version),
+      "Performance admission is required for this release",
+    );
   const readback = verifyRestoreReadiness(
     readiness.restore,
     readiness.artifact,

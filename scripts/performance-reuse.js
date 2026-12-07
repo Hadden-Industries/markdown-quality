@@ -7,6 +7,7 @@ import { artifactLimits } from "./artifact-policy.js";
 import { hash, releaseBytes, verifyArchiveBytes } from "./release-bytes.js";
 import {
   releaseVersion,
+  requiresReleasePerformance,
   verifyReleaseManifestMembership,
 } from "./release-coordinates.js";
 import { readComparisonCorePackage } from "./comparison-consumer-lock.js";
@@ -250,15 +251,24 @@ if (
   );
   const manifestSha256 = hash(manifestBytes);
   const [core] = release.archives;
-  const { comparison, bytes } = retainedArchivePerformance(directory, core);
+  const required = requiresReleasePerformance(release.version);
+  const { comparison, bytes } =
+    required || rationale !== undefined
+      ? retainedArchivePerformance(directory, core)
+      : {};
   if (process.env.GITHUB_OUTPUT)
-    appendFileSync(process.env.GITHUB_OUTPUT, `reuse=${Boolean(comparison)}\n`);
+    appendFileSync(
+      process.env.GITHUB_OUTPUT,
+      `collect=${required && !comparison}\n`,
+    );
   if (option === corpusReuseOption) {
     const waiver = retainedCorpusWaiver(release, manifestSha256, rationale);
     verifyCorpusReportFiles(directory, waiver.ci);
     console.log(JSON.stringify(waiver));
   } else if (rationale === undefined) {
-    console.log(JSON.stringify({ retainedComparison: comparison ?? null }));
+    console.log(
+      JSON.stringify({ required, retainedComparison: comparison ?? null }),
+    );
   } else {
     const waiver = {
       schemaVersion: 1,
