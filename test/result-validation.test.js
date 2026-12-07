@@ -52,6 +52,137 @@ test("worker results validate directly when the host clone allocates in another 
   assert.equal(validateQualityResult(next), next);
 });
 
+test("the exported schema and SDK validate a report from another realm", async (t) => {
+  const root = consumer(t, { "a.md": "Alpha.\n" });
+  const local = await runQuality({ root, files: ["a.md"] });
+  assert.equal(local.exitCode, 0, JSON.stringify(local.errors));
+  const parseForeign = runInNewContext("JSON.parse");
+  const freshReport = () => parseForeign(JSON.stringify(local));
+  const report = freshReport();
+  const features = report.engine.build.cargoFeatures;
+  assert.ok(Array.isArray(features));
+  assert.notEqual(Object.getPrototypeOf(features), Array.prototype);
+
+  const schema = JSON.parse(
+    readFileSync(new URL("../schemas/result.schema.json", import.meta.url)),
+  );
+  const validate = new Ajv({ strict: true }).compile(schema);
+  assert.equal(validate(report), true, JSON.stringify(validate.errors));
+  assert.equal(validateQualityResult(report), report);
+
+  const reordered = freshReport();
+  reordered.engine = parseForeign(
+    JSON.stringify(Object.fromEntries(Object.entries(report.engine).reverse())),
+  );
+  assert.equal(validateQualityResult(reordered), reordered);
+
+  for (const values of [[], ["wasm", "wasm"], ["native"], "wasm"]) {
+    const invalid = freshReport();
+    invalid.engine.build.cargoFeatures = parseForeign(JSON.stringify(values));
+    assert.equal(validate(invalid), false);
+    assert.throws(() => validateQualityResult(invalid), {
+      code: "INVALID_RESULT",
+    });
+  }
+  const missing = freshReport();
+  delete missing.engine.glueSha256;
+  assert.throws(() => validateQualityResult(missing), {
+    code: "INVALID_RESULT",
+  });
+  const differentDigest = freshReport();
+  differentDigest.engine.wasmSha256 = "0".repeat(64);
+  assert.equal(validate(differentDigest), true);
+  assert.throws(() => validateQualityResult(differentDigest), {
+    code: "RESULT_IDENTITY",
+  });
+  const extraFeatureProperty = freshReport();
+  extraFeatureProperty.engine.build.cargoFeatures.note = true;
+  assert.equal(validate(extraFeatureProperty), true);
+  assert.throws(() => validateQualityResult(extraFeatureProperty), {
+    code: "RESULT_IDENTITY",
+  });
+  const unexpected = freshReport();
+  unexpected.extra = undefined;
+  assert.throws(() => validateQualityResult(unexpected), {
+    code: "INVALID_RESULT",
+  });
+  let serialized = false;
+  Object.defineProperty(unexpected, "toJSON", {
+    value() {
+      serialized = true;
+      return local;
+    },
+  });
+  assert.throws(() => validateQualityResult(unexpected), {
+    code: "INVALID_RESULT",
+  });
+  assert.equal(serialized, false);
+});
+
+test("cross-realm path comparisons still bind order, write effects and request scope", async (t) => {
+  const root = consumer(t, {
+    "a.md": "Alpha.\n",
+    "b.md": "Beta.\n",
+    "repair.md": "First. Second.\n",
+  });
+  const parseForeign = runInNewContext("JSON.parse");
+  const foreign = (value) => parseForeign(JSON.stringify(value));
+  const files = ["a.md", "b.md"];
+  const report = await runQuality({ root, files });
+  assert.equal(report.exitCode, 0, JSON.stringify(report.errors));
+  assert.deepEqual(report.selection.files, files);
+  const mixed = {
+    ...report,
+    selection: { ...report.selection, files: foreign(files) },
+  };
+  assert.equal(validateQualityResult(mixed), mixed);
+  assert.equal(admitCheckEvidence(report, { files: foreign(files) }), report);
+  const reversed = foreign([...files].reverse());
+  mixed.selection.files = reversed;
+  assert.throws(() => validateQualityResult(mixed), {
+    code: "INVALID_RESULT",
+    message: /selected path in order/u,
+  });
+  assert.throws(() => admitCheckEvidence(report, { files: reversed }), {
+    code: "INVALID_RESULT",
+    message: /intended physical selection/u,
+  });
+
+  const logical = foreign(
+    await processLogicalDocument({
+      root,
+      path: "logical.md",
+      requestId: "expected",
+      content: Buffer.from("Logical content.\n"),
+    }),
+  );
+  assert.equal(logical.exitCode, 0, JSON.stringify(logical.errors));
+  assert.equal(
+    validateQualityResult(logical, { requestId: "expected" }),
+    logical,
+  );
+  assert.throws(() => validateQualityResult(logical, { requestId: "stale" }), {
+    code: "RESULT_IDENTITY",
+  });
+  assert.throws(() => admitCheckEvidence(logical), { code: "INVALID_RESULT" });
+
+  const repaired = await runQuality({
+    root,
+    mode: "format",
+    files: ["repair.md"],
+  });
+  assert.equal(repaired.exitCode, 0, JSON.stringify(repaired.errors));
+  assert.deepEqual(repaired.writtenPaths, ["repair.md"]);
+  repaired.writtenPaths = foreign(["repair.md"]);
+  assert.equal(validateQualityResult(repaired), repaired);
+  assert.throws(() => admitCheckEvidence(repaired), { code: "INVALID_RESULT" });
+  repaired.writtenPaths.pop();
+  assert.throws(() => validateQualityResult(repaired), {
+    code: "INVALID_RESULT",
+    message: /confirmed document writes/u,
+  });
+});
+
 test("completed results require policy and resource evidence in the exported schema and SDK", async (t) => {
   const root = consumer(t);
   const schema = JSON.parse(
@@ -172,6 +303,11 @@ test("request identity binds every report except a failure before admission", as
   assert.equal(refused.document, null);
   assert.equal(refused.errors[0].code, "UNSAFE_PATH");
   assert.equal(validateQualityResult(refused, { requestId: "r1" }), refused);
+  const foreignRefusal = runInNewContext("JSON.parse")(JSON.stringify(refused));
+  assert.equal(
+    validateQualityResult(foreignRefusal, { requestId: "r1" }),
+    foreignRefusal,
+  );
 });
 
 test("supported validator rejects semantic lies and permits complete advisory success", async (t) => {

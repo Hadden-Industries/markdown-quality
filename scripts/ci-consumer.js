@@ -34,6 +34,22 @@ function matchesEngineSchema(value, schema = snapperEngineIdentitySchema) {
       typeof value === "string" && new RegExp(schema.pattern, "u").test(value)
     );
   }
+  if (schema.type === "array") {
+    assert.deepEqual(keywords, ["items", "maxItems", "minItems", "type"]);
+    if (
+      !Array.isArray(value) ||
+      value.length < schema.minItems ||
+      value.length > schema.maxItems
+    )
+      return false;
+    for (let index = 0; index < value.length; index++)
+      if (
+        !Object.hasOwn(value, index) ||
+        !matchesEngineSchema(value[index], schema.items)
+      )
+        return false;
+    return true;
+  }
   assert.deepEqual(keywords, [
     "additionalProperties",
     "properties",

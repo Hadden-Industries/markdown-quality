@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync, cpSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
 import Ajv from "ajv";
 import { defaultAnalyzerLimits } from "../src/analyzer-limits.js";
 import { configurationSchemaVersion } from "../src/preset.js";
@@ -79,6 +80,25 @@ const ceilingValues = [
 ];
 const nullableAccepted = (value) =>
   value === null || value === 1 || value === Number.MAX_SAFE_INTEGER;
+
+test("both execution engine projections accept only the Wasm feature list across realms", () => {
+  const schema = JSON.parse(
+    readFileSync(join(root, "schemas", "execution.schema.json")),
+  );
+  const ajv = new Ajv({ strict: true });
+  const parseForeign = runInNewContext("JSON.parse");
+  for (const engine of [
+    schema.properties.engine,
+    schema.properties.trustedProducer.properties.engine,
+  ]) {
+    const validate = ajv.compile(
+      engine.properties.build.properties.cargoFeatures,
+    );
+    assert.equal(validate(parseForeign('["wasm"]')), true);
+    for (const invalid of ["[]", '["wasm","wasm"]', '["native"]', '"wasm"'])
+      assert.equal(validate(parseForeign(invalid)), false, invalid);
+  }
+});
 
 test("standalone shipped schemas preserve nullable analyzer and execution ceiling contracts", () => {
   assert.deepEqual(defaultAnalyzerLimits, expectedLimits);

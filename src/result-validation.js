@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { isDeepStrictEqual } from "node:util";
 import { readFileSync } from "node:fs";
 import Ajv from "ajv";
 import { fail, metadata, digest } from "./contracts.js";
@@ -17,6 +16,63 @@ const schema = JSON.parse(
 );
 const validate = new Ajv({ strict: true, allErrors: true }).compile(schema);
 const invalid = (message) => fail("INVALID_RESULT", message);
+
+const isEnumerable = (value, key) =>
+  Object.prototype.propertyIsEnumerable.call(value, key);
+
+/** Call after checking that every array index is present. */
+function hasExtraArrayMembers(values) {
+  const keys = Reflect.ownKeys(values);
+  if (keys.length === values.length + 1) return false;
+  return keys.some((key) => {
+    if (!isEnumerable(values, key)) return false;
+    if (typeof key !== "string") return true;
+    const index = Number(key);
+    return (
+      !Number.isInteger(index) ||
+      index < 0 ||
+      index >= values.length ||
+      String(index) !== key
+    );
+  });
+}
+
+/** Compare ordered JSON lists without consulting their realm's constructor. */
+function sameOrderedItems(actual, expected) {
+  if (
+    !Array.isArray(actual) ||
+    !Array.isArray(expected) ||
+    actual.length !== expected.length
+  )
+    return false;
+  for (let index = 0; index < expected.length; index++)
+    if (
+      !Object.hasOwn(actual, index) ||
+      !Object.hasOwn(expected, index) ||
+      actual[index] !== expected[index]
+    )
+      return false;
+  return !hasExtraArrayMembers(actual) && !hasExtraArrayMembers(expected);
+}
+
+/** Compare only the schema-admitted shape of the small installed engine identity. */
+function matchesInstalledIdentity(actual, installed) {
+  if (Array.isArray(installed)) return sameOrderedItems(actual, installed);
+  if (installed === null || typeof installed !== "object")
+    return actual === installed;
+  if (actual === null || typeof actual !== "object" || Array.isArray(actual))
+    return false;
+  const keys = Object.keys(installed);
+  return (
+    Reflect.ownKeys(actual).filter((key) => isEnumerable(actual, key))
+      .length === keys.length &&
+    keys.every(
+      (key) =>
+        isEnumerable(actual, key) &&
+        matchesInstalledIdentity(actual[key], installed[key]),
+    )
+  );
+}
 
 /** Repairs may leave only their declared residual condition unblocked: format the
  * ordinary NFC finding, normalize the presentation drift that format repairs.
@@ -39,7 +95,7 @@ function blocking(report, diagnostic) {
   );
 }
 
-/** Validate the shipped schema and semantic admission, optionally binding a request.
+/** Validate a report by JSON value across realms, optionally binding a request.
  * Returns the original validated report; validation is not a snapshot or attestation.
  */
 export function validateQualityResult(report, expected = {}) {
@@ -50,7 +106,7 @@ export function validateQualityResult(report, expected = {}) {
     report.tools.snapper !== provisionalSnapperVersion ||
     report.package.name !== metadata.name ||
     report.package.version !== metadata.version ||
-    !isDeepStrictEqual(report.engine, snapperEngineIdentity)
+    !matchesInstalledIdentity(report.engine, snapperEngineIdentity)
   )
     fail(
       "RESULT_IDENTITY",
@@ -91,7 +147,7 @@ export function validateQualityResult(report, expected = {}) {
     if (
       selection.mode !== "explicit" ||
       selection.reconciliationDecisions.length ||
-      !isDeepStrictEqual(
+      !sameOrderedItems(
         selection.files,
         selected ? [report.document.path] : [],
       ) ||
@@ -153,7 +209,7 @@ export function validateQualityResult(report, expected = {}) {
       invalid("Tracked path decision differs from actual selection.");
   if (
     report.operationStatus !== "failed" &&
-    !isDeepStrictEqual(
+    !sameOrderedItems(
       documentResults.map((record) => record.path),
       selection.files,
     )
@@ -167,7 +223,7 @@ export function validateQualityResult(report, expected = {}) {
     invalid("Document results contain duplicate or unselected identities.");
   // writtenPaths is a projection of confirmed writes, never a second source of truth.
   if (
-    !isDeepStrictEqual(
+    !sameOrderedItems(
       report.writtenPaths,
       documentResults
         .filter((record) => record.writeStatus === "written")
@@ -319,7 +375,7 @@ export function admitCheckEvidence(report, expected = {}) {
     );
   if (
     Object.hasOwn(expected, "files") &&
-    !isDeepStrictEqual(report.selection.files, expected.files)
+    !sameOrderedItems(report.selection.files, expected.files)
   )
     invalid("Check evidence differs from the intended physical selection.");
   return report;

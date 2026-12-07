@@ -119,7 +119,13 @@ export const snapperEngineIdentitySchema = deepFreeze(
       cargoAuditableVersion: version,
       cargoLockSha256: sha256,
       profile: { const: "release" },
-      cargoFeatures: { const: ["wasm"] },
+      // Scalar const avoids constructor-sensitive equality for an entire array.
+      cargoFeatures: {
+        type: "array",
+        minItems: 1,
+        maxItems: 1,
+        items: { const: "wasm" },
+      },
     }),
   }),
 );

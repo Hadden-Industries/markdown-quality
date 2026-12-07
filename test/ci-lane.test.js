@@ -273,7 +273,12 @@ function fixture(t, version, changes = {}) {
       build: { ...engine.build, cargoFeatures: ["native"] },
     },
   }[changes.malformedEngine];
-  const observedEngine = malformed ?? claimedEngine;
+  const observedEngine = Object.hasOwn(changes, "badCargoFeatures")
+    ? {
+        ...engine,
+        build: { ...engine.build, cargoFeatures: changes.badCargoFeatures },
+      }
+    : (malformed ?? claimedEngine);
   const layouts = ["root", "isolated"].map((layout) => {
     const record = {
       layout,
@@ -483,6 +488,11 @@ test(
       ...["extra", "hash", "features"].map((malformedEngine) => [
         "4.0.0",
         { malformedEngine },
+        /Missing or invalid observed layout engine/u,
+      ]),
+      ...[[], ["wasm", "wasm"], "wasm"].map((badCargoFeatures) => [
+        "4.0.0",
+        { badCargoFeatures },
         /Missing or invalid observed layout engine/u,
       ]),
       ["4.0.0", { changedToolManifest: true }, /Layout tool manifest differs/u],
