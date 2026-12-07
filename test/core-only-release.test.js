@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import { readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -54,6 +55,7 @@ import {
 } from "../scripts/release-staging-recovery.js";
 import { verifyDistributionRecipientCoverage } from "../scripts/release-reuse-evidence.js";
 import { nodeSupport } from "../scripts/node-matrix.js";
+import { npmCliPath } from "../scripts/commands.js";
 import comparisons from "../scripts/retained-performance-comparisons.json" with { type: "json" };
 import retainedRestore from "../scripts/retained-restore-evidence.json" with { type: "json" };
 
@@ -154,19 +156,20 @@ test("owner review may omit performance admission for minor and patch releases",
   }
 });
 
-test("qualification skips performance collection for minor and patch releases", (t) => {
-  const root = consumer(t);
+test("corpus policy distinguishes a skipped comparison lookup from a miss", (t) => {
+  const metadata = JSON.stringify({ name: corePackage, version: "4.0.0" });
+  const root = consumer(t, { "package/package.json": metadata });
   const output = join(root, "workflow-output");
   const command = fileURLToPath(
     new URL("../scripts/performance-reuse.js", import.meta.url),
   );
-  for (const version of ["4.0.1", "4.1.0"]) {
+  const qualification = (version, archive) => {
     writeFileSync(
       join(root, "release-manifest.json"),
       JSON.stringify({
         schemaVersion: 2,
         version,
-        archives: [{ ...core, name: "core", version }],
+        archives: [{ ...archive, package: corePackage, name: "core", version }],
       }),
     );
     writeFileSync(output, "");
@@ -177,9 +180,42 @@ test("qualification skips performance collection for minor and patch releases", 
     });
     assert.ifError(result.error);
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(JSON.parse(result.stdout).required, false);
-    assert.equal(readFileSync(output, "utf8"), "collect=false\n");
+    return {
+      result: JSON.parse(result.stdout),
+      output: readFileSync(output, "utf8"),
+    };
+  };
+  for (const version of ["4.0.1", "4.1.0"]) {
+    assert.deepEqual(qualification(version, core), {
+      result: { required: false, comparisonLookup: "skipped" },
+      output: "corpus-mode=correctness\n",
+    });
   }
+  const filename = "hadden-industries-markdown-quality-4.0.0.tgz";
+  const file = join(root, filename);
+  const tar = createRequire(npmCliPath())("tar");
+  tar.c({ cwd: root, file, gzip: true, sync: true }, ["package/package.json"]);
+  assert.deepEqual(
+    qualification("4.0.0", {
+      filename,
+      ...archiveDigests(readFileSync(file)),
+      files: [
+        {
+          path: "package.json",
+          size: Buffer.byteLength(metadata),
+          sha256: hash(metadata),
+        },
+      ],
+    }),
+    {
+      result: {
+        required: true,
+        comparisonLookup: "checked",
+        retainedComparison: null,
+      },
+      output: "corpus-mode=performance\n",
+    },
+  );
 });
 
 test("the owner can waive a new restore rehearsal for the pinned rollback target", () => {

@@ -428,9 +428,11 @@ function lanes(
       requireInstalled: true,
       readRetainedPerformance: () => retainedPerformance,
     });
-    if (lane.node === nodeSupport.reference && record.consumer.performance)
+    const corpusEvidence =
+      record.consumer.performance ?? record.consumer.corpusCorrectness;
+    if (lane.node === nodeSupport.reference && corpusEvidence)
       assert.equal(
-        record.consumer.performance.python,
+        corpusEvidence.python,
         record.host.python,
         "Corpus interpreter differs from the recorded lane interpreter",
       );

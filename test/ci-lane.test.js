@@ -22,7 +22,16 @@ import {
 
 const repository = "Hadden-Industries/markdown-quality";
 const core = "@hadden-industries/markdown-quality";
-const windows = "windows-2025-vs2026";
+const host = {
+  win32: {
+    runner: "windows-2025-vs2026",
+    os: "Windows",
+    image: "win25-vs2026",
+  },
+  linux: { runner: "ubuntu-26.04", os: "Linux", image: "ubuntu26" },
+}[process.platform];
+const supportedHost = host !== undefined && process.arch === "x64";
+const platform = `${process.platform}-${process.arch}`;
 const nativeNames = [core + "-win32-x64", core + "-linux-x64", core];
 const lane = fileURLToPath(
   new URL("../scripts/ci-command.js", import.meta.url),
@@ -146,8 +155,7 @@ function fixture(t, version, changes = {}) {
       source: manifestSource,
     };
     for (const layout of ["root", "isolated"]) {
-      const prefix =
-        "installed/win32-x64/" + process.versions.node + "/" + layout;
+      const prefix = `installed/${platform}/${process.versions.node}/${layout}`;
       const packageReceipt = put(prefix + "/package/installed.json", {
         layout,
         node: process.version,
@@ -160,7 +168,7 @@ function fixture(t, version, changes = {}) {
       });
       const evidence = {
         layout,
-        platform: "win32-x64",
+        platform,
         node: process.version,
         source,
         manifestSha256: manifest.sha256,
@@ -206,7 +214,11 @@ function fixture(t, version, changes = {}) {
             schemaVersion: 3,
             host: {
               node: process.version,
-              platform: changes.wrongHost ? "linux" : "win32",
+              platform: changes.wrongHost
+                ? process.platform === "linux"
+                  ? "win32"
+                  : "linux"
+                : process.platform,
               architecture: changes.wrongArchitecture ? "arm64" : "x64",
             },
             producer,
@@ -252,7 +264,7 @@ function fixture(t, version, changes = {}) {
       const directory = join(
         root,
         "installed",
-        "win32-x64",
+        platform,
         process.versions.node,
       );
       cpSync(
@@ -282,7 +294,7 @@ function fixture(t, version, changes = {}) {
   const layouts = ["root", "isolated"].map((layout) => {
     const record = {
       layout,
-      platform: "win32-x64",
+      platform,
       installedVersion: version,
       allInstalledFileHashesVerified: true,
       frozenTransportedArchiveInstall: true,
@@ -333,7 +345,7 @@ function fixture(t, version, changes = {}) {
     node: process.version,
     npm: nodeSupport.consumerNpm,
     qualification: "transported candidate archives",
-    platform: "win32-x64",
+    platform,
     manifestSha256: manifest.sha256,
     archives,
     records: layouts,
@@ -357,6 +369,9 @@ function fixture(t, version, changes = {}) {
           ),
         },
       }),
+    ...(changes.corpusCorrectness && {
+      corpusCorrectness: changes.corpusCorrectness,
+    }),
   });
   const event = put("event.json", {});
   const metadata = {
@@ -373,7 +388,7 @@ function fixture(t, version, changes = {}) {
     503: {
       ...metadata,
       id: 503,
-      name: "installed-" + windows + "-" + process.versions.node + "-1.zip",
+      name: `installed-${host.runner}-${process.versions.node}-1.zip`,
     },
   };
   const hook = [
@@ -412,11 +427,11 @@ function fixture(t, version, changes = {}) {
     GITHUB_EVENT_PATH: event.file,
     GH_TOKEN: "offline-ci-fixture",
     RUNNER_TEMP: root,
-    RUNNER_OS: "Windows",
+    RUNNER_OS: host.os,
     RUNNER_ARCH: "X64",
-    ImageOS: "win25-vs2026",
+    ImageOS: host.image,
     ImageVersion: "20261203.1.0",
-    CI_OS: windows,
+    CI_OS: host.runner,
     CI_ARCHIVE_ID: "501",
     CI_RELEASE_MANIFEST: manifest.file,
     CI_LAYOUT_DIRECTORY: root,
@@ -440,7 +455,7 @@ function fixture(t, version, changes = {}) {
   const output = join(
     root,
     "ci-evidence",
-    "ci-lane-" + windows + "-" + process.versions.node + "-17-1.json",
+    `ci-lane-${host.runner}-${process.versions.node}-17-1.json`,
   );
   return { child, output };
 }
@@ -448,7 +463,7 @@ function fixture(t, version, changes = {}) {
 test(
   "normal CI lane records the current core and rejects historical archive receipts",
   {
-    skip: process.platform !== "win32",
+    skip: !supportedHost,
   },
   (t) => {
     const { child, output } = fixture(t, "4.0.0");
@@ -471,23 +486,60 @@ test(
 );
 
 test(
-  "reference lanes accept minor and patch releases without performance observations",
-  {
-    skip:
-      process.platform !== "win32" ||
-      process.versions.node !== nodeSupport.reference,
-  },
+  "reference lanes accept corpus correctness for minor and patch releases",
+  { skip: !supportedHost || process.versions.node !== nodeSupport.reference },
   (t) => {
+    const corpus = {
+      completeDiagnosticAndSelectedSourceParity: true,
+      manifestSha256: sha256("frozen corpus files"),
+      incumbentResultSha256WithoutVersion: sha256("incumbent result"),
+      resultSha256: sha256("current result"),
+    };
+    const corpusCorrectness = {
+      schemaVersion: 1,
+      python: "3.15.2",
+      corpora: { owlapi: corpus, webvowl: corpus },
+    };
     for (const version of ["4.0.1", "4.1.0"]) {
-      const { child, output } = fixture(t, version, { omitPerformance: true });
+      const { child, output } = fixture(t, version, {
+        omitPerformance: true,
+        corpusCorrectness,
+      });
       assert.equal(child.status, 0, child.stderr || child.stdout);
       const receipt = JSON.parse(readFileSync(output));
       assert.equal(receipt.status, "passed");
       assert.equal(receipt.consumer.version, version);
       assert.equal(receipt.consumer.performance, undefined);
+      assert.deepEqual(receipt.consumer.corpusCorrectness, corpusCorrectness);
+    }
+    for (const [evidence, reason] of [
+      [undefined, /Reference lane needs corpus correctness evidence/u],
+      [
+        { ...corpusCorrectness, corpora: { owlapi: corpus } },
+        /both OwlAPI and WebVOWL/u,
+      ],
+      [
+        {
+          ...corpusCorrectness,
+          corpora: {
+            owlapi: corpus,
+            webvowl: { ...corpus, resultSha256: "invalid" },
+          },
+        },
+        /Invalid corpus resultSha256/u,
+      ],
+    ]) {
+      const { child, output } = fixture(t, "4.0.1", {
+        omitPerformance: true,
+        corpusCorrectness: evidence,
+      });
+      assert.equal(child.status, 1);
+      assert.match(child.stderr, reason);
+      assert.equal(existsSync(output), false);
     }
     const incomplete = fixture(t, "4.0.1", {
       omitPerformance: true,
+      corpusCorrectness,
       missingInstalled: true,
     });
     assert.equal(incomplete.child.status, 1);
@@ -500,7 +552,7 @@ test(
 
 test(
   "normal CI lane refuses mixed receipt envelopes and incomplete archive summaries",
-  { skip: process.platform !== "win32" },
+  { skip: !supportedHost },
   (t) => {
     for (const [version, options, reason] of [
       ["4.0.0", { layoutSchemaVersion: 1 }, /Layout evidence does not bind/u],

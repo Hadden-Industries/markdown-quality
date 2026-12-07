@@ -192,10 +192,17 @@ test("one producer owns packing and both ordinary and release qualification use 
   );
   assert.match(consumer.run, /qualify-public-registry\.mjs/u);
   assert.match(consumer.run, /--archives transported-release/u);
-  assert.match(consumer.run, /--performance-corpora performance-corpora/u);
+  assert.match(
+    consumer.run,
+    /correctness\)[^\n]+--performance-corpora performance-corpora[^\n]+--corpus-check-only/u,
+  );
+  assert.match(
+    consumer.run,
+    /performance\)[^\n]+--performance-output performance-observations/u,
+  );
   assert.equal(
-    consumer.env.PERFORMANCE_ENABLED,
-    "${{ needs.producer.outputs.collect-performance == 'true' && matrix.node == needs.producer.outputs.reference }}",
+    consumer.env.CORPUS_MODE,
+    "${{ matrix.node != needs.producer.outputs.reference && 'off' || needs.producer.outputs.corpus-mode }}",
   );
   assert.equal(q.jobs.complete.if, "always()");
   assert.deepEqual(q.jobs.complete.needs, ["producer", "qualification"]);
@@ -239,16 +246,17 @@ test("one producer owns packing and both ordinary and release qualification use 
 test("both platform corpus checkouts retain the frozen complete data sources", () => {
   const { producer, qualification } = workflow("qualification").jobs;
   assert.equal(
-    producer.outputs["collect-performance"],
-    "${{ steps.performance-policy.outputs.collect }}",
+    producer.outputs["corpus-mode"],
+    "${{ steps.corpus-policy.outputs.corpus-mode }}",
   );
   assert.equal(
-    producer.steps.find(({ id }) => id === "performance-policy").run,
+    producer.steps.find(({ id }) => id === "corpus-policy").run,
     "node scripts/performance-reuse.js dist/json-qualification-v4",
   );
   const steps = qualification.steps;
-  const whenMeasured =
-    "needs.producer.outputs.collect-performance == 'true' && matrix.node == needs.producer.outputs.reference";
+  const reference = "matrix.node == needs.producer.outputs.reference";
+  const whenMeasured = "needs.producer.outputs.corpus-mode == 'performance'";
+  const whenCorrectness = "needs.producer.outputs.corpus-mode == 'correctness'";
   const corpora = steps.filter((s) =>
     s.with?.path?.startsWith("performance-corpora/"),
   );
@@ -260,12 +268,15 @@ test("both platform corpus checkouts retain the frozen complete data sources", (
     ],
   );
   for (const s of corpora) {
-    assert.equal(s.if, whenMeasured);
+    assert.equal(
+      s.if,
+      `${reference} && (${whenCorrectness} || ${whenMeasured})`,
+    );
     assert.equal(s.with["persist-credentials"], false);
   }
   assert.equal(
     steps.find(({ id }) => id === "performance-upload").if,
-    `always() && ${whenMeasured}`,
+    `always() && ${reference} && ${whenMeasured}`,
   );
 });
 

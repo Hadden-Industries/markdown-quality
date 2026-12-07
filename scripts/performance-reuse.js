@@ -252,22 +252,28 @@ if (
   const manifestSha256 = hash(manifestBytes);
   const [core] = release.archives;
   const required = requiresReleasePerformance(release.version);
-  const { comparison, bytes } =
-    required || rationale !== undefined
-      ? retainedArchivePerformance(directory, core)
-      : {};
+  const checkComparison = required || rationale !== undefined;
+  const { comparison, bytes } = checkComparison
+    ? retainedArchivePerformance(directory, core)
+    : {};
+  const corpusMode = !required
+    ? "correctness"
+    : comparison
+      ? "retained"
+      : "performance";
   if (process.env.GITHUB_OUTPUT)
-    appendFileSync(
-      process.env.GITHUB_OUTPUT,
-      `collect=${required && !comparison}\n`,
-    );
+    appendFileSync(process.env.GITHUB_OUTPUT, `corpus-mode=${corpusMode}\n`);
   if (option === corpusReuseOption) {
     const waiver = retainedCorpusWaiver(release, manifestSha256, rationale);
     verifyCorpusReportFiles(directory, waiver.ci);
     console.log(JSON.stringify(waiver));
   } else if (rationale === undefined) {
     console.log(
-      JSON.stringify({ required, retainedComparison: comparison ?? null }),
+      JSON.stringify({
+        required,
+        comparisonLookup: checkComparison ? "checked" : "skipped",
+        ...(checkComparison && { retainedComparison: comparison ?? null }),
+      }),
     );
   } else {
     const waiver = {

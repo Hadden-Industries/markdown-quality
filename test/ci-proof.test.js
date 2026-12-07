@@ -204,7 +204,7 @@ test("the recorded Ubuntu lane owns historical image validation", () => {
 });
 
 const sha = (character) => character.repeat(40);
-function fixture(attempt = 1, fork = false) {
+function fixture(attempt = 1, fork = false, candidateVersion = version) {
   const now = Date.parse("2026-10-27T12:00:00Z"),
     repo = { id: 11, full_name: repository, default_branch: "main" };
   const matrix = nodeMatrixFixture();
@@ -332,14 +332,14 @@ function fixture(attempt = 1, fork = false) {
         platform: os.startsWith("windows") ? "win32-x64" : "linux-x64",
         archiveSha256: "e".repeat(64),
         manifestSha256: "e".repeat(64),
-        version,
+        version: candidateVersion,
         archives: [
           { package: coreIdentity.package, sha256: coreIdentity.sha256 },
         ],
         records: ["root", "isolated"].map((layout) => ({
           layout,
           platform: os.startsWith("windows") ? "win32-x64" : "linux-x64",
-          installedVersion: version,
+          installedVersion: candidateVersion,
           allInstalledFileHashesVerified: true,
           frozenTransportedArchiveInstall: true,
           offlineFrozenLockReinstall: true,
@@ -424,7 +424,7 @@ function fixture(attempt = 1, fork = false) {
       layout.evidence.sha256 = createHash("sha256")
         .update(
           encodeConsumerLayoutReport(result, {
-            version,
+            version: candidateVersion,
             source: snapshot.commit,
             node: record.lane.node,
           }),
@@ -1309,6 +1309,49 @@ test("corpus evidence cannot omit or substitute the recorded Python interpreter"
       /Python|interpreter/u,
     );
   }
+});
+
+test("patch qualification carries corpus correctness bound to the reference interpreter", async () => {
+  const patch = "4.0.1";
+  const f = fixture(1, false, patch);
+  const corpus = {
+    completeDiagnosticAndSelectedSourceParity: true,
+    manifestSha256: "1".repeat(64),
+    incumbentResultSha256WithoutVersion: "2".repeat(64),
+    resultSha256: "3".repeat(64),
+  };
+  const referenceLanes = f.records.filter(
+    ({ lane }) => lane.node === nodeSupport.reference,
+  );
+  for (const { consumer } of referenceLanes) {
+    delete consumer.performance;
+    consumer.corpusCorrectness = {
+      schemaVersion: 1,
+      python: pythonVersion,
+      corpora: { owlapi: corpus, webvowl: corpus },
+    };
+  }
+  const inputs = {
+    ctx: f.ctx,
+    matrix: f.matrix,
+    records: f.records,
+    needs: f.needs,
+    read: f.read,
+    now: f.now,
+    sleep: noWait,
+    readRelease: async (...args) => {
+      const inputs = await readRelease(...args);
+      return { ...inputs, release: { ...inputs.release, version: patch } };
+    },
+  };
+  const receipt = await createReceipt(inputs);
+  assert.equal(receipt.mode, "FULL");
+  assert.equal(
+    receipt.lanes.filter(({ consumer }) => consumer.corpusCorrectness).length,
+    2,
+  );
+  referenceLanes[0].consumer.corpusCorrectness.python = newerPythonVersion;
+  await assert.rejects(createReceipt(inputs), /recorded lane interpreter/u);
 });
 
 test("approved fork PRs can pass complete acceptance but cannot seed main reuse", async () => {

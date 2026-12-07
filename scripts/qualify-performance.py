@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Maintainer-only six-run qualification of an already installed candidate.
+"""Qualify an already installed candidate against the pinned full corpora.
 
 Corpora are complete, immutable public Git checkouts, used only as data. Downloads
 and installation precede this command and are excluded from measured operation.
-Each observation gets a fresh driver and process tree. The reviewed corpus
-profile overrides only its diagnostic count; timing/memory gates remain fixed.
+Each observation gets a fresh driver and process tree. Correctness uses one
+observation per corpus. Performance qualification measures six and applies the
+timing and memory gates.
 """
 import argparse
 from collections import Counter
@@ -162,11 +163,13 @@ def windows_job_raw():
 # END GENERATED WINDOWS JOB
 
 
-def windows_job():
-    read, abort = windows_job_raw()
+def windows_job(measure):
+    read, _ = windows_job_raw()
 
     def observe():
         memory, cpu = read()
+        if not measure:
+            return {"activeDescendants": cpu.active - 1}
         return {"peakTreeBytes": memory.peak_job, "activeDescendants": cpu.active - 1,
                 "processesIncludingDriver": cpu.processes,
                 "userCpuMsIncludingDriver": cpu.user / 10000,
@@ -270,18 +273,18 @@ def observe_in_owned_scope(operation, *arguments):
         raise
 
 
-def observe_process(command, cwd, environment, stdout_path, stderr_path, timeout_seconds=120):
-    """Measure a fresh invocation and return partial metrics with a timeout."""
-    job = windows_job() if sys.platform == "win32" else None
+def observe_process(command, cwd, environment, stdout_path, stderr_path, timeout_seconds=120, *, measure=True):
+    """Run a bounded invocation in an owned process tree with optional measurement."""
+    job = windows_job(measure) if sys.platform == "win32" else None
     if job is None and (sys.platform != "linux" or os.getpgrp() != os.getpid()):
-        raise ValueError("Unsupported or unowned measurement platform")
+        raise ValueError("Unsupported or unowned observation platform")
     peak, seen, samples = 0, set(), 0
     timed_out = False
     with stdout_path.open("xb") as stdout, stderr_path.open("xb") as stderr:
-        started = time.perf_counter()
+        started = time.perf_counter() if measure else None
         child = subprocess.Popen(command, cwd=cwd, env=environment, stdout=stdout, stderr=stderr)
         try:
-            if job is not None:
+            if job is not None or not measure:
                 try:
                     child.wait(timeout=timeout_seconds)
                 except subprocess.TimeoutExpired:
@@ -298,11 +301,10 @@ def observe_process(command, cwd, environment, stdout_path, stderr_path, timeout
                         timed_out = True
                         break
                     time.sleep(0.01)
-            elapsed = (time.perf_counter() - started) * 1000
-            status = child.returncode
+            elapsed = (time.perf_counter() - started) * 1000 if measure else None
             if job is not None:
                 metrics = job()
-            else:
+            elif measure:
                 import resource
                 own = resource.getrusage(resource.RUSAGE_SELF)
                 children = resource.getrusage(resource.RUSAGE_CHILDREN)
@@ -313,8 +315,11 @@ def observe_process(command, cwd, environment, stdout_path, stderr_path, timeout
                     "userCpuMsIncludingDriver": (own.ru_utime + children.ru_utime) * 1000,
                     "kernelCpuMsIncludingDriver": (own.ru_stime + children.ru_stime) * 1000,
                 }
-            return status, elapsed, {**metrics, "timedOut": timed_out,
-                                    "cpuIncludesUnreapedDescendants": job is not None}
+            else:
+                metrics = {"activeDescendants": len(scope_members(linux_processes(), os.getpid())) - 1}
+            if measure:
+                metrics["cpuIncludesUnreapedDescendants"] = job is not None
+            return child.returncode, elapsed, {**metrics, "timedOut": timed_out}
         finally:
             if child.poll() is None:
                 child.kill()
@@ -354,33 +359,35 @@ def result_telemetry(result):
             "resourcePolicy": result.get("resourcePolicy")}
 
 
-def observe(node, cli, corpus, output, *configuration):
-    return observe_in_owned_scope(observe_owned, node, cli, corpus, Path(output),
-                                  configuration[0] if configuration else None)
+def observe(node, cli, corpus, output, configuration=None, *, measure=True):
+    return observe_in_owned_scope(observe_owned, node, cli, corpus, Path(output), configuration, measure)
 
 
-def observe_owned(node, cli, corpus, output, configuration):
+def observe_owned(node, cli, corpus, output, configuration, measure):
     result_path = output.with_suffix(".stdout.json")
     environment = isolated_environment()
-    worker_path = output.with_suffix(".workers.json")
+    worker_path = output.with_suffix(".workers.json") if measure else None
     stderr_path = output.with_suffix(".stderr.txt")
     code, elapsed, resources = observe_process(
         performance_command(node, cli, corpus, configuration, worker_path=worker_path),
-        str(Path(cli).parent), environment, result_path, stderr_path)
+        str(Path(cli).parent), environment, result_path, stderr_path, measure=measure)
     raw = result_path.read_bytes()
-    process = {**resources, "elapsedMs": elapsed, "exitCode": code,
+    process = {**resources, "exitCode": code,
                "resultSha256": digest(raw), "stderrSha256": digest(stderr_path.read_bytes())}
+    if measure:
+        process["elapsedMs"] = elapsed
     output.with_suffix(".process.json").write_text(json.dumps(process, indent=2) + "\n",
                                                   encoding="utf-8", newline="\n")
     if resources["timedOut"]:
         raise TimeoutError("Corpus operation exceeded observer deadline")
     result = json.loads(raw)
-    report = {**resources, **result_telemetry(result), "elapsedMs": elapsed, "exitCode": code,
+    report = {**process, **result_telemetry(result),
               "outcome": outcome(result), "selected": len(result["selection"]["files"]),
-              "resultSha256": digest(raw), "stderrSha256": digest(stderr_path.read_bytes()),
-              "workerCount": json.loads(worker_path.read_bytes())["workers"],
-              "workerCountSha256": digest(worker_path.read_bytes()),
               "diagnostics": result["diagnostics"], "errors": result["errors"]}
+    if worker_path is not None:
+        worker_bytes = worker_path.read_bytes()
+        report["workerCount"] = json.loads(worker_bytes)["workers"]
+        report["workerCountSha256"] = digest(worker_bytes)
     output.with_suffix(".resources.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
     if resources["activeDescendants"] != 0 or code not in (0, 1) or result["exitCode"] != code or result["errors"]:
         raise ValueError("Observed operation failed or left active descendants")
@@ -401,14 +408,19 @@ def outcome(result):
     return "findings" if result["diagnostics"] else "clean"
 
 
-def qualify(node, cli, corpus_parent, output, git_sources=None):
+def qualify(node, cli, corpus_parent, output, git_sources=None, *, correctness_only=False):
     git_sources = git_sources or {}
     incumbents = {name: load_incumbent(name) for name in CORPORA}
     output.mkdir(parents=True, exist_ok=False)
     version = json.loads((Path(cli).resolve().parent.parent / "package.json").read_text(encoding="utf-8"))["version"]
+    observer, count = ("--observe-correctness", 1) if correctness_only else ("--observe", 6)
     report = {"schemaVersion": 1, "platform": sys.platform, "node": subprocess.check_output([node, "--version"]).decode().strip(),
-              "method": "Six fresh-process full checks per complete public corpus; warm filesystem; excludes installation and acquisition. Nearest-rank observed p95 is the maximum of six; no population percentile claim. All observations retained; no retries.",
+              "method": ("One untimed fresh-process full check per complete public corpus."
+                         if correctness_only else
+                         "Six fresh-process full checks per complete public corpus; warm filesystem; excludes installation and acquisition. Nearest-rank observed p95 is the maximum of six; no population percentile claim. All observations retained; no retries."),
               "corpora": {}}
+    if correctness_only:
+        report["mode"] = "correctness"
     for name, revision in CORPORA.items():
         corpus = corpus_parent / name
         source = git_sources.get(name)
@@ -430,8 +442,8 @@ def qualify(node, cli, corpus_parent, output, git_sources=None):
         policy_bytes = (json.dumps(translate_policy(POLICIES[name]), indent=2) + "\n").encode("utf-8")
         (controls / "policy.json").write_bytes(policy_bytes)
         observations = []
-        for index in range(1, 7):
-            command = [sys.executable, str(Path(__file__).resolve()), "--observe", node, cli, str(staged), str(output / f"{name}-{index}"), ".markdown-quality-trusted-inputs/policy.json"]
+        for index in range(1, count + 1):
+            command = [sys.executable, str(Path(__file__).resolve()), observer, node, cli, str(staged), str(output / f"{name}-{index}"), ".markdown-quality-trusted-inputs/policy.json"]
             child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                      start_new_session=sys.platform == "linux")
             try:
@@ -449,30 +461,34 @@ def qualify(node, cli, corpus_parent, output, git_sources=None):
             (output / f"{name}-{index}.driver.stderr.txt").write_bytes(stderr)
             assert child.returncode == 0, stderr.decode(errors="replace")
             observation = json.loads(stdout)
-            # Reject a policy mismatch before spending five further observations
-            # on the same invalid candidate. Retain the complete actual result.
+            # Reject a policy mismatch before any further observations.
             assert observation["version"] == version
-            result = json.loads((output / f"{name}-{index}.stdout.json").read_bytes())
+            result_bytes = (output / f"{name}-{index}.stdout.json").read_bytes()
+            assert observation["resultSha256"] == digest(result_bytes)
+            result = json.loads(result_bytes)
             assert result["diagnostics"] == incumbent["diagnostics"], "Candidate findings differ from the independently reproduced incumbent oracle"
             assert result["selection"]["files"] == incumbent["selection"]["files"], "Translated fixture changes the frozen corpus scope"
-            assert result["exitCode"] == incumbent["exitCode"] and outcome(result) == incumbent["outcome"]
+            assert (result["exitCode"] == incumbent["exitCode"] and outcome(result) == incumbent["outcome"]), "Candidate exit code or outcome differs from the frozen oracle"
             assert observation["selected"] == ORACLES["corpora"][name]["selected"]
             assert len(observation["diagnostics"]) == ORACLES["corpora"][name]["diagnosticCount"]
             assert dict(Counter(d["rule"] for d in observation["diagnostics"])) == ORACLES["corpora"][name]["diagnosticsByRule"]
             observations.append(observation)
         assert manifest(corpus, revision, source) == before, "Checking changed corpus bytes"
-        assert len({item["resultSha256"] for item in observations}) == 1
-        assert max(item["elapsedMs"] for item in observations) <= 30000, "Candidate observed p95 exceeds 30000 ms"
-        assert max(item["peakTreeBytes"] for item in observations) <= 536870912, "Candidate peak memory exceeds 536870912 bytes"
-        report["corpora"][name] = {"manifest": before, "observations": observations,
-                                  "policySource": ORACLES["policySource"],
-                                  "invocationLimits": ORACLES["invocationLimits"],
-                                  "retainedIncumbentFullResultOracleVerified": True,
-                                  "incumbentResultSha256WithoutVersion": ORACLES["corpora"][name]["resultSha256WithoutVersion"],
-                                  "completeDiagnosticAndSelectedSourceParity": True,
-                                  "trustedFixturePolicySha256": digest(policy_bytes),
-                                  "observedP95Ms": max(item["elapsedMs"] for item in observations),
-                                  "peakTreeBytes": max(item["peakTreeBytes"] for item in observations)}
+        evidence = {"manifest": before, "observations": observations,
+                    "policySource": ORACLES["policySource"],
+                    "invocationLimits": ORACLES["invocationLimits"],
+                    "retainedIncumbentFullResultOracleVerified": True,
+                    "incumbentResultSha256WithoutVersion": ORACLES["corpora"][name]["resultSha256WithoutVersion"],
+                    "completeDiagnosticAndSelectedSourceParity": True,
+                    "trustedFixturePolicySha256": digest(policy_bytes)}
+        if not correctness_only:
+            assert len({item["resultSha256"] for item in observations}) == 1
+            p95 = max(item["elapsedMs"] for item in observations)
+            peak = max(item["peakTreeBytes"] for item in observations)
+            assert p95 <= 30000, "Candidate observed p95 exceeds 30000 ms"
+            assert peak <= 536870912, "Candidate peak memory exceeds 536870912 bytes"
+            evidence.update(observedP95Ms=p95, peakTreeBytes=peak)
+        report["corpora"][name] = evidence
     (output / "qualification.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(json.dumps({"passed": True, "output": str(output)}))
 
@@ -485,16 +501,18 @@ if __name__ == "__main__":
             # Let qualify's finally dispose its current dedicated observer group.
             raise InterruptedError("Qualification interrupted")
         signal.signal(signal.SIGTERM, interrupted)
-    if len(sys.argv) > 1 and sys.argv[1] == "--observe":
-        observe(*sys.argv[2:])
+    if len(sys.argv) > 1 and sys.argv[1] in ("--observe", "--observe-correctness"):
+        observe(*sys.argv[2:], measure=sys.argv[1] == "--observe")
     else:
         parser = argparse.ArgumentParser()
         parser.add_argument("--node", required=True)
         parser.add_argument("--cli", required=True)
         parser.add_argument("--corpora", required=True, type=Path)
         parser.add_argument("--output", required=True, type=Path)
+        parser.add_argument("--correctness-only", action="store_true", help="Run one untimed parity check per corpus")
         parser.add_argument("--owlapi-source", type=Path, help="OwlAPI Git repository for a data-only snapshot")
         parser.add_argument("--webvowl-source", type=Path, help="WebVOWL Git repository for a data-only snapshot")
         arguments = parser.parse_args()
         qualify(arguments.node, arguments.cli, arguments.corpora, arguments.output,
-                {"owlapi": arguments.owlapi_source, "webvowl": arguments.webvowl_source})
+                {"owlapi": arguments.owlapi_source, "webvowl": arguments.webvowl_source},
+                correctness_only=arguments.correctness_only)

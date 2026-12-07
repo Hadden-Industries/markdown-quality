@@ -263,25 +263,52 @@ export function validateConsumer(
     node === policy.reference &&
     qualification === "transported candidate archives"
   ) {
-    if (wasm && report.performance === undefined) {
+    const correctnessOnly =
+      wasm &&
+      report.performance === undefined &&
+      !requiresReleasePerformance(version);
+    if (wasm && report.performance === undefined && !correctnessOnly) {
       assert.ok(
-        !requiresReleasePerformance(version) || readRetainedPerformance?.(),
+        readRetainedPerformance?.(),
         "Reference lane needs measured performance or a matching retained comparison",
       );
       return report;
     }
-    assert.equal(report.performance?.schemaVersion, 1);
+    const corpusEvidence = correctnessOnly
+      ? report.corpusCorrectness
+      : report.performance;
+    assert.equal(
+      corpusEvidence?.schemaVersion,
+      1,
+      correctnessOnly
+        ? "Reference lane needs corpus correctness evidence"
+        : "Invalid measured corpus evidence",
+    );
     assert.ok(
-      supportsPython(report.performance.python),
+      supportsPython(corpusEvidence.python),
       "Missing or unsupported corpus Python identity",
     );
-    assert.deepEqual(Object.keys(report.performance.corpora).sort(), [
-      "owlapi",
-      "webvowl",
-    ]);
-    for (const corpus of Object.values(report.performance.corpora)) {
-      assert.equal(corpus.observations.length, 6);
+    assert.deepEqual(
+      Object.keys(corpusEvidence.corpora).sort(),
+      ["owlapi", "webvowl"],
+      "Corpus evidence must cover both OwlAPI and WebVOWL",
+    );
+    for (const corpus of Object.values(corpusEvidence.corpora)) {
       assert.equal(corpus.completeDiagnosticAndSelectedSourceParity, true);
+      if (correctnessOnly) {
+        for (const label of [
+          "manifestSha256",
+          "incumbentResultSha256WithoutVersion",
+          "resultSha256",
+        ])
+          assert.match(
+            corpus[label],
+            /^[a-f0-9]{64}$/u,
+            "Invalid corpus " + label,
+          );
+        continue;
+      }
+      assert.equal(corpus.observations.length, 6);
       assert.ok(
         Number.isFinite(corpus.observedP95Ms) &&
           corpus.observedP95Ms > 0 &&

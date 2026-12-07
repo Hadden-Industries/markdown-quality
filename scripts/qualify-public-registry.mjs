@@ -55,6 +55,7 @@ const { values, positionals } = parseArgs({
     "native-only": { type: "boolean", default: false },
     "performance-corpora": { type: "string" },
     "performance-output": { type: "string" },
+    "corpus-check-only": { type: "boolean", default: false },
     "layout-output": { type: "string" },
     "installed-evidence": { type: "string" },
     "frozen-consumer": { type: "string" },
@@ -66,13 +67,17 @@ const { values, positionals } = parseArgs({
   allowPositionals: true,
 });
 assert.ok(positionals.length <= 1);
-assert.equal(
-  Boolean(values["performance-corpora"]),
-  Boolean(values["performance-output"]),
+const corpusInput = values["performance-corpora"];
+const corpusOutput = values["performance-output"];
+const corpusCheckOnly = values["corpus-check-only"];
+assert.equal(Boolean(corpusInput), Boolean(corpusOutput));
+assert.ok(
+  !corpusCheckOnly || corpusInput,
+  "Corpus checks need an input and output directory",
 );
 assert.ok(
-  !values["performance-corpora"] || values.archives,
-  "Performance qualification requires frozen transported candidate archives",
+  !corpusInput || values.archives,
+  "Corpus qualification requires frozen transported candidate archives",
 );
 const boundedFile = (path, maximum) => releaseBytes(path, maximum);
 const manifestBytes = boundedFile(
@@ -145,10 +150,7 @@ assert.ok(
 );
 assert.ok(!values["native-only"] || (values.provenance && publicationOrigins));
 assert.ok(!(values["retained-only"] && values["native-only"]));
-assert.ok(
-  !values["performance-corpora"] ||
-    (!values["retained-only"] && !values["native-only"]),
-);
+assert.ok(!corpusInput || (!values["retained-only"] && !values["native-only"]));
 assert.ok(
   values["recovery-run"] ||
     (!values["recovery-attempt"] && !values["recovery-origins-sha256"]),
@@ -180,6 +182,7 @@ assert.ok(
 );
 const records = [];
 let performanceEvidence;
+let corpusCorrectness;
 const layoutOutput = values["layout-output"]
   ? resolve(values["layout-output"])
   : null;
@@ -517,7 +520,7 @@ try {
     );
     verifyFiles();
     if (includesCore) run("check");
-    if (includesCore && layout === "root" && values["performance-corpora"]) {
+    if (includesCore && layout === "root" && corpusInput) {
       const python = repositoryPython();
       const probe = spawnSync(
         python,
@@ -547,62 +550,94 @@ try {
             "node_modules/@hadden-industries/markdown-quality/src/cli.js",
           ),
           "--corpora",
-          resolve(values["performance-corpora"]),
+          resolve(corpusInput),
           "--output",
-          resolve(values["performance-output"]),
+          resolve(corpusOutput),
+          ...(corpusCheckOnly ? ["--correctness-only"] : []),
         ],
         { stdio: "inherit", timeout: 600000, windowsHide: true },
       );
-      assert.equal(
-        observed.status,
-        0,
-        "Packed performance qualification failed",
-      );
-      // Presentation happens after the measured subprocess and its original gates.
-      const performanceBytes = boundedFile(
-        join(resolve(values["performance-output"]), "qualification.json"),
+      assert.equal(observed.status, 0, "Packed corpus qualification failed");
+      const reportBytes = boundedFile(
+        join(resolve(corpusOutput), "qualification.json"),
         64 * 1024 * 1024,
       );
-      const performanceReport = JSON.parse(performanceBytes);
-      performanceEvidence = {
-        schemaVersion: performanceReport.schemaVersion,
-        python: actualPython,
-        reportSha256: digest(performanceBytes),
-        corpora: Object.fromEntries(
-          Object.entries(performanceReport.corpora).map(([name, result]) => [
-            name,
-            {
-              completeDiagnosticAndSelectedSourceParity:
-                result.completeDiagnosticAndSelectedSourceParity,
-              observedP95Ms: result.observedP95Ms,
-              peakTreeBytes: result.peakTreeBytes,
-              manifestSha256: result.manifest.sha256,
-              observations: result.observations.map(
-                ({
-                  elapsedMs,
-                  peakTreeBytes,
-                  activeDescendants,
-                  resultSha256,
-                }) => ({
-                  elapsedMs,
-                  peakTreeBytes,
-                  activeDescendants,
-                  resultSha256,
-                }),
-              ),
-            },
-          ]),
-        ),
-      };
-      for (const [corpus, result] of Object.entries(performanceReport.corpora))
-        reportCiResult("Performance qualification", {
-          Status: "passed",
-          Corpus: corpus,
-          Samples: result.observations.length,
-          "Observed maximum (ms)": result.observedP95Ms,
-          "Peak process tree (bytes)": result.peakTreeBytes,
-          "Complete parity": result.completeDiagnosticAndSelectedSourceParity,
-        });
+      const corpusReport = JSON.parse(reportBytes);
+      assert.equal(
+        corpusReport.mode,
+        corpusCheckOnly ? "correctness" : undefined,
+      );
+      const corpora = Object.entries(corpusReport.corpora);
+      if (corpusCheckOnly) {
+        corpusCorrectness = {
+          schemaVersion: corpusReport.schemaVersion,
+          python: actualPython,
+          corpora: Object.fromEntries(
+            corpora.map(([name, result]) => {
+              assert.equal(result.observations.length, 1);
+              const [observation] = result.observations;
+              assert.equal(observation.timedOut, false);
+              assert.equal(observation.activeDescendants, 0);
+              return [
+                name,
+                {
+                  completeDiagnosticAndSelectedSourceParity:
+                    result.completeDiagnosticAndSelectedSourceParity,
+                  manifestSha256: result.manifest.sha256,
+                  incumbentResultSha256WithoutVersion:
+                    result.incumbentResultSha256WithoutVersion,
+                  resultSha256: observation.resultSha256,
+                },
+              ];
+            }),
+          ),
+        };
+      } else {
+        performanceEvidence = {
+          schemaVersion: corpusReport.schemaVersion,
+          python: actualPython,
+          reportSha256: digest(reportBytes),
+          corpora: Object.fromEntries(
+            corpora.map(([name, result]) => [
+              name,
+              {
+                completeDiagnosticAndSelectedSourceParity:
+                  result.completeDiagnosticAndSelectedSourceParity,
+                observedP95Ms: result.observedP95Ms,
+                peakTreeBytes: result.peakTreeBytes,
+                manifestSha256: result.manifest.sha256,
+                observations: result.observations.map(
+                  ({
+                    elapsedMs,
+                    peakTreeBytes,
+                    activeDescendants,
+                    resultSha256,
+                  }) => ({
+                    elapsedMs,
+                    peakTreeBytes,
+                    activeDescendants,
+                    resultSha256,
+                  }),
+                ),
+              },
+            ]),
+          ),
+        };
+      }
+      for (const [corpus, result] of corpora)
+        reportCiResult(
+          corpusCheckOnly ? "Corpus correctness" : "Performance qualification",
+          {
+            Status: "passed",
+            Corpus: corpus,
+            Samples: result.observations.length,
+            "Complete parity": result.completeDiagnosticAndSelectedSourceParity,
+            ...(!corpusCheckOnly && {
+              "Observed maximum (ms)": result.observedP95Ms,
+              "Peak process tree (bytes)": result.peakTreeBytes,
+            }),
+          },
+        );
     }
     if (wasm && values["security-output"]) {
       const directory = resolve(values["security-output"]);
@@ -696,6 +731,7 @@ try {
       sha256,
     })),
     ...(performanceEvidence ? { performance: performanceEvidence } : {}),
+    ...(corpusCorrectness ? { corpusCorrectness } : {}),
     platform,
     passed: true,
     observedAt: new Date().toISOString(),

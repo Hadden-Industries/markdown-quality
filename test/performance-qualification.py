@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Exercise the real qualifier's oracle admission and fresh-measurement control flow."""
+"""Exercise the qualifier's oracle admission, correctness and measurement."""
 import gzip
 import importlib.util
 import inspect
@@ -41,7 +41,7 @@ class QualificationTests(unittest.TestCase):
                 with self.assertRaisesRegex(AssertionError, "retained full oracle"):
                     qualifier.load_incumbent("owlapi")
 
-    def exercise(self, *, elapsed=29999, peak=536870912, mutate=None):
+    def exercise(self, *, elapsed=29999, peak=536870912, mutate=None, correctness_only=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "package.json").write_text('{"version":"1.0.3"}')
@@ -63,10 +63,13 @@ class QualificationTests(unittest.TestCase):
                     result["package"]["version"] = "1.0.3"
                     if mutate:
                         mutate(result)
-                    Path(command[6] + ".stdout.json").write_text(json.dumps(result))
+                    result_bytes = json.dumps(result).encode("utf-8")
+                    Path(command[6] + ".stdout.json").write_bytes(result_bytes)
                     self.report = {"version": "1.0.3", "selected": len(result["selection"]["files"]),
-                                   "diagnostics": result["diagnostics"], "elapsedMs": elapsed,
-                                   "peakTreeBytes": peak, "resultSha256": "same-result-per-corpus"}
+                                   "diagnostics": result["diagnostics"], "resultSha256": qualifier.digest(result_bytes),
+                                   "activeDescendants": 0, "timedOut": False}
+                    if command[2] == "--observe":
+                        self.report.update(elapsedMs=elapsed, peakTreeBytes=peak)
 
                 def communicate(self, **options):
                     return json.dumps(self.report).encode(), b""
@@ -86,19 +89,32 @@ class QualificationTests(unittest.TestCase):
                 # Also permits replay against the defective pre-repair signature.
                 if "incumbent_cli" in inspect.signature(qualifier.qualify).parameters:
                     arguments.append(root / "historical/src/cli.js")
-                qualifier.qualify(*arguments)
+                options = {"correctness_only": True} if correctness_only else {}
+                qualifier.qualify(*arguments, **options)
                 historical.assert_not_called()
-            self.assertEqual(len(calls), 12)
+            count = 1 if correctness_only else 6
+            self.assertEqual(len(calls), count * len(qualifier.CORPORA))
             for command in calls:
+                self.assertEqual(command[2], "--observe-correctness" if correctness_only else "--observe")
                 self.assertEqual(command[4], str(cli))
                 self.assertEqual(command[-1], ".markdown-quality-trusted-inputs/policy.json")
             report = json.loads((root / "observations/qualification.json").read_text())
             for corpus in report["corpora"].values():
                 self.assertTrue(corpus["retainedIncumbentFullResultOracleVerified"])
                 self.assertNotIn("incumbentFullResultOracleReproduced", corpus)
+                self.assertEqual(len(corpus["observations"]), count)
+                if correctness_only:
+                    self.assertEqual(report["mode"], "correctness")
+                    self.assertNotIn("observedP95Ms", corpus)
+                    self.assertNotIn("peakTreeBytes", corpus)
+                    self.assertNotIn("elapsedMs", corpus["observations"][0])
+                    self.assertNotIn("peakTreeBytes", corpus["observations"][0])
 
     def test_frozen_oracle_survives_historical_worker_failure_and_measures_all_candidates(self):
         self.exercise()
+
+    def test_correctness_checks_each_full_corpus_once_without_measurements(self):
+        self.exercise(correctness_only=True)
 
     def test_candidate_time_and_memory_gates_still_reject(self):
         for options, reason in [({"elapsed": 30001}, "Candidate observed p95"), ({"peak": 536870913}, "Candidate peak memory")]:
@@ -108,8 +124,25 @@ class QualificationTests(unittest.TestCase):
     def test_same_counts_with_changed_finding_still_reject(self):
         def change_finding(result):
             result["diagnostics"][0]["message"] += " changed"
-        with self.assertRaisesRegex(AssertionError, "Candidate findings differ"):
-            self.exercise(mutate=change_finding)
+        for correctness_only in (False, True):
+            with self.subTest(correctness_only=correctness_only), self.assertRaisesRegex(AssertionError, "Candidate findings differ"):
+                self.exercise(mutate=change_finding, correctness_only=correctness_only)
+
+    def test_correctness_refuses_a_changed_selected_path_or_exit_outcome(self):
+        def change_path(result):
+            result["selection"]["files"][0] += ".different"
+
+        def change_exit_code(result):
+            result["exitCode"] = 0
+
+        def change_outcome(result):
+            result["outcome"] = "clean"
+
+        for mutate, reason in [(change_path, "frozen corpus scope"),
+                               (change_exit_code, "exit code or outcome differs"),
+                               (change_outcome, "exit code or outcome differs")]:
+            with self.subTest(mutate=mutate.__name__), self.assertRaisesRegex(AssertionError, reason):
+                self.exercise(mutate=mutate, correctness_only=True)
 
 
 if __name__ == "__main__":
