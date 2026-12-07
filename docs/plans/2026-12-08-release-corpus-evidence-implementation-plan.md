@@ -24,6 +24,12 @@ A measured receipt binds the candidate package version, original build source, f
 
 The affected readers are [CI receipt admission](../../scripts/ci-consumer.js), [fresh packed qualification](../../scripts/qualify-public-registry.mjs), [release reuse](../../scripts/release-reuse.js), [archival verification](../../scripts/release-assets.js), and the [Python observer](../../scripts/qualify-performance.py). The shared original reader should enforce format, identity and observation invariants once. Preserve the existing rules for deciding whether measurements are required. The implementation uses the repository's existing release, verification, and artifact readers.
 
+## Native verification declaration
+
+The maintainer approved closing the blocked repair execution without verification credit and reopening it on this checkout with its eleven implementation edits preserved. The new `hisew-verification.json` declares the local source-test suite as a native Node matrix using `test/*.test.js`. This is the same 110-file set that `scripts/verification-suites.js` passes to Node for `npm test` when frozen package inputs are absent. The declaration leaves the package scripts and their installed-package path intact.
+
+Validate the new inventory against that source-file set. Obtain named evidence for the six findings through the reopened execution. Earlier diagnostic runs remain attributable to their original Work allocations. The engine's current verification and review checkpoints govern this implementation commit.
+
 ## SLICE-001. Verify the same evidence at every release boundary
 
 Deliver the measured evidence contract as one complete flow from fresh qualification through CI reuse and archive admission, together with the bounded failure message. Land a signed local commit with file-by-file details after the engine records focused evidence. Review that exact commit with the requested Astra Max reviewer. Preserve any further formal assurance already selected for the final commit.
