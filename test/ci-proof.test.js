@@ -50,6 +50,7 @@ import {
   qualificationRequestLimit,
 } from "../scripts/github-evidence.js";
 import { consumerPackage, receiptFor } from "../scripts/frozen-core-inputs.js";
+import corpusOracles from "./fixtures/performance-oracles.json" with { type: "json" };
 
 // Disposable provider fixtures supply independently authored core metadata.
 // Archive transport is exercised separately against actual ZIPs below.
@@ -1311,24 +1312,33 @@ test("corpus evidence cannot omit or substitute the recorded Python interpreter"
   }
 });
 
-test("patch qualification carries corpus correctness bound to the reference interpreter", async () => {
+test("patch qualification binds corpus correctness to the named pins and reference interpreter", async () => {
   const patch = "4.0.1";
   const f = fixture(1, false, patch);
-  const corpus = {
-    completeDiagnosticAndSelectedSourceParity: true,
-    manifestSha256: "1".repeat(64),
-    incumbentResultSha256WithoutVersion: "2".repeat(64),
-    resultSha256: "3".repeat(64),
-  };
+  const corpora = Object.fromEntries(
+    Object.entries(corpusOracles.corpora).map(([name, pinned]) => [
+      name,
+      {
+        completeDiagnosticAndSelectedSourceParity: true,
+        manifestSha256: pinned.manifestSha256,
+        incumbentResultSha256WithoutVersion: pinned.resultSha256WithoutVersion,
+        resultSha256: createHash("sha256")
+          .update(`observed ${name}`)
+          .digest("hex"),
+      },
+    ]),
+  );
   const referenceLanes = f.records.filter(
     ({ lane }) => lane.node === nodeSupport.reference,
   );
+  const referenceConsumer = referenceLanes[0].consumer;
+  const measured = referenceConsumer.performance;
   for (const { consumer } of referenceLanes) {
     delete consumer.performance;
     consumer.corpusCorrectness = {
       schemaVersion: 1,
       python: pythonVersion,
-      corpora: { owlapi: corpus, webvowl: corpus },
+      corpora: { ...corpora },
     };
   }
   const inputs = {
@@ -1350,7 +1360,25 @@ test("patch qualification carries corpus correctness bound to the reference inte
     receipt.lanes.filter(({ consumer }) => consumer.corpusCorrectness).length,
     2,
   );
-  referenceLanes[0].consumer.corpusCorrectness.python = newerPythonVersion;
+  // Supplementary measurement must not bypass the correctness receipt checks.
+  referenceConsumer.performance = measured;
+  const correctness = referenceConsumer.corpusCorrectness;
+  correctness.corpora.webvowl = corpora.owlapi;
+  await assert.rejects(
+    createReceipt(inputs),
+    /webvowl corpus manifest differs/u,
+  );
+  correctness.corpora.webvowl = {
+    ...corpora.webvowl,
+    incumbentResultSha256WithoutVersion:
+      corpora.owlapi.incumbentResultSha256WithoutVersion,
+  };
+  await assert.rejects(
+    createReceipt(inputs),
+    /webvowl corpus incumbent differs/u,
+  );
+  correctness.corpora.webvowl = corpora.webvowl;
+  correctness.python = newerPythonVersion;
   await assert.rejects(createReceipt(inputs), /recorded lane interpreter/u);
 });
 

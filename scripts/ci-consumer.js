@@ -21,6 +21,43 @@ import {
   windowsRunner,
 } from "./runner-policy.js";
 import { repository } from "./release-identity.js";
+import corpusOracles from "../test/fixtures/performance-oracles.json" with { type: "json" };
+
+function verifyCorpusCorrectness(evidence) {
+  assert.equal(
+    evidence?.schemaVersion,
+    1,
+    "Invalid corpus correctness evidence",
+  );
+  assert.ok(
+    supportsPython(evidence.python),
+    "Missing or unsupported corpus Python identity",
+  );
+  assert.deepEqual(
+    Object.keys(evidence.corpora ?? {}).sort(),
+    Object.keys(corpusOracles.corpora).sort(),
+    "Corpus evidence must cover both OwlAPI and WebVOWL",
+  );
+  for (const [name, pinned] of Object.entries(corpusOracles.corpora)) {
+    const corpus = evidence.corpora[name];
+    assert.equal(corpus.completeDiagnosticAndSelectedSourceParity, true);
+    assert.equal(
+      corpus.manifestSha256,
+      pinned.manifestSha256,
+      `${name} corpus manifest differs from the pinned identity`,
+    );
+    assert.equal(
+      corpus.incumbentResultSha256WithoutVersion,
+      pinned.resultSha256WithoutVersion,
+      `${name} corpus incumbent differs from the pinned oracle`,
+    );
+    assert.match(
+      corpus.resultSha256,
+      /^[a-f0-9]{64}$/u,
+      "Invalid corpus resultSha256",
+    );
+  }
+}
 
 /** Read the shared closed identity contract in jobs with only the Node toolchain. */
 function matchesEngineSchema(value, schema = snapperEngineIdentitySchema) {
@@ -263,51 +300,38 @@ export function validateConsumer(
     node === policy.reference &&
     qualification === "transported candidate archives"
   ) {
-    const correctnessOnly =
-      wasm &&
-      report.performance === undefined &&
-      !requiresReleasePerformance(version);
-    if (wasm && report.performance === undefined && !correctnessOnly) {
-      assert.ok(
-        readRetainedPerformance?.(),
-        "Reference lane needs measured performance or a matching retained comparison",
-      );
+    const { corpusCorrectness, performance } = report;
+    if (wasm && corpusCorrectness !== undefined)
+      verifyCorpusCorrectness(corpusCorrectness);
+    if (wasm && performance === undefined) {
+      if (requiresReleasePerformance(version))
+        assert.ok(
+          readRetainedPerformance?.(),
+          "Reference lane needs measured performance or a matching retained comparison",
+        );
+      else
+        assert.ok(
+          corpusCorrectness,
+          "Reference lane needs corpus correctness evidence",
+        );
       return report;
     }
-    const corpusEvidence = correctnessOnly
-      ? report.corpusCorrectness
-      : report.performance;
     assert.equal(
-      corpusEvidence?.schemaVersion,
+      performance?.schemaVersion,
       1,
-      correctnessOnly
-        ? "Reference lane needs corpus correctness evidence"
-        : "Invalid measured corpus evidence",
+      "Invalid measured corpus evidence",
     );
     assert.ok(
-      supportsPython(corpusEvidence.python),
+      supportsPython(performance.python),
       "Missing or unsupported corpus Python identity",
     );
     assert.deepEqual(
-      Object.keys(corpusEvidence.corpora).sort(),
-      ["owlapi", "webvowl"],
+      Object.keys(performance.corpora).sort(),
+      Object.keys(corpusOracles.corpora).sort(),
       "Corpus evidence must cover both OwlAPI and WebVOWL",
     );
-    for (const corpus of Object.values(corpusEvidence.corpora)) {
+    for (const corpus of Object.values(performance.corpora)) {
       assert.equal(corpus.completeDiagnosticAndSelectedSourceParity, true);
-      if (correctnessOnly) {
-        for (const label of [
-          "manifestSha256",
-          "incumbentResultSha256WithoutVersion",
-          "resultSha256",
-        ])
-          assert.match(
-            corpus[label],
-            /^[a-f0-9]{64}$/u,
-            "Invalid corpus " + label,
-          );
-        continue;
-      }
       assert.equal(corpus.observations.length, 6);
       assert.ok(
         Number.isFinite(corpus.observedP95Ms) &&

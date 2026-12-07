@@ -18,6 +18,7 @@ from paired_performance_gate import (
     EXTENDED_PAIRS, FIRST_PAIRS, MAX_PUBLIC_BYTES, MAX_PUBLIC_MS, WORKLOAD_LIMITS,
     evaluate_completed, pair_order,
 )
+from performance_corpus import CORPUS_POLICY, verify_corpus_identity, verify_corpus_staging
 from performance_host import (
     LANES, REFERENCE_NODE, UBUNTU, WINDOWS, actual_host_facts, lane_for,
     pinned_bytes, ubuntu_provenance,
@@ -266,16 +267,6 @@ def verify_package_originals(directory, identity, backend, lock_graph):
         ensure(manifest["wasm"] == identity["tool"], "Captured WASM engine differs from the frozen manifest.")
 
 
-CORPUS_IDENTITIES = {
-    # SHA-256 of every sorted (path, byte count, SHA-256) record admitted from these Git trees.
-    "owlapi": ("166edac1c47abb2046e197fef81e1a05f2cbf9be",
-               "3633e49012adc913bfe42ce21d01ffb3b16568d26d293612ec87b9fc9d590ef2", 4386),
-    "webvowl": ("d59fd07a87c85a11c67efbd3a361fcb0ff8db263",
-                "40a6423dbabfe3caf7548eb372ebba2d2db94a5ca70f304048bc4470169c1dbb", 2466),
-}
-CORPUS_POLICY = ".markdown-quality-trusted-inputs/policy.json"
-
-
 def fixture(root, name, content):
     path = root / name
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -351,30 +342,6 @@ def corpus_workload(output, name, original, observer):
     }, policy_bytes, retained_bytes
 
 
-def verify_corpus_identity(name, original, observer):
-    tree, manifest_sha256, count = CORPUS_IDENTITIES[name]
-    files = original["files"]
-    ensure(original["revision"] == observer["CORPORA"][name] and original["tree"] == tree
-           and original["objectFormat"] == "sha1" and original["storage"] == "verified-git-tree"
-           and len(files) == count and original["sha256"] == manifest_sha256
-           and sha256(json.dumps(files, sort_keys=True).encode("utf-8")) == manifest_sha256,
-           f"Missing or substituted immutable corpus: {name}.")
-
-
-def verify_corpus_staging(root, original, policy_bytes):
-    inventory = runpy.run_path(str(ROOT / "performance_corpus.py"))
-    members, directories = inventory["_snapshot_members"](root)
-    expected = {record["path"]: record for record in original["files"]}
-    ensure(set(members) == set(expected) | {CORPUS_POLICY}
-           and directories == {part for name in members for part in inventory["_parent_names"](name)},
-           f"Staged corpus file membership differs: {root.name}.")
-    ensure(members[CORPUS_POLICY].read_bytes() == policy_bytes, f"Staged corpus policy differs: {root.name}.")
-    for name, record in expected.items():
-        _, file_size, digest = inventory["_hash_blob"](members[name], original["objectFormat"])
-        ensure(file_size == record["bytes"] and digest == record["sha256"],
-               f"Staged corpus file differs: {root.name}/{name}.")
-
-
 def materialize(output, corpora, source_repositories):
     """Prepare immutable data and expected exits before observing a sample."""
     oracle = runpy.run_path(str(ROOT / "qualify-performance.py"))
@@ -385,7 +352,7 @@ def materialize(output, corpora, source_repositories):
     for name, revision in oracle["CORPORA"].items():
         source = source_repositories.get(name)
         original = oracle["manifest"](corpora / name, revision, source)
-        verify_corpus_identity(name, original, oracle)
+        verify_corpus_identity(name, original, oracle["ORACLES"]["corpora"][name])
         staged = output / (name + "-data")
         staged.mkdir()
         for record in original["files"]:
@@ -722,11 +689,11 @@ def relative_workloads(specifications):
 
 def verify_workload_preimages(directory, run, observer):
     corpora = run["corpora"]
-    ensure(set(corpora) == set(observer["CORPORA"]) == set(CORPUS_IDENTITIES),
-           "Both frozen corpora are required.")
+    pinned = observer["ORACLES"]["corpora"]
+    ensure(corpora.keys() == pinned.keys(), "Both frozen corpora are required.")
     expected, inputs = basic_workloads(directory / "fixture")
     for name, original in corpora.items():
-        verify_corpus_identity(name, original, observer)
+        verify_corpus_identity(name, original, pinned[name])
         spec, policy_bytes, oracle_bytes = corpus_workload(directory, name, original, observer)
         verify_corpus_staging(directory / (name + "-data"), original, policy_bytes)
         ensure((directory / (name + "-incumbent.json")).read_bytes() == oracle_bytes,
@@ -1009,7 +976,7 @@ def verify_six_corpora(source, summary_sha256, run, observer):
         observations = result["observations"]
         incumbent = observer["load_incumbent"](name)
         original = run["corpora"][name]
-        verify_corpus_identity(name, original, observer)
+        verify_corpus_identity(name, original, observer["ORACLES"]["corpora"][name])
         policy = (json.dumps(observer["translate_policy"](observer["POLICIES"][name]), indent=2) + "\n").encode("utf-8")
         verify_corpus_staging(source / (name + "-data"), original, policy)
         ensure(result["policySource"] == observer["ORACLES"]["policySource"]

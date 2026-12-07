@@ -9,6 +9,8 @@ import re
 import stat
 import subprocess
 
+CORPUS_POLICY = ".markdown-quality-trusted-inputs/policy.json"
+
 
 def _git(source, *arguments):
     environment = {name: value for name, value in os.environ.items()
@@ -150,7 +152,41 @@ def _verified_manifest(revision, tree, object_format, expected, observed):
         records.append({"path": name, "bytes": size, "sha256": sha256})
     return {"revision": revision, "tree": tree, "objectFormat": object_format,
             "storage": "verified-git-tree", "files": records,
-            "sha256": hashlib.sha256(json.dumps(records, sort_keys=True).encode()).hexdigest()}
+            "sha256": _inventory_digest(records)}
+
+
+def _inventory_digest(records):
+    return hashlib.sha256(json.dumps(records, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def verify_corpus_identity(name, original, pinned):
+    """Bind the complete admitted inventory to the independently pinned corpus."""
+    files = original["files"]
+    if (original["revision"] != pinned["revision"] or original["tree"] != pinned["tree"]
+            or original["objectFormat"] != "sha1" or original["storage"] != "verified-git-tree"
+            or len(files) != pinned["fileCount"] or original["sha256"] != pinned["manifestSha256"]
+            or _inventory_digest(files) != pinned["manifestSha256"]):
+        raise ValueError(f"Missing or substituted immutable corpus {name}.")
+
+
+def verify_corpus_staging(root, original, policy_bytes):
+    """Verify physical staged inputs against the admitted inventory and policy."""
+    members, directories = _snapshot_members(root)
+    expected = {record["path"]: record for record in original["files"]}
+    expected_paths = expected.keys() | {CORPUS_POLICY}
+    expected_dirs = {part for name in expected_paths for part in _parent_names(name)}
+    if members.keys() != expected_paths or directories != expected_dirs:
+        missing = sorted((expected_paths - members.keys()) | (expected_dirs - directories))[:3]
+        extra = sorted((members.keys() - expected_paths) | (directories - expected_dirs))[:3]
+        raise ValueError(f"Staged corpus file membership differs in {root.name}. Missing {ascii(missing)}. Extra {ascii(extra)}.")
+    object_format = original["objectFormat"]
+    _, size, sha256 = _hash_blob(members[CORPUS_POLICY], object_format)
+    if size != len(policy_bytes) or sha256 != hashlib.sha256(policy_bytes).hexdigest():
+        raise ValueError(f"Staged corpus policy differs in {root.name}.")
+    for name, record in expected.items():
+        _, size, sha256 = _hash_blob(members[name], object_format)
+        if size != record["bytes"] or sha256 != record["sha256"]:
+            raise ValueError(f"Staged corpus file differs in {root.name} at {ascii(name)}.")
 
 
 def _parent_names(name):

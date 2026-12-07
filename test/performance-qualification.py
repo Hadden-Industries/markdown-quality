@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("qualifier", ROOT / "scripts/qualify-performance.py")
 qualifier = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(qualifier)
+POLICY_PATH = ".markdown-quality-trusted-inputs/policy.json"
 
 
 class QualificationTests(unittest.TestCase):
@@ -38,18 +39,28 @@ class QualificationTests(unittest.TestCase):
                 original = json.loads(gzip.decompress((ROOT / "test/fixtures/performance-incumbents/owlapi.json.gz").read_bytes()))
                 original["diagnostics"][0]["message"] += " changed"
                 fixture.write_bytes(gzip.compress(json.dumps(original).encode()))
-                with self.assertRaisesRegex(AssertionError, "retained full oracle"):
+                with self.assertRaisesRegex(ValueError, "retained full oracle"):
                     qualifier.load_incumbent("owlapi")
 
-    def exercise(self, *, elapsed=29999, peak=536870912, mutate=None, correctness_only=False):
+    def exercise(self, *, elapsed=29999, peak=536870912, mutate=None, change_stage=None, correctness_only=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "package.json").write_text('{"version":"1.0.3"}')
             cli = root / "src/cli.js"
             cli.parent.mkdir()
             corpora = root / "corpora"
-            for name in qualifier.CORPORA:
-                (corpora / name).mkdir(parents=True)
+            manifests, pins = {}, {}
+            for name, revision in qualifier.CORPORA.items():
+                corpus = corpora / name
+                corpus.mkdir(parents=True)
+                content = f"# {name}\n".encode("utf-8")
+                (corpus / "README.md").write_bytes(content)
+                records = [{"path": "README.md", "bytes": len(content), "sha256": qualifier.digest(content)}]
+                inventory_hash = qualifier.digest(json.dumps(records, sort_keys=True).encode("utf-8"))
+                pins[name] = {**qualifier.ORACLES["corpora"][name], "fileCount": len(records),
+                              "manifestSha256": inventory_hash}
+                manifests[name] = {"revision": revision, "tree": pins[name]["tree"], "objectFormat": "sha1",
+                                   "storage": "verified-git-tree", "files": records, "sha256": inventory_hash}
             calls = []
 
             class Observation:
@@ -70,6 +81,8 @@ class QualificationTests(unittest.TestCase):
                                    "activeDescendants": 0, "timedOut": False}
                     if command[2] == "--observe":
                         self.report.update(elapsedMs=elapsed, peakTreeBytes=peak)
+                    if change_stage:
+                        change_stage(Path(command[5]))
 
                 def communicate(self, **options):
                     return json.dumps(self.report).encode(), b""
@@ -80,7 +93,8 @@ class QualificationTests(unittest.TestCase):
             # Replay the observed pre-candidate Windows baseline failure. The
             # historical producer must never be launched by the repaired path.
             historical_failure = subprocess.CompletedProcess([], 2, b"", b'ANALYSIS_FAILURE: Document analysis is unavailable.')
-            with patch.object(qualifier, "manifest", return_value={"frozen": True, "files": []}), \
+            with patch.object(qualifier, "manifest", side_effect=lambda corpus, *_: manifests[corpus.name]), \
+                    patch.dict(qualifier.ORACLES["corpora"], pins), \
                     patch.object(qualifier.subprocess, "check_output", return_value=b"v24.21.0\n"), \
                     patch.object(qualifier.subprocess, "run", return_value=historical_failure) as historical, \
                     patch.object(qualifier.subprocess, "Popen", Observation), \
@@ -90,14 +104,18 @@ class QualificationTests(unittest.TestCase):
                 if "incumbent_cli" in inspect.signature(qualifier.qualify).parameters:
                     arguments.append(root / "historical/src/cli.js")
                 options = {"correctness_only": True} if correctness_only else {}
-                qualifier.qualify(*arguments, **options)
+                try:
+                    qualifier.qualify(*arguments, **options)
+                except ValueError:
+                    self.assertFalse((root / "observations/qualification.json").exists())
+                    raise
                 historical.assert_not_called()
             count = 1 if correctness_only else 6
             self.assertEqual(len(calls), count * len(qualifier.CORPORA))
             for command in calls:
                 self.assertEqual(command[2], "--observe-correctness" if correctness_only else "--observe")
                 self.assertEqual(command[4], str(cli))
-                self.assertEqual(command[-1], ".markdown-quality-trusted-inputs/policy.json")
+                self.assertEqual(command[-1], POLICY_PATH)
             report = json.loads((root / "observations/qualification.json").read_text())
             for corpus in report["corpora"].values():
                 self.assertTrue(corpus["retainedIncumbentFullResultOracleVerified"])
@@ -117,16 +135,26 @@ class QualificationTests(unittest.TestCase):
         self.exercise(correctness_only=True)
 
     def test_candidate_time_and_memory_gates_still_reject(self):
-        for options, reason in [({"elapsed": 30001}, "Candidate observed p95"), ({"peak": 536870913}, "Candidate peak memory")]:
-            with self.subTest(options=options), self.assertRaisesRegex(AssertionError, reason):
+        for options, reason in [({"elapsed": 30001}, "observed p95"), ({"peak": 536870913}, "peak memory")]:
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, reason):
                 self.exercise(**options)
 
-    def test_same_counts_with_changed_finding_still_reject(self):
+    def test_same_counts_with_changed_finding_reject_and_identify_the_first_difference(self):
         def change_finding(result):
-            result["diagnostics"][0]["message"] += " changed"
+            result["diagnostics"][1]["message"] += "\n" + "changed " * 1000
+
+        changed = qualifier.load_incumbent("owlapi")["diagnostics"][1]
         for correctness_only in (False, True):
-            with self.subTest(correctness_only=correctness_only), self.assertRaisesRegex(AssertionError, "Candidate findings differ"):
-                self.exercise(mutate=change_finding, correctness_only=correctness_only)
+            with self.subTest(correctness_only=correctness_only):
+                with self.assertRaisesRegex(ValueError, "owlapi diagnostics differ at item 2") as failure:
+                    self.exercise(mutate=change_finding, correctness_only=correctness_only)
+                message = str(failure.exception)
+                self.assertIn(changed["path"], message)
+                self.assertIn(changed["rule"], message)
+                self.assertIn("Expected", message)
+                self.assertIn("Observed", message)
+                self.assertNotIn("\n", message)
+                self.assertLess(len(message), 600)
 
     def test_correctness_refuses_a_changed_selected_path_or_exit_outcome(self):
         def change_path(result):
@@ -138,11 +166,32 @@ class QualificationTests(unittest.TestCase):
         def change_outcome(result):
             result["outcome"] = "clean"
 
-        for mutate, reason in [(change_path, "frozen corpus scope"),
+        for mutate, reason in [(change_path, "owlapi selected paths differ at item 1.*[.]different"),
                                (change_exit_code, "exit code or outcome differs"),
                                (change_outcome, "exit code or outcome differs")]:
-            with self.subTest(mutate=mutate.__name__), self.assertRaisesRegex(AssertionError, reason):
+            with self.subTest(mutate=mutate.__name__), self.assertRaisesRegex(ValueError, reason):
                 self.exercise(mutate=mutate, correctness_only=True)
+
+    def test_untimed_qualifier_rejects_changes_to_the_staged_inputs(self):
+        def edit_document(staged):
+            path = staged / "README.md"
+            path.write_bytes(path.read_bytes().replace(b"#", b"!", 1))
+
+        def edit_policy(staged):
+            (staged / POLICY_PATH).write_bytes(b"{}\n")
+
+        def add_document(staged):
+            (staged / "added.md").write_bytes(b"# Added during the check\n")
+
+        def remove_document(staged):
+            (staged / "README.md").unlink()
+
+        for change, reason in [(edit_document, "file differs.*README.md"),
+                               (edit_policy, "policy differs"),
+                               (add_document, "membership differs.*added.md"),
+                               (remove_document, "membership differs.*README.md")]:
+            with self.subTest(change=change.__name__), self.assertRaisesRegex(ValueError, reason):
+                self.exercise(change_stage=change, correctness_only=True)
 
 
 if __name__ == "__main__":

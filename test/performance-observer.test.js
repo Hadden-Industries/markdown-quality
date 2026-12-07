@@ -16,11 +16,12 @@ import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { consumer } from "./helpers.js";
 
-test("performance qualifier verifies frozen correctness evidence and retains fresh candidate gates", () => {
+test("performance qualifier enforces frozen evidence and candidate gates under optimized Python", () => {
   const result = spawnSync(
     "python",
     [
       "-B",
+      "-O",
       fileURLToPath(new URL("./performance-qualification.py", import.meta.url)),
     ],
     { encoding: "utf8", timeout: 30000, windowsHide: true },

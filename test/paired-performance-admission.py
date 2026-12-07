@@ -220,7 +220,8 @@ class QualificationAdmissionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Both frozen corpora"):
             PAIRS["verify_workload_preimages"](self.root, run, OBSERVER)
         with self.assertRaisesRegex(ValueError, "substituted immutable corpus"):
-            PAIRS["verify_corpus_identity"]("owlapi", {"files": [], "revision": "1" * 40}, OBSERVER)
+            PAIRS["verify_corpus_identity"]("owlapi", {"files": [], "revision": "1" * 40},
+                                             OBSERVER["ORACLES"]["corpora"]["owlapi"])
 
     def test_self_consistent_workload_still_requires_predeclared_inputs(self):
         basic = self.root / "fixture"

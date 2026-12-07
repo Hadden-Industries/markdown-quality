@@ -10,6 +10,7 @@ import {
   testFiles,
 } from "../scripts/verification-suites.js";
 import { nodeMatrixFixture } from "./node-matrix-fixture.js";
+import corpusOracles from "./fixtures/performance-oracles.json" with { type: "json" };
 const text = (path) =>
   readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const workflow = (name) => parse(text(`.github/workflows/${name}.yml`));
@@ -262,10 +263,10 @@ test("both platform corpus checkouts retain the frozen complete data sources", (
   );
   assert.deepEqual(
     corpora.map((s) => [s.with.repository, s.with.ref]),
-    [
-      ["Hadden-Industries/owlapi", "073beefb7805130bc0452472d1a9c801471fbaf1"],
-      ["Hadden-Industries/webvowl", "b0fe00404eedf12a59084871863500869474bd3a"],
-    ],
+    Object.entries(corpusOracles.corpora).map(([name, { revision }]) => [
+      `Hadden-Industries/${name}`,
+      revision,
+    ]),
   );
   for (const s of corpora) {
     assert.equal(

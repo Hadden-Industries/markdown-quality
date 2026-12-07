@@ -428,14 +428,17 @@ function lanes(
       requireInstalled: true,
       readRetainedPerformance: () => retainedPerformance,
     });
-    const corpusEvidence =
-      record.consumer.performance ?? record.consumer.corpusCorrectness;
-    if (lane.node === nodeSupport.reference && corpusEvidence)
-      assert.equal(
-        corpusEvidence.python,
-        record.host.python,
-        "Corpus interpreter differs from the recorded lane interpreter",
-      );
+    if (lane.node === nodeSupport.reference)
+      for (const evidence of [
+        record.consumer.performance,
+        record.consumer.corpusCorrectness,
+      ])
+        if (evidence)
+          assert.equal(
+            evidence.python,
+            record.host.python,
+            "Corpus interpreter differs from the recorded lane interpreter",
+          );
     verifyTransport(record.transport, ctx);
     assert.match(lockSha256, /^[a-f0-9]{64}$/u);
     verifyTransport(record.consumerTransport, ctx);

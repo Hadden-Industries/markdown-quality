@@ -12,6 +12,7 @@ from collections import Counter
 import ctypes
 import gzip
 import hashlib
+from itertools import zip_longest
 import json
 import os
 import runpy
@@ -23,11 +24,9 @@ import sys
 import time
 import traceback
 
-CORPORA = {
-    "owlapi": "073beefb7805130bc0452472d1a9c801471fbaf1",
-    "webvowl": "b0fe00404eedf12a59084871863500869474bd3a",
-}
 ORACLES = json.loads((Path(__file__).resolve().parent.parent / "test/fixtures/performance-oracles.json").read_text(encoding="utf-8"))
+CORPORA = {name: pinned["revision"] for name, pinned in ORACLES["corpora"].items()}
+CORPUS_INVENTORY_PATH = Path(__file__).with_name("performance_corpus.py")
 POLICIES = json.loads((Path(__file__).resolve().parent.parent / "test/fixtures/performance-policies.json").read_text(encoding="utf-8"))
 # The frozen incumbents were produced under authored-gfm@1. Like-for-like timing keeps
 # those severities as explicit overrides; intentional preset deltas are adjudicated
@@ -54,6 +53,11 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def ensure(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
 def load_incumbent_bytes(name):
     # These complete historical reports are correctness evidence, not current
     # performance evidence. Bind them to the already accepted full-result hash.
@@ -66,7 +70,8 @@ def load_incumbent_bytes(name):
     normalized = json.loads(json.dumps(incumbent))
     normalized["package"]["version"] = "<candidate>"
     canonical = json.dumps(normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    assert digest(canonical) == ORACLES["corpora"][name]["resultSha256WithoutVersion"], "Incumbent does not match the retained full oracle"
+    ensure(digest(canonical) == ORACLES["corpora"][name]["resultSha256WithoutVersion"],
+           f"{name} incumbent does not match the retained full oracle.")
     return original
 
 
@@ -76,7 +81,7 @@ def load_incumbent(name):
 
 
 def manifest(root, revision, git_source=None):
-    reader = runpy.run_path(str(Path(__file__).with_name("performance_corpus.py")))
+    reader = runpy.run_path(str(CORPUS_INVENTORY_PATH))
     if git_source is not None:
         return reader["snapshot_manifest"](root, revision, git_source)
     return reader["checkout_manifest"](root, revision)
@@ -408,8 +413,28 @@ def outcome(result):
     return "findings" if result["diagnostics"] else "clean"
 
 
+def mismatch_preview(item):
+    if item is None:
+        return "<missing>"
+    # Put the document and diagnostic identity before potentially long text.
+    if isinstance(item, dict):
+        item = {key: item[key] for key in ("path", "line", "column", "rule", "severity", "source", "message")
+                if key in item}
+    preview = json.dumps(item, ensure_ascii=True)
+    return preview if len(preview) <= 256 else preview[:253] + "..."
+
+
+def verify_corpus_sequence(name, label, expected, observed):
+    for index, (wanted, actual) in enumerate(zip_longest(expected, observed), start=1):
+        if wanted != actual:
+            raise ValueError(f"{name} {label} differ at item {index}. "
+                             f"Expected {mismatch_preview(wanted)}. Observed {mismatch_preview(actual)}.")
+
+
 def qualify(node, cli, corpus_parent, output, git_sources=None, *, correctness_only=False):
     git_sources = git_sources or {}
+    inventory = runpy.run_path(str(CORPUS_INVENTORY_PATH))
+    policy_path = inventory["CORPUS_POLICY"]
     incumbents = {name: load_incumbent(name) for name in CORPORA}
     output.mkdir(parents=True, exist_ok=False)
     version = json.loads((Path(cli).resolve().parent.parent / "package.json").read_text(encoding="utf-8"))["version"]
@@ -425,6 +450,8 @@ def qualify(node, cli, corpus_parent, output, git_sources=None, *, correctness_o
         corpus = corpus_parent / name
         source = git_sources.get(name)
         before = manifest(corpus, revision, source)
+        pinned = ORACLES["corpora"][name]
+        inventory["verify_corpus_identity"](name, before, pinned)
         # Historical producer execution is not a current candidate obligation.
         # Compare all findings and selected paths with its hash-bound report.
         incumbent = incumbents[name]
@@ -435,15 +462,15 @@ def qualify(node, cli, corpus_parent, output, git_sources=None, *, correctness_o
             target = staged / member
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(corpus / member, target)
-            if digest(target.read_bytes()) != item["sha256"]:
-                raise ValueError(f"Staged corpus bytes differ from Git: {name}/{member}")
-        controls = staged / ".markdown-quality-trusted-inputs"
-        controls.mkdir(exist_ok=False)
+        policy = staged / policy_path
+        policy.parent.mkdir(exist_ok=False)
         policy_bytes = (json.dumps(translate_policy(POLICIES[name]), indent=2) + "\n").encode("utf-8")
-        (controls / "policy.json").write_bytes(policy_bytes)
+        policy.write_bytes(policy_bytes)
+        inventory["verify_corpus_staging"](staged, before, policy_bytes)
         observations = []
         for index in range(1, count + 1):
-            command = [sys.executable, str(Path(__file__).resolve()), observer, node, cli, str(staged), str(output / f"{name}-{index}"), ".markdown-quality-trusted-inputs/policy.json"]
+            command = [sys.executable, str(Path(__file__).resolve()), observer, node, cli,
+                       str(staged), str(output / f"{name}-{index}"), policy_path]
             child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                      start_new_session=sys.platform == "linux")
             try:
@@ -459,34 +486,41 @@ def qualify(node, cli, corpus_parent, output, git_sources=None, *, correctness_o
                     child.kill()
             (output / f"{name}-{index}.driver.stdout.txt").write_bytes(stdout)
             (output / f"{name}-{index}.driver.stderr.txt").write_bytes(stderr)
-            assert child.returncode == 0, stderr.decode(errors="replace")
+            ensure(child.returncode == 0,
+                   f"{name} observer exited with status {child.returncode}. {stderr[-4096:].decode(errors='replace')}")
             observation = json.loads(stdout)
             # Reject a policy mismatch before any further observations.
-            assert observation["version"] == version
+            ensure(observation["version"] == version, f"{name} observed package version differs from the candidate.")
             result_bytes = (output / f"{name}-{index}.stdout.json").read_bytes()
-            assert observation["resultSha256"] == digest(result_bytes)
+            ensure(observation["resultSha256"] == digest(result_bytes), f"{name} observed result bytes differ from the receipt.")
             result = json.loads(result_bytes)
-            assert result["diagnostics"] == incumbent["diagnostics"], "Candidate findings differ from the independently reproduced incumbent oracle"
-            assert result["selection"]["files"] == incumbent["selection"]["files"], "Translated fixture changes the frozen corpus scope"
-            assert (result["exitCode"] == incumbent["exitCode"] and outcome(result) == incumbent["outcome"]), "Candidate exit code or outcome differs from the frozen oracle"
-            assert observation["selected"] == ORACLES["corpora"][name]["selected"]
-            assert len(observation["diagnostics"]) == ORACLES["corpora"][name]["diagnosticCount"]
-            assert dict(Counter(d["rule"] for d in observation["diagnostics"])) == ORACLES["corpora"][name]["diagnosticsByRule"]
+            verify_corpus_sequence(name, "diagnostics", incumbent["diagnostics"], result["diagnostics"])
+            verify_corpus_sequence(name, "selected paths", incumbent["selection"]["files"], result["selection"]["files"])
+            expected_exit = (incumbent["exitCode"], incumbent["outcome"])
+            actual_exit = (result["exitCode"], outcome(result))
+            ensure(actual_exit == expected_exit,
+                   f"{name} exit code or outcome differs. Expected {expected_exit!r}. Observed {actual_exit!r}.")
+            ensure(observation["selected"] == pinned["selected"], f"{name} selected path count differs from the pinned count.")
+            ensure(len(observation["diagnostics"]) == pinned["diagnosticCount"],
+                   f"{name} diagnostic count differs from the pinned count.")
+            ensure(dict(Counter(d["rule"] for d in observation["diagnostics"])) == pinned["diagnosticsByRule"],
+                   f"{name} diagnostic counts by rule differ from the pinned counts.")
             observations.append(observation)
-        assert manifest(corpus, revision, source) == before, "Checking changed corpus bytes"
+        inventory["verify_corpus_staging"](staged, before, policy_bytes)
+        ensure(manifest(corpus, revision, source) == before, f"{name} original corpus changed during qualification.")
         evidence = {"manifest": before, "observations": observations,
                     "policySource": ORACLES["policySource"],
                     "invocationLimits": ORACLES["invocationLimits"],
                     "retainedIncumbentFullResultOracleVerified": True,
-                    "incumbentResultSha256WithoutVersion": ORACLES["corpora"][name]["resultSha256WithoutVersion"],
+                    "incumbentResultSha256WithoutVersion": pinned["resultSha256WithoutVersion"],
                     "completeDiagnosticAndSelectedSourceParity": True,
                     "trustedFixturePolicySha256": digest(policy_bytes)}
         if not correctness_only:
-            assert len({item["resultSha256"] for item in observations}) == 1
+            ensure(len({item["resultSha256"] for item in observations}) == 1, f"{name} measured results differ between observations.")
             p95 = max(item["elapsedMs"] for item in observations)
             peak = max(item["peakTreeBytes"] for item in observations)
-            assert p95 <= 30000, "Candidate observed p95 exceeds 30000 ms"
-            assert peak <= 536870912, "Candidate peak memory exceeds 536870912 bytes"
+            ensure(p95 <= 30000, f"{name} candidate observed p95 exceeds 30000 ms.")
+            ensure(peak <= 536870912, f"{name} candidate peak memory exceeds 536870912 bytes.")
             evidence.update(observedP95Ms=p95, peakTreeBytes=peak)
         report["corpora"][name] = evidence
     (output / "qualification.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")

@@ -19,6 +19,7 @@ import {
   nodeSupport,
   resolveQualificationMatrix,
 } from "../scripts/node-matrix.js";
+import corpusOracles from "./fixtures/performance-oracles.json" with { type: "json" };
 
 const repository = "Hadden-Industries/markdown-quality";
 const core = "@hadden-industries/markdown-quality";
@@ -489,16 +490,22 @@ test(
   "reference lanes accept corpus correctness for minor and patch releases",
   { skip: !supportedHost || process.versions.node !== nodeSupport.reference },
   (t) => {
-    const corpus = {
-      completeDiagnosticAndSelectedSourceParity: true,
-      manifestSha256: sha256("frozen corpus files"),
-      incumbentResultSha256WithoutVersion: sha256("incumbent result"),
-      resultSha256: sha256("current result"),
-    };
+    const corpora = Object.fromEntries(
+      Object.entries(corpusOracles.corpora).map(([name, pinned]) => [
+        name,
+        {
+          completeDiagnosticAndSelectedSourceParity: true,
+          manifestSha256: pinned.manifestSha256,
+          incumbentResultSha256WithoutVersion:
+            pinned.resultSha256WithoutVersion,
+          resultSha256: sha256(`observed ${name} result`),
+        },
+      ]),
+    );
     const corpusCorrectness = {
       schemaVersion: 1,
       python: "3.15.2",
-      corpora: { owlapi: corpus, webvowl: corpus },
+      corpora,
     };
     for (const version of ["4.0.1", "4.1.0"]) {
       const { child, output } = fixture(t, version, {
@@ -515,15 +522,15 @@ test(
     for (const [evidence, reason] of [
       [undefined, /Reference lane needs corpus correctness evidence/u],
       [
-        { ...corpusCorrectness, corpora: { owlapi: corpus } },
+        { ...corpusCorrectness, corpora: { owlapi: corpora.owlapi } },
         /both OwlAPI and WebVOWL/u,
       ],
       [
         {
           ...corpusCorrectness,
           corpora: {
-            owlapi: corpus,
-            webvowl: { ...corpus, resultSha256: "invalid" },
+            ...corpora,
+            webvowl: { ...corpora.webvowl, resultSha256: "invalid" },
           },
         },
         /Invalid corpus resultSha256/u,
