@@ -5,17 +5,52 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import Ajv from "ajv";
 import { dirname, join } from "node:path";
+import { runInNewContext } from "node:vm";
 import {
   processLogicalDocument,
   runQuality,
   validateQualityResult,
-} from "../src/quality.js";
+} from "@hadden-industries/markdown-quality";
 import { admitCheckEvidence } from "../src/result-validation.js";
 import {
   createInitialQualityResult,
   resultSchemaVersion,
 } from "../src/result-construction.js";
+import { snapperEngineIdentity } from "../src/snapper-tool.js";
 import { consumer } from "./helpers.js";
+
+test("worker results validate directly when the host clone allocates in another realm", async (t) => {
+  const parseForeign = runInNewContext("JSON.parse");
+  const nativeClone = globalThis.structuredClone;
+  const clone = (value, options) =>
+    value === snapperEngineIdentity
+      ? parseForeign(JSON.stringify(value))
+      : nativeClone(value, options);
+  // Jest can supply a host clone whose output uses the host's built-ins.
+  t.mock.method(globalThis, "structuredClone", clone);
+  const foreignFeatures = clone(snapperEngineIdentity).build.cargoFeatures;
+  assert.ok(Array.isArray(foreignFeatures));
+  assert.notEqual(Object.getPrototypeOf(foreignFeatures), Array.prototype);
+
+  const root = consumer(t, { "a.md": "Alpha.\n" });
+  const options = { root, mode: "check", files: ["a.md"] };
+  const report = await runQuality(options);
+  assert.equal(report.exitCode, 0, JSON.stringify(report.errors));
+  assert.equal(report.operationStatus, "completed");
+  assert.equal(report.documentResults[0].analysisStatus, "completed");
+  assert.equal(
+    Object.getPrototypeOf(report.engine.build.cargoFeatures),
+    Array.prototype,
+    "The result owns features allocated in the producer realm",
+  );
+  assert.equal(validateQualityResult(report), report);
+
+  report.engine.build.cargoFeatures[0] = "changed";
+  const next = await runQuality(options);
+  assert.deepEqual(next.engine.build.cargoFeatures, ["wasm"]);
+  assert.deepEqual(snapperEngineIdentity.build.cargoFeatures, ["wasm"]);
+  assert.equal(validateQualityResult(next), next);
+});
 
 test("completed results require policy and resource evidence in the exported schema and SDK", async (t) => {
   const root = consumer(t);

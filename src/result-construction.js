@@ -18,6 +18,10 @@ export const operations = Object.freeze([
   "normalize",
 ]);
 
+// Parse per report so the engine is a fresh copy in this module's realm, even
+// when a test host supplies a structuredClone from another realm.
+const snapperEngineIdentityJson = JSON.stringify(snapperEngineIdentity);
+
 /** Runtime normalization identity; NFC verdicts and repairs depend on it. */
 export function runtimeIdentity() {
   return {
@@ -37,7 +41,7 @@ export function createInitialQualityResult(
     package: { name: metadata.name, version: metadata.version },
     preset: presetIdentity,
     tools: installedToolVersions(provisionalSnapperVersion),
-    engine: structuredClone(snapperEngineIdentity),
+    engine: JSON.parse(snapperEngineIdentityJson),
     runtime: runtimeIdentity(),
     operation: operations.includes(mode) ? mode : "unknown",
     dryRun: dryRun === true,
