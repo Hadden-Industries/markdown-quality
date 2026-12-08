@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import { readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -54,7 +55,9 @@ import {
 } from "../scripts/release-staging-recovery.js";
 import { verifyDistributionRecipientCoverage } from "../scripts/release-reuse-evidence.js";
 import { nodeSupport } from "../scripts/node-matrix.js";
+import { npmCliPath } from "../scripts/commands.js";
 import comparisons from "../scripts/retained-performance-comparisons.json" with { type: "json" };
+import { matchesArchivedCorpusReport } from "../scripts/performance-reuse.js";
 import retainedRestore from "../scripts/retained-restore-evidence.json" with { type: "json" };
 
 const hash = (value) => createHash("sha256").update(value).digest("hex");
@@ -108,16 +111,113 @@ function restoreWaiverReview({ changeReadback, changeRestore } = {}) {
   return record;
 }
 
-function verifyCoreReview(record) {
+function verifyCoreReview(record, candidate = release) {
   const bytes = Buffer.from(JSON.stringify(record));
   return verifyReleaseAcceptance(
     bytes,
     hash(bytes),
-    release,
+    candidate,
     manifestSha256,
     "review",
   );
 }
+
+test("owner review may omit performance admission for minor and patch releases", () => {
+  for (const version of ["4.0.1", "4.1.0", "4.0.0"]) {
+    const candidate = { ...release, version };
+    const record = coreReviewFixture(candidate, manifestSha256);
+    const { performanceAdmission } = record.readiness;
+    delete record.readiness.performanceAdmission;
+    delete record.readiness.performanceAdmissionSha256;
+    if (version === "4.0.0") {
+      assert.throws(
+        () => verifyCoreReview(record, candidate),
+        /Performance admission is required/u,
+      );
+      continue;
+    }
+    assert.equal(verifyCoreReview(record, candidate).version, version);
+    const invalidRestore = structuredClone(record);
+    invalidRestore.readiness.restore.platforms["win32-x64"].offlineLockReplay =
+      false;
+    assert.throws(() => verifyCoreReview(invalidRestore, candidate), {
+      code: "ERR_ASSERTION",
+      actual: false,
+      expected: true,
+    });
+    record.readiness.performanceAdmission = performanceAdmission;
+    assert.throws(
+      () => verifyCoreReview(record, candidate),
+      /supplied together/u,
+    );
+    record.readiness.performanceAdmissionSha256 = hash(performanceAdmission);
+    assert.equal(verifyCoreReview(record, candidate).version, version);
+    record.readiness.performanceAdmissionSha256 = hash("wrong evidence");
+    assert.throws(() => verifyCoreReview(record, candidate));
+  }
+});
+
+test("corpus policy distinguishes a skipped comparison lookup from a miss", (t) => {
+  const metadata = JSON.stringify({ name: corePackage, version: "4.0.0" });
+  const root = consumer(t, { "package/package.json": metadata });
+  const output = join(root, "workflow-output");
+  const command = fileURLToPath(
+    new URL("../scripts/performance-reuse.js", import.meta.url),
+  );
+  const qualification = (version, archive) => {
+    writeFileSync(
+      join(root, "release-manifest.json"),
+      JSON.stringify({
+        schemaVersion: 2,
+        version,
+        archives: [{ ...archive, package: corePackage, name: "core", version }],
+      }),
+    );
+    writeFileSync(output, "");
+    const result = spawnSync(process.execPath, [command, root], {
+      encoding: "utf8",
+      env: { ...process.env, GITHUB_OUTPUT: output },
+      windowsHide: true,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    return {
+      result: JSON.parse(result.stdout),
+      output: readFileSync(output, "utf8"),
+    };
+  };
+  for (const version of ["4.0.1", "4.1.0"]) {
+    assert.deepEqual(qualification(version, core), {
+      result: { required: false, comparisonLookup: "skipped" },
+      output: "corpus-mode=correctness\n",
+    });
+  }
+  const filename = "hadden-industries-markdown-quality-4.0.0.tgz";
+  const file = join(root, filename);
+  const tar = createRequire(npmCliPath())("tar");
+  tar.c({ cwd: root, file, gzip: true, sync: true }, ["package/package.json"]);
+  assert.deepEqual(
+    qualification("4.0.0", {
+      filename,
+      ...archiveDigests(readFileSync(file)),
+      files: [
+        {
+          path: "package.json",
+          size: Buffer.byteLength(metadata),
+          sha256: hash(metadata),
+        },
+      ],
+    }),
+    {
+      result: {
+        required: true,
+        comparisonLookup: "checked",
+        retainedComparison: null,
+      },
+      output: "corpus-mode=performance\n",
+    },
+  );
+});
 
 test("the owner can waive a new restore rehearsal for the pinned rollback target", () => {
   const admit = (changes) => verifyCoreReview(restoreWaiverReview(changes));
@@ -321,6 +421,61 @@ test("an owner can reuse the retained comparison across versions with the same i
   );
   assert.throws(() =>
     verify({ changeWaiver: (waiver) => (waiver.passed = true) }),
+  );
+});
+
+test("archived corpus measurements require the pinned release, proof and lane report", () => {
+  const { qualifiedManifestSha256, ci } = comparisons[0].corpusReuse[0];
+  const [runner, reportSha256] = Object.entries(ci.reports)[0];
+  const { run, attempt, proofSha256 } = ci;
+  const release = {
+    version: "4.0.0",
+    promotion: { run, attempt, proofSha256 },
+  };
+  assert.equal(
+    matchesArchivedCorpusReport(
+      release,
+      qualifiedManifestSha256,
+      runner,
+      reportSha256,
+    ),
+    true,
+  );
+  assert.equal(
+    matchesArchivedCorpusReport(
+      { version: release.version },
+      qualifiedManifestSha256,
+      runner,
+      reportSha256,
+    ),
+    false,
+  );
+  assert.equal(
+    matchesArchivedCorpusReport(
+      { ...release, promotion: { run, attempt: attempt + 1, proofSha256 } },
+      qualifiedManifestSha256,
+      runner,
+      reportSha256,
+    ),
+    false,
+  );
+  assert.equal(
+    matchesArchivedCorpusReport(
+      release,
+      hash("another archive"),
+      runner,
+      reportSha256,
+    ),
+    false,
+  );
+  assert.equal(
+    matchesArchivedCorpusReport(
+      release,
+      qualifiedManifestSha256,
+      runner,
+      hash("another lane report"),
+    ),
+    false,
   );
 });
 

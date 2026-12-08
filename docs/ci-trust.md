@@ -53,9 +53,9 @@ Changed inputs, absent or expired evidence, an unsupported merge shape or an exp
 Reuse never consumes another promotion record as its original proof.
 It has no publication authority.
 
-See [the artifact promotion contract](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/plans/2026-11-16-release-artifact-promotion.md) for the manifest and invalidation rules.
+See [the artifact promotion contract](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/plans/2026-11-16-release-artifact-promotion.md) for the manifest and invalidation rules.
 
-The earlier [CI convergence plan](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/plans/2026-10-29-github-actions-convergence-implementation-plan.md) records the deliberate qualification request boundary.
+The earlier [CI convergence plan](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/plans/2026-10-29-github-actions-convergence-implementation-plan.md) records the deliberate qualification request boundary.
 The artifact promotion contract above replaces its mandatory fresh release execution when reusable evidence is admitted.
 Verify hosted acceptance for the exact candidate and inspect the live governance settings before release.
 
@@ -66,7 +66,7 @@ Anonymous installation of the exact archive is a required registry qualification
 Ordinary fork pull requests need no registry credential or paid npm subscription.
 
 The direct CLI and public APIs are canonical integrations.
-Version 4.0.0 retains the public SHA-pinned reusable workflow introduced in 2.0 and described in the [centralized contracts guide](centralized-contracts.md).
+Version 4.0.1 retains the public SHA-pinned reusable workflow introduced in 2.0 and described in the [centralized contracts guide](centralized-contracts.md).
 Adoption uses the latest qualified producer commit and locked archive/workflow tuple regardless of npm release status.
 The evidence below records earlier pilot and publication checks for their original versions.
 
@@ -114,7 +114,7 @@ The driver installs the committed manifest and approved lock into a private dire
 It compares the installed checker's files with the approved core archive before importing its entry point.
 
 Required reviewers and disabled administrator bypass are checked live, together with this workflow run's approval history; a named but unprotected environment does not authorize execution.
-The [Actions analysis model](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/.github/codeql/README.md) recognizes this exact admission sequence for manual workflows while preserving the native rule inventory and unchanged zero-result release gates.
+The [Actions analysis model](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/.github/codeql/README.md) recognizes this exact admission sequence for manual workflows while preserving the native rule inventory and unchanged zero-result release gates.
 
 The request summary identifies the reviewed trusted commit/profile and paired producer, plus the candidate commit; changing those inputs creates a new workflow run requiring approval.
 GitHub required checks select a name/context and App identity, not a workflow revision or event.

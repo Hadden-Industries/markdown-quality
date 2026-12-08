@@ -129,7 +129,8 @@ That source wrapper also declares a postinstall script; source existence is not 
   Exit success or unchanged text does not establish absence of findings.
 - [mdast parser](https://github.com/syntax-tree/mdast-util-from-markdown), [GFM AST extension](https://github.com/syntax-tree/mdast-util-gfm), and [GFM tokenizer extension](https://github.com/micromark/micromark-extension-gfm): parse links, images, and reference definitions using maintained syntax.
   Filesystem target resolution, containment, and impact accounting are the residual contract, rather than another Markdown grammar.
-- [Ajv](https://ajv.js.org/guide/getting-started.html): validate shipped package configuration/result schemas. Resolve only shipped schema references and reject unknown fields/versions without silent coercion.
+- [Ajv](https://ajv.js.org/guide/getting-started.html): validate shipped package configuration/result schemas.
+  Resolve only shipped schema references and reject unknown fields/versions without silent coercion.
   Native ESLint validation still owns upstream rule-option contracts.
 - [npm installation](https://docs.npmjs.com/cli/v12/commands/npm-ci/) and [lockfile semantics](https://docs.npmjs.com/cli/v12/configuring-npm/package-lock-json/): consumers own the installed graph.
   A dependency's source lockfile is not automatically the consumer's lock.

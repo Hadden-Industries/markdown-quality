@@ -2,11 +2,11 @@
 
 # Deliberate release operations
 
-This runbook covers the 4.0.0 core-only release.
+This runbook covers the 4.0.1 core-only release.
 The versioned contract and signed source manifest determine its archive membership.
 The [3.0.4 runbook](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/release-operations.md) records the historical three-member routes.
 Qualification and release decisions bind that exact version and source tuple.
-For changes since 3.0.4, [read the 4.0.0 release notes](support-and-release.md#version-400).
+For changes since 4.0.0, [read the 4.0.1 release notes](support-and-release.md#version-401).
 
 Use the current workflow sequence below for new releases.
 A v4 provider stage requires a deployed core-only controller, a qualified archive, accepted Windows and hardware-backed Ubuntu 26.04 results, and the release owner's approvals.
@@ -26,7 +26,7 @@ The [previous guide at its integration baseline](https://github.com/Hadden-Indus
    Rehearse restoring the original `3.0.4` archives on both platforms or record an [owner-approved reuse of the retained rehearsal](companion-retirement-rehearsal.md#reuse-retained-restore-evidence).
 2. With the protected controller deployed, submit the schema-3 owner review to `publish.yml` on `main` with the exact `candidate-run`, `manifest-sha256`, `review-json` and `review-sha256`.
    The signed release tag, completed qualification, unused core version and owner stage inventory must agree before one core request can be issued.
-   Stage 4.0.0 on `latest`.
+   Stage 4.0.1 on `latest`.
    Newly initiated releases default to `latest` when the review omits `channel`.
    An owner who wants a separate evaluation explicitly selects `pilot` before staging.
 3. [Inspect the private stage](#inspect-a-staged-tarball-before-approval), verify its exact bytes and capture the guarded `latest` preimage.
@@ -41,7 +41,7 @@ The [previous guide at its integration baseline](https://github.com/Hadden-Indus
    Archive the original evidence with `github-release.yml`.
    The protected GitHub writer verifies the signed tag, public npm archive and default, then archives and classifies a stable `latest` release.
    An explicitly staged `pilot` uses a separate approved `promote` operation if it later becomes stable.
-5. To restore `3.0.4`, use a fresh owner `restore` decision for the pinned original three-member release.
+5. To roll back the original 4.0.0 cutover to `3.0.4`, use a fresh owner `restore` decision for the pinned original three-member release.
    Capture the current defaults and GitHub release classification, including companions already at `3.0.4` as approved no-ops.
    Give the restore operation scope over all three archived members and use read-only verification of the original writer results before closing it.
 
@@ -76,7 +76,8 @@ Dispatch `release-qualification.yml` on `main` with the exact committed version.
 The workflow requires a three-part numeric version with a positive major and accepts no prerelease suffix.
 The workflow first looks for complete successful CI qualification of the same ordinary merged PR.
 It authenticates the original run and producing attempts, complete tree and ordered parents, current runtime matrix and retained artifact digests.
-Eligible qualification supplies the original core archive, source/product/architecture/JSON checks and WASM verification, both installed layouts and the required performance evidence.
+Eligible qualification supplies the original core archive, source/product/architecture/JSON checks and WASM verification,
+both installed layouts and the corpus evidence for the release type.
 CI also retains recipient locks, candidate reports and distribution inventories for that tuple.
 The release gate refreshes current vulnerability observations and audits the retained locks without reinstalling dependencies.
 Original Actions/JavaScript/Python CodeQL analyses retain their build commit, PR ref, workflow and execution identities.
@@ -127,7 +128,7 @@ An absent label is an approved preimage, not an inference from a failed read.
 Its `decisions` records semver, security, WASM rights and retention under `semver`, `security`, `wasmRights` and `retention`.
 Each accepted decision names its reviewer, rationale and HTTPS evidence digest.
 Security and WASM rights require independent review.
-The review binds the canonical performance admission bytes and SHA-256 under `readiness.performanceAdmission` and `readiness.performanceAdmissionSha256`.
+When the review includes performance admission, bind its canonical bytes and SHA-256 under `readiness.performanceAdmission` and `readiness.performanceAdmissionSha256`.
 Record the two-platform restore evidence or the retained-rehearsal waiver under `readiness.restore`.
 The historical schema-1 and schema-2 decisions retain their original scope and `nativeRights` review.
 
@@ -139,12 +140,21 @@ Dispatch those exact checked bytes; do not add a preflight record afterward with
 Acceptance binds that review, source/controller/candidate/channel/guards and completed publicQualificationRun/Attempt.
 Its trials may record OwlAPI, WebVOWL or restoration as accepted with the exact tuple/evidence, or skipped with a reason.
 Downstream adoption and timed rehearsal are optional.
-Fresh performance qualification retains both pinned corpora.
+Fresh corpus qualification uses the pinned OwlAPI and WebVOWL corpora.
 The retained 3.0.1 waiver and earlier schema-1 acceptances remain historical records.
 
 ### Reuse performance evidence
 
-The producer checks the exact shipped implementation and public package entry points against retained benchmark records.
+Major releases of the Wasm core require performance admission.
+Minor and patch releases can proceed through qualification and publication with both performance admission fields omitted.
+For these releases, each hosted reference lane runs one untimed check per pinned corpus against its retained full report.
+The original candidate report records parity of the full diagnostic list, selected paths, exit code and outcome.
+For 4.0.1, the comparison also checks the exact ordered diagnostic additions reviewed for the bundled formatter and retains every original finding in order.
+Run benchmarks separately when performance measurements would help the release decision.
+[Paired benchmark procedure](performance-paired-qualification.md)
+Any performance admission included in the review must meet the same evidence checks.
+
+When performance is required, the producer checks the exact shipped implementation and public package entry points against retained benchmark records.
 When they match, the qualification workflow omits fresh timing runs on the OwlAPI and WebVOWL corpora.
 The owner review must explicitly accept reuse for the current archive, including any dependency changes.
 The retained record identifies the original archive, consumer lock and measured platform.
@@ -160,7 +170,7 @@ node scripts/performance-reuse.js /approved/evidence/release \
 Bind those exact bytes and their SHA-256 in `readiness.performanceAdmission` and `readiness.performanceAdmissionSha256`.
 The waiver records the earlier comparison without giving it a measured pass for the new archive.
 
-Changed implementations require fresh paired qualification unless the registry pins an exception for the exact qualified manifest.
+When performance admission is required, changed implementations require fresh paired qualification unless the registry pins an exception for the exact qualified manifest.
 An exception uses the retained comparison alongside the passing Windows and Ubuntu corpus reports from the original CI attempt.
 In the owner rationale, accept the risk that the implementation changes may affect performance.
 Generate the waiver from the frozen qualification bundle containing the original CI proof and both reports.
@@ -238,7 +248,7 @@ Use the original release bytes throughout this sequence.
 
 ### Inspect a staged tarball before approval
 
-Use this procedure for the single `core` stage of 4.0.0 on either recorded channel.
+Use this procedure for the single `core` stage of 4.0.1 on either recorded channel.
 
 1. Obtain `release-manifest.json` from the original successful `release-qualification.yml` run and attempt named in the authenticated owner review.
    Take the approved `manifestSha256` and version from that review and the effective channel from the authenticated publication origin map.
@@ -252,7 +262,7 @@ Use this procedure for the single `core` stage of 4.0.0 on either recorded chann
 
 3. In the owner's authenticated npm session, inspect that exact private stage on the official registry.
    Use `$stageId` from the journal and `$channel` from the authenticated origin map.
-   The example is the 4.0.0 core.
+   The example is the 4.0.1 core.
 
    ```powershell
    $stageId = "ORIGINAL_JOURNAL_STAGE_ID"

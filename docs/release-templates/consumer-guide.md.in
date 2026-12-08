@@ -433,7 +433,8 @@ const result = await runQuality({ root: ".", mode: "check" });
   Omission and `true` have the same behaviour for ordinary checks.
   The setting does not come from the project file, execution profile or logical request envelope.
 - `readExecutionProfile({ root, profile, invocation, purpose })` resolves a profile's resource policy without analysis.
-- `validateQualityResult(report, expected)` validates a result against schema 6 and returns the original report.
+- `validateQualityResult(report, expected)` validates an ordinary schema-6 JSON report across JavaScript realms and returns the original report.
+  In Jest's Node environment, pass the result from `runQuality` directly.
 - `compareCheckReports({ incumbent, candidate, incumbentSchema, candidateSchema, incumbentInputs, candidateInputs })` compares complete read-only check reports and refuses repair or preview receipts.
 - `stageCandidateData` and `qualifyGitMarkdown` support trusted qualification; see the [centralized contracts guide](centralized-contracts.md) and [CI trust guide](ci-trust.md).
 

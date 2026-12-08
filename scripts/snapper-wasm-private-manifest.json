@@ -101,12 +101,12 @@
     },
     "auditableSectionSha256": "093fc8075de1753c114f6c3514e52ad85735609b0ec380e0a44e12de336378f5",
     "glue": {
-      "bytes": 14458,
-      "sha256": "48384231a723e8a5af88e92c5e4ee8bae7bef84264a453aa544d96174a9d209f"
+      "sha256": "48384231a723e8a5af88e92c5e4ee8bae7bef84264a453aa544d96174a9d209f",
+      "bytes": 14458
     },
     "wasm": {
-      "bytes": 1736483,
-      "sha256": "336241cb53be79a6ba4b7ee5a7b496ecb07fac63e6178ab809191bb5c7e27717"
+      "sha256": "9281d86b8661bb409e8da429c674933ce2a4aba98733e51112f49c7f5728a6fc",
+      "bytes": 1738065
     },
     "version": "0.11.9",
     "build": {
@@ -123,14 +123,14 @@
     },
     "notices": {
       "LICENSE.snapper": {
-        "bytes": 1070,
-        "sha256": "fa4d98afdb9f06e6b57032bdb35010a97eb25044b54b7c7d5e01bd7c92c6507c"
+        "sha256": "fa4d98afdb9f06e6b57032bdb35010a97eb25044b54b7c7d5e01bd7c92c6507c",
+        "bytes": 1070
       },
       "THIRD_PARTY_RUST_NOTICES.txt": {
-        "bytes": 58302,
-        "sha256": "d81ac8412ab8aff1c8de508286fa5eafc545e4eba7fb1ea55d7f4afdf73da303"
+        "sha256": "d81ac8412ab8aff1c8de508286fa5eafc545e4eba7fb1ea55d7f4afdf73da303",
+        "bytes": 58302
       }
     },
-    "patchSha256": "ba5bc1dc880eb6ac709605baea2750ed96956de250057596d240060dce7137d8"
+    "patchSha256": "e3b1dd34147bddd2cc7abae04fb0b0452931c458db396af672673696fafaa4db"
   }
 }

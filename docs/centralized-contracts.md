@@ -18,7 +18,7 @@ Diagnostic byte/count and final output quotas still apply to complete expanded e
 | `maxLinkDiagnosticCodePoints` |     200 | Keep complete link and fragment excerpts.  |
 | `maxPathDiagnosticCodePoints` |     300 | Keep complete case-mismatch path excerpts. |
 
-Version 4.0.0 retains the producer centralization boundaries, explicit CLI effects and candidate identities introduced in 3.0.0.
+Version 4.0.1 retains the producer centralization boundaries, explicit CLI effects and candidate identities introduced in 3.0.0.
 Published 1.x archives retain their original contracts.
 The latest producer commit can be adopted after its exact transported tuple is qualified; npm publication and a new release are not prerequisites.
 
@@ -102,7 +102,10 @@ Each document worker uses its own instance of the verified Snapper WebAssembly m
 Formatter deadlines cover a complete group and terminate its executing worker on expiry.
 Qualification uses an observer-owned process group so all descendants remain observable.
 
-`validateQualityResult` validates the installed schema and semantic consistency: package/request/exit identity, diagnostic scope, unique per-document accounting, status/write agreement, selection decisions and no writes for read-only or logical operations.
+`validateQualityResult` checks the installed schema, package, request and exit identities.
+It checks diagnostic scope, per-document accounting, selection decisions and path order.
+Reported status must agree with recorded writes, and read-only and logical operations must report no writes.
+It accepts ordinary JSON report records and arrays from another JavaScript realm and returns the supplied report object.
 `operationStatus` is `completed`, `previewed`, `refused` or `failed`; `qualityStatus` is `clean`, `findings`, `incomplete` or `not-checked`.
 `qualityBasis` names whether findings describe the `input`, a previewed `candidate` or `applied` content.
 

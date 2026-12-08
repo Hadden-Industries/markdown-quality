@@ -206,13 +206,27 @@ function labelSource(text, node) {
   return null;
 }
 
+function structureValue(item) {
+  if (Array.isArray(item)) return Array.from(item, structureValue);
+  if (item && typeof item === "object") return proseStructure(item, false);
+  return item;
+}
+
 /** Positions-free structure; optionally with eligible prose replaced by its NFC form. */
-export function proseStructure(node, normalize) {
+export function proseStructure(node, normalize, destinations = null) {
   const value = {};
+  const substitutedUrl =
+    destinations?.size && ["link", "definition"].includes(node.type)
+      ? destinations.get(node.position?.start.offset)
+      : undefined;
   for (const [key, item] of Object.entries(node)) {
     if (key === "position") continue;
     if (key === "children")
-      value.children = item.map((child) => proseStructure(child, normalize));
+      value.children = Array.from(item, (child) =>
+        proseStructure(child, normalize, destinations),
+      );
+    else if (key === "url" && substitutedUrl !== undefined)
+      value.url = substitutedUrl;
     else if (normalize && key === "value" && node.type === "text")
       value.value = item.normalize("NFC");
     else if (
@@ -222,10 +236,10 @@ export function proseStructure(node, normalize) {
       typeof item === "string"
     )
       value.alt = item.normalize("NFC");
-    else if (item && typeof item === "object" && !Array.isArray(item))
-      value[key] = proseStructure(item, false);
-    else value[key] = item;
+    else value[key] = structureValue(item);
   }
+  if (substitutedUrl !== undefined && !Object.hasOwn(value, "url"))
+    value.url = substitutedUrl;
   return value;
 }
 
@@ -380,18 +394,8 @@ export function verifyNormalization(
   destinations = new Map(),
 ) {
   const candidate = parse(output, syntax);
-  const expected = structuredClone(tree);
-  if (destinations.size) {
-    const substitute = (node) => {
-      const url = destinations.get(node.position?.start.offset);
-      if (url !== undefined && ["link", "definition"].includes(node.type))
-        node.url = url;
-      for (const child of node.children ?? []) substitute(child);
-    };
-    substitute(expected);
-  }
   return isDeepStrictEqual(
-    proseStructure(expected, true),
+    proseStructure(tree, true, destinations),
     proseStructure(candidate, false),
   )
     ? candidate

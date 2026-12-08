@@ -8,10 +8,10 @@
   "maxMemoryBytes": 268435456,
   "canonicalWorkDirectory": "C:\\ProgramData\\markdown-quality-wasm-build",
   "reproducibleOutputs": {
-    "wasmSha256": "336241cb53be79a6ba4b7ee5a7b496ecb07fac63e6178ab809191bb5c7e27717",
+    "wasmSha256": "9281d86b8661bb409e8da429c674933ce2a4aba98733e51112f49c7f5728a6fc",
     "glueSha256": "48384231a723e8a5af88e92c5e4ee8bae7bef84264a453aa544d96174a9d209f"
   },
-  "patchSha256": "ba5bc1dc880eb6ac709605baea2750ed96956de250057596d240060dce7137d8",
+  "patchSha256": "e3b1dd34147bddd2cc7abae04fb0b0452931c458db396af672673696fafaa4db",
   "sourceArchive": {
     "url": "https://codeload.github.com/TurtleTech-ehf/snapper/tar.gz/407c2beb04607f6ccb421e6f6418dcc00e4c1e94",
     "file": "snapper-source.tar.gz",

@@ -2,10 +2,35 @@
 
 # Support and release
 
-This guide covers version 4.0.0.
-For an upgrade, start with [the release changes](#version-400) and [migration guidance](migration-guide.md#from-304-to-400).
+This guide covers version 4.0.1.
+For an upgrade, start with [the release changes](#version-401) and [migration guidance](migration-guide.md#from-400-to-401).
 For an installation decision, see [supported runtimes and platforms](#supported-runtimes-and-platforms).
-To prepare or promote a package, follow the [release runbook](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/release-operations.md).
+To prepare or promote a package, follow the [release runbook](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/release-operations.md).
+
+## Version 4.0.1
+
+### Cross-realm validation and normalization
+
+`validateQualityResult` accepts the result returned by `runQuality` directly in Jest's Node environment.
+It also accepts ordinary schema-6 JSON reports containing records or arrays created in another JavaScript realm and returns the supplied report object.
+
+The validator checks the exact installed engine identity, request, ordered paths and recorded writes.
+Engine records and report arrays must be ordinary JSON-compatible data.
+The exported result and execution schemas retain their existing formats.
+
+`normalize` verifies that the repaired document preserves its structure even when the host supplies `structuredClone` from another realm.
+This also applies to the verification of supported link and definition destination updates.
+
+### Wrapped paragraph formatting
+
+`format` repairs wrapped Markdown paragraphs where text such as `orange/white` precedes a relative link in the next sentence.
+It restores one sentence per line for both short and long link destinations and preserves the link target and inline code.
+`check` accepts the repaired paragraph.
+
+### Upgrade from 4.0.0
+
+Update the package pin and lockfile, then run the project's Markdown checks.
+[Migration guide](migration-guide.md#from-400-to-401)
 
 ## Version 4.0.0
 
@@ -42,7 +67,7 @@ The table reports median SDK call times after startup.
 
 A one-file CLI check in a fresh process took about 3% less time.
 The CLI and SDK checks of a 257 KB test document took about 4% longer.
-[Benchmark setup and Windows results](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/performance-paired-qualification.md#build-470b2cf)
+[4.0.0 benchmark setup and Windows results](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/performance-paired-qualification.md#build-470b2cf)
 
 ### Dependencies and file selection
 
@@ -56,12 +81,12 @@ The CLI and SDK checks of a 257 KB test document took about 4% longer.
   The CLI and SDK load KaTeX through a dependency and leave its renderer unused.
   [Read the advisory and reachability evidence](katex-advisory.md)
 
-### Upgrade
+### Upgrade from 3.0.4
 
 Update the exact package pin and lockfile, then run the project's Markdown checks.
 Use configuration schema 4 and review the changed analyzer controls in the migration guide.
 If file-selection patterns use bracket negation or complex repeated extglobs, review which files the check selects.
-[Upgrade from 3.0.4](migration-guide.md#from-304-to-400)
+[4.0.0 migration guide](migration-guide.md#from-304-to-400)
 
 ### Release operations
 
@@ -74,7 +99,7 @@ If file-selection patterns use bracket negation or complex repeated extglobs, re
   The input preflight checks the complete JSON request before dispatch.
   Recovery and signed history bind original attempts, package bytes and evidence digests.
 
-[Follow the release runbook](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/release-operations.md)
+[Follow the release runbook](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/release-operations.md)
 
 ## Version 3.0.4
 
@@ -95,16 +120,16 @@ See [the 3.0.2 migration notes](migration-guide.md#from-301-to-302) for that bas
 
 ## Supported runtimes and platforms
 
-Development source targets the consumer floor in the [canonical Node policy](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/assets/node-support.json).
+Development source targets the consumer floor in the [canonical Node policy](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/assets/node-support.json).
 Other engine-compatible major releases receive best-effort support without a mandatory qualification claim.
-The [runtime compatibility record](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/node-runtime-compatibility.md) explains the lower bounds and distinguishes compatibility from security patch recommendations.
+The [runtime compatibility record](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/node-runtime-compatibility.md) explains the lower bounds and distinguishes compatibility from security patch recommendations.
 The qualification matrix covers the Node policy's declared LTS families and supported platforms.
 
-The coordinator constructs the 4.0.0 matrix from the minimum, compatibility pins and producer reference recorded in the release's Node policy.
+The coordinator constructs the 4.0.1 matrix from the minimum, compatibility pins and producer reference recorded in the release's Node policy.
 It checks the policy against the locked production dependency engines and requires one compatibility pin for each supported major outside the reference family.
 
 Routine CI, release construction and qualification use the same exact producer Node/npm selection.
-Contributor npm eligibility and packed-package consumer npm remain separate; see [the runtime guide](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/node-runtime-compatibility.md#contributor-and-consumer-npm) for their purpose and the limits of local verification.
+Contributor npm eligibility and packed-package consumer npm remain separate; see [the runtime guide](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/node-runtime-compatibility.md#contributor-and-consumer-npm) for their purpose and the limits of local verification.
 
 All lanes run product source checks and real CLI and WASM consumer probes in root and isolated layouts, with exact formatting bytes, fenced literal preservation, convergence, local-link failure and operational-error contracts.
 Fresh installation and offline lockfile replay enforce package engines.
@@ -121,7 +146,7 @@ Only observed passing platform evidence can establish support.
 Use the latest security-patched release in a supported family for ordinary operation; the compatibility minimum is not a security recommendation.
 
 Published 1.0.3 retains its immutable `>=24.21.0 <25` engine declaration and Node 24.21.0 qualification.
-Version 4.0.0 requires Node `>=22.13.0`.
+Version 4.0.1 requires Node `>=22.13.0`.
 Its qualification matrix covers Node 22, 24 and 26 on Windows and Linux x64.
 macOS, ARM, and musl are unqualified.
 
@@ -189,9 +214,10 @@ The original upstream license and per-asset repack identity are retained.
 
 ## Release approval and promotion
 
-The current supported path is the [deliberate release operation](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/release-operations.md).
+The current supported path is the [deliberate release operation](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/release-operations.md).
 Ordinary direct-main development remains available after local tests.
 A manual release qualification reuses eligible CI evidence or runs the full source, product and runtime checks and any required performance measurements.
+Performance measurements are optional for minor and patch releases of the Wasm core.
 Release security verifies the exact-source CodeQL result and installed recipient audits.
 Distribution qualification verifies the shipped package inventories.
 Ordinary CI success alone cannot authorize staging.
@@ -216,7 +242,8 @@ Restore only migration-owned changes.
 Verify byte identities and required checks, then record elapsed restoration time.
 
 Downgrading a package cannot restore formatted document bytes.
-Current release decisions may elect a consumer rehearsal; its absence does not waive package, matrix, corpus, provenance, security or rights gates.
+Current release decisions may elect a consumer rehearsal.
+Package, matrix, provenance, security, rights and any applicable corpus gates still apply.
 
 Security reports use GitHub's private vulnerability reporting route when enabled; otherwise contact the repository owner through the project's existing private channel.
 No unattended observation service is assumed.
@@ -278,4 +305,4 @@ These are measured project acceptance criteria, not durations prescribed by an e
 
 The owner adopted the larger execution budgets after a successful instrumented Windows run left about thirty seconds of headroom under the former ten-minute suite ceiling.
 This decision provides execution headroom; it does not establish that the intermittent installation slowdown is fixed.
-See the [qualification repair evidence](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/research/2026-10-17-release-qualification-repair.md) for observed failures, limits, diagnosis and validation boundaries.
+See the [qualification repair evidence](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/research/2026-10-17-release-qualification-repair.md) for observed failures, limits, diagnosis and validation boundaries.

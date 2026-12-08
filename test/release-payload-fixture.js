@@ -35,9 +35,10 @@ import {
 } from "../scripts/release-qualification.js";
 import { ubuntuRunner, windowsRunner } from "../scripts/runner-policy.js";
 import { bindStagingReconciliation } from "../scripts/release-staging-evidence.js";
-import { consumer } from "./helpers.js";
+import { consumer, measuredCorpusOriginal } from "./helpers.js";
 import { fixtureJobLabels } from "./node-matrix-fixture.js";
 import { repositoryPython } from "../scripts/python-target.js";
+import corpusOracles from "./fixtures/performance-oracles.json" with { type: "json" };
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const json = (value) => Buffer.from(JSON.stringify(value, null, 2) + "\n");
@@ -692,20 +693,40 @@ export function offlineCorePayload(
                 schemaVersion: 1,
                 python: pythonVersion,
                 corpora: Object.fromEntries(
-                  ["owlapi", "webvowl"].map((name) => [
-                    name,
-                    {
-                      observations: Array.from({ length: 6 }, () => ({
-                        activeDescendants: 0,
-                      })),
-                      completeDiagnosticAndSelectedSourceParity: true,
-                      observedP95Ms: 1000,
-                      peakTreeBytes: 1200,
-                    },
-                  ]),
+                  Object.entries(corpusOracles.corpora).map(
+                    ([name, pinned]) => [
+                      name,
+                      {
+                        observations: Array.from({ length: 6 }, () => ({
+                          elapsedMs: 1000,
+                          peakTreeBytes: 1200,
+                          activeDescendants: 0,
+                          resultSha256: hash(`measured ${name} result`),
+                        })),
+                        completeDiagnosticAndSelectedSourceParity: true,
+                        manifestSha256: pinned.manifestSha256,
+                        incumbentResultSha256WithoutVersion:
+                          pinned.resultSha256WithoutVersion,
+                        observedP95Ms: 1000,
+                        peakTreeBytes: 1200,
+                      },
+                    ],
+                  ),
                 ),
               }
             : undefined;
+        if (performance) {
+          const original = `performance-${os}-qualification.json`;
+          const reportSha256 = put(
+            original,
+            measuredCorpusOriginal(performance, {
+              platform,
+              node: header.node,
+              version,
+            }),
+          );
+          performance.reportSha256 = evidence[original] = reportSha256;
+        }
         const name = `${kind}-${os}-${node}.json`;
         reports[name] = {
           platform,

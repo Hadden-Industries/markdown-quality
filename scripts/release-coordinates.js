@@ -48,6 +48,13 @@ export function releaseContract(version) {
   return coreContract;
 }
 
+/** Require performance evidence for a major core release and historical native qualification. */
+export function requiresReleasePerformance(version) {
+  const { kind } = releaseContract(version);
+  const { minor, patch } = releaseSemver.parse(version);
+  return kind === "native" || (minor === 0 && patch === 0);
+}
+
 /** The current core cache lives apart from original native material. */
 export function releaseQualificationDirectory(version) {
   return releaseContract(version).kind === "core-only"

@@ -41,7 +41,10 @@ import {
   verifyReviewedCandidate,
 } from "./release-acceptance.js";
 import { retainedRestoreWaiverKind } from "./restore-reuse.js";
-import { retainedArchivePerformance } from "./performance-reuse.js";
+import {
+  matchesArchivedCorpusReport,
+  retainedArchivePerformance,
+} from "./performance-reuse.js";
 import { verifyStagedTarballCheck } from "./verify-staged-tarball.js";
 import {
   bindStagingReconciliation,
@@ -50,6 +53,7 @@ import {
 import {
   consumerReleaseIdentity,
   validateConsumer,
+  verifyCandidateReportAgainstCiLane,
   verifyRegistryLatest,
 } from "./ci-consumer.js";
 import {
@@ -290,15 +294,49 @@ export function verifyQualification(qualified) {
   }
 }
 
-export function releaseReportNames(matrix) {
+function releaseReportSlots(matrix) {
   assert.ok(matrix?.os?.length && matrix?.node?.length);
-  return ["candidate", "registry"]
-    .flatMap((kind) =>
-      matrix.os.flatMap((os) =>
-        matrix.node.map((node) => `${kind}-${os}-${node}.json`),
-      ),
-    )
-    .sort();
+  const entries = ["candidate", "registry"].flatMap((kind) =>
+    matrix.os.flatMap((os) =>
+      matrix.node.map((node) => [
+        `${kind}-${os}-${node}.json`,
+        {
+          kind,
+          os,
+          node,
+          platform: os.startsWith("windows-") ? "win32-x64" : "linux-x64",
+          qualification:
+            kind === "candidate"
+              ? "transported candidate archives"
+              : "public registry",
+        },
+      ]),
+    ),
+  );
+  const slots = new Map(entries);
+  assert.equal(slots.size, entries.length, "Duplicate release report slots");
+  return slots;
+}
+
+export function releaseReportNames(matrix) {
+  return [...releaseReportSlots(matrix).keys()].sort();
+}
+
+/** Use the authenticated build lane as the authority for the candidate report. */
+export function verifyPromotedCandidateReport(
+  buildReceipt,
+  { os, node },
+  report,
+) {
+  const lanes = buildReceipt.lanes.filter(
+    ({ lane }) => lane.os === os && lane.node === node,
+  );
+  assert.equal(
+    lanes.length,
+    1,
+    "Expected one original CI proof lane for the candidate report",
+  );
+  verifyCandidateReportAgainstCiLane(report, lanes[0].consumer);
 }
 
 export function releaseNames(qualified) {
@@ -377,10 +415,11 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
   assert.equal(manifest.version, qualified.version);
   if (wasm) verifyReleaseManifestMembership(manifest, qualified.version);
   assert.equal(manifest.source.head, qualified.source);
+  let buildReceipt;
   if (qualified.promotion) {
     assert.deepEqual(manifest.promotion, qualified.promotion);
     assert.equal(releaseCommit(manifest), qualified.candidate.source);
-    verifyBuildEvidence(manifest, directory);
+    buildReceipt = verifyBuildEvidence(manifest, directory);
     assert.equal(
       hash(regularBytes(join(directory, "build-package-lock.json"))),
       manifest.source.lockSha256,
@@ -403,7 +442,11 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
     assert.equal(qualified.toolManifestSha256, manifest.toolManifestSha256);
     const pins = materialPins.wasmSource;
     assert.equal(qualified.materials[pins.filename], pins.sha256);
-    assert.equal(qualified.materials["snapper-wasm.patch"], pins.patch.sha256);
+    assert.equal(
+      qualified.materials["snapper-wasm.patch"],
+      materialPins.retainedWasmPatchSha256[qualified.version] ??
+        pins.patch.sha256,
+    );
     assert.deepEqual(
       Object.keys(manifest.wasmEvidence).sort(),
       [...pins.archivalEvidence].sort(),
@@ -452,6 +495,10 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
   const latest = isCoreLatest(manifest.version, qualified.channel);
   const registryReports = latest ? new Map() : undefined;
   const coreArchive = manifest.archives.find(({ name }) => name === "core");
+  const slots =
+    qualified.schemaVersion === 1
+      ? undefined
+      : releaseReportSlots(qualified.candidate.matrix);
   let retainedPerformance;
   for (const [name, expected] of Object.entries(qualified.reports)) {
     const bytes = regularBytes(join(directory, name));
@@ -459,14 +506,22 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
     const report = JSON.parse(bytes);
     if (latest && name.startsWith("registry-"))
       registryReports.set(name, report);
-    if (qualified.schemaVersion !== 1)
+    if (slots) {
+      const slot = slots.get(name);
+      const { os, node, kind, qualification } = slot;
+      for (const field of ["platform", "node", "qualification"])
+        assert.equal(
+          expected[field],
+          slot[field],
+          `Report descriptor differs from the frozen matrix slot ${name}`,
+        );
+      if (buildReceipt && kind === "candidate")
+        verifyPromotedCandidateReport(buildReceipt, slot, report);
       validateConsumer(report, {
         source: qualified.source,
-        node: expected.node,
-        os: expected.platform.startsWith("win32")
-          ? windowsRunner(qualified.candidate.runtimePolicy)
-          : ubuntuRunner(qualified.candidate.runtimePolicy),
-        qualification: expected.qualification,
+        node,
+        os,
+        qualification,
         policy: qualified.candidate.runtimePolicy,
         release: consumerReleaseIdentity(
           manifest,
@@ -482,7 +537,24 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
             directory,
             coreArchive,
           ).comparison),
+        readMeasuredCorpusEvidence: () => {
+          const original = `performance-${os}-qualification.json`;
+          assert.equal(
+            qualified.evidence?.[original],
+            report.performance.reportSha256,
+            "Release evidence differs from the original runner report digest",
+          );
+          return regularBytes(join(directory, original));
+        },
+        allowsArchivedIncumbent: (reportSha256) =>
+          matchesArchivedCorpusReport(
+            manifest,
+            qualified.manifestSha256,
+            os,
+            reportSha256,
+          ),
       });
+    }
     assert.equal(report.passed, true);
     if (qualified.schemaVersion !== 1)
       assert.equal(

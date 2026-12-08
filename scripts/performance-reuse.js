@@ -7,6 +7,7 @@ import { artifactLimits } from "./artifact-policy.js";
 import { hash, releaseBytes, verifyArchiveBytes } from "./release-bytes.js";
 import {
   releaseVersion,
+  requiresReleasePerformance,
   verifyReleaseManifestMembership,
 } from "./release-coordinates.js";
 import { readComparisonCorePackage } from "./comparison-consumer-lock.js";
@@ -53,6 +54,27 @@ function retainedComparisons() {
     readFileSync(
       new URL("./retained-performance-comparisons.json", import.meta.url),
       "utf8",
+    ),
+  );
+}
+
+/** Identify the archive-bound measurements whose original reports can supply missing fields. */
+export function matchesArchivedCorpusReport(
+  release,
+  manifestSha256,
+  os,
+  reportSha256,
+) {
+  const { run, attempt, proofSha256 } = release.promotion ?? {};
+  return retainedComparisons().some(({ corpusReuse = [] }) =>
+    corpusReuse.some(
+      ({ qualifiedManifestSha256, ci }) =>
+        qualifiedManifestSha256 === manifestSha256 &&
+        ci.run === run &&
+        ci.attempt === attempt &&
+        ci.proofSha256 === proofSha256 &&
+        Object.hasOwn(ci.reports, os) &&
+        ci.reports[os] === reportSha256,
     ),
   );
 }
@@ -250,15 +272,30 @@ if (
   );
   const manifestSha256 = hash(manifestBytes);
   const [core] = release.archives;
-  const { comparison, bytes } = retainedArchivePerformance(directory, core);
+  const required = requiresReleasePerformance(release.version);
+  const checkComparison = required || rationale !== undefined;
+  const { comparison, bytes } = checkComparison
+    ? retainedArchivePerformance(directory, core)
+    : {};
+  const corpusMode = !required
+    ? "correctness"
+    : comparison
+      ? "retained"
+      : "performance";
   if (process.env.GITHUB_OUTPUT)
-    appendFileSync(process.env.GITHUB_OUTPUT, `reuse=${Boolean(comparison)}\n`);
+    appendFileSync(process.env.GITHUB_OUTPUT, `corpus-mode=${corpusMode}\n`);
   if (option === corpusReuseOption) {
     const waiver = retainedCorpusWaiver(release, manifestSha256, rationale);
     verifyCorpusReportFiles(directory, waiver.ci);
     console.log(JSON.stringify(waiver));
   } else if (rationale === undefined) {
-    console.log(JSON.stringify({ retainedComparison: comparison ?? null }));
+    console.log(
+      JSON.stringify({
+        required,
+        comparisonLookup: checkComparison ? "checked" : "skipped",
+        ...(checkComparison && { retainedComparison: comparison ?? null }),
+      }),
+    );
   } else {
     const waiver = {
       schemaVersion: 1,

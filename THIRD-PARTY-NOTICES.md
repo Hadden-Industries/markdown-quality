@@ -69,6 +69,7 @@ This MIT-licensed fork retains the upstream license and patches CVE-2026-112366.
 ## Snapper in the core package
 
 The core includes the bound Snapper WebAssembly module and its generated JavaScript glue.
+It includes a backport of [the upstream Markdown inline-emphasis fix](https://github.com/TurtleTech-ehf/snapper/pull/531) to Snapper 0.11.9.
 [Snapper's original license](assets/wasm/LICENSE.snapper) remains the authority for Snapper.
 The [recipient notice](NOTICE) includes the original Unicode data attribution for regex-syntax and the original copyright notices for unicode-segmentation and unicode-width.
 The [Rust notices](assets/wasm/THIRD_PARTY_RUST_NOTICES.txt) include the licenses of reconciled runtime crates and the Rust standard-library license texts.

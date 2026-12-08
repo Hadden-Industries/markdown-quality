@@ -2,8 +2,8 @@
 
 # Consumer guide
 
-This guide covers version 4.0.0, with configuration schema 4, preset `authored-gfm@2` and result schema 6.
-For an existing installation, [upgrade from 3.0.4](migration-guide.md#from-304-to-400).
+This guide covers version 4.0.1, with configuration schema 4, preset `authored-gfm@2` and result schema 6.
+For an existing installation, [upgrade from 4.0.0](migration-guide.md#from-400-to-401).
 Published 1.x archives are immutable and keep their previous behavior; the [migration guide](migration-guide.md) maps old names to these contracts.
 
 For a first check, start with [installation](#installation).
@@ -14,7 +14,7 @@ To resolve findings, see [local links and fragments](#links-fragments-path-case-
 The CLI and SDK require Node.js and filesystem access on a [supported platform](support-and-release.md).
 The core includes the formatter module and loads its verified bytes from the local installation.
 Use the package in local development, builds and CI, including as a development dependency of a frontend project.
-Follow the [4.0.0 consumer runtime policy](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/node-runtime-compatibility.md#consumer-bounds) for your project.
+Follow the [4.0.1 consumer runtime policy](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/node-runtime-compatibility.md#consumer-bounds) for your project.
 The contributor npm floor applies to development in the Markdown Quality repository.
 Packed-package qualification uses a separate consumer npm against the shipped graph.
 
@@ -30,7 +30,7 @@ Bundlers must honor package exports and use their Node.js target when bundling S
 Install the exact release version from the repository root.
 
 ```sh
-npm install --save-dev --save-exact @hadden-industries/markdown-quality@4.0.0
+npm install --save-dev --save-exact @hadden-industries/markdown-quality@4.0.1
 npm exec -- markdown-quality check --root .
 ```
 
@@ -435,7 +435,8 @@ const result = await runQuality({ root: ".", mode: "check" });
   Omission and `true` have the same behaviour for ordinary checks.
   The setting does not come from the project file, execution profile or logical request envelope.
 - `readExecutionProfile({ root, profile, invocation, purpose })` resolves a profile's resource policy without analysis.
-- `validateQualityResult(report, expected)` validates a result against schema 6 and returns the original report.
+- `validateQualityResult(report, expected)` validates an ordinary schema-6 JSON report across JavaScript realms and returns the original report.
+  In Jest's Node environment, pass the result from `runQuality` directly.
 - `compareCheckReports({ incumbent, candidate, incumbentSchema, candidateSchema, incumbentInputs, candidateInputs })` compares complete read-only check reports and refuses repair or preview receipts.
 - `stageCandidateData` and `qualifyGitMarkdown` support trusted qualification; see the [centralized contracts guide](centralized-contracts.md) and [CI trust guide](ci-trust.md).
 

@@ -2,8 +2,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { runInNewContext } from "node:vm";
+import { parse } from "../src/analysis.js";
 import {
   prepareNormalization,
+  verifyNormalization,
   changeRecords,
   anchorChanges,
 } from "../src/normalization.js";
@@ -172,4 +175,38 @@ test("change coordinates preserve unsorted/repeated starts and UTF-16 boundary s
     ),
   );
   assert.deepEqual(changeRecords("a.md", source, []), []);
+});
+
+test("normalization verification succeeds under a foreign-realm structuredClone and leaves input tree unmutated", (t) => {
+  const parseForeign = runInNewContext("JSON.parse");
+  const originalClone = Object.getOwnPropertyDescriptor(
+    globalThis,
+    "structuredClone",
+  );
+  t.after(() =>
+    Object.defineProperty(globalThis, "structuredClone", originalClone),
+  );
+  Object.defineProperty(globalThis, "structuredClone", {
+    configurable: true,
+    value: (value) => parseForeign(JSON.stringify(value)),
+  });
+  const input = `# Title\n\n| A |\n| :- |\n| Caf${D} |\n\nSee [link](a.md#caf${D}).\n`;
+  const result = prepareNormalization(input, syntax);
+  assert.deepEqual(result.refusals, []);
+  assert.equal(
+    result.output,
+    `# Title\n\n| A |\n| :- |\n| Caf${C} |\n\nSee [link](a.md#caf${D}).\n`,
+  );
+
+  const tree = parse(input, syntax);
+  const linkNode = tree.children[2].children[1];
+  assert.equal(linkNode.type, "link");
+  const originalUrl = linkNode.url;
+  const destinations = new Map([
+    [linkNode.position.start.offset, `a.md#caf${C}`],
+  ]);
+  const updated = `# Title\n\n| A |\n| :- |\n| Caf${C} |\n\nSee [link](a.md#caf${C}).\n`;
+  const candidate = verifyNormalization(tree, updated, syntax, destinations);
+  assert.ok(candidate);
+  assert.equal(linkNode.url, originalUrl);
 });

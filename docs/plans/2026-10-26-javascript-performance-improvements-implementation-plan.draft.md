@@ -90,7 +90,8 @@ Runtime/native/environment identities still need freezing for any future perform
 7. The audit's 2,462 ms concurrency result includes PERF-01..03 patches.
    Its unmodified concurrency-4 observation is 3,368.91 ms.
    Do not attribute the combined 57% reduction to concurrency alone.
-8. The proposed 3,800 ms and 250 MB gates concern an unspecified repository/runner profile. They cannot replace accepted full-corpus 30-second/512 MiB gates.
+8. The proposed 3,800 ms and 250 MB gates concern an unspecified repository/runner profile.
+   They cannot replace accepted full-corpus 30-second/512 MiB gates.
    JavaScript heap growth is not whole-process-tree committed memory.
 9. Asterisks around one word, as in *bold*, express emphasis rather than strong emphasis.
    Test plain text, single-asterisk emphasis, and double-asterisk strong emphasis separately.

@@ -20,7 +20,10 @@ import { consumerReleaseIdentity, validateConsumer } from "./ci-consumer.js";
 import { downloadEvidence, readEvidenceBytes } from "./download-evidence.js";
 import { hash, releaseBytes, verifyArchiveBytes } from "./release-bytes.js";
 import { readFrozenCoreInputs } from "./frozen-core-inputs.js";
-import { releaseContract } from "./release-coordinates.js";
+import {
+  releaseContract,
+  requiresReleasePerformance,
+} from "./release-coordinates.js";
 import { retainedArchivePerformance } from "./performance-reuse.js";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -316,11 +319,13 @@ async function readOriginalRelease(records, ctx, read) {
     const consumer = join(scratch, "consumer");
     await unpack(input.consumerTransport, consumer);
     const { receipt } = readFrozenCoreInputs(archives, consumer);
-    const missingPerformance = records.some(
-      ({ lane, consumer }) =>
-        lane.node === nodeSupport.reference &&
-        consumer.performance === undefined,
-    );
+    const missingPerformance =
+      requiresReleasePerformance(release.version) &&
+      records.some(
+        ({ lane, consumer }) =>
+          lane.node === nodeSupport.reference &&
+          consumer.performance === undefined,
+      );
     const retainedPerformance = missingPerformance
       ? retainedArchivePerformance(archives, release.core).comparison
       : undefined;
@@ -423,12 +428,17 @@ function lanes(
       requireInstalled: true,
       readRetainedPerformance: () => retainedPerformance,
     });
-    if (lane.node === nodeSupport.reference && record.consumer.performance)
-      assert.equal(
-        record.consumer.performance.python,
-        record.host.python,
-        "Corpus interpreter differs from the recorded lane interpreter",
-      );
+    if (lane.node === nodeSupport.reference)
+      for (const evidence of [
+        record.consumer.performance,
+        record.consumer.corpusCorrectness,
+      ])
+        if (evidence)
+          assert.equal(
+            evidence.python,
+            record.host.python,
+            "Corpus interpreter differs from the recorded lane interpreter",
+          );
     verifyTransport(record.transport, ctx);
     assert.match(lockSha256, /^[a-f0-9]{64}$/u);
     verifyTransport(record.consumerTransport, ctx);

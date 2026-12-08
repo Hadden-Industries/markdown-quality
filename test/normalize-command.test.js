@@ -5,10 +5,12 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
 import {
   runQuality,
   processLogicalDocument,
   executeQualityRequest,
+  validateQualityResult,
 } from "../src/quality.js";
 import { admitCheckEvidence } from "../src/result-validation.js";
 import { consumer, fixtureCommandTimeoutMs } from "./helpers.js";
@@ -295,4 +297,25 @@ test("the CLI exposes normalize, preview and update-links with explicit flag adm
     `# G\n\nCaf${C}.\n`,
   );
   assert.deepEqual(supplied.writtenPaths, []);
+});
+
+test("normalize dry-run succeeds and validates under a foreign-realm structuredClone", async (t) => {
+  const parseForeign = runInNewContext("JSON.parse");
+  t.mock.method(globalThis, "structuredClone", (value) =>
+    parseForeign(JSON.stringify(value)),
+  );
+  const root = consumer(t, {
+    "a.md": `| A |\n| :- |\n| Caf${D} |\n`,
+  });
+  const preview = await runQuality({
+    root,
+    mode: "normalize",
+    dryRun: true,
+    files: ["a.md"],
+  });
+  assert.equal(preview.exitCode, 0, JSON.stringify(preview.refusals));
+  assert.equal(preview.operationStatus, "previewed");
+  assert.deepEqual(preview.refusals, []);
+  assert.equal(preview.proposedChanges.length, 1);
+  assert.equal(validateQualityResult(preview), preview);
 });

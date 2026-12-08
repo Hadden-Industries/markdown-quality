@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Exercise the real qualifier's oracle admission and fresh-measurement control flow."""
+"""Exercise the qualifier's oracle admission, correctness and measurement."""
 import gzip
 import importlib.util
 import inspect
@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("qualifier", ROOT / "scripts/qualify-performance.py")
 qualifier = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(qualifier)
+POLICY_PATH = ".markdown-quality-trusted-inputs/policy.json"
 
 
 class QualificationTests(unittest.TestCase):
@@ -24,6 +25,21 @@ class QualificationTests(unittest.TestCase):
             self.assertEqual(len(result["diagnostics"]), expected["diagnosticCount"])
             self.assertEqual(len(result["selection"]["files"]), expected["selected"])
             self.assertEqual(result["errors"], [])
+
+    def test_reviewed_additions_bind_the_finding_and_its_position(self):
+        first = {"path": "a.md", "rule": "layout"}
+        second = {"path": "b.md", "rule": "layout"}
+        added = {"path": "a.md", "rule": "fused"}
+        pinned = qualifier.digest(b'[[1,{"path":"a.md","rule":"fused"}]]')
+        verify = qualifier.verify_reviewed_diagnostic_additions
+        self.assertEqual(verify("owlapi", [first, second], [first, added, second], pinned),
+                         [[1, added]])
+        for observed in ([added, first, second], [first, added, added, second],
+                         [first, {**added, "rule": "wrap"}, second]):
+            with self.subTest(observed=observed), self.assertRaisesRegex(ValueError, "reviewed ordered diagnostic additions"):
+                verify("owlapi", [first, second], observed, pinned)
+        with self.assertRaisesRegex(ValueError, "lacks the retained diagnostic"):
+            verify("owlapi", [first, second], [added, second], pinned)
 
     def test_missing_corrupt_and_changed_reports_are_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -38,18 +54,28 @@ class QualificationTests(unittest.TestCase):
                 original = json.loads(gzip.decompress((ROOT / "test/fixtures/performance-incumbents/owlapi.json.gz").read_bytes()))
                 original["diagnostics"][0]["message"] += " changed"
                 fixture.write_bytes(gzip.compress(json.dumps(original).encode()))
-                with self.assertRaisesRegex(AssertionError, "retained full oracle"):
+                with self.assertRaisesRegex(ValueError, "retained full oracle"):
                     qualifier.load_incumbent("owlapi")
 
-    def exercise(self, *, elapsed=29999, peak=536870912, mutate=None):
+    def exercise(self, *, elapsed=29999, peak=536870912, mutate=None, change_stage=None, correctness_only=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "package.json").write_text('{"version":"1.0.3"}')
             cli = root / "src/cli.js"
             cli.parent.mkdir()
             corpora = root / "corpora"
-            for name in qualifier.CORPORA:
-                (corpora / name).mkdir(parents=True)
+            manifests, pins = {}, {}
+            for name, revision in qualifier.CORPORA.items():
+                corpus = corpora / name
+                corpus.mkdir(parents=True)
+                content = f"# {name}\n".encode("utf-8")
+                (corpus / "README.md").write_bytes(content)
+                records = [{"path": "README.md", "bytes": len(content), "sha256": qualifier.digest(content)}]
+                inventory_hash = qualifier.digest(json.dumps(records, sort_keys=True).encode("utf-8"))
+                pins[name] = {**qualifier.ORACLES["corpora"][name], "fileCount": len(records),
+                              "manifestSha256": inventory_hash}
+                manifests[name] = {"revision": revision, "tree": pins[name]["tree"], "objectFormat": "sha1",
+                                   "storage": "verified-git-tree", "files": records, "sha256": inventory_hash}
             calls = []
 
             class Observation:
@@ -63,10 +89,15 @@ class QualificationTests(unittest.TestCase):
                     result["package"]["version"] = "1.0.3"
                     if mutate:
                         mutate(result)
-                    Path(command[6] + ".stdout.json").write_text(json.dumps(result))
+                    result_bytes = json.dumps(result).encode("utf-8")
+                    Path(command[6] + ".stdout.json").write_bytes(result_bytes)
                     self.report = {"version": "1.0.3", "selected": len(result["selection"]["files"]),
-                                   "diagnostics": result["diagnostics"], "elapsedMs": elapsed,
-                                   "peakTreeBytes": peak, "resultSha256": "same-result-per-corpus"}
+                                   "diagnostics": result["diagnostics"], "resultSha256": qualifier.digest(result_bytes),
+                                   "activeDescendants": 0, "timedOut": False}
+                    if command[2] == "--observe":
+                        self.report.update(elapsedMs=elapsed, peakTreeBytes=peak)
+                    if change_stage:
+                        change_stage(Path(command[5]))
 
                 def communicate(self, **options):
                     return json.dumps(self.report).encode(), b""
@@ -77,7 +108,8 @@ class QualificationTests(unittest.TestCase):
             # Replay the observed pre-candidate Windows baseline failure. The
             # historical producer must never be launched by the repaired path.
             historical_failure = subprocess.CompletedProcess([], 2, b"", b'ANALYSIS_FAILURE: Document analysis is unavailable.')
-            with patch.object(qualifier, "manifest", return_value={"frozen": True, "files": []}), \
+            with patch.object(qualifier, "manifest", side_effect=lambda corpus, *_: manifests[corpus.name]), \
+                    patch.dict(qualifier.ORACLES["corpora"], pins), \
                     patch.object(qualifier.subprocess, "check_output", return_value=b"v24.21.0\n"), \
                     patch.object(qualifier.subprocess, "run", return_value=historical_failure) as historical, \
                     patch.object(qualifier.subprocess, "Popen", Observation), \
@@ -86,30 +118,163 @@ class QualificationTests(unittest.TestCase):
                 # Also permits replay against the defective pre-repair signature.
                 if "incumbent_cli" in inspect.signature(qualifier.qualify).parameters:
                     arguments.append(root / "historical/src/cli.js")
-                qualifier.qualify(*arguments)
+                options = {"correctness_only": True} if correctness_only else {}
+                try:
+                    qualifier.qualify(*arguments, **options)
+                except ValueError:
+                    self.assertFalse((root / "observations/qualification.json").exists())
+                    raise
                 historical.assert_not_called()
-            self.assertEqual(len(calls), 12)
+            count = 1 if correctness_only else 6
+            self.assertEqual(len(calls), count * len(qualifier.CORPORA))
             for command in calls:
+                self.assertEqual(command[2], "--observe-correctness" if correctness_only else "--observe")
                 self.assertEqual(command[4], str(cli))
-                self.assertEqual(command[-1], ".markdown-quality-trusted-inputs/policy.json")
+                self.assertEqual(command[-1], POLICY_PATH)
             report = json.loads((root / "observations/qualification.json").read_text())
             for corpus in report["corpora"].values():
                 self.assertTrue(corpus["retainedIncumbentFullResultOracleVerified"])
                 self.assertNotIn("incumbentFullResultOracleReproduced", corpus)
+                self.assertEqual(len(corpus["observations"]), count)
+                if correctness_only:
+                    self.assertEqual(report["mode"], "correctness")
+                    self.assertNotIn("observedP95Ms", corpus)
+                    self.assertNotIn("peakTreeBytes", corpus)
+                    self.assertNotIn("elapsedMs", corpus["observations"][0])
+                    self.assertNotIn("peakTreeBytes", corpus["observations"][0])
 
     def test_frozen_oracle_survives_historical_worker_failure_and_measures_all_candidates(self):
         self.exercise()
 
+    def test_correctness_checks_each_full_corpus_once_without_measurements(self):
+        self.exercise(correctness_only=True)
+
     def test_candidate_time_and_memory_gates_still_reject(self):
-        for options, reason in [({"elapsed": 30001}, "Candidate observed p95"), ({"peak": 536870913}, "Candidate peak memory")]:
-            with self.subTest(options=options), self.assertRaisesRegex(AssertionError, reason):
+        for options, reason in [({"elapsed": 30001}, "observed p95"), ({"peak": 536870913}, "peak memory")]:
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, reason):
                 self.exercise(**options)
 
-    def test_same_counts_with_changed_finding_still_reject(self):
+    def test_same_counts_with_changed_finding_reject_and_identify_the_first_difference(self):
         def change_finding(result):
-            result["diagnostics"][0]["message"] += " changed"
-        with self.assertRaisesRegex(AssertionError, "Candidate findings differ"):
-            self.exercise(mutate=change_finding)
+            result["diagnostics"][1]["message"] += "\n" + "changed " * 1000
+
+        changed = qualifier.load_incumbent("owlapi")["diagnostics"][1]
+        for correctness_only in (False, True):
+            with self.subTest(correctness_only=correctness_only):
+                with self.assertRaisesRegex(ValueError, "owlapi diagnostics differ at item 2") as failure:
+                    self.exercise(mutate=change_finding, correctness_only=correctness_only)
+                message = str(failure.exception)
+                self.assertIn(changed["path"], message)
+                self.assertIn(changed["rule"], message)
+                self.assertIn("Expected", message)
+                self.assertIn("Observed", message)
+                self.assertNotIn("\n", message)
+                self.assertLess(len(message), 600)
+
+    def test_correctness_refuses_a_changed_selected_path_or_exit_outcome(self):
+        def change_path(result):
+            result["selection"]["files"][0] += ".different"
+
+        def change_exit_code(result):
+            result["exitCode"] = 0
+
+        def change_outcome(result):
+            result["outcome"] = "clean"
+
+        for mutate, reason in [(change_path, "owlapi selected paths differ at item 1.*[.]different"),
+                               (change_exit_code, "exit code or outcome differs"),
+                               (change_outcome, "exit code or outcome differs")]:
+            with self.subTest(mutate=mutate.__name__), self.assertRaisesRegex(ValueError, reason):
+                self.exercise(mutate=mutate, correctness_only=True)
+
+    def test_correctness_requires_diagnostic_and_selected_path_arrays(self):
+        def object_diagnostics(result):
+            result["diagnostics"] = {"message": "Expected an array"}
+
+        def object_selection(result):
+            result["selection"]["files"] = {"README.md": None}
+
+        for mutate, label in [(object_diagnostics, "diagnostics"), (object_selection, "selected paths")]:
+            with self.subTest(label=label), self.assertRaisesRegex(ValueError, f"owlapi {label} must be JSON arrays"):
+                self.exercise(mutate=mutate, correctness_only=True)
+
+    def test_bounded_preview_centers_on_the_first_change_after_a_long_prefix(self):
+        prefix = "same context " * 100 + "\n"
+        wanted = {"path": "docs/example.md", "line": 12, "rule": "layout", "message": prefix + "expected ending"}
+        actual = {**wanted, "message": prefix + "observed ending"}
+        with self.assertRaisesRegex(ValueError, r'Field "message"\.') as failure:
+            qualifier.verify_corpus_sequence("owlapi", "diagnostics", [wanted], [actual])
+        message = str(failure.exception)
+        self.assertIn("docs/example.md", message)
+        self.assertIn("expected ending", message)
+        self.assertIn("observed ending", message)
+        self.assertIn("\\n", message)
+        self.assertNotIn("\n", message)
+        self.assertLess(len(message), 600)
+
+    def test_long_diagnostic_path_retains_the_filename_rule_and_line(self):
+        filename = "CommonJS to ESM_ an implementation playbook grounded in WebVOWL.md"
+        wanted = next(diagnostic for diagnostic in qualifier.load_incumbent("webvowl")["diagnostics"]
+                      if diagnostic["path"].endswith("/" + filename))
+        self.assertGreater(len(qualifier.mismatch_text(wanted["path"])), 96)
+        actual = {**wanted, "message": "Changed report"}
+        with self.assertRaisesRegex(ValueError, 'Field "message"') as failure:
+            qualifier.verify_corpus_sequence("webvowl", "diagnostics", [wanted], [actual])
+        message = str(failure.exception)
+        self.assertIn(filename, message)
+        self.assertIn(wanted["rule"], message)
+        self.assertIn(f"line {wanted['line']}", message)
+        self.assertLess(len(message), 600)
+
+    def test_basename_fits_when_the_directory_marker_does_not(self):
+        filename = "a" * 89 + ".md"
+        wanted = {"path": "docs/subdir/" + filename, "line": 12, "rule": "layout", "message": "Expected report"}
+        self.assertEqual(len(qualifier.mismatch_text(filename)), 94)
+        actual = {**wanted, "message": "Observed report"}
+        with self.assertRaisesRegex(ValueError, 'Field "message"') as failure:
+            qualifier.verify_corpus_sequence("webvowl", "diagnostics", [wanted], [actual])
+        message = str(failure.exception)
+        self.assertIn(f'path "{filename}", rule "layout", line 12', message)
+        self.assertLess(len(message), 600)
+
+    def test_untimed_qualifier_rejects_changes_to_the_staged_inputs(self):
+        def edit_document(staged):
+            path = staged / "README.md"
+            path.write_bytes(path.read_bytes().replace(b"#", b"!", 1))
+
+        def edit_policy(staged):
+            (staged / POLICY_PATH).write_bytes(b"{}\n")
+
+        def add_document(staged):
+            (staged / "added.md").write_bytes(b"# Added during the check\n")
+
+        def remove_document(staged):
+            (staged / "README.md").unlink()
+
+        for change, reason in [(edit_document, "file differs.*README.md"),
+                               (edit_policy, "policy differs"),
+                               (add_document, "membership differs.*added.md"),
+                               (remove_document, "membership differs.*README.md")]:
+            with self.subTest(change=change.__name__), self.assertRaisesRegex(ValueError, reason):
+                self.exercise(change_stage=change, correctness_only=True)
+
+    def test_measured_qualifier_checks_staging_before_starting_the_next_observation(self):
+        attempts = 0
+
+        def change_then_restore(staged):
+            nonlocal attempts
+            if staged.name != "owlapi-data":
+                return
+            attempts += 1
+            document = staged / "README.md"
+            if attempts == 1:
+                document.write_bytes(b"! owlapi\n")
+            elif attempts == 2:
+                document.write_bytes(b"# owlapi\n")
+
+        with self.assertRaisesRegex(ValueError, "Staged corpus file differs.*README.md"):
+            self.exercise(change_stage=change_then_restore)
+        self.assertEqual(attempts, 1)
 
 
 if __name__ == "__main__":

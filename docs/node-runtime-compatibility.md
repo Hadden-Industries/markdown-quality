@@ -23,7 +23,7 @@ Development/release reference: 26.14.0.
 
 ### Operating systems for the WASM core
 
-Version 4.0.0 supports Windows x64 and Linux x64 with glibc 2.39 or later.
+The Wasm core supports Windows x64 and Linux x64 with glibc 2.39 or later.
 The same package supplies the local Snapper module on both hosts.
 The 3.0.4 Windows executable imported `VCRUNTIME140.dll` and Windows Universal CRT API sets.
 The native Linux producer checked the executable's glibc symbol requirements against the 2.39 floor.

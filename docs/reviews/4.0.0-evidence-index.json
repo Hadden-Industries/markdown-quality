@@ -1,0 +1,68 @@
+{
+  "version": "4.0.0",
+  "sourceCommit": "9fe5e15aa46d83cc2f8b766d6b18fdc5ccc4e760",
+  "releaseUrl": "https://github.com/Hadden-Industries/markdown-quality/releases/tag/v4.0.0",
+  "archiveIndex": {
+    "url": "https://github.com/Hadden-Industries/markdown-quality/releases/download/v4.0.0/release-evidence-manifest.json",
+    "sha256": "6edeb53ddc4705b6a85fbdc53193b062bb9b1bbb72ecfeaa3e50a705d80d71b5"
+  },
+  "publicRegistryQualification": "https://github.com/Hadden-Industries/markdown-quality/actions/runs/47710013690",
+  "archiveCompletion": "https://github.com/Hadden-Industries/markdown-quality/actions/runs/47711135697",
+  "formatterRights": {
+    "path": "4.0.0-wasm-rights.md",
+    "bytes": 8018,
+    "sha256": "9d20922710b0eabfd7f9f937afecffbf1f3cbbc17a2604c7f293c58eda0c9968"
+  },
+  "externalEvidence": {
+    "repository": "HISEW Evidence Store",
+    "bundles": [
+      {
+        "name": "windows-performance-470b2cf.zip",
+        "bytes": 96433241,
+        "sha256": "e9dd588ab52edeaea0384d3e97e02ea97e3d894820523ca3a13bc7faa6cd732b"
+      },
+      {
+        "name": "windows-performance-af76bde.zip",
+        "bytes": 102024022,
+        "sha256": "dbd5633e52887395dfa4d6762ae16631e3903e2eaf44ca620a7ddfe58ae350b2"
+      },
+      {
+        "name": "windows-checkpoints.zip",
+        "bytes": 45387004,
+        "sha256": "955b1e7ffe4a4a9eef2f897cdeb2a0a8495c09685d44445c0216ecac4b045c27"
+      },
+      {
+        "name": "windows-qualified-af76bde.zip",
+        "bytes": 12661279,
+        "sha256": "c3926d3e51aa9ae4f522874cf8f5f58161f1ca25a55f7197047f79cb10098d59"
+      },
+      {
+        "name": "s005-fixture-prerequisite-snapshot.tar",
+        "bytes": 10536960,
+        "sha256": "b422618d62af99f069c0a11a7fc02437a7f5910934a12d751280e26b3d83d66a"
+      },
+      {
+        "name": "qualified-producer-1.zip",
+        "bytes": 137977243,
+        "sha256": "9efa018f5d87d0e5667bdde8f7f68c9e68fad60733d5e8eec3f922f7909ee165"
+      },
+      {
+        "name": "release-security-1.zip",
+        "bytes": 56478,
+        "sha256": "308c9950d4f470a0b6676575cca444279bb22aa20096952301d576704e80965a"
+      },
+      {
+        "name": "archive-completion-1.zip",
+        "bytes": 6090,
+        "sha256": "97a9b7186c22d28d81a8462267f630268553d51d9213141bfd18a0a733aa7d4b"
+      }
+    ],
+    "windowsRestoreReceipt": {
+      "name": "retained-windows-restore.json",
+      "sha256": "0b5335a3ceb2915d397b7e97aa20235de43fe2ea484cf22f618f4ded383c4ed4"
+    },
+    "finalControllerSecurityReview": {
+      "sha256": "03b755eff70b93d58bea1bfed63a2bce07d410f7ac5133c59ca10e44d7335454"
+    }
+  }
+}

@@ -1,16 +1,18 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Maintainer-only six-run qualification of an already installed candidate.
+"""Qualify an already installed candidate against the pinned full corpora.
 
 Corpora are complete, immutable public Git checkouts, used only as data. Downloads
 and installation precede this command and are excluded from measured operation.
-Each observation gets a fresh driver and process tree. The reviewed corpus
-profile overrides only its diagnostic count; timing/memory gates remain fixed.
+Each observation gets a fresh driver and process tree. Correctness uses one
+observation per corpus. Performance qualification measures six and applies the
+timing and memory gates.
 """
 import argparse
 from collections import Counter
 import ctypes
 import gzip
 import hashlib
+from itertools import zip_longest
 import json
 import os
 import runpy
@@ -22,11 +24,9 @@ import sys
 import time
 import traceback
 
-CORPORA = {
-    "owlapi": "073beefb7805130bc0452472d1a9c801471fbaf1",
-    "webvowl": "b0fe00404eedf12a59084871863500869474bd3a",
-}
 ORACLES = json.loads((Path(__file__).resolve().parent.parent / "test/fixtures/performance-oracles.json").read_text(encoding="utf-8"))
+CORPORA = {name: pinned["revision"] for name, pinned in ORACLES["corpora"].items()}
+CORPUS_INVENTORY_PATH = Path(__file__).with_name("performance_corpus.py")
 POLICIES = json.loads((Path(__file__).resolve().parent.parent / "test/fixtures/performance-policies.json").read_text(encoding="utf-8"))
 # The frozen incumbents were produced under authored-gfm@1. Like-for-like timing keeps
 # those severities as explicit overrides; intentional preset deltas are adjudicated
@@ -53,6 +53,11 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def ensure(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
 def load_incumbent_bytes(name):
     # These complete historical reports are correctness evidence, not current
     # performance evidence. Bind them to the already accepted full-result hash.
@@ -65,7 +70,8 @@ def load_incumbent_bytes(name):
     normalized = json.loads(json.dumps(incumbent))
     normalized["package"]["version"] = "<candidate>"
     canonical = json.dumps(normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    assert digest(canonical) == ORACLES["corpora"][name]["resultSha256WithoutVersion"], "Incumbent does not match the retained full oracle"
+    ensure(digest(canonical) == ORACLES["corpora"][name]["resultSha256WithoutVersion"],
+           f"{name} incumbent does not match the retained full oracle.")
     return original
 
 
@@ -75,7 +81,7 @@ def load_incumbent(name):
 
 
 def manifest(root, revision, git_source=None):
-    reader = runpy.run_path(str(Path(__file__).with_name("performance_corpus.py")))
+    reader = runpy.run_path(str(CORPUS_INVENTORY_PATH))
     if git_source is not None:
         return reader["snapshot_manifest"](root, revision, git_source)
     return reader["checkout_manifest"](root, revision)
@@ -162,11 +168,13 @@ def windows_job_raw():
 # END GENERATED WINDOWS JOB
 
 
-def windows_job():
-    read, abort = windows_job_raw()
+def windows_job(measure):
+    read, _ = windows_job_raw()
 
     def observe():
         memory, cpu = read()
+        if not measure:
+            return {"activeDescendants": cpu.active - 1}
         return {"peakTreeBytes": memory.peak_job, "activeDescendants": cpu.active - 1,
                 "processesIncludingDriver": cpu.processes,
                 "userCpuMsIncludingDriver": cpu.user / 10000,
@@ -270,18 +278,18 @@ def observe_in_owned_scope(operation, *arguments):
         raise
 
 
-def observe_process(command, cwd, environment, stdout_path, stderr_path, timeout_seconds=120):
-    """Measure a fresh invocation and return partial metrics with a timeout."""
-    job = windows_job() if sys.platform == "win32" else None
+def observe_process(command, cwd, environment, stdout_path, stderr_path, timeout_seconds=120, *, measure=True):
+    """Run a bounded invocation in an owned process tree with optional measurement."""
+    job = windows_job(measure) if sys.platform == "win32" else None
     if job is None and (sys.platform != "linux" or os.getpgrp() != os.getpid()):
-        raise ValueError("Unsupported or unowned measurement platform")
+        raise ValueError("Unsupported or unowned observation platform")
     peak, seen, samples = 0, set(), 0
     timed_out = False
     with stdout_path.open("xb") as stdout, stderr_path.open("xb") as stderr:
-        started = time.perf_counter()
+        started = time.perf_counter() if measure else None
         child = subprocess.Popen(command, cwd=cwd, env=environment, stdout=stdout, stderr=stderr)
         try:
-            if job is not None:
+            if job is not None or not measure:
                 try:
                     child.wait(timeout=timeout_seconds)
                 except subprocess.TimeoutExpired:
@@ -298,11 +306,10 @@ def observe_process(command, cwd, environment, stdout_path, stderr_path, timeout
                         timed_out = True
                         break
                     time.sleep(0.01)
-            elapsed = (time.perf_counter() - started) * 1000
-            status = child.returncode
+            elapsed = (time.perf_counter() - started) * 1000 if measure else None
             if job is not None:
                 metrics = job()
-            else:
+            elif measure:
                 import resource
                 own = resource.getrusage(resource.RUSAGE_SELF)
                 children = resource.getrusage(resource.RUSAGE_CHILDREN)
@@ -313,8 +320,11 @@ def observe_process(command, cwd, environment, stdout_path, stderr_path, timeout
                     "userCpuMsIncludingDriver": (own.ru_utime + children.ru_utime) * 1000,
                     "kernelCpuMsIncludingDriver": (own.ru_stime + children.ru_stime) * 1000,
                 }
-            return status, elapsed, {**metrics, "timedOut": timed_out,
-                                    "cpuIncludesUnreapedDescendants": job is not None}
+            else:
+                metrics = {"activeDescendants": len(scope_members(linux_processes(), os.getpid())) - 1}
+            if measure:
+                metrics["cpuIncludesUnreapedDescendants"] = job is not None
+            return child.returncode, elapsed, {**metrics, "timedOut": timed_out}
         finally:
             if child.poll() is None:
                 child.kill()
@@ -354,33 +364,35 @@ def result_telemetry(result):
             "resourcePolicy": result.get("resourcePolicy")}
 
 
-def observe(node, cli, corpus, output, *configuration):
-    return observe_in_owned_scope(observe_owned, node, cli, corpus, Path(output),
-                                  configuration[0] if configuration else None)
+def observe(node, cli, corpus, output, configuration=None, *, measure=True):
+    return observe_in_owned_scope(observe_owned, node, cli, corpus, Path(output), configuration, measure)
 
 
-def observe_owned(node, cli, corpus, output, configuration):
+def observe_owned(node, cli, corpus, output, configuration, measure):
     result_path = output.with_suffix(".stdout.json")
     environment = isolated_environment()
-    worker_path = output.with_suffix(".workers.json")
+    worker_path = output.with_suffix(".workers.json") if measure else None
     stderr_path = output.with_suffix(".stderr.txt")
     code, elapsed, resources = observe_process(
         performance_command(node, cli, corpus, configuration, worker_path=worker_path),
-        str(Path(cli).parent), environment, result_path, stderr_path)
+        str(Path(cli).parent), environment, result_path, stderr_path, measure=measure)
     raw = result_path.read_bytes()
-    process = {**resources, "elapsedMs": elapsed, "exitCode": code,
+    process = {**resources, "exitCode": code,
                "resultSha256": digest(raw), "stderrSha256": digest(stderr_path.read_bytes())}
+    if measure:
+        process["elapsedMs"] = elapsed
     output.with_suffix(".process.json").write_text(json.dumps(process, indent=2) + "\n",
                                                   encoding="utf-8", newline="\n")
     if resources["timedOut"]:
         raise TimeoutError("Corpus operation exceeded observer deadline")
     result = json.loads(raw)
-    report = {**resources, **result_telemetry(result), "elapsedMs": elapsed, "exitCode": code,
+    report = {**process, **result_telemetry(result),
               "outcome": outcome(result), "selected": len(result["selection"]["files"]),
-              "resultSha256": digest(raw), "stderrSha256": digest(stderr_path.read_bytes()),
-              "workerCount": json.loads(worker_path.read_bytes())["workers"],
-              "workerCountSha256": digest(worker_path.read_bytes()),
               "diagnostics": result["diagnostics"], "errors": result["errors"]}
+    if worker_path is not None:
+        worker_bytes = worker_path.read_bytes()
+        report["workerCount"] = json.loads(worker_bytes)["workers"]
+        report["workerCountSha256"] = digest(worker_bytes)
     output.with_suffix(".resources.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
     if resources["activeDescendants"] != 0 or code not in (0, 1) or result["exitCode"] != code or result["errors"]:
         raise ValueError("Observed operation failed or left active descendants")
@@ -401,18 +413,95 @@ def outcome(result):
     return "findings" if result["diagnostics"] else "clean"
 
 
-def qualify(node, cli, corpus_parent, output, git_sources=None):
+MISSING = object()
+
+
+def mismatch_text(value):
+    return "<missing>" if value is MISSING else json.dumps(value, ensure_ascii=True, sort_keys=True)
+
+
+def mismatch_excerpt(text, offset=0):
+    start = max(0, offset - 40)
+    end = offset + 96
+    return ("..." if start else "") + text[start:end] + ("..." if end < len(text) else "")
+
+
+def describe_mismatch(wanted, actual):
+    detail = ""
+    diagnostic = wanted if isinstance(wanted, dict) else actual
+    if isinstance(diagnostic, dict):
+        path = mismatch_text(diagnostic.get("path", MISSING))
+        if len(path) > 96:
+            _, separator, basename = path.rpartition("/")
+            if separator and len(basename) <= 91:
+                path = path[:92 - len(basename)] + ".../" + basename
+            elif separator and len(basename) < 96:
+                path = '"' + basename
+            else:
+                path = path[:40] + "..." + path[-53:]
+        rule = mismatch_excerpt(mismatch_text(diagnostic.get("rule", MISSING)))
+        line = mismatch_excerpt(mismatch_text(diagnostic.get("line", MISSING)))
+        detail = f" Diagnostic path {path}, rule {rule}, line {line}."
+    if isinstance(wanted, dict) and isinstance(actual, dict):
+        field = next(key for key in sorted(wanted.keys() | actual.keys())
+                     if wanted.get(key, MISSING) != actual.get(key, MISSING))
+        detail += f" Field {mismatch_excerpt(mismatch_text(field))}."
+        wanted, actual = wanted.get(field, MISSING), actual.get(field, MISSING)
+    before, after = mismatch_text(wanted), mismatch_text(actual)
+    # Find the offset in escaped text so even the displayed excerpts stay bounded.
+    offset = next((index for index, (left, right) in enumerate(zip(before, after)) if left != right),
+                  min(len(before), len(after)))
+    return f"{detail} Expected {mismatch_excerpt(before, offset)}. Observed {mismatch_excerpt(after, offset)}."
+
+
+def verify_corpus_sequence(name, label, expected, observed):
+    ensure(isinstance(expected, list) and isinstance(observed, list),
+           f"{name} {label} must be JSON arrays.")
+    for index, (wanted, actual) in enumerate(zip_longest(expected, observed, fillvalue=MISSING), start=1):
+        if wanted != actual:
+            raise ValueError(f"{name} {label} differ at item {index}.{describe_mismatch(wanted, actual)}")
+
+
+def verify_reviewed_diagnostic_additions(name, incumbent, observed, expected_sha256):
+    """Keep every original finding in order and bind each new finding and position."""
+    ensure(isinstance(observed, list), f"{name} diagnostics must be JSON arrays.")
+    matched, additions = 0, []
+    for index, finding in enumerate(observed):
+        if matched < len(incumbent) and finding == incumbent[matched]:
+            matched += 1
+        else:
+            additions.append([index, finding])
+    if matched != len(incumbent):
+        raise ValueError(f"{name} lacks the retained diagnostic at item {matched + 1}."
+                         f"{describe_mismatch(incumbent[matched], MISSING)}")
+    canonical = json.dumps(additions, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ensure(digest(canonical) == expected_sha256,
+           f"{name} differs from the reviewed ordered diagnostic additions.")
+    return additions
+
+
+def qualify(node, cli, corpus_parent, output, git_sources=None, *, correctness_only=False):
     git_sources = git_sources or {}
+    inventory = runpy.run_path(str(CORPUS_INVENTORY_PATH))
+    policy_path = inventory["CORPUS_POLICY"]
     incumbents = {name: load_incumbent(name) for name in CORPORA}
     output.mkdir(parents=True, exist_ok=False)
     version = json.loads((Path(cli).resolve().parent.parent / "package.json").read_text(encoding="utf-8"))["version"]
+    review = ORACLES.get("reviewedDiagnosticAdditions", {}).get(version)
+    observer, count = ("--observe-correctness", 1) if correctness_only else ("--observe", 6)
     report = {"schemaVersion": 1, "platform": sys.platform, "node": subprocess.check_output([node, "--version"]).decode().strip(),
-              "method": "Six fresh-process full checks per complete public corpus; warm filesystem; excludes installation and acquisition. Nearest-rank observed p95 is the maximum of six; no population percentile claim. All observations retained; no retries.",
+              "method": ("One untimed fresh-process full check per complete public corpus."
+                         if correctness_only else
+                         "Six fresh-process full checks per complete public corpus; warm filesystem; excludes installation and acquisition. Nearest-rank observed p95 is the maximum of six; no population percentile claim. All observations retained; no retries."),
               "corpora": {}}
+    if correctness_only:
+        report["mode"] = "correctness"
     for name, revision in CORPORA.items():
         corpus = corpus_parent / name
         source = git_sources.get(name)
         before = manifest(corpus, revision, source)
+        pinned = ORACLES["corpora"][name]
+        inventory["verify_corpus_identity"](name, before, pinned)
         # Historical producer execution is not a current candidate obligation.
         # Compare all findings and selected paths with its hash-bound report.
         incumbent = incumbents[name]
@@ -423,15 +512,15 @@ def qualify(node, cli, corpus_parent, output, git_sources=None):
             target = staged / member
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(corpus / member, target)
-            if digest(target.read_bytes()) != item["sha256"]:
-                raise ValueError(f"Staged corpus bytes differ from Git: {name}/{member}")
-        controls = staged / ".markdown-quality-trusted-inputs"
-        controls.mkdir(exist_ok=False)
+        policy = staged / policy_path
+        policy.parent.mkdir(exist_ok=False)
         policy_bytes = (json.dumps(translate_policy(POLICIES[name]), indent=2) + "\n").encode("utf-8")
-        (controls / "policy.json").write_bytes(policy_bytes)
+        policy.write_bytes(policy_bytes)
+        inventory["verify_corpus_staging"](staged, before, policy_bytes)
         observations = []
-        for index in range(1, 7):
-            command = [sys.executable, str(Path(__file__).resolve()), "--observe", node, cli, str(staged), str(output / f"{name}-{index}"), ".markdown-quality-trusted-inputs/policy.json"]
+        for index in range(1, count + 1):
+            command = [sys.executable, str(Path(__file__).resolve()), observer, node, cli,
+                       str(staged), str(output / f"{name}-{index}"), policy_path]
             child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                      start_new_session=sys.platform == "linux")
             try:
@@ -447,32 +536,56 @@ def qualify(node, cli, corpus_parent, output, git_sources=None):
                     child.kill()
             (output / f"{name}-{index}.driver.stdout.txt").write_bytes(stdout)
             (output / f"{name}-{index}.driver.stderr.txt").write_bytes(stderr)
-            assert child.returncode == 0, stderr.decode(errors="replace")
+            ensure(child.returncode == 0,
+                   f"{name} observer exited with status {child.returncode}. {stderr[-4096:].decode(errors='replace')}")
             observation = json.loads(stdout)
-            # Reject a policy mismatch before spending five further observations
-            # on the same invalid candidate. Retain the complete actual result.
-            assert observation["version"] == version
-            result = json.loads((output / f"{name}-{index}.stdout.json").read_bytes())
-            assert result["diagnostics"] == incumbent["diagnostics"], "Candidate findings differ from the independently reproduced incumbent oracle"
-            assert result["selection"]["files"] == incumbent["selection"]["files"], "Translated fixture changes the frozen corpus scope"
-            assert result["exitCode"] == incumbent["exitCode"] and outcome(result) == incumbent["outcome"]
-            assert observation["selected"] == ORACLES["corpora"][name]["selected"]
-            assert len(observation["diagnostics"]) == ORACLES["corpora"][name]["diagnosticCount"]
-            assert dict(Counter(d["rule"] for d in observation["diagnostics"])) == ORACLES["corpora"][name]["diagnosticsByRule"]
+            # Reject a policy mismatch before any further observations.
+            ensure(observation["version"] == version, f"{name} observed package version differs from the candidate.")
+            result_bytes = (output / f"{name}-{index}.stdout.json").read_bytes()
+            ensure(observation["resultSha256"] == digest(result_bytes), f"{name} observed result bytes differ from the receipt.")
+            result = json.loads(result_bytes)
+            reviewed_additions_sha256 = None
+            expected_counts = Counter(pinned["diagnosticsByRule"])
+            expected_count = pinned["diagnosticCount"]
+            if review and result.get("engine", {}).get("wasmSha256") == review["wasmSha256"]:
+                reviewed_additions_sha256 = review["corpora"][name]
+                additions = verify_reviewed_diagnostic_additions(
+                    name, incumbent["diagnostics"], result["diagnostics"], reviewed_additions_sha256)
+                expected_counts.update(finding["rule"] for _, finding in additions)
+                expected_count += len(additions)
+            else:
+                verify_corpus_sequence(name, "diagnostics", incumbent["diagnostics"], result["diagnostics"])
+            verify_corpus_sequence(name, "selected paths", incumbent["selection"]["files"], result["selection"]["files"])
+            expected_exit = (incumbent["exitCode"], incumbent["outcome"])
+            actual_exit = (result["exitCode"], outcome(result))
+            ensure(actual_exit == expected_exit,
+                   f"{name} exit code or outcome differs. Expected {expected_exit!r}. Observed {actual_exit!r}.")
+            ensure(observation["selected"] == pinned["selected"], f"{name} selected path count differs from the pinned count.")
+            ensure(len(observation["diagnostics"]) == expected_count,
+                   f"{name} diagnostic count differs from the pinned count.")
+            ensure(dict(Counter(d["rule"] for d in observation["diagnostics"])) == dict(expected_counts),
+                   f"{name} diagnostic counts by rule differ from the pinned counts.")
+            # Reopen the physical inputs after the child exits, before the next observation.
+            inventory["verify_corpus_staging"](staged, before, policy_bytes)
             observations.append(observation)
-        assert manifest(corpus, revision, source) == before, "Checking changed corpus bytes"
-        assert len({item["resultSha256"] for item in observations}) == 1
-        assert max(item["elapsedMs"] for item in observations) <= 30000, "Candidate observed p95 exceeds 30000 ms"
-        assert max(item["peakTreeBytes"] for item in observations) <= 536870912, "Candidate peak memory exceeds 536870912 bytes"
-        report["corpora"][name] = {"manifest": before, "observations": observations,
-                                  "policySource": ORACLES["policySource"],
-                                  "invocationLimits": ORACLES["invocationLimits"],
-                                  "retainedIncumbentFullResultOracleVerified": True,
-                                  "incumbentResultSha256WithoutVersion": ORACLES["corpora"][name]["resultSha256WithoutVersion"],
-                                  "completeDiagnosticAndSelectedSourceParity": True,
-                                  "trustedFixturePolicySha256": digest(policy_bytes),
-                                  "observedP95Ms": max(item["elapsedMs"] for item in observations),
-                                  "peakTreeBytes": max(item["peakTreeBytes"] for item in observations)}
+        ensure(manifest(corpus, revision, source) == before, f"{name} original corpus changed during qualification.")
+        evidence = {"manifest": before, "observations": observations,
+                    "policySource": ORACLES["policySource"],
+                    "invocationLimits": ORACLES["invocationLimits"],
+                    "retainedIncumbentFullResultOracleVerified": True,
+                    "incumbentResultSha256WithoutVersion": pinned["resultSha256WithoutVersion"],
+                    "completeDiagnosticAndSelectedSourceParity": True,
+                    "trustedFixturePolicySha256": digest(policy_bytes)}
+        if reviewed_additions_sha256 is not None:
+            evidence["reviewedDiagnosticAdditionsSha256"] = reviewed_additions_sha256
+        if not correctness_only:
+            ensure(len({item["resultSha256"] for item in observations}) == 1, f"{name} measured results differ between observations.")
+            p95 = max(item["elapsedMs"] for item in observations)
+            peak = max(item["peakTreeBytes"] for item in observations)
+            ensure(p95 <= 30000, f"{name} candidate observed p95 exceeds 30000 ms.")
+            ensure(peak <= 536870912, f"{name} candidate peak memory exceeds 536870912 bytes.")
+            evidence.update(observedP95Ms=p95, peakTreeBytes=peak)
+        report["corpora"][name] = evidence
     (output / "qualification.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(json.dumps({"passed": True, "output": str(output)}))
 
@@ -485,16 +598,18 @@ if __name__ == "__main__":
             # Let qualify's finally dispose its current dedicated observer group.
             raise InterruptedError("Qualification interrupted")
         signal.signal(signal.SIGTERM, interrupted)
-    if len(sys.argv) > 1 and sys.argv[1] == "--observe":
-        observe(*sys.argv[2:])
+    if len(sys.argv) > 1 and sys.argv[1] in ("--observe", "--observe-correctness"):
+        observe(*sys.argv[2:], measure=sys.argv[1] == "--observe")
     else:
         parser = argparse.ArgumentParser()
         parser.add_argument("--node", required=True)
         parser.add_argument("--cli", required=True)
         parser.add_argument("--corpora", required=True, type=Path)
         parser.add_argument("--output", required=True, type=Path)
+        parser.add_argument("--correctness-only", action="store_true", help="Run one untimed parity check per corpus")
         parser.add_argument("--owlapi-source", type=Path, help="OwlAPI Git repository for a data-only snapshot")
         parser.add_argument("--webvowl-source", type=Path, help="WebVOWL Git repository for a data-only snapshot")
         arguments = parser.parse_args()
         qualify(arguments.node, arguments.cli, arguments.corpora, arguments.output,
-                {"owlapi": arguments.owlapi_source, "webvowl": arguments.webvowl_source})
+                {"owlapi": arguments.owlapi_source, "webvowl": arguments.webvowl_source},
+                correctness_only=arguments.correctness_only)

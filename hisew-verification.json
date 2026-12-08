@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "testMatrix": true,
+  "pythonEnvironment": ".venv",
+  "fullSuites": [
+    "node:source-tests"
+  ],
+  "commands": {
+    "node:source-tests": {
+      "invocation": {
+        "kind": "executable",
+        "executable": "node",
+        "arguments": [
+          "--test",
+          "test/*.test.js"
+        ]
+      },
+      "timeoutSeconds": 1800
+    }
+  }
+}

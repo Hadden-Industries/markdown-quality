@@ -1560,9 +1560,12 @@
               "const": "release"
             },
             "cargoFeatures": {
-              "const": [
-                "wasm"
-              ]
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 1,
+              "items": {
+                "const": "wasm"
+              }
             }
           }
         }

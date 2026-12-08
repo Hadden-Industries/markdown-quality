@@ -2,10 +2,26 @@
 
 # Migration guide
 
+- [4.0.0 to 4.0.1](#from-400-to-401)
 - [3.0.4 to 4.0.0](#from-304-to-400)
 - [Historical migrations to 3.x](#historical-migrations-to-3x)
 - [2.x to 3.0](#from-20-to-30)
 - [1.x or development schema 2 to 2.0](#from-1x-to-20)
+
+## From 4.0.0 to 4.0.1
+
+Update the exact core package pin and the consumer lock together.
+
+```sh
+npm install --save-dev --save-exact --ignore-scripts --omit=optional @hadden-industries/markdown-quality@4.0.1
+npm exec -- markdown-quality check --root .
+```
+
+Keep configuration schema 4, execution profile schema 3, result schema 6 and the `authored-gfm@2` preset.
+Use the installed validator for new results from that package version.
+If you call the SDK in Jest's Node environment, pass the report returned by `runQuality` directly to `validateQualityResult`.
+Consumers that use the serialized JSON contract can continue to parse reports before validating them.
+[Release notes](support-and-release.md#version-401)
 
 ## From 3.0.4 to 4.0.0
 
@@ -110,7 +126,7 @@ For download sizes and Windows timings against 3.0.4, see [package size and perf
 Read the exact archive SHA-256, SHA-512 integrity and member inventory from the manifest for the version you install.
 
 See the [runtime policy](../assets/node-support.json) for the reference Node release, the compatibility floor and the exact LTS test pins.
-Promotion requires paired Windows x64 and hardware-backed Ubuntu 26.04 results for both dirty-file SDK workloads, plus the cold, clean, large-file and corpus gates.
+The 4.0.0 cutover performance policy covers paired Windows x64 and hardware-backed Ubuntu 26.04 results for both dirty-file SDK workloads, plus the cold, clean, large-file and corpus gates.
 [Release approval and promotion](support-and-release.md#release-approval-and-promotion)
 
 Before a pilot, save the previous consumer manifest, lock, profiles, workflow pins, document bytes and unrelated-file sentinels.

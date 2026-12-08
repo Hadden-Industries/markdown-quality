@@ -147,7 +147,9 @@ Inject delays and errors at the GitHub response boundary without risking a live 
 
 **REQ-02 / AC-02 / QA-02 / DEC-02.**
 A failed first native staging attempt may supply completed-request proof when both intended native requests completed, the core request was skipped, and the stage job failed only at the identified post-effect evidence transport or readback.
-Authenticate the protected source and original run/attempt, exact job and step inventory, manifest and origin-map digests, and both original journals. Each journal must carry the matching package, version, archive digest and integrity, controller, run, attempt, review and channel, with an intent and a valid completed stage ID. When the route is justified, a fresh owner-reviewed core dispatch retains both original origins, observes both native approvals and public archive/provenance checks, and can issue the one reviewed core request.
+Authenticate the protected source and original run/attempt, exact job and step inventory, manifest and origin-map digests, and both original journals.
+Each journal must carry the matching package, version, archive digest and integrity, controller, run, attempt, review and channel, with an intent and a valid completed stage ID.
+When the route is justified, a fresh owner-reviewed core dispatch retains both original origins, observes both native approvals and public archive/provenance checks, and can issue the one reviewed core request.
 Public registry qualification, GitHub archival and signed history must carry the original failed conclusion and same custody through their existing entry points.
 
 Start at `publish.yml`'s acquisition of `previous-publication` and `scripts/verify-publication.js`, which builds the input for `scripts/publication-origins.js`.
@@ -240,7 +242,9 @@ A 5xx or lost response leaves the effect unresolved.
 A fixture with an earlier ambiguous DELETE followed by a final 401 must refuse settlement.
 Then drive `executeFamilyLabels`, the protected reconcile entry point, a fresh admitted controller operation, the read-only completion job and signed history replay through the existing fixtures.
 Model the expected writes from the owner-approved preimages and the fixture's independent HTTP observations.
-Assert zero writes during reconciliation, no repeated acknowledged removal, one retried DELETE only under the new decision, no GitHub edits, and exact original and new evidence across history export/import after retention expiry. Challenge wrong endpoint/method, changed stable, GitHub or pilot guards, altered journal/decision, wrong attempt, ordinary auth failure and transport failure. Compare retained parsed records structurally and use hash/byte equality for custody.
+Assert zero writes during reconciliation, no repeated acknowledged removal, one retried DELETE only under the new decision, no GitHub edits, and exact original and new evidence across history export/import after retention expiry.
+Challenge wrong endpoint/method, changed stable, GitHub or pilot guards, altered journal/decision, wrong attempt, ordinary auth failure and transport failure.
+Compare retained parsed records structurally and use hash/byte equality for custody.
 Likely focused files are `test/release-controller.test.js`, `test/release-promotion.test.js`, `test/release-history.test.js`, `test/release-runtime.test.js` and `test/release-readback.test.js`.
 
 ## Integration and verification

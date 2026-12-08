@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync, linkSync, symlinkSync } from "node:fs";
+import {
+  readFileSync,
+  writeFileSync,
+  linkSync,
+  symlinkSync,
+  rmSync,
+} from "node:fs";
 import { join } from "node:path";
 import {
   executeQualityRequest,
@@ -95,6 +101,43 @@ test("real native wrapping preserves inline-code meaning and reaches a fixed poi
     (await runQuality({ root, mode: "format" })).writtenPaths,
     [],
   );
+});
+test("wrapped paragraphs with inline-code link labels format regardless of destination length", async (t) => {
+  const file = "src/App/Assets/README.md";
+  const firstLine =
+    "The generated PNGs preserve the repository's existing orange/white JPG Spinner";
+  for (const [destination, target] of [
+    ["../../../assets-source/README.md", "assets-source/README.md"],
+    ["Help/README.md", "src/App/Assets/Help/README.md"],
+  ]) {
+    await t.test(destination, async (t) => {
+      const link = "[`assets-source`](" + destination + ")";
+      const input = `${firstLine}\nbrand. Generation inputs and exact provenance live in\n${link}, outside the shipping payload.\n`;
+      const expected = `${firstLine} brand.\nGeneration inputs and exact provenance live in ${link}, outside the shipping payload.\n`;
+      const root = consumer(t, { [file]: input, [target]: "# Source\n" });
+      rmSync(join(root, ".markdown-quality.json"));
+      const options = { root, files: [file] };
+      const preview = await runQuality({
+        ...options,
+        mode: "format",
+        dryRun: true,
+      });
+      assert.equal(preview.exitCode, 0, JSON.stringify(preview));
+      assert.deepEqual(preview.writtenPaths, []);
+      assert.equal(readFileSync(join(root, file), "utf8"), input);
+
+      const formatted = await runQuality({ ...options, mode: "format" });
+      assert.equal(formatted.exitCode, 0, JSON.stringify(formatted));
+      assert.deepEqual(formatted.writtenPaths, [file]);
+      assert.equal(readFileSync(join(root, file), "utf8"), expected);
+
+      const checked = await runQuality(options);
+      assert.equal(checked.exitCode, 0, JSON.stringify(checked));
+      const second = await runQuality({ ...options, mode: "format" });
+      assert.equal(second.exitCode, 0, JSON.stringify(second));
+      assert.deepEqual(second.writtenPaths, []);
+    });
+  }
 });
 test("valid fenced examples retain whitespace-only lines and trailing literal spaces through real checks and formatting", async (t) => {
   for (const text of [

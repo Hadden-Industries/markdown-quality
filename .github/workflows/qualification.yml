@@ -34,7 +34,7 @@ jobs:
       consumer-id: ${{ steps.consumer.outputs.artifact-id }}
       reference: ${{ steps.policy.outputs.reference }}
       consumer-npm: ${{ steps.policy.outputs.consumer-npm }}
-      reuse-performance: ${{ steps.performance-policy.outputs.reuse }}
+      corpus-mode: ${{ steps.corpus-policy.outputs.corpus-mode }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,8 +56,8 @@ jobs:
           NODE_QUALIFICATION_MATRIX: ${{ inputs.matrix }}
           MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY: ${{ runner.temp }}/wasm-producer-evidence/formatter
         run: node scripts/qualify-json-packages.mjs
-      - name: Check for a retained performance comparison
-        id: performance-policy
+      - name: Select corpus qualification mode
+        id: corpus-policy
         run: node scripts/performance-reuse.js dist/json-qualification-v4
       - name: Freeze the common consumer lock and its offline content cache
         env:
@@ -178,7 +178,7 @@ jobs:
           PRODUCER_ARTIFACT_DIGEST: ${{ steps.installed.outputs.artifact-digest }}
         run: node scripts/artifact-upload-binding.js
       - name: Acquire full OwlAPI corpus as data
-        if: needs.producer.outputs.reuse-performance != 'true' && matrix.node == needs.producer.outputs.reference
+        if: matrix.node == needs.producer.outputs.reference && (needs.producer.outputs.corpus-mode == 'correctness' || needs.producer.outputs.corpus-mode == 'performance')
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Hadden-Industries/owlapi
@@ -186,7 +186,7 @@ jobs:
           path: performance-corpora/owlapi
           persist-credentials: false
       - name: Acquire full WebVOWL corpus as data
-        if: needs.producer.outputs.reuse-performance != 'true' && matrix.node == needs.producer.outputs.reference
+        if: matrix.node == needs.producer.outputs.reference && (needs.producer.outputs.corpus-mode == 'correctness' || needs.producer.outputs.corpus-mode == 'performance')
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Hadden-Industries/webvowl
@@ -197,12 +197,15 @@ jobs:
         env:
           MARKDOWN_QUALITY_CONSUMER_NPM: ${{ runner.temp }}/consumer-npm/node_modules/npm/bin/npm-cli.js
           RELEASE_SECURITY_OUTPUT: ${{ inputs.release-mode && 'recipient-security' || '' }}
-          PERFORMANCE_ENABLED: ${{ needs.producer.outputs.reuse-performance != 'true' && matrix.node == needs.producer.outputs.reference }}
+          CORPUS_MODE: ${{ matrix.node != needs.producer.outputs.reference && 'off' || needs.producer.outputs.corpus-mode }}
         run: |
           args=(--installed-evidence installed-evidence --frozen-consumer transported-consumer)
-          if [[ "$PERFORMANCE_ENABLED" == "true" ]]; then
-            args+=(--performance-corpora performance-corpora --performance-output performance-observations)
-          fi
+          case "$CORPUS_MODE" in
+            correctness) args+=(--performance-corpora performance-corpora --performance-output corpus-correctness-observations --corpus-check-only) ;;
+            performance) args+=(--performance-corpora performance-corpora --performance-output performance-observations) ;;
+            retained|off) ;;
+            *) printf 'Unexpected corpus qualification mode %s\n' "$CORPUS_MODE" >&2; exit 1 ;;
+          esac
           node scripts/qualify-public-registry.mjs --manifest transported-release/release-manifest.json --archives transported-release --layout-output candidate-layouts "${args[@]}" candidate-qualification.json
       - name: Record complete lane evidence
         id: receipt
@@ -211,6 +214,7 @@ jobs:
           CI_OS: ${{ matrix.os }}
           CI_ARCHIVE_ID: ${{ needs.producer.outputs.archive-id }}
           MARKDOWN_QUALITY_REPORT: candidate-qualification.json
+          CI_PERFORMANCE_REPORT: performance-observations/qualification.json
           CI_LAYOUT_DIRECTORY: candidate-layouts
           CI_RELEASE_MANIFEST: transported-release/release-manifest.json
           CI_CONSUMER_ID: ${{ needs.producer.outputs.consumer-id }}
@@ -273,7 +277,7 @@ jobs:
           PRODUCER_ARTIFACT_DIGEST: ${{ steps.recipient-upload.outputs.artifact-digest }}
         run: node scripts/artifact-upload-binding.js
       - id: performance-upload
-        if: always() && needs.producer.outputs.reuse-performance != 'true' && matrix.node == needs.producer.outputs.reference
+        if: always() && matrix.node == needs.producer.outputs.reference && needs.producer.outputs.corpus-mode == 'performance'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: performance-${{ matrix.os }}
