@@ -56,6 +56,8 @@ function checkSourceQuality() {
     throw new Error("Original AGPL-3.0-only license bytes changed.");
   node(["scripts/project-package-version.js", "--check"]);
   node(["scripts/project-node-support.js", "--check"]);
+  if (!productOnly) node(["scripts/check-tracked-json.mjs"]);
+  checkMarkdownSource();
   node(["scripts/check-workflows.js"]);
   node(["scripts/check-architecture.js"]);
   producerNpmCommand(["run", "format:code:check"], {
@@ -70,6 +72,16 @@ function checkSourceQuality() {
       timeout: 600_000,
     });
   }
+}
+function checkMarkdownSource() {
+  node([
+    "src/cli.js",
+    "check",
+    "--reconcile-inventory",
+    "git",
+    "--diagnostic-display-level",
+    "warning",
+  ]);
 }
 function node(args, env = process.env) {
   const started = performance.now();
@@ -266,15 +278,8 @@ async function verify() {
     return;
   }
   if (!qualificationOnly) checkSourceQuality();
+  else if (!producerPartition) checkMarkdownSource();
   await checkFormatter();
-  node([
-    "src/cli.js",
-    "check",
-    "--reconcile-inventory",
-    "git",
-    "--diagnostic-display-level",
-    "warning",
-  ]);
   const nativeEvidence = spawnSync(python, ["test/native-evidence.py"], {
     cwd: root,
     stdio: "inherit",

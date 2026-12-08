@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { checkTrackedJson } from "../../scripts/check-tracked-json.mjs";
+import { native } from "../../scripts/commands.js";
 import { releaseQualificationDirectory } from "../../scripts/release-coordinates.js";
+import { consumer } from "../helpers.js";
 import {
   resolveJsonQualityPolicy,
   resolveJsonSourceContract,
@@ -12,11 +16,32 @@ const { version } = JSON.parse(
   readFileSync(new URL("../../package.json", import.meta.url)),
 );
 const packed = releaseQualificationDirectory(version);
-const policy = resolveJsonQualityPolicy(
-  JSON.parse(
-    readFileSync(new URL("../../.json-quality.json", import.meta.url)),
-  ),
+const policyBytes = readFileSync(
+  new URL("../../.json-quality.json", import.meta.url),
+  "utf8",
 );
+const policy = resolveJsonQualityPolicy(JSON.parse(policyBytes));
+
+test("the source gate checks tracked JSON with no generated evidence", async (t) => {
+  const file = "tracked input.json";
+  const root = consumer(t, {
+    ".json-quality.json": policyBytes,
+    [file]: '{\n  "enabled": true\n}\n',
+    "untracked.json": "broken JSON\n",
+  });
+  native("git", ["init", "--quiet"], { cwd: root });
+  native("git", ["add", "--", ".json-quality.json", file], { cwd: root });
+  assert.equal(await checkTrackedJson(root), 0);
+
+  writeFileSync(join(root, file), '{"enabled":true}\n');
+  assert.equal(await checkTrackedJson(root), 1);
+
+  writeFileSync(
+    join(root, file),
+    '{\n  "enabled": true,\n  "enabled": false\n}\n',
+  );
+  assert.equal(await checkTrackedJson(root), 1);
+});
 
 test("repository policy keeps release JSON ordinary and pins only verified attribution exceptions", () => {
   for (const path of [

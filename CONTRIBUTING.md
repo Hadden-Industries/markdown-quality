@@ -90,7 +90,9 @@ Set both `MARKDOWN_QUALITY_FROZEN_ARCHIVES` and `MARKDOWN_QUALITY_FROZEN_CONSUME
 For new installed qualification, run `npm run check:product` from clean source with `MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY` pointing to the verified producer originals.
 Use `npm run check:full` for the final source, installed and JSON checks.
 Full verification checks code formatting and source identity lint before formatter evidence and the test suite, and checks Markdown before those expensive stages.
-CI and fresh release admission run source formatting, identity lint, version, runtime, workflow and architecture checks once through `check:source`, then the reusable producer runs `check:qualification` without repeating them.
+CI and fresh release admission run `check:source` before preparing the WASM verifier and reference archives.
+The source gate checks Markdown, tracked JSON, source formatting, identity lint, and the version, runtime, workflow and architecture contracts.
+The reusable producer validates generated JSON and the packed archive during qualification.
 Release preparation reuses eligible complete CI qualification and the exact tested archives after an authenticated normal merge; it refreshes current security checks and falls back to fresh qualification when reuse is unavailable.
 The default `check:full` command still runs both stages, and `check:product` retains its standalone product-only contract.
 Packed JSON consumers and final generated JSON checks retain their producer prerequisites.
