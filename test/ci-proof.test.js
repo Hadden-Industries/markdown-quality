@@ -28,6 +28,7 @@ import {
 } from "../scripts/ci-proof.js";
 import { nodeSupport } from "../scripts/node-matrix.js";
 import {
+  createMeasuredCorpusEvidence,
   encodeConsumerLayoutReport,
   validateConsumer,
 } from "../scripts/ci-consumer.js";
@@ -768,7 +769,7 @@ test("reuse shares completed attempt inventories but rechecks mutable run state"
   );
 });
 
-async function redirectedCoreQualification(t, attempt) {
+async function redirectedCoreQualification(t, attempt, measurementFault) {
   const f = fixture(attempt);
   assert.deepEqual([f.matrix.os.length, f.matrix.node.length], [2, 4]);
   const dimensions = {
@@ -907,8 +908,8 @@ async function redirectedCoreQualification(t, attempt) {
   );
   const expectedArchive = { package: core.package, sha256: core.sha256 };
   const predecessorNames = [];
-  const retain = (job, role, name = role, path) => {
-    artifact(job, role, name, predecessorZip, undefined, path);
+  const retain = (job, role, name = role, path, original = predecessorZip) => {
+    artifact(job, role, name, original, undefined, path);
     predecessorNames.push(name);
   };
   for (const [index, record] of f.records.entries()) {
@@ -954,6 +955,28 @@ async function redirectedCoreQualification(t, attempt) {
         520 + index,
       ),
     );
+    const reference = node === nodeSupport.reference;
+    if (reference) {
+      const performance = record.consumer.performance;
+      const original = bytes(
+        measuredCorpusOriginal(performance, record.consumer),
+      );
+      performance.reportSha256 = digest(original);
+      const fault = os === f.matrix.os[0] ? measurementFault : undefined;
+      const files = { "proof.txt": "redirected exact predecessor bytes" };
+      if (fault !== "missing")
+        files["qualification.json"] =
+          fault === "different bytes"
+            ? Buffer.concat([original, Buffer.from("\n")])
+            : original;
+      retain(
+        job,
+        `performance-${os}`,
+        undefined,
+        undefined,
+        qualificationZip(t, files),
+      );
+    }
     const compactRole = `ci-lane-${os}-${node}`;
     artifact(
       job,
@@ -962,12 +985,8 @@ async function redirectedCoreQualification(t, attempt) {
       bytes(record),
       560 + index,
     );
-    const reference = node === nodeSupport.reference;
     retain(job, reference ? "candidate-" + os : `candidate-${os}-${node}`);
-    if (reference) {
-      retain(job, "recipient-" + os);
-      retain(job, "performance-" + os);
-    }
+    if (reference) retain(job, "recipient-" + os);
   }
   retain(
     "Distribution",
@@ -1007,19 +1026,15 @@ async function redirectedCoreQualification(t, attempt) {
   return { f, dimensions, provider, core, compact, receipt, predecessorNames };
 }
 
-test("manual reuse opens every predecessor of a 2×4 v4 qualification through a bounded redirected provider", async (t) => {
-  const { f, dimensions, provider, core, compact, predecessorNames } =
-    await redirectedCoreQualification(t, 4);
-  const temporary = await mkdtemp(
-    join(tmpdir(), "qualification-budget-reuse-"),
-  );
-  t.after(() => rm(temporary, { recursive: true, force: true }));
+async function reuseRedirectedQualification(
+  { f, provider, core },
+  destination,
+) {
   const read = createReleaseReuseReader("fixture-token", {
     matrix: f.matrix,
     fetchImpl: provider.fetchImpl,
   });
-  const destination = join(temporary, "promoted");
-  const result = await reuseQualification({
+  return reuseQualification({
     matrix: f.matrix,
     read,
     destination,
@@ -1036,6 +1051,17 @@ test("manual reuse opens every predecessor of a 2×4 v4 qualification through a 
       RELEASE_VERSION: core.version,
     },
   });
+}
+
+test("manual reuse opens every predecessor of a 2×4 v4 qualification through a bounded redirected provider", async (t) => {
+  const qualification = await redirectedCoreQualification(t, 4);
+  const { f, dimensions, provider, compact, predecessorNames } = qualification;
+  const temporary = await mkdtemp(
+    join(tmpdir(), "qualification-budget-reuse-"),
+  );
+  t.after(() => rm(temporary, { recursive: true, force: true }));
+  const destination = join(temporary, "promoted");
+  const result = await reuseRedirectedQualification(qualification, destination);
   assert.equal(result.reused, "true", result.reason);
   assert.equal(result.originalAttempt, 1);
   const promoted = JSON.parse(
@@ -1070,6 +1096,31 @@ test("manual reuse opens every predecessor of a 2×4 v4 qualification through a 
   t.diagnostic(
     `Reuse re-opened 13 predecessors, 8 installed proofs and 4 proof/producer payloads over ${provider.requests.length} requests (limit ${limit}), including ${redirects} redirects`,
   );
+});
+
+test("release reuse falls back before promotion when a measured original is missing or differs", async (t) => {
+  for (const [fault, reason] of [
+    ["missing", /qualification.json/u],
+    ["different bytes", /original runner report digest/u],
+  ])
+    await t.test(fault, async (t) => {
+      const qualification = await redirectedCoreQualification(t, 4, fault);
+      const temporary = await mkdtemp(
+        join(tmpdir(), "qualification-measurement-miss-"),
+      );
+      t.after(() => rm(temporary, { recursive: true, force: true }));
+      const destination = join(temporary, "promoted");
+      const result = await reuseRedirectedQualification(
+        qualification,
+        destination,
+      );
+      assert.equal(result.reused, "false");
+      assert.match(result.reason, reason);
+      await assert.rejects(
+        readFile(join(destination, "release-manifest.json")),
+        { code: "ENOENT" },
+      );
+    });
 });
 
 test("CI recording rechecks registration before opening the acknowledged 2×4 proofs", async (t) => {
@@ -1374,7 +1425,42 @@ test("measured admission binds the runner original, samples and aggregate limits
       }),
     /another platform/u,
   );
+  const stale = structuredClone(original);
+  stale.corpora.webvowl.observations[0].version = "4.0.1";
+  const staleBytes = encodeOriginal(stale);
+  performance.reportSha256 = createHash("sha256")
+    .update(staleBytes)
+    .digest("hex");
+  assert.throws(
+    () =>
+      validateConsumer(consumer, {
+        ...inputs,
+        readMeasuredCorpusEvidence: () => staleBytes,
+      }),
+    /another package version/u,
+  );
   performance.reportSha256 = reportSha256;
+  assert.deepEqual(
+    createMeasuredCorpusEvidence(reportBytes, consumer, performance.python)
+      .performance,
+    performance,
+  );
+  const badMeasurement = structuredClone(original);
+  badMeasurement.corpora.owlapi.observations[0].peakTreeBytes = 0;
+  assert.throws(
+    () =>
+      createMeasuredCorpusEvidence(
+        encodeOriginal(badMeasurement),
+        consumer,
+        performance.python,
+      ),
+    /Invalid owlapi measured peakTreeBytes/u,
+  );
+  assert.throws(
+    () =>
+      createMeasuredCorpusEvidence(staleBytes, consumer, performance.python),
+    /another package version/u,
+  );
   const [sample] = performance.corpora.owlapi.observations;
   const { elapsedMs, peakTreeBytes } = sample;
   sample.elapsedMs = elapsedMs - 1;

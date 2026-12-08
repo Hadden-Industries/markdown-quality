@@ -25,8 +25,8 @@ import {
 import { qualifyRuntime } from "./qualify-runtime.js";
 import { qualifyMinimalConsumer } from "./qualify-minimal-consumer.js";
 import {
+  createMeasuredCorpusEvidence,
   encodeConsumerLayoutReport,
-  projectMeasuredCorpora,
 } from "./ci-consumer.js";
 import {
   installedLayoutContext,
@@ -565,18 +565,15 @@ try {
         join(resolve(corpusOutput), "qualification.json"),
         64 * 1024 * 1024,
       );
-      const corpusReport = JSON.parse(reportBytes);
-      assert.equal(
-        corpusReport.mode,
-        corpusCheckOnly ? "correctness" : undefined,
-      );
-      const corpora = Object.entries(corpusReport.corpora);
+      let corpusReport;
       if (corpusCheckOnly) {
+        corpusReport = JSON.parse(reportBytes);
+        assert.equal(corpusReport.mode, "correctness");
         corpusCorrectness = {
           schemaVersion: corpusReport.schemaVersion,
           python: actualPython,
           corpora: Object.fromEntries(
-            corpora.map(([name, result]) => {
+            Object.entries(corpusReport.corpora).map(([name, result]) => {
               assert.equal(result.observations.length, 1);
               const [observation] = result.observations;
               assert.equal(observation.timedOut, false);
@@ -596,14 +593,15 @@ try {
           ),
         };
       } else {
-        performanceEvidence = {
-          schemaVersion: corpusReport.schemaVersion,
-          python: actualPython,
-          reportSha256: digest(reportBytes),
-          corpora: projectMeasuredCorpora(corpusReport.corpora),
+        const subject = {
+          version: expected.version,
+          node: process.version,
+          platform,
         };
+        ({ performance: performanceEvidence, report: corpusReport } =
+          createMeasuredCorpusEvidence(reportBytes, subject, actualPython));
       }
-      for (const [corpus, result] of corpora)
+      for (const [corpus, result] of Object.entries(corpusReport.corpora))
         reportCiResult(
           corpusCheckOnly ? "Corpus correctness" : "Performance qualification",
           {

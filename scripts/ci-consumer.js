@@ -47,11 +47,7 @@ function verifyCorpusCorrectness(evidence) {
     supportsPython(evidence.python),
     "Missing or unsupported corpus Python identity",
   );
-  assert.deepEqual(
-    Object.keys(evidence.corpora ?? {}).sort(),
-    Object.keys(corpusOracles.corpora).sort(),
-    "Corpus evidence must cover both OwlAPI and WebVOWL",
-  );
+  verifyCorpusNames(evidence.corpora ?? {});
   for (const [name, pinned] of Object.entries(corpusOracles.corpora)) {
     const corpus = evidence.corpora[name];
     assert.equal(corpus.completeDiagnosticAndSelectedSourceParity, true);
@@ -65,7 +61,7 @@ function verifyCorpusCorrectness(evidence) {
 }
 
 /** Use the same projection when recording and reopening a measured original. */
-export function projectMeasuredCorpora(corpora) {
+function projectMeasuredCorpora(corpora) {
   return Object.fromEntries(
     Object.entries(corpora).map(([name, result]) => [
       name,
@@ -88,6 +84,176 @@ export function projectMeasuredCorpora(corpora) {
       },
     ]),
   );
+}
+
+function readMeasuredCorpusOriginal(bytes, { version, node, platform }) {
+  const original = JSON.parse(bytes);
+  assert.equal(original.schemaVersion, 1, "Invalid measured original schema");
+  assert.equal(
+    original.platform,
+    platform.split("-")[0],
+    "Measured original belongs to another platform",
+  );
+  assert.equal(
+    original.node,
+    node,
+    "Measured original belongs to another Node version",
+  );
+  assert.equal(
+    original.mode,
+    undefined,
+    "Measured receipt requires a measured original",
+  );
+  verifyCorpusNames(original.corpora);
+  for (const [name, corpus] of Object.entries(original.corpora)) {
+    assert.ok(Array.isArray(corpus.observations));
+    for (const sample of corpus.observations)
+      assert.equal(
+        sample.version,
+        version,
+        `${name} measured original belongs to another package version`,
+      );
+  }
+  return original;
+}
+
+export function createMeasuredCorpusEvidence(bytes, subject, python) {
+  const report = readMeasuredCorpusOriginal(bytes, subject);
+  const performance = {
+    schemaVersion: report.schemaVersion,
+    python,
+    reportSha256: createHash("sha256").update(bytes).digest("hex"),
+    corpora: projectMeasuredCorpora(report.corpora),
+  };
+  verifyMeasuredCorpusEvidence(performance, subject);
+  return { performance, report };
+}
+
+function verifyCorpusNames(corpora) {
+  assert.deepEqual(
+    Object.keys(corpora).sort(),
+    Object.keys(corpusOracles.corpora).sort(),
+    "Corpus evidence must cover both OwlAPI and WebVOWL",
+  );
+}
+
+function verifyMeasuredHeader(performance) {
+  assert.equal(
+    performance?.schemaVersion,
+    1,
+    "Invalid measured corpus evidence",
+  );
+  assert.ok(
+    supportsPython(performance.python),
+    "Missing or unsupported corpus Python identity",
+  );
+  verifyCorpusNames(performance.corpora);
+}
+
+function verifyMeasuredBounds(corpus) {
+  assert.equal(corpus.completeDiagnosticAndSelectedSourceParity, true);
+  assert.ok(Array.isArray(corpus.observations));
+  assert.equal(corpus.observations.length, 6);
+  assert.ok(
+    Number.isFinite(corpus.observedP95Ms) &&
+      corpus.observedP95Ms > 0 &&
+      corpus.observedP95Ms <= 30000,
+  );
+  assert.ok(
+    Number.isSafeInteger(corpus.peakTreeBytes) &&
+      corpus.peakTreeBytes > 0 &&
+      corpus.peakTreeBytes <= 536870912,
+  );
+  for (const sample of corpus.observations)
+    assert.equal(sample.activeDescendants, 0);
+}
+
+export function verifyMeasuredCorpusEvidence(
+  performance,
+  {
+    version,
+    platform,
+    node,
+    readMeasuredCorpusEvidence,
+    allowsArchivedIncumbent,
+  },
+) {
+  verifyMeasuredHeader(performance);
+  assert.match(
+    performance.reportSha256,
+    /^[a-f0-9]{64}$/u,
+    "Invalid measured reportSha256",
+  );
+  let originalCorpora;
+  let recoverIncumbent = false;
+  if (readMeasuredCorpusEvidence) {
+    const bytes = readMeasuredCorpusEvidence();
+    assert.equal(
+      createHash("sha256").update(bytes).digest("hex"),
+      performance.reportSha256,
+      "Measured receipt differs from the original runner report digest",
+    );
+    originalCorpora = projectMeasuredCorpora(
+      readMeasuredCorpusOriginal(bytes, { version, platform, node }).corpora,
+    );
+    recoverIncumbent =
+      Object.values(performance.corpora).some(
+        (corpus) => corpus.incumbentResultSha256WithoutVersion === undefined,
+      ) && allowsArchivedIncumbent?.(performance.reportSha256);
+  }
+  for (const [name, pinned] of Object.entries(corpusOracles.corpora)) {
+    const corpus = performance.corpora[name];
+    const original = originalCorpora?.[name];
+    const incumbent = corpus.incumbentResultSha256WithoutVersion;
+    const archivedIncumbent =
+      recoverIncumbent && incumbent === undefined
+        ? original?.incumbentResultSha256WithoutVersion
+        : undefined;
+    verifyPinnedCorpus(name, corpus, pinned, archivedIncumbent);
+    verifyMeasuredBounds(corpus);
+    const [first] = corpus.observations;
+    assert.match(
+      first.resultSha256,
+      /^[a-f0-9]{64}$/u,
+      `Invalid ${name} measured resultSha256`,
+    );
+    for (const sample of corpus.observations) {
+      assert.ok(
+        Number.isFinite(sample.elapsedMs) && sample.elapsedMs > 0,
+        `Invalid ${name} measured elapsedMs`,
+      );
+      assert.ok(
+        Number.isSafeInteger(sample.peakTreeBytes) && sample.peakTreeBytes > 0,
+        `Invalid ${name} measured peakTreeBytes`,
+      );
+      assert.equal(
+        sample.resultSha256,
+        first.resultSha256,
+        `${name} measured result digests differ`,
+      );
+    }
+    assert.equal(
+      corpus.observedP95Ms,
+      Math.max(...corpus.observations.map(({ elapsedMs }) => elapsedMs)),
+      `${name} observed p95 differs from the maximum sample`,
+    );
+    assert.equal(
+      corpus.peakTreeBytes,
+      Math.max(
+        ...corpus.observations.map(({ peakTreeBytes }) => peakTreeBytes),
+      ),
+      `${name} peak memory differs from the maximum sample`,
+    );
+    if (original)
+      assert.deepEqual(
+        {
+          ...corpus,
+          incumbentResultSha256WithoutVersion: incumbent ?? archivedIncumbent,
+        },
+        original,
+        `${name} measured receipt differs from the original runner report`,
+      );
+  }
 }
 
 /** Read the shared closed identity contract in jobs with only the Node toolchain. */
@@ -350,134 +516,18 @@ export function validateConsumer(
         );
       return report;
     }
-    assert.equal(
-      performance?.schemaVersion,
-      1,
-      "Invalid measured corpus evidence",
-    );
-    assert.ok(
-      supportsPython(performance.python),
-      "Missing or unsupported corpus Python identity",
-    );
-    assert.deepEqual(
-      Object.keys(performance.corpora).sort(),
-      Object.keys(corpusOracles.corpora).sort(),
-      "Corpus evidence must cover both OwlAPI and WebVOWL",
-    );
-    let originalCorpora;
-    let recoverIncumbent = false;
-    if (wasm) {
-      assert.match(
-        performance.reportSha256,
-        /^[a-f0-9]{64}$/u,
-        "Invalid measured reportSha256",
-      );
-      if (readMeasuredCorpusEvidence) {
-        const bytes = readMeasuredCorpusEvidence();
-        assert.equal(
-          createHash("sha256").update(bytes).digest("hex"),
-          performance.reportSha256,
-          "Measured receipt differs from the original runner report digest",
-        );
-        const original = JSON.parse(bytes);
-        assert.equal(original.schemaVersion, performance.schemaVersion);
-        assert.equal(
-          original.platform,
-          report.platform.split("-")[0],
-          "Measured original belongs to another platform",
-        );
-        assert.equal(
-          original.node,
-          report.node,
-          "Measured original belongs to another Node version",
-        );
-        assert.equal(
-          original.mode,
-          undefined,
-          "Measured receipt requires a measured original",
-        );
-        originalCorpora = projectMeasuredCorpora(original.corpora);
-        assert.deepEqual(
-          Object.keys(originalCorpora).sort(),
-          Object.keys(corpusOracles.corpora).sort(),
-        );
-        recoverIncumbent =
-          Object.values(performance.corpora).some(
-            (corpus) =>
-              corpus.incumbentResultSha256WithoutVersion === undefined,
-          ) && allowsArchivedIncumbent?.(performance.reportSha256);
-      }
-    }
-    for (const [name, pinned] of Object.entries(corpusOracles.corpora)) {
-      const corpus = performance.corpora[name];
-      const original = originalCorpora?.[name];
-      const incumbent = corpus.incumbentResultSha256WithoutVersion;
-      const archivedIncumbent =
-        recoverIncumbent && incumbent === undefined
-          ? original?.incumbentResultSha256WithoutVersion
-          : undefined;
-      assert.equal(corpus.completeDiagnosticAndSelectedSourceParity, true);
-      if (wasm) verifyPinnedCorpus(name, corpus, pinned, archivedIncumbent);
-      assert.ok(Array.isArray(corpus.observations));
-      assert.equal(corpus.observations.length, 6);
-      assert.ok(
-        Number.isFinite(corpus.observedP95Ms) &&
-          corpus.observedP95Ms > 0 &&
-          corpus.observedP95Ms <= 30000,
-      );
-      assert.ok(
-        Number.isSafeInteger(corpus.peakTreeBytes) &&
-          corpus.peakTreeBytes > 0 &&
-          corpus.peakTreeBytes <= 536870912,
-      );
-      for (const sample of corpus.observations)
-        assert.equal(sample.activeDescendants, 0);
-      if (wasm) {
-        const [first] = corpus.observations;
-        assert.match(
-          first.resultSha256,
-          /^[a-f0-9]{64}$/u,
-          `Invalid ${name} measured resultSha256`,
-        );
-        for (const sample of corpus.observations) {
-          assert.ok(
-            Number.isFinite(sample.elapsedMs) && sample.elapsedMs > 0,
-            `Invalid ${name} measured elapsedMs`,
-          );
-          assert.ok(
-            Number.isSafeInteger(sample.peakTreeBytes) &&
-              sample.peakTreeBytes > 0,
-            `Invalid ${name} measured peakTreeBytes`,
-          );
-          assert.equal(
-            sample.resultSha256,
-            first.resultSha256,
-            `${name} measured result digests differ`,
-          );
-        }
-        assert.equal(
-          corpus.observedP95Ms,
-          Math.max(...corpus.observations.map(({ elapsedMs }) => elapsedMs)),
-          `${name} observed p95 differs from the maximum sample`,
-        );
-        assert.equal(
-          corpus.peakTreeBytes,
-          Math.max(
-            ...corpus.observations.map(({ peakTreeBytes }) => peakTreeBytes),
-          ),
-          `${name} peak memory differs from the maximum sample`,
-        );
-        if (original)
-          assert.deepEqual(
-            {
-              ...corpus,
-              incumbentResultSha256WithoutVersion:
-                incumbent ?? archivedIncumbent,
-            },
-            original,
-            `${name} measured receipt differs from the original runner report`,
-          );
-      }
+    if (wasm)
+      verifyMeasuredCorpusEvidence(performance, {
+        version,
+        platform: report.platform,
+        node: report.node,
+        readMeasuredCorpusEvidence,
+        allowsArchivedIncumbent,
+      });
+    else {
+      verifyMeasuredHeader(performance);
+      for (const corpus of Object.values(performance.corpora))
+        verifyMeasuredBounds(corpus);
     }
   }
   return report;

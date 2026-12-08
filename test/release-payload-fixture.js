@@ -722,6 +722,7 @@ export function offlineCorePayload(
             measuredCorpusOriginal(performance, {
               platform,
               node: header.node,
+              version,
             }),
           );
           performance.reportSha256 = evidence[original] = reportSha256;

@@ -435,6 +435,8 @@ def describe_mismatch(wanted, actual):
             _, separator, basename = path.rpartition("/")
             if separator and len(basename) <= 91:
                 path = path[:92 - len(basename)] + ".../" + basename
+            elif separator and len(basename) < 96:
+                path = '"' + basename
             else:
                 path = path[:40] + "..." + path[-53:]
         rule = mismatch_excerpt(mismatch_text(diagnostic.get("rule", MISSING)))

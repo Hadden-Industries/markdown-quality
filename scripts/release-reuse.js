@@ -28,8 +28,10 @@ import {
 import { downloadEvidence } from "./download-evidence.js";
 import {
   readDeclaredProducerInputs,
+  releaseBytes,
   verifyArchiveBytes,
 } from "./release-bytes.js";
+import { verifyMeasuredCorpusEvidence } from "./ci-consumer.js";
 import { verifyPromotion } from "./release-qualification.js";
 import { verifyReleaseManifestMembership } from "./release-coordinates.js";
 
@@ -269,14 +271,14 @@ export async function reuseQualification({
             ({ lane }) => lane.os === os && lane.node === node,
           );
           if (record.consumer.performance !== undefined)
-            artifacts.push([`performance-${os}`, producer]);
+            artifacts.push([`performance-${os}`, producer, record.consumer]);
         }
       }
     }
     const distribution = execution("Distribution");
     const distributionName = `release-distribution-${distribution.runAttempt}`;
     artifacts.push([distributionName, distribution]);
-    for (const [name, producer] of artifacts) {
+    for (const [name, producer, measuredConsumer] of artifacts) {
       const artifact = await acknowledged({
         execution: producer,
         name,
@@ -286,7 +288,19 @@ export async function reuseQualification({
             ? ".github/workflows/ci.yml"
             : ".github/workflows/qualification.yml",
       });
-      await transfer(artifact, join(scratch, "evidence", name));
+      const directory = join(scratch, "evidence", name);
+      await transfer(artifact, directory);
+      if (measuredConsumer)
+        verifyMeasuredCorpusEvidence(measuredConsumer.performance, {
+          version: promoted.version,
+          platform: measuredConsumer.platform,
+          node: measuredConsumer.node,
+          readMeasuredCorpusEvidence: () =>
+            releaseBytes(
+              join(directory, "qualification.json"),
+              64 * 1024 * 1024,
+            ),
+        });
     }
     retainPromotedManifest(archives, promoted, manifestBytes, proofBytes);
     if (promoted.sourcePackageFilename === undefined) {

@@ -211,6 +211,17 @@ class QualificationTests(unittest.TestCase):
         self.assertIn(f"line {wanted['line']}", message)
         self.assertLess(len(message), 600)
 
+    def test_basename_fits_when_the_directory_marker_does_not(self):
+        filename = "a" * 89 + ".md"
+        wanted = {"path": "docs/subdir/" + filename, "line": 12, "rule": "layout", "message": "Expected report"}
+        self.assertEqual(len(qualifier.mismatch_text(filename)), 94)
+        actual = {**wanted, "message": "Observed report"}
+        with self.assertRaisesRegex(ValueError, 'Field "message"') as failure:
+            qualifier.verify_corpus_sequence("webvowl", "diagnostics", [wanted], [actual])
+        message = str(failure.exception)
+        self.assertIn(f'path "{filename}", rule "layout", line 12', message)
+        self.assertLess(len(message), 600)
+
     def test_untimed_qualifier_rejects_changes_to_the_staged_inputs(self):
         def edit_document(staged):
             path = staged / "README.md"

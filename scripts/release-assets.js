@@ -293,15 +293,53 @@ export function verifyQualification(qualified) {
   }
 }
 
-export function releaseReportNames(matrix) {
+function releaseReportSlots(matrix) {
   assert.ok(matrix?.os?.length && matrix?.node?.length);
-  return ["candidate", "registry"]
-    .flatMap((kind) =>
-      matrix.os.flatMap((os) =>
-        matrix.node.map((node) => `${kind}-${os}-${node}.json`),
-      ),
-    )
-    .sort();
+  const entries = ["candidate", "registry"].flatMap((kind) =>
+    matrix.os.flatMap((os) =>
+      matrix.node.map((node) => [
+        `${kind}-${os}-${node}.json`,
+        {
+          kind,
+          os,
+          node,
+          platform: os.startsWith("windows-") ? "win32-x64" : "linux-x64",
+          qualification:
+            kind === "candidate"
+              ? "transported candidate archives"
+              : "public registry",
+        },
+      ]),
+    ),
+  );
+  const slots = new Map(entries);
+  assert.equal(slots.size, entries.length, "Duplicate release report slots");
+  return slots;
+}
+
+export function releaseReportNames(matrix) {
+  return [...releaseReportSlots(matrix).keys()].sort();
+}
+
+/** Use the lane in the authenticated build proof as the authority for promoted measurements. */
+export function verifyPromotedCorpusReport(
+  buildReceipt,
+  { os, node },
+  performance,
+) {
+  const lanes = buildReceipt.lanes.filter(
+    ({ lane }) => lane.os === os && lane.node === node,
+  );
+  assert.equal(
+    lanes.length,
+    1,
+    "Expected one original CI proof lane for the candidate report",
+  );
+  assert.equal(
+    performance?.reportSha256,
+    lanes[0].consumer.performance?.reportSha256,
+    "Measured corpus report differs from the original CI lane digest",
+  );
 }
 
 export function releaseNames(qualified) {
@@ -380,10 +418,11 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
   assert.equal(manifest.version, qualified.version);
   if (wasm) verifyReleaseManifestMembership(manifest, qualified.version);
   assert.equal(manifest.source.head, qualified.source);
+  let buildReceipt;
   if (qualified.promotion) {
     assert.deepEqual(manifest.promotion, qualified.promotion);
     assert.equal(releaseCommit(manifest), qualified.candidate.source);
-    verifyBuildEvidence(manifest, directory);
+    buildReceipt = verifyBuildEvidence(manifest, directory);
     assert.equal(
       hash(regularBytes(join(directory, "build-package-lock.json"))),
       manifest.source.lockSha256,
@@ -455,6 +494,10 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
   const latest = isCoreLatest(manifest.version, qualified.channel);
   const registryReports = latest ? new Map() : undefined;
   const coreArchive = manifest.archives.find(({ name }) => name === "core");
+  const slots =
+    qualified.schemaVersion === 1
+      ? undefined
+      : releaseReportSlots(qualified.candidate.matrix);
   let retainedPerformance;
   for (const [name, expected] of Object.entries(qualified.reports)) {
     const bytes = regularBytes(join(directory, name));
@@ -462,15 +505,26 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
     const report = JSON.parse(bytes);
     if (latest && name.startsWith("registry-"))
       registryReports.set(name, report);
-    if (qualified.schemaVersion !== 1) {
-      const os = expected.platform.startsWith("win32")
-        ? windowsRunner(qualified.candidate.runtimePolicy)
-        : ubuntuRunner(qualified.candidate.runtimePolicy);
+    if (slots) {
+      const slot = slots.get(name);
+      const { os, node, kind, qualification } = slot;
+      for (const field of ["platform", "node", "qualification"])
+        assert.equal(
+          expected[field],
+          slot[field],
+          `Report descriptor differs from the frozen matrix slot ${name}`,
+        );
+      if (
+        buildReceipt &&
+        kind === "candidate" &&
+        node === qualified.candidate.runtimePolicy.reference
+      )
+        verifyPromotedCorpusReport(buildReceipt, slot, report.performance);
       validateConsumer(report, {
         source: qualified.source,
-        node: expected.node,
+        node,
         os,
-        qualification: expected.qualification,
+        qualification,
         policy: qualified.candidate.runtimePolicy,
         release: consumerReleaseIdentity(
           manifest,

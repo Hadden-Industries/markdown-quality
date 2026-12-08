@@ -15,7 +15,10 @@ export const moduleMockExportOption =
     ? "namedExports"
     : "exports";
 
-export function measuredCorpusOriginal(performance, { platform, node }) {
+export function measuredCorpusOriginal(
+  performance,
+  { platform, node, version },
+) {
   return {
     schemaVersion: performance.schemaVersion,
     platform: platform.split("-")[0],
@@ -24,7 +27,14 @@ export function measuredCorpusOriginal(performance, { platform, node }) {
       Object.entries(performance.corpora).map(
         ([name, { manifestSha256, ...result }]) => [
           name,
-          { ...structuredClone(result), manifest: { sha256: manifestSha256 } },
+          {
+            ...structuredClone(result),
+            manifest: { sha256: manifestSha256 },
+            observations: result.observations.map((sample) => ({
+              ...sample,
+              version,
+            })),
+          },
         ],
       ),
     ),

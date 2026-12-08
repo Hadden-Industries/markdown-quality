@@ -22,6 +22,7 @@ import {
   releaseNames,
   verifyBundle,
   verifyPayloads,
+  verifyPromotedCorpusReport,
   verifyQualification,
 } from "../scripts/release-assets.js";
 import { repositoryPython } from "../scripts/python-target.js";
@@ -64,6 +65,59 @@ test("a historical schema-2 payload cannot mark a required security or distribut
         }),
       /Skipped release jobs differ/u,
     );
+});
+
+test("archive admission binds report descriptors to their frozen matrix slots", (t) => {
+  const { qualified, directory } = releaseFixture(t, true, undefined, "3.0.4");
+  const version = qualified.candidate.runtimePolicy.reference;
+  const [linux, windows] = ["ubuntu-", "windows-"].map((family) =>
+    qualified.candidate.matrix.os.find((os) => os.startsWith(family)),
+  );
+  const linuxName = `candidate-${linux}-${version}.json`;
+  const windowsName = `candidate-${windows}-${version}.json`;
+  const altered = structuredClone(qualified);
+  altered.reports[linuxName] = altered.reports[windowsName];
+  copyFileSync(join(directory, windowsName), join(directory, linuxName));
+  const source = readFileSync(
+    join(directory, `markdown-quality-${qualified.version}-source.tar`),
+  );
+  assert.throws(
+    () => verifyPayloads(altered, directory, source),
+    /descriptor differs from the frozen matrix slot/u,
+  );
+});
+
+test("promoted measurements must match the corresponding original CI proof lane", () => {
+  const linux = { os: "ubuntu-26.04", node: "26.14.0" };
+  const windows = { os: "windows-2025-vs2026", node: linux.node };
+  const original = hash("the authenticated Linux measurement");
+  const other = hash("the authenticated Windows measurement");
+  const proof = {
+    lanes: [
+      { lane: linux, consumer: { performance: { reportSha256: original } } },
+      { lane: windows, consumer: { performance: { reportSha256: other } } },
+    ],
+  };
+  assert.doesNotThrow(() =>
+    verifyPromotedCorpusReport(proof, linux, { reportSha256: original }),
+  );
+  assert.throws(
+    () => verifyPromotedCorpusReport(proof, linux, { reportSha256: other }),
+    /original CI lane digest/u,
+  );
+  assert.throws(
+    () => verifyPromotedCorpusReport(proof, linux, undefined),
+    /original CI lane digest/u,
+  );
+  const untimed = { lanes: [{ lane: linux, consumer: {} }] };
+  assert.doesNotThrow(() =>
+    verifyPromotedCorpusReport(untimed, linux, undefined),
+  );
+  assert.throws(
+    () =>
+      verifyPromotedCorpusReport(untimed, linux, { reportSha256: original }),
+    /original CI lane digest/u,
+  );
 });
 
 test(

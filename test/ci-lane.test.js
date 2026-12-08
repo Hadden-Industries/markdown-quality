@@ -367,7 +367,11 @@ function fixture(t, version, changes = {}) {
     performance &&
     put(
       "measured-corpora.json",
-      measuredCorpusOriginal(performance, { platform, node: process.version }),
+      measuredCorpusOriginal(performance, {
+        platform,
+        node: process.version,
+        version,
+      }),
     );
   if (performance) performance.reportSha256 = measuredOriginal.sha256;
   const report = put("consumer.json", {
