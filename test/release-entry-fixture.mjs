@@ -70,7 +70,7 @@ export function entryWorld(t, phase, exactSource, { coreStage = false } = {}) {
   const originalManifest = readFileSync(manifestPath);
   const manifest = JSON.parse(originalManifest);
   if (coreStage) {
-    manifest.version = "4.0.0";
+    manifest.version = controllerVersion;
     manifest.schemaVersion = 2;
     const core = manifest.archives.find(({ name }) => name === "core");
     const original = join(f.input, core.filename);
