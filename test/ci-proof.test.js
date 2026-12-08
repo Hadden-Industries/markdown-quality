@@ -769,7 +769,11 @@ test("reuse shares completed attempt inventories but rechecks mutable run state"
   );
 });
 
-async function redirectedCoreQualification(t, attempt, measurementFault) {
+async function redirectedCoreQualification(
+  t,
+  attempt,
+  { measurementFault, changeCandidate = (report) => report } = {},
+) {
   const f = fixture(attempt);
   assert.deepEqual([f.matrix.os.length, f.matrix.node.length], [2, 4]);
   const dimensions = {
@@ -985,7 +989,24 @@ async function redirectedCoreQualification(t, attempt, measurementFault) {
       bytes(record),
       560 + index,
     );
-    retain(job, reference ? "candidate-" + os : `candidate-${os}-${node}`);
+    const candidateRole = reference
+      ? `candidate-${os}`
+      : `candidate-${os}-${node}`;
+    const candidate = changeCandidate(structuredClone(record.consumer), {
+      reference,
+    });
+    const candidateFiles = {
+      "proof.txt": "redirected exact predecessor bytes",
+    };
+    if (candidate !== undefined)
+      candidateFiles["candidate-qualification.json"] = bytes(candidate);
+    retain(
+      job,
+      candidateRole,
+      undefined,
+      undefined,
+      qualificationZip(t, candidateFiles),
+    );
     if (reference) retain(job, "recipient-" + os);
   }
   retain(
@@ -1099,12 +1120,70 @@ test("manual reuse opens every predecessor of a 2×4 v4 qualification through a 
 });
 
 test("release reuse falls back before promotion when a measured original is missing or differs", async (t) => {
-  for (const [fault, reason] of [
-    ["missing", /qualification.json/u],
-    ["different bytes", /original runner report digest/u],
+  const receiptMismatch =
+    /Measured corpus receipt differs from the original CI lane/u;
+  for (const [name, options, reason] of [
+    [
+      "missing measurement original",
+      { measurementFault: "missing" },
+      /qualification.json/u,
+    ],
+    [
+      "different measurement bytes",
+      { measurementFault: "different bytes" },
+      /original runner report digest/u,
+    ],
+    [
+      "missing candidate report",
+      {
+        changeCandidate: (report, { reference }) =>
+          reference ? undefined : report,
+      },
+      /candidate-qualification.json/u,
+    ],
+    [
+      "different candidate digest",
+      {
+        changeCandidate: (report, { reference }) => {
+          if (reference) report.performance.reportSha256 = "f".repeat(64);
+          return report;
+        },
+      },
+      receiptMismatch,
+    ],
+    [
+      "missing candidate measurement",
+      {
+        changeCandidate: (report, { reference }) => {
+          if (reference) delete report.performance;
+          return report;
+        },
+      },
+      receiptMismatch,
+    ],
+    [
+      "different candidate Python",
+      {
+        changeCandidate: (report, { reference }) => {
+          if (reference) report.performance.python = "3.99.0";
+          return report;
+        },
+      },
+      receiptMismatch,
+    ],
+    [
+      "unexpected compatibility-lane measurement",
+      {
+        changeCandidate: (report, { reference }) => {
+          if (!reference) report.performance = {};
+          return report;
+        },
+      },
+      receiptMismatch,
+    ],
   ])
-    await t.test(fault, async (t) => {
-      const qualification = await redirectedCoreQualification(t, 4, fault);
+    await t.test(name, async (t) => {
+      const qualification = await redirectedCoreQualification(t, 4, options);
       const temporary = await mkdtemp(
         join(tmpdir(), "qualification-measurement-miss-"),
       );
@@ -1445,6 +1524,36 @@ test("measured admission binds the runner original, samples and aggregate limits
       .performance,
     performance,
   );
+  for (const [failure, reason] of [
+    [{ timedOut: true }, /owlapi measured sample timed out/u],
+    [{ exitCode: 2 }, /owlapi measured sample failed/u],
+    [
+      { errors: [{ code: "observer-error" }] },
+      /owlapi measured sample has errors/u,
+    ],
+  ]) {
+    const failed = structuredClone(original);
+    Object.assign(failed.corpora.owlapi.observations[0], failure);
+    const failedBytes = encodeOriginal(failed);
+    assert.throws(
+      () =>
+        createMeasuredCorpusEvidence(failedBytes, consumer, performance.python),
+      reason,
+    );
+    const failedDigest = createHash("sha256").update(failedBytes).digest("hex");
+    const changed = {
+      ...consumer,
+      performance: { ...performance, reportSha256: failedDigest },
+    };
+    assert.throws(
+      () =>
+        validateConsumer(changed, {
+          ...inputs,
+          readMeasuredCorpusEvidence: () => failedBytes,
+        }),
+      reason,
+    );
+  }
   const badMeasurement = structuredClone(original);
   badMeasurement.corpora.owlapi.observations[0].peakTreeBytes = 0;
   assert.throws(

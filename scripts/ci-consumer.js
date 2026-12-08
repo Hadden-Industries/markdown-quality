@@ -107,14 +107,37 @@ function readMeasuredCorpusOriginal(bytes, { version, node, platform }) {
   verifyCorpusNames(original.corpora);
   for (const [name, corpus] of Object.entries(original.corpora)) {
     assert.ok(Array.isArray(corpus.observations));
-    for (const sample of corpus.observations)
+    for (const sample of corpus.observations) {
       assert.equal(
         sample.version,
         version,
         `${name} measured original belongs to another package version`,
       );
+      assert.equal(sample.timedOut, false, `${name} measured sample timed out`);
+      assert.ok(
+        sample.exitCode === 0 || sample.exitCode === 1,
+        `${name} measured sample failed`,
+      );
+      assert.deepEqual(sample.errors, [], `${name} measured sample has errors`);
+    }
   }
   return original;
+}
+
+/** Bind a transported measured receipt, including its presence, to the CI lane. */
+export function verifyMeasuredCorpusReceipt(performance, original) {
+  assert.deepEqual(
+    performance,
+    original,
+    "Measured corpus receipt differs from the original CI lane",
+  );
+  if (performance !== undefined) {
+    const digest = performance?.reportSha256;
+    assert.ok(
+      typeof digest === "string" && /^[a-f0-9]{64}$/u.test(digest),
+      "Invalid measured corpus receipt digest",
+    );
+  }
 }
 
 export function createMeasuredCorpusEvidence(bytes, subject, python) {

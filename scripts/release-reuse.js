@@ -31,7 +31,10 @@ import {
   releaseBytes,
   verifyArchiveBytes,
 } from "./release-bytes.js";
-import { verifyMeasuredCorpusEvidence } from "./ci-consumer.js";
+import {
+  verifyMeasuredCorpusEvidence,
+  verifyMeasuredCorpusReceipt,
+} from "./ci-consumer.js";
 import { verifyPromotion } from "./release-qualification.js";
 import { verifyReleaseManifestMembership } from "./release-coordinates.js";
 
@@ -249,7 +252,6 @@ export async function reuseQualification({
       proofBytes,
     });
     assert.equal(promoted.version, environment.RELEASE_VERSION);
-    const artifacts = [];
     const execution = (name) => {
       const matches = receipt.executions.filter(
         (item) => item.job.name === name,
@@ -257,51 +259,83 @@ export async function reuseQualification({
       assert.equal(matches.length, 1, `Missing original ${name}`);
       return matches[0];
     };
+    const retainEvidence = async (
+      name,
+      producer,
+      role = name,
+      workflow = ".github/workflows/qualification.yml",
+    ) => {
+      const artifact = await acknowledged({
+        execution: producer,
+        name,
+        role,
+        workflow,
+      });
+      const directory = join(scratch, "evidence", name);
+      await transfer(artifact, directory);
+      return directory;
+    };
+    const maximumReportBytes = 64 * 1024 * 1024;
     for (const os of matrix.os) {
       for (const node of matrix.node) {
         const reference = node === promoted.runtimePolicy.reference;
         const producer = execution(`Product / Qualify ${os} / Node ${node}`);
-        artifacts.push([
+        const directory = await retainEvidence(
           reference ? `candidate-${os}` : `candidate-${os}-${node}`,
           producer,
-        ]);
-        if (reference) {
-          artifacts.push([`recipient-${os}`, producer]);
-          const record = receipt.lanes.find(
-            ({ lane }) => lane.os === os && lane.node === node,
+        );
+        const candidate = JSON.parse(
+          releaseBytes(
+            join(directory, "candidate-qualification.json"),
+            maximumReportBytes,
+          ),
+        );
+        const { consumer } = receipt.lanes.find(
+          ({ lane }) => lane.os === os && lane.node === node,
+        );
+        for (const field of [
+          "candidate",
+          "manifestSha256",
+          "version",
+          "platform",
+          "node",
+        ])
+          assert.equal(
+            candidate[field],
+            consumer[field],
+            `Candidate report ${field} differs from the original CI lane`,
           );
-          if (record.consumer.performance !== undefined)
-            artifacts.push([`performance-${os}`, producer, record.consumer]);
-        }
+        verifyMeasuredCorpusReceipt(
+          candidate.performance,
+          consumer.performance,
+        );
+        if (!reference) continue;
+        await retainEvidence(`recipient-${os}`, producer);
+        if (candidate.performance === undefined) continue;
+        const measurements = await retainEvidence(
+          `performance-${os}`,
+          producer,
+        );
+        verifyMeasuredCorpusEvidence(candidate.performance, {
+          version: promoted.version,
+          platform: candidate.platform,
+          node: candidate.node,
+          readMeasuredCorpusEvidence: () =>
+            releaseBytes(
+              join(measurements, "qualification.json"),
+              maximumReportBytes,
+            ),
+        });
       }
     }
     const distribution = execution("Distribution");
     const distributionName = `release-distribution-${distribution.runAttempt}`;
-    artifacts.push([distributionName, distribution]);
-    for (const [name, producer, measuredConsumer] of artifacts) {
-      const artifact = await acknowledged({
-        execution: producer,
-        name,
-        role: producer === distribution ? "release-distribution" : name,
-        workflow:
-          producer === distribution
-            ? ".github/workflows/ci.yml"
-            : ".github/workflows/qualification.yml",
-      });
-      const directory = join(scratch, "evidence", name);
-      await transfer(artifact, directory);
-      if (measuredConsumer)
-        verifyMeasuredCorpusEvidence(measuredConsumer.performance, {
-          version: promoted.version,
-          platform: measuredConsumer.platform,
-          node: measuredConsumer.node,
-          readMeasuredCorpusEvidence: () =>
-            releaseBytes(
-              join(directory, "qualification.json"),
-              64 * 1024 * 1024,
-            ),
-        });
-    }
+    await retainEvidence(
+      distributionName,
+      distribution,
+      "release-distribution",
+      ".github/workflows/ci.yml",
+    );
     retainPromotedManifest(archives, promoted, manifestBytes, proofBytes);
     if (promoted.sourcePackageFilename === undefined) {
       const producerLockPath = join(archives, "build-package-lock.json");

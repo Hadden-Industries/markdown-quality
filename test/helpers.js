@@ -33,6 +33,9 @@ export function measuredCorpusOriginal(
             observations: result.observations.map((sample) => ({
               ...sample,
               version,
+              timedOut: false,
+              exitCode: 1,
+              errors: [],
             })),
           },
         ],

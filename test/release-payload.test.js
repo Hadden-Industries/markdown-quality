@@ -32,6 +32,10 @@ import {
   verifyRetainedDistributionNpmGraphs,
 } from "../scripts/release-reuse-evidence.js";
 import { repository } from "../scripts/release-identity.js";
+import {
+  inactiveQualificationJobs,
+  releaseQualificationJobNames,
+} from "../scripts/release-qualification.js";
 import { releaseFixture } from "./release-fixture.js";
 import {
   missingCorePayload,
@@ -103,11 +107,23 @@ test("promoted measurements must match the corresponding original CI proof lane"
   );
   assert.throws(
     () => verifyPromotedCorpusReport(proof, linux, { reportSha256: other }),
-    /original CI lane digest/u,
+    /Measured corpus receipt differs from the original CI lane/u,
   );
   assert.throws(
     () => verifyPromotedCorpusReport(proof, linux, undefined),
-    /original CI lane digest/u,
+    /Measured corpus receipt differs from the original CI lane/u,
+  );
+  const measured = { reportSha256: original, python: "3.14.6" };
+  const measuredProof = {
+    lanes: [{ lane: linux, consumer: { performance: measured } }],
+  };
+  assert.throws(
+    () =>
+      verifyPromotedCorpusReport(measuredProof, linux, {
+        ...measured,
+        python: "3.99.0",
+      }),
+    /Measured corpus receipt differs from the original CI lane/u,
   );
   const untimed = { lanes: [{ lane: linux, consumer: {} }] };
   assert.doesNotThrow(() =>
@@ -116,8 +132,111 @@ test("promoted measurements must match the corresponding original CI proof lane"
   assert.throws(
     () =>
       verifyPromotedCorpusReport(untimed, linux, { reportSha256: original }),
-    /original CI lane digest/u,
+    /Measured corpus receipt differs from the original CI lane/u,
   );
+});
+
+test("archive admission rejects a measurement added to a promoted compatibility slot", (t) => {
+  const { qualified, directory } = releaseFixture(t, true, undefined, "3.0.4");
+  const { matrix, runtimePolicy } = qualified.candidate;
+  const read = (name) => JSON.parse(readFileSync(join(directory, name)));
+  const put = (name, value) => {
+    const bytes = json(value);
+    writeFileSync(join(directory, name), bytes);
+    return hash(bytes);
+  };
+  const manifest = read("release-manifest.json");
+  const tree = "a".repeat(40);
+  const releaseCommit = "b".repeat(40);
+  const parents = [qualified.source, "c".repeat(40)];
+  const lockSha256 = put("build-package-lock.json", {
+    lockfileVersion: 3,
+    packages: {},
+  });
+  Object.assign(manifest.source, { tree, lockSha256 });
+  const buildManifestSha256 = put("build-manifest.json", manifest);
+  const proofSha256 = put("build-qualification.json", {
+    schemaVersion: 2,
+    mode: "FULL",
+    repository,
+    runId: 99,
+    runAttempt: 1,
+    pullRequest: 91,
+    snapshot: { commit: qualified.source, tree, parents },
+    matrix,
+    lanes: matrix.os.flatMap((os) =>
+      matrix.node.map((node) => ({
+        lane: { os, node },
+        consumer: {
+          performance: read(`candidate-${os}-${node}.json`).performance,
+        },
+      })),
+    ),
+  });
+  qualified.promotion = {
+    schemaVersion: 1,
+    buildCommit: qualified.source,
+    releaseCommit,
+    tree,
+    parents,
+    buildManifestSha256,
+    proofSha256,
+    run: 99,
+    attempt: 1,
+    pullRequest: 91,
+  };
+  Object.assign(qualified.candidate, {
+    source: releaseCommit,
+    qualificationMode: "reused",
+    jobs: releaseQualificationJobNames(
+      matrix,
+      runtimePolicy,
+      "reused",
+      qualified.version,
+    ),
+    skippedJobs: inactiveQualificationJobs("reused", qualified.version),
+  });
+  Object.assign(qualified.evidence, {
+    "build-manifest.json": buildManifestSha256,
+    "build-qualification.json": proofSha256,
+    "build-package-lock.json": lockSha256,
+    "build-distribution-evidence.json": put(
+      "build-distribution-evidence.json",
+      read("distribution-evidence.json"),
+    ),
+  });
+  qualified.manifestSha256 = put("release-manifest.json", {
+    ...manifest,
+    promotion: qualified.promotion,
+  });
+  qualified.originsSha256 = put("publication-origins.json", {
+    ...read("publication-origins.json"),
+    manifestSha: qualified.manifestSha256,
+  });
+  for (const [name, descriptor] of Object.entries(qualified.reports))
+    descriptor.sha256 = put(name, {
+      ...read(name),
+      manifestSha256: name.startsWith("candidate-")
+        ? buildManifestSha256
+        : qualified.manifestSha256,
+    });
+  const node = matrix.node.find((value) => value !== runtimePolicy.reference);
+  const name = `candidate-${matrix.os[0]}-${node}.json`;
+  const original = read(name);
+  assert.equal(original.performance, undefined);
+  const source = readFileSync(
+    join(directory, `markdown-quality-${qualified.version}-source.tar`),
+  );
+  for (const performance of [
+    {},
+    { reportSha256: hash("unrecorded measurement") },
+  ]) {
+    qualified.reports[name].sha256 = put(name, { ...original, performance });
+    assert.throws(
+      () => verifyPayloads(qualified, directory, source),
+      /Measured corpus receipt differs from the original CI lane/u,
+    );
+  }
 });
 
 test(
