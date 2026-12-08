@@ -586,6 +586,13 @@ try {
                   manifestSha256: result.manifest.sha256,
                   incumbentResultSha256WithoutVersion:
                     result.incumbentResultSha256WithoutVersion,
+                  ...(Object.hasOwn(
+                    result,
+                    "reviewedDiagnosticAdditionsSha256",
+                  ) && {
+                    reviewedDiagnosticAdditionsSha256:
+                      result.reviewedDiagnosticAdditionsSha256,
+                  }),
                   resultSha256: observation.resultSha256,
                 },
               ];
@@ -597,6 +604,7 @@ try {
           version: expected.version,
           node: process.version,
           platform,
+          wasmSha256: expectedEngine?.wasmSha256,
         };
         ({ performance: performanceEvidence, report: corpusReport } =
           createMeasuredCorpusEvidence(reportBytes, subject, actualPython));

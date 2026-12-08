@@ -54,7 +54,7 @@ function fixture(t, version, changes = {}) {
     backend: "wasm",
     target: "wasm32-unknown-unknown",
     glueSha256: "1".repeat(64),
-    wasmSha256: "3".repeat(64),
+    wasmSha256: changes.wasmSha256 ?? "3".repeat(64),
     sourceCommit: "4".repeat(40),
     patchSha256: "5".repeat(64),
     build: {
@@ -572,6 +572,63 @@ test(
       incomplete.child.stderr,
       /Missing installed package and Git SDK/u,
     );
+  },
+);
+
+test(
+  "reference lanes require reviewed diagnostic additions only for their exact candidate",
+  { skip: !supportedHost || process.versions.node !== nodeSupport.reference },
+  (t) => {
+    const version = "4.0.1";
+    const review = corpusOracles.reviewedDiagnosticAdditions[version];
+    const corpora = Object.fromEntries(
+      Object.entries(corpusOracles.corpora).map(([name, pinned]) => [
+        name,
+        {
+          completeDiagnosticAndSelectedSourceParity: true,
+          manifestSha256: pinned.manifestSha256,
+          incumbentResultSha256WithoutVersion:
+            pinned.resultSha256WithoutVersion,
+          resultSha256: sha256(`observed ${name} result`),
+          reviewedDiagnosticAdditionsSha256: review.corpora[name],
+        },
+      ]),
+    );
+    const evidence = { schemaVersion: 1, python: "3.15.2", corpora };
+    const candidate = {
+      omitPerformance: true,
+      wasmSha256: review.wasmSha256,
+      corpusCorrectness: evidence,
+    };
+    const accepted = fixture(t, version, candidate);
+    assert.equal(accepted.child.status, 0, accepted.child.stderr);
+    assert.deepEqual(
+      JSON.parse(readFileSync(accepted.output)).consumer.corpusCorrectness,
+      evidence,
+    );
+
+    const missing = structuredClone(evidence);
+    delete missing.corpora.owlapi.reviewedDiagnosticAdditionsSha256;
+    const incorrect = structuredClone(evidence);
+    incorrect.corpora.webvowl.reviewedDiagnosticAdditionsSha256 =
+      review.corpora.owlapi;
+    for (const [subject, options] of [
+      [version, { corpusCorrectness: missing }],
+      [version, { corpusCorrectness: incorrect }],
+      [version, { wasmSha256: "3".repeat(64) }],
+      ["4.1.0", {}],
+    ]) {
+      const { child, output } = fixture(t, subject, {
+        ...candidate,
+        ...options,
+      });
+      assert.equal(child.status, 1, child.stderr || child.stdout);
+      assert.match(
+        child.stderr,
+        /corpus evidence differs from the reviewed diagnostic additions/u,
+      );
+      assert.equal(existsSync(output), false);
+    }
   },
 );
 

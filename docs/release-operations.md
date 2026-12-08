@@ -149,6 +149,7 @@ Major releases of the Wasm core require performance admission.
 Minor and patch releases can proceed through qualification and publication with both performance admission fields omitted.
 For these releases, each hosted reference lane runs one untimed check per pinned corpus against its retained full report.
 The original candidate report records parity of the full diagnostic list, selected paths, exit code and outcome.
+For 4.0.1, the comparison also checks the exact ordered diagnostic additions reviewed for the bundled formatter and retains every original finding in order.
 Run benchmarks separately when performance measurements would help the release decision.
 [Paired benchmark procedure](performance-paired-qualification.md)
 Any performance admission included in the review must meet the same evidence checks.

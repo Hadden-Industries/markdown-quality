@@ -26,6 +26,21 @@ class QualificationTests(unittest.TestCase):
             self.assertEqual(len(result["selection"]["files"]), expected["selected"])
             self.assertEqual(result["errors"], [])
 
+    def test_reviewed_additions_bind_the_finding_and_its_position(self):
+        first = {"path": "a.md", "rule": "layout"}
+        second = {"path": "b.md", "rule": "layout"}
+        added = {"path": "a.md", "rule": "fused"}
+        pinned = qualifier.digest(b'[[1,{"path":"a.md","rule":"fused"}]]')
+        verify = qualifier.verify_reviewed_diagnostic_additions
+        self.assertEqual(verify("owlapi", [first, second], [first, added, second], pinned),
+                         [[1, added]])
+        for observed in ([added, first, second], [first, added, added, second],
+                         [first, {**added, "rule": "wrap"}, second]):
+            with self.subTest(observed=observed), self.assertRaisesRegex(ValueError, "reviewed ordered diagnostic additions"):
+                verify("owlapi", [first, second], observed, pinned)
+        with self.assertRaisesRegex(ValueError, "lacks the retained diagnostic"):
+            verify("owlapi", [first, second], [added, second], pinned)
+
     def test_missing_corrupt_and_changed_reports_are_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             fixtures = Path(directory)

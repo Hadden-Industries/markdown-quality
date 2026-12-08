@@ -442,7 +442,11 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
     assert.equal(qualified.toolManifestSha256, manifest.toolManifestSha256);
     const pins = materialPins.wasmSource;
     assert.equal(qualified.materials[pins.filename], pins.sha256);
-    assert.equal(qualified.materials["snapper-wasm.patch"], pins.patch.sha256);
+    assert.equal(
+      qualified.materials["snapper-wasm.patch"],
+      materialPins.retainedWasmPatchSha256[qualified.version] ??
+        pins.patch.sha256,
+    );
     assert.deepEqual(
       Object.keys(manifest.wasmEvidence).sort(),
       [...pins.archivalEvidence].sort(),

@@ -462,6 +462,24 @@ def verify_corpus_sequence(name, label, expected, observed):
             raise ValueError(f"{name} {label} differ at item {index}.{describe_mismatch(wanted, actual)}")
 
 
+def verify_reviewed_diagnostic_additions(name, incumbent, observed, expected_sha256):
+    """Keep every original finding in order and bind each new finding and position."""
+    ensure(isinstance(observed, list), f"{name} diagnostics must be JSON arrays.")
+    matched, additions = 0, []
+    for index, finding in enumerate(observed):
+        if matched < len(incumbent) and finding == incumbent[matched]:
+            matched += 1
+        else:
+            additions.append([index, finding])
+    if matched != len(incumbent):
+        raise ValueError(f"{name} lacks the retained diagnostic at item {matched + 1}."
+                         f"{describe_mismatch(incumbent[matched], MISSING)}")
+    canonical = json.dumps(additions, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ensure(digest(canonical) == expected_sha256,
+           f"{name} differs from the reviewed ordered diagnostic additions.")
+    return additions
+
+
 def qualify(node, cli, corpus_parent, output, git_sources=None, *, correctness_only=False):
     git_sources = git_sources or {}
     inventory = runpy.run_path(str(CORPUS_INVENTORY_PATH))
@@ -469,6 +487,7 @@ def qualify(node, cli, corpus_parent, output, git_sources=None, *, correctness_o
     incumbents = {name: load_incumbent(name) for name in CORPORA}
     output.mkdir(parents=True, exist_ok=False)
     version = json.loads((Path(cli).resolve().parent.parent / "package.json").read_text(encoding="utf-8"))["version"]
+    review = ORACLES.get("reviewedDiagnosticAdditions", {}).get(version)
     observer, count = ("--observe-correctness", 1) if correctness_only else ("--observe", 6)
     report = {"schemaVersion": 1, "platform": sys.platform, "node": subprocess.check_output([node, "--version"]).decode().strip(),
               "method": ("One untimed fresh-process full check per complete public corpus."
@@ -525,16 +544,26 @@ def qualify(node, cli, corpus_parent, output, git_sources=None, *, correctness_o
             result_bytes = (output / f"{name}-{index}.stdout.json").read_bytes()
             ensure(observation["resultSha256"] == digest(result_bytes), f"{name} observed result bytes differ from the receipt.")
             result = json.loads(result_bytes)
-            verify_corpus_sequence(name, "diagnostics", incumbent["diagnostics"], result["diagnostics"])
+            reviewed_additions_sha256 = None
+            expected_counts = Counter(pinned["diagnosticsByRule"])
+            expected_count = pinned["diagnosticCount"]
+            if review and result.get("engine", {}).get("wasmSha256") == review["wasmSha256"]:
+                reviewed_additions_sha256 = review["corpora"][name]
+                additions = verify_reviewed_diagnostic_additions(
+                    name, incumbent["diagnostics"], result["diagnostics"], reviewed_additions_sha256)
+                expected_counts.update(finding["rule"] for _, finding in additions)
+                expected_count += len(additions)
+            else:
+                verify_corpus_sequence(name, "diagnostics", incumbent["diagnostics"], result["diagnostics"])
             verify_corpus_sequence(name, "selected paths", incumbent["selection"]["files"], result["selection"]["files"])
             expected_exit = (incumbent["exitCode"], incumbent["outcome"])
             actual_exit = (result["exitCode"], outcome(result))
             ensure(actual_exit == expected_exit,
                    f"{name} exit code or outcome differs. Expected {expected_exit!r}. Observed {actual_exit!r}.")
             ensure(observation["selected"] == pinned["selected"], f"{name} selected path count differs from the pinned count.")
-            ensure(len(observation["diagnostics"]) == pinned["diagnosticCount"],
+            ensure(len(observation["diagnostics"]) == expected_count,
                    f"{name} diagnostic count differs from the pinned count.")
-            ensure(dict(Counter(d["rule"] for d in observation["diagnostics"])) == pinned["diagnosticsByRule"],
+            ensure(dict(Counter(d["rule"] for d in observation["diagnostics"])) == dict(expected_counts),
                    f"{name} diagnostic counts by rule differ from the pinned counts.")
             # Reopen the physical inputs after the child exits, before the next observation.
             inventory["verify_corpus_staging"](staged, before, policy_bytes)
@@ -547,6 +576,8 @@ def qualify(node, cli, corpus_parent, output, git_sources=None, *, correctness_o
                     "incumbentResultSha256WithoutVersion": pinned["resultSha256WithoutVersion"],
                     "completeDiagnosticAndSelectedSourceParity": True,
                     "trustedFixturePolicySha256": digest(policy_bytes)}
+        if reviewed_additions_sha256 is not None:
+            evidence["reviewedDiagnosticAdditionsSha256"] = reviewed_additions_sha256
         if not correctness_only:
             ensure(len({item["resultSha256"] for item in observations}) == 1, f"{name} measured results differ between observations.")
             p95 = max(item["elapsedMs"] for item in observations)

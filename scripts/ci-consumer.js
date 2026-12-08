@@ -23,7 +23,17 @@ import {
 import { repository } from "./release-identity.js";
 import corpusOracles from "../test/fixtures/performance-oracles.json" with { type: "json" };
 
-function verifyPinnedCorpus(name, corpus, pinned, archivedIncumbent) {
+function reviewedDiagnosticAdditions(version, wasmSha256) {
+  const review = corpusOracles.reviewedDiagnosticAdditions?.[version];
+  return review?.wasmSha256 === wasmSha256 ? review?.corpora : undefined;
+}
+
+function verifyPinnedCorpus(
+  name,
+  corpus,
+  pinned,
+  { archivedIncumbent, additionsSha256 } = {},
+) {
   assert.equal(
     corpus.manifestSha256,
     pinned.manifestSha256,
@@ -35,9 +45,14 @@ function verifyPinnedCorpus(name, corpus, pinned, archivedIncumbent) {
     pinned.resultSha256WithoutVersion,
     `${name} corpus incumbent differs from the pinned oracle`,
   );
+  assert.equal(
+    corpus.reviewedDiagnosticAdditionsSha256,
+    additionsSha256,
+    `${name} corpus evidence differs from the reviewed diagnostic additions`,
+  );
 }
 
-function verifyCorpusCorrectness(evidence) {
+function verifyCorpusCorrectness(evidence, version, wasmSha256) {
   assert.equal(
     evidence?.schemaVersion,
     1,
@@ -48,10 +63,13 @@ function verifyCorpusCorrectness(evidence) {
     "Missing or unsupported corpus Python identity",
   );
   verifyCorpusNames(evidence.corpora ?? {});
+  const additions = reviewedDiagnosticAdditions(version, wasmSha256);
   for (const [name, pinned] of Object.entries(corpusOracles.corpora)) {
     const corpus = evidence.corpora[name];
     assert.equal(corpus.completeDiagnosticAndSelectedSourceParity, true);
-    verifyPinnedCorpus(name, corpus, pinned);
+    verifyPinnedCorpus(name, corpus, pinned, {
+      additionsSha256: additions?.[name],
+    });
     assert.match(
       corpus.resultSha256,
       /^[a-f0-9]{64}$/u,
@@ -73,6 +91,10 @@ function projectMeasuredCorpora(corpora) {
         manifestSha256: result.manifest.sha256,
         incumbentResultSha256WithoutVersion:
           result.incumbentResultSha256WithoutVersion,
+        ...(Object.hasOwn(result, "reviewedDiagnosticAdditionsSha256") && {
+          reviewedDiagnosticAdditionsSha256:
+            result.reviewedDiagnosticAdditionsSha256,
+        }),
         observations: result.observations.map(
           ({ elapsedMs, peakTreeBytes, activeDescendants, resultSha256 }) => ({
             elapsedMs,
@@ -200,6 +222,7 @@ export function verifyMeasuredCorpusEvidence(
     version,
     platform,
     node,
+    wasmSha256,
     readMeasuredCorpusEvidence,
     allowsArchivedIncumbent,
   },
@@ -210,6 +233,7 @@ export function verifyMeasuredCorpusEvidence(
     /^[a-f0-9]{64}$/u,
     "Invalid measured reportSha256",
   );
+  const additions = reviewedDiagnosticAdditions(version, wasmSha256);
   let originalCorpora;
   let recoverIncumbent = false;
   if (readMeasuredCorpusEvidence) {
@@ -235,7 +259,10 @@ export function verifyMeasuredCorpusEvidence(
       recoverIncumbent && incumbent === undefined
         ? original?.incumbentResultSha256WithoutVersion
         : undefined;
-    verifyPinnedCorpus(name, corpus, pinned, archivedIncumbent);
+    verifyPinnedCorpus(name, corpus, pinned, {
+      archivedIncumbent,
+      additionsSha256: additions?.[name],
+    });
     verifyMeasuredBounds(corpus);
     const [first] = corpus.observations;
     assert.match(
@@ -528,7 +555,7 @@ export function validateConsumer(
     const { corpusCorrectness, performance } = report;
     const performanceRequired = wasm && requiresReleasePerformance(version);
     if (wasm && corpusCorrectness !== undefined)
-      verifyCorpusCorrectness(corpusCorrectness);
+      verifyCorpusCorrectness(corpusCorrectness, version, engine.wasmSha256);
     if (wasm && performance === undefined) {
       if (performanceRequired)
         assert.ok(
@@ -547,6 +574,7 @@ export function validateConsumer(
         version,
         platform: report.platform,
         node: report.node,
+        wasmSha256: engine.wasmSha256,
         readMeasuredCorpusEvidence,
         allowsArchivedIncumbent,
       });

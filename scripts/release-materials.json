@@ -14,7 +14,7 @@
     "sha256": "20a7d3f3ab07f507e8c7d6f800fba1966e202ab32ce11e991cbb92c06b56a0cb",
     "patch": {
       "path": "scripts/snapper-wasm.patch",
-      "sha256": "ba5bc1dc880eb6ac709605baea2750ed96956de250057596d240060dce7137d8"
+      "sha256": "e3b1dd34147bddd2cc7abae04fb0b0452931c458db396af672673696fafaa4db"
     },
     "inputs": "scripts/snapper-wasm-build.json",
     "verifierInputs": "scripts/snapper-wasm-syft.json",
@@ -34,5 +34,8 @@
       "wasm-embedded-components.json",
       "wasm-embedded-rust-audit.json.gz"
     ]
+  },
+  "retainedWasmPatchSha256": {
+    "4.0.0": "ba5bc1dc880eb6ac709605baea2750ed96956de250057596d240060dce7137d8"
   }
 }

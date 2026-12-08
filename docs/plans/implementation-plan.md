@@ -385,9 +385,11 @@ Hosted negative probes still establish malformed-link failure, policy/exclusion 
 
 Direct CLI installation/invocation is the canonical reference workflow for both root and isolated-tooling consumers.
 GitHub's [private Action sharing controls](https://docs.github.com/en/actions/how-tos/reuse-automations/share-with-your-organization) require caller access qualification; optional wrapper availability must not determine whether a consumer can use the CLI.
-Privileged paths must treat candidate Markdown as data and cannot execute PR-supplied commands/configuration or dependencies; test these exclusions explicitly before a pilot. See [GitHub's event-trust guidance](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target).
+Privileged paths must treat candidate Markdown as data and cannot execute PR-supplied commands/configuration or dependencies; test these exclusions explicitly before a pilot.
+See [GitHub's event-trust guidance](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target).
 The checking runtime receives neither acquisition/publication secrets nor OIDC issuance authority, repository write credentials, or inherited credential files.
-Pin external Actions and reusable workflows in the scoped release/consumer integration to reviewed full commit SHAs; record the source repository and readable release identity alongside each pin. See [GitHub's secure-use guidance](https://docs.github.com/en/actions/reference/security/secure-use).
+Pin external Actions and reusable workflows in the scoped release/consumer integration to reviewed full commit SHAs; record the source repository and readable release identity alongside each pin.
+See [GitHub's secure-use guidance](https://docs.github.com/en/actions/reference/security/secure-use).
 
 Standalone asset candidates, upstream archive digests, and acquisition/extraction evidence are maintained in the [software-selection record](software-selection.md).
 The release builder still retains source/tag provenance, extraction inventory, actual executable/DLL identities, notices, and qualification output.
@@ -933,7 +935,8 @@ The release runbook records the refresh trigger/cadence and actual provider supp
 
 For an advisory or suspected compromise: identify affected components/releases/consumers from the manifest; preserve evidence; stop affected promotion; request or use existing authority for containment/credential rotation; qualify an attributable fixed release; provide approved consumer recovery/upgrade instructions and verify readback.
 Exercise that path with a simulated affected component before stable promotion and record which actions would require external authority.
-The runbook must make the corresponding-source/notice delivery required by GATE-03 retrievable for the actual release recipients and preserve it for the accepted retention period. See the [AGPL text](https://www.gnu.org/licenses/agpl.en.html) for the source of obligations; exact applicability remains a rights decision.
+The runbook must make the corresponding-source/notice delivery required by GATE-03 retrievable for the actual release recipients and preserve it for the accepted retention period.
+See the [AGPL text](https://www.gnu.org/licenses/agpl.en.html) for the source of obligations; exact applicability remains a rights decision.
 
 No automatic cleanup job is introduced.
 Remove disposable acquisition/qualification scratch after its evidence consumers finish.

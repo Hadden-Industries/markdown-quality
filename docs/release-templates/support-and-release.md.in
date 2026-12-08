@@ -19,6 +19,12 @@ The exported result and execution schemas retain their existing formats.
 `normalize` verifies that the repaired document preserves its structure even when the host supplies `structuredClone` from another realm.
 This also applies to the verification of supported link and definition destination updates.
 
+### Wrapped paragraph formatting
+
+`format` repairs wrapped Markdown paragraphs where text such as `orange/white` precedes a relative link in the next sentence.
+It restores one sentence per line for both short and long link destinations and preserves the link target and inline code.
+`check` accepts the repaired paragraph.
+
 ### Upgrade from {{release.previousVersion}}
 
 Update the package pin and lockfile, then run the project's Markdown checks.

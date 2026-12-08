@@ -770,7 +770,7 @@ test("reuse shares completed attempt inventories but rechecks mutable run state"
   );
 });
 
-function corpusCorrectnessReceipt(python = pythonVersion) {
+function corpusCorrectnessReceipt(python, additions) {
   return {
     schemaVersion: 1,
     python,
@@ -782,6 +782,9 @@ function corpusCorrectnessReceipt(python = pythonVersion) {
           manifestSha256: pinned.manifestSha256,
           incumbentResultSha256WithoutVersion:
             pinned.resultSha256WithoutVersion,
+          ...(additions && {
+            reviewedDiagnosticAdditionsSha256: additions[name],
+          }),
           resultSha256: createHash("sha256")
             .update(`observed ${name}`)
             .digest("hex"),
@@ -991,6 +994,9 @@ async function redirectedCoreQualification(
       delete record.consumer.performance;
       record.consumer.corpusCorrectness = corpusCorrectnessReceipt(
         record.host.python,
+        candidateVersion === "4.0.1"
+          ? corpusOracles.reviewedDiagnosticAdditions[candidateVersion].corpora
+          : undefined,
       );
     }
     if (reference && measured) {
@@ -1574,6 +1580,49 @@ test("corpus evidence cannot omit or substitute the recorded Python interpreter"
   }
 });
 
+test("measured admission binds each reviewed addition to its candidate identity", () => {
+  const { consumer } = fixture().records.find(
+    ({ lane }) => lane.node === nodeSupport.reference,
+  );
+  const version = "4.0.1";
+  const review = corpusOracles.reviewedDiagnosticAdditions[version];
+  const subject = { ...consumer, version, wasmSha256: review.wasmSha256 };
+  const original = measuredCorpusOriginal(consumer.performance, subject);
+  for (const [name, digest] of Object.entries(review.corpora))
+    original.corpora[name].reviewedDiagnosticAdditionsSha256 = digest;
+  const encode = (report) => Buffer.from(JSON.stringify(report));
+  const admitted = createMeasuredCorpusEvidence(
+    encode(original),
+    subject,
+    consumer.performance.python,
+  );
+  for (const [name, digest] of Object.entries(review.corpora))
+    assert.equal(
+      admitted.performance.corpora[name].reviewedDiagnosticAdditionsSha256,
+      digest,
+    );
+
+  const missing = structuredClone(original);
+  delete missing.corpora.owlapi.reviewedDiagnosticAdditionsSha256;
+  const incorrect = structuredClone(original);
+  incorrect.corpora.webvowl.reviewedDiagnosticAdditionsSha256 =
+    review.corpora.owlapi;
+  for (const [report, identity] of [
+    [missing, subject],
+    [incorrect, subject],
+    [original, { ...subject, wasmSha256: "3".repeat(64) }],
+  ])
+    assert.throws(
+      () =>
+        createMeasuredCorpusEvidence(
+          encode(report),
+          identity,
+          consumer.performance.python,
+        ),
+      /corpus evidence differs from the reviewed diagnostic additions/u,
+    );
+});
+
 test("measured admission binds the runner original, samples and aggregate limits", async () => {
   const f = fixture();
   const { lane, consumer } = f.records.find(
@@ -1721,10 +1770,15 @@ test("measured admission binds the runner original, samples and aggregate limits
 test("patch qualification binds corpus correctness to the named pins and reference interpreter", async () => {
   const patch = "4.0.1";
   const f = fixture(1, false, patch);
-  const { corpora } = corpusCorrectnessReceipt();
+  const additions = corpusOracles.reviewedDiagnosticAdditions[patch].corpora;
+  const { corpora } = corpusCorrectnessReceipt(pythonVersion, additions);
   const referenceLanes = f.records.filter(
     ({ lane }) => lane.node === nodeSupport.reference,
   );
+  for (const { consumer } of referenceLanes)
+    for (const [name, digest] of Object.entries(additions))
+      consumer.performance.corpora[name].reviewedDiagnosticAdditionsSha256 =
+        digest;
   const referenceConsumer = referenceLanes[0].consumer;
   const measured = referenceConsumer.performance;
   const inputs = {
