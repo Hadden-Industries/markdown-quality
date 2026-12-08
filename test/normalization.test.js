@@ -179,9 +179,17 @@ test("change coordinates preserve unsorted/repeated starts and UTF-16 boundary s
 
 test("normalization verification succeeds under a foreign-realm structuredClone and leaves input tree unmutated", (t) => {
   const parseForeign = runInNewContext("JSON.parse");
-  t.mock.method(globalThis, "structuredClone", (value) =>
-    parseForeign(JSON.stringify(value)),
+  const originalClone = Object.getOwnPropertyDescriptor(
+    globalThis,
+    "structuredClone",
   );
+  t.after(() =>
+    Object.defineProperty(globalThis, "structuredClone", originalClone),
+  );
+  Object.defineProperty(globalThis, "structuredClone", {
+    configurable: true,
+    value: (value) => parseForeign(JSON.stringify(value)),
+  });
   const input = `# Title\n\n| A |\n| :- |\n| Caf${D} |\n\nSee [link](a.md#caf${D}).\n`;
   const result = prepareNormalization(input, syntax);
   assert.deepEqual(result.refusals, []);
