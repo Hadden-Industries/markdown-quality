@@ -53,7 +53,7 @@ import {
 import {
   consumerReleaseIdentity,
   validateConsumer,
-  verifyMeasuredCorpusReceipt,
+  verifyCandidateReportAgainstCiLane,
   verifyRegistryLatest,
 } from "./ci-consumer.js";
 import {
@@ -322,11 +322,11 @@ export function releaseReportNames(matrix) {
   return [...releaseReportSlots(matrix).keys()].sort();
 }
 
-/** Use the authenticated build lane as the authority for the measured receipt. */
-export function verifyPromotedCorpusReport(
+/** Use the authenticated build lane as the authority for the candidate report. */
+export function verifyPromotedCandidateReport(
   buildReceipt,
   { os, node },
-  performance,
+  report,
 ) {
   const lanes = buildReceipt.lanes.filter(
     ({ lane }) => lane.os === os && lane.node === node,
@@ -336,7 +336,7 @@ export function verifyPromotedCorpusReport(
     1,
     "Expected one original CI proof lane for the candidate report",
   );
-  verifyMeasuredCorpusReceipt(performance, lanes[0].consumer.performance);
+  verifyCandidateReportAgainstCiLane(report, lanes[0].consumer);
 }
 
 export function releaseNames(qualified) {
@@ -512,7 +512,7 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
           `Report descriptor differs from the frozen matrix slot ${name}`,
         );
       if (buildReceipt && kind === "candidate")
-        verifyPromotedCorpusReport(buildReceipt, slot, report.performance);
+        verifyPromotedCandidateReport(buildReceipt, slot, report);
       validateConsumer(report, {
         source: qualified.source,
         node,

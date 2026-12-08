@@ -32,8 +32,8 @@ import {
   verifyArchiveBytes,
 } from "./release-bytes.js";
 import {
+  verifyCandidateReportAgainstCiLane,
   verifyMeasuredCorpusEvidence,
-  verifyMeasuredCorpusReceipt,
 } from "./ci-consumer.js";
 import { verifyPromotion } from "./release-qualification.js";
 import { verifyReleaseManifestMembership } from "./release-coordinates.js";
@@ -293,22 +293,7 @@ export async function reuseQualification({
         const { consumer } = receipt.lanes.find(
           ({ lane }) => lane.os === os && lane.node === node,
         );
-        for (const field of [
-          "candidate",
-          "manifestSha256",
-          "version",
-          "platform",
-          "node",
-        ])
-          assert.equal(
-            candidate[field],
-            consumer[field],
-            `Candidate report ${field} differs from the original CI lane`,
-          );
-        verifyMeasuredCorpusReceipt(
-          candidate.performance,
-          consumer.performance,
-        );
+        verifyCandidateReportAgainstCiLane(candidate, consumer);
         if (!reference) continue;
         await retainEvidence(`recipient-${os}`, producer);
         if (candidate.performance === undefined) continue;

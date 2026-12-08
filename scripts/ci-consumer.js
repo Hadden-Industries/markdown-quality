@@ -105,7 +105,9 @@ function readMeasuredCorpusOriginal(bytes, { version, node, platform }) {
     "Measured receipt requires a measured original",
   );
   verifyCorpusNames(original.corpora);
-  for (const [name, corpus] of Object.entries(original.corpora)) {
+  for (const [name, pinned] of Object.entries(corpusOracles.corpora)) {
+    const corpus = original.corpora[name];
+    const hasFindings = pinned.diagnosticCount > 0;
     assert.ok(Array.isArray(corpus.observations));
     for (const sample of corpus.observations) {
       assert.equal(
@@ -114,9 +116,15 @@ function readMeasuredCorpusOriginal(bytes, { version, node, platform }) {
         `${name} measured original belongs to another package version`,
       );
       assert.equal(sample.timedOut, false, `${name} measured sample timed out`);
-      assert.ok(
-        sample.exitCode === 0 || sample.exitCode === 1,
-        `${name} measured sample failed`,
+      assert.equal(
+        sample.exitCode,
+        hasFindings ? 1 : 0,
+        `${name} measured sample exit code differs from the corpus oracle`,
+      );
+      assert.equal(
+        sample.outcome,
+        hasFindings ? "findings" : "clean",
+        `${name} measured sample outcome differs from the corpus oracle`,
       );
       assert.deepEqual(sample.errors, [], `${name} measured sample has errors`);
     }
@@ -124,13 +132,16 @@ function readMeasuredCorpusOriginal(bytes, { version, node, platform }) {
   return original;
 }
 
-/** Bind a transported measured receipt, including its presence, to the CI lane. */
-export function verifyMeasuredCorpusReceipt(performance, original) {
+/** CI stores the original candidate report with one added archive digest alias. */
+export function verifyCandidateReportAgainstCiLane(report, consumer) {
+  const original = { ...consumer };
+  delete original.archiveSha256;
   assert.deepEqual(
-    performance,
+    report,
     original,
-    "Measured corpus receipt differs from the original CI lane",
+    "Candidate qualification report differs from the original CI lane",
   );
+  const { performance } = report;
   if (performance !== undefined) {
     const digest = performance?.reportSha256;
     assert.ok(

@@ -22,7 +22,7 @@ import {
   releaseNames,
   verifyBundle,
   verifyPayloads,
-  verifyPromotedCorpusReport,
+  verifyPromotedCandidateReport,
   verifyQualification,
 } from "../scripts/release-assets.js";
 import { repositoryPython } from "../scripts/python-target.js";
@@ -91,49 +91,52 @@ test("archive admission binds report descriptors to their frozen matrix slots", 
   );
 });
 
-test("promoted measurements must match the corresponding original CI proof lane", () => {
+test("promoted reports must match the corresponding original CI proof lane", () => {
   const linux = { os: "ubuntu-26.04", node: "26.14.0" };
   const windows = { os: "windows-2025-vs2026", node: linux.node };
   const original = hash("the authenticated Linux measurement");
   const other = hash("the authenticated Windows measurement");
+  const performance = { reportSha256: original, python: "3.14.6" };
+  const archiveSha256 = hash("the original build manifest");
+  const measured = { manifestSha256: archiveSha256, performance };
+  const untimed = {
+    manifestSha256: archiveSha256,
+    corpusCorrectness: { schemaVersion: 1, python: "3.14.6" },
+  };
+  const wrongMeasurement = {
+    ...measured,
+    performance: { ...performance, reportSha256: other },
+  };
   const proof = {
     lanes: [
-      { lane: linux, consumer: { performance: { reportSha256: original } } },
-      { lane: windows, consumer: { performance: { reportSha256: other } } },
+      { lane: linux, consumer: { ...measured, archiveSha256 } },
+      { lane: windows, consumer: { ...untimed, archiveSha256 } },
     ],
   };
   assert.doesNotThrow(() =>
-    verifyPromotedCorpusReport(proof, linux, { reportSha256: original }),
+    verifyPromotedCandidateReport(proof, linux, measured),
   );
-  assert.throws(
-    () => verifyPromotedCorpusReport(proof, linux, { reportSha256: other }),
-    /Measured corpus receipt differs from the original CI lane/u,
-  );
-  assert.throws(
-    () => verifyPromotedCorpusReport(proof, linux, undefined),
-    /Measured corpus receipt differs from the original CI lane/u,
-  );
-  const measured = { reportSha256: original, python: "3.14.6" };
-  const measuredProof = {
-    lanes: [{ lane: linux, consumer: { performance: measured } }],
-  };
-  assert.throws(
-    () =>
-      verifyPromotedCorpusReport(measuredProof, linux, {
-        ...measured,
-        python: "3.99.0",
-      }),
-    /Measured corpus receipt differs from the original CI lane/u,
-  );
-  const untimed = { lanes: [{ lane: linux, consumer: {} }] };
   assert.doesNotThrow(() =>
-    verifyPromotedCorpusReport(untimed, linux, undefined),
+    verifyPromotedCandidateReport(proof, windows, untimed),
   );
-  assert.throws(
-    () =>
-      verifyPromotedCorpusReport(untimed, linux, { reportSha256: original }),
-    /Measured corpus receipt differs from the original CI lane/u,
-  );
+  for (const [slot, report] of [
+    [linux, wrongMeasurement],
+    [linux, { ...measured, performance: { ...performance, python: "3.99.0" } }],
+    [linux, { manifestSha256: archiveSha256 }],
+    [windows, { manifestSha256: archiveSha256 }],
+    [
+      windows,
+      {
+        ...untimed,
+        corpusCorrectness: { ...untimed.corpusCorrectness, python: "3.99.0" },
+      },
+    ],
+    [windows, { ...untimed, performance }],
+  ])
+    assert.throws(
+      () => verifyPromotedCandidateReport(proof, slot, report),
+      /Candidate qualification report differs from the original CI lane/u,
+    );
 });
 
 test("archive admission rejects a measurement added to a promoted compatibility slot", (t) => {
@@ -168,7 +171,9 @@ test("archive admission rejects a measurement added to a promoted compatibility 
       matrix.node.map((node) => ({
         lane: { os, node },
         consumer: {
-          performance: read(`candidate-${os}-${node}.json`).performance,
+          ...read(`candidate-${os}-${node}.json`),
+          manifestSha256: buildManifestSha256,
+          archiveSha256: buildManifestSha256,
         },
       })),
     ),
@@ -234,7 +239,7 @@ test("archive admission rejects a measurement added to a promoted compatibility 
     qualified.reports[name].sha256 = put(name, { ...original, performance });
     assert.throws(
       () => verifyPayloads(qualified, directory, source),
-      /Measured corpus receipt differs from the original CI lane/u,
+      /Candidate qualification report differs from the original CI lane/u,
     );
   }
 });

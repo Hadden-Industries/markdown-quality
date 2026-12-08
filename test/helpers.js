@@ -35,6 +35,7 @@ export function measuredCorpusOriginal(
               version,
               timedOut: false,
               exitCode: 1,
+              outcome: "findings",
               errors: [],
             })),
           },

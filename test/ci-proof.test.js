@@ -54,6 +54,7 @@ import {
   qualificationRequestLimit,
 } from "../scripts/github-evidence.js";
 import { consumerPackage, receiptFor } from "../scripts/frozen-core-inputs.js";
+import { requiresReleasePerformance } from "../scripts/release-coordinates.js";
 import corpusOracles from "./fixtures/performance-oracles.json" with { type: "json" };
 import { measuredCorpusOriginal } from "./helpers.js";
 
@@ -769,12 +770,38 @@ test("reuse shares completed attempt inventories but rechecks mutable run state"
   );
 });
 
+function corpusCorrectnessReceipt(python = pythonVersion) {
+  return {
+    schemaVersion: 1,
+    python,
+    corpora: Object.fromEntries(
+      Object.entries(corpusOracles.corpora).map(([name, pinned]) => [
+        name,
+        {
+          completeDiagnosticAndSelectedSourceParity: true,
+          manifestSha256: pinned.manifestSha256,
+          incumbentResultSha256WithoutVersion:
+            pinned.resultSha256WithoutVersion,
+          resultSha256: createHash("sha256")
+            .update(`observed ${name}`)
+            .digest("hex"),
+        },
+      ]),
+    ),
+  };
+}
+
 async function redirectedCoreQualification(
   t,
   attempt,
-  { measurementFault, changeCandidate = (report) => report } = {},
+  {
+    candidateVersion = version,
+    measurementFault,
+    changeCandidate = (report) => report,
+  } = {},
 ) {
-  const f = fixture(attempt);
+  const f = fixture(attempt, false, candidateVersion);
+  const measured = requiresReleasePerformance(candidateVersion);
   assert.deepEqual([f.matrix.os.length, f.matrix.node.length], [2, 4]);
   const dimensions = {
     platforms: f.matrix.os.length,
@@ -792,8 +819,8 @@ async function redirectedCoreQualification(
   const core = {
     name: "core",
     package: "@hadden-industries/markdown-quality",
-    version: "4.0.0",
-    filename: "hadden-industries-markdown-quality-4.0.0.tgz",
+    version: candidateVersion,
+    filename: `hadden-industries-markdown-quality-${candidateVersion}.tgz`,
     sha256: digest(archive),
     integrity:
       "sha512-" + createHash("sha512").update(archive).digest("base64"),
@@ -960,7 +987,13 @@ async function redirectedCoreQualification(
       ),
     );
     const reference = node === nodeSupport.reference;
-    if (reference) {
+    if (reference && !measured) {
+      delete record.consumer.performance;
+      record.consumer.corpusCorrectness = corpusCorrectnessReceipt(
+        record.host.python,
+      );
+    }
+    if (reference && measured) {
       const performance = record.consumer.performance;
       const original = bytes(
         measuredCorpusOriginal(performance, record.consumer),
@@ -992,7 +1025,9 @@ async function redirectedCoreQualification(
     const candidateRole = reference
       ? `candidate-${os}`
       : `candidate-${os}-${node}`;
-    const candidate = changeCandidate(structuredClone(record.consumer), {
+    const report = structuredClone(record.consumer);
+    delete report.archiveSha256;
+    const candidate = changeCandidate(report, {
       reference,
     });
     const candidateFiles = {
@@ -1015,7 +1050,7 @@ async function redirectedCoreQualification(
     "release-distribution-1",
     workflow,
   );
-  assert.equal(predecessorNames.length, 13);
+  assert.equal(predecessorNames.length, measured ? 13 : 11);
   // The actual CI acceptance executed in attempt 1. Later provider attempts
   // copied its job and are authenticated independently by the reuse path.
   const receipt = {
@@ -1121,7 +1156,7 @@ test("manual reuse opens every predecessor of a 2×4 v4 qualification through a 
 
 test("release reuse falls back before promotion when a measured original is missing or differs", async (t) => {
   const receiptMismatch =
-    /Measured corpus receipt differs from the original CI lane/u;
+    /Candidate qualification report differs from the original CI lane/u;
   for (const [name, options, reason] of [
     [
       "missing measurement original",
@@ -1200,6 +1235,79 @@ test("release reuse falls back before promotion when a measured original is miss
         { code: "ENOENT" },
       );
     });
+});
+
+test("release reuse binds correctness-only candidates to their original CI reports", async (t) => {
+  const temporary = await mkdtemp(join(tmpdir(), "qualification-correctness-"));
+  t.after(() => rm(temporary, { recursive: true, force: true }));
+  for (const candidateVersion of ["4.0.1", "4.1.0"])
+    await t.test(`valid ${candidateVersion} without benchmarks`, async (t) => {
+      const qualification = await redirectedCoreQualification(t, 4, {
+        candidateVersion,
+      });
+      assert.equal(
+        qualification.predecessorNames.some((name) =>
+          name.startsWith("performance-"),
+        ),
+        false,
+      );
+      const result = await reuseRedirectedQualification(
+        qualification,
+        join(temporary, candidateVersion),
+      );
+      assert.equal(result.reused, "true", result.reason);
+    });
+  const candidateVersion = "4.0.1";
+  for (const [name, change] of [
+    [
+      "missing correctness",
+      (report, reference) => {
+        if (reference) delete report.corpusCorrectness;
+      },
+    ],
+    [
+      "different correctness interpreter",
+      (report, reference) => {
+        if (reference) report.corpusCorrectness.python = newerPythonVersion;
+      },
+    ],
+    [
+      "incorrect compatibility report role",
+      (report, reference) => {
+        if (!reference) report.qualification = "public registry";
+      },
+    ],
+    [
+      "failed compatibility report",
+      (report, reference) => {
+        if (!reference) report.passed = false;
+      },
+    ],
+  ]) {
+    await t.test(name, async (t) => {
+      const qualification = await redirectedCoreQualification(t, 4, {
+        candidateVersion,
+        changeCandidate: (report, { reference }) => {
+          change(report, reference);
+          return report;
+        },
+      });
+      const destination = join(temporary, name);
+      const result = await reuseRedirectedQualification(
+        qualification,
+        destination,
+      );
+      assert.equal(result.reused, "false");
+      assert.match(
+        result.reason,
+        /Candidate qualification report differs from the original CI lane/u,
+      );
+      await assert.rejects(
+        readFile(join(destination, "release-manifest.json")),
+        { code: "ENOENT" },
+      );
+    });
+  }
 });
 
 test("CI recording rechecks registration before opening the acknowledged 2×4 proofs", async (t) => {
@@ -1526,7 +1634,9 @@ test("measured admission binds the runner original, samples and aggregate limits
   );
   for (const [failure, reason] of [
     [{ timedOut: true }, /owlapi measured sample timed out/u],
-    [{ exitCode: 2 }, /owlapi measured sample failed/u],
+    [{ exitCode: 2 }, /owlapi measured sample exit code differs/u],
+    [{ exitCode: 0 }, /owlapi measured sample exit code differs/u],
+    [{ outcome: "error" }, /owlapi measured sample outcome differs/u],
     [
       { errors: [{ code: "observer-error" }] },
       /owlapi measured sample has errors/u,
@@ -1611,19 +1721,7 @@ test("measured admission binds the runner original, samples and aggregate limits
 test("patch qualification binds corpus correctness to the named pins and reference interpreter", async () => {
   const patch = "4.0.1";
   const f = fixture(1, false, patch);
-  const corpora = Object.fromEntries(
-    Object.entries(corpusOracles.corpora).map(([name, pinned]) => [
-      name,
-      {
-        completeDiagnosticAndSelectedSourceParity: true,
-        manifestSha256: pinned.manifestSha256,
-        incumbentResultSha256WithoutVersion: pinned.resultSha256WithoutVersion,
-        resultSha256: createHash("sha256")
-          .update(`observed ${name}`)
-          .digest("hex"),
-      },
-    ]),
-  );
+  const { corpora } = corpusCorrectnessReceipt();
   const referenceLanes = f.records.filter(
     ({ lane }) => lane.node === nodeSupport.reference,
   );
