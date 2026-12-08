@@ -141,14 +141,6 @@ export function verifyCandidateReportAgainstCiLane(report, consumer) {
     original,
     "Candidate qualification report differs from the original CI lane",
   );
-  const { performance } = report;
-  if (performance !== undefined) {
-    const digest = performance?.reportSha256;
-    assert.ok(
-      typeof digest === "string" && /^[a-f0-9]{64}$/u.test(digest),
-      "Invalid measured corpus receipt digest",
-    );
-  }
 }
 
 export function createMeasuredCorpusEvidence(bytes, subject, python) {

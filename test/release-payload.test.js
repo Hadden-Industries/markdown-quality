@@ -15,7 +15,11 @@ import { native } from "../scripts/commands.js";
 import { checkStagedTarball } from "../scripts/verify-staged-tarball.js";
 import { verifyPublicTuple } from "../scripts/verify-public-tuple.js";
 import { readRegistryLatest } from "../scripts/wait-registry-integrity.js";
-import { verifyRegistryLatest } from "../scripts/ci-consumer.js";
+import {
+  consumerReleaseIdentity,
+  validateConsumer,
+  verifyRegistryLatest,
+} from "../scripts/ci-consumer.js";
 import {
   hash,
   materializeReleaseBundle,
@@ -137,6 +141,38 @@ test("promoted reports must match the corresponding original CI proof lane", () 
       () => verifyPromotedCandidateReport(proof, slot, report),
       /Candidate qualification report differs from the original CI lane/u,
     );
+});
+
+test("promoted native reports can match their CI lane without a measured digest", (t) => {
+  const { qualified, directory } = releaseFixture(t, true, undefined, "3.0.4");
+  const { matrix, runtimePolicy } = qualified.candidate;
+  const lane = { os: matrix.os[0], node: runtimePolicy.reference };
+  const read = (name) => JSON.parse(readFileSync(join(directory, name)));
+  const report = read(`candidate-${lane.os}-${lane.node}.json`);
+  delete report.performance.reportSha256;
+  const release = consumerReleaseIdentity(
+    read("release-manifest.json"),
+    qualified.manifestSha256,
+    { admittedMembership: true },
+  );
+  assert.equal(
+    validateConsumer(report, {
+      ...lane,
+      source: qualified.source,
+      release,
+      policy: runtimePolicy,
+    }),
+    report,
+  );
+  const proof = {
+    lanes: [
+      {
+        lane,
+        consumer: { ...report, archiveSha256: report.manifestSha256 },
+      },
+    ],
+  };
+  assert.doesNotThrow(() => verifyPromotedCandidateReport(proof, lane, report));
 });
 
 test("archive admission rejects a measurement added to a promoted compatibility slot", (t) => {
