@@ -72,6 +72,18 @@ Use the `legacy-restore-PLATFORM-` prefix on the actual files beside the platfor
 Use the historical source checkout's verified 3.0.4 objects for the legacy result schema and package declarations.
 If those objects are unavailable, retain the exact published `schemas/result.schema.json` and `package.json` from the official 3.0.4 core archive as `legacy-result.schema.json` and `legacy-core-package.json` in the evidence directory.
 
+### Run the Ubuntu rehearsal in Actions
+
+Dispatch [Rehearse the Ubuntu legacy restore](../.github/workflows/ubuntu-restore-rehearsal.yml) on `main` with the qualified candidate's run ID, attempt, and release-manifest SHA-256.
+The job verifies the candidate and the pinned 3.0.4 archives, captures the Linux receipt, and verifies its originals before upload.
+Download the evidence from the acknowledged artifact for that run and attempt, then reopen it with the same candidate coordinates.
+
+```sh
+node scripts/ubuntu-restore-rehearsal.js verify EVIDENCE CANDIDATE_RUN CANDIDATE_ATTEMPT MANIFEST_SHA256
+```
+
+Use the Linux receipt alongside the Windows receipt in the two-platform rehearsal record.
+
 ### Reuse retained restore evidence
 
 The [retained evidence](../scripts/retained-restore-evidence.json) identifies the Windows offline cutover rehearsal and the original 3.0.4 registry qualification for Windows and Ubuntu.

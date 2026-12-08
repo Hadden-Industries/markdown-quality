@@ -1,0 +1,55 @@
+name: Rehearse the Ubuntu legacy restore
+on:
+  workflow_dispatch:
+    inputs:
+      candidate-run:
+        description: Completed release qualification run on main
+        required: true
+        type: string
+      candidate-attempt:
+        description: Exact successful attempt of the qualification run
+        required: true
+        type: string
+      manifest-sha256:
+        description: SHA-256 of the reviewed candidate release manifest
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+  checks: read
+jobs:
+  rehearse:
+    if: github.repository == 'Hadden-Industries/markdown-quality' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-producer
+      - name: Acquire the pinned consumer npm
+        run: node scripts/qualification-process.js consumer-npm "$RUNNER_TEMP/restore-consumer-npm"
+      - name: Capture Ubuntu restore evidence
+        env:
+          CANDIDATE_RUN: ${{ inputs.candidate-run }}
+          CANDIDATE_ATTEMPT: ${{ inputs.candidate-attempt }}
+          CANDIDATE_MANIFEST_SHA256: ${{ inputs.manifest-sha256 }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ubuntu-restore-rehearsal.js capture "$RUNNER_TEMP/ubuntu-restore-evidence" "$CANDIDATE_RUN" "$CANDIDATE_ATTEMPT" "$CANDIDATE_MANIFEST_SHA256" "$RUNNER_TEMP/restore-consumer-npm/node_modules/npm/bin/npm-cli.js"
+      - name: Retain the rehearsal evidence
+        id: evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ubuntu-restore-rehearsal-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ubuntu-restore-evidence
+          if-no-files-found: error
+          retention-days: 30
+      - name: Bind the native evidence upload
+        env:
+          PRODUCER_ARTIFACT_ROLE: ubuntu-restore-rehearsal
+          PRODUCER_WORKFLOW: .github/workflows/ubuntu-restore-rehearsal.yml
+          PRODUCER_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PRODUCER_ARTIFACT_ID: ${{ steps.evidence.outputs.artifact-id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ steps.evidence.outputs.artifact-digest }}
+        run: node scripts/artifact-upload-binding.js

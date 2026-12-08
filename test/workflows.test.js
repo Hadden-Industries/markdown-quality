@@ -15,6 +15,66 @@ const text = (path) =>
   readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const workflow = (name) => parse(text(`.github/workflows/${name}.yml`));
 
+test("the Ubuntu restore rehearsal dispatch only reads and retains scoped evidence", () => {
+  const rehearsal = workflow("ubuntu-restore-rehearsal");
+  assert.deepEqual(Object.keys(rehearsal.on), ["workflow_dispatch"]);
+  const inputs = rehearsal.on.workflow_dispatch.inputs;
+  assert.deepEqual(Object.keys(inputs), [
+    "candidate-run",
+    "candidate-attempt",
+    "manifest-sha256",
+  ]);
+  for (const input of Object.values(inputs)) {
+    assert.equal(input.required, true);
+    assert.equal(input.type, "string");
+  }
+  assert.deepEqual(rehearsal.permissions, {
+    contents: "read",
+    actions: "read",
+    checks: "read",
+  });
+  const { rehearse } = rehearsal.jobs;
+  assert.equal(rehearse["runs-on"], "ubuntu-26.04");
+  assert.equal(
+    rehearse.if,
+    "github.repository == 'Hadden-Industries/markdown-quality' && github.ref == 'refs/heads/main'",
+  );
+  assert.equal(rehearse.permissions, undefined);
+  assert.equal(rehearse.environment, undefined);
+  assert.equal(rehearse.steps[0].with["persist-credentials"], false);
+  const [capture] = rehearse.steps.filter((step) => step.env?.GH_TOKEN);
+  assert.deepEqual(
+    rehearse.steps.filter((step) => step.env?.GH_TOKEN),
+    [capture],
+  );
+  assert.deepEqual(capture.env, {
+    CANDIDATE_RUN: "${{ inputs.candidate-run }}",
+    CANDIDATE_ATTEMPT: "${{ inputs.candidate-attempt }}",
+    CANDIDATE_MANIFEST_SHA256: "${{ inputs.manifest-sha256 }}",
+    GH_TOKEN: "${{ github.token }}",
+  });
+  assert.match(
+    capture.run,
+    /^node scripts\/ubuntu-restore-rehearsal\.js capture /u,
+  );
+  assert.ok(!capture.run.includes("${{"));
+  const [upload, bind] = rehearse.steps.slice(-2);
+  assert.match(upload.uses, /^actions\/upload-artifact@[a-f0-9]{40}$/u);
+  assert.equal(upload.with.path, "${{ runner.temp }}/ubuntu-restore-evidence");
+  assert.equal(
+    upload.with.name,
+    "ubuntu-restore-rehearsal-${{ github.run_attempt }}",
+  );
+  assert.equal(bind.run, "node scripts/artifact-upload-binding.js");
+  assert.deepEqual(bind.env, {
+    PRODUCER_ARTIFACT_ROLE: "ubuntu-restore-rehearsal",
+    PRODUCER_WORKFLOW: ".github/workflows/ubuntu-restore-rehearsal.yml",
+    PRODUCER_CHECK_RUN_ID: "${{ job.check_run_id }}",
+    PRODUCER_ARTIFACT_ID: "${{ steps.evidence.outputs.artifact-id }}",
+    PRODUCER_ARTIFACT_DIGEST: "${{ steps.evidence.outputs.artifact-digest }}",
+  });
+});
+
 test("release transfers bind the producing job outputs across partial reruns", () => {
   const registry = workflow("release-registry").jobs;
   const inputs = registry.admit.steps.find((step) => step.id === "inputs");
