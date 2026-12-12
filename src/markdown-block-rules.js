@@ -114,16 +114,18 @@ function* htmlHeadings(tokens, h1Only = false) {
 }
 
 function htmlHeadingText(value, tokens, start, end) {
-  let offset = tokens[start].end;
+  // Heading slugs use the same lexical spelling as no-html, independently
+  // of the structural elements examined for id and name attributes.
+  const body = value.slice(tokens[start].end, tokens[end].start);
+  let offset = 0;
   const parts = [];
-  for (let index = start + 1; index < end; index++) {
-    const token = tokens[index];
-    parts.push(value.slice(offset, token.start));
+  for (const token of htmlTokens(body, true)) {
+    parts.push(body.slice(offset, token.start));
     if (token.comment !== undefined)
-      parts.push(value.slice(token.start, token.end).replace(/[^\r\n]/g, " "));
+      parts.push(body.slice(token.start, token.end).replace(/[^\r\n]/g, " "));
     offset = token.end;
   }
-  parts.push(value.slice(offset, tokens[end].start));
+  parts.push(body.slice(offset));
   return parts.join("");
 }
 
@@ -259,7 +261,8 @@ export function createBlockRules({ text, config, emit }) {
     if (!altText) return;
     for (const token of raw === node.value ? cooked : htmlTokens(raw)) {
       if (token.closing || token.name !== "img") continue;
-      const attrs = attributes(token.attributes);
+      // The image rule treats the final slash as self-closing syntax.
+      const attrs = attributes(token.attributes.replace(/\/$/u, ""));
       if (
         attrs.some(
           ({ name, value }) =>

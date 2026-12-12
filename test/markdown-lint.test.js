@@ -194,3 +194,26 @@ test("multiline resource padding accepts every Markdown line ending", async () =
     );
   }
 });
+
+test("image exemptions and heading text have distinct lexical rules from authored IDs", async () => {
+  for (const tag of [
+    '<img src="divider.png" aria-hidden=true/>',
+    "<img aria-hidden=true />",
+    '<img aria-hidden="true"/>',
+    '<img aria-hidden="true/"/>',
+    "<img aria-hidden=false/>",
+  ]) {
+    await compare(tag + "\n");
+  }
+  for (const body of [
+    "Title<x--badge/>",
+    "Heading<x--icon />",
+    "<x--badge>Title</x--badge>",
+  ]) {
+    await compare(
+      "<h2>" +
+        body +
+        "</h2>\n\n[A](#titlex--badge) [B](#title) [C](#heading)\n",
+    );
+  }
+});
