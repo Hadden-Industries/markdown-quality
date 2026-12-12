@@ -7,6 +7,18 @@ For an upgrade, start with [the release changes](#version-401) and [migration gu
 For an installation decision, see [supported runtimes and platforms](#supported-runtimes-and-platforms).
 To prepare or promote a package, follow the [release runbook](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/release-operations.md).
 
+## First-party lint development checkpoint
+
+Markdown Quality evaluates the Markdown rules directly in the development build.
+This checkpoint is for development qualification.
+Results use schema 7 and report `tools.markdownLint` as the package version.
+`policy.markdownRules` records the effective severity and fixed options, and Markdown lint findings identify their source as `markdown`.
+Validate these results with the installed build's `validateQualityResult`.
+
+ESLint, ESLint Markdown and KaTeX are absent from this build's consumer runtime graph.
+Prettier and the bundled Snapper WebAssembly module still provide layout and sentence formatting.
+The development checkpoint is outside the [published report comparison contract](consumer-guide.md#published-report-comparison).
+
 ## Version 4.0.1
 
 ### Cross-realm validation and normalization
@@ -279,15 +291,14 @@ Preserve third-party license texts and attribution.
 Public registry access does not waive source obligations.
 The repository's original `LICENSE` bytes are verified by the full check.
 
-ESLint and ESLint Markdown are regular npm dependencies.
-Consumers resolve their transitive dependencies through their own lockfiles.
+Fresh root and isolated consumers must install without lifecycle scripts or overrides, retain a valid dependency tree, and reinstall offline from their frozen locks.
+Consumers resolve compatible runtime dependencies through their own lockfiles.
 Producer overrides apply only to the repository's own install.
-
-Fresh root and isolated consumers must install without lifecycle scripts or overrides, retain a valid native dependency tree, pass the KaTeX reachability tests, and reinstall offline from their frozen locks.
 Release qualification retains the raw recipient audits alongside the distribution and recipient SBOMs.
-The release gate accepts only the reviewed KaTeX advisory and its exact dependency chain.
-The README shipped with the npm package links to the versioned advisory.
-[KaTeX dependency advisory](katex-advisory.md)
+
+Published 4.0.x releases installed ESLint and ESLint Markdown as runtime dependencies.
+Their qualification tested the KaTeX path and recorded a reviewed exception for the exact advisory and dependency chain.
+[Historical KaTeX dependency advisory](katex-advisory.md)
 
 Tooling qualification allows twenty minutes per npm install or ci operation, thirty minutes per Node test suite and up to 120 minutes per enclosing job.
 Evidence uploads have a five-minute step budget; bounded acquisition and extraction have a fifteen-minute collection budget.

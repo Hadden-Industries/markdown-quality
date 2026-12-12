@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-/** Reviewed policy values. Upstream recommended configurations are never inputs. */
+/** Reviewed rule settings. Per-repository policy can only change severities. */
 export const lintDefaults = Object.freeze({
   "markdown/fenced-code-language": ["error", { required: [] }],
   "markdown/heading-increment": ["error", { frontmatterTitle: "(?!)" }],
@@ -31,7 +31,7 @@ export const lintDefaults = Object.freeze({
     { allowLabels: ["!NOTE", "!TIP", "!IMPORTANT", "!WARNING", "!CAUTION"] },
   ],
   // The package's quality/unresolved-local-fragment rule owns same- and
-  // cross-document fragments; the upstream rule stays explicitly selectable.
+  // cross-document fragments. The Markdown rule stays explicitly selectable.
   "markdown/no-missing-link-fragments": [
     "off",
     { ignoreCase: true, allowPattern: "" },
@@ -51,7 +51,7 @@ export const lintDefaults = Object.freeze({
   "markdown/require-alt-text": "error",
   "markdown/table-column-count": ["error", { checkMissingCells: true }],
   "markdown/no-html": ["off", { allowed: [], allowedIgnoreCase: false }],
-  // Angle-bracket autolinks remain allowed by the upstream rule.
+  // Angle-bracket autolinks remain allowed.
   "markdown/no-bare-urls": "error",
 });
 /** Package quality-rule severities; any rule can be configured from off to error. */
@@ -113,16 +113,15 @@ export const packageConfigurationDefaults = deepFreeze({
   layout: { endOfLine: "lf", tabWidth: 2 },
 });
 
-/** Effective upstream ESLint rule settings, with info mapped to ESLint's supported warn. */
-export function eslintRuleSettings(config) {
+/** Preserve the configured severity and the fixed options for each active or disabled rule. */
+function markdownRuleSettings(config) {
   const rules = {};
   for (const [rule, selected] of Object.entries(config.lint)) {
     if (!rule.startsWith("markdown/")) continue;
-    const severity = selected === "info" ? "warn" : selected;
     const defaults = lintDefaults[rule];
     rules[rule] = Array.isArray(defaults)
-      ? [severity, ...defaults.slice(1)]
-      : severity;
+      ? [selected, ...structuredClone(defaults.slice(1))]
+      : selected;
   }
   return rules;
 }
@@ -130,7 +129,7 @@ export function effectivePolicy(config) {
   return {
     dialect: "gfm",
     frontmatter: config.syntax.frontmatter,
-    eslintRules: eslintRuleSettings(config),
+    markdownRules: markdownRuleSettings(config),
     formatter: { ...formatterDefaults, ...config.layout, plugins: [] },
     sentenceLayout: sentenceDefaults,
     analyzerLimits: { ...config.analyzerLimits },

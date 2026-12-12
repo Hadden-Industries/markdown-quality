@@ -503,6 +503,7 @@ try {
       dependencyOnlyConsumer = qualifyMinimalConsumer({
         install,
         root: consumer,
+        ...(archives && wasm ? { candidateResultVersion: 7 } : {}),
         environment: { ...process.env, ...runtimeEnvironment },
       });
     }

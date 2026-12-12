@@ -10,7 +10,7 @@ import {
 } from "./snapper-tool.js";
 import { presetIdentity } from "./preset.js";
 
-export const resultSchemaVersion = 6;
+export const resultSchemaVersion = 7;
 export const operations = Object.freeze([
   "check",
   "format",

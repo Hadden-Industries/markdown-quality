@@ -528,7 +528,10 @@ test("supported validator rejects semantic lies and permits complete advisory su
   assert.equal(admitCheckEvidence(result), result);
   for (const change of [
     (report) => {
-      delete report.tools.eslintMarkdown;
+      delete report.tools.markdownLint;
+    },
+    (report) => {
+      report.tools.markdownLint = "unrelated";
     },
     (report) => {
       report.exitCode = 1;
@@ -624,11 +627,13 @@ test("reported tools match installed package and Snapper manifest metadata", asy
   const root = consumer(t);
   const result = await runQuality({ root, files: [] });
   const require = createRequire(import.meta.url);
-  for (const [name, dependency] of [
-    ["prettier", "prettier"],
-    ["eslint", "eslint"],
-    ["eslintMarkdown", "@eslint/markdown"],
-  ]) {
+  assert.equal(result.tools.markdownLint, result.package.version);
+  assert.deepEqual(Object.keys(result.tools).sort(), [
+    "markdownLint",
+    "prettier",
+    "snapper",
+  ]);
+  for (const [name, dependency] of [["prettier", "prettier"]]) {
     let directory = dirname(require.resolve(dependency));
     let metadata;
     while (!metadata) {

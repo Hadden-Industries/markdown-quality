@@ -214,7 +214,7 @@ test("Snapper output and document time budgets propagate through real analysis",
 
 test("unlimited native lint and whitespace producers retain more than a thousand findings", async (t) => {
   for (const [input, source, mode] of [
-    ["```\nx\n```\n\n".repeat(1001), "eslint", "format"],
+    ["```\nx\n```\n\n".repeat(1001), "markdown", "format"],
     ["Alpha. \n\n".repeat(1001), "formatter", "check"],
   ]) {
     const root = consumer(t, { "a.md": input });

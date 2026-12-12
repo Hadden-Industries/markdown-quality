@@ -375,7 +375,8 @@ test("version projection preserves dependency resolution and validates all input
   checkPackageVersions(root);
   const readmePath = join(root, "README.md");
   const readmeBytes = readFileSync(readmePath);
-  assert.match(readmeBytes.toString(), /^## What changed in 4\.1\.0$/mu);
+  assert.match(readmeBytes.toString(), /^## What changed in 4\.0\.1$/mu);
+  assert.ok(readmeBytes.includes("Read the 4.1.0 release notes"));
   assert.ok(readmeBytes.includes("markdown-quality@4.1.0"));
   assert.ok(readmeBytes.includes("#from-400-to-410"));
   const sourceUrl = "https://github.com/example/markdown-sample/blob/v4.1.0";
@@ -423,9 +424,9 @@ test("version projection preserves dependency resolution and validates all input
   assert.ok(jsonGuide.includes("resolves JSON Quality to 2.1.0"));
   assert.ok(jsonGuide.includes("declares Node.js `>=24.1.0`"));
   const notice = readFileSync(join(root, "docs/katex-advisory.md"), "utf8");
-  assert.ok(notice.includes("Markdown Quality 4.1.0"));
+  assert.ok(notice.includes("published Markdown Quality 4.0.1"));
   assert.ok(notice.includes("`katex@0.16.48`"));
-  assert.ok(notice.includes(`${sourceUrl}/test/packaging.test.js`));
+  assert.ok(notice.includes("/blob/v4.0.1/test/packaging.test.js"));
   assert.ok(
     readFileSync(join(root, "docs/migration-guide.md"), "utf8").includes(
       "## From 3.0.1 to 3.0.2",

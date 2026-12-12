@@ -1,6 +1,7 @@
 # Consumer guide
 
-This guide covers version {{release.version}}, with configuration schema 4, preset `authored-gfm@2` and result schema 6.
+This guide describes the first-party lint development build, with configuration schema 4, preset `authored-gfm@2` and result schema 7.
+For the contract shipped by 4.0.1, see the [published release notes](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/support-and-release.md#version-401).
 For an existing installation, [upgrade from {{release.previousVersion}}](migration-guide.md#{{release.migrationAnchor}}).
 Published 1.x archives are immutable and keep their previous behavior; the [migration guide](migration-guide.md) maps old names to these contracts.
 
@@ -11,6 +12,9 @@ To resolve findings, see [local links and fragments](#links-fragments-path-case-
 
 The CLI and SDK require Node.js and filesystem access on a [supported platform](support-and-release.md).
 The core includes the formatter module and loads its verified bytes from the local installation.
+The development build uses Prettier for layout and Snapper WebAssembly for sentence formatting.
+Markdown Quality evaluates its Markdown rules directly.
+Its consumer runtime graph excludes ESLint, ESLint Markdown and KaTeX.
 Use the package in local development, builds and CI, including as a development dependency of a frontend project.
 Follow the [{{release.version}} consumer runtime policy]({{release.sourceUrl}}/docs/node-runtime-compatibility.md#consumer-bounds) for your project.
 The contributor npm floor applies to development in the Markdown Quality repository.
@@ -41,7 +45,7 @@ You can keep the exact Markdown Quality pin and refresh the lockfile to pick up 
 Disable lifecycle scripts with `--ignore-scripts` where your acquisition policy requires it.
 An isolated `tooling/markdown` npm project supports consumers that do not use Node for their application; pass the actual repository root to its commands.
 See the [third-party notices](../THIRD-PARTY-NOTICES.md) for the dependency versions and licenses recorded for the release.
-If `npm audit` reports {{release.katexAdvisory}}, read the [KaTeX audit notice](katex-advisory.md).
+For audits of older published lockfiles, see the [historical KaTeX audit notice](katex-advisory.md).
 
 ## Root discovery
 
@@ -162,21 +166,23 @@ Ignore files, EditorConfig, JavaScript configuration and inline disable comments
 | `markdown/no-duplicate-definitions`     | `error` | Including footnote definitions                                                          |
 | `markdown/no-empty-definitions`         | `error` | Including footnote definitions                                                          |
 | `markdown/no-unused-definitions`        | `error` | Including footnote definitions                                                          |
-| `markdown/no-empty-images`              | `error` | Upstream rule                                                                           |
-| `markdown/no-empty-links`               | `error` | Upstream rule                                                                           |
-| `markdown/no-invalid-label-refs`        | `error` | Upstream rule                                                                           |
-| `markdown/no-missing-atx-heading-space` | `error` | Upstream rule                                                                           |
+| `markdown/no-empty-images`              | `error` | Empty image destinations are refused                                                    |
+| `markdown/no-empty-links`               | `error` | Empty links are refused                                                                 |
+| `markdown/no-invalid-label-refs`        | `error` | Invalid reference labels are refused                                                    |
+| `markdown/no-missing-atx-heading-space` | `error` | ATX opening hashes need a following space                                               |
 | `markdown/no-missing-label-refs`        | `error` | GitHub alert labels are allowed                                                         |
-| `markdown/no-reference-like-urls`       | `error` | Upstream rule                                                                           |
-| `markdown/no-reversed-media-syntax`     | `error` | Upstream rule                                                                           |
-| `markdown/no-space-in-emphasis`         | `error` | Upstream rule                                                                           |
+| `markdown/no-reference-like-urls`       | `error` | Use a reference when a destination matches a defined label                              |
+| `markdown/no-reversed-media-syntax`     | `error` | Link and image labels go before their destinations                                      |
+| `markdown/no-space-in-emphasis`         | `error` | Spaces alongside emphasis markers are flagged                                           |
 | `markdown/require-alt-text`             | `error` | Markdown images need alternative text                                                   |
 | `markdown/table-column-count`           | `error` | Including missing cells                                                                 |
 
 Generic link labels, matched case-insensitively after trimming, are `click here`, `here`, `read more`, `more`, `link`, `learn more`, `this link`, `more info`, `more information` and `this page`.
 Placeholder alternatives, matched after trimming, collapsing whitespace and lowercasing, are `image`, `img`, `photo`, `picture`, `screenshot`, `alt text`, `image description`, `alt`, `graphic`, `icon` and `logo`.
 
-Every rule accepts `off`, `info`, `warn` or `error`; `info` reaches ESLint as `warn` but is reported and admitted as information.
+Every rule accepts `off`, `info`, `warn` or `error`.
+The effective `policy.markdownRules` retains `info`, and informational findings use severity `info`.
+Markdown lint findings use diagnostic source `markdown`.
 Formatting whitespace policy, canonical layout and preservation guards are not lint rules and cannot be disabled.
 
 ## Selection, boundaries and omissions
@@ -471,7 +477,8 @@ const result = await runQuality({ root: ".", mode: "check" });
   Omission and `true` have the same behaviour for ordinary checks.
   The setting does not come from the project file, execution profile or logical request envelope.
 - `readExecutionProfile({ root, profile, invocation, purpose })` resolves a profile's resource policy without analysis.
-- `validateQualityResult(report, expected)` validates an ordinary schema-6 JSON report against the installed package's result contract and returns the original report.
+- `validateQualityResult(report, expected)` validates an ordinary JSON report against the installed package's result contract and returns the original report.
+  The first-party lint development build uses result schema 7.
   It accepts JSON objects from another JavaScript realm.
   In Jest's Node environment, pass the result from `runQuality` directly.
 - `compareCheckReports({ incumbent, candidate, incumbentSchema, candidateSchema, incumbentInputs, candidateInputs })` compares complete read-only check reports from [supported published versions](#published-report-comparison).
@@ -505,11 +512,14 @@ Reports from `3.0.2` and unpublished builds are ineligible.
 The comparison output itself uses schema 3.
 Use `validateQualityResult` from the package or development build that produced the new result.
 
-## Result schema 6 essentials
+## Result schema 7 essentials
 
 `engine` identifies the module, bindings, upstream source, patch and build used by this package.
 If neither Snapper version declaration is usable, a failed operation reports `TOOL_VERSION` and `tools.snapper` is `unavailable`.
 Successful operations report the admitted Snapper version.
+`tools.markdownLint` reports the package version implementing the Markdown rules.
+`policy.markdownRules` records the effective Markdown rule IDs, their selected severities and any fixed options.
+The layout and sentence providers remain versioned in `tools.prettier` and `tools.snapper`.
 
 | Field              | Meaning                                                                                                                                       |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |

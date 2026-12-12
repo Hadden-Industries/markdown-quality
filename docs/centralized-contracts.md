@@ -24,11 +24,13 @@ The latest producer commit can be adopted after its exact transported tuple is q
 
 ## Contract versions
 
+These are the contracts in the first-party lint development build.
+
 | Contract                | Version |
 | ----------------------- | ------- |
 | Configuration           | 4       |
 | Effective configuration | 4       |
-| Result                  | 6       |
+| Result                  | 7       |
 | Execution               | 3       |
 | Comparison              | 3       |
 
@@ -39,6 +41,12 @@ Every package resource ceiling is overridable and `null` disables one; configura
 Unlimited mode cannot remove Node/V8, operating-system or hosted-provider limits and makes no speed claim.
 Each shipped schema compiles independently without a sibling schema registry.
 Historical release evidence retains the versions and behavior actually shipped by that release.
+
+In result schema 7, `tools.markdownLint` identifies the package version implementing the Markdown rules.
+`policy.markdownRules` retains the effective severities and fixed options, including the literal `info` setting.
+Markdown rule diagnostics use source `markdown`.
+The development build still uses Prettier and the bundled Snapper WebAssembly module.
+Use the installed build's `validateQualityResult` for these results.
 
 ## Logical documents and bounded invocation
 
@@ -74,7 +82,7 @@ A request refused before its document is admitted, such as an unsafe path, retur
 `markdown-quality format --stdin-request --root PATH --json`, or the same with `normalize`, reads one JSON object from standard input with `path`, optional `requestId`, and canonical `contentBase64`.
 Its request framing is bounded by the effective `maxRequestBytes` (8 MiB by default), resolved from the execution profile and invocation before standard input is read.
 
-It returns a schema-6 result for the supplied logical path.
+The development build returns a schema-7 result for the supplied logical path.
 Non-JavaScript callers own framing, request correlation and domain freshness, then write only admitted bytes.
 
 `runQuality`, `inspectSelection` and `processLogicalDocument` analyze in the current process.
@@ -385,6 +393,7 @@ No consumer caller, governance fingerprint, lock or document changes are authori
 `compareCheckReports` compares physical check reports using published result schemas 1, 4, 5 and 6.
 Each side must identify the exact [published package version and schema variant](consumer-guide.md#published-report-comparison).
 Custom schemas, unpublished packages and development reports using generations 2 and 3 cannot establish a comparison.
+The development build's schema-7 results are also outside this frozen comparison contract.
 The comparison record uses `./comparison-schema`.
 Both must describe identical selected-file input manifests, selection mode and selected paths.
 The digest covers the supplied selected `path`, `bytes` and `sha256` records.

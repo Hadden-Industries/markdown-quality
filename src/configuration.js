@@ -3,7 +3,7 @@ import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { compileSchema } from "./schema-validation.js";
 import { validatePathPattern } from "./path-pattern.js";
-import markdown from "@eslint/markdown";
+import { markdownRuleDescriptions } from "./markdown-rule-descriptions.js";
 import {
   canonicalJson,
   decode,
@@ -46,6 +46,7 @@ const resolverInputs = [
   "src/schema-definition.js",
   "src/schema-validation.js",
   "src/path-pattern.js",
+  "src/markdown-rule-descriptions.js",
   "src/preset.js",
   "src/analyzer-limits.js",
   "src/resource-controls.js",
@@ -132,10 +133,7 @@ function admitEntries(value, budgets) {
     );
   for (const rule of Object.keys(value.lint ?? {}))
     if (
-      !(
-        rule.startsWith("markdown/") &&
-        Object.hasOwn(markdown.rules, rule.slice(9))
-      ) &&
+      !Object.hasOwn(markdownRuleDescriptions, rule) &&
       !Object.hasOwn(qualityRuleDefaults, rule)
     )
       fail("INVALID_RULE", "Unknown Markdown rule: " + rule);

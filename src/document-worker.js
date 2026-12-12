@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { parentPort, workerData } from "node:worker_threads";
 import { prepareFormattedDocument } from "./formatting.js";
-import { createLinter, lintDocument, checkLinks } from "./analysis.js";
+import { checkLinks } from "./analysis.js";
+import { lintDocument } from "./markdown-lint.js";
 import { createSpellingObserver } from "./local-links.js";
 import { diagnosticBudget, OperationError } from "./contracts.js";
 import { checkTrailingWhitespace } from "./whitespace.js";
@@ -61,7 +62,6 @@ function respond(value) {
     retireWorker: runtime?.retireWorker === true,
   });
 }
-const linter = createLinter(context);
 // Directory-entry observations are reused for this invocation's documents only.
 const spelling = createSpellingObserver(
   context.root,
@@ -199,7 +199,7 @@ parentPort.on(
         const diagnostics = [
           ...whitespace,
           ...(canonical
-            ? await lintDocument(linter, proposed, file, context.config)
+            ? lintDocument(proposed, memo.parse(proposed), context.config)
             : []),
           ...links.diagnostics,
           ...checkQualityRules(proposed, context.config, memo),

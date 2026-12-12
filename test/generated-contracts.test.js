@@ -178,7 +178,7 @@ test("standalone shipped schemas preserve nullable analyzer and execution ceilin
   assert.equal(config({ schemaVersion: 4 }), true);
   assert.equal(config({ analyzerLimits: { nativeThreads: null } }), false);
   assert.equal(profileLimits({ nativeThreads: null }), false);
-  assert.equal(schemas.result.properties.schemaVersion.const, 6);
+  assert.equal(schemas.result.properties.schemaVersion.const, 7);
   assert.ok(schemas.result.required.includes("engine"));
   assert.equal(execution({ schemaVersion: 1 }), false);
 });

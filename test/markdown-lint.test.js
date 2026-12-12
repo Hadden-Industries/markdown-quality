@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The installed language plugin is a development oracle only. These expected
+// locations are separately specified in the authored Markdown source.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { ESLint } from "eslint";
+import markdown from "@eslint/markdown";
+import { parse } from "../src/analysis.js";
+import { lintDocument } from "../src/markdown-lint.js";
+import { markdownRuleDescriptions } from "../src/markdown-rule-descriptions.js";
+import { packageConfigurationDefaults } from "../src/preset.js";
+
+const examples = [
+  ["fenced-code-language", "```\nx\n```\n", 1, 1],
+  ["fenced-code-meta", "```js\nx\n```\n", 1, 1],
+  ["heading-increment", "# A\n\n### C\n", 3, 1],
+  ["no-bare-urls", "Visit https://example.test.\n", 1, 7],
+  ["no-duplicate-definitions", "[a]: /one\n[a]: /two\n", 2, 1],
+  ["no-duplicate-headings", "# Name\n\n## Name\n", 3, 1],
+  ["no-empty-definitions", "[a]: <>\n", 1, 1],
+  ["no-empty-images", "![Photo]()\n", 1, 1],
+  ["no-empty-links", "[Empty](#)\n", 1, 1],
+  ["no-html", "Inline <span>x</span>.\n", 1, 8],
+  ["no-invalid-label-refs", "Here [label][   ].\n", 1, 13],
+  ["no-missing-atx-heading-space", "##Heading\n", 1, 1],
+  ["no-missing-label-refs", "🗺️ [Label][missing]\n", 1, 13],
+  ["no-missing-link-fragments", "[Here](#missing)\n", 1, 1],
+  ["no-multiple-h1", "# A\n\n<h1>B</h1>\n", 3, 1],
+  ["no-reference-like-urls", "[Label](source)\n\n[source]: /one\n", 1, 1],
+  ["no-reversed-media-syntax", "See (Label)[url].\n", 1, 5],
+  ["no-space-in-emphasis", "See * bad* text.\n", 1, 5],
+  ["no-unused-definitions", "No reference.\n\n[old]: /resource\n", 3, 1],
+  ["require-alt-text", "Here ![](x.png)\n", 1, 6],
+  ["table-column-count", "| A | B |\n| - | - |\n| 1 |\n", 3, 5],
+];
+const lint = {
+  ...packageConfigurationDefaults.lint,
+  ...Object.fromEntries(
+    examples.map(([name]) => ["markdown/" + name, "error"]),
+  ),
+};
+const config = { ...packageConfigurationDefaults, lint };
+const reference = new ESLint({
+  overrideConfigFile: true,
+  ignore: false,
+  overrideConfig: [
+    {
+      files: [() => true],
+      plugins: { markdown },
+      language: "markdown/gfm",
+      languageOptions: { frontmatter: "yaml" },
+      linterOptions: { noInlineConfig: true },
+      rules: Object.fromEntries(
+        examples.map(([name]) => {
+          const options = {
+            "fenced-code-language": { required: [] },
+            "heading-increment": { frontmatterTitle: "(?!)" },
+            "no-multiple-h1": { frontmatterTitle: "(?!)" },
+            "no-missing-label-refs": {
+              allowLabels: [
+                "!NOTE",
+                "!TIP",
+                "!IMPORTANT",
+                "!WARNING",
+                "!CAUTION",
+              ],
+            },
+            "no-missing-link-fragments": { ignoreCase: true, allowPattern: "" },
+            "table-column-count": { checkMissingCells: true },
+          };
+          for (const rule of [
+            "no-duplicate-definitions",
+            "no-empty-definitions",
+            "no-unused-definitions",
+          ])
+            options[rule] = {
+              allowDefinitions: ["//"],
+              allowFootnoteDefinitions: [],
+              checkFootnoteDefinitions: true,
+            };
+          return [
+            "markdown/" + name,
+            options[name] ? ["error", options[name]] : "error",
+          ];
+        }),
+      ),
+    },
+  ],
+});
+const tuples = (items) =>
+  items
+    .map(({ rule, line, column }) => [line, column, rule])
+    .sort(
+      (a, b) => a[0] - b[0] || a[1] - b[1] || a[2].localeCompare(b[2], "en"),
+    );
+async function compare(text) {
+  const [legacy] = await reference.lintText(text, { filePath: "probe.md" });
+  const expected = legacy.messages.map(({ ruleId, line, column }) => ({
+    rule: ruleId ?? "parse",
+    line,
+    column,
+  }));
+  const current = lintDocument(text, parse(text), config);
+  assert.deepEqual(tuples(current), tuples(expected), JSON.stringify(text));
+  return current;
+}
+test("every supported rule reports the expected source position", async () => {
+  assert.deepEqual(
+    Object.keys(markdownRuleDescriptions).sort(),
+    Object.keys(markdown.rules)
+      .map((key) => "markdown/" + key)
+      .sort(),
+  );
+  for (const [name, input, line, column] of examples) {
+    const diagnostics = await compare(input);
+    const finding = diagnostics.find((d) => d.rule === "markdown/" + name);
+    assert.deepEqual(finding, {
+      source: "markdown",
+      rule: "markdown/" + name,
+      line,
+      column,
+      message: markdown.rules[name].meta.docs.description,
+      severity: "error",
+    });
+  }
+  assert.deepEqual(
+    await compare("# Title\n\n## Section\n\nA complete sentence.\n"),
+    [],
+  );
+});
+
+test("comments cannot suppress rules and severity remains an authored choice", async () => {
+  const text = "<!-- eslint-disable -->\n\n# First\n\n### Skipped\n";
+  const findings = await compare(text);
+  assert.equal(findings[0].rule, "parse");
+  assert.equal(findings[0].severity, "warning");
+  assert.equal(findings[1].rule, "markdown/heading-increment");
+  const tree = parse(text);
+  for (const [level, expected] of [
+    ["off", undefined],
+    ["info", "info"],
+    ["warn", "warning"],
+    ["error", "error"],
+  ]) {
+    const results = lintDocument(text, tree, {
+      ...config,
+      lint: { ...lint, "markdown/heading-increment": level },
+    });
+    assert.equal(
+      results.find((d) => d.rule === "markdown/heading-increment")?.severity,
+      expected,
+    );
+  }
+});

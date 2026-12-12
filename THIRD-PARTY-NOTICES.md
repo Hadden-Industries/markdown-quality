@@ -15,8 +15,6 @@ Your project's npm lockfile records the versions used by your installation.
 | Direct runtime dependency       | Version | Declared license                  |
 | ------------------------------- | ------- | --------------------------------- |
 | Prettier                        | 3.10.2  | MIT                               |
-| ESLint                          | 10.16.0 | MIT                               |
-| ESLint Markdown                 | 9.0.0   | MIT                               |
 | mdast-util-from-markdown        | 2.1.0   | MIT                               |
 | mdast-util-gfm                  | 3.1.0   | MIT                               |
 | mdast-util-frontmatter          | 2.0.1   | MIT, Titus Wormer                 |
@@ -33,7 +31,9 @@ The 2026-11-13 dependency refresh adopts parse5 8.1.1, including its upstream un
 Heading anchors use character categories and alphabetic properties from the [Unicode 13 character database](https://www.unicode.org/Public/13.0.0/ucd/).
 The generated ranges in `src/heading-characters.js` retain the [Unicode copyright and permission notice](LICENSES/Unicode-3.0.txt).
 The development command `node scripts/generate-heading-characters.js --check` verifies the two pinned source digests and reproduces the ranges.
-Development tests compare the results with github-slugger 2.0.0, which ESLint Markdown also installs under its ISC licence.
+Development tests compare the results with github-slugger 2.0.0 under its ISC licence.
+ESLint 10.16.0 and ESLint Markdown 9.0.0 are MIT-licensed development tools.
+The [OpenJS Foundation notice](LICENSES/MIT-eslint-markdown.txt) covers the stable rule descriptions retained in the public diagnostic vocabulary.
 The development-only conformance fixtures in `test/fixtures/unicode/` are the unchanged Unicode `NormalizationTest.txt` files for Unicode 16.0.0 and 17.0.0, stored gzip-compressed with their original SHA-256 identities.
 
 They are © Unicode, Inc. under the Unicode License V3, retained in `test/fixtures/unicode/LICENSE-Unicode-3.0.txt`, and are not shipped in consumer archives.
@@ -60,7 +60,7 @@ The producer's scoped dependency override resolves KaTeX 0.19.1, which uses Comm
 
 Their installed `LICENSE` files retain the original MIT terms and copyright notices: Khan Academy and other contributors (KaTeX), and TJ Holowaychuk (Commander).
 Those terms permit use and redistribution subject to retaining the notices.
-Consumers resolve ESLint Markdown and its dependencies through their npm lockfiles.
+The published 4.0.1 package resolved ESLint Markdown and its dependencies through the consumer's npm lockfile.
 [KaTeX dependency advisory](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/katex-advisory.md)
 
 Development tooling and comparison tests resolve `picomatch` to `@ryotsu/picomatch@4.0.7` from npm.
