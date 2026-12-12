@@ -217,3 +217,24 @@ test("image exemptions and heading text have distinct lexical rules from authore
     );
   }
 });
+
+test("comment masking precedes heading tag recognition and image exemptions require a boundary", async () => {
+  const items = await compare(
+    "<h2>I <3 <!--note-->JS</h2>\n\n[A](#i-js) [B](#i-3------------js)\n",
+  );
+  assert.deepEqual(
+    items
+      .filter((d) => d.rule === "markdown/no-missing-link-fragments")
+      .map((d) => d.column),
+    [1],
+  );
+  for (const prefix of [" =", " /", " data-", " x", " ", ""]) {
+    const found = await compare(
+      '<div><img src="pic.png"' + prefix + "aria-hidden=true/></div>\n",
+    );
+    assert.equal(
+      found.some((d) => d.rule === "markdown/require-alt-text"),
+      prefix !== " " && prefix !== "",
+    );
+  }
+});

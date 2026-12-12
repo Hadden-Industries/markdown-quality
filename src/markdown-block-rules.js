@@ -83,6 +83,7 @@ function attributes(raw) {
     const [, name, doubleQuoted, singleQuoted, unquoted] = match;
     result.push({
       name: name.toLowerCase(),
+      boundary: raw[match.index - 1],
       value: doubleQuoted ?? singleQuoted ?? unquoted ?? "",
       quoted: doubleQuoted !== undefined || singleQuoted !== undefined,
     });
@@ -116,13 +117,25 @@ function* htmlHeadings(tokens, h1Only = false) {
 function htmlHeadingText(value, tokens, start, end) {
   // Heading slugs use the same lexical spelling as no-html, independently
   // of the structural elements examined for id and name attributes.
-  const body = value.slice(tokens[start].end, tokens[end].start);
+  // Mask whole comments before looking for tags. Their closing angle
+  // bracket cannot then terminate an earlier tag-like run of prose.
+  const masked = [];
+  let from = tokens[start].end;
+  for (let i = start + 1; i < end; i++) {
+    const item = tokens[i];
+    if (item.comment === undefined) continue;
+    masked.push(
+      value.slice(from, item.start),
+      value.slice(item.start, item.end).replace(/[^\r\n]/g, " "),
+    );
+    from = item.end;
+  }
+  masked.push(value.slice(from, tokens[end].start));
+  const body = masked.join("");
   let offset = 0;
   const parts = [];
   for (const token of htmlTokens(body, true)) {
     parts.push(body.slice(offset, token.start));
-    if (token.comment !== undefined)
-      parts.push(body.slice(token.start, token.end).replace(/[^\r\n]/g, " "));
     offset = token.end;
   }
   parts.push(body.slice(offset));
@@ -265,8 +278,10 @@ export function createBlockRules({ text, config, emit }) {
       const attrs = attributes(token.attributes.replace(/\/$/u, ""));
       if (
         attrs.some(
-          ({ name, value }) =>
-            name === "aria-hidden" && value.toLowerCase() === "true",
+          ({ name, value, boundary }) =>
+            name === "aria-hidden" &&
+            /[\s'"]/u.test(boundary ?? "") &&
+            value.toLowerCase() === "true",
         )
       )
         continue;
