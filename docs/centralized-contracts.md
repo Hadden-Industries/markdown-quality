@@ -382,7 +382,10 @@ No consumer caller, governance fingerprint, lock or document changes are authori
 
 ## Report comparison
 
-`compareCheckReports` (schema exported as `./comparison-schema`) compares physical incumbent and candidate check reports of schemas 1 through 6, retaining each historical interpretation.
+`compareCheckReports` compares physical check reports using published result schemas 1, 4, 5 and 6.
+Each side must identify the exact [published package version and schema variant](consumer-guide.md#published-report-comparison).
+Custom schemas, unpublished packages and development reports using generations 2 and 3 cannot establish a comparison.
+The comparison record uses `./comparison-schema`.
 Both must describe identical selected-file input manifests, selection mode and selected paths.
 The digest covers the supplied selected `path`, `bytes` and `sha256` records.
 Reports carry only names for separately read Markdown dependencies.

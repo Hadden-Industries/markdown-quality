@@ -17,7 +17,7 @@ const inputSchema = {
     },
   },
 };
-const validateInputs = compileSchema(inputSchema);
+const validateInputs = compileSchema(inputSchema, { retainErrors: false });
 
 /** Published schema 1 reports retain their explicit admission semantics: these
  * fields tracked batch admission, so a fully checked blocked batch kept every path

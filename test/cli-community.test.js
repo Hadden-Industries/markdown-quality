@@ -16,6 +16,11 @@ import { spawnSync, spawn } from "node:child_process";
 import { Worker } from "node:worker_threads";
 import { createHash } from "node:crypto";
 import { consumer, fixtureCommandTimeoutMs } from "./helpers.js";
+import {
+  capturedInputManifest,
+  createPublishedCheckReport,
+  readPublishedResultSchema,
+} from "./published-check-fixture.js";
 import { admitCli } from "../src/cli-admission.js";
 import {
   runQuality,
@@ -290,32 +295,23 @@ test("candidate validation rejects contradictory effects and preserves optional 
   wrong.selection.mode = "full";
   assert.throws(() => validateQualityResult(wrong));
 });
-test("schema-4-shaped evidence compares with v6 and rejects logical substitution", async (t) => {
-  const root = consumer(t, { "a.md": "Plain.\n" });
-  const current = await runQuality({ root });
-  const historical = structuredClone(current);
-  historical.schemaVersion = 4;
-  delete historical.engine;
-  for (const r of historical.documentResults) delete r.candidate;
-  const currentSchema = JSON.parse(
-    readFileSync(join(repository, "schemas/result.schema.json")),
-  );
-  const oldSchema = structuredClone(currentSchema);
-  oldSchema.properties.schemaVersion.const = 4;
-  oldSchema.required = oldSchema.required.filter((key) => key !== "engine");
-  delete oldSchema.properties.engine;
-  oldSchema.properties.documentResults.items.required =
-    oldSchema.properties.documentResults.items.required.filter(
-      (k) => k !== "candidate",
-    );
-  delete oldSchema.properties.documentResults.items.properties.candidate;
-  const bytes = readFileSync(join(root, "a.md")),
-    inputs = [{ path: "a.md", bytes: bytes.length, sha256: hash(bytes) }];
+test("published schema 4 and 6 checks compare and reject a logical substitution", async (t) => {
+  const file = "a.md";
+  const bytes = Buffer.from("Plain.\n");
+  const root = consumer(t, { [file]: bytes });
+  const physical = await runQuality({ root });
+  validateQualityResult(physical, { exitCode: 0 });
+  assert.deepEqual(physical.selection.files, [file]);
+
+  const historical = createPublishedCheckReport("2.0.0", 4, [file]);
+  const newer = createPublishedCheckReport("4.0.1", 6, [file]);
+  newer.effectiveConfigurationSha256 = "d".repeat(64);
+  const inputs = capturedInputManifest(file, bytes);
   const args = {
     incumbent: historical,
-    candidate: current,
-    incumbentSchema: oldSchema,
-    candidateSchema: currentSchema,
+    candidate: newer,
+    incumbentSchema: readPublishedResultSchema("2.0.0"),
+    candidateSchema: readPublishedResultSchema("4.0.1"),
     incumbentInputs: inputs,
     candidateInputs: inputs,
   };
@@ -324,18 +320,23 @@ test("schema-4-shaped evidence compares with v6 and rejects logical substitution
   assert.equal(report.candidate.reportSchemaVersion, 6);
   assert.equal(
     report.incumbent.effectiveConfigurationSha256,
-    current.effectiveConfigurationSha256,
+    historical.effectiveConfigurationSha256,
+  );
+  assert.equal(
+    report.candidate.effectiveConfigurationSha256,
+    newer.effectiveConfigurationSha256,
   );
   const logical = await processLogicalDocument({
     root,
-    path: "a.md",
+    path: file,
     content: bytes,
     mode: "check",
   });
-  assert.throws(
-    () => compareCheckReports({ ...args, candidate: logical }),
-    /read-only/u,
-  );
+  validateQualityResult(logical, { exitCode: 0, documentPath: file });
+  assert.throws(() => compareCheckReports({ ...args, candidate: logical }), {
+    code: "INVALID_REPORT",
+    message: /read-only physical check reports/u,
+  });
 });
 test("version projection preserves dependency resolution and validates all inputs before writing", (t) => {
   const root = consumer(t);

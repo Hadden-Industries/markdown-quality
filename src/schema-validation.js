@@ -59,9 +59,9 @@ function isType(type, value) {
   }
 }
 
-/** Compile once per fixed document. Each request owns its error list, including
- * errors retained when every branch fails. Never coerce or default input data. */
-export function compileSchema(schema) {
+/** Compile once per fixed document. Retain details only for callers that
+ * report individual errors. Never coerce or default input data. */
+export function compileSchema(schema, { retainErrors = true } = {}) {
   const prepared = prepareSchema(schema);
   function validate(input) {
     const errors = [];
@@ -252,7 +252,7 @@ export function compileSchema(schema) {
       return errors.length === start;
     }
     const accepted = visit(schema, input, "", "#");
-    validate.errors = accepted ? null : errors;
+    validate.errors = retainErrors && !accepted ? errors : null;
     return accepted;
   }
   validate.errors = null;
