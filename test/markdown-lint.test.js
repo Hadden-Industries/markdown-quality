@@ -333,3 +333,32 @@ test("a full-size comment preserves the following diagnostic offset", () => {
     at + 1,
   );
 });
+
+test("overlapping HTML names use the last populated spelling", async () => {
+  for (const markup of [
+    '<div id="home" title="example name= id=home"></div>',
+    '<div id="home" data-x=" name=<!-- -->id=home"></div>',
+    "<div id= id=home></div>",
+    '<div name=home id=""></div>',
+    "<div name=next id=home></div>",
+  ]) {
+    const items = await compare(markup + "\n\n[A](#home) [B](#id=home)\n");
+    assert.deepEqual(
+      items
+        .filter((d) => d.rule === "markdown/no-missing-link-fragments")
+        .map((d) => d.column),
+      [12],
+    );
+  }
+});
+
+test("a directive inside a crossing comment refers to the first opener", async () => {
+  const items = await compare(
+    '<div title="<!--">\n<!-- eslint-disable markdown/no-html -->\n</div>\n',
+  );
+  const warnings = items.filter((d) => d.rule === "parse");
+  assert.deepEqual(
+    warnings.map((d) => [d.line, d.column]),
+    [[1, 13]],
+  );
+});

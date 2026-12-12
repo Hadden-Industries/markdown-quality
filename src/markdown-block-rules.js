@@ -5,7 +5,7 @@ import { lintDefaults } from "./preset.js";
 const lineReference = /^L\d+(?:C\d+)?(?:-L\d+(?:C\d+)?)?$/u;
 const customHeadingId = /\{#([^}\s]+)\}\s*$/u;
 const directive =
-  /^\s*(?:eslint|eslint-enable|eslint-disable(?:-line|-next-line)?)(?=\s|$)/u;
+  /(?:^|<!--)\s*(?:eslint|eslint-enable|eslint-disable(?:-line|-next-line)?)(?=\s|$)/u;
 
 function options(name) {
   const setting = lintDefaults[`markdown/${name}`];
@@ -135,8 +135,12 @@ function collectExplicitIds(text, ids) {
     if (open < 0) break;
     const close = text.indexOf(">", open + 1);
     const tag = text.slice(open + 1, close < 0 ? text.length : close);
+    // A value can itself start another attribute-like spelling. Advance
+    // through separators independently so the last nonempty one wins.
     let id;
-    for (const match of tag.matchAll(/\s(?:name|id)\s*=\s*['"]?([^"'\s>]+)/giu))
+    for (const match of tag.matchAll(
+      /\s(?=(?:name|id)\s*=\s*['"]?([^"'\s>]+))/giu,
+    ))
       if (match.index > 0) id = match[1];
     if (id) ids.add(id.toLowerCase());
     if (close < 0) break;
