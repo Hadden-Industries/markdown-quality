@@ -215,7 +215,7 @@ function reversedMedia(raw, offset, emit) {
 function inlinePadding(raw, index) {
   while (isHorizontalSpace(raw[index])) index++;
   if (raw[index] === "\r" && raw[index + 1] === "\n") index += 2;
-  else if (raw[index] === "\n") index++;
+  else if (raw[index] === "\n" || raw[index] === "\r") index++;
   while (isHorizontalSpace(raw[index])) index++;
   return index;
 }

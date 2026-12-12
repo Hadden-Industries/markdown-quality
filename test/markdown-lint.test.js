@@ -152,3 +152,45 @@ test("comments cannot suppress rules and severity remains an authored choice", a
     );
   }
 });
+
+test("HTML tokens start at ASCII names and preserve unquoted ID slashes", async () => {
+  const found = await compare('<div>We <3 <img src="logo.png"></div>\n');
+  assert.ok(
+    found.some(
+      ({ rule, column }) =>
+        rule === "markdown/require-alt-text" && column === 12,
+    ),
+  );
+  for (const [tag, id] of [
+    ['<x--panel id="ok">', "ok"],
+    ["<br id=ok/>", "ok/"],
+    ["<br id=ok />", "ok"],
+    ['<br id="ok"/>', "ok"],
+  ]) {
+    const items = await compare(tag + "\n\n[Go](#" + id + ")\n");
+    assert.ok(
+      !items.some(({ rule }) => rule === "markdown/no-missing-link-fragments"),
+    );
+  }
+  const items = await compare("<br id=ok/>\n\n[Go](#ok)\n");
+  assert.ok(
+    items.some(({ rule }) => rule === "markdown/no-missing-link-fragments"),
+  );
+});
+
+test("multiline resource padding accepts every Markdown line ending", async () => {
+  for (const ending of ["\r", "\n", "\r\n"]) {
+    const items = await compare(
+      [
+        "[Docs](",
+        "  README.md) and [docs][README.md].",
+        "",
+        "[README.md]: https://example.test/guide",
+        "",
+      ].join(ending),
+    );
+    assert.ok(
+      items.some(({ rule }) => rule === "markdown/no-reference-like-urls"),
+    );
+  }
+});
