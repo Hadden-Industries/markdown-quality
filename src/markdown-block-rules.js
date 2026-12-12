@@ -119,18 +119,21 @@ function htmlHeadingText(value, tokens, start, end) {
   // of the structural elements examined for id and name attributes.
   // Mask whole comments before looking for tags. Their closing angle
   // bracket cannot then terminate an earlier tag-like run of prose.
+  const source = value.slice(tokens[start].end, tokens[end].start);
   const masked = [];
-  let from = tokens[start].end;
-  for (let i = start + 1; i < end; i++) {
-    const item = tokens[i];
-    if (item.comment === undefined) continue;
+  let from = 0;
+  while (from < source.length) {
+    const open = source.indexOf("<!--", from);
+    if (open < 0) break;
+    const close = source.indexOf("-->", open + 4);
+    if (close < 0) break;
     masked.push(
-      value.slice(from, item.start),
-      value.slice(item.start, item.end).replace(/[^\r\n]/g, " "),
+      source.slice(from, open),
+      source.slice(open, close + 3).replace(/[^\r\n]/g, " "),
     );
-    from = item.end;
+    from = close + 3;
   }
-  masked.push(value.slice(from, tokens[end].start));
+  masked.push(source.slice(from));
   const body = masked.join("");
   let offset = 0;
   const parts = [];
