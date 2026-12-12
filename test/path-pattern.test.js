@@ -106,6 +106,16 @@ test("compiled patterns agree across directory subjects, negation, ranges, and t
     ["a/**/*", ["a/\n", "a/.draft", "a/b/c"]],
     ["*(a|aa).md", ["*(a|aa).md", "aaaa.md", ".md"]],
     ["+(aa|a).md", ["+(aa|a).md", "aaaa.md", "aa.md"]],
+    ["!a|b", ["a", "b", "c", "a|b"]],
+    ["a|b", ["a", "b", "c", "a|b"]],
+    ["!*.md", ["a.md", "a.md/", "a.md/x.md"]],
+    ["*.*", ["\na.md", "a.\nmd", "a.", ".md"]],
+    ["*/*.md", ["\na/a.md", "a/\n.md", "a/a.md/"]],
+    ["**/!(*.draft).md*", ["guide.drafts.md", "guide.draft.md", "guide.md"]],
+    ["!(**/temp/*).md", ["docs/temp/.md/a.md", "docs/new/notes.md"]],
+    ['docs/"a"*', ["docs/a", "docs/abc", "docs/a.md"]],
+    ["**/+(+(a)).md", ["docs/a.md", "docs/+(+(a)).md"]],
+    ["**/dir*/**", ["dir.md", "dir/", "docs/dir/sub/page.md"]],
   ];
   for (const [pattern, paths] of cases) {
     const oracle = picomatch(pattern, { dot: true });
@@ -118,6 +128,282 @@ test("compiled patterns agree across directory subjects, negation, ranges, and t
       );
   }
 });
+
+// Each file records a direct match and, where different, the exact exclusion
+// subject. The remaining subjects exercise directory and extension probes.
+const scopeCases = [
+  [
+    "docs/*/**",
+    [
+      ["docs/intro.md", false],
+      ["docs/chapter/intro.md", true],
+    ],
+    [["docs/chapter/", true]],
+  ],
+  [
+    "*/**",
+    [
+      ["README.md", false],
+      ["docs/README.md", true],
+    ],
+  ],
+  [
+    "docs/**",
+    [
+      ["docs/intro.md", true],
+      ["docset/intro.md", false],
+    ],
+    [
+      ["docs", true],
+      ["docs/", true],
+    ],
+  ],
+  [
+    "{**/generated/**,**/dist/**}",
+    [
+      ["pkg/site/dist/doc.md", true],
+      ["pkg/site/generated/doc.md", true],
+      ["pkg/site/distance/doc.md", false],
+    ],
+  ],
+  [
+    "{**/*.md,**/*.markdown}",
+    [
+      ["docs/api/index.md", true],
+      ["docs/api/index.markdown", true],
+      ["index.md", false],
+    ],
+    [["docs/api/index.\0", false]],
+  ],
+  [
+    "x/@(a|**/b).md",
+    [
+      ["x/a.md", true],
+      ["x/b.md", false],
+      ["x/p/b.md", true],
+      ["x/p/q/b.md", false],
+    ],
+  ],
+  [
+    "draft*",
+    [
+      ["drafts/guide.md", false],
+      ["draft-notes.md", true],
+    ],
+    [["drafts/", false]],
+  ],
+  [
+    "**/*.generated.md",
+    [
+      ["docs/file.generated.md/a.md", false, "docs/file.generated.md/"],
+      ["docs/file.generated.md", true],
+    ],
+    [["docs/file.generated.md/", true]],
+  ],
+  [
+    "docs/*?(.md)",
+    [
+      ["docs/sub/guide.md", false],
+      ["docs/a.md", true],
+    ],
+    [["docs/", false]],
+  ],
+  [
+    "**/*.md",
+    [
+      ["docs/\na.md", false],
+      ["docs/a\n.md", true],
+      ["docs/.md", true],
+    ],
+  ],
+  [
+    "**/+(doc|docs).md",
+    [
+      ["guide/docs.md", true],
+      ["guide/docdocs.md", true],
+      ["guide/docus.md", false],
+    ],
+  ],
+  [
+    "**/+(ab|abc).md",
+    [
+      ["guide/abc.md", true],
+      ["guide/ababc.md", true],
+      ["guide/abcd.md", false],
+    ],
+  ],
+  [
+    "**/+(doc|*).md",
+    [
+      ["guide/other.md", false],
+      ["guide/doc.md", false],
+      ["guide/+(doc|*).md", true],
+    ],
+  ],
+  [
+    "**/*(!(*.test)).md",
+    [
+      ["guide/a.md", false],
+      ["guide/a.test.md", false],
+      ["guide/*(!(*.test)).md", true],
+    ],
+  ],
+  [
+    "**/!(*.draft).@(md|markdown)",
+    [
+      ["guide.drafts.md", true],
+      ["guide.draft.md", false],
+      ["docs/guide.drafts.markdown", true],
+      ["docs/guide.draft.markdown", false],
+    ],
+  ],
+  [
+    "**/!(*-generated).[mM][dD]",
+    [
+      ["docs/a-generated.MD", false],
+      ["docs/a-generated.md", false],
+      ["docs/a-generated-x.Md", true],
+      ["docs/a.MD", true],
+    ],
+    [["docs/a.\0", false]],
+  ],
+  [
+    "docs/!(**/draft/*.md)",
+    [
+      ["docs/a/draft/a.md", false, "docs/"],
+      ["docs/a/final.md", true],
+    ],
+    [
+      ["docs/draft/a.md", true],
+      ["docs/a/draft/", true],
+    ],
+  ],
+  [
+    '**/"[draft]"*.md',
+    [
+      ["docs/[draft]intro.md", true],
+      ["docs/dintro.md", false],
+    ],
+  ],
+  [
+    "**/[!]*.md",
+    [
+      ["docs/!important.md", true],
+      ["docs/[!]important.md", true],
+      ["docs/aimportant.md", false],
+    ],
+  ],
+  [
+    "**/guide(s)?.md",
+    [
+      ["guide.md", true],
+      ["guides.md", true],
+      ["guides1.md", false],
+    ],
+  ],
+  [
+    "**/[0-9]+-*.md",
+    [
+      ["docs/01-guide.md", true],
+      ["docs/0-guide.md", true],
+      ["docs/aa-guide.md", false],
+    ],
+  ],
+  [
+    "**/[0-9].md",
+    [
+      ["docs/[0-9].md", false],
+      ["docs/2.md", true],
+    ],
+  ],
+  [
+    "**/[!abc].md",
+    [
+      ["docs/[!abc].md", false],
+      ["docs/z.md", true],
+      ["docs/a.md", false],
+    ],
+  ],
+  [
+    "**/[ab].md",
+    [
+      ["docs/[ab].md", true],
+      ["docs/b.md", true],
+      ["docs/z.md", false],
+    ],
+  ],
+  [
+    "**/draft(*.md",
+    [
+      ["docs/draft(1).md", true],
+      ["docs/draft1).md", false],
+      ["docs/draft(.md", true],
+    ],
+  ],
+  [
+    "docs/README.md|docs/CHANGELOG.md",
+    [
+      ["docs/README.md", true],
+      ["docs/CHANGELOG.md", true],
+      ["docs/sub/README.md", false],
+    ],
+  ],
+];
+
+for (const [pattern, files, subjects = []] of scopeCases) {
+  test(`matcher and selection preserve ${JSON.stringify(pattern)}`, () => {
+    const oracle = picomatch(pattern, { dot: true });
+    const matches = compilePathPattern(pattern);
+    const include = createPathDecision({ include: [pattern], exclude: [] });
+    const exclude = createPathDecision({
+      include: ["**/*.md"],
+      exclude: [pattern],
+    });
+    for (const [path, direct, matchedPath = direct ? path : null] of files) {
+      const label = JSON.stringify({ pattern, path });
+      assert.equal(oracle(path), direct, `oracle ${label}`);
+      if (matchedPath !== null)
+        assert.equal(oracle(matchedPath), true, `exclusion subject ${label}`);
+    }
+    for (const [subject, expected] of subjects)
+      assert.equal(
+        oracle(subject),
+        expected,
+        `oracle ${JSON.stringify({ pattern, subject })}`,
+      );
+    for (const [path, direct, matchedPath = direct ? path : null] of files) {
+      assert.deepEqual(
+        {
+          direct: matches(path),
+          include: include(path),
+          exclude: exclude(path, { explicit: true }),
+        },
+        {
+          direct,
+          include: {
+            path,
+            decision: direct ? "selected" : "not-included",
+            pattern: null,
+            matchedPath: null,
+          },
+          exclude: {
+            path,
+            decision: matchedPath === null ? "selected" : "excluded",
+            pattern: matchedPath === null ? null : pattern,
+            matchedPath,
+          },
+        },
+        JSON.stringify({ pattern, path }),
+      );
+    }
+    for (const [subject, expected] of subjects)
+      assert.equal(
+        matches(subject),
+        expected,
+        JSON.stringify({ pattern, subject }),
+      );
+  });
+}
 
 test("repeated alternatives and chained negations keep deterministic results", () => {
   const repeated = compilePathPattern("docs/" + "+(a|b*)".repeat(20) + "c.md");
