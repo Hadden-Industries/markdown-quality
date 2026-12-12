@@ -1,0 +1,829 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Lines retain absolute UTF-16 offsets after each quote or list prefix is
+// consumed. Tabs occupy one source character but up to four indent columns.
+import { decodeMarkdown } from "./character-references.js";
+import { normalizeIdentifier, parseInlines } from "./markdown-inlines.js";
+
+function linesOf(source) {
+  const lines = [];
+  const starts = [0];
+  for (const match of source.matchAll(/\r\n|\r|\n/gu)) {
+    const start = starts.at(-1),
+      end = match.index;
+    lines.push(lineOf(source.slice(start, end), start, match[0]));
+    starts.push(end + match[0].length);
+  }
+  if (starts.at(-1) < source.length)
+    lines.push(lineOf(source.slice(starts.at(-1)), starts.at(-1), ""));
+  function point(offset) {
+    const n = segment(starts, offset);
+    return { line: n + 1, column: offset - starts[n] + 1, offset };
+  }
+  return {
+    lines,
+    position: (from, to) => ({ start: point(from), end: point(to) }),
+  };
+}
+
+function segment(starts, offset) {
+  let low = 0,
+    high = starts.length;
+  while (low + 1 < high) {
+    const mid = (low + high) >>> 1;
+    if (starts[mid] <= offset) low = mid;
+    else high = mid;
+  }
+  return low;
+}
+
+function advance(column, ch) {
+  return column + (ch === "\t" ? 4 - (column % 4) : 1);
+}
+
+function lineOf(raw, start, eol, column = 0, virtual = 0) {
+  let offset = 0,
+    width = virtual;
+  while (raw[offset] === " " || raw[offset] === "\t") {
+    width = advance(column + width, raw[offset]) - column;
+    offset++;
+  }
+  return {
+    raw,
+    start,
+    end: start + raw.length,
+    eol,
+    column,
+    virtual,
+    indent: width,
+    head: start + offset,
+    content: raw.slice(offset),
+  };
+}
+
+function strip(line, columns) {
+  let offset = 0,
+    width = line.virtual;
+  while (width < columns && line.start + offset < line.head) {
+    width = advance(line.column + width, line.raw[offset]) - line.column;
+    offset++;
+  }
+  return lineOf(
+    line.raw.slice(offset),
+    line.start + offset,
+    line.eol,
+    line.column + columns,
+    Math.max(0, width - columns),
+  );
+}
+
+function after(line, marker) {
+  const index = line.head - line.start + marker;
+  return lineOf(
+    line.raw.slice(index),
+    line.start + index,
+    line.eol,
+    line.column + line.indent + marker,
+  );
+}
+
+function joinLines(lines) {
+  return lines
+    .map(
+      ({ raw, eol, virtual }, i) =>
+        " ".repeat(virtual) + raw + (i + 1 < lines.length ? eol : ""),
+    )
+    .join("");
+}
+
+function inlines(node, lines, ctx, table = false) {
+  const offsets = [],
+    starts = [],
+    slices = [];
+  let length = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const start = i ? line.start : line.head;
+    let part = line.raw.slice(start - line.start);
+    if (i + 1 === lines.length) part = part.replace(/[ \t]+$/u, "");
+    else part += line.eol;
+    offsets.push(start);
+    starts.push(length);
+    slices.push(part);
+    length += part.length;
+  }
+  function authored(at, end) {
+    const index = segment(starts, end ? at - 1 : at);
+    return offsets[index] + at - starts[index];
+  }
+  const position = (from, to) =>
+    ctx.position(authored(from, false), authored(to, true));
+  ctx.pending.push(() => {
+    node.children = parseInlines(slices.join(""), {
+      position,
+      definitions: ctx.definitions,
+      footnotes: ctx.footnotes,
+      table,
+    });
+  });
+}
+
+const thematic =
+  /^(?:\*(?:[ \t]*\*){2,}|-(?:[ \t]*-){2,}|_(?:[ \t]*_){2,})[ \t]*$/u;
+const atx = /^(#{1,6})(?=[ \t]|$)/u;
+const underline = /^(=+|-+)[ \t]*$/u;
+const footnote = /^\[\^((?:\\[\[\]\\]|[^\s[\]\\]|\\(?![\[\]\\])){1,999})\]:/u;
+const tagBlock =
+  /^<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[ \t>]|\/>|$)/iu;
+const singleTag =
+  /^<(?:\/[a-z][\da-z-]*[ \t]*|[a-z][\da-z-]*(?:[ \t]+[a-z_:][\w.:-]*(?:[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|[^"'\x60<>= \t]+))?)*[ \t]*\/?)>[ \t]*$/iu;
+
+function htmlBlock(value, interrupt) {
+  if (value[0] !== "<") return;
+  if (/^<(?:script|pre|style|textarea)(?=[ \t>]|$)/iu.test(value))
+    return /<\/(?:script|pre|style|textarea)>/iu;
+  if (value.startsWith("<!--")) return /-->/u;
+  if (value.startsWith("<?")) return /\?>/u;
+  if (value.startsWith("<![CDATA[")) return /\]\]>/u;
+  if (/^<![a-z]/iu.test(value)) return />/u;
+  if (tagBlock.test(value) || (!interrupt && singleTag.test(value)))
+    return true;
+}
+
+function fenceStart(content) {
+  const match = /^(\x60{3,}|~{3,})(.*)$/u.exec(content);
+  if (match && !(match[1][0] === "\x60" && match[2].includes("\x60")))
+    return match;
+}
+
+function listMarker(line) {
+  if (line.indent >= 4) return;
+  const match = /^(\d{1,9}[.)]|[*+-])(?=[ \t]|$)/u.exec(line.content);
+  if (!match || thematic.test(line.content)) return;
+  const mark = match[1],
+    ordered = mark.length > 1;
+  const rest = after(line, mark.length);
+  const padding =
+    rest.indent >= 1 && rest.indent <= 4 && rest.content ? rest.indent : 1;
+  return {
+    ordered,
+    bullet: mark.at(-1),
+    number: ordered ? Number.parseInt(mark, 10) : null,
+    width: line.indent + mark.length + padding,
+    rest: strip(rest, padding),
+  };
+}
+
+function startsBlock(line, interrupt = true) {
+  if (!line.content) return true;
+  if (line.indent >= 4) return !interrupt;
+  const s = line.content;
+  if (
+    s[0] === ">" ||
+    atx.test(s) ||
+    thematic.test(s) ||
+    fenceStart(s) ||
+    footnote.test(s) ||
+    htmlBlock(s, interrupt)
+  )
+    return true;
+  const list = listMarker(line);
+  return (
+    !!list &&
+    (!interrupt ||
+      ((!list.ordered || list.number === 1) && !!list.rest.content))
+  );
+}
+
+// A lazily continued container can extend only an unfinished paragraph.
+function paragraphOpen(line) {
+  while (line.content && line.indent < 4) {
+    if (line.content.startsWith(">")) {
+      const rest = after(line, 1);
+      line = strip(rest, Math.min(1, rest.indent));
+    } else if (footnote.test(line.content)) {
+      line = after(line, footnote.exec(line.content)[0].length);
+    } else {
+      const marker = listMarker(line);
+      if (!marker) break;
+      line = marker.rest;
+    }
+  }
+  return !startsBlock(line, false);
+}
+
+function closesFence(row, marker) {
+  return (
+    row.indent < 4 &&
+    row.content.startsWith(marker) &&
+    /^(?:\x60+|~+)[ \t]*$/u.test(row.content)
+  );
+}
+
+// Only prose may continue across a missing list indent or quote prefix,
+// even when the last line of a multiline literal looks like ordinary prose.
+// A false state marks the closing line itself.
+function literalState(state, line) {
+  if (state?.marker) return closesFence(line, state.marker) ? false : state;
+  if (state?.close === true) return line.content ? state : undefined;
+  if (state?.close) return state.close.test(line.raw) ? false : state;
+  if (line.indent >= 4) return;
+  const marker = fenceStart(line.content)?.[1];
+  if (marker) return { marker };
+  const close = htmlBlock(line.content, false);
+  if (close) return close !== true && close.test(line.raw) ? false : { close };
+}
+
+function finishLiteral(body, literal, following, ctx, quoted) {
+  if (!literal || literal.close === true) return;
+  const last = body.at(-1);
+  // A nested container can finish precisely where an outer one ends.
+  following ??= ctx.lines[ctx.position(last.end, last.end).end.line];
+  const container =
+    following &&
+    ((following.indent < 4 && following.content.startsWith(">")) ||
+      listMarker(following));
+  last.literalEol =
+    !!container || (!quoted && last.end + last.eol.length === ctx.length);
+}
+
+function quote(lines, index, ctx) {
+  const body = [];
+  let next = index,
+    literal;
+  while (next < lines.length) {
+    const line = lines[next];
+    if (line.indent < 4 && line.content.startsWith(">")) {
+      const rest = after(line, 1);
+      const inner = strip(rest, Math.min(rest.indent, 1));
+      inner.quoted = true;
+      literal = literalState(literal, inner);
+      body.push(inner);
+    } else if (
+      literal === undefined &&
+      !startsBlock(line) &&
+      paragraphOpen(body.at(-1))
+    ) {
+      body.push({ ...line, lazy: true });
+    } else break;
+    next++;
+  }
+  finishLiteral(body, literal, lines[next], ctx, true);
+  const end = body.at(-1);
+  const node = {
+    type: "blockquote",
+    children: [],
+    position: ctx.position(
+      lines[index].head,
+      end.end + (end.literalEol ? end.eol.length : 0),
+    ),
+  };
+  ctx.finished.push(() => {
+    const final = node.children.at(-1)?.position.end;
+    if (final?.offset > node.position.end.offset) node.position.end = final;
+  });
+  ctx.blocks.push({ lines: body, node });
+  return { node, next };
+}
+
+function itemBody(lines, index, width, first, ctx) {
+  const body = [first];
+  let literal = literalState(undefined, first);
+  let next = index + 1,
+    blank = !first.content;
+  while (next < lines.length) {
+    const line = lines[next];
+    if (!line.content) {
+      if (blank && body.length === 1) {
+        while (next < lines.length && !lines[next].content) next++;
+        break;
+      }
+      blank = true;
+      body.push(strip(line, width));
+    } else if (line.indent >= width) {
+      const inner = strip(line, width);
+      blank = false;
+      body.push(inner);
+    } else if (
+      !blank &&
+      literal === undefined &&
+      !startsBlock(line) &&
+      !listMarker(line) &&
+      paragraphOpen(body.at(-1))
+    ) {
+      body.push({ ...line, lazy: true });
+    } else break;
+    literal = literalState(literal, body.at(-1));
+    next++;
+  }
+  finishLiteral(body, literal, lines[next], ctx, false);
+  if (!literal || literal.close === true)
+    while (body.length > 1 && !body.at(-1).content) body.pop();
+  return { body, next };
+}
+
+function listBlock(lines, index, first, ctx) {
+  const node = {
+    type: "list",
+    ordered: first.ordered,
+    start: first.number,
+    spread: false,
+    children: [],
+  };
+  let next = index,
+    marker = first;
+  while (marker?.bullet === first.bullet) {
+    const start = next;
+    const item = itemBody(lines, start, marker.width, marker.rest, ctx);
+    next = item.next;
+    marker = next < lines.length ? listMarker(lines[next]) : undefined;
+    const tail = item.body.at(-1);
+    const end = tail.literalEol
+      ? marker?.bullet === first.bullet
+        ? marker.rest.start
+        : tail.end + tail.eol.length
+      : tail.end;
+    const child = {
+      type: "listItem",
+      spread: false,
+      checked: null,
+      children: [],
+      position: ctx.position(lines[start].head, end),
+    };
+    ctx.blocks.push({ lines: item.body, node: child });
+    node.children.push(child);
+    ctx.finished.push(() => {
+      const final = child.children.at(-1)?.position.end;
+      if (final?.offset > child.position.end.offset) child.position.end = final;
+      if (child.position.end.offset > node.position.end.offset)
+        node.position.end = child.position.end;
+    });
+    if (marker?.bullet === first.bullet && next > start + item.body.length)
+      node.spread = true;
+  }
+  // Empty quote continuations may close a nested list after its last item.
+  let end = node.children.at(-1).position.end.offset;
+  if (
+    next > index + 1 &&
+    !lines[next - 1].content &&
+    lines[next - 1].quoted &&
+    next < lines.length
+  )
+    end = lines[next - 1].end;
+  node.position = ctx.position(lines[index].head, end);
+  return { node, next };
+}
+
+function codeBlock(lines, index, fence, ctx) {
+  const line = lines[index];
+  const node = { type: "code", lang: null, meta: null };
+  let next = index;
+  if (fence) {
+    const [, marker, info] = fence;
+    const header = /^[ \t]*([^ \t]+)(?:[ \t]+([^ \t].*))?/u.exec(info);
+    if (header) {
+      node.lang = decodeMarkdown(header[1]);
+      if (header[2]) node.meta = decodeMarkdown(header[2]);
+    }
+    next++;
+    const body = [];
+    while (next < lines.length) {
+      const row = lines[next];
+      if (closesFence(row, marker)) break;
+      body.push(strip(row, line.indent));
+      next++;
+    }
+    node.value = joinLines(body);
+    const closed = next < lines.length;
+    if (closed) next++;
+    const last = lines[next - 1];
+    node.position = ctx.position(
+      line.head,
+      last.end +
+        (!closed &&
+        (last.literalEol ?? last.end + last.eol.length === ctx.length)
+          ? last.eol.length
+          : 0),
+    );
+  } else {
+    while (
+      next < lines.length &&
+      (!lines[next].content || lines[next].indent >= 4)
+    )
+      next++;
+    while (lines[next - 1].indent < 4) next--;
+    node.value = joinLines(
+      lines.slice(index, next).map((row) => strip(row, 4)),
+    ).replace(/(?:\r\n|\r|\n)$/u, "");
+    node.position = ctx.position(line.start, lines[next - 1].end);
+  }
+  return { node, next };
+}
+
+function html(lines, index, close, ctx) {
+  let next = index;
+  while (next < lines.length) {
+    const line = lines[next];
+    if (close === true && !line.content) break;
+    next++;
+    if (close !== true && close.test(line.raw)) break;
+  }
+  const last = lines[next - 1];
+  const trailing =
+    close !== true &&
+    !close.test(last.raw) &&
+    (last.literalEol ?? last.end + last.eol.length === ctx.length)
+      ? last.eol
+      : "";
+  return {
+    node: {
+      type: "html",
+      value: joinLines(lines.slice(index, next)) + trailing,
+      position: ctx.position(lines[index].start, last.end + trailing.length),
+    },
+    next,
+  };
+}
+
+// Keep the separator on the left edge of the following cell. The first
+// and last cells own the optional outer pipes and final whitespace.
+function cells(line) {
+  const text = line.content;
+  const pipes = [];
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === "\\") i++;
+    else if (text[i] === "|") pipes.push(i);
+  }
+  const boundaries = pipes.filter((i) => i > 0);
+  if (
+    pipes.length &&
+    pipes.at(-1) > 0 &&
+    /^[ \t]*$/u.test(text.slice(pipes.at(-1) + 1))
+  )
+    boundaries.pop();
+  boundaries.push(text.length);
+  let offset = 0;
+  return boundaries.map((end) => {
+    const start = offset;
+    offset = end;
+    const first = start + (text[start] === "|" ? 1 : 0);
+    const last =
+      end === text.length &&
+      pipes.at(-1) >= first &&
+      /^[ \t]*$/u.test(text.slice(pipes.at(-1) + 1))
+        ? pipes.at(-1)
+        : end;
+    return {
+      start: line.head + start,
+      end: line.head + end,
+      line: lineOf(text.slice(first, last), line.head + first, ""),
+    };
+  });
+}
+
+function tableHeader(lines, index) {
+  const head = lines[index],
+    row = lines[index + 1];
+  if (
+    !row ||
+    row.indent >= 4 ||
+    row.lazy ||
+    !/^[|:\-][|:\- \t]*$/u.test(row.content) ||
+    !/[|:]/u.test(row.content)
+  )
+    return;
+  const align = [];
+  for (const cell of cells(row)) {
+    const s = cell.line.content.trimEnd();
+    if (!/^:?-+:?$/u.test(s)) return;
+    align.push(
+      s.startsWith(":")
+        ? s.endsWith(":")
+          ? "center"
+          : "left"
+        : s.endsWith(":")
+          ? "right"
+          : null,
+    );
+  }
+  if (align.length === cells(head).length) return align;
+}
+
+function table(lines, index, align, ctx) {
+  const children = [];
+  let next = index;
+  do {
+    const row = lines[next];
+    const columns = cells(row).map(({ start, end, line }) => {
+      const node = {
+        type: "tableCell",
+        children: [],
+        position: ctx.position(start, end),
+      };
+      inlines(node, [line], ctx, true);
+      return node;
+    });
+    children.push({
+      type: "tableRow",
+      children: columns,
+      position: ctx.position(row.head, row.end),
+    });
+    next += next === index ? 2 : 1;
+  } while (next < lines.length && !startsBlock(lines[next], false));
+  return {
+    node: {
+      type: "table",
+      align,
+      children,
+      position: ctx.position(lines[index].head, lines[next - 1].end),
+    },
+    next,
+  };
+}
+
+// Definitions may span a label, a destination on the next line, and a
+// quoted title. Only consume a second-line title if it is complete.
+function definition(lines, index, ctx) {
+  const first = lines[index];
+  let label = "",
+    i = index,
+    rest = first.content.slice(1);
+  for (;;) {
+    const match = /^(?:\\.|[^\[\]\\]|\\$)*/u.exec(rest)[0];
+    label += match;
+    if (label.length > 1998) return;
+    rest = rest.slice(match.length);
+    if (rest.startsWith("]:")) break;
+    if (rest || !lines[i + 1]?.content) return;
+    label += lines[i].eol;
+    rest = lines[++i].raw;
+  }
+  const identifier = normalizeIdentifier(label);
+  if (!identifier || [...label].length > 999) return;
+  rest = rest.slice(2).replace(/^[ \t]+/u, "");
+  if (!rest) {
+    if (!lines[i + 1]?.content) return;
+    rest = lines[++i].content;
+  }
+  let destination = "";
+  if (rest[0] === "<") {
+    const match = /^<((?:\\.|[^<>\\])*)>/u.exec(rest);
+    if (!match) return;
+    destination = match[1];
+    rest = rest.slice(match[0].length);
+  } else {
+    let depth = 0,
+      j = 0;
+    for (; j < rest.length; j++) {
+      if (rest[j] === "\\" && /[()\\]/u.test(rest[j + 1])) {
+        j++;
+        continue;
+      }
+      if (rest[j] === "(") depth++;
+      if (rest[j] === ")" && --depth < 0) return;
+      if (/[\x00-\x20\x7f]/u.test(rest[j])) break;
+    }
+    if (!j || depth) return;
+    destination = rest.slice(0, j);
+    rest = rest.slice(j);
+  }
+  if (rest && !/^[ \t]/u.test(rest)) return;
+  rest = rest.replace(/^[ \t]+/u, "");
+  const same = !!rest;
+  let title = null;
+  let row = same ? i : i + 1;
+  let part = same ? rest : lines[row]?.content;
+  const opener = part?.[0];
+  if (opener === '"' || opener === "'" || opener === "(") {
+    const end = opener === "(" ? ")" : opener;
+    let value = "";
+    outer: for (let column = 1; ;) {
+      for (; column < part.length; column++) {
+        const ch = part[column];
+        if (ch === end) {
+          if (/^[ \t]*$/u.test(part.slice(column + 1))) {
+            i = row;
+            title = decodeMarkdown(value);
+          }
+          break outer;
+        }
+        if (ch === "(" && opener === "(") break outer;
+        if (ch === "\\" && column + 1 < part.length) value += part[column++];
+        value += part[column];
+      }
+      if (!lines[row + 1]?.content) break;
+      value += lines[row].eol;
+      part = lines[++row].content;
+      column = 0;
+    }
+  }
+  if (title === null && same) return;
+  ctx.definitions.add(identifier);
+  return {
+    node: {
+      type: "definition",
+      identifier,
+      label: decodeMarkdown(label),
+      title,
+      url: decodeMarkdown(destination),
+      position: ctx.position(first.head, lines[i].end),
+    },
+    next: i + 1,
+  };
+}
+
+function footnoteDefinition(lines, index, marker, ctx) {
+  const line = lines[index],
+    raw = after(line, marker[0].length);
+  const { body, next } = itemBody(
+    lines,
+    index,
+    4,
+    strip(raw, Math.min(1, raw.indent)),
+    ctx,
+  );
+  const identifier = normalizeIdentifier(marker[1]);
+  ctx.footnotes.add(identifier);
+  const node = {
+    type: "footnoteDefinition",
+    identifier,
+    label: decodeMarkdown(marker[1]),
+    children: [],
+    position: ctx.position(line.head, body.at(-1).end),
+  };
+  ctx.blocks.push({ lines: body, node });
+  return { node, next };
+}
+
+function paragraph(lines, index, parent, ctx) {
+  let next = index + 1,
+    depth = 0;
+  while (next < lines.length) {
+    const line = lines[next];
+    if (!line.lazy && line.indent < 4 && underline.test(line.content)) {
+      depth = line.content.startsWith("=") ? 1 : 2;
+      break;
+    }
+    if (
+      startsBlock(line) ||
+      (line.indent < 4 && !line.lazy && tableHeader(lines, next))
+    )
+      break;
+    next++;
+  }
+  const body = lines.slice(index, next);
+  if (depth) next++;
+  const first = body[0];
+  if (!depth && parent.type === "listItem" && !parent.children.length) {
+    const task = /^\[([ xX])\](?:[ \t]|$)/u.exec(first.content);
+    if (task && (first.content.slice(3).trim() || body.length > 1)) {
+      parent.checked = task[1] !== " ";
+      if (/^[ \t]*$/u.test(first.content.slice(3))) body.shift();
+      else {
+        const rest = after(first, 4);
+        body[0] = { ...rest, head: rest.start };
+      }
+    }
+  }
+  const node = {
+    type: depth ? "heading" : "paragraph",
+    children: [],
+    position: ctx.position(body[0].head, lines[next - 1].end),
+  };
+  if (depth) node.depth = depth;
+  if (depth) {
+    // Consecutive definitions belong to the same setext source block.
+    for (let i = parent.children.length - 1; i >= 0; i--) {
+      const prior = parent.children[i];
+      if (
+        prior.type !== "definition" ||
+        prior.position.end.line + 1 !== node.position.start.line
+      )
+        break;
+      node.position.start = prior.position.start;
+    }
+  }
+  inlines(node, body, ctx);
+  if (body[0] !== first)
+    ctx.pending.push(() => {
+      // When no initial text node absorbed task padding, the parent range
+      // still includes the task marker, but its inline children never do.
+      const child = node.children[0];
+      if (child?.type !== "text")
+        node.position.start = ctx.position(first.head, first.head).start;
+      else if (body[0].start > first.end && child.position) {
+        // A task ending its physical line consumes one separator character.
+        const start = ctx.position(first.end, first.end).start;
+        start.offset++;
+        start.column++;
+        child.position.start = node.position.start = start;
+        child.value = first.eol.slice(1) + child.value;
+      }
+    });
+  return { node, next };
+}
+
+function block(lines, index, parent, ctx) {
+  const line = lines[index],
+    s = line.content;
+  if (line.indent >= 4) {
+    if (
+      index &&
+      lines[index - 1].content &&
+      parent.children.at(-1)?.type === "definition"
+    )
+      return paragraph(lines, index, parent, ctx);
+    return codeBlock(lines, index, null, ctx);
+  }
+  if (s[0] === ">") return quote(lines, index, ctx);
+  const fence = fenceStart(s);
+  if (fence) return codeBlock(lines, index, fence, ctx);
+  const close = htmlBlock(s, false);
+  if (close) return html(lines, index, close, ctx);
+  const position = ctx.position(line.head, line.end);
+  const heading = atx.exec(s);
+  if (heading) {
+    const depth = heading[1].length;
+    const node = { type: "heading", depth, children: [], position };
+    const raw = s.slice(depth).replace(/[ \t]+#+[ \t]*$/u, "");
+    inlines(node, [lineOf(raw, line.head + depth, "")], ctx);
+    return { node, next: index + 1 };
+  }
+  if (thematic.test(s))
+    return { node: { type: "thematicBreak", position }, next: index + 1 };
+  const marker = listMarker(line);
+  if (marker) return listBlock(lines, index, marker, ctx);
+  if (s[0] === "[") {
+    const note = footnote.exec(s);
+    if (note) return footnoteDefinition(lines, index, note, ctx);
+    const result = definition(lines, index, ctx);
+    if (result) return result;
+  }
+  const align = tableHeader(lines, index);
+  if (align) return table(lines, index, align, ctx);
+  return paragraph(lines, index, parent, ctx);
+}
+
+function frontmatter(root, lines, mode, ctx) {
+  if (!mode || !lines.length) return 0;
+  const boundary = mode === "toml" ? /^\+\+\+[ \t]*$/u : /^---[ \t]*$/u;
+  if (!boundary.test(lines[0].raw)) return 0;
+  for (let i = 1; i < lines.length; i++) {
+    if (boundary.test(lines[i].raw)) {
+      root.children.push({
+        type: mode,
+        value: joinLines(lines.slice(1, i)),
+        position: ctx.position(0, lines[i].end),
+      });
+      return i + 1;
+    }
+  }
+  return 0;
+}
+
+/** Resolve every label before parsing inline references. Use an explicit
+ * container stack so deep block nesting does not grow the JS call stack. */
+export function parse(text, syntax = { frontmatter: "yaml" }) {
+  const source = text.replace(/^\ufeff/u, "").replaceAll("\0", "\ufffd");
+  const { lines, position } = linesOf(source);
+  const root = {
+    type: "root",
+    children: [],
+    position: position(0, source.length),
+  };
+  const ctx = {
+    position,
+    length: source.length,
+    lines,
+    definitions: new Set(),
+    footnotes: new Set(),
+    blocks: [],
+    pending: [],
+    finished: [],
+  };
+  ctx.blocks.push({
+    node: root,
+    lines,
+    start: frontmatter(root, lines, syntax.frontmatter, ctx),
+  });
+  while (ctx.blocks.length) {
+    const { node, lines: body, start = 0 } = ctx.blocks.pop();
+    let index = start,
+      blank = false;
+    while (index < body.length) {
+      if (!body[index].content) {
+        index++;
+        blank = true;
+        continue;
+      }
+      if (blank && node.type === "listItem" && node.children.length)
+        node.spread = true;
+      const result = block(body, index, node, ctx);
+      node.children.push(result.node);
+      index = result.next;
+      blank = !body[index - 1].content;
+    }
+  }
+  for (const resolve of ctx.pending) resolve();
+  for (const finish of ctx.finished.reverse()) finish();
+  return root;
+}

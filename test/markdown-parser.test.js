@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { gfm } from "micromark-extension-gfm";
+import { gfmFromMarkdown } from "mdast-util-gfm";
+import { frontmatter } from "micromark-extension-frontmatter";
+import { frontmatterFromMarkdown } from "mdast-util-frontmatter";
+import test from "node:test";
+import assert from "node:assert/strict";
+import { parse } from "../src/markdown-parser.js";
+
+function reference(text, syntax = { frontmatter: "yaml" }) {
+  const matters =
+    syntax.frontmatter === false
+      ? []
+      : syntax.frontmatter === "json"
+        ? [{ type: "json", marker: "-", anywhere: false }]
+        : [
+            {
+              type: syntax.frontmatter,
+              marker: syntax.frontmatter === "toml" ? "+" : "-",
+              anywhere: false,
+            },
+          ];
+  return fromMarkdown(text, {
+    extensions: [gfm({ singleTilde: true }), frontmatter(matters)],
+    mdastExtensions: [gfmFromMarkdown(), frontmatterFromMarkdown(matters)],
+  });
+}
+
+// Compare whole nodes including line, column, offset, labels, alignment, list
+// spread and task padding. Keep the executable reference in development only.
+const examples = [
+  [
+    "unfinished literals, definition continuations and sibling containers",
+    [
+      "> ~~~text\n> body\nnext\n",
+      "> ~~~text\n> body\n",
+      "- first\n  ~~~\n  example\nnext\n",
+      "- ~~~\n  body\n\n- b\n",
+      "- a\n  - ~~~\n    nested\n",
+      "> > ~~~text\n- other\n",
+      "> - <script>\n1. next\n",
+      "- <script>\n  hello\n- item\n",
+      "> <div>\n> text\nnext\n",
+      "> [^a]: alpha\n    body\n",
+      "[note]: /id\n    body\n",
+    ],
+  ],
+  [
+    "containers",
+    [
+      "   1. a\n      one\n   2. b\n",
+      "> - [ ] Hi\n>   there\n>\n> Some \x60code\x60\n",
+      "- [x] \x60x\x60\n- [ ] **word**\n- [ ]\n  word\n",
+      "- [x] [A](b)\n- [ ] ![image](a)\n- [ ]   \x60abc\x60\n",
+      ">>- one\n>>\n  >  > two\n",
+      "* a\n*\n\n* c\n",
+      "* foo\n  * bar\n\n  baz\n",
+      "  > aaa\ncontinuation\n> > ### deep\n",
+      "- a\n  1. nested\n  2. next\n\n  tail\n\n- b\n",
+    ],
+  ],
+  [
+    "literal and heading ranges",
+    [
+      "    foo\n    \n\n",
+      " # 🎉 Cafe\u0301 ##  \n\n\tfoo\n",
+      "  ~~~-js meta\n    code\n  ~~~\n",
+      "\x60\x60\x60\n  console.log(0)\n",
+      '<style\n  type="text/css">\n\nfoo\n',
+      "foo <!--> foo -->\n\nfoo <!---> foo -->\n",
+      "  <div> \n    body\n  </div>\n",
+      "### title     ###\n\n##\n\n# #  \n",
+      "  a\n   bar\n----\n",
+    ],
+  ],
+  [
+    "tables and labels",
+    [
+      "| a  | b |\n| :-- | --: |\n|1 |2 |\n",
+      "  a | b\n --|--\nx| y\n",
+      "| a\\|b | \x60x\\|y\x60 |\n| :-: | :- |\n| a | npm@12.0.2 |\n",
+      "a|b\n---|---\nx|\n|||\n|\n",
+      "Before [link][foo].\n\n[foo]: <a b> 'Title'\n",
+      "[foo]: /url\nbar\n===\n[foo]\n",
+      "[foo\n bar]:\n  <a b>\n  'll \n  mm'\n\n[foo bar]\n",
+      "[^a]: Here\n    More\n\nSee[^a]\n",
+      "## @scope/http-client@4.4.0\n\nmail@foo.example\n",
+    ],
+  ],
+];
+for (const [family, items] of examples) {
+  test("authored GFM preserves " + family, () => {
+    for (const item of items)
+      for (const eol of ["\n", "\r", "\r\n"]) {
+        const text = item.replaceAll("\n", eol);
+        assert.deepEqual(parse(text), reference(text), JSON.stringify(text));
+      }
+  });
+}
+test("front matter is opaque only for the selected marker at the beginning", () => {
+  for (const mode of ["yaml", "toml", "json", false]) {
+    for (const text of [
+      "---\na: >\n\n---\n",
+      "---\n{}\n---\n",
+      "+++\r\na=1\r\n+++\r\n",
+      "## x\n\n---\ny\n---\n",
+      "---\n---\n",
+      "---\nabc\n...\n",
+    ]) {
+      const syntax = { frontmatter: mode };
+      assert.deepEqual(parse(text, syntax), reference(text, syntax));
+    }
+  }
+});
+test("deep quote prefixes use an explicit container stack", () => {
+  const depth = 2000;
+  let node = parse(">".repeat(depth) + " x\n");
+  for (let i = 0; i < depth; i++) {
+    node = node.children[0];
+    assert.equal(node.type, "blockquote");
+  }
+  assert.equal(node.children[0].children[0].value, "x");
+});

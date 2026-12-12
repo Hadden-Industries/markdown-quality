@@ -99,12 +99,6 @@
     "governance:inspect": "node scripts/github-governance.js"
   },
   "dependencies": {
-    "mdast-util-from-markdown": "^2.1.0",
-    "mdast-util-frontmatter": "^2.0.1",
-    "mdast-util-gfm": "^3.1.0",
-    "micromark-extension-frontmatter": "^2.0.0",
-    "micromark-extension-gfm": "^3.0.0",
-    "parse5": "^8.1.1",
     "prettier": "^3.10.2"
   },
   "overrides": {
@@ -127,8 +121,14 @@
     "dependency-cruiser": ">=18.8.0",
     "eslint": "10.16.0",
     "github-slugger": "^2.0.0",
+    "mdast-util-from-markdown": "2.1.0",
+    "mdast-util-frontmatter": "2.0.1",
+    "mdast-util-gfm": "3.1.0",
     "micromark": ">=4.0.3",
+    "micromark-extension-frontmatter": "2.0.0",
+    "micromark-extension-gfm": "3.0.0",
     "micromark-extension-math": ">=3.1.0",
+    "parse5": "8.1.1",
     "picomatch": "npm:@ryotsu/picomatch@^4.0.7",
     "yaml": ">=2.9.1"
   },

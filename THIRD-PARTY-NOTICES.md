@@ -12,21 +12,16 @@ That policy text retains CC BY-SA 4.0, its attribution and the indicated changes
 The table records the source lockfile versions for npm packages and the shipped Snapper version.
 Your project's npm lockfile records the versions used by your installation.
 
-| Direct runtime dependency       | Version | Declared license                  |
-| ------------------------------- | ------- | --------------------------------- |
-| Prettier                        | 3.10.2  | MIT                               |
-| mdast-util-from-markdown        | 2.1.0   | MIT                               |
-| mdast-util-gfm                  | 3.1.0   | MIT                               |
-| mdast-util-frontmatter          | 2.0.1   | MIT, Titus Wormer                 |
-| micromark-extension-frontmatter | 2.0.0   | MIT, Titus Wormer                 |
-| micromark-extension-gfm         | 3.0.0   | MIT                               |
-| parse5                          | 8.1.1   | MIT, Ivan Nikulin                 |
-| Snapper WebAssembly formatter   | 0.11.9  | MIT, Copyright 2026 Rohit Goswami |
+| Direct runtime dependency     | Version | Declared license                  |
+| ----------------------------- | ------- | --------------------------------- |
+| Prettier                      | 3.10.2  | MIT                               |
+| Snapper WebAssembly formatter | 0.11.9  | MIT, Copyright 2026 Rohit Goswami |
 
 Installed npm packages retain the upstream notice material present in their registry archives.
-parse5 parses raw HTML fragments as static data for the package's finite HTML and anchor checks; its transitive `entities` 9.0.0 dependency retains its BSD-2-Clause notice by Felix Böhm.
-parse5 8.1.0 (published 2026-11-01) and `entities` 9.0.0 (published 2026-10-29) were adopted by owner decision without the usual soak period.
-The 2026-11-13 dependency refresh adopts parse5 8.1.1, including its upstream untrusted-input security fixes, and Prettier 3.10.1 under their unchanged MIT terms.
+The development comparisons use the MIT-licensed mdast, micromark and parse5 packages pinned in the lockfile.
+The first-party Markdown and HTML readers decode the [HTML Standard's named character references](https://html.spec.whatwg.org/entities.json).
+The generated data in `src/named-references.js` retains the [WHATWG copyright and BSD license](LICENSES/BSD-3-Clause-WHATWG.txt) under [section 7.1.1 of the WHATWG intellectual property policy](https://whatwg.org/ipr-policy#copyright-license-for-whatwg-publications).
+The development command `node scripts/generate-named-references.js --check` verifies SHA-256 `d741d877ac77c4194c4ad526b5b4a19aef8dfe411ab840a466891cdbb9f362e6` and regenerates the sorted table of 2,231 spellings and their Unicode code points in memory.
 
 Heading anchors use character categories and alphabetic properties from the [Unicode 13 character database](https://www.unicode.org/Public/13.0.0/ucd/).
 The generated ranges in `src/heading-characters.js` retain the [Unicode copyright and permission notice](LICENSES/Unicode-3.0.txt).
