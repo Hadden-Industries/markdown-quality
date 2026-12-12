@@ -248,18 +248,39 @@ test("comment masking is independent of quotes and custom element names", async 
     1,
   );
   for (const tag of ["x-tag", "x--tag", "span"]) {
-    for (const body of [
-      "<!--a-->",
-      "<!--🎉--><!--b-->",
-      "<!--a-->\n<!--c-->",
+    for (const [body, width] of [
+      ["<!--a-->", 8],
+      ["<!--🎉--><!--b-->", 17],
+      ["<!--a-->\n<!--c-->", 16],
     ]) {
-      await compare(
+      const slug = "ax--tag-title" + "-".repeat(width) + "b";
+      const findings = await compare(
         "<h2>A<" +
           tag +
           ' title="' +
           body +
-          '"/>B</h2>\n\n[A](#ab) [B](#ax--tag-title---------b)\n',
+          '"/>B</h2>\n\n[A](#ab) [B](#' +
+          slug +
+          ")\n",
+      );
+      assert.deepEqual(
+        findings
+          .filter((d) => d.rule === "markdown/no-missing-link-fragments")
+          .map((d) => d.column),
+        [tag === "x--tag" ? 1 : 10],
       );
     }
   }
+});
+
+test("comment spans can cross a heading delimiter before lexical extraction", async () => {
+  const source =
+    '<h2 title="<!--"><code data-open=\'<!--\' data-close="-->">Comments</code></h2>\n\n[A](#comments) [B](#wrong)\n';
+  const findings = await compare(source);
+  assert.deepEqual(
+    findings
+      .filter((d) => d.rule === "markdown/no-missing-link-fragments")
+      .map((d) => d.column),
+    [16],
+  );
 });
