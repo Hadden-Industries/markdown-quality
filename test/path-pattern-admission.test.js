@@ -93,6 +93,52 @@ test("CLI rejects a later invalid exclusion before physical, empty and logical f
   assert.equal(logical.document, null);
 });
 
+test("raw stdin admits glob policy before checking its target directory", (t) => {
+  for (const [policy, code] of [
+    [invalidExclusions, "INVALID_PATTERN"],
+    [{ exclude: ["docs/generated/**"] }, "INVALID_FILE"],
+  ]) {
+    const root = consumer(t, { "docs/guide.md": original }, policy);
+    const child = spawnSync(
+      process.execPath,
+      [cli, "format", "--root", root, "--stdin", "--stdin-filepath", "docs"],
+      {
+        input: original,
+        encoding: "utf8",
+        timeout: fixtureCommandTimeoutMs,
+        windowsHide: true,
+      },
+    );
+    assert.equal(child.error, undefined);
+    assert.equal(child.status, 2, child.stdout + child.stderr);
+    assert.equal(child.stdout, "");
+    assert.match(child.stderr, new RegExp(`^${code}:`, "u"));
+    if (code === "INVALID_PATTERN")
+      assert.match(child.stderr, /\bexclude\[1\]/u);
+    assert.deepEqual(readFileSync(join(root, "docs/guide.md")), original);
+  }
+});
+
+test("an admitted ancestor exclusion leaves an explicitly requested file unchanged", (t) => {
+  const excluded = "docs/draft/guide.md";
+  const selected = "docs/review/guide.md";
+  const pattern = "docs/{draft,intro}/";
+  const root = consumer(
+    t,
+    { [excluded]: original, [selected]: original },
+    { exclude: [pattern] },
+  );
+  const result = cliReport(root, ["--write", "--", excluded, selected], 0);
+  validateQualityResult(result, { exitCode: 0 });
+  assert.deepEqual(result.selection.files, [selected]);
+  assert.deepEqual(result.selection.omissions, [
+    { path: excluded, pattern, matchedPath: "docs/draft/", reason: "excluded" },
+  ]);
+  assert.deepEqual(result.writtenPaths, [selected]);
+  assert.deepEqual(readFileSync(join(root, excluded)), original);
+  assert.deepEqual(readFileSync(join(root, selected)), formatted);
+});
+
 test("valid glob policies keep SDK and CLI literal paths independent of glob syntax", async (t) => {
   const root = consumer(
     t,
