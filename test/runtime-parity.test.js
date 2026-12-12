@@ -51,12 +51,14 @@ test("SDK normalization preserves layout and retargets a reference after a headi
   const path = "notes.md";
   const original = "# Stored copy\n";
   const root = consumer(t, { [path]: original });
+  // A printer would split this pair. NFC and link repair must leave it fused.
+  const fused = "First sentence. Second sentence.";
   const request = {
     root,
     path,
     mode: "normalize",
     content: Buffer.from(
-      `${metadata}# Café\n\n## ${decomposed}\n\n[Second section][section]\n\n[section]: #cafe\u0301\n\n${literal}`,
+      `${metadata}# Café\n\n## ${decomposed}\n\n${fused}\n\n[Second section][section]\n\n[section]: #cafe\u0301\n\n${literal}`,
     ),
   };
   const refused = await processLogicalDocument(request);
@@ -81,7 +83,7 @@ test("SDK normalization preserves layout and retargets a reference after a headi
   assert.deepEqual(
     candidateBytes(report),
     Buffer.from(
-      `${metadata}# Café\n\n## Café\n\n[Second section][section]\n\n[section]: #café-1\n\n${literal}`,
+      `${metadata}# Café\n\n## Café\n\n${fused}\n\n[Second section][section]\n\n[section]: #café-1\n\n${literal}`,
     ),
   );
   assert.deepEqual(report.writtenPaths, []);
@@ -90,15 +92,21 @@ test("SDK normalization preserves layout and retargets a reference after a headi
 
 test("hidden authored files participate in ordered diagnostics and block the whole write", async (t) => {
   const outline = ".notes/outline.md";
+  // The writable document must sort before the error to expose an early write.
+  const first = "!README.md";
   const files = {
+    [first]: "First sentence. Second sentence.\n",
     [outline]: "# Scope.\n\n### Gap\n",
-    "README.md": "First sentence. Second sentence.\n",
   };
   const root = consumer(t, files);
   const report = await runQuality({ root, mode: "format" });
   assert.equal(report.exitCode, 1, JSON.stringify(report));
   assert.deepEqual(report.errors, []);
-  assert.deepEqual(report.selection.files, [outline, "README.md"]);
+  assert.deepEqual(report.selection.files, [first, outline]);
+  const [firstResult] = report.documentResults;
+  assert.equal(firstResult.path, first);
+  assert.equal(firstResult.candidate.changed, true);
+  assert.equal(firstResult.writeStatus, "refused");
   assert.deepEqual(
     report.diagnostics.map(({ path }) => path),
     [outline, outline],
