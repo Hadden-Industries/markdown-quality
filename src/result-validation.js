@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { readFileSync } from "node:fs";
 import { types } from "node:util";
-import Ajv from "ajv";
+import { compileSchema } from "./schema-validation.js";
 import { fail, metadata, digest } from "./contracts.js";
 import {
   admitSnapperVersion,
@@ -15,7 +15,7 @@ const schema = JSON.parse(
     "utf8",
   ),
 );
-const validate = new Ajv({ strict: true, allErrors: true }).compile(schema);
+const validate = compileSchema(schema);
 const invalid = (message) => fail("INVALID_RESULT", message);
 
 const isEnumerable = (value, key) =>

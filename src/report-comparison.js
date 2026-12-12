@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { isDeepStrictEqual } from "node:util";
-import Ajv from "ajv";
+import { compileSchema } from "./schema-validation.js";
 import { digest, fail } from "./contracts.js";
 import { snapperEngineIdentitySchema } from "./snapper-tool.js";
 const inputSchema = {
@@ -17,6 +17,9 @@ const inputSchema = {
     },
   },
 };
+const validateInputs = compileSchema(inputSchema);
+const validateWasmEngine = compileSchema(snapperEngineIdentitySchema);
+
 /** Historical schema 1-3 readers retain their explicit admission semantics: these
  * fields tracked batch admission, so a fully checked blocked batch kept every path
  * unprocessed. They are never reinterpreted as missing analysis.
@@ -102,24 +105,20 @@ export function compareCheckReports({
   incumbentInputs,
   candidateInputs,
 }) {
-  const ajv = new Ajv({ strict: true, allErrors: true });
   function identity(report, schema, inputs) {
     if (report.document != null)
       fail(
         "INVALID_REPORT",
         "Comparison requires complete read-only physical check reports; logical buffers are not disk-manifest evidence.",
       );
-    if (!new Ajv({ strict: true, allErrors: true }).compile(schema)(report))
+    if (!compileSchema(schema)(report))
       fail("INVALID_REPORT", "Report does not match its supplied schema.");
     if (![1, 2, 3, 4, 5, 6].includes(report.schemaVersion))
       fail(
         "INVALID_REPORT",
         "Comparison cannot interpret an unsupported report schema.",
       );
-    if (
-      report.schemaVersion === 6 &&
-      !ajv.compile(snapperEngineIdentitySchema)(report.engine)
-    )
+    if (report.schemaVersion === 6 && !validateWasmEngine(report.engine))
       fail(
         "INVALID_REPORT",
         "Version 6 requires exact Snapper engine provenance fields.",
@@ -129,7 +128,7 @@ export function compareCheckReports({
         "INVALID_REPORT",
         "Comparison requires complete read-only check reports.",
       );
-    if (!ajv.compile(inputSchema)(inputs))
+    if (!validateInputs(inputs))
       fail("INVALID_INPUT_MANIFEST", "Invalid source input manifest.");
     const ordered = [...inputs].sort((a, b) =>
       a.path.localeCompare(b.path, "en"),

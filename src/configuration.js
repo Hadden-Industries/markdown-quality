@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import Ajv from "ajv";
+import { compileSchema } from "./schema-validation.js";
 import markdown from "@eslint/markdown";
 import {
   canonicalJson,
@@ -32,7 +32,7 @@ import { loadExecutionProfile, profileLayer } from "./execution-profile.js";
 
 const packaged = (name) => readFileSync(new URL(`../${name}`, import.meta.url));
 const schema = JSON.parse(packaged("schemas/configuration.schema.json"));
-const validate = new Ajv({ allErrors: true, strict: true }).compile(schema);
+const validate = compileSchema(schema);
 
 export const defaultConfigurationPath = ".markdown-quality.json";
 
@@ -42,6 +42,8 @@ const effectiveIdentityPrefix = "markdown-quality:effective-configuration:3\n";
 const defaultIdentityPrefix = "markdown-quality:default-configuration:3\n";
 const resolverInputs = [
   "src/configuration.js",
+  "src/schema-definition.js",
+  "src/schema-validation.js",
   "src/preset.js",
   "src/analyzer-limits.js",
   "src/resource-controls.js",

@@ -17,7 +17,6 @@ Your project's npm lockfile records the versions used by your installation.
 | Prettier                        | 3.10.2  | MIT                               |
 | ESLint                          | 10.16.0 | MIT                               |
 | ESLint Markdown                 | 9.0.0   | MIT                               |
-| Ajv                             | 8.20.0  | MIT                               |
 | mdast-util-from-markdown        | 2.1.0   | MIT                               |
 | mdast-util-gfm                  | 3.1.0   | MIT                               |
 | mdast-util-frontmatter          | 2.0.1   | MIT, Titus Wormer                 |
@@ -38,6 +37,7 @@ Development tests compare the results with github-slugger 2.0.0, which ESLint Ma
 The development-only conformance fixtures in `test/fixtures/unicode/` are the unchanged Unicode `NormalizationTest.txt` files for Unicode 16.0.0 and 17.0.0, stored gzip-compressed with their original SHA-256 identities.
 
 They are © Unicode, Inc. under the Unicode License V3, retained in `test/fixtures/unicode/LICENSE-Unicode-3.0.txt`, and are not shipped in consumer archives.
+Development tests use Ajv 8.20.0 under MIT to check the package's first-party schema validator.
 Development analysis uses dependency-cruiser 18.9.0 under MIT, copyright 2016-2026 Sander Verweij.
 Its installed `LICENSE` retains the original permission and copyright notice; no analyzer source is vendored or modified.
 
