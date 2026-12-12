@@ -78,6 +78,7 @@ test("the core pack requires the verified formatter and recipient notices in the
   assert.ok(!files.some(({ path }) => path.startsWith("docs/")));
   assert.ok(shipped.has("README.md"));
   assert.ok(shipped.has("LICENSES/MIT-universal-ontology.txt"));
+  assert.ok(shipped.has("LICENSES/Unicode-3.0.txt"));
   for (const required of [
     "assets/wasm/snapper_bg.wasm",
     "assets/wasm/snapper.js",

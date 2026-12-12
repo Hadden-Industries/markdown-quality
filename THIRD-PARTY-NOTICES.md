@@ -23,9 +23,7 @@ Your project's npm lockfile records the versions used by your installation.
 | mdast-util-frontmatter          | 2.0.1   | MIT, Titus Wormer                 |
 | micromark-extension-frontmatter | 2.0.0   | MIT, Titus Wormer                 |
 | micromark-extension-gfm         | 3.0.0   | MIT                               |
-| @ryotsu/picomatch               | 4.0.7   | MIT                               |
 | parse5                          | 8.1.1   | MIT, Ivan Nikulin                 |
-| github-slugger                  | 2.0.0   | ISC                               |
 | Snapper WebAssembly formatter   | 0.11.9  | MIT, Copyright 2026 Rohit Goswami |
 
 Installed npm packages retain the upstream notice material present in their registry archives.
@@ -33,7 +31,10 @@ parse5 parses raw HTML fragments as static data for the package's finite HTML an
 parse5 8.1.0 (published 2026-11-01) and `entities` 9.0.0 (published 2026-10-29) were adopted by owner decision without the usual soak period.
 The 2026-11-13 dependency refresh adopts parse5 8.1.1, including its upstream untrusted-input security fixes, and Prettier 3.10.1 under their unchanged MIT terms.
 
-github-slugger was already installed through ESLint Markdown and is now imported directly for the package's documented heading-anchor allocation; its installed ISC notice is unchanged.
+Heading anchors use character categories and alphabetic properties from the [Unicode 13 character database](https://www.unicode.org/Public/13.0.0/ucd/).
+The generated ranges in `src/heading-characters.js` retain the [Unicode copyright and permission notice](LICENSES/Unicode-3.0.txt).
+The development command `node scripts/generate-heading-characters.js --check` verifies the two pinned source digests and reproduces the ranges.
+Development tests compare the results with github-slugger 2.0.0, which ESLint Markdown also installs under its ISC licence.
 The development-only conformance fixtures in `test/fixtures/unicode/` are the unchanged Unicode `NormalizationTest.txt` files for Unicode 16.0.0 and 17.0.0, stored gzip-compressed with their original SHA-256 identities.
 
 They are © Unicode, Inc. under the Unicode License V3, retained in `test/fixtures/unicode/LICENSE-Unicode-3.0.txt`, and are not shipped in consumer archives.
@@ -62,7 +63,7 @@ Those terms permit use and redistribution subject to retaining the notices.
 Consumers resolve ESLint Markdown and its dependencies through their npm lockfiles.
 [KaTeX dependency advisory](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/katex-advisory.md)
 
-The producer lockfile resolves `picomatch` to `@ryotsu/picomatch@4.0.7` from npm.
+Development tooling and comparison tests resolve `picomatch` to `@ryotsu/picomatch@4.0.7` from npm.
 This MIT-licensed fork retains the upstream license and patches CVE-2026-112366.
 [Fork source](https://github.com/ryotsu-kankichi/secured-picomatch/tree/ef699ef45d5ad5ad976fb30d2939b4c814b7ca01) · [Picomatch advisory](https://github.com/advisories/GHSA-fc5q-39xc-vjpf)
 

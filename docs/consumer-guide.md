@@ -138,8 +138,9 @@ Raise one analyzer ceiling and disable another:
 ```
 
 Unknown keys, versions and rules fail.
-Patterns are relative slash-separated picomatch globs; absolute, backslash, `..` and NUL patterns fail.
-The patched matcher supports bracket negation such as `[!abc]` and treats some complex repeated extglobs as literal text.
+Use relative slash-separated glob patterns.
+Absolute paths, backslashes, `..` segments and NUL characters are invalid.
+The matcher supports bracket negation such as `[!abc]` and treats some complex repeated extglobs as literal text.
 Ignore files, EditorConfig, JavaScript configuration and inline disable comments have no Markdown policy authority.
 
 ## Rule defaults
@@ -223,7 +224,7 @@ Link checks refuse protected operational paths before inspecting the target or i
 
 Fragments are validated against `.md` targets and targets that `include` opts in, using one anchor model:
 
-- Generated heading anchors use `github-slugger` over rendered heading text with source-order duplicate suffixes, matched case-insensitively.
+- Generated heading anchors use rendered text, Unicode 13 character classes and source-order duplicate suffixes, matched case-insensitively.
 - Explicit HTML `id` and anchor `name` values match exactly; duplicate explicit IDs are ambiguous.
 - `top`, GitHub line references such as `L10` and a trailing `{#id}` heading suffix are retained compatibility choices, not GFM features.
 - An empty fragment is a document link and passes when the path is valid.
