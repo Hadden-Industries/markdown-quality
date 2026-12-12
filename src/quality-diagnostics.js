@@ -52,7 +52,7 @@ export function checkQualityRules(text, config, memo) {
     longLinesEnabled = enabled("quality/long-prose-line"),
     placeholderEnabled = enabled("quality/placeholder-image-alt"),
     unlabeledEnabled = enabled("quality/unlabeled-image-link"),
-    // The upstream require-alt-text rule also reports absent HTML alt attributes;
+    // The Markdown require-alt-text rule also reports absent HTML alt attributes;
     // the parser-based package rule takes over only when that rule is disabled,
     // so one missing alternative never yields two findings.
     missingHtmlAltEnabled =

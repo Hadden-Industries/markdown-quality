@@ -22,16 +22,24 @@ Run it through [npm exec](https://docs.npmjs.com/cli/v11/commands/npm-exec/), an
 Without `--root`, the root is the nearest Git checkout verified with host Git, else the nearest package root, else the current directory.
 The optional `.markdown-quality.json` is looked up only at that root.
 
-## What changed in {{release.version}}
+## First-party lint development checkpoint
+
+Markdown Quality evaluates the Markdown rules directly in the development build.
+Its npm runtime graph excludes ESLint, ESLint Markdown and KaTeX.
+Prettier handles layout and the bundled Snapper WebAssembly module handles sentence formatting.
+The build handles file selection and heading anchors directly.
+Results use schema 7 and report `tools.markdownLint` as the package version.
+Effective rule settings appear in `policy.markdownRules`, and Markdown lint findings use diagnostic source `markdown`.
+Use the development build's `validateQualityResult` for its results.
+
+## What changed in 4.0.1
 
 - Pass the result of `runQuality` directly to `validateQualityResult` in Jest.
   The validator also accepts ordinary schema-6 JSON reports from another JavaScript realm.
 - Run `normalize` in the same environments with the existing NFC and link-update rules.
 
-ESLint and ESLint Markdown install as ordinary npm dependencies.
-The package handles file selection and heading anchors directly.
-
-If `npm audit` reports KaTeX, the advisory notice explains how Markdown Quality uses the dependency.
+The published 4.0.1 package installed ESLint and ESLint Markdown as runtime dependencies.
+The archived audit notice explains why a lockfile for that release can report KaTeX.
 [Read the KaTeX audit notice]({{release.sourceUrl}}/docs/katex-advisory.md)
 
 [Upgrade from {{release.previousVersion}}]({{release.sourceUrl}}/docs/migration-guide.md#{{release.migrationAnchor}}) · [Read the {{release.version}} release notes]({{release.sourceUrl}}/docs/support-and-release.md#{{release.versionAnchor}})

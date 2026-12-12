@@ -16,6 +16,7 @@ import { spawnSync } from "node:child_process";
 import { npmCommand } from "../scripts/commands.js";
 import { checkLinks, parse } from "../src/analysis.js";
 import { digest, metadata } from "../src/contracts.js";
+import { resultSchemaVersion } from "../src/result-construction.js";
 import { qualifyRuntime } from "../scripts/qualify-runtime.js";
 import { qualifyMinimalConsumer } from "../scripts/qualify-minimal-consumer.js";
 import {
@@ -141,8 +142,19 @@ test(
         assert.equal(installed.bundleDependencies, undefined);
         assert.equal(installed.optionalDependencies, undefined);
         assert.equal(installed.dependencies["dependency-cruiser"], undefined);
-        for (const name of ["picomatch", "github-slugger"])
+        for (const name of [
+          "picomatch",
+          "github-slugger",
+          "ajv",
+          "eslint",
+          "@eslint/markdown",
+        ])
           assert.ok(!Object.hasOwn(installed.dependencies, name));
+        for (const member of Object.keys(JSON.parse(lockBytes).packages))
+          assert.doesNotMatch(
+            member,
+            /(?:^|\/)node_modules\/(?:eslint|@eslint\/markdown|katex)$/u,
+          );
         assert.ok(
           !Object.values(JSON.parse(lockBytes).packages).some(
             (entry) => entry.name === "@ryotsu/picomatch",
@@ -209,11 +221,32 @@ test(
             path,
           );
         const cli = join(installedCore, "src/cli.js");
-        verifyKaTeXReachability({
-          install,
-          root: join(temp, `${layout}-math`),
-          cli,
-        });
+        // The current consumer has no math renderer. Check that math-like
+        // prose survives a real invocation with the isolated package.
+        const math = join(temp, `${layout}-math`);
+        mkdirSync(math);
+        const expression = "A price is $5 and $x$ is text.\n";
+        const formatted = spawnSync(
+          process.execPath,
+          [
+            cli,
+            "format",
+            "--stdin",
+            "--stdin-filepath",
+            "math.md",
+            "--root",
+            math,
+          ],
+          {
+            env,
+            input: expression,
+            encoding: "utf8",
+            windowsHide: true,
+            timeout: 30000,
+          },
+        );
+        assert.equal(formatted.status, 0, formatted.stderr);
+        assert.equal(formatted.stdout, expression);
         const runtime = phase(`${layout} runtime corpus`, () =>
           qualifyRuntime(cli, root, env, snapperEngineIdentity),
         );
@@ -222,6 +255,7 @@ test(
             install,
             root,
             packageName: core.package,
+            candidateResultVersion: resultSchemaVersion,
             environment: env,
           }),
         );

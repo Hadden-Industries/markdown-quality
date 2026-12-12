@@ -65,6 +65,7 @@ export function qualifyMinimalConsumer({
   environment = process.env,
   npmCli = environment.MARKDOWN_QUALITY_CONSUMER_NPM ?? npmCliPath(),
   selection = "all",
+  candidateResultVersion,
 }) {
   assert.ok(
     ["all", "cli"].includes(selection),
@@ -166,7 +167,12 @@ export function qualifyMinimalConsumer({
     ["format", "--dry-run", "--root", rootArgument, "--json", "--", "a.md"],
     { status: 0 },
   );
-  assert.equal(formatPreview.schemaVersion, coreOnly ? 6 : 5);
+  // Historical v4 and native artifacts retain their published results. A
+  // private staged build is checked against its separately pinned contract.
+  assert.equal(
+    formatPreview.schemaVersion,
+    candidateResultVersion ?? (coreOnly ? 6 : 5),
+  );
   if (coreOnly) assert.equal(formatPreview.engine.backend, "wasm");
   assert.equal(formatPreview.documentResults[0].candidate.changed, true);
   assert.equal(read("a.md"), "_text_\n");

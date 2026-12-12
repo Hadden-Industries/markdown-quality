@@ -43,8 +43,9 @@ Manual `release-qualification.yml` can promote the exact archives from an authen
 Its successful resolver supplies original source, formatter, runtime and corpus evidence; the fresh branch is skipped only after that admission.
 CI retains the recipient locks and distribution inventories during the original qualification.
 Release security refreshes current alerts and advisory checks against those locks; it reuses the original exact-source CodeQL executions.
-The recipient audit retains its report and records the reviewed KaTeX exception separately.
-[Read the KaTeX audit notice](katex-advisory.md)
+The recipient audit retains its report.
+Qualification evidence for the published 4.0.x releases retains the reviewed KaTeX exception separately.
+[Historical KaTeX audit notice](katex-advisory.md)
 
 The original build commit stays in package identity and provenance, while separate promotion metadata authorizes the landed release commit and its signed tag.
 Changed inputs, absent or expired evidence, an unsupported merge shape or an explicit `force-fresh` request runs the fresh qualification graph.

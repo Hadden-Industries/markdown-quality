@@ -119,10 +119,16 @@ test("hidden authored files participate in ordered diagnostics and block the who
     1,
     1,
   ];
-  const headingJump = ["eslint", "markdown/heading-increment", "error", 3, 1];
+  const headingJump = ["markdown", "markdown/heading-increment", "error", 3, 1];
   assert.deepEqual(actual, [punctuation, headingJump]);
 
-  const misplacedJump = ["eslint", "markdown/heading-increment", "error", 2, 1];
+  const misplacedJump = [
+    "markdown",
+    "markdown/heading-increment",
+    "error",
+    2,
+    1,
+  ];
   for (const changed of [[punctuation], [punctuation, misplacedJump]])
     assert.throws(() => assert.deepEqual(actual, changed), {
       code: "ERR_ASSERTION",

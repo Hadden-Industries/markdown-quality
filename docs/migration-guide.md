@@ -3,6 +3,7 @@
 # Migration guide
 
 - [4.0.0 to 4.0.1](#from-400-to-401)
+- [First-party lint development checkpoint](#first-party-lint-development-checkpoint)
 - [3.0.4 to 4.0.0](#from-304-to-400)
 - [Historical migrations to 3.x](#historical-migrations-to-3x)
 - [2.x to 3.0](#from-20-to-30)
@@ -22,6 +23,20 @@ Use the installed validator for new results from that package version.
 If you call the SDK in Jest's Node environment, pass the report returned by `runQuality` directly to `validateQualityResult`.
 Consumers that use the serialized JSON contract can continue to parse reports before validating them.
 [Release notes](support-and-release.md#version-401)
+
+## First-party lint development checkpoint
+
+Use result schema 7 for results from the development build.
+Read `policy.markdownRules` in place of `policy.eslintRules` for the effective Markdown rule settings.
+Read `tools.markdownLint` in place of `tools.eslintMarkdown` for Markdown lint provenance.
+The new value identifies the Markdown Quality package version implementing the rules.
+Use diagnostic source `markdown` for findings previously grouped under `eslint`.
+Rule IDs and the `off`, `info`, `warn` and `error` configuration values remain available.
+An informational setting stays `info` in the effective rule policy.
+
+The development build ships Prettier for layout and Snapper WebAssembly for sentence formatting.
+ESLint, ESLint Markdown and KaTeX are absent from its consumer runtime graph.
+Use the [historical KaTeX audit notice](katex-advisory.md) when examining a lockfile for a published release that installed those dependencies.
 
 ### Version 5 file selection
 

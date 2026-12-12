@@ -28,9 +28,9 @@ The historical 1.0.3 qualification covered Node 24.21.0 on Windows x64 and Ubunt
 Only development tooling uses the patched Picomatch fork for CVE-2026-112366.
 [Picomatch advisory](https://github.com/advisories/GHSA-fc5q-39xc-vjpf)
 
-Consumer audits can report GHSA-238p-pmpm-9mq7.
-The KaTeX notice explains the dependency path, reachability tests and release audit decision.
-[Read the KaTeX audit notice](docs/katex-advisory.md)
+Consumer audits of the published 4.0.x packages can report GHSA-238p-pmpm-9mq7.
+The historical KaTeX notice records the dependency path, reachability tests and release audit decision for those packages.
+[Historical KaTeX audit notice](docs/katex-advisory.md)
 
 ## Response and disclosure
 

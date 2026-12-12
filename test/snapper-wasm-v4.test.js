@@ -37,14 +37,14 @@ function analyzer(t, root, limits) {
   return result;
 }
 
-test("v4 results bind engine provenance and v4 policy while keeping Snapper attribution", async (t) => {
+test("live results bind engine provenance and v4 policy while keeping Snapper attribution", async (t) => {
   const root = consumer(t, { "a.md": canonical });
   const report = await runQuality({
     root,
     analyzerLimits: { sentenceFormatterTimeoutMs: null },
   });
   assert.equal(report.exitCode, 0);
-  assert.equal(report.schemaVersion, 6);
+  assert.equal(report.schemaVersion, 7);
   assert.equal(report.configuration.schemaVersion, 4);
   assert.equal(
     report.configuration.analyzerLimits.sentenceFormatterTimeoutMs,

@@ -191,6 +191,7 @@ export function validateQualityResult(report, expected = {}) {
   if (report.exitCode !== 2) admitSnapperVersion();
   if (
     report.tools.snapper !== provisionalSnapperVersion ||
+    report.tools.markdownLint !== metadata.version ||
     report.package.name !== metadata.name ||
     report.package.version !== metadata.version ||
     !matchesInstalledIdentity(report.engine, snapperEngineIdentity)
