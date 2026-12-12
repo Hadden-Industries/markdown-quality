@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { processLogicalDocument, runQuality } from "../src/quality.js";
+import { consumer } from "./helpers.js";
+
+const decomposed = "Cafe\u0301";
+const metadata = `---\ntitle: ${decomposed}  \n---\n\n`;
+const literal = `\`\`\`text\n${decomposed}  \n \n\`\`\`\n`;
+
+const candidateBytes = (report) =>
+  Buffer.from(report.document.contentBase64, "base64");
+const diagnosticTuples = (diagnostics) =>
+  diagnostics.map(({ source, rule, severity, line, column }) => [
+    source,
+    rule,
+    severity,
+    line,
+    column,
+  ]);
+
+test("SDK formatting preserves opaque bytes while canonicalizing authored prose and GFM", async (t) => {
+  const root = consumer(t);
+  const source = `${metadata}# Notes\n\nFirst sentence. Second sentence.\n\n+ [X] Complete\n\n${literal}`;
+  const expected = `${metadata}# Notes\n\nFirst sentence.\nSecond sentence.\n\n- [x] Complete\n\n${literal}`;
+  const report = await processLogicalDocument({
+    root,
+    path: "notes.md",
+    mode: "format",
+    content: Buffer.from(source),
+  });
+  assert.equal(report.exitCode, 0, JSON.stringify(report));
+  assert.deepEqual(report.diagnostics, []);
+  assert.deepEqual(report.writtenPaths, []);
+  const actual = candidateBytes(report);
+  assert.deepEqual(actual, Buffer.from(expected));
+
+  // The byte assertion must reject a plausible printer that trims a code row.
+  const trimmedLiteral = expected.replace(
+    literal,
+    literal.replace("  \n", "\n"),
+  );
+  assert.throws(() => assert.deepEqual(actual, Buffer.from(trimmedLiteral)), {
+    code: "ERR_ASSERTION",
+  });
+});
+
+test("SDK normalization preserves layout and retargets a reference after a heading collision", async (t) => {
+  const path = "notes.md";
+  const original = "# Stored copy\n";
+  const root = consumer(t, { [path]: original });
+  const request = {
+    root,
+    path,
+    mode: "normalize",
+    content: Buffer.from(
+      `${metadata}# Café\n\n## ${decomposed}\n\n[Second section][section]\n\n[section]: #cafe\u0301\n\n${literal}`,
+    ),
+  };
+  const refused = await processLogicalDocument(request);
+  assert.equal(refused.exitCode, 1, JSON.stringify(refused));
+  assert.deepEqual(
+    refused.refusals.map(({ code }) => code),
+    ["ANCHOR_CHANGE_REQUIRES_UPDATE_LINKS"],
+  );
+
+  const report = await processLogicalDocument({
+    ...request,
+    updateLinks: true,
+  });
+  assert.equal(report.exitCode, 0, JSON.stringify(report));
+  assert.deepEqual(
+    report.anchorChanges.map(({ headingOrdinal, newAnchor }) => [
+      headingOrdinal,
+      newAnchor,
+    ]),
+    [[2, "café-1"]],
+  );
+  assert.deepEqual(
+    candidateBytes(report),
+    Buffer.from(
+      `${metadata}# Café\n\n## Café\n\n[Second section][section]\n\n[section]: #café-1\n\n${literal}`,
+    ),
+  );
+  assert.deepEqual(report.writtenPaths, []);
+  assert.equal(readFileSync(join(root, path), "utf8"), original);
+});
+
+test("hidden authored files participate in ordered diagnostics and block the whole write", async (t) => {
+  const outline = ".notes/outline.md";
+  const files = {
+    [outline]: "# Scope.\n\n### Gap\n",
+    "README.md": "First sentence. Second sentence.\n",
+  };
+  const root = consumer(t, files);
+  const report = await runQuality({ root, mode: "format" });
+  assert.equal(report.exitCode, 1, JSON.stringify(report));
+  assert.deepEqual(report.errors, []);
+  assert.deepEqual(report.selection.files, [outline, "README.md"]);
+  assert.deepEqual(
+    report.diagnostics.map(({ path }) => path),
+    [outline, outline],
+  );
+  const actual = diagnosticTuples(report.diagnostics);
+  const punctuation = [
+    "quality",
+    "quality/heading-trailing-punctuation",
+    "warning",
+    1,
+    1,
+  ];
+  const headingJump = ["eslint", "markdown/heading-increment", "error", 3, 1];
+  assert.deepEqual(actual, [punctuation, headingJump]);
+
+  const misplacedJump = ["eslint", "markdown/heading-increment", "error", 2, 1];
+  for (const changed of [[punctuation], [punctuation, misplacedJump]])
+    assert.throws(() => assert.deepEqual(actual, changed), {
+      code: "ERR_ASSERTION",
+    });
+  assert.deepEqual(report.writtenPaths, []);
+  for (const [path, original] of Object.entries(files))
+    assert.equal(readFileSync(join(root, path), "utf8"), original);
+});
