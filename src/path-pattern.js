@@ -84,40 +84,56 @@ function literalValue(sequence) {
     : undefined;
 }
 
-/** Follow structural alternatives with a bounded set of component states.
- * A brace can contribute part of a name, a directory or a whole subtree.
- * Never expand the Cartesian product of consecutive brace lists. */
+/** Follow each arm without expanding products of adjacent lists. Optional
+ * groups also retain the input, and a repetition stops when its finite set of
+ * structural outcomes can no longer grow. Nested groups are never admitted. */
+function branchStates(token, initial, walk) {
+  const result = new Set();
+  if (token.operator === "?" || token.operator === "*")
+    for (const state of initial) result.add(state);
+  const repeat = token.operator === "+" || token.operator === "*";
+  let frontier = initial;
+  do {
+    const next = new Set();
+    for (const arm of token.alternatives)
+      for (const state of walk(arm, frontier, true))
+        if (!result.has(state)) {
+          result.add(state);
+          next.add(state);
+        }
+    frontier = next;
+  } while (repeat && frontier.size);
+  return result;
+}
+
+/** Carry whole components through possible group joins, including the
+ * zero-occurrence path, without treating a partial dot as a directory. */
 function validateComponents(tokens, reject) {
   function walk(sequence, initial) {
     let states = initial;
     for (const token of sequence) {
+      if (token.alternatives && token.operator !== "!") {
+        states = branchStates(token, states, walk);
+        continue;
+      }
       const after = new Set();
-      if (
-        token.alternatives &&
-        (!token.operator || token.operator === "@" || token.operator === "?")
-      ) {
-        for (const arm of token.alternatives)
-          for (const state of walk(arm, states)) after.add(state);
-      } else {
-        for (const state of states) {
-          if (isSlash(token)) {
-            if (state === "" || state === "." || state === "..")
-              reject(
-                "Use relative, nonempty directory components without traversal.",
-              );
-            after.add("");
-          } else if (token.count === 2) {
-            if (state !== "") reject("Use ** as a whole directory component.");
-            after.add("**");
-          } else {
-            if (state === "**")
-              reject("Use ** as a whole directory component.");
-            if (token.value === ":")
-              reject("Drive-qualified paths are unsupported.");
-            after.add(
-              token.value === "." && state.length < 2 ? state + "." : "name",
+      for (const state of states) {
+        if (isSlash(token)) {
+          if (state === "" || state === "." || state === "..")
+            reject(
+              "Use relative, nonempty directory components without traversal.",
             );
-          }
+          after.add("");
+        } else if (token.count === 2) {
+          if (state !== "") reject("Use ** as a whole directory component.");
+          after.add("**");
+        } else {
+          if (state === "**") reject("Use ** as a whole directory component.");
+          if (token.value === ":")
+            reject("Drive-qualified paths are unsupported.");
+          after.add(
+            token.value === "." && state.length < 2 ? state + "." : "name",
+          );
         }
       }
       states = after;
@@ -129,37 +145,39 @@ function validateComponents(tokens, reject) {
     reject("Use a relative path without traversal.");
 }
 
-/** Scan each component from its end. At a choice the largest possible number
- * of extension separators governs whether a negative wildcard is ambiguous. */
+/** Read the suffix backwards. A subsequent negative group may be part of
+ * the basename but cannot form the extension of a wildcard negation. */
 function validateExtensions(tokens, reject) {
-  let dots = 0;
-  for (let index = tokens.length - 1; index >= 0; index--) {
-    const token = tokens[index];
-    if (isSlash(token)) dots = 0;
-    else if (token.operator === "!") {
-      if (
-        token.bodyHasWildcard &&
-        (dots > 1 ||
-          (tokens[index + 1]?.value === "." &&
-            (index + 2 === tokens.length || isSlash(tokens[index + 2]))))
-      )
-        reject("A negated wildcard group allows one extension.");
-      if (token.bodyHasWildcard) dots = 2;
-    } else if (token.alternatives) {
-      let most = 0;
-      for (const arm of token.alternatives) {
-        let count = dots;
-        for (let part = arm.length - 1; part >= 0; part--) {
-          if (isSlash(arm[part])) count = 0;
-          else if (arm[part].value === ".") count++;
-        }
-        if (count > dots && (token.operator === "+" || token.operator === "*"))
-          count = 2;
-        most = Math.max(most, count);
+  function walk(sequence, initial, inArm = false) {
+    let suffixes = initial;
+    for (let i = sequence.length - 1; i >= 0; i--) {
+      const token = sequence[i];
+      if (isSlash(token)) {
+        // A directory embedded in an extension alternative is not bindable.
+        suffixes = new Set([inArm ? "unbound" : "empty"]);
+      } else if (token.operator === "!") {
+        if (token.bodyHasWildcard && suffixes.has("invalid"))
+          reject(
+            "A negated wildcard group allows one nonempty, unambiguous extension.",
+          );
+        suffixes = new Set(["unbound"]);
+      } else if (token.alternatives) {
+        suffixes = branchStates(token, suffixes, walk);
+      } else if (token.value === ".") {
+        suffixes = new Set(
+          Array.from(suffixes, (state) =>
+            state === "name" ? "extension" : "invalid",
+          ),
+        );
+      } else if (suffixes.has("empty")) {
+        suffixes = new Set(suffixes);
+        suffixes.delete("empty");
+        suffixes.add("name");
       }
-      dots = most;
-    } else if (token.value === ".") dots++;
+    }
+    return suffixes;
   }
+  walk(tokens, new Set(["empty"]));
 }
 
 /** Parse the same grammar for admission and matching. Never reinterpret

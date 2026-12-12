@@ -119,6 +119,36 @@ test("raw stdin admits glob policy before checking its target directory", (t) =>
   }
 });
 
+test("raw check keeps strict mode in a policy failure report", (t) => {
+  const root = consumer(t);
+  const child = spawnSync(
+    process.execPath,
+    [
+      cli,
+      "check",
+      "--root",
+      root,
+      "--stdin",
+      "--stdin-filepath",
+      "README.md",
+      "--strict",
+      "--json",
+      "--config",
+      "missing.json",
+    ],
+    {
+      input: original,
+      encoding: "utf8",
+      timeout: fixtureCommandTimeoutMs,
+      windowsHide: true,
+    },
+  );
+  assert.equal(child.status, 2, child.stderr);
+  const report = JSON.parse(child.stdout);
+  assert.equal(report.errors[0].code, "MISSING_CONFIG");
+  assert.equal(report.strict, true);
+});
+
 test("an admitted ancestor exclusion leaves an explicitly requested file unchanged", (t) => {
   const excluded = "docs/draft/guide.md";
   const selected = "docs/review/guide.md";

@@ -426,6 +426,14 @@ const rejectedPatterns = [
   "**/+(doc|*).md",
   "**/+(*.draft).md",
   "docs/{**,README}.md",
+  "docs/!(*.draft).!(txt)",
+  "docs/!(*.draft).{md,html/index.md}",
+  "docs/!(*.draft){.md,.}",
+  "docs/!(*.draft).?(txt)",
+  "?(docs){/guide.md,/index.md}",
+  "docs/+(..|draft)/guide.md",
+  "docs/*(sub)/guide.md",
+  "docs/+(.)/guide.md",
   "docs/pre{**,archive}/guide.md",
   "docs/!(*.draft){.en,.fr}.md",
   "docs/!(v?.draft).en.md",
@@ -457,6 +465,14 @@ test("glob policy reports the invalid entry in each list before matching", () =>
 });
 
 test("repeated alternatives and chained negations keep deterministic results", () => {
+  const independent = "docs/!(draft*)-!(private*)";
+  for (const name of ["guide-final.md", "draft-final.md", "guide-private.md"]) {
+    const path = "docs/" + name;
+    assert.equal(
+      compilePathPattern(independent)(path),
+      picomatch(independent, { dot: true })(path),
+    );
+  }
   const repeated = compilePathPattern("docs/" + "+(a|b*)".repeat(20) + "c.md");
   assert.equal(repeated("docs/" + "a".repeat(200) + "c.md"), true);
   assert.equal(repeated("docs/" + "a".repeat(200) + "x.md"), false);

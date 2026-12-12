@@ -14,6 +14,7 @@ import { writeFailure } from "./cli-streams.js";
 export async function main(args = process.argv.slice(2)) {
   const started = performance.now();
   let result,
+    admittedStrict = false,
     rawTransform = false,
     outputStarted = false,
     cancellation,
@@ -38,6 +39,7 @@ export async function main(args = process.argv.slice(2)) {
       return;
     }
     const { command, values, files, raw, envelope } = admitted;
+    admittedStrict = values.strict ?? false;
     json = values.json ?? false;
     rawTransform = raw && command !== "check";
     const [
@@ -316,6 +318,7 @@ export async function main(args = process.argv.slice(2)) {
         const { createInitialQualityResult } =
           await import("./result-construction.js");
         const failure = createInitialQualityResult(args[0]);
+        failure.strict = admittedStrict;
         failure.errors = [{ code, message: error.message }];
         const deliveryError = await writeFailure(
           JSON.stringify(failure) + "\n",
