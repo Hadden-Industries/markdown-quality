@@ -216,6 +216,47 @@ function closingToken(source, frame, end, terminal) {
   };
 }
 
+const quotedWidth = (character) =>
+  character.length + Number(/[-*+?.^${}(|)[\]]/u.test(character));
+
+/** Preserve the pinned double-star interaction around a quoted literal.
+ * The old selector coalesced the two wildcard operators using the width of
+ * its escaped wildcard (eight units on Windows, six elsewhere). Consequently
+ * only a prefix of a long quoted payload survived. Represent the resulting
+ * character tests directly, without interpreting a user-supplied expression.
+ */
+function quotedBetweenStars(sequence, value) {
+  const wildcard = sequence.at(-1);
+  if (sequence.length !== 1 && !isSlash(sequence.at(-2))) {
+    sequence.push(literal(value));
+    return;
+  }
+  const width = process.platform === "win32" ? 8 : 6;
+  let encodedLength = 0;
+  for (const character of value) encodedLength += quotedWidth(character);
+  if (encodedLength > width) {
+    let remaining = encodedLength - width,
+      prefix = "";
+    for (const character of value) {
+      if (!remaining) break;
+      remaining -= quotedWidth(character);
+      if (remaining < 0) {
+        // A dangling escape cannot match a canonical repository segment.
+        sequence.push({ kind: "class", matches: () => false });
+        return;
+      }
+      prefix += character;
+    }
+    sequence.push(literal(prefix), { kind: "star", count: 1 });
+  } else if (encodedLength === width - 2) {
+    sequence.splice(-1, 1, { kind: "one" }, wildcard);
+  } else if (encodedLength && encodedLength < width - 2) {
+    wildcard.accept = (character) =>
+      component(character) &&
+      (character === "[" || character === "^") === (encodedLength === 1);
+  }
+}
+
 /** The stack represents open alternations. An unmatched delimiter keeps its
  * spelling while retaining any valid wildcard operators inside it. */
 function tokenize(source, prefixed) {
@@ -231,7 +272,8 @@ function tokenize(source, prefixed) {
     const previous = sequence.at(-1);
     const character = source[index];
     const next = source[index + 1];
-    const extglob = "@+*?!".includes(character) && next === "(";
+    const extglob =
+      "@+*?!".includes(character) && next === "(" && source[index + 2] !== "?";
     if (extglob || character === "{" || character === "(") {
       stack.push({
         open: extglob ? character + next : character,
@@ -260,7 +302,14 @@ function tokenize(source, prefixed) {
         sequence.push(parsed.token);
       } else sequence.push(literal(character));
     } else if (
+      character === "?" &&
+      source[index - 1] === "(" &&
+      frame.open === "("
+    ) {
+      sequence.push(literal("?"));
+    } else if (
       (character === "?" &&
+        source[index - 1] === ")" &&
         previous?.kind === "group" &&
         !previous.brace &&
         !previous.literalBraces) ||
@@ -268,6 +317,8 @@ function tokenize(source, prefixed) {
         (previous?.kind === "class" ||
           (previous?.kind === "group" && !previous.literalBraces)))
     ) {
+      // A lazy repeat still requires the preceding group's minimum count.
+      if (character === "?" && previous.repeatedExtglob) continue;
       sequence[sequence.length - 1] = {
         kind: "group",
         operator: character,
@@ -281,14 +332,26 @@ function tokenize(source, prefixed) {
       sequence.push({
         kind: "star",
         count: index - start + 1,
+        beforePipe: source[index + 1] === "|",
+        adjacentRepeat: source[index + 1] === "*",
         terminal: index + 1 >= terminalStart,
       });
     } else if (character === "?") sequence.push({ kind: "one" });
     else if (character === '"') {
       const close = source.indexOf('"', index + 1);
       const end = close === -1 ? source.length : close;
-      sequence.push({ ...literal(source.slice(index + 1, end)), quoted: true });
-      index = end;
+      const value = source.slice(index + 1, end);
+      if (
+        previous?.kind === "star" &&
+        source[end + 1] === "*" &&
+        source[end + 2] !== "("
+      ) {
+        quotedBetweenStars(sequence, value);
+        index = end + 1;
+      } else {
+        sequence.push({ ...literal(value), quoted: true });
+        index = end;
+      }
     } else {
       const start = index;
       // Quoted sections are recognized at token boundaries. An ordinary text
@@ -304,6 +367,9 @@ function tokenize(source, prefixed) {
   }
   for (let index = 1; index < stack.length; index++) {
     const { alternatives, open } = stack[index];
+    // A brace left open never introduces root alternatives. Preserve only
+    // the exact-pattern shortcut, so a comma cannot widen selection.
+    if (open === "{") return null;
     const outer = root.alternatives.at(-1);
     outer.push(literal(open));
     for (const token of alternatives[0]) outer.push(token);
@@ -371,6 +437,7 @@ function globstar(program, from, to, followedBySlash) {
  * not omit an ancestor named "drafts/" during an explicit repair. */
 function optionalSlash(tokens, source, prefixed) {
   const last = tokens.at(-1);
+  if (source === ".*") return true;
   if (last?.kind === "class") return true;
   if (last?.kind === "star")
     return prefixed || source.startsWith("*") || /[\/()[\]{}"]/u.test(source);
@@ -389,6 +456,7 @@ function isGlobstar(sequence, index) {
   return (
     token?.kind === "star" &&
     token.count === 2 &&
+    !token.beforePipe &&
     (index === sequence.length - 1 || isSlash(sequence[index + 1]))
   );
 }
@@ -405,10 +473,10 @@ function lastGlobstar(sequence, index) {
 function extensionAfter(sequence, index) {
   if (sequence[index]?.value !== ".") return [];
   const suffix = sequence.slice(index);
-  const remaining = [suffix];
+  const remaining = [suffix.slice(1)];
   while (remaining.length) {
     for (const token of remaining.pop()) {
-      if (token.operator === "!" || isSlash(token)) return [];
+      if (token.operator === "!" || /[./]/u.test(token.value ?? "")) return [];
       if (token.kind === "group")
         for (const alternative of token.alternatives)
           remaining.push(alternative);
@@ -488,7 +556,10 @@ function buildPrograms(tokens, trailingSlash) {
         break;
       }
       if (globstarStart) {
-        index = lastGlobstar(sequence, index);
+        const last = lastGlobstar(sequence, index);
+        // For a grouped **/** the middle separator is mandatory even
+        // when there isn't a further path component in this alternative.
+        if (!groupedTree || last !== sequence.length - 1) index = last;
         const followedBySlash = isSlash(sequence[index + 1]);
         // The slash following an arm-initial globstar is literal. In the
         // root expression **/ also matches an empty directory prefix.
@@ -517,8 +588,9 @@ function buildPrograms(tokens, trailingSlash) {
         const nonempty =
           token.requireNext ??
           (token.count === 1 &&
+            !token.adjacentRepeat &&
             (startOfComponent || afterLeadingDot || afterQuotedPrefix));
-        repeats(machine, from, next, component, nonempty);
+        repeats(machine, from, next, token.accept ?? component, nonempty);
       } else if (token.operator === "!") {
         const extension = token.bodyHasStar
           ? extensionAfter(sequence, index + 1)
@@ -626,6 +698,9 @@ export function compilePathPattern(pattern) {
   if (pattern.slice(start, start + 2) === "./") start += 2;
   const source = pattern.slice(start);
   const tokens = tokenize(source, prefixed);
+  if (!tokens) return (path) => path === pattern;
+  if (prefixed && !negated && tokens[0]?.kind === "star")
+    tokens[0].requireNext = false;
   // The shorthand patterns *.* and */* attach their nonempty check to
   // the second wildcard, including with simple dotted extensions.
   if (!prefixed && /^(?:(?:\*\*\/)?\*\.\*|\*\/\*)(?:\.\w+)*$/u.test(source)) {

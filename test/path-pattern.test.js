@@ -116,6 +116,11 @@ test("compiled patterns agree across directory subjects, negation, ranges, and t
     ['docs/"a"*', ["docs/a", "docs/abc", "docs/a.md"]],
     ["**/+(+(a)).md", ["docs/a.md", "docs/+(+(a)).md"]],
     ["**/dir*/**", ["dir.md", "dir/", "docs/dir/sub/page.md"]],
+    ['**/*"draft"*.md', ["docs/other.md", "docs/.md", "docs/[abc].md"]],
+    ['**/*"drafting"*.md', ["docs/other.md", "docs/draft.md"]],
+    ['**/*"x"*.md', ["docs/file.md", "docs/.md", "docs/[.md"]],
+    ['**/*"abcd"*.md', ["docs/.md", "docs/file.md"]],
+    ['**/file*"[draft]"*.md', ["docs/file[draft].md", "docs/file[draft]x.md"]],
   ];
   for (const [pattern, paths] of cases) {
     const oracle = picomatch(pattern, { dot: true });
@@ -346,6 +351,118 @@ const scopeCases = [
       ["docs/README.md", true],
       ["docs/CHANGELOG.md", true],
       ["docs/sub/README.md", false],
+    ],
+  ],
+  [
+    ".*",
+    [
+      [".github/CONTRIBUTING.md", false, ".github/"],
+      [".notes.md", true],
+      ["docs/intro.md", false],
+    ],
+    [[".github/", true]],
+  ],
+  [
+    "docs/{*.markdown,*.md",
+    [
+      ["README.md", false],
+      ["docs/README.md", false],
+      ["docs/{intro.markdown,page.md", false],
+      ["docs/{*.markdown,*.md", true],
+    ],
+  ],
+  [
+    "**/!(*.draft).*.md",
+    [
+      ["docs/page.draft.md", false],
+      ["docs/page.open.md", true],
+    ],
+  ],
+  [
+    "!(**/draft).en.md",
+    [
+      ["docs/draft.en.md", true],
+      ["docs/report.en.md", true],
+      ["docs/draft.en.markdown", false],
+    ],
+  ],
+  [
+    "docs/[0-9]+?*.md",
+    [
+      ["docs/intro.md", false],
+      ["docs/01-intro.md", true],
+    ],
+  ],
+  [
+    "docs/+(draft-)?*.md",
+    [
+      ["docs/intro.md", false],
+      ["docs/draft-intro.md", true],
+      ["docs/draft-draft-intro.md", true],
+    ],
+  ],
+  [
+    "docs/**(.md|.markdown)",
+    [
+      ["docs/sub/intro.md", false, "docs/"],
+      ["docs/intro.md", true],
+      ["other/intro.md", false],
+    ],
+    [["docs/", true]],
+  ],
+  [
+    "docs/@(**|archive).md",
+    [
+      ["docs/archive/notes.md", false],
+      ["docs/notes.md", true],
+      ["docs/archive.md", true],
+    ],
+  ],
+  [
+    "docs/**|README.md",
+    [
+      ["docs/sub/intro.md", false, "docs/"],
+      ["docs/intro.md", true],
+      ["README.md", true],
+      ["other/README.md", false],
+    ],
+  ],
+  [
+    "docs/{**/**,README.md}",
+    [
+      ["docs/intro.md", false],
+      ["docs/README.md", true],
+      ["docs/api/intro.md", true],
+    ],
+    [
+      ["docs/", false],
+      ["docs/api/", true],
+    ],
+  ],
+  [
+    "**/*(?|draft).md",
+    [
+      ["docs/draft.md", true],
+      ["docs/predraft.md", true],
+      ["docs/other.md", false],
+    ],
+  ],
+  [
+    "!!*.md",
+    [
+      ["\nnotes.md", true],
+      ["notes.md", true],
+      ["draft/notes.md", false],
+    ],
+  ],
+  [
+    '**/*"[draft]"*.md',
+    [
+      // The pinned implementation uses different separator classes on
+      // Windows and POSIX, even when the path uses forward slashes.
+      ["docs/file[draft].md", process.platform !== "win32"],
+      ["docs/file[d.md", process.platform !== "win32"],
+      ["docs/file.md", false],
     ],
   ],
 ];
