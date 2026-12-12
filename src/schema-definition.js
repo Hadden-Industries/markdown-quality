@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { isIP } from "node:net";
+import { domainToASCII } from "node:url";
 // Admit synchronous, document-local Draft 7 schemas before examining a report.
 // The evaluator shares these predicates and never fetches a reference.
 
@@ -160,39 +162,86 @@ function patternOf(value, path) {
 const stripFragment = (uri) => uri.split("#", 1)[0];
 const normalizeId = (uri) => uri.replace(/#\/?$/u, "");
 const absoluteUri = /^[a-z][a-z0-9+.-]*:/iu;
-const anonymousBase = "https://local-schema.invalid/";
 
-/** Normalize aliases before indexing them. Encoded path dots stay encoded so
- * resolving URI segments cannot turn them into authored dot segments. */
-function normalizeUriEscapes(value, path) {
-  const suffix = value.search(/[?#]/u);
-  return value.replace(/%([0-9a-f]{2})|%/giu, (match, hex, offset) => {
+function normalizeUriEscapes(value, path, preserveDots = false) {
+  return value.replace(/%([0-9a-f]{2})|%/giu, (match, hex) => {
     if (!hex) schemaError(path, "URI contains malformed percent-encoding.");
     const character = String.fromCharCode(Number.parseInt(hex, 16));
     if (
       /[A-Za-z0-9_~-]/u.test(character) ||
-      (character === "." && suffix !== -1 && offset > suffix)
+      (character === "." && !preserveDots)
     )
       return character;
     return "%" + hex.toUpperCase();
   });
 }
 
-/** JSON Schema names resources with URIs, including rootless URN paths.
- * Resolve those paths without assigning them a hierarchical origin. */
-function resolveOpaqueId(reference, base) {
-  const colon = base.indexOf(":") + 1;
-  const scheme = base.slice(0, colon);
-  if (reference.startsWith("//")) return new URL(scheme + reference).href;
-  const [, path, query = "", fragment = ""] =
-    /^([^?#]*)(\?[^#]*)?(#[\s\S]*)?$/u.exec(reference);
-  const previous = stripFragment(base).slice(colon).split("?", 1)[0];
-  if (!path) return scheme + previous + query + fragment;
-  const merged = path.startsWith("/")
-    ? path
-    : previous.slice(0, previous.lastIndexOf("/") + 1) + path;
-  let rooted = merged.startsWith("/");
-  const segments = (rooted ? merged.slice(1) : merged).split("/");
+function normalizeAuthority(authority, path) {
+  const userEnd = authority.lastIndexOf("@") + 1;
+  const parts = /^(\[[^\]]+\]|[^:[\]]*)(:\d*)?$/u.exec(
+    authority.slice(userEnd),
+  );
+  if (!parts) schemaError(path, "URI authority is malformed.");
+  let [, host, port = ""] = parts;
+  if (host.startsWith("[")) {
+    const literal = host.slice(1, -1);
+    const zone = literal.indexOf("%25");
+    const address = zone === -1 ? literal : literal.slice(0, zone);
+    if (
+      isIP(address) !== 6 &&
+      !/^v[0-9a-f]+\.[A-Za-z0-9._~!$&'()*+,;=:-]+$/iu.test(literal)
+    )
+      schemaError(path, "URI host is malformed.");
+    host =
+      "[" +
+      address.toLowerCase() +
+      (zone === -1 ? "" : normalizeUriEscapes(literal.slice(zone), path)) +
+      "]";
+  } else {
+    if (/[^\u0000-\u007f]/u.test(host)) {
+      host = domainToASCII(host);
+      if (!host) schemaError(path, "URI host is malformed.");
+    }
+    if (!/^[A-Za-z0-9._~!$&'()*+,;=%-]*$/u.test(host))
+      schemaError(path, "URI host is malformed.");
+    host = normalizeUriEscapes(host.toLowerCase(), path);
+  }
+  return normalizeUriEscapes(authority.slice(0, userEnd), path) + host + port;
+}
+
+function uriComponents(value, path) {
+  const [, scheme = "", authority, uriPath, query, fragment = ""] =
+    /^(?:([A-Za-z][A-Za-z0-9+.-]*):)?(?:\/\/([^/?#]*))?([^?#]*)(\?[^#]*)?(#[\s\S]*)?$/u.exec(
+      value,
+    );
+  // A relative path may use a colon only after its first path segment.
+  // Check before decoding escapes so a percent-encoded scheme is refused.
+  if (
+    !scheme &&
+    authority === undefined &&
+    uriPath.split("/", 1)[0].includes(":")
+  )
+    schemaError(path, "URI scheme is malformed.");
+  const escaped = (value, preserveDots) =>
+    normalizeUriEscapes(value, path, preserveDots).replace(
+      /[^\u0021-\u007e]+/gu,
+      (characters) => encodeURIComponent(characters),
+    );
+  return {
+    scheme: scheme.toLowerCase(),
+    authority:
+      authority === undefined ? undefined : normalizeAuthority(authority, path),
+    path: escaped(uriPath, true),
+    query: query === undefined ? undefined : escaped(query),
+    fragment: escaped(fragment),
+  };
+}
+
+/** Resolve literal dot segments without treating percent-encoded dots as path
+ * navigation, including in rootless URIs such as URNs. */
+function removeDotSegments(path) {
+  let rooted = path.startsWith("/");
+  const segments = (rooted ? path.slice(1) : path).split("/");
   const output = [];
   for (const [index, segment] of segments.entries()) {
     if (segment !== "." && segment !== "..") {
@@ -205,48 +254,40 @@ function resolveOpaqueId(reference, base) {
     }
     if (index === segments.length - 1 && output.length) output.push("");
   }
-  return scheme + (rooted ? "/" : "") + output.join("/") + query + fragment;
+  return (rooted ? "/" : "") + output.join("/");
 }
 
-/** Resolve identifiers as names only. Neither external schemas nor files load. */
-function resolveId(reference, base, path) {
-  reference = normalizeUriEscapes(reference, path);
-  if (!reference || reference.startsWith("#"))
-    return normalizeId(stripFragment(base) + reference);
-  try {
-    if (absoluteUri.test(reference))
-      return normalizeId(new URL(reference).href);
-    if (absoluteUri.test(base)) {
-      const path = base.slice(base.indexOf(":") + 1);
-      return normalizeId(
-        path.startsWith("/")
-          ? new URL(reference, base).href
-          : resolveOpaqueId(reference, base),
-      );
-    }
-    if (reference.startsWith("//") || base.startsWith("//"))
-      return normalizeId(
-        new URL(reference, new URL(base, anonymousBase)).href.slice(
-          "https:".length,
-        ),
-      );
-    const url = new URL(reference, new URL(base, anonymousBase));
-    if (url.origin !== new URL(anonymousBase).origin)
-      return normalizeId(url.href);
-    const local = url.pathname + url.search + url.hash;
-    return normalizeId(
-      reference.startsWith("/") || base.startsWith("/")
-        ? local
-        : local.slice(1),
-    );
-  } catch {
-    schemaError(
-      path,
-      "invalid schema identifier or reference " +
-        JSON.stringify(reference) +
-        ".",
-    );
+/** Resolve a URI reference against its owning resource (RFC 3986 §5.2).
+ * A declaration under an anonymous root keeps its literal spelling. */
+function resolveId(reference, base, path, literalDeclaration = false) {
+  const next = uriComponents(reference, path);
+  if (literalDeclaration) return normalizeId(reference);
+  if (base) {
+    const prior = uriComponents(base, path);
+    if (!next.scheme) {
+      next.scheme = prior.scheme;
+      if (next.authority === undefined) {
+        next.authority = prior.authority;
+        if (!next.path) {
+          next.path = prior.path;
+          next.query ??= prior.query;
+        } else if (!next.path.startsWith("/")) {
+          const prefix =
+            prior.authority !== undefined && !prior.path
+              ? "/"
+              : prior.path.slice(0, prior.path.lastIndexOf("/") + 1);
+          next.path = removeDotSegments(prefix + next.path);
+        } else next.path = removeDotSegments(next.path);
+      } else next.path = removeDotSegments(next.path);
+    } else next.path = removeDotSegments(next.path);
   }
+  return normalizeId(
+    (next.scheme ? next.scheme + ":" : "") +
+      (next.authority === undefined ? "" : "//" + next.authority) +
+      next.path +
+      (next.query ?? "") +
+      next.fragment,
+  );
 }
 
 function schemaEntries(value, path) {
@@ -445,6 +486,31 @@ function hasReferences(root, inspected) {
   return inspected.get(root);
 }
 
+/** An assertion beside $ref keeps its own validation. Annotation-only pointer
+ * nodes can be followed before choosing an independent or inline target. */
+function referenceOnly(schema) {
+  return (
+    record(schema) &&
+    Boolean(schema.$ref) &&
+    Object.keys(schema).every(
+      (key) =>
+        key === "$ref" ||
+        key === "$id" ||
+        key === "$schema" ||
+        key === "$async" ||
+        key === "title" ||
+        key === "description" ||
+        key === "examples" ||
+        key === "readOnly" ||
+        key === "contentEncoding" ||
+        key === "contentMediaType" ||
+        key === "definitions" ||
+        key === "$defs" ||
+        (key !== "const" && literalMetadata.has(key)),
+    )
+  );
+}
+
 /** Preserve strict type context on the same instance and reset it when an
  * applicator moves to a member. References compile independently of that type. */
 function checkReachable(root, entries, contexts, resolveReference) {
@@ -456,8 +522,26 @@ function checkReachable(root, entries, contexts, resolveReference) {
 
   function requireDeclaration(scope, key, path) {
     if (scope.defined.has(key)) return;
-    for (const declarations of scope.inlined ?? [])
-      if (declarations.has(key)) return;
+    const inline = scope.inline;
+    if (inline?.index?.has(key)) return;
+    if (inline) {
+      for (const declarations of inline.pending) {
+        inline.probes++;
+        if (declarations.has(key)) return;
+        // Index only when previous lookups paid at least as much as merging.
+        // A scope backed by one large set can always use that set directly.
+        if (inline.pending.length > 1 && inline.probes >= inline.size) {
+          inline.index ??= new Set();
+          for (const set of inline.pending)
+            for (const name of set) inline.index.add(name);
+          inline.pending = [];
+          inline.probes = 0;
+          inline.size = 0;
+          if (inline.index.has(key)) return;
+          break;
+        }
+      }
+    }
     if (scope.required) scope.required.set(key, path);
     else
       schemaError(
@@ -467,10 +551,20 @@ function checkReachable(root, entries, contexts, resolveReference) {
   }
 
   function applyReference(scope, details) {
-    if (scope.inlined?.has(details.defined)) return;
+    const inline = (scope.inline ??= {
+      seen: new Set(),
+      pending: [],
+      probes: 0,
+      size: 0,
+    });
+    if (inline.seen.has(details.defined)) return;
     for (const [key, path] of details.required)
       requireDeclaration(scope, key, path);
-    (scope.inlined ??= new Set()).add(details.defined);
+    inline.seen.add(details.defined);
+    if (details.defined.size) {
+      inline.pending.push(details.defined);
+      inline.size += details.defined.size;
+    }
   }
 
   while (work.length) {
@@ -579,11 +673,15 @@ export function prepareSchema(root) {
   const entries = new Map();
   const contexts = new Map();
   const identifiers = new Map();
+  const redirects = new Map();
+  const resolvedAliases = new Map();
+  const resolvedPointers = new Map();
   const declaredIds = new Set();
   const ancestors = new Set();
   const scopeDependent = new Set();
   const identifierUnder = new Map();
   const stack = [];
+  let documentId;
 
   function declare(schema, path, inheritedBase) {
     stack.push({ schema, path, inheritedBase });
@@ -624,7 +722,7 @@ export function prepareSchema(root) {
       const children = definition(node, location);
       let base = task.inheritedBase;
       if (node.$id !== undefined) {
-        base = resolveId(node.$id, base, location);
+        base = resolveId(node.$id, base, location, !base && location !== "#");
         if (base === draft7 || base === defaultDialect)
           schemaError(
             location,
@@ -637,7 +735,15 @@ export function prepareSchema(root) {
           );
         declaredIds.add(base);
         // A nested empty identifier must not replace its resource root.
-        if (!identifiers.has(base)) identifiers.set(base, node);
+        if (!identifiers.has(base)) {
+          identifiers.set(base, node);
+          resolvedAliases.clear();
+          resolvedPointers.clear();
+          if (location !== "#" && base && !base.startsWith("#")) {
+            const pointer = documentId + location;
+            if (pointer !== base) redirects.set(base, pointer);
+          }
+        }
       }
       if (entries.has(node)) {
         if (contexts.get(node).base !== base && scopeDependent.has(node))
@@ -653,7 +759,10 @@ export function prepareSchema(root) {
           );
         continue;
       }
-      if (location === "#") identifiers.set(stripFragment(base), node);
+      if (location === "#") {
+        documentId = stripFragment(base);
+        identifiers.set(documentId, node);
+      }
       contexts.set(node, { base, path: location });
       entries.set(node, {
         types: typesOf(node),
@@ -687,30 +796,77 @@ export function prepareSchema(root) {
     }
   }
 
-  // A definitions map can describe unused, externally identified records.
-  // Only an active reference must be resolvable inside this document.
-  function resolveReference(node) {
-    const context = contexts.get(node);
-    const path = context.path + "/$ref";
-    const reference = resolveId(node.$ref, context.base, path);
+  // Named identifier aliases redirect to the authored occurrence. An
+  // anonymous alias never overrides the corresponding structural pointer.
+  function lookup(reference, path, followNamedAliases) {
+    if (followNamedAliases && redirects.has(reference)) {
+      const visited = new Set();
+      while (redirects.has(reference)) {
+        if (resolvedAliases.has(reference)) {
+          reference = resolvedAliases.get(reference);
+          break;
+        }
+        if (visited.has(reference))
+          schemaError(path, "cyclic schema identifier redirect.");
+        visited.add(reference);
+        reference = redirects.get(reference);
+      }
+      for (const alias of visited) resolvedAliases.set(alias, reference);
+    }
     const document = stripFragment(reference);
     const fragment = reference.slice(document.length + 1);
-    // Named resource aliases join the URI index. Anonymous local aliases are
-    // consulted only after structural lookup in the caller's document.
-    const alias = identifiers.get(reference);
-    let target = alias;
-    if (fragment.startsWith("/") && (!document || alias === undefined)) {
+    if (fragment.startsWith("/")) {
       const pointer = readPointer(identifiers.get(document), fragment, path);
-      if (pointer !== undefined) target = pointer;
+      if (pointer !== undefined)
+        return { target: pointer, document, fragment, structural: true };
     }
-    if (!schemaValue(target))
-      schemaError(
+    return {
+      target: identifiers.get(reference),
+      document,
+      fragment,
+      structural: false,
+    };
+  }
+
+  // Only an active reference must resolve. Follow pointer-only declarations
+  // before scope checking and leave ordinary recursive schemas to validation.
+  function resolveReference(node) {
+    const visited = new Set();
+    let followNamedAliases = true;
+    while (true) {
+      const context = contexts.get(node);
+      const path = context.path + "/$ref";
+      const reference = resolveId(node.$ref, context.base, path);
+      const { target, document, fragment, structural } = lookup(
+        reference,
         path,
-        "unresolved local reference " + JSON.stringify(node.$ref) + ".",
+        followNamedAliases,
       );
-    if (record(target) && !entries.has(target))
-      declare(target, "#" + fragment, document);
-    return target;
+      if (!schemaValue(target))
+        schemaError(
+          path,
+          "unresolved local reference " + JSON.stringify(node.$ref) + ".",
+        );
+      if (record(target) && !entries.has(target))
+        declare(target, "#" + fragment, document);
+      if (
+        !structural ||
+        !referenceOnly(target) ||
+        resolvedPointers.has(target)
+      ) {
+        const final = structural
+          ? (resolvedPointers.get(target) ?? target)
+          : target;
+        for (const visitedNode of visited)
+          resolvedPointers.set(visitedNode, final);
+        return final;
+      }
+      if (visited.has(target))
+        schemaError(path, "cyclic schema reference redirect.");
+      visited.add(target);
+      node = target;
+      followNamedAliases = false;
+    }
   }
   declare(root, "#", "");
   checkReachable(root, entries, contexts, resolveReference);

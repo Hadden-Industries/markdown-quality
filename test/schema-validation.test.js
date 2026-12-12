@@ -760,3 +760,130 @@ test("schema resource repair validates many references to the same declaration s
     ],
   );
 });
+
+const operationCallerSchema = (resource, reference, definitions) => ({
+  ...resource,
+  type: "object",
+  properties: { operation: { $ref: reference } },
+  definitions,
+});
+
+function assertHistoricalAdmission(callerSchema, accepted) {
+  const comparison = historicalComparison();
+  assert.equal(oracleFor(callerSchema)(comparison.incumbent), accepted);
+  const request = { ...comparison, incumbentSchema: callerSchema };
+  if (accepted)
+    assert.equal(compareCheckReports(request).incumbent.reportSchemaVersion, 2);
+  else
+    assert.throws(() => compareCheckReports(request), {
+      code: "INVALID_REPORT",
+      message: "Report does not match its supplied schema.",
+    });
+}
+
+test("schema reference traversal inlines a reference-only pointer chain for strictRequired", () => {
+  assertHistoricalAdmission(
+    {
+      type: "object",
+      required: ["operation"],
+      allOf: [referenceTo("alias")],
+      definitions: {
+        alias: referenceTo("record"),
+        record: {
+          type: "object",
+          properties: { operation: { const: "check" } },
+        },
+      },
+    },
+    true,
+  );
+});
+
+test("schema reference traversal applies the final named identifier redirect", () => {
+  assertHistoricalAdmission(
+    operationCallerSchema(
+      { $id: "https://example.test/report" },
+      "#/definitions/op",
+      {
+        op: { const: "format" },
+        alias: { $id: "#/definitions/op", const: "check" },
+        redirect: { $id: "#/definitions/alias", const: "format" },
+      },
+    ),
+    false,
+  );
+});
+
+test("schema reference traversal keeps an encoded dot resource distinct from its parent", () => {
+  assertHistoricalAdmission(
+    operationCallerSchema(
+      { $id: "https://example.test/report" },
+      "#/definitions/op",
+      {
+        op: { const: "format" },
+        alias: { $id: "%2E/report#/definitions/op", const: "check" },
+      },
+    ),
+    false,
+  );
+});
+
+test("schema reference traversal keeps anonymous relative declaration spellings distinct", () => {
+  assertHistoricalAdmission(
+    operationCallerSchema({}, "op", {
+      encoded: { $id: "%6fp", const: "format" },
+      literal: { $id: "op", const: "check" },
+    }),
+    true,
+  );
+});
+
+test("schema reference traversal refuses a URI containing an encoded scheme character", () => {
+  const comparison = historicalComparison();
+  const callerSchema = operationCallerSchema(
+    { $id: "https://example.test/report" },
+    "%75rn:example:op",
+    { record: { $id: "urn:example:op", const: "check" } },
+  );
+  assert.throws(() => oracleFor(callerSchema));
+  assert.throws(() =>
+    compareCheckReports({ ...comparison, incumbentSchema: callerSchema }),
+  );
+});
+
+test("schema reference traversal combines distinct narrow declarations for required keys", () => {
+  const keys = Array.from({ length: 16 }, (_, index) => `tool${index}`);
+  const callerSchema = {
+    type: "object",
+    properties: {
+      tools: { type: "object", required: keys, allOf: keys.map(referenceTo) },
+    },
+    definitions: Object.fromEntries(
+      keys.map((key) => [
+        key,
+        {
+          type: "object",
+          properties: { [key]: { type: "string" } },
+        },
+      ]),
+    ),
+  };
+  const comparison = historicalComparison();
+  const tools = Object.fromEntries(keys.map((key) => [key, "1.0.0"]));
+  const valid = { ...comparison.incumbent, tools };
+  const missing = { ...valid, tools: { ...tools } };
+  delete missing.tools[keys.at(-1)];
+  const oracle = oracleFor(callerSchema);
+  assert.equal(oracle(valid), true);
+  assert.equal(oracle(missing), false);
+  const request = { ...comparison, incumbentSchema: callerSchema };
+  assert.equal(
+    compareCheckReports({ ...request, incumbent: valid }).incumbent
+      .reportSchemaVersion,
+    2,
+  );
+  assert.throws(() => compareCheckReports({ ...request, incumbent: missing }), {
+    code: "INVALID_REPORT",
+    message: "Report does not match its supplied schema.",
+  });
+});
