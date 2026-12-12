@@ -284,3 +284,52 @@ test("comment spans can cross a heading delimiter before lexical extraction", as
     [16],
   );
 });
+
+test("masked markup never hides a following authored image or heading", async () => {
+  for (const before of [
+    "<x a=\"<!--\">text</x><x b='-->'></x>",
+    "<x a='<!--'>text</x><x b=\"-->\"></x>",
+    "<div title=\"<!--\"><b title='-->'></b>",
+    "<!-- regular -->",
+    "<x title='unterminated>",
+  ]) {
+    const prefix = "<div>" + before;
+    const items = await compare(prefix + '<img src="diagram.png"></div>\n');
+    assert.ok(
+      items.some(
+        (d) =>
+          d.rule === "markdown/require-alt-text" &&
+          d.column === prefix.length + 1,
+      ),
+    );
+    await compare(prefix + "<h2>Section</h2></div>\n\n[Go](#section)\n");
+  }
+});
+
+test("each lexical rule sees the complete masked source independently", async () => {
+  for (const markup of [
+    '<div data-open="<!--" data-close=\'-->\'><img src="photo.png"></div>',
+    '<h1 data-open="<!--" data-close=\'-->\' id="there">Title</h1>',
+    '<div title="<!--"><!-- note --><img src="photo.png"></div>',
+    "<h1>Title</h1><h2><i>Section</i></h2>",
+    "<div title='<img src=photo.png>' id=there></div>",
+    '<div><img data-no-alt=" alt" src=a><img alt="" src=b></div>',
+    '<h1 title=">">Title</h1>',
+    "<h1 id=wrong id=there>Heading</h1>",
+  ]) {
+    await compare(
+      "# Page\n\n" + markup + "\n\n[Go](#title) [Also](#there) [No](#wrong)\n",
+    );
+  }
+});
+
+test("a full-size comment preserves the following diagnostic offset", () => {
+  const suffix = '--><img src="a.png"></div>';
+  const text = "<div><!--" + "x".repeat(2_097_152 - suffix.length - 9) + suffix;
+  const items = lintDocument(text, parse(text), config);
+  const at = text.indexOf("<img");
+  assert.equal(
+    items.find((d) => d.rule === "markdown/require-alt-text").column,
+    at + 1,
+  );
+});

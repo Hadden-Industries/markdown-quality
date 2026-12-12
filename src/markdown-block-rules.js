@@ -12,138 +12,168 @@ function options(name) {
   return Array.isArray(setting) ? setting[1] : undefined;
 }
 
-/** Recognize authored tag and comment spans without repairing fragment markup. */
-function htmlTokens(text, lexical = false) {
-  // The configurable no-html rule also reports tag-like source spellings.
-  // Never let one of those spellings consume a real element's attributes.
-  const open = lexical
-    ? /<!--|<(\/?)([a-z0-9]+(?:-[a-z0-9]+)*)/giu
-    : /<!--|<(\/?)([a-zA-Z][a-zA-Z0-9-]*)/gu;
-  const delimiter = /[>"']/gu;
-  const lastClose = text.lastIndexOf(">");
-  const tokens = [];
-  let canCloseComment = true;
-  for (let match; (match = open.exec(text));) {
-    const start = match.index;
-    const headEnd = open.lastIndex;
-    if (match[0] === "<!--") {
-      if (!canCloseComment) continue;
-      const close = text.indexOf("-->", headEnd);
-      if (close === -1) {
-        canCloseComment = false;
-        continue;
-      }
-      open.lastIndex = close + 3;
-      tokens.push({
-        start,
-        end: open.lastIndex,
-        comment: text.slice(headEnd, close),
-      });
-      continue;
-    }
-    const next = text[headEnd];
-    if (
-      headEnd > lastClose ||
-      !(/[\s>]/u.test(next) || text.startsWith("/>", headEnd))
-    )
-      continue;
-    delimiter.lastIndex = headEnd;
-    let tail;
-    for (let marker; (marker = delimiter.exec(text));) {
-      if (marker[0] === ">") {
-        tail = marker.index;
-        break;
-      }
-      const quoteEnd = text.indexOf(marker[0], delimiter.lastIndex);
-      if (quoteEnd === -1 || quoteEnd > lastClose) {
-        open.lastIndex = marker.index + 1;
-        break;
-      }
-      delimiter.lastIndex = quoteEnd + 1;
-    }
-    if (tail === undefined) continue;
-    open.lastIndex = tail + 1;
-    tokens.push({
-      start,
-      end: open.lastIndex,
-      name: match[2].toLowerCase(),
-      closing: match[1] === "/",
-      // The attribute lexer consumes an adjacent slash only in an unquoted value.
-      attributes: text.slice(headEnd, tail),
-    });
-  }
-  return tokens;
-}
-
-function attributes(raw) {
-  const result = [];
-  for (const match of raw.matchAll(
-    /([^\s=/>"']+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/gu,
-  )) {
-    const [, name, doubleQuoted, singleQuoted, unquoted] = match;
-    result.push({
-      name: name.toLowerCase(),
-      boundary: raw[match.index - 1],
-      value: doubleQuoted ?? singleQuoted ?? unquoted ?? "",
-      quoted: doubleQuoted !== undefined || singleQuoted !== undefined,
-    });
-  }
-  return result;
-}
-
-/** Locate pairs in lexical order, skipping nested opens inside a matched pair. */
-function* htmlHeadings(tokens, h1Only = false) {
-  const nextClosing = Array(7);
-  const pairs = new Map();
-  for (let index = tokens.length - 1; index >= 0; index--) {
-    const token = tokens[index];
-    const depth = /^h([1-6])/u.exec(token.name)?.[1];
-    if (depth === undefined || (h1Only && depth !== "1")) continue;
-    if (token.closing) {
-      if (token.name.length === 2 && token.attributes.trim() === "")
-        nextClosing[depth] = index;
-    } else if (nextClosing[depth] !== undefined)
-      pairs.set(index, nextClosing[depth]);
-  }
-  let end = -1;
-  for (let start = 0; start < tokens.length; start++) {
-    if (start > end && pairs.has(start)) {
-      end = pairs.get(start);
-      yield [start, end];
-    }
-  }
-}
-
-/** The selectable rules see comments as whitespace before any tag boundaries
- * are identified. Keep every authored UTF-16 column, including astral pairs. */
-function maskComments(source) {
+/** The Markdown rules observe source spellings. A separate fragment
+ * reader owns the recovered document, link graph and accessibility facts.
+ * Every rule starts with the same width-preserving comment mask.
+ */
+function maskComments(source, onComment) {
   if (!source.includes("<!--")) return source;
-  const masked = [];
+  let masked;
   let from = 0;
-  while (from < source.length) {
+  for (;;) {
     const open = source.indexOf("<!--", from);
     if (open < 0) break;
     const close = source.indexOf("-->", open + 4);
     if (close < 0) break;
-    masked.push(
-      source.slice(from, open),
-      source.slice(open, close + 3).replace(/[^\r\n]/g, " "),
-    );
+    onComment?.(open, source.slice(open + 4, close));
+    // Allocate once. A replacement per code unit would create a rope of
+    // tiny strings and can exhaust a worker on a single large comment.
+    masked ??= Buffer.from(source, "utf16le");
+    for (let i = open; i < close + 3; i++) {
+      if (source[i] === "\r" || source[i] === "\n") continue;
+      masked[i * 2] = 32;
+      masked[i * 2 + 1] = 0;
+    }
     from = close + 3;
   }
-  masked.push(source.slice(from));
-  return masked.join("");
+  return masked ? masked.toString("utf16le") : source;
 }
 
-function htmlHeadingText(body) {
-  let offset = 0;
-  const parts = [];
-  for (const token of htmlTokens(body, true)) {
-    parts.push(body.slice(offset, token.start));
-    offset = token.end;
+// Index the first unquoted closing bracket from each suffix. A missing
+// quote invalidates only a candidate starting before it. A later image
+// still has its own complete start tag. Zero means no completion.
+function tagEnds(text) {
+  const ends = new Uint32Array(text.length + 1);
+  let single = 0,
+    double = 0;
+  for (let i = text.length - 1; i >= 0; i--) {
+    const ch = text[i];
+    if (ch === "'") {
+      ends[i] = single;
+      single = ends[i + 1];
+    } else if (ch === '"') {
+      ends[i] = double;
+      double = ends[i + 1];
+    } else ends[i] = ch === ">" ? i + 1 : ends[i + 1];
   }
-  parts.push(body.slice(offset));
+  return ends;
+}
+
+function* tags(text, kind) {
+  const opener =
+    kind === "image"
+      ? /<img/giu
+      : kind === "heading"
+        ? /<\/?[a-z0-9]+(?:-[a-z0-9]+)*/giu
+        : /<[a-z0-9]+(?:-[a-z0-9]+)*/giu;
+  let ends;
+  for (let match; (match = opener.exec(text));) {
+    const start = match.index,
+      from = opener.lastIndex;
+    const first = text[from];
+    let end;
+    if (first === ">") end = from + 1;
+    else if (first === "/") {
+      let next = from + 1;
+      if (kind === "heading")
+        while (next < text.length && /\s/u.test(text[next])) next++;
+      if (text[next] === ">") end = next + 1;
+    } else if (first && /\s/u.test(first)) {
+      ends ??= tagEnds(text);
+      end = ends[from];
+    }
+    if (!end) continue;
+    opener.lastIndex = end;
+    yield { start, end, from };
+  }
+}
+
+function headingText(body) {
+  let start = 0;
+  const parts = [];
+  for (const tag of tags(body, "heading")) {
+    parts.push(body.slice(start, tag.start));
+    start = tag.end;
+  }
+  parts.push(body.slice(start));
   return parts.join("");
+}
+
+/** Match a heading's first subsequent explicit close at that depth.
+ * H1 counts and slug collection are independent for nested markup. */
+function* headingSpans(text, onlyH1) {
+  // A separate monotone cursor per heading level bounds the scan even
+  // for documents composed entirely of unmatched tags.
+  const closes = Array(7);
+  const endTags = /<\/h([1-6])\s*>/giu;
+  let next = 0,
+    bracket = -1;
+  for (const start of text.matchAll(/<h([1-6])/giu)) {
+    const depth = Number(start[1]);
+    if (start.index < next || (onlyH1 && depth !== 1)) continue;
+    if (bracket < start.index) bracket = text.indexOf(">", start.index + 3);
+    if (bracket < 0) break;
+    let close = closes[depth];
+    if (close === null) continue;
+    if (!close || close.index <= bracket) {
+      endTags.lastIndex = bracket + 1;
+      do {
+        close = endTags.exec(text);
+      } while (close && Number(close[1]) !== depth);
+      closes[depth] = close;
+    }
+    if (!close) continue;
+    yield { start: start.index, from: bracket + 1, to: close.index };
+    next = close.index + close[0].length;
+  }
+}
+
+function collectExplicitIds(text, ids) {
+  let from = 0;
+  for (;;) {
+    const open = text.indexOf("<", from);
+    if (open < 0) break;
+    const close = text.indexOf(">", open + 1);
+    const tag = text.slice(open + 1, close < 0 ? text.length : close);
+    let id;
+    for (const match of tag.matchAll(/\s(?:name|id)\s*=\s*['"]?([^"'\s>]+)/giu))
+      if (match.index > 0) id = match[1];
+    if (id) ids.add(id.toLowerCase());
+    if (close < 0) break;
+    from = close + 1;
+  }
+}
+
+function hasAlternative(attrs) {
+  // A final unquoted slash delimits the image tag only for this rule.
+  for (const match of attrs.matchAll(/aria-hidden\s*=\s*/giu)) {
+    if (!match.index || !/[\s"']/u.test(attrs[match.index - 1])) continue;
+    const start = match.index + match[0].length;
+    if (/^(?:"true"|'true'|true(?:\s|$))/iu.test(attrs.slice(start, start + 6)))
+      return true;
+  }
+  for (let i = 0; i < attrs.length;) {
+    const ch = attrs[i];
+    if (ch === "'" || ch === '"') {
+      const end = attrs.indexOf(ch, i + 1);
+      if (end < 0) return false;
+      i = end + 1;
+      continue;
+    }
+    if (!/\s/u.test(ch)) {
+      i++;
+      continue;
+    }
+    const previous = attrs[i - 1];
+    while (i < attrs.length && /\s/u.test(attrs[i])) i++;
+    if (previous === "=" || attrs.slice(i, i + 3).toLowerCase() !== "alt")
+      continue;
+    i += 3;
+    if (i < attrs.length && !/[\s=]/u.test(attrs[i])) continue;
+    const quoted = /^\s*=\s*["']([^"']*)["']/u.exec(attrs.slice(i));
+    return !quoted?.[1] || !!quoted[1].trim();
+  }
+  return false;
 }
 
 /** Inspect one heading's parsed children in source order. */
@@ -169,16 +199,7 @@ function emptyDefinition(node) {
   if (node.type === "definition") return !node.url || node.url === "#";
   return node.children.every((child) => {
     if (child.type !== "html") return false;
-    let offset = 0;
-    for (const token of htmlTokens(child.value)) {
-      if (
-        token.comment === undefined ||
-        child.value.slice(offset, token.start).trim()
-      )
-        return false;
-      offset = token.end;
-    }
-    return !child.value.slice(offset).trim();
+    return !maskComments(child.value).trim();
   });
 }
 
@@ -241,64 +262,33 @@ export function createBlockRules({ text, config, emit }) {
 
   function visitHtml(node) {
     const start = node.position.start.offset;
-    const masked = maskComments(node.value);
-    if (masked !== node.value)
-      for (const item of htmlTokens(node.value)) {
-        if (item.comment !== undefined && directive.test(item.comment))
-          emit("parse", start + item.start);
-      }
-    const cooked = htmlTokens(masked);
-    for (const item of cooked) {
-      if (missingFragments && item.name && !item.closing) {
-        // The selectable Markdown rule recognizes legacy id/name spellings
-        // case-insensitively. The package's local-link rule keeps its own policy.
-        const attrs = attributes(item.attributes);
-        for (let index = attrs.length - 1; index >= 0; index--) {
-          const { name, value } = attrs[index];
-          if (name !== "id" && name !== "name") continue;
-          const id = value.match(/^[^\s"'>]+/u)?.[0];
-          if (!id) continue;
-          fragmentIds.add(id.toLowerCase());
-          break;
-        }
-      }
-    }
+    const masked = maskComments(node.value, (offset, body) => {
+      if (directive.test(body)) emit("parse", start + offset);
+    });
     if (multipleH1)
-      for (const [first] of htmlHeadings(cooked, true))
-        recordH1(start + cooked[first].start);
-    if (missingFragments)
-      for (const [first, last] of htmlHeadings(cooked))
+      for (const match of headingSpans(masked, true))
+        recordH1(start + match.start);
+    if (missingFragments) {
+      collectExplicitIds(masked, fragmentIds);
+      for (const match of headingSpans(masked, false))
         fragmentIds.add(
           allocateHeadingAnchor(
-            htmlHeadingText(
-              masked.slice(cooked[first].end, cooked[last].start),
-            ),
+            headingText(masked.slice(match.from, match.to)),
           ),
         );
-
-    if (!noHtml && !altText) return;
-    const raw = maskComments(text.slice(start, node.position.end.offset));
-    if (noHtml)
-      for (const token of htmlTokens(raw, true))
-        if (token.name && !token.closing) emit("no-html", start + token.start);
-    if (!altText) return;
-    for (const token of raw === masked ? cooked : htmlTokens(raw)) {
-      if (token.closing || token.name !== "img") continue;
-      // The image rule treats the final slash as self-closing syntax.
-      const attrs = attributes(token.attributes.replace(/\/$/u, ""));
-      if (
-        attrs.some(
-          ({ name, value, boundary }) =>
-            name === "aria-hidden" &&
-            /[\s'"]/u.test(boundary ?? "") &&
-            value.toLowerCase() === "true",
-        )
-      )
-        continue;
-      const alt = attrs.find(({ name }) => name === "alt");
-      if (!alt || (alt.quoted && alt.value && !alt.value.trim()))
-        emit("require-alt-text", start + token.start);
     }
+    if (!noHtml && !altText) return;
+    const source = text.slice(start, node.position.end.offset);
+    const raw = source === node.value ? masked : maskComments(source);
+    if (noHtml)
+      for (const tag of tags(raw, "element"))
+        emit("no-html", start + tag.start);
+    if (altText)
+      for (const tag of tags(raw, "image")) {
+        const end = raw[tag.end - 2] === "/" ? tag.end - 2 : tag.end - 1;
+        if (!hasAlternative(raw.slice(tag.from, end)))
+          emit("require-alt-text", start + tag.start);
+      }
   }
 
   return {
