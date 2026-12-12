@@ -162,6 +162,22 @@ const normalizeId = (uri) => uri.replace(/#\/?$/u, "");
 const absoluteUri = /^[a-z][a-z0-9+.-]*:/iu;
 const anonymousBase = "https://local-schema.invalid/";
 
+/** Normalize aliases before indexing them. Encoded path dots stay encoded so
+ * resolving URI segments cannot turn them into authored dot segments. */
+function normalizeUriEscapes(value, path) {
+  const suffix = value.search(/[?#]/u);
+  return value.replace(/%([0-9a-f]{2})|%/giu, (match, hex, offset) => {
+    if (!hex) schemaError(path, "URI contains malformed percent-encoding.");
+    const character = String.fromCharCode(Number.parseInt(hex, 16));
+    if (
+      /[A-Za-z0-9_~-]/u.test(character) ||
+      (character === "." && suffix !== -1 && offset > suffix)
+    )
+      return character;
+    return "%" + hex.toUpperCase();
+  });
+}
+
 /** JSON Schema names resources with URIs, including rootless URN paths.
  * Resolve those paths without assigning them a hierarchical origin. */
 function resolveOpaqueId(reference, base) {
@@ -194,6 +210,7 @@ function resolveOpaqueId(reference, base) {
 
 /** Resolve identifiers as names only. Neither external schemas nor files load. */
 function resolveId(reference, base, path) {
+  reference = normalizeUriEscapes(reference, path);
   if (!reference || reference.startsWith("#"))
     return normalizeId(stripFragment(base) + reference);
   try {
@@ -387,15 +404,60 @@ function checkKeywords(schema, entry, inherited, path) {
   return context;
 }
 
+const referenceKeywords = new Set([
+  "$ref",
+  "$dynamicRef",
+  "$dynamicAnchor",
+  "$recursiveRef",
+  "$recursiveAnchor",
+]);
+
+/** The incumbent inlines only targets without reference keywords anywhere
+ * in their value tree. Memoize the raw graph traversal, including shared data
+ * behind metadata keywords, before compiling strict declaration scopes. */
+function hasReferences(root, inspected) {
+  const active = new Set();
+  const pending = [{ value: root }];
+  while (pending.length) {
+    const { value, children } = pending.pop();
+    if (children) {
+      inspected.set(
+        value,
+        children.some((child) => active.has(child) || inspected.get(child)),
+      );
+      active.delete(value);
+    } else if (!inspected.has(value)) {
+      const entries = Object.entries(value);
+      if (entries.some(([key]) => referenceKeywords.has(key))) {
+        inspected.set(value, true);
+        continue;
+      }
+      const nested = entries
+        .map(([, child]) => child)
+        .filter((child) => child !== null && typeof child === "object");
+      active.add(value);
+      pending.push({ value, children: nested });
+      for (const child of nested)
+        if (!active.has(child) && !inspected.has(child))
+          pending.push({ value: child });
+    }
+  }
+  return inspected.get(root);
+}
+
 /** Preserve strict type context on the same instance and reset it when an
  * applicator moves to a member. References compile independently of that type. */
 function checkReachable(root, entries, contexts, resolveReference) {
-  const referenceScopes = new Map([[root, { active: true }]]);
+  const independentReferences = new Set([root]);
+  const inlineScopes = new Map();
+  const inspected = new WeakMap();
   const checkedMembers = new Map();
   const work = [{ schema: root, types: [], scope: { defined: new Set() } }];
 
   function requireDeclaration(scope, key, path) {
     if (scope.defined.has(key)) return;
+    for (const declarations of scope.inlined ?? [])
+      if (declarations.has(key)) return;
     if (scope.required) scope.required.set(key, path);
     else
       schemaError(
@@ -405,9 +467,10 @@ function checkReachable(root, entries, contexts, resolveReference) {
   }
 
   function applyReference(scope, details) {
+    if (scope.inlined?.has(details.defined)) return;
     for (const [key, path] of details.required)
       requireDeclaration(scope, key, path);
-    for (const key of details.defined) scope.defined.add(key);
+    (scope.inlined ??= new Set()).add(details.defined);
   }
 
   while (work.length) {
@@ -477,25 +540,33 @@ function checkReachable(root, entries, contexts, resolveReference) {
       entry.target = resolveReference(schema);
     if (record(entry.target)) {
       const target = entry.target;
-      const details = referenceScopes.get(target);
-      // Reuse a reference's same-instance declarations and prerequisites in
-      // each caller. An active reference is a recursive call, which contributes
-      // no inline declarations to the current scope.
+      if (hasReferences(target, inspected)) {
+        // Recursive or separately compiled targets do not declare properties
+        // in an invoking schema's scope.
+        if (!independentReferences.has(target)) {
+          independentReferences.add(target);
+          work.push({
+            schema: target,
+            types: [],
+            scope: { defined: new Set() },
+          });
+        }
+        continue;
+      }
+      const details = inlineScopes.get(target);
       if (!details) {
         const summary = {
           defined: new Set(),
           required: new Map(),
-          active: true,
         };
-        referenceScopes.set(target, summary);
+        inlineScopes.set(target, summary);
         work.push({
           action() {
-            summary.active = false;
             applyReference(scope, summary);
           },
         });
         work.push({ schema: target, types: [], scope: summary });
-      } else if (!details.active) {
+      } else {
         applyReference(scope, details);
       }
     }
@@ -511,6 +582,7 @@ export function prepareSchema(root) {
   const declaredIds = new Set();
   const ancestors = new Set();
   const scopeDependent = new Set();
+  const identifierUnder = new Map();
   const stack = [];
 
   function declare(schema, path, inheritedBase) {
@@ -521,6 +593,15 @@ export function prepareSchema(root) {
       const location = task.path;
       if (task.leave) {
         ancestors.delete(node);
+        const owner =
+          node.$id === undefined
+            ? task.children.find(([child]) => identifierUnder.has(child))?.[0]
+            : node;
+        if (owner)
+          identifierUnder.set(
+            node,
+            owner === node ? node.$id : identifierUnder.get(owner),
+          );
         // A shared entry needs one base if its subtree resolves any relative
         // identifier or reference. Other fragments are independent of scope.
         if (
@@ -563,6 +644,12 @@ export function prepareSchema(root) {
           schemaError(
             location,
             "relative identifiers or references in a shared schema require one identifier scope.",
+          );
+        const identifier = identifierUnder.get(node);
+        if (identifier !== undefined)
+          schemaError(
+            location,
+            "ambiguous schema identifier " + JSON.stringify(identifier) + ".",
           );
         continue;
       }
@@ -608,12 +695,14 @@ export function prepareSchema(root) {
     const reference = resolveId(node.$ref, context.base, path);
     const document = stripFragment(reference);
     const fragment = reference.slice(document.length + 1);
-    // Structural pointers take precedence over identifier aliases even if a
-    // nested declaration used their exact spelling as its own identifier.
-    const pointer = fragment.startsWith("/")
-      ? readPointer(identifiers.get(document), fragment, path)
-      : undefined;
-    const target = pointer === undefined ? identifiers.get(reference) : pointer;
+    // Named resource aliases join the URI index. Anonymous local aliases are
+    // consulted only after structural lookup in the caller's document.
+    const alias = identifiers.get(reference);
+    let target = alias;
+    if (fragment.startsWith("/") && (!document || alias === undefined)) {
+      const pointer = readPointer(identifiers.get(document), fragment, path);
+      if (pointer !== undefined) target = pointer;
+    }
     if (!schemaValue(target))
       schemaError(
         path,

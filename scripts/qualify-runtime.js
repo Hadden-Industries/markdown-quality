@@ -6,11 +6,11 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 
-// Keep the comparison tool in the producer's dependency graph. Resolving
-// it relative to the installed CLI could select an unrelated consumer copy.
-const schemaComparator = createRequire(import.meta.url).resolve("ajv");
 /** Exercise exact output, preservation and failure contracts with the selected Node. */
 export function qualifyRuntime(cli, consumer, environment, engine) {
+  // Only runtime qualification needs the comparison tool. Resolve it beside
+  // this producer even when the candidate also installs another version.
+  const schemaComparator = createRequire(import.meta.url).resolve("ajv");
   const root = mkdtempSync(join(consumer, "runtime-corpus-"));
   const formatted = [];
   const failures = [];

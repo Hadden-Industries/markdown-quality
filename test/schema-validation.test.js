@@ -582,3 +582,181 @@ test("schema repair admits shared schema fragments across identifier scopes", as
   await assertParity(JSON.parse(JSON.stringify(callerSchema)), cases);
   await assertParity(callerSchema, cases);
 });
+
+for (const [label, resource, pointer, alias, accepted] of [
+  ["anonymous", {}, "check", "format", true],
+  [
+    "named alias accepts",
+    { $id: "https://example.test/report" },
+    "format",
+    "check",
+    true,
+  ],
+  [
+    "named alias refuses",
+    { $id: "https://example.test/report" },
+    "check",
+    "format",
+    false,
+  ],
+]) {
+  test(`schema resource repair preserves ${label} pointer behavior`, async () => {
+    const { incumbent } = historicalComparison();
+    await assertParity(
+      {
+        ...resource,
+        type: "object",
+        properties: { operation: { $ref: "#/definitions/op" } },
+        definitions: {
+          op: { const: pointer },
+          alias: { $id: "#/definitions/op", const: alias },
+        },
+      },
+      [["historical check", incumbent, accepted]],
+    );
+  });
+}
+
+const urnResource = (reference, definitions) => ({
+  $id: "urn:example:reports/root",
+  type: "object",
+  properties: { operation: { $ref: reference } },
+  definitions,
+});
+
+test("schema resource repair normalizes encoded unreserved characters in URN references", async () => {
+  await assertParity(
+    urnResource("%6fp", { operation: { $id: "op", const: "check" } }),
+    [
+      ["encoded spelling resolves", { operation: "check" }, true],
+      ["referenced assertion still applies", { operation: "format" }, false],
+    ],
+  );
+});
+
+for (const [label, schema] of [
+  [
+    "malformed escape",
+    urnResource("op%", { operation: { $id: "op%", const: "check" } }),
+  ],
+  [
+    "conflicting normalized identifiers",
+    urnResource("%6fp", {
+      operation: { $id: "op", const: "format" },
+      alias: { $id: "%6fp", const: "check" },
+    }),
+  ],
+]) {
+  test(`schema resource repair refuses URNs with ${label}`, async () => {
+    const { compileSchema } = await import("../src/schema-validation.js");
+    assert.throws(() => oracleFor(schema));
+    assert.throws(() => compileSchema(schema));
+  });
+}
+
+test("schema resource repair refuses duplicate absolute identifiers inside shared fragments", async () => {
+  const member = {
+    type: "object",
+    properties: { name: { $id: "https://example.test/value", type: "string" } },
+  };
+  const definition = {
+    type: "object",
+    properties: {
+      package: { $id: "package", allOf: [member] },
+      tools: { $id: "tools", allOf: [member] },
+    },
+  };
+  const { compileSchema } = await import("../src/schema-validation.js");
+  for (const document of [JSON.parse(JSON.stringify(definition)), definition]) {
+    assert.throws(() => oracleFor(document));
+    assert.throws(() => compileSchema(document));
+  }
+});
+
+const referenceTo = (key) => ({ $ref: `#/definitions/${key}` });
+const requireReferencedName = (key) => ({
+  type: "object",
+  required: ["name"],
+  allOf: [referenceTo(key)],
+});
+
+for (const fields of [
+  ["package", "tools"],
+  ["tools", "package"],
+]) {
+  test(`schema resource repair keeps recursive strictRequired checks independent in ${fields.join(" then ")} order`, async () => {
+    const definitions = {
+      record: {
+        type: "object",
+        properties: { name: { type: "string" }, child: referenceTo("alias") },
+      },
+      alias: { type: "object", allOf: [referenceTo("record")] },
+    };
+    const keys = { package: "record", tools: "alias" };
+    const document = {
+      type: "object",
+      properties: Object.fromEntries(
+        fields.map((field) => [field, requireReferencedName(keys[field])]),
+      ),
+      definitions,
+    };
+    const { compileSchema } = await import("../src/schema-validation.js");
+    assert.throws(() => oracleFor(document));
+    assert.throws(() => compileSchema(document));
+  });
+}
+
+test("schema resource repair keeps declarations from nested references in their own scope", async () => {
+  const document = {
+    type: "object",
+    properties: { input: requireReferencedName("named") },
+    definitions: {
+      named: { type: "object", properties: { name: referenceTo("string") } },
+      string: { type: "string" },
+    },
+  };
+  const { compileSchema } = await import("../src/schema-validation.js");
+  assert.throws(() => oracleFor(document));
+  assert.throws(() => compileSchema(document));
+  document.definitions.named.properties.name = { type: "string" };
+  await assertParity(document, [
+    [
+      "simple reference supplies the declaration",
+      { input: { name: "guide" } },
+      true,
+    ],
+    ["declared required name is still enforced", { input: {} }, false],
+  ]);
+});
+
+test("schema resource repair validates many references to the same declaration set", async () => {
+  const indexes = Array.from({ length: 64 }, (_, index) => index);
+  await assertParity(
+    {
+      type: "object",
+      properties: Object.fromEntries(
+        indexes.map((index) => [`member${index}`, referenceTo("named")]),
+      ),
+      definitions: {
+        named: {
+          type: "object",
+          properties: Object.fromEntries(
+            indexes.map((index) => [`field${index}`, { type: "string" }]),
+          ),
+        },
+      },
+    },
+    [
+      [
+        "first and last references accept valid data",
+        { member0: { field0: "first" }, member63: { field63: "last" } },
+        true,
+      ],
+      [
+        "last reference rejects invalid data",
+        { member63: { field63: 63 } },
+        false,
+      ],
+    ],
+  );
+});
