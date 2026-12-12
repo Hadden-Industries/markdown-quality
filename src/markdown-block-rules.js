@@ -114,12 +114,10 @@ function* htmlHeadings(tokens, h1Only = false) {
   }
 }
 
-function htmlHeadingText(value, tokens, start, end) {
-  // Heading slugs use the same lexical spelling as no-html, independently
-  // of the structural elements examined for id and name attributes.
-  // Mask whole comments before looking for tags. Their closing angle
-  // bracket cannot then terminate an earlier tag-like run of prose.
-  const source = value.slice(tokens[start].end, tokens[end].start);
+/** The selectable rules see comments as whitespace before any tag boundaries
+ * are identified. Keep every authored UTF-16 column, including astral pairs. */
+function maskComments(source) {
+  if (!source.includes("<!--")) return source;
   const masked = [];
   let from = 0;
   while (from < source.length) {
@@ -134,7 +132,10 @@ function htmlHeadingText(value, tokens, start, end) {
     from = close + 3;
   }
   masked.push(source.slice(from));
-  const body = masked.join("");
+  return masked.join("");
+}
+
+function htmlHeadingText(body) {
   let offset = 0;
   const parts = [];
   for (const token of htmlTokens(body, true)) {
@@ -240,11 +241,15 @@ export function createBlockRules({ text, config, emit }) {
 
   function visitHtml(node) {
     const start = node.position.start.offset;
-    const cooked = htmlTokens(node.value);
+    const masked = maskComments(node.value);
+    if (masked !== node.value)
+      for (const item of htmlTokens(node.value)) {
+        if (item.comment !== undefined && directive.test(item.comment))
+          emit("parse", start + item.start);
+      }
+    const cooked = htmlTokens(masked);
     for (const item of cooked) {
-      if (item.comment !== undefined && directive.test(item.comment))
-        emit("parse", start + item.start);
-      else if (missingFragments && item.name && !item.closing) {
+      if (missingFragments && item.name && !item.closing) {
         // The selectable Markdown rule recognizes legacy id/name spellings
         // case-insensitively. The package's local-link rule keeps its own policy.
         const attrs = attributes(item.attributes);
@@ -265,17 +270,19 @@ export function createBlockRules({ text, config, emit }) {
       for (const [first, last] of htmlHeadings(cooked))
         fragmentIds.add(
           allocateHeadingAnchor(
-            htmlHeadingText(node.value, cooked, first, last),
+            htmlHeadingText(
+              masked.slice(cooked[first].end, cooked[last].start),
+            ),
           ),
         );
 
     if (!noHtml && !altText) return;
-    const raw = text.slice(start, node.position.end.offset);
+    const raw = maskComments(text.slice(start, node.position.end.offset));
     if (noHtml)
       for (const token of htmlTokens(raw, true))
         if (token.name && !token.closing) emit("no-html", start + token.start);
     if (!altText) return;
-    for (const token of raw === node.value ? cooked : htmlTokens(raw)) {
+    for (const token of raw === masked ? cooked : htmlTokens(raw)) {
       if (token.closing || token.name !== "img") continue;
       // The image rule treats the final slash as self-closing syntax.
       const attrs = attributes(token.attributes.replace(/\/$/u, ""));
