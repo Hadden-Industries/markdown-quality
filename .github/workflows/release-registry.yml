@@ -116,6 +116,8 @@ jobs:
       - run: node scripts/publication-npm.js isolate
       - id: provenance-tool
         run: node scripts/publication-npm.js acquire
+      - name: Install locked producer tools for schema comparison
+        run: npm ci --include=dev --ignore-scripts --no-audit --no-fund
       - run: node scripts/qualification-process.js consumer-npm "${{ runner.temp }}/consumer-npm"
         env:
           CONSUMER_NPM: ${{ needs.admit.outputs.consumer-npm }}

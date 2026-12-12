@@ -15,6 +15,42 @@ const text = (path) =>
   readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const workflow = (name) => parse(text(`.github/workflows/${name}.yml`));
 
+test("clean registry runners install the locked schema comparator before qualification", () => {
+  for (const [name, provision, entry] of [
+    [
+      "registry",
+      "node scripts/qualification-process.js producer-npm",
+      "node scripts/qualify-public-registry.mjs",
+    ],
+    [
+      "release-registry",
+      "node scripts/publication-npm.js acquire",
+      "node scripts/verify-public-tuple.js",
+    ],
+  ]) {
+    const { steps } = workflow(name).jobs.registry;
+    const npm = steps.findIndex((step) => step.run === provision);
+    const install = steps.findIndex(
+      (step) =>
+        step.run ===
+        "npm ci --include=dev --ignore-scripts --no-audit --no-fund",
+    );
+    const qualifier = steps.findIndex((step) => step.run?.startsWith(entry));
+    assert.ok(npm >= 0 && npm < install && install < qualifier, name);
+    for (const index of [npm, install]) {
+      assert.equal(steps[index].if, undefined);
+      assert.equal(steps[index]["continue-on-error"], undefined);
+    }
+    // Install developer dependencies under the reference runtime before
+    // switching to a consumer Node version that can be below the tooling floor.
+    const runtime = steps.findIndex(
+      (step) => step.with?.["node-version"] === "${{ matrix.node }}",
+    );
+    if (name === "release-registry")
+      assert.ok(install < runtime && runtime < qualifier);
+  }
+});
+
 test("release transfers bind the producing job outputs across partial reruns", () => {
   const registry = workflow("release-registry").jobs;
   const inputs = registry.admit.steps.find((step) => step.id === "inputs");
