@@ -136,9 +136,6 @@ Raise one analyzer ceiling and disable another:
 ```
 
 Unknown keys, versions and rules fail.
-Use relative slash-separated glob patterns.
-Absolute paths, backslashes, `..` segments and NUL characters are invalid.
-The matcher supports bracket negation such as `[!abc]` and treats some complex repeated extglobs as literal text.
 Ignore files, EditorConfig, JavaScript configuration and inline disable comments have no Markdown policy authority.
 
 ## Rule defaults
@@ -188,8 +185,10 @@ Full selection discovers files that match `include`, including hidden authored d
 A broad pattern such as `docs/**` or `**/*` discovers only lowercase `.md` files, so images and other data are never swept in.
 A pattern that names another extension or file opts it in: `"include": ["**/*.md", "**/*.markdown"]`, `**/*.{md,markdown}`, `**/*.MD` or a literal `LICENSE`.
 
-A pattern opts a file in when it would not also match that path with a different extension; matching is case-sensitive.
-Literal arguments after `--` and `--files-json` select exactly those paths; `--files-json '[]'` selects nothing and succeeds.
+A pattern opts a file in when it would not also match that path with a different extension.
+CLI arguments after `--`, entries in `--files-json` or the SDK's `files`, and logical document paths are literal filenames.
+For example, pass `-- 'docs/[draft].md'` to select the file whose name contains brackets.
+An empty list such as `--files-json '[]'` still requires a valid policy.
 
 An explicitly named file or logical document path is checked as GitHub Flavored Markdown whatever its extension and whether or not `include` matches it; only an exclusion omits it.
 MDX is a different dialect: a named `.mdx` file or an include pattern that names MDX fails with `UNSUPPORTED_DIALECT`, and broad patterns never select it.
@@ -210,6 +209,44 @@ Use an independently controlled, stable workspace when other principals can chan
 `selection.omissions` records each omitted discovered path with reason `excluded`, `not-included` or `operational-boundary`, plus the matching pattern and matched path or ancestor.
 With `--reconcile-inventory git`, `selection.reconciliationDecisions` explains every tracked Markdown path, as discovery defines it, as `selected`, `excluded`, `not-included` or `operational-boundary`.
 Selected tracked files must be present regular inputs.
+
+### Version 5 glob patterns
+
+The `include` and `exclude` lists use root-relative patterns with forward slashes.
+Matching is case-sensitive on every platform and includes names beginning with a dot.
+Absolute paths, backslashes, `..` segments and NUL characters are invalid.
+
+| Syntax                                                          | Meaning                                                                                                                                                                                                             |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Plain text                                                      | Matches the same text, including spaces. An initial `./` is optional.                                                                                                                                               |
+| `*` and `?`                                                     | Match zero or more characters or one character within one segment, respectively. Neither spans a slash.                                                                                                             |
+| `**`                                                            | Spans directory levels as a whole segment. For example, `docs/**/*.md` finds Markdown directly in `docs` and below it.                                                                                              |
+| `!draft.md`                                                     | One leading `!` complements the individual pattern. It applies within its own list. Later entries cannot restore a path omitted by an exclusion, and exclusions also test ancestor directories.                     |
+| `[abc]`, `[a-c]`, `[!a-c]`                                      | A character class, ascending range, or negated class within a segment.                                                                                                                                              |
+| `[!]`, `[[]`, `[]]`, `[*]`                                      | Match literal `!`, `[`, `]` or `*`, respectively. Use `docs/[[]draft[]].md` when the bracketed filename belongs in a policy pattern.                                                                                |
+| `[[:digit:]]`                                                   | A named POSIX class. Supported names are `alnum`, `alpha`, `ascii`, `blank`, `cntrl`, `digit`, `graph`, `lower`, `print`, `punct`, `space`, `upper`, `word` and `xdigit`.                                           |
+| `*.{md,markdown}`, `file{1..3}.md`                              | Comma-separated alternatives or an ascending range with one character at each endpoint.                                                                                                                             |
+| `@(draft\|review)`, `?(pre-)`, `+(a\|b)`, `*(pre-)`, `!(draft)` | Simple extglobs within one segment. The operators match one alternative, an optional alternative, one or more alternatives, zero or more alternatives, or a segment portion outside the alternatives, respectively. |
+
+`{**/generated/**,**/dist/**}` matches subtrees such as `packages/site/generated` and `packages/site/dist`.
+The slash after `**` at the start of each brace alternative requires a containing directory.
+Use separate patterns `**/generated/**` and `**/dist/**` to cover the root-level directories as well.
+
+`!(*.draft).@(md|markdown)` matches `guide.md` and `guide.markdown` while omitting `guide.draft.md` and `guide.draft.markdown`.
+Use `!(*.draft).[mM][dD]` to select the same non-draft basenames with any case spelling of the `.md` extension.
+
+Version 5 rejects quotes outside bracket classes, bare pipes, ordinary parentheses, doubled leading negation, unclosed groups or braces, and empty alternatives.
+It rejects empty, reversed or unclosed bracket classes, brace ranges with steps or unsupported endpoints, and postfix `+` or `?` on a group or `+` on a class.
+Groups cannot nest.
+Extglobs cannot span a slash or start their contents with `?`, which earlier tools could read as a literal character.
+Use `[?]` for a literal question mark.
+Star runs are limited to `*` and the whole-segment `**`, and `**(` is invalid.
+A wildcard inside a negated extglob cannot be followed by a suffix with multiple dot-separated components.
+Repetition rejects wildcard-only alternatives, overlapping repetitions of the same character such as `+(a|aa)`, and a single alternative containing `*`.
+
+The CLI and SDK validate both lists before inspecting selected paths or writing any files, including for explicit paths, logical requests and an empty selection.
+An invalid pattern produces `INVALID_PATTERN` and exit code 2, identifying the list and its zero-based entry, for example `exclude[1]`.
+See the [version 5 migration examples](migration-guide.md#version-5-file-selection).
 
 ## Links, fragments, path case and read dependencies
 

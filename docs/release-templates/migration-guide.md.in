@@ -21,6 +21,32 @@ If you call the SDK in Jest's Node environment, pass the report returned by `run
 Consumers that use the serialized JSON contract can continue to parse reports before validating them.
 [Release notes](support-and-release.md#{{release.versionAnchor}})
 
+### Version 5 file selection
+
+Review the `include` and `exclude` lists in the policy you use, including any policy selected with `--config`.
+Version 5 refuses ambiguous or unsupported globs before inspecting selected paths or writing files.
+For example, `INVALID_PATTERN` for `exclude[1]` identifies the second exclusion, even if an explicit path list is empty.
+
+Rewrite entries according to the filenames you intend to select or omit.
+
+| If the earlier entry used                                                                     | Express that intent in version 5                                                                                                                                                                                       |
+| --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Quoted text in `docs/*"draft"*.md`                                                            | Use `docs/*draft*.md` to match names containing `draft`. For a literal bracketed name use `docs/[[]draft[]].md`.                                                                                                       |
+| Bare alternation in `docs/a.md\|docs/b.md`, or grouping in `docs/(draft\|review).md`          | Use the two entries `docs/a.md` and `docs/b.md`, or use `docs/@(draft\|review).md` for the one-segment alternatives.                                                                                                   |
+| A postfix operator in `docs/guide(s)?.md` or `docs/[0-9]+-guide.md`                           | Use `docs/guide?(s).md` for an optional `s`. For a digit prefix of one or two digits, spell the widths explicitly as `docs/{[0-9],[0-9][0-9]}-guide.md`.                                                               |
+| Doubled negation in `!!docs/draft.md`                                                         | Use `docs/draft.md` for a positive match. To omit that file, put the positive pattern in `exclude`.                                                                                                                    |
+| A stepped range in `docs/file{1..5..2}.md`, or an unclosed list in `docs/*.{md,markdown`      | Write `docs/file{1,3,5}.md` or `docs/*.{md,markdown}`.                                                                                                                                                                 |
+| A star run in `docs/**draft.md`, or globstars inside a group in `docs/@(draft/**\|review/**)` | Use `docs/*draft.md` for files directly in `docs` or `docs/**/*draft.md` for recursive matching. Use separate entries `docs/draft/**` and `docs/review/**` for the two subtrees.                                       |
+| Overlapping repeat alternatives in `docs/+(a\|aa).md`                                         | Use `docs/+(a).md` to match one or more occurrences of `a`. If you meant a literal filename, use a literal path argument for a one-file check, or spell the literal metacharacters with bracket classes in the policy. |
+| Multi-dot suffixes in `docs/!(*.draft).en.md`                                                 | To select English Markdown and omit draft basenames, put `docs/*.en.md` in `include` and add `docs/*.draft.en.md` to `exclude`. Keep your other entries and extensions as needed.                                      |
+
+Use the [version 5 glob grammar](consumer-guide.md#version-5-glob-patterns) to check bracket classes and supported extglobs.
+For a one-off literal selection, pass `-- 'docs/[draft].md'` or use `--files-json`.
+Literal selection still applies the policy's exclusions.
+
+Compare the selected file set with a saved check from the previous package before applying a write.
+With `--reconcile-inventory git`, the report explains how the policy treated each tracked Markdown path.
+
 ## From 3.0.4 to 4.0.0
 
 Update the exact core package pin and the consumer lock together.

@@ -2,6 +2,7 @@
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { compileSchema } from "./schema-validation.js";
+import { validatePathPattern } from "./path-pattern.js";
 import markdown from "@eslint/markdown";
 import {
   canonicalJson,
@@ -44,6 +45,7 @@ const resolverInputs = [
   "src/configuration.js",
   "src/schema-definition.js",
   "src/schema-validation.js",
+  "src/path-pattern.js",
   "src/preset.js",
   "src/analyzer-limits.js",
   "src/resource-controls.js",
@@ -137,17 +139,11 @@ function admitEntries(value, budgets) {
       !Object.hasOwn(qualityRuleDefaults, rule)
     )
       fail("INVALID_RULE", "Unknown Markdown rule: " + rule);
-  for (const pattern of patterns)
-    if (
-      pattern.startsWith("/") ||
-      pattern.includes("\\") ||
-      pattern.split("/").includes("..") ||
-      pattern.includes("\0")
-    )
-      fail(
-        "INVALID_PATTERN",
-        "Patterns must be relative slash-separated globs.",
-      );
+  // Validate both complete lists before early exits, discovery or the first
+  // write. A malformed exclusion must never silently expand a repair set.
+  for (const list of ["include", "exclude"])
+    for (const [index, pattern] of (value[list] ?? []).entries())
+      validatePathPattern(pattern, `${list}[${index}]`);
 }
 
 /** Resolve sparse input into one separately owned immutable effective snapshot.
