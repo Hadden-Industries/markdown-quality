@@ -92,11 +92,13 @@ function branchStates(token, initial, walk) {
   if (token.operator === "?" || token.operator === "*")
     for (const state of initial) result.add(state);
   const repeat = token.operator === "+" || token.operator === "*";
+  const sharedBoundary =
+    token.brace && token.alternatives.every((arm) => isSlash(arm[0]));
   let frontier = initial;
   do {
     const next = new Set();
     for (const arm of token.alternatives)
-      for (const state of walk(arm, frontier, true))
+      for (const state of walk(arm, frontier, !sharedBoundary))
         if (!result.has(state)) {
           result.add(state);
           next.add(state);
@@ -148,14 +150,14 @@ function validateComponents(tokens, reject) {
 /** Read the suffix backwards. A subsequent negative group may be part of
  * the basename but cannot form the extension of a wildcard negation. */
 function validateExtensions(tokens, reject) {
-  function walk(sequence, initial, inArm = false) {
+  function walk(sequence, initial, insideExtension = false) {
     let suffixes = initial;
     for (let i = sequence.length - 1; i >= 0; i--) {
       const token = sequence[i];
       if (isSlash(token)) {
-        // A leading slash in a brace arm closes the preceding component.
-        // A slash after extension text makes that arm impossible to bind.
-        suffixes = new Set([inArm && i !== 0 ? "unbound" : "empty"]);
+        // Only a slash shared by every arm can end the whole extension.
+        // A mixed branch would leave the filename guard unbound.
+        suffixes = new Set([insideExtension ? "unbound" : "empty"]);
       } else if (token.operator === "!") {
         if (token.bodyHasWildcard && suffixes.has("invalid"))
           reject(
