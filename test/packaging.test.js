@@ -18,7 +18,10 @@ import { checkLinks, parse } from "../src/analysis.js";
 import { digest, metadata } from "../src/contracts.js";
 import { resultSchemaVersion } from "../src/result-construction.js";
 import { qualifyRuntime } from "../scripts/qualify-runtime.js";
-import { qualifyMinimalConsumer } from "../scripts/qualify-minimal-consumer.js";
+import {
+  expectedResultVersion,
+  qualifyMinimalConsumer,
+} from "../scripts/qualify-minimal-consumer.js";
 import {
   katexNoticePath,
   verifyKaTeXNotice,
@@ -35,6 +38,25 @@ import {
   readHistoricalNative,
   retainedAcceptanceDirectory,
 } from "./frozen-core-consumer.js";
+
+test("consumer results follow the installed artifact contract for either acquisition route", () => {
+  const read = (name) =>
+    JSON.parse(
+      readFileSync(new URL("../schemas/" + name + ".json", import.meta.url)),
+    );
+  const live = read("result.schema");
+  assert.equal(
+    expectedResultVersion(metadata.version, live),
+    resultSchemaVersion,
+  );
+  for (const version of ["4.0.0", "4.0.1"]) {
+    const published = read("published/" + version);
+    assert.equal(expectedResultVersion(version, published), 6);
+    published.properties.schemaVersion.const = 7;
+    assert.throws(() => expectedResultVersion(version, published));
+  }
+  assert.equal(expectedResultVersion("3.0.1"), 5);
+});
 
 /** Emit live phase boundaries even while a synchronous child command blocks. */
 function phase(name, operation) {
@@ -255,7 +277,6 @@ test(
             install,
             root,
             packageName: core.package,
-            candidateResultVersion: resultSchemaVersion,
             environment: env,
           }),
         );

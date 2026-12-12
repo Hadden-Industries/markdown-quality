@@ -13,8 +13,12 @@ function options(name) {
 }
 
 /** Recognize authored tag and comment spans without repairing fragment markup. */
-function htmlTokens(text) {
-  const open = /<!--|<(\/?)([a-z0-9]+(?:-[a-z0-9]+)*)/giu;
+function htmlTokens(text, lexical = false) {
+  // The configurable no-html rule also reports tag-like source spellings.
+  // Never let one of those spellings consume a real element's attributes.
+  const open = lexical
+    ? /<!--|<(\/?)([a-z0-9]+(?:-[a-z0-9]+)*)/giu
+    : /<!--|<(\/?)([a-zA-Z][a-zA-Z0-9-]*)/gu;
   const delimiter = /[>"']/gu;
   const lastClose = text.lastIndexOf(">");
   const tokens = [];
@@ -59,13 +63,13 @@ function htmlTokens(text) {
     }
     if (tail === undefined) continue;
     open.lastIndex = tail + 1;
-    const selfClosing = text[tail - 1] === "/";
     tokens.push({
       start,
       end: open.lastIndex,
       name: match[2].toLowerCase(),
       closing: match[1] === "/",
-      attributes: text.slice(headEnd, selfClosing ? tail - 1 : tail),
+      // The attribute lexer consumes an adjacent slash only in an unquoted value.
+      attributes: text.slice(headEnd, tail),
     });
   }
   return tokens;
@@ -249,10 +253,12 @@ export function createBlockRules({ text, config, emit }) {
 
     if (!noHtml && !altText) return;
     const raw = text.slice(start, node.position.end.offset);
+    if (noHtml)
+      for (const token of htmlTokens(raw, true))
+        if (token.name && !token.closing) emit("no-html", start + token.start);
+    if (!altText) return;
     for (const token of raw === node.value ? cooked : htmlTokens(raw)) {
-      if (!token.name || token.closing) continue;
-      if (noHtml) emit("no-html", start + token.start);
-      if (token.name !== "img" || !altText) continue;
+      if (token.closing || token.name !== "img") continue;
       const attrs = attributes(token.attributes);
       if (
         attrs.some(

@@ -57,6 +57,23 @@ function assertInstalledBin(install, packageName) {
   assert.ok(cli.startsWith(realpathSync(install) + sep), "No global binary");
 }
 
+/** Compare the installed schema to independent source and historical snapshots.
+ * A private build can temporarily share the last published version number. */
+export function expectedResultVersion(version, schema) {
+  if (releaseContract(version).kind === "native") return 5;
+  const read = (name) =>
+    JSON.parse(readFileSync(new URL("../" + name + ".json", import.meta.url)));
+  if (
+    version === read("package").version &&
+    schema?.properties?.schemaVersion?.const === 7
+  ) {
+    assert.deepEqual(schema, read("schemas/result.schema"));
+    return 7;
+  }
+  assert.deepEqual(schema, read("schemas/published/" + version));
+  return 6;
+}
+
 /** Run the exact public command shapes; return the evidence summary. */
 export function qualifyMinimalConsumer({
   install,
@@ -65,7 +82,6 @@ export function qualifyMinimalConsumer({
   environment = process.env,
   npmCli = environment.MARKDOWN_QUALITY_CONSUMER_NPM ?? npmCliPath(),
   selection = "all",
-  candidateResultVersion,
 }) {
   assert.ok(
     ["all", "cli"].includes(selection),
@@ -155,6 +171,22 @@ export function qualifyMinimalConsumer({
     ),
   );
   const coreOnly = releaseContract(installed.version).kind === "core-only";
+  const expectedVersion = expectedResultVersion(
+    installed.version,
+    coreOnly
+      ? JSON.parse(
+          readFileSync(
+            join(
+              install,
+              "node_modules",
+              ...packageName.split("/"),
+              "schemas",
+              "result.schema.json",
+            ),
+          ),
+        )
+      : undefined,
+  );
   assert.equal(
     npmExec(["--version"], { status: 0 }).stdout,
     installed.version + "\n",
@@ -167,12 +199,7 @@ export function qualifyMinimalConsumer({
     ["format", "--dry-run", "--root", rootArgument, "--json", "--", "a.md"],
     { status: 0 },
   );
-  // Historical v4 and native artifacts retain their published results. A
-  // private staged build is checked against its separately pinned contract.
-  assert.equal(
-    formatPreview.schemaVersion,
-    candidateResultVersion ?? (coreOnly ? 6 : 5),
-  );
+  assert.equal(formatPreview.schemaVersion, expectedVersion);
   if (coreOnly) assert.equal(formatPreview.engine.backend, "wasm");
   assert.equal(formatPreview.documentResults[0].candidate.changed, true);
   assert.equal(read("a.md"), "_text_\n");
