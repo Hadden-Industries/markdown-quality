@@ -49,6 +49,21 @@ Literal selection still applies the policy's exclusions.
 Compare the selected file set with a saved check from the previous package before applying a write.
 With `--reconcile-inventory git`, the report explains how the policy treated each tracked Markdown path.
 
+### Archived check reports
+
+For each side of `compareCheckReports`, pass the completed physical `check` report, the original `./result-schema` exported for the exact published package version named in the report, and the captured input manifest.
+The comparator validates each report against the frozen published schema for that release after checking that the supplied schema is the same JSON value.
+Object member order and JSON whitespace can differ.
+Array order, keywords, annotations and values must match.
+An unsupported version, substituted schema or report that fails its published schema produces `INVALID_REPORT`.
+
+The [published report comparison table](consumer-guide.md#published-report-comparison) lists all 14 supported releases across result schema generations 1, 4, 5 and 6.
+Use the exact schema variant for the release, including the two published variants in each of generations 5 and 6.
+Result schema generations 2 and 3 were unpublished.
+Reports from `3.0.2` and unpublished builds are ineligible.
+For fresh results, including those from a development build, use `validateQualityResult` from the installed package that produced them.
+The comparison output still uses schema 3.
+
 ## From 3.0.4 to 4.0.0
 
 Update the exact core package pin and the consumer lock together.
@@ -117,7 +132,7 @@ process.exitCode = report.exitCode;
 The effective configuration uses schema 4 and operation results use schema 6.
 Results still report the Snapper version in `tools.snapper` and add the Wasm backend and artifact provenance in `engine`.
 Validate each new operation result against the installed package's schema.
-To compare an archived version 1–5 result, pass its original schema and captured inputs to `compareCheckReports`.
+In 4.0.0, `compareCheckReports` accepted archived result schema generations 1–5 with the original schema and captured inputs.
 The comparison output retains schema 3.
 
 ### Formatting around an HTML line break

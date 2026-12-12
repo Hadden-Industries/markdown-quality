@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Structural validation for package contracts and supplied report schemas.
+// Structural validation for fixed package and published report contracts.
 // Domain requirements and installed producer identity remain with each caller.
-import {
-  prepareSchema,
-  escapePointer,
-  fragmentKey,
-  jsonKey,
-} from "./schema-definition.js";
+import { prepareSchema, escapePointer, jsonKey } from "./schema-definition.js";
 const record = (value) =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 const has = (obj, key) => obj[key] !== undefined;
@@ -136,44 +131,16 @@ export function compileSchema(schema) {
           errors.length = offset;
         else error("anyOf", {}, "must match a schema in anyOf");
       }
-      if (rule.oneOf) {
-        const offset = errors.length,
-          passing = [];
-        for (const [i, child] of rule.oneOf.entries()) {
-          if (visit(child, value, instancePath, schemaPath + "/oneOf/" + i))
-            passing.push(i);
-          if (passing.length === 2) break;
-        }
-        if (passing.length === 1) errors.length = offset;
-        else
-          error(
-            "oneOf",
-            { passingSchemas: passing.length ? passing : null },
-            "must match exactly one schema in oneOf",
-          );
-      }
-      if (rule.allOf)
-        for (const [i, child] of rule.allOf.entries())
-          visit(child, value, instancePath, schemaPath + "/allOf/" + i);
-      if (rule.if !== undefined) {
-        const branch = probe(rule.if, "if") ? "then" : "else";
-        if (
-          rule[branch] !== undefined &&
-          !visit(rule[branch], value, instancePath, schemaPath + "/" + branch)
-        )
-          error(
-            "if",
-            { failingKeyword: branch },
-            'must match "' + branch + '" schema',
-          );
-      }
-
+      if (
+        rule.if &&
+        probe(rule.if, "if") &&
+        !visit(rule.then, value, instancePath, schemaPath + "/then")
+      )
+        error("if", { failingKeyword: "then" }, 'must match "then" schema');
       if (Number.isFinite(value)) {
         for (const [keyword, comparison, violated] of [
           ["maximum", "<=", value > rule.maximum],
           ["minimum", ">=", value < rule.minimum],
-          ["exclusiveMaximum", "<", value >= rule.exclusiveMaximum],
-          ["exclusiveMinimum", ">", value <= rule.exclusiveMinimum],
         ])
           if (violated)
             error(
@@ -181,15 +148,6 @@ export function compileSchema(schema) {
               { comparison, limit: rule[keyword] },
               "must be " + comparison + " " + rule[keyword],
             );
-        if (
-          rule.multipleOf !== undefined &&
-          !Number.isInteger(value / rule.multipleOf)
-        )
-          error(
-            "multipleOf",
-            { multipleOf: rule.multipleOf },
-            "must be multiple of " + rule.multipleOf,
-          );
       }
       function lengthBounds(size, kind, noun) {
         for (const [prefix, adverb, failed] of [
@@ -225,66 +183,15 @@ export function compileSchema(schema) {
       }
       if (Array.isArray(value)) {
         lengthBounds(value.length, "Items", "items");
-        const tuple = Array.isArray(rule.items);
-        if (
-          tuple &&
-          rule.additionalItems === false &&
-          value.length > rule.items.length
-        )
-          error(
-            "additionalItems",
-            { limit: rule.items.length },
-            "must NOT have more than " + rule.items.length + " items",
-          );
-        if (rule.items !== undefined) {
-          for (let index = 0; index < value.length; index++) {
-            const additional = tuple && index >= rule.items.length;
-            if (
-              additional &&
-              (rule.additionalItems === false ||
-                rule.additionalItems === undefined)
-            )
-              break;
-            const child = additional
-              ? rule.additionalItems
-              : tuple
-                ? rule.items[index]
-                : rule.items;
-            const suffix = additional
-              ? "additionalItems"
-              : tuple
-                ? "items/" + index
-                : "items";
+        if (rule.items !== undefined)
+          for (let index = 0; index < value.length; index++)
             visit(
-              child,
+              rule.items,
               value[index],
               instancePath + "/" + index,
-              schemaPath + "/" + suffix,
+              schemaPath + "/items",
             );
-          }
-        }
-        if (rule.contains !== undefined) {
-          const offset = errors.length;
-          if (
-            value.some((item, index) =>
-              visit(
-                rule.contains,
-                item,
-                instancePath + "/" + index,
-                schemaPath + "/contains",
-              ),
-            )
-          )
-            errors.length = offset;
-          else
-            error(
-              "contains",
-              { minContains: 1 },
-              "must contain at least 1 valid item(s)",
-            );
-        }
-        // The key encoder accepts JSON only. A malformed manifest entry or
-        // path already has a structural error that the caller must receive.
+        // Preserve the structural failure of a malformed item before deriving JSON keys.
         if (rule.uniqueItems && errors.length === start) {
           const pair = duplicate(value);
           if (pair)
@@ -312,60 +219,12 @@ export function compileSchema(schema) {
               { missingProperty },
               "must have required property '" + missingProperty + "'",
             );
-        for (const [property, dependency] of node.dependencies) {
-          if (!has(value, property)) continue;
-          if (Array.isArray(dependency)) {
-            for (const key of dependency)
-              if (!has(value, key))
-                error(
-                  "dependencies",
-                  {
-                    property,
-                    missingProperty: key,
-                    depsCount: dependency.length,
-                    deps: dependency.join(", "),
-                  },
-                  "must have " +
-                    (dependency.length === 1 ? "property " : "properties ") +
-                    dependency.join(", ") +
-                    " when property " +
-                    property +
-                    " is present",
-                );
-          } else
-            visit(
-              dependency,
-              value,
-              instancePath,
-              schemaPath + "/dependencies/" + fragmentKey(property),
-            );
-        }
-        if (rule.propertyNames !== undefined)
-          for (const key in value) {
-            if (
-              !visit(
-                rule.propertyNames,
-                key,
-                instancePath,
-                schemaPath + "/propertyNames",
-              )
-            )
-              error(
-                "propertyNames",
-                { propertyName: key },
-                "property name must be valid",
-              );
-          }
         if (
           rule.additionalProperties !== undefined &&
           rule.additionalProperties !== true
         ) {
           for (const key in value) {
-            if (
-              Object.hasOwn(rule.properties ?? {}, key) ||
-              node.patterns.some(([regex]) => regex.test(key))
-            )
-              continue;
+            if (Object.hasOwn(rule.properties ?? {}, key)) continue;
             if (rule.additionalProperties === false)
               error(
                 "additionalProperties",
@@ -389,15 +248,6 @@ export function compileSchema(schema) {
               instancePath + suffix,
               schemaPath + location,
             );
-        for (const [pattern, child, location] of node.patterns)
-          for (const key in value)
-            if (pattern.test(key))
-              visit(
-                child,
-                value[key],
-                instancePath + "/" + escapePointer(key),
-                schemaPath + location,
-              );
       }
       return errors.length === start;
     }
