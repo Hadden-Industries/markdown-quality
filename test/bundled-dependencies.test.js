@@ -21,6 +21,8 @@ test("core staging preserves ordinary dependencies and strips producer metadata"
   assert.deepEqual(metadata.dependencies, JSON.parse(manifest).dependencies);
   assert.equal(metadata.overrides, undefined);
   assert.equal(metadata.devDependencies, undefined);
+  for (const name of ["picomatch", "github-slugger"])
+    assert.ok(!Object.hasOwn(metadata.dependencies, name));
   assert.equal(metadata.bundleDependencies, undefined);
   assert.equal(sourceIdentity.lockSha256, sha256(lock));
   assert.ok(!existsSync(join(core, "node_modules")));

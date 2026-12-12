@@ -141,6 +141,13 @@ test(
         assert.equal(installed.bundleDependencies, undefined);
         assert.equal(installed.optionalDependencies, undefined);
         assert.equal(installed.dependencies["dependency-cruiser"], undefined);
+        for (const name of ["picomatch", "github-slugger"])
+          assert.ok(!Object.hasOwn(installed.dependencies, name));
+        assert.ok(
+          !Object.values(JSON.parse(lockBytes).packages).some(
+            (entry) => entry.name === "@ryotsu/picomatch",
+          ),
+        );
         assert.deepEqual(Object.keys(installed.bin).sort(), [
           "markdown-quality",
           "markdown-quality-qualify-git",
@@ -329,12 +336,9 @@ test(
         );
         assert.ok(installedLock.packages[`node_modules/${name}`]?.integrity);
       }
-      for (const name of ["picomatch", "github-slugger"])
-        assert.ok(!Object.hasOwn(installedMetadata.dependencies, name));
-      assert.ok(
-        !Object.values(installedLock.packages).some(
-          (entry) => entry.name === "@ryotsu/picomatch",
-        ),
+      assert.equal(
+        installedLock.packages["node_modules/picomatch"].name,
+        "@ryotsu/picomatch",
       );
       npmCommand(["ls", "--all", "--json"], { cwd: install });
       await t.test(`${layout} KaTeX reachability`, () =>
