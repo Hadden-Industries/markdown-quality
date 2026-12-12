@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import assert from "node:assert/strict";
+import test from "node:test";
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { gfmFromMarkdown } from "mdast-util-gfm";
+import { gfm } from "micromark-extension-gfm";
+import { normalizeIdentifier, parseInlines } from "../src/markdown-inlines.js";
+
+function oracle(text) {
+  return fromMarkdown(text, {
+    extensions: [gfm({ singleTilde: true })],
+    mdastExtensions: [gfmFromMarkdown()],
+  });
+}
+
+function point(source, offset) {
+  const lines = source.slice(0, offset).split(/\r\n|\r|\n/u);
+  return { line: lines.length, column: lines.at(-1).length + 1, offset };
+}
+
+function inlines(value, options = {}) {
+  return parseInlines(value, {
+    position: (start, end) => ({
+      start: point(value, start),
+      end: point(value, end),
+    }),
+    ...options,
+  });
+}
+
+const definitions = new Set(["id", "a&amp;", "\\!", "*a*"]);
+const footnotes = new Set(["note"]);
+const suffix =
+  "\n\n[id]: /route\n[A&amp;]: /entity\n[\\!]: /punctuation\n[*a*]: /emphasis\n\n[^note]: Footnote.\n";
+
+for (const [family, examples] of [
+  [
+    "literal and line-break spans",
+    [
+      "a &amp; b\\* c",
+      "a\0b",
+      "a  \r\n b",
+      "a \t  \r\nb",
+      "\x60x\x60\r\n y",
+      "a\\\r\nb",
+      "a \x60x\r\n    y\x60",
+      "a \x60 x  \x60",
+      "a \x60\x60  \x60\x60",
+      "a \x60 \n \x60",
+      "a \\\x60 x \x60more\x60",
+      "a \x60a\\\x60b\x60",
+    ],
+  ],
+  [
+    "links, images and references",
+    [
+      '[x](<hi there> "title")',
+      "[x](\r\n u\r\n 't'\r\n)",
+      "[**x**](a(b)c 'line\r\n z')",
+      '[x](a\\(b\\) "t")',
+      '[x]("title")',
+      "[]() ![]() [ ]()",
+      "[a [b]](outer)",
+      "[outer [inner](i)](o)",
+      "[outer https://example.test](o)",
+      "[outer <https://x.test>](o)",
+      "[a ![alt [ref](x)](img)](o)",
+      "![a *b* \x60\x60c\x60\x60 <i>x</i> [d](x)](image)",
+      "![a  \r\nb \\\r\nc](x)",
+      "![inner ![alt](x)](outer)",
+      "[Label][ ID ] [id][] [id] [id](broken",
+      "[id][missing] [id][ ] [id][a [b]]",
+      "[é][ A&amp; ] [&lt;][\\!] [*a*]",
+      "[foo][ \r\n ID ]",
+      "x [^note] and ![^note] and [^missing]",
+      "[outer [^note]](o) ![t [^note]](x)",
+    ],
+  ],
+  [
+    "delimiters, HTML and autolinks",
+    [
+      "**bold _em_** ***x*** *a**b*",
+      "_a __b__ c_ foo_bar_baz",
+      "a [*inside*] b",
+      "*[foo*](bar)",
+      "~a~ ~~b~~ ~~~c~~~",
+      "~~https://e.test~~",
+      "alpha <!--a\r\nb--> <span attr='x'>end</span>",
+      'a <span title="a\n    b">x</span>',
+      "a <!--a\n    b-->",
+      "<https://a.test?q&amp;b> <user@e.test> <x:a> <xx:a b>",
+      "example www.x.test/path(a))? end",
+      "x(a@example.test)x",
+      "xwww.example.test",
+      "http://x.test?q&amp;z",
+      "[http://e.test] y",
+      "a&copy;https://e.test x",
+      "https://e.test?q=&copy; foo",
+      "x https://e.test/a*bold* tail",
+      "<foo\\+@bar.example.com>",
+      "foo&#43;@bar.example.com",
+      "*foo\\+@bar.example.com*",
+      "[<foo\\+@bar.example.com>](x)",
+      "http:\\/\\/example.com",
+    ],
+  ],
+]) {
+  test("inline AST parity for " + family, () => {
+    for (const value of examples) {
+      const expected = oracle(value + suffix).children[0].children;
+      assert.deepEqual(
+        inlines(value, { definitions, footnotes }),
+        expected,
+        JSON.stringify(value),
+      );
+    }
+  });
+}
+
+test("inline code and hard breaks retain authored ranges across a removed quote prefix", () => {
+  const physical = "> a  \r\n>   b \x60x\r\n>   y\x60";
+  const logical = "a  \r\n  b \x60x\r\n  y\x60";
+  const project = (offset, start) => {
+    if (offset > 13 || (offset === 13 && start)) return offset + 6;
+    if (offset > 5 || (offset === 5 && start)) return offset + 4;
+    return offset + 2;
+  };
+  const children = inlines(logical, {
+    position: (start, end) => ({
+      start: point(physical, project(start, true)),
+      end: point(physical, project(end, false)),
+    }),
+  });
+  assert.deepEqual(children, oracle(physical).children[0].children[0].children);
+  assert.equal(children.at(-1).value, "x\r\n  y");
+  assert.equal(children[1].position.end.offset, 7);
+});
+
+test("table code spans process literal pipes without moving source positions", () => {
+  const text = "| label |\n| - |\n| \x60a\\|b\x60 |";
+  const value = "\x60a\\|b\x60";
+  const start = text.indexOf(value);
+  assert.deepEqual(
+    inlines(value, {
+      table: true,
+      position: (from, to) => ({
+        start: point(text, start + from),
+        end: point(text, start + to),
+      }),
+    }),
+    oracle(text).children[0].children[1].children[0].children,
+  );
+  assert.equal(inlines(value)[0].value, "a\\|b");
+  assert.equal(normalizeIdentifier(" A&amp;\r\n B "), "a&amp; b");
+});

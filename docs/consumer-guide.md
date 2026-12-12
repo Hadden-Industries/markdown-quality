@@ -258,7 +258,8 @@ See the [version 5 migration examples](migration-guide.md#version-5-file-selecti
 
 ## Links, fragments, path case and read dependencies
 
-Local links, images and definitions are parsed with maintained mdast/GFM libraries; external URLs are classified without network access.
+The first-party GFM parser resolves local links, images and definitions from the same source ranges used by the Markdown rules.
+It classifies external URLs without network access.
 Path and fragment are percent-decoded separately exactly once; malformed encodings fail.
 
 Contained files and directories are valid targets; root-relative `/path` links fail unless `links.rootRelative` is `"consumer-root"`.
@@ -283,7 +284,9 @@ Markdown images are informational: empty `![](...)` alternatives fail.
 Mark a decorative image with an HTML `<img>` that has `alt=""` or `aria-hidden="true"`.
 Image-only Markdown links and HTML anchors need a meaningful static label from text or image alternatives.
 
-`quality/disallowed-html-construct` reports this finite set, parsed with `parse5` rather than regular expressions:
+The first-party HTML fragment parser reads each Markdown HTML node independently.
+It recovers malformed markup and tracks authored tag locations for `quality/disallowed-html-construct`.
+The rule covers the following constructs.
 
 - GFM tagfilter elements `title`, `textarea`, `style`, `xmp`, `iframe`, `noembed`, `noframes`, `script` and `plaintext`.
 - Event-handler attributes.
