@@ -2,6 +2,8 @@
 // The selector admits slash-separated patterns and subjects. Compile operators
 // into a finite state graph, never a regular expression derived from user input.
 
+import { fail } from "./contracts.js";
+
 const posixClasses = {
   alnum: /[0-9A-Za-z]/u,
   alpha: /[A-Za-z]/u,
@@ -23,16 +25,12 @@ const lineTerminator = /[\n\r\u2028\u2029]/u;
 const any = () => true;
 const slash = (character) => character === "/";
 const literal = (value) => ({ kind: "literal", value });
-const textDelimiters = new Set("@![].,$*+?^{}()|\\/");
 
 /** A plain member list also matches its authored bracket spelling. Ranges,
  * negation, and syntax-bearing classes match only as character classes. */
-function bracket(source, start, range = false) {
+function bracket(source, start) {
   let end = start + 1;
-  const loneExclamation =
-    source[end] === "!" &&
-    source[end + 1] === "]" &&
-    source.lastIndexOf("]") === end + 1;
+  const loneExclamation = source[end] === "!" && source[end + 1] === "]";
   const negated =
     source[end] === "^" || (source[end] === "!" && !loneExclamation);
   if (negated) end++;
@@ -47,10 +45,16 @@ function bracket(source, start, range = false) {
         continue;
       }
     }
+    if (
+      source[end] === "/" ||
+      source.startsWith("[:", end) ||
+      (source[end] === "[" && source[end + 1] !== "]")
+    )
+      return undefined;
     const first = source[end++];
     const last = source[end + 1];
     if (source[end] === "-" && last && last !== "]") {
-      if (first > last) return undefined;
+      if (first > last || last === "/") return undefined;
       members.push((character) => first <= character && character <= last);
       end += 2;
     } else members.push((character) => character === first);
@@ -58,16 +62,15 @@ function bracket(source, start, range = false) {
   if (source[end] !== "]") return undefined;
   const contents = source.slice(start + 1, end);
   const matches = (character) =>
-    (!negated || component(character)) &&
+    component(character) &&
     members.some((member) => member(character)) !== negated;
   return {
     end,
     token: {
       kind: "class",
       matches,
-      nestedClass: contents.includes("["),
       spelling:
-        range || negated || /[-*+?.^${}(|)[\]]/u.test(contents)
+        negated || /[-*+?.^${}(|)[\]]/u.test(contents)
           ? null
           : source.slice(start, end + 1),
     },
@@ -80,311 +83,198 @@ function literalValue(sequence) {
     : undefined;
 }
 
-function plainRepeatedArm(sequence) {
-  while (
-    sequence.length === 1 &&
-    sequence[0].operator === "@" &&
-    sequence[0].alternatives.length === 1
-  )
-    sequence = sequence[0].alternatives[0];
-  if (sequence.some((token) => token.quoted)) return undefined;
-  const value = literalValue(sequence)?.trim();
-  return value && !/[?*+@!()[\]{}]/u.test(value) ? value : undefined;
-}
-
-function trimmedArm(sequence) {
-  let start = 0;
-  let end = sequence.length;
-  const padding = (token) =>
-    token.kind === "literal" && !token.quoted && !token.value.trim();
-  while (start < end && padding(sequence[start])) start++;
-  while (end > start && padding(sequence[end - 1])) end--;
-  return start === 0 && end === sequence.length
-    ? sequence
-    : sequence.slice(start, end);
-}
-
-function canCollapseStarArm(sequence) {
-  return sequence.every((token) => {
-    if (token.kind === "star" || token.kind === "one") return true;
-    if (token.kind === "class") return !token.nestedClass;
-    if (token.kind === "literal")
-      return token.quoted
-        ? !token.value.includes("/")
-        : !/[/(){}|!+@]/u.test(token.value);
-    return (
-      token.operator === "@" &&
-      token.alternatives.length === 1 &&
-      token.starCollapsible
-    );
-  });
-}
-
-/** Match the pinned selector's literal interpretation for ambiguous repeats.
- * The supported starred single-character arms still use the finite matcher. */
-function literalRepeatedGroup(alternatives, hasOrdinaryStar, starCollapsible) {
-  const arms = alternatives.map(trimmedArm);
-  const plain = arms.map(plainRepeatedArm);
-  if (arms.length > 1) {
-    const characters = new Set();
-    for (const [index, arm] of arms.entries()) {
-      if (arm.every((token) => token.kind === "star" || token.kind === "one"))
-        return true;
-      const value = plain[index];
-      const character = value?.[0];
-      if (character && value === character.repeat(value.length)) {
-        if (characters.has(character)) return true;
-        characters.add(character);
-      }
-    }
+/** Parse the same grammar for admission and matching. Never reinterpret
+ * malformed input as a different pattern or a wider repair scope. */
+function readPattern(pattern, label) {
+  function reject(reason) {
+    fail("INVALID_PATTERN", label + ": " + reason);
   }
-  const starredCharacters = arms.map(
-    (arm) =>
-      arm.length > 0 &&
-      arm.every(
-        (token) =>
-          token.repeatedExtglob &&
-          token.operator === "*" &&
-          token.alternatives.length === 1 &&
-          plainRepeatedArm(token.alternatives[0])?.length === 1,
-      ),
-  );
-  if (starredCharacters.some(Boolean))
-    return !starredCharacters.every(
-      (starred, index) => starred || plain[index]?.length === 1,
+  if (typeof pattern !== "string" || !pattern || /[\\\0]/u.test(pattern))
+    reject("Expected a nonempty relative slash-separated pattern.");
+  let source = pattern.startsWith("./") ? pattern.slice(2) : pattern;
+  const negated = source.startsWith("!") && !source.startsWith("!(");
+  if (negated) source = source.slice(1);
+  if (
+    !source ||
+    (negated && source[0] === "!") ||
+    source.startsWith("/") ||
+    source.includes("//") ||
+    /^[a-z]:/iu.test(source) ||
+    source.split("/").some((part) => part === "." || part === "..")
+  )
+    reject(
+      "Use a relative path with at most one leading negation and no traversal.",
     );
-  if (arms.some((arm) => arm.length === 1 && arm[0].repeatedExtglob))
-    return true;
-  return arms.length === 1 && hasOrdinaryStar && !starCollapsible;
-}
-
-function closingToken(source, frame, end, terminal) {
-  const { open, start, alternatives } = frame;
-  const hasOrdinaryStar = alternatives.some((arm) =>
-    arm.some((token) => token.kind === "star" || token.hasOrdinaryStar),
-  );
-  if (open === "{") {
-    if (alternatives.length > 1)
+  let cursor = 0;
+  // Only a single level of alternatives is admitted. Braces may contain
+  // relative paths. Extended groups stay inside a single path component.
+  function group(operator) {
+    const brace = operator === "{";
+    const end = brace ? "}" : ")";
+    const separator = brace ? "," : "|";
+    const start = cursor;
+    const alternatives = [];
+    do {
+      const armStart = cursor;
+      const arm = sequence(end, separator);
+      if (!arm.length) reject("Empty alternatives are unsupported.");
+      if (
+        isSlash(arm[0]) ||
+        arm.some((token, i) => isSlash(token) && isSlash(arm[i - 1])) ||
+        source
+          .slice(armStart, cursor)
+          .split("/")
+          .some((part) => part === "." || part === "..")
+      )
+        reject("An alternative must start with a relative path component.");
+      if (!brace && arm.some(isSlash))
+        reject("An extended glob cannot span directories.");
+      alternatives.push(arm);
+      if (source[cursor] === end) break;
+      if (source[cursor] !== separator) reject("Unclosed pattern group.");
+      cursor++;
+    } while (true);
+    const body = source.slice(start, cursor++);
+    if (brace && alternatives.length === 1) {
+      const range = /^([a-zA-Z0-9])\.\.([a-zA-Z0-9])$/u.exec(body);
+      if (
+        !range ||
+        range[1] > range[2] ||
+        ![/^[0-9]$/u, /^[a-z]$/u, /^[A-Z]$/u].some(
+          (re) => re.test(range[1]) && re.test(range[2]),
+        )
+      )
+        reject("Use a brace list or a single ascending letter or digit range.");
       return {
-        kind: "group",
-        alternatives,
-        brace: true,
-        terminal,
-        hasOrdinaryStar,
+        kind: "class",
+        matches: (character) => character >= range[1] && character <= range[2],
       };
-    const contents = literalValue(alternatives[0]);
-    if (contents?.includes("..")) {
-      const endpoints = contents.split("..");
-      if (endpoints.every((endpoint) => endpoint.length > 0)) {
-        const parsed = bracket(`[${endpoints.sort().join("-")}]`, 0, true);
-        if (parsed) return parsed.token;
+    }
+    const bodyHasStar = alternatives.some((arm) =>
+      arm.some((t) => t.kind === "star"),
+    );
+    if (operator === "+" || operator === "*") {
+      const repeated = new Set();
+      for (const arm of alternatives) {
+        if (
+          arm.every((t) => t.kind === "star" || t.kind === "one") ||
+          (alternatives.length === 1 && bodyHasStar)
+        )
+          reject("Ambiguous wildcard repetition.");
+        const word = literalValue(arm);
+        if (word && word[0].repeat(word.length) === word) {
+          if (repeated.has(word[0]))
+            reject("Overlapping repeated-character alternatives.");
+          repeated.add(word[0]);
+        }
       }
     }
     return {
       kind: "group",
-      alternatives: [
-        [literal("{"), { kind: "group", alternatives }, literal("}")],
-      ],
-      hasOrdinaryStar,
-      literalBraces: true,
+      operator: brace ? undefined : operator,
+      brace,
+      alternatives,
+      bodyHasStar,
+      terminal: cursor === source.length,
     };
   }
-  const operator = open.length === 2 ? open[0] : undefined;
-  const repeatedExtglob = operator === "+" || operator === "*";
-  const starCollapsible =
-    alternatives.length === 1 && canCollapseStarArm(alternatives[0]);
-  if (
-    repeatedExtglob &&
-    literalRepeatedGroup(alternatives, hasOrdinaryStar, starCollapsible)
-  )
-    return {
-      ...literal(source.slice(start, end + 1)),
-      repeatedExtglob,
-      hasOrdinaryStar,
-    };
-  const body = operator === "!" ? source.slice(start + open.length, end) : "";
-  return {
-    kind: "group",
-    operator,
-    alternatives,
-    bodyHasSlash: body.includes("/"),
-    bodyHasStar: body.includes("*"),
-    terminal,
-    repeatedExtglob,
-    hasOrdinaryStar,
-    starCollapsible,
-  };
-}
-
-const quotedWidth = (character) =>
-  character.length + Number(/[-*+?.^${}(|)[\]]/u.test(character));
-
-/** Preserve the pinned double-star interaction around a quoted literal.
- * The old selector coalesced the two wildcard operators using the width of
- * its escaped wildcard (eight units on Windows, six elsewhere). Consequently
- * only a prefix of a long quoted payload survived. Represent the resulting
- * character tests directly, without interpreting a user-supplied expression.
- */
-function quotedBetweenStars(sequence, value) {
-  const wildcard = sequence.at(-1);
-  if (sequence.length !== 1 && !isSlash(sequence.at(-2))) {
-    sequence.push(literal(value));
-    return;
-  }
-  const width = process.platform === "win32" ? 8 : 6;
-  let encodedLength = 0;
-  for (const character of value) encodedLength += quotedWidth(character);
-  if (encodedLength > width) {
-    let remaining = encodedLength - width,
-      prefix = "";
-    for (const character of value) {
-      if (!remaining) break;
-      remaining -= quotedWidth(character);
-      if (remaining < 0) {
-        // A dangling escape cannot match a canonical repository segment.
-        sequence.push({ kind: "class", matches: () => false });
-        return;
-      }
-      prefix += character;
-    }
-    sequence.push(literal(prefix), { kind: "star", count: 1 });
-  } else if (encodedLength === width - 2) {
-    sequence.splice(-1, 1, { kind: "one" }, wildcard);
-  } else if (encodedLength && encodedLength < width - 2) {
-    wildcard.accept = (character) =>
-      component(character) &&
-      (character === "[" || character === "^") === (encodedLength === 1);
-  }
-}
-
-/** The stack represents open alternations. An unmatched delimiter keeps its
- * spelling while retaining any valid wildcard operators inside it. */
-function tokenize(source, prefixed) {
-  const root = { alternatives: [[]] };
-  const stack = [root];
-  const lastBracket = source.lastIndexOf("]");
-  const rootPipe = prefixed || /^[*!]|[/()[\]{}"]/u.test(source);
-  let terminalStart = source.length;
-  while (source[terminalStart - 1] === ")") terminalStart--;
-  for (let index = 0; index < source.length; index++) {
-    const frame = stack.at(-1);
-    const sequence = frame.alternatives.at(-1);
-    const previous = sequence.at(-1);
-    const character = source[index];
-    const next = source[index + 1];
-    const extglob =
-      "@+*?!".includes(character) && next === "(" && source[index + 2] !== "?";
-    if (extglob || character === "{" || character === "(") {
-      stack.push({
-        open: extglob ? character + next : character,
-        start: index,
-        alternatives: [[]],
-      });
-      if (extglob) index++;
-    } else if (
-      frame.open &&
-      (frame.open === "{" ? character === "}" : character === ")")
-    ) {
-      stack.pop();
-      stack
-        .at(-1)
-        .alternatives.at(-1)
-        .push(closingToken(source, frame, index, index + 1 >= terminalStart));
-    } else if (
-      (frame.open === "{" && character === ",") ||
-      (character === "|" && (frame.open ? frame.open !== "{" : rootPipe))
-    ) {
-      frame.alternatives.push([]);
-    } else if (character === "[" && index < lastBracket) {
-      const parsed = bracket(source, index);
-      if (parsed) {
-        index = parsed.end;
-        sequence.push(parsed.token);
-      } else sequence.push(literal(character));
-    } else if (
-      character === "?" &&
-      source[index - 1] === "(" &&
-      frame.open === "("
-    ) {
-      sequence.push(literal("?"));
-    } else if (
-      (character === "?" &&
-        source[index - 1] === ")" &&
-        previous?.kind === "group" &&
-        !previous.brace &&
-        !previous.literalBraces) ||
-      (character === "+" &&
-        (previous?.kind === "class" ||
-          (previous?.kind === "group" && !previous.literalBraces)))
-    ) {
-      // A lazy repeat still requires the preceding group's minimum count.
-      if (character === "?" && previous.repeatedExtglob) continue;
-      sequence[sequence.length - 1] = {
-        kind: "group",
-        operator: character,
-        alternatives: [[previous]],
-        terminal: index + 1 >= terminalStart,
-        hasOrdinaryStar: previous.hasOrdinaryStar,
-      };
-    } else if (character === "*") {
-      const start = index;
-      while (source[index + 1] === "*" && source[index + 2] !== "(") index++;
-      sequence.push({
-        kind: "star",
-        count: index - start + 1,
-        beforePipe: source[index + 1] === "|",
-        adjacentRepeat: source[index + 1] === "*",
-        terminal: index + 1 >= terminalStart,
-      });
-    } else if (character === "?") sequence.push({ kind: "one" });
-    else if (character === '"') {
-      const close = source.indexOf('"', index + 1);
-      const end = close === -1 ? source.length : close;
-      const value = source.slice(index + 1, end);
+  function sequence(end, separator) {
+    const tokens = [];
+    while (cursor < source.length) {
+      const character = source[cursor];
+      if (character === end || character === separator) break;
+      const previous = tokens.at(-1);
+      const next = source[cursor + 1];
       if (
-        previous?.kind === "star" &&
-        source[end + 1] === "*" &&
-        source[end + 2] !== "("
-      ) {
-        quotedBetweenStars(sequence, value);
-        index = end + 1;
-      } else {
-        sequence.push({ ...literal(value), quoted: true });
-        index = end;
+        character === '"' ||
+        character === "|" ||
+        character === "(" ||
+        character === ")" ||
+        character === "}" ||
+        character === "]"
+      )
+        reject(
+          "Use balanced braces, bracket classes or extended glob groups. Quoted sections are unsupported.",
+        );
+      if (character === "[") {
+        const parsed = bracket(source, cursor);
+        if (!parsed) reject("Invalid or unclosed bracket class.");
+        tokens.push(parsed.token);
+        cursor = parsed.end + 1;
+        continue;
       }
-    } else {
-      const start = index;
-      // Quoted sections are recognized at token boundaries. An ordinary text
-      // run retains any double quotes reached inside that run as literal bytes.
-      if (!textDelimiters.has(character))
-        while (
-          index + 1 < source.length &&
-          !textDelimiters.has(source[index + 1])
-        )
-          index++;
-      sequence.push(literal(source.slice(start, index + 1)));
+      const extglob = "@+*?!".includes(character) && next === "(";
+      if (extglob || character === "{") {
+        if (end) reject("Nested pattern groups are unsupported.");
+        if (extglob && source[cursor + 2] === "?")
+          reject("Question-led groups are unsupported.");
+        cursor += extglob ? 2 : 1;
+        tokens.push(group(character));
+        continue;
+      }
+      if (
+        (previous?.kind === "group" &&
+          (character === "+" || character === "?")) ||
+        (previous?.kind === "class" && character === "+")
+      )
+        reject("Postfix regular-expression operators are unsupported.");
+      if (character === "*") {
+        const double = next === "*";
+        if (double) {
+          const following = source[cursor + 2];
+          if (
+            (previous && !isSlash(previous)) ||
+            (following !== undefined &&
+              following !== "/" &&
+              following !== end &&
+              following !== separator) ||
+            end === ")"
+          )
+            reject("Use ** as a whole directory component.");
+          cursor++;
+        }
+        tokens.push({
+          kind: "star",
+          count: double ? 2 : 1,
+          terminal: cursor + 1 === source.length,
+        });
+      } else if (character === "?") tokens.push({ kind: "one" });
+      else tokens.push(literal(character));
+      cursor++;
     }
+    return tokens;
   }
-  for (let index = 1; index < stack.length; index++) {
-    const { alternatives, open } = stack[index];
-    // A brace left open never introduces root alternatives. Preserve only
-    // the exact-pattern shortcut, so a comma cannot widen selection.
-    if (open === "{") return null;
-    const outer = root.alternatives.at(-1);
-    outer.push(literal(open));
-    for (const token of alternatives[0]) outer.push(token);
-    for (let arm = 1; arm < alternatives.length; arm++)
-      root.alternatives.push(alternatives[arm]);
+  const tokens = sequence();
+  // A wildcard negation can bind one complete extension. Multiple dots or a
+  // second negative group in the same suffix have no unique interpretation.
+  for (const [index, token] of tokens.entries()) {
+    if (
+      token.operator !== "!" ||
+      !token.bodyHasStar ||
+      tokens[index + 1]?.value !== "."
+    )
+      continue;
+    let suffixEnd = index + 2;
+    while (suffixEnd < tokens.length && !isSlash(tokens[suffixEnd])) {
+      const part = tokens[suffixEnd++];
+      if (
+        part.value === "." ||
+        part.operator === "!" ||
+        part.alternatives?.some((arm) =>
+          arm.some((item) => item.value === "." || isSlash(item)),
+        )
+      )
+        reject("A negated wildcard group allows one extension.");
+    }
+    if (suffixEnd === index + 2)
+      reject("Empty extension after a negated wildcard group.");
   }
-  return root.alternatives.length === 1
-    ? root.alternatives[0]
-    : [
-        {
-          kind: "group",
-          alternatives: root.alternatives,
-          rootAlternatives: true,
-        },
-      ];
+  return { source, negated, tokens };
+}
+
+/** Check the complete configuration before discovery, including empty requests. */
+export function validatePathPattern(pattern, label) {
+  readPattern(pattern, label);
 }
 
 function state(program) {
@@ -456,7 +346,6 @@ function isGlobstar(sequence, index) {
   return (
     token?.kind === "star" &&
     token.count === 2 &&
-    !token.beforePipe &&
     (index === sequence.length - 1 || isSlash(sequence[index + 1]))
   );
 }
@@ -583,21 +472,16 @@ function buildPrograms(tokens, trailingSlash) {
           ((outer && index === 1) || isSlash(sequence[index - 2]));
         // Check the next character without consuming it. The following
         // tokens may still match that character, including a leading dot.
-        const afterQuotedPrefix =
-          sequence[index - 1]?.quoted && isSlash(sequence[index - 2]);
         const nonempty =
-          token.requireNext ??
-          (token.count === 1 &&
-            !token.adjacentRepeat &&
-            (startOfComponent || afterLeadingDot || afterQuotedPrefix));
-        repeats(machine, from, next, token.accept ?? component, nonempty);
+          token.requireNext ?? (startOfComponent || afterLeadingDot);
+        repeats(machine, from, next, component, nonempty);
       } else if (token.operator === "!") {
         const extension = token.bodyHasStar
           ? extensionAfter(sequence, index + 1)
           : [];
         const guard = program(
           token.alternatives,
-          extension.length > 0 || !(token.terminal || token.bodyHasSlash),
+          extension.length > 0 || !token.terminal,
           false,
           extension,
         );
@@ -607,8 +491,7 @@ function buildPrograms(tokens, trailingSlash) {
           guard,
           nonempty: outer && index === 0,
         });
-        const matches = token.bodyHasSlash ? any : component;
-        repeats(machine, allowed, next, matches);
+        repeats(machine, allowed, next, component);
       } else {
         const { alternatives, operator } = token;
         const repeated = operator === "*" || operator === "+";
@@ -620,17 +503,13 @@ function buildPrograms(tokens, trailingSlash) {
           link(machine, exit, entry);
           link(machine, exit, next);
         }
-        for (const [arm, alternative] of alternatives.entries())
+        for (const alternative of alternatives)
           pending.push({
             machine,
             from: entry,
             to: exit,
             sequence: alternative,
-            outer: token.rootAlternatives && arm === 0,
-            recursiveStart: arm === 0 || token.brace,
-            terminal:
-              (token.rootAlternatives || token.terminal) &&
-              arm === alternatives.length - 1,
+            recursiveStart: token.brace,
           });
       }
       from = next;
@@ -689,21 +568,11 @@ function evaluate({ states, prefix }, path, guards) {
 /** Compile one admitted pattern for case-sensitive, dot-inclusive slash paths.
  * Subjects may have a trailing slash for ancestor decisions or a NUL in the
  * synthetic extension probe. The public path and pattern admission is upstream. */
-export function compilePathPattern(pattern) {
-  let start = pattern.startsWith("./") ? 2 : 0;
-  const first = start;
-  while (pattern[start] === "!" && pattern[start + 1] !== "(") start++;
-  const prefixed = start !== first;
-  const negated = (start - first) % 2 !== 0;
-  if (pattern.slice(start, start + 2) === "./") start += 2;
-  const source = pattern.slice(start);
-  const tokens = tokenize(source, prefixed);
-  if (!tokens) return (path) => path === pattern;
-  if (prefixed && !negated && tokens[0]?.kind === "star")
-    tokens[0].requireNext = false;
+export function compilePathPattern(pattern, label = "pattern") {
+  const { source, negated, tokens } = readPattern(pattern, label);
   // The shorthand patterns *.* and */* attach their nonempty check to
   // the second wildcard, including with simple dotted extensions.
-  if (!prefixed && /^(?:(?:\*\*\/)?\*\.\*|\*\/\*)(?:\.\w+)*$/u.test(source)) {
+  if (!negated && /^(?:(?:\*\*\/)?\*\.\*|\*\/\*)(?:\.\w+)*$/u.test(source)) {
     const firstStar = source.startsWith("**/") ? 2 : 0;
     tokens[firstStar].requireNext = false;
     tokens[firstStar + 2].requireNext = true;
@@ -711,7 +580,7 @@ export function compilePathPattern(pattern) {
   const exact = literalValue(tokens);
   const programs =
     exact === undefined
-      ? buildPrograms(tokens, optionalSlash(tokens, source, prefixed))
+      ? buildPrograms(tokens, optionalSlash(tokens, source, negated))
       : [];
   return (path) => {
     if (!path) return false;

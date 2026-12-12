@@ -61,7 +61,9 @@ const includePolicies = new WeakMap();
 
 function includePolicy(include) {
   if (!includePolicies.has(include)) {
-    const patterns = include.map(compilePathPattern);
+    const patterns = include.map((pattern, index) =>
+      compilePathPattern(pattern, `include[${index}]`),
+    );
     const includes = (path) => patterns.some((matches) => matches(path));
     const markdownPath = (path) => {
       if (path.endsWith(".md")) return true;
@@ -98,9 +100,9 @@ export function markdownPathPredicate(
  */
 export function createPathDecision(config) {
   const { includes, markdownPath } = includePolicy(config.include);
-  const exclusions = config.exclude.map((pattern) => ({
+  const exclusions = config.exclude.map((pattern, index) => ({
     pattern,
-    matches: compilePathPattern(pattern),
+    matches: compilePathPattern(pattern, `exclude[${index}]`),
   }));
   const decide = (path, { explicit = false } = {}) => {
     canonicalRelativePath(path);

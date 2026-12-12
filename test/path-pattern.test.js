@@ -35,8 +35,6 @@ const cases = [
     ["docs/draft.md", "docs/draft.md.md"],
   ],
   ["!draft.md", ["final.md", "docs/draft.md"], ["draft.md"]],
-  ["!!draft.md", ["draft.md"], ["final.md"]],
-  ["docs/+(a|aa).md", ["docs/+(a|aa).md"], ["docs/aaaa.md"]],
 ];
 
 test("document selection agrees with the pinned matcher and authored glob examples", () => {
@@ -94,33 +92,24 @@ test("compiled patterns agree across directory subjects, negation, ranges, and t
     ["./!draft.md", ["draft.md", "a.md", "docs/draft.md"]],
     ["!(draft)", ["draft", "draftx", "draft/"]],
     ["!(draft).md", ["draft.md", "draftx.md", "final.md"]],
+    [
+      "!(*.draft).@(md|markdown)",
+      ["guide.md", "guide.markdown", "guide.draft.md", "guide.draft.markdown"],
+    ],
+    [
+      "!(*.draft).[mM][dD]",
+      ["guide.MD", "guide.md", "guide.draft.md", "guide.draft.MD"],
+    ],
     ["!(*a).md", ["draft.md", "a.md.md", "draft.md.md"]],
     ["!(*.md).md", ["a.md", "a.md.md", "a.md.md-x.md"]],
     ["!(*a).{md,txt}", ["a.md", "b.txt", "a.md-v.txt", "draft.md.md"]],
-    ["@(draft|!(a)).md", ["draft.md", "a.md", "ab.md", "b.md"]],
-    ["x/!(!(a)).md", ["x/a.md", "x/ab.md", "x/b.md"]],
-    ["@(foo|!(a))", ["a", "ab", "foo", "a/"]],
     ["{*.md,a/b/**}", ["a/b", "a/b/", "a/b/z", "draft.md"]],
-    ["a{1..5..2}.md", ["a1.md", "a2.md", "a3.md", "a4.md", "a5.md"]],
     ["a/**/**/a.md", ["a/a.md", "a/.hidden/x/a.md", "a.md"]],
-    ["a/**/*", ["a/\n", "a/.draft", "a/b/c"]],
-    ["*(a|aa).md", ["*(a|aa).md", "aaaa.md", ".md"]],
-    ["+(aa|a).md", ["+(aa|a).md", "aaaa.md", "aa.md"]],
-    ["!a|b", ["a", "b", "c", "a|b"]],
-    ["a|b", ["a", "b", "c", "a|b"]],
+    ["a/**/*", ["a/.draft", "a/b/c"]],
     ["!*.md", ["a.md", "a.md/", "a.md/x.md"]],
-    ["*.*", ["\na.md", "a.\nmd", "a.", ".md"]],
-    ["*/*.md", ["\na/a.md", "a/\n.md", "a/a.md/"]],
-    ["**/!(*.draft).md*", ["guide.drafts.md", "guide.draft.md", "guide.md"]],
-    ["!(**/temp/*).md", ["docs/temp/.md/a.md", "docs/new/notes.md"]],
-    ['docs/"a"*', ["docs/a", "docs/abc", "docs/a.md"]],
-    ["**/+(+(a)).md", ["docs/a.md", "docs/+(+(a)).md"]],
+    ["*.*", ["a.", ".md"]],
+    ["*/*.md", ["a/a.md/"]],
     ["**/dir*/**", ["dir.md", "dir/", "docs/dir/sub/page.md"]],
-    ['**/*"draft"*.md', ["docs/other.md", "docs/.md", "docs/[abc].md"]],
-    ['**/*"drafting"*.md', ["docs/other.md", "docs/draft.md"]],
-    ['**/*"x"*.md', ["docs/file.md", "docs/.md", "docs/[.md"]],
-    ['**/*"abcd"*.md', ["docs/.md", "docs/file.md"]],
-    ['**/file*"[draft]"*.md', ["docs/file[draft].md", "docs/file[draft]x.md"]],
   ];
   for (const [pattern, paths] of cases) {
     const oracle = picomatch(pattern, { dot: true });
@@ -181,15 +170,6 @@ const scopeCases = [
     [["docs/api/index.\0", false]],
   ],
   [
-    "x/@(a|**/b).md",
-    [
-      ["x/a.md", true],
-      ["x/b.md", false],
-      ["x/p/b.md", true],
-      ["x/p/q/b.md", false],
-    ],
-  ],
-  [
     "draft*",
     [
       ["drafts/guide.md", false],
@@ -216,9 +196,8 @@ const scopeCases = [
   [
     "**/*.md",
     [
-      ["docs/\na.md", false],
-      ["docs/a\n.md", true],
       ["docs/.md", true],
+      ["docs/README.MD", false],
     ],
   ],
   [
@@ -235,22 +214,6 @@ const scopeCases = [
       ["guide/abc.md", true],
       ["guide/ababc.md", true],
       ["guide/abcd.md", false],
-    ],
-  ],
-  [
-    "**/+(doc|*).md",
-    [
-      ["guide/other.md", false],
-      ["guide/doc.md", false],
-      ["guide/+(doc|*).md", true],
-    ],
-  ],
-  [
-    "**/*(!(*.test)).md",
-    [
-      ["guide/a.md", false],
-      ["guide/a.test.md", false],
-      ["guide/*(!(*.test)).md", true],
     ],
   ],
   [
@@ -273,45 +236,11 @@ const scopeCases = [
     [["docs/a.\0", false]],
   ],
   [
-    "docs/!(**/draft/*.md)",
-    [
-      ["docs/a/draft/a.md", false, "docs/"],
-      ["docs/a/final.md", true],
-    ],
-    [
-      ["docs/draft/a.md", true],
-      ["docs/a/draft/", true],
-    ],
-  ],
-  [
-    '**/"[draft]"*.md',
-    [
-      ["docs/[draft]intro.md", true],
-      ["docs/dintro.md", false],
-    ],
-  ],
-  [
     "**/[!]*.md",
     [
       ["docs/!important.md", true],
       ["docs/[!]important.md", true],
       ["docs/aimportant.md", false],
-    ],
-  ],
-  [
-    "**/guide(s)?.md",
-    [
-      ["guide.md", true],
-      ["guides.md", true],
-      ["guides1.md", false],
-    ],
-  ],
-  [
-    "**/[0-9]+-*.md",
-    [
-      ["docs/01-guide.md", true],
-      ["docs/0-guide.md", true],
-      ["docs/aa-guide.md", false],
     ],
   ],
   [
@@ -338,22 +267,6 @@ const scopeCases = [
     ],
   ],
   [
-    "**/draft(*.md",
-    [
-      ["docs/draft(1).md", true],
-      ["docs/draft1).md", false],
-      ["docs/draft(.md", true],
-    ],
-  ],
-  [
-    "docs/README.md|docs/CHANGELOG.md",
-    [
-      ["docs/README.md", true],
-      ["docs/CHANGELOG.md", true],
-      ["docs/sub/README.md", false],
-    ],
-  ],
-  [
     ".*",
     [
       [".github/CONTRIBUTING.md", false, ".github/"],
@@ -361,109 +274,6 @@ const scopeCases = [
       ["docs/intro.md", false],
     ],
     [[".github/", true]],
-  ],
-  [
-    "docs/{*.markdown,*.md",
-    [
-      ["README.md", false],
-      ["docs/README.md", false],
-      ["docs/{intro.markdown,page.md", false],
-      ["docs/{*.markdown,*.md", true],
-    ],
-  ],
-  [
-    "**/!(*.draft).*.md",
-    [
-      ["docs/page.draft.md", false],
-      ["docs/page.open.md", true],
-    ],
-  ],
-  [
-    "!(**/draft).en.md",
-    [
-      ["docs/draft.en.md", true],
-      ["docs/report.en.md", true],
-      ["docs/draft.en.markdown", false],
-    ],
-  ],
-  [
-    "docs/[0-9]+?*.md",
-    [
-      ["docs/intro.md", false],
-      ["docs/01-intro.md", true],
-    ],
-  ],
-  [
-    "docs/+(draft-)?*.md",
-    [
-      ["docs/intro.md", false],
-      ["docs/draft-intro.md", true],
-      ["docs/draft-draft-intro.md", true],
-    ],
-  ],
-  [
-    "docs/**(.md|.markdown)",
-    [
-      ["docs/sub/intro.md", false, "docs/"],
-      ["docs/intro.md", true],
-      ["other/intro.md", false],
-    ],
-    [["docs/", true]],
-  ],
-  [
-    "docs/@(**|archive).md",
-    [
-      ["docs/archive/notes.md", false],
-      ["docs/notes.md", true],
-      ["docs/archive.md", true],
-    ],
-  ],
-  [
-    "docs/**|README.md",
-    [
-      ["docs/sub/intro.md", false, "docs/"],
-      ["docs/intro.md", true],
-      ["README.md", true],
-      ["other/README.md", false],
-    ],
-  ],
-  [
-    "docs/{**/**,README.md}",
-    [
-      ["docs/intro.md", false],
-      ["docs/README.md", true],
-      ["docs/api/intro.md", true],
-    ],
-    [
-      ["docs/", false],
-      ["docs/api/", true],
-    ],
-  ],
-  [
-    "**/*(?|draft).md",
-    [
-      ["docs/draft.md", true],
-      ["docs/predraft.md", true],
-      ["docs/other.md", false],
-    ],
-  ],
-  [
-    "!!*.md",
-    [
-      ["\nnotes.md", true],
-      ["notes.md", true],
-      ["draft/notes.md", false],
-    ],
-  ],
-  [
-    '**/*"[draft]"*.md',
-    [
-      // The pinned implementation uses different separator classes on
-      // Windows and POSIX, even when the path uses forward slashes.
-      ["docs/file[draft].md", process.platform !== "win32"],
-      ["docs/file[d.md", process.platform !== "win32"],
-      ["docs/file.md", false],
-    ],
   ],
 ];
 
@@ -522,12 +332,82 @@ for (const [pattern, files, subjects = []] of scopeCases) {
   });
 }
 
+test("documented bracket members match literal punctuation", () => {
+  for (const [pattern, path] of [
+    ["docs/[[]*.md", "docs/[draft.md"],
+    ["docs/[]]*.md", "docs/]draft.md"],
+    ["docs/[!]*.md", "docs/!draft.md"],
+    ["docs/[*]*.md", "docs/*draft.md"],
+    ['docs/["]*.md', 'docs/"draft.md'],
+  ]) {
+    const matches = compilePathPattern(pattern);
+    assert.equal(matches(path), true, pattern);
+    assert.equal(matches("docs/plain.md"), false, pattern);
+  }
+});
+
+const rejectedPatterns = [
+  '**/*"[draft]"*.md',
+  "docs/README.md|docs/CHANGELOG.md",
+  "docs/guide(notes).md",
+  "!!*.md",
+  "docs/[abc.md",
+  "docs/[z-a].md",
+  "docs/[].md",
+  "docs/@(draft|ready.md",
+  "docs/{*.markdown,*.md",
+  "docs/file{1..5..2}.md",
+  "docs/file{01..03}.md",
+  "docs/file{3..1}.md",
+  "docs/{draft,}.md",
+  "docs/{../other,inside}/file.md",
+  "docs/{one,../x}/file.md",
+  "docs/{a,{b,c}}/file.md",
+  "docs/[[:bogus:]].md",
+  "**/*(?|draft).md",
+  "**/!(?*.draft).md",
+  'docs/*"📝example"*.md',
+  "docs/@(draft|).md",
+  "docs/@(draft|ready)+.md",
+  "docs/@(draft|ready)?.md",
+  "docs/[0-9]+-*.md",
+  "**/*(!(*.test)).md",
+  "x/@(a|**/b).md",
+  "docs/!(**/draft/*.md)",
+  "docs/**(.md|.markdown)",
+  "docs/dir**/guide.md",
+  "docs/***/guide.md",
+  "**/!(*.draft).*.md",
+  "**/+(a|aa).md",
+  "**/+(doc|*).md",
+  "**/+(*.draft).md",
+];
+
+for (const pattern of rejectedPatterns) {
+  test(`V5 glob grammar rejects ${JSON.stringify(pattern)}`, () => {
+    assert.throws(() => compilePathPattern(pattern), {
+      code: "INVALID_PATTERN",
+    });
+  });
+}
+
+test("glob policy reports the invalid entry in each list before matching", () => {
+  for (const list of ["include", "exclude"]) {
+    const policy = { include: ["**/*.md"], exclude: [] };
+    policy[list] = ["docs/accepted.md", "docs/{*.markdown,*.md"];
+    assert.throws(() => createPathDecision(policy), {
+      code: "INVALID_PATTERN",
+      message: new RegExp(String.raw`\b${list}\[1\]`, "u"),
+    });
+  }
+});
+
 test("repeated alternatives and chained negations keep deterministic results", () => {
   const repeated = compilePathPattern("docs/" + "+(a|b*)".repeat(20) + "c.md");
   assert.equal(repeated("docs/" + "a".repeat(200) + "c.md"), true);
   assert.equal(repeated("docs/" + "a".repeat(200) + "x.md"), false);
 
-  const chained = compilePathPattern("!(*draft).".repeat(20) + "md");
-  assert.equal(chained("final.".repeat(20) + "md"), true);
-  assert.equal(chained("final.".repeat(20) + "txt"), false);
+  const chained = compilePathPattern("!(draft)/".repeat(20) + "*.md");
+  assert.equal(chained("final/".repeat(20) + "x.md"), true);
+  assert.equal(chained("final/".repeat(19) + "draft/x.md"), false);
 });

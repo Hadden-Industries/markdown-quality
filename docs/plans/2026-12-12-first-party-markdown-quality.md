@@ -1,5 +1,29 @@
 # First-party Markdown Quality runtime
 
+## Controlling amendment for file selection
+
+**DEC-09, maintainer decision of 12 December 2026.**
+Version 5 has a documented first-party glob grammar.
+Reject ambiguous or unsupported patterns before any write, preserve admitted syntax and verify existing consumer configurations.
+This supersedes exact reproduction of every Picomatch quirk in DEC-05, AC-02 and SLICE-002.
+Keep the original signed baseline for historical comparison.
+The [consumer guide](../consumer-guide.md#selection-boundaries-and-omissions) owns the accepted grammar and migration examples.
+
+The original matcher can ignore quoted text between stars, and its behavior can differ between Windows and POSIX for the same slash path.
+An unmatched brace list cannot safely define an exclusion.
+Do not silently recover either case or copy provider-specific wildcard encoding.
+Admit the whole policy before inspecting the requested paths, even for an empty selection.
+Report `INVALID_PATTERN` for either invalid list, with the list and entry identified.
+Preserve the previous limit and configuration-error precedence.
+Use the same parser for admission and matching with no filesystem enumeration or write during admission.
+Keep explicit literal arguments independent of the glob grammar.
+
+Extend QA-02 with an otherwise writable document and a malformed later exclusion.
+Check the real SDK, logical request and CLI and require operational failure, no writes, and unchanged on-disk bytes.
+Compare admitted pattern and ancestor decisions against the pinned development oracle on frozen corpora and existing consumer inputs.
+Record unsupported consumer inputs and a concrete migration without editing downstream repositories.
+Correctness of the documented grammar and preservation of valid file scope govern handoff.
+
 ## Implementation contract
 
 On 12 December 2026 the maintainer requested a detailed plan and local implementation of the dependency removal proposed for Markdown Quality.
@@ -153,10 +177,10 @@ Test downstream fragment resolution and dependent rewrites, including refusals.
 The JSON Quality repository selector offers a first-party ancestor traversal pattern but a narrower grammar and different dotfile behavior.
 [Node path matching at the floor](https://nodejs.org/download/release/v22.13.0/docs/api/path.html#pathmatchesglobpath-pattern) does not expose the full configured Picomatch options.
 Keep [document selection](../../src/documents.js) as the sole scope decision for full, explicit and logical operations and target classification.
-Implement the current relative slash glob behavior with case-sensitive matching, hidden names, globstars, braces, bracket classes and negation, extglobs and ancestor order.
+Implement the DEC-09 grammar with case-sensitive matching, hidden names, globstars, braces, bracket classes and negation, supported extglobs and ancestor order.
 Retain the specific-extension test including literal file names and the internal suffix probe.
 The incumbent is the npm alias @ryotsu/picomatch 4.0.7.
-Compare complex repeated groups against the patched behavior.
+Reject ambiguous repeated groups instead of silently treating them as literals.
 Absolute paths, backslashes, parent traversal and NUL in user patterns must still fail before matching.
 
 Use [Draft 7](https://json-schema.org/draft-07) and actual exported schema documents as the authority for structural admission.
@@ -254,7 +278,7 @@ An automated downstream migration, historical evidence rewrite or fallback to an
 | ID             | Required behavior and acceptance                                                                                                                                                                                         |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | REQ-01 / AC-01 | A production-only installation has one project, no runtime dependency edges and zero embedded external implementations. Both bins and the SDK operate offline with scripts disabled and no parent dependency resolution. |
-| REQ-02 / AC-02 | The same documents are admitted, omitted, refused and reconciled with Git. Matched pattern, ancestor, path case and explicit selections have equivalent observable results.                                              |
+| REQ-02 / AC-02 | Supported policies retain file scope, matched pattern, ancestor, case and Git reconciliation. Unsupported patterns fail before any write under DEC-09.                                                                   |
 | REQ-03 / AC-03 | All 21 selectable Markdown rules and existing quality rules retain applicable severity, rule, position, order and message. Disabled rules stay silent. A bad rule is refused.                                            |
 | REQ-04 / AC-04 | Parsing supplies the decoded semantics and authored locations used by formatting, links, HTML, accessibility and NFC. Previously protected source remains protected.                                                     |
 | REQ-05 / AC-05 | Successful format and normalize operations yield the expected exact candidate bytes and converge. Ambiguous changes, invalid input and failed preservation cause no unauthorized write.                                  |
