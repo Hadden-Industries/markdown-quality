@@ -2,7 +2,7 @@
 import { readFileSync, lstatSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import Ajv from "ajv";
+import { compileSchema } from "./schema-validation.js";
 import { readBoundedFile } from "./consumer-root.js";
 import { directoryIdentity } from "./private-directory.js";
 import { admitKeys, decode, digest, fail } from "./contracts.js";
@@ -21,9 +21,7 @@ const executionProfileSchema = JSON.parse(
     "utf8",
   ),
 );
-const validate = new Ajv({ strict: true, allErrors: true }).compile(
-  executionProfileSchema,
-);
+const validate = compileSchema(executionProfileSchema);
 export const defaultExecutionProfilePath = ".markdown-quality-execution.json";
 export const executionProfileSchemaVersion = 3;
 

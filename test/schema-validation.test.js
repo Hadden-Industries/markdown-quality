@@ -1,0 +1,380 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
+import Ajv from "ajv";
+import {
+  compareCheckReports,
+  readExecutionProfile,
+  runQuality,
+  validateQualityResult,
+} from "../src/quality.js";
+import { createInitialQualityResult } from "../src/result-construction.js";
+import { snapperEngineIdentity } from "../src/snapper-tool.js";
+import { consumer } from "./helpers.js";
+
+const schema = (name) =>
+  JSON.parse(
+    readFileSync(new URL(`../schemas/${name}.schema.json`, import.meta.url)),
+  );
+const oracleFor = (document) =>
+  new Ajv({ strict: true, allErrors: true }).compile(document);
+
+async function assertParity(document, cases, compareErrors = false) {
+  const oracle = oracleFor(document);
+  const expectedErrors = cases.map(([label, value, accepted]) => {
+    assert.equal(oracle(value), accepted, `oracle: ${label}`);
+    return JSON.stringify(oracle.errors);
+  });
+  const { compileSchema } = await import("../src/schema-validation.js");
+  const validate = compileSchema(document);
+  for (const [index, [label, value, accepted]] of cases.entries()) {
+    assert.equal(validate(value), accepted, label);
+    if (compareErrors)
+      assert.equal(
+        // json-identity-contract: bytes; owner: SDK configuration and profile errors; reason: The public message embeds every error and its fields in this exact order.
+        JSON.stringify(validate.errors),
+        expectedErrors[index],
+        label,
+      );
+    if (accepted) assert.equal(validate.errors, null, label);
+  }
+}
+
+const invalidConfiguration = {
+  extra: true,
+  include: [],
+  exclude: [""],
+  lint: { "markdown/a~/b": "invalid" },
+  links: { extra: true, checkLocalTargets: 1 },
+  analyzerLimits: {
+    maxDocumentBytes: 0,
+    maxTotalDocumentBytes: "7",
+    stray: true,
+  },
+};
+
+const invalidProfile = {
+  toolchain: { lockFile: "", extra: true },
+  engine: {
+    ...snapperEngineIdentity,
+    wasmSha256: "wrong digest",
+    build: {
+      ...snapperEngineIdentity.build,
+      cargoFeatures: ["native", "wasm"],
+    },
+  },
+  executionTimeoutMs: 0,
+  maxOutputBytes: Number.MAX_SAFE_INTEGER + 1,
+};
+
+function exactRejection(document, value, code, introduction) {
+  const oracle = oracleFor(document);
+  assert.equal(oracle(value), false);
+  return { code, message: introduction + JSON.stringify(oracle.errors) };
+}
+
+test("SDK reports exact schema diagnostics for an invalid configuration", async (t) => {
+  const root = consumer(t, {}, invalidConfiguration);
+  const expected = exactRejection(
+    schema("configuration"),
+    invalidConfiguration,
+    "INVALID_CONFIG",
+    "Configuration does not match schema version 4: ",
+  );
+  const report = await runQuality({ root, files: [] });
+  assert.equal(report.exitCode, 2);
+  assert.deepEqual(report.errors, [expected]);
+});
+
+test("SDK execution profile preserves schema diagnostics and stale identity refusal", () => {
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  const document = schema("execution");
+  const expected = exactRejection(
+    document,
+    invalidProfile,
+    "INVALID_PROFILE",
+    "Execution profile does not match schema version 3: ",
+  );
+  assert.throws(
+    () => readExecutionProfile({ root, profile: invalidProfile }),
+    expected,
+  );
+
+  const staleEngine = { ...snapperEngineIdentity, wasmSha256: "0".repeat(64) };
+  const stale = {
+    trustedProducer: {
+      packageVersion: "4.0.1",
+      sourceCommitId: "a".repeat(40),
+      coreArchiveSha256: "b".repeat(64),
+      coreArchiveIntegrity: `sha512-${"A".repeat(86)}==`,
+      lockSha256: "c".repeat(64),
+      engine: staleEngine,
+    },
+  };
+  assert.notEqual(staleEngine.wasmSha256, snapperEngineIdentity.wasmSha256);
+  assert.equal(oracleFor(document)(stale), true);
+  assert.throws(() => readExecutionProfile({ root, profile: stale }), {
+    code: "INVALID_PROFILE",
+    message: "The execution engine differs from the installed formatter.",
+  });
+  const profile = { engine: snapperEngineIdentity, executionTimeoutMs: 10 };
+  assert.equal(readExecutionProfile({ root, profile }).executionTimeoutMs, 10);
+});
+
+test("first-party configuration and profile validation preserve error bytes", async () => {
+  await assertParity(
+    schema("configuration"),
+    [
+      ["empty configuration", {}, true],
+      [
+        "extra properties and invalid nested fields",
+        invalidConfiguration,
+        false,
+      ],
+      ["malformed union", { analyzerLimits: [] }, false],
+      [
+        "valid input following failures",
+        { include: ["𐐀"], analyzerLimits: { maxDocumentBytes: null } },
+        true,
+      ],
+    ],
+    true,
+  );
+  await assertParity(
+    schema("execution"),
+    [
+      [
+        "nested required fields, patterns, item count, and integer bounds",
+        invalidProfile,
+        false,
+      ],
+      [
+        "malformed limit type",
+        { analyzerLimits: 1, executionTimeoutMs: "10" },
+        false,
+      ],
+      [
+        "valid input following failures",
+        { engine: snapperEngineIdentity, analyzerLimits: false },
+        true,
+      ],
+    ],
+    true,
+  );
+});
+
+test("first-party result validation handles conditionals, local references and cross-realm data", async () => {
+  const report = createInitialQualityResult("check");
+  report.errors = [
+    { code: "INVALID_CONFIG", message: "Configuration failed." },
+  ];
+  const foreign = runInNewContext("JSON.parse")(JSON.stringify(report));
+  assert.equal(validateQualityResult(foreign), foreign);
+  await assertParity(schema("result"), [
+    [
+      "completed result claims null configuration evidence",
+      { ...report, exitCode: 0, operationStatus: "completed", errors: [] },
+      false,
+    ],
+    [
+      "duplicate paths under local reference",
+      {
+        ...report,
+        selection: { ...report.selection, files: ["a.md", "a.md"] },
+      },
+      false,
+    ],
+    ["cross-realm early failure", foreign, true],
+  ]);
+});
+
+test("first-party schema validation distinguishes Unicode length and JSON equality", async () => {
+  await assertParity(
+    {
+      type: "object",
+      required: ["tag", "value"],
+      properties: {
+        tag: { type: "string", minLength: 2, maxLength: 2 },
+        value: { const: { number: 0, labels: [1, true] } },
+      },
+    },
+    [
+      [
+        "supplementary letter counts once",
+        { tag: "𐐀", value: { number: 0, labels: [1, true] } },
+        false,
+      ],
+      [
+        "distinct boolean and number",
+        { tag: "𐐀a", value: { number: 0, labels: [1, 1] } },
+        false,
+      ],
+      [
+        "numeric zero and unordered object keys",
+        { tag: "𐐀a", value: { labels: [1, true], number: -0 } },
+        true,
+      ],
+    ],
+  );
+});
+
+const historicalSchema = {
+  type: "object",
+  required: ["schemaVersion", "operation", "selection"],
+  properties: {
+    schemaVersion: { const: 2 },
+    operation: { const: "check" },
+    selection: {
+      type: "object",
+      required: ["files"],
+      properties: {
+        files: {
+          type: "array",
+          items: { $ref: "#/definitions/path~1shape" },
+        },
+      },
+    },
+  },
+  definitions: {
+    "path/shape": {
+      type: "string",
+      allOf: [{ pattern: "\\.md$" }, { maxLength: 12 }],
+    },
+  },
+};
+
+function historicalComparison() {
+  const report = {
+    schemaVersion: 2,
+    package: { name: "@hadden-industries/markdown-quality", version: "1.0.3" },
+    tools: {},
+    operation: "check",
+    configDigest: null,
+    configuration: null,
+    selection: { mode: "explicit", files: ["guide.md"] },
+    diagnostics: [],
+    outcome: "clean",
+    exitCode: 0,
+    written: [],
+    unchanged: ["guide.md"],
+    unprocessed: [],
+    errors: [],
+  };
+  return {
+    incumbent: report,
+    candidate: structuredClone(report),
+    incumbentSchema: historicalSchema,
+    candidateSchema: historicalSchema,
+    incumbentInputs: [{ path: "guide.md", bytes: 7, sha256: "a".repeat(64) }],
+    candidateInputs: [{ path: "guide.md", bytes: 7, sha256: "a".repeat(64) }],
+  };
+}
+
+test("SDK report comparison enforces the caller schema and preserves manifest refusals", () => {
+  const comparison = historicalComparison();
+  assert.equal(oracleFor(historicalSchema)(comparison.incumbent), true);
+  assert.equal(
+    compareCheckReports(comparison).incumbent.reportSchemaVersion,
+    2,
+  );
+
+  const rejecting = structuredClone(historicalSchema);
+  rejecting.definitions["path/shape"].allOf[1].maxLength = 6;
+  assert.equal(oracleFor(rejecting)(comparison.incumbent), false);
+  for (const side of ["incumbentSchema", "candidateSchema"])
+    assert.throws(
+      () => compareCheckReports({ ...comparison, [side]: rejecting }),
+      {
+        code: "INVALID_REPORT",
+        message: "Report does not match its supplied schema.",
+      },
+    );
+
+  const [entry] = comparison.incumbentInputs;
+  for (const [incumbentInputs, message] of [
+    [
+      [entry, { sha256: entry.sha256, bytes: 7, path: "guide.md" }],
+      "Invalid source input manifest.",
+    ],
+    [
+      [entry, { ...entry, bytes: 8 }],
+      "Manifest must identify every selected path exactly once.",
+    ],
+  ])
+    assert.throws(
+      () => compareCheckReports({ ...comparison, incumbentInputs }),
+      {
+        code: "INVALID_INPUT_MANIFEST",
+        message,
+      },
+    );
+});
+
+test("first-party schema compilation refuses malformed caller assertions", async () => {
+  const comparison = historicalComparison();
+  const malformedSchemas = [
+    { type: "object", unsupportedAssertion: true },
+    { type: "object", properties: [] },
+    { $ref: "#/definitions/missing" },
+    { $ref: "https://example.invalid/report.schema.json" },
+    { type: "object", required: ["undeclared"] },
+  ];
+  for (const document of malformedSchemas) {
+    assert.throws(() => oracleFor(document));
+    assert.throws(() =>
+      compareCheckReports({ ...comparison, incumbentSchema: document }),
+    );
+  }
+  const { compileSchema } = await import("../src/schema-validation.js");
+  for (const document of malformedSchemas)
+    assert.throws(() => compileSchema(document));
+  await assertParity(true, [["true schema accepts", {}, true]]);
+  await assertParity(false, [["false schema rejects", {}, false]]);
+});
+
+test("comparison schemas resolve reachable local resources and enforce active constraints", async () => {
+  const document = {
+    $id: "https://example.invalid/reports/root",
+    type: "object",
+    properties: {
+      input: { $ref: "record" },
+      items: {
+        type: "array",
+        items: { type: "integer" },
+        contains: { type: "integer", exclusiveMinimum: 0 },
+        uniqueItems: true,
+      },
+    },
+    required: ["input", "items"],
+    definitions: {
+      record: {
+        $id: "record",
+        type: "object",
+        propertyNames: { type: "string", minLength: 1 },
+        patternProperties: {
+          "^id": { $ref: "#/definitions/identity" },
+        },
+        additionalProperties: false,
+        definitions: { identity: { type: "string", minLength: 2 } },
+      },
+      // The reference is intentionally unused. Resolving it would require
+      // external acquisition, which neither validator should attempt.
+      other: { $ref: "missing" },
+    },
+  };
+  await assertParity(document, [
+    ["local resource pointer", { input: { id: "ab" }, items: [0, 1] }, true],
+    ["wrong child scope", { input: { id: "a" }, items: [0, 1] }, false],
+    ["no positive member", { input: {}, items: [-1, 0] }, false],
+    ["duplicate", { input: {}, items: [1, 1] }, false],
+    ["unrecognized field", { input: { other: true }, items: [1] }, false],
+  ]);
+  const { compileSchema } = await import("../src/schema-validation.js");
+  assert.throws(
+    () => compileSchema({ $async: true, type: "object" }),
+    /asynchronous/u,
+  );
+});
