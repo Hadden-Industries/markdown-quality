@@ -238,3 +238,28 @@ test("comment masking precedes heading tag recognition and image exemptions requ
     );
   }
 });
+
+test("comment masking is independent of quotes and custom element names", async () => {
+  const items = await compare(
+    '<h2>A<x--tag title="<!--x-->"/>B</h2>\n\n[A](#ax--tag-title--------b) [B](#ax--tag-titleb)\n',
+  );
+  assert.equal(
+    items.filter((d) => d.rule === "markdown/no-missing-link-fragments").length,
+    1,
+  );
+  for (const tag of ["x-tag", "x--tag", "span"]) {
+    for (const body of [
+      "<!--a-->",
+      "<!--🎉--><!--b-->",
+      "<!--a-->\n<!--c-->",
+    ]) {
+      await compare(
+        "<h2>A<" +
+          tag +
+          ' title="' +
+          body +
+          '"/>B</h2>\n\n[A](#ab) [B](#ax--tag-title---------b)\n',
+      );
+    }
+  }
+});
