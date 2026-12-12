@@ -329,9 +329,12 @@ test(
         );
         assert.ok(installedLock.packages[`node_modules/${name}`]?.integrity);
       }
-      assert.equal(
-        installedLock.packages["node_modules/picomatch"].name,
-        "@ryotsu/picomatch",
+      for (const name of ["picomatch", "github-slugger"])
+        assert.ok(!Object.hasOwn(installedMetadata.dependencies, name));
+      assert.ok(
+        !Object.values(installedLock.packages).some(
+          (entry) => entry.name === "@ryotsu/picomatch",
+        ),
       );
       npmCommand(["ls", "--all", "--json"], { cwd: install });
       await t.test(`${layout} KaTeX reachability`, () =>

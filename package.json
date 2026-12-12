@@ -102,14 +102,12 @@
     "@eslint/markdown": "^9.0.0",
     "ajv": "^8.20.0",
     "eslint": "^10.16.0",
-    "github-slugger": "^2.0.0",
     "mdast-util-from-markdown": "^2.1.0",
     "mdast-util-frontmatter": "^2.0.1",
     "mdast-util-gfm": "^3.1.0",
     "micromark-extension-frontmatter": "^2.0.0",
     "micromark-extension-gfm": "^3.0.0",
     "parse5": "^8.1.1",
-    "picomatch": "npm:@ryotsu/picomatch@^4.0.7",
     "prettier": "^3.10.2"
   },
   "overrides": {
@@ -128,8 +126,10 @@
     "@hadden-industries/json-quality": ">=1.0.2",
     "acorn": ">=8.19.0",
     "dependency-cruiser": ">=18.8.0",
+    "github-slugger": "^2.0.0",
     "micromark": ">=4.0.3",
     "micromark-extension-math": ">=3.1.0",
+    "picomatch": "npm:@ryotsu/picomatch@^4.0.7",
     "yaml": ">=2.9.1"
   },
   "packageManager": "npm@12.2.3",

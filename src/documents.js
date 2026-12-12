@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { opendirSync, existsSync } from "node:fs";
 import { join, relative, sep, dirname } from "node:path";
-import picomatch from "picomatch";
 import { readBoundedFile, safePath } from "./consumer-root.js";
 import { fail, exceeds, decode } from "./contracts.js";
+import { compilePathPattern } from "./path-pattern.js";
 import { defaultAnalyzerLimits } from "./analyzer-limits.js";
 import { defaultExecutionLimits } from "./resource-controls.js";
 import {
@@ -57,7 +57,24 @@ export function canonicalRelativePath(path) {
   return path;
 }
 
-const markdownPaths = new WeakMap();
+const includePolicies = new WeakMap();
+
+function includePolicy(include) {
+  if (!includePolicies.has(include)) {
+    const patterns = include.map(compilePathPattern);
+    const includes = (path) => patterns.some((matches) => matches(path));
+    const markdownPath = (path) => {
+      if (path.endsWith(".md")) return true;
+      const slash = path.lastIndexOf("/") + 1;
+      const dot = path.lastIndexOf(".");
+      // NUL never occurs in an admitted pattern, so only a wildcard matches the probe.
+      const probe = (dot > slash ? path.slice(0, dot) : path) + ".\0";
+      return patterns.some((matches) => matches(path) && !matches(probe));
+    };
+    includePolicies.set(include, { includes, markdownPath });
+  }
+  return includePolicies.get(include);
+}
 
 /** Whether discovery treats a root-relative path as Markdown: every `.md` path, plus a
  * path an include pattern names specifically. A pattern opts in another extension or
@@ -69,20 +86,7 @@ const markdownPaths = new WeakMap();
 export function markdownPathPredicate(
   include = packageConfigurationDefaults.include,
 ) {
-  if (!markdownPaths.has(include)) {
-    const patterns = include.map((pattern) =>
-      picomatch(pattern, { dot: true }),
-    );
-    markdownPaths.set(include, (path) => {
-      if (path.endsWith(".md")) return true;
-      const slash = path.lastIndexOf("/") + 1;
-      const dot = path.lastIndexOf(".");
-      // NUL never occurs in an admitted pattern, so only a wildcard matches the probe.
-      const probe = (dot > slash ? path.slice(0, dot) : path) + ".\0";
-      return patterns.some((matches) => matches(path) && !matches(probe));
-    });
-  }
-  return markdownPaths.get(include);
+  return includePolicy(include).markdownPath;
 }
 
 /** One path decision, including ancestor exclusions previously applied only by walking.
@@ -93,11 +97,10 @@ export function markdownPathPredicate(
  * or specifically included non-GFM dialect such as MDX is refused, never omitted.
  */
 export function createPathDecision(config) {
-  const included = picomatch(config.include, { dot: true });
-  const markdownPath = markdownPathPredicate(config.include);
+  const { includes, markdownPath } = includePolicy(config.include);
   const exclusions = config.exclude.map((pattern) => ({
     pattern,
-    matches: picomatch(pattern, { dot: true }),
+    matches: compilePathPattern(pattern),
   }));
   const decide = (path, { explicit = false } = {}) => {
     canonicalRelativePath(path);
@@ -126,7 +129,7 @@ export function createPathDecision(config) {
       for (const subject of subjects)
         if (matches(subject))
           return { path, decision: "excluded", pattern, matchedPath: subject };
-    if (!explicit && (!markdownPath(path) || !included(path)))
+    if (!explicit && (!markdownPath(path) || !includes(path)))
       return {
         path,
         decision: "not-included",

@@ -25,7 +25,7 @@ The historical 1.0.3 qualification covered Node 24.21.0 on Windows x64 and Ubunt
 
 ## Dependency advisories
 
-Version 4.0.1 uses a patched Picomatch to address CVE-2026-112366.
+Only development tooling uses the patched Picomatch fork for CVE-2026-112366.
 [Picomatch advisory](https://github.com/advisories/GHSA-fc5q-39xc-vjpf)
 
 Consumer audits can report GHSA-238p-pmpm-9mq7.

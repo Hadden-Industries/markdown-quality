@@ -269,15 +269,18 @@ test("spelling snapshots reuse enumeration budgets while checking live component
 });
 
 test("exact spelling wins over ambiguous case-folded entries", (t) => {
-  const root = consumer(t, { "Name.txt": "one" });
-  writeFileSync(join(root, "name.txt"), "two");
+  // JS expands dotted capital I to two code points. Even a case-insensitive
+  // Windows directory can hold these distinct names with one lowercase key.
+  const first = "İmage.txt";
+  const second = "i\u0307mage.txt";
+  const ambiguous = "I\u0307MAGE.TXT";
+  const root = consumer(t, { [first]: "one", [second]: "two" });
   const names = readdirSync(root);
-  if (!(names.includes("Name.txt") && names.includes("name.txt"))) {
-    t.skip("requires a case-sensitive directory");
-    return;
-  }
+  assert.ok(names.includes(first) && names.includes(second));
+  assert.equal(first.toLowerCase(), second.toLowerCase());
+  assert.equal(ambiguous.toLowerCase(), second.toLowerCase());
   const spelling = createSpellingObserver(root, { maxEnumeratedEntries: 3 });
-  assert.equal(spelling("Name.txt"), null);
-  assert.equal(spelling("name.txt"), null);
-  assert.equal(spelling("NAME.txt"), undefined);
+  assert.equal(spelling(first), null);
+  assert.equal(spelling(second), null);
+  assert.equal(spelling(ambiguous), undefined);
 });

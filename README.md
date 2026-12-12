@@ -31,7 +31,7 @@ The optional `.markdown-quality.json` is looked up only at that root.
 - Run `normalize` in the same environments with the existing NFC and link-update rules.
 
 ESLint and ESLint Markdown install as ordinary npm dependencies.
-A patched Picomatch addresses the denial of service advisory in the glob matcher used for file selection.
+The package handles file selection and heading anchors directly.
 
 If `npm audit` reports KaTeX, the advisory notice explains how Markdown Quality uses the dependency.
 [Read the KaTeX audit notice](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/katex-advisory.md)
