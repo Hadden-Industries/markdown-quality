@@ -110,6 +110,14 @@
       "fixture": "test/affected-tests.test.js supplemental chain"
     },
     {
+      "id": "cli-glob-admission",
+      "dependency": "src/cli.js",
+      "consumer": "test/path-pattern-admission.test.js",
+      "kind": "spawn",
+      "evidence": "test/path-pattern-admission.test.js invokes the CLI for file and stdin policy admission",
+      "fixture": "test/affected-tests.test.js supplemental chain"
+    },
+    {
       "id": "cli-display",
       "dependency": "src/cli.js",
       "consumer": "test/diagnostic-display.test.js",

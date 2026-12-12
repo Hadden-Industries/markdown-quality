@@ -105,6 +105,14 @@ export async function main(args = process.argv.slice(2)) {
         "Installed Node differs from the execution profile.",
       );
     if (raw) {
+      // Raw stdin must check even excluded target paths before reading the
+      // stream. Admit the policy first, then let the execution worker make
+      // its own fresh observation after the potentially long stream read.
+      const { loadConfiguration } = await import("./configuration.js");
+      loadConfiguration(
+        { root, config: values.config, ...invocation },
+        { profileSnapshot },
+      );
       const { canonicalRelativePath } = await import("./documents.js");
       canonicalRelativePath(values["stdin-filepath"]);
       safePath(root, values["stdin-filepath"], {

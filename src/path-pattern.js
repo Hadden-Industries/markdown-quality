@@ -30,7 +30,8 @@ const literal = (value) => ({ kind: "literal", value });
  * negation, and syntax-bearing classes match only as character classes. */
 function bracket(source, start) {
   let end = start + 1;
-  const loneExclamation = source[end] === "!" && source[end + 1] === "]";
+  const loneExclamation =
+    source[end] === "!" && source[end + 1] === "]" && source[end + 2] !== "]";
   const negated =
     source[end] === "^" || (source[end] === "!" && !loneExclamation);
   if (negated) end++;
@@ -83,6 +84,84 @@ function literalValue(sequence) {
     : undefined;
 }
 
+/** Follow structural alternatives with a bounded set of component states.
+ * A brace can contribute part of a name, a directory or a whole subtree.
+ * Never expand the Cartesian product of consecutive brace lists. */
+function validateComponents(tokens, reject) {
+  function walk(sequence, initial) {
+    let states = initial;
+    for (const token of sequence) {
+      const after = new Set();
+      if (
+        token.alternatives &&
+        (!token.operator || token.operator === "@" || token.operator === "?")
+      ) {
+        for (const arm of token.alternatives)
+          for (const state of walk(arm, states)) after.add(state);
+      } else {
+        for (const state of states) {
+          if (isSlash(token)) {
+            if (state === "" || state === "." || state === "..")
+              reject(
+                "Use relative, nonempty directory components without traversal.",
+              );
+            after.add("");
+          } else if (token.count === 2) {
+            if (state !== "") reject("Use ** as a whole directory component.");
+            after.add("**");
+          } else {
+            if (state === "**")
+              reject("Use ** as a whole directory component.");
+            if (token.value === ":")
+              reject("Drive-qualified paths are unsupported.");
+            after.add(
+              token.value === "." && state.length < 2 ? state + "." : "name",
+            );
+          }
+        }
+      }
+      states = after;
+    }
+    return states;
+  }
+  const ends = walk(tokens, new Set([""]));
+  if (ends.has(".") || ends.has(".."))
+    reject("Use a relative path without traversal.");
+}
+
+/** Scan each component from its end. At a choice the largest possible number
+ * of extension separators governs whether a negative wildcard is ambiguous. */
+function validateExtensions(tokens, reject) {
+  let dots = 0;
+  for (let index = tokens.length - 1; index >= 0; index--) {
+    const token = tokens[index];
+    if (isSlash(token)) dots = 0;
+    else if (token.operator === "!") {
+      if (
+        token.bodyHasWildcard &&
+        (dots > 1 ||
+          (tokens[index + 1]?.value === "." &&
+            (index + 2 === tokens.length || isSlash(tokens[index + 2]))))
+      )
+        reject("A negated wildcard group allows one extension.");
+      if (token.bodyHasWildcard) dots = 2;
+    } else if (token.alternatives) {
+      let most = 0;
+      for (const arm of token.alternatives) {
+        let count = dots;
+        for (let part = arm.length - 1; part >= 0; part--) {
+          if (isSlash(arm[part])) count = 0;
+          else if (arm[part].value === ".") count++;
+        }
+        if (count > dots && (token.operator === "+" || token.operator === "*"))
+          count = 2;
+        most = Math.max(most, count);
+      }
+      dots = most;
+    } else if (token.value === ".") dots++;
+  }
+}
+
 /** Parse the same grammar for admission and matching. Never reinterpret
  * malformed input as a different pattern or a wider repair scope. */
 function readPattern(pattern, label) {
@@ -93,7 +172,7 @@ function readPattern(pattern, label) {
     reject("Expected a nonempty relative slash-separated pattern.");
   let source = pattern.startsWith("./") ? pattern.slice(2) : pattern;
   const negated = source.startsWith("!") && !source.startsWith("!(");
-  if (negated) source = source.slice(1);
+  if (negated) source = source.slice(source.startsWith("!./") ? 3 : 1);
   if (
     !source ||
     (negated && source[0] === "!") ||
@@ -115,18 +194,8 @@ function readPattern(pattern, label) {
     const start = cursor;
     const alternatives = [];
     do {
-      const armStart = cursor;
       const arm = sequence(end, separator);
       if (!arm.length) reject("Empty alternatives are unsupported.");
-      if (
-        isSlash(arm[0]) ||
-        arm.some((token, i) => isSlash(token) && isSlash(arm[i - 1])) ||
-        source
-          .slice(armStart, cursor)
-          .split("/")
-          .some((part) => part === "." || part === "..")
-      )
-        reject("An alternative must start with a relative path component.");
       if (!brace && arm.some(isSlash))
         reject("An extended glob cannot span directories.");
       alternatives.push(arm);
@@ -150,6 +219,11 @@ function readPattern(pattern, label) {
         matches: (character) => character >= range[1] && character <= range[2],
       };
     }
+    if (
+      brace &&
+      alternatives.some((arm) => /[^.]\.\.[^.]/u.test(literalValue(arm) ?? ""))
+    )
+      reject("Use ranges separately from brace lists.");
     const bodyHasStar = alternatives.some((arm) =>
       arm.some((t) => t.kind === "star"),
     );
@@ -162,10 +236,11 @@ function readPattern(pattern, label) {
         )
           reject("Ambiguous wildcard repetition.");
         const word = literalValue(arm);
-        if (word && word[0].repeat(word.length) === word) {
-          if (repeated.has(word[0]))
+        if (word && new Set(word).size === 1) {
+          const point = word.codePointAt(0);
+          if (repeated.has(point))
             reject("Overlapping repeated-character alternatives.");
-          repeated.add(word[0]);
+          repeated.add(point);
         }
       }
     }
@@ -175,6 +250,9 @@ function readPattern(pattern, label) {
       brace,
       alternatives,
       bodyHasStar,
+      bodyHasWildcard:
+        bodyHasStar ||
+        alternatives.some((arm) => arm.some((item) => item.kind === "one")),
       terminal: cursor === source.length,
     };
   }
@@ -245,30 +323,8 @@ function readPattern(pattern, label) {
     return tokens;
   }
   const tokens = sequence();
-  // A wildcard negation can bind one complete extension. Multiple dots or a
-  // second negative group in the same suffix have no unique interpretation.
-  for (const [index, token] of tokens.entries()) {
-    if (
-      token.operator !== "!" ||
-      !token.bodyHasStar ||
-      tokens[index + 1]?.value !== "."
-    )
-      continue;
-    let suffixEnd = index + 2;
-    while (suffixEnd < tokens.length && !isSlash(tokens[suffixEnd])) {
-      const part = tokens[suffixEnd++];
-      if (
-        part.value === "." ||
-        part.operator === "!" ||
-        part.alternatives?.some((arm) =>
-          arm.some((item) => item.value === "." || isSlash(item)),
-        )
-      )
-        reject("A negated wildcard group allows one extension.");
-    }
-    if (suffixEnd === index + 2)
-      reject("Empty extension after a negated wildcard group.");
-  }
+  validateComponents(tokens, reject);
+  validateExtensions(tokens, reject);
   return { source, negated, tokens };
 }
 

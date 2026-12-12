@@ -275,6 +275,50 @@ const scopeCases = [
     ],
     [[".github/", true]],
   ],
+  [
+    "docs/?(.)README.md",
+    [
+      ["docs/.README.md", true],
+      ["docs/README.md", true],
+      ["docs/other/README.md", false],
+    ],
+  ],
+  [
+    "docs/file{.,-}draft.md",
+    [
+      ["docs/file.draft.md", true],
+      ["docs/file-draft.md", true],
+      ["docs/filedraft.md", false],
+    ],
+  ],
+  [
+    "!./draft.md",
+    [
+      ["draft.md", false],
+      ["other.md", true],
+    ],
+  ],
+  [
+    "docs/[!]].md",
+    [
+      ["docs/a.md", true],
+      ["docs/].md", false],
+    ],
+  ],
+  [
+    "docs/!(v?.draft).md",
+    [
+      ["docs/v12.draft.md", true],
+      ["docs/v1.draft.md", false],
+    ],
+  ],
+  [
+    "docs/{draft,intro}/",
+    [
+      ["docs/draft/guide.md", false, "docs/draft/"],
+      ["docs/review/guide.md", false],
+    ],
+  ],
 ];
 
 for (const [pattern, files, subjects = []] of scopeCases) {
@@ -381,6 +425,16 @@ const rejectedPatterns = [
   "**/+(a|aa).md",
   "**/+(doc|*).md",
   "**/+(*.draft).md",
+  "docs/{**,README}.md",
+  "docs/pre{**,archive}/guide.md",
+  "docs/!(*.draft){.en,.fr}.md",
+  "docs/!(v?.draft).en.md",
+  "docs/{draft/,intro}/guide.md",
+  "{C:/private/**,docs/**}",
+  "docs/file{1..5..2,7}.md",
+  "!./!draft.md",
+  "!./../draft.md",
+  "+(📝|📝📝).md",
 ];
 
 for (const pattern of rejectedPatterns) {
