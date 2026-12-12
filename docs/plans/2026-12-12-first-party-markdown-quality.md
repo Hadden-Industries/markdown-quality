@@ -1,5 +1,35 @@
 # First-party Markdown Quality runtime
 
+## Controlling amendment for report comparison
+
+**DEC-10, maintainer decision of 13 December 2026.**
+Restrict `compareCheckReports` to exact published Markdown Quality result schemas.
+This replaces the open-ended caller-schema requirement of DEC-05 and SLICE-003 and supersedes its custom validation and identifier-resolution work.
+Keep the two schema arguments as evidence of the original report contracts.
+Require an exact JSON value match with the schema published for each reported package name and version.
+An object's member order and JSON whitespace carry no meaning.
+Array order, keywords, annotations and values do.
+Only validate against package-owned, integrity-checked reference documents.
+Never compile a caller's schema or resolve caller-controlled resource names.
+Fail with `INVALID_REPORT` on an unsupported version, substituted schema or mismatched report before computing a comparison.
+Keep the separate manifest, completed-check and scope requirements.
+
+On 13 December the public npm version list contained 14 archives with six distinct exported schemas.
+Read each archive without running it, verify the registry SHA-512 integrity, check the package identity and export, then fingerprint the result document.
+The alpha and 1.x packages used result schema 1, version 2.0.0 used 4, the published 3.x packages used two variants of 5, and 4.0.0 and 4.0.1 used different forms of 6.
+Do not infer eligibility from a Git tag, schema number, branch or development build.
+Schema 2 and 3 reports can remain historical test data but cannot enter the public comparison.
+There is no exemption for the local unpublished candidate.
+Use installed-result validation and independent paired observations for that candidate.
+For each later release, update the version mapping from an independently checked original before admitting its reports.
+Preserve all previous mappings.
+
+For AC-06 and QA-05, compare two genuine schema-1 check shapes, verify both 5 and 6 variants, and reject a permissive replacement, a changed keyword, a switched patch version, a fabricated package, and an unpublished schema.
+Exercise the SDK and comparison command.
+Keep independent structural and error comparisons with development Ajv for the fixed document vocabulary.
+Remove speculative generic URI and schema implementations and their superseded positive tests.
+Original signed checkpoints preserve their history.
+
 ## Controlling amendment for file selection
 
 **DEC-09, maintainer decision of 12 December 2026.**
@@ -193,12 +223,10 @@ Keep the configuration, profile, result, input-manifest and identity checks dist
 Do not silently remove, coerce or default rejected values before the owning validator sees them.
 
 [Report comparison](../../src/report-comparison.js) accepts two caller-supplied schemas.
-Validate each supplied document against its own schema, including independently authored historical schemas, then enforce report semantics, matching scopes, manifest uniqueness and input hashes.
-Support every archived schema and the existing valid caller cases, including local references, combinators and strict rejection of invalid schemas.
-Refuse unresolved references and unsupported assertions explicitly.
+Use DEC-10 to bind each supplied document to its published schema, then enforce report semantics, matching scopes, manifest uniqueness and input hashes.
+Support the published schema snapshots under DEC-10 and their local references and combinators.
 Never substitute the installed schema, ignore a constraint or fetch references.
-Differentially exercise the actual caller against Ajv before removal.
-Any previously supported caller schema rejected by a narrower implementation requires a compatibility decision before cutover.
+The maintainer explicitly retired custom schemas and unpublished variants.
 
 ### DEC-06. Separate layout from sentence ownership
 

@@ -471,13 +471,39 @@ const result = await runQuality({ root: ".", mode: "check" });
   Omission and `true` have the same behaviour for ordinary checks.
   The setting does not come from the project file, execution profile or logical request envelope.
 - `readExecutionProfile({ root, profile, invocation, purpose })` resolves a profile's resource policy without analysis.
-- `validateQualityResult(report, expected)` validates an ordinary schema-6 JSON report across JavaScript realms and returns the original report.
+- `validateQualityResult(report, expected)` validates an ordinary schema-6 JSON report against the installed package's result contract and returns the original report.
+  It accepts JSON objects from another JavaScript realm.
   In Jest's Node environment, pass the result from `runQuality` directly.
-- `compareCheckReports({ incumbent, candidate, incumbentSchema, candidateSchema, incumbentInputs, candidateInputs })` compares complete read-only check reports and refuses repair or preview receipts.
+- `compareCheckReports({ incumbent, candidate, incumbentSchema, candidateSchema, incumbentInputs, candidateInputs })` compares complete read-only check reports from [supported published versions](#published-report-comparison).
 - `stageCandidateData` and `qualifyGitMarkdown` support trusted qualification; see the [centralized contracts guide](centralized-contracts.md) and [CI trust guide](ci-trust.md).
 
 Unknown and removed option keys fail rather than restoring defaults.
 Schemas are exported as `./configuration-schema`, `./effective-configuration-schema`, `./result-schema`, `./execution-schema` and `./comparison-schema`.
+
+### Published report comparison
+
+For each side of `compareCheckReports`, supply the complete physical `check` report, the original `./result-schema` from the exact published package version named in that report, and the captured input manifest.
+The comparator checks the supplied schema against a frozen copy of that published contract, then validates the report against the frozen copy.
+JSON whitespace and object member order are immaterial.
+Array order, keywords, annotations and values must match.
+Unsupported package or report versions, substituted schemas, reports that fail their published schema, and logical, repair or preview receipts produce `INVALID_REPORT`.
+
+The comparator accepts these 14 versions of `@hadden-industries/markdown-quality`.
+The releases in each row exported the same schema.
+
+| Package versions supported                                                            | Result schema generation | Published schema variant |
+| ------------------------------------------------------------------------------------- | ------------------------ | ------------------------ |
+| `0.1.0-alpha.2`, `0.1.0-alpha.3`, `0.1.0-alpha.4`, `1.0.0`, `1.0.1`, `1.0.2`, `1.0.3` | 1                        | `1.0.3`                  |
+| `2.0.0`                                                                               | 4                        | `2.0.0`                  |
+| `3.0.0`                                                                               | 5                        | `3.0.0`                  |
+| `3.0.1`, `3.0.3`, `3.0.4`                                                             | 5                        | `3.0.1`                  |
+| `4.0.0`                                                                               | 6                        | `4.0.0`                  |
+| `4.0.1`                                                                               | 6                        | `4.0.1`                  |
+
+Result schema generations 2 and 3 never shipped in these npm packages.
+Reports from `3.0.2` and unpublished builds are ineligible.
+The comparison output itself uses schema 3.
+Use `validateQualityResult` from the package or development build that produced the new result.
 
 ## Result schema 6 essentials
 
