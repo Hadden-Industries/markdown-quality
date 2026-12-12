@@ -153,14 +153,17 @@ function validateExtensions(tokens, reject) {
     for (let i = sequence.length - 1; i >= 0; i--) {
       const token = sequence[i];
       if (isSlash(token)) {
-        // A directory embedded in an extension alternative is not bindable.
-        suffixes = new Set([inArm ? "unbound" : "empty"]);
+        // A leading slash in a brace arm closes the preceding component.
+        // A slash after extension text makes that arm impossible to bind.
+        suffixes = new Set([inArm && i !== 0 ? "unbound" : "empty"]);
       } else if (token.operator === "!") {
         if (token.bodyHasWildcard && suffixes.has("invalid"))
           reject(
             "A negated wildcard group allows one nonempty, unambiguous extension.",
           );
-        suffixes = new Set(["unbound"]);
+        // Basename groups do not count as dots, but cannot repair an
+        // already-invalid extension to their right.
+        suffixes = new Set([suffixes.has("invalid") ? "invalid" : "unbound"]);
       } else if (token.alternatives) {
         suffixes = branchStates(token, suffixes, walk);
       } else if (token.value === ".") {

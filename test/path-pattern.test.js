@@ -427,6 +427,8 @@ const rejectedPatterns = [
   "**/+(*.draft).md",
   "docs/{**,README}.md",
   "docs/!(*.draft).!(txt)",
+  "docs/!(*.draft)-!(private).en.md",
+  "docs/!(*.draft)-!(private)-!(internal).en.md",
   "docs/!(*.draft).{md,html/index.md}",
   "docs/!(*.draft){.md,.}",
   "docs/!(*.draft).?(txt)",
@@ -461,6 +463,30 @@ test("glob policy reports the invalid entry in each list before matching", () =>
       code: "INVALID_PATTERN",
       message: new RegExp(String.raw`\b${list}\[1\]`, "u"),
     });
+  }
+});
+
+test("a complete negated extension can precede alternative directory separators", () => {
+  const grouped = "docs/!(draft*).notes{/guide.md,/index.md}";
+  const ordinary = "docs/!(draft*).notes/{guide.md,index.md}";
+  for (const pattern of [grouped, ordinary]) {
+    const oracle = picomatch(pattern, { dot: true });
+    const select = createPathDecision({
+      include: ["**/*.md"],
+      exclude: [pattern],
+    });
+    for (const [file, excluded] of [
+      ["docs/final.notes/index.md", true],
+      ["docs/final.notes/guide.md", true],
+      ["docs/draft.notes/index.md", false],
+      ["docs/final.notes/readme.md", false],
+    ]) {
+      assert.equal(oracle(file), excluded);
+      assert.equal(
+        select(file, { explicit: true }).decision,
+        excluded ? "excluded" : "selected",
+      );
+    }
   }
 });
 
