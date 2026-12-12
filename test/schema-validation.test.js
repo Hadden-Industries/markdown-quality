@@ -378,3 +378,207 @@ test("comparison schemas resolve reachable local resources and enforce active co
     /asynchronous/u,
   );
 });
+
+for (const [label, alias] of [
+  ["local pointer", { $id: "#/definitions/op", const: "check" }],
+  ["anonymous root", { $id: "", definitions: { op: { const: "check" } } }],
+]) {
+  test(`schema repair prevents a nested identifier shadowing the ${label}`, () => {
+    const comparison = historicalComparison();
+    const callerSchema = {
+      type: "object",
+      properties: { operation: { $ref: "#/definitions/op" } },
+      definitions: { op: { const: "format" }, alias },
+    };
+    assert.equal(oracleFor(callerSchema)(comparison.incumbent), false);
+    assert.throws(() =>
+      compareCheckReports({ ...comparison, incumbentSchema: callerSchema }),
+    );
+  });
+}
+
+test("schema repair checks propertyNames with the implicit string context", async () => {
+  await assertParity(
+    { type: "object", propertyNames: { pattern: "^[a-zA-Z]+$" } },
+    [
+      ["valid property name and untyped value", { alpha: 7 }, true],
+      ["invalid property name", { "alpha-2": 7 }, false],
+    ],
+  );
+});
+
+for (const order of [
+  ["package", "tools"],
+  ["tools", "package"],
+]) {
+  test(`schema repair scopes referenced declarations in ${order.join(" then ")} order`, async () => {
+    const properties = {
+      package: {
+        type: "object",
+        required: ["name"],
+        allOf: [{ $ref: "#/definitions/named" }],
+      },
+      tools: { $ref: "#/definitions/named" },
+    };
+    await assertParity(
+      {
+        type: "object",
+        properties: Object.fromEntries(
+          order.map((key) => [key, properties[key]]),
+        ),
+        definitions: {
+          named: { type: "object", properties: { name: { type: "string" } } },
+        },
+      },
+      [
+        [
+          "valid both contexts",
+          { package: { name: "guide" }, tools: {} },
+          true,
+        ],
+        [
+          "required property missing",
+          { package: {}, tools: { name: "guide" } },
+          false,
+        ],
+        [
+          "shared reference still checks the tools type",
+          { package: { name: "guide" }, tools: { name: 7 } },
+          false,
+        ],
+      ],
+    );
+  });
+}
+
+for (const [label, bytes] of [
+  ["undefined", undefined],
+  ["nonfinite", Infinity],
+]) {
+  test(`schema repair preserves manifest errors for ${label} bytes`, () => {
+    const comparison = historicalComparison();
+    const [entry] = comparison.incumbentInputs;
+    assert.throws(
+      () =>
+        compareCheckReports({
+          ...comparison,
+          incumbentInputs: [{ ...entry, bytes }],
+        }),
+      {
+        code: "INVALID_INPUT_MANIFEST",
+        message: "Invalid source input manifest.",
+      },
+    );
+  });
+}
+
+test("schema repair preserves result errors for malformed unique paths", () => {
+  const report = createInitialQualityResult("check");
+  report.errors = [
+    { code: "INVALID_CONFIG", message: "Configuration failed." },
+  ];
+  assert.equal(validateQualityResult(report), report);
+  const wrong = {
+    ...report,
+    selection: {
+      ...report.selection,
+      files: ["guide.md", { path: undefined }],
+    },
+  };
+  assert.equal(oracleFor(schema("result"))(wrong), false);
+  assert.throws(() => validateQualityResult(wrong), {
+    code: "INVALID_RESULT",
+    message: "Quality result does not match the installed schema.",
+  });
+});
+
+test("schema repair resolves relative local identifiers with a URN base", async () => {
+  await assertParity(
+    {
+      $id: "urn:example:report",
+      type: "object",
+      properties: { operation: { $ref: "op" } },
+      definitions: { op: { $id: "op", const: "check" } },
+    },
+    [
+      ["local relative resource", { operation: "check" }, true],
+      [
+        "local resource still restricts the data",
+        { operation: "format" },
+        false,
+      ],
+    ],
+  );
+});
+
+test("schema repair checks sparse array constants through the SDK comparator", () => {
+  const comparison = historicalComparison();
+  const callerSchema = {
+    type: "object",
+    properties: {
+      tools: { type: "object", properties: { features: { const: ["wasm"] } } },
+    },
+  };
+  const ordinary = { ...comparison.incumbent, tools: { features: ["wasm"] } };
+  const sparse = { ...ordinary, tools: { features: Array(1) } };
+  const oracle = oracleFor(callerSchema);
+  assert.equal(oracle(ordinary), true);
+  assert.equal(oracle(sparse), false);
+  assert.equal(
+    compareCheckReports({
+      ...comparison,
+      incumbent: ordinary,
+      incumbentSchema: callerSchema,
+    }).incumbent.reportSchemaVersion,
+    2,
+  );
+  assert.throws(
+    () =>
+      compareCheckReports({
+        ...comparison,
+        incumbent: sparse,
+        incumbentSchema: callerSchema,
+      }),
+    {
+      code: "INVALID_REPORT",
+      message: "Report does not match its supplied schema.",
+    },
+  );
+});
+
+test("schema repair checks strict union types only in reachable definitions", async () => {
+  const definitions = { legacyId: { type: ["string", "number"] } };
+  await assertParity({ type: "object", definitions }, [
+    ["unused union schema", { id: "legacy" }, true],
+  ]);
+  const reachable = {
+    type: "object",
+    properties: { id: { $ref: "#/definitions/legacyId" } },
+    definitions,
+  };
+  assert.throws(() => oracleFor(reachable));
+  const { compileSchema } = await import("../src/schema-validation.js");
+  assert.throws(() => compileSchema(reachable));
+});
+
+test("schema repair admits shared schema fragments across identifier scopes", async () => {
+  const name = { type: "string" };
+  const callerSchema = {
+    $id: "https://example.invalid/reports/root",
+    type: "object",
+    properties: {
+      package: { $id: "package", type: "object", properties: { name } },
+      tools: { $id: "tools", type: "object", properties: { name } },
+    },
+  };
+  const cases = [
+    ["ordinary report", { package: { name: "guide" }, tools: {} }, true],
+    [
+      "invalid name in second scope",
+      { package: { name: "guide" }, tools: { name: 7 } },
+      false,
+    ],
+  ];
+  await assertParity(JSON.parse(JSON.stringify(callerSchema)), cases);
+  await assertParity(callerSchema, cases);
+});

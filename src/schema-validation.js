@@ -15,12 +15,14 @@ const has = (obj, key) => obj[key] !== undefined;
 function equalValue(a, b) {
   if (a === b) return true;
   if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
-  if (Array.isArray(a))
-    return (
-      Array.isArray(b) &&
-      a.length === b.length &&
-      a.every((v, i) => equalValue(v, b[i]))
-    );
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    // Missing elements must not satisfy an array constant by omission.
+    for (let index = 0; index < a.length; index++)
+      if (!Object.hasOwn(a, index) || !equalValue(a[index], b[index]))
+        return false;
+    return true;
+  }
   if (Array.isArray(b)) return false;
   const keys = Object.keys(a);
   return (
@@ -281,7 +283,9 @@ export function compileSchema(schema) {
               "must contain at least 1 valid item(s)",
             );
         }
-        if (rule.uniqueItems) {
+        // The key encoder accepts JSON only. A malformed manifest entry or
+        // path already has a structural error that the caller must receive.
+        if (rule.uniqueItems && errors.length === start) {
           const pair = duplicate(value);
           if (pair)
             error(

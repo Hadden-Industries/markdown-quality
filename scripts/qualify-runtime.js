@@ -4,6 +4,11 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
+
+// Keep the comparison tool in the producer's dependency graph. Resolving
+// it relative to the installed CLI could select an unrelated consumer copy.
+const schemaComparator = createRequire(import.meta.url).resolve("ajv");
 /** Exercise exact output, preservation and failure contracts with the selected Node. */
 export function qualifyRuntime(cli, consumer, environment, engine) {
   const root = mkdtempSync(join(consumer, "runtime-corpus-"));
@@ -55,7 +60,7 @@ const require=createRequire(process.argv[2]);
 const api=await import(pathToFileURL(require.resolve('@hadden-industries/markdown-quality')));
 for(const name of ['runQuality','inspectSelection','processLogicalDocument','executeQualityRequest','validateQualityResult','readExecutionProfile','compareCheckReports','stageCandidateData','qualifyGitMarkdown']) assert.equal(typeof api[name],'function',name);
 for(const name of ['processDocument','executeQuality','createResult','compareQualityReports','stageCandidate','qualifyCandidate']) assert.equal(api[name],undefined,name);
-const Ajv=require('ajv');
+const Ajv=require(process.argv[4]);
 for(const name of ['configuration-schema','effective-configuration-schema','result-schema','execution-schema','comparison-schema']) {
   const schema=JSON.parse(readFileSync(require.resolve('@hadden-industries/markdown-quality/'+name),'utf8'));
   new Ajv({strict:true}).compile(schema);
@@ -79,7 +84,7 @@ if (engine) {
     );
     const publicExecution = spawnSync(
       process.execPath,
-      [publicProbe, cli, root],
+      [publicProbe, cli, root, schemaComparator],
       { env: environment, timeout: 30000, encoding: "utf8", windowsHide: true },
     );
     assert.equal(
