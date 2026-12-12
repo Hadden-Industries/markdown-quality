@@ -79,7 +79,10 @@ function openSnapshot({ file, generation, fingerprint }) {
         "INVALID_REPORT",
         "The installed historical schema differs from its published identity.",
       );
-    cache.set(file, { schema, validate: compileSchema(schema) });
+    cache.set(file, {
+      schema,
+      validate: compileSchema(schema, { retainErrors: false }),
+    });
   }
   return cache.get(file);
 }

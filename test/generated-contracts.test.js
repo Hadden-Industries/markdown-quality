@@ -263,9 +263,9 @@ test("the current compatibility guide describes the actual exported schema versi
       `configuration schema ${configurationSchemaVersion}, preset .* result schema ${resultSchemaVersion}\\.`,
     ),
   );
-  assert.ok(
-    guide.includes(`check reports of schemas 1 through ${resultSchemaVersion}`),
-  );
+  assert.match(guide, /published result schemas 1, 4, 5 and 6/u);
+  assert.ok(guide.includes("consumer-guide.md#published-report-comparison"));
+  assert.doesNotMatch(guide, /check reports of schemas 1 through/u);
   const ciGuide = readFileSync(join(root, "docs/ci-trust.md"), "utf8");
   assert.ok(
     ciGuide.includes(

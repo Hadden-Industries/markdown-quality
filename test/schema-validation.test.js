@@ -240,6 +240,18 @@ test("the SDK preserves result errors for malformed unique paths", () => {
   });
 });
 
+test("cached verdict-only validators retain no previous report errors", async () => {
+  const { compileSchema } = await import("../src/schema-validation.js");
+  const document = schema("configuration");
+  const validate = compileSchema(document, { retainErrors: false });
+  const value = { include: Array(1000).fill("") };
+  assert.equal(oracleFor(document)(value), false);
+  assert.equal(validate(value), false);
+  assert.ok(validate.errors === null);
+  assert.equal(validate({}), true);
+  assert.equal(validate.errors, null);
+});
+
 test("fixed schema preparation covers every installed contract and refuses vocabulary drift", async () => {
   const { compileSchema } = await import("../src/schema-validation.js");
   for (const name of [

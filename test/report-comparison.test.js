@@ -5,47 +5,28 @@ import Ajv from "ajv";
 import { readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
-import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { consumer } from "./helpers.js";
-import { compareCheckReports } from "../src/report-comparison.js";
-import { executeQualityRequest, runQuality } from "../src/quality.js";
-const publishedSchema = (version) =>
-  JSON.parse(
-    readFileSync(
-      new URL(`../schemas/published/${version}.json`, import.meta.url),
-    ),
-  );
-const historicalSchema = publishedSchema("1.0.3");
-const currentSchema = publishedSchema("4.0.1");
+import {
+  compareCheckReports,
+  executeQualityRequest,
+  runQuality,
+  validateQualityResult,
+} from "../src/quality.js";
+import {
+  capturedInputManifest,
+  createPublishedCheckReport,
+  readPublishedResultSchema,
+} from "./published-check-fixture.js";
+const historicalSchema = readPublishedResultSchema("1.0.3");
+const currentSchema = readPublishedResultSchema("4.0.1");
 const comparisonSchema = JSON.parse(
   readFileSync(new URL("../schemas/comparison.schema.json", import.meta.url)),
 );
 
-/** Construct a complete schema-1 check against the published 1.0.3 shape. */
-function historicalCheck(files = []) {
-  return {
-    schemaVersion: 1,
-    package: { name: "@hadden-industries/markdown-quality", version: "1.0.3" },
-    preset: "authored-gfm@1",
-    tools: {},
-    operation: "check",
-    configDigest: null,
-    configuration: null,
-    selection: {
-      mode: "explicit",
-      files,
-      exclusions: [],
-    },
-    diagnostics: [],
-    outcome: "clean",
-    exitCode: 0,
-    written: [],
-    unchanged: [...files],
-    unprocessed: [],
-    errors: [],
-  };
-}
+const historicalCheck = (files = []) =>
+  createPublishedCheckReport("1.0.3", 1, files);
+const publishedCheck = (files) => createPublishedCheckReport("4.0.1", 6, files);
 test("comparison CLI exposes a bypass for its input-file byte ceiling", (t) => {
   const original = historicalCheck();
   const root = consumer(t, {
@@ -174,23 +155,52 @@ test("read-only report comparison requires identical captured source identities"
   );
 });
 
-test("selected-file comparison carries dependency-driven finding changes", async (t) => {
-  const selected = "# Guide\n\n[Usage](usage.md#usage).\n";
-  const root = consumer(t, { "guide.md": selected, "usage.md": "# Usage\n" });
+const linkedGuide = "# Guide\n\n[Usage](usage.md#usage).\n";
+const missingUsageFragment = {
+  path: "guide.md",
+  source: "quality",
+  rule: "quality/unresolved-local-fragment",
+  line: 3,
+  column: 1,
+  message:
+    "Local fragment #usage does not match a heading or supported anchor in usage.md.",
+  severity: "error",
+};
+
+test("development checks observe findings when a read dependency changes", async (t) => {
+  const root = consumer(t, {
+    "guide.md": linkedGuide,
+    "usage.md": "# Usage\n",
+  });
   const request = { root, files: ["guide.md"] };
   const incumbent = await runQuality(request);
   writeFileSync(join(root, "usage.md"), "# Overview\n");
   const candidate = await runQuality(request);
-  assert.equal(incumbent.exitCode, 0);
-  assert.equal(candidate.exitCode, 1);
+  validateQualityResult(incumbent, { exitCode: 0 });
+  validateQualityResult(candidate, { exitCode: 1 });
+  assert.deepEqual(candidate.selection.files, ["guide.md"]);
   assert.deepEqual(candidate.selection.readDependencies, ["usage.md"]);
-  const inputs = [
-    {
-      path: "guide.md",
-      bytes: Buffer.byteLength(selected),
-      sha256: createHash("sha256").update(selected).digest("hex"),
-    },
-  ];
+  assert.ok(
+    candidate.diagnostics.some(
+      (item) =>
+        item.path === missingUsageFragment.path &&
+        item.rule === missingUsageFragment.rule,
+    ),
+  );
+  assert.equal(readFileSync(join(root, "guide.md"), "utf8"), linkedGuide);
+});
+
+test("published selected-file comparison carries dependency-driven finding changes", () => {
+  const incumbent = publishedCheck(["guide.md"]);
+  const candidate = publishedCheck(["guide.md"]);
+  for (const report of [incumbent, candidate]) {
+    report.configuration.links.checkLocalTargets = true;
+    report.selection.readDependencies = ["usage.md"];
+  }
+  candidate.diagnostics = [missingUsageFragment];
+  candidate.qualityStatus = "findings";
+  candidate.exitCode = 1;
+  const inputs = capturedInputManifest("guide.md", linkedGuide);
   const result = compareCheckReports({
     incumbent,
     candidate,
@@ -203,10 +213,7 @@ test("selected-file comparison carries dependency-driven finding changes", async
     result.incumbent.inputManifestSha256,
     result.candidate.inputManifestSha256,
   );
-  assert.deepEqual(
-    result.added.map((d) => d.rule),
-    ["quality/unresolved-local-fragment"],
-  );
+  assert.deepEqual(result.added, [missingUsageFragment]);
 });
 
 test("historical comparison preserves configuration and distinguishes rewording from changed findings", () => {
@@ -331,10 +338,8 @@ test("historical comparison preserves configuration and distinguishes rewording 
   );
 });
 
-test("schema-6 complete check reports preserve the comparison contract", async (t) => {
-  const root = consumer(t, { "a.md": "Alpha.\n" });
-  const incumbent = await executeQualityRequest({ mode: "check", root });
-  assert.equal(incumbent.schemaVersion, 6);
+test("published schema-6 complete check reports preserve the comparison contract", () => {
+  const incumbent = publishedCheck(["a.md"]);
   assert.equal(incumbent.engine.backend, "wasm");
   assert.equal(incumbent.operationStatus, "completed");
   assert.equal(incumbent.qualityBasis, "input");
@@ -350,14 +355,7 @@ test("schema-6 complete check reports preserve the comparison contract", async (
     severity: "info",
   });
   candidate.qualityStatus = "findings";
-  const bytes = readFileSync(join(root, "a.md"));
-  const inputs = [
-    {
-      path: "a.md",
-      bytes: bytes.length,
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-    },
-  ];
+  const inputs = capturedInputManifest("a.md", "Alpha.\n");
   const comparison = compareCheckReports({
     incumbent,
     candidate,
@@ -414,9 +412,19 @@ test("schema-6 complete check reports preserve the comparison contract", async (
       }),
     { code: "INVALID_REPORT" },
   );
-  const repair = await runQuality({ mode: "format", root });
-  assert.equal(repair.schemaVersion, 6);
-  assert.equal(repair.operation, "format");
+  const repair = publishedCheck(["a.md"]);
+  repair.operation = "format";
+  repair.qualityBasis = "applied";
+  repair.documentResults[0].writeStatus = "unchanged";
+  const [{ bytes, sha256 }] = inputs;
+  repair.documentResults[0].candidate = {
+    inputSha256: sha256,
+    inputBytes: bytes,
+    outputSha256: sha256,
+    outputBytes: bytes,
+    changed: false,
+  };
+  assert.equal(new Ajv({ strict: true }).compile(currentSchema)(repair), true);
   assert.throws(
     () =>
       compareCheckReports({
@@ -429,6 +437,18 @@ test("schema-6 complete check reports preserve the comparison contract", async (
       }),
     /complete read-only/u,
   );
+});
+
+test("development checks and repairs validate against the installed package", async (t) => {
+  const root = consumer(t, { "a.md": "Alpha.\n" });
+  const check = await executeQualityRequest({ mode: "check", root });
+  validateQualityResult(check, { operation: "check", exitCode: 0 });
+  assert.equal(check.operationStatus, "completed");
+  assert.equal(check.qualityBasis, "input");
+  const repair = await runQuality({ mode: "format", root });
+  validateQualityResult(repair, { operation: "format", exitCode: 0 });
+  assert.equal(repair.operationStatus, "completed");
+  assert.equal(repair.qualityBasis, "applied");
 });
 
 test("comparison accepts published schema values independently of JSON property order", () => {

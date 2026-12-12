@@ -15,7 +15,7 @@ const schema = JSON.parse(
     "utf8",
   ),
 );
-const validate = compileSchema(schema);
+const validate = compileSchema(schema, { retainErrors: false });
 const invalid = (message) => fail("INVALID_RESULT", message);
 
 const isEnumerable = (value, key) =>
