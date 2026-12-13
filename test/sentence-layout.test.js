@@ -2457,6 +2457,45 @@ test("a possessive sees the rendered space inside definite speech", () => {
   }
 });
 
+test("only exact prose endings can combine with a linked initial", () => {
+  for (const phrase of [
+    "Use 'Option'[<sup>d</sup>](./)\x60've'.trim()\x60 here.",
+    "Use 'Option'[\x60d\x60](./)'ve here.",
+    "The authors of 'Up'[d&#x20DD;](./)'ve won.",
+    "The authors of 'Up'[**d**&#x301;](./)'ve won.",
+    "The authors of 'Up'[T&#x20DD;](./)’ve won.",
+  ]) {
+    const input = phrase + " Next.\n";
+    const output = phrase + "\nNext.\n";
+    assert.equal(formatSentences(input, parse(input)), output, input);
+    assert.deepEqual(kinds(input), [[1, "fused"]], input);
+    assert.equal(formatSentences(output, parse(output)), output, input);
+  }
+});
+
+test("a closing quote stays outside the adjacent label and spacing", () => {
+  for (const gap of [" ", "&nbsp;", "&#32;", "&#xA0;"]) {
+    for (const ending of ["today", "*today*", "today&#x301;"]) {
+      const first =
+        "Read ‘[1](./)'*Stop!*'[ref](./) " + ending + "’" + gap + "in silence.";
+      const input = first + " Use name=''. Next.\n";
+      const output = first + "\nUse name=''.\nNext.\n";
+      assert.equal(formatSentences(input, parse(input)), output, input);
+      assert.deepEqual(kinds(input), [[1, "fused"]], input);
+      assert.equal(formatSentences(output, parse(output)), output, input);
+    }
+  }
+  for (const hyphen of ["-", "&#45;", "‑"]) {
+    const first =
+      "Buy the ‘He said '*Stop!*'[ref](./)’[T](./)" + hyphen + "shirt.";
+    const input = first + " Set name=''. Next.\n";
+    const output = first + "\nSet name=''.\nNext.\n";
+    assert.equal(formatSentences(input, parse(input)), output, input);
+    assert.deepEqual(kinds(input), [[1, "fused"]], input);
+    assert.equal(formatSentences(output, parse(output)), output, input);
+  }
+});
+
 test("only complete prose atoms expose terminal punctuation", () => {
   const cases = [
     ['He said "one. Two." End.', 'He said "one. Two."\nEnd.'],

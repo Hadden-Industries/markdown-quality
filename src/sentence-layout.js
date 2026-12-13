@@ -4,7 +4,7 @@ import {
   phrasingTag,
   adjacentWordLimit,
   displayLiteral,
-  endsWithWord,
+  finalWordCharacter,
 } from "./literal-protection.js";
 import { diagnosticPosition } from "./markdown-inlines.js";
 import {
@@ -527,7 +527,7 @@ function* tokens(
         mark: lastAtomMark(text, node, inlineEndings),
         wordEnd:
           (text[end] === "'" || text[end] === "’") &&
-          endsInWord(paragraph.children, index, inlineEndings),
+          visibleEnding(paragraph.children, index, inlineEndings),
       };
       continue;
     }
@@ -633,11 +633,13 @@ function citationLabel(node) {
       for (const point of part.value) {
         if (initial) {
           if (!/^\p{M}$/u.test(point)) return null;
+          initial.decorated = true;
         } else if (/^\p{N}$/u.test(point)) number = true;
         else if (!number && letter.test(point))
           initial = {
             kind: "initial",
             tail: point,
+            decorated: false,
             startsInCode: part.type === "inlineCode",
           };
         else return null;
@@ -657,7 +659,7 @@ function citationLabel(node) {
 // Read the last visible base character, walking back over detached
 // combining marks and transparent formatting. Top-level comments and
 // citations separate words, even if they contain letters themselves.
-function endsInWord(nodes, index, inlineEndings) {
+function visibleEnding(nodes, index, inlineEndings) {
   const stack = [{ nodes, index }];
   while (stack.length) {
     const current = stack.at(-1);
@@ -683,7 +685,7 @@ function endsInWord(nodes, index, inlineEndings) {
       )
         return false;
     } else if (node.type === "text" || node.type === "inlineCode") {
-      if (!/^\p{M}*$/u.test(node.value)) return endsWithWord(node.value);
+      if (!/^\p{M}*$/u.test(node.value)) return finalWordCharacter(node.value);
     } else if (
       (terminalAtomTypes.has(node.type) || node.type === "linkReference") &&
       node.children?.length &&
@@ -795,14 +797,18 @@ function adjacentWord(text, token, afterLabel = false, checkSuffix = true) {
   return word;
 }
 
-function opaqueSuffix({ tail, delimiter, startsInCode }, inQuote) {
+function opaqueSuffix(
+  { tail, delimiter, startsInCode },
+  inQuote,
+  continuation = "",
+) {
   if (startsInCode) return false;
   const suffix =
     /^(?:[sdmt]|ll|ve|re)(?![\p{L}\p{M}\p{N}]|['’][\p{L}\p{N}])/iu.exec(
       tail,
     )?.[0];
   if (!suffix || (!inQuote && suffix.length === delimiter)) return false;
-  const rest = tail.slice(suffix.length);
+  const rest = tail.slice(suffix.length) + continuation;
   if (suffix.toLowerCase() === "re" && rest.startsWith(":")) return false;
   // T-shirt and Re-enter open speech. The possessive in bird's-eye
   // remains attached even when a textless link separates it from bird.
@@ -813,10 +819,10 @@ function opaqueSuffix({ tail, delimiter, startsInCode }, inQuote) {
 // Never infer a preceding word from a link destination or tag spelling.
 function wordBefore(text, token, previous) {
   if (previous?.kind === "atom") {
-    if (previous.wordEnd) return true;
+    if (previous.wordEnd) return previous.wordEnd;
     if (!previous.opaque) return false;
     const { nodes, index, inlineEndings } = token.adjacent;
-    return endsInWord(nodes, index - 3, inlineEndings);
+    return visibleEnding(nodes, index - 3, inlineEndings);
   }
   let end = token.start;
   if (text[end - 1] === "\\") end--;
@@ -827,10 +833,10 @@ function wordBefore(text, token, previous) {
     if (ref?.end === end) {
       let start = i;
       while (start > 0 && text[start - 1] === "\\") start--;
-      return (i - start) % 2 === 0 && endsWithWord(ref.value);
+      return (i - start) % 2 === 0 && finalWordCharacter(ref.value);
     }
   }
-  return /[\p{L}\p{N}]$/u.test(text.slice(Math.max(0, end - 2), end));
+  return finalWordCharacter(text.slice(Math.max(0, end - 2), end));
 }
 
 // Use the same word classification in the delimiter stack and when
@@ -844,7 +850,8 @@ function apostropheRole(text, token, previous, inQuote) {
     const label = citationLabel(next);
     if (label?.kind === "citation") return "close";
     if (label?.kind === "initial") {
-      const after = adjacentWord(text, token, true).tail;
+      const continuation = adjacentWord(text, token, true);
+      const after = continuation.tail;
       const apostrophe = /^['’]\p{L}/u.test(after);
       const ending =
         apostrophe &&
@@ -852,15 +859,19 @@ function apostropheRole(text, token, previous, inQuote) {
       if (!letter.test(after) && (!apostrophe || ending)) {
         // Two independently valid endings need not form a compound
         // contraction. Only the linked forms 'd've and 't've do here.
-        if (wordBefore(text, token, previous)) {
-          // Use the parsed initial alone. A comment in its label or a
-          // trailing numeric annotation is not part of either ending.
+        if (
+          !label.decorated &&
+          !label.startsInCode &&
+          !continuation.startsInCode &&
+          wordBefore(text, token, previous)
+        ) {
+          // Only undecorated prose letters form English suffixes.
+          // Keep the following spelling separate so a hyphen can
+          // continue a word without admitting an annotation as text.
           if (
             ending
-              ? !label.startsInCode &&
-                /^[dt]$/iu.test(label.tail) &&
-                /^['’]ve/iu.test(after)
-              : token.raw === "’" && opaqueSuffix(label, true)
+              ? /^[dt]$/iu.test(label.tail) && /^['’]ve/iu.test(after)
+              : token.raw === "’" && opaqueSuffix(label, true, after)
           )
             return "internal";
         }
@@ -947,7 +958,7 @@ function pairedOpenings(text, paragraph, quotes, diagnostic, hints) {
         whitespace.test(
           visibleUnit(text, token.end, token.textEnd)?.value ?? "",
         ) &&
-        wordBefore(text, token, previous);
+        /^[sS]$/u.test(wordBefore(text, token, previous));
       const role =
         curly === "internal" || possessive
           ? null
