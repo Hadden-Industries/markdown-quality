@@ -98,9 +98,16 @@ function displayPayloads(text) {
     parser.document().write(preprocess()(text, undefined, true)),
   );
   const tasks = new Map();
-  for (const [kind, token] of events) {
-    if (kind === "enter" && token.type === "taskListCheck")
-      tasks.set(token.start.offset, token.end.offset - token.start.offset);
+  const hardBreaks = new Set();
+  for (const [kind, token, context] of events) {
+    if (kind !== "enter") continue;
+    if (token.type === "taskListCheck")
+      tasks.set(token.start.offset, {
+        width: context.sliceSerialize(token).length,
+        end: token.end.offset,
+      });
+    if (token.type === "hardBreakTrailing" || token.type === "hardBreakEscape")
+      hardBreaks.add(token.start.offset);
   }
   const values = [];
   const bom = text.startsWith("\uFEFF") ? 1 : 0;
@@ -108,7 +115,10 @@ function displayPayloads(text) {
     if (kind !== "enter" || token.type !== "paragraph") continue;
     let raw = context.sliceSerialize(token).replace(/[ \t]+$/u, "");
     const marker = tasks.get(token.start.offset);
-    if (marker) raw = raw.slice(marker).replace(/^(?:[ \t]+|\r\n?|\n)/u, "");
+    // Strip only a soft task separator, in the same logical coordinates
+    // as the paragraph. A hard break remains part of the parsed tree.
+    if (marker && !hardBreaks.has(marker.end))
+      raw = raw.slice(marker.width).replace(/^[ \t\r\n]+/u, "");
     if (
       raw.startsWith("$$") &&
       raw.length >= 4 &&
