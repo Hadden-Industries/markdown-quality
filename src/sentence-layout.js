@@ -514,6 +514,7 @@ function* tokens(text, paragraph, quoteDepth, diagnostic, inlineHtml) {
       yield {
         ...boundary(node, range),
         mark: lastAtomMark(text, node),
+        wordEnd: text[end] === "'" && endsInWord(node),
       };
       continue;
     }
@@ -611,16 +612,33 @@ function citation(node, allowInitial = false) {
     if (done) {
       stack.pop();
     } else if (part.type === "text" || part.type === "inlineCode") {
-      if (initial) return false;
-      if (/^\p{N}+$/u.test(part.value)) number = true;
-      else if (allowInitial && !number && /^\p{L}$/u.test(part.value))
-        initial = true;
-      else return false;
+      for (const point of part.value) {
+        if (initial) {
+          if (!/^\p{M}$/u.test(point)) return false;
+        } else if (/^\p{N}$/u.test(point)) number = true;
+        else if (allowInitial && !number && letter.test(point)) initial = true;
+        else return false;
+      }
+    } else if (part.type === "html" && part.value.startsWith("<!--")) {
+      continue;
     } else if (terminalAtomTypes.has(part.type) && part.children?.length) {
       stack.push(part.children.values());
     } else return false;
   }
   return number || initial;
+}
+
+function endsInWord(node) {
+  if (citation(node)) return false;
+  while (
+    node.children?.length &&
+    (terminalAtomTypes.has(node.type) || node.type === "linkReference")
+  )
+    node = node.children.at(-1);
+  return (
+    (node.type === "text" || node.type === "inlineCode") &&
+    /[\p{L}\p{N}]\p{M}*$/u.test(node.value)
+  );
 }
 
 // Iterate over visible text only. Stop at an image, a break, an
@@ -709,18 +727,17 @@ function closingDelimiter(text, token, frames, afterSpace, previous) {
       citation(token.adjacent.nodes[token.adjacent.index], true)
     )
       return "close";
-    if (previous?.opaque) {
+    if (previous?.kind === "atom" && !previous.wordEnd) {
       const word = adjacentWord(text, token);
       if (opaqueSuffix(word, inQuote)) return null;
-      if (letterOrDigit.test(word.tail)) return "open";
+      if (previous.opaque && letterOrDigit.test(word.tail)) return "open";
     } else {
       // The token immediately before an escaped apostrophe is its
       // backslash. Its preceding letter still belongs to the same word.
       const left =
         text[token.start - 1] === "\\" ? token.start - 2 : token.start - 1;
       if (
-        (letterOrDigit.test(text[left] ?? "") ||
-          (previous?.kind === "atom" && !previous.mark)) &&
+        (letterOrDigit.test(text[left] ?? "") || previous?.wordEnd) &&
         letterOrDigit.test(adjacentWord(text, token).tail)
       )
         return null;
