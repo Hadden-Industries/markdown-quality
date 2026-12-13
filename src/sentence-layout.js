@@ -886,12 +886,14 @@ function apostropheRole(text, token, previous, inQuote) {
   } else {
     const left = wordBefore(text, token, previous);
     if (left) {
+      // A word ending cannot open a straight quote just because the
+      // source token ends in markup. Inside speech, ordinary decimal
+      // digits can follow an elision, while superscripts annotate it.
+      if (!inQuote) return "internal";
       const right = adjacentWord(text, token).tail;
-      // Either apostrophe can join letters or separate decimal digits.
-      // Superscript annotations never supply that second digit.
       if (
         letter.test(right) ||
-        (/\p{Nd}/u.test(left) && /^\p{Nd}/u.test(right))
+        (/^\p{Nd}/u.test(right) && (token.raw === "'" || /\p{Nd}/u.test(left)))
       )
         return "internal";
     }
