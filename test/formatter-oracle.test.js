@@ -127,3 +127,76 @@ test("policy differences need a reason and preservation evidence determines impr
     "Unexpected first-party result",
   );
 });
+
+test("a fresh historical instance supports repeat calls in the same process", async () => {
+  const report = await compareFormatters();
+  assert.equal(report.cases.length, 34);
+  assert.equal(report.counts.regression, 0);
+});
+
+test("folding prose cannot conceal a changed formula or heading anchor", () => {
+  for (const [input, output] of [
+    ["$$\nx\t\nb\n$$\n", "$$\nx\nb\n$$\n"],
+    ["# A  B\n\n[Jump](#a--b)\n", "# A B\n\n[Jump](#a--b)\n"],
+  ]) {
+    const changed = { output };
+    rejects(
+      { id: "control", stage: "layout", input, expected: changed },
+      changed,
+      changed,
+      changed,
+      "Changed Markdown meaning",
+    );
+  }
+});
+
+test("literal line endings follow the Markdown value of each node", () => {
+  for (const [input, output] of [
+    ["\x60a != B\x60\n", "\x60a !=\nB\x60\n"],
+    [
+      "\x60\x60\x60text\r\na\r\nb\r\n\x60\x60\x60\r\n",
+      "\x60\x60\x60text\na\nb\n\x60\x60\x60\n",
+    ],
+    ["$$\r\nx\t\r\nb\r\n$$\r\n", "$$\nx\t\nb\n$$\n"],
+  ]) {
+    const changed = { output };
+    const result = assessFixture(
+      { id: "control", stage: "layout", input, expected: changed },
+      changed,
+      changed,
+      changed,
+    );
+    assert.equal(result.classification, "equivalent", inspect(result));
+  }
+});
+
+test("a remaining finding needs its own reviewed second-pass position", () => {
+  const expected = {
+    output: "One.\nNext.\n\n> First\n> continues.\n",
+    diagnostics: [
+      ["fused", 1],
+      ["wrap", 4],
+    ],
+  };
+  const item = {
+    id: "control",
+    stage: "sentence",
+    input: "One. Next.\n\n> First\n> continues.\n",
+    expected,
+    repeatDiagnostics: [["wrap", 5]],
+  };
+  const repeat = { output: expected.output, diagnostics: [["wrap", 5]] };
+  assert.equal(
+    assessFixture(item, expected, expected, repeat).classification,
+    "equivalent",
+  );
+  for (const diagnostics of [[], [["wrap", 4]]]) {
+    rejects(
+      item,
+      expected,
+      expected,
+      { ...repeat, diagnostics },
+      "Unexpected second-pass diagnostics",
+    );
+  }
+});
