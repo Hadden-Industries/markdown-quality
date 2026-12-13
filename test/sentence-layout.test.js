@@ -2126,6 +2126,49 @@ test("a deeply nested series of quoted examples preserves the outer sentence", (
   );
 });
 
+test("an unconfirmed quote leaves later and enclosing speech independent", async () => {
+  const preceding = "He wrote '*Yes.*'[ref](./) in users' guides.\n";
+  const speech = "He said '*Wait!*'Hello!''\nNext.\n";
+  const nested =
+    "He said '*Wait!*'Read ('*Yes.*'[ref](./)) again!''\nNext.\nLast.\n";
+  for (const output of [
+    speech,
+    preceding + speech,
+    nested,
+    preceding + nested,
+  ]) {
+    const input = output
+      .replace("\nNext.", " Next.")
+      .replace("\nLast.", " Last.");
+    assert.equal(formatSentences(output, parse(output)), output, output);
+    assert.deepEqual(kinds(output), [], output);
+    assert.equal(formatSentences(input, parse(input)), output, input);
+    assert.deepEqual(
+      kinds(input),
+      [[output.startsWith(preceding) ? 2 : 1, "fused"]],
+      input,
+    );
+  }
+  for (const output of [preceding + speech, nested]) {
+    const input = output
+      .replaceAll("(./)", "(https://example.com)")
+      .replace("\nNext.", " Next.")
+      .replace("\nLast.", " Last.");
+    const report = await processLogicalDocument({
+      root: fileURLToPath(new URL("../", import.meta.url)),
+      path: "docs/sentence-example.md",
+      content: Buffer.from(input),
+      mode: "format",
+    });
+    assert.deepEqual(report.errors, [], input);
+    assert.equal(
+      Buffer.from(report.document.contentBase64, "base64").toString(),
+      output.replaceAll("(./)", "(https://example.com)"),
+      input,
+    );
+  }
+});
+
 test("only complete prose atoms expose terminal punctuation", () => {
   const cases = [
     ['He said "one. Two." End.', 'He said "one. Two."\nEnd.'],

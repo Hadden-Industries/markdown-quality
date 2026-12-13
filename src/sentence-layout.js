@@ -589,7 +589,7 @@ function* tokens(
         lineBreak,
         textEnd: end,
         adjacent:
-          raw === "'"
+          raw === "'" || raw === "’"
             ? {
                 nodes: paragraph.children,
                 index: index + 1,
@@ -840,39 +840,52 @@ function apostropheRole(text, token, previous, inQuote) {
 function pairedOpenings(text, paragraph, quotes, diagnostic, hints) {
   const paired = new Set();
   const frames = [];
-  const starts = [];
-  // Tentatively open ambiguous speech. Only two actual, adjacent
-  // pops of single quotes prove the inner opening. Keep a dense
-  // position stack in lockstep with the ordinary delimiter stack.
-  const provisional = () => true;
-  let previous, closed;
+  const parents = [];
+  // A candidate is evidence to check, never a delimiter on the stack.
+  // Closing a group discards its unconfirmed candidate and restores
+  // the parent's. Each opener owns exactly one slot, including at depth.
+  let candidate, previous;
   for (const token of tokens(text, paragraph, quotes, diagnostic, hints)) {
+    const afterSpace =
+      !previous || previous.kind === "gap" || previous.kind === "hardBreak";
     if (token.kind === "hardBreak") {
-      frames.length = starts.length = 0;
-      closed = undefined;
+      frames.length = parents.length = 0;
+      candidate = undefined;
+    } else if (token.raw === "'") {
+      if (token.end < token.textEnd && text[token.end] === "'") {
+        if (!afterSpace && candidate !== undefined) paired.add(candidate);
+        candidate = undefined;
+      } else {
+        const role = afterSpace
+          ? undefined
+          : apostropheRole(text, token, previous, true);
+        if (role !== "internal")
+          candidate =
+            role === "open" && previous?.mark ? token.start : undefined;
+      }
     } else if (token.kind === "text") {
-      const afterSpace =
-        !previous || previous.kind === "gap" || previous.kind === "hardBreak";
-      const role = closingDelimiter(
-        text,
-        token,
-        frames,
-        afterSpace,
-        previous,
-        provisional,
-      );
-      // Fullwidth marks own any nested quotes even when the layout
-      // scan permits sentence breaks inside their contents.
+      // A new quotation in the speech cannot close a double quote
+      // that predates it. A typographic apostrophe can be internal too.
+      const nested = candidate !== undefined;
+      const role =
+        nested &&
+        token.raw === "’" &&
+        !afterSpace &&
+        apostropheRole(text, token, previous, false) === "internal"
+          ? null
+          : delimiterRole(
+              text,
+              token,
+              nested && token.raw === '"' ? [] : frames,
+              afterSpace,
+            );
       if (role === "open") {
         frames.push(openings.get(token.raw));
-        starts.push(token.start);
+        parents.push(candidate);
+        candidate = undefined;
       } else if (role === "close" && frames.at(-1) === token.raw) {
         frames.pop();
-        const start = starts.pop();
-        if (token.raw === "'" && !afterSpace) {
-          if (closed?.end === token.start) paired.add(closed.start);
-          closed = { start, end: token.end };
-        }
+        candidate = parents.pop();
       }
     }
     previous = token;
