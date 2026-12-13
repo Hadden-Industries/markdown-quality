@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash } from "node:crypto";
 import { parse } from "./analysis.js";
+import { canContinueWithHtml } from "./markdown-parser.js";
 import { fail } from "./contracts.js";
 
 /** Keep a standalone dollar-delimited display literal outside line layout.
@@ -52,7 +53,15 @@ export function protectOpaqueLiterals(text, memo, endOfLine) {
               ? `<span data-mq="${marker}"></span>`
               : `<!-- ${marker} -->`
             : `${node.type === "toml" ? "+++" : "---"}\n${marker}\n${node.type === "toml" ? "+++" : "---"}`;
-      records.push({ start, end, marker, replacement, raw });
+      records.push({
+        start,
+        end,
+        marker,
+        replacement,
+        raw,
+        inlineElement:
+          inline && node.type === "html" && canContinueWithHtml(raw),
+      });
       return;
     }
     for (const child of node.children ?? [])
@@ -62,14 +71,21 @@ export function protectOpaqueLiterals(text, memo, endOfLine) {
   // Source-order spans permit one assembly. Rebuilding a megabyte document per
   // inline HTML node made retained real corpora exceed the analysis deadline.
   const protectedPieces = [];
+  // All inline HTML receives the same opaque wrapper. Carry only the
+  // offsets where the original element cannot interrupt a paragraph.
+  const inlineHtmlStarts = new Set();
+  let displacement = 0;
   let offset = 0;
   for (const record of records) {
     protectedPieces.push(text.slice(offset, record.start), record.replacement);
+    if (record.inlineElement) inlineHtmlStarts.add(record.start + displacement);
+    displacement += record.replacement.length - record.raw.length;
     offset = record.end;
   }
   protectedPieces.push(text.slice(offset));
   return {
     text: protectedPieces.join(""),
+    inlineHtmlStarts,
     restore(output) {
       const eol = endOfLine === "crlf" ? "\r\n" : "\n";
       const pieces = [],

@@ -37,6 +37,18 @@ test("many opaque spans preserve order, literal bytes and normalized physical en
   }
 });
 
+test("only genuine inline opening tags supply break offsets after masking", () => {
+  const source =
+    '🪶 <!-- note --> <kbd>Next</kbd> <div\n id="block">Block</div> <br>\n';
+  const masked = protectOpaqueLiterals(source, undefined, "lf");
+  const wrappers = [...masked.text.matchAll(/<span data-mq=/gu)].map(
+    (match) => match.index,
+  );
+  assert.equal(wrappers.length, 6);
+  assert.deepEqual([...masked.inlineHtmlStarts], [wrappers[1], wrappers[5]]);
+  assert.equal(masked.restore(masked.text), source);
+});
+
 test("opaque restoration rejects unowned protection markers", () => {
   const source = '<a id="first"></a> Alpha.\n';
   const protectedLiterals = protectOpaqueLiterals(source, undefined, "lf");

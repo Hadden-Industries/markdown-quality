@@ -19,10 +19,11 @@ export function createSentenceRuntime(claim, config = {}) {
   }
   return {
     identity,
-    format(text, budgets, memo) {
+    format(text, budgets, memo, inlineHtmlStarts) {
       const tree = memo?.parse(text, false) ?? parse(text, config.syntax);
       const output = formatSentences(text, tree, {
         ...options,
+        inlineHtmlStarts,
         maximumBytes: budgets.maxSentenceFormatterOutputBytes,
       });
       limit(output, budgets.maxSentenceFormatterOutputBytes);

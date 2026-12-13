@@ -533,6 +533,103 @@ test("prefixed citations, quoted annotations and potential block openers retain 
   }
 });
 
+test("sentence edits keep explicit continuation markers and definition-shaped text intact", async () => {
+  for (const body of [
+    "Ready! [^†]: <span>Note</span>",
+    "Ready! [^*]: <em>note</em>",
+    "> Ready. (\n> *Next* sentence.)",
+    "> Ready! 🎉\n> *Next* sentence.",
+    "He wrote “[**Yes.**]”\nNext sentence.",
+    "He wrote ([**Yes.**])\nNext sentence.",
+  ]) {
+    const text = body + "\n";
+    assert.equal(formatSentences(text, parse(text)), text, body);
+    for (const mode of ["check", "format"]) {
+      const report = await processLogicalDocument({
+        root: fileURLToPath(new URL("../", import.meta.url)),
+        path: "docs/sentence-example.md",
+        content: Buffer.from(text),
+        mode,
+      });
+      assert.deepEqual(report.errors, [], body);
+      if (mode === "format")
+        assert.equal(
+          Buffer.from(report.document.contentBase64, "base64").toString(),
+          text,
+          body,
+        );
+    }
+  }
+});
+
+test("symbol prefixes keep their own edit gap separate from labels and destinations", () => {
+  for (const [body, expected = body] of [
+    ["**Ready.** 🎉 <!-- detached -->"],
+    ["Done. 🎉 <!-- -->"],
+    ["Done. 🎉 <!-- ... -->"],
+    ["Done. 🎉 <!-- --> More.", "Done.\n🎉 <!-- --> More."],
+    ["Ready.🔗 [](https://example.org)", null],
+    ["Ready.🔗[](https://example.org)", null],
+    ["Done. [](./2025-report.md)", "Done.\n[](./2025-report.md)"],
+    ["Done. [](../2025/notes.md)", "Done.\n[](../2025/notes.md)"],
+    ["Done. [](../2025/NOTES.md)"],
+    ["Done.[](<HTTPS://example.org/foo(1)>)"],
+    [
+      "She asked “What?” 🔗 [](consumer-guide.md)",
+      "She asked “What?”\n🔗 [](consumer-guide.md)",
+    ],
+    [
+      "She asked “What?” [](consumer-guide.md)",
+      "She asked “What?”\n[](consumer-guide.md)",
+    ],
+    ["She said “Hi.” [details](url)", "She said “Hi.”\n[details](url)"],
+    ["“**Hi.**” [details](url)"],
+    ["Fig.→[日本語]\n\n[日本語]: https://example.com"],
+  ]) {
+    const text = "One. Two.\n\n" + body + "\n";
+    const candidate =
+      expected === null ? text : "One.\nTwo.\n\n" + expected + "\n";
+    assert.equal(formatSentences(text, parse(text)), candidate, body);
+    assert.equal(formatSentences(candidate, parse(candidate)), candidate, body);
+    assert.deepEqual(
+      kinds(text),
+      expected === body
+        ? [[1, "fused"]]
+        : [
+            [1, "fused"],
+            [3, "fused"],
+          ],
+      body,
+    );
+  }
+});
+
+test("an emphatic stop can break before inline HTML without turning protected markup into a block", async () => {
+  for (const [body, expected = body] of [
+    ["She asked “What?” <kbd>next</kbd>", "She asked “What?”\n<kbd>next</kbd>"],
+    ["Ready! <kbd>next</kbd>", "Ready!\n<kbd>next</kbd>"],
+    ["Ready. <kbd>next</kbd>"],
+    ["Ready! <br>", "Ready!\n<br>"],
+    ["Ready! <div>Next</div>"],
+    ["Ready! <!-- detached -->"],
+  ]) {
+    const text = body + "\n";
+    assert.equal(formatSentences(text, parse(text)), expected + "\n");
+    const report = await processLogicalDocument({
+      root: fileURLToPath(new URL("../", import.meta.url)),
+      path: "docs/sentence-example.md",
+      content: Buffer.from(text),
+      mode: "format",
+    });
+    assert.deepEqual(report.errors, [], body);
+    assert.equal(
+      Buffer.from(report.document.contentBase64, "base64").toString(),
+      expected + "\n",
+      body,
+    );
+  }
+});
+
 test("only complete prose atoms expose terminal punctuation", () => {
   const cases = [
     ['He said "one. Two." End.', 'He said "one. Two."\nEnd.'],
