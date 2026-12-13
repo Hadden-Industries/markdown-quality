@@ -2084,6 +2084,48 @@ test("a closing quote pair belongs to its own enclosing delimiters", async () =>
   }
 });
 
+test("quote ownership covers fullwidth brackets and quoted double-quoted examples", () => {
+  for (const example of ["（''）", "【''】", "「''」", "『''』"]) {
+    const input =
+      "He wrote '*Yes.*'[ref](./) and left. Compare ('x') with " +
+      example +
+      ".\n";
+    const output = input.replace(". Compare", ".\nCompare");
+    assert.equal(formatSentences(input, parse(input)), output, input);
+    assert.deepEqual(kinds(input), [[1, "fused"]], input);
+    assert.equal(formatSentences(output, parse(output)), output, input);
+  }
+  for (const [outer, nested] of [
+    ['"', 'Say "hi".'],
+    ["‘", "D’Angelo!"],
+  ]) {
+    const first =
+      outer +
+      "He said '*Wait!*'" +
+      nested +
+      "''" +
+      (outer === "‘" ? "’" : outer);
+    const input = first + " Next. Last.\n";
+    const output = first + "\nNext.\nLast.\n";
+    assert.equal(formatSentences(input, parse(input)), output, input);
+    assert.deepEqual(kinds(input), [[1, "fused"]], input);
+    assert.equal(formatSentences(output, parse(output)), output, input);
+  }
+});
+
+test("a deeply nested series of quoted examples preserves the outer sentence", () => {
+  const groups = 1024;
+  const input =
+    "He wrote '*Yes.*'[ref](./) and left. " +
+    ("(".repeat(32) + "'x'").repeat(groups) +
+    ")".repeat(32 * groups) +
+    ". Next.\n";
+  assert.equal(
+    formatSentences(input, parse(input)),
+    input.replace(". Next.", ".\nNext."),
+  );
+});
+
 test("only complete prose atoms expose terminal punctuation", () => {
   const cases = [
     ['He said "one. Two." End.', 'He said "one. Two."\nEnd.'],
