@@ -5,6 +5,8 @@
 import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
 import { pathToFileURL } from "node:url";
+import { Worker, parentPort, workerData } from "node:worker_threads";
+import GithubSlugger from "github-slugger";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { frontmatterFromMarkdown } from "mdast-util-frontmatter";
 import { gfmFromMarkdown } from "mdast-util-gfm";
@@ -60,14 +62,44 @@ function meaning(text) {
     mdastExtensions: [gfmFromMarkdown(), frontmatterFromMarkdown(["yaml"])],
   });
   const pending = [tree];
+  const headings = new GithubSlugger();
+  const anchors = [];
+  const formulas = [];
   while (pending.length) {
     const node = pending.pop();
+    if (node.type === "heading") {
+      // Preserve generated fragment identity before folding prose.
+      const label = headingLabel(node);
+      const custom = /\{#([^}\s]+)\}\s*$/u.exec(label);
+      anchors.push(headings.slug(custom?.[1] ?? label));
+    } else if (node.type === "paragraph") {
+      // The independent GFM parser reads display math as prose.
+      // Compare the authored payload, including tabs at line ends.
+      const raw = text
+        .slice(node.position.start.offset, node.position.end.offset)
+        .replace(/[ \t]+$/u, "");
+      if (raw.startsWith("$$") && raw.length >= 4 && raw.endsWith("$$"))
+        formulas.push(raw.replace(/\r\n?/gu, "\n"));
+    }
     delete node.position;
     if (node.type === "text")
       node.value = node.value.replace(/[ \t\r\n]+/gu, " ");
-    for (const child of node.children ?? []) pending.push(child);
+    else if (node.type === "inlineCode")
+      node.value = node.value.replace(/\r\n?|\n/gu, " ");
+    else if (["code", "html", "yaml"].includes(node.type))
+      node.value = node.value.replace(/\r\n?/gu, "\n");
+    if (node.children)
+      for (let i = node.children.length - 1; i >= 0; i--)
+        pending.push(node.children[i]);
   }
-  return tree;
+  return { tree, anchors, formulas };
+}
+
+function headingLabel(node) {
+  if (node.type === "html") return "";
+  if (node.type === "inlineCode") return node.value.replace(/\r\n?|\n/gu, " ");
+  if (typeof node.value === "string") return node.value;
+  return (node.children ?? []).map(headingLabel).join("");
 }
 
 // Each raw engine must account for the original lines, including a finding
@@ -120,7 +152,8 @@ export function assessFixture(fixture, reference, candidate, repeat) {
     fixture.stage === "sentence" &&
     !isDeepStrictEqual(
       repeat.diagnostics,
-      input === candidate.output ? expected.diagnostics : [],
+      fixture.repeatDiagnostics ??
+        (input === candidate.output ? expected.diagnostics : []),
     )
   )
     problems.push("Unexpected second-pass diagnostics");
@@ -149,7 +182,7 @@ export function assessFixture(fixture, reference, candidate, repeat) {
   };
 }
 
-export async function compareFormatters() {
+async function observeFormatters() {
   const snapper = resolveSnapperTool();
   assert.deepEqual(
     {
@@ -224,7 +257,33 @@ export async function compareFormatters() {
   };
 }
 
-if (
+// The historical glue caches its first WebAssembly instance. Each
+// comparison owns a fresh module cache and verifies the original memory
+// identity, even when callers share a test process.
+const workerTag = "markdown-quality:compare-formatters";
+
+export function compareFormatters() {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL(import.meta.url), {
+      workerData: workerTag,
+      execArgv: [],
+    });
+    let report;
+    worker.once("message", (value) => {
+      report = value;
+    });
+    worker.once("error", reject);
+    worker.once("exit", (code) => {
+      if (code !== 0 || !report)
+        reject(new Error("Formatter comparison did not return a report"));
+      else resolve(report);
+    });
+  });
+}
+
+if (parentPort && workerData === workerTag) {
+  parentPort.postMessage(await observeFormatters());
+} else if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
