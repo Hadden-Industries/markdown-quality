@@ -1453,6 +1453,57 @@ test("a quotation can contain opaque contractions and possessive compounds", () 
   }
 });
 
+test("paired speech after opaque objects keeps commas and nested closing punctuation", () => {
+  for (const media of ["![Speaker](pic.png)", "[](https://example.com)"]) {
+    for (const speech of [
+      "'Re-enter now,' she said.",
+      "'T-shirt or jacket,' he asked.",
+      "'Re-enter *now*,' she said.",
+      "'T-shirt' was the answer.",
+    ]) {
+      const input = media + speech + " Next.\n";
+      const output = media + speech + "\nNext.\n";
+      assert.equal(formatSentences(input, parse(input)), output, input);
+      assert.equal(formatSentences(output, parse(output)), output, input);
+      assert.deepEqual(kinds(input), [[1, "fused"]], input);
+    }
+    const question = media + "'T-shirt (really?)'\nNext.\n";
+    assert.equal(formatSentences(question, parse(question)), question);
+    assert.deepEqual(kinds(question), []);
+  }
+  for (const phrase of [
+    "It[](./)'ll work.",
+    "A bird[](./)'s-eye view.",
+    "The logo ![Icon](./pic.png)'s color.",
+  ]) {
+    const input = phrase + " Check the authors' notes.\n";
+    assert.equal(
+      formatSentences(input, parse(input)),
+      phrase + "\nCheck the authors' notes.\n",
+      input,
+    );
+  }
+  const compound = "A bird[](./)'s-eye view. She said 'Go.'\n";
+  assert.equal(
+    formatSentences(compound, parse(compound)),
+    compound.replace(". She", ".\nShe"),
+  );
+});
+
+test("opaque suffixes honor the enclosing single quote below other delimiters", () => {
+  for (const phrase of [
+    "(it[](https://example.org)'s *late*)",
+    "(the bird[](./)'s-eye view)",
+    "(“he[](./)'ll *leave*”)",
+  ]) {
+    const input = "She said 'Go " + phrase + ".' Then she left.\n";
+    const output = input.replace(" Then", "\nThen");
+    assert.equal(formatSentences(input, parse(input)), output, input);
+    assert.equal(formatSentences(output, parse(output)), output, input);
+    assert.deepEqual(kinds(input), [[1, "fused"]], input);
+  }
+});
+
 test("only complete prose atoms expose terminal punctuation", () => {
   const cases = [
     ['He said "one. Two." End.', 'He said "one. Two."\nEnd.'],
