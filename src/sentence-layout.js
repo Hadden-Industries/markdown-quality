@@ -572,12 +572,12 @@ function* tokens(text, paragraph, quoteDepth, diagnostic, inlineHtml) {
         start: offset,
         end: cursor,
         raw,
-        quotedStop:
+        pairedSpeech:
           raw === "'" &&
           offset === start &&
           index > 0 &&
           opaqueInline(paragraph.children[index - 1]) &&
-          quotedStop(text, paragraph, index, diagnostic),
+          pairedSpeech(text, paragraph, index, diagnostic),
         lineBreak,
         textEnd: end,
         nextInline,
@@ -601,10 +601,10 @@ function followsAbbreviation(text, start, paragraphStart) {
 }
 
 // An apostrophe immediately after an opaque element can be a suffix
-// or an opening quote. Look for its closing stop in prose, including
+// or an opening quote. Look for its matching quote in prose, including
 // after emphasis, without consulting destinations or descriptions.
 // Another leading apostrophe ends this search, so scans do not overlap.
-function quotedStop(text, paragraph, index, diagnostic) {
+function pairedSpeech(text, paragraph, index, diagnostic) {
   for (let i = index; i < paragraph.children.length; i++) {
     const child = paragraph.children[i];
     if (child.type === "break") return false;
@@ -615,21 +615,33 @@ function quotedStop(text, paragraph, index, diagnostic) {
     const end = span.end.offset;
     for (let cursor = i === index ? start + 1 : start; cursor < end; cursor++) {
       if (text[cursor] !== "'") continue;
+      const rightWord =
+        cursor + 1 < end &&
+        letterOrDigit.test(text.slice(cursor + 1, cursor + 3));
       if (cursor === start)
-        return lastAtomMark(text, paragraph.children[i - 1]);
-      if (terminalMarks.test(text[cursor - 1])) return true;
-      if (
-        !letterOrDigit.test(text[cursor - 1]) ||
-        cursor + 1 === end ||
-        !letterOrDigit.test(text[cursor + 1])
-      )
-        return false;
+        return !rightWord || lastAtomMark(text, paragraph.children[i - 1]);
+      const left = text[cursor - 1];
+      // A fresh opening quote after a space starts a separate phrase.
+      // A word-internal apostrophe belongs to the quoted text.
+      if (whitespace.test(left) || openings.has(left)) return false;
+      // Punctuation can close the phrase without a full stop. A trailing
+      // possessive apostrophe in later prose cannot establish a pair.
+      if (terminalMarks.test(left)) return true;
+      if (!letterOrDigit.test(left)) return !rightWord;
+      if (!rightWord) return false;
     }
   }
   return false;
 }
 
-function closingDelimiter(text, token, frames, afterSpace, previous) {
+function closingDelimiter(
+  text,
+  token,
+  frames,
+  afterSpace,
+  previous,
+  inSingleQuote,
+) {
   const raw = token.raw;
   const straight = raw === '"' || raw === "'";
   // An opaque object can take a contraction or possessive. It is
@@ -641,7 +653,7 @@ function closingDelimiter(text, token, frames, afterSpace, previous) {
         Math.min(token.textEnd, token.end + 4),
       );
       if (
-        (frames.at(-1) === "'" || !token.quotedStop) &&
+        (inSingleQuote || !token.pairedSpeech) &&
         /^(?:[sdmt]|ll|ve|re)(?![\p{L}\p{M}\p{N}'’])/iu.test(suffix)
       )
         return null;
@@ -943,12 +955,14 @@ function scanParagraph(
   // visible prefix from being parsed as a standalone link definition.
   let firstSplit = !task;
   let brackets = 0;
+  let singleQuotes = 0;
   for (const token of tokens(text, paragraph, quotes, diagnostic, inlineHtml)) {
     if (token.start < alertEnd) continue;
     if (token.kind === "hardBreak") {
       previous = gap = undefined;
       frames.length = 0;
       brackets = 0;
+      singleQuotes = 0;
       continue;
     }
     if (token.kind === "gap") {
@@ -983,6 +997,7 @@ function scanParagraph(
             frames,
             Boolean(gap) || !previous,
             previous,
+            singleQuotes > 0,
           )
         : null;
     // Nonbreaking spaces and other Unicode separators are authored
@@ -1104,11 +1119,13 @@ function scanParagraph(
     if (delimiter === "open" && !wide) {
       frames.push(openings.get(token.raw));
       if (token.raw === "[") brackets++;
+      if (token.raw === "'") singleQuotes++;
     }
     const paired = delimiter === "close" && frames.at(-1) === token.raw;
     if (paired) {
       frames.pop();
       if (token.raw === "]") brackets--;
+      if (token.raw === "'") singleQuotes--;
     }
     const direct = token.kind === "text" && terminalMarks.test(token.raw);
     const ends = delimiter === "close" && !gap && Boolean(previous?.mark);
