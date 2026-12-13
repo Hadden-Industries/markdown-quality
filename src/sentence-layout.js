@@ -811,14 +811,22 @@ function apostropheRole(text, token, previous, inQuote) {
     token.end === token.textEnd
       ? token.adjacent.nodes[token.adjacent.index]
       : undefined;
-  if (
-    inQuote &&
-    next &&
-    (citation(next) ||
-      (citation(next, true) &&
-        !/^['’]?\p{L}/u.test(adjacentWord(text, token, true).tail)))
-  )
-    return "close";
+  if (inQuote && next) {
+    if (citation(next)) return "close";
+    if (citation(next, true)) {
+      const after = adjacentWord(text, token, true).tail;
+      const name =
+        /^['’]\p{L}/u.test(after) &&
+        !opaqueSuffix({ tail: after.slice(1), delimiter: -1 }, true);
+      if (!name && !letter.test(after)) {
+        // A linked contraction letter still belongs to the word.
+        // A possessive after the annotation belongs outside it.
+        if (token.raw === "’" && opaqueSuffix(adjacentWord(text, token), true))
+          return "internal";
+        return "close";
+      }
+    }
+  }
   if (previous?.kind === "atom" && !previous.wordEnd) {
     const word = adjacentWord(text, token);
     if (opaqueSuffix(word, inQuote)) return "internal";
@@ -828,7 +836,9 @@ function apostropheRole(text, token, previous, inQuote) {
       text[token.start - 1] === "\\" ? token.start - 2 : token.start - 1;
     if (
       (letterOrDigit.test(text[left] ?? "") || previous?.wordEnd) &&
-      letterOrDigit.test(adjacentWord(text, token).tail)
+      (token.raw === "’" ? letter : letterOrDigit).test(
+        adjacentWord(text, token).tail,
+      )
     )
       return "internal";
   }
@@ -862,10 +872,14 @@ function pairedOpenings(text, paragraph, quotes, diagnostic, hints) {
         parents.push(candidate);
         candidate = undefined;
       } else if (role !== "internal") {
-        if (role === "open") candidate = token.start;
-        else if (frames.at(-1) === token.raw && candidate === undefined) {
+        if (frames.at(-1) === token.raw && candidate === undefined) {
+          // The attachment closes a definite quote by default. Keep
+          // only its possible reopening in the surrounding group.
           frames.pop();
-          candidate = parents.pop();
+          candidate =
+            parents.pop() ?? (role === "open" ? token.start : undefined);
+        } else if (role === "open") {
+          candidate = token.start;
         } else {
           if (
             !afterSpace &&
