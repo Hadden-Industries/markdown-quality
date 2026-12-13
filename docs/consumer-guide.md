@@ -225,7 +225,10 @@ Punctuation at a Markdown boundary can produce a different result from 4.0.1.
   An attached footnote or numeric link label marks a citation and ends the word.
   A linked initial that continues into more letters belongs to the word, as in `D'[A](./)ngelo`.
   Otherwise a linked initial immediately after a closing single quote stays outside the quotation.
-  A link attached after a quoted inline element with final punctuation also stays outside.
+  After a quoted inline element with final punctuation, an annotation or attached link normally stays outside.
+  That includes a link wrapped in emphasis.
+  A linked contraction ending still belongs to the quoted word.
+  For speech nested directly inside single quotes at that boundary, two consecutive closing quotes mark the two levels.
   Code can begin quoted speech even if its first letters resemble a contraction.
   For example, the `s` in the code expression `s.trim()` is a variable.
   A contraction can end just before its closing quote.

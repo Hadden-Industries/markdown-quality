@@ -1972,6 +1972,38 @@ test("a numeric citation ends a word without hiding the closing quote", () => {
   }
 });
 
+test("annotations and postpositions remain outside quoted terminal punctuation", () => {
+  for (const [prefix, tail] of [
+    ["He wrote '*Yes.*'¹ and left.", "Next."],
+    ["'*Go!*'라고 외쳤다.", "다음 문장이다."],
+    ["He wrote '*Yes.*'**[ref](./)** and left.", "Next."],
+    ["He wrote '*Yes.*'[*ref*](./) and left.", "Next."],
+    ["He wrote 'Yes'[a](./)¹ and left.", "Next."],
+    ["He wrote '*Yes.*'**[Ref](./)** and left.", "Next."],
+  ]) {
+    const input = prefix + " " + tail + "\n";
+    const output = prefix + "\n" + tail + "\n";
+    assert.equal(formatSentences(input, parse(input)), output, input);
+    assert.deepEqual(kinds(input), [[1, "fused"]], input);
+    assert.equal(formatSentences(output, parse(output)), output, input);
+  }
+});
+
+test("marked names keep linked contraction endings and citations between suffixes", () => {
+  for (const [phrase, definition = ""] of [
+    ["She said 'I think *Acme Inc.*'[ll](./) recover.'"],
+    ["She said 'I think *Acme Inc.*'**[ll](./)** recover.'"],
+    ["He<!-- -->'d[^1]'ve gone.", "\n[^1]: Note.\n"],
+    ["He wouldn[1](./)'t[2](./)'ve tried."],
+  ]) {
+    const input = phrase + " Next.\n" + definition;
+    const output = phrase + "\nNext.\n" + definition;
+    assert.equal(formatSentences(input, parse(input)), output, input);
+    assert.equal(formatSentences(output, parse(output)), output, input);
+    assert.deepEqual(kinds(input), [[1, "fused"]], input);
+  }
+});
+
 test("only complete prose atoms expose terminal punctuation", () => {
   const cases = [
     ['He said "one. Two." End.', 'He said "one. Two."\nEnd.'],
