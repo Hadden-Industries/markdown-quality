@@ -2,6 +2,10 @@
 import { diagnosticCollector, exceeds, fail } from "./contracts.js";
 import { displayLiteral } from "./literal-protection.js";
 import { diagnosticPosition } from "./markdown-inlines.js";
+import {
+  canContinueWithHtml,
+  opensFootnoteDefinition,
+} from "./markdown-parser.js";
 
 // Observed sentence policy, independent of the installed ICU segmentation data.
 // A period-like mark is weaker than an emphatic or ideographic terminator.
@@ -274,7 +278,7 @@ function inlineBoundary(text, node, { start, end }) {
         text[offset] === "~" &&
         text[offset + 1] !== "~") ||
       (node.type === "inlineCode" && text.startsWith("\x60\x60\x60", offset)) ||
-      (node.type === "footnoteReference" && text[end.offset] === ":"),
+      opensFootnoteDefinition(text, offset),
   };
 }
 
@@ -398,7 +402,10 @@ function followingWord(text, token, diagnostic, quotes) {
     if (scalar === "\n" || scalar === "\r") {
       if (
         diagnostic ||
-        (quotes && /^[ \t]*>/u.test(text.slice(cursor + 1, end)))
+        (quotes &&
+          /^[ \t]*>/u.test(
+            text.slice(cursor + 1, token.nextInline?.start ?? end),
+          ))
       )
         return numeric ? "0" : "";
     }
@@ -466,7 +473,8 @@ function starter(
     raw === "~" ||
     raw === "|" ||
     raw === ">" ||
-    text.startsWith("\x60\x60\x60", next.start);
+    text.startsWith("\x60\x60\x60", next.start) ||
+    opensFootnoteDefinition(text, next.start);
   if (
     terminalMarks.test(raw) ||
     (!attached &&
@@ -517,16 +525,29 @@ function starter(
       // The symbol would open the new line. Consult the following
       // inline for case and provenance, never for a replacement range.
       const inline = next.nextInline;
-      if (inline.html)
-        // A comment opener has its own emphatic mark. Do not treat
-        // element names or attributes as visible sentence starters.
+      if (inline.html) {
+        const comment = text.startsWith("<!--", inline.start);
+        // An empty comment supplies no word of its own. Stop at the next
+        // tag or physical line instead of counting markup as prose.
+        const hasWord =
+          !comment ||
+          /[\p{L}\p{N}]/u.test(text.slice(inline.start, inline.end)) ||
+          /^[^<\r\n]*[\p{L}\p{N}]/u.test(text.slice(inline.end, paragraphEnd));
         return {
-          valid: true,
-          lower: !text.startsWith("<!--", inline.start),
+          valid: hasWord,
+          lower: !comment,
           hold,
+          inline,
         };
+      }
       const after = inlineStarter(text, inline);
-      return { ...after, hold, sentence: !after.lower, inline };
+      return {
+        valid: after.valid,
+        lower: after.lower,
+        hold,
+        sentence: !after.lower,
+        inline,
+      };
     }
     prefix = delimiter !== "open" && !attached && raw !== "*";
   }
@@ -546,18 +567,19 @@ function startsSentence(text, previous, token, next, gap, diagnostic, quotes) {
   if (previous.mark === "strong") return true;
   const boundary = next.inline ?? token;
   if (boundary.emptyLink) {
-    const destination = text
-      .slice(boundary.start + 3, boundary.end - 1)
-      .replace(/^</u, "");
-    if (previous.abbreviation || !destination) return false;
-    if (!gap) return /^[\p{Uppercase}\p{N}]/u.test(destination);
+    const spelling = text.slice(boundary.start + 3, boundary.end - 1);
+    if (previous.abbreviation || !spelling) return false;
+    if (!gap && !next.inline) return /^[\p{Uppercase}\p{N}]/u.test(spelling);
+    const destination = spelling.replace(/^</u, "");
     if (/^(?:https?|file):\/\//iu.test(destination)) return true;
     const first = /[\p{L}\p{N}.!?]/u.exec(destination);
     if (first?.[0] === ".") {
-      const afterDots = /^[./]+(\p{L})/u.exec(destination);
+      const afterDots = /^[./\p{N}_-]+(\p{L})/u.exec(destination);
       return Boolean(afterDots && sentenceLower(afterDots[1]));
     }
-    return Boolean(first && !sentenceLower(first[0]));
+    return Boolean(
+      first && (previous.closedMark === "strong" || !sentenceLower(first[0])),
+    );
   }
   if (gap)
     return (
@@ -607,7 +629,14 @@ function wordAllowsWrap(raw) {
  * Findings may have no safe edit. Capture edits only from existing whitespace;
  * independently rescan the candidate when reporting or deciding write admission.
  */
-function scanParagraph(text, paragraph, quotes, visit, diagnostic = false) {
+function scanParagraph(
+  text,
+  paragraph,
+  quotes,
+  visit,
+  diagnostic = false,
+  inlineHtmlStarts,
+) {
   if (displayLiteral(text, paragraph)) return;
   const { start, end } = paragraph.position;
   const frames = [];
@@ -704,7 +733,11 @@ function scanParagraph(text, paragraph, quotes, visit, diagnostic = false) {
         (!token.footnote ||
           gap ||
           /[.!?]/u.test(text.slice(token.start + 2, token.end - 1))) &&
-        !(previous.promoted && token.kind === "atom")
+        !(
+          previous.promoted &&
+          token.kind === "atom" &&
+          !(gap && previous.closedMark)
+        )
       ) {
         const attached =
           !gap &&
@@ -720,6 +753,14 @@ function scanParagraph(text, paragraph, quotes, visit, diagnostic = false) {
           diagnostic,
           quotes,
         );
+        if (
+          gap &&
+          token.html &&
+          (previous.mark === "strong" || previous.closedMark === "strong")
+        )
+          next.valid = inlineHtmlStarts
+            ? inlineHtmlStarts.has(token.start)
+            : canContinueWithHtml(text.slice(token.start, token.end));
         const nestedLabel =
           frames.length &&
           ((token.raw === "[" && (text[token.end] === "[" || next.sentence)) ||
@@ -777,7 +818,9 @@ function scanParagraph(text, paragraph, quotes, visit, diagnostic = false) {
     const ends = delimiter === "close" && !gap && Boolean(previous?.mark);
     // Inside a literal label, a terminator protects the following line
     // break but does not request a new one. Unmatched closers are prose.
-    const bracketEnd = ends && paired && token.raw === "]";
+    const bracketEnd =
+      (ends && paired && token.raw === "]") ||
+      (delimiter === "close" && !gap && Boolean(previous?.bracketEnd));
     const atomEnd =
       (token.kind === "atom" && token.mark) ||
       (ends && !bracketEnd && previous.atomEnd);
@@ -866,7 +909,12 @@ function preservesListStructure(tree) {
 export function formatSentences(
   text,
   tree,
-  { endOfLine = "lf", maximumBytes = null, detectionOnly = false } = {},
+  {
+    endOfLine = "lf",
+    maximumBytes = null,
+    detectionOnly = false,
+    inlineHtmlStarts,
+  } = {},
 ) {
   // Hold all sentence edits when a continuation paragraph would cross a
   // list item's block boundary. Auditing still reports the authored prose.
@@ -885,21 +933,28 @@ export function formatSentences(
   let position = 0;
   for (const { node, quotes } of paragraphs(tree)) {
     const prefix = continuationPrefix(text, node, starts);
-    const editable = scanParagraph(text, node, quotes, (kind, gap) => {
-      if (kind !== "join" && kind !== "split") return;
-      if (!detectionOnly) {
-        append(text.slice(position, gap.start));
-        append(
-          kind === "join"
-            ? " "
-            : eol +
-                (gap.code
-                  ? continuationPrefix(text, node, starts, true)
-                  : prefix),
-        );
-      }
-      position = gap.end;
-    });
+    const editable = scanParagraph(
+      text,
+      node,
+      quotes,
+      (kind, gap) => {
+        if (kind !== "join" && kind !== "split") return;
+        if (!detectionOnly) {
+          append(text.slice(position, gap.start));
+          append(
+            kind === "join"
+              ? " "
+              : eol +
+                  (gap.code
+                    ? continuationPrefix(text, node, starts, true)
+                    : prefix),
+          );
+        }
+        position = gap.end;
+      },
+      false,
+      inlineHtmlStarts,
+    );
     // A replacement cannot insert a new space into authored prose or create a
     // fresh Markdown block. Hold the full candidate while auditing separately.
     if (editable === false) return text;

@@ -184,6 +184,16 @@ function listMarker(line) {
   };
 }
 
+/** A prospective line can open a definition before any reference resolves. */
+export function opensFootnoteDefinition(source, offset) {
+  return source.startsWith("[^", offset) && footnote.test(source.slice(offset));
+}
+
+/** Only an opening inline element can safely follow a new prose break. */
+export function canContinueWithHtml(raw) {
+  return /^<[a-z]/iu.test(raw) && !htmlBlock(raw.split(/[\r\n]/u, 1)[0], true);
+}
+
 function startsBlock(line, interrupt = true) {
   if (!line.content) return true;
   if (line.indent >= 4) return !interrupt;
