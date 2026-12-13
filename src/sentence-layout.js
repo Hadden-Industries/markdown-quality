@@ -619,12 +619,12 @@ function followsAbbreviation(text, start, paragraphStart) {
 
 // An attached numeric label is a citation, not another letter of the
 // preceding word. Inspect the label through emphasis, never its target.
-function citation(node, allowInitial = false) {
-  if (node?.type === "footnoteReference") return true;
-  if (node?.type !== "link" && node?.type !== "linkReference") return false;
+function citationLabel(node) {
+  if (node?.type === "footnoteReference") return { kind: "citation" };
+  if (node?.type !== "link" && node?.type !== "linkReference") return null;
   const stack = [node.children.values()];
   let number = false;
-  let initial = false;
+  let initial = null;
   while (stack.length) {
     const { value: part, done } = stack.at(-1).next();
     if (done) {
@@ -632,10 +632,15 @@ function citation(node, allowInitial = false) {
     } else if (part.type === "text" || part.type === "inlineCode") {
       for (const point of part.value) {
         if (initial) {
-          if (!/^\p{M}$/u.test(point)) return false;
+          if (!/^\p{M}$/u.test(point)) return null;
         } else if (/^\p{N}$/u.test(point)) number = true;
-        else if (allowInitial && !number && letter.test(point)) initial = true;
-        else return false;
+        else if (!number && letter.test(point))
+          initial = {
+            kind: "initial",
+            tail: point,
+            startsInCode: part.type === "inlineCode",
+          };
+        else return null;
       }
     } else if (
       part.type === "html" &&
@@ -644,9 +649,9 @@ function citation(node, allowInitial = false) {
       continue;
     } else if (terminalAtomTypes.has(part.type) && part.children?.length) {
       stack.push(part.children.values());
-    } else return false;
+    } else return null;
   }
-  return number || initial;
+  return number ? { kind: "citation" } : initial;
 }
 
 // Read the last visible base character, walking back over detached
@@ -682,7 +687,7 @@ function endsInWord(nodes, index, inlineEndings) {
     } else if (
       (terminalAtomTypes.has(node.type) || node.type === "linkReference") &&
       node.children?.length &&
-      !citation(node) &&
+      citationLabel(node)?.kind !== "citation" &&
       !opaqueInline(node)
     ) {
       stack.push({ nodes: node.children, index: node.children.length - 1 });
@@ -702,7 +707,7 @@ function* adjacentText(token, afterLabel) {
     const child = current.nodes[current.index++];
     if (!child) {
       stack.pop();
-    } else if (citation(child)) {
+    } else if (citationLabel(child)?.kind === "citation") {
       // A citation ends the word. Retain the position of a quote
       // immediately after it, without reading its label as prose.
       const next = current.nodes[current.index];
@@ -836,8 +841,9 @@ function apostropheRole(text, token, previous, inQuote) {
       ? token.adjacent.nodes[token.adjacent.index]
       : undefined;
   if (inQuote && next) {
-    if (citation(next)) return "close";
-    if (citation(next, true)) {
+    const label = citationLabel(next);
+    if (label?.kind === "citation") return "close";
+    if (label?.kind === "initial") {
       const after = adjacentWord(text, token, true).tail;
       const apostrophe = /^['’]\p{L}/u.test(after);
       const ending =
@@ -847,10 +853,13 @@ function apostropheRole(text, token, previous, inQuote) {
         // Two independently valid endings need not form a compound
         // contraction. Only the linked forms 'd've and 't've do here.
         if (wordBefore(text, token, previous)) {
-          const label = adjacentWord(text, token);
+          // Use the parsed initial alone. A comment in its label or a
+          // trailing numeric annotation is not part of either ending.
           if (
             ending
-              ? !label.startsInCode && /^[dt]['’]ve$/iu.test(label.tail)
+              ? !label.startsInCode &&
+                /^[dt]$/iu.test(label.tail) &&
+                /^['’]ve/iu.test(after)
               : token.raw === "’" && opaqueSuffix(label, true)
           )
             return "internal";
@@ -935,7 +944,9 @@ function pairedOpenings(text, paragraph, quotes, diagnostic, hints) {
         nested &&
         token.raw === "’" &&
         !afterSpace &&
-        whitespace.test(text[token.end] ?? "") &&
+        whitespace.test(
+          visibleUnit(text, token.end, token.textEnd)?.value ?? "",
+        ) &&
         wordBefore(text, token, previous);
       const role =
         curly === "internal" || possessive

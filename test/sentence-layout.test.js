@@ -2424,6 +2424,39 @@ test("a literal ampersand cannot contribute the last letter of a word", () => {
   }
 });
 
+test("a linked ending uses the visible label independently of surrounding markup", () => {
+  for (const label of [
+    "t",
+    "t<!--note-->",
+    "<!--note-->t",
+    "**t**",
+    "<span>t</span>",
+  ]) {
+    for (const [prefix, ending] of [
+      ["She said 'I wouldn'", "'ve gone.'"],
+      ["‘He said '*Wait!*'I can’", "¹ go!''’"],
+    ]) {
+      const first = prefix + "[" + label + "](./)" + ending;
+      const input = first + " Next.\n";
+      const output = first + "\nNext.\n";
+      assert.equal(formatSentences(input, parse(input)), output, input);
+      assert.deepEqual(kinds(input), [[1, "fused"]], input);
+      assert.equal(formatSentences(output, parse(output)), output, input);
+    }
+  }
+});
+
+test("a possessive sees the rendered space inside definite speech", () => {
+  for (const gap of [" ", "&#32;", "&#x20;", "&nbsp;", "\u00a0"]) {
+    const first = "‘Read [1](./)'*Wait!*'Check users’" + gap + "notes!''’";
+    const input = first + " Next.\n";
+    const output = first + "\nNext.\n";
+    assert.equal(formatSentences(input, parse(input)), output, input);
+    assert.deepEqual(kinds(input), [[1, "fused"]], input);
+    assert.equal(formatSentences(output, parse(output)), output, input);
+  }
+});
+
 test("only complete prose atoms expose terminal punctuation", () => {
   const cases = [
     ['He said "one. Two." End.', 'He said "one. Two."\nEnd.'],
