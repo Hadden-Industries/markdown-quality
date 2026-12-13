@@ -1504,6 +1504,50 @@ test("opaque suffixes honor the enclosing single quote below other delimiters", 
   }
 });
 
+test("later Markdown apostrophes cannot turn an earlier contraction into speech", () => {
+  for (const later of [
+    "Check the *authors*' notes.",
+    "Check the author&#115;' notes.",
+    "Check the authors\\' notes.",
+    "Check the [authors](./)' notes.",
+    "Check the authors' notes.",
+    "Hear ![Speaker](pic.png)'*Go!*'\nNext.",
+    "She shouted—'*Run!*'\nThen we ran.",
+  ]) {
+    const input = "It[](./)'ll work. " + later + "\n";
+    const output = input.replace("work. ", "work.\n");
+    assert.equal(formatSentences(input, parse(input)), output, input);
+    assert.deepEqual(kinds(input), [[1, "fused"]], input);
+    assert.equal(formatSentences(output, parse(output)), output, input);
+  }
+  const input = "It[](./)'ll work. She shouted—'*Run!*' Then we ran.\n";
+  const expected = "It[](./)'ll work.\nShe shouted—'*Run!*'\nThen we ran.\n";
+  assert.equal(formatSentences(input, parse(input)), expected);
+  assert.equal(formatSentences(expected, parse(expected)), expected);
+  assert.deepEqual(kinds(input), [[1, "fused"]]);
+});
+
+test("hyphenated speech can nest inside an enclosing quotation", () => {
+  for (const speech of [
+    "'T-shirt or jacket?'",
+    "'Re-enter now.'",
+    "'T‑shirt or *jacket*?'",
+    "'Re: the report.'",
+    "'S-bend ahead?'",
+    "'Re&#45;enter now.'",
+  ]) {
+    const text =
+      "She said 'The caption reads “![Speaker](pic.png)" +
+      speech +
+      "”'\nThen she left.\n";
+    assert.equal(formatSentences(text, parse(text)), text, text);
+    assert.deepEqual(kinds(text), [], text);
+    const input = text.replace("\nThen", " Then");
+    assert.equal(formatSentences(input, parse(input)), text, input);
+    assert.deepEqual(kinds(input), [[1, "fused"]], input);
+  }
+});
+
 test("only complete prose atoms expose terminal punctuation", () => {
   const cases = [
     ['He said "one. Two." End.', 'He said "one. Two."\nEnd.'],

@@ -572,12 +572,6 @@ function* tokens(text, paragraph, quoteDepth, diagnostic, inlineHtml) {
         start: offset,
         end: cursor,
         raw,
-        pairedSpeech:
-          raw === "'" &&
-          offset === start &&
-          index > 0 &&
-          opaqueInline(paragraph.children[index - 1]) &&
-          pairedSpeech(text, paragraph, index, diagnostic),
         lineBreak,
         textEnd: end,
         nextInline,
@@ -600,63 +594,36 @@ function followsAbbreviation(text, start, paragraphStart) {
   );
 }
 
-// An apostrophe immediately after an opaque element can be a suffix
-// or an opening quote. Look for its matching quote in prose, including
-// after emphasis, without consulting destinations or descriptions.
-// Another leading apostrophe ends this search, so scans do not overlap.
-function pairedSpeech(text, paragraph, index, diagnostic) {
-  for (let i = index; i < paragraph.children.length; i++) {
-    const child = paragraph.children[i];
-    if (child.type === "break") return false;
-    if (child.type !== "text") continue;
-    const span = diagnostic ? diagnosticPosition(child) : child.position;
-    if (!span) return false;
-    const start = span.start.offset;
-    const end = span.end.offset;
-    for (let cursor = i === index ? start + 1 : start; cursor < end; cursor++) {
-      if (text[cursor] !== "'") continue;
-      const rightWord =
-        cursor + 1 < end &&
-        letterOrDigit.test(text.slice(cursor + 1, cursor + 3));
-      if (cursor === start)
-        return !rightWord || lastAtomMark(text, paragraph.children[i - 1]);
-      const left = text[cursor - 1];
-      // A fresh opening quote after a space starts a separate phrase.
-      // A word-internal apostrophe belongs to the quoted text.
-      if (whitespace.test(left) || openings.has(left)) return false;
-      // Punctuation can close the phrase without a full stop. A trailing
-      // possessive apostrophe in later prose cannot establish a pair.
-      if (terminalMarks.test(left)) return true;
-      if (!letterOrDigit.test(left)) return !rightWord;
-      if (!rightWord) return false;
-    }
+// Read only the word ending touching this object. A later possessive
+// or a quotation in another clause cannot pair with this apostrophe.
+// Four visible characters cover a two-letter suffix, hyphen and letter.
+function opaqueSuffix(text, token) {
+  let tail = "";
+  let cursor = token.end;
+  for (let count = 0; count < 4 && cursor < token.textEnd; count++) {
+    const unit = visibleUnit(text, cursor, token.textEnd);
+    tail += unit.value;
+    cursor = unit.end;
   }
-  return false;
+  const suffix = /^(?:[sdmt]|ll|ve|re)(?![\p{L}\p{M}\p{N}'’])/iu.exec(
+    tail,
+  )?.[0];
+  if (!suffix) return false;
+  const rest = tail.slice(suffix.length);
+  if (suffix.toLowerCase() === "re" && rest.startsWith(":")) return false;
+  // T-shirt and Re-enter open speech. The possessive in bird's-eye
+  // remains attached even when a textless link separates it from bird.
+  return suffix === "s" || !/^[-\u2010\u2011]\p{L}/u.test(rest);
 }
 
-function closingDelimiter(
-  text,
-  token,
-  frames,
-  afterSpace,
-  previous,
-  inSingleQuote,
-) {
+function closingDelimiter(text, token, frames, afterSpace, previous) {
   const raw = token.raw;
   const straight = raw === '"' || raw === "'";
   // An opaque object can take a contraction or possessive. It is
   // not a preceding letter in the first word of adjacent quoted speech.
   if (raw === "'" && !afterSpace) {
     if (previous?.opaque) {
-      const suffix = text.slice(
-        token.end,
-        Math.min(token.textEnd, token.end + 4),
-      );
-      if (
-        (inSingleQuote || !token.pairedSpeech) &&
-        /^(?:[sdmt]|ll|ve|re)(?![\p{L}\p{M}\p{N}'’])/iu.test(suffix)
-      )
-        return null;
+      if (opaqueSuffix(text, token)) return null;
     } else if (
       (letterOrDigit.test(text[token.start - 1] ?? "") ||
         previous?.kind === "atom") &&
@@ -955,14 +922,12 @@ function scanParagraph(
   // visible prefix from being parsed as a standalone link definition.
   let firstSplit = !task;
   let brackets = 0;
-  let singleQuotes = 0;
   for (const token of tokens(text, paragraph, quotes, diagnostic, inlineHtml)) {
     if (token.start < alertEnd) continue;
     if (token.kind === "hardBreak") {
       previous = gap = undefined;
       frames.length = 0;
       brackets = 0;
-      singleQuotes = 0;
       continue;
     }
     if (token.kind === "gap") {
@@ -997,7 +962,6 @@ function scanParagraph(
             frames,
             Boolean(gap) || !previous,
             previous,
-            singleQuotes > 0,
           )
         : null;
     // Nonbreaking spaces and other Unicode separators are authored
@@ -1119,13 +1083,11 @@ function scanParagraph(
     if (delimiter === "open" && !wide) {
       frames.push(openings.get(token.raw));
       if (token.raw === "[") brackets++;
-      if (token.raw === "'") singleQuotes++;
     }
     const paired = delimiter === "close" && frames.at(-1) === token.raw;
     if (paired) {
       frames.pop();
       if (token.raw === "]") brackets--;
-      if (token.raw === "'") singleQuotes--;
     }
     const direct = token.kind === "text" && terminalMarks.test(token.raw);
     const ends = delimiter === "close" && !gap && Boolean(previous?.mark);
