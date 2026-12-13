@@ -202,3 +202,18 @@ test("normalization verification succeeds under a foreign-realm structuredClone 
   assert.ok(candidate);
   assert.equal(linkNode.url, originalUrl);
 });
+
+test("NFC repair preserves opaque regions next to labels and declarations", () => {
+  for (const literal of [
+    "[https://example.test/\x60Caf" + D + "\x60](https://example.test/)",
+    'Before <!doctype html PUBLIC "Caf' + D + '"> after.',
+    "[id]:\n\x60\x60\x60text\nCaf" + D + "\n\x60\x60\x60",
+    "> - ~~~md\n>   Caf" + D + "\n>   ~~~",
+  ]) {
+    const before = literal + "\n\nCaf" + D + ".\n";
+    const result = prepareNormalization(before, syntax);
+    assert.deepEqual(result.refusals, []);
+    assert.equal(result.output, literal + "\n\nCaf" + C + ".\n");
+    assert.equal(result.edits.length, 1);
+  }
+});

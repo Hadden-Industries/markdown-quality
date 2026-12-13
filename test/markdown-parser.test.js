@@ -31,6 +31,36 @@ function reference(text, syntax = { frontmatter: "yaml" }) {
 // spread and task padding. Keep the executable reference in development only.
 const examples = [
   [
+    "lazy continuation tracks the innermost open block",
+    [
+      "> - ~~~md\n>   hidden\n[visible](missing.md)\n",
+      "- > \x60\x60\x60\n  > content\n[visible](missing.md)\n",
+      "- - ~~~\n    code\n[visible](missing.md)\n",
+      "> - <div>\n>   raw\n[visible](missing.md)\n",
+      "> h | i\n> --- | ---\n> a | b\noutside\n",
+      "- | p | q |\n  | --- | --- |\n  | a | b |\nnext\n",
+      "> Title\n> ===\nafter\n",
+      "- a\n  - title\n    ===\noutside\n",
+      "- line\n  more\n      indented\nlazy\n",
+      "> line\n> <mark>\nnew\n",
+      "name | value\n- | -\nnot a table\n",
+    ],
+  ],
+  [
+    "definitions stop before interrupting blocks and retain legitimate footnote bodies",
+    [
+      "[ref]:\n---\n\n[ref]\n",
+      "[ref]:\n\x60\x60\x60js\nCafe\u0301\n\x60\x60\x60\n",
+      "[id]:\n<!--n-->\n\n[id]\n",
+      "[x]: file\n 'title\n## After\nend'\n",
+      "[x\n# heading]: target\n",
+      '[x]: file ""\n',
+      "[^note]:\n\n    [nested](missing.md)\n",
+      "[^code]:      [label](doc.md)\n",
+      "- [\t] unchecked\n- [ ]  \n  another\n",
+    ],
+  ],
+  [
     "unfinished literals, definition continuations and sibling containers",
     [
       "> ~~~text\n> body\nnext\n",

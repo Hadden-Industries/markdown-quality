@@ -33,6 +33,62 @@ const footnotes = new Set(["note"]);
 const suffix =
   "\n\n[id]: /route\n[A&amp;]: /entity\n[\\!]: /punctuation\n[*a*]: /emphasis\n\n[^note]: Footnote.\n";
 
+test("active labels retain inline syntax and unresolved labels recover bare autolinks", () => {
+  for (const value of [
+    "[person@example.test]",
+    "[prefix person@example.test] suffix",
+    "[prefix http://origin.test] suffix",
+    "[prefix http://origin.test",
+    "[prefix http://origin.test/\x60code\x60]",
+    "[prefix *http://origin.test*]",
+    "[http://origin.test/\x60code\x60](target)",
+    "[www.origin.test/*emphasis*](target)",
+    "[http://origin.test/![alt](img)](target)",
+    "[www.origin.test/![alt](img)](target)",
+    "path/person@example.test trailing prose",
+    "'person@example.test'",
+    '"person@example.test"',
+    "(person@example.test)",
+    "Be advised;person@example.test",
+    "prefix/https://origin.test",
+  ]) {
+    assert.deepEqual(inlines(value), oracle(value).children[0].children, value);
+  }
+});
+
+test("empty titles and invalid footnote IDs keep the pinned AST shape", () => {
+  for (const value of [
+    "[link](url \"\") and ![alt](img '')",
+    "[^ note] [^note ] [^note x] [^note]",
+    "![^note](a.png) ![^note] [^note]",
+  ]) {
+    assert.deepEqual(
+      inlines(value, { definitions, footnotes }),
+      oracle(value + suffix).children[0].children,
+      value,
+    );
+  }
+});
+
+test("declarations, tabbed HTML indentation, and astral emphasis retain authored spans", () => {
+  for (const value of [
+    "a <!doctype html> x",
+    "a <!FOO> b",
+    "a <!FOO=bar> x",
+    "a <! foo> x",
+    "a <!foo\n\tbar> x",
+    "a <i attr='one\n\t  two'> x",
+    "a <i attr='one\n \t two'> x",
+    "a <i attr='one\n\t\ttwo'> x",
+    "a <!--a\n\t  b-->",
+    "a*😀*b",
+    "😀_foo_😀",
+    "a*✓*b",
+  ]) {
+    assert.deepEqual(inlines(value), oracle(value).children[0].children, value);
+  }
+});
+
 for (const [family, examples] of [
   [
     "literal and line-break spans",
@@ -152,4 +208,20 @@ test("table code spans process literal pipes without moving source positions", (
   );
   assert.equal(inlines(value)[0].value, "a\\|b");
   assert.equal(normalizeIdentifier(" A&amp;\r\n B "), "a&amp; b");
+});
+
+test("escaped label punctuation keeps URL positions and bare GFM email accepts underscores", () => {
+  for (const value of [
+    "See \\[https://example.org\\]",
+    "See \\[www.example.com\\]",
+    "See \\[abc@example.com\\]",
+    "Escaped http\\://localhost:3000",
+    "help@my_server.example",
+    "user@sample.co_test",
+    "<help@my_server.example>",
+    "a@b.-c",
+    "a@b..test",
+  ]) {
+    assert.deepEqual(inlines(value), oracle(value).children[0].children, value);
+  }
 });

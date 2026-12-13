@@ -121,7 +121,8 @@ function resourceAt(value, opening) {
     value.slice(titleStart, index).replace(/(\r\n|[\r\n])[ \t]*/gu, "$1"),
   );
   index = inlineWhitespace(value, index + 1);
-  if (value[index] === ")") return { end: index + 1, url, title };
+  if (value[index] === ")")
+    return { end: index + 1, url, title: title || null };
 }
 
 function backtickRuns(value) {
@@ -201,12 +202,8 @@ function htmlAt(value, start, lastTerminals) {
   }
   let index = start + 1;
   if (value[index] === "!") {
-    if (!/[A-Z]/u.test(value[index + 1] ?? "")) return undefined;
-    index = runEnd(value, index + 2, (character) =>
-      /[A-Za-z]/u.test(character),
-    );
-    if (!space(value[index])) return undefined;
-    const end = value.indexOf(">", index);
+    if (!/[A-Za-z]/u.test(value[index + 1] ?? "")) return undefined;
+    const end = value.indexOf(">", index + 2);
     return end === -1 ? undefined : end + 1;
   }
   const closing = value[index] === "/";
@@ -252,6 +249,19 @@ function htmlAt(value, start, lastTerminals) {
   }
 }
 
+function inlineHtmlValue(raw) {
+  return raw.replace(/(\r\n|[\n\r])([ \t]+)/gu, (_, ending, indent) => {
+    let columns = 0;
+    let consumed = 0;
+    while (columns < 3 && consumed < indent.length) {
+      columns += indent[consumed++] === "\t" ? 4 - (columns % 4) : 1;
+    }
+    return (
+      ending + " ".repeat(Math.max(0, columns - 3)) + indent.slice(consumed)
+    );
+  });
+}
+
 function characterBefore(value, offset) {
   if (!offset) return "";
   const previous = value.charCodeAt(offset - 1);
@@ -270,9 +280,10 @@ const unicodePunctuation = (character) => /[\p{P}\p{S}]/u.test(character);
 
 function delimiterAt(value, start, end) {
   const marker = value[start];
-  const before = characterBefore(value, start);
-  const after =
-    end === value.length ? "" : String.fromCodePoint(value.codePointAt(end));
+  // The pinned parser classifies adjacent source code units. An astral
+  // symbol's surrogate at the edge of a run is not punctuation.
+  const before = value[start - 1] ?? "";
+  const after = value[end] ?? "";
   const whiteBefore = unicodeWhite(before);
   const whiteAfter = unicodeWhite(after);
   const punctuationBefore = unicodePunctuation(before);
@@ -486,11 +497,15 @@ function bareAt(value, start, bracketDepth) {
       const host = value.slice(domain, Math.min(domainEnd, end));
       const lastLabels = host.split(".").slice(-2);
       if (host && !lastLabels.some((label) => label.includes("_"))) {
+        const www = prefix.toLowerCase() === "www.";
         return {
           end,
           spelling: value.slice(start, end),
-          prefix: prefix.toLowerCase() === "www." ? "http://" : "",
-          virtual: before === "[",
+          prefix: www ? "http://" : "",
+          dottedHost: www || host.includes("."),
+          // An unescaped label opener is already on the bracket stack
+          // and cannot enter this direct path. An escaped one is prose.
+          virtual: www && before && !/[\s*_~(\[]/u.test(before),
         };
       }
     }
@@ -505,29 +520,35 @@ function bareAt(value, start, bracketDepth) {
       if (
         labels.length > 1 &&
         /[A-Za-z]$/u.test(domain) &&
-        labels.every((label) => dnsLabel.test(label))
+        labels.every(Boolean)
       ) {
         return {
           end: start + spelling.length,
           spelling,
           prefix: "mailto:",
-          virtual: before === "[" || before === "/",
+          // Bare mail uses GFM's literal alphabet. Only angle autolinks
+          // require DNS labels. A non-alphanumeric after a dot is found
+          // by the decoded-text pass instead of the positioned tokenizer.
+          virtual: before === "/" || /\.[_-]/u.test(domain),
         };
       }
     }
   }
 }
 
-function appendRaw(list, start, end) {
+function appendRaw(list, start, end, deferred = false, inLabel = false) {
   if (end === start) return;
-  if (list.tail.raw && list.tail.end === start) list.tail.end = end;
-  else append(list, { raw: true, start, end });
+  if (list.tail.raw && list.tail.end === start) {
+    list.tail.end = end;
+    list.tail.deferred ||= deferred;
+    list.tail.inLabel ||= inLabel;
+  } else append(list, { raw: true, start, end, deferred, inLabel });
 }
 
 function footnoteAt(value, start, footnotes) {
   if (!value.startsWith("[^", start) || !footnotes.size) return undefined;
   const label = labelAt(value, start + 2);
-  if (!label?.raw || /[\r\n]/u.test(label.raw)) return undefined;
+  if (!label?.raw || /[ \t\r\n]/u.test(label.raw)) return undefined;
   const identifier = normalizeIdentifier(label.raw);
   if (footnotes.has(identifier)) {
     return {
@@ -570,10 +591,12 @@ function recoverAutolinks(nodes, decodedNodes) {
       continue;
     }
     const text = node.value;
+    const inLabel = decodedNodes.get(node);
     let start = 0;
+    let keepClosingLabelPosition = false;
     for (let index = 0; index < text.length; index++) {
-      const link = bareAt(text, index, 0);
-      if (!link) continue;
+      const link = bareAt(text, index, Number(inLabel));
+      if (!link || (!link.dottedHost && link.prefix !== "mailto:")) continue;
       if (start < index)
         recovered.push({ type: "text", value: text.slice(start, index) });
       recovered.push({
@@ -584,11 +607,17 @@ function recoverAutolinks(nodes, decodedNodes) {
         children: [{ type: "text", value: link.spelling, position: undefined }],
       });
       start = link.end;
+      keepClosingLabelPosition =
+        inLabel && link.prefix !== "mailto:" && text[start] === "]";
       index = start - 1;
     }
     if (!start) recovered.push(node);
     else if (start < text.length)
-      recovered.push({ type: "text", value: text.slice(start) });
+      recovered.push({
+        type: "text",
+        value: text.slice(start),
+        ...(keepClosingLabelPosition && { position: undefined }),
+      });
   }
   nodes.length = 0;
   for (const node of recovered) nodes.push(node);
@@ -596,7 +625,7 @@ function recoverAutolinks(nodes, decodedNodes) {
 
 function materialize(first, value, position) {
   const nodes = [];
-  const decodedNodes = new WeakSet();
+  const decodedNodes = new WeakMap();
   const frames = [{ token: first, nodes, linkLabel: false, virtual: false }];
   while (frames.length) {
     const frame = frames.at(-1);
@@ -618,8 +647,11 @@ function materialize(first, value, position) {
         decoded,
         frame.virtual ? undefined : span,
       );
-      if (text && !frame.linkLabel && raw !== decoded) {
-        decodedNodes.add(text);
+      if (text && !frame.linkLabel && (token.deferred || raw !== decoded)) {
+        decodedNodes.set(
+          text,
+          Boolean(token.inLabel || decodedNodes.get(text)),
+        );
         frame.recheck = true;
       }
       frame.virtual = false;
@@ -702,6 +734,10 @@ export function parseInlines(
   );
   let links = 0;
   let index = 0;
+  const raw = (start, end) => {
+    const inLabel = brackets.length > 0;
+    appendRaw(list, start, end, inLabel, inLabel);
+  };
   while (index < value.length) {
     const start = index;
     const character = value[index];
@@ -720,16 +756,16 @@ export function parseInlines(
           escapedBreak ||
           (at - start >= 2 && !value.slice(start, at).includes("\t"));
         if (hard) append(list, { type: "break", start, end });
-        else appendRaw(list, at, end);
+        else raw(at, end);
         index = runEnd(value, end, horizontal);
       } else {
-        appendRaw(list, index, afterPadding);
+        raw(index, afterPadding);
         index = afterPadding;
       }
       continue;
     }
     if (character === backslash && asciiPunctuation(next)) {
-      appendRaw(list, index, index + 2);
+      raw(index, index + 2);
       index += 2;
       continue;
     }
@@ -740,7 +776,7 @@ export function parseInlines(
         append(list, code);
         index = code.end;
       } else {
-        appendRaw(list, start, afterOpening);
+        raw(start, afterOpening);
         index = afterOpening;
       }
       continue;
@@ -758,7 +794,7 @@ export function parseInlines(
           type: "html",
           start,
           end,
-          value: value.slice(start, end).replace(/(\r\n|[\n\r]) {1,3}/gu, "$1"),
+          value: inlineHtmlValue(value.slice(start, end)),
         });
         index = end;
         continue;
@@ -768,10 +804,15 @@ export function parseInlines(
       const image = character === "!";
       const at = image ? start + 1 : start;
       const footnote = footnoteAt(value, at, footnotes);
+      const hasImageTarget =
+        footnote &&
+        image &&
+        ((value[footnote.end] === "(" && resourceAt(value, footnote.end)) ||
+          referenceAt(value, { label: at + 1 }, footnote.end - 1, definitions));
       const parent = brackets.at(-1);
       if (parent) parent.squareInside = true;
-      if (footnote) {
-        if (image) appendRaw(list, start, at);
+      if (footnote && !hasImageTarget) {
+        if (image) raw(start, at);
         append(list, footnote);
         index = footnote.end;
       } else {
@@ -806,8 +847,10 @@ export function parseInlines(
         }
       }
     }
-    const bare = bareAt(value, index, brackets.length);
-    if (bare) {
+    // Keep the label's punctuation available to the inline grammar. A bare
+    // URL in an unresolved label is recovered from the resulting text nodes.
+    const bare = !brackets.length && bareAt(value, index, 0);
+    if (bare && !bare.virtual) {
       append(list, { type: "bare", start, ...bare });
       index = bare.end;
       continue;
@@ -817,11 +860,12 @@ export function parseInlines(
       if (character !== "~" || end - start <= 2) {
         const delimiter = append(list, delimiterAt(value, start, end));
         if (delimiter.opens || delimiter.closes) delimiters.push(delimiter);
-      } else appendRaw(list, start, end);
+      } else raw(start, end);
       index = end;
       continue;
     }
-    appendRaw(list, start, start + 1);
+    if (bare?.virtual) appendRaw(list, start, start + 1, true);
+    else raw(start, start + 1);
     index++;
   }
   resolveDelimiters(list, delimiters, 0);

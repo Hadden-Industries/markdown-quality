@@ -194,21 +194,84 @@ function startsBlock(line, interrupt = true) {
   );
 }
 
-// A lazily continued container can extend only an unfinished paragraph.
-function paragraphOpen(line) {
-  while (line.content && line.indent < 4) {
-    if (line.content.startsWith(">")) {
-      const rest = after(line, 1);
-      line = strip(rest, Math.min(1, rest.indent));
-    } else if (footnote.test(line.content)) {
-      line = after(line, footnote.exec(line.content)[0].length);
-    } else {
-      const marker = listMarker(line);
-      if (!marker) break;
-      line = marker.rest;
+// Track the current leaf while collecting containers. A missing list
+// indent or quote prefix can continue a paragraph, never an unfinished
+// literal, table or heading. Consume each prefix once on demand.
+function continuation() {
+  let index = 0,
+    mode,
+    previous,
+    literal;
+  const prefixes = [];
+  return (body) => {
+    for (; index < body.length; index++) {
+      let line = body[index];
+      if (line.lazy) continue;
+      let depth = 0;
+      for (const prefix of prefixes) {
+        if (prefix === ">") {
+          if (line.indent >= 4 || !line.content.startsWith(">")) break;
+          const rest = after(line, 1);
+          line = strip(rest, Math.min(1, rest.indent));
+        } else {
+          if (line.indent < prefix && line.content) break;
+          line = strip(line, prefix);
+        }
+        depth++;
+      }
+      if (depth < prefixes.length) {
+        if (mode === "paragraph" && !startsBlock(line) && !listMarker(line))
+          continue;
+        prefixes.length = depth;
+        mode = literal = previous = undefined;
+      }
+      if (literal) {
+        literal = literalState(literal, line);
+        continue;
+      }
+      if (mode === "table" && !startsBlock(line, false)) continue;
+      if (mode === "paragraph") {
+        if (line.indent < 4 && underline.test(line.content)) {
+          mode = previous = undefined;
+          continue;
+        }
+        if (!startsBlock(line)) {
+          if (previous && tableHeader([previous, line], 0)) mode = "table";
+          previous = line;
+          continue;
+        }
+      }
+      mode = previous = undefined;
+      while (line.content && line.indent < 4) {
+        if (line.content.startsWith(">")) {
+          prefixes.push(">");
+          const rest = after(line, 1);
+          line = strip(rest, Math.min(rest.indent, 1));
+          continue;
+        }
+        const marker = listMarker(line);
+        if (marker) {
+          prefixes.push(marker.width);
+          line = marker.rest;
+          continue;
+        }
+        const note = footnote.exec(line.content);
+        if (note) {
+          prefixes.push(4);
+          const rest = after(line, note[0].length);
+          line = strip(rest, rest.indent);
+          continue;
+        }
+        break;
+      }
+      literal = literalState(undefined, line);
+      if (literal === undefined && !startsBlock(line, false)) {
+        mode = "paragraph";
+        previous = line;
+      }
     }
-  }
-  return !startsBlock(line, false);
+    return mode === "paragraph";
+  };
 }
 
 function closesFence(row, marker) {
@@ -247,6 +310,7 @@ function finishLiteral(body, literal, following, ctx, quoted) {
 }
 
 function quote(lines, index, ctx) {
+  const canContinue = continuation();
   const body = [];
   let next = index,
     literal;
@@ -258,11 +322,7 @@ function quote(lines, index, ctx) {
       inner.quoted = true;
       literal = literalState(literal, inner);
       body.push(inner);
-    } else if (
-      literal === undefined &&
-      !startsBlock(line) &&
-      paragraphOpen(body.at(-1))
-    ) {
+    } else if (!startsBlock(line) && canContinue(body)) {
       body.push({ ...line, lazy: true });
     } else break;
     next++;
@@ -285,7 +345,8 @@ function quote(lines, index, ctx) {
   return { node, next };
 }
 
-function itemBody(lines, index, width, first, ctx) {
+function itemBody(lines, index, width, first, ctx, footnoteBody = false) {
+  const canContinue = continuation();
   const body = [first];
   let literal = literalState(undefined, first);
   let next = index + 1,
@@ -293,7 +354,7 @@ function itemBody(lines, index, width, first, ctx) {
   while (next < lines.length) {
     const line = lines[next];
     if (!line.content) {
-      if (blank && body.length === 1) {
+      if (!footnoteBody && blank && body.length === 1) {
         while (next < lines.length && !lines[next].content) next++;
         break;
       }
@@ -305,10 +366,9 @@ function itemBody(lines, index, width, first, ctx) {
       body.push(inner);
     } else if (
       !blank &&
-      literal === undefined &&
       !startsBlock(line) &&
       !listMarker(line) &&
-      paragraphOpen(body.at(-1))
+      canContinue(body)
     ) {
       body.push({ ...line, lazy: true });
     } else break;
@@ -487,6 +547,7 @@ function tableHeader(lines, index) {
     !row ||
     row.indent >= 4 ||
     row.lazy ||
+    listMarker(row) ||
     !/^[|:\-][|:\- \t]*$/u.test(row.content) ||
     !/[|:]/u.test(row.content)
   )
@@ -543,6 +604,10 @@ function table(lines, index, align, ctx) {
 // Definitions may span a label, a destination on the next line, and a
 // quoted title. Only consume a second-line title if it is complete.
 function definition(lines, index, ctx) {
+  const continues = (line) =>
+    line &&
+    !startsBlock(line) &&
+    !(line.indent < 4 && underline.test(line.content));
   const first = lines[index];
   let label = "",
     i = index,
@@ -553,7 +618,7 @@ function definition(lines, index, ctx) {
     if (label.length > 1998) return;
     rest = rest.slice(match.length);
     if (rest.startsWith("]:")) break;
-    if (rest || !lines[i + 1]?.content) return;
+    if (rest || !continues(lines[i + 1])) return;
     label += lines[i].eol;
     rest = lines[++i].raw;
   }
@@ -561,7 +626,7 @@ function definition(lines, index, ctx) {
   if (!identifier || [...label].length > 999) return;
   rest = rest.slice(2).replace(/^[ \t]+/u, "");
   if (!rest) {
-    if (!lines[i + 1]?.content) return;
+    if (!continues(lines[i + 1])) return;
     rest = lines[++i].content;
   }
   let destination = "";
@@ -610,7 +675,7 @@ function definition(lines, index, ctx) {
         if (ch === "\\" && column + 1 < part.length) value += part[column++];
         value += part[column];
       }
-      if (!lines[row + 1]?.content) break;
+      if (!continues(lines[row + 1])) break;
       value += lines[row].eol;
       part = lines[++row].content;
       column = 0;
@@ -623,7 +688,7 @@ function definition(lines, index, ctx) {
       type: "definition",
       identifier,
       label: decodeMarkdown(label),
-      title,
+      title: title || null,
       url: decodeMarkdown(destination),
       position: ctx.position(first.head, lines[i].end),
     },
@@ -638,8 +703,9 @@ function footnoteDefinition(lines, index, marker, ctx) {
     lines,
     index,
     4,
-    strip(raw, Math.min(1, raw.indent)),
+    strip(raw, raw.indent),
     ctx,
+    true,
   );
   const identifier = normalizeIdentifier(marker[1]);
   ctx.footnotes.add(identifier);
@@ -674,10 +740,13 @@ function paragraph(lines, index, parent, ctx) {
   if (depth) next++;
   const first = body[0];
   if (!depth && parent.type === "listItem" && !parent.children.length) {
-    const task = /^\[([ xX])\](?:[ \t]|$)/u.exec(first.content);
+    const task = /^\[([ \txX])\](?:[ \t]|$)/u.exec(first.content);
     if (task && (first.content.slice(3).trim() || body.length > 1)) {
-      parent.checked = task[1] !== " ";
-      if (/^[ \t]*$/u.test(first.content.slice(3))) body.shift();
+      parent.checked = task[1].toLowerCase() === "x";
+      if (/^ {2,}$/u.test(first.content.slice(3))) {
+        const rest = after(first, 3);
+        body[0] = { ...rest, head: rest.start };
+      } else if (/^[ \t]*$/u.test(first.content.slice(3))) body.shift();
       else {
         const rest = after(first, 4);
         body[0] = { ...rest, head: rest.start };
