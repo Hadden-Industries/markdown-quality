@@ -35,8 +35,8 @@ test("repository policy keeps release JSON ordinary and pins only verified attri
   for (const path of [
     packed + "/release-manifest.json",
     packed + "/source-sbom.cdx.json",
-    packed + "/wasm-build-evidence.json",
-    packed + "/wasm-embedded-components.json",
+    releaseQualificationDirectory("4.0.1") + "/wasm-build-evidence.json",
+    releaseQualificationDirectory("4.0.1") + "/wasm-embedded-components.json",
   ]) {
     const contract = resolveJsonSourceContract(path, policy);
     assert.equal(contract.formatContract, "producer-json-indent", path);

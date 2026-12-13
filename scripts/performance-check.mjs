@@ -28,6 +28,12 @@ const backendLimits = {
     stagingMs: "nativeStagingAccessTimeoutMs",
     stagingOutputBytes: "maxNativeStagingCommandOutputBytes",
   },
+  "first-party": {
+    nativeMs: "sentenceFormatterTimeoutMs",
+    nativeOutputBytes: "maxSentenceFormatterOutputBytes",
+    stagingMs: "privateDirectoryAccessTimeoutMs",
+    stagingOutputBytes: "maxPrivateDirectoryCommandOutputBytes",
+  },
   wasm: {
     nativeMs: "sentenceFormatterTimeoutMs",
     nativeOutputBytes: "maxSentenceFormatterOutputBytes",
@@ -42,7 +48,7 @@ const [
   limits,
   gitExecutablePath,
   config,
-  backend = "wasm",
+  backend = "first-party",
   workerPath,
 ] = process.argv.slice(2);
 let workers = 0;

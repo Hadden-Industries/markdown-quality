@@ -33,6 +33,11 @@ The exported result and execution schemas retain their existing formats.
 `normalize` verifies that the repaired document preserves its structure even when the host supplies `structuredClone` from another realm.
 This also applies to the verification of supported link and definition destination updates.
 
+### Wrapped paragraph formatting
+
+Version 4.0.1 corrected sentence breaks when a slash in prose precedes a relative link.
+Version 5 preserves that behavior for paths and prose such as `orange/white` followed by a sentence with a link.
+
 ### Upgrade from 4.0.0
 
 Update the package pin and lockfile, then run the project's Markdown checks.

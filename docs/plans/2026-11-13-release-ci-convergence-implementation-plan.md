@@ -340,7 +340,8 @@ Apply one five-minute deadline across terminal family and GitHub reads, includin
 Accept object and singleton-array npm responses.
 Treat a missing label as absence only when the operation expressly allows it and the provider observation establishes it.
 Reuse the transient-error classification and provider hints in `github-evidence.js` and the existing registry visibility checks.
-Use capped exponential backoff with jitter for idempotent reads of a known prior, network timeout/reset, temporary server error or identified rate limit. Honor Retry-After/reset within the remaining budget.
+Use capped exponential backoff with jitter for idempotent reads of a known prior, network timeout/reset, temporary server error or identified rate limit.
+Honor Retry-After/reset within the remaining budget.
 A third value, wrong release ID outside the approved transition, invalid signature, digest or schema, or ordinary authorization denial stops immediately.
 A public 404 alone cannot settle an attempted write.
 At expiry record **completion unconfirmed**, the last confirmed observation per provider, earliest useful retry if known, and original writer evidence.

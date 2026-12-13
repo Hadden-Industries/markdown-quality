@@ -17,6 +17,8 @@ import { gunzipSync } from "node:zlib";
 import { native } from "./commands.js";
 import { repositoryPython } from "./python-target.js";
 import { artifactLimits } from "./artifact-policy.js";
+import { engineIdentityFor } from "../src/engine-identity.js";
+import { verifyFirstPartyArchiveInventory } from "./bundled-dependencies.js";
 import { candidateJobNames } from "./node-matrix.js";
 import {
   assertMatrixJobLabel,
@@ -91,7 +93,18 @@ const sharedMaterialPaths = Object.freeze({
 
 /** Git owns authored materials. The separately acquired upstream archive has a pin. */
 export function releaseMaterialPaths(version) {
-  return releaseContract(version).kind === "core-only"
+  const { backend } = releaseContract(version);
+  if (backend === "first-party")
+    return {
+      LICENSE: "LICENSE",
+      NOTICE: "NOTICE",
+      "THIRD-PARTY-NOTICES.md": "THIRD-PARTY-NOTICES.md",
+      "BSD-3-Clause-WHATWG.txt": "LICENSES/BSD-3-Clause-WHATWG.txt",
+      "MIT-eslint-markdown.txt": "LICENSES/MIT-eslint-markdown.txt",
+      "MIT-universal-ontology.txt": "LICENSES/MIT-universal-ontology.txt",
+      "Unicode-3.0.txt": "LICENSES/Unicode-3.0.txt",
+    };
+  return backend === "wasm"
     ? {
         ...sharedMaterialPaths,
         NOTICE: "NOTICE",
@@ -113,14 +126,19 @@ const materialPins = readJson(
 );
 
 export function formatterReleaseEvidence(qualified) {
-  return releaseContract(qualified.version).kind === "core-only"
+  const { backend } = releaseContract(qualified.version);
+  if (backend === "first-party")
+    return { engine: qualified.engine, engineSources: qualified.engineSources };
+  return backend === "wasm"
     ? { wasm: qualified.wasm, toolManifestSha256: qualified.toolManifestSha256 }
     : { native: qualified.native };
 }
 
 export function verifyQualification(qualified) {
   const contract = releaseContract(qualified.version);
-  const wasm = contract.kind === "core-only";
+  const coreOnly = contract.kind === "core-only";
+  const wasm = contract.backend === "wasm";
+  const firstParty = contract.backend === "first-party";
   assert.ok(
     contract.qualificationSchemaVersions.includes(qualified.schemaVersion),
     "Unsupported qualification reader format",
@@ -158,14 +176,46 @@ export function verifyQualification(qualified) {
     Object.keys(qualified.materials).sort(),
     [
       ...Object.keys(releaseMaterialPaths(qualified.version)),
-      (wasm ? materialPins.wasmSource : materialPins.nativeSource).filename,
+      ...(firstParty
+        ? []
+        : [
+            (wasm ? materialPins.wasmSource : materialPins.nativeSource)
+              .filename,
+          ]),
     ].sort(),
   );
   for (const value of Object.values(qualified.materials))
     assert.match(value, /^[a-f0-9]{64}$/u);
   for (const value of Object.values(qualified.reports))
     assert.match(value.sha256, /^[a-f0-9]{64}$/u);
-  if (wasm) {
+  if (firstParty) {
+    for (const field of [
+      "native",
+      "wasm",
+      "toolManifestSha256",
+      "wasmEvidence",
+    ])
+      assert.ok(
+        !Object.hasOwn(qualified, field),
+        "Unexpected first-party evidence: " + field,
+      );
+    const sources = qualified.engineSources;
+    assert.ok(
+      sources && typeof sources === "object" && !Array.isArray(sources),
+    );
+    const paths = Object.keys(sources);
+    assert.ok(paths.length > 0);
+    assert.deepEqual(paths, [...paths].sort());
+    for (const path of paths) {
+      assert.match(path, /^src\/[a-z0-9-]+\.js$/u);
+      assert.match(sources[path], /^[a-f0-9]{64}$/u);
+    }
+    assert.deepEqual(
+      qualified.engine,
+      engineIdentityFor(qualified.version, sources),
+      "First-party engine identity differs from recorded sources",
+    );
+  } else if (wasm) {
     assert.equal(qualified.native, undefined);
     assert.equal(qualified.wasm?.schemaVersion, 3);
     assert.equal(qualified.wasm.engine?.backend, "wasm");
@@ -236,7 +286,7 @@ export function verifyQualification(qualified) {
           )
         : [];
     assert.deepEqual(
-      expected.skippedJobs ?? (wasm ? [] : permittedSkips),
+      expected.skippedJobs ?? (coreOnly ? [] : permittedSkips),
       permittedSkips,
       "Skipped release jobs differ from the qualified release family and mode",
     );
@@ -408,12 +458,14 @@ export function verifyProvider(provider, expected) {
 export function verifyPayloads(qualified, directory, sourceArchive) {
   verifyQualification(qualified);
   const contract = releaseContract(qualified.version);
-  const wasm = contract.kind === "core-only";
+  const coreOnly = contract.kind === "core-only";
+  const wasm = contract.backend === "wasm";
+  const firstParty = contract.backend === "first-party";
   const manifestBytes = regularBytes(join(directory, "release-manifest.json"));
   assert.equal(hash(manifestBytes), qualified.manifestSha256);
   const manifest = JSON.parse(manifestBytes);
   assert.equal(manifest.version, qualified.version);
-  if (wasm) verifyReleaseManifestMembership(manifest, qualified.version);
+  if (coreOnly) verifyReleaseManifestMembership(manifest, qualified.version);
   assert.equal(manifest.source.head, qualified.source);
   let buildReceipt;
   if (qualified.promotion) {
@@ -428,7 +480,7 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
   assert.equal(manifest.source.clean, true);
   assert.deepEqual(qualified.candidate.matrix, manifest.qualificationMatrix);
   assert.deepEqual(qualified.candidate.runtimePolicy, manifest.runtimePolicy);
-  if (wasm) {
+  if (coreOnly) {
     for (const { name, sha256 } of readDeclaredProducerInputs(
       manifest,
       directory,
@@ -438,6 +490,14 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
         sha256,
         `Release evidence does not bind producer original: ${name}`,
       );
+  }
+  if (firstParty) {
+    verifyFirstPartyArchiveInventory(manifest, manifest.archives[0].files);
+    assert.deepEqual(
+      formatterReleaseEvidence(qualified),
+      formatterReleaseEvidence(manifest),
+    );
+  } else if (wasm) {
     assert.deepEqual(qualified.wasm, manifest.wasm);
     assert.equal(qualified.toolManifestSha256, manifest.toolManifestSha256);
     const pins = materialPins.wasmSource;
@@ -483,7 +543,7 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
   assert.equal(origins.manifestSha, qualified.manifestSha256);
   assert.equal(origins.candidateRun, qualified.candidate.run);
   assert.deepEqual(origins.records, qualified.origins);
-  if (wasm) {
+  if (coreOnly) {
     assert.equal(origins.schemaVersion, 2);
     assert.deepEqual(origins.decision, qualified.decision);
     assert.equal(qualified.channel, releaseChannel(origins.decision.channel));
@@ -527,7 +587,8 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
           { admittedMembership: true },
         ),
         requireInstalled:
-          wasm && expected.qualification === "transported candidate archives",
+          coreOnly &&
+          expected.qualification === "transported candidate archives",
         readRetainedPerformance: () =>
           (retainedPerformance ??= retainedArchivePerformance(
             directory,
@@ -576,7 +637,7 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
       assert.equal(found[0].sha256, archive.sha256);
       assert.equal(found[0].integrity, archive.integrity);
     }
-    if (wasm)
+    if (coreOnly)
       assert.equal(
         report.records.filter((record) => Object.hasOwn(record, "package"))
           .length,
@@ -648,14 +709,14 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
         assert.equal(acceptance[key], review[key]);
       assert.deepEqual(acceptance.guards, review.guards);
       assert.deepEqual(acceptance.candidate, review.candidate);
-      const channel = wasm
+      const channel = coreOnly
         ? releaseChannel(qualified.channel)
         : recordedReleaseChannel(qualified.channel);
       verifyRecordedReleaseChannel(review.channel, channel);
       verifyRecordedReleaseChannel(acceptance.channel, channel);
       assert.equal(qualified.decision.reviewSha256, acceptance.reviewSha256);
     }
-    if (wasm) {
+    if (coreOnly) {
       if (review.readiness.restore.kind === retainedRestoreWaiverKind)
         verifyReviewedCandidate(
           review,
@@ -828,7 +889,7 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
       packageSource: qualified.source,
     };
   });
-  if (wasm)
+  if (coreOnly)
     verifyArchivedRecipientNpmGraphs(
       directory,
       qualified.manifestSha256,

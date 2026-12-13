@@ -1,8 +1,9 @@
 # Dependency graph and affected JavaScript tests
 
 Markdown Quality uses the development-only dependency-cruiser declaration in `package.json`, at the exact lockfile resolution, and keeps Node's test runner.
-Full package qualification, the complete JavaScript suite, native checks and Markdown/link inventory remain independent controls.
-The graph describes imports; it does not prove complete behavioral coverage or native/package provenance.
+Full package qualification, the complete JavaScript suite and Markdown/link inventory remain independent controls.
+The graph describes imports.
+Installed-file identity and the empty v5 production dependency graph are checked independently.
 
 ## Generate architecture views
 

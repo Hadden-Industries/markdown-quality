@@ -1,5 +1,13 @@
 # Implementation decisions and evidence
 
+## V5 first-party core
+
+The [implementation plan](plans/2026-12-12-first-party-markdown-quality.md) records the first-party parser, lint, layout and sentence policy, along with the release cutover and its outstanding proof obligations.
+The core consists of JavaScript and shipped data with an empty third-party npm runtime graph.
+Results use schema 7, and execution and qualification use schema 4.
+Historical native and WebAssembly releases retain their original contracts and evidence.
+The [release runbook](release-operations.md) describes the current archive, qualification and approval requirements.
+
 ## Cross-realm SDK repair
 
 The [implementation plan](plans/2026-12-07-cross-realm-result-validation-implementation-plan.md) records the result contract and the regression cases for Jest and Node VM contexts.
@@ -12,7 +20,7 @@ The [migration guide](migration-guide.md#from-304-to-400) covers changes for CLI
 Windows qualification exercised the four supported Node versions in both installation layouts.
 The [Windows benchmark record](performance-paired-qualification.md#build-470b2cf) identifies the measured build and its results.
 
-Use the [current release runbook](release-operations.md#core-only-staging-and-restore) for a new release or a fresh rollback of the 4.0.0 cutover.
+Use the [4.0.0 release runbook](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/release-operations.md#core-only-staging-and-restore) for the original WebAssembly cutover and restoration contract.
 The older writer procedures below describe their original releases.
 The [immutable 3.0.4 release](https://github.com/Hadden-Industries/markdown-quality/releases/tag/v3.0.4) retains its approvals, package archives and build evidence.
 

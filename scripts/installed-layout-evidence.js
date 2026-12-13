@@ -5,10 +5,12 @@ import { join } from "node:path";
 import { hash, releaseBytes } from "./release-bytes.js";
 import { readFrozenCoreInputs } from "./frozen-core-inputs.js";
 import { snapperEngineIdentityFor } from "../src/snapper-tool.js";
+import { releaseContract } from "./release-coordinates.js";
 
 /** Authenticate the exposed package/archive and prepared consumer lock before reading any observations. */
 export function installedLayoutContext(archives, consumer, directory) {
   const { release, core, receipt } = readFrozenCoreInputs(archives, consumer);
+  const contract = releaseContract(release.version);
   return {
     directory,
     release,
@@ -16,7 +18,11 @@ export function installedLayoutContext(archives, consumer, directory) {
     receipt,
     node: process.version,
     platform: process.platform + "-" + process.arch,
-    engine: snapperEngineIdentityFor(release.wasm),
+    engine:
+      contract.backend === "first-party"
+        ? release.engine
+        : snapperEngineIdentityFor(release.wasm),
+    qualificationFormat: contract.qualificationSchemaVersions[0],
   };
 }
 
@@ -26,10 +32,10 @@ function original(root, member) {
 }
 
 function verifyWindow(root, label, producer, engine, context) {
-  const { node, platform, lockFile } = context;
+  const { node, platform, lockFile, qualificationFormat } = context;
   const [os, architecture] = platform.split("-");
   const index = original(root, "artifact-index.json").value;
-  assert.equal(index.schemaVersion, 3);
+  assert.equal(index.schemaVersion, qualificationFormat);
   assert.equal(index.passed, true);
   assert.equal(index.producerBinding, "trusted-profile");
   assert.deepEqual(index.problems, []);
@@ -49,7 +55,7 @@ function verifyWindow(root, label, producer, engine, context) {
   const request = member("request.json");
   const window = member("window.json");
   for (const observed of [request.value, window.value]) {
-    assert.equal(observed.schemaVersion, 3);
+    assert.equal(observed.schemaVersion, qualificationFormat);
     assert.deepEqual(observed.producer, producer);
     assert.deepEqual(observed.engine, engine);
   }
@@ -75,7 +81,7 @@ function verifyWindow(root, label, producer, engine, context) {
     const record = member(expected);
     assert.equal(record.sha256, sample.receiptSha256);
     const actual = record.value;
-    assert.equal(actual.schemaVersion, 3);
+    assert.equal(actual.schemaVersion, qualificationFormat);
     assert.equal(actual.host.node, node);
     assert.equal(
       actual.host.platform,
@@ -90,6 +96,7 @@ function verifyWindow(root, label, producer, engine, context) {
     assert.deepEqual(actual.producer, producer);
     assert.deepEqual(actual.engine, engine);
     assert.deepEqual(actual.result.engine, engine);
+    if (qualificationFormat === 4) assert.equal(actual.result.schemaVersion, 7);
     assert.deepEqual(actual.result.selection.files, ["README.md"]);
     assert.deepEqual(actual.result.writtenPaths, []);
     assert.equal(actual.result.operationStatus, "completed");
@@ -107,7 +114,16 @@ function verifyWindow(root, label, producer, engine, context) {
 /** Derive compact evidence only from the actual package, SDK and bin test originals. */
 export function readInstalledLayoutEvidence(layout, context) {
   assert.ok(["root", "isolated"].includes(layout));
-  const { directory, release, core, receipt, engine, node, platform } = context;
+  const {
+    directory,
+    release,
+    core,
+    receipt,
+    engine,
+    node,
+    platform,
+    qualificationFormat,
+  } = context;
   const root = join(directory, platform, node.slice(1), layout);
   const installed = original(root, "package/installed.json");
   const packageResult = installed.value;
@@ -135,6 +151,7 @@ export function readInstalledLayoutEvidence(layout, context) {
   const observation = {
     node,
     platform,
+    qualificationFormat,
     lockFile:
       layout === "root"
         ? "package-lock.json"

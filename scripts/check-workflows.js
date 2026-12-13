@@ -129,6 +129,19 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
       );
     }
   }
+  const historicalBuilders = new Set([
+    "./.github/workflows/native.yml",
+    "./.github/workflows/native-qualification.yml",
+    "./.github/workflows/wasm-distribution-verifiers.yml",
+  ]);
+  for (const [path, workflow] of workflows) {
+    if (historicalBuilders.has(path)) continue;
+    assert.doesNotMatch(
+      JSON.stringify(workflow),
+      /wasm-(?:distribution-)?verifiers|wasm-producer|MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY|native-qualification\.yml|scripts\/(?:acquire-native|prepare-linux-wasm-verifiers)\.py/u,
+      `${path}: current v5 workflow depends on historical formatter acquisition`,
+    );
+  }
   // Maintained callers own the source gate; the reusable producer runs only
   // the remaining phase. Do not replace this dependency with a skip flag.
   for (const [path, workflow] of workflows)
@@ -156,30 +169,23 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
             )
         );
       });
-      const readOnlyVerifier = workflow.jobs["wasm-verifiers"];
-      const wasmGate =
+      const ciSourceGate =
         path !== "./.github/workflows/ci.yml" ||
-        (gates[0] === "policy" &&
-          job.needs.includes("wasm-verifiers") &&
-          readOnlyVerifier?.uses ===
-            "./.github/workflows/wasm-distribution-verifiers.yml" &&
-          readOnlyVerifier.needs === "policy" &&
-          !Object.hasOwn(readOnlyVerifier, "if") &&
-          job.with?.["wasm-producer-artifact-id"] ===
-            "${{ needs.wasm-verifiers.outputs.artifact-id }}");
+        (gates[0] === "policy" && [job.needs].flat().length === 1);
       assert.ok(
         gates.length === 1 &&
           !Object.hasOwn(job, "if") &&
-          wasmGate &&
+          ciSourceGate &&
           !job["continue-on-error"],
         `${path}: package qualification requires one blocking source gate with locked tools`,
       );
     }
   const qualification = workflows.get("./.github/workflows/qualification.yml");
-  assert.equal(
-    qualification.on.workflow_call.inputs["wasm-producer-artifact-id"].required,
-    true,
-  );
+  assert.deepEqual(Object.keys(qualification.on.workflow_call.inputs).sort(), [
+    "emit-proof",
+    "matrix",
+    "release-mode",
+  ]);
   const producerChecks = qualification.jobs.producer.steps.filter(
     (step) => step.run === "node scripts/verify.js --ci-producer-qualification",
   );

@@ -221,8 +221,10 @@ async function main(mode) {
       release,
       requireInstalled: true,
       lockSha256: installed.receipt.lockSha256,
-      readRetainedPerformance: () =>
-        retainedArchivePerformance(archiveDirectory, release.core).comparison,
+      ...(release.engine.backend === "wasm" && {
+        readRetainedPerformance: () =>
+          retainedArchivePerformance(archiveDirectory, release.core).comparison,
+      }),
       readMeasuredCorpusEvidence: () =>
         releaseBytes(process.env.CI_PERFORMANCE_REPORT, 64 * 1024 * 1024),
       readInstallation: (layout) =>

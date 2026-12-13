@@ -284,12 +284,20 @@ export async function reuseQualification({
           reference ? `candidate-${os}` : `candidate-${os}-${node}`,
           producer,
         );
-        const candidate = JSON.parse(
-          releaseBytes(
+        let candidateBytes;
+        try {
+          candidateBytes = releaseBytes(
             join(directory, "candidate-qualification.json"),
             maximumReportBytes,
-          ),
-        );
+          );
+        } catch (error) {
+          if (error.code === "ENOENT")
+            throw new Error("Missing original candidate-qualification.json", {
+              cause: error,
+            });
+          throw error;
+        }
+        const candidate = JSON.parse(candidateBytes);
         const { consumer } = receipt.lanes.find(
           ({ lane }) => lane.os === os && lane.node === node,
         );

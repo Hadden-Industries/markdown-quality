@@ -36,7 +36,10 @@ import {
   verifyRecipientNpmSbom,
   recipientBomPackage,
 } from "./source-npm-sbom.js";
-import { verifyReleaseManifestMembership } from "./release-coordinates.js";
+import {
+  releaseContract,
+  verifyReleaseManifestMembership,
+} from "./release-coordinates.js";
 import {
   bindNativeSbom,
   bindRecipientSbom,
@@ -47,6 +50,7 @@ import {
 import {
   bundleInventoryPath,
   verifyCoreShipment,
+  verifyFirstPartyArchiveInventory,
 } from "./bundled-dependencies.js";
 
 const tools = readJson(new URL("./release-sbom-tools.json", import.meta.url));
@@ -269,6 +273,10 @@ function verifyCoreTree(root, archive, release, wasm) {
     const toolManifest = readOwned(root, "assets/tool-manifest.json");
     assert.equal(hash(toolManifest), release.toolManifestSha256);
     assert.deepEqual(JSON.parse(toolManifest), release.wasm);
+  }
+  if (releaseContract(release.version).backend === "first-party")
+    verifyFirstPartyArchiveInventory(release, archive.files);
+  if (releaseContract(release.version).kind === "core-only") {
     assert.deepEqual(
       JSON.parse(readOwned(root, "assets/source-identity.json")),
       release.source,
@@ -575,8 +583,13 @@ async function qualifyWindowsRecipients({
       const result = JSON.parse(emitted);
       assert.equal(result.exitCode, 0);
       assert.equal(result.package.version, release.version);
-      assert.equal(result.engine.wasmSha256, release.wasm.engine.wasm.sha256);
-      assert.equal(result.engine.glueSha256, release.wasm.engine.glue.sha256);
+      if (releaseContract(release.version).backend === "first-party") {
+        assert.equal(result.schemaVersion, 7);
+        assert.deepEqual(result.engine, release.engine);
+      } else {
+        assert.equal(result.engine.wasmSha256, release.wasm.engine.wasm.sha256);
+        assert.equal(result.engine.glueSha256, release.wasm.engine.glue.sha256);
+      }
       assert.deepEqual(result.selection.files, ["sample.md"]);
     }
     const prefix = "consumer-" + runner + "-" + layout;
@@ -689,6 +702,20 @@ export async function qualifyDistributionSbom(
   const release = JSON.parse(manifestBytes);
   const contract = verifyReleaseManifestMembership(release, version);
   const coreOnly = contract.kind === "core-only";
+  const firstParty = contract.backend === "first-party";
+  if (firstParty) {
+    verifyFirstPartyArchiveInventory(release, release.archives[0].files);
+    assert.equal(
+      wasmVerifierDirectory,
+      undefined,
+      "First-party coverage uses stock Syft",
+    );
+    assert.equal(
+      wasmSyftExecutable,
+      undefined,
+      "First-party coverage rejects WASM verification inputs",
+    );
+  }
   if (windowsLocal) {
     assert.equal(
       platform,
@@ -700,10 +727,11 @@ export async function qualifyDistributionSbom(
       true,
       "Windows local mode requires a core-only archive",
     );
-    assert.ok(
-      wasmSyftExecutable && !wasmVerifierDirectory,
-      "Provide the pinned Windows WASM Syft executable",
-    );
+    if (!firstParty)
+      assert.ok(
+        wasmSyftExecutable && !wasmVerifierDirectory,
+        "Provide the pinned Windows WASM Syft executable",
+      );
     assert.ok(
       consumerCache && consumerLockSha256,
       "Provide the admitted Windows consumer lock and its offline cache",
@@ -718,12 +746,15 @@ export async function qualifyDistributionSbom(
       assert.equal(
         platform,
         "linux-x64",
-        "Complete WASM distribution qualification runs on the approved Linux lane",
+        firstParty
+          ? "Complete first-party distribution qualification runs on the approved Linux lane"
+          : "Complete WASM distribution qualification runs on the approved Linux lane",
       );
-      assert.ok(
-        wasmVerifierDirectory,
-        "Provide the pinned WASM verifier transport",
-      );
+      if (!firstParty)
+        assert.ok(
+          wasmVerifierDirectory,
+          "Provide the pinned WASM verifier transport",
+        );
     } else
       assert.equal(
         wasmVerifierDirectory,
@@ -731,7 +762,10 @@ export async function qualifyDistributionSbom(
         "Historical native coverage uses stock Syft",
       );
   }
-  const wasm = coreOnly ? readWasmEvidence(directory, release) : undefined;
+  const wasm =
+    contract.backend === "wasm"
+      ? readWasmEvidence(directory, release)
+      : undefined;
   let verifiers, sourceLock, sourceSbom, sourceMetadata;
   if (coreOnly) {
     assert.equal(
@@ -744,17 +778,18 @@ export async function qualifyDistributionSbom(
     assert.equal(hash(sourceLock), release.source.lockSha256);
     sourceSbom = readDeclaredSourceSbom(directory, release);
     sourceMetadata = sourcePackage(directory, release, sourcePackageOriginal);
-    verifiers = windowsLocal
-      ? windowsVerifier(
-          producerDirectory && resolve(producerDirectory),
-          wasmSyftExecutable,
-          wasm,
-        )
-      : admitWasmVerifierTransport(
-          resolve(wasmVerifierDirectory),
-          release.source.head,
-        );
-    if (!windowsLocal)
+    if (wasm)
+      verifiers = windowsLocal
+        ? windowsVerifier(
+            producerDirectory && resolve(producerDirectory),
+            wasmSyftExecutable,
+            wasm,
+          )
+        : admitWasmVerifierTransport(
+            resolve(wasmVerifierDirectory),
+            release.source.head,
+          );
+    if (wasm && !windowsLocal)
       for (const name of formatterTransport)
         assert.ok(
           verifiers.formatter[name].equals(wasm.originals[name]),
@@ -851,7 +886,7 @@ export async function qualifyDistributionSbom(
         archive.name === "core"
           ? verifyCoreTree(extracted, archive, release, wasm)
           : verifyExtractedArchive(extracted, archive);
-      if (archive.name === "core" && wasm) {
+      if (archive.name === "core" && coreOnly) {
         shippedMetadata = JSON.parse(readOwned(extracted, "package.json"));
         try {
           sourceGraph = {
@@ -917,10 +952,16 @@ export async function qualifyDistributionSbom(
             { flag: "wx" },
           );
         }
-        bom = bindCoreSbom(bom, { archive, inventory, wasm });
+        bom = bindCoreSbom(bom, {
+          archive,
+          inventory,
+          wasm,
+          engine: firstParty ? release.engine : undefined,
+        });
         coverage.push({
           package: "core",
           bundledPackages: inventory?.packages.length ?? 0,
+          ...(firstParty && { sourceSha256: release.engine.sourceSha256 }),
           ...(wasm && {
             runtimeCrates: wasm.embedded.packages.filter(
               ({ kind }) => kind !== "build",
@@ -1033,7 +1074,7 @@ export async function qualifyDistributionSbom(
         const copied = join(output, prefix + ".cdx.json");
         const bom = JSON.parse(bomBytes);
         verifyRecipientSbom(bom, release, platform);
-        if (wasm) {
+        if (coreOnly) {
           recipientGraphs[runner] ??= {};
           recipientGraphs[runner][layout] = {
             ...(await verifyRecipientNpmSbom(
@@ -1063,7 +1104,7 @@ export async function qualifyDistributionSbom(
         sha256: hash(readFileSync(join(output, name))),
       }));
     const evidence = {
-      schemaVersion: wasm ? 2 : 1,
+      schemaVersion: contract.manifestSchemaVersion,
       source: release.source.head,
       version: release.version,
       manifestSha256,
@@ -1076,7 +1117,7 @@ export async function qualifyDistributionSbom(
           verified: windowsLocal ? recipients.slice(0, 1) : recipients,
           missing: windowsLocal ? recipients.slice(1) : [],
         },
-        ...(verifiers.sha256 && { verifierTransportSha256: verifiers.sha256 }),
+        ...(verifiers?.sha256 && { verifierTransportSha256: verifiers.sha256 }),
       }),
       coverage,
       tools: Object.fromEntries(
@@ -1090,8 +1131,9 @@ export async function qualifyDistributionSbom(
         ]),
       ),
       payloads,
-      scope:
-        "Distribution inventories describe shipped archives and embedded runtime crates. Separate consumer SBOMs describe one observed lock resolution per tested layout/platform. Host OS libraries and future semver resolutions are outside those inventories.",
+      scope: firstParty
+        ? "The distribution binds the shipped JavaScript engine. Recipient inventories describe the exact installed core and production lock on both supported platforms."
+        : "Distribution inventories describe shipped archives and embedded runtime crates. Separate consumer SBOMs describe one observed lock resolution per tested layout/platform. Host OS libraries and future semver resolutions are outside those inventories.",
     };
     writeFileSync(
       join(
@@ -1131,8 +1173,10 @@ if (
   });
   const local = values["windows-local"] === true;
   assert.ok(
-    local ? positionals.length === 4 : [2, 3, 4].includes(positionals.length),
-    "Usage: qualify-distribution-sbom.js ARCHIVES OUTPUT [RECIPIENT_DIRECTORY] [WASM_VERIFIER_DIRECTORY] [--expected-version VERSION]; Windows local takes --windows-local ARCHIVES OUTPUT CONSUMER_DIRECTORY WASM_SYFT_EXECUTABLE and explicit manifest, lock and cache pins.",
+    local
+      ? [3, 4].includes(positionals.length)
+      : [2, 3, 4].includes(positionals.length),
+    "Usage: qualify-distribution-sbom.js ARCHIVES OUTPUT [RECIPIENT_DIRECTORY] [WASM_VERIFIER_DIRECTORY] [--expected-version VERSION]; Windows local takes --windows-local ARCHIVES OUTPUT CONSUMER_DIRECTORY [WASM_SYFT_EXECUTABLE] and explicit manifest, lock and cache pins.",
   );
   const [archives, output, recipients = "recipient-security", verifier] =
     positionals;

@@ -1241,11 +1241,13 @@ A green repository badge or published README is insufficient for that claim.
 
 The requested output now is this local plan; the sequence below is for later authorized implementation/delivery.
 
-1. Reinspect local/remote history and concurrent changes. Use the authorized branch/worktree and retain unrelated work.
+1. Reinspect local/remote history and concurrent changes.
+   Use the authorized branch/worktree and retain unrelated work.
    Do not reset a diverged branch or infer that a previously observed remote head is still current.
 2. Preserve the accepted plan first, then coherent implementation and focused repair commits with appropriate signing.
    Reuse completed scoped proof rather than rerunning it for commit bookkeeping.
-3. Before publication, run applicable local checks and reviews; inspect current branch protection, PR template, workflow admission and source/evidence contracts. Fix actual toolchain/fixture issues before the full hosted run where possible.
+3. Before publication, run applicable local checks and reviews; inspect current branch protection, PR template, workflow admission and source/evidence contracts.
+   Fix actual toolchain/fixture issues before the full hosted run where possible.
 4. Under source-publication authorization, publish the exact reviewed tip to a PR branch and open the PR.
    Use the repository's deliberate readiness/admission trigger and retain the protected qualification approval boundary.
    The plan does not pre-approve an environment gate.
@@ -1253,7 +1255,8 @@ The requested output now is this local plan; the sequence below is for later aut
    If a failure appears, retain it, reproduce its cause, repair narrowly, run affected checks and obtain new hosted acceptance for the changed head.
 6. After all required checks pass and merge is authorized, use a normal merge preserving source commits.
    Verify expected parents and equality to the tested integrated tree; a changed base requires the applicable new acceptance.
-7. Observe post-merge main qualification/reuse, then synchronize local main by a non-destructive supported operation. Report exact source/merge/run identities and any remaining issue.
+7. Observe post-merge main qualification/reuse, then synchronize local main by a non-destructive supported operation.
+   Report exact source/merge/run identities and any remaining issue.
    Do not claim completion merely because the merge API returned success.
 
 Do not weaken npm pack parsing, drop a consumer lane, bypass protected qualification or accept partial evidence to make CI green.

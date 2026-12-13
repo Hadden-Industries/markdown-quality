@@ -20,6 +20,7 @@ const repository = "Hadden-Industries/markdown-quality";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const hook = new URL("./release-provider-fixture-hook.mjs", import.meta.url)
   .href;
+const historicalCoreVersion = "4.0.0";
 
 export function entryWorld(t, phase, exactSource, { coreStage = false } = {}) {
   const f = releaseFixture(t, true, "latest");
@@ -59,18 +60,20 @@ export function entryWorld(t, phase, exactSource, { coreStage = false } = {}) {
   const runId = phase === "stage" ? 99001 : 99002;
   const controller = f.qualified.source;
   const number = 1;
-  const controllerVersion = JSON.parse(
-    native(
-      "git",
-      ["--no-replace-objects", "show", `${controller}:package.json`],
-      { cwd: root },
-    ),
-  ).version;
+  const controllerVersion = coreStage
+    ? historicalCoreVersion
+    : JSON.parse(
+        native(
+          "git",
+          ["--no-replace-objects", "show", `${controller}:package.json`],
+          { cwd: root },
+        ),
+      ).version;
   const manifestPath = join(exactSource ?? f.input, "release-manifest.json");
   const originalManifest = readFileSync(manifestPath);
   const manifest = JSON.parse(originalManifest);
   if (coreStage) {
-    manifest.version = "4.0.0";
+    manifest.version = historicalCoreVersion;
     manifest.schemaVersion = 2;
     const core = manifest.archives.find(({ name }) => name === "core");
     const original = join(f.input, core.filename);
@@ -122,6 +125,9 @@ export function entryWorld(t, phase, exactSource, { coreStage = false } = {}) {
     signerPolicy: policy,
     npmCli: npmCliPath(),
     version: manifest.version,
+    ...(coreStage && {
+      historicalController: { source: controller, version: controllerVersion },
+    }),
     repositoryRoot: root,
     archives: manifest.archives,
     archiveDirectory: exactSource ?? f.input,

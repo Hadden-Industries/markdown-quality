@@ -15,16 +15,34 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 
-const [npmCli, cache, sharedGraph, native, wasm, nativeWrappers, wasmWrappers] =
-  process.argv.slice(2);
+const args = process.argv.slice(2);
+const baselineOnly = args[0] === "--baseline-only";
+const [
+  npmCli,
+  cache,
+  sharedGraph,
+  firstArm,
+  secondArm,
+  firstWrappers,
+  secondWrappers,
+] = baselineOnly ? [...args.slice(1, 5), undefined, args[5]] : args;
+const arms = baselineOnly
+  ? [[firstArm, firstWrappers]]
+  : [
+      [firstArm, firstWrappers],
+      [secondArm, secondWrappers],
+    ];
 const npm = createRequire(resolve(npmCli));
 const [pacote, cacache] = ["pacote", "cacache"].map((name) => npm(name));
 const graph = JSON.parse(readFileSync(sharedGraph));
-assert.equal(
-  Object.keys(graph).length,
-  157,
-  "Both arms require all 157 shared npm records",
-);
+if (baselineOnly)
+  assert.ok(Object.keys(graph).length > 0, "Baseline npm graph is empty");
+else
+  assert.equal(
+    Object.keys(graph).length,
+    157,
+    "Both arms require all 157 shared npm records",
+  );
 
 const digest = (data) => createHash("sha256").update(data).digest("hex");
 const safe = (name) =>
@@ -111,10 +129,7 @@ function fileInventory(directory, allowNested) {
 }
 
 const expectedLocations = Object.keys(graph);
-for (const [arm, wrapperLocations] of [
-  [native, nativeWrappers],
-  [wasm, wasmWrappers],
-]) {
+for (const [arm, wrapperLocations] of arms) {
   const expected = [
     ...expectedLocations,
     ...JSON.parse(wrapperLocations),
@@ -185,7 +200,7 @@ try {
       entry.name ?? path.split("node_modules/").at(-1),
       "Pinned archive package name differs from the lock",
     );
-    for (const arm of [native, wasm])
+    for (const [arm] of arms)
       assert.deepEqual(
         fileInventory(ownedDirectory(arm, path), true),
         files,

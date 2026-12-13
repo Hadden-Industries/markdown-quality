@@ -300,3 +300,32 @@ test("complete distribution refuses a copied BOM or a swapped platform/layout or
   );
   assert.throws(check, /Recipient origin differs/u);
 });
+
+test("the v5 distribution path rejects incomplete source identities before acquiring tools", async (t) => {
+  const root = directory(t);
+  const output = join(root, "output");
+  const version = "5.0.0";
+  const archive = {
+    name: "core",
+    version,
+    package: "@hadden-industries/markdown-quality",
+    files: [],
+  };
+  const release = {
+    version,
+    archives: [archive],
+    schemaVersion: 3,
+    engine: { backend: "first-party" },
+  };
+  record(root, "release-manifest.json", release);
+  await assert.rejects(
+    qualifyDistributionSbom(root, output, root, { version }),
+    /Missing core shipment asset/u,
+  );
+  record(root, "release-manifest.json", { ...release, wasm: {} });
+  await assert.rejects(
+    qualifyDistributionSbom(root, output, root, { version }),
+    /Unexpected first-party evidence/u,
+  );
+  assert.equal(existsSync(output), false);
+});
