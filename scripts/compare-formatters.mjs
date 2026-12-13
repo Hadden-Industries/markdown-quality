@@ -10,6 +10,7 @@ import GithubSlugger from "github-slugger";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { frontmatterFromMarkdown } from "mdast-util-frontmatter";
 import { gfmFromMarkdown } from "mdast-util-gfm";
+import { parse, postprocess, preprocess } from "micromark";
 import { frontmatter } from "micromark-extension-frontmatter";
 import { gfm } from "micromark-extension-gfm";
 import * as prettier from "prettier";
@@ -64,7 +65,7 @@ function meaning(text) {
   const pending = [tree];
   const headings = new GithubSlugger();
   const anchors = [];
-  const formulas = [];
+  const formulas = displayPayloads(text);
   while (pending.length) {
     const node = pending.pop();
     if (node.type === "heading") {
@@ -72,14 +73,6 @@ function meaning(text) {
       const label = headingLabel(node);
       const custom = /\{#([^}\s]+)\}\s*$/u.exec(label);
       anchors.push(headings.slug(custom?.[1] ?? label));
-    } else if (node.type === "paragraph") {
-      // The independent GFM parser reads display math as prose.
-      // Compare the authored payload, including tabs at line ends.
-      const raw = text
-        .slice(node.position.start.offset, node.position.end.offset)
-        .replace(/[ \t]+$/u, "");
-      if (raw.startsWith("$$") && raw.length >= 4 && raw.endsWith("$$"))
-        formulas.push(raw.replace(/\r\n?/gu, "\n"));
     }
     delete node.position;
     if (node.type === "text")
@@ -95,9 +88,34 @@ function meaning(text) {
   return { tree, anchors, formulas };
 }
 
+// Use the parser's paragraph stream so BOM offsets, blockquote markers
+// and list indentation cannot enter payload bytes. This policy protects
+// a single display occupying the paragraph, not inline expressions.
+function displayPayloads(text) {
+  if (!text.includes("$")) return [];
+  const parser = parse({ extensions: [gfm(), frontmatter(["yaml"])] });
+  const events = postprocess(
+    parser.document().write(preprocess()(text, undefined, true)),
+  );
+  const values = [];
+  for (const [kind, token, context] of events) {
+    if (kind !== "enter" || token.type !== "paragraph") continue;
+    const raw = context.sliceSerialize(token).replace(/[ \t]+$/u, "");
+    if (
+      raw.startsWith("$") &&
+      raw.length >= 4 &&
+      raw.endsWith("$") &&
+      !raw.slice(2, -2).includes("$")
+    )
+      values.push(raw.replace(/\r\n?/gu, "\n"));
+  }
+  return values;
+}
+
+// Slug generation sees the parser's original values. Code equivalence
+// in the tree comparison is a separate decision.
 function headingLabel(node) {
   if (node.type === "html") return "";
-  if (node.type === "inlineCode") return node.value.replace(/\r\n?|\n/gu, " ");
   if (typeof node.value === "string") return node.value;
   return (node.children ?? []).map(headingLabel).join("");
 }
@@ -152,8 +170,9 @@ export function assessFixture(fixture, reference, candidate, repeat) {
     fixture.stage === "sentence" &&
     !isDeepStrictEqual(
       repeat.diagnostics,
-      fixture.repeatDiagnostics ??
-        (input === candidate.output ? expected.diagnostics : []),
+      input === candidate.output
+        ? expected.diagnostics
+        : (fixture.repeatDiagnostics ?? []),
     )
   )
     problems.push("Unexpected second-pass diagnostics");
