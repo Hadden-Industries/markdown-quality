@@ -221,7 +221,11 @@ Punctuation at a Markdown boundary can produce a different result from 4.0.1.
   The prefix `'Re:` also starts speech.
   Emphasis and a linked word can supply letters in the same word, as in `*D*'*Artagnan*`.
   An attached footnote or numeric link label marks a citation and ends the word.
-  A link labeled with a single initial immediately after a closing single quote stays outside the quotation.
+  A linked initial that continues into more letters belongs to the word, as in `D'[A](./)ngelo`.
+  Otherwise a linked initial immediately after a closing single quote stays outside the quotation.
+  A link attached after a quoted inline element with final punctuation also stays outside.
+  Code can begin quoted speech even if its first letters resemble a contraction.
+  For example, the `s` in the code expression `s.trim()` is a variable.
   A contraction can end just before its closing quote.
   For ambiguous speech starting with an isolated ending, use curly quotation marks or a space before the opening quote.
 - A shortcut reference uses the visible label.

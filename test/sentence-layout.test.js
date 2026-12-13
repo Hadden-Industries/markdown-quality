@@ -1901,6 +1901,77 @@ test("protected inline roles match the source across both formatter passes", asy
   }
 });
 
+test("a quoted code expression is not an English suffix", async () => {
+  for (const expression of [
+    "s.trim()",
+    "s.trim() \n.length",
+    "re.test(value)",
+    "t.toString()",
+  ]) {
+    const input = "He wrote:[1](./)'\x60" + expression + "\x60.'\nNext step.\n";
+    assert.equal(formatSentences(input, parse(input)), input, input);
+    assert.deepEqual(kinds(input), [], input);
+    const report = await processLogicalDocument({
+      root: fileURLToPath(new URL("../", import.meta.url)),
+      path: "docs/sentence-example.md",
+      content: Buffer.from(input),
+      mode: "format",
+    });
+    assert.deepEqual(report.errors, [], input);
+    assert.equal(
+      Buffer.from(report.document.contentBase64, "base64").toString(),
+      input,
+      input,
+    );
+  }
+});
+
+test("marked code can precede nested speech or an attached reference", async () => {
+  for (const code of ["say hello!", "say \nhello!"]) {
+    const input = "She said 'Try \x60" + code + "\x60'Hello!''\nNext.\n";
+    assert.equal(formatSentences(input, parse(input)), input, input);
+    assert.deepEqual(kinds(input), [], input);
+    const report = await processLogicalDocument({
+      root: fileURLToPath(new URL("../", import.meta.url)),
+      path: "docs/sentence-example.md",
+      content: Buffer.from(input),
+      mode: "format",
+    });
+    assert.deepEqual(report.errors, [], input);
+    assert.equal(
+      Buffer.from(report.document.contentBase64, "base64").toString(),
+      input,
+      input,
+    );
+  }
+});
+
+test("a linked initial can continue a name across neighboring markup", () => {
+  for (const label of [
+    "[A<span>&#x301;</span>](./)ngelo",
+    "[A](./)*ngelo*",
+    "[A](./)ngelo",
+  ]) {
+    const output = "She said 'I met D'" + label + ". He waved.'\nNext.\n";
+    assert.equal(formatSentences(output, parse(output)), output, label);
+    assert.deepEqual(kinds(output), [], label);
+    const input = output.replace("\nNext.", " Next.");
+    assert.equal(formatSentences(input, parse(input)), output, label);
+    assert.deepEqual(kinds(input), [[1, "fused"]], label);
+  }
+});
+
+test("a numeric citation ends a word without hiding the closing quote", () => {
+  for (const citation of ["[1<b>2</b>](./)", "[12](./)", "[**12**](./)"]) {
+    const input =
+      "![Legend](./)'D" + citation + "' means diameter. Next step.\n";
+    const output = input.replace(". Next", ".\nNext");
+    assert.equal(formatSentences(input, parse(input)), output, citation);
+    assert.equal(formatSentences(output, parse(output)), output, citation);
+    assert.deepEqual(kinds(input), [[1, "fused"]], citation);
+  }
+});
+
 test("only complete prose atoms expose terminal punctuation", () => {
   const cases = [
     ['He said "one. Two." End.', 'He said "one. Two."\nEnd.'],
