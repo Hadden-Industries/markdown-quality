@@ -410,8 +410,12 @@ function proseWord(text, start, end, diagnostic, quotes, symbol) {
       }
       if (point === "." && separated) {
         const path = directoryEnd(text, cursor, end, true);
-        if (path !== undefined) cursor = path;
-        else if (
+        if (path !== undefined) {
+          cursor = path;
+          separated = true;
+          continue;
+        }
+        if (
           !/^[\p{L}\p{N}_]/u.test(visibleUnit(text, cursor, end)?.value ?? "")
         )
           return numeric ?? "";
@@ -550,6 +554,17 @@ function* tokens(text, paragraph, quoteDepth, diagnostic, inlineHtml) {
       lexeme.lastIndex = cursor;
       const match = lexeme.exec(text);
       cursor = Math.min(end, match ? lexeme.lastIndex : cursor + 1);
+      // Tokenize both dots and the slash together. A directory can start
+      // new prose, but its own punctuation never starts another search.
+      if (
+        text[offset] === "." ||
+        text[offset] === "\\" ||
+        text[offset] === "&"
+      ) {
+        const first = visibleUnit(text, offset, end);
+        if (first.value === ".")
+          cursor = directoryEnd(text, first.end, end, true) ?? cursor;
+      }
       const raw = text.slice(offset, cursor);
       const lineBreak = raw === "\n" || raw === "\r" || raw === "\r\n";
       if (lineBreak) cursor = consumeLinePrefix(text, cursor, end, quoteDepth);
@@ -557,6 +572,12 @@ function* tokens(text, paragraph, quoteDepth, diagnostic, inlineHtml) {
         start: offset,
         end: cursor,
         raw,
+        quotedStop:
+          raw === "'" &&
+          offset === start &&
+          index > 0 &&
+          opaqueInline(paragraph.children[index - 1]) &&
+          quotedStop(text, paragraph, index, diagnostic),
         lineBreak,
         textEnd: end,
         nextInline,
@@ -579,30 +600,33 @@ function followsAbbreviation(text, start, paragraphStart) {
   );
 }
 
-// An English suffix after an opaque object must be a complete suffix.
-// A hyphenated word or a paired quotation ending in a stop takes priority.
-// Only the first token of this text node can follow the opaque object.
-function opaqueSuffix(text, token) {
-  const following = text.slice(
-    token.end,
-    Math.min(token.textEnd, token.end + 6),
-  );
-  if (
-    !/^(?:[sdmt]|ll|ve|re)(?![\p{L}\p{M}\p{N}'’]|[-\u2010\u2011]\p{L})/iu.test(
-      following,
-    )
-  )
-    return false;
-  for (let cursor = token.end; cursor < token.textEnd; cursor++) {
-    if (text[cursor] !== "'") continue;
-    if (terminalMarks.test(text[cursor - 1])) return false;
-    if (
-      !letterOrDigit.test(text[cursor - 1]) ||
-      !letterOrDigit.test(text[cursor + 1] ?? "")
-    )
-      break;
+// An apostrophe immediately after an opaque element can be a suffix
+// or an opening quote. Look for its closing stop in prose, including
+// after emphasis, without consulting destinations or descriptions.
+// Another leading apostrophe ends this search, so scans do not overlap.
+function quotedStop(text, paragraph, index, diagnostic) {
+  for (let i = index; i < paragraph.children.length; i++) {
+    const child = paragraph.children[i];
+    if (child.type === "break") return false;
+    if (child.type !== "text") continue;
+    const span = diagnostic ? diagnosticPosition(child) : child.position;
+    if (!span) return false;
+    const start = span.start.offset;
+    const end = span.end.offset;
+    for (let cursor = i === index ? start + 1 : start; cursor < end; cursor++) {
+      if (text[cursor] !== "'") continue;
+      if (cursor === start)
+        return lastAtomMark(text, paragraph.children[i - 1]);
+      if (terminalMarks.test(text[cursor - 1])) return true;
+      if (
+        !letterOrDigit.test(text[cursor - 1]) ||
+        cursor + 1 === end ||
+        !letterOrDigit.test(text[cursor + 1])
+      )
+        return false;
+    }
   }
-  return true;
+  return false;
 }
 
 function closingDelimiter(text, token, frames, afterSpace, previous) {
@@ -612,7 +636,15 @@ function closingDelimiter(text, token, frames, afterSpace, previous) {
   // not a preceding letter in the first word of adjacent quoted speech.
   if (raw === "'" && !afterSpace) {
     if (previous?.opaque) {
-      if (opaqueSuffix(text, token)) return null;
+      const suffix = text.slice(
+        token.end,
+        Math.min(token.textEnd, token.end + 4),
+      );
+      if (
+        (frames.at(-1) === "'" || !token.quotedStop) &&
+        /^(?:[sdmt]|ll|ve|re)(?![\p{L}\p{M}\p{N}'’])/iu.test(suffix)
+      )
+        return null;
     } else if (
       (letterOrDigit.test(text[token.start - 1] ?? "") ||
         previous?.kind === "atom") &&
@@ -686,22 +718,13 @@ function inlineStarter(next, afterSymbol = false) {
 
 // Only a literal bracket pair in this text node can supply its own
 // sentence. Layout can join soft lines, while diagnostics use source rows.
-function bracketedSentence(text, token, diagnostic, quotes) {
+function bracketedSentence(text, token, canJoin) {
   let mark = false;
-  let previous;
   for (let cursor = token.end; cursor < token.textEnd; cursor++) {
     const ch = text[cursor];
     if (ch === "[") return false;
     if (ch === "]") return mark;
-    if (ch === "\n" || ch === "\r") {
-      if (
-        diagnostic ||
-        terminalMarks.test(previous ?? "") ||
-        !joinableBreak(text, cursor, quotes)
-      )
-        return false;
-    }
-    if (!whitespace.test(ch)) previous = ch;
+    if ((ch === "\n" || ch === "\r") && !canJoin(cursor)) return false;
     if (/[.!?。！？]/u.test(ch)) mark = true;
   }
   return false;
@@ -715,6 +738,7 @@ function starter(
   attached,
   diagnostic,
   quotes,
+  canJoin,
 ) {
   if (next.kind === "atom") return inlineStarter(next);
   if (delimiter === "close") return { valid: false, lower: false, hold: false };
@@ -777,7 +801,7 @@ function starter(
   }
   // A self-contained bracketed sentence can open a new line even when
   // the first visible letter is lowercase. A plain label cannot.
-  if (raw === "[" && bracketedSentence(text, next, diagnostic, quotes))
+  if (raw === "[" && bracketedSentence(text, next, canJoin))
     return { valid: true, lower: false, hold, sentence: true };
   let prefix = false;
   // Parsed emphasis and code already have inline boundaries. Literal
@@ -878,6 +902,7 @@ function scanParagraph(
   diagnostic = false,
   inlineHtml,
   task = false,
+  joinsOnly = false,
 ) {
   if (displayLiteral(text, paragraph)) return;
   const { start, end } = paragraph.position;
@@ -888,6 +913,31 @@ function scanParagraph(
       )
     : undefined;
   const alertEnd = start.offset + (alert?.[0].length ?? 0);
+  // Whether a line joins depends on the delimiter stack, including
+  // stops propagated through nested closing marks. Only a multiline
+  // bracket needs the map. The preliminary pass never asks for starters.
+  let joined;
+  function canJoin(offset) {
+    if (diagnostic) return false;
+    if (!joined) {
+      joined = new Set();
+      scanParagraph(
+        text,
+        paragraph,
+        quotes,
+        (kind, gap) => {
+          if (kind !== "join") return;
+          for (let i = gap.start; i < gap.end; i++)
+            if (text[i] === "\n" || text[i] === "\r") joined.add(i);
+        },
+        false,
+        inlineHtml,
+        task,
+        true,
+      );
+    }
+    return joined.has(offset);
+  }
   let previous, gap;
   // A task marker precedes the paragraph's source start, preventing its
   // visible prefix from being parsed as a standalone link definition.
@@ -963,6 +1013,7 @@ function scanParagraph(
         )
           visit("wrap", gap, token);
       } else if (
+        !joinsOnly &&
         previous.mark &&
         token.kind !== "group" &&
         (frames.length === 0 ||
@@ -993,6 +1044,7 @@ function scanParagraph(
           attached,
           diagnostic,
           quotes,
+          canJoin,
         );
         if (
           gap &&
@@ -1058,16 +1110,7 @@ function scanParagraph(
       frames.pop();
       if (token.raw === "]") brackets--;
     }
-    // A slash belongs to the path, never to a sentence after the dot.
-    // Avoid starting another suffix scan for every successive ./ or ../.
-    const direct =
-      token.kind === "text" &&
-      terminalMarks.test(token.raw) &&
-      !(
-        (token.raw === "." || token.raw === "..") &&
-        directoryEnd(text, token.end, token.textEnd, token.raw === ".") !==
-          undefined
-      );
+    const direct = token.kind === "text" && terminalMarks.test(token.raw);
     const ends = delimiter === "close" && !gap && Boolean(previous?.mark);
     // Inside a literal label, a terminator protects the following line
     // break but does not request a new one. Unmatched closers are prose.
