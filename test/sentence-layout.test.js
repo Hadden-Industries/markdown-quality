@@ -364,6 +364,112 @@ test("adjacent words after quotes, nested operators and option markers use their
   }
 });
 
+test("formatting sees through joinable soft breaks and stops at inline boundaries", async () => {
+  for (const [source, expected] of [
+    ["Great! 🎉\nNext step.", "Great!\n🎉 Next step."],
+    ["Ready. 🎉\nnext step.", "Ready. 🎉 next step."],
+    ["Ready. 🎉  \nNext step.", "Ready. 🎉  \nNext step."],
+    ["Ready. 🎉\n\nNext step.", "Ready. 🎉\n\nNext step."],
+    [
+      "Ready. 🔗 [details](https://example.com)",
+      "Ready.\n🔗 [details](https://example.com)",
+    ],
+    ["Ready. 🔗 *details*", "Ready.\n🔗 *details*"],
+    ["Ready. 🔗 `details`", "Ready.\n🔗 `details`"],
+    ["Ready. 🔗 details", "Ready. 🔗 details"],
+  ]) {
+    const text = source + "\n";
+    const printed = formatSentences(text, parse(text));
+    assert.equal(printed, expected + "\n");
+    assert.equal(formatSentences(printed, parse(printed)), printed);
+  }
+  const content = Buffer.from("Great! 🎉\nNext step.\n");
+  assert.deepEqual(kinds(content.toString()), []);
+  for (const mode of ["check", "format"]) {
+    const result = await processLogicalDocument({
+      root: fileURLToPath(new URL("../", import.meta.url)),
+      path: "docs/sentence-example.md",
+      content,
+      mode,
+    });
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.exitCode, mode === "format" ? 0 : 1);
+    if (mode === "format")
+      assert.equal(
+        Buffer.from(result.document.contentBase64, "base64").toString(),
+        "Great!\n🎉 Next step.\n",
+      );
+  }
+});
+
+test("label punctuation and shortcut images respect enclosing prose", () => {
+  const refs =
+    "\n\n[1]: https://example.com\n\n[guide.md]: https://example.com\n\n[^smith.2020]: Note.\n\n[🚀 Launch]: icon\n\n[Logo.svg]: icon\n";
+  for (const [body, hold, fused, expected = body] of [
+    ["Read this. [guide.md]", false, true, "Read this.\n[guide.md]"],
+    ["Read this.[guide.md]", true, true],
+    ["Read this. [^smith.2020]", false, true, "Read this.\n[^smith.2020]"],
+    ["She wrote “See this.[1]”", true, false],
+    ["She said “Hi!'Yes'”", true, false],
+    ["She said “Hi![[text]]”", false, false],
+    ["(See ![x.y])", false, false],
+    ["![🚀 Launch]", false, false],
+    ["(See ![Logo.svg])", false, false],
+    ["![Logo.svg]", true, true],
+    [
+      "Done. [](https://example.com) Next step.",
+      false,
+      true,
+      "Done.\n[](https://example.com) Next step.",
+    ],
+    ["Done.[](https://example.com) Next step.", false, false],
+  ]) {
+    const text = "One. Two.\n\n" + body + refs;
+    assert.equal(
+      formatSentences(text, parse(text)),
+      hold ? text : "One.\nTwo.\n\n" + expected + refs,
+      body,
+    );
+    assert.deepEqual(
+      kinds(text),
+      fused
+        ? [
+            [1, "fused"],
+            [3, "fused"],
+          ]
+        : [[1, "fused"]],
+      body,
+    );
+  }
+});
+
+test("quoted stops retain their origin before symbols and annotations", () => {
+  for (const [body, expected = body] of [
+    ["「**完了。**」次へ。"],
+    ["She asked “What?” @alex replied.", "She asked “What?”\n@alex replied."],
+    ["She asked “What?” he said."],
+    ["He wrote “Yes.”¹ and left."],
+    ["He wrote “Yes.”1-2 hours."],
+    ["Select one.( )\n“Yes” ( ) “No”"],
+    ["Select one.( ) “Yes” ( ) “No”", "Select one.( )\n“Yes” ( ) “No”"],
+  ]) {
+    const text = "One. Two.\n\n" + body + "\n";
+    const result = "One.\nTwo.\n\n" + expected + "\n";
+    assert.equal(formatSentences(text, parse(text)), result, body);
+    assert.equal(formatSentences(result, parse(result)), result, body);
+    assert.deepEqual(
+      kinds(text),
+      expected === body
+        ? [[1, "fused"]]
+        : [
+            [1, "fused"],
+            [3, "fused"],
+          ],
+      body,
+    );
+  }
+});
+
 test("only complete prose atoms expose terminal punctuation", () => {
   const cases = [
     ['He said "one. Two." End.', 'He said "one. Two."\nEnd.'],
