@@ -862,7 +862,7 @@ function apostropheRole(text, token, previous, inQuote) {
         if (
           !label.decorated &&
           !label.startsInCode &&
-          !continuation.startsInCode &&
+          (!ending || !continuation.startsInCode) &&
           wordBefore(text, token, previous)
         ) {
           // Only undecorated prose letters form English suffixes.
@@ -884,15 +884,14 @@ function apostropheRole(text, token, previous, inQuote) {
     if (opaqueSuffix(word, inQuote)) return "internal";
     if (letterOrDigit.test(word.tail)) return "open";
   } else {
-    const left =
-      text[token.start - 1] === "\\" ? token.start - 2 : token.start - 1;
-    if (wordBefore(text, token, previous)) {
+    const left = wordBefore(text, token, previous);
+    if (left) {
       const right = adjacentWord(text, token).tail;
-      // A decimal separator has digits on both sides. A superscript
-      // annotation after a quotation does not continue the word.
+      // Either apostrophe can join letters or separate decimal digits.
+      // Superscript annotations never supply that second digit.
       if (
-        (token.raw === "’" ? letter : letterOrDigit).test(right) ||
-        (/\p{Nd}/u.test(text[left]) && /^\p{Nd}/u.test(right))
+        letter.test(right) ||
+        (/\p{Nd}/u.test(left) && /^\p{Nd}/u.test(right))
       )
         return "internal";
     }
