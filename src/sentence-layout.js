@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { diagnosticCollector, exceeds, fail } from "./contracts.js";
-import { displayLiteral } from "./literal-protection.js";
+import {
+  closesInlineTag,
+  displayLiteral,
+  endsWithWord,
+} from "./literal-protection.js";
 import { diagnosticPosition } from "./markdown-inlines.js";
 import {
   decodeMarkdown,
@@ -469,7 +473,13 @@ function followingProse(text, paragraph, quoteDepth, diagnostic) {
   return following;
 }
 
-function* tokens(text, paragraph, quoteDepth, diagnostic, inlineHtml) {
+function* tokens(
+  text,
+  paragraph,
+  quoteDepth,
+  diagnostic,
+  { inlineHtml, inlineEndings },
+) {
   let visibleWords;
   function boundary(node, range) {
     const result = inlineBoundary(text, node, range);
@@ -514,7 +524,9 @@ function* tokens(text, paragraph, quoteDepth, diagnostic, inlineHtml) {
       yield {
         ...boundary(node, range),
         mark: lastAtomMark(text, node),
-        wordEnd: text[end] === "'" && endsInWord(node),
+        wordEnd:
+          text[end] === "'" &&
+          endsInWord(paragraph.children, index, inlineEndings),
       };
       continue;
     }
@@ -628,17 +640,46 @@ function citation(node, allowInitial = false) {
   return number || initial;
 }
 
-function endsInWord(node) {
-  if (citation(node)) return false;
-  while (
-    node.children?.length &&
-    (terminalAtomTypes.has(node.type) || node.type === "linkReference")
-  )
-    node = node.children.at(-1);
-  return (
-    (node.type === "text" || node.type === "inlineCode") &&
-    /[\p{L}\p{N}]\p{M}*$/u.test(node.value)
-  );
+// Read the last visible base character, walking back over detached
+// combining marks and transparent formatting. Top-level comments and
+// citations separate words, even if they contain letters themselves.
+function endsInWord(nodes, index, inlineEndings) {
+  const stack = [{ nodes, index }];
+  while (stack.length) {
+    const current = stack.at(-1);
+    if (current.index < 0) {
+      stack.pop();
+      continue;
+    }
+    const node = current.nodes[current.index--];
+    const hint = inlineEndings?.get(node.position?.end.offset);
+    if (hint) {
+      if (hint.word !== undefined) return hint.word;
+      if (!hint.closing && !(hint.comment && stack.length > 1)) return false;
+      // Skip the entire protected wrapper, including its opening tag.
+      while (
+        current.index >= 0 &&
+        current.nodes[current.index].position?.start.offset >= hint.start
+      )
+        current.index--;
+    } else if (node.type === "html") {
+      if (
+        !closesInlineTag(node.value) &&
+        !(stack.length > 1 && node.value.startsWith("<!--"))
+      )
+        return false;
+    } else if (node.type === "text" || node.type === "inlineCode") {
+      if (!/^\p{M}*$/u.test(node.value)) return endsWithWord(node.value);
+    } else if (
+      (terminalAtomTypes.has(node.type) || node.type === "linkReference") &&
+      node.children?.length &&
+      !citation(node) &&
+      !opaqueInline(node)
+    ) {
+      stack.push({ nodes: node.children, index: node.children.length - 1 });
+    } else return false;
+  }
+  return false;
 }
 
 // Iterate over visible text only. Stop at an image, a break, an
@@ -730,7 +771,7 @@ function closingDelimiter(text, token, frames, afterSpace, previous) {
     if (previous?.kind === "atom" && !previous.wordEnd) {
       const word = adjacentWord(text, token);
       if (opaqueSuffix(word, inQuote)) return null;
-      if (previous.opaque && letterOrDigit.test(word.tail)) return "open";
+      if (!previous.mark && letterOrDigit.test(word.tail)) return "open";
     } else {
       // The token immediately before an escaped apostrophe is its
       // backslash. Its preceding letter still belongs to the same word.
@@ -991,11 +1032,12 @@ function scanParagraph(
   quotes,
   visit,
   diagnostic = false,
-  inlineHtml,
+  hints = {},
   task = false,
   joinsOnly = false,
 ) {
   if (displayLiteral(text, paragraph)) return;
+  const { inlineHtml } = hints;
   const { start, end } = paragraph.position;
   const frames = [];
   const alert = quotes
@@ -1022,7 +1064,7 @@ function scanParagraph(
             if (text[i] === "\n" || text[i] === "\r") joined.add(i);
         },
         false,
-        inlineHtml,
+        hints,
         task,
         true,
       );
@@ -1034,7 +1076,7 @@ function scanParagraph(
   // visible prefix from being parsed as a standalone link definition.
   let firstSplit = !task;
   let brackets = 0;
-  for (const token of tokens(text, paragraph, quotes, diagnostic, inlineHtml)) {
+  for (const token of tokens(text, paragraph, quotes, diagnostic, hints)) {
     if (token.start < alertEnd) continue;
     if (token.kind === "hardBreak") {
       previous = gap = undefined;
@@ -1331,6 +1373,7 @@ export function formatSentences(
     maximumBytes = null,
     detectionOnly = false,
     inlineHtml,
+    inlineEndings,
     parseCandidate = parse,
     restore,
   } = {},
@@ -1374,7 +1417,7 @@ export function formatSentences(
         position = gap.end;
       },
       false,
-      inlineHtml,
+      { inlineHtml, inlineEndings },
       task,
     );
     // A replacement cannot insert a new space into authored prose or create a

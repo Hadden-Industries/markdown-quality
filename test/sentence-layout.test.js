@@ -1781,6 +1781,72 @@ test("citation labels retain combining marks and omit invisible comments", async
   }
 });
 
+test("protected inline code keeps its original word ending in the public formatter", async () => {
+  const input = "He wrote \x60key \nvalue:\x60'Hello.'\nNext.\n";
+  assert.equal(formatSentences(input, parse(input)), input);
+  assert.deepEqual(kinds(input), []);
+  for (const mode of ["check", "format"]) {
+    const report = await processLogicalDocument({
+      root: fileURLToPath(new URL("../", import.meta.url)),
+      path: "docs/sentence-example.md",
+      content: Buffer.from(input),
+      mode,
+    });
+    assert.deepEqual(report.errors, []);
+    assert.deepEqual(report.diagnostics, []);
+    assert.equal(report.exitCode, 0);
+    assert.equal(
+      Buffer.from(report.document.contentBase64, "base64").toString(),
+      input,
+    );
+  }
+});
+
+test("visible word endings cross closing HTML tags and mark-only siblings", async () => {
+  for (const prefix of [
+    "[D<!--note-->](https://example.com)",
+    "[**D**&#x301;](https://example.com)",
+    "<em>D</em>",
+    "<strong><em>D</em></strong>",
+    "<span title='Other'>D</span>",
+  ]) {
+    const input = prefix + "'Artagnan. He waved.\n";
+    const output = input.replace(" He", "\nHe");
+    assert.equal(formatSentences(input, parse(input)), output, input);
+    assert.deepEqual(kinds(input), [[1, "fused"]], input);
+    assert.equal(formatSentences(output, parse(output)), output, input);
+    const report = await processLogicalDocument({
+      root: fileURLToPath(new URL("../", import.meta.url)),
+      path: "docs/sentence-example.md",
+      content: Buffer.from(input),
+      mode: "format",
+    });
+    assert.deepEqual(report.errors, [], input);
+    assert.equal(
+      Buffer.from(report.document.contentBase64, "base64").toString(),
+      output,
+      input,
+    );
+  }
+  for (const prefix of ["<em></em>", "<em>:</em>", "<span title='D'></span>"]) {
+    const input = "He wrote:" + prefix + "'Hello.'\nNext.\n";
+    assert.equal(formatSentences(input, parse(input)), input, input);
+  }
+});
+
+test("speech after a citation or comment can nest directly in a quotation", () => {
+  for (const separator of ["[1](./)", "<!-- -->", "[^1]"]) {
+    const input =
+      "She said 'He wrote:" +
+      separator +
+      "'Hello! Welcome.'' Then she left.\n\n[^1]: Note.\n";
+    const output = input.replace(" Then", "\nThen");
+    assert.equal(formatSentences(input, parse(input)), output, input);
+    assert.equal(formatSentences(output, parse(output)), output, input);
+    assert.deepEqual(kinds(output), [], input);
+  }
+});
+
 test("only complete prose atoms expose terminal punctuation", () => {
   const cases = [
     ['He said "one. Two." End.', 'He said "one. Two."\nEnd.'],
