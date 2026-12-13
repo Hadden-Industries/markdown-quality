@@ -2503,6 +2503,28 @@ test("a closing quote stays outside the adjacent label and spacing", () => {
   }
 });
 
+test("numeric link padding and word-break opportunities do not introduce decimal elisions", () => {
+  for (const [label, definition] of [
+    ["[1<wbr>2](https://example.com)", ""],
+    ["[1 ]", "\n[1]: https://example.com\n"],
+    ["[ **1**<wbr />2 ](https://example.com)", ""],
+  ]) {
+    const input =
+      "See 'Example'" + label + " for details. Next. Last.\n" + definition;
+    const tree = parse(input);
+    assert.ok(
+      tree.children[0].children.some(
+        (node) => node.type === (definition ? "linkReference" : "link"),
+      ),
+      label,
+    );
+    const output = input.replace(". Next. Last.", ".\nNext.\nLast.");
+    assert.equal(formatSentences(input, tree), output, input);
+    assert.equal(formatSentences(output, parse(output)), output, input);
+    assert.deepEqual(kinds(input), [[1, "fused"]], input);
+  }
+});
+
 test("only complete prose atoms expose terminal punctuation", () => {
   const cases = [
     ['He said "one. Two." End.', 'He said "one. Two."\nEnd.'],
