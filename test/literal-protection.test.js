@@ -45,7 +45,17 @@ test("only genuine inline opening tags supply break offsets after masking", () =
     (match) => match.index,
   );
   assert.equal(wrappers.length, 6);
-  assert.deepEqual([...masked.inlineHtmlStarts], [wrappers[1], wrappers[5]]);
+  assert.deepEqual(
+    [...masked.inlineHtml]
+      .filter(([, kind]) => kind.canBreak)
+      .map(([offset]) => offset),
+    [wrappers[1], wrappers[5]],
+  );
+  assert.deepEqual(masked.inlineHtml.get(wrappers[0]), {
+    comment: true,
+    canBreak: false,
+    hasWord: true,
+  });
   assert.equal(masked.restore(masked.text), source);
 });
 

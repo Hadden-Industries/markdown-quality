@@ -714,6 +714,113 @@ test("footnote continuation indentation does not copy quote characters out of a 
   }
 });
 
+test("symbol-only labels see prose past an editable soft break without moving raw findings", () => {
+  for (const [label, definition] of [
+    ["[^†]", "[^†]: Note."],
+    ["[†]", "[†]: https://example.com"],
+  ]) {
+    const text = "She said “Hi.” " + label + "\nNext.\n\n" + definition + "\n";
+    const placed =
+      "She said “Hi.”\n" + label + " Next.\n\n" + definition + "\n";
+    assert.equal(formatSentences(text, parse(text)), placed);
+    assert.equal(formatSentences(placed, parse(placed)), placed);
+    assert.deepEqual(kinds(text), []);
+    const lower = text.replace("Next.", "then left.");
+    assert.equal(
+      formatSentences(lower, parse(lower)),
+      lower.replace("\nthen", " then"),
+    );
+    const marked = "Ready! " + label + "\n*Next*.\n\n" + definition + "\n";
+    assert.equal(
+      formatSentences(marked, parse(marked)),
+      marked.replace("! ", "!\n").replace("\n*Next", " *Next"),
+    );
+    const quoted = "> Ready! " + label + "\n> Next.\n\n" + definition + "\n";
+    assert.equal(formatSentences(quoted, parse(quoted)), quoted);
+    for (const stop of ["\\\n", "  \n", "\n\n"]) {
+      const hard = text.replace("\nNext.", stop + "Next.");
+      assert.equal(formatSentences(hard, parse(hard)), hard);
+    }
+  }
+});
+
+test("sentence checks keep authored findings even when a gap cannot be edited", () => {
+  const held = "Ready!\u00a0Next.\n\nAlpha!Beta.\n";
+  assert.equal(formatSentences(held, parse(held)), held);
+  assert.deepEqual(kinds(held), [
+    [1, "fused"],
+    [3, "fused"],
+  ]);
+  assert.deepEqual(kinds("This line\n\u00a0continues.\n"), [[2, "wrap"]]);
+  for (const q of ["«[**Yes.**]»", "「[**Yes.**]」"])
+    assert.deepEqual(kinds("He wrote " + q + "\nthen left.\n"), [[2, "wrap"]]);
+  for (const hold of [
+    "Great! 🎉\n\u00a0Next step.",
+    "Great! 🎉\u00a0\nNext step.",
+  ]) {
+    const text = hold + "\n";
+    assert.equal(formatSentences(text, parse(text)), text);
+  }
+});
+
+test("citation words use their authored lines and decoded text", () => {
+  const suffix = "\n\n[^†]: Note.\n";
+  for (const entity of ["&#10;", "&NewLine;"]) {
+    const text = "Ready! [^†] " + entity + " Next." + suffix;
+    assert.deepEqual(kinds(text), [[1, "fused"]]);
+    assert.equal(formatSentences(text, parse(text)), text.replace("! ", "!\n"));
+    assert.deepEqual(kinds("Ready! [^†] " + entity + suffix), []);
+  }
+});
+
+test("quoted autolinks, relative fragments and long separators retain their boundary", () => {
+  for (const [body, expected] of [
+    [
+      "“Ready?” 🔗 alex@example.org replied.",
+      "“Ready?”\n🔗 alex@example.org replied.",
+    ],
+    ["Ready! [](./#installation) Next.", "Ready!\n[](./#installation) Next."],
+    ["Ready! [](./) then go.", "Ready!\n[](./) then go."],
+    [
+      "- [x] [**Status**]: Done! Next task.",
+      "- [x] [**Status**]: Done!\n      Next task.",
+    ],
+  ]) {
+    const text = body + "\n";
+    assert.equal(formatSentences(text, parse(text)), expected + "\n");
+    assert.deepEqual(kinds(text), [[1, "fused"]]);
+  }
+  const long = "Ready. [](." + "/".repeat(32_768) + "1.md)\n";
+  assert.equal(formatSentences(long, parse(long)), long);
+  assert.deepEqual(kinds(long), []);
+});
+
+test("the public formatter sees the original comment and words after its protected wrapper", async () => {
+  for (const [body, expected] of [
+    [
+      "Done. 🎉 <!-- --> <kbd>Next</kbd> step.",
+      "Done.\n🎉 <!-- --> <kbd>Next</kbd> step.",
+    ],
+    ["Done. 🎉 <!-- detached -->", "Done.\n🎉 <!-- detached -->"],
+    ["Done. 🎉 <!-- -->", "Done. 🎉 <!-- -->"],
+    ["Great! 🎉\n\u00a0Next step.", "Great! 🎉\n\u00a0Next step."],
+  ]) {
+    const report = await processLogicalDocument({
+      root: fileURLToPath(new URL("../", import.meta.url)),
+      path: "docs/sentence-example.md",
+      content: Buffer.from(body + "\n"),
+      mode: "format",
+    });
+    assert.deepEqual(report.errors, [], body);
+    assert.equal(report.exitCode, 0, body);
+    assert.equal(
+      Buffer.from(report.document.contentBase64, "base64").toString(),
+      expected + "\n",
+      body,
+    );
+  }
+});
+
 test("only complete prose atoms expose terminal punctuation", () => {
   const cases = [
     ['He said "one. Two." End.', 'He said "one. Two."\nEnd.'],

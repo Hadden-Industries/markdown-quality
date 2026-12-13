@@ -59,8 +59,7 @@ export function protectOpaqueLiterals(text, memo, endOfLine) {
         marker,
         replacement,
         raw,
-        inlineElement:
-          inline && node.type === "html" && canContinueWithHtml(raw),
+        inlineHtml: inline && node.type === "html",
       });
       return;
     }
@@ -71,21 +70,28 @@ export function protectOpaqueLiterals(text, memo, endOfLine) {
   // Source-order spans permit one assembly. Rebuilding a megabyte document per
   // inline HTML node made retained real corpora exceed the analysis deadline.
   const protectedPieces = [];
-  // All inline HTML receives the same opaque wrapper. Carry only the
-  // offsets where the original element cannot interrupt a paragraph.
-  const inlineHtmlStarts = new Set();
+  // Keep the authored kind and comment visibility at the replacement
+  // offset. Neither the wrapper's tag nor its marker is visible prose.
+  const inlineHtml = new Map();
   let displacement = 0;
   let offset = 0;
   for (const record of records) {
     protectedPieces.push(text.slice(offset, record.start), record.replacement);
-    if (record.inlineElement) inlineHtmlStarts.add(record.start + displacement);
+    if (record.inlineHtml) {
+      const { raw } = record;
+      inlineHtml.set(record.start + displacement, {
+        canBreak: canContinueWithHtml(raw),
+        comment: raw.startsWith("<!--"),
+        hasWord: /[\p{L}\p{N}]/u.test(raw),
+      });
+    }
     displacement += record.replacement.length - record.raw.length;
     offset = record.end;
   }
   protectedPieces.push(text.slice(offset));
   return {
     text: protectedPieces.join(""),
-    inlineHtmlStarts,
+    inlineHtml,
     restore(output) {
       const eol = endOfLine === "crlf" ? "\r\n" : "\n";
       const pieces = [],

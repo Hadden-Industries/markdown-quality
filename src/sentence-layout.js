@@ -2,6 +2,7 @@
 import { diagnosticCollector, exceeds, fail } from "./contracts.js";
 import { displayLiteral } from "./literal-protection.js";
 import { diagnosticPosition } from "./markdown-inlines.js";
+import { readCharacterReference } from "./character-references.js";
 import {
   canContinueWithHtml,
   completesDefinition,
@@ -212,12 +213,16 @@ function sourceLine(starts, offset) {
 function* paragraphs(tree) {
   const pending = [{ node: tree, quotes: 0 }];
   while (pending.length) {
-    const { node, quotes } = pending.pop();
-    if (node.type === "paragraph") yield { node, quotes };
+    const { node, quotes, task } = pending.pop();
+    if (node.type === "paragraph") yield { node, quotes, task };
     else if (!opaqueBlocks.has(node.type)) {
       for (let index = (node.children?.length ?? 0) - 1; index >= 0; index--)
         pending.push({
           node: node.children[index],
+          task:
+            index === 0 &&
+            node.type === "listItem" &&
+            typeof node.checked === "boolean",
           quotes: quotes + Number(node.type === "blockquote"),
         });
     }
@@ -288,43 +293,102 @@ function inlineBoundary(text, node, { start, end }) {
   };
 }
 
-// Build a per-line index only if a label or comment needs later prose.
-// Tag names and attributes never contribute letters to this index.
-function lastVisibleWords(paragraph) {
-  const last = new Map();
-  const pending = [...paragraph.children];
-  while (pending.length) {
-    const node = pending.pop();
-    if (node.children) {
-      for (const child of node.children) pending.push(child);
-      continue;
-    }
-    if (!["text", "inlineCode", "image", "imageReference"].includes(node.type))
-      continue;
-    const point = diagnosticPosition(node)?.start;
-    if (!point) continue;
-    const rows = (node.value ?? node.alt ?? "").split(/\r\n|\r|\n/u);
-    for (const [index, row] of rows.entries()) {
-      if (!/[\p{L}\p{N}]/u.test(row)) continue;
-      const line = point.line + index;
-      last.set(line, Math.max(last.get(line) ?? -1, index ? 0 : point.column));
-    }
-  }
-  return last;
+function joinableBreak(text, cursor, quotes) {
+  let left = cursor - 1;
+  while (left >= 0 && /[ \t\r]/u.test(text[left])) left--;
+  let right = cursor + 1;
+  if (text[cursor] === "\r" && text[right] === "\n") right++;
+  while (right < text.length && /[ \t]/u.test(text[right])) right++;
+  return (
+    !(quotes && text[right] === ">") &&
+    !whitespace.test(text[left] ?? "") &&
+    !whitespace.test(text[right] ?? "")
+  );
 }
 
-function* tokens(text, paragraph, quoteDepth, diagnostic) {
+// An empty comment or symbol-only label borrows evidence of a word from
+// visible prose. Walk the parsed inlines once, in reverse. Audit sees only
+// the authored row. Layout also sees through a soft break it can join.
+function followingProse(text, paragraph, quoteDepth, diagnostic) {
+  const following = new Map();
+  let word;
+  for (let index = paragraph.children.length - 1; index >= 0; index--) {
+    const node = paragraph.children[index];
+    const range = diagnostic ? diagnosticPosition(node) : node.position;
+    if (!range || node.type === "break") {
+      word = undefined;
+      continue;
+    }
+    const start = range.start.offset,
+      end = range.end.offset;
+    if (
+      node.type === "html" ||
+      node.type === "footnoteReference" ||
+      node.referenceType === "shortcut"
+    ) {
+      following.set(node, word);
+      if (node.type === "html") continue;
+      const label = node.label ?? node.identifier ?? "";
+      const visible = /[\p{L}\p{N}]/u.exec(label);
+      if (visible) word = visible[0];
+      continue;
+    }
+    if (node.type !== "text") {
+      // Inline markup supplies a word boundary without exposing a URL,
+      // code spelling or tag attribute to the case rule.
+      if (openingAtomTypes.has(node.type)) word = true;
+      continue;
+    }
+    for (let cursor = start; cursor < end;) {
+      const ref = readCharacterReference(text, cursor);
+      if (ref && ref.end <= end) {
+        const visible = /[\p{L}\p{N}]/u.exec(ref.value);
+        if (visible) {
+          word = visible[0];
+          break;
+        }
+        cursor = ref.end;
+        continue;
+      }
+      const scalar = String.fromCodePoint(text.codePointAt(cursor));
+      cursor += scalar.length;
+      if (letterOrDigit.test(scalar)) {
+        word = scalar;
+        break;
+      }
+      if (
+        terminalMarks.test(scalar) ||
+        ((scalar === "\n" || scalar === "\r") &&
+          (diagnostic || !joinableBreak(text, cursor - 1, quoteDepth)))
+      ) {
+        word = undefined;
+        break;
+      }
+    }
+  }
+  return following;
+}
+
+function* tokens(text, paragraph, quoteDepth, diagnostic, inlineHtml) {
   let visibleWords;
   function boundary(node, range) {
     const result = inlineBoundary(text, node, range);
+    if (result.html) {
+      const original = inlineHtml?.get(result.start);
+      result.comment =
+        original?.comment ?? text.startsWith("<!--", result.start);
+      result.hasWord =
+        original?.hasWord ??
+        (result.comment &&
+          /[\p{L}\p{N}]/u.test(text.slice(result.start, result.end)));
+    }
     if (
-      (result.html && text.startsWith("<!--", result.start)) ||
+      result.comment ||
       result.footnote ||
       result.shortcut === "linkReference"
     ) {
-      visibleWords ??= lastVisibleWords(paragraph);
-      result.followedByWords =
-        (visibleWords.get(range.end.line) ?? -1) >= range.end.column;
+      visibleWords ??= followingProse(text, paragraph, quoteDepth, diagnostic);
+      result.followingWord = visibleWords.get(node);
     }
     return result;
   }
@@ -445,13 +509,7 @@ function followingWord(text, token, diagnostic, quotes) {
     if (letter.test(scalar)) return scalar;
     if (terminalMarks.test(scalar)) return numeric ? "0" : "";
     if (scalar === "\n" || scalar === "\r") {
-      if (
-        diagnostic ||
-        (quotes &&
-          /^[ \t]*>/u.test(
-            text.slice(cursor + 1, token.nextInline?.start ?? end),
-          ))
-      )
+      if (diagnostic || !joinableBreak(text, cursor, quotes))
         return numeric ? "0" : "";
     }
     numeric ||= letterOrDigit.test(scalar);
@@ -469,11 +527,14 @@ function inlineStarter(text, next) {
     const start = next.start + (next.footnote ? 2 : 1);
     if (/[.!?]/u.test(text.slice(start, next.end - 1)))
       return { valid: true, lower: false, hold: next.hold, sentence: true };
-    if (
-      !next.followedByWords &&
-      !/[\p{L}\p{N}]/u.test(text.slice(start, next.end - 1))
-    )
-      return { valid: false, lower: false, hold: false };
+    if (!/[\p{L}\p{N}]/u.test(text.slice(start, next.end - 1)))
+      return {
+        valid: Boolean(next.followingWord),
+        lower:
+          typeof next.followingWord === "string" &&
+          sentenceLower(next.followingWord),
+        hold: next.hold,
+      };
     const initial = text.slice(start, start + 2);
     return {
       valid: true,
@@ -576,12 +637,10 @@ function starter(
       // inline for case and provenance, never for a replacement range.
       const inline = next.nextInline;
       if (inline.html) {
-        const comment = text.startsWith("<!--", inline.start);
+        const comment = inline.comment;
         // A later word may follow several tags, or be an autolink label.
         const hasWord =
-          !comment ||
-          /[\p{L}\p{N}]/u.test(text.slice(inline.start, inline.end)) ||
-          inline.followedByWords;
+          !comment || inline.hasWord || Boolean(inline.followingWord);
         return {
           valid: hasWord,
           lower: !comment,
@@ -617,7 +676,7 @@ function startsSentence(text, previous, token, next, gap, diagnostic, quotes) {
   if (
     previous.closedMark &&
     previous.mark === "weak" &&
-    boundary.bareLabel &&
+    token.bareLabel &&
     sentenceLower(text.slice(boundary.start, boundary.start + 2))
   )
     return false;
@@ -629,7 +688,13 @@ function startsSentence(text, previous, token, next, gap, diagnostic, quotes) {
     if (/^(?:https?|file):\/\//iu.test(destination)) return true;
     const first = /[\p{L}\p{N}.!?]/u.exec(destination);
     if (first?.[0] === ".") {
-      const afterDots = /^[./]+[\/\p{N}_-]*(\p{L})/u.exec(destination);
+      // Consume leading dot segments once. A later period starts an
+      // extension or version component, not a new relative prefix.
+      let cursor = 0;
+      while (destination[cursor] === "." || destination[cursor] === "/")
+        cursor++;
+      if (cursor === destination.length) return previous.mark === "strong";
+      const afterDots = /^[#/\p{N}_-]*(\p{L})/u.exec(destination.slice(cursor));
       return Boolean(afterDots && sentenceLower(afterDots[1]));
     }
     return Boolean(
@@ -694,7 +759,8 @@ function scanParagraph(
   quotes,
   visit,
   diagnostic = false,
-  inlineHtmlStarts,
+  inlineHtml,
+  task = false,
 ) {
   if (displayLiteral(text, paragraph)) return;
   const { start, end } = paragraph.position;
@@ -706,9 +772,11 @@ function scanParagraph(
     : undefined;
   const alertEnd = start.offset + (alert?.[0].length ?? 0);
   let previous, gap;
-  let firstSplit = true;
+  // A task marker precedes the paragraph's source start, preventing its
+  // visible prefix from being parsed as a standalone link definition.
+  let firstSplit = !task;
   let brackets = 0;
-  for (const token of tokens(text, paragraph, quotes, diagnostic)) {
+  for (const token of tokens(text, paragraph, quotes, diagnostic, inlineHtml)) {
     if (token.start < alertEnd) continue;
     if (token.kind === "hardBreak") {
       previous = gap = undefined;
@@ -761,7 +829,7 @@ function scanParagraph(
     // content. The Markdown preservation check folds only ASCII gaps.
     const editable =
       !gap || !/[^ \t\r\n>]/u.test(text.slice(gap.start, gap.end));
-    if (previous && editable) {
+    if (previous && (editable || diagnostic)) {
       if (gap?.lineBreak) {
         const intervening = quotes ? text.slice(gap.start, token.start) : "";
         const lineStart =
@@ -778,7 +846,7 @@ function scanParagraph(
           visit("join", { ...gap, end: token.start }, token);
         if (
           !previous.mark &&
-          !previous.bracketEnd &&
+          !(previous.bracketEnd && /^["'”’]$/u.test(previous.raw)) &&
           !wrapEndings.test(previous.raw ?? "") &&
           (previous.kind !== "atom" || explicitQuote) &&
           wordAllowsWrap(token.raw)
@@ -823,8 +891,8 @@ function scanParagraph(
           token.html &&
           (previous.mark === "strong" || previous.closedMark === "strong")
         )
-          next.valid = inlineHtmlStarts
-            ? inlineHtmlStarts.has(token.start)
+          next.valid = inlineHtml
+            ? inlineHtml.get(token.start)?.canBreak === true
             : canContinueWithHtml(text.slice(token.start, token.end));
         const nestedLabel =
           frames.length &&
@@ -988,7 +1056,7 @@ export function formatSentences(
     endOfLine = "lf",
     maximumBytes = null,
     detectionOnly = false,
-    inlineHtmlStarts,
+    inlineHtml,
   } = {},
 ) {
   // Hold all sentence edits when a continuation paragraph would cross a
@@ -1006,7 +1074,7 @@ export function formatSentences(
     if (!exceeds(bytes, maximumBytes)) pieces.push(piece);
   }
   let position = 0;
-  for (const { node, quotes } of paragraphs(tree)) {
+  for (const { node, quotes, task } of paragraphs(tree)) {
     const prefix = continuationPrefix(text, node, starts);
     const editable = scanParagraph(
       text,
@@ -1028,7 +1096,8 @@ export function formatSentences(
         position = gap.end;
       },
       false,
-      inlineHtmlStarts,
+      inlineHtml,
+      task,
     );
     // A replacement cannot insert a new space into authored prose or create a
     // fresh Markdown block. Hold the full candidate while auditing separately.
