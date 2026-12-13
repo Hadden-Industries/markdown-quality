@@ -22,7 +22,7 @@ const wideOpening = /^[（【「『]$/u;
 const emptyGroup =
   /\([ \t]*\)|\[[ \t]*\]|\{[ \t]*\}|（[ \t]*）|【[ \t]*】|「[ \t]*」|『[ \t]*』/uy;
 const bracketText = /[^\[\]\r\n]*\]/uy;
-const upperAfterGap = /\s*\p{Uppercase}/uy;
+const upperAfterGap = /\s*["'\p{Pi}「『]*\p{Uppercase}/uy;
 const connectorWord = /\p{Pc}*[\p{L}\p{N}]/uy;
 const whitespace = /^\s/u;
 const horizontal = /[^\S\r\n]/uy;
@@ -258,7 +258,7 @@ function lastAtomMark(text, node) {
 }
 
 function* tokens(text, paragraph, quoteDepth, diagnostic) {
-  for (const node of paragraph.children) {
+  for (const [index, node] of paragraph.children.entries()) {
     // A recovered range can attribute a diagnostic. Only a genuine
     // authored span may supply the whitespace for an edit.
     const range = diagnostic ? diagnosticPosition(node) : node.position;
@@ -286,6 +286,9 @@ function* tokens(text, paragraph, quoteDepth, diagnostic) {
       };
       continue;
     }
+    const following = paragraph.children[index + 1];
+    const beforeAtom =
+      following?.position && openingAtomTypes.has(following.type);
     for (let cursor = start; cursor < end;) {
       const offset = cursor;
       // Empty delimiters can extend a terminal run. Keep their source
@@ -325,6 +328,8 @@ function* tokens(text, paragraph, quoteDepth, diagnostic) {
         end: cursor,
         raw,
         lineBreak,
+        textEnd: end,
+        beforeAtom,
         kind: lineBreak || whitespace.test(raw) ? "gap" : "text",
       };
     }
@@ -368,22 +373,42 @@ function closingDelimiter(text, token, frames, afterSpace, previous) {
 
 // A period can look past punctuation for the case of the next word. A
 // symbol alone before another terminal is decoration, even after a strong
-// stop. Each search ends by the next terminal or physical line boundary.
-function followingWord(text, start, end) {
+// stop. Never read a link destination or code spelling as surrounding prose.
+// Only the formatting pass can look across a line it would itself join.
+function followingWord(text, token, diagnostic, quotes) {
+  const end = token.textEnd;
   let numeric = false;
-  for (let cursor = start; cursor < end;) {
+  for (let cursor = token.start; cursor < end;) {
     const scalar = String.fromCodePoint(text.codePointAt(cursor));
     if (letter.test(scalar)) return scalar;
-    if (terminalMarks.test(scalar) || scalar === "\n" || scalar === "\r") break;
+    if (terminalMarks.test(scalar)) return numeric ? "0" : "";
+    if (scalar === "\n" || scalar === "\r") {
+      if (
+        diagnostic ||
+        (quotes && /^[ \t]*>/u.test(text.slice(cursor + 1, end)))
+      )
+        return numeric ? "0" : "";
+    }
     numeric ||= letterOrDigit.test(scalar);
     cursor += scalar.length;
   }
-  return numeric ? "0" : "";
+  // Null denotes the following parsed atom, independent of its contents.
+  return token.beforeAtom ? null : numeric ? "0" : "";
 }
 
-function starter(text, next, delimiter, paragraphEnd, attached = false) {
+function starter(
+  text,
+  next,
+  delimiter,
+  paragraphEnd,
+  attached,
+  diagnostic,
+  quotes,
+) {
   if (next.footnote || next.shortcut === "linkReference") {
     const start = next.start + (next.footnote ? 2 : 1);
+    if (/[.!?]/u.test(text.slice(start, next.end - 1)))
+      return { valid: true, lower: false, hold: false, sentence: true };
     const initial = text.slice(start, start + 2);
     return {
       valid: true,
@@ -460,7 +485,9 @@ function starter(text, next, delimiter, paragraphEnd, attached = false) {
     !letterOrDigit.test(initial) &&
     !(delimiter === "open" && /^[*_`]/u.test(initial))
   ) {
-    initial = followingWord(text, next.start, paragraphEnd);
+    initial = followingWord(text, next, diagnostic, quotes);
+    if (initial === null)
+      return { valid: true, lower: false, hold, sentence: true };
     prefix = delimiter !== "open" && !attached && raw !== "*";
   }
   return {
@@ -474,11 +501,30 @@ function starter(text, next, delimiter, paragraphEnd, attached = false) {
 
 // Edit eligibility is stricter than the audit. An attached word may make
 // the whole document uneditable, even inside a quoted sentence.
-function startsSentence(text, previous, token, next, gap, diagnostic) {
-  if (!next.valid || (token.emptyLink && previous.mark === "weak"))
-    return false;
+function startsSentence(text, previous, token, next, gap, diagnostic, quotes) {
+  if (!next.valid) return false;
   if (previous.mark === "strong") return true;
-  if (gap) return !previous.abbreviation && !next.lower;
+  if (token.emptyLink) {
+    const destination = text.slice(token.start + 3, token.end - 1);
+    if (previous.abbreviation || !destination) return false;
+    if (!gap) return /^[\p{Uppercase}\p{N}]/u.test(destination);
+    if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//u.test(destination)) return true;
+    const first = /[\p{L}\p{N}.!?]/u.exec(destination);
+    return Boolean(first && !lowering.test(first[0]));
+  }
+  if (gap)
+    return (
+      !previous.abbreviation &&
+      (!next.lower ||
+        (previous.closedMark === "strong" &&
+          !letterOrDigit.test(token.raw ?? "")))
+    );
+  if (
+    previous.closedMark === "weak" &&
+    /^\p{N}/u.test(token.raw ?? "") &&
+    lowering.test(followingWord(text, token, diagnostic, quotes) ?? "")
+  )
+    return false;
   if (previous.closedMark || previous.kind === "group")
     return (
       letterOrDigit.test(token.raw ?? "") &&
@@ -548,9 +594,13 @@ function scanParagraph(text, paragraph, quotes, visit, diagnostic = false) {
     // Shortcut image labels expose a literal bang followed by a bracket.
     // Neither that mark nor the label is a separate editable sentence.
     if (token.shortcut === "imageReference") {
-      if (!diagnostic) return false;
-      if (/[.!?。！？]/u.test(text.slice(token.start + 2, token.end - 1)))
-        visit("fused", gap, token);
+      const label = text.slice(token.start + 2, token.end - 1);
+      const punctuated = /[.!?]/u.test(label);
+      const eligible =
+        /^[\p{L}\p{N}(.!?]/u.test(label) &&
+        (!punctuated || frames.length === 0);
+      if (eligible && !diagnostic) return false;
+      if (eligible && punctuated) visit("fused", gap, token);
       previous = gap = undefined;
       continue;
     }
@@ -600,9 +650,13 @@ function scanParagraph(text, paragraph, quotes, visit, diagnostic = false) {
           (!diagnostic &&
             !gap &&
             brackets === 0 &&
-            token.kind === "text" &&
-            (letterOrDigit.test(token.raw) || delimiter === "open"))) &&
-        (!token.footnote || gap) &&
+            (token.shortcut === "linkReference" ||
+              (token.kind === "text" &&
+                (letterOrDigit.test(token.raw) ||
+                  openings.has(token.raw)))))) &&
+        (!token.footnote ||
+          gap ||
+          /[.!?]/u.test(text.slice(token.start + 2, token.end - 1))) &&
         !(previous.promoted && token.kind === "atom")
       ) {
         const attached =
@@ -610,8 +664,23 @@ function scanParagraph(text, paragraph, quotes, visit, diagnostic = false) {
           token.kind === "text" &&
           delimiter !== "close" &&
           openings.has(token.raw);
-        const next = starter(text, token, delimiter, end.offset, attached);
-        if (startsSentence(text, previous, token, next, gap, diagnostic)) {
+        const next = starter(
+          text,
+          token,
+          delimiter,
+          end.offset,
+          attached,
+          diagnostic,
+          quotes,
+        );
+        const nestedLabel =
+          frames.length &&
+          token.raw === "[" &&
+          (text[token.end] === "[" || next.sentence);
+        if (
+          !nestedLabel &&
+          startsSentence(text, previous, token, next, gap, diagnostic, quotes)
+        ) {
           if (!diagnostic && (!gap || next.hold)) return false;
           const attachedGroup =
             attached &&
@@ -621,8 +690,13 @@ function scanParagraph(text, paragraph, quotes, visit, diagnostic = false) {
           const citation =
             !gap &&
             token.shortcut === "linkReference" &&
-            letterOrDigit.test(next.initial);
-          if (!attachedGroup && !citation && !previous.abbreviation)
+            letterOrDigit.test(next.initial ?? "");
+          if (
+            !attachedGroup &&
+            !citation &&
+            !(token.emptyLink && !gap) &&
+            !previous.abbreviation
+          )
             visit("fused", gap, token);
           if (gap && !next.hold) visit("split", gap, token);
         }
@@ -657,10 +731,11 @@ function scanParagraph(text, paragraph, quotes, visit, diagnostic = false) {
     // Inside a literal label, a terminator protects the following line
     // break but does not request a new one. Unmatched closers are prose.
     const bracketEnd = ends && paired && token.raw === "]";
-    const closedMark = ends && !bracketEnd ? previous.mark : null;
+    const atomEnd =
+      (token.kind === "atom" && token.mark) || (ends && previous.atomEnd);
+    const closedMark = ends && !bracketEnd && !atomEnd ? previous.mark : null;
     const promoted =
-      ((token.kind === "atom" || token.kind === "group") && token.mark) ||
-      Boolean(closedMark);
+      atomEnd || (token.kind === "group" && token.mark) || Boolean(closedMark);
     previous = {
       ...token,
       mark: direct
@@ -674,6 +749,7 @@ function scanParagraph(text, paragraph, quotes, visit, diagnostic = false) {
             : null,
       promoted,
       closedMark,
+      atomEnd,
       bracketEnd,
       casedBefore:
         direct &&
