@@ -2,7 +2,10 @@
 import { diagnosticCollector, exceeds, fail } from "./contracts.js";
 import { displayLiteral } from "./literal-protection.js";
 import { diagnosticPosition } from "./markdown-inlines.js";
-import { readCharacterReference } from "./character-references.js";
+import {
+  decodeMarkdown,
+  readCharacterReference,
+} from "./character-references.js";
 import {
   canContinueWithHtml,
   completesDefinition,
@@ -280,6 +283,7 @@ function inlineBoundary(text, node, { start, end }) {
     footnote: node.type === "footnoteReference",
     starter: openingAtomTypes.has(node.type),
     emptyLink: node.type === "link" && node.children.length === 0,
+    destination: node.type === "link" ? node.url : undefined,
     bareLabel:
       node.type === "link" &&
       !["<", "["].includes(text[offset]) &&
@@ -309,19 +313,30 @@ function joinableBreak(text, cursor, quotes) {
 
 // Return the first word for a case-sensitive destination, true for an
 // independent starter, and undefined for a link with no eligible prose.
-function emptyLinkWord(text, boundary, following) {
-  const spelling = text.slice(boundary.start + 3, boundary.end - 1);
-  const destination = spelling.replace(/^</u, "");
+function emptyLinkWord(destination, following) {
   if (/^(?:https?|file):\/\//iu.test(destination)) return true;
   const first = /[\p{L}\p{N}.!?]/u.exec(destination)?.[0];
-  if (first !== ".") return first;
+  if (first !== ".") return first ?? following;
   // Consume leading dot segments once. A later period starts an
   // extension or version component, not a new relative prefix.
   let cursor = 0;
   while (destination[cursor] === "." || destination[cursor] === "/") cursor++;
-  if (cursor === destination.length) return following;
+  if (cursor === destination.length)
+    return typeof following === "string" && sentenceLower(following)
+      ? true
+      : undefined;
   const afterDots = /^[#/\p{N}_-]*(\p{L})/u.exec(destination.slice(cursor));
   return afterDots && sentenceLower(afterDots[1]) ? true : undefined;
+}
+
+// Labels may contain Markdown escapes, entities and physical line folds.
+// Establish the source row before decoding the visible spelling.
+function referenceWord(text, token, diagnostic) {
+  const prefix = token.footnote || token.shortcut === "imageReference" ? 2 : 1;
+  const raw = text.slice(token.start + prefix, token.end - 1);
+  const value = decodeMarkdown(diagnostic ? raw.split(/[\r\n]/u, 1)[0] : raw);
+  if (/[.!?]/u.test(value)) return true;
+  return /[\p{L}\p{N}]/u.exec(value)?.[0];
 }
 
 // An empty comment or symbol-only label borrows evidence of a word from
@@ -342,7 +357,7 @@ function followingProse(text, paragraph, quoteDepth, diagnostic) {
     if (diagnostic && range.start.line !== range.end.line) word = undefined;
     if (node.type === "link" && node.children.length === 0) {
       following.set(node, word);
-      word = emptyLinkWord(text, { start, end }, word);
+      word = emptyLinkWord(node.url, word);
       continue;
     }
     if (
@@ -352,12 +367,9 @@ function followingProse(text, paragraph, quoteDepth, diagnostic) {
     ) {
       following.set(node, word);
       if (node.type === "html") continue;
-      const current = inlineStarter(text, {
-        ...inlineBoundary(text, node, range),
-        followingWord: word,
-      });
-      if (current.valid)
-        word = current.sentence ? true : (current.initial ?? word);
+      word =
+        referenceWord(text, inlineBoundary(text, node, range), diagnostic) ??
+        word;
       continue;
     }
     if (node.type !== "text") {
@@ -371,6 +383,10 @@ function followingProse(text, paragraph, quoteDepth, diagnostic) {
         text[cursor] === "\\" &&
         /[!-/:-@[-`{-~]/u.test(text[cursor + 1] ?? "")
       ) {
+        if (terminalMarks.test(text[cursor + 1])) {
+          word = undefined;
+          break;
+        }
         cursor += 2;
         continue;
       }
@@ -415,6 +431,8 @@ function* tokens(text, paragraph, quoteDepth, diagnostic, inlineHtml) {
   let visibleWords;
   function boundary(node, range) {
     const result = inlineBoundary(text, node, range);
+    if (result.footnote || result.shortcut)
+      result.referenceWord = referenceWord(text, result, diagnostic);
     if (result.html) {
       const original = inlineHtml?.get(result.start);
       result.comment =
@@ -565,12 +583,11 @@ function sentenceLower(value) {
   return lowering.test(value) && !georgianInitial.test(value);
 }
 
-function inlineStarter(text, next) {
+function inlineStarter(next) {
   if (next.footnote || next.shortcut === "linkReference") {
-    const start = next.start + (next.footnote ? 2 : 1);
-    if (/[.!?]/u.test(text.slice(start, next.end - 1)))
+    if (next.referenceWord === true)
       return { valid: true, lower: false, hold: next.hold, sentence: true };
-    if (!/[\p{L}\p{N}]/u.test(text.slice(start, next.end - 1)))
+    if (!next.referenceWord)
       return {
         valid: Boolean(next.followingWord),
         lower:
@@ -578,7 +595,7 @@ function inlineStarter(text, next) {
           sentenceLower(next.followingWord),
         hold: next.hold,
       };
-    const initial = text.slice(start, start + 2);
+    const initial = next.referenceWord;
     return {
       valid: true,
       lower: sentenceLower(initial),
@@ -598,7 +615,7 @@ function starter(
   diagnostic,
   quotes,
 ) {
-  if (next.kind === "atom") return inlineStarter(text, next);
+  if (next.kind === "atom") return inlineStarter(next);
   if (delimiter === "close") return { valid: false, lower: false, hold: false };
   const raw = next.raw;
   // A fresh line before an apparent Markdown block marker is not a safe edit.
@@ -691,7 +708,7 @@ function starter(
           inline,
         };
       }
-      const after = inlineStarter(text, inline);
+      const after = inlineStarter(inline);
       return {
         valid: after.valid,
         lower: after.lower,
@@ -728,13 +745,13 @@ function startsSentence(text, previous, token, next, gap, diagnostic, quotes) {
     const spelling = text.slice(boundary.start + 3, boundary.end - 1);
     if (previous.abbreviation || !spelling) return false;
     if (!gap && !next.inline) return /^[\p{Uppercase}\p{N}]/u.test(spelling);
-    const first = emptyLinkWord(text, boundary, boundary.followingWord);
+    const first = emptyLinkWord(boundary.destination, boundary.followingWord);
     return Boolean(
       first &&
       (first === true ||
         previous.mark === "strong" ||
         previous.closedMark === "strong" ||
-        !sentenceLower(first[0])),
+        !sentenceLower(first)),
     );
   }
   if (previous.mark === "strong") return true;
@@ -896,9 +913,7 @@ function scanParagraph(
               (token.kind === "text" &&
                 (letterOrDigit.test(token.raw) ||
                   openings.has(token.raw)))))) &&
-        (!token.footnote ||
-          gap ||
-          /[.!?]/u.test(text.slice(token.start + 2, token.end - 1))) &&
+        (!token.footnote || gap || token.referenceWord === true) &&
         !(
           previous.promoted &&
           token.kind === "atom" &&
@@ -1095,6 +1110,8 @@ function sameBlocks(before, after) {
         "list",
         "listItem",
         "footnoteDefinition",
+        "table",
+        "tableRow",
       ].includes(left.type)
     )
       continue;
@@ -1117,6 +1134,7 @@ export function formatSentences(
     detectionOnly = false,
     inlineHtml,
     parseCandidate = parse,
+    restore,
   } = {},
 ) {
   // Hold all sentence edits when a continuation paragraph would cross a
@@ -1128,7 +1146,7 @@ export function formatSentences(
       ? "\r\n"
       : "\n";
   const pieces = [];
-  const checkBlocks = /\||1[.)][ \t]/u.test(text);
+  const checkBlocks = /\||1[.)](?:[ \t\r\n]|$)/u.test(text);
   const collect = !detectionOnly || checkBlocks;
   let bytes = 0;
   function append(piece) {
@@ -1175,6 +1193,16 @@ export function formatSentences(
     fail("NATIVE_FAILURE", "Sentence output exceeds the selected size limit.");
   const candidate = pieces.join("");
   if (checkBlocks && !sameBlocks(tree, parseCandidate(candidate))) return text;
+  // An opaque HTML span can itself contain a table pipe. Test the actual
+  // authored representation as well as the layout engine's protected one.
+  if (restore) {
+    const original = restore(text);
+    if (
+      original !== text &&
+      !sameBlocks(parseCandidate(original), parseCandidate(restore(candidate)))
+    )
+      return text;
+  }
   return detectionOnly ? null : candidate;
 }
 

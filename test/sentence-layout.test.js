@@ -901,6 +901,55 @@ test("prose lookahead observes opaque lines, escape spelling and empty-link dest
   }
 });
 
+test("block previews include joined marker padding, absorbed table rows and restored literal pipes", async () => {
+  for (const body of [
+    "Ready! 1)\nNext step!🔗 [](./)\n",
+    "- A | Ready! [^†] .env | C.\n  --- | ---\n  H | I\n  --- | ---\n\n[^†]: Note.\n",
+    "A | B | Ready! [^†] .env <!-- | --> C.\n--- | ---\n\n[^†]: Note.\n",
+  ]) {
+    assert.equal(formatSentences(body, parse(body)), body);
+    for (const mode of ["check", "format"]) {
+      const report = await processLogicalDocument({
+        root: fileURLToPath(new URL("../", import.meta.url)),
+        path: "docs/sentence-example.md",
+        content: Buffer.from(body),
+        mode,
+      });
+      assert.deepEqual(report.errors, [], body);
+      assert.deepEqual(report.writtenPaths, []);
+      if (mode === "format")
+        assert.equal(
+          Buffer.from(report.document.contentBase64, "base64").toString(),
+          body,
+        );
+    }
+  }
+});
+
+test("lookahead distinguishes decoded labels, escaped stops and wordless relative destinations", () => {
+  const suffix =
+    "\n\n[^†]: Note.\n\n[🚀 launch]: link\n\n[system diagram]: image\n\n[guide .md]: guide\n";
+  for (const [body, expected = body, fused = expected !== body] of [
+    ["Done. [^†] [🚀 launch]"],
+    ["Done. [^†] ![system diagram] Next."],
+    ["Ready! [^†] \\!\nNext."],
+    ["Done. [](./) Next."],
+    ["Done. [^†] [](./) then go.", "Done.\n[^†] [](./) then go."],
+    [
+      'Ready! [^†] [](./ "here") then go.',
+      'Ready!\n[^†] [](./ "here") then go.',
+    ],
+    ["Ready! [^†] [](#_) Next.", "Ready!\n[^†] [](#_) Next."],
+    ["Done. [](//𐐨.example.com/)"],
+  ]) {
+    const text = body + suffix;
+    assert.equal(formatSentences(text, parse(text)), expected + suffix, body);
+    assert.deepEqual(kinds(text), fused ? [[1, "fused"]] : [], body);
+  }
+  const multiline = "Alpha!Beta.\n\nDone. [^†] [guide\n.md]" + suffix;
+  assert.deepEqual(kinds(multiline), [[1, "fused"]]);
+});
+
 test("only complete prose atoms expose terminal punctuation", () => {
   const cases = [
     ['He said "one. Two." End.', 'He said "one. Two."\nEnd.'],
