@@ -624,6 +624,7 @@ function citationLabel(node) {
   if (node?.type !== "link" && node?.type !== "linkReference") return null;
   const stack = [node.children.values()];
   let number = false;
+  let padding = false;
   let initial = null;
   while (stack.length) {
     const { value: part, done } = stack.at(-1).next();
@@ -634,8 +635,14 @@ function citationLabel(node) {
         if (initial) {
           if (!/^\p{M}$/u.test(point)) return null;
           initial.decorated = true;
-        } else if (/^\p{N}$/u.test(point)) number = true;
-        else if (!number && letter.test(point))
+        } else if (/^[ \t\r\n]$/u.test(point)) padding = true;
+        else if (/^\p{N}$/u.test(point)) {
+          // A numeric label may have padding at either edge, even
+          // when its digits span markup. A gap between digits is visible.
+          if (number && padding) return null;
+          number = true;
+          padding = false;
+        } else if (!number && !padding && letter.test(point))
           initial = {
             kind: "initial",
             tail: point,
@@ -646,7 +653,9 @@ function citationLabel(node) {
       }
     } else if (
       part.type === "html" &&
-      (part.value.startsWith("<!--") || phrasingTag(part.value))
+      (part.value.startsWith("<!--") ||
+        /^<wbr(?=[ \t\r\n/>])/iu.test(part.value) ||
+        phrasingTag(part.value))
     ) {
       continue;
     } else if (terminalAtomTypes.has(part.type) && part.children?.length) {
