@@ -3,10 +3,9 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { metadata, digest } from "../src/contracts.js";
-import { readSnapperAsset } from "../src/snapper-assets.js";
-import { snapperEngineIdentity } from "../src/snapper-tool.js";
+import { engineIdentity, engineSources } from "../src/engine-identity.js";
 import { npmCommand } from "../scripts/commands.js";
 import { freezeFixture, git } from "./git-fixture.js";
 export { freezeFixture, git };
@@ -28,19 +27,20 @@ export function coreQualificationFixture(trustedRoot) {
   const source = join(operational, "core-source");
   const staged = join(operational, "packed-core");
   const asset = join(source, "assets");
-  mkdirSync(join(asset, "wasm"), { recursive: true });
+  mkdirSync(asset, { recursive: true });
   const core = {
     name: metadata.name,
     version: metadata.version,
-    files: ["assets/"],
+    files: ["assets/", "src/"],
   };
   writeFileSync(join(source, "package.json"), JSON.stringify(core));
-  writeFileSync(
-    join(asset, "tool-manifest.json"),
-    readFileSync(new URL("../assets/tool-manifest.json", import.meta.url)),
-  );
-  writeFileSync(join(asset, "wasm/snapper_bg.wasm"), readSnapperAsset("wasm"));
-  writeFileSync(join(asset, "wasm/snapper.js"), readSnapperAsset("glue"));
+  for (const [member, expected] of Object.entries(engineSources)) {
+    const bytes = readFileSync(new URL(`../${member}`, import.meta.url));
+    assert.equal(digest(bytes), expected);
+    const path = join(source, member);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, bytes);
+  }
   const env = {
     ...process.env,
     npm_config_cache: join(operational, "cache"),
@@ -75,6 +75,7 @@ export function coreQualificationFixture(trustedRoot) {
   );
   mkdirSync(staged);
   cpSync(asset, join(staged, "assets"), { recursive: true });
+  cpSync(join(source, "src"), join(staged, "src"), { recursive: true });
   cpSync(join(source, "package.json"), join(staged, "package.json"));
   writeFileSync(
     join(staged, "assets/source-identity.json"),
@@ -118,7 +119,7 @@ export function coreQualificationFixture(trustedRoot) {
       coreArchiveIntegrity:
         "sha512-" + createHash("sha512").update(archive).digest("base64"),
       lockSha256: digest(lock),
-      engine: snapperEngineIdentity,
+      engine: engineIdentity,
     },
   };
 }

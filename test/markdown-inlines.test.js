@@ -4,7 +4,11 @@ import test from "node:test";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
-import { normalizeIdentifier, parseInlines } from "../src/markdown-inlines.js";
+import {
+  diagnosticPosition,
+  normalizeIdentifier,
+  parseInlines,
+} from "../src/markdown-inlines.js";
 
 function oracle(text) {
   return fromMarkdown(text, {
@@ -235,15 +239,42 @@ test("escaped label punctuation keeps URL positions and bare GFM email accepts u
     "https\\://example.com/a[0]&",
     "https\\://a.com/path_",
     "Cafe\u0301 [http://host_.]",
+    "See [https://example.рф/Cafe\u0301].",
+    "See https\\://example.рф/Cafe\u0301.",
+    "See https&#58;//example.рф/Cafe\u0301.",
+    'See "www.example.рф/Cafe\u0301".',
     "http\\://intranet.",
     "[http://x.test/foo]bar",
     'See "www.example.com".',
     "help@my_server.example",
+    "www.user@example.com",
+    "[www.accounts@a.example]",
+    "Contact [www.user_name@example.org]",
     "user@sample.co_test",
     "<help@my_server.example>",
     "a@b.-c",
     "a@b..test",
   ]) {
     assert.deepEqual(inlines(value), oracle(value).children[0].children, value);
+  }
+});
+
+test("decoded link diagnostics use physical offsets across stripped and encoded indentation", () => {
+  for (const padding of [
+    "\t&Tab;",
+    "   &#x20;",
+    "  &#x20;aa &#x20;",
+    "  &nbsp;",
+  ]) {
+    const prefix = "intro\r\n" + padding + "See ";
+    const raw = "https\\://example.com/" + "y".repeat(140);
+    const items = inlines(prefix + raw + ".");
+    const link = items.find((n) => n.type === "link");
+    assert.equal(link.position, undefined);
+    assert.equal(diagnosticPosition(link)?.start.offset, prefix.length);
+    assert.equal(
+      diagnosticPosition(link)?.end.offset,
+      prefix.length + raw.length,
+    );
   }
 });

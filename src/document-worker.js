@@ -17,19 +17,17 @@ import {
   bindSentenceCheck,
   matchesSentenceCheck,
 } from "./sentence-checks.js";
-import { createSnapperRuntime } from "./wasm-tool.js";
-import { admitSnapperTool } from "./snapper-tool.js";
-import { verifySnapperAssets } from "./snapper-assets.js";
+import { createSentenceRuntime } from "./sentence-runtime.js";
+import { admitEngineTool, verifyEngineSources } from "./engine-identity.js";
 const { context, tool } = workerData;
-let engine, runtime, verified;
+let engine, runtime;
 
 async function runFormatter(operation) {
   parentPort.postMessage({ formatterPhase: { kind: "start" } });
   const started = performance.now();
   try {
     if (!runtime) {
-      runtime = await createSnapperRuntime(engine.identity, verified);
-      verified = undefined;
+      runtime = createSentenceRuntime(engine.identity, context.config);
     }
     return operation(runtime);
   } finally {
@@ -44,13 +42,13 @@ async function runFormatter(operation) {
 
 function createEngine() {
   return {
-    identity: admitSnapperTool(tool),
+    identity: admitEngineTool(tool),
     format: (...args) => runFormatter((current) => current.format(...args)),
     checkGroup: (...args) =>
       runFormatter((current) => checkSentences(current, ...args)),
     admitsPrecheck(text, check) {
       if (!matchesSentenceCheck(this, text, check)) return false;
-      if (!runtime) verified ??= verifySnapperAssets();
+      if (!runtime) verifyEngineSources();
       return true;
     },
   };
@@ -59,7 +57,7 @@ function createEngine() {
 function respond(value) {
   parentPort.postMessage({
     ...value,
-    retireWorker: runtime?.retireWorker === true,
+    retireWorker: false,
   });
 }
 // Directory-entry observations are reused for this invocation's documents only.
@@ -112,13 +110,13 @@ parentPort.on(
         const elapsedMs = documents.map(() => 0),
           observer = budgetObserver(elapsedMs);
         const started = performance.now();
-        let snapperMs = 0;
+        let sentenceMs = 0;
         const reports = await engine.checkGroup(
           documents,
           {
             start: (indices) => observer.start(indices),
             finish(indices, milliseconds) {
-              snapperMs += milliseconds;
+              sentenceMs += milliseconds;
               observer.finish(indices, milliseconds);
             },
           },
@@ -127,7 +125,7 @@ parentPort.on(
         const workerMs = performance.now() - started;
         observer.finish(
           documents.map((_, index) => index),
-          Math.max(0, workerMs - snapperMs),
+          Math.max(0, workerMs - sentenceMs),
         );
         const checks = reports.map((report, index) =>
           bindSentenceCheck(engine, documents[index], report),

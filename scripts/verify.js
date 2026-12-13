@@ -111,23 +111,10 @@ function node(args, env = process.env) {
   }
 }
 async function checkFormatter() {
-  const tool = JSON.parse(
-    readFileSync(
-      new URL("../assets/tool-manifest.json", import.meta.url),
-      "utf8",
-    ),
-  );
-  if (tool.schemaVersion !== 3 || tool.engine?.backend !== "wasm")
-    throw new Error("Unrecognized formatter manifest version.");
-  const { resolveSnapperTool } = await import("../src/snapper-tool.js");
-  const { verifySnapperAssets } = await import("../src/snapper-assets.js");
-  resolveSnapperTool();
-  verifySnapperAssets();
-  node([
-    "test/snapper-wasm-bindings.mjs",
-    "assets/wasm/snapper.js",
-    "assets/wasm/snapper_bg.wasm",
-  ]);
+  const { resolveEngineTool, verifyEngineSources } =
+    await import("../src/engine-identity.js");
+  resolveEngineTool();
+  verifyEngineSources();
 }
 function runPackageTests() {
   const partition = producerPartition

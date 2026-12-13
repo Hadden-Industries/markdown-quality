@@ -1,7 +1,8 @@
 # Migration guide
 
 - [{{release.previousVersion}} to {{release.version}}](#{{release.migrationAnchor}})
-- [First-party lint development checkpoint](#first-party-lint-development-checkpoint)
+- [First-party result identity](#first-party-result-identity)
+- [4.0.0 to 4.0.1](#from-400-to-401)
 - [3.0.4 to 4.0.0](#from-304-to-400)
 - [Historical migrations to 3.x](#historical-migrations-to-3x)
 - [2.x to 3.0](#from-20-to-30)
@@ -16,15 +17,18 @@ npm install --save-dev --save-exact --ignore-scripts --omit=optional @hadden-ind
 npm exec -- markdown-quality check --root .
 ```
 
-Keep configuration schema 4, execution profile schema 3, result schema 6 and the `authored-gfm@2` preset.
+Keep configuration schema 4 and `authored-gfm@2`.
+Regenerate execution profiles against the exact new installed core.
+Use profile schema 4 and the new package, engine, archive and lock identities.
+A schema-3 profile belongs to its original producer.
+Use result schema 7 for new reports.
 Use the installed validator for new results from that package version.
 If you call the SDK in Jest's Node environment, pass the report returned by `runQuality` directly to `validateQualityResult`.
 Consumers that use the serialized JSON contract can continue to parse reports before validating them.
 [Release notes](support-and-release.md#{{release.versionAnchor}})
 
-## First-party lint development checkpoint
+## First-party result identity
 
-Use result schema 7 for results from the development build.
 Read `policy.markdownRules` in place of `policy.eslintRules` for the effective Markdown rule settings.
 Read `tools.markdownLint` in place of `tools.eslintMarkdown` for Markdown lint provenance.
 The new value identifies the Markdown Quality package version implementing the rules.
@@ -32,8 +36,11 @@ Use diagnostic source `markdown` for findings previously grouped under `eslint`.
 Rule IDs and the `off`, `info`, `warn` and `error` configuration values remain available.
 An informational setting stays `info` in the effective rule policy.
 
-The development build ships Prettier for layout and Snapper WebAssembly for sentence formatting.
-ESLint, ESLint Markdown and KaTeX are absent from its consumer runtime graph.
+Replace `tools.prettier` with `tools.markdownLayout` and `tools.snapper` with `tools.sentenceLayout`.
+These fields carry the implementing package version.
+Use source `sentence` for findings previously grouped under `snapper`.
+Verify the engine's package version and source digest in place of the previous WASM and glue hashes.
+The core has no production npm dependencies.
 Use the [historical KaTeX audit notice](katex-advisory.md) when examining a lockfile for a published release that installed those dependencies.
 
 ### Version 5 file selection
@@ -76,6 +83,12 @@ Result schema generations 2 and 3 were unpublished.
 Reports from `3.0.2` and unpublished builds are ineligible.
 For fresh results, including those from a development build, use `validateQualityResult` from the installed package that produced them.
 The comparison output still uses schema 3.
+
+## From 4.0.0 to 4.0.1
+
+Update the exact package pin and the consumer lock together.
+Retain configuration schema 4, execution profile schema 3, result schema 6 and the `authored-gfm@2` preset.
+Use the matching installed validator to check reports returned from another JavaScript realm.
 
 ## From 3.0.4 to 4.0.0
 

@@ -18,6 +18,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { npmCliPath } from "./commands.js";
 import { releaseContract } from "./release-coordinates.js";
+import { engineIdentity } from "../src/engine-identity.js";
 
 const D = "é";
 const C = "é";
@@ -57,21 +58,20 @@ function assertInstalledBin(install, packageName) {
   assert.ok(cli.startsWith(realpathSync(install) + sep), "No global binary");
 }
 
-/** Compare the installed schema to independent source and historical snapshots.
- * A private build can temporarily share the last published version number. */
+/** Compare the installed schema to independent source and historical snapshots. */
 export function expectedResultVersion(version, schema) {
-  if (releaseContract(version).kind === "native") return 5;
+  const { backend } = releaseContract(version);
+  if (backend === "native") return 5;
   const read = (name) =>
     JSON.parse(readFileSync(new URL("../" + name + ".json", import.meta.url)));
-  if (
-    version === read("package").version &&
-    schema?.properties?.schemaVersion?.const === 7
-  ) {
-    assert.deepEqual(schema, read("schemas/result.schema"));
-    return 7;
-  }
-  assert.deepEqual(schema, read("schemas/published/" + version));
-  return 6;
+  const expectedVersion = backend === "first-party" ? 7 : 6;
+  const schemaPath =
+    backend === "first-party" && version === read("package").version
+      ? "schemas/result.schema"
+      : "schemas/published/" + version;
+  assert.deepEqual(schema, read(schemaPath));
+  assert.equal(schema.properties.schemaVersion.const, expectedVersion);
+  return expectedVersion;
 }
 
 /** Run the exact public command shapes; return the evidence summary. */
@@ -82,6 +82,7 @@ export function qualifyMinimalConsumer({
   environment = process.env,
   npmCli = environment.MARKDOWN_QUALITY_CONSUMER_NPM ?? npmCliPath(),
   selection = "all",
+  expectedEngine,
 }) {
   assert.ok(
     ["all", "cli"].includes(selection),
@@ -170,10 +171,10 @@ export function qualifyMinimalConsumer({
       join(install, "node_modules", ...packageName.split("/"), "package.json"),
     ),
   );
-  const coreOnly = releaseContract(installed.version).kind === "core-only";
+  const { kind, backend } = releaseContract(installed.version);
   const expectedVersion = expectedResultVersion(
     installed.version,
-    coreOnly
+    kind === "core-only"
       ? JSON.parse(
           readFileSync(
             join(
@@ -200,7 +201,20 @@ export function qualifyMinimalConsumer({
     { status: 0 },
   );
   assert.equal(formatPreview.schemaVersion, expectedVersion);
-  if (coreOnly) assert.equal(formatPreview.engine.backend, "wasm");
+  if (backend === "wasm") assert.equal(formatPreview.engine.backend, backend);
+  if (backend === "first-party") {
+    const identity =
+      expectedEngine ??
+      (installed.version === engineIdentity.version
+        ? engineIdentity
+        : undefined);
+    assert.ok(
+      identity,
+      "First-party recipient requires its qualified engine identity",
+    );
+    assert.equal(identity.version, installed.version);
+    assert.deepEqual(formatPreview.engine, identity);
+  }
   assert.equal(formatPreview.documentResults[0].candidate.changed, true);
   assert.equal(read("a.md"), "_text_\n");
   const formatWrite = json(

@@ -35,11 +35,10 @@ import {
   packageRoot,
 } from "./contracts.js";
 import {
-  manifest,
-  resolveSnapperTool,
-  snapperEngineIdentity,
-} from "./snapper-tool.js";
-import { verifySnapperAssets } from "./snapper-assets.js";
+  engineIdentity,
+  resolveEngineTool,
+  verifyEngineSources,
+} from "./engine-identity.js";
 import { admitCheckEvidence } from "./result-validation.js";
 import { inspectCandidateData } from "./candidate-staging.js";
 import { matchesTrustedProducer } from "./qualification-producer.js";
@@ -300,11 +299,11 @@ export async function qualifyGitMarkdown(options, internal = {}) {
     producer.sourceCommitId !== expected.sourceCommitId ||
     producer.coreArchiveSha256 !== expected.coreArchiveSha256 ||
     metadata.version !== expected.packageVersion ||
-    !isDeepStrictEqual(snapperEngineIdentity, expected.engine)
+    !isDeepStrictEqual(engineIdentity, expected.engine)
   )
     fail(
       "PRODUCER_IDENTITY",
-      "Qualification requires the trusted source, core archive and WASM engine tuple.",
+      "Qualification requires the trusted source, core archive and first-party engine tuple.",
     );
   const installedRoot = resolve(fileURLToPath(packageRoot));
   const installedAsset = (path) =>
@@ -316,12 +315,10 @@ export async function qualifyGitMarkdown(options, internal = {}) {
       "Packaged capability metadata exceeds its admission bound.",
     ).bytes;
   let installed;
-  let toolManifest;
   try {
     installed = JSON.parse(
       decode(installedAsset("assets/source-identity.json")),
     );
-    toolManifest = installedAsset("assets/tool-manifest.json");
   } catch {
     fail(
       "PRODUCER_IDENTITY",
@@ -406,17 +403,14 @@ export async function qualifyGitMarkdown(options, internal = {}) {
   if (
     !isDeepStrictEqual(packed.package, packageIdentity) ||
     !isDeepStrictEqual(packed.source, installed) ||
-    packed.toolManifestSha256 !== digest(toolManifest) ||
-    !isDeepStrictEqual(JSON.parse(decode(toolManifest)), manifest) ||
-    !isDeepStrictEqual(packed.wasm, manifest.engine.wasm) ||
-    !isDeepStrictEqual(packed.glue, manifest.engine.glue)
+    packed.sourceSha256 !== engineIdentity.sourceSha256
   )
     fail(
       "PRODUCER_IDENTITY",
-      "Installed capability and exact core archive contain different WASM identities.",
+      "Installed capability and exact core archive contain different first-party engine identities.",
     );
-  resolveSnapperTool();
-  verifySnapperAssets();
+  resolveEngineTool();
+  verifyEngineSources();
   checkoutIdentity(trustedRoot, gitExecutablePath, trustedCommitId, profile);
   const verifiedProducer = {
     ...expected,
@@ -435,7 +429,7 @@ export async function qualifyGitMarkdown(options, internal = {}) {
   const requestPath = join(outputRoot, "request.json");
   const requestBytes = Buffer.from(
     JSON.stringify({
-      schemaVersion: 3,
+      schemaVersion: 4,
       engine: profile.engine,
       candidateRoot,
       trustedRoot,
@@ -489,7 +483,7 @@ export async function qualifyGitMarkdown(options, internal = {}) {
     }).bytes;
   const report = JSON.parse(decode(evidence("window.json")));
   if (
-    report.schemaVersion !== 3 ||
+    report.schemaVersion !== 4 ||
     !isDeepStrictEqual(report.engine, profile.engine) ||
     !isDeepStrictEqual(report.producer, verifiedProducer) ||
     report.profileSha256 !== profile.profileSha256 ||
@@ -517,14 +511,14 @@ export async function qualifyGitMarkdown(options, internal = {}) {
       fail("INVALID_RESULT", "Sample receipt identity changed.");
     const receipt = JSON.parse(decode(bytes));
     if (
-      receipt.schemaVersion !== 3 ||
+      receipt.schemaVersion !== 4 ||
       !isDeepStrictEqual(receipt.engine, profile.engine) ||
       !isDeepStrictEqual(receipt.producer, verifiedProducer) ||
       !isDeepStrictEqual(receipt.result?.engine, expected.engine)
     )
       fail(
         "INVALID_RESULT",
-        "Sample receipt differs from the trusted WASM producer or schema.",
+        "Sample receipt differs from the trusted first-party producer or schema.",
       );
     // Qualification evidence is a complete check; repair receipts never qualify.
     admitCheckEvidence(receipt.result, {

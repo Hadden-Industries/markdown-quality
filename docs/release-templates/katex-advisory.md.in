@@ -6,7 +6,7 @@ The math extension declares the KaTeX range `{{release.katexRange}}`.
 The advisory lists `{{release.katexFixedVersion}}` as the first patched version.
 [KaTeX advisory](https://github.com/advisories/{{release.katexAdvisory}}) · [Math extension manifest](https://github.com/micromark/micromark-extension-math/blob/{{release.mathExtensionVersion}}/package.json)
 
-The first-party lint development build has no KaTeX dependency in its consumer runtime graph.
+The Markdown Quality 5.0.0 core has no third-party npm runtime dependencies.
 
 ## Where the advisory applies
 

@@ -6,17 +6,17 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { qualifyRuntime } from "../scripts/qualify-runtime.js";
 import { consumer } from "./helpers.js";
-import { snapperEngineIdentity } from "../src/snapper-tool.js";
+import { engineIdentity } from "../src/engine-identity.js";
 test("real runtime proves exact formatting, literal preservation, convergence and three exit classes", (t) => {
   const root = consumer(t);
   const report = qualifyRuntime(
     fileURLToPath(new URL("../src/cli.js", import.meta.url)),
     root,
     process.env,
-    snapperEngineIdentity,
+    engineIdentity,
   );
   assert.equal(report.node, process.version);
-  assert.deepEqual(report.engine, snapperEngineIdentity);
+  assert.deepEqual(report.engine, engineIdentity);
   assert.equal(report.formatted.length, 5);
   assert.deepEqual(report.failures, [
     "missing-local-link",
@@ -34,8 +34,8 @@ test("installed SDK evidence refuses a different full engine even with the norma
   const scope = join(root, "node_modules", "@hadden-industries");
   mkdirSync(scope);
   const packageLink = join(scope, "markdown-quality");
-  const mismatch = structuredClone(snapperEngineIdentity);
-  mismatch.build.rustCommit = "f".repeat(40);
+  const mismatch = structuredClone(engineIdentity);
+  mismatch.sourceSha256 = "f".repeat(64);
   symlinkSync(
     fileURLToPath(new URL("../", import.meta.url)),
     packageLink,
@@ -50,7 +50,7 @@ test("installed SDK evidence refuses a different full engine even with the norma
           process.env,
           mismatch,
         ),
-      /rustCommit/u,
+      /sourceSha256/u,
     );
   } finally {
     unlinkSync(packageLink);

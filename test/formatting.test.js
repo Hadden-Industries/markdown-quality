@@ -10,11 +10,10 @@ import {
 
 const tool = {
   identity: {
-    backend: "wasm",
-    target: "wasm32-unknown-unknown",
-    version: "0.11.9",
-    wasmSha256: "1".repeat(64),
-    glueSha256: "2".repeat(64),
+    backend: "first-party",
+    target: "node",
+    version: "5.0.0",
+    sourceSha256: "1".repeat(64),
     sentencePolicySha256: "3".repeat(64),
   },
 };
@@ -48,7 +47,7 @@ async function observeFormatting(
         behavior === "finding"
           ? [
               {
-                source: "snapper",
+                source: "sentence",
                 rule: "fused",
                 line: 1,
                 column: 1,
@@ -105,7 +104,7 @@ test("check-first byte identity avoids formatting only for the exact admitted Sn
     assert.deepEqual(fallback.calls, ["format"]);
   }
   for (const stale of [
-    { ...tool.identity, wasmSha256: "4".repeat(64) },
+    { ...tool.identity, sourceSha256: "4".repeat(64) },
     { ...tool.identity, sentencePolicySha256: "5".repeat(64) },
   ]) {
     const mismatch = await observeFormatting(input, "identity", null, {

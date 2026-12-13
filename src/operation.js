@@ -8,8 +8,7 @@ import {
   readDocument,
   createPathDecision,
 } from "./documents.js";
-import { admitSnapperVersion, resolveSnapperTool } from "./snapper-tool.js";
-import { verifySnapperAssets } from "./snapper-assets.js";
+import { resolveEngineTool, verifyEngineSources } from "./engine-identity.js";
 import { createDocumentAnalyzer } from "./document-analysis.js";
 import { createDocumentAnalyzerPool } from "./document-analysis-pool.js";
 import { replaceDocument, assertReplacementPreimage } from "./replacement.js";
@@ -131,7 +130,7 @@ export function residualAllowed(mode, diagnostic) {
     );
   return (
     mode === "normalize" &&
-    (diagnostic.source === "formatter" || diagnostic.source === "snapper")
+    (diagnostic.source === "formatter" || diagnostic.source === "sentence")
   );
 }
 
@@ -220,7 +219,6 @@ export async function analyzeOperation(
   }
   try {
     assertActive();
-    admitSnapperVersion();
     admitOperationOptions(options, document ? ["mode"] : []);
     if (options.strict !== undefined && typeof options.strict !== "boolean")
       fail("INVALID_STRICT", "Strict must be a boolean.");
@@ -299,8 +297,8 @@ export async function analyzeOperation(
     // A zero selection needs no tool resolution.
     if (result.selection.files.length === 0 || mode === "inspect") {
       if (result.selection.files.length) {
-        resolveSnapperTool();
-        verifySnapperAssets();
+        resolveEngineTool();
+        verifyEngineSources();
       }
       recheckObservations(context.observations);
       result.operationStatus = dryRun ? "previewed" : "completed";
@@ -338,7 +336,7 @@ export async function analyzeOperation(
       return result;
     }
     assertActive();
-    const tool = resolveSnapperTool();
+    const tool = resolveEngineTool();
     analysisRequested = true;
     analyzer =
       concurrency === 1

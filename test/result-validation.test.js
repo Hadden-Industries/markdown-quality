@@ -2,9 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import Ajv from "ajv";
-import { dirname, join } from "node:path";
 import { runInNewContext } from "node:vm";
 import {
   processLogicalDocument,
@@ -16,21 +14,20 @@ import {
   createInitialQualityResult,
   resultSchemaVersion,
 } from "../src/result-construction.js";
-import { snapperEngineIdentity } from "../src/snapper-tool.js";
+import { engineIdentity } from "../src/engine-identity.js";
 import { consumer } from "./helpers.js";
 
 test("worker results validate directly when the host clone allocates in another realm", async (t) => {
   const parseForeign = runInNewContext("JSON.parse");
   const nativeClone = globalThis.structuredClone;
   const clone = (value, options) =>
-    value === snapperEngineIdentity
+    value === engineIdentity
       ? parseForeign(JSON.stringify(value))
       : nativeClone(value, options);
   // Jest can supply a host clone whose output uses the host's built-ins.
   t.mock.method(globalThis, "structuredClone", clone);
-  const foreignFeatures = clone(snapperEngineIdentity).build.cargoFeatures;
-  assert.ok(Array.isArray(foreignFeatures));
-  assert.notEqual(Object.getPrototypeOf(foreignFeatures), Array.prototype);
+  const foreignEngine = clone(engineIdentity);
+  assert.notEqual(Object.getPrototypeOf(foreignEngine), Object.prototype);
 
   const root = consumer(t, { "a.md": "Alpha.\n" });
   const options = { root, mode: "check", files: ["a.md"] };
@@ -43,22 +40,11 @@ test("worker results validate directly when the host clone allocates in another 
     Object.prototype,
     "The result owns an engine object allocated in the producer realm",
   );
-  assert.equal(
-    Object.getPrototypeOf(report.engine.build),
-    Object.prototype,
-    "The result owns a build record allocated in the producer realm",
-  );
-  assert.equal(
-    Object.getPrototypeOf(report.engine.build.cargoFeatures),
-    Array.prototype,
-    "The result owns features allocated in the producer realm",
-  );
   assert.equal(validateQualityResult(report), report);
-
-  report.engine.build.cargoFeatures[0] = "changed";
+  report.engine.sourceSha256 = "changed";
   const next = await runQuality(options);
-  assert.deepEqual(next.engine.build.cargoFeatures, ["wasm"]);
-  assert.deepEqual(snapperEngineIdentity.build.cargoFeatures, ["wasm"]);
+  assert.deepEqual(next.engine, engineIdentity);
+  assert.notEqual(engineIdentity.sourceSha256, "changed");
   assert.equal(validateQualityResult(next), next);
 });
 
@@ -69,9 +55,7 @@ test("the exported schema and SDK validate a report from another realm", async (
   const parseForeign = runInNewContext("JSON.parse");
   const freshReport = () => parseForeign(JSON.stringify(local));
   const report = freshReport();
-  const features = report.engine.build.cargoFeatures;
-  assert.ok(Array.isArray(features));
-  assert.notEqual(Object.getPrototypeOf(features), Array.prototype);
+  assert.notEqual(Object.getPrototypeOf(report.engine), Object.prototype);
 
   const schema = JSON.parse(
     readFileSync(new URL("../schemas/result.schema.json", import.meta.url)),
@@ -88,14 +72,14 @@ test("the exported schema and SDK validate a report from another realm", async (
 
   for (const values of [[], ["wasm", "wasm"], ["native"], "wasm"]) {
     const invalid = freshReport();
-    invalid.engine.build.cargoFeatures = parseForeign(JSON.stringify(values));
+    invalid.engine.sourceSha256 = parseForeign(JSON.stringify(values));
     assert.equal(validate(invalid), false);
     assert.throws(() => validateQualityResult(invalid), {
       code: "INVALID_RESULT",
     });
   }
   const missing = freshReport();
-  delete missing.engine.glueSha256;
+  delete missing.engine.sourceSha256;
   assert.throws(() => validateQualityResult(missing), {
     code: "INVALID_RESULT",
   });
@@ -106,7 +90,7 @@ test("the exported schema and SDK validate a report from another realm", async (
     code: "RESULT_IDENTITY",
   });
   const dateBuild = freshReport();
-  dateBuild.engine.build = Object.assign(new Date(0), dateBuild.engine.build);
+  dateBuild.tools = Object.assign(new Date(0), dateBuild.tools);
   assert.equal(validate(dateBuild), true);
   assert.throws(() => validateQualityResult(dateBuild), {
     code: "RESULT_IDENTITY",
@@ -196,48 +180,22 @@ test("the exported schema and SDK validate a report from another realm", async (
   assert.throws(() => validateQualityResult(symbolEngine), {
     code: "RESULT_IDENTITY",
   });
-  const customFeatures = freshReport();
-  class FeatureList extends Array {}
-  customFeatures.engine.build.cargoFeatures = new FeatureList("wasm");
-  assert.equal(validate(customFeatures), true);
-  assert.throws(() => validateQualityResult(customFeatures), {
-    code: "RESULT_IDENTITY",
-  });
-  const foreignCustomFeatures = freshReport();
-  foreignCustomFeatures.engine.build.cargoFeatures = runInNewContext(
-    "class FeatureList extends Array {}; new FeatureList('wasm')",
-  );
-  assert.equal(validate(foreignCustomFeatures), true);
-  assert.throws(() => validateQualityResult(foreignCustomFeatures), {
-    code: "RESULT_IDENTITY",
-  });
-  const proxiedFeatures = freshReport();
-  proxiedFeatures.engine.build.cargoFeatures = new Proxy(
-    new FeatureList("wasm"),
-    {
-      getPrototypeOf() {
-        return Array.prototype;
-      },
-    },
-  );
-  assert.throws(() => validateQualityResult(proxiedFeatures), {
-    code: "RESULT_IDENTITY",
-  });
-  const symbolFeatureProperty = freshReport();
-  symbolFeatureProperty.engine.build.cargoFeatures[Symbol("extra")] = true;
-  assert.throws(() => validateQualityResult(symbolFeatureProperty), {
-    code: "RESULT_IDENTITY",
-  });
+  for (const custom of [
+    new (class ToolRecord {})(),
+    runInNewContext("new (class ForeignToolRecord {})()"),
+    new Proxy({}, {}),
+  ]) {
+    const item = freshReport();
+    item.tools = Object.assign(custom, item.tools);
+    assert.equal(validate(item), true);
+    assert.throws(() => validateQualityResult(item), {
+      code: "RESULT_IDENTITY",
+    });
+  }
   const differentDigest = freshReport();
-  differentDigest.engine.wasmSha256 = "0".repeat(64);
+  differentDigest.engine.sourceSha256 = "0".repeat(64);
   assert.equal(validate(differentDigest), true);
   assert.throws(() => validateQualityResult(differentDigest), {
-    code: "RESULT_IDENTITY",
-  });
-  const extraFeatureProperty = freshReport();
-  extraFeatureProperty.engine.build.cargoFeatures.note = true;
-  assert.equal(validate(extraFeatureProperty), true);
-  assert.throws(() => validateQualityResult(extraFeatureProperty), {
     code: "RESULT_IDENTITY",
   });
   const unexpected = freshReport();
@@ -623,42 +581,20 @@ test("successful repair results are never admitted as check evidence", async (t)
   assert.equal(admitCheckEvidence(await runQuality({ root })).exitCode, 0);
 });
 
-test("reported tools match installed package and Snapper manifest metadata", async (t) => {
+test("reported tools bind all first-party roles to the installed package", async (t) => {
   const root = consumer(t);
   const result = await runQuality({ root, files: [] });
-  const require = createRequire(import.meta.url);
-  assert.equal(result.tools.markdownLint, result.package.version);
-  assert.deepEqual(Object.keys(result.tools).sort(), [
-    "markdownLint",
-    "prettier",
-    "snapper",
-  ]);
-  for (const [name, dependency] of [["prettier", "prettier"]]) {
-    let directory = dirname(require.resolve(dependency));
-    let metadata;
-    while (!metadata) {
-      try {
-        const candidate = JSON.parse(
-          readFileSync(join(directory, "package.json"), "utf8"),
-        );
-        if (candidate.name === dependency) metadata = candidate;
-      } catch {}
-      if (metadata) break;
-      const parent = dirname(directory);
-      assert.notEqual(
-        parent,
-        directory,
-        "Installed package metadata must exist",
-      );
-      directory = parent;
-    }
-    assert.equal(result.tools[name], metadata.version);
+  const version = result.package.version;
+  assert.deepEqual(result.tools, {
+    markdownLayout: version,
+    markdownLint: version,
+    sentenceLayout: version,
+  });
+  for (const name of Object.keys(result.tools)) {
+    const stale = structuredClone(result);
+    stale.tools[name] = "4.0.1";
+    assert.throws(() => validateQualityResult(stale), {
+      code: "RESULT_IDENTITY",
+    });
   }
-  const manifest = JSON.parse(
-    readFileSync(
-      new URL("../assets/tool-manifest.json", import.meta.url),
-      "utf8",
-    ),
-  );
-  assert.equal(result.tools.snapper, manifest.snapperVersion);
 });

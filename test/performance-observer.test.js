@@ -188,7 +188,8 @@ test("maintainer observer measures owned processes and retains genuine findings 
   assert.equal(quality.operationStatus, "completed");
   assert.equal(quality.qualityStatus, "findings");
   assert.equal(quality.qualityBasis, "input");
-  assert.equal(quality.engine.backend, "wasm");
+  assert.equal(quality.engine.backend, "first-party");
+  assert.match(quality.engine.sourceSha256, /^[a-f0-9]{64}$/u);
   assert.deepEqual(report.engine, quality.engine);
   assert.equal(report.resultSchemaVersion, quality.schemaVersion);
   assert.deepEqual(report.analyzerLimits, quality.configuration.analyzerLimits);

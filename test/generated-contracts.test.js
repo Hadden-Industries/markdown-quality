@@ -81,7 +81,7 @@ const ceilingValues = [
 const nullableAccepted = (value) =>
   value === null || value === 1 || value === Number.MAX_SAFE_INTEGER;
 
-test("both execution engine projections accept only the Wasm feature list across realms", () => {
+test("both execution engine projections require first-party engine fields across realms", () => {
   const schema = JSON.parse(
     readFileSync(join(root, "schemas", "execution.schema.json")),
   );
@@ -91,12 +91,25 @@ test("both execution engine projections accept only the Wasm feature list across
     schema.properties.engine,
     schema.properties.trustedProducer.properties.engine,
   ]) {
-    const validate = ajv.compile(
-      engine.properties.build.properties.cargoFeatures,
-    );
-    assert.equal(validate(parseForeign('["wasm"]')), true);
-    for (const invalid of ["[]", '["wasm","wasm"]', '["native"]', '"wasm"'])
-      assert.equal(validate(parseForeign(invalid)), false, invalid);
+    const validate = ajv.compile(engine);
+    const current = {
+      backend: "first-party",
+      target: "node",
+      version: "5.0.0",
+      sourceSha256: "a".repeat(64),
+    };
+    assert.equal(validate(parseForeign(JSON.stringify(current))), true);
+    for (const bad of [
+      { backend: "wasm" },
+      { target: "wasm32-unknown-unknown" },
+      { version: "4.0.1" },
+      { sourceSha256: "bad" },
+      { wasmSha256: "a".repeat(64) },
+    ])
+      assert.equal(
+        validate(parseForeign(JSON.stringify({ ...current, ...bad }))),
+        false,
+      );
   }
 });
 

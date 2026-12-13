@@ -25,8 +25,18 @@ function literalOnlyLines(text, syntax, memo) {
     if (node.type === "text" && node.value.trim()) {
       const range = diagnosticPosition(node);
       if (!range) return;
-      for (let line = range.start.line; line <= range.end.line; line++)
-        prose.add(line);
+      if (range.start.line === range.end.line) prose.add(range.start.line);
+      else {
+        // A text node can start with the newline after a multiline literal.
+        // Count only nonempty parts on each physical row, independently
+        // of any newline introduced by decoding a character reference.
+        const rows = text
+          .slice(range.start.offset, range.end.offset)
+          .split(/\r\n|\r|\n/u);
+        for (let i = 0; i < rows.length; i++)
+          if (i === 0 ? rows[i].trim() : /[^>\s]/u.test(rows[i]))
+            prose.add(range.start.line + i);
+      }
     }
     for (const child of node.children ?? []) visit(child);
   }

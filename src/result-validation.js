@@ -3,11 +3,8 @@ import { readFileSync } from "node:fs";
 import { types } from "node:util";
 import { compileSchema } from "./schema-validation.js";
 import { fail, metadata, digest } from "./contracts.js";
-import {
-  admitSnapperVersion,
-  provisionalSnapperVersion,
-  snapperEngineIdentity,
-} from "./snapper-tool.js";
+import { engineIdentity } from "./engine-identity.js";
+import { installedToolVersions } from "./tool-versions.js";
 
 const schema = JSON.parse(
   readFileSync(
@@ -173,7 +170,7 @@ function blocking(report, diagnostic) {
     return false;
   if (
     report.operation === "normalize" &&
-    ["formatter", "snapper"].includes(diagnostic.source)
+    ["formatter", "sentence"].includes(diagnostic.source)
   )
     return false;
   return (
@@ -188,17 +185,15 @@ function blocking(report, diagnostic) {
 export function validateQualityResult(report, expected = {}) {
   if (!validate(report))
     invalid("Quality result does not match the installed schema.");
-  if (report.exitCode !== 2) admitSnapperVersion();
   if (
-    report.tools.snapper !== provisionalSnapperVersion ||
-    report.tools.markdownLint !== metadata.version ||
+    !matchesInstalledIdentity(report.tools, installedToolVersions()) ||
     report.package.name !== metadata.name ||
     report.package.version !== metadata.version ||
-    !matchesInstalledIdentity(report.engine, snapperEngineIdentity)
+    !matchesInstalledIdentity(report.engine, engineIdentity)
   )
     fail(
       "RESULT_IDENTITY",
-      "Quality result package or Snapper engine identity differs from the installed package.",
+      "Quality result package or Markdown engine identity differs from the installed package.",
     );
   // A request that failed before admission has no document to bind; its caller
   // needs the real error. Every other report must prove its request identity.

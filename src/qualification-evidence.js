@@ -78,23 +78,29 @@ export function packageQualificationEvidence({
   const passed = window?.passed === true;
   const format = hasRequest
     ? (request?.schemaVersion ?? 2)
-    : !passed && window?.schemaVersion === 3
-      ? 3
+    : !passed && [3, 4].includes(window?.schemaVersion)
+      ? window.schemaVersion
       : 2;
   const declaredProfile = request?.profile;
+  const engineBoundFormat = format === 3 || format === 4;
   const producerBound =
-    format === 3 &&
-    matchesTrustedProducer(request?.producer, declaredProfile?.trustedProducer);
-  const profile = format === 3 && !producerBound ? null : declaredProfile;
+    engineBoundFormat &&
+    matchesTrustedProducer(
+      request?.producer,
+      declaredProfile?.trustedProducer,
+      { format },
+    );
+  const profile = engineBoundFormat && !producerBound ? null : declaredProfile;
   if (
-    ![2, 3].includes(format) ||
+    ![2, 3, 4].includes(format) ||
     (window && window.schemaVersion !== format) ||
-    (format === 3 &&
+    (format === 4 && hasRequest && declaredProfile?.schemaVersion !== 4) ||
+    (engineBoundFormat &&
       hasRequest &&
       (!matchesTrustedProducer(
         request?.producer,
         declaredProfile?.trustedProducer,
-        { requireClean: passed },
+        { requireClean: passed, format },
       ) ||
         !request.engine ||
         !isDeepStrictEqual(request.engine, declaredProfile?.engine) ||
@@ -181,7 +187,8 @@ export function packageQualificationEvidence({
         receipt.trusted?.commitId !== request.trustedCommitId ||
         !isDeepStrictEqual(receipt.producer, request.producer) ||
         !isDeepStrictEqual(receipt.workflow, request.workflow ?? null) ||
-        (format === 3 &&
+        (format === 4 && receipt.result?.schemaVersion !== 7) ||
+        (engineBoundFormat &&
           (!isDeepStrictEqual(receipt.engine, request.engine) ||
             !isDeepStrictEqual(receipt.result?.engine, request.engine)))
       )
@@ -200,11 +207,11 @@ export function packageQualificationEvidence({
   const index = {
     schemaVersion: format,
     passed,
-    ...(format === 3
+    ...(engineBoundFormat
       ? { producerBinding: producerBound ? "trusted-profile" : "unbound" }
       : {}),
     payloadRetention:
-      format === 3 && !producerBound
+      engineBoundFormat && !producerBound
         ? "diagnostics-only"
         : "reconstruct-from-immutable-inputs",
     limitations:

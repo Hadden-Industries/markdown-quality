@@ -16,8 +16,9 @@ Opening a ready PR, draft updates and later synchronization do not launch full o
 
 Changed heads require another deliberate ready checkpoint; strict required acceptance prevents stale qualification from authorizing a changed tree.
 `ci.yml` freezes one matrix and coordinates the reference producer, runtime consumers, dependency review, distribution inventories and code scanning.
-The historical `native-qualification.yml` job verifies companion artifacts.
-Core-only hosted qualification requires its own protected job to authenticate the frozen WASM originals and reconcile the inventory extracted from the core archive.
+The v5 producer reconciles the first-party JavaScript core, its engine digest and its empty runtime dependency graph against installed archive entries.
+The historical `native-qualification.yml` job verifies native companion artifacts.
+Published v4 proof binds its own WebAssembly assets.
 
 `CI / acceptance` requires the complete authenticated successful inventory, both installed layouts and reference corpus evidence; skipped or missing obligations fail.
 The policy job runs source admission before the producer builds the shared archive tuple and runs the final JSON check.
@@ -29,7 +30,7 @@ On a main push, `main-qualification.yml` only observes hosted platform contracts
 Absent, expired, foreign, malformed or mismatched proof produces `FULL_REQUIRED` with a reason and launches no full product tests.
 Direct, squash, rebase, forced and multi-merge pushes likewise require deliberate full qualification.
 
-Reuse independently checks the ordinary same-repository merge, tree and ordered parents, workflow, current frozen matrix, actual Node/npm/Python, formatter inputs and original producing attempts.
+Reuse independently checks the ordinary same-repository merge, tree and ordered parents, workflow, current frozen matrix, actual Node/npm/Python, engine source identity and original producing attempts.
 Changed mandatory inputs prevent reuse; a new image build within the same declared family does not erase the original image provenance.
 
 Observer reruns select only their current attempt's host probes.
@@ -42,7 +43,7 @@ GitHub API permissions are read-only; no extra credential or publication authori
 
 Main observation is a reuse decision, not newly executed qualification or release proof.
 Manual `release-qualification.yml` can promote the exact archives from an authenticated ordinary merged PR whose complete qualification inputs still match.
-Its successful resolver supplies original source, formatter, runtime and corpus evidence; the fresh branch is skipped only after that admission.
+Its successful resolver supplies original source, engine, runtime and corpus evidence; the fresh branch is skipped only after that admission.
 CI retains the recipient locks and distribution inventories during the original qualification.
 Release security refreshes current alerts and advisory checks against those locks; it reuses the original exact-source CodeQL executions.
 The recipient audit retains its report.
@@ -54,9 +55,9 @@ Changed inputs, absent or expired evidence, an unsupported merge shape or an exp
 Reuse never consumes another promotion record as its original proof.
 It has no publication authority.
 
-See [the artifact promotion contract](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/plans/2026-11-16-release-artifact-promotion.md) for the manifest and invalidation rules.
+See [the artifact promotion contract](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/plans/2026-11-16-release-artifact-promotion.md) for the manifest and invalidation rules.
 
-The earlier [CI convergence plan](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/plans/2026-10-29-github-actions-convergence-implementation-plan.md) records the deliberate qualification request boundary.
+The earlier [CI convergence plan](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/plans/2026-10-29-github-actions-convergence-implementation-plan.md) records the deliberate qualification request boundary.
 The artifact promotion contract above replaces its mandatory fresh release execution when reusable evidence is admitted.
 Verify hosted acceptance for the exact candidate and inspect the live governance settings before release.
 
@@ -67,17 +68,17 @@ Anonymous installation of the exact archive is a required registry qualification
 Ordinary fork pull requests need no registry credential or paid npm subscription.
 
 The direct CLI and public APIs are canonical integrations.
-Version 4.0.1 retains the public SHA-pinned reusable workflow introduced in 2.0 and described in the [centralized contracts guide](centralized-contracts.md).
+Version 5.0.0 retains the public SHA-pinned reusable workflow introduced in 2.0 and described in the [centralized contracts guide](centralized-contracts.md).
 Adoption uses the latest qualified producer commit and locked archive/workflow tuple regardless of npm release status.
 The evidence below records earlier pilot and publication checks for their original versions.
 
-| Event                    | Trusted graph and policy                            | Acquisition                                     | Candidate processing                                 | Historical evidence                           |
-| ------------------------ | --------------------------------------------------- | ----------------------------------------------- | ---------------------------------------------------- | --------------------------------------------- |
-| Package pull request     | Public locked dependencies and fixed WASM manifests | Public upstream inputs, no private secrets      | Package tests run without elevated authority         | Hosted package qualification passed           |
-| Pilot protected branch   | Reviewed capability release and consumer policy     | Public locked graph, lifecycle scripts disabled | Full authored scope without credentials              | Alpha.4 cutovers passed; both pilots on 1.0.3 |
-| Pilot same-repository PR | Reviewed base tooling and policy                    | Separate trusted acquisition                    | Candidate Markdown and link target tree only         | 2.0 workflow then awaited hosted proof        |
-| Pilot fork PR            | Reviewed base tooling and policy                    | Separate trusted acquisition                    | Candidate data only; no candidate scripts or graph   | 2.0 workflow then awaited hosted proof        |
-| Tool or policy update PR | Existing accepted graph until review                | New graph requires owner review                 | Never treat candidate graph or exclusions as trusted | Required review remains explicit              |
+| Event                    | Trusted graph and policy                           | Acquisition                                     | Candidate processing                                 | Historical evidence                           |
+| ------------------------ | -------------------------------------------------- | ----------------------------------------------- | ---------------------------------------------------- | --------------------------------------------- |
+| Package pull request     | Locked developer dependencies and v5 core identity | Public upstream inputs, no private secrets      | Package tests run without elevated authority         | Hosted package qualification passed           |
+| Pilot protected branch   | Reviewed capability release and consumer policy    | Public locked graph, lifecycle scripts disabled | Full authored scope without credentials              | Alpha.4 cutovers passed; both pilots on 1.0.3 |
+| Pilot same-repository PR | Reviewed base tooling and policy                   | Separate trusted acquisition                    | Candidate Markdown and link target tree only         | 2.0 workflow then awaited hosted proof        |
+| Pilot fork PR            | Reviewed base tooling and policy                   | Separate trusted acquisition                    | Candidate data only; no candidate scripts or graph   | 2.0 workflow then awaited hosted proof        |
+| Tool or policy update PR | Existing accepted graph until review               | New graph requires owner review                 | Never treat candidate graph or exclusions as trusted | Required review remains explicit              |
 
 Package tests and candidate/registry qualification have no registry secret or OIDC permission.
 They install with lifecycle scripts disabled and qualify both OS targets.
@@ -115,7 +116,7 @@ The driver installs the committed manifest and approved lock into a private dire
 It compares the installed checker's files with the approved core archive before importing its entry point.
 
 Required reviewers and disabled administrator bypass are checked live, together with this workflow run's approval history; a named but unprotected environment does not authorize execution.
-The [Actions analysis model](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/.github/codeql/README.md) recognizes this exact admission sequence for manual workflows while preserving the native rule inventory and unchanged zero-result release gates.
+The [Actions analysis model](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/.github/codeql/README.md) recognizes this exact admission sequence for manual workflows while preserving the native rule inventory and unchanged zero-result release gates.
 
 The request summary identifies the reviewed trusted commit/profile and paired producer, plus the candidate commit; changing those inputs creates a new workflow run requiring approval.
 GitHub required checks select a name/context and App identity, not a workflow revision or event.
@@ -160,7 +161,8 @@ The upload omits the copied corpus directories; the release collector never cons
 For a matching implementation, the producer can select a retained comparison and the owner records the [reuse decision](release-operations.md#reuse-performance-evidence).
 
 Original receipts still contain the complete corpus manifests and identity checks needed to verify reconstruction.
-Package archives, native original license evidence, distribution and recipient SBOMs, security records, package proof/reuse transfers, and staging/recovery journals keep their existing file contracts and retention periods.
+Package archives, distribution and recipient SBOMs, security records, package proof/reuse transfers and staging/recovery journals retain their verified evidence and retention periods.
+Historical releases also retain their original native or WebAssembly licensing evidence.
 
 The reusable Markdown workflow uploads compact reports and complete content manifests, not per-sample staged source trees.
 Candidate/trusted commits, archive identities and staged digests remain in original receipts; reconstruction must verify all manifest paths, including hidden inputs.

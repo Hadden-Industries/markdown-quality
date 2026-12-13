@@ -3,12 +3,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createDocumentAnalyzer } from "../src/document-analysis.js";
 import { loadConfiguration } from "../src/configuration.js";
-import { resolveSnapperTool } from "../src/snapper-tool.js";
+import { resolveEngineTool } from "../src/engine-identity.js";
 import { consumer } from "./helpers.js";
 
 test("group verification cannot renew an exhausted or invalid document deadline", async (t) => {
   const context = loadConfiguration({ root: consumer(t) });
-  const analyzer = createDocumentAnalyzer(context, resolveSnapperTool());
+  const analyzer = createDocumentAnalyzer(context, resolveEngineTool());
   t.after(() => analyzer.close());
   for (const [elapsedMs, code] of [
     [30_001, "ANALYSIS_TIMEOUT"],
@@ -34,7 +34,7 @@ test("group verification cannot renew an exhausted or invalid document deadline"
 test("closing analysis rejects pending and queued requests without admitting provisional bytes", async (t) => {
   const analyzer = createDocumentAnalyzer(
     loadConfiguration({ root: consumer(t) }),
-    resolveSnapperTool(),
+    resolveEngineTool(),
   );
   const pending = assert.rejects(
     analyzer.prepare({ text: "Alpha. Beta.\n", file: "a.md", mode: "format" }),
@@ -57,7 +57,7 @@ test("check-first retains quoted-item and continuation verification and shares i
   const root = consumer(t);
   const analyzer = createDocumentAnalyzer(
     loadConfiguration({ root }),
-    resolveSnapperTool(),
+    resolveEngineTool(),
   );
   t.after(() => analyzer.close());
   const texts = [

@@ -27,25 +27,39 @@ export function releaseVersion(version, { stable = false } = {}) {
 
 const nativeContract = Object.freeze({
   kind: "native",
+  backend: "native",
   manifestSchemaVersion: 1,
   consumerReportSchemaVersion: 1,
   qualificationSchemaVersions: Object.freeze([1, 2]),
+  qualificationDirectory: "dist/json-qualification",
   members: releaseMembers,
 });
-const coreContract = Object.freeze({
+const wasmContract = Object.freeze({
   kind: "core-only",
+  backend: "wasm",
   manifestSchemaVersion: 2,
   consumerReportSchemaVersion: 2,
   qualificationSchemaVersions: Object.freeze([3]),
+  qualificationDirectory: "dist/json-qualification-v4",
   members: Object.freeze({ core: corePackage }),
+});
+const firstPartyContract = Object.freeze({
+  kind: "core-only",
+  backend: "first-party",
+  manifestSchemaVersion: 3,
+  consumerReportSchemaVersion: 3,
+  qualificationSchemaVersions: Object.freeze([4]),
+  qualificationDirectory: "dist/json-qualification-v5",
+  members: wasmContract.members,
 });
 
 /** Select archive membership from the authenticated npm release version. */
 export function releaseContract(version) {
   const major = releaseSemver.major(releaseVersion(version));
   if (major < 4) return nativeContract;
-  assert.equal(major, 4, "Unsupported release family");
-  return coreContract;
+  if (major === 4) return wasmContract;
+  assert.equal(major, 5, "Unsupported release family");
+  return firstPartyContract;
 }
 
 /** Require performance evidence for a major core release and historical native qualification. */
@@ -55,11 +69,9 @@ export function requiresReleasePerformance(version) {
   return kind === "native" || (minor === 0 && patch === 0);
 }
 
-/** The current core cache lives apart from original native material. */
+/** Keep each release family's producers in its original cache domain. */
 export function releaseQualificationDirectory(version) {
-  return releaseContract(version).kind === "core-only"
-    ? "dist/json-qualification-v4"
-    : "dist/json-qualification";
+  return releaseContract(version).qualificationDirectory;
 }
 
 /** Bind a producer manifest to the trusted version and its ordered archive roles. */

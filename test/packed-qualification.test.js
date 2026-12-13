@@ -10,7 +10,7 @@ import { consumer } from "./helpers.js";
 import { npmCommand } from "../scripts/commands.js";
 import { verifyPublicationArchiveBytes } from "../scripts/prepare-publication-environment.js";
 import { digest, metadata } from "../src/contracts.js";
-import { snapperEngineIdentity } from "../src/snapper-tool.js";
+import { engineIdentity } from "../src/engine-identity.js";
 import { packageQualificationEvidence } from "../src/qualification-evidence.js";
 import {
   acceptanceLayouts,
@@ -41,7 +41,7 @@ test(
     const frozen = readAcceptanceCore();
     const { release, core, receipt: input, env } = frozen;
     assert.equal(release.version, metadata.version);
-    const engine = snapperEngineIdentity;
+    const engine = engineIdentity;
     const candidateRoot = consumer(t, {
       ".gitattributes": "* -text\n",
       "README.md": "Alpha.\n",
@@ -72,7 +72,7 @@ test(
         const profileName = ".markdown-quality-execution.json";
         const profileBytes = Buffer.from(
           JSON.stringify({
-            schemaVersion: 3,
+            schemaVersion: 4,
             engine,
             requiredConsecutiveSamples: 6,
             executionTimeoutMs: 30000,
@@ -134,10 +134,15 @@ test(
         assert.deepEqual(profile.engine, engine);
         assert.deepEqual(profile.trustedProducer, trustedProducer);
         assert.equal(profile.profileSha256, digest(profileBytes));
-        assert.ok(
-          readFileSync(join(installedCore, "assets/tool-manifest.json"))
-            .length > profile.maxRuntimeProbeOutputBytes,
+        const inspectorOutputBytes = Buffer.byteLength(
+          JSON.stringify({
+            package: { name: core.package, version: release.version },
+            source: release.source,
+            sourceSha256: engine.sourceSha256,
+          }) + "\n",
         );
+        assert.ok(inspectorOutputBytes <= profile.maxRuntimeProbeOutputBytes);
+        assert.ok(inspectorOutputBytes > 128);
         const request = {
           candidateRoot,
           trustedRoot,
@@ -164,7 +169,7 @@ test(
         function verifyWindow(output, workflowCommitId) {
           const observedRequest = readJson(output, "request.json");
           const window = readJson(output, "window.json");
-          assert.equal(observedRequest.schemaVersion, 3);
+          assert.equal(observedRequest.schemaVersion, 4);
           assert.deepEqual(observedRequest.engine, engine);
           assert.deepEqual(observedRequest.producer, expectedProducer);
           assert.equal(observedRequest.candidateCommitId, candidateCommitId);
@@ -177,7 +182,7 @@ test(
             observedRequest.workflow?.producerCommitId,
             workflowCommitId,
           );
-          assert.equal(window.schemaVersion, 3);
+          assert.equal(window.schemaVersion, 4);
           assert.equal(window.observerSha256, observerSha256);
           assert.deepEqual(window.engine, engine);
           assert.deepEqual(window.producer, expectedProducer);
@@ -187,7 +192,7 @@ test(
             const bytes = readFileSync(join(output, sample.receiptPath));
             assert.equal(digest(bytes), sample.receiptSha256);
             const receipt = JSON.parse(bytes);
-            assert.equal(receipt.schemaVersion, 3);
+            assert.equal(receipt.schemaVersion, 4);
             assert.equal(receipt.candidate.commitId, candidateCommitId);
             assert.equal(receipt.trusted.commitId, trustedCommitId);
             assert.deepEqual(receipt.producer, expectedProducer);

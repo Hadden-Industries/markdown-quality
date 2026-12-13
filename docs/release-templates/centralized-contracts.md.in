@@ -22,14 +22,17 @@ The latest producer commit can be adopted after its exact transported tuple is q
 
 ## Contract versions
 
-These are the contracts in the first-party lint development build.
+These are the contracts for the first-party v5 core.
 
 | Contract                | Version |
 | ----------------------- | ------- |
 | Configuration           | 4       |
 | Effective configuration | 4       |
 | Result                  | 7       |
-| Execution               | 3       |
+| Execution               | 4       |
+| Qualification           | 4       |
+| Release manifest        | 3       |
+| Consumer report         | 3       |
 | Comparison              | 3       |
 
 Current configuration admission rejects schemas 1 through 3 with migration guidance; omitted markers select the installed contract.
@@ -40,11 +43,12 @@ Unlimited mode cannot remove Node/V8, operating-system or hosted-provider limits
 Each shipped schema compiles independently without a sibling schema registry.
 Historical release evidence retains the versions and behavior actually shipped by that release.
 
-In result schema 7, `tools.markdownLint` identifies the package version implementing the Markdown rules.
+In result schema 7, `tools.markdownLayout`, `tools.markdownLint` and `tools.sentenceLayout` identify the package version implementing each role.
 `policy.markdownRules` retains the effective severities and fixed options, including the literal `info` setting.
-Markdown rule diagnostics use source `markdown`.
-The development build still uses Prettier and the bundled Snapper WebAssembly module.
-Use the installed build's `validateQualityResult` for these results.
+Markdown rule diagnostics use source `markdown`, and sentence layout diagnostics use `sentence`.
+The engine reports `backend: "first-party"`, `target: "node"`, the installed package `version` and `sourceSha256`.
+That SHA-256 covers the sorted path-to-digest map of all shipped `src/*.js` files.
+Use the installed build's `validateQualityResult` for schema 7 results.
 
 ## Logical documents and bounded invocation
 
@@ -80,7 +84,7 @@ A request refused before its document is admitted, such as an unsafe path, retur
 `markdown-quality format --stdin-request --root PATH --json`, or the same with `normalize`, reads one JSON object from standard input with `path`, optional `requestId`, and canonical `contentBase64`.
 Its request framing is bounded by the effective `maxRequestBytes` (8 MiB by default), resolved from the execution profile and invocation before standard input is read.
 
-The development build returns a schema-7 result for the supplied logical path.
+The command returns a schema-7 result for the supplied logical path.
 Non-JavaScript callers own framing, request correlation and domain freshness, then write only admitted bytes.
 
 `runQuality`, `inspectSelection` and `processLogicalDocument` analyze in the current process.
@@ -104,7 +108,7 @@ On a usable output stream the CLI makes a bounded delivery attempt for the actua
 
 Force termination of checkout formatting can interrupt writes without a final report; no empty replacement receipt is fabricated.
 Cancellation and overflow terminate the owned process tree; cleanup failures remain failures.
-Each document worker uses its own instance of the verified Snapper WebAssembly module.
+Each document worker runs the installed first-party JavaScript engine.
 Formatter deadlines cover a complete group and terminate its executing worker on expiry.
 Qualification uses an observer-owned process group so all descendants remain observable.
 
@@ -124,7 +128,7 @@ Logical ordinary repairs return output bytes, while previews and refusals return
 
 Only complete checks are quality evidence; a successful repair, preview or inspection never substitutes for one.
 Provenance binds `configurationOrigin`, `configurationBytesSha256`, `defaultConfigurationSha256`, `policyResolverInputsSha256` and `effectiveConfigurationSha256`, with the resolved `resourcePolicy` and `runtime` identity.
-All four installed tool-version keys are required and independently checked against package and formatter metadata in producer tests.
+All three first-party tool-version keys are required and checked against the installed package identity.
 
 An unavailable installed version identity prevents a complete result; the CLI emits a named stderr failure and operational exit 2 rather than fabricated version keys.
 Non-blocking findings can coexist with successful exit.
@@ -142,16 +146,17 @@ Early failure reporting uses admitted caller controls before imports or profile 
 No candidate document or unread profile can change its own admission budget, and failed/partial output remains an operational failure.
 
 `readExecutionProfile({ root, profile })` reads `.markdown-quality-execution.json` at the root by default.
-The supported `execution-schema` export describes schema 3.
+The supported `execution-schema` export describes schema 4.
 Ordinary profiles are sparse: every key is optional, and an absent default file keeps the package defaults.
-Resolved execution profiles include the installed formatter's `engine` identity.
-An authored `engine` declaration pins that same identity and must agree with the installed formatter and any `trustedProducer.engine` declaration.
+Resolved execution profiles include the installed first-party `engine` identity.
+An authored `engine` declaration pins that same identity and must agree with the installed engine and any `trustedProducer.engine` declaration.
 
 An explicit missing profile, or a present malformed, linked or incompatible one, fails.
 `markdown-quality inspect-profile` resolves the selected profile without running analysis.
 Both local qualification and the reusable workflow use this reader.
 
-Generate a trusted profile from the admitted core manifest and the exact installed dependency lock.
+Generate a trusted profile from the admitted schema-3 core manifest and the exact installed consumer lock.
+The manifest carries the engine identity under `engine` and its verified source inventory under `engineSources`.
 In this example `tooling/markdown` contains the qualified core archive, its producer's release manifest and the consumer lock.
 Run the snippet in the trusted checkout.
 
@@ -163,11 +168,7 @@ const lockFile = "tooling/markdown/package-lock.json";
 const coreArchive = "tooling/markdown/archives/core.tgz";
 const release = JSON.parse(readFileSync("tooling/markdown/release-manifest.json", "utf8"));
 const core = release.archives.find(({ name }) => name === "core");
-const formatter = release.wasm.engine;
-const {
-  rustVersion, rustCommit, wasmBindgenVersion, cargoAuditableVersion,
-  cargoLockSha256, profile, cargoFeatures,
-} = formatter.build;
+const engine = release.engine;
 const lockSha256 = createHash("sha256").update(readFileSync(lockFile)).digest("hex");
 
 const trustedProducer = {
@@ -176,19 +177,10 @@ const trustedProducer = {
   coreArchiveSha256: core.sha256,
   coreArchiveIntegrity: core.integrity,
   lockSha256,
-  engine: {
-    backend: formatter.backend,
-    target: formatter.target,
-    wasmSha256: formatter.wasm.sha256,
-    glueSha256: formatter.glue.sha256,
-    sourceCommit: release.wasm.source.commit,
-    patchSha256: formatter.patchSha256,
-    build: { rustVersion, rustCommit, wasmBindgenVersion, cargoAuditableVersion,
-             cargoLockSha256, profile, cargoFeatures },
-  },
+  engine,
 };
 const execution = {
-  schemaVersion: 3,
+  schemaVersion: 4,
   engine: trustedProducer.engine,
   requiredConsecutiveSamples: 6,
   executionTimeoutMs: 30000,
@@ -227,7 +219,8 @@ The profile and each runtime declaration are hashed; installed Node/Python must 
 Python major/minor references accept the installed patch in that line.
 
 The qualification toolchain binds a committed lock and the retained core archive.
-The qualifier checks the core SHA-256, SHA-512 SRI, installed lock digest and both exact WASM asset identities.
+The qualifier checks the core SHA-256, SHA-512 SRI and installed lock digest, and binds the first-party engine digest to the shipped source inventory.
+Historical v4 profiles retain their original WebAssembly asset identities.
 
 Install only that reviewed trusted graph, with lifecycle scripts disabled, before calling qualification.
 The installed core must carry a clean full source identity generated during packing and match the paired producer workflow revision.
@@ -311,9 +304,9 @@ These are different metrics; Linux can miss short-lived peaks.
 
 Timeouts, memory/report overflow, incomplete descendants and observer failures do not produce successful receipts.
 Failure evidence records cleanup state before Windows Job abort or owned Linux group cleanup.
-Every current sample receipt (schema 3) binds the candidate and trusted checkouts, staging, producer, engine, workflow, host, Git executable hash and complete result.
+Every current sample receipt (schema 4) binds the candidate and trusted checkouts, staging, producer, engine, workflow, host, Git executable hash and complete result.
 
-The returned window (schema 3) keeps bounded sample metrics and relative receipt paths and hashes.
+The returned window (schema 4) keeps bounded sample metrics and relative receipt paths and hashes.
 The selected output directory contains the complete sample receipts.
 Each sample records `checkerElapsedMs`, `peakObservedMemoryBytes` and `observationPollCount`; the window records `pythonVersionDetails` and its `resourceLimitMode`.
 `maxObservedCheckDurationMs` is the maximum checker duration across all required samples, not a P95 or population tail assurance.
@@ -326,7 +319,8 @@ Its immutable actions acquire separate trusted/candidate checkouts without persi
 The caller grants `contents: read` and `actions: read` and configures the `markdown-quality-trusted-qualification` environment with required owner reviewers and administrator bypass disabled.
 
 The request job shows the exact trusted repository/commit/profile, candidate identity and paired producer before either platform job can start.
-The reviewer must inspect the profile's locked core archive and WASM engine: approval authorizes executing that trusted graph, while candidate content remains data only.
+The reviewer inspects the profile's locked core archive and exact first-party engine identity before authorizing that trusted producer.
+Candidate content remains data.
 
 The driver checks the live protection rules and this run's native approval history before acquisition/import; a missing or automatically created unprotected environment fails closed.
 Each caller repository owns its reviewers; the environment supplies no publication authority and needs no secrets.
@@ -391,7 +385,7 @@ No consumer caller, governance fingerprint, lock or document changes are authori
 `compareCheckReports` compares physical check reports using published result schemas 1, 4, 5 and 6.
 Each side must identify the exact [published package version and schema variant](consumer-guide.md#published-report-comparison).
 Custom schemas, unpublished packages and development reports using generations 2 and 3 cannot establish a comparison.
-The development build's schema-7 results are also outside this frozen comparison contract.
+Validate schema-7 results with the installed v5 package.
 The comparison record uses `./comparison-schema`.
 Both must describe identical selected-file input manifests, selection mode and selected paths.
 The digest covers the supplied selected `path`, `bytes` and `sha256` records.

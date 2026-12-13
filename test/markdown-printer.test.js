@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import assert from "node:assert/strict";
+import test from "node:test";
+import { parse } from "../src/analysis.js";
+import { printMarkdown } from "../src/markdown-printer.js";
+
+const fence = "\x60".repeat(3);
+const layout = (text, options) => printMarkdown(text, parse(text), options);
+
+for (const [label, source, expected] of [
+  [
+    "ATX and Setext titles, authored emphasis, and paragraph spacing",
+    "#   Title   ####\n\nNormal   lone  words\tand\n  line.\n\nSetext\n---\n\n_x_ and __strong__.\n",
+    "# Title\n\nNormal lone words and\nline.\n\n## Setext\n\n*x* and **strong**.\n",
+  ],
+  [
+    "ordered widths, continuation indentation, and lowercase tasks",
+    "9) First\n9) Next\n   Continued\n\n* [X] Done\n* [ ] Left\n",
+    "9. First\n10. Next\n    Continued\n\n- [x] Done\n- [ ] Left\n",
+  ],
+  [
+    "blank lines remain local within mixed tight and loose list items",
+    "- a\n- b\n\n  paragraph\n- c\n- d\n",
+    "- a\n- b\n\n  paragraph\n\n- c\n- d\n",
+  ],
+  [
+    "task continuation follows its label while later blocks follow the list marker",
+    "- [X] One\n  Continuation\n\n  Paragraph\n- [ ] Two\n",
+    "- [x] One\n      Continuation\n\n  Paragraph\n\n- [ ] Two\n",
+  ],
+  [
+    "tight nested lists and quotation markers",
+    ">text\n>\n> >x\n>\n> * inline\n>   - nested\n",
+    "> text\n>\n> > x\n>\n> - inline\n>   - nested\n",
+  ],
+  [
+    "adjacent authored unordered lists remain separate",
+    "- one\n+ two\n* three\n",
+    "- one\n\n* two\n\n- three\n",
+  ],
+  [
+    "protected markup, link titles, and balanced destinations",
+    "[Photo](<path with spaces.md> 'title') ![alt](foo(bar))\n\n[x](https://example.test/hello?foo&quot\\;bar)\n\nAlpha <em data-x=\"&amp;\">x</em>.\n",
+    '[Photo](<path with spaces.md> "title") ![alt](<foo(bar)>)\n\n[x](https://example.test/hello?foo\\&quot;bar)\n\nAlpha <em data-x="&amp;">x</em>.\n',
+  ],
+  [
+    "one-line definitions and multiline footnotes",
+    "[X Y]:   <https://example.test/a%20x>  'title once'\n\n[^note]: First line.\n    Second\n\n    - nested\n    - another\n",
+    '[X Y]: https://example.test/a%20x "title once"\n\n[^note]:\n    First line.\n    Second\n\n    - nested\n    - another\n',
+  ],
+  [
+    "a fence widens around a literal shorter fence",
+    "~~~~text meta here\n first  \n" + fence + "\n \n~~~~\n",
+    fence +
+      "\x60text meta here\n first  \n" +
+      fence +
+      "\n \n" +
+      fence +
+      "\x60\n",
+  ],
+  [
+    "indented code becomes a fence without trimming its payload",
+    "    code  \n\n    second  \n",
+    fence + "\ncode  \n\nsecond  \n" + fence + "\n",
+  ],
+  [
+    "raw HTML and front matter retain their authored rows",
+    "---\ntitle: A  \n---\n\n<div>\n  raw  \n</div>\n",
+    "---\ntitle: A  \n---\n\n<div>\n  raw  \n</div>\n",
+  ],
+  [
+    "GFM table alignment counts display cells and preserves escaped pipes",
+    "| a\\|b | \x60a\\|b\x60 |\n| - | - |\n| 界 | c |\n",
+    "| a\\|b | \x60a\\|b\x60 |\n| ---- | ------ |\n| 界   | c      |\n",
+  ],
+  [
+    "right and centre table alignment",
+    "|a| bb |\n|-:| :-:|\n| 🙂| é |\n",
+    "|   a | bb  |\n| --: | :-: |\n|  🙂 |  é  |\n",
+  ],
+]) {
+  test("layout canonicalizes " + label, () => {
+    assert.equal(layout(source), expected);
+    assert.equal(layout(expected), expected);
+  });
+}
+
+test("configured line endings preserve hard breaks and inline literal meaning", () => {
+  const source = "First  \r\nSecond\r\n\r\n\x60 code  \x60\r\n";
+  const expected = "First\\\r\nSecond\r\n\r\n\x60code \x60\r\n";
+  assert.equal(layout(source, { endOfLine: "preserve" }), expected);
+  assert.equal(layout(expected, { endOfLine: "crlf" }), expected);
+  assert.equal(layout(source), expected.replaceAll("\r\n", "\n"));
+});
+
+test("adjacent ordered lists with different delimiters are refused before merging", () => {
+  assert.throws(() => layout("1) first\n\n1. second\n"), {
+    code: "PRESERVATION",
+  });
+});

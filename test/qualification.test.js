@@ -12,7 +12,7 @@ import {
 } from "../src/quality.js";
 import { consumer } from "./helpers.js";
 import { packageQualificationEvidence } from "../src/qualification-evidence.js";
-import { snapperEngineIdentity } from "../src/snapper-tool.js";
+import { engineIdentity } from "../src/engine-identity.js";
 import { digest, metadata } from "../src/contracts.js";
 
 import {
@@ -49,7 +49,7 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
   writeFileSync(
     join(trustedRoot, ".markdown-quality-execution.json"),
     JSON.stringify({
-      schemaVersion: 3,
+      schemaVersion: 4,
       ...capability,
       requiredConsecutiveSamples: 2,
       executionTimeoutMs: 30000,
@@ -79,8 +79,8 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
   });
   const scratch = consumer(t);
   const request = {
-    schemaVersion: 3,
-    engine: snapperEngineIdentity,
+    schemaVersion: 4,
+    engine: engineIdentity,
     candidateRoot,
     trustedRoot,
     candidateCommitId,
@@ -145,8 +145,8 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
     );
     if (!mutation) {
       assert.equal(execution.status, 0);
-      assert.equal(report.schemaVersion, 3);
-      assert.deepEqual(report.engine, snapperEngineIdentity);
+      assert.equal(report.schemaVersion, 4);
+      assert.deepEqual(report.engine, engineIdentity);
       assert.deepEqual(report.producer, request.producer);
       assert.equal(report.samples.length, 2);
       assert.equal(
@@ -160,9 +160,9 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
         assert.equal(sample.activeDescendants, 0);
         assert.ok(sample.peakObservedMemoryBytes > 0);
         assert.deepEqual(receipt.result.selection.files, ["README.md"]);
-        assert.equal(receipt.schemaVersion, 3);
-        assert.deepEqual(receipt.engine, snapperEngineIdentity);
-        assert.deepEqual(receipt.result.engine, snapperEngineIdentity);
+        assert.equal(receipt.schemaVersion, 4);
+        assert.deepEqual(receipt.engine, engineIdentity);
+        assert.deepEqual(receipt.result.engine, engineIdentity);
         assert.deepEqual(receipt.producer, request.producer);
         assert.equal(receipt.candidate.commitId, candidateCommitId);
         assert.equal(receipt.trusted.commitId, trustedCommitId);
@@ -340,6 +340,7 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
       for (const [label, schemaVersion] of [
         ["omitted", undefined],
         ["null", null],
+        ["wasm-generation", 3],
       ]) {
         writeFileSync(
           modifiedRequest,
@@ -380,13 +381,13 @@ test("public qualifier rejects overlapping trusted/candidate/output roots before
 function cleanupObservationRequest(t, cleanupTimeoutMs) {
   const root = consumer(t);
   const capability = coreQualificationFixture(root);
-  const engine = snapperEngineIdentity;
+  const engine = engineIdentity;
   return {
-    schemaVersion: 3,
+    schemaVersion: 4,
     engine,
     producer: fixtureProducer(root, capability),
     profile: {
-      schemaVersion: 3,
+      schemaVersion: 4,
       engine,
       trustedProducer: capability.trustedProducer,
       requiredConsecutiveSamples: 1,
@@ -446,8 +447,8 @@ test("observer refuses delayed descendants and retains attributable cleanup fail
     { timeout: 30000, encoding: "utf8", windowsHide: true },
   );
   const report = JSON.parse(readFileSync(join(output, "window.json"), "utf8"));
-  assert.equal(report.schemaVersion, 3);
-  assert.deepEqual(report.engine, snapperEngineIdentity);
+  assert.equal(report.schemaVersion, 4);
+  assert.deepEqual(report.engine, engineIdentity);
   assert.notEqual(execution.status, 0);
   assert.equal(report.passed, false);
   assert.match(

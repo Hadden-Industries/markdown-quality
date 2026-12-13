@@ -6,6 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import {
   generateSourceNpmSbom,
+  verifyArchivedSourceNpmSbom,
   verifySourceNpmSbom,
   verifyRecipientNpmSbom,
 } from "../scripts/source-npm-sbom.js";
@@ -232,4 +233,37 @@ test("recipient graph readback keeps the original local archive across host path
       `file:../other/${archive.filename}`;
     await assert.rejects(verify, /Recipient .*resolution differs/u);
   }
+});
+
+test("a first-party production graph has just its root and no production edges", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "mq-first-party-sbom-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const metadata = {
+    name: "@hadden-industries/markdown-quality",
+    version: "5.0.0",
+  };
+  const manifest = Buffer.from(JSON.stringify(metadata));
+  const lock = Buffer.from(
+    JSON.stringify({
+      ...metadata,
+      lockfileVersion: 3,
+      packages: { "": metadata },
+    }),
+  );
+  writeFileSync(join(root, "package.json"), manifest);
+  writeFileSync(join(root, "package-lock.json"), lock);
+  const bom = await generateSourceNpmSbom(root);
+  assert.deepEqual(bom.components, []);
+  assert.deepEqual(bom.dependencies, [{ ref: "npm:.", dependsOn: [] }]);
+  assert.deepEqual(
+    await verifyArchivedSourceNpmSbom(bom, lock, manifest, metadata),
+    { packages: 0, edges: 0 },
+  );
+  await assert.rejects(
+    verifyArchivedSourceNpmSbom(bom, lock, manifest, {
+      ...metadata,
+      dependencies: { unexpected: "1.0.0" },
+    }),
+    /dependency declarations differ/u,
+  );
 });

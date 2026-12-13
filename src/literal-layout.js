@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { createHash } from "node:crypto";
-import * as prettier from "prettier";
-import { parse } from "./analysis.js";
 import { fail } from "./contracts.js";
+import { printMarkdown } from "./markdown-printer.js";
+import { parse } from "./analysis.js";
 
 /** Return split-array literal row indices, optionally collecting empty indented code rows. */
 export function protectedLiteralRows(
@@ -15,7 +14,7 @@ export function protectedLiteralRows(
   function visit(node, quoteDepth = 0) {
     if (node.type === "blockquote") quoteDepth++;
     if (node.type === "code") {
-      // mdast locates actual opening fences at their marker; indented code
+      // The parser locates actual opening fences at their marker; indented code
       // starts at its indentation, even if its literal text resembles a fence.
       const opening = /^(`{3,}|~{3,})/u.exec(
         text.slice(node.position.start.offset),
@@ -80,51 +79,11 @@ export function protectedLiteralRows(
   return selected;
 }
 
-// embeddedLanguageFormatting: off still allows Prettier to trim code-line
-// whitespace. Keep those lines nonempty until layout finishes, then remove the
-// absent marker before native analysis or the unchanged semantic guard runs.
+/** Print protected source with a transient tree so cached originals survive. */
 export async function formatLayout(text, options, memo) {
-  return memo
-    ? memo.layout(text, options, () =>
-        protectLiteralLayout(text, options, memo),
-      )
-    : protectLiteralLayout(text, options);
-}
-
-async function protectLiteralLayout(text, options, memo) {
-  const rows = text.split(/(\r\n|\r|\n)/u);
-  const emptyIndentedRows = new Set();
-  const codeRows = protectedLiteralRows(
-    text,
-    // Protected input is a transient printer representation. Retaining its AST
-    // evicts source trees used by policy, preservation and independent checks.
-    memo ? memo.parse(text, false) : parse(text),
-    emptyIndentedRows,
-  );
-  const selected = new Set(
-    [...codeRows].filter(
-      // An empty indented-code value needs no protection. A marker without its
-      // missing indentation would become prose and split the code block.
-      (line) =>
-        !emptyIndentedRows.has(line) &&
-        (rows[line] === "" || /\s$/u.test(rows[line])),
-    ),
-  );
-  if (!selected.size) return prettier.format(text, options);
-  let marker;
-  for (let code = 0xe000; code < 0xe100; code++) {
-    const candidate = String.fromCharCode(code);
-    if (!text.includes(candidate)) {
-      marker = candidate;
-      break;
-    }
-  }
-  marker ??= `MQ_LITERAL_${createHash("sha256").update(text).digest("hex")}`;
-  if (text.includes(marker))
-    fail("PRESERVATION", "Cannot protect literal layout without a collision.");
-  for (const line of selected) rows[line] += marker;
-  const formatted = await prettier.format(rows.join(""), options);
-  if (formatted.split(marker).length - 1 !== selected.size)
-    fail("PRESERVATION", "Formatting changed literal layout protection.");
-  return formatted.replaceAll(marker, "");
+  if (options?.parser !== undefined && options.parser !== "markdown")
+    fail("PRESERVATION", "Only the Markdown layout policy is supported.");
+  const compute = () =>
+    printMarkdown(text, memo ? memo.parse(text, false) : parse(text), options);
+  return memo ? memo.layout(text, options, compute) : compute();
 }

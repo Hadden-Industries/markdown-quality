@@ -4,10 +4,7 @@
 // operation records either a completed outcome or an actual failure.
 import { metadata } from "./contracts.js";
 import { installedToolVersions } from "./tool-versions.js";
-import {
-  provisionalSnapperVersion,
-  snapperEngineIdentity,
-} from "./snapper-tool.js";
+import { engineIdentity } from "./engine-identity.js";
 import { presetIdentity } from "./preset.js";
 
 export const resultSchemaVersion = 7;
@@ -20,7 +17,7 @@ export const operations = Object.freeze([
 
 // Parse per report so the engine is a fresh copy in this module's realm, even
 // when a test host supplies a structuredClone from another realm.
-const snapperEngineIdentityJson = JSON.stringify(snapperEngineIdentity);
+const engineIdentityJson = JSON.stringify(engineIdentity);
 
 /** Runtime normalization identity; NFC verdicts and repairs depend on it. */
 export function runtimeIdentity() {
@@ -40,8 +37,8 @@ export function createInitialQualityResult(
     schemaVersion: resultSchemaVersion,
     package: { name: metadata.name, version: metadata.version },
     preset: presetIdentity,
-    tools: installedToolVersions(provisionalSnapperVersion),
-    engine: JSON.parse(snapperEngineIdentityJson),
+    tools: installedToolVersions(),
+    engine: JSON.parse(engineIdentityJson),
     runtime: runtimeIdentity(),
     operation: operations.includes(mode) ? mode : "unknown",
     dryRun: dryRun === true,

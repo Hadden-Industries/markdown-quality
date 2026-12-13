@@ -2,6 +2,7 @@
 import { fixtureCommandTimeoutMs } from "./helpers.js";
 import test from "node:test";
 import { executionProfileSchemaVersion } from "../src/execution-profile.js";
+import { engineIdentity } from "../src/engine-identity.js";
 import assert from "node:assert/strict";
 import {
   writeFileSync,
@@ -16,6 +17,30 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import * as api from "../src/quality.js";
 import { consumer, moduleMockExportOption } from "./helpers.js";
+
+test("schema 4 execution profiles bind the installed first-party engine", () => {
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  const profile = { schemaVersion: 4, engine: { ...engineIdentity } };
+  const resolved = api.readExecutionProfile({ root, profile });
+  assert.equal(resolved.schemaVersion, 4);
+  assert.deepEqual(resolved.engine, engineIdentity);
+  assert.throws(
+    () =>
+      api.readExecutionProfile({
+        root,
+        profile: { ...profile, schemaVersion: 3 },
+      }),
+    { code: "UNSUPPORTED_PROFILE_VERSION" },
+  );
+  const stale = {
+    ...profile,
+    engine: { ...engineIdentity, sourceSha256: "0".repeat(64) },
+  };
+  assert.throws(() => api.readExecutionProfile({ root, profile: stale }), {
+    code: "INVALID_PROFILE",
+    message: "The execution engine differs from the installed formatter.",
+  });
+});
 
 test("bounded public execution preserves logical identity and rejects report overflow", async (t) => {
   assert.equal(typeof api.executeQualityRequest, "function");
@@ -176,7 +201,7 @@ test("bounded execution rejects checkout writes before launching a killable work
   assert.equal(readFileSync(join(root, "README.md"), "utf8"), original);
 });
 
-test("bounded multi-document checks create no Snapper staging files", async (t) => {
+test("bounded multi-document checks create no native staging files", async (t) => {
   const root = consumer(t, { "a.md": "# Alpha\n", "b.md": "# Beta\n" });
   const scratch = consumer(t);
   const environment = Object.fromEntries(
@@ -405,6 +430,7 @@ test("execution profile resolves only bounded trusted runtime declarations and a
     { checkerMs: 30000 },
     { schemaVersion: 1 },
     { schemaVersion: 2 },
+    { schemaVersion: 3 },
     { executionTimeoutMs: 0 },
     { executionTimeoutMs: 120000 },
     { analyzerLimits: { maxDocumentDiagnostics: 0 } },

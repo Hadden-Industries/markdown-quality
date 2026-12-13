@@ -24,12 +24,11 @@ import {
 } from "../scripts/qualify-minimal-consumer.js";
 import {
   katexNoticePath,
-  verifyKaTeXNotice,
   verifyRecipientAudit,
 } from "../scripts/qualify-release-security.js";
 import { verifyKaTeXReachability } from "./fixtures/katex-consumer-probe.mjs";
-import { nativeReleasePackages } from "../scripts/release-identity.js";
-import { snapperEngineIdentity } from "../src/snapper-tool.js";
+import { engineIdentity, engineSources } from "../src/engine-identity.js";
+import { verifyFirstPartyArchiveInventory } from "../scripts/bundled-dependencies.js";
 import {
   acceptanceLayouts,
   frozenCoreAvailable,
@@ -55,6 +54,9 @@ test("consumer results follow the installed artifact contract for either acquisi
     published.properties.schemaVersion.const = 7;
     assert.throws(() => expectedResultVersion(version, published));
   }
+  assert.throws(() =>
+    expectedResultVersion(metadata.version, read("published/4.0.1")),
+  );
   assert.equal(expectedResultVersion("3.0.1"), 5);
 });
 
@@ -117,6 +119,9 @@ test(
     const frozen = readAcceptanceCore();
     const { release, core, receipt, env } = frozen;
     assert.equal(release.version, metadata.version);
+    verifyFirstPartyArchiveInventory(release, core.files);
+    assert.deepEqual(release.engine, engineIdentity);
+    assert.deepEqual(release.engineSources, engineSources);
     const temp = mkdtempSync(join(tmpdir(), "markdown-quality-install-"));
     t.after(() => rmSync(temp, { recursive: true, force: true }));
     for (const layout of acceptanceLayouts)
@@ -162,26 +167,18 @@ test(
         assert.equal(installed.version, release.version);
         assert.equal(installed.overrides, undefined);
         assert.equal(installed.bundleDependencies, undefined);
-        assert.equal(installed.optionalDependencies, undefined);
-        assert.equal(installed.dependencies["dependency-cruiser"], undefined);
-        for (const name of [
-          "picomatch",
-          "github-slugger",
-          "ajv",
-          "eslint",
-          "@eslint/markdown",
+        assert.equal(installed.bundledDependencies, undefined);
+        for (const section of [
+          "dependencies",
+          "devDependencies",
+          "optionalDependencies",
+          "peerDependencies",
         ])
-          assert.ok(!Object.hasOwn(installed.dependencies, name));
-        for (const member of Object.keys(JSON.parse(lockBytes).packages))
-          assert.doesNotMatch(
-            member,
-            /(?:^|\/)node_modules\/(?:eslint|@eslint\/markdown|katex)$/u,
-          );
-        assert.ok(
-          !Object.values(JSON.parse(lockBytes).packages).some(
-            (entry) => entry.name === "@ryotsu/picomatch",
-          ),
-        );
+          assert.deepEqual(Object.keys(installed[section] ?? {}), []);
+        assert.deepEqual(Object.keys(JSON.parse(lockBytes).packages).sort(), [
+          "",
+          "node_modules/" + core.package,
+        ]);
         assert.deepEqual(Object.keys(installed.bin).sort(), [
           "markdown-quality",
           "markdown-quality-qualify-git",
@@ -190,33 +187,20 @@ test(
           readInstalled("assets/source-identity.json"),
           release.source,
         );
-        assert.deepEqual(
-          readInstalled("assets/tool-manifest.json"),
-          release.wasm,
-        );
-        assert.equal(
-          release.wasm.engine.wasm.sha256,
-          snapperEngineIdentity.wasmSha256,
-        );
-        assert.equal(
-          release.wasm.engine.glue.sha256,
-          snapperEngineIdentity.glueSha256,
-        );
+        assert.deepEqual(Object.keys(graph.dependencies), [core.package]);
         assert.equal(graph.dependencies[core.package].version, release.version);
-        for (const name of Object.values(nativeReleasePackages))
-          assert.equal(graph.dependencies[name], undefined);
+        assert.deepEqual(
+          Object.keys(graph.dependencies[core.package].dependencies ?? {}),
+          [],
+        );
         for (const file of [
           "README.md",
           "NOTICE",
           "LICENSE",
-          "assets/wasm/snapper.js",
-          "assets/wasm/snapper_bg.wasm",
+          "src/engine-identity.js",
         ])
           assert.ok(installedFiles.includes(file), file);
         assert.ok(!installedFiles.some((path) => path.startsWith("docs/")));
-        const readme = readFileSync(join(installedCore, "README.md"));
-        const notice = verifyKaTeXNotice(release, core, readme);
-        assert.ok(visibleNoticeLink(readme.toString("utf8"), notice));
         assert.ok(
           installedFiles.every(
             (path) =>
@@ -270,7 +254,7 @@ test(
         assert.equal(formatted.status, 0, formatted.stderr);
         assert.equal(formatted.stdout, expression);
         const runtime = phase(`${layout} runtime corpus`, () =>
-          qualifyRuntime(cli, root, env, snapperEngineIdentity),
+          qualifyRuntime(cli, root, env, release.engine),
         );
         const minimal = phase(`${layout} dependency-only npm exec`, () =>
           qualifyMinimalConsumer({
@@ -278,6 +262,7 @@ test(
             root,
             packageName: core.package,
             environment: env,
+            expectedEngine: release.engine,
           }),
         );
         assert.equal(minimal.layout, layout);
@@ -290,7 +275,7 @@ test(
           layout,
           node: process.version,
           fixture: receipt,
-          engine: snapperEngineIdentity,
+          engine: release.engine,
           runtime,
           commands: minimal.cases,
           installedFiles: core.files,
