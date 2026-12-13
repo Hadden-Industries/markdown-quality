@@ -31,6 +31,37 @@ function reference(text, syntax = { frontmatter: "yaml" }) {
 // spread and task padding. Keep the executable reference in development only.
 const examples = [
   [
+    "blank list endings and ineligible table headers",
+    [
+      "> -\n>\n>     foo\noutside\n>     Cafe\u0301\n",
+      "> note\n>     a|b\n> ---|---\n    [visible](missing.md)\n",
+      "> a|b\nlazy\n> ---|---\n    [visible](missing.md)\n",
+      "> [r]: url\n> --\n    [visible](missing.md)\n",
+      '> [x]: missing.md "first\n--\nlast"\n\nSee [x].\n',
+    ],
+  ],
+  [
+    "physical tab stops across container boundaries",
+    [
+      "- p <!-- x\n\t \tfoo--> tail\n",
+      "> p <!-- x\n> \tfoo--> tail\n",
+      "> p \x60x\n>\t \tfoo\x60 tail\n",
+      '- p <span id="one\n\t \tfoo"> tail\n\n[link](#one%0A%09foo)\n',
+    ],
+  ],
+  [
+    "competing list starts and continued definition blocks",
+    [
+      "> text\n>     more\n2. ~~~md\n   Cafe\u0301\n   ~~~\n",
+      "> left\n+\n",
+      "> first\n2) second\n",
+      "> hi\n<custom>\n",
+      "> [r]: url\n> ===\noutside\n",
+      "> [r]: url\n> <i>\noutside\n",
+      "> [x\n =\nfoo]: path\n",
+    ],
+  ],
+  [
     "lazy continuation tracks the innermost open block",
     [
       "> - ~~~md\n>   hidden\n[visible](missing.md)\n",
@@ -145,10 +176,10 @@ test("front matter is opaque only for the selected marker at the beginning", () 
 });
 test("deep quote prefixes use an explicit container stack", () => {
   const depth = 2000;
-  let node = parse(">".repeat(depth) + " x\n");
+  let node = parse((">".repeat(depth) + " x\n").repeat(32) + "lazy\n");
   for (let i = 0; i < depth; i++) {
     node = node.children[0];
     assert.equal(node.type, "blockquote");
   }
-  assert.equal(node.children[0].children[0].value, "x");
+  assert.equal(node.children[0].children[0].value, "x\n".repeat(32) + "lazy");
 });

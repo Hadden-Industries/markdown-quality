@@ -56,6 +56,20 @@ test("active labels retain inline syntax and unresolved labels recover bare auto
   }
 });
 
+test("recovered autolinks distinguish authored label boundaries from URL characters", () => {
+  for (const value of [
+    "https\\://example.com/list?ids[0]=1",
+    "[See https\\://example.com/list?ids[0]=1] yes",
+    "[https\\://e.test/a\\]b]",
+    "[https\\://example.com/list?ids[0]=1](target)",
+    "[See http://intranet.] then",
+    "[See http://intranet]",
+    "path/_support@example.test",
+  ]) {
+    assert.deepEqual(inlines(value), oracle(value).children[0].children, value);
+  }
+});
+
 test("empty titles and invalid footnote IDs keep the pinned AST shape", () => {
   for (const value of [
     "[link](url \"\") and ![alt](img '')",

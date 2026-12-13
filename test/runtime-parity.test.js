@@ -137,3 +137,41 @@ test("hidden authored files participate in ordered diagnostics and block the who
   for (const [path, original] of Object.entries(files))
     assert.equal(readFileSync(join(root, path), "utf8"), original);
 });
+
+test("decoded link spellings cannot crash rendering or authorize edits without ranges", async (t) => {
+  const root = consumer(t);
+  const request = { root, path: "notes.md" };
+  for (const text of [
+    "See \\[https://example.org\\]\n",
+    "Escaped http\\://localhost:3000\n",
+    "Contact [person@example.org]\n",
+    "# Contact [person@example.org]\n",
+  ]) {
+    const report = await processLogicalDocument({
+      ...request,
+      content: Buffer.from(text),
+      mode: "check",
+    });
+    assert.deepEqual(report.errors, [], text);
+  }
+  const content = Buffer.from("# Title\n\nCafe\u0301 [person@example.org]\n");
+  const checked = await processLogicalDocument({
+    ...request,
+    content,
+    mode: "check",
+  });
+  assert.ok(
+    checked.diagnostics.some(
+      (d) => d.rule === "quality/non-nfc-prose" && d.line === 3,
+    ),
+  );
+  const normalized = await processLogicalDocument({
+    ...request,
+    content,
+    mode: "normalize",
+  });
+  assert.ok(
+    normalized.refusals.some((item) => item.code === "UNMAPPABLE_PROSE"),
+  );
+  assert.deepEqual(normalized.writtenPaths, []);
+});

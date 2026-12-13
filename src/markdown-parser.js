@@ -103,7 +103,10 @@ function inlines(node, lines, ctx, table = false) {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const start = i ? line.start : line.head;
-    let part = line.raw.slice(start - line.start);
+    // A tab crossing a container boundary contributes its remaining
+    // columns to a literal even though it occupies just one source unit.
+    let part =
+      (i ? " ".repeat(line.virtual) : "") + line.raw.slice(start - line.start);
     if (i + 1 === lines.length) part = part.replace(/[ \t]+$/u, "");
     else part += line.eol;
     offsets.push(start);
@@ -113,13 +116,17 @@ function inlines(node, lines, ctx, table = false) {
   }
   function authored(at, end) {
     const index = segment(starts, end ? at - 1 : at);
-    return offsets[index] + at - starts[index];
+    return (
+      offsets[index] +
+      Math.max(0, at - starts[index] - (index ? lines[index].virtual : 0))
+    );
   }
   const position = (from, to) =>
     ctx.position(authored(from, false), authored(to, true));
   ctx.pending.push(() => {
     node.children = parseInlines(slices.join(""), {
       position,
+      columnAt: (at) => lines[segment(starts, at)].column,
       definitions: ctx.definitions,
       footnotes: ctx.footnotes,
       table,
@@ -197,6 +204,8 @@ function startsBlock(line, interrupt = true) {
 // Track the current leaf while collecting containers. A missing list
 // indent or quote prefix can continue a paragraph, never an unfinished
 // literal, table or heading. Consume each prefix once on demand.
+// A line already marked lazy was admitted for the innermost open
+// paragraph by an ancestor. Its descendants must not rescan their prefixes.
 function continuation() {
   let index = 0,
     mode,
@@ -206,7 +215,11 @@ function continuation() {
   return (body) => {
     for (; index < body.length; index++) {
       let line = body[index];
-      if (line.lazy) continue;
+      if (line.lazy) {
+        previous = undefined;
+        if (line.indent < 4 && htmlBlock(line.content, false)) mode = undefined;
+        continue;
+      }
       let depth = 0;
       for (const prefix of prefixes) {
         if (prefix === ">") {
@@ -214,14 +227,24 @@ function continuation() {
           const rest = after(line, 1);
           line = strip(rest, Math.min(1, rest.indent));
         } else {
-          if (line.indent < prefix && line.content) break;
-          line = strip(line, prefix);
+          if (prefix.empty && !line.content) break;
+          if (line.indent < prefix.width && line.content) break;
+          prefix.empty = false;
+          line = strip(line, prefix.width);
         }
         depth++;
       }
       if (depth < prefixes.length) {
-        if (mode === "paragraph" && !startsBlock(line) && !listMarker(line))
+        if (
+          (mode === "paragraph" || mode === "definition") &&
+          !startsBlock(line) &&
+          !listMarker(line) &&
+          !htmlBlock(line.content, false)
+        ) {
+          mode = "paragraph";
+          previous = undefined;
           continue;
+        }
         prefixes.length = depth;
         mode = literal = previous = undefined;
       }
@@ -230,13 +253,19 @@ function continuation() {
         continue;
       }
       if (mode === "table" && !startsBlock(line, false)) continue;
-      if (mode === "paragraph") {
-        if (line.indent < 4 && underline.test(line.content)) {
+      if (mode === "paragraph" || mode === "definition") {
+        if (
+          mode === "paragraph" &&
+          line.indent < 4 &&
+          underline.test(line.content)
+        ) {
           mode = previous = undefined;
           continue;
         }
         if (!startsBlock(line)) {
           if (previous && tableHeader([previous, line], 0)) mode = "table";
+          else if (mode === "definition" && !singleLineDefinition(line))
+            mode = "paragraph";
           previous = line;
           continue;
         }
@@ -251,13 +280,13 @@ function continuation() {
         }
         const marker = listMarker(line);
         if (marker) {
-          prefixes.push(marker.width);
+          prefixes.push({ width: marker.width, empty: !marker.rest.content });
           line = marker.rest;
           continue;
         }
         const note = footnote.exec(line.content);
         if (note) {
-          prefixes.push(4);
+          prefixes.push({ width: 4, empty: false });
           const rest = after(line, note[0].length);
           line = strip(rest, rest.indent);
           continue;
@@ -266,12 +295,22 @@ function continuation() {
       }
       literal = literalState(undefined, line);
       if (literal === undefined && !startsBlock(line, false)) {
-        mode = "paragraph";
+        mode = singleLineDefinition(line) ? "definition" : "paragraph";
         previous = line;
       }
     }
-    return mode === "paragraph";
+    return mode === "paragraph" || mode === "definition";
   };
+}
+
+function singleLineDefinition(line) {
+  return (
+    line.content[0] === "[" &&
+    !!definition([line], 0, {
+      definitions: new Set(),
+      position: () => undefined,
+    })
+  );
 }
 
 function closesFence(row, marker) {
@@ -322,7 +361,11 @@ function quote(lines, index, ctx) {
       inner.quoted = true;
       literal = literalState(literal, inner);
       body.push(inner);
-    } else if (!startsBlock(line) && canContinue(body)) {
+    } else if (
+      !startsBlock(line) &&
+      !listMarker(line) &&
+      (line.lazy || canContinue(body))
+    ) {
       body.push({ ...line, lazy: true });
     } else break;
     next++;
@@ -368,7 +411,7 @@ function itemBody(lines, index, width, first, ctx, footnoteBody = false) {
       !blank &&
       !startsBlock(line) &&
       !listMarker(line) &&
-      canContinue(body)
+      (line.lazy || canContinue(body))
     ) {
       body.push({ ...line, lazy: true });
     } else break;
@@ -545,6 +588,8 @@ function tableHeader(lines, index) {
     row = lines[index + 1];
   if (
     !row ||
+    head.indent >= 4 ||
+    head.lazy ||
     row.indent >= 4 ||
     row.lazy ||
     listMarker(row) ||
@@ -607,7 +652,7 @@ function definition(lines, index, ctx) {
   const continues = (line) =>
     line &&
     !startsBlock(line) &&
-    !(line.indent < 4 && underline.test(line.content));
+    !(!line.lazy && line.indent < 4 && underline.test(line.content));
   const first = lines[index];
   let label = "",
     i = index,
@@ -731,6 +776,7 @@ function paragraph(lines, index, parent, ctx) {
     }
     if (
       startsBlock(line) ||
+      (line.lazy && line.indent < 4 && htmlBlock(line.content, false)) ||
       (line.indent < 4 && !line.lazy && tableHeader(lines, next))
     )
       break;
@@ -806,7 +852,12 @@ function block(lines, index, parent, ctx) {
   if (s[0] === ">") return quote(lines, index, ctx);
   const fence = fenceStart(s);
   if (fence) return codeBlock(lines, index, fence, ctx);
-  const close = htmlBlock(s, false);
+  const continuedDefinition =
+    !line.lazy &&
+    index > 0 &&
+    lines[index - 1].content &&
+    parent.children.at(-1)?.type === "definition";
+  const close = htmlBlock(s, continuedDefinition);
   if (close) return html(lines, index, close, ctx);
   const position = ctx.position(line.head, line.end);
   const heading = atx.exec(s);

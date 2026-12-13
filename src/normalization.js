@@ -270,6 +270,14 @@ export function prepareNormalization(text, syntax) {
       (unit.kind === "alt" || unit.parts.every((part) => isNfc(part.value)))
     )
       continue;
+    if (unit.blockStart) {
+      refuse(
+        unit.blockStart,
+        "UNMAPPABLE_PROSE",
+        "Recovered prose has no exact authored range.",
+      );
+      continue;
+    }
     if (unit.kind === "alt") {
       const label = labelSource(text, unit.node);
       const at = unit.node.position.start;
@@ -283,7 +291,10 @@ export function prepareNormalization(text, syntax) {
       }
       const sub = parse(text.slice(label.from, label.to), syntax);
       const units = collectProse(sub);
-      if (units.map(proseValue).join("") !== unit.node.alt) {
+      if (
+        units.some((inner) => inner.blockStart) ||
+        units.map(proseValue).join("") !== unit.node.alt
+      ) {
         refuse(
           at,
           "UNMAPPABLE_PROSE",

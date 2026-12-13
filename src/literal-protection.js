@@ -11,6 +11,10 @@ export function protectOpaqueLiterals(text, memo, endOfLine) {
   if (text.includes(seed))
     fail("PRESERVATION", "Literal protection collision.");
   function visit(node, inline = false) {
+    // Recovered GFM links have no independent authored span. They cannot
+    // contain source literals and their surrounding block owns the bytes.
+    if (!node.position && (node.type === "text" || node.type === "link"))
+      return;
     const inlineContext =
       inline || ["paragraph", "heading", "tableCell"].includes(node.type);
     const start = node.position.start.offset,

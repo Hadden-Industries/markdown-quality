@@ -22,6 +22,7 @@ function canonicalize(text, memo, emphasisOnly) {
     if (text.slice(start, end) !== value) edits.push({ start, end, value });
   };
   function visit(node, inHeading = false) {
+    if (!node.position) return;
     const start = node.position?.start.offset,
       end = node.position?.end.offset;
     if (node.type === "emphasis" && text[start] === "_") {
@@ -33,9 +34,9 @@ function canonicalize(text, memo, emphasisOnly) {
       return;
     }
     if (node.type === "heading") {
-      const first = node.children[0]?.position.start.offset;
-      const last = node.children.at(-1)?.position.end.offset;
-      if (first !== undefined) {
+      const first = node.children[0]?.position?.start.offset;
+      const last = node.children.at(-1)?.position?.end.offset;
+      if (first !== undefined && last !== undefined) {
         replace(start, first, "#".repeat(node.depth) + " ");
         replace(last, end, "");
       }
