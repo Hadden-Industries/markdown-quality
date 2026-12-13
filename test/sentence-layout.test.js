@@ -1548,6 +1548,57 @@ test("hyphenated speech can nest inside an enclosing quotation", () => {
   }
 });
 
+test("the first visible letter after a hyphen can belong to adjacent markup", () => {
+  for (const word of [
+    "*shirt*",
+    "**shirt**",
+    "***shirt***",
+    "~~shirt~~",
+    "[shirt](https://example.com)",
+    "[*shirt*](https://example.com)",
+    "[shirt][clothing]",
+  ]) {
+    const input =
+      "![Speaker](pic.png)'T-" +
+      word +
+      " or jacket?' Next.\n\n[clothing]: https://example.com\n";
+    const output = input.replace(" Next.", "\nNext.");
+    assert.equal(formatSentences(output, parse(output)), output, input);
+    assert.deepEqual(kinds(output), [], input);
+    assert.equal(formatSentences(input, parse(input)), output, input);
+    assert.deepEqual(kinds(input), [[1, "fused"]], input);
+  }
+});
+
+test("a rendered apostrophe in a character reference is not a source quotation delimiter", () => {
+  for (const ref of ["&#39;", "&#x27;", "&apos;"]) {
+    const input =
+      "![Legend](pic.png)'D" + ref + " means diameter. Next step.\n";
+    const output = input.replace(" Next", "\nNext");
+    assert.equal(formatSentences(input, parse(input)), output, input);
+    assert.equal(formatSentences(output, parse(output)), output, input);
+    assert.deepEqual(kinds(input), [[1, "fused"]], input);
+  }
+});
+
+test("speech after an image can nest directly inside single quotes", () => {
+  for (const speech of [
+    "'T-shirt or jacket? Try both.'",
+    "'Re-enter now. Try twice.'",
+    "'Hello! Welcome.'",
+  ]) {
+    const input =
+      "She said 'The caption reads ![Speaker](pic.png)" +
+      speech +
+      "' Then she left.\n";
+    const output = input.replace(" Then", "\nThen");
+    assert.equal(formatSentences(output, parse(output)), output, input);
+    assert.deepEqual(kinds(output), [], input);
+    assert.equal(formatSentences(input, parse(input)), output, input);
+    assert.deepEqual(kinds(input), [[1, "fused"]], input);
+  }
+});
+
 test("only complete prose atoms expose terminal punctuation", () => {
   const cases = [
     ['He said "one. Two." End.', 'He said "one. Two."\nEnd.'],
