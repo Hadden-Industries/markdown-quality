@@ -73,7 +73,8 @@ export async function prepareFormattedDocument(
       memo,
     );
   }
-  async function sentencePolicy(protectedLiterals) {
+  async function sentencePolicy(layoutView) {
+    const protectedLiterals = layoutView.sentenceView?.() ?? layoutView;
     const output = protectedLiterals.restore(
       await engine.format(
         protectedLiterals.text,
