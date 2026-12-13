@@ -821,6 +821,86 @@ test("the public formatter sees the original comment and words after its protect
   }
 });
 
+test("sentence edits do not turn continued prose into a list or a table", async () => {
+  for (const body of [
+    "Ready! 1. [^†] follow the link.\n\n[^†]: Note.\n",
+    "A | Done. 🎉 <!-- note --> B | C.\n--- | ---\n",
+    "> A | Done. 🎉 <!-- note --> B | C.\n> --- | ---\n",
+  ]) {
+    assert.equal(formatSentences(body, parse(body)), body);
+    assert.equal(
+      formatSentences(body, parse(body), { detectionOnly: true }),
+      body,
+    );
+    assert.equal(
+      formatSentences(body, parse(body), {
+        detectionOnly: true,
+        maximumBytes: 1,
+        parseCandidate() {
+          assert.fail("Partial candidate reached the parser");
+        },
+      }),
+      null,
+    );
+    for (const mode of ["check", "format"]) {
+      const report = await processLogicalDocument({
+        root: fileURLToPath(new URL("../", import.meta.url)),
+        path: "docs/sentence-example.md",
+        content: Buffer.from(body),
+        mode,
+      });
+      assert.deepEqual(report.errors, [], body);
+      assert.deepEqual(report.writtenPaths, []);
+      if (mode === "format")
+        assert.equal(
+          Buffer.from(report.document.contentBase64, "base64").toString(),
+          body,
+        );
+    }
+  }
+});
+
+test("prose lookahead observes opaque lines, escape spelling and empty-link destinations", () => {
+  const suffix = "\n\n[^†]: Note.\n\n[guide.md]: https://example.com\n";
+  for (const [body, expected = body, fused = expected !== body] of [
+    ["Ready! [^†] <!--\n--> Next.", "Ready!\n[^†] <!--\n--> Next.", false],
+    ["Ready! [^†] [](../README.md)"],
+    ["Ready! [](./)"],
+    ["Ready!🔗 [](./)"],
+    ["Ready! [](./) then go.", "Ready!\n[](./) then go."],
+    ["“Finished.” 🔗 alex@example.org replied."],
+    [
+      "“Ready?” 🔗 alex@example.org replied.",
+      "“Ready?”\n🔗 alex@example.org replied.",
+    ],
+    ["Ready! [^†] \\&NewLine;", "Ready!\n[^†] \\&NewLine;"],
+    [
+      "Done. [^†] [guide.md] explains this.",
+      "Done.\n[^†] [guide.md] explains this.",
+    ],
+    [
+      "Ready! [^†] .env contains settings.",
+      "Ready!\n[^†] .env contains settings.",
+    ],
+    ["Ready! [^†] ./docs has files.", "Ready!\n[^†] ./docs has files."],
+  ]) {
+    const text = "One. Two.\n\n" + body + suffix;
+    const result = "One.\nTwo.\n\n" + expected + suffix;
+    assert.equal(formatSentences(text, parse(text)), result, body);
+    assert.equal(formatSentences(result, parse(result)), result, body);
+    assert.deepEqual(
+      kinds(text),
+      fused
+        ? [
+            [1, "fused"],
+            [3, "fused"],
+          ]
+        : [[1, "fused"]],
+      body,
+    );
+  }
+});
+
 test("only complete prose atoms expose terminal punctuation", () => {
   const cases = [
     ['He said "one. Two." End.', 'He said "one. Two."\nEnd.'],

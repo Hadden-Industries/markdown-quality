@@ -24,6 +24,8 @@ export function createSentenceRuntime(claim, config = {}) {
       const output = formatSentences(text, tree, {
         ...options,
         inlineHtml,
+        parseCandidate: (source) =>
+          memo?.parse(source) ?? parse(source, config.syntax),
         maximumBytes: budgets.maxSentenceFormatterOutputBytes,
       });
       limit(output, budgets.maxSentenceFormatterOutputBytes);
@@ -60,8 +62,12 @@ export function createSentenceRuntime(claim, config = {}) {
         );
       }
       const wouldReformat =
-        formatSentences(text, tree, { ...options, detectionOnly: true }) !==
-        text;
+        formatSentences(text, tree, {
+          ...options,
+          detectionOnly: true,
+          maximumBytes: budgets.maxSentenceFormatterOutputBytes,
+          parseCandidate: (source) => parse(source, config.syntax),
+        }) !== text;
       const report = { wouldReformat, diagnostics };
       const bytes = limit(JSON.stringify(report), remainingBytes);
       return { report, bytes };
