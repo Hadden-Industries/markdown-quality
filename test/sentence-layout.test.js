@@ -630,6 +630,90 @@ test("an emphatic stop can break before inline HTML without turning protected ma
   }
 });
 
+test("a break cannot complete a definition or replace nonbreaking whitespace", async () => {
+  for (const body of [
+    "[Status]: Ready! <kbd>Enter</kbd>",
+    "[Status]: Ready! Next step.",
+    "Ready!\u00a0<kbd>Enter</kbd>",
+    "Ready! \u00a0Next.",
+    "Ready!\u202fNext.",
+  ]) {
+    const text = body + "\n";
+    assert.equal(formatSentences(text, parse(text)), text);
+    for (const mode of ["check", "format"]) {
+      const report = await processLogicalDocument({
+        root: fileURLToPath(new URL("../", import.meta.url)),
+        path: "docs/sentence-example.md",
+        content: Buffer.from(text),
+        mode,
+      });
+      assert.deepEqual(report.errors, [], body);
+      if (mode === "format")
+        assert.equal(
+          Buffer.from(report.document.contentBase64, "base64").toString(),
+          text,
+        );
+    }
+  }
+});
+
+test("wrapping and quoted starters respect the actual words and the original markup", () => {
+  const suffix = "\n\n[^†]: Note.\n";
+  for (const [body, expected = body] of [
+    ["He wrote “[**Yes.**]”\nthen left."],
+    [
+      "Done. 🎉 <!-- --> <kbd>Next</kbd> step.",
+      "Done.\n🎉 <!-- --> <kbd>Next</kbd> step.",
+    ],
+    [
+      "Done. 🎉 <!-- --> <https://example.com>",
+      "Done.\n🎉 <!-- --> <https://example.com>",
+    ],
+    ['Done. 🎉 <!-- --> <span title="no visible words"></span>'],
+    ["Ready.🔗[](./1.md)"],
+    ["Ready. [](../1.2/notes.md)"],
+    ["Ready! [](./1.md)"],
+    ["Ready! [](../README.md)"],
+    ["Ready. [](./1/notes.md)", "Ready.\n[](./1/notes.md)"],
+    ["She said “Hi.” [^†]"],
+    ["She said “Hi.” [^†] Next.", "She said “Hi.”\n[^†] Next."],
+    ["「完了。」 [](../README.md)"],
+    ["“Finished.” alex@example.org replied."],
+    ["“Finished.” www.example.org is down."],
+    ["“Ready?” alex@example.org replied."],
+    [
+      "“Finished.” <alex@example.org> replied.",
+      "“Finished.”\n<alex@example.org> replied.",
+    ],
+    ["“Finished.” [next](url)", "“Finished.”\n[next](url)"],
+  ]) {
+    const text = "One. Two.\n\n" + body + suffix;
+    const result = "One.\nTwo.\n\n" + expected + suffix;
+    assert.equal(formatSentences(text, parse(text)), result, body);
+    assert.equal(formatSentences(result, parse(result)), result, body);
+    assert.deepEqual(
+      kinds(text),
+      expected === body
+        ? [[1, "fused"]]
+        : [
+            [1, "fused"],
+            [3, "fused"],
+          ],
+      body,
+    );
+  }
+});
+
+test("footnote continuation indentation does not copy quote characters out of a label", () => {
+  for (const prefix of ["", "> "]) {
+    const text = prefix + "[^>]: She asked “What?” <i>straight</i>\n";
+    const expected =
+      prefix + "[^>]: She asked “What?”\n" + prefix + "    <i>straight</i>\n";
+    assert.equal(formatSentences(text, parse(text)), expected);
+    assert.equal(formatSentences(expected, parse(expected)), expected);
+  }
+});
+
 test("only complete prose atoms expose terminal punctuation", () => {
   const cases = [
     ['He said "one. Two." End.', 'He said "one. Two."\nEnd.'],

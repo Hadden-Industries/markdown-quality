@@ -4,6 +4,8 @@ import { displayLiteral } from "./literal-protection.js";
 import { diagnosticPosition } from "./markdown-inlines.js";
 import {
   canContinueWithHtml,
+  completesDefinition,
+  footnoteContinuation,
   opensFootnoteDefinition,
 } from "./markdown-parser.js";
 
@@ -272,6 +274,10 @@ function inlineBoundary(text, node, { start, end }) {
     footnote: node.type === "footnoteReference",
     starter: openingAtomTypes.has(node.type),
     emptyLink: node.type === "link" && node.children.length === 0,
+    bareLabel:
+      node.type === "link" &&
+      !["<", "["].includes(text[offset]) &&
+      (node.url.startsWith("mailto:") || text.startsWith("www.", offset)),
     shortcut: node.referenceType === "shortcut" ? node.type : undefined,
     hold:
       (node.type === "delete" &&
@@ -282,7 +288,46 @@ function inlineBoundary(text, node, { start, end }) {
   };
 }
 
+// Build a per-line index only if a label or comment needs later prose.
+// Tag names and attributes never contribute letters to this index.
+function lastVisibleWords(paragraph) {
+  const last = new Map();
+  const pending = [...paragraph.children];
+  while (pending.length) {
+    const node = pending.pop();
+    if (node.children) {
+      for (const child of node.children) pending.push(child);
+      continue;
+    }
+    if (!["text", "inlineCode", "image", "imageReference"].includes(node.type))
+      continue;
+    const point = diagnosticPosition(node)?.start;
+    if (!point) continue;
+    const rows = (node.value ?? node.alt ?? "").split(/\r\n|\r|\n/u);
+    for (const [index, row] of rows.entries()) {
+      if (!/[\p{L}\p{N}]/u.test(row)) continue;
+      const line = point.line + index;
+      last.set(line, Math.max(last.get(line) ?? -1, index ? 0 : point.column));
+    }
+  }
+  return last;
+}
+
 function* tokens(text, paragraph, quoteDepth, diagnostic) {
+  let visibleWords;
+  function boundary(node, range) {
+    const result = inlineBoundary(text, node, range);
+    if (
+      (result.html && text.startsWith("<!--", result.start)) ||
+      result.footnote ||
+      result.shortcut === "linkReference"
+    ) {
+      visibleWords ??= lastVisibleWords(paragraph);
+      result.followedByWords =
+        (visibleWords.get(range.end.line) ?? -1) >= range.end.column;
+    }
+    return result;
+  }
   for (const [index, node] of paragraph.children.entries()) {
     // A recovered range can attribute a diagnostic. Only a genuine
     // authored span may supply the whitespace for an edit.
@@ -295,7 +340,7 @@ function* tokens(text, paragraph, quoteDepth, diagnostic) {
       end = range.end.offset;
     if (node.type !== "text") {
       yield {
-        ...inlineBoundary(text, node, range),
+        ...boundary(node, range),
         mark: lastAtomMark(text, node),
       };
       continue;
@@ -304,7 +349,7 @@ function* tokens(text, paragraph, quoteDepth, diagnostic) {
     const nextInline =
       following?.position &&
       (openingAtomTypes.has(following.type) || following.type === "html")
-        ? inlineBoundary(text, following, following.position)
+        ? boundary(following, following.position)
         : undefined;
     for (let cursor = start; cursor < end;) {
       const offset = cursor;
@@ -424,6 +469,11 @@ function inlineStarter(text, next) {
     const start = next.start + (next.footnote ? 2 : 1);
     if (/[.!?]/u.test(text.slice(start, next.end - 1)))
       return { valid: true, lower: false, hold: next.hold, sentence: true };
+    if (
+      !next.followedByWords &&
+      !/[\p{L}\p{N}]/u.test(text.slice(start, next.end - 1))
+    )
+      return { valid: false, lower: false, hold: false };
     const initial = text.slice(start, start + 2);
     return {
       valid: true,
@@ -527,12 +577,11 @@ function starter(
       const inline = next.nextInline;
       if (inline.html) {
         const comment = text.startsWith("<!--", inline.start);
-        // An empty comment supplies no word of its own. Stop at the next
-        // tag or physical line instead of counting markup as prose.
+        // A later word may follow several tags, or be an autolink label.
         const hasWord =
           !comment ||
           /[\p{L}\p{N}]/u.test(text.slice(inline.start, inline.end)) ||
-          /^[^<\r\n]*[\p{L}\p{N}]/u.test(text.slice(inline.end, paragraphEnd));
+          inline.followedByWords;
         return {
           valid: hasWord,
           lower: !comment,
@@ -564,8 +613,14 @@ function starter(
 // the whole document uneditable, even inside a quoted sentence.
 function startsSentence(text, previous, token, next, gap, diagnostic, quotes) {
   if (!next.valid || (previous.atomEnd && next.inline)) return false;
-  if (previous.mark === "strong") return true;
   const boundary = next.inline ?? token;
+  if (
+    previous.closedMark &&
+    previous.mark === "weak" &&
+    boundary.bareLabel &&
+    sentenceLower(text.slice(boundary.start, boundary.start + 2))
+  )
+    return false;
   if (boundary.emptyLink) {
     const spelling = text.slice(boundary.start + 3, boundary.end - 1);
     if (previous.abbreviation || !spelling) return false;
@@ -574,13 +629,17 @@ function startsSentence(text, previous, token, next, gap, diagnostic, quotes) {
     if (/^(?:https?|file):\/\//iu.test(destination)) return true;
     const first = /[\p{L}\p{N}.!?]/u.exec(destination);
     if (first?.[0] === ".") {
-      const afterDots = /^[./\p{N}_-]+(\p{L})/u.exec(destination);
+      const afterDots = /^[./]+[\/\p{N}_-]*(\p{L})/u.exec(destination);
       return Boolean(afterDots && sentenceLower(afterDots[1]));
     }
     return Boolean(
-      first && (previous.closedMark === "strong" || !sentenceLower(first[0])),
+      first &&
+      (previous.mark === "strong" ||
+        previous.closedMark === "strong" ||
+        !sentenceLower(first[0])),
     );
   }
+  if (previous.mark === "strong") return true;
   if (gap)
     return (
       !previous.abbreviation &&
@@ -647,6 +706,7 @@ function scanParagraph(
     : undefined;
   const alertEnd = start.offset + (alert?.[0].length ?? 0);
   let previous, gap;
+  let firstSplit = true;
   let brackets = 0;
   for (const token of tokens(text, paragraph, quotes, diagnostic)) {
     if (token.start < alertEnd) continue;
@@ -697,7 +757,11 @@ function scanParagraph(
             previous,
           )
         : null;
-    if (previous) {
+    // Nonbreaking spaces and other Unicode separators are authored
+    // content. The Markdown preservation check folds only ASCII gaps.
+    const editable =
+      !gap || !/[^ \t\r\n>]/u.test(text.slice(gap.start, gap.end));
+    if (previous && editable) {
       if (gap?.lineBreak) {
         const intervening = quotes ? text.slice(gap.start, token.start) : "";
         const lineStart =
@@ -714,6 +778,7 @@ function scanParagraph(
           visit("join", { ...gap, end: token.start }, token);
         if (
           !previous.mark &&
+          !previous.bracketEnd &&
           !wrapEndings.test(previous.raw ?? "") &&
           (previous.kind !== "atom" || explicitQuote) &&
           wordAllowsWrap(token.raw)
@@ -769,7 +834,15 @@ function scanParagraph(
           !nestedLabel &&
           startsSentence(text, previous, token, next, gap, diagnostic, quotes)
         ) {
-          if (!diagnostic && (!gap || next.hold)) return false;
+          if (
+            !diagnostic &&
+            (!gap ||
+              next.hold ||
+              (firstSplit &&
+                completesDefinition(text, start.offset, gap.start)))
+          )
+            return false;
+          firstSplit = false;
           const attachedGroup =
             attached &&
             /^[({\['"“‘«‹]/u.test(token.raw) &&
@@ -862,7 +935,9 @@ function scanParagraph(
 
 function continuationPrefix(text, paragraph, lineStarts, code = false) {
   const { start } = paragraph.position;
-  const prefix = text.slice(lineStarts[start.line - 1], start.offset);
+  const prefix = footnoteContinuation(
+    text.slice(lineStarts[start.line - 1], start.offset),
+  );
   if (!code) return prefix.replace(/[^> \t]/gu, " ");
   const quote = /^(?:[ \t]*>[ \t]?)+/u.exec(prefix);
   if (quote) return quote[0];

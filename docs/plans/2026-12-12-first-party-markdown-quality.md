@@ -1,5 +1,29 @@
 # First-party Markdown Quality runtime
 
+## Sentence preservation decisions from implementation
+
+**DEC-12, implementation evidence of 13 December 2026.**
+Preserve the deployed behavior under DEC-11 and make the edit criteria in REQ-04 and REQ-05 explicit for the first-party formatter.
+Use original public SDK results for regression cases, including all 130 selected corpus documents and the paired release fixtures.
+Check the source diagnostics separately from the formatted bytes.
+An observed diagnostic alone does not grant permission to rewrite a span.
+
+The published package can propose replacing a nonbreaking space with an ordinary line break and then fail its meaning check.
+It can also propose moving an HTML block opener or comment to a fresh line, where the Markdown parser gives it different scope.
+Do not reproduce those failed edits.
+Keep nonbreaking separators as authored and check both sides of an editable gap before splitting it.
+Preserve the distinction between an inline element, a block opener and a placeholder used during formatting.
+Keep a footnote continuation at its structural indentation even when its label contains a greater-than sign.
+Additional whitespace in a label must never become a quote prefix.
+
+For sentence detection, distinguish the text visible to a reader from tag names, attributes and link destinations.
+Keep the authored location of a shortcut reference, a footnote and a bare autolink.
+Test the difference between a symbol attached to a word, a symbol with following prose and a standalone decoration.
+Use the parser's own definition rules at a proposed line boundary.
+Verify that each accepted candidate is stable on a second pass and still passes the independent preservation check.
+If that check fails, keep the existing refusal and do not write.
+These decisions apply to the tests for SLICE-006 and SLICE-007 and do not waive the corpus or release gates.
+
 ## Controlling amendment for the distributed formatter
 
 **DEC-11, implementation evidence of 13 December 2026.**
