@@ -2527,6 +2527,27 @@ test("numeric link padding and word-break opportunities do not introduce decimal
   }
 });
 
+test("word-break tags leave both linked initials and contraction letters visible", () => {
+  for (const [initial, suffix] of [
+    ["Q", "t"],
+    ["Q<wbr>", "t<wbr>"],
+    ["<wbr>Q", "<wbr>t"],
+  ]) {
+    const first = "See 'Example'[" + initial + "](./) for details.";
+    for (const phrase of [
+      first,
+      "She said 'I wouldn'[" + suffix + "](./) stay.'",
+      "She said 'I wouldn'[" + suffix + "](./)'ve stayed. We left.'",
+    ]) {
+      const input = phrase + " Next. Last.\n";
+      const output = phrase + "\nNext.\nLast.\n";
+      assert.equal(formatSentences(input, parse(input)), output, input);
+      assert.equal(formatSentences(output, parse(output)), output, input);
+      assert.deepEqual(kinds(input), [[1, "fused"]], input);
+    }
+  }
+});
+
 test("only complete prose atoms expose terminal punctuation", () => {
   const cases = [
     ['He said "one. Two." End.', 'He said "one. Two."\nEnd.'],
