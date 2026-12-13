@@ -95,6 +95,23 @@ test("a complete linked ending stays with its host inside the quotation", async 
   }
 });
 
+test("a gap after an independent initial cannot keep a title open", async () => {
+  await verify(
+    "The film 'Up'[M](./) won. Next. Last.\n",
+    "The film 'Up'[M](./) won.\nNext.\nLast.\n",
+  );
+});
+
+test("an annotation after quoted punctuation has one visible continuation", async () => {
+  for (const rest of ["ource", "<em>ource</em>"])
+    await beforeNext("He wrote '*Yes.*'[s](./)" + rest + " and left.");
+});
+
+test("a textless link separates the linked initial from later prose", async () => {
+  for (const content of ["", "<wbr>"])
+    await beforeNext("Read 'Example'[Q](./)[" + content + "](./)today.");
+});
+
 test("word-break opportunities on either side leave the visible word unchanged", async () => {
   for (const [host, suffix] of [
     ["can", "t"],
