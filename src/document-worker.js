@@ -41,6 +41,7 @@ async function runFormatter(operation) {
 }
 
 function createEngine() {
+  let verified;
   return {
     identity: admitEngineTool(tool),
     format: (...args) => runFormatter((current) => current.format(...args)),
@@ -48,7 +49,7 @@ function createEngine() {
       runFormatter((current) => checkSentences(current, ...args)),
     admitsPrecheck(text, check) {
       if (!matchesSentenceCheck(this, text, check)) return false;
-      if (!runtime) verifyEngineSources();
+      if (!runtime) verified ??= verifyEngineSources();
       return true;
     },
   };

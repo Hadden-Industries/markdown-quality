@@ -47,11 +47,29 @@ function codeSpan(value, heading, table) {
   return marker + (padded ? " " + value + " " : value) + marker;
 }
 
-function escapedDestination(url, definition) {
-  const value = url
+// Escape entity-like spellings once, after decoding the original source.
+function escapeLinkValue(value) {
+  return value
     .replaceAll("\\", "\\\\")
     .replace(/&(?=(?:[A-Za-z][A-Za-z0-9]*|#[xX]?[A-Fa-f0-9]+);)/gu, "\\&");
-  if (/[ \t\r\n<>]/u.test(value) || (!definition && /[()]/u.test(value)))
+}
+
+function unbalanced(url) {
+  let depth = 0;
+  for (const char of url) {
+    if (char === "(") depth++;
+    if (char === ")" && --depth < 0) return true;
+  }
+  return depth !== 0;
+}
+
+function escapedDestination(url, definition) {
+  const value = escapeLinkValue(url);
+  if (
+    !value ||
+    /[ \t\r\n<>]/u.test(value) ||
+    (definition ? unbalanced(url) : /[()]/u.test(value))
+  )
     return "<" + value.replace(/[<>]/gu, "\\$&") + ">";
   return value;
 }
@@ -62,12 +80,18 @@ function titleSuffix(title) {
   return (
     " " +
     quote +
-    lines(title)
-      .join("\n")
-      .replaceAll("\\", "\\\\")
-      .replaceAll(quote, "\\" + quote) +
+    escapeLinkValue(lines(title).join("\n")).replaceAll(quote, "\\" + quote) +
     quote
   );
+}
+
+function recoveredHeading(raw) {
+  // Recover the source spelling of synthetic autolinks without treating
+  // either ATX closing hashes or a Setext underline as title content.
+  const content = /^#{1,6}(?:[ \t]|$)/u.test(raw)
+    ? raw.replace(/^#{1,6}/u, "").replace(/[ \t]+#+[ \t]*$/u, "")
+    : raw.replace(/\n[ \t]*(?:=+|-+)[ \t]*$/u, "");
+  return normalizeText(content, true);
 }
 
 function definitionLabel(raw) {
@@ -232,7 +256,7 @@ function renderTable(text, table, context) {
       const value = renderInlines(text, cell.children, {
         ...context,
         table: true,
-      }).trim();
+      }).replace(horizontalEdges, "");
       const width = displayWidth(value);
       widths[index] = Math.max(widths[index] ?? 3, width);
       return { value, width };
@@ -349,13 +373,7 @@ export function printMarkdown(
         );
       case "heading": {
         const value = node.children.some((child) => !child.position)
-          ? normalizeText(
-              sourceOf(text, node, context.quotes).replace(
-                /^#{1,6}[ \t]+/u,
-                "",
-              ),
-              true,
-            )
+          ? recoveredHeading(sourceOf(text, node, context.quotes))
           : renderInlines(text, node.children, { ...context, heading: true });
         return (
           "#".repeat(node.depth) +
@@ -363,6 +381,8 @@ export function printMarkdown(
         );
       }
       case "thematicBreak":
+        if (context.listMarker)
+          return context.listMarker === "*" ? "___" : "***";
         return opening ? "***" : "---";
       case "blockquote":
         return lines(
@@ -374,8 +394,15 @@ export function printMarkdown(
         return node.children
           .map((item, index) => {
             const marker = node.ordered ? node.start + index + "." : bullet;
-            const width = Math.max(marker.length + 1, tabWidth);
-            const indent = " ".repeat(width);
+            // One space after the marker sets the item's content column.
+            // Further blocks can add up to three columns before they
+            // would be parsed as indented code.
+            const width = marker.length + 1;
+            const continuation =
+              item.children.length > 1
+                ? Math.min(width + 3, Math.max(width, tabWidth))
+                : width;
+            const indent = " ".repeat(continuation);
             const task =
               item.checked === true
                 ? "[x] "
@@ -386,7 +413,7 @@ export function printMarkdown(
               task +
               blocks(
                 item.children,
-                context,
+                { ...context, listMarker: marker },
                 !item.spread,
                 false,
                 " ".repeat(task.length),

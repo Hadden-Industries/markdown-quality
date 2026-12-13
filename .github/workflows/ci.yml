@@ -41,13 +41,12 @@ jobs:
         run: npm run ci:node-policy
   product:
     name: Product
-    needs: [policy, wasm-verifiers]
+    needs: policy
     uses: ./.github/workflows/qualification.yml
     with:
       matrix: ${{ needs.policy.outputs.matrix }}
       emit-proof: ${{ github.event_name == 'pull_request' }}
       release-mode: true
-      wasm-producer-artifact-id: ${{ needs.wasm-verifiers.outputs.artifact-id }}
     permissions:
       contents: read
       actions: read
@@ -77,7 +76,7 @@ jobs:
       security-events: write
   distribution:
     name: Distribution
-    needs: [policy, product, wasm-verifiers]
+    needs: [policy, product]
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     steps:
@@ -99,15 +98,10 @@ jobs:
           pattern: recipient-*
           path: recipient-security
           digest-mismatch: error
-      - uses: ./.github/actions/download-evidence
-        timeout-minutes: 15
-        with:
-          artifact-id: ${{ needs.wasm-verifiers.outputs.artifact-id }}
-          path: wasm-verifiers
-      - name: Reconcile the exact core and recipient inventories with both pinned WASM verifiers
+      - name: Reconcile the exact first-party core and recipient inventories
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/qualify-distribution-sbom.js frozen-release distribution-evidence recipient-security wasm-verifiers
+        run: node scripts/qualify-distribution-sbom.js frozen-release distribution-evidence recipient-security
       - id: distribution-upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -124,12 +118,6 @@ jobs:
           PRODUCER_ARTIFACT_ID: ${{ steps.distribution-upload.outputs.artifact-id }}
           PRODUCER_ARTIFACT_DIGEST: ${{ steps.distribution-upload.outputs.artifact-digest }}
         run: node scripts/artifact-upload-binding.js
-  wasm-verifiers:
-    needs: policy
-    uses: ./.github/workflows/wasm-distribution-verifiers.yml
-    permissions:
-      contents: read
-      actions: read
   acceptance:
     name: CI / acceptance
     permissions:

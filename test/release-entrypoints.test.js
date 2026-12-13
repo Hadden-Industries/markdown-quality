@@ -26,7 +26,7 @@ test("cold current staging refuses a historical native candidate before contacti
 });
 
 for (const advanced of [false, true])
-  test(`cold core staging ${advanced ? "refuses when main advances during registry checks" : "stages after validating current main"}`, (t) => {
+  test(`cold v4 staging ${advanced ? "refuses when main advances during registry checks" : "stages after validating current main"}`, (t) => {
     const f = entryWorld(t, "stage", undefined, { coreStage: true });
     const stagingJournal = join(f.job, "staging-journal");
     const main = "git/ref/heads/main";
@@ -68,6 +68,24 @@ for (const advanced of [false, true])
       assert.equal(stage, refRead + 1);
     }
   });
+
+test("cold v4 staging refuses a different protected controller version", (t) => {
+  const f = entryWorld(t, "stage", undefined, { coreStage: true });
+  f.change((state) => {
+    state.historicalController.version = "5.0.0";
+  });
+  const result = f.entry("stage-release-package.js", [
+    "core",
+    f.bundle,
+    join(f.job, "staging-journal"),
+  ]);
+  assert.notEqual(result.status, 0, result.stderr);
+  assert.match(
+    result.stderr,
+    /Fresh release subject must match the protected controller version/u,
+  );
+  assert.deepEqual(f.state().requests, []);
+});
 
 test("cold current archival keeps historical releases read-only", (t) => {
   const f = entryWorld(t, "archive");

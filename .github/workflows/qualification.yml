@@ -11,9 +11,6 @@ on:
       release-mode:
         type: boolean
         default: false
-      wasm-producer-artifact-id:
-        type: string
-        required: true
     outputs:
       archive-id:
         description: Immutable authoritative archive tuple
@@ -46,26 +43,20 @@ jobs:
         env:
           FROZEN_MATRIX: ${{ inputs.matrix }}
         run: npm run ci:node-policy
-      - uses: ./.github/actions/download-evidence
-        timeout-minutes: 15
-        with:
-          artifact-id: ${{ inputs.wasm-producer-artifact-id }}
-          path: ${{ runner.temp }}/wasm-producer-evidence
       - name: Pack and verify the source JSON generation
         env:
           NODE_QUALIFICATION_MATRIX: ${{ inputs.matrix }}
-          MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY: ${{ runner.temp }}/wasm-producer-evidence/formatter
         run: node scripts/qualify-json-packages.mjs
       - name: Select corpus qualification mode
         id: corpus-policy
-        run: node scripts/performance-reuse.js dist/json-qualification-v4
+        run: node scripts/performance-reuse.js dist/json-qualification-v5
       - name: Freeze the common consumer lock and its offline content cache
         env:
           CONSUMER_NPM: ${{ steps.policy.outputs.consumer-npm }}
           MARKDOWN_QUALITY_CONSUMER_NPM: ${{ runner.temp }}/consumer-npm/node_modules/npm/bin/npm-cli.js
         run: |
           node scripts/qualification-process.js consumer-npm "$RUNNER_TEMP/consumer-npm"
-          node scripts/installed-diagnostic.js prepare-core-consumer dist/json-qualification-v4 "$RUNNER_TEMP/consumer-input"
+          node scripts/installed-diagnostic.js prepare-core-consumer dist/json-qualification-v5 "$RUNNER_TEMP/consumer-input"
           mkdir -p "$RUNNER_TEMP/consumer-transport/npm-cache"
           cp "$RUNNER_TEMP/consumer-input/consumer-fixture.json" "$RUNNER_TEMP/consumer-transport/"
           cp -R "$RUNNER_TEMP/consumer-input/seed" "$RUNNER_TEMP/consumer-transport/"
@@ -73,8 +64,7 @@ jobs:
       - name: Qualify the core producer and validate generated JSON
         env:
           NODE_QUALIFICATION_MATRIX: ${{ inputs.matrix }}
-          MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY: ${{ runner.temp }}/wasm-producer-evidence/formatter
-          MARKDOWN_QUALITY_FROZEN_ARCHIVES: dist/json-qualification-v4
+          MARKDOWN_QUALITY_FROZEN_ARCHIVES: dist/json-qualification-v5
           MARKDOWN_QUALITY_FROZEN_CONSUMER: ${{ runner.temp }}/consumer-input
           MARKDOWN_QUALITY_CONSUMER_NPM: ${{ runner.temp }}/consumer-npm/node_modules/npm/bin/npm-cli.js
         run: node scripts/verify.js --ci-producer-qualification
@@ -99,7 +89,7 @@ jobs:
         timeout-minutes: 5
         with:
           name: qualified-producer-${{ github.run_attempt }}
-          path: dist/json-qualification-v4
+          path: dist/json-qualification-v5
           retention-days: ${{ (inputs.release-mode || inputs.emit-proof) && 30 || 1 }}
       - name: Bind archive native upload
         if: steps.archive.outputs.artifact-id != ''

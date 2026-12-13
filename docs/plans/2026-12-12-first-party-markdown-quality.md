@@ -1,5 +1,34 @@
 # First-party Markdown Quality runtime
 
+## Controlling amendment for the distributed formatter
+
+**DEC-11, implementation evidence of 13 December 2026.**
+The local 4.0.1 branch and the published package have different formatter patches.
+Keep the signed local baseline and the original corpus observations.
+For v5 formatting, preserve the behavior already shipped to consumers, including the [4.0.1 wrapped paragraph repair](https://github.com/Hadden-Industries/markdown-quality/blob/bc1039fc0bba3de115980c62551dd8ae9cb04a33/docs/support-and-release.md#wrapped-paragraph-formatting).
+This resolves the difference in DEC-06 and the behavioral checks in SLICE-006 and SLICE-007.
+No release or baseline history is being rewritten.
+
+The original checkout used a module with SHA-256 `336241cb53be79a6ba4b7ee5a7b496ecb07fac63e6178ab809191bb5c7e27717`.
+The npm archive verified against its registry SHA-512 integrity identifies source `bc1039fc0bba3de115980c62551dd8ae9cb04a33` and module `9281d86b8661bb409e8da429c674933ce2a4aba98733e51112f49c7f5728a6fc`.
+Both report Snapper 0.11.9.
+The published version treats slashes in Markdown as ordinary path or prose characters.
+For example, `orange/white` before a relative link must not prevent a sentence break.
+
+Use the [original reviewed additions](https://github.com/Hadden-Industries/markdown-quality/blob/bc1039fc0bba3de115980c62551dd8ae9cb04a33/test/fixtures/performance-oracles.json) as an independent check.
+The archived reports retain all 5,829 OwlAPI and 3,625 WebVOWL findings in order.
+The published package adds 16 layout and 148 fused findings on OwlAPI and 19 layout findings on WebVOWL.
+The resulting totals must be 5,993 and 3,644 on the same 63 and 67 selected documents.
+Verify the exact ordered additions, including their indices, paths, positions, severities and messages, against the independently published SHA-256 values.
+Map `sentence` and `markdown` back to the original source names only for this check.
+Retain raw results unchanged and include the reviewed digest on each applicable corpus receipt.
+Do not accept a missing finding, a reordered finding, an unrelated new finding or a v4 performance waiver for v5.
+
+The execution and package changes require a coherent local 5.0.0 identity before a trusted packed consumer can run.
+SLICE-006 therefore includes the minimum version, archive and schema projections needed to execute those tests.
+SLICE-007 completes workflow, proof, release and history routing.
+No registry version reservation, publication, tag or hosted action follows from the local package version.
+
 ## Controlling amendment for report comparison
 
 **DEC-10, maintainer decision of 13 December 2026.**

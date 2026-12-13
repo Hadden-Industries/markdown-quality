@@ -502,7 +502,7 @@ function listBlock(lines, index, first, ctx) {
   return { node, next };
 }
 
-function codeBlock(lines, index, fence, ctx,afterQuote=false) {
+function codeBlock(lines, index, fence, ctx, afterQuote = false) {
   const line = lines[index];
   const node = { type: "code", lang: null, meta: null };
   let next = index;
@@ -536,7 +536,7 @@ function codeBlock(lines, index, fence, ctx,afterQuote=false) {
   } else {
     while (
       next < lines.length &&
-      (!afterQuote || next===index) &&
+      (!afterQuote || next === index) &&
       (!lines[next].content || lines[next].indent >= 4)
     )
       next++;
@@ -885,7 +885,14 @@ function block(lines, index, parent, ctx) {
     }
     // Without an intervening blank the first indented row closes the
     // preceding quote. The subsequent block has a new source boundary.
-    return codeBlock(lines,index,null,ctx,parent.children.at(-1)?.type==="blockquote" && !!lines[index-1]?.content);
+    return codeBlock(
+      lines,
+      index,
+      null,
+      ctx,
+      parent.children.at(-1)?.type === "blockquote" &&
+        !!lines[index - 1]?.content,
+    );
   }
   if (s[0] === ">") return quote(lines, index, ctx);
   const fence = fenceStart(s);

@@ -5,9 +5,6 @@ on:
       version:
         type: string
         required: true
-      wasm-producer-artifact-id:
-        type: string
-        required: true
     outputs:
       archive-id:
         description: Original qualified archive tuple
@@ -29,10 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .node-version
-          package-manager-cache: false
+      - uses: ./.github/actions/setup-producer
       - name: Check requested version and freeze one matrix for all release gates
         id: resolve
         env:
@@ -41,6 +35,8 @@ jobs:
           node scripts/qualification-process.js current-package "$RELEASE_VERSION"
           matrix=$(node scripts/node-matrix.js)
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+      - name: Check source presentation before fan-out
+        run: npm run check:source
   product:
     needs: resolve
     uses: ./.github/workflows/qualification.yml
@@ -51,7 +47,6 @@ jobs:
     with:
       matrix: ${{ needs.resolve.outputs.runtimes }}
       release-mode: true
-      wasm-producer-artifact-id: ${{ inputs.wasm-producer-artifact-id }}
   scans:
     needs: resolve
     uses: ./.github/workflows/security.yml

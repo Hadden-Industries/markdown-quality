@@ -5,7 +5,7 @@ Candidate tuple: 1.0.3; publication and pilot adoption remain separate decisions
 
 The [accepted performance plan](plans/performance-implementation-plan.md) selects exact document reuse, bounded native checks and independent list rechecks first.
 The conditional check-first slice is included because it demonstrated additional benefit with complete result and formatted-byte parity.
-The implementation retains one analysis worker, the current native executables and dependency graph, AGPL-3.0-only, and the existing `authored-gfm@1` whitespace and local-link policies.
+The 1.0.3 implementation retained one analysis worker, that release's native executables and dependency graph, AGPL-3.0-only, and the existing `authored-gfm@1` whitespace and local-link policies.
 
 ## Windows observations
 
@@ -51,7 +51,9 @@ Existing semantic, literal, whitespace, physical local-link and replacement regr
 
 ## Packed and hosted qualification
 
-The [reusable qualification workflow](../.github/workflows/qualification.yml) packs one exact tuple and installs those same archives on Windows x64 and glibc Linux x64 in both root and isolated layouts.
+The [reusable qualification workflow](../.github/workflows/qualification.yml) packs one exact v5 core and installs that archive on the Windows x64 and Linux x64 reference hosts in both root and isolated layouts.
+The first-party engine identity covers the shipped JavaScript source inventory.
+The consumer lock and installed inventory establish the empty production dependency graph.
 Its full-corpus performance checks use complete public OwlAPI and WebVOWL revisions `073beefb7805130bc0452472d1a9c801471fbaf1` and `b0fe00404eedf12a59084871863500869474bd3a` as data.
 No consumer code, configuration JavaScript, lifecycle scripts or private pilot overlay is executed or published.
 Those public corpora differ from the separately frozen pilot proposals in nine/two metadata paths and one selected OwlAPI Markdown file; the Windows paired evidence above remains a separate workload.
@@ -63,7 +65,16 @@ This maintainer-owned override retains every finding on the complete public corp
 All other resolved consumer budgets remain active; consumer defaults and the 30-second/512 MiB qualification gates are unchanged.
 Authored resource reports, qualification summaries and driver JSON status explicitly use UTF-8 with LF on every platform.
 Raw child stdout and stderr retain the actual captured bytes; result identities hash those retained bytes.
-Each candidate result must match the independently frozen baseline's complete diagnostics, selected paths, status and exit code; its package version must match the installed candidate.
+Each candidate result must match the independently frozen baseline's complete diagnostics, selected paths, status and exit code under the versioned comparison rules.
+Its package version and engine identity must match the installed candidate.
+The v5 candidate emits schema 7 and identifies its lint and sentence findings with the `markdown` and `sentence` sources.
+Retained oracle bytes keep their original identities and source labels.
+The published 4.0.1 formatter corrected Markdown slash handling.
+The [reviewed additions](https://github.com/Hadden-Industries/markdown-quality/blob/bc1039fc0bba3de115980c62551dd8ae9cb04a33/test/fixtures/performance-oracles.json) bind 164 extra OwlAPI findings and 19 extra WebVOWL findings in their original positions.
+V5 compares the exact ordered additions and records `reviewedDiagnosticAdditionsSha256` for each corpus.
+The verifier translates the two versioned source labels only when reproducing that historical digest.
+It also requires the entire original sequence and the updated counts by rule.
+
 The revision-5 oracle in `test/fixtures/performance-oracles.json` replaces the earlier strict-whitespace report-schema-1 oracle.
 It was frozen from source `763984e94f2122a949d2ad6f9bce5da9791015e8` with the explicit maintainer override, before the literal-protection optimization.
 The complete historical reports are retained as compressed [correctness fixtures](../test/fixtures/performance-incumbents/README.md), with their hosted acquisition provenance.

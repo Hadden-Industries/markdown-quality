@@ -12,6 +12,8 @@ import {
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { planPublicationOrigins } from "./publication-origins.js";
+import { verifyFirstPartyArchiveInventory } from "./bundled-dependencies.js";
+import { assertFirstPartyDependencies } from "./core-package-stage.js";
 import {
   releaseContract,
   releaseVersion,
@@ -137,16 +139,27 @@ export function verifyPublication({
     digest(bytes(join(root, "LICENSE"), 1_048_576)),
     "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef",
   );
-  const toolManifest = bytes(
-    join(root, "assets/tool-manifest.json"),
-    1_048_576,
-  );
-  assert.deepEqual(
-    contract.kind === "core-only" ? release.wasm : release.native,
-    JSON.parse(toolManifest),
-  );
-  if (contract.kind === "core-only")
-    assert.equal(release.toolManifestSha256, digest(toolManifest));
+  if (contract.backend === "first-party") {
+    assertFirstPartyDependencies(metadata);
+    verifyFirstPartyArchiveInventory(release, release.archives[0].files);
+    for (const [path, expected] of Object.entries(release.engineSources))
+      assert.equal(
+        digest(bytes(join(root, path), 1_048_576)),
+        expected,
+        `First-party engine source differs from the qualified archive: ${path}`,
+      );
+  } else {
+    const toolManifest = bytes(
+      join(root, "assets/tool-manifest.json"),
+      1_048_576,
+    );
+    assert.deepEqual(
+      contract.backend === "wasm" ? release.wasm : release.native,
+      JSON.parse(toolManifest),
+    );
+    if (contract.backend === "wasm")
+      assert.equal(release.toolManifestSha256, digest(toolManifest));
+  }
   assert.equal(release.build.lifecycleScripts, "disabled");
   assert.equal(release.sbom.filename, "source-sbom.cdx.json");
   assert.equal(

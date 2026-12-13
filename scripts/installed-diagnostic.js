@@ -13,7 +13,11 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { validateFrozenMatrix, nodeSupport } from "./node-matrix.js";
 import { verifyPublicationArchiveBytes } from "./prepare-publication-environment.js";
-import { verifyReleaseManifestMembership } from "./release-coordinates.js";
+import {
+  releaseContract,
+  verifyReleaseManifestMembership,
+} from "./release-coordinates.js";
+import { verifyFirstPartyArchiveInventory } from "./bundled-dependencies.js";
 import { releaseBytes } from "./release-bytes.js";
 import {
   consumerPackage,
@@ -34,6 +38,8 @@ export function verifyInstalledDiagnosticArchives(manifest, directory) {
   assert.match(manifest.source.head, /^[a-f0-9]{40}$/u);
   const contract = verifyReleaseManifestMembership(manifest, manifest.version);
   verifyPublicationArchiveBytes(directory, manifest);
+  if (contract.backend === "first-party")
+    verifyFirstPartyArchiveInventory(manifest, manifest.archives[0].files);
   return contract;
 }
 
@@ -71,7 +77,12 @@ const installFlags = [
 export function prepareFrozenCoreConsumer(archives, output, comparison) {
   output = resolve(output);
   const input = readFrozenCoreArchive(archives);
-  const { core, archive } = input;
+  const { core, archive, release } = input;
+  if (releaseContract(release.version).backend === "first-party")
+    assert.ok(
+      !comparison,
+      "First-party consumers require their own frozen lock",
+    );
   const env = consumerEnvironment(output);
   const archivePath = join(archives, core.filename);
   const baseline = comparison && boundedBytes(comparison.baselineLock);

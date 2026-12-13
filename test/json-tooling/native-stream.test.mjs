@@ -17,6 +17,7 @@ import {
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
+import { canonicalJson } from "../../src/contracts.js";
 import { provideRepositoryJson } from "../../scripts/native-json-documents.mjs";
 import { repositoryPython } from "../../scripts/python-target.js";
 import { releaseQualificationDirectory } from "../../scripts/release-coordinates.js";
@@ -153,9 +154,69 @@ test("archive owner streams the complete current JSON inventory in bounded fragm
 });
 
 test(
-  "signed core archive contains the admitted module, glue and rights originals",
+  "the first-party core binds all packaged source bytes and contains no third-party runtime",
   { skip: !release },
   () => {
+    const observed = JSON.parse(
+      python(
+        [
+          "import hashlib, json, runpy, sys",
+          "from pathlib import Path",
+          "manifest = json.loads(Path(sys.argv[1]).read_bytes())",
+          "core, = manifest['archives']",
+          "reader = runpy.run_path('scripts/package-archive.py')['read_archive_members']",
+          "_, _, _, bodies = reader(Path(sys.argv[1]).parent / core['filename'],",
+          "    expected_sha256=core['sha256'], package_only=True, core_inventory=core['files'])",
+          "sources = {path[8:]: hashlib.sha256(data).hexdigest() for path,data in sorted(bodies.items())",
+          "           if path.startswith('package/src/') and path.endswith('.js')}",
+          "print(json.dumps({'sources':sources,'members':list(bodies),'package':json.loads(bodies['package/package.json'])}))",
+        ].join("\n"),
+        manifestPath,
+      ),
+    );
+    assert.equal(release.schemaVersion, 3);
+    assert.deepEqual(observed.sources, release.engineSources);
+    assert.equal(
+      createHash("sha256")
+        .update(canonicalJson(observed.sources))
+        .digest("hex"),
+      release.engine.sourceSha256,
+    );
+    assert.ok(
+      observed.members.every(
+        (name) =>
+          !/(?:node_modules|assets\/wasm|tool-manifest\.json|\.wasm$)/u.test(
+            name,
+          ),
+      ),
+    );
+    for (const field of [
+      "dependencies",
+      "optionalDependencies",
+      "peerDependencies",
+      "bundleDependencies",
+      "bundledDependencies",
+    ])
+      assert.ok(!Object.hasOwn(observed.package, field));
+  },
+);
+
+test(
+  "archived v4 core contains the admitted module, glue and rights originals",
+  {
+    skip: !existsSync(
+      join(
+        root,
+        releaseQualificationDirectory("4.0.1"),
+        "release-manifest.json",
+      ),
+    ),
+  },
+  () => {
+    const packed = releaseQualificationDirectory("4.0.1");
+    const manifestPath = join(root, packed, "release-manifest.json");
+    const release = read(manifestPath);
+    assert.equal(release.schemaVersion, 2);
     const observed = JSON.parse(
       python(
         [

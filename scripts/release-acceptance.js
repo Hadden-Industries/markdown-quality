@@ -3,6 +3,7 @@
 import { repository as releaseRepository } from "./release-identity.js";
 import assert from "node:assert/strict";
 import { verifyWasmReleaseReadiness } from "./wasm-release-readiness.js";
+import { verifyFirstPartyReleaseReadiness } from "./first-party-release-readiness.js";
 import { hash } from "./release-bytes.js";
 import { verifyReleaseQualificationJob } from "./release-qualification.js";
 import { retainedRestoreWaiverKind } from "./restore-reuse.js";
@@ -19,6 +20,14 @@ export const reviewDecisions = [
   "retention",
 ];
 export const pilotDecisions = ["owlapi", "webvowl", "restoration"];
+
+/** Owner review and acceptance framing is selected by the authenticated release. */
+export function ownerDecisionSchemaVersions(version) {
+  const { backend } = releaseContract(version);
+  if (backend === "first-party") return [4];
+  if (backend === "wasm") return [3];
+  return [1, 2];
+}
 
 /** Bind the reviewed candidate to provider metadata before staging or continuing. */
 export function verifyReviewedCandidate(review, run, jobs) {
@@ -65,10 +74,10 @@ export function verifyReleaseAcceptance(
   );
   const record = JSON.parse(bytes);
   const contract = releaseContract(release.version);
-  const wasm = contract.kind === "core-only";
+  const { backend } = contract;
   const packages = Object.values(contract.members);
   assert.ok(
-    (wasm ? [3] : [1, 2]).includes(record.schemaVersion),
+    ownerDecisionSchemaVersions(release.version).includes(record.schemaVersion),
     "Unsupported owner decision format",
   );
   assert.equal(
@@ -110,7 +119,12 @@ export function verifyReleaseAcceptance(
           record.guards.githubLatest > 0),
     );
   }
-  const rights = wasm ? "wasmRights" : "nativeRights";
+  const rights =
+    backend === "first-party"
+      ? "firstPartyRights"
+      : backend === "wasm"
+        ? "wasmRights"
+        : "nativeRights";
   const names =
     phase === "review"
       ? reviewDecisions.map((name) => (name === "nativeRights" ? rights : name))
@@ -154,7 +168,10 @@ export function verifyReleaseAcceptance(
       true,
       "Independent formatter rights review is required",
     );
-    if (wasm) verifyWasmReleaseReadiness(record, release, manifestSha);
+    if (backend === "wasm")
+      verifyWasmReleaseReadiness(record, release, manifestSha);
+    if (backend === "first-party")
+      verifyFirstPartyReleaseReadiness(record, release, manifestSha);
   } else {
     assert.match(record.reviewSha256, /^[a-f0-9]{64}$/u);
     assert.match(String(record.publicQualificationRun), /^[1-9]\d{0,15}$/u);

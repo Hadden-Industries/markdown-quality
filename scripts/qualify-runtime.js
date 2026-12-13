@@ -77,6 +77,11 @@ assert.equal(result.operationStatus,'completed');
 assert.equal(result.qualityBasis,'candidate');
 const engine = ${JSON.stringify(engine ?? null)};
 if (engine) {
+  const firstParty = engine.backend === 'first-party';
+  assert.equal(result.schemaVersion, firstParty ? 7 : 6);
+  const profile = api.readExecutionProfile({root:process.argv[3]});
+  assert.equal(profile.schemaVersion, firstParty ? 4 : 3);
+  assert.deepEqual(profile.engine, engine);
   assert.deepEqual(result.engine, engine);
   console.log(JSON.stringify(result.engine));
 }

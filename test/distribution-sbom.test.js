@@ -517,3 +517,74 @@ test("recipient inventories must bind the archive digest, not just package name 
     /identity/u,
   );
 });
+
+test("v5 requires the core alone and records the exact JavaScript engine digest", () => {
+  const archive = {
+    name: "core",
+    package: "@hadden-industries/markdown-quality",
+    version: "5.0.0",
+    sha256: "a".repeat(64),
+    integrity: "sha512-" + Buffer.alloc(64, 1).toString("base64"),
+    files: [{ path: "package.json", sha256: "b".repeat(64) }],
+  };
+  const engine = {
+    backend: "first-party",
+    target: "node",
+    version: archive.version,
+    sourceSha256: "f".repeat(64),
+  };
+  const bom = {
+    metadata: { component: {} },
+    components: [
+      {
+        type: "library",
+        name: archive.package,
+        version: archive.version,
+        properties: [{ name: "syft:location:0:path", value: "/package.json" }],
+      },
+      {
+        type: "file",
+        name: "/stage/package.json",
+        hashes: [{ alg: "SHA-256", content: archive.files[0].sha256 }],
+      },
+    ],
+  };
+  const bind = (changes = {}) =>
+    bindCoreSbom(structuredClone(bom), {
+      archive,
+      engine,
+      inventory: null,
+      ...changes,
+    });
+  const core = bind().metadata.component;
+  assert.equal(
+    core.properties.find((x) => x.name === "markdown-quality:source-sha256")
+      .value,
+    engine.sourceSha256,
+  );
+  assert.deepEqual(core.hashes, [{ alg: "SHA-256", content: archive.sha256 }]);
+  for (const invalid of [
+    { engine: null },
+    { engine: { ...engine, version: "4.0.1" } },
+    { wasm: {} },
+    { inventory: { packages: [] } },
+  ])
+    assert.throws(() => bind(invalid));
+  const release = { version: archive.version, archives: [archive] };
+  const recipient = {
+    bomFormat: "CycloneDX",
+    components: [
+      {
+        name: archive.package,
+        version: archive.version,
+        hashes: [{ alg: "SHA-512", content: "01".repeat(64) }],
+      },
+    ],
+  };
+  verifyRecipientSbom(recipient, release, "win32-x64");
+  recipient.components.push({ name: "prettier", version: "3.10.2" });
+  assert.throws(
+    () => verifyRecipientSbom(recipient, release, "win32-x64"),
+    /only the core/u,
+  );
+});

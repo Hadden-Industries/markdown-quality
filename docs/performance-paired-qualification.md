@@ -1,5 +1,49 @@
-# Paired Snapper release qualification
+# Paired performance qualification
 
+V5 qualification uses the [current packed-corpus gates](performance-qualification.md#packed-and-hosted-qualification) and the [release runbook](release-operations.md#reuse-performance-evidence).
+
+## First-party v5 paired measurement
+
+Use [the first-party paired producer](../scripts/qualify-first-party-pairs.py) for the v5 release decision.
+The hosted [product-corpus run](performance-qualification.md#packed-and-hosted-qualification) remains a separate requirement on the trusted platform lanes.
+
+Run the paired producer on the Windows x64 and hardware-backed Ubuntu 26.04 lanes with the same reference Node and consumer npm from [the runtime policy](../assets/node-support.json).
+The baseline must be the published 4.0.1 core carrying the reviewed Markdown sentence fix.
+The earlier local 4.0.1 build has a different engine digest and cannot supply that baseline.
+Use independently admitted baseline and candidate installations, their exact archive manifests and lockfiles, and the same frozen corpus inputs.
+
+```sh
+python scripts/qualify-first-party-pairs.py \
+  --node NODE --npm-cli NPM_CLI --source-repository REPOSITORY \
+  --baseline-consumer BASELINE_INSTALL --baseline-manifest BASELINE_MANIFEST \
+  --baseline-manifest-sha256 BASELINE_MANIFEST_SHA256 \
+  --baseline-lock-sha256 BASELINE_LOCK_SHA256 --baseline-commit BASELINE_COMMIT \
+  --candidate-consumer CANDIDATE_INSTALL --candidate-manifest CANDIDATE_MANIFEST \
+  --candidate-manifest-sha256 CANDIDATE_MANIFEST_SHA256 \
+  --candidate-lock-sha256 CANDIDATE_LOCK_SHA256 --candidate-commit CANDIDATE_COMMIT \
+  --dependency-cache OFFLINE_NPM_CACHE --corpora CORPUS_ROOT --output NEW_EVIDENCE_DIRECTORY
+```
+
+On Ubuntu, also pass `--ubuntu-provenance` and `--ubuntu-provenance-sha256`.
+For data-only corpus snapshots, pass the trusted object repositories through `--owlapi-source` and `--webvowl-source`.
+Use `--prepare-only` to admit and stage inputs without measuring.
+
+Admit both platform observations before preparing the owner review.
+
+```sh
+python scripts/qualify-first-party-pairs.py --admit-release \
+  --windows WINDOWS_EVIDENCE --windows-evidence-sha256 WINDOWS_SHA256 \
+  --ubuntu UBUNTU_EVIDENCE --ubuntu-evidence-sha256 UBUNTU_SHA256 \
+  --source-repository REPOSITORY \
+  --baseline-commit BASELINE_COMMIT --baseline-manifest-sha256 BASELINE_MANIFEST_SHA256 \
+  --candidate-commit CANDIDATE_COMMIT --candidate-manifest-sha256 CANDIDATE_MANIFEST_SHA256
+```
+
+Retain the exact schema-2 JSON emitted on stdout for the owner decision.
+
+## Historical v4 paired measurement
+
+This procedure and its measurements concern the native 3.0.4 control and the WebAssembly 4.0.0 candidate.
 An owner may [reuse a retained comparison](release-operations.md#reuse-performance-evidence) when the shipped implementation and entry points match.
 
 Run [the paired qualifier](../scripts/qualify-performance-pairs.py) on Windows x64 and hardware-backed Ubuntu 26.04 AMD64 after the runtime and packaging slices are signed.

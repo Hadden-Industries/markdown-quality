@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { diagnosticCollector, exceeds, fail } from "./contracts.js";
+import { displayLiteral } from "./literal-protection.js";
 import { diagnosticPosition } from "./markdown-inlines.js";
 
 // Observed sentence policy, independent of the installed ICU segmentation data.
@@ -241,77 +242,7 @@ function lastAtomMark(text, node) {
   return Boolean(mark && terminalMarks.test(mark));
 }
 
-/** A slash which faces content can open an opaque span. A later slash at the
- * end of content closes it. Code spans and standalone slash runs are separate
- * syntax, and an unmatched opener leaves ordinary prose alone. */
-function slashSpans(text, paragraph) {
-  const spans = [];
-  const paragraphStart = paragraph.position.start.offset;
-  const paragraphEnd = paragraph.position.end.offset;
-  const source = text.slice(paragraphStart, paragraphEnd);
-  if (!source.includes("/")) return spans;
-  const lineBreak = /[\r\n]/gu;
-  let opening,
-    lineEnd = paragraphStart;
-  for (const node of paragraph.children) {
-    if (node.type === "break") opening = undefined;
-    if (!node.position || node.type === "inlineCode") continue;
-    const start = node.position.start.offset;
-    const end = node.position.end.offset;
-    if (
-      node.type !== "text" &&
-      (opening === undefined || !["link", "image", "html"].includes(node.type))
-    )
-      continue;
-    let swallowedMarkup = false;
-    const body = text.slice(start, end);
-    for (let index = body.indexOf("/"); index !== -1;) {
-      const first = start + index;
-      let cursor = first;
-      if (first >= lineEnd) {
-        opening = undefined;
-        lineBreak.lastIndex = first - paragraphStart;
-        const nextLine = lineBreak.exec(source);
-        lineEnd = nextLine ? paragraphStart + nextLine.index : paragraphEnd;
-      }
-      while (cursor < end && text[cursor] === "/") cursor++;
-      const left = text[first - 1] ?? "";
-      const right = text[cursor] ?? "";
-      const crossesMarkup = node.type !== "text" && !swallowedMarkup;
-      if (
-        opening !== undefined &&
-        left &&
-        !whitespace.test(left) &&
-        (cursor - first === 1 || crossesMarkup)
-      ) {
-        // A span that enters link markup has already consumed its opening
-        // syntax. Scan the rest as ordinary punctuation after a single closer.
-        if (crossesMarkup) {
-          cursor = first + 1;
-          swallowedMarkup = true;
-        }
-        spans.push([opening, cursor]);
-        opening = undefined;
-      } else if (
-        (node.type === "text" || swallowedMarkup) &&
-        opening === undefined &&
-        cursor - first === 1 &&
-        left !== "\\" &&
-        right &&
-        !whitespace.test(right)
-      ) {
-        opening = first;
-      }
-      index = body.indexOf("/", cursor - start);
-    }
-  }
-  return spans;
-}
-
 function* tokens(text, paragraph, quoteDepth, diagnostic) {
-  const spans = slashSpans(text, paragraph);
-  let spanIndex = 0,
-    hiddenUntil = 0;
   for (const node of paragraph.children) {
     // A recovered range can attribute a diagnostic. Only a genuine
     // authored span may supply the whitespace for an edit.
@@ -322,27 +253,13 @@ function* tokens(text, paragraph, quoteDepth, diagnostic) {
     }
     const start = range.start.offset,
       end = range.end.offset;
-    if (start < hiddenUntil && node.type !== "text") {
-      while (spans[spanIndex]?.[0] < end) {
-        const [from, to] = spans[spanIndex++];
-        hiddenUntil = to;
-        yield {
-          start: from,
-          end: to,
-          kind: "atom",
-          starter: false,
-          mark: false,
-        };
-      }
-      continue;
-    }
-    if (end <= hiddenUntil) continue;
     if (node.type !== "text") {
       yield {
         start,
         end,
         kind: node.type === "break" ? "hardBreak" : "atom",
         code: node.type === "inlineCode",
+        footnote: node.type === "footnoteReference",
         starter: openingAtomTypes.has(node.type),
         mark: lastAtomMark(text, node),
         hold:
@@ -352,20 +269,8 @@ function* tokens(text, paragraph, quoteDepth, diagnostic) {
       };
       continue;
     }
-    for (let cursor = Math.max(start, hiddenUntil); cursor < end;) {
+    for (let cursor = start; cursor < end;) {
       const offset = cursor;
-      if (spans[spanIndex]?.[0] === cursor) {
-        hiddenUntil = spans[spanIndex++][1];
-        cursor = hiddenUntil;
-        yield {
-          start: offset,
-          end: hiddenUntil,
-          kind: "atom",
-          starter: false,
-          mark: false,
-        };
-        continue;
-      }
       lexeme.lastIndex = cursor;
       const match = lexeme.exec(text);
       cursor = Math.min(end, match ? lexeme.lastIndex : cursor + 1);
@@ -387,19 +292,23 @@ function followsAbbreviation(text, start, paragraphStart) {
   // All admitted abbreviations are short. Bound lookbehind independently of
   // paragraph length, and include one extra code unit for a word boundary.
   const preceding = text.slice(Math.max(paragraphStart, start - 12), start);
-  const word = /(?:^|[^\p{L}\p{N}.])([A-Za-z.]+)$/u.exec(preceding)?.[1];
+  const form = /(?:^|([^\p{L}\p{N}.]))([A-Za-z.]+)$/u.exec(preceding);
+  if (!form) return false;
+  const [, boundary, word] = form;
   return (
-    word !== undefined && (/^[A-Z]$/u.test(word) || abbreviations.has(word))
+    abbreviations.has(word) ||
+    (/^[A-Z]$/u.test(word) && boundary !== "/" && boundary !== "_")
   );
 }
 
-function closingDelimiter(text, token, frames, afterSpace) {
+function closingDelimiter(text, token, frames, afterSpace, previous) {
   const raw = token.raw;
   const straight = raw === '"' || raw === "'";
   const contraction =
     raw === "'" &&
     !afterSpace &&
-    letterOrDigit.test(text[token.start - 1] ?? "") &&
+    (letterOrDigit.test(text[token.start - 1] ?? "") ||
+      previous?.kind === "atom") &&
     letterOrDigit.test(text[token.end] ?? "");
   if (contraction) return null;
   if (frames.at(-1) === raw || closingOnly.has(raw)) return "close";
@@ -423,10 +332,20 @@ function starter(text, next, delimiter, paragraphEnd) {
   // Some markers still yield a fused finding even though the bytes must stay.
   if (/^[-+*]$/u.test(raw) && whitespace.test(text[next.end] ?? ""))
     return { valid: false, lower: false, hold: true };
-  const hold = raw === "#" || raw === "~" || raw === "|" || raw === ">";
+  if (raw === "#" && /^\d/u.test(text[next.end] ?? ""))
+    return { valid: false, lower: false, hold: false };
+  const suffix = text.slice(next.end, next.end + 7);
+  const heading = raw === "#" && /^#{0,5}(?:[ \t\r\n]|$)/u.test(suffix);
+  const firstItem = /^0{0,8}1$/u.test(raw);
+  const ordered =
+    firstItem &&
+    (/^\)[ \t](?=\S|[ \t])/u.test(suffix) ||
+      /^\.[ \t]+[\p{Lowercase}]/u.test(suffix));
+  const hold = heading || ordered || raw === "~" || raw === "|" || raw === ">";
   if (
     terminalMarks.test(raw) ||
-    /^[&,;:，；：、"'\u2019\p{Co}\p{Sc}\p{Pd}§]$/u.test(raw)
+    (delimiter !== "open" &&
+      /^[&,;:，；：、"'\u2019\p{Co}\p{Sc}\p{Pd}§]$/u.test(raw))
   )
     return { valid: false, lower: false, hold };
   let initial = raw;
@@ -457,6 +376,7 @@ function wordAllowsWrap(raw) {
  * independently rescan the candidate when reporting or deciding write admission.
  */
 function scanParagraph(text, paragraph, quotes, visit, diagnostic = false) {
+  if (displayLiteral(text, paragraph)) return;
   const { start, end } = paragraph.position;
   const frames = [];
   const alert = quotes
@@ -486,7 +406,13 @@ function scanParagraph(text, paragraph, quotes, visit, diagnostic = false) {
 
     const delimiter =
       token.kind === "text"
-        ? closingDelimiter(text, token, frames, Boolean(gap) || !previous)
+        ? closingDelimiter(
+            text,
+            token,
+            frames,
+            Boolean(gap) || !previous,
+            previous,
+          )
         : null;
     if (previous) {
       if (gap?.lineBreak) {
@@ -514,6 +440,7 @@ function scanParagraph(text, paragraph, quotes, visit, diagnostic = false) {
         previous.mark &&
         !previous.abbreviation &&
         frames.length === 0 &&
+        (!token.footnote || gap) &&
         !(previous.promoted && token.kind === "atom")
       ) {
         const next = starter(text, token, delimiter, end.offset);
@@ -539,7 +466,7 @@ function scanParagraph(text, paragraph, quotes, visit, diagnostic = false) {
       if (!/[()[\]{}]/u.test(raw)) {
         for (const hit of raw.matchAll(/[!?][+=]+ (?=[A-Z])/gu)) {
           const start = token.start + hit.index + hit[0].length - 1;
-          const pad = { start, end: start + 1 };
+          const pad = { start, end: start + 1, code: true };
           visit("fused", pad, { start });
           visit("split", pad, { start });
         }
@@ -570,11 +497,47 @@ function scanParagraph(text, paragraph, quotes, visit, diagnostic = false) {
   }
 }
 
-function continuationPrefix(text, paragraph, lineStarts) {
+function continuationPrefix(text, paragraph, lineStarts, code = false) {
   const { start } = paragraph.position;
-  return text
-    .slice(lineStarts[start.line - 1], start.offset)
-    .replace(/[^> \t]/gu, " ");
+  const prefix = text.slice(lineStarts[start.line - 1], start.offset);
+  if (!code) return prefix.replace(/[^> \t]/gu, " ");
+  const quote = /^(?:[ \t]*>[ \t]?)+/u.exec(prefix);
+  if (quote) return quote[0];
+  return prefix.replace(/\[[ xX]\][ \t]+$/u, "").replace(/[^> \t]/gu, " ");
+}
+
+function preservesListStructure(tree) {
+  const pending = [tree];
+  while (pending.length) {
+    const node = pending.pop();
+    const children = node.children ?? [];
+    if (node.type === "listItem") {
+      let sawParagraph = false;
+      let interveningBlock;
+      let sawCode = false;
+      for (const child of children) {
+        if (child.type === "paragraph") {
+          if (
+            interveningBlock &&
+            (sawParagraph ||
+              sawCode ||
+              child.position.start.line <=
+                interveningBlock.position.end.line + 1)
+          )
+            return false;
+          sawParagraph = true;
+          interveningBlock = undefined;
+        } else if (child.type !== "definition") {
+          interveningBlock = child;
+          sawCode ||= child.type === "code";
+        }
+      }
+    }
+    if (node.type !== "paragraph" && !opaqueBlocks.has(node.type)) {
+      for (const child of children) pending.push(child);
+    }
+  }
+  return true;
 }
 
 /** Layout-owned line prefixes belong to the same Markdown paragraph. A list
@@ -585,6 +548,9 @@ export function formatSentences(
   tree,
   { endOfLine = "lf", maximumBytes = null, detectionOnly = false } = {},
 ) {
+  // Hold all sentence edits when a continuation paragraph would cross a
+  // list item's block boundary. Auditing still reports the authored prose.
+  if (!preservesListStructure(tree)) return text;
   const starts = sourceLines(text);
   const eol =
     endOfLine === "crlf" || (endOfLine === "preserve" && text.includes("\r\n"))
@@ -608,7 +574,14 @@ export function formatSentences(
       if (kind !== "join" && kind !== "split") return;
       if (!detectionOnly) {
         append(text.slice(position, gap.start));
-        append(kind === "join" ? " " : eol + prefix);
+        append(
+          kind === "join"
+            ? " "
+            : eol +
+                (gap.code
+                  ? continuationPrefix(text, node, starts, true)
+                  : prefix),
+        );
       }
       position = gap.end;
     });

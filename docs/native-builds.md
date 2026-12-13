@@ -1,4 +1,7 @@
-# Controlled native builds
+# Controlled native builds for historical releases
+
+These instructions reproduce earlier Snapper native artifacts for release history and recovery.
+The v5 core ships the first-party JavaScript engine and uses the [current release runbook](release-operations.md).
 
 The owner approved hosted builds of frozen Snapper 0.11.9 on 2026-10-05.
 The original repository license remains AGPL-3.0-only.
@@ -11,7 +14,7 @@ The [build manifest](../assets/native-build.json) pins the source commit, Cargo 
 It remains the frozen input for the accepted Snapper 0.11.9 artifacts.
 The [historical tool manifest](../scripts/legacy-native-tool-manifest.json) binds the two native executables and their original rights evidence.
 
-The separate [next-build input](../scripts/native-build-next.json) prepares Snapper 0.11.10, Rust 1.99.1 and cargo-about 0.9.3; cargo-auditable 0.7.7 and rust-audit-info 0.5.4 remain current.
+The separate [next-build input](../scripts/native-build-next.json) prepares Snapper 0.11.10, Rust 1.99.1 and cargo-about 0.9.3; cargo-auditable 0.7.7 and rust-audit-info 0.5.4 were retained in that prepared input.
 These candidate inputs do not update shipped binaries, existing rights evidence or acquisition URLs.
 Snapper 0.11.10 still contains [issue 530](https://github.com/TurtleTech-ehf/snapper/issues/530): Markdown slash pairs, intraword underscores and plus signs can hide sentence boundaries and produce a false clean check.
 

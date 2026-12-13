@@ -53,8 +53,15 @@ import {
   createQualificationEvidenceReader,
   qualificationRequestLimit,
 } from "../scripts/github-evidence.js";
-import { consumerPackage, receiptFor } from "../scripts/frozen-core-inputs.js";
-import { requiresReleasePerformance } from "../scripts/release-coordinates.js";
+import {
+  consumerPackage,
+  receiptFor,
+  verifyFirstPartyConsumerLock,
+} from "../scripts/frozen-core-inputs.js";
+import {
+  releaseContract,
+  requiresReleasePerformance,
+} from "../scripts/release-coordinates.js";
 import corpusOracles from "./fixtures/performance-oracles.json" with { type: "json" };
 import { measuredCorpusOriginal } from "./helpers.js";
 
@@ -68,6 +75,12 @@ const coreIdentity = {
   integrity: "sha512-" + Buffer.alloc(64).toString("base64"),
 };
 const toolManifestSha256 = "c".repeat(64);
+const firstPartyEngine = (version) => ({
+  backend: "first-party",
+  target: "node",
+  version,
+  sourceSha256: "1".repeat(64),
+});
 const readRelease = async (_records, ctx) => ({
   release: {
     version,
@@ -93,6 +106,126 @@ const currentImage = `ubuntu${ubuntuRunnerPattern.exec(linuxRunner)[1]}`;
 const otherRunner =
   linuxRunner === "ubuntu-24.04" ? "ubuntu-26.04" : "ubuntu-24.04";
 const otherImage = `ubuntu${ubuntuRunnerPattern.exec(otherRunner)[1]}`;
+
+test("v5 CI omits only the archived WASM verifier job from the core proof inventory", () => {
+  const matrix = nodeMatrixFixture();
+  const wasmJobs = jobNames(matrix, "4.0.1");
+  assert.ok(wasmJobs.includes("wasm-verifiers / verifiers"));
+  const currentJobs = jobNames(matrix, "5.0.0");
+  assert.deepEqual(
+    currentJobs,
+    wasmJobs.filter((name) => name !== "wasm-verifiers / verifiers"),
+  );
+  assert.ok(currentJobs.includes("Distribution"));
+});
+
+test("v5 layout proof binds the first-party engine without a WASM tool manifest", async () => {
+  const version = "5.0.0";
+  const f = fixture(1, false, version);
+  const [record] = f.records;
+  const historical = (await readRelease(f.records, f.ctx)).release;
+  const { toolManifestSha256: _legacy, ...common } = historical;
+  const release = { ...common, version, engine: firstPartyEngine(version) };
+  const validation = {
+    ...record.lane,
+    source: f.ctx.sha,
+    release,
+    lockSha256: locked,
+    requireInstalled: true,
+  };
+  assert.equal(validateConsumer(record.consumer, validation), record.consumer);
+
+  const stale = structuredClone(record.consumer);
+  stale.records[0].engine = { ...release.engine, sourceSha256: "b".repeat(64) };
+  stale.records[0].runtimeQualification.engine = stale.records[0].engine;
+  assert.throws(
+    () => validateConsumer(stale, validation),
+    /Engine differs from the trusted release/u,
+  );
+
+  const legacy = structuredClone(record.consumer);
+  legacy.records[0].toolManifestSha256 = toolManifestSha256;
+  assert.throws(
+    () => validateConsumer(legacy, validation),
+    /First-party layout cannot carry/u,
+  );
+});
+
+test("corpus evidence retains only the reviewed ordered additions for each release", () => {
+  const version = "5.0.0";
+  const f = fixture(1, false, version);
+  const { consumer } = f.records.find(
+    ({ lane }) => lane.node === nodeSupport.reference,
+  );
+  const observed = measuredCorpusOriginal(consumer.performance, consumer);
+  const python = consumer.performance.python;
+  const encode = () => Buffer.from(JSON.stringify(observed));
+  const reviewed = {
+    owlapi: "9b08aa00ed19115080c71db8b491b5b5da1fdac479c0f6d0327bfa96a6a1dca9",
+    webvowl: "45bedb5565a2c0d2d8288b5d2f82fee7a14122eab580a142e1845d7f04b830d8",
+  };
+  const field = "reviewedDiagnosticAdditionsSha256";
+  assert.throws(
+    () => createMeasuredCorpusEvidence(encode(), consumer, python),
+    /owlapi reviewed diagnostic additions/u,
+  );
+  for (const [name, digest] of Object.entries(reviewed))
+    observed.corpora[name][field] = digest;
+  const { performance } = createMeasuredCorpusEvidence(
+    encode(),
+    consumer,
+    python,
+  );
+  for (const [name, digest] of Object.entries(reviewed))
+    assert.equal(performance.corpora[name][field], digest);
+  observed.corpora.webvowl[field] = reviewed.owlapi;
+  assert.throws(
+    () => createMeasuredCorpusEvidence(encode(), consumer, python),
+    /webvowl reviewed diagnostic additions/u,
+  );
+
+  observed.corpora.webvowl[field] = reviewed.webvowl;
+  for (const corpus of Object.values(observed.corpora))
+    for (const sample of corpus.observations) sample.version = "4.0.1";
+  const published = {
+    ...consumer,
+    version: "4.0.1",
+    wasmSha256:
+      "9281d86b8661bb409e8da429c674933ce2a4aba98733e51112f49c7f5728a6fc",
+  };
+  assert.equal(
+    createMeasuredCorpusEvidence(encode(), published, python).performance
+      .corpora.owlapi[field],
+    reviewed.owlapi,
+  );
+  assert.throws(
+    () =>
+      createMeasuredCorpusEvidence(
+        encode(),
+        { ...published, wasmSha256: "a".repeat(64) },
+        python,
+      ),
+    /owlapi unexpected diagnostic additions/u,
+  );
+});
+
+test("v5 dedicated consumer lock admits only the root and a dependency-free core", () => {
+  const packageName = coreIdentity.package;
+  const core = `node_modules/${packageName}`;
+  const lock = { packages: { "": {}, [core]: { version: "5.0.0" } } };
+  verifyFirstPartyConsumerLock(lock, packageName);
+  const extra = structuredClone(lock);
+  extra.packages["node_modules/other"] = {};
+  assert.throws(
+    () => verifyFirstPartyConsumerLock(extra, packageName),
+    /first-party consumer lock graph/u,
+  );
+  lock.packages[core].optionalDependencies = { other: "1.0.0" };
+  assert.throws(
+    () => verifyFirstPartyConsumerLock(lock, packageName),
+    /first-party core lock optionalDependencies/u,
+  );
+});
 
 test("the actual manual CI record uses the authenticated checkout package and needs no provider credential", async (t) => {
   const root = fileURLToPath(new URL("../", import.meta.url));
@@ -212,6 +345,11 @@ test("the recorded Ubuntu lane owns historical image validation", () => {
 
 const sha = (character) => character.repeat(40);
 function fixture(attempt = 1, fork = false, candidateVersion = version) {
+  const contract = releaseContract(candidateVersion);
+  const layoutEngine =
+    contract.backend === "first-party"
+      ? firstPartyEngine(candidateVersion)
+      : engine;
   const now = Date.parse("2026-10-27T12:00:00Z"),
     repo = { id: 11, full_name: repository, default_branch: "main" };
   const matrix = nodeMatrixFixture();
@@ -257,7 +395,7 @@ function fixture(attempt = 1, fork = false, candidateVersion = version) {
     run_started_at: new Date(now - 10000).toISOString(),
     updated_at: new Date(now - 100).toISOString(),
   };
-  const original = jobNames(matrix).map((name, index) => ({
+  const original = jobNames(matrix, candidateVersion).map((name, index) => ({
     id: index + 1,
     check_run_url:
       "https://api.github.com/repos/" +
@@ -330,7 +468,7 @@ function fixture(attempt = 1, fork = false, candidateVersion = version) {
       },
       transport,
       consumer: {
-        schemaVersion: 2,
+        schemaVersion: contract.consumerReportSchemaVersion,
         passed: true,
         candidate: snapshot.commit,
         node: "v" + node,
@@ -424,9 +562,10 @@ function fixture(attempt = 1, fork = false, candidateVersion = version) {
           String(index + 3).repeat(64),
         ),
       };
-      layout.engine = engine;
-      layout.runtimeQualification.engine = engine;
-      layout.toolManifestSha256 = toolManifestSha256;
+      layout.engine = layoutEngine;
+      layout.runtimeQualification.engine = layoutEngine;
+      if (contract.backend === "wasm")
+        layout.toolManifestSha256 = toolManifestSha256;
       layout.installedQualification = {
         layout: layout.layout,
         platform: layout.platform,
@@ -1070,7 +1209,7 @@ async function redirectedCoreQualification(
     recordedAt: new Date(f.now).toISOString(),
     snapshot: f.ctx.snapshot,
     matrix: f.matrix,
-    jobs: jobNames(f.matrix),
+    jobs: jobNames(f.matrix, candidateVersion),
     lanes: f.records,
     executions: first.jobs
       .filter(({ name }) => name !== "CI / acceptance")
@@ -1607,10 +1746,14 @@ test("measured admission binds each reviewed addition to its candidate identity"
   const incorrect = structuredClone(original);
   incorrect.corpora.webvowl.reviewedDiagnosticAdditionsSha256 =
     review.corpora.owlapi;
-  for (const [report, identity] of [
-    [missing, subject],
-    [incorrect, subject],
-    [original, { ...subject, wasmSha256: "3".repeat(64) }],
+  for (const [report, identity, message] of [
+    [missing, subject, /owlapi reviewed diagnostic additions/u],
+    [incorrect, subject, /webvowl reviewed diagnostic additions/u],
+    [
+      original,
+      { ...subject, wasmSha256: "3".repeat(64) },
+      /owlapi unexpected diagnostic additions/u,
+    ],
   ])
     assert.throws(
       () =>
@@ -1619,7 +1762,7 @@ test("measured admission binds each reviewed addition to its candidate identity"
           identity,
           consumer.performance.python,
         ),
-      /corpus evidence differs from the reviewed diagnostic additions/u,
+      message,
     );
 });
 

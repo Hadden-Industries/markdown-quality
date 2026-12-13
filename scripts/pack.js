@@ -467,7 +467,11 @@ export function packRelease(
     // A sibling generation can be published by one rename on the target volume.
     const cacheWorkspace = join(parent, "node_modules");
     const pending = join(cacheWorkspace, `${basename(output)}.advance-v2`);
+    // Windows can keep an archive handle open after npm exits, making
+    // the directory rename fail with EBUSY. Use the existing leased,
+    // manifest-last delivery for a first-party Windows destination.
     const coordinated =
+      (firstParty && process.platform === "win32") ||
       advanceCache ||
       emptyDestination(output) ||
       lstatSync(pending, { throwIfNoEntry: false });
@@ -631,10 +635,18 @@ export function packRelease(
         !emptyDestination(output)
       )
         return reopenPack(output, inventory, sbom);
-      cacheOperation(output, "publish", {
-        generation: basename(generation),
-        proposed: capturePack(generation),
-      });
+      try {
+        cacheOperation(output, "publish", {
+          generation: basename(generation),
+          proposed: capturePack(generation),
+        });
+      } catch (error) {
+        // A competing delivery can win between the preflight and lease.
+        // Reopen every original before reusing its complete generation.
+        if (!error.message.includes("publication lost its vacant destination"))
+          throw error;
+        return reopenPack(output, inventory, sbom);
+      }
       return inventory;
     }
     if (!lstatSync(output, { throwIfNoEntry: false })) {

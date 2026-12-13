@@ -30,14 +30,30 @@ import {
 
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-/** Bind complete v4 coverage to the raw four recipient tuples and source census. */
+/** Bind complete single-core coverage to the raw four recipient tuples and source census. */
 export function verifyDistributionRecipientCoverage(
   release,
   inventory,
   { directory, manifestSha256, sourceDirectory = directory } = {},
 ) {
-  if (releaseContract(release.version).kind === "native") return;
-  assert.equal(inventory.schemaVersion, 2);
+  const contract = releaseContract(release.version);
+  if (contract.kind === "native") return;
+  const firstParty = contract.backend === "first-party";
+  assert.equal(inventory.schemaVersion, contract.manifestSchemaVersion);
+  if (firstParty) {
+    assert.deepEqual(inventory.coverage, [
+      {
+        package: "core",
+        bundledPackages: 0,
+        sourceSha256: release.engine.sourceSha256,
+      },
+    ]);
+    assert.ok(!Object.hasOwn(inventory, "verifierTransportSha256"));
+    assert.deepEqual(Object.keys(inventory.tools).sort(), [
+      "cyclonedx",
+      "syft",
+    ]);
+  }
   assert.equal(
     inventory.releaseQualification,
     "complete",
@@ -70,7 +86,7 @@ export function verifyDistributionRecipientCoverage(
   const required = [
     "core-distribution.cdx.json",
     "distribution-sbom.cdx.json",
-    "recipient-rust-audit.json.gz",
+    ...(firstParty ? [] : ["recipient-rust-audit.json.gz"]),
     ...runners.flatMap((runner) =>
       layouts.flatMap((layout) => [
         `consumer-${runner}-${layout}.cdx.json`,
@@ -103,6 +119,10 @@ export function verifyDistributionRecipientCoverage(
     },
     "Source npm graph result differs from the original source census",
   );
+  if (firstParty) {
+    assert.ok(!payloads.has("recipient-rust-audit.json.gz"));
+    assert.deepEqual(sourceNpmCensus(sourceBom), { packages: 0, edges: 0 });
+  }
   const graphReceipts = new Set();
   const read = (name) => {
     const bytes = releaseBytes(join(directory, name), 8_388_608);
@@ -152,6 +172,7 @@ export function verifyDistributionRecipientCoverage(
       ]);
       assert.equal(graph.originSha256, receipt.originSha256);
       assert.equal(graph.identities, bom.components.length);
+      if (firstParty) assert.equal(graph.packages, 1);
       assert.ok(
         Number.isSafeInteger(graph.packages) &&
           graph.packages >= graph.identities,

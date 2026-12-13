@@ -136,8 +136,8 @@ export function verifyStagingContinuation({
 }) {
   assert.equal(hash(Buffer.from(origins.bytes)), originsSha);
   const map = JSON.parse(origins.bytes);
-  const wasm = releaseContract(release.version).kind === "core-only";
-  if (wasm) {
+  const coreOnly = releaseContract(release.version).kind === "core-only";
+  if (coreOnly) {
     verifyReleaseManifestMembership(release, release.version);
     assert.equal(map.schemaVersion, 2);
     verifyReviewedCandidate(review, candidate.run, candidate.jobs);
@@ -158,7 +158,7 @@ export function verifyStagingContinuation({
     ),
     undefined,
     mode === "legacy" ? undefined : mode,
-    wasm ? inactiveQualificationJobs(mode, release.version) : [],
+    coreOnly ? inactiveQualificationJobs(mode, release.version) : [],
   );
   assert.equal(stage.runnerPolicy?.source, stage.run.head_sha);
   assert.match(stage.runnerPolicy.ubuntu, ubuntuRunnerPattern);
@@ -168,7 +168,7 @@ export function verifyStagingContinuation({
     stage.runnerPolicy.windows === legacyWindowsRunner
       ? "windows-latest"
       : stage.runnerPolicy.windows;
-  const retainedJobs = wasm
+  const retainedJobs = coreOnly
     ? []
     : [
         `retained (${retainedWindows})`,
@@ -180,7 +180,7 @@ export function verifyStagingContinuation({
     ".github/workflows/publish.yml",
     [
       "admit",
-      ...(wasm
+      ...(coreOnly
         ? []
         : [map.schemaVersion === 2 ? "decision" : "review", ...retainedJobs]),
       "stage",
@@ -203,7 +203,7 @@ export function verifyStagingContinuation({
     },
     release.archives,
   );
-  if (!wasm) {
+  if (!coreOnly) {
     assert.ok(
       map.recovery?.originsSha256,
       "Finalization requires the deliberate core continuation",
@@ -294,8 +294,8 @@ function publicationRunnerPolicy(publication, gh) {
 /** Each retained writer is authenticated once before public qualification. */
 export async function verifyRetainedOrigins({ release, context, acquire }) {
   const originals = new Map();
-  const wasm = releaseContract(release.version).kind === "core-only";
-  const retained = wasm
+  const coreOnly = releaseContract(release.version).kind === "core-only";
+  const retained = coreOnly
     ? context.origins.records.filter(({ state }) => state === "retained")
     : context.origins.records.slice(0, 2);
   for (const origin of retained) {
@@ -305,7 +305,7 @@ export async function verifyRetainedOrigins({ release, context, acquire }) {
   for (const origin of originals.values()) {
     const { original, file } = await acquire(origin);
     assert.equal(original.run.head_sha, origin.source);
-    if (wasm) {
+    if (coreOnly) {
       const originalMap = JSON.parse(
         file("frozen-release/publication-origins.json"),
       );

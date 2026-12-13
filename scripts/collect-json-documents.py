@@ -48,8 +48,10 @@ def identity(path, body):
 
 def source_family():
     package = json.loads(read_owned("package.json"))
-    manifest = json.loads(read_owned("assets/tool-manifest.json"))
     major = int(package["version"].split(".", 1)[0])
+    if major == 5:
+        return package, 3, []
+    manifest = json.loads(read_owned("assets/tool-manifest.json"))
     if major == 4:
         if manifest["schemaVersion"] != 3 or manifest["engine"]["backend"] != "wasm" or "platforms" in manifest:
             raise ValueError("Core-only tool manifest differs from the source release family")
@@ -60,7 +62,7 @@ def source_family():
 
 
 def release_directory(schema):
-    return "dist/json-qualification-v4" if schema == 2 else "dist/json-qualification"
+    return {1: "dist/json-qualification", 2: "dist/json-qualification-v4", 3: "dist/json-qualification-v5"}[schema]
 
 
 def release_inventory(package, schema, platforms):
@@ -81,11 +83,13 @@ def release_inventory(package, schema, platforms):
 
 
 def authority_paths():
-    yield "assets/tool-manifest.json"
+    package, schema, platforms = source_family()
+    yield "package.json"
+    if schema < 3:
+        yield "assets/tool-manifest.json"
     yield "test/fixtures/performance-oracles.json"
     for name in ("owlapi", "webvowl"):
         yield f"test/fixtures/performance-incumbents/{name}.json.gz"
-    package, schema, platforms = source_family()
     for platform, _ in platforms:
         yield f"packages/{platform}/MPL-SOURCE.tar.xz"
     release = release_inventory(package, schema, platforms)
@@ -159,6 +163,18 @@ def admitted_documents():
         for entry in item["files"]:
             if len(bodies["package/" + entry["path"]]) != entry["size"]:
                 raise ValueError("Packed member size differs from stage")
+        if schema == 3:
+            engines = {key.removeprefix("package/"): value for key, value in inventory.items()
+                       if key.startswith("package/src/") and key.endswith(".js")}
+            encoded = json.dumps(engines, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            expected_engine = {"backend": "first-party", "target": "node", "version": package["version"],
+                               "sourceSha256": hashlib.sha256(encoded).hexdigest()}
+            if (not engines or engines != release.get("engineSources") or expected_engine != release.get("engine")
+                    or any(name in release for name in ("native", "wasm", "wasmEvidence", "toolManifestSha256"))
+                    or any("node_modules" in key.lower().split("/") or key.lower().endswith(".wasm")
+                           or key.lower().startswith("package/assets/wasm/") or key.lower() == "package/assets/tool-manifest.json"
+                           for key in inventory)):
+                raise ValueError("First-party engine differs from the packed source inventory")
         if read_owned(path) != source:
             raise ValueError("Package archive changed during admission")
         if item["name"] != "core" and bodies["package/MPL-SOURCE.tar.xz"] != read_owned(

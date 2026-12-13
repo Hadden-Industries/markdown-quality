@@ -98,3 +98,50 @@ test("adjacent ordered lists with different delimiters are refused before mergin
     code: "PRESERVATION",
   });
 });
+
+test("list padding stays valid even at the largest configured tab width", () => {
+  for (const tabWidth of [2, 3, 4, 5, 6, 7, 8]) {
+    for (const bullets of [
+      "- One\n- Two\n",
+      "1. First\n2. Last\n",
+      "- ***\n",
+    ]) {
+      assert.equal(layout(bullets, { tabWidth }), bullets);
+    }
+    const indent = " ".repeat(Math.min(5, tabWidth));
+    for (const section of ["***", "- subitem"]) {
+      const result = layout("- foo\n  " + section + "\n", { tabWidth });
+      assert.equal(result, "- foo\n" + indent + section + "\n");
+      assert.equal(layout(result, { tabWidth }), result);
+    }
+  }
+});
+test("destinations and titles round-trip when unwrapped text would change their meaning", () => {
+  for (const [input, expected] of [
+    ["[//]: <> (comment)", '[//]: <> "comment"'],
+    ["[ref]: <https://example.org/a)b>", "[ref]: <https://example.org/a)b>"],
+    ["[ref]: <x(y)>", "[ref]: x(y)"],
+    ['[x](<> "Hi")', '[x](<> "Hi")'],
+    [
+      '[x](https://example.org "Show &amp;copy;")',
+      '[x](https://example.org "Show \\&copy;")',
+    ],
+    ['[r]: path "Show &amp;#65;"', '[r]: path "Show \\&#65;"'],
+  ]) {
+    assert.equal(layout(input), expected + "\n");
+    assert.equal(layout(expected + "\n"), expected + "\n");
+  }
+});
+test("cell content and recovered headings keep authored Unicode and omit heading delimiters", () => {
+  assert.equal(
+    layout("a | b\n--|--\nX | \u00a0\n"),
+    "| a   | b   |\n| --- | --- |\n| X   | \u00a0   |\n",
+  );
+  for (const source of [
+    "Contact [person@example.org]\n===\n",
+    "# Contact [person@example.org] ###\n",
+  ]) {
+    assert.equal(layout(source), "# Contact [person@example.org]\n");
+  }
+  assert.equal(layout("- foo\n  ***\n  bar\n"), "- foo\n  ***\n  bar\n");
+});

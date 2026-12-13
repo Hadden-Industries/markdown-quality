@@ -41,7 +41,9 @@ test("the repository CLI checks its own root and includes required one-core and 
   const release = JSON.parse(
     readFileSync(resolve(root, packed, "release-manifest.json"), "utf8"),
   );
-  assert.equal(release.schemaVersion, 2);
+  assert.equal(release.schemaVersion, 3);
+  assert.equal(release.engine.backend, "first-party");
+  assert.ok(!Object.hasOwn(release, "wasmEvidence"));
   assert.deepEqual(
     release.archives.map(({ name }) => name),
     ["core"],
@@ -56,10 +58,9 @@ test("the repository CLI checks its own root and includes required one-core and 
     "docs/releases/1.0.3.json",
     packed + "/release-manifest.json",
     packed + "/source-sbom.cdx.json",
-    packed + "/wasm-build-evidence.json",
-    packed + "/wasm-embedded-components.json",
+
     `${packed}/${core.filename}!/package/package.json`,
-    `${packed}/${core.filename}!/package/assets/tool-manifest.json`,
+    `${packed}/${core.filename}!/package/assets/source-identity.json`,
     "test/fixtures/performance-incumbents/owlapi.json.gz!/owlapi.json",
     "test/fixtures/performance-incumbents/webvowl.json.gz!/webvowl.json",
   ])

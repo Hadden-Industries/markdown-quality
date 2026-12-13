@@ -32,7 +32,6 @@ test("workflow contracts reject broken metadata, callers and shared deadline dri
   const download = ".github/actions/download-evidence/action.yml";
   const ci = ".github/workflows/ci.yml";
   const qualification = ".github/workflows/qualification.yml";
-  const release = ".github/workflows/release-qualification.yml";
   const promotion = ".github/workflows/promote-release.yml";
   const transfer = (data) =>
     data.jobs.producer.steps.find(
@@ -77,33 +76,14 @@ test("workflow contracts reject broken metadata, callers and shared deadline dri
       /one blocking source gate/u,
     ],
     [
-      "skipped fresh release source admission",
-      release,
+      "missing release source tools",
+      ".github/workflows/release-fresh-qualification.yml",
       (data) => {
-        data.jobs.resolve.steps.find(
-          (step) => step.run === "npm run check:source",
-        ).if = "false";
-      },
-      /fresh WASM verification requires one blocking source gate/u,
-    ],
-    [
-      "fresh WASM verifiers can run before source admission",
-      release,
-      (data) => {
-        delete data.jobs["wasm-verifiers"].needs;
-      },
-      /fresh WASM verification requires one blocking source gate/u,
-    ],
-    [
-      "fresh qualification bypasses failed source admission",
-      release,
-      (data) => {
-        data.jobs.fresh.if = data.jobs.fresh.if.replace(
-          "needs.resolve.result == 'success' && ",
-          "",
+        data.jobs.resolve.steps = data.jobs.resolve.steps.filter(
+          (step) => step.uses !== "./.github/actions/setup-producer",
         );
       },
-      /fresh qualification requires successful source and WASM gates/u,
+      /one blocking source gate with locked tools/u,
     ],
     [
       "composite timeout",

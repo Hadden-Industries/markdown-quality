@@ -11,7 +11,10 @@ import {
   readStagingJournal,
 } from "./release-staging-evidence.js";
 import { validatePublicationOrigins } from "./publication-origins.js";
-import { verifyReleaseAcceptance } from "./release-acceptance.js";
+import {
+  ownerDecisionSchemaVersions,
+  verifyReleaseAcceptance,
+} from "./release-acceptance.js";
 import assert from "node:assert/strict";
 import {
   decodeHistoryCheckpoint,
@@ -318,7 +321,10 @@ function verifyCurrentWriterFiles(entry, version, reservedDecisions) {
   const effects = verifyEffectJournal(journal, context);
   if (job === "archive") {
     const acceptance = JSON.parse(approval);
-    assert.equal(acceptance.schemaVersion, 3);
+    assert.equal(
+      acceptance.schemaVersion,
+      ownerDecisionSchemaVersions(acceptance.version).at(-1),
+    );
     assert.equal(acceptance.phase, "acceptance");
     assert.equal(releaseContract(acceptance.version).kind, "core-only");
     assert.equal(acceptance.repository, repository);

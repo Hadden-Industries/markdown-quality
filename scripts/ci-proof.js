@@ -44,7 +44,7 @@ export function matrixLanes(matrix) {
   validateFrozenMatrix(matrix, nodeSupport);
   return matrix.os.flatMap((os) => matrix.node.map((node) => ({ os, node })));
 }
-export function jobNames(matrix) {
+export function jobNames(matrix, version) {
   return [
     "Candidate policy",
     "Dependencies",
@@ -56,7 +56,9 @@ export function jobNames(matrix) {
     referenceProducer,
     ...matrixLanes(matrix).map(laneProducer),
     "Product / Complete runtime qualification",
-    "wasm-verifiers / verifiers",
+    ...(releaseContract(version).backend === "wasm"
+      ? ["wasm-verifiers / verifiers"]
+      : []),
     acceptance,
   ];
 }
@@ -320,6 +322,7 @@ async function readOriginalRelease(records, ctx, read) {
     await unpack(input.consumerTransport, consumer);
     const { receipt } = readFrozenCoreInputs(archives, consumer);
     const missingPerformance =
+      releaseContract(release.version).backend === "wasm" &&
       requiresReleasePerformance(release.version) &&
       records.some(
         ({ lane, consumer }) =>
@@ -543,7 +546,12 @@ export async function createReceipt({
   let observations = records;
   if (!observations) {
     requireResults(needs, sourceVersion);
-    registeredJobs = await receiptJobs(run, jobNames(matrix), provider, sleep);
+    registeredJobs = await receiptJobs(
+      run,
+      jobNames(matrix, sourceVersion),
+      provider,
+      sleep,
+    );
     observations = await readAcknowledgedLaneRecords({
       run,
       matrix,
@@ -567,7 +575,7 @@ export async function createReceipt({
       "Original archive version differs from the authenticated source",
     );
   requireResults(needs, version);
-  const expected = jobNames(matrix);
+  const expected = jobNames(matrix, version);
   const executed = lanes(observations, ctx, matrix, original);
   assert.equal(executed[0].transport.workflow_run.head_sha, run.head_sha);
   const jobs =
@@ -752,7 +760,7 @@ export async function verifyProof({
     "Current proof requires a core-only archive",
   );
   if (expectedVersion !== undefined) assert.equal(version, expectedVersion);
-  const expected = jobNames(matrix);
+  const expected = jobNames(matrix, version);
   equal(
     receipt.jobs,
     expected,

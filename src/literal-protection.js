@@ -3,6 +3,18 @@ import { createHash } from "node:crypto";
 import { parse } from "./analysis.js";
 import { fail } from "./contracts.js";
 
+/** Keep a standalone dollar-delimited display literal outside line layout.
+ * This only recognizes its source boundary. No math renderer is involved.
+ */
+export function displayLiteral(source, node) {
+  if (node.type !== "paragraph") return false;
+  const { start, end } = node.position;
+  if (!source.startsWith("$$", start.offset)) return false;
+  const raw = source.slice(start.offset, end.offset).replace(/[ \t]+$/u, "");
+  if (raw.length < 4 || !raw.endsWith("$$")) return false;
+  return !raw.slice(2, -2).includes("$$");
+}
+
 /** Keep opaque metadata/HTML and whitespace-sensitive code spans out of printers. */
 export function protectOpaqueLiterals(text, memo, endOfLine) {
   const tree = memo ? memo.parse(text) : parse(text);
@@ -21,6 +33,7 @@ export function protectOpaqueLiterals(text, memo, endOfLine) {
       end = node.position.end.offset;
     const raw = text.slice(start, end);
     if (
+      displayLiteral(text, node) ||
       ["yaml", "toml", "json", "html"].includes(node.type) ||
       // The printer folds code within a Setext heading before emitting ATX.
       // Restoring a raw newline there would terminate the heading early.
@@ -30,7 +43,7 @@ export function protectOpaqueLiterals(text, memo, endOfLine) {
     ) {
       const marker = seed + "_" + records.length;
       const replacement =
-        node.type === "inlineCode"
+        node.type === "inlineCode" || node.type === "paragraph"
           ? `\`${marker}\``
           : node.type === "html"
             ? // A comment placeholder can become a block in a loose list and

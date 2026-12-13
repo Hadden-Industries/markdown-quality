@@ -351,7 +351,13 @@ def trusted_host_git(corpus):
     return str(host_git)
 
 
-def performance_command(node, cli, corpus, config=None, backend="wasm", worker_path=None):
+def performance_command(node, cli, corpus, config=None, backend=None, worker_path=None):
+    if backend is None:
+        package = json.loads((Path(cli).resolve().parent.parent / "package.json").read_text(encoding="utf-8"))
+        major = int(package["version"].split(".", 1)[0])
+        if major not in (3, 4, 5):
+            raise ValueError("Unsupported corpus package generation")
+        backend = {3: "native", 4: "wasm", 5: "first-party"}[major]
     return [node, str(Path(__file__).with_name("performance-check.mjs")), cli, str(corpus),
             json.dumps(ORACLES["invocationLimits"]), trusted_host_git(corpus),
             config or "", backend, *([str(worker_path)] if worker_path else [])]
@@ -454,30 +460,49 @@ def describe_mismatch(wanted, actual):
     return f"{detail} Expected {mismatch_excerpt(before, offset)}. Observed {mismatch_excerpt(after, offset)}."
 
 
+def verify_corpus_diagnostics(name, incumbent, result):
+    """Preserve the frozen sequence and require exactly the reviewed 4.0.1 additions."""
+    version = result["package"]["version"]
+    engine = result.get("engine") or {}
+    current = version.startswith("5.")
+    review = ORACLES["reviewedDiagnosticAdditions"]["4.0.1"]
+    if current:
+        ensure(result["schemaVersion"] == 7 and engine.get("backend") == "first-party",
+               "V5 observations require a first-party schema-7 report.")
+    elif version != "4.0.1" or engine.get("wasmSha256") != review["wasmSha256"]:
+        verify_corpus_sequence(name, "diagnostics", incumbent["diagnostics"], result["diagnostics"])
+        return None
+
+    # Compare in the original diagnostic vocabulary only for the digest.
+    # The observed v5 report must carry the new labels and is never mutated.
+    expected = incumbent["diagnostics"]
+    actual = result["diagnostics"]
+    ensure(isinstance(actual, list), f"{name} diagnostics must be an array.")
+    cursor, extra = 0, []
+    for index, observed in enumerate(actual):
+        record = observed
+        if current:
+            source = observed["source"]
+            ensure(source not in ("snapper", "eslint"), "Retired diagnostic source in v5 observation.")
+            if source in ("sentence", "markdown"):
+                record = {**observed, "source": "snapper" if source == "sentence" else "eslint"}
+        if cursor < len(expected) and record == expected[cursor]:
+            cursor += 1
+        else:
+            extra.append([index, record])
+    ensure(cursor == len(expected), f"{name} lost or reordered a retained finding at item {cursor + 1}.")
+    observed_pin = digest(json.dumps(extra, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode())
+    ensure(observed_pin == review["corpora"][name],
+           f"{name} findings differ from the ordered additions verified for 4.0.1.")
+    return observed_pin
+
+
 def verify_corpus_sequence(name, label, expected, observed):
     ensure(isinstance(expected, list) and isinstance(observed, list),
            f"{name} {label} must be JSON arrays.")
     for index, (wanted, actual) in enumerate(zip_longest(expected, observed, fillvalue=MISSING), start=1):
         if wanted != actual:
             raise ValueError(f"{name} {label} differ at item {index}.{describe_mismatch(wanted, actual)}")
-
-
-def verify_reviewed_diagnostic_additions(name, incumbent, observed, expected_sha256):
-    """Keep every original finding in order and bind each new finding and position."""
-    ensure(isinstance(observed, list), f"{name} diagnostics must be JSON arrays.")
-    matched, additions = 0, []
-    for index, finding in enumerate(observed):
-        if matched < len(incumbent) and finding == incumbent[matched]:
-            matched += 1
-        else:
-            additions.append([index, finding])
-    if matched != len(incumbent):
-        raise ValueError(f"{name} lacks the retained diagnostic at item {matched + 1}."
-                         f"{describe_mismatch(incumbent[matched], MISSING)}")
-    canonical = json.dumps(additions, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ensure(digest(canonical) == expected_sha256,
-           f"{name} differs from the reviewed ordered diagnostic additions.")
-    return additions
 
 
 def qualify(node, cli, corpus_parent, output, git_sources=None, *, correctness_only=False):
@@ -487,7 +512,6 @@ def qualify(node, cli, corpus_parent, output, git_sources=None, *, correctness_o
     incumbents = {name: load_incumbent(name) for name in CORPORA}
     output.mkdir(parents=True, exist_ok=False)
     version = json.loads((Path(cli).resolve().parent.parent / "package.json").read_text(encoding="utf-8"))["version"]
-    review = ORACLES.get("reviewedDiagnosticAdditions", {}).get(version)
     observer, count = ("--observe-correctness", 1) if correctness_only else ("--observe", 6)
     report = {"schemaVersion": 1, "platform": sys.platform, "node": subprocess.check_output([node, "--version"]).decode().strip(),
               "method": ("One untimed fresh-process full check per complete public corpus."
@@ -544,26 +568,20 @@ def qualify(node, cli, corpus_parent, output, git_sources=None, *, correctness_o
             result_bytes = (output / f"{name}-{index}.stdout.json").read_bytes()
             ensure(observation["resultSha256"] == digest(result_bytes), f"{name} observed result bytes differ from the receipt.")
             result = json.loads(result_bytes)
-            reviewed_additions_sha256 = None
-            expected_counts = Counter(pinned["diagnosticsByRule"])
-            expected_count = pinned["diagnosticCount"]
-            if review and result.get("engine", {}).get("wasmSha256") == review["wasmSha256"]:
-                reviewed_additions_sha256 = review["corpora"][name]
-                additions = verify_reviewed_diagnostic_additions(
-                    name, incumbent["diagnostics"], result["diagnostics"], reviewed_additions_sha256)
-                expected_counts.update(finding["rule"] for _, finding in additions)
-                expected_count += len(additions)
-            else:
-                verify_corpus_sequence(name, "diagnostics", incumbent["diagnostics"], result["diagnostics"])
+            reviewed = verify_corpus_diagnostics(name, incumbent, result)
             verify_corpus_sequence(name, "selected paths", incumbent["selection"]["files"], result["selection"]["files"])
             expected_exit = (incumbent["exitCode"], incumbent["outcome"])
             actual_exit = (result["exitCode"], outcome(result))
             ensure(actual_exit == expected_exit,
                    f"{name} exit code or outcome differs. Expected {expected_exit!r}. Observed {actual_exit!r}.")
             ensure(observation["selected"] == pinned["selected"], f"{name} selected path count differs from the pinned count.")
-            ensure(len(observation["diagnostics"]) == expected_count,
+            verify_corpus_sequence(name, "observed diagnostics", result["diagnostics"], observation["diagnostics"])
+            expected_rules = Counter(pinned["diagnosticsByRule"])
+            if reviewed:
+                expected_rules.update({"owlapi": {"layout": 16, "fused": 148}, "webvowl": {"layout": 19}}[name])
+            ensure(len(observation["diagnostics"]) == sum(expected_rules.values()),
                    f"{name} diagnostic count differs from the pinned count.")
-            ensure(dict(Counter(d["rule"] for d in observation["diagnostics"])) == dict(expected_counts),
+            ensure(dict(Counter(d["rule"] for d in observation["diagnostics"])) == dict(expected_rules),
                    f"{name} diagnostic counts by rule differ from the pinned counts.")
             # Reopen the physical inputs after the child exits, before the next observation.
             inventory["verify_corpus_staging"](staged, before, policy_bytes)
@@ -576,8 +594,8 @@ def qualify(node, cli, corpus_parent, output, git_sources=None, *, correctness_o
                     "incumbentResultSha256WithoutVersion": pinned["resultSha256WithoutVersion"],
                     "completeDiagnosticAndSelectedSourceParity": True,
                     "trustedFixturePolicySha256": digest(policy_bytes)}
-        if reviewed_additions_sha256 is not None:
-            evidence["reviewedDiagnosticAdditionsSha256"] = reviewed_additions_sha256
+        if reviewed:
+            evidence["reviewedDiagnosticAdditionsSha256"] = reviewed
         if not correctness_only:
             ensure(len({item["resultSha256"] for item in observations}) == 1, f"{name} measured results differ between observations.")
             p95 = max(item["elapsedMs"] for item in observations)

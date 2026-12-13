@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { parse } from "../src/analysis.js";
+import { processLogicalDocument } from "../src/quality.js";
 import {
   auditSentenceLayout,
   formatSentences,
@@ -174,22 +176,155 @@ test("sentence edits preserve hard breaks, blocks, and list or quote prefixes", 
   assert.equal(formatSentences(quoteAlert, parse(quoteAlert)), quoteAlert);
 });
 
-test("paired slash spans protect only their own authored line", () => {
+test("a list continuation across a block can hold edits in the whole document", async () => {
+  const prose = "Alpha. Beta.\n\n";
   const cases = [
-    ["Alpha a/b. Beta c/d. Gamma.\n", "Alpha a/b. Beta c/d.\nGamma.\n"],
+    ["1. Item.\n   - Nested.\n\n   Continue.\n", true],
+    ["1. Item.\n   - Nested.\n\n2. Another.\n", false],
+    ["- Item.\n\n  Continue.\n", false],
+    ["- Item:\n  ~~~\n  ~~~\n  Continue.\n", true],
+    ["- Item:\n  ~~~\n  ~~~\n\n  Continue.\n", true],
+    ["- Item:\n  ~~~\n  ~~~\n", false],
+    ["- ~~~\n  ~~~\n\n  Continue.\n", true],
+    ["- # Heading\n  Continue.\n", true],
+    ["- # Heading\n\n  Continue.\n", false],
+    ["- Item.\n\n  # Heading\n  Continue.\n", true],
+    ["- Item.\n\n  [label]: target\n\n  Continue.\n", false],
+    ["> Item.\n> - Nested.\n>\n> Continue.\n", false],
+  ];
+  for (const [body, hold] of cases) {
+    const text = prose + body;
+    const tree = parse(text);
+    assert.equal(
+      formatSentences(text, tree),
+      (hold ? prose : "Alpha.\nBeta.\n\n") + body,
+      body,
+    );
+    assert.equal(
+      formatSentences(text, tree, { detectionOnly: true }),
+      hold ? text : null,
+      body,
+    );
+    assert.deepEqual(kinds(text), [[1, "fused"]], body);
+  }
+
+  const checked = await processLogicalDocument({
+    root: fileURLToPath(new URL("../", import.meta.url)),
+    path: "docs/sentence-example.md",
+    content: Buffer.from(prose + cases[0][0]),
+    mode: "check",
+  });
+  assert.deepEqual(
+    checked.diagnostics
+      .filter(({ source }) => source === "sentence")
+      .map(({ line, rule }) => [line, rule]),
+    [[1, "fused"]],
+  );
+});
+
+test("published Markdown sentence policy leaves ordinary slashes and underscores in prose", () => {
+  const cases = [
+    ["Alpha a/b. Beta c/d. Gamma.\n", "Alpha a/b.\nBeta c/d.\nGamma.\n"],
     ["Alpha a/b. Beta /path.\n", "Alpha a/b.\nBeta /path.\n"],
     [
       "Alpha a/b.\nBeta a/b. Gamma c/d.\n",
-      "Alpha a/b.\nBeta a/b. Gamma c/d.\n",
+      "Alpha a/b.\nBeta a/b.\nGamma c/d.\n",
     ],
     [
       "Alpha a/b. Beta [road](https://a.example/road/map). Gamma ends. Delta e/f.\n",
-      "Alpha a/b. Beta [road](https://a.example/road/map). Gamma ends. Delta e/f.\n",
+      "Alpha a/b.\nBeta [road](https://a.example/road/map).\nGamma ends.\nDelta e/f.\n",
     ],
     ["Alpha a/b. Beta \x60c/d\x60.\n", "Alpha a/b.\nBeta \x60c/d\x60.\n"],
+    ["Alpha a_b. Beta c_d.\n", "Alpha a_b.\nBeta c_d.\n"],
+    [
+      "Network I/O. Manager creation is local.\n",
+      "Network I/O.\nManager creation is local.\n",
+    ],
+    [
+      "Alpha \x60build\x60's exact suite. The final records preserve their result.\n",
+      "Alpha \x60build\x60's exact suite.\nThe final records preserve their result.\n",
+    ],
+    [
+      "Select orange/white. Read the [guide](./AGENTS.md).\n",
+      "Select orange/white.\nRead the [guide](./AGENTS.md).\n",
+    ],
   ];
   for (const [source, expected] of cases)
     assert.equal(formatSentences(source, parse(source)), expected, source);
+  assert.deepEqual(kinds(cases.at(-1)[0]), [[1, "fused"]]);
+});
+
+test("the public SDK splits ordinary slash prose before a relative link", async () => {
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  const input = "Select orange/white. Read the [guide](./consumer-guide.md).\n";
+  const options = {
+    root,
+    path: "docs/sentence-example.md",
+    content: Buffer.from(input),
+  };
+  const checked = await processLogicalDocument({ ...options, mode: "check" });
+  assert.ok(
+    checked.diagnostics.some(
+      ({ source, rule, line }) =>
+        source === "formatter" && rule === "layout" && line === 1,
+    ),
+    JSON.stringify({
+      errors: checked.errors,
+      diagnostics: checked.diagnostics,
+    }),
+  );
+  const formatted = await processLogicalDocument(options);
+  assert.equal(formatted.exitCode, 0, JSON.stringify(formatted.errors));
+  assert.equal(
+    Buffer.from(formatted.document.contentBase64, "base64").toString("utf8"),
+    "Select orange/white.\nRead the [guide](./consumer-guide.md).\n",
+  );
+  assert.deepEqual(formatted.writtenPaths, []);
+});
+
+test("sentence boundaries preserve attached notes, issue references and ordered markers", () => {
+  const cases = [
+    ["Is this correct?[^1] It is.\n\n[^1]: More details.\n", []],
+    ["Done. #123 will fix it.\n", []],
+    ["Alpha. 1) Something.\n", [[1, "fused"]]],
+    ["Alpha. 01) Something.\n", [[1, "fused"]]],
+    ["Alpha. 1. something.\n", [[1, "fused"]]],
+  ];
+  for (const [source, diagnostics] of cases) {
+    assert.equal(formatSentences(source, parse(source)), source);
+    assert.deepEqual(kinds(source), diagnostics);
+  }
+  for (const quote of ["'", '"']) {
+    const source =
+      "She paused. " + quote + "Please go," + quote + " she said.\n";
+    assert.equal(
+      formatSentences(source, parse(source)),
+      source.replace(". ", ".\n"),
+    );
+    assert.deepEqual(kinds(source), [[1, "fused"]]);
+  }
+  const spaced = "Is this correct? [^1] It is.\n\n[^1]: More details.\n";
+  assert.equal(
+    formatSentences(spaced, parse(spaced)),
+    spaced.replace("? ", "?\n"),
+  );
+});
+
+test("task code continuations retain the literal value", () => {
+  const examples = [
+    [
+      "- [ ] Verify \x60status != OK\x60.\n",
+      "- [ ] Verify \x60status !=\n  OK\x60.\n",
+    ],
+    [
+      "> - [ ] Verify \x60status != OK\x60.\n",
+      "> - [ ] Verify \x60status !=\n> OK\x60.\n",
+    ],
+  ];
+  for (const [source, expected] of examples) {
+    assert.equal(formatSentences(source, parse(source)), expected);
+    assert.deepEqual(kinds(source), [[1, "fused"]]);
+  }
 });
 
 test("the diagnostic collector enforces limits before result transfer", () => {

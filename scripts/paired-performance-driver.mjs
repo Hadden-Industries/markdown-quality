@@ -26,6 +26,23 @@ async function direct({ packageRoot, backend, spec }) {
     );
     const tool = resolveTool();
     operation = () => runNative(tool, text, spec.mode === "check");
+  } else if (backend === "first-party") {
+    const [
+      { resolveEngineTool },
+      { createSentenceRuntime },
+      { defaultAnalyzerLimits },
+    ] = await Promise.all(
+      ["engine-identity.js", "sentence-runtime.js", "analyzer-limits.js"].map(
+        (path) => fromPackage(packageRoot, path),
+      ),
+    );
+    const runtime = createSentenceRuntime(resolveEngineTool());
+    const limit = defaultAnalyzerLimits.maxSentenceFormatterOutputBytes;
+    operation =
+      spec.mode === "check"
+        ? () =>
+            runtime.check(text, defaultAnalyzerLimits, limit).report.diagnostics
+        : () => runtime.format(text, defaultAnalyzerLimits);
   } else {
     const [
       { resolveSnapperTool },
@@ -60,7 +77,7 @@ async function direct({ packageRoot, backend, spec }) {
   };
 }
 
-async function checkPublic(sdk, packageRoot, result, spec) {
+async function checkPublic(sdk, packageRoot, result, spec, backend) {
   if (spec.mode === "check") {
     const { admitCheckEvidence } = await fromPackage(
       packageRoot,
@@ -75,7 +92,7 @@ async function checkPublic(sdk, packageRoot, result, spec) {
   assert.deepEqual(result.errors, []);
   assert.deepEqual(result.selection.files, [...spec.files].sort());
   assert.deepEqual(result.writtenPaths, []);
-  if (spec.oracle) {
+  if (spec.oracle && backend !== "first-party") {
     const oracle = read(spec.oracle);
     assert.deepEqual(result.diagnostics, oracle.diagnostics);
     assert.deepEqual(result.selection.files, oracle.selection.files);
@@ -87,7 +104,7 @@ if (!isMainThread) {
 } else {
   const [action, packageRoot, backend, specPath, argument] =
     process.argv.slice(2);
-  assert.ok(["native", "wasm"].includes(backend));
+  assert.ok(["native", "wasm", "first-party"].includes(backend));
   const spec = read(specPath);
   if (action === "direct") {
     const result = await new Promise((resolve, reject) => {
@@ -115,7 +132,7 @@ if (!isMainThread) {
       pathToFileURL(require.resolve("@hadden-industries/markdown-quality"))
     );
     if (action === "validate-result") {
-      await checkPublic(sdk, packageRoot, read(argument), spec);
+      await checkPublic(sdk, packageRoot, read(argument), spec, backend);
     } else {
       assert.equal(action, "sdk");
       let workers = 0;

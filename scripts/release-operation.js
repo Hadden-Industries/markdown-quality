@@ -94,7 +94,11 @@ export function readReleaseOperation(
   const operation = JSON.parse(bytes);
   const contract = releaseContract(qualified.version);
   assert.equal(operation.schemaVersion, contract.kind === "core-only" ? 2 : 1);
-  if (contract.kind === "core-only") assert.equal(qualified.schemaVersion, 3);
+  if (contract.kind === "core-only")
+    assert.equal(
+      qualified.schemaVersion,
+      contract.qualificationSchemaVersions.at(-1),
+    );
   assert.equal(operation.repository, repository);
   assert.equal(operation.owner, "maksymshostak");
   assert.match(operation.controller, /^[a-f0-9]{40}$/u);

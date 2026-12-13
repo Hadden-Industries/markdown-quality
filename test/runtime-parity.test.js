@@ -219,3 +219,27 @@ test("recovered prose does not make the preceding literal-only row sentence text
   assert.deepEqual(report.errors, []);
   assert.ok(!report.diagnostics.some((d) => d.rule === "wrap" && d.line === 2));
 });
+
+test("display formulas preserve internal spaces and lines while adjoining prose is formatted", async (t) => {
+  const root = consumer(t);
+  const formula = "$$\nx^2  +  y^2 = z^2\nalpha. Beta.\n$$";
+  for (const eol of ["\n", "\r\n"]) {
+    const before = (formula + "\n\nOne sentence. Two sentences.\n").replaceAll(
+      "\n",
+      eol,
+    );
+    const report = await processLogicalDocument({
+      root,
+      mode: "format",
+      path: "proof.md",
+      content: Buffer.from(before),
+    });
+    assert.equal(report.exitCode, 0, JSON.stringify(report.errors));
+    const output = candidateBytes(report).toString();
+    assert.ok(
+      output
+        .replaceAll("\r\n", "\n")
+        .startsWith(formula + "\n\nOne sentence.\nTwo sentences."),
+    );
+  }
+});
