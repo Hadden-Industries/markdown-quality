@@ -225,3 +225,12 @@ test("NFC repair preserves opaque regions next to labels and declarations", () =
     assert.equal(result.edits.length, 1);
   }
 });
+
+test("recovered GFM text without an authored span refuses a guessed NFC edit", () => {
+  const input = "# Title\n\nCaf" + D + " [person@example.org]\n";
+  const result = prepareNormalization(input, syntax);
+  assert.equal(result.output, input);
+  assert.deepEqual(result.edits, []);
+  assert.equal(result.refusals[0].code, "UNMAPPABLE_PROSE");
+  assert.equal(result.refusals[0].line, 3);
+});

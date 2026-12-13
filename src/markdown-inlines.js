@@ -249,12 +249,13 @@ function htmlAt(value, start, lastTerminals) {
   }
 }
 
-function inlineHtmlValue(raw) {
-  return raw.replace(/(\r\n|[\n\r])([ \t]+)/gu, (_, ending, indent) => {
+function inlineHtmlValue(raw, start, columnAt) {
+  return raw.replace(/(\r\n|[\n\r])([ \t]+)/gu, (_, ending, indent, offset) => {
+    const base = columnAt(start + offset + ending.length);
     let columns = 0;
     let consumed = 0;
     while (columns < 3 && consumed < indent.length) {
-      columns += indent[consumed++] === "\t" ? 4 - (columns % 4) : 1;
+      columns += indent[consumed++] === "\t" ? 4 - ((base + columns) % 4) : 1;
     }
     return (
       ending + " ".repeat(Math.max(0, columns - 3)) + indent.slice(consumed)
@@ -475,7 +476,7 @@ function trimUrl(value, start, end) {
   return end;
 }
 
-function bareAt(value, start, bracketDepth) {
+function bareAt(value, start, closingLabels) {
   const before = characterBefore(value, start);
   if (!before || !/[\p{L}\p{N}]/u.test(before)) {
     barePrefix.lastIndex = start;
@@ -489,10 +490,18 @@ function bareAt(value, start, bracketDepth) {
       while (
         end < value.length &&
         !unicodeWhite(value[end]) &&
-        value[end] !== "<" &&
-        !(value[end] === "]" && (bracketDepth || value[end + 1] === "("))
-      )
+        value[end] !== "<"
+      ) {
+        if (
+          value[end] === "]" &&
+          (closingLabels
+            ? closingLabels.get(end) < start
+            : value[end + 1] === "(")
+        )
+          break;
         end++;
+      }
+      const endsAtLabel = closingLabels?.get(end) < start;
       end = trimUrl(value, domain, end);
       const host = value.slice(domain, Math.min(domainEnd, end));
       const lastLabels = host.split(".").slice(-2);
@@ -502,7 +511,8 @@ function bareAt(value, start, bracketDepth) {
           end,
           spelling: value.slice(start, end),
           prefix: www ? "http://" : "",
-          dottedHost: www || host.includes("."),
+          dottedHost: www || value.slice(domain, domainEnd).includes("."),
+          endsAtLabel,
           // An unescaped label opener is already on the bracket stack
           // and cannot enter this direct path. An escaped one is prose.
           virtual: www && before && !/[\s*_~(\[]/u.test(before),
@@ -536,13 +546,12 @@ function bareAt(value, start, bracketDepth) {
   }
 }
 
-function appendRaw(list, start, end, deferred = false, inLabel = false) {
+function appendRaw(list, start, end, deferred = false) {
   if (end === start) return;
   if (list.tail.raw && list.tail.end === start) {
     list.tail.end = end;
     list.tail.deferred ||= deferred;
-    list.tail.inLabel ||= inLabel;
-  } else append(list, { raw: true, start, end, deferred, inLabel });
+  } else append(list, { raw: true, start, end, deferred });
 }
 
 function footnoteAt(value, start, footnotes) {
@@ -583,19 +592,19 @@ function appendText(nodes, value, range) {
 
 /** Escapes or entities can reveal a GFM autolink after parsing raw text.
  * These recovered nodes have no authored range, just as in the incumbent. */
-function recoverAutolinks(nodes, decodedNodes) {
+function recoverAutolinks(nodes, decodedNodes, labelEnds) {
   const recovered = [];
+  const noLabelEnds = new Map();
   for (const node of nodes) {
     if (!decodedNodes.has(node)) {
       recovered.push(node);
       continue;
     }
     const text = node.value;
-    const inLabel = decodedNodes.get(node);
     let start = 0;
     let keepClosingLabelPosition = false;
     for (let index = 0; index < text.length; index++) {
-      const link = bareAt(text, index, Number(inLabel));
+      const link = bareAt(text, index, labelEnds.get(node) ?? noLabelEnds);
       if (!link || (!link.dottedHost && link.prefix !== "mailto:")) continue;
       if (start < index)
         recovered.push({ type: "text", value: text.slice(start, index) });
@@ -607,8 +616,7 @@ function recoverAutolinks(nodes, decodedNodes) {
         children: [{ type: "text", value: link.spelling, position: undefined }],
       });
       start = link.end;
-      keepClosingLabelPosition =
-        inLabel && link.prefix !== "mailto:" && text[start] === "]";
+      keepClosingLabelPosition = link.endsAtLabel;
       index = start - 1;
     }
     if (!start) recovered.push(node);
@@ -625,13 +633,15 @@ function recoverAutolinks(nodes, decodedNodes) {
 
 function materialize(first, value, position) {
   const nodes = [];
-  const decodedNodes = new WeakMap();
+  const decodedNodes = new WeakSet();
+  const labelStarts = new WeakMap();
+  const labelEnds = new WeakMap();
   const frames = [{ token: first, nodes, linkLabel: false, virtual: false }];
   while (frames.length) {
     const frame = frames.at(-1);
     const token = frame.token;
     if (!token) {
-      if (frame.recheck) recoverAutolinks(frame.nodes, decodedNodes);
+      if (frame.recheck) recoverAutolinks(frame.nodes, decodedNodes, labelEnds);
       frames.pop();
       continue;
     }
@@ -647,12 +657,25 @@ function materialize(first, value, position) {
         decoded,
         frame.virtual ? undefined : span,
       );
-      if (text && !frame.linkLabel && (token.deferred || raw !== decoded)) {
-        decodedNodes.set(
-          text,
-          Boolean(token.inLabel || decodedNodes.get(text)),
-        );
-        frame.recheck = true;
+      if (text && !frame.linkLabel) {
+        if (token.deferred || raw !== decoded) {
+          decodedNodes.add(text);
+          frame.recheck = true;
+        }
+        // Keep only actual Markdown bracket pairs. Decoding can produce a
+        // bracket, and a URL can itself contain a newly opened pair.
+        if (token.opensLabel)
+          labelStarts.set(token, { text, offset: text.value.length - 1 });
+        if (token.closesLabel) {
+          const opening = labelStarts.get(token.closesLabel);
+          if (!labelEnds.has(text)) labelEnds.set(text, new Map());
+          labelEnds
+            .get(text)
+            .set(
+              text.value.length - 1,
+              opening?.text === text ? opening.offset : -1,
+            );
+        }
       }
       frame.virtual = false;
       continue;
@@ -718,7 +741,13 @@ function materialize(first, value, position) {
  * its UTF-16 offsets are projected back into the authored source. */
 export function parseInlines(
   value,
-  { position, definitions = new Set(), footnotes = new Set(), table = false },
+  {
+    position,
+    columnAt = () => 0,
+    definitions = new Set(),
+    footnotes = new Set(),
+    table = false,
+  },
 ) {
   value = value.replaceAll("\0", "\ufffd");
   const sentinel = {};
@@ -735,8 +764,7 @@ export function parseInlines(
   let links = 0;
   let index = 0;
   const raw = (start, end) => {
-    const inLabel = brackets.length > 0;
-    appendRaw(list, start, end, inLabel, inLabel);
+    appendRaw(list, start, end, brackets.length > 0);
   };
   while (index < value.length) {
     const start = index;
@@ -794,7 +822,7 @@ export function parseInlines(
           type: "html",
           start,
           end,
-          value: inlineHtmlValue(value.slice(start, end)),
+          value: inlineHtmlValue(value.slice(start, end), start, columnAt),
         });
         index = end;
         continue;
@@ -817,7 +845,7 @@ export function parseInlines(
         index = footnote.end;
       } else {
         const label = at + 1;
-        const token = append(list, { start, end: label });
+        const token = append(list, { start, end: label, opensLabel: true });
         brackets.push({
           token,
           label,
@@ -846,10 +874,13 @@ export function parseInlines(
           continue;
         }
       }
+      append(list, { start, end: start + 1, closesLabel: opener.token });
+      index++;
+      continue;
     }
     // Keep the label's punctuation available to the inline grammar. A bare
     // URL in an unresolved label is recovered from the resulting text nodes.
-    const bare = !brackets.length && bareAt(value, index, 0);
+    const bare = !brackets.length && bareAt(value, index);
     if (bare && !bare.virtual) {
       append(list, { type: "bare", start, ...bare });
       index = bare.end;
@@ -858,7 +889,10 @@ export function parseInlines(
     if (character === "*" || character === "_" || character === "~") {
       const end = identicalEnd(value, start);
       if (character !== "~" || end - start <= 2) {
-        const delimiter = append(list, delimiterAt(value, start, end));
+        const delimiter = append(list, {
+          ...delimiterAt(value, start, end),
+          deferred: Boolean(bare?.virtual),
+        });
         if (delimiter.opens || delimiter.closes) delimiters.push(delimiter);
       } else raw(start, end);
       index = end;

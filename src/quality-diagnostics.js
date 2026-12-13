@@ -121,6 +121,7 @@ export function checkQualityRules(text, config, memo) {
           "quality/non-nfc-prose",
           unit.kind === "alt" ? unit.node : unit.parts[0],
           "Prose contains non-NFC Unicode; run normalize to repair eligible prose.",
+          unit.blockStart,
         );
   function visit(node) {
     if (node.type === "html") {
@@ -248,7 +249,11 @@ export function checkQualityRules(text, config, memo) {
             "imageReference",
           ].includes(child.type)
         ) {
-          exempt.push([child.position.start.offset, child.position.end.offset]);
+          if (child.position)
+            exempt.push([
+              child.position.start.offset,
+              child.position.end.offset,
+            ]);
           return;
         }
         for (const descendant of child.children ?? []) exclusions(descendant);
