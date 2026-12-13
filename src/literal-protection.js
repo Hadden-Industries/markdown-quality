@@ -19,6 +19,7 @@ export function displayLiteral(source, node) {
 // Read the element name of an already parsed inline HTML token.
 // Attributes cannot contribute to a citation or a preceding word.
 export function phrasingTag(value) {
+  if (/^<wbr(?=[ \t\r\n/>])/iu.test(value)) return "word-break";
   const match =
     /^<(\/?)(?:a|abbr|b|bdi|bdo|cite|code|data|del|dfn|em|i|ins|kbd|mark|q|s|samp|small|span|strong|sub|sup|time|u|var)(?=[ \t\r\n/>])/iu.exec(
       value,
@@ -122,10 +123,15 @@ export function protectOpaqueLiterals(
   let offset = 0;
   for (const record of records) {
     protectedPieces.push(text.slice(offset, record.start), record.replacement);
+    const role = record.inlineHtml && phrasingTag(record.html);
     if (record.inlineHtml) {
       const { html } = record;
       inlineHtml.set(record.start + displacement, {
         canBreak: canContinueWithHtml(html),
+        ...(role && {
+          role,
+          end: record.start + displacement + record.replacement.length,
+        }),
         comment: html.startsWith("<!--"),
         hasWord: /[\p{L}\p{N}]/u.test(html),
       });
@@ -137,7 +143,7 @@ export function protectOpaqueLiterals(
       inlineEndings.set(start + record.replacement.length, {
         start,
         ...record.code,
-        closing: record.inlineHtml && phrasingTag(record.html) === "close",
+        closing: role === "close" || role === "word-break",
         comment: record.inlineHtml && record.html.startsWith("<!--"),
       });
     }

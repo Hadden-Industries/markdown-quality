@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import assert from "node:assert/strict";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { parse } from "../src/analysis.js";
+import { protectOpaqueLiterals } from "../src/literal-protection.js";
+import { processLogicalDocument } from "../src/quality.js";
+import {
+  auditSentenceLayout,
+  formatSentences,
+} from "../src/sentence-layout.js";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+
+// Only an ordinary prose gap may change. The independent parse keeps
+// all HTML, code, label contents, destinations and hard breaks intact.
+function meaning(text) {
+  const tree = fromMarkdown(text);
+  const stack = [tree];
+  while (stack.length) {
+    const node = stack.pop();
+    delete node.position;
+    if (node.type === "text")
+      node.value = node.value.replace(/[ \t\r\n]+/gu, " ");
+    for (const child of node.children ?? []) stack.push(child);
+  }
+  return tree;
+}
+
+function checkLayout(input, expected) {
+  const tree = parse(input);
+  const findings = auditSentenceLayout(input, tree);
+  assert.deepEqual(
+    findings.map(({ line, column, rule }) => [line, column, rule]),
+    input === expected ? [] : [[1, 1, "fused"]],
+    input,
+  );
+  assert.equal(formatSentences(input, tree), expected, input);
+  const view = protectOpaqueLiterals(input, undefined, "lf");
+  const protectedInput = view.sentenceView?.() ?? view;
+  const output = formatSentences(
+    protectedInput.text,
+    parse(protectedInput.text),
+    protectedInput,
+  );
+  assert.equal(protectedInput.restore(output), expected, input);
+  assert.deepEqual(meaning(expected), meaning(input), input);
+}
+
+async function observe(input, mode) {
+  const report = await processLogicalDocument({
+    root,
+    path: "docs/sentence-example.md",
+    content: Buffer.from(input),
+    mode,
+  });
+  assert.deepEqual(report.errors, [], input);
+  assert.deepEqual(report.writtenPaths, [], input);
+  return {
+    exit: report.exitCode,
+    output: Buffer.from(report.document.contentBase64, "base64").toString(),
+    rules: report.diagnostics.map(({ rule }) => rule),
+  };
+}
+
+async function verify(input, expected) {
+  for (const source of new Set([input, expected])) {
+    checkLayout(source, expected);
+    const changed = source !== expected;
+    assert.deepEqual(
+      await observe(source, "check"),
+      {
+        exit: changed ? 1 : 0,
+        output: source,
+        rules: changed ? ["layout"] : [],
+      },
+      source,
+    );
+    assert.deepEqual(
+      await observe(source, "format"),
+      { exit: 0, output: expected, rules: [] },
+      source,
+    );
+  }
+}
+
+async function beforeNext(phrase) {
+  await verify(phrase + " Next.\n", phrase + "\nNext.\n");
+}
+
+test("a complete linked ending stays with its host inside the quotation", async () => {
+  for (const suffix of ["m", "[m](./)", "[m<wbr>](./)", "[<wbr>m](./)"]) {
+    await beforeNext("She said 'I'" + suffix + " ready.'");
+  }
+});
+
+test("word-break opportunities on either side leave the visible word unchanged", async () => {
+  for (const [host, suffix] of [
+    ["can", "t"],
+    ["can<wbr>", "t<wbr>"],
+    ["<wbr>can", "<wbr>t"],
+    ["ca<wbr>n", "t"],
+    ["**can**<wbr />", "t"],
+  ]) {
+    await beforeNext(
+      "She said 'I [" + host + "](./)'[" + suffix + "](./) go.'",
+    );
+  }
+});
+
+test("a linked initial continues through HTML emphasis in the same name", async () => {
+  for (const spelling of [
+    "D'Angelo",
+    "D'[A](./)ngelo",
+    "D'[A<wbr>](./)ngelo",
+    "D'[A<wbr>](./)<em>ngelo</em>",
+    "D'[A](./)<em><strong>ngelo</strong></em>",
+  ]) {
+    await beforeNext("She said 'I met " + spelling + ". He waved.'");
+  }
+});
+
+test("independent initials, citations, opaque content and hard breaks remain boundaries", async () => {
+  for (const text of [
+    "She wrote 'See map'[Q](./) for details.",
+    "She wrote 'See map'[1](./) for details.",
+    "She wrote 'See map'[Q](./) ![Hidden](https://example.com/image.jpg).",
+    "She wrote 'See map'[Q](./)<em title=\"not a word\"></em> for details.",
+  ])
+    await beforeNext(text);
+  for (const text of [
+    "She said 'I'[m](./) ready.'\\\nNext.\n",
+    "\x60\x60\x60text\nShe said 'I'[m<wbr>](./) ready.' Next.\n\x60\x60\x60\n",
+  ])
+    await verify(text, text);
+});
+
+// The two ambiguous cases are outside this repair. Permit an unchanged
+// preview or a break after the complete utterance, never within it.
+test("deferred labels do not gain edits inside quoted text", async () => {
+  for (const first of [
+    "Read 'The Sun'[<sup>t</sup>](./).",
+    "He said '*Wait!*'[I<wbr>](./) will!''",
+  ]) {
+    const source = first + " Next. Last.\n";
+    const { output } = await observe(source, "format");
+    assert.ok(
+      output === source || output === first + "\nNext.\nLast.\n",
+      output,
+    );
+    assert.deepEqual(meaning(output), meaning(source));
+    assert.equal((await observe(output, "format")).output, output);
+  }
+});

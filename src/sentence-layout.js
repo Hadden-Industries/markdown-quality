@@ -594,6 +594,7 @@ function* tokens(
                 nodes: paragraph.children,
                 index: index + 1,
                 diagnostic,
+                inlineHtml,
                 inlineEndings,
               }
             : undefined,
@@ -653,9 +654,7 @@ function citationLabel(node) {
       }
     } else if (
       part.type === "html" &&
-      (part.value.startsWith("<!--") ||
-        /^<wbr(?=[ \t\r\n/>])/iu.test(part.value) ||
-        phrasingTag(part.value))
+      (part.value.startsWith("<!--") || phrasingTag(part.value))
     ) {
       continue;
     } else if (terminalAtomTypes.has(part.type) && part.children?.length) {
@@ -688,8 +687,10 @@ function visibleEnding(nodes, index, inlineEndings) {
       )
         current.index--;
     } else if (node.type === "html") {
+      const role = phrasingTag(node.value);
       if (
-        phrasingTag(node.value) !== "close" &&
+        role !== "close" &&
+        role !== "word-break" &&
         !(stack.length > 1 && node.value.startsWith("<!--"))
       )
         return false;
@@ -737,6 +738,19 @@ function* adjacentText(token, afterLabel) {
           };
       }
       return;
+    } else if (child.type === "html" && afterLabel) {
+      // Only authored phrasing markup can continue a linked word.
+      // Skip a protected wrapper as one unit without reading its marker.
+      const hint = token.adjacent.inlineHtml?.get(child.position?.start.offset);
+      const role = hint ? hint.role : phrasingTag(child.value);
+      if (role !== "open" && role !== "word-break") return;
+      if (hint) {
+        while (
+          current.index < current.nodes.length &&
+          current.nodes[current.index].position?.start.offset < hint.end
+        )
+          current.index++;
+      }
     } else if (child.type === "text" && stack.length === 1) {
       // Only top-level text participates in the delimiter scan.
       const span = token.adjacent.diagnostic
@@ -764,11 +778,14 @@ function* adjacentText(token, afterLabel) {
 // Retain the position of a source delimiter separately. A rendered
 // apostrophe may be part of a name even when it cannot close a quote.
 function adjacentWord(text, token, afterLabel = false, checkSuffix = true) {
-  const word = { tail: "", delimiter: -1, startsInCode: false };
+  const word = { tail: "", delimiter: -1, startsInCode: false, gap: false };
   let remaining = adjacentWordLimit;
   function append(value) {
     for (const point of value) {
-      if (whitespace.test(point)) return false;
+      if (whitespace.test(point)) {
+        word.gap = !word.tail;
+        return false;
+      }
       word.tail += point;
       if (--remaining === 0) return false;
     }
@@ -875,13 +892,15 @@ function apostropheRole(text, token, previous, inQuote) {
           (!ending || !continuation.startsInCode) &&
           left
         ) {
-          // A linked t completing n't is a word ending regardless of
-          // a word-break opportunity before or after the visible letter.
+          // In active speech a complete ending can join the preceding
+          // word before a prose gap. A hard break, an opaque boundary
+          // or the end of the label alone cannot provide that gap.
+          const separated = continuation.gap && !continuation.startsInCode;
           const negative = /^[nN]$/u.test(left) && /^[tT]$/u.test(label.tail);
           if (
             ending
               ? /^[dt]$/iu.test(label.tail) && /^['’]ve/iu.test(after)
-              : (token.raw === "’" || negative) &&
+              : (token.raw === "’" || negative || separated) &&
                 opaqueSuffix(label, true, after)
           )
             return "internal";
