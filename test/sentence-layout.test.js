@@ -367,6 +367,23 @@ test("adjacent words after quotes, nested operators and option markers use their
 test("formatting sees through joinable soft breaks and stops at inline boundaries", async () => {
   for (const [source, expected] of [
     ["Great! 🎉\nNext step.", "Great!\n🎉 Next step."],
+    ["Ready. (\n<https://example.com>)", "Ready.\n( <https://example.com>)"],
+    ["She said “Hi!” (\n*details*)", "She said “Hi!”\n( *details*)"],
+    ["She asked “What?” 🔗 `details`", "She asked “What?”\n🔗 `details`"],
+    ["Great! 🎉 <kbd>Next</kbd> step.", "Great!\n🎉 <kbd>Next</kbd> step."],
+    ["Ready. 🎉 <kbd>Next</kbd> step.", "Ready. 🎉 <kbd>Next</kbd> step."],
+    ["Ready. 🎉 <!-- detached -->", "Ready.\n🎉 <!-- detached -->"],
+    [
+      "**Ready.** 🔗 [details](https://example.com)",
+      "**Ready.** 🔗 [details](https://example.com)",
+    ],
+    ["First. (\nShe wrote)", "First.\n( She wrote)"],
+    ["First. (\nshe wrote)", "First. ( she wrote)"],
+    ["She said “Hi!” (\nshe wrote)", "She said “Hi!”\n( she wrote)"],
+    ["First. (\n*details*)", "First.\n( *details*)"],
+    ["First. (\n`code`)", "First.\n( `code`)"],
+    ["First! (\\\nShe wrote)", "First! (\\\nShe wrote)"],
+    ["First! (\n\nShe wrote)", "First! (\n\nShe wrote)"],
     ["Ready. 🎉\nnext step.", "Ready. 🎉 next step."],
     ["Ready. 🎉  \nNext step.", "Ready. 🎉  \nNext step."],
     ["Ready. 🎉\n\nNext step.", "Ready. 🎉\n\nNext step."],
@@ -465,6 +482,52 @@ test("quoted stops retain their origin before symbols and annotations", () => {
             [1, "fused"],
             [3, "fused"],
           ],
+      body,
+    );
+  }
+});
+
+test("prefixed citations, quoted annotations and potential block openers retain their context", () => {
+  const refs =
+    "\n\n[guide.md]: https://example.com\n\n[ref]: b\n\n[^ref]: Note.\n\n[^smith.2020]: Bibliography.\n\n[🚀 Launch!]: image\n";
+  for (const [body, hold, fused, expected = body] of [
+    ["Ready. [^smith.2020]: Note.", true, true],
+    [
+      "Ready. [^smith.2020] : Note.",
+      false,
+      true,
+      "Ready.\n[^smith.2020] : Note.",
+    ],
+    ["Use this. ``` *thing*", true, true],
+    ["She wrote “See this.[guide.md]”", false, false],
+    ["He wrote [**Yes.**] Next sentence.", false, false],
+    ["He wrote [**Yes.**]\nNext sentence.", false, false],
+    ["Ready. 🔗 [ref]", false, false],
+    ["Ready. 🔗 [^ref]", false, false],
+    ["Ready. 🔗 [guide.md]", false, true, "Ready.\n🔗 [guide.md]"],
+    ["![🚀 Launch!]", true, true],
+    ["They asked (“What?”)¹ and left.", true, true],
+    ["Done. [](../README.md) Next step.", false, false],
+    [
+      "Done. [](<../path>) Next step.",
+      false,
+      true,
+      "Done.\n[](<../path>) Next step.",
+    ],
+    ["He wrote “Yes.”¹ ქართული.", true, true],
+  ]) {
+    const text = "One. Two.\n\n" + body + refs;
+    const candidate = hold ? text : "One.\nTwo.\n\n" + expected + refs;
+    assert.equal(formatSentences(text, parse(text)), candidate, body);
+    assert.equal(formatSentences(candidate, parse(candidate)), candidate, body);
+    assert.deepEqual(
+      kinds(text),
+      fused
+        ? [
+            [1, "fused"],
+            [3, "fused"],
+          ]
+        : [[1, "fused"]],
       body,
     );
   }
