@@ -261,6 +261,8 @@ test("display boundaries follow the parsed task item and retain source character
   for (const [input, output] of [
     ["$x  +  y$\n", "$x + y$\n"],
     ["[ ] $$a  b$$\n", "[ ] $$a b$$\n"],
+    ["- [ ] \n  $$a b$$\n", "- [ ] $$a b$$\n"],
+    ["- [\n  ] $$a b$$\n", "- [ ] $$a b$$\n"],
     ["> - [ ] $$\n>   x\t\n>   $$\n", "> - [ ] $$\n>   x\t\n>   $$\n"],
   ]) {
     const changed = { output };
@@ -275,6 +277,8 @@ test("display boundaries follow the parsed task item and retain source character
   for (const [input, output] of [
     ["$$\nx\t\n\\$5\n$$\n", "$$\nx\n\\$5\n$$\n"],
     ["- [ ] $$a  b$$\n", "- [ ] $$a b$$\n"],
+    ["- [\n  ] $$a  b$$\n", "- [ ] $$a b$$\n"],
+    ["- [ ]  \n  $$a b$$\n", "- [ ] $$a b$$\n"],
     ["> - [X] $$\n>   x\t\n>   $$\n", "> - [x] $$\n>   x\n>   $$\n"],
     ["$$\nx\0y\n$$\n", "$$\nx\uFFFDy\n$$\n"],
     ["\uFEFF> $$\n> \0\uFFFD\n> $$\n", "\uFEFF> $$\n> \uFFFD\0\n> $$\n"],
