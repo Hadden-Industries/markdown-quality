@@ -16,6 +16,18 @@ export function displayLiteral(source, node) {
   return !raw.slice(2, -2).includes("$$");
 }
 
+// Only closing phrasing tags can carry a preceding word through to
+// adjacent prose. Attributes, comments and standalone elements cannot.
+export function closesInlineTag(raw) {
+  return /^<\/(?:a|abbr|b|bdi|bdo|cite|code|data|del|dfn|em|i|ins|kbd|mark|q|s|samp|small|span|strong|sub|sup|time|u|var)[ \t\r\n]*>$/iu.test(
+    raw,
+  );
+}
+
+export function endsWithWord(value) {
+  return /[\p{L}\p{N}]\p{M}*$/u.test(value);
+}
+
 /** Keep opaque metadata/HTML and whitespace-sensitive code spans out of printers. */
 export function protectOpaqueLiterals(
   text,
@@ -71,6 +83,8 @@ export function protectOpaqueLiterals(
         replacement,
         raw,
         inlineHtml: inline && node.type === "html",
+        codeWordEnd:
+          node.type === "inlineCode" ? endsWithWord(node.value) : undefined,
       });
       return;
     }
@@ -86,6 +100,7 @@ export function protectOpaqueLiterals(
   // Keep the authored kind and comment visibility at the replacement
   // offset. Neither the wrapper's tag nor its marker is visible prose.
   const inlineHtml = new Map();
+  const inlineEndings = new Map();
   let displacement = 0;
   let offset = 0;
   for (const record of records) {
@@ -98,6 +113,17 @@ export function protectOpaqueLiterals(
         hasWord: /[\p{L}\p{N}]/u.test(raw),
       });
     }
+    // A replacement may cover multiple tokens. Record only the
+    // boundary role at its end, without exposing code to sentence edits.
+    if (record.inlineHtml || record.codeWordEnd !== undefined) {
+      const start = record.start + displacement;
+      inlineEndings.set(start + record.replacement.length, {
+        start,
+        word: record.codeWordEnd,
+        closing: record.inlineHtml && closesInlineTag(record.raw),
+        comment: record.inlineHtml && record.raw.startsWith("<!--"),
+      });
+    }
     displacement += record.replacement.length - record.raw.length;
     offset = record.end;
   }
@@ -105,6 +131,7 @@ export function protectOpaqueLiterals(
   return {
     text: protectedPieces.join(""),
     inlineHtml,
+    inlineEndings,
     sentenceView: maskedLabel
       ? () => protectOpaqueLiterals(text, memo, endOfLine, true)
       : undefined,
