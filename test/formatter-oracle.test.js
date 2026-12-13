@@ -200,3 +200,59 @@ test("a remaining finding needs its own reviewed second-pass position", () => {
     );
   }
 });
+
+test("formula preservation compares logical source inside Markdown containers", () => {
+  for (const [input, output] of [
+    ["$$a$$  and  $$b$$\n", "$$a$$ and $$b$$\n"],
+    [">$$\n>x\n>$$\n", "> $$\n> x\n> $$\n"],
+    ["-   $$\n    x\t\n    $$\n", "- $$\n  x\t\n  $$\n"],
+    ["\uFEFF$$\nx\t\nb\n$$\n", "$$\nx\t\nb\n$$\n"],
+  ]) {
+    const changed = { output };
+    const result = assessFixture(
+      { id: "control", stage: "layout", input, expected: changed },
+      changed,
+      changed,
+      changed,
+    );
+    assert.equal(result.classification, "equivalent", inspect(result));
+  }
+  for (const [input, output] of [
+    ["> $$\n>   x\t\n> $$\n", "> $$\n> x\t\n> $$\n"],
+    ["- $$\n  x\t\n  $$\n", "- $$\n  x\n  $$\n"],
+    ["\uFEFF$$\nx\t\nb\n$$\n", "\uFEFF$$\nx\nb\n$$\n"],
+    ["\x60a\nb\x60\n===\n\n[Jump](#ab)\n", "# \x60a b\x60\n\n[Jump](#ab)\n"],
+  ]) {
+    const changed = { output };
+    rejects(
+      { id: "control", stage: "layout", input, expected: changed },
+      changed,
+      changed,
+      changed,
+      "Changed Markdown meaning",
+    );
+  }
+});
+
+test("a repeat override cannot change the diagnostics for identical input", () => {
+  const input = "First!Next.\n";
+  const expected = { output: input, diagnostics: [["fused", 1]] };
+  const item = {
+    id: "control",
+    stage: "sentence",
+    input,
+    expected,
+    repeatDiagnostics: [],
+  };
+  rejects(
+    item,
+    expected,
+    expected,
+    { output: input, diagnostics: [] },
+    "Unexpected second-pass diagnostics",
+  );
+  assert.equal(
+    assessFixture(item, expected, expected, expected).classification,
+    "equivalent",
+  );
+});
