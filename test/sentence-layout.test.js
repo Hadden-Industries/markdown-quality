@@ -2303,6 +2303,52 @@ test("numeric separators and possessives do not end confirmed speech", () => {
   }
 });
 
+test("an annotation followed by a contraction cannot attach to the quoted title", () => {
+  for (const ending of ["’ll", "'ll", "’ve", "’s"]) {
+    const input = "The film 'Up'[b](./)" + ending + " win. Next. Last.\n";
+    const output = input.replace(" Next. Last.", "\nNext.\nLast.");
+    assert.equal(formatSentences(input, parse(input)), output, input);
+    assert.deepEqual(kinds(input), [[1, "fused"]], input);
+    assert.equal(formatSentences(output, parse(output)), output, input);
+  }
+  for (const host of ["can", "ca&#110;", "can[](./)", "ca*n*", "ca**n**"]) {
+    const input =
+      "‘He said '*Wait!*'I " + host + "’[t](./) go!''’ Next. Last.\n";
+    const output = input.replace(" Next. Last.", "\nNext.\nLast.");
+    assert.equal(formatSentences(input, parse(input)), output, input);
+    assert.deepEqual(kinds(input), [[1, "fused"]], input);
+    assert.equal(formatSentences(output, parse(output)), output, input);
+  }
+});
+
+test("enclosing groups isolate every pending attachment and restore earlier speech", () => {
+  const attachment = "[1](./)'*Yes.*'[ref](./)";
+  for (const body of [
+    attachment + " or " + attachment,
+    attachment + " in users' guides",
+    Array(12).fill(attachment).join(" or "),
+  ]) {
+    const first = "Read (" + body + ").";
+    const input = first + " Use name=''. Next.\n";
+    const output = first + "\nUse name=''.\nNext.\n";
+    assert.equal(formatSentences(input, parse(input)), output, input);
+    assert.deepEqual(kinds(input), [[1, "fused"]], input);
+    assert.equal(formatSentences(output, parse(output)), output, input);
+    const outer = "He said '*Wait!*'Read (" + body + ") again!'' Next.\n";
+    const closed = outer.replace(" Next.", "\nNext.");
+    assert.equal(formatSentences(outer, parse(outer)), closed, outer);
+    assert.deepEqual(kinds(outer), [[1, "fused"]], outer);
+    assert.equal(formatSentences(closed, parse(closed)), closed, outer);
+  }
+  const input =
+    "Read ‘[1](./)'*Stop!*'[ref](./) today’[2](./). Use name=''. Next.\n";
+  assert.equal(
+    formatSentences(input, parse(input)),
+    input.replace(". Use", ".\nUse").replace(". Next.", ".\nNext."),
+  );
+  assert.deepEqual(kinds(input), [[1, "fused"]]);
+});
+
 test("only complete prose atoms expose terminal punctuation", () => {
   const cases = [
     ['He said "one. Two." End.', 'He said "one. Two."\nEnd.'],

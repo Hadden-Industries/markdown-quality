@@ -804,6 +804,26 @@ function opaqueSuffix({ tail, delimiter, startsInCode }, inQuote) {
   return suffix === "s" || !/^[-\u2010\u2011]\p{L}/u.test(rest);
 }
 
+// An empty object can interrupt a word without being part of it.
+// Never infer a preceding word from a link destination or tag spelling.
+function wordBefore(text, token, previous) {
+  if (previous?.kind === "atom") {
+    if (previous.wordEnd) return true;
+    if (!previous.opaque) return false;
+    const { nodes, index, inlineEndings } = token.adjacent;
+    return endsInWord(nodes, index - 3, inlineEndings);
+  }
+  let end = token.start;
+  if (text[end - 1] === "\\") end--;
+  if (text[end - 1] === ";") {
+    let i = end - 2;
+    while (i >= 0 && /[a-zA-Z0-9#]/u.test(text[i])) i--;
+    const ref = readCharacterReference(text, i);
+    if (ref?.end === end) return endsWithWord(ref.value);
+  }
+  return /[\p{L}\p{N}]$/u.test(text.slice(Math.max(0, end - 2), end));
+}
+
 // Use the same word classification in the delimiter stack and when
 // locating paired closers. A Markdown node edge need not be a word edge.
 function apostropheRole(text, token, previous, inQuote) {
@@ -815,19 +835,21 @@ function apostropheRole(text, token, previous, inQuote) {
     if (citation(next)) return "close";
     if (citation(next, true)) {
       const after = adjacentWord(text, token, true).tail;
-      const name =
-        /^['’]\p{L}/u.test(after) &&
-        !/^['’]s(?![\p{L}\p{M}\p{N}])/iu.test(after);
-      if (!name && !letter.test(after)) {
-        // A linked contraction letter still belongs to the word.
-        // A possessive after the annotation belongs outside it.
+      const apostrophe = /^['’]\p{L}/u.test(after);
+      const ending =
+        apostrophe &&
+        opaqueSuffix({ tail: after.slice(1), delimiter: -1 }, true);
+      if (!letter.test(after) && (!apostrophe || ending)) {
+        // With two endings, the linked letter must itself be an
+        // ending of a visible word. Otherwise the label is a citation.
         if (
-          token.raw === "’" &&
-          (previous?.wordEnd ||
-            letterOrDigit.test(text[token.start - 1] ?? "")) &&
-          opaqueSuffix(adjacentWord(text, token), true)
-        )
-          return "internal";
+          (token.raw === "’" || ending) &&
+          wordBefore(text, token, previous)
+        ) {
+          const label = adjacentWord(text, token);
+          if (opaqueSuffix({ ...label, tail: label.tail[0] ?? "" }, true))
+            return "internal";
+        }
         return "close";
       }
     }
@@ -839,7 +861,7 @@ function apostropheRole(text, token, previous, inQuote) {
   } else {
     const left =
       text[token.start - 1] === "\\" ? token.start - 2 : token.start - 1;
-    if (letterOrDigit.test(text[left] ?? "") || previous?.wordEnd) {
+    if (wordBefore(text, token, previous)) {
       const right = adjacentWord(text, token).tail;
       // A decimal separator has digits on both sides. A superscript
       // annotation after a quotation does not continue the word.
@@ -858,54 +880,51 @@ function apostropheRole(text, token, previous, inQuote) {
 function pairedOpenings(text, paragraph, quotes, diagnostic, hints) {
   const paired = new Set();
   const frames = [];
-  const parents = [];
-  // A candidate is evidence to check, never a delimiter on the stack.
-  // Closing a group discards its unconfirmed candidate and restores
-  // the parent's. Each opener owns exactly one slot, including at depth.
-  let candidate, previous;
+  // A group owns its entire chain of quotations. Closing that group
+  // restores its parent directly, regardless of how many attachments
+  // were still ambiguous inside it.
+  const groups = [];
+  let speech = {},
+    previous;
   for (const token of tokens(text, paragraph, quotes, diagnostic, hints)) {
     const afterSpace =
       !previous || previous.kind === "gap" || previous.kind === "hardBreak";
     if (token.kind === "hardBreak") {
-      frames.length = parents.length = 0;
-      candidate = undefined;
+      frames.length = groups.length = 0;
+      speech = {};
     } else if (token.raw === "'") {
       const role = afterSpace
         ? undefined
         : apostropheRole(text, token, previous, true);
-      // A definite opening owns its own group. A marked attachment
-      // remains only a candidate, pending two closers in that group.
-      if (role === "open" && !previous.mark) {
-        frames.push(token.raw);
-        parents.push(candidate);
-        candidate = undefined;
+      if (role === "open") {
+        if (previous.mark) speech.candidate = token.start;
+        else speech = { parent: speech };
       } else if (role !== "internal") {
-        if (role === "open") {
-          candidate = token.start;
-        } else if (frames.at(-1) === token.raw && candidate === undefined) {
-          frames.pop();
-          candidate = parents.pop();
-        } else {
-          if (
-            !afterSpace &&
-            candidate !== undefined &&
-            token.end < token.textEnd &&
-            text[token.end] === "'"
-          )
-            paired.add(candidate);
-          candidate = undefined;
-        }
+        if (
+          !afterSpace &&
+          speech.candidate !== undefined &&
+          token.end < token.textEnd &&
+          text[token.end] === "'"
+        ) {
+          paired.add(speech.candidate);
+          speech.candidate = undefined;
+        } else speech = speech.parent ?? {};
       }
     } else if (token.kind === "text") {
-      // A new quotation in the speech cannot close a double quote
-      // that predates it. A typographic apostrophe can be internal too.
-      const nested = candidate !== undefined;
-      const role =
+      const nested = speech.candidate !== undefined;
+      const curly =
+        nested && token.raw === "’" && !afterSpace
+          ? apostropheRole(text, token, previous, true)
+          : undefined;
+      const possessive =
+        curly !== "close" &&
+        speech.parent &&
         nested &&
         token.raw === "’" &&
         !afterSpace &&
-        (apostropheRole(text, token, previous, true) === "internal" ||
-          (frames.at(-1) === "'" && letter.test(text[token.start - 1] ?? "")))
+        wordBefore(text, token, previous);
+      const role =
+        curly === "internal" || possessive
           ? null
           : delimiterRole(
               text,
@@ -915,23 +934,11 @@ function pairedOpenings(text, paragraph, quotes, diagnostic, hints) {
             );
       if (role === "open") {
         frames.push(openings.get(token.raw));
-        parents.push(candidate);
-        candidate = undefined;
-      } else if (role === "close") {
-        // A group closer settles a still-ambiguous attachment inside
-        // it as a closure. Never let a later pair see into that group.
-        if (
-          candidate !== undefined &&
-          frames.at(-1) === "'" &&
-          frames.at(-2) === token.raw
-        ) {
-          frames.pop();
-          parents.pop();
-        }
-        if (frames.at(-1) === token.raw) {
-          frames.pop();
-          candidate = parents.pop();
-        }
+        groups.push(speech);
+        speech = {};
+      } else if (role === "close" && frames.at(-1) === token.raw) {
+        frames.pop();
+        speech = groups.pop();
       }
     }
     previous = token;
