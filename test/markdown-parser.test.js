@@ -31,6 +31,43 @@ function reference(text, syntax = { frontmatter: "yaml" }) {
 // spread and task padding. Keep the executable reference in development only.
 const examples = [
   [
+    "a lazy HTML opener and a delimiter cannot turn raw content into prose",
+    [
+      "[r]: https://example.net\n<i>\n|---|\nCafe\u0301\n</i>\n\n[r]\n",
+      "> [r]: url\nTitle\n> ===\noutside\n>     Cafe\u0301\n",
+      "> hi\n<span>\n> raw\n[visible](missing.md)\n",
+      "> [r]: url\nh\n> |---|\n    Cafe\u0301\n",
+      "> [r]: url\n> <i>\n> |---|\n> Cafe\u0301\noutside\n",
+      "- hi\n<span>\n  raw\n[visible](missing.md)\n",
+    ],
+  ],
+  [
+    "a lazy header and its adjacent explicit delimiter",
+    [
+      "> note\nlazy\n> |---|\n    [visible](bad)\n",
+      "- [r]: url\nh\n  |---|\noutside\n",
+      "> [r]: url\nh|b\n> ---|---\n    visible\n",
+    ],
+  ],
+  [
+    "a completed definition cannot interrupt its own content block",
+    [
+      "[r]: url\n2. more\n",
+      "> [r]: url\n> 2. ~~~\nCafe\u0301\n",
+      "> [r]: url\n> -\n<foo>\n",
+      "> > hi\n> 2. test\n    >     Cafe\u0301\n",
+    ],
+  ],
+  [
+    "a missing outer prefix cannot supply an inner list indent",
+    [
+      "> - item\n    ~~~md\n[visible](missing.md)\n\nNext.\n",
+      "> - item\n    ~~~md\n[visible](missing.md)\n>   ~~~\n",
+      "> - [r]: url\n  <i>\n>     Cafe\u0301\n",
+      "> > hi\n>     <i>\n    [visible](missing.md)\n",
+    ],
+  ],
+  [
     "blank list endings and ineligible table headers",
     [
       "> -\n>\n>     foo\noutside\n>     Cafe\u0301\n",

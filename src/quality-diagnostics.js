@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { parse } from "./analysis.js";
+import { diagnosticPosition } from "./markdown-inlines.js";
 import { qualityRuleDefaults } from "./preset.js";
 import { diagnosticCollector } from "./contracts.js";
 import { collectProse, proseValue, isNfc } from "./prose-runs.js";
@@ -249,11 +250,8 @@ export function checkQualityRules(text, config, memo) {
             "imageReference",
           ].includes(child.type)
         ) {
-          if (child.position)
-            exempt.push([
-              child.position.start.offset,
-              child.position.end.offset,
-            ]);
+          const range = diagnosticPosition(child);
+          if (range) exempt.push([range.start.offset, range.end.offset]);
           return;
         }
         for (const descendant of child.children ?? []) exclusions(descendant);

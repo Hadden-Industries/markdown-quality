@@ -40,7 +40,7 @@ function advance(column, ch) {
   return column + (ch === "\t" ? 4 - (column % 4) : 1);
 }
 
-function lineOf(raw, start, eol, column = 0, virtual = 0) {
+function lineOf(raw, start, eol, column = 0, virtual = 0, inQuote = false) {
   let offset = 0,
     width = virtual;
   while (raw[offset] === " " || raw[offset] === "\t") {
@@ -54,6 +54,7 @@ function lineOf(raw, start, eol, column = 0, virtual = 0) {
     eol,
     column,
     virtual,
+    inQuote,
     indent: width,
     head: start + offset,
     content: raw.slice(offset),
@@ -73,6 +74,7 @@ function strip(line, columns) {
     line.eol,
     line.column + columns,
     Math.max(0, width - columns),
+    line.inQuote,
   );
 }
 
@@ -83,6 +85,8 @@ function after(line, marker) {
     line.start + index,
     line.eol,
     line.column + line.indent + marker,
+    0,
+    line.inQuote,
   );
 }
 
@@ -216,8 +220,11 @@ function continuation() {
     for (; index < body.length; index++) {
       let line = body[index];
       if (line.lazy) {
-        previous = undefined;
-        if (line.indent < 4 && htmlBlock(line.content, false)) mode = undefined;
+        // A lazy row can itself head a table when the next delimiter
+        // belongs to this container. It also displaces the prior row.
+        previous = line;
+        literal = literalState(undefined, line);
+        mode = literal === undefined ? "paragraph" : undefined;
         continue;
       }
       let depth = 0;
@@ -239,7 +246,7 @@ function continuation() {
           (mode === "paragraph" || mode === "definition") &&
           !startsBlock(line) &&
           !listMarker(line) &&
-          !htmlBlock(line.content, false)
+          (line.indent >= 4 || !htmlBlock(line.content, false))
         ) {
           mode = "paragraph";
           previous = undefined;
@@ -345,7 +352,8 @@ function finishLiteral(body, literal, following, ctx, quoted) {
     ((following.indent < 4 && following.content.startsWith(">")) ||
       listMarker(following));
   last.literalEol =
-    !!container || (!quoted && last.end + last.eol.length === ctx.length);
+    !!container ||
+    (!quoted && !last.inQuote && last.end + last.eol.length === ctx.length);
 }
 
 function quote(lines, index, ctx) {
@@ -359,6 +367,7 @@ function quote(lines, index, ctx) {
       const rest = after(line, 1);
       const inner = strip(rest, Math.min(rest.indent, 1));
       inner.quoted = true;
+      inner.inQuote = true;
       literal = literalState(literal, inner);
       body.push(inner);
     } else if (
@@ -377,7 +386,9 @@ function quote(lines, index, ctx) {
     children: [],
     position: ctx.position(
       lines[index].head,
-      end.end + (end.literalEol ? end.eol.length : 0),
+      lines[next]?.inQuote && listMarker(lines[next])
+        ? lines[next].start
+        : end.end + (end.literalEol ? end.eol.length : 0),
     ),
   };
   ctx.finished.push(() => {
@@ -403,7 +414,9 @@ function itemBody(lines, index, width, first, ctx, footnoteBody = false) {
       }
       blank = true;
       body.push(strip(line, width));
-    } else if (line.indent >= width) {
+    } else if (!line.lazy && line.indent >= width) {
+      // If an outer quote or item prefix was absent, the indentation
+      // belongs to the lazy line. It cannot satisfy an inner list marker.
       const inner = strip(line, width);
       blank = false;
       body.push(inner);
@@ -589,7 +602,6 @@ function tableHeader(lines, index) {
   if (
     !row ||
     head.indent >= 4 ||
-    head.lazy ||
     row.indent >= 4 ||
     row.lazy ||
     listMarker(row) ||
@@ -777,7 +789,7 @@ function paragraph(lines, index, parent, ctx) {
     if (
       startsBlock(line) ||
       (line.lazy && line.indent < 4 && htmlBlock(line.content, false)) ||
-      (line.indent < 4 && !line.lazy && tableHeader(lines, next))
+      (line.indent < 4 && tableHeader(lines, next))
     )
       break;
     next++;
@@ -857,7 +869,9 @@ function block(lines, index, parent, ctx) {
     index > 0 &&
     lines[index - 1].content &&
     parent.children.at(-1)?.type === "definition";
-  const close = htmlBlock(s, continuedDefinition);
+  // A delimiter interrupts a preceding definition block before the
+  // next line is reconsidered as standalone HTML or a table header.
+  const close = htmlBlock(s, continuedDefinition && !tableHeader(lines, index));
   if (close) return html(lines, index, close, ctx);
   const position = ctx.position(line.head, line.end);
   const heading = atx.exec(s);
@@ -871,7 +885,8 @@ function block(lines, index, parent, ctx) {
   if (thematic.test(s))
     return { node: { type: "thematicBreak", position }, next: index + 1 };
   const marker = listMarker(line);
-  if (marker) return listBlock(lines, index, marker, ctx);
+  if (marker && (!continuedDefinition || startsBlock(line)))
+    return listBlock(lines, index, marker, ctx);
   if (s[0] === "[") {
     const note = footnote.exec(s);
     if (note) return footnoteDefinition(lines, index, note, ctx);

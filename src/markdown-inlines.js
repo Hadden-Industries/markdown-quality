@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { decodeMarkdown } from "./character-references.js";
+import {
+  decodeMarkdown,
+  readCharacterReference,
+} from "./character-references.js";
 
 const backslash = "\\";
 const horizontal = (character) => character === " " || character === "\t";
@@ -476,7 +479,7 @@ function trimUrl(value, start, end) {
   return end;
 }
 
-function bareAt(value, start, closingLabels) {
+function bareAt(value, start, decoded = false) {
   const before = characterBefore(value, start);
   if (!before || !/[\p{L}\p{N}]/u.test(before)) {
     barePrefix.lastIndex = start;
@@ -486,33 +489,61 @@ function bareAt(value, start, closingLabels) {
       const domainEnd = runEnd(value, domain, (character) =>
         domainCharacter.test(character),
       );
+      const www = prefix.toLowerCase() === "www.";
+      // In recovered prose the URL extends through internal brackets.
+      // Only a punctuation suffix at the end of its token is discarded.
+      if (decoded) {
+        const host = value.slice(www ? start : domain, domainEnd);
+        if (
+          !host.includes(".") ||
+          host
+            .split(".")
+            .slice(-2)
+            .some(
+              (part) => part && (/_/u.test(part) || !/[a-z0-9]/iu.test(part)),
+            )
+        )
+          return;
+        let limit = domainEnd;
+        while (limit < value.length && !/[ \t\r\n]/u.test(value[limit]))
+          limit++;
+        let end = limit;
+        while (end > domain && /[!"&'),.:;<>?\]}]/u.test(value[end - 1])) end--;
+        if (end <= domain) return;
+        let unmatched = 0;
+        for (let i = domain; i < end; i++) {
+          if (value[i] === "(") unmatched++;
+          else if (value[i] === ")") unmatched--;
+        }
+        for (let i = end; unmatched > 0 && i < limit; i++) {
+          if (value[i] === ")") {
+            unmatched--;
+            end = i + 1;
+          }
+        }
+        return {
+          end,
+          limit,
+          spelling: value.slice(start, end),
+          prefix: www ? "http://" : "",
+        };
+      }
       let end = domainEnd;
       while (
         end < value.length &&
         !unicodeWhite(value[end]) &&
-        value[end] !== "<"
-      ) {
-        if (
-          value[end] === "]" &&
-          (closingLabels
-            ? closingLabels.get(end) < start
-            : value[end + 1] === "(")
-        )
-          break;
+        value[end] !== "<" &&
+        !(value[end] === "]" && value[end + 1] === "(")
+      )
         end++;
-      }
-      const endsAtLabel = closingLabels?.get(end) < start;
       end = trimUrl(value, domain, end);
       const host = value.slice(domain, Math.min(domainEnd, end));
       const lastLabels = host.split(".").slice(-2);
       if (host && !lastLabels.some((label) => label.includes("_"))) {
-        const www = prefix.toLowerCase() === "www.";
         return {
           end,
           spelling: value.slice(start, end),
           prefix: www ? "http://" : "",
-          dottedHost: www || value.slice(domain, domainEnd).includes("."),
-          endsAtLabel,
           // An unescaped label opener is already on the bracket stack
           // and cannot enter this direct path. An escaped one is prose.
           virtual: www && before && !/[\s*_~(\[]/u.test(before),
@@ -590,42 +621,91 @@ function appendText(nodes, value, range) {
   return node;
 }
 
-/** Escapes or entities can reveal a GFM autolink after parsing raw text.
- * These recovered nodes have no authored range, just as in the incumbent. */
-function recoverAutolinks(nodes, decodedNodes, labelEnds) {
+// Diagnostic coordinates are separate from authored edit ranges. When a
+// text node is split after decoding, walk its original spelling once in
+// order, accounting for escapes, references and stripped continuation space.
+const recoveredRanges = new WeakMap();
+export function diagnosticPosition(node) {
+  return node.position ?? recoveredRanges.get(node);
+}
+
+function recoveredSpans(source, rawIndex, text, position) {
+  let decoded = 0;
+  let aligned = true;
+  function span(node, end) {
+    if (!aligned) return;
+    let from = rawIndex;
+    const begin = decoded;
+    while (decoded < end) {
+      const ch = source[rawIndex];
+      let token;
+      if (ch === "&") token = readCharacterReference(source, rawIndex);
+      else if (ch === backslash && asciiPunctuation(source[rawIndex + 1]))
+        token = { end: rawIndex + 2, value: source[rawIndex + 1] };
+      if (token && text.startsWith(token.value, decoded)) {
+        rawIndex = token.end;
+        decoded += token.value.length;
+      } else if (ch === text[decoded]) {
+        decoded++;
+        rawIndex++;
+      } else if (horizontal(ch)) {
+        rawIndex++;
+        if (begin === decoded) from = rawIndex;
+      } else {
+        aligned = false;
+        return;
+      }
+    }
+    if (decoded !== end) {
+      aligned = false;
+      return;
+    }
+    const range = position(from, rawIndex);
+    recoveredRanges.set(node, range);
+    if (node.type === "link") recoveredRanges.set(node.children[0], range);
+  }
+  return span;
+}
+
+function recoverAutolinks(nodes, decodedNodes, value, position) {
   const recovered = [];
-  const noLabelEnds = new Map();
   for (const node of nodes) {
     if (!decodedNodes.has(node)) {
       recovered.push(node);
       continue;
     }
     const text = node.value;
-    let start = 0;
-    let keepClosingLabelPosition = false;
+    const map = recoveredSpans(value, decodedNodes.get(node), text, position);
+    let start = 0,
+      hasTrail = false;
+    function plain(end) {
+      if (start === end) return;
+      const part = { type: "text", value: text.slice(start, end) };
+      if (hasTrail) part.position = undefined;
+      map(part, end);
+      recovered.push(part);
+    }
     for (let index = 0; index < text.length; index++) {
-      const link = bareAt(text, index, labelEnds.get(node) ?? noLabelEnds);
-      if (!link || (!link.dottedHost && link.prefix !== "mailto:")) continue;
-      if (start < index)
-        recovered.push({ type: "text", value: text.slice(start, index) });
-      recovered.push({
+      const match = bareAt(text, index, true);
+      if (!match) continue;
+      plain(index);
+      const link = {
         type: "link",
         title: null,
-        url: link.prefix + link.spelling,
+        url: match.prefix + match.spelling,
         position: undefined,
-        children: [{ type: "text", value: link.spelling, position: undefined }],
-      });
-      start = link.end;
-      keepClosingLabelPosition = link.endsAtLabel;
-      index = start - 1;
+        children: [
+          { type: "text", value: match.spelling, position: undefined },
+        ],
+      };
+      map(link, match.end);
+      recovered.push(link);
+      start = match.end;
+      hasTrail = match.limit > match.end;
+      index = (match.limit ?? match.end) - 1;
     }
     if (!start) recovered.push(node);
-    else if (start < text.length)
-      recovered.push({
-        type: "text",
-        value: text.slice(start),
-        ...(keepClosingLabelPosition && { position: undefined }),
-      });
+    else plain(text.length);
   }
   nodes.length = 0;
   for (const node of recovered) nodes.push(node);
@@ -633,15 +713,14 @@ function recoverAutolinks(nodes, decodedNodes, labelEnds) {
 
 function materialize(first, value, position) {
   const nodes = [];
-  const decodedNodes = new WeakSet();
-  const labelStarts = new WeakMap();
-  const labelEnds = new WeakMap();
+  const decodedNodes = new WeakMap();
   const frames = [{ token: first, nodes, linkLabel: false, virtual: false }];
   while (frames.length) {
     const frame = frames.at(-1);
     const token = frame.token;
     if (!token) {
-      if (frame.recheck) recoverAutolinks(frame.nodes, decodedNodes, labelEnds);
+      if (frame.recheck)
+        recoverAutolinks(frame.nodes, decodedNodes, value, position);
       frames.pop();
       continue;
     }
@@ -658,23 +737,10 @@ function materialize(first, value, position) {
         frame.virtual ? undefined : span,
       );
       if (text && !frame.linkLabel) {
+        if (text.value.length === decoded.length) frame.textStart = start;
         if (token.deferred || raw !== decoded) {
-          decodedNodes.add(text);
+          decodedNodes.set(text, frame.textStart);
           frame.recheck = true;
-        }
-        // Keep only actual Markdown bracket pairs. Decoding can produce a
-        // bracket, and a URL can itself contain a newly opened pair.
-        if (token.opensLabel)
-          labelStarts.set(token, { text, offset: text.value.length - 1 });
-        if (token.closesLabel) {
-          const opening = labelStarts.get(token.closesLabel);
-          if (!labelEnds.has(text)) labelEnds.set(text, new Map());
-          labelEnds
-            .get(text)
-            .set(
-              text.value.length - 1,
-              opening?.text === text ? opening.offset : -1,
-            );
         }
       }
       frame.virtual = false;
@@ -845,7 +911,7 @@ export function parseInlines(
         index = footnote.end;
       } else {
         const label = at + 1;
-        const token = append(list, { start, end: label, opensLabel: true });
+        const token = append(list, { start, end: label });
         brackets.push({
           token,
           label,
@@ -874,7 +940,7 @@ export function parseInlines(
           continue;
         }
       }
-      append(list, { start, end: start + 1, closesLabel: opener.token });
+      append(list, { start, end: start + 1 });
       index++;
       continue;
     }

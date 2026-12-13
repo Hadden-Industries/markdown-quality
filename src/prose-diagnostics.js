@@ -4,6 +4,7 @@
 // 58a306013d3701f59dfe34341e96fac5a011e3ed. Copyright 2026 Hadden Industries Ltd.
 // Original MIT terms retained in LICENSES/MIT-universal-ontology.txt.
 import { parse } from "./analysis.js";
+import { diagnosticPosition } from "./markdown-inlines.js";
 import { digest } from "./contracts.js";
 /** Sentence policy does not own lines consisting entirely of literal content. */
 function literalOnlyLines(text, syntax, memo) {
@@ -21,12 +22,10 @@ function literalOnlyLines(text, syntax, memo) {
         literal.add(line);
       return;
     }
-    if (node.type === "text" && node.position && node.value.trim()) {
-      for (
-        let line = node.position.start.line;
-        line <= node.position.end.line;
-        line++
-      )
+    if (node.type === "text" && node.value.trim()) {
+      const range = diagnosticPosition(node);
+      if (!range) return;
+      for (let line = range.start.line; line <= range.end.line; line++)
         prose.add(line);
     }
     for (const child of node.children ?? []) visit(child);

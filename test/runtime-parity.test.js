@@ -175,3 +175,32 @@ test("decoded link spellings cannot crash rendering or authorize edits without r
   );
   assert.deepEqual(normalized.writtenPaths, []);
 });
+
+test("recovered URL spans affect only prose diagnostics, not the authority to edit", async (t) => {
+  const root = consumer(t);
+  const check = async (text) =>
+    processLogicalDocument({
+      root,
+      path: "notes.md",
+      mode: "check",
+      content: Buffer.from(text),
+    });
+  for (const prefix of [
+    "See [https://example.com/",
+    "See [https\\://example.com/",
+    "See &amp; [https://example.com/",
+  ]) {
+    const checked = await check(prefix + "x".repeat(130) + "].\n");
+    assert.deepEqual(checked.errors, []);
+    assert.ok(
+      !checked.diagnostics.some(
+        (item) => item.rule === "quality/long-prose-line",
+      ),
+    );
+  }
+  const mixed = await check(
+    "> This is\n> my text [person@example.org] <br />\n",
+  );
+  assert.deepEqual(mixed.errors, []);
+  assert.ok(mixed.diagnostics.some((d) => d.rule === "wrap" && d.line === 2));
+});
