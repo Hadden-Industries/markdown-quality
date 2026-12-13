@@ -479,15 +479,49 @@ function trimUrl(value, start, end) {
   return end;
 }
 
+function emailAt(value, start, before) {
+  if (emailPart.test(value[start]) && (!before || !emailPart.test(before))) {
+    emailRun.lastIndex = start;
+    const match = emailRun.exec(value)?.[0];
+    if (match) {
+      const spelling = match.replace(/[.]+$/u, "");
+      const domain = spelling.slice(spelling.indexOf("@") + 1);
+      const labels = domain.split(".");
+      if (
+        labels.length > 1 &&
+        /[A-Za-z]$/u.test(domain) &&
+        labels.every(Boolean)
+      ) {
+        return {
+          end: start + spelling.length,
+          spelling,
+          prefix: "mailto:",
+          // Bare mail uses GFM's literal alphabet. Only angle autolinks
+          // require DNS labels. A non-alphanumeric after a dot is found
+          // by the decoded-text pass instead of the positioned tokenizer.
+          virtual: before === "/" || /\.[_-]/u.test(domain),
+        };
+      }
+    }
+  }
+}
+
 function bareAt(value, start, decoded = false) {
   const before = characterBefore(value, start);
+  // A directly authored address takes priority over www. In decoded
+  // fallback text, test for a web URL first but retain alternative mail.
+  const email = emailAt(value, start, before);
+  if (!decoded && email && !email.virtual) return email;
   if (!before || !/[\p{L}\p{N}]/u.test(before)) {
     barePrefix.lastIndex = start;
     const prefix = barePrefix.exec(value)?.[0];
     const domain = start + (prefix?.length ?? 0);
     if (prefix && domainStart.test(value[domain] ?? "")) {
+      // Decoded text tests the ASCII domain prefix for eligibility.
+      // Keep any Unicode suffix in the actual link, including IDNs.
+      const alphabet = decoded ? /[a-zA-Z0-9_.-]/u : domainCharacter;
       const domainEnd = runEnd(value, domain, (character) =>
-        domainCharacter.test(character),
+        alphabet.test(character),
       );
       const www = prefix.toLowerCase() === "www.";
       // In recovered prose the URL extends through internal brackets.
@@ -503,7 +537,7 @@ function bareAt(value, start, decoded = false) {
               (part) => part && (/_/u.test(part) || !/[a-z0-9]/iu.test(part)),
             )
         )
-          return;
+          return email;
         let limit = domainEnd;
         while (limit < value.length && !/[ \t\r\n]/u.test(value[limit]))
           limit++;
@@ -551,30 +585,7 @@ function bareAt(value, start, decoded = false) {
       }
     }
   }
-  if (emailPart.test(value[start]) && (!before || !emailPart.test(before))) {
-    emailRun.lastIndex = start;
-    const match = emailRun.exec(value)?.[0];
-    if (match) {
-      const spelling = match.replace(/[.]+$/u, "");
-      const domain = spelling.slice(spelling.indexOf("@") + 1);
-      const labels = domain.split(".");
-      if (
-        labels.length > 1 &&
-        /[A-Za-z]$/u.test(domain) &&
-        labels.every(Boolean)
-      ) {
-        return {
-          end: start + spelling.length,
-          spelling,
-          prefix: "mailto:",
-          // Bare mail uses GFM's literal alphabet. Only angle autolinks
-          // require DNS labels. A non-alphanumeric after a dot is found
-          // by the decoded-text pass instead of the positioned tokenizer.
-          virtual: before === "/" || /\.[_-]/u.test(domain),
-        };
-      }
-    }
-  }
+  return email;
 }
 
 function appendRaw(list, start, end, deferred = false) {
@@ -637,6 +648,13 @@ function recoveredSpans(source, rawIndex, text, position) {
     let from = rawIndex;
     const begin = decoded;
     while (decoded < end) {
+      // The inline pass strips physical continuation indentation before
+      // decoding entities. A following &Tab; or &#32; must therefore map
+      // to the reference itself, not to an identical indentation unit.
+      if (rawIndex > 0 && newline(source[rawIndex - 1])) {
+        rawIndex = runEnd(source, rawIndex, horizontal);
+        if (decoded === begin) from = rawIndex;
+      }
       const ch = source[rawIndex];
       let token;
       if (ch === "&") token = readCharacterReference(source, rawIndex);

@@ -8,7 +8,7 @@ import { runQuality } from "../src/quality.js";
 import { loadConfiguration, safePath } from "../src/configuration.js";
 import { readDocument } from "../src/documents.js";
 import { terminalText } from "../src/contracts.js";
-import { validateSentenceReport } from "../src/sentence-checks.js";
+import { validateSentenceReport } from "../src/wasm-report.js";
 import { consumer } from "./helpers.js";
 const schema = JSON.parse(
   readFileSync(

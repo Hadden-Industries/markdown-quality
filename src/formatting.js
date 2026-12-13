@@ -78,6 +78,7 @@ export async function prepareFormattedDocument(
       await engine.format(
         protectedLiterals.text,
         context.config.analyzerLimits,
+        memo,
       ),
     );
     return layoutPolicy(protect(normalizeTrailingWhitespace(output, memo)));

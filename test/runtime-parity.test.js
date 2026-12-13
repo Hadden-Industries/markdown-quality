@@ -204,3 +204,18 @@ test("recovered URL spans affect only prose diagnostics, not the authority to ed
   assert.deepEqual(mixed.errors, []);
   assert.ok(mixed.diagnostics.some((d) => d.rule === "wrap" && d.line === 2));
 });
+
+test("recovered prose does not make the preceding literal-only row sentence text", async (t) => {
+  const root = consumer(t);
+  const content = Buffer.from(
+    '> This is <span\n> class="blue">\n> [x@a.com]</span>\n',
+  );
+  const report = await processLogicalDocument({
+    root,
+    content,
+    path: "notes.md",
+    mode: "check",
+  });
+  assert.deepEqual(report.errors, []);
+  assert.ok(!report.diagnostics.some((d) => d.rule === "wrap" && d.line === 2));
+});

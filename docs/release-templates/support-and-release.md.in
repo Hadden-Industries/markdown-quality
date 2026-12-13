@@ -5,19 +5,19 @@ For an upgrade, start with [the release changes](#{{release.versionAnchor}}) and
 For an installation decision, see [supported runtimes and platforms](#supported-runtimes-and-platforms).
 To prepare or promote a package, follow the [release runbook]({{release.sourceUrl}}/docs/release-operations.md).
 
-## First-party lint development checkpoint
-
-Markdown Quality evaluates the Markdown rules directly in the development build.
-This checkpoint is for development qualification.
-Results use schema 7 and report `tools.markdownLint` as the package version.
-`policy.markdownRules` records the effective severity and fixed options, and Markdown lint findings identify their source as `markdown`.
-Validate these results with the installed build's `validateQualityResult`.
-
-ESLint, ESLint Markdown and KaTeX are absent from this build's consumer runtime graph.
-Prettier and the bundled Snapper WebAssembly module still provide layout and sentence formatting.
-The development checkpoint is outside the [published report comparison contract](consumer-guide.md#published-report-comparison).
-
 ## Version {{release.version}}
+
+The single core archive supplies first-party JavaScript for file selection, schema validation, Markdown and HTML parsing, lint, layout and sentence boundaries.
+There are no third-party production dependencies or WebAssembly files.
+Development dependencies remain available for independent comparisons.
+
+Keep configuration schema 4 and preset `authored-gfm@2`.
+Review glob patterns before upgrading and regenerate trusted producer profiles with execution schema 4.
+Use result schema 7 and the matching installed validator.
+The [migration guide](migration-guide.md#{{release.migrationAnchor}}) describes the changed tool fields and diagnostic sources.
+The [comparison contract](consumer-guide.md#published-report-comparison) requires exact published schemas.
+
+## Version 4.0.1
 
 ### Cross-realm validation and normalization
 
@@ -37,10 +37,10 @@ This also applies to the verification of supported link and definition destinati
 It restores one sentence per line for both short and long link destinations and preserves the link target and inline code.
 `check` accepts the repaired paragraph.
 
-### Upgrade from {{release.previousVersion}}
+### Upgrade from 4.0.0
 
 Update the package pin and lockfile, then run the project's Markdown checks.
-[Migration guide](migration-guide.md#{{release.migrationAnchor}})
+[Migration guide](migration-guide.md#from-400-to-401)
 
 ## Version 4.0.0
 

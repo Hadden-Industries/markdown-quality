@@ -1,6 +1,6 @@
 # Consumer guide
 
-This guide describes the first-party lint development build, with configuration schema 4, preset `authored-gfm@2` and result schema 7.
+This guide describes Markdown Quality {{release.version}}, with configuration schema 4, preset `authored-gfm@2` and result schema 7.
 For the contract shipped by 4.0.1, see the [published release notes](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/support-and-release.md#version-401).
 For an existing installation, [upgrade from {{release.previousVersion}}](migration-guide.md#{{release.migrationAnchor}}).
 Published 1.x archives are immutable and keep their previous behavior; the [migration guide](migration-guide.md) maps old names to these contracts.
@@ -11,10 +11,8 @@ To resolve findings, see [local links and fragments](#links-fragments-path-case-
 ## Runtime support
 
 The CLI and SDK require Node.js and filesystem access on a [supported platform](support-and-release.md).
-The core includes the formatter module and loads its verified bytes from the local installation.
-The development build uses Prettier for layout and Snapper WebAssembly for sentence formatting.
-Markdown Quality evaluates its Markdown rules directly.
-Its consumer runtime graph excludes ESLint, ESLint Markdown and KaTeX.
+One core archive supplies the Markdown parser, HTML fragment reader, lint rules, layout printer and sentence formatter.
+These run on Node.js built-ins with no third-party runtime packages or WebAssembly.
 Use the package in local development, builds and CI, including as a development dependency of a frontend project.
 Follow the [{{release.version}} consumer runtime policy]({{release.sourceUrl}}/docs/node-runtime-compatibility.md#consumer-bounds) for your project.
 The contributor npm floor applies to development in the Markdown Quality repository.
@@ -399,8 +397,8 @@ Analyzer ceilings, in configuration `analyzerLimits`, the profile's `analyzerLim
 | `maxPathsPerSelectionStage`             |     10,000 | Paths in each explicit input, reconciliation inventory and final selection stage |
 | `maxEnumeratedEntries`                  |    100,000 | Directory entries enumerated, including skipped entries                          |
 | `maxConfigurationBytes`                 |    262,144 | Configuration input bytes                                                        |
-| `sentenceFormatterTimeoutMs`            |     15,000 | Milliseconds of Snapper engine work per group, including initialization          |
-| `maxSentenceFormatterOutputBytes`       |  8,388,608 | UTF-8 bytes per Snapper engine result or compact check group                     |
+| `sentenceFormatterTimeoutMs`            |     15,000 | Milliseconds of sentence work per group, including initialization                |
+| `maxSentenceFormatterOutputBytes`       |  8,388,608 | UTF-8 bytes per sentence result or compact check group                           |
 | `maxTotalDiagnostics`                   |     10,000 | Diagnostics per operation                                                        |
 | `maxDocumentDiagnostics`                |      1,000 | Diagnostics per document                                                         |
 | `maxDiagnosticJsonBytes`                |  4,194,304 | UTF-8 JSON array bytes, separately per document and per operation                |
@@ -517,12 +515,12 @@ Use `validateQualityResult` from the package or development build that produced 
 
 ## Result schema 7 essentials
 
-`engine` identifies the module, bindings, upstream source, patch and build used by this package.
-If neither Snapper version declaration is usable, a failed operation reports `TOOL_VERSION` and `tools.snapper` is `unavailable`.
-Successful operations report the admitted Snapper version.
-`tools.markdownLint` reports the package version implementing the Markdown rules.
+`engine.backend` is `first-party`, and `engine.target` is `node`.
+The engine version matches the installed package.
+Its `sourceSha256` binds a sorted map from the shipped JavaScript paths to their SHA-256 digests.
+`tools.markdownLint`, `tools.markdownLayout` and `tools.sentenceLayout` report the implementing package version.
 `policy.markdownRules` records the effective Markdown rule IDs, their selected severities and any fixed options.
-The layout and sentence providers remain versioned in `tools.prettier` and `tools.snapper`.
+Markdown rule findings use source `markdown` and sentence findings use `sentence`.
 
 | Field              | Meaning                                                                                                                                       |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |

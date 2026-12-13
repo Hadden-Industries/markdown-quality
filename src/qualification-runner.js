@@ -33,14 +33,15 @@ const request = JSON.parse(
   ),
 );
 if (
-  request.schemaVersion !== 3 ||
+  request.schemaVersion !== 4 ||
+  request.profile?.schemaVersion !== 4 ||
   !matchesTrustedProducer(request.producer, request.profile?.trustedProducer) ||
   !isDeepStrictEqual(request.engine, request.profile.engine) ||
   !isDeepStrictEqual(request.engine, request.producer.engine)
 )
   fail(
     "PRODUCER_IDENTITY",
-    "Trusted WASM qualification request or producer is invalid.",
+    "Trusted first-party qualification request or producer is invalid.",
   );
 const candidate = checkoutIdentity(
   request.candidateRoot,
@@ -140,7 +141,10 @@ if (
 )
   fail("INVALID_RESULT", "Check did not use the trusted policy snapshot.");
 if (!isDeepStrictEqual(result.engine, request.producer.engine))
-  fail("INVALID_RESULT", "Check used a different WASM producer identity.");
+  fail(
+    "INVALID_RESULT",
+    "Check used a different first-party producer identity.",
+  );
 if (stagedDataDigest(outputRoot, profile) !== before)
   fail("STAGED_DATA_CHANGED", "Read-only check changed staged data.");
 if (
@@ -165,7 +169,7 @@ if (
 )
   fail("CHECKOUT_CHANGED", "Qualification checkout changed during execution.");
 const receipt = {
-  schemaVersion: 3,
+  schemaVersion: 4,
   engine: profile.engine,
   candidate: recorded(candidate),
   trusted: recorded(trusted),

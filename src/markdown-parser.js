@@ -216,15 +216,26 @@ function continuation() {
     previous,
     literal;
   const prefixes = [];
+  // A definition can span its own destination, label and title lines.
+  // Retain a possible definition prefix until an underline makes the
+  // distinction from a paragraph observable.
+  let definitions;
+  function prose(line) {
+    if (mode !== "paragraph")
+      definitions = line.content.startsWith("[") ? [] : undefined;
+    mode = "paragraph";
+    previous = line;
+    definitions?.push(line);
+  }
   return (body) => {
     for (; index < body.length; index++) {
       let line = body[index];
       if (line.lazy) {
         // A lazy row can itself head a table when the next delimiter
         // belongs to this container. It also displaces the prior row.
-        previous = line;
         literal = literalState(undefined, line);
-        mode = literal === undefined ? "paragraph" : undefined;
+        if (literal === undefined) prose(line);
+        else mode = previous = undefined;
         continue;
       }
       let depth = 0;
@@ -243,13 +254,12 @@ function continuation() {
       }
       if (depth < prefixes.length) {
         if (
-          (mode === "paragraph" || mode === "definition") &&
+          mode === "paragraph" &&
           !startsBlock(line) &&
           !listMarker(line) &&
           (line.indent >= 4 || !htmlBlock(line.content, false))
         ) {
-          mode = "paragraph";
-          previous = undefined;
+          prose({ ...line, lazy: true });
           continue;
         }
         prefixes.length = depth;
@@ -260,20 +270,22 @@ function continuation() {
         continue;
       }
       if (mode === "table" && !startsBlock(line, false)) continue;
-      if (mode === "paragraph" || mode === "definition") {
+      if (mode === "paragraph") {
         if (
-          mode === "paragraph" &&
           line.indent < 4 &&
-          underline.test(line.content)
+          underline.test(line.content) &&
+          !definitionsOnly(definitions)
         ) {
           mode = previous = undefined;
           continue;
         }
         if (!startsBlock(line)) {
           if (previous && tableHeader([previous, line], 0)) mode = "table";
-          else if (mode === "definition" && !singleLineDefinition(line))
-            mode = "paragraph";
-          previous = line;
+          else {
+            if (line.indent < 4 && underline.test(line.content))
+              definitions = undefined;
+            prose(line);
+          }
           continue;
         }
       }
@@ -302,22 +314,23 @@ function continuation() {
       }
       literal = literalState(undefined, line);
       if (literal === undefined && !startsBlock(line, false)) {
-        mode = singleLineDefinition(line) ? "definition" : "paragraph";
-        previous = line;
+        prose(line);
       }
     }
-    return mode === "paragraph" || mode === "definition";
+    return mode === "paragraph";
   };
 }
 
-function singleLineDefinition(line) {
-  return (
-    line.content[0] === "[" &&
-    !!definition([line], 0, {
-      definitions: new Set(),
-      position: () => undefined,
-    })
-  );
+function definitionsOnly(lines) {
+  if (!lines?.length) return false;
+  const preview = { definitions: new Set(), position: () => undefined };
+  for (let i = 0; i < lines.length;) {
+    if (lines[i].content[0] !== "[") return false;
+    const match = definition(lines, i, preview);
+    if (!match) return false;
+    i = match.next;
+  }
+  return true;
 }
 
 function closesFence(row, marker) {
@@ -489,7 +502,7 @@ function listBlock(lines, index, first, ctx) {
   return { node, next };
 }
 
-function codeBlock(lines, index, fence, ctx) {
+function codeBlock(lines, index, fence, ctx,afterQuote=false) {
   const line = lines[index];
   const node = { type: "code", lang: null, meta: null };
   let next = index;
@@ -523,6 +536,7 @@ function codeBlock(lines, index, fence, ctx) {
   } else {
     while (
       next < lines.length &&
+      (!afterQuote || next===index) &&
       (!lines[next].content || lines[next].indent >= 4)
     )
       next++;
@@ -661,10 +675,15 @@ function table(lines, index, align, ctx) {
 // Definitions may span a label, a destination on the next line, and a
 // quoted title. Only consume a second-line title if it is complete.
 function definition(lines, index, ctx) {
-  const continues = (line) =>
-    line &&
-    !startsBlock(line) &&
-    !(!line.lazy && line.indent < 4 && underline.test(line.content));
+  const continues = (index) => {
+    const line = lines[index];
+    return (
+      line &&
+      !startsBlock(line) &&
+      !(!line.lazy && line.indent < 4 && underline.test(line.content)) &&
+      !tableHeader(lines, index)
+    );
+  };
   const first = lines[index];
   let label = "",
     i = index,
@@ -675,7 +694,7 @@ function definition(lines, index, ctx) {
     if (label.length > 1998) return;
     rest = rest.slice(match.length);
     if (rest.startsWith("]:")) break;
-    if (rest || !continues(lines[i + 1])) return;
+    if (rest || !continues(i + 1)) return;
     label += lines[i].eol;
     rest = lines[++i].raw;
   }
@@ -683,7 +702,7 @@ function definition(lines, index, ctx) {
   if (!identifier || [...label].length > 999) return;
   rest = rest.slice(2).replace(/^[ \t]+/u, "");
   if (!rest) {
-    if (!continues(lines[i + 1])) return;
+    if (!continues(i + 1)) return;
     rest = lines[++i].content;
   }
   let destination = "";
@@ -713,7 +732,7 @@ function definition(lines, index, ctx) {
   const same = !!rest;
   let title = null;
   let row = same ? i : i + 1;
-  let part = same ? rest : lines[row]?.content;
+  let part = same ? rest : continues(row) ? lines[row].content : undefined;
   const opener = part?.[0];
   if (opener === '"' || opener === "'" || opener === "(") {
     const end = opener === "(" ? ")" : opener;
@@ -732,7 +751,7 @@ function definition(lines, index, ctx) {
         if (ch === "\\" && column + 1 < part.length) value += part[column++];
         value += part[column];
       }
-      if (!continues(lines[row + 1])) break;
+      if (!continues(row + 1)) break;
       value += lines[row].eol;
       part = lines[++row].content;
       column = 0;
@@ -857,9 +876,16 @@ function block(lines, index, parent, ctx) {
       index &&
       lines[index - 1].content &&
       parent.children.at(-1)?.type === "definition"
-    )
+    ) {
+      if (s.startsWith("[")) {
+        const result = definition(lines, index, ctx);
+        if (result) return result;
+      }
       return paragraph(lines, index, parent, ctx);
-    return codeBlock(lines, index, null, ctx);
+    }
+    // Without an intervening blank the first indented row closes the
+    // preceding quote. The subsequent block has a new source boundary.
+    return codeBlock(lines,index,null,ctx,parent.children.at(-1)?.type==="blockquote" && !!lines[index-1]?.content);
   }
   if (s[0] === ">") return quote(lines, index, ctx);
   const fence = fenceStart(s);
@@ -887,14 +913,14 @@ function block(lines, index, parent, ctx) {
   const marker = listMarker(line);
   if (marker && (!continuedDefinition || startsBlock(line)))
     return listBlock(lines, index, marker, ctx);
+  const note = footnote.exec(s);
+  if (note) return footnoteDefinition(lines, index, note, ctx);
+  const align = tableHeader(lines, index);
+  if (align) return table(lines, index, align, ctx);
   if (s[0] === "[") {
-    const note = footnote.exec(s);
-    if (note) return footnoteDefinition(lines, index, note, ctx);
     const result = definition(lines, index, ctx);
     if (result) return result;
   }
-  const align = tableHeader(lines, index);
-  if (align) return table(lines, index, align, ctx);
   return paragraph(lines, index, parent, ctx);
 }
 

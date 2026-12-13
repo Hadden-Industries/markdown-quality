@@ -10,7 +10,7 @@ export function protectOpaqueLiterals(text, memo, endOfLine) {
   const seed = "MQ_OPAQUE_" + createHash("sha256").update(text).digest("hex");
   if (text.includes(seed))
     fail("PRESERVATION", "Literal protection collision.");
-  function visit(node, inline = false) {
+  function visit(node, inline = false, inHeading = false) {
     // Recovered GFM links have no independent authored span. They cannot
     // contain source literals and their surrounding block owns the bytes.
     if (!node.position && (node.type === "text" || node.type === "link"))
@@ -22,7 +22,11 @@ export function protectOpaqueLiterals(text, memo, endOfLine) {
     const raw = text.slice(start, end);
     if (
       ["yaml", "toml", "json", "html"].includes(node.type) ||
-      (node.type === "inlineCode" && /[ \t](?:\r\n|\r|\n)/u.test(raw))
+      // The printer folds code within a Setext heading before emitting ATX.
+      // Restoring a raw newline there would terminate the heading early.
+      (!inHeading &&
+        node.type === "inlineCode" &&
+        /[ \t](?:\r\n|\r|\n)/u.test(raw))
     ) {
       const marker = seed + "_" + records.length;
       const replacement =
@@ -38,7 +42,8 @@ export function protectOpaqueLiterals(text, memo, endOfLine) {
       records.push({ start, end, marker, replacement, raw });
       return;
     }
-    for (const child of node.children ?? []) visit(child, inlineContext);
+    for (const child of node.children ?? [])
+      visit(child, inlineContext, inHeading || node.type === "heading");
   }
   visit(tree);
   // Source-order spans permit one assembly. Rebuilding a megabyte document per

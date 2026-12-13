@@ -1,2 +1,6 @@
 # Used by release tooling and tests.
 /qualification-evidence.js
+/snapper-tool.js
+/snapper-assets.js
+/wasm-tool.js
+/wasm-report.js

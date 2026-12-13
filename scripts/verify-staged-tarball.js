@@ -7,6 +7,7 @@ import {
   verifyRecordedReleaseChannel,
   verifyReleaseManifestMembership,
 } from "./release-coordinates.js";
+import { verifyFirstPartyArchiveInventory } from "./bundled-dependencies.js";
 import { validatePublicationOrigins } from "./publication-origins.js";
 import { verifyReleaseAcceptance } from "./release-acceptance.js";
 import { readStagingJournal } from "./release-staging-evidence.js";
@@ -225,6 +226,8 @@ export function checkStagedTarball(
     );
     result.observed = archiveDigests(bytes);
     verifyArchiveDigests(result.observed, result.expected);
+    if (contract.backend === "first-party")
+      verifyFirstPartyArchiveInventory(manifest, archive.files);
     if (contract.kind === "core-only") {
       assert.equal(
         args.length,

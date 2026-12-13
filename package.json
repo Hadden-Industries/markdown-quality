@@ -1,6 +1,6 @@
 {
   "name": "@hadden-industries/markdown-quality",
-  "version": "4.0.1",
+  "version": "5.0.0",
   "description": "Node.js-only, zero-config Markdown formatter and GFM checker with NFC prose repair, accessibility checks and local link and fragment validation",
   "type": "module",
   "license": "AGPL-3.0-only",
@@ -27,9 +27,7 @@
   "files": [
     "src",
     "schemas",
-    "assets/tool-manifest.json",
     "assets/qualification/observe.py",
-    "assets/wasm",
     "LICENSE",
     "NOTICE",
     "LICENSES",
@@ -98,9 +96,6 @@
     "check:runtime": "node scripts/verify.js --runtime",
     "governance:inspect": "node scripts/github-governance.js"
   },
-  "dependencies": {
-    "prettier": "^3.10.2"
-  },
   "overrides": {
     "dependency-cruiser": {
       "picomatch": "$picomatch"
@@ -130,6 +125,7 @@
     "micromark-extension-math": ">=3.1.0",
     "parse5": "8.1.1",
     "picomatch": "npm:@ryotsu/picomatch@^4.0.7",
+    "prettier": "3.10.2",
     "yaml": ">=2.9.1"
   },
   "packageManager": "npm@12.2.3",

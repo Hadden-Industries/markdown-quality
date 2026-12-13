@@ -41,14 +41,13 @@ export const executionLimitKeys = Object.freeze([
 //   recheck batches flush
 //   early rather than reject; normalization scans character references in 40-unit
 //   windows.
-// - Correctness or protocol: Snapper's omitted long threshold suppresses its
-//   unrelated length advisory; CommonMark character-reference digit and name lengths.
+// - Correctness or protocol: CommonMark character-reference digit and name lengths.
 // - Representation bounds: timers clamp to Node's 2,147,483,647 ms maximum and
-//   re-arm. Snapper's fixed memory maximum is a property of the frozen module.
+//   re-arm.
 
 /** Disclosed with every resolved policy; package modes cannot remove these. */
 export const externalResourceConstraints =
-  "Unlimited means no package-imposed ceilings. Node/V8 heap and stack defaults, the Snapper WebAssembly memory maximum, JavaScript string and buffer representation limits, operating-system and filesystem constraints, and hosted-provider job or artifact limits still apply; a library cannot change its host process's startup heap.";
+  "Unlimited means no package-imposed ceilings. Node/V8 heap and stack defaults, JavaScript string and buffer representation limits, operating-system and filesystem constraints, and hosted-provider job or artifact limits still apply; a library cannot change its host process's startup heap.";
 
 function checkedProduct(left, right) {
   const product = left * right;

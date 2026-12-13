@@ -13,9 +13,9 @@ For your source checkout, use the Node version in `.node-version`, generated fro
 Change Node selections in that policy and run `npm run sync:node`; `npm run check:node` verifies the generated declarations.
 The same policy owns the exact producer npm and the separate consumer-qualification npm.
 Contributor installs enforce the generated npm minimum in `devEngines.packageManager`; use the producer selection to reproduce CI.
-See [why contributor and consumer npm requirements differ](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/node-runtime-compatibility.md#contributor-and-consumer-npm) before changing either requirement.
-The [runtime policy for 4.0.1](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/assets/node-support.json) records the release's pins.
-Use an existing stable Python interpreter at least as new as [.python-version](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/.python-version) for explicit formatter build preparation.
+See [why contributor and consumer npm requirements differ](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/node-runtime-compatibility.md#contributor-and-consumer-npm) before changing either requirement.
+The [runtime policy for 5.0.0](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/assets/node-support.json) records the release's pins.
+Use an existing stable Python interpreter at least as new as [.python-version](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/.python-version) for source verification and qualification.
 
 The [support policy](docs/support-and-release.md) records the qualified source matrix and explains why published 1.0.3 still has different immutable runtime metadata.
 Do not assume an unreleased source qualification changes an installed npm release.
@@ -27,14 +27,12 @@ npm run check:markdown
 npm test
 ```
 
-Asset acquisition downloads only frozen manifest inputs and verifies their identities before preparation.
 Create `.venv` with the declared stable Python version for the producer verification tools.
 On Windows its interpreter is `.venv/Scripts/python.exe`; on Linux it is `.venv/bin/python`.
 The verification driver selects that interpreter explicitly, or uses the hosted action's activated `VIRTUAL_ENV`.
 
-Use the [controlled Snapper producer](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/plans/2026-12-03-snapper-wasm-migration-implementation-plan.md#d2--build-trust-and-distribution-rights) to build the pinned module or admit its retained producer evidence.
-Ordinary checks and repairs use local verified assets.
-The consumer CLI and SDK run in Node.
+The v5 CLI and SDK run the package's JavaScript engine in Node.
+Only historical Snapper artifacts use the [controlled native and WebAssembly build records](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/native-builds.md).
 
 ## Release versions and documentation
 
@@ -63,7 +61,7 @@ The 3.0 CLI requires `--write` for physical repair; SDK calls retain their exist
 
 Use JavaScript ES modules and repository-native parser, schema and CLI boundaries.
 Describe the consumer problem and scope before a substantive change; keep unrelated edits separate.
-Preserve meaningful independent fixtures for changed behavior, including exact output, native exit meanings, real paths, literal content and operational failures.
+Preserve meaningful independent fixtures for changed behavior, including exact output, CLI exit meanings, real paths, literal content and operational failures.
 Do not mock formatter output as proof of integration, relax failing assertions or add local compatibility shims.
 
 ```sh
@@ -82,15 +80,15 @@ Use the full profile for a consolidated source candidate; installed/transported 
 Record commands, results and actual gaps in the PR or task; a local pass is not hosted, release or consumer acceptance.
 The maintainer may iterate directly on `main`; these instructions do not require a PR or change branch controls.
 
-Development-only [dependency graphs and affected JavaScript tests](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/dependency-graph-and-tests.md) support explicit baseline inspection, selected execution and shadow comparisons.
+Development-only [dependency graphs and affected JavaScript tests](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/dependency-graph-and-tests.md) support explicit baseline inspection, selected execution and shadow comparisons.
 Without an explicit baseline, `check:affected` runs the full JavaScript inventory.
 Run `npm test` for source tests during development, including in an edited checkout.
 The command explains when it selects source tests and which installed tests need frozen inputs.
 Set both `MARKDOWN_QUALITY_FROZEN_ARCHIVES` and `MARKDOWN_QUALITY_FROZEN_CONSUMER` in the test process to exercise an already admitted archive and consumer lock.
-For new installed qualification, run `npm run check:product` from clean source with `MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY` pointing to the verified producer originals.
+For new v5 installed qualification, run `npm run check:product` from clean source.
 Use `npm run check:full` for the final source, installed and JSON checks.
-Full verification checks code formatting and source identity lint before formatter evidence and the test suite, and checks Markdown before those expensive stages.
-CI and fresh release admission run `check:source` before preparing the WASM verifier and reference archives.
+Full verification checks code formatting, source identity lint and Markdown before the product suite and installed-package qualification.
+CI and fresh release admission run `check:source` once, then the reusable producer runs `check:qualification` without repeating it.
 The source gate checks Markdown, tracked JSON, source formatting, identity lint, and the version, runtime, workflow and architecture contracts.
 The reusable producer validates generated JSON and the packed archive during qualification.
 Release preparation reuses eligible complete CI qualification and the exact tested archives after an authenticated normal merge; it refreshes current security checks and falls back to fresh qualification when reuse is unavailable.
@@ -107,7 +105,7 @@ An explicit path also covers a new draft before Git tracks it.
 node src/cli.js check --root . -- docs/path-to-file.md
 ```
 
-If formatting refuses a write with remaining `snapper/fused` findings, split the affected prose sentences across soft lines.
+If formatting refuses a write with remaining `sentence/fused` findings, split the affected prose sentences across soft lines.
 Review the diff and run the focused check again.
 
 `format:markdown` and `check:markdown` invoke this source CLI directly with `--reconcile-inventory git`, so selection is reconciled with tracked Git Markdown; no self-dependency is installed.
@@ -122,7 +120,7 @@ New workflow files enter both formatting and verification automatically; Markdow
 
 The repository's sparse `.markdown-quality.json` declares only its scope exceptions: `include` adds root, `docs` and `.github` Markdown, and `exclude` omits retained research and review evidence.
 Every other setting comes from the package defaults; literal test fixtures stay outside the included scope.
-Markdown checks never read `.prettierignore`, whose `**/*.md` entry separates generic Prettier ownership from this native Markdown pipeline.
+Markdown checks never read `.prettierignore`, whose `**/*.md` entry separates generic Prettier ownership from the Markdown Quality layout and sentence policy.
 
 Physical local link targets must exist.
 Trailing spaces and two-space hard breaks are disallowed outside the documented literal-code exceptions; use explicit backslash breaks where needed.
@@ -132,8 +130,8 @@ Review any actual formatting diff and rerun the check for convergence.
 ## JSON ownership
 
 The manifest declares JSON Quality `>=1.0.2` as a development dependency.
-With the 4.0.1 source lockfile, `npm ci --ignore-scripts` installs JSON Quality 1.0.2 and the matching native companion for the development platform.
-Follow [JSON development checks](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/json-quality.md) for complete discovery, protected native evidence, real package qualification and guarded formatting.
+With the 5.0.0 source lockfile, `npm ci --ignore-scripts` installs JSON Quality 1.0.2 and the matching native companion for the development platform.
+Follow [JSON development checks](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/json-quality.md) for complete discovery, protected native evidence, real package qualification and guarded formatting.
 
 Generic Prettier excludes JSON; `npm run check:full` composes product checks, source identity lint, consumer tests, actual packed JSON and the final complete-root JSON check.
 `check:product` retains the product suite on Node 22 and future declared product runtimes; it does not claim JSON-tool qualification there.
@@ -145,7 +143,7 @@ For a bug, provide the exact package/source identity, OS, Node version, invocati
 For a feature, describe the use case, existing alternatives and compatibility implications.
 Use the repository issue forms or concise PR template; do not upload credentials or private documents.
 
-Dependabot proposes npm and Action updates for review; it does not merge them or upgrade frozen native assets automatically.
-Native upgrades require fresh source/component, rights, parity and platform evidence.
-Follow [release operations](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/release-operations.md) for coordinated immutable archives and recoverable publication.
+Dependabot proposes development dependencies and Actions updates for review.
+Treat frozen native and WebAssembly artifacts from earlier releases as historical evidence.
+Follow [release operations](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/release-operations.md) for coordinated immutable archives and recoverable publication.
 Publication and tag promotion each require a separate owner decision.

@@ -3,15 +3,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createDocumentAnalyzer } from "../src/document-analysis.js";
 import { loadConfiguration } from "../src/configuration.js";
-import { resolveSnapperTool } from "../src/snapper-tool.js";
+import { resolveEngineTool } from "../src/engine-identity.js";
 import { processLogicalDocument } from "../src/quality.js";
 import { consumer } from "./helpers.js";
 
-test("real Wasm checks return explicit receipts for clean, empty and dirty documents", async (t) => {
+test("first-party sentence checks return explicit receipts for clean, empty and dirty documents", async (t) => {
   const root = consumer(t);
   const analyzer = createDocumentAnalyzer(
     loadConfiguration({ root }),
-    resolveSnapperTool(),
+    resolveEngineTool(),
   );
   t.after(() => analyzer.close());
   const { checks } = await analyzer.precheck([

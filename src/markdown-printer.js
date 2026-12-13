@@ -1,0 +1,479 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { digest, fail } from "./contracts.js";
+
+const eol = /\r\n|\r|\n/gu;
+const horizontalEdges = /^[ \t]+|[ \t]+$/gu;
+const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function sourceOf(text, node, quotes) {
+  const { start, end } = node.position;
+  const rows = text.slice(start.offset, end.offset).split(eol);
+  for (let index = 1; index < rows.length; index++) {
+    let line = rows[index];
+    for (let depth = 0; depth < quotes; depth++) {
+      const match = /^[ \t]*>[ \t]?/u.exec(line);
+      if (!match) break;
+      line = line.slice(match[0].length);
+    }
+    rows[index] = line.replace(/^[ \t]+/u, "");
+  }
+  return rows.join("\n");
+}
+
+function lines(value) {
+  return value.split(eol);
+}
+
+function fenceWidth(value, minimum, marker = "`") {
+  let maximum = minimum - 1;
+  const runs = marker === "~" ? /~+/gu : /\x60+/gu;
+  for (const match of value.matchAll(runs))
+    maximum = Math.max(maximum, match[0].length);
+  return maximum + 1;
+}
+
+function codeSpan(value, heading, table) {
+  value = lines(value).join(heading ? " " : "\n");
+  if (table) value = value.replaceAll("|", "\\|");
+  const widths = new Set();
+  for (const match of value.matchAll(/\x60+/gu)) widths.add(match[0].length);
+  let width = 1;
+  while (widths.has(width)) width++;
+  const marker = "\x60".repeat(width);
+  const padded =
+    value.startsWith("\x60") ||
+    value.endsWith("\x60") ||
+    (/^[ \n][\s\S]*[ \n]$/u.test(value) && /[^ \n]/u.test(value));
+  return marker + (padded ? " " + value + " " : value) + marker;
+}
+
+function escapedDestination(url, definition) {
+  const value = url
+    .replaceAll("\\", "\\\\")
+    .replace(/&(?=(?:[A-Za-z][A-Za-z0-9]*|#[xX]?[A-Fa-f0-9]+);)/gu, "\\&");
+  if (/[ \t\r\n<>]/u.test(value) || (!definition && /[()]/u.test(value)))
+    return "<" + value.replace(/[<>]/gu, "\\$&") + ">";
+  return value;
+}
+
+function titleSuffix(title) {
+  if (title == null) return "";
+  const quote = title.includes('"') && !title.includes("'") ? "'" : '"';
+  return (
+    " " +
+    quote +
+    lines(title)
+      .join("\n")
+      .replaceAll("\\", "\\\\")
+      .replaceAll(quote, "\\" + quote) +
+    quote
+  );
+}
+
+function definitionLabel(raw) {
+  for (let index = 0; index < raw.length - 1; index++) {
+    if (raw[index] === "\\") index++;
+    else if (raw[index] === "]" && raw[index + 1] === ":")
+      return raw.slice(0, index + 2);
+  }
+  fail("PRESERVATION", "Definition label has no authored delimiter.");
+}
+
+function precedingLabel(raw, end) {
+  for (let index = end - 1; index >= 0; index--)
+    if (raw[index] === "[") {
+      let slashes = 0;
+      while (raw[index - slashes - 1] === "\\") slashes++;
+      if (slashes % 2 === 0) return index;
+    }
+  return -1;
+}
+
+function imageLabel(raw) {
+  const runs = new Map(),
+    next = new Map();
+  for (const match of [...raw.matchAll(/\x60+/gu)].reverse()) {
+    const index = match.index;
+    const width = match[0].length;
+    if (runs.has(width)) next.set(index, runs.get(width) + width);
+    runs.set(width, index);
+  }
+  let depth = 1;
+  for (let index = 2; index < raw.length; index++) {
+    if (raw[index] === "\\") index++;
+    else if (next.has(index)) index = next.get(index) - 1;
+    else if (raw[index] === "[") depth++;
+    else if (raw[index] === "]" && --depth === 0) return raw.slice(2, index);
+  }
+  fail("PRESERVATION", "Image label has no final authored bracket.");
+}
+
+function normalizeText(raw, heading) {
+  const spaced = raw.replace(/[ \t]*\n[ \t]*/gu, heading ? " " : "\n");
+  return (
+    spaced
+      // A numeric marker can be literal prose at a soft continuation. Join it
+      // to the preceding words rather than giving it block-start prominence.
+      .replace(/\n(?=[0-9]{1,9}[.)][ \t])/gu, " ")
+      .replace(/[ \t]+/gu, " ")
+  );
+}
+
+function renderInlines(text, children, context) {
+  const { quotes, heading, table } = context;
+  const render = (node) => {
+    const raw = node.position
+      ? sourceOf(text, node, quotes)
+      : (node.value ?? "");
+    switch (node.type) {
+      case "text": {
+        const plain = normalizeText(raw, heading);
+        return context.taskContinuation
+          ? plain.replaceAll("\n", "\n" + context.taskContinuation)
+          : plain;
+      }
+      case "break":
+        if (heading)
+          fail("PRESERVATION", "An ATX heading cannot contain a hard break.");
+        return "\\\n" + (context.taskContinuation ?? "");
+      case "inlineCode":
+        // The fixed layout uses a lazy continuation for an operator break
+        // inside a code span. Inserting a quote or list prefix there would
+        // change its literal payload on the next parse.
+        return codeSpan(node.value, heading, table).replace(
+          /([!?][+=]+)\n(?=[A-Z])/gu,
+          (_, operator) => operator + context.literalBreak,
+        );
+      case "html":
+        if (heading && /[\r\n]/u.test(node.value))
+          fail("PRESERVATION", "An ATX heading cannot contain multiline HTML.");
+        return lines(node.value).join("\n");
+      case "emphasis":
+      case "strong":
+      case "delete": {
+        const marker =
+          node.type === "strong"
+            ? "**"
+            : node.type === "delete"
+              ? /^~~/u.test(raw)
+                ? "~~"
+                : "~"
+              : "*";
+        return marker + node.children.map(render).join("") + marker;
+      }
+      case "footnoteReference":
+        return raw;
+      case "link":
+      case "image":
+      case "linkReference":
+      case "imageReference": {
+        const image = node.type.startsWith("image");
+        const prefix = image ? "![" : "[";
+        // GFM literal autolinks and authored angle autolinks preserve spelling.
+        if (node.type === "link" && (!raw.startsWith("[") || !node.position))
+          return raw || node.children.map(render).join("");
+        const label = image
+          ? imageLabel(raw)
+          : node.children.map(render).join("");
+        if (node.referenceType === "shortcut") return prefix + label + "]";
+        if (node.referenceType === "collapsed") return prefix + label + "][]";
+        if (node.referenceType === "full") {
+          const index = precedingLabel(raw, raw.length - 1);
+          if (index < 0)
+            fail("PRESERVATION", "Reference label has no authored brackets.");
+          return prefix + label + "]" + raw.slice(index);
+        }
+        return (
+          prefix +
+          label +
+          "](" +
+          escapedDestination(node.url, false) +
+          titleSuffix(node.title) +
+          ")"
+        );
+      }
+      default:
+        fail(
+          "PRESERVATION",
+          "No layout rule for inline node " + node.type + ".",
+        );
+    }
+  };
+  return children.map(render).join("");
+}
+
+function displayWidth(value) {
+  let width = 0;
+  for (const { segment } of segmenter.segment(value)) {
+    if (/^[\p{M}\u200b-\u200f]$/u.test(segment)) continue;
+    const point = segment.codePointAt(0);
+    const wide =
+      /\p{Emoji_Presentation}|\uFE0F/u.test(segment) ||
+      (point >= 0x1100 &&
+        (point <= 0x115f ||
+          point === 0x2329 ||
+          point === 0x232a ||
+          (point >= 0x2e80 && point <= 0xa4cf) ||
+          (point >= 0xac00 && point <= 0xd7a3) ||
+          (point >= 0xf900 && point <= 0xfaff) ||
+          (point >= 0xfe10 && point <= 0xfe6f) ||
+          (point >= 0xff01 && point <= 0xff60) ||
+          (point >= 0xffe0 && point <= 0xffe6) ||
+          (point >= 0x20000 && point <= 0x3fffd)));
+    width += wide ? 2 : 1;
+  }
+  return width;
+}
+
+function renderTable(text, table, context) {
+  const widths = [];
+  const rows = table.children.map((row) =>
+    row.children.map((cell, index) => {
+      const value = renderInlines(text, cell.children, {
+        ...context,
+        table: true,
+      }).trim();
+      const width = displayWidth(value);
+      widths[index] = Math.max(widths[index] ?? 3, width);
+      return { value, width };
+    }),
+  );
+  const delimiter = rows[0].map((cell, column) => {
+    const alignment = table.align[column];
+    const left = alignment === "left" || alignment === "center" ? ":" : "";
+    const right = alignment === "right" || alignment === "center" ? ":" : "";
+    return (
+      left + "-".repeat(widths[column] - left.length - right.length) + right
+    );
+  });
+  const printed = rows.map((row) =>
+    row.map(({ value, width }, column) => {
+      const extra = widths[column] - width;
+      const alignment = table.align[column];
+      const left =
+        alignment === "right"
+          ? extra
+          : alignment === "center"
+            ? Math.floor(extra / 2)
+            : 0;
+      return " ".repeat(left) + value + " ".repeat(extra - left);
+    }),
+  );
+  printed.splice(1, 0, delimiter);
+  return printed.map((row) => "| " + row.join(" | ") + " |").join("\n");
+}
+
+function prefixRows(value, first, continuation, empty = "") {
+  const rows = lines(value);
+  return (
+    first +
+    rows[0] +
+    rows
+      .slice(1)
+      .map((row) => "\n" + (row ? continuation + row : empty))
+      .join("")
+  );
+}
+
+/** Print the package layout from the parsed document. Sentence placement and
+ * the independent preservation/convergence checks belong to the caller. */
+export function printMarkdown(
+  text,
+  tree,
+  { endOfLine = "lf", tabWidth = 2 } = {},
+) {
+  const eolBytes =
+    endOfLine === "crlf" || (endOfLine === "preserve" && text.includes("\r\n"))
+      ? "\r\n"
+      : "\n";
+  function blocks(
+    children,
+    context,
+    tight = false,
+    document = false,
+    taskContinuation = "",
+  ) {
+    const output = [];
+    let prior;
+    let bullet = "-";
+    for (const node of children) {
+      if (prior && node.position.end.offset < prior.position.end.offset)
+        fail("PRESERVATION", "Markdown blocks are out of source order.");
+      if (
+        prior?.type === "list" &&
+        node.type === "list" &&
+        prior.ordered &&
+        node.ordered
+      )
+        fail(
+          "PRESERVATION",
+          "Canonical dots would merge adjacent ordered lists; consolidate them or add an explicit separating block.",
+        );
+      bullet =
+        prior?.type === "list" &&
+        !prior.ordered &&
+        node.type === "list" &&
+        !node.ordered
+          ? bullet === "-"
+            ? "*"
+            : "-"
+          : "-";
+      if (prior) {
+        const adjacent =
+          node.position.start.line === prior.position.end.line + 1;
+        const continuation =
+          (tight && adjacent) ||
+          (adjacent && prior.type === "paragraph" && node.type === "list") ||
+          (prior.type === "definition" && node.type === "definition") ||
+          (prior.type === "html" && node.type === "html" && adjacent);
+        output.push(continuation ? "\n" : "\n\n");
+      }
+      const blockContext =
+        !prior && taskContinuation && node.type === "paragraph"
+          ? { ...context, taskContinuation }
+          : context;
+      output.push(block(node, blockContext, bullet, document && !prior));
+      prior = node;
+    }
+    return output.join("");
+  }
+
+  function block(node, context, bullet, opening) {
+    switch (node.type) {
+      case "paragraph":
+        if (node.children.some((child) => !child.position))
+          return sourceOf(text, node, context.quotes);
+        return renderInlines(text, node.children, context).replace(
+          horizontalEdges,
+          "",
+        );
+      case "heading": {
+        const value = node.children.some((child) => !child.position)
+          ? normalizeText(
+              sourceOf(text, node, context.quotes).replace(
+                /^#{1,6}[ \t]+/u,
+                "",
+              ),
+              true,
+            )
+          : renderInlines(text, node.children, { ...context, heading: true });
+        return (
+          "#".repeat(node.depth) +
+          (value ? " " + value.replace(horizontalEdges, "") : "")
+        );
+      }
+      case "thematicBreak":
+        return opening ? "***" : "---";
+      case "blockquote":
+        return lines(
+          blocks(node.children, { ...context, quotes: context.quotes + 1 }),
+        )
+          .map((row) => (row ? "> " + row : ">"))
+          .join("\n");
+      case "list":
+        return node.children
+          .map((item, index) => {
+            const marker = node.ordered ? node.start + index + "." : bullet;
+            const width = Math.max(marker.length + 1, tabWidth);
+            const indent = " ".repeat(width);
+            const task =
+              item.checked === true
+                ? "[x] "
+                : item.checked === false
+                  ? "[ ] "
+                  : "";
+            const value =
+              task +
+              blocks(
+                item.children,
+                context,
+                !item.spread,
+                false,
+                " ".repeat(task.length),
+              );
+            const prior = node.children[index - 1];
+            const separator = !prior
+              ? ""
+              : prior.spread ||
+                  item.position.start.line > prior.position.end.line + 1
+                ? "\n\n"
+                : "\n";
+            return (
+              separator +
+              (value ? prefixRows(value, marker.padEnd(width), indent) : marker)
+            );
+          })
+          .join("");
+      case "code": {
+        const value = lines(node.value).join("\n");
+        const language = node.lang
+          ? node.lang + (node.meta ? " " + node.meta : "")
+          : "";
+        const fence = language.includes("\x60")
+          ? "~".repeat(fenceWidth(value, 3, "~"))
+          : "\x60".repeat(fenceWidth(value, 3));
+        const emptyRow = node.position.end.line > node.position.start.line + 1;
+        return (
+          fence +
+          language +
+          "\n" +
+          (value || emptyRow ? value + "\n" : "") +
+          fence
+        );
+      }
+      case "html":
+        return lines(node.value).join("\n");
+      case "yaml":
+      case "toml":
+      case "json":
+        return lines(
+          text.slice(node.position.start.offset, node.position.end.offset),
+        ).join("\n");
+      case "table":
+        return renderTable(text, node, context);
+      case "definition": {
+        const raw = sourceOf(text, node, context.quotes);
+        const label = definitionLabel(raw);
+        return (
+          label +
+          " " +
+          escapedDestination(node.url, true) +
+          titleSuffix(node.title)
+        );
+      }
+      case "footnoteDefinition": {
+        const raw = sourceOf(text, node, context.quotes);
+        const label = definitionLabel(raw);
+        const value = blocks(node.children, context);
+        if (!value) return label;
+        if (
+          node.children.length === 1 &&
+          node.children[0].type === "paragraph" &&
+          !value.includes("\n")
+        )
+          return label + " " + value;
+        return label + "\n" + prefixRows(value, "    ", "    ");
+      }
+      default:
+        fail(
+          "PRESERVATION",
+          "No layout rule for block node " + node.type + ".",
+        );
+    }
+  }
+
+  // NUL is replaced during parsing. Choose a delimiter absent even from
+  // raw source slices that the printer emits byte-for-byte.
+  const literalBreak = text.includes("\0") ? "\0MQ_" + digest(text) : "\0";
+  if (text.includes(literalBreak))
+    fail("PRESERVATION", "Inline code delimiter collision.");
+  const output = blocks(
+    tree.children,
+    { quotes: 0, literalBreak },
+    false,
+    true,
+  );
+  return output
+    ? (output.replaceAll(literalBreak, "\n") + "\n").replaceAll("\n", eolBytes)
+    : "";
+}

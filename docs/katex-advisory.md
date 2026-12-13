@@ -8,7 +8,7 @@ The math extension declares the KaTeX range `^0.16.0`.
 The advisory lists `0.18.2` as the first patched version.
 [KaTeX advisory](https://github.com/advisories/GHSA-238p-pmpm-9mq7) · [Math extension manifest](https://github.com/micromark/micromark-extension-math/blob/3.1.0/package.json)
 
-The first-party lint development build has no KaTeX dependency in its consumer runtime graph.
+The Markdown Quality 5.0.0 core has no third-party npm runtime dependencies.
 
 ## Where the advisory applies
 

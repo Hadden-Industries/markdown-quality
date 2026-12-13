@@ -31,6 +31,27 @@ function reference(text, syntax = { frontmatter: "yaml" }) {
 // spread and task padding. Keep the executable reference in development only.
 const examples = [
   [
+    "a table header takes precedence over a definition-like row",
+    [
+      "note\n[r]: missing.md\n|---|\n\n[r]\n",
+      "> note\n[r]: missing.md\n> |---|\n\n[r]\n",
+      "[a]: path\n|---|\n\n[a]\n",
+      "[r]:\nfoo\n|---|\n\n[r]\n",
+      '[x]: f\n "Title"\n|---|\n',
+      "> > para\n> q\n> > |---|\n    [l](x)\n",
+    ],
+  ],
+  [
+    "multiline definitions before underlines and indented follow-up blocks",
+    [
+      "> [r]: ok.md\n[s]: other.md\n> ===\n    [link](missing.md)\n",
+      "> [r]: ok.md\n'Nice'\n> ===\n    [link](missing.md)\n",
+      "> [r]:\nother.md\n> --\n    [link](missing.md)\n",
+      "> - [a]: ok.md\n    [b]: missing.md\n\n[b]\n",
+      "> hi\n<span>\n    code1\n    code2\n",
+    ],
+  ],
+  [
     "a lazy HTML opener and a delimiter cannot turn raw content into prose",
     [
       "[r]: https://example.net\n<i>\n|---|\nCafe\u0301\n</i>\n\n[r]\n",

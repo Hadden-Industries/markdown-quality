@@ -391,7 +391,7 @@ test("private-directory budgets and worker memory reach actual runtime calls wit
   const modules = Object.fromEntries(
     [
       "configuration",
-      "snapper-tool",
+      "engine-identity",
       "private-directory",
       "document-analysis",
     ].map((name) => [name, new URL(`../src/${name}.js`, import.meta.url).href]),
@@ -419,11 +419,11 @@ test("private-directory budgets and worker memory reach actual runtime calls wit
       }
     } } });
     const { loadConfiguration } = await import(${JSON.stringify(modules.configuration)});
-    const { resolveSnapperTool } = await import(${JSON.stringify(modules["snapper-tool"])});
+    const { resolveEngineTool } = await import(${JSON.stringify(modules["engine-identity"])});
     const { createPrivateDirectory } = await import(${JSON.stringify(modules["private-directory"])});
     const { createDocumentAnalyzer } = await import(${JSON.stringify(modules["document-analysis"])});
     const { join } = await import("node:path");
-    const tool = resolveSnapperTool();
+    const tool = resolveEngineTool();
     for (const selected of [{ sentenceFormatterTimeoutMs: 60000, maxSentenceFormatterOutputBytes: 16777216, privateDirectoryAccessTimeoutMs: 10000, maxPrivateDirectoryCommandOutputBytes: 131072, maxWorkerOldGenerationMiB: 64, workerStackMiB: 8 }, false]) {
       const context = loadConfiguration({ root: ${JSON.stringify(root)}, analyzerLimits: selected });
       const start = calls.length;

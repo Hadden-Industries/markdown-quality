@@ -6,7 +6,7 @@ import { compileSchema } from "./schema-validation.js";
 import { readBoundedFile } from "./consumer-root.js";
 import { directoryIdentity } from "./private-directory.js";
 import { admitKeys, decode, digest, fail } from "./contracts.js";
-import { snapperEngineIdentity } from "./snapper-tool.js";
+import { engineIdentity } from "./engine-identity.js";
 import {
   bootstrapCeiling,
   executionLimitKeys,
@@ -23,7 +23,7 @@ const executionProfileSchema = JSON.parse(
 );
 const validate = compileSchema(executionProfileSchema);
 export const defaultExecutionProfilePath = ".markdown-quality-execution.json";
-export const executionProfileSchemaVersion = 3;
+export const executionProfileSchemaVersion = 4;
 
 /** Removed schema-1 spellings fail explicitly instead of silently restoring a default. */
 const removedProfileKeys = Object.freeze({
@@ -52,7 +52,7 @@ function admitProfileValue(value) {
   if (Object.hasOwn(value.toolchain ?? {}, "nativeArchives"))
     fail(
       "INVALID_PROFILE",
-      "Use a core-only toolchain and trustedProducer for WASM qualification.",
+      "Use a core-only toolchain and trustedProducer for first-party qualification.",
     );
   if (
     value.schemaVersion !== undefined &&
@@ -60,12 +60,12 @@ function admitProfileValue(value) {
   )
     fail(
       "UNSUPPORTED_PROFILE_VERSION",
-      "Execution profiles use schemaVersion 3. Migrate legacy archive identities to trustedProducer.",
+      "Execution profiles use schemaVersion 4. Regenerate the trusted producer profile for the installed first-party engine.",
     );
   if (!validate(value))
     fail(
       "INVALID_PROFILE",
-      "Execution profile does not match schema version 3: " +
+      "Execution profile does not match schema version 4: " +
         JSON.stringify(validate.errors),
     );
   const declared = value.engine;
@@ -77,7 +77,7 @@ function admitProfileValue(value) {
     );
   if (
     (declared || trusted) &&
-    !isDeepStrictEqual(declared ?? trusted, snapperEngineIdentity)
+    !isDeepStrictEqual(declared ?? trusted, engineIdentity)
   )
     fail(
       "INVALID_PROFILE",
@@ -290,7 +290,7 @@ export function readExecutionProfile(options) {
   );
   return {
     schemaVersion: executionProfileSchemaVersion,
-    engine: snapperEngineIdentity,
+    engine: engineIdentity,
     resourceLimitMode: policy.resourceLimitMode,
     requiredConsecutiveSamples: value.requiredConsecutiveSamples ?? null,
     ...limits,

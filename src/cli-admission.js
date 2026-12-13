@@ -206,7 +206,7 @@ export function admitCli(args, qualification = false) {
     )
   )
     bad(
-      "--native-archive-sha256 was removed. Use the core archive and its trusted WASM engine profile.",
+      "--native-archive-sha256 was removed. Use the core archive and its trusted first-party engine profile.",
     );
   const parsed = parseArgs({
     args: qualification ? args : args.slice(1),

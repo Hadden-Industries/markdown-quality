@@ -11,7 +11,7 @@ A repository can start with the defaults and no configuration file.
 From the repository root, install the exact release version and run a check.
 
 ```sh
-npm install --save-dev --save-exact @hadden-industries/markdown-quality@4.0.1
+npm install --save-dev --save-exact @hadden-industries/markdown-quality@5.0.0
 npm exec -- markdown-quality check --root .
 ```
 
@@ -24,15 +24,17 @@ Run it through [npm exec](https://docs.npmjs.com/cli/v11/commands/npm-exec/), an
 Without `--root`, the root is the nearest Git checkout verified with host Git, else the nearest package root, else the current directory.
 The optional `.markdown-quality.json` is looked up only at that root.
 
-## First-party lint development checkpoint
+## What changed in 5.0.0
 
-Markdown Quality evaluates the Markdown rules directly in the development build.
-Its npm runtime graph excludes ESLint, ESLint Markdown and KaTeX.
-Prettier handles layout and the bundled Snapper WebAssembly module handles sentence formatting.
-The build handles file selection and heading anchors directly.
-Results use schema 7 and report `tools.markdownLint` as the package version.
-Effective rule settings appear in `policy.markdownRules`, and Markdown lint findings use diagnostic source `markdown`.
-Use the development build's `validateQualityResult` for its results.
+The package now runs entirely on its own JavaScript and Node.js built-ins.
+Installing the core brings in no production npm dependencies or WebAssembly payloads.
+Check your include and exclude patterns against the [version 5 glob grammar](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/consumer-guide.md#version-5-glob-patterns) before upgrading.
+Ambiguous patterns are rejected before writes.
+
+Results use schema 7 and name the Markdown rules in `policy.markdownRules`.
+Use the installed `validateQualityResult` for current results.
+Archived comparisons accept the exact schemas of published Markdown Quality releases.
+Trusted qualification requires an execution profile regenerated for the new core.
 
 ## What changed in 4.0.1
 
@@ -42,9 +44,9 @@ Use the development build's `validateQualityResult` for its results.
 
 The published 4.0.1 package installed ESLint and ESLint Markdown as runtime dependencies.
 The archived audit notice explains why a lockfile for that release can report KaTeX.
-[Read the KaTeX audit notice](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/katex-advisory.md)
+[Read the KaTeX audit notice](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/katex-advisory.md)
 
-[Upgrade from 4.0.0](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/migration-guide.md#from-400-to-401) · [Read the 4.0.1 release notes](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/support-and-release.md#version-401)
+[Upgrade from 4.0.1](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/migration-guide.md#from-401-to-500) · [Read the 5.0.0 release notes](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/support-and-release.md#version-500)
 
 ## Why use it
 
@@ -66,8 +68,8 @@ The archived audit notice explains why a lockfile for that release can report Ka
 ## Runtime support
 
 The CLI and SDK run in Node.js for local development, builds and CI.
-The package uses filesystem access and a locally verified Snapper WebAssembly module.
-[Supported runtimes and platforms](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/support-and-release.md#supported-runtimes-and-platforms) Frontend projects can install the package as a development dependency and run it in their Node.js tooling.
+The package uses filesystem access and a local JavaScript engine.
+[Supported runtimes and platforms](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/support-and-release.md#supported-runtimes-and-platforms) Frontend projects can install the package as a development dependency and run it in their Node.js tooling.
 
 Browser execution is not supported: conditional exports reject the SDK root in browser builds and environments without the `node` condition.
 The published JSON schemas remain available independently of the SDK.
@@ -167,26 +169,26 @@ Unlimited mode cannot remove Node, V8, operating-system or hosting-provider limi
 
 ## Guides
 
-- The [consumer guide](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/consumer-guide.md) covers installation, configuration, defaults, links, normalization, resources and the library API.
-- The [migration guide](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/migration-guide.md) covers upgrades from earlier releases, including CLI, SDK and configuration changes.
-- The [support and release guide](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/support-and-release.md) describes compatibility and release gates.
-- The [centralized contracts guide](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/centralized-contracts.md) and [CI trust guide](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/ci-trust.md) describe logical documents, execution profiles and trusted qualification.
+- The [consumer guide](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/consumer-guide.md) covers installation, configuration, defaults, links, normalization, resources and the library API.
+- The [migration guide](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/migration-guide.md) covers upgrades from earlier releases, including CLI, SDK and configuration changes.
+- The [support and release guide](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/support-and-release.md) describes compatibility and release gates.
+- The [centralized contracts guide](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/centralized-contracts.md) and [CI trust guide](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/ci-trust.md) describe logical documents, execution profiles and trusted qualification.
 - The package is licensed under [AGPL-3.0-only](LICENSE).
   The [third-party notices](THIRD-PARTY-NOTICES.md) cover distributed upstream assets.
-- For development and proposals, read [Contributing](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/CONTRIBUTING.md) and the [Code of Conduct](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/CODE_OF_CONDUCT.md).
-- Report vulnerabilities through the private channel in the [security policy](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/SECURITY.md).
+- For development and proposals, read [Contributing](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/CONTRIBUTING.md) and the [Code of Conduct](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/CODE_OF_CONDUCT.md).
+- Report vulnerabilities through the private channel in the [security policy](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/SECURITY.md).
 
 ## Corresponding source
 
-The [source and build scripts for 4.0.1](https://github.com/Hadden-Industries/markdown-quality/tree/v4.0.1) and the [release source and build materials](https://github.com/Hadden-Industries/markdown-quality/releases/tag/v4.0.1) correspond to this npm package.
+The [source and build scripts for 5.0.0](https://github.com/Hadden-Industries/markdown-quality/tree/v5.0.0) and the [release source and build materials](https://github.com/Hadden-Industries/markdown-quality/releases/tag/v5.0.0) correspond to this npm package.
 
 ## Development
 
 Reference builds from a source checkout use the Node version in `.node-version`, generated from that checkout's `assets/node-support.json`.
 That policy also owns the exact CI/producer npm and the separate consumer-qualification npm.
-The [runtime policy for 4.0.1](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/assets/node-support.json) records the release's pins.
-Use an existing stable Python interpreter at least as new as [.python-version](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/.python-version) for asset preparation.
-Contributor installs enforce a local npm minimum, as described in [the runtime guide](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/node-runtime-compatibility.md#contributor-and-consumer-npm).
+The [runtime policy for 5.0.0](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/assets/node-support.json) records the release's pins.
+Use an existing stable Python interpreter at least as new as [.python-version](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/.python-version) for asset preparation.
+Contributor installs enforce a local npm minimum, as described in [the runtime guide](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/node-runtime-compatibility.md#contributor-and-consumer-npm).
 Ordinary checks and logical-document operations need no Python interpreter.
 Trusted candidate qualification additionally needs the Python version declared in its accepted execution profile.
 
@@ -199,8 +201,7 @@ npm run check:full
 node scripts/pack.js /path/to/output
 ```
 
-Prepare the release formatter with the [controlled WASM producer](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/plans/2026-12-03-snapper-wasm-migration-implementation-plan.md#d2--build-trust-and-distribution-rights).
-Set the process-local `MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY` to the verified producer output before running the pack command.
-Ordinary checks use the shipped module offline.
+The pack command binds the JavaScript engine to the source files in the core archive.
+Ordinary checks run offline.
 This repository dogfoods its current source: `format:markdown` performs guarded formatting and `check:markdown` checks the authored scope with Git inventory reconciliation.
 Published 1.x archives are immutable and keep their previous behavior.

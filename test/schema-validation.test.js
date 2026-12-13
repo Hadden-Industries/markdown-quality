@@ -11,7 +11,7 @@ import {
   validateQualityResult,
 } from "../src/quality.js";
 import { createInitialQualityResult } from "../src/result-construction.js";
-import { snapperEngineIdentity } from "../src/snapper-tool.js";
+import { engineIdentity } from "../src/engine-identity.js";
 import { consumer } from "./helpers.js";
 
 const schema = (name) =>
@@ -58,10 +58,10 @@ const invalidConfiguration = {
 const invalidProfile = {
   toolchain: { lockFile: "", extra: true },
   engine: {
-    ...snapperEngineIdentity,
-    wasmSha256: "wrong digest",
+    ...engineIdentity,
+    sourceSha256: "wrong digest",
     build: {
-      ...snapperEngineIdentity.build,
+      target: "obsolete",
       cargoFeatures: ["native", "wasm"],
     },
   },
@@ -95,17 +95,17 @@ test("SDK execution profile preserves schema diagnostics and stale identity refu
     document,
     invalidProfile,
     "INVALID_PROFILE",
-    "Execution profile does not match schema version 3: ",
+    "Execution profile does not match schema version 4: ",
   );
   assert.throws(
     () => readExecutionProfile({ root, profile: invalidProfile }),
     expected,
   );
 
-  const staleEngine = { ...snapperEngineIdentity, wasmSha256: "0".repeat(64) };
+  const staleEngine = { ...engineIdentity, sourceSha256: "0".repeat(64) };
   const stale = {
     trustedProducer: {
-      packageVersion: "4.0.1",
+      packageVersion: "5.0.0",
       sourceCommitId: "a".repeat(40),
       coreArchiveSha256: "b".repeat(64),
       coreArchiveIntegrity: `sha512-${"A".repeat(86)}==`,
@@ -113,13 +113,13 @@ test("SDK execution profile preserves schema diagnostics and stale identity refu
       engine: staleEngine,
     },
   };
-  assert.notEqual(staleEngine.wasmSha256, snapperEngineIdentity.wasmSha256);
+  assert.notEqual(staleEngine.sourceSha256, engineIdentity.sourceSha256);
   assert.equal(oracleFor(document)(stale), true);
   assert.throws(() => readExecutionProfile({ root, profile: stale }), {
     code: "INVALID_PROFILE",
     message: "The execution engine differs from the installed formatter.",
   });
-  const profile = { engine: snapperEngineIdentity, executionTimeoutMs: 10 };
+  const profile = { engine: engineIdentity, executionTimeoutMs: 10 };
   assert.equal(readExecutionProfile({ root, profile }).executionTimeoutMs, 10);
 });
 
@@ -157,7 +157,7 @@ test("first-party configuration and profile validation preserve error bytes", as
       ],
       [
         "valid input following failures",
-        { engine: snapperEngineIdentity, analyzerLimits: false },
+        { engine: engineIdentity, analyzerLimits: false },
         true,
       ],
     ],

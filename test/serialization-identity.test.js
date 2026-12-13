@@ -3,8 +3,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createDocumentMemo } from "../src/document-memo.js";
 import { prepareFormattedDocument } from "../src/formatting.js";
-import { resolveSnapperTool } from "../src/snapper-tool.js";
-import { createSnapperRuntime } from "../src/wasm-tool.js";
+import { resolveEngineTool } from "../src/engine-identity.js";
+import { createSentenceRuntime } from "../src/sentence-runtime.js";
 import { defaultAnalyzerLimits } from "../src/analyzer-limits.js";
 
 const input = "#   Title\n\nAlpha.\n";
@@ -15,7 +15,7 @@ const context = {
     analyzerLimits: defaultAnalyzerLimits,
   },
 };
-const runtime = await createSnapperRuntime(resolveSnapperTool());
+const runtime = await createSentenceRuntime(resolveEngineTool());
 const engine = { format: runtime.format, admitsPrecheck: () => false };
 
 function decorateRealTrees(t, mutation) {
@@ -41,7 +41,7 @@ test("format preservation ignores object insertion order in actual parsed trees"
     );
   };
   const memo = decorateRealTrees(t, reorder);
-  // The Snapper formatter and Markdown parser remain real; only object member insertion
+  // The sentence formatter and Markdown parser remain real; only object member insertion
   // order varies. The expected Markdown is independently authored above.
   const result = await prepareFormattedDocument(input, context, engine, memo);
   assert.equal(result.output, expected);

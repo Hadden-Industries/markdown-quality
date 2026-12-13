@@ -16,28 +16,25 @@ import {
   runQuality,
   validateQualityResult,
 } from "../src/quality.js";
-import {
-  resolveSnapperTool,
-  snapperEngineIdentity,
-} from "../src/snapper-tool.js";
+import { resolveEngineTool, engineIdentity } from "../src/engine-identity.js";
 
 const original = "# Heading\n\nOne sentence. Another sentence.\n";
 const canonical = "# Heading\n\nOne sentence.\nAnother sentence.\n";
-// Independently recorded compact report from the reviewed Snapper ABI.
+// Independently specified first-party JSON check receipt.
 const dirtyReport =
-  '{"wouldReformat":true,"diagnostics":[{"line":3,"kind":"fused","excerpt":"One sentence. Another sentence."}]}';
+  '{"wouldReformat":true,"diagnostics":[{"source":"sentence","rule":"fused","line":3,"column":1,"message":"Sentence layout: fused.","severity":"error"}]}';
 const cleanReport = '{"wouldReformat":false,"diagnostics":[]}';
 const groupBytes = (report, count) =>
   Buffer.byteLength("[" + Array(count).fill(report).join(",") + "]");
 
 function analyzer(t, root, limits) {
   const resolved = loadConfiguration({ root, analyzerLimits: limits });
-  const result = createDocumentAnalyzer(resolved, resolveSnapperTool());
+  const result = createDocumentAnalyzer(resolved, resolveEngineTool());
   t.after(() => result.close());
   return result;
 }
 
-test("live results bind engine provenance and v4 policy while keeping Snapper attribution", async (t) => {
+test("live results bind engine provenance and first-party tool versions", async (t) => {
   const root = consumer(t, { "a.md": canonical });
   const report = await runQuality({
     root,
@@ -54,17 +51,17 @@ test("live results bind engine provenance and v4 policy while keeping Snapper at
     report.resourcePolicy.origins["analyzerLimits.sentenceFormatterTimeoutMs"],
     "invocation",
   );
-  assert.deepEqual(report.engine, snapperEngineIdentity);
-  assert.equal(report.tools.snapper, "0.11.9");
+  assert.deepEqual(report.engine, engineIdentity);
+  assert.equal(report.tools.sentenceLayout, report.package.version);
   assert.equal(validateQualityResult(report), report);
   const stale = structuredClone(report);
-  stale.engine.glueSha256 = "0".repeat(64);
+  stale.engine.sourceSha256 = "0".repeat(64);
   assert.throws(() => validateQualityResult(stale), {
     code: "RESULT_IDENTITY",
   });
 });
 
-test("v4 admission rejects each retired analyzer resource explicitly", async (t) => {
+test("v5 admission rejects each retired analyzer resource explicitly", async (t) => {
   const root = consumer(t, { "a.md": canonical });
   for (const [name, replacement] of [
     ["nativeThreads", "concurrency"],
@@ -191,7 +188,7 @@ function observeEntry(t, action) {
 
 for (const mode of ["deadline", "abort"]) {
   test(
-    "real Snapper analysis terminates after " +
+    "real sentence analysis terminates after " +
       mode +
       " without a partial write",
     async (t) => {
@@ -210,7 +207,7 @@ for (const mode of ["deadline", "abort"]) {
           concurrency: 4,
           analyzerLimits: {
             documentAnalysisTimeoutMs: null,
-            sentenceFormatterTimeoutMs: mode === "deadline" ? 1_500 : null,
+            sentenceFormatterTimeoutMs: mode === "deadline" ? 1 : null,
           },
         },
         null,
@@ -218,7 +215,7 @@ for (const mode of ["deadline", "abort"]) {
       );
       assert.ok(
         entered.size > 0,
-        "The real worker must reach the Snapper check",
+        "The real worker must reach the sentence check",
       );
       assert.ok(
         [...entered].every((worker) => worker.threadId === -1),
@@ -311,75 +308,24 @@ test("abort after the first rename distinguishes the committed prefix from pendi
   assert.doesNotThrow(() => validateQualityResult(report));
 });
 
-test("an allocation trap in the admitted Snapper worker leaves the input intact and retires the instance", async (t) => {
-  const root = consumer(t);
-  const large = original + "x".repeat(2_097_152 - Buffer.byteLength(original));
-  writeFileSync(join(root, "large.md"), large);
-  writeFileSync(join(root, "retry.md"), original);
-  const preload = join(root, "pressure.mjs");
-  const marker = join(root, "pressure-observed.json");
-  const runner = join(root, "invoke.mjs");
-  const api = new URL("../src/quality.js", import.meta.url).href;
-  writeFileSync(
-    preload,
-    [
-      'import { writeFileSync } from "node:fs";',
-      'import { threadId } from "node:worker_threads";',
-      "WebAssembly.Instance = new Proxy(WebAssembly.Instance, {",
-      "  construct(Instance, args, identity) {",
-      "    const instance = Reflect.construct(Instance, args, identity);",
-      "    const native = instance.exports;",
-      "    if (!native.wasmconfig_set_max_width) return instance;",
-      "    let configured = false;",
-      '    Object.defineProperty(instance, "exports", { value: { ...native,',
-      "      wasmconfig_set_max_width(...args) {",
-      "        const result = native.wasmconfig_set_max_width(...args);",
-      "        configured = true;",
-      "        return result;",
-      "      },",
-      "      __wbindgen_export(size, ...args) {",
-      "        if (configured && size >= 2_000_000) {",
-      "          const pages = native.memory.buffer.byteLength / 65_536;",
-      "          native.memory.grow(4096 - pages);",
-      "          try { return native.__wbindgen_export(size, ...args); }",
-      "          catch (error) {",
-      '            writeFileSync(new URL("./pressure-observed.json", import.meta.url),',
-      "              JSON.stringify({ threadId, type: error.name, bytes: native.memory.buffer.byteLength }));",
-      "            throw error;",
-      "          }",
-      "        }",
-      "        return native.__wbindgen_export(size, ...args);",
-      "      },",
-      "    } });",
-      "    return instance;",
-      "  },",
-      "});",
-    ].join("\n") + "\n",
-  );
-  writeFileSync(
-    runner,
-    [
-      'import { Worker } from "node:worker_threads";',
-      "import { runQuality } from " + JSON.stringify(api) + ";",
-      "const original = Worker.prototype.on;",
-      "const entries = new Map();",
-      "Worker.prototype.on = function (name, listener) {",
-      '  if (name !== "message") return original.call(this,name,listener);',
-      "  return original.call(this,name,(message) => {",
-      "    if (message.progress && !entries.has(this.threadId)) entries.set(this.threadId, this);",
-      "    listener.call(this,message);",
-      "  });",
-      "};",
-      "const root = process.cwd();",
-      'const failed = await runQuality({ root, mode:"format", files:["large.md"] });',
-      "const exited = [...entries].map(([id, worker]) => ({ id, exited: worker.threadId === -1 }));",
-      'const retry = await runQuality({ root, mode:"format", files:["retry.md"] });',
-      "console.log(JSON.stringify({ failed, exited, retry, ids: [...entries.keys()] }));",
-    ].join("\n") + "\n",
-  );
+test("the public formatter and worker need no WebAssembly initialization", async (t) => {
+  const root = consumer(t, { "a.md": original });
+  const preload = join(root, "no-wasm.mjs");
+  writeFileSync(preload, "globalThis.WebAssembly = undefined;\n");
   const run = spawnSync(
     process.execPath,
-    ["--import", pathToFileURL(preload).href, runner],
+    [
+      "--import",
+      pathToFileURL(preload).href,
+      fileURLToPath(new URL("../src/cli.js", import.meta.url)),
+      "format",
+      "--write",
+      "--root",
+      root,
+      "--json",
+      "--",
+      "a.md",
+    ],
     {
       cwd: root,
       encoding: "utf8",
@@ -388,32 +334,17 @@ test("an allocation trap in the admitted Snapper worker leaves the input intact 
     },
   );
   assert.ifError(run.error);
-  assert.equal(run.status, 0, run.stderr);
-  const trap = JSON.parse(readFileSync(marker, "utf8"));
-  assert.equal(trap.type, "RuntimeError");
-  assert.equal(trap.bytes, 268_435_456);
-  const { failed, exited, retry, ids } = JSON.parse(run.stdout);
-  assert.equal(failed.exitCode, 2);
-  assert.equal(failed.errors[0].code, "NATIVE_FAILURE");
-  assert.deepEqual(failed.writtenPaths, []);
-  assert.ok(
-    exited.some((worker) => worker.id === trap.threadId && worker.exited),
-  );
-  assert.ok(ids.some((id) => id !== trap.threadId));
-  assert.equal(readFileSync(join(root, "large.md"), "utf8"), large);
-  assert.equal(retry.exitCode, 0);
-  assert.equal(readFileSync(join(root, "retry.md"), "utf8"), canonical);
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  const report = JSON.parse(run.stdout);
+  assert.deepEqual(report.engine, engineIdentity);
+  assert.equal(readFileSync(join(root, "a.md"), "utf8"), canonical);
 });
-
-test("worker rejects stale parent and cached Snapper identities at the real boundary", async (t) => {
+test("worker rejects stale parent and cached sentence identities at the real boundary", async (t) => {
   const root = consumer(t, { "a.md": canonical });
   const context = loadConfiguration({ root });
-  const actual = resolveSnapperTool();
+  const actual = resolveEngineTool();
   for (const [claim, code] of [
-    [
-      { ...actual, wasmSha256: "0".repeat(64), glueSha256: "1".repeat(64) },
-      "TOOL_IDENTITY",
-    ],
+    [{ ...actual, sourceSha256: "1".repeat(64) }, "TOOL_IDENTITY"],
     [{ ...actual, version: "0.0.0" }, "TOOL_VERSION"],
     [{ ...actual, backend: "native" }, "TOOL_IDENTITY"],
     [{ ...actual, target: "wrong" }, "TOOL_IDENTITY"],
@@ -432,7 +363,7 @@ test("worker rejects stale parent and cached Snapper identities at the real boun
   } = await live.precheck([canonical]);
   assert.deepEqual(check.toolIdentity, actual);
   const stale = structuredClone(check);
-  stale.toolIdentity.glueSha256 = "0".repeat(64);
+  stale.toolIdentity.sourceSha256 = "0".repeat(64);
   await assert.rejects(
     live.prepare({
       text: canonical,
@@ -538,7 +469,7 @@ test("original and restored document bytes own the document ceiling around maske
   assert.equal(readFileSync(join(root, "b.md"), "utf8"), input);
 });
 
-test("ordinary v4 resource layers retain precedence, null controls, and origins", async (t) => {
+test("ordinary v5 resource layers retain precedence, null controls, and origins", async (t) => {
   const root = consumer(t, {
     "a.md": canonical,
     ".markdown-quality.json": JSON.stringify({
@@ -612,7 +543,7 @@ test("ordinary v4 resource layers retain precedence, null controls, and origins"
   );
 });
 
-test("v4 standard Markdown has identical CLI and SDK results and formatted bytes", async (t) => {
+test("v5 standard Markdown has identical CLI and SDK results and formatted bytes", async (t) => {
   const input = "# Heading\r\n\r\nOne sentence. Another sentence.";
   const expected = "# Heading\r\n\r\nOne sentence.\r\nAnother sentence.\r\n";
   const root = consumer(t, {
