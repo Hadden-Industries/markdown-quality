@@ -1168,6 +1168,128 @@ test("balanced speech after an image or an empty link preserves its closing stop
   );
 });
 
+test("joining a soft line after an opening mark does not create emphasis from a literal marker", async () => {
+  for (const [source, expected] of [
+    ["Done! (\n*&#160;)", "Done! ( *&#160;)"],
+    ["Ready! (\n*&nbsp;)", "Ready! ( *&nbsp;)"],
+    ["Ready! (\n_&#xA0;)", "Ready! ( _&#xA0;)"],
+    ["Ready. (\n*lowercase)", "Ready. ( *lowercase)"],
+    ["Ready. (\n*lowercase*)", "Ready.\n( *lowercase*)"],
+  ]) {
+    const input = source + "\n";
+    const output = expected + "\n";
+    assert.equal(formatSentences(input, parse(input)), output, input);
+    assert.equal(formatSentences(output, parse(output)), output, output);
+    for (const mode of ["format", "check"]) {
+      const report = await processLogicalDocument({
+        root: fileURLToPath(new URL("../", import.meta.url)),
+        path: "docs/sentence-example.md",
+        content: Buffer.from(input),
+        mode,
+      });
+      assert.deepEqual(report.errors, [], input);
+      if (mode === "format")
+        assert.equal(
+          Buffer.from(report.document.contentBase64, "base64").toString(),
+          output,
+          input,
+        );
+    }
+  }
+});
+
+test("symbol cues stop at visible terminal punctuation", () => {
+  for (const stop of ["&excl;", "&#33;", "&#x21;"]) {
+    const text = "One. Two.\n\nReady.🎉" + stop + " Next.\n";
+    const expected = text.replace("One. Two.", "One.\nTwo.");
+    assert.equal(formatSentences(text, parse(text)), expected, text);
+    assert.equal(formatSentences(expected, parse(expected)), expected, text);
+    assert.deepEqual(kinds(text), [[1, "fused"]], text);
+  }
+});
+
+test("symbols distinguish relative paths from terminal punctuation after a rendered space", () => {
+  for (const space of [" ", "&nbsp;", "&#160;", "&#xA0;", "\u00a0"]) {
+    for (const name of [".env", "\\.env", "./docs", "../docs"]) {
+      const text = "Done! 🔧" + space + name + " contains settings.\n";
+      const expected = text.replace("Done! ", "Done!\n");
+      assert.equal(formatSentences(text, parse(text)), expected, text);
+      assert.equal(formatSentences(expected, parse(expected)), expected, text);
+      assert.deepEqual(kinds(text), [[1, "fused"]], text);
+    }
+  }
+});
+
+test("a wordless citation cannot erase the preceding amount", () => {
+  for (const tail of ["[^†].", "[†].", "<!-- -->", "[^†] [†]."]) {
+    for (const gap of [" ", "&nbsp;", "&#160;"]) {
+      const input =
+        "Done! $5" +
+        gap +
+        tail +
+        "\n\n[^†]: Note.\n\n[†]: https://example.com\n";
+      const output = input.replace("Done! ", "Done!\n");
+      assert.deepEqual(kinds(input), [[1, "fused"]], input);
+      assert.equal(formatSentences(input, parse(input)), output, input);
+      assert.equal(formatSentences(output, parse(output)), output, input);
+    }
+  }
+});
+
+test("numeric fallback respects the case of a visible word in a citation", () => {
+  for (const [label, split] of [
+    ["guide", false],
+    ["Guide", true],
+  ]) {
+    const input =
+      "Done. $5&nbsp;[" +
+      label +
+      "].\n\n[" +
+      label +
+      "]: https://example.com\n";
+    const output = split ? input.replace("Done. ", "Done.\n") : input;
+    assert.equal(formatSentences(input, parse(input)), output, input);
+    assert.deepEqual(kinds(input), split ? [[1, "fused"]] : [], input);
+    assert.equal(formatSentences(output, parse(output)), output, input);
+  }
+});
+
+test("opaque objects keep contraction suffixes separate from quoted speech", async () => {
+  for (const phrase of [
+    "It'll",
+    "They're",
+    "I've",
+    "He'd",
+    "I'm",
+    "Acme's",
+    "Isn't",
+  ]) {
+    const input =
+      phrase.replace("'", "[](https://example.com)'") + " work. Next step.\n";
+    const output = input.replace(". Next", ".\nNext");
+    assert.deepEqual(kinds(input), [[1, "fused"]], input);
+    assert.equal(formatSentences(input, parse(input)), output, input);
+    assert.equal(formatSentences(output, parse(output)), output, input);
+    const report = await processLogicalDocument({
+      root: fileURLToPath(new URL("../", import.meta.url)),
+      path: "docs/sentence-example.md",
+      content: Buffer.from(input),
+      mode: "format",
+    });
+    assert.deepEqual(report.errors, [], input);
+    assert.equal(
+      Buffer.from(report.document.contentBase64, "base64").toString(),
+      output,
+      input,
+    );
+  }
+  for (const speech of ["'Hello.'", "'She spoke.'", "'See you soon.'"]) {
+    const input = "![Speaker](speaker.png)" + speech + "\nNext.\n";
+    assert.equal(formatSentences(input, parse(input)), input);
+    assert.deepEqual(kinds(input), []);
+  }
+});
+
 test("only complete prose atoms expose terminal punctuation", () => {
   const cases = [
     ['He said "one. Two." End.', 'He said "one. Two."\nEnd.'],

@@ -213,6 +213,9 @@ Punctuation at a Markdown boundary can produce a different result from 4.0.1.
   For example, changing `[](./)` to `[](../README.md)` after a period does not create a sentence break.
   An image such as `![Logo.svg]` with a matching definition does not prevent fixes in another paragraph.
   Alternative text and local links still receive their own checks.
+  A possessive or contraction can continue after an opaque object.
+  For example, the apostrophe in `It[](./)'ll work. Next step.` belongs to the contraction.
+  Ordinary quoted speech after an image keeps its quotation marks.
 - A shortcut reference uses the visible label.
   A leading code span or emphasized phrase can begin a sentence in its own right.
   Inline code is kept literal.
@@ -221,6 +224,11 @@ Punctuation at a Markdown boundary can produce a different result from 4.0.1.
   For example, `Ready! [^†] .env contains settings.` can break before the footnote when its definition exists.
   The leading period in `\.env` is still part of the filename.
   An isolated punctuation mark supplies no word by itself.
+  A visible number can supply a word when a citation has none, as in `Done! $5&nbsp;[^†].`
+  When a word follows the number, its case can still affect a break after a period.
+  Character references contribute their rendered characters to this search.
+  An encoded stop such as `&excl;` ends the search without creating a new place to break.
+  A literal asterisk without matching emphasis markers stays punctuation when the formatter joins lines.
 - A sentence check attributes findings to physical source lines.
   The formatter can look across a soft break it will join.
   A hard break, an explicit quote continuation or a protected separator limits that lookahead.
