@@ -94,6 +94,39 @@ const cases = [
     },
   ],
   [
+    "a template form closes through an intervening block before the next form",
+    "<template><form id=x><div>foo</form><form id=y></form></template>",
+    { ids: ["x", "y"] },
+  ],
+  [
+    "a template form implicitly closes a heading without an authored heading end",
+    "<template><form><h1>Title</form> after</h1></template>",
+    {},
+  ],
+  [
+    "a template form truncates an open paragraph and anchor",
+    "<template><form><p><a href=x><img></form></a></template>",
+    {
+      hrefs: [{ line: 1, column: 20, href: "x" }],
+      missingAlt: [{ line: 1, column: 30 }],
+    },
+  ],
+  [
+    "a form close inside a template leaves the enclosing form on the stack",
+    "<form><template><form><h2>title</form></template>after</h2></form>",
+    {},
+  ],
+  [
+    "a template form leaves the outer document form pointer intact until its own close",
+    "<form id=outer><template id=scope><form id=inner><p>one</form><h1>Inside</h1></template><form id=ignored></form><form id=next></form>",
+    { ids: ["outer", "scope", "inner", "next"], headingTexts: ["Inside"] },
+  ],
+  [
+    "a nested template ignores a form close outside its scope and reenters the body",
+    "<template><form id=outer><template></form><h1>Inner</h1></template><h2>Outer</h2></form></template><h3>Reentry</h3>",
+    { ids: ["outer"], headingTexts: ["Inner", "Outer", "Reentry"] },
+  ],
+  [
     "select suppresses markup without suppressing subsequent siblings",
     "<select id=s><option><img id=ignored><input id=i><img id=seen>",
     {

@@ -652,6 +652,23 @@ export function parseHtmlFragment(text) {
     }
   }
 
+  function endForm(token) {
+    const active = scoped("form");
+    if (lastTemplate !== root) {
+      // Templates close their own in-scope form and its open children. They
+      // do not consult or clear the ordinary fragment's form pointer.
+      close(active, token);
+      return;
+    }
+    if (form && form === active) {
+      while (current().ns === "html" && impliedEnds.has(current().name)) pop();
+      stack.splice(form.index, 1);
+      form.closed = true;
+      reindex();
+    }
+    form = undefined;
+  }
+
   function endBody(token, foster) {
     const { name } = token;
     if (name === "body" || name === "html") return;
@@ -669,17 +686,8 @@ export function parseHtmlFragment(text) {
       ["pre", "listing"].includes(name)
     )
       close(scoped(name), token);
-    else if (name === "form" && lastTemplate === root) {
-      const active = scoped("form");
-      if (form && form === active) {
-        while (current().ns === "html" && impliedEnds.has(current().name))
-          pop();
-        stack.splice(form.index, 1);
-        form.closed = true;
-        reindex();
-      }
-      form = undefined;
-    } else if (name === "applet" || name === "marquee" || name === "object") {
+    else if (name === "form") endForm(token);
+    else if (name === "applet" || name === "marquee" || name === "object") {
       const node = scoped(name);
       if (node) {
         close(node, token);
