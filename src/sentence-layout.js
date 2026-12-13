@@ -598,6 +598,31 @@ function followsAbbreviation(text, start, paragraphStart) {
   );
 }
 
+// An attached numeric label is a citation, not another letter of the
+// preceding word. Inspect the label through emphasis, never its target.
+function citation(node, allowInitial = false) {
+  if (node?.type === "footnoteReference") return true;
+  if (node?.type !== "link" && node?.type !== "linkReference") return false;
+  const stack = [node.children.values()];
+  let number = false;
+  let initial = false;
+  while (stack.length) {
+    const { value: part, done } = stack.at(-1).next();
+    if (done) {
+      stack.pop();
+    } else if (part.type === "text" || part.type === "inlineCode") {
+      if (initial) return false;
+      if (/^\p{N}+$/u.test(part.value)) number = true;
+      else if (allowInitial && !number && /^\p{L}$/u.test(part.value))
+        initial = true;
+      else return false;
+    } else if (terminalAtomTypes.has(part.type) && part.children?.length) {
+      stack.push(part.children.values());
+    } else return false;
+  }
+  return number || initial;
+}
+
 // Iterate over visible text only. Stop at an image, a break, an
 // empty link or any other boundary instead of reading its metadata.
 function* adjacentText(token) {
@@ -608,7 +633,8 @@ function* adjacentText(token) {
     const child = current.nodes[current.index++];
     if (!child) {
       stack.pop();
-    } else if (child.type === "text" && stack.length === 1) {
+    } else if (citation(child)) return;
+    else if (child.type === "text" && stack.length === 1) {
       // Only top-level text participates in the delimiter scan.
       const span = token.adjacent.diagnostic
         ? diagnosticPosition(child)
@@ -657,12 +683,12 @@ function adjacentWord(text, token) {
   return { tail, delimiter };
 }
 
-function opaqueSuffix({ tail, delimiter }) {
+function opaqueSuffix({ tail, delimiter }, inQuote) {
   const suffix =
     /^(?:[sdmt]|ll|ve|re)(?![\p{L}\p{M}\p{N}]|['’][\p{L}\p{N}])/iu.exec(
       tail,
     )?.[0];
-  if (!suffix || suffix.length === delimiter) return false;
+  if (!suffix || (!inQuote && suffix.length === delimiter)) return false;
   const rest = tail.slice(suffix.length);
   if (suffix.toLowerCase() === "re" && rest.startsWith(":")) return false;
   // T-shirt and Re-enter open speech. The possessive in bird's-eye
@@ -676,26 +702,29 @@ function closingDelimiter(text, token, frames, afterSpace, previous) {
   // An opaque object can take a contraction or possessive. It is
   // not a preceding letter in the first word of adjacent quoted speech.
   if (raw === "'" && !afterSpace) {
-    if (previous?.opaque) {
-      // An attached citation follows the quoted object. Its label does
-      // not supply an opening word for a new quotation inside that one.
-      if (
-        frames.at(-1) === "'" &&
-        token.end === token.textEnd &&
-        ["link", "linkReference", "footnoteReference"].includes(
-          token.adjacent.nodes[token.adjacent.index]?.type,
-        )
-      )
-        return "close";
-      const word = adjacentWord(text, token);
-      if (opaqueSuffix(word)) return null;
-      if (letterOrDigit.test(word.tail)) return "open";
-    } else if (
-      (letterOrDigit.test(text[token.start - 1] ?? "") ||
-        previous?.kind === "atom") &&
-      letterOrDigit.test(text.slice(token.end, token.end + 2))
+    const inQuote = frames.at(-1) === "'";
+    if (
+      inQuote &&
+      token.end === token.textEnd &&
+      citation(token.adjacent.nodes[token.adjacent.index], true)
     )
-      return null;
+      return "close";
+    if (previous?.opaque) {
+      const word = adjacentWord(text, token);
+      if (opaqueSuffix(word, inQuote)) return null;
+      if (letterOrDigit.test(word.tail)) return "open";
+    } else {
+      // The token immediately before an escaped apostrophe is its
+      // backslash. Its preceding letter still belongs to the same word.
+      const left =
+        text[token.start - 1] === "\\" ? token.start - 2 : token.start - 1;
+      if (
+        (letterOrDigit.test(text[left] ?? "") ||
+          (previous?.kind === "atom" && !previous.mark)) &&
+        letterOrDigit.test(adjacentWord(text, token).tail)
+      )
+        return null;
+    }
   }
   if (frames.at(-1) === raw || closingOnly.has(raw)) return "close";
   if (

@@ -1665,6 +1665,58 @@ test("a citation cannot reopen the preceding quote around an opaque object", () 
   }
 });
 
+test("word-internal quote decisions use visible letters on both sides", () => {
+  for (const word of [
+    "*D*'*Artagnan*",
+    "D\\'Artagnan",
+    "D'*Artagnan*",
+    "[D](./)'Artagnan",
+    "D'[Artagnan](./)",
+    "D'&#65;rtagnan",
+  ]) {
+    const input = "![Speaker](x)'" + word + " is here.' Next.\n";
+    const output = input.replace(" Next", "\nNext");
+    assert.equal(formatSentences(input, parse(input)), output, input);
+    assert.deepEqual(kinds(input), [[1, "fused"]], input);
+    assert.equal(formatSentences(output, parse(output)), output, input);
+  }
+});
+
+test("linked words can start a nested quotation independently of citations", () => {
+  for (const word of [
+    "[Hello](./)",
+    "[*Hello*](./)",
+    "[Hello]",
+    "[Hello][ref]",
+  ]) {
+    const input =
+      "She said 'The caption reads ![Speaker](x)'" +
+      word +
+      "! Welcome.'' Then she left.\n\n[Hello]: ./\n\n[ref]: ./\n";
+    const output = input.replace(" Then", "\nThen");
+    assert.equal(formatSentences(input, parse(input)), output, word);
+    assert.deepEqual(kinds(input), [[1, "fused"]], word);
+    assert.equal(formatSentences(output, parse(output)), output, word);
+  }
+});
+
+test("an opaque contraction can end at a closing quote or a numeric citation", () => {
+  for (const phrase of [
+    "She wrote 'don[](./)'*t*' twice.",
+    "She wrote 'don[](./)'t' twice.",
+    "They said he wouldn[](./)'*t*[1](./).",
+    "They said he wouldn[](./)'t[**12**](./).",
+    "They said he wouldn[](./)'t[1**2**](./).",
+    "He[](./)'ll[2](./) arrive.",
+  ]) {
+    const input = phrase + " Next.\n";
+    const output = phrase + "\nNext.\n";
+    assert.equal(formatSentences(input, parse(input)), output, input);
+    assert.deepEqual(kinds(input), [[1, "fused"]], input);
+    assert.equal(formatSentences(output, parse(output)), output, input);
+  }
+});
+
 test("only complete prose atoms expose terminal punctuation", () => {
   const cases = [
     ['He said "one. Two." End.', 'He said "one. Two."\nEnd.'],

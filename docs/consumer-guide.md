@@ -221,6 +221,10 @@ Punctuation at a Markdown boundary can produce a different result from 4.0.1.
   A hyphen followed by a letter continues the word, except for the lowercase possessive in compounds such as `bird's-eye`.
   Thus `'T-shirt or jacket?'` and `'S-bend ahead?'` start quoted speech.
   The prefix `'Re:` also starts speech.
+  Emphasis and a linked word can supply letters in the same word, as in `*D*'*Artagnan*`.
+  An attached footnote or numeric link label marks a citation and ends the word.
+  A link labeled with a single initial immediately after a closing single quote stays outside the quotation.
+  A contraction can end just before its closing quote.
   For ambiguous speech starting with an isolated ending, use curly quotation marks or a space before the opening quote.
 - A shortcut reference uses the visible label.
   A leading code span or emphasized phrase can begin a sentence in its own right.
