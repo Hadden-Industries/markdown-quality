@@ -840,32 +840,39 @@ function apostropheRole(text, token, previous, inQuote) {
 function pairedOpenings(text, paragraph, quotes, diagnostic, hints) {
   const paired = new Set();
   const frames = [];
-  // Each enclosing delimiter has its own pending opener. A pair inside
-  // an example in parentheses cannot close a quotation outside them.
-  const candidates = [];
-  let previous;
+  const starts = [];
+  // Tentatively open ambiguous speech. Only two actual, adjacent
+  // pops of single quotes prove the inner opening. Keep a dense
+  // position stack in lockstep with the ordinary delimiter stack.
+  const provisional = () => true;
+  let previous, closed;
   for (const token of tokens(text, paragraph, quotes, diagnostic, hints)) {
-    const afterSpace =
-      !previous || previous.kind === "gap" || previous.kind === "hardBreak";
     if (token.kind === "hardBreak") {
-      frames.length = candidates.length = 0;
-    } else if (token.raw === "'") {
-      if (token.end < token.textEnd && text[token.end] === "'") {
-        const candidate = candidates[frames.length];
-        if (!afterSpace && candidate !== undefined) paired.add(candidate);
-        candidates[frames.length] = undefined;
-      } else if (
-        afterSpace ||
-        apostropheRole(text, token, previous, true) !== "internal"
-      ) {
-        candidates[frames.length] = token.start;
-      }
-    } else if (token.kind === "text" && !wideOpening.test(token.raw)) {
-      const role = delimiterRole(text, token, frames, afterSpace);
-      if (role === "open") frames.push(openings.get(token.raw));
-      else if (role === "close" && frames.at(-1) === token.raw) {
-        candidates.length = frames.length;
+      frames.length = starts.length = 0;
+      closed = undefined;
+    } else if (token.kind === "text") {
+      const afterSpace =
+        !previous || previous.kind === "gap" || previous.kind === "hardBreak";
+      const role = closingDelimiter(
+        text,
+        token,
+        frames,
+        afterSpace,
+        previous,
+        provisional,
+      );
+      // Fullwidth marks own any nested quotes even when the layout
+      // scan permits sentence breaks inside their contents.
+      if (role === "open") {
+        frames.push(openings.get(token.raw));
+        starts.push(token.start);
+      } else if (role === "close" && frames.at(-1) === token.raw) {
         frames.pop();
+        const start = starts.pop();
+        if (token.raw === "'" && !afterSpace) {
+          if (closed?.end === token.start) paired.add(closed.start);
+          closed = { start, end: token.end };
+        }
       }
     }
     previous = token;
