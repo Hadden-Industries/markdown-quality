@@ -189,6 +189,16 @@ export function opensFootnoteDefinition(source, offset) {
   return source.startsWith("[^", offset) && footnote.test(source.slice(offset));
 }
 
+/** Continuation rows inherit four columns, independent of the label spelling. */
+export function footnoteContinuation(prefix) {
+  const start = prefix.indexOf("[^");
+  if (start < 0) return prefix;
+  const match = footnote.exec(prefix.slice(start));
+  if (!match) return prefix;
+  const rest = prefix.slice(start + match[0].length).replace(/^[ \t]+/u, "");
+  return prefix.slice(0, start) + "    " + rest;
+}
+
 /** Only an opening inline element can safely follow a new prose break. */
 export function canContinueWithHtml(raw) {
   return /^<[a-z]/iu.test(raw) && !htmlBlock(raw.split(/[\r\n]/u, 1)[0], true);
@@ -341,6 +351,13 @@ function definitionsOnly(lines) {
     i = match.next;
   }
   return true;
+}
+
+/** Reuse the block parser before a break could turn prose into a reference. */
+export function completesDefinition(source, start, end) {
+  if (source[start] !== "[") return false;
+  const prefix = source.slice(start, end);
+  return prefix.includes("]:") && definitionsOnly(linesOf(prefix).lines);
 }
 
 function closesFence(row, marker) {

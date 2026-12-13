@@ -203,6 +203,10 @@ An attached shortcut citation such as `See this.[ref]` with a matching definitio
 An inline link with visible text can start a new sentence.
 
 The formatter checks that a proposed break keeps the meaning and structure of the document.
+It can replace ordinary spaces and tabs between sentences, but keeps nonbreaking spaces as authored.
+A break before an inline element such as `<kbd>` is possible when the element remains part of the paragraph.
+The formatter leaves the gap alone when the same edit would turn prose into a reference definition or a block of HTML.
+These cases could produce a preservation error in 4.0.1.
 If a sentence has no editable gap, the formatter can leave sentence placement unchanged throughout the document and still report a `sentence` finding.
 This also applies when a new line would start a Markdown block, such as a footnote definition.
 For example, `Alpha!Beta.` needs an author to decide whether to add a space.
