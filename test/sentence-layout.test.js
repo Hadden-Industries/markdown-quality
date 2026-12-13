@@ -1704,6 +1704,8 @@ test("an opaque contraction can end at a closing quote or a numeric citation", (
   for (const phrase of [
     "She wrote 'don[](./)'*t*' twice.",
     "She wrote 'don[](./)'t' twice.",
+    "She said 'I wouldn'[t<wbr>](./) stay.'",
+    "She said 'I wouldn'[*t*<wbr />](./) stay.'",
     "They said he wouldn[](./)'*t*[1](./).",
     "They said he wouldn[](./)'t[**12**](./).",
     "They said he wouldn[](./)'t[1**2**](./).",

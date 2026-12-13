@@ -624,6 +624,7 @@ function citationLabel(node) {
   if (node?.type !== "link" && node?.type !== "linkReference") return null;
   const stack = [node.children.values()];
   let number = false;
+  let wordBreak = false;
   let padding = false;
   let initial = null;
   while (stack.length) {
@@ -653,16 +654,22 @@ function citationLabel(node) {
       }
     } else if (
       part.type === "html" &&
-      (part.value.startsWith("<!--") ||
-        /^<wbr(?=[ \t\r\n/>])/iu.test(part.value) ||
-        phrasingTag(part.value))
+      /^<wbr(?=[ \t\r\n/>])/iu.test(part.value)
+    ) {
+      // A word break may interrupt a long number. It does not turn
+      // an adjoining letter into an initial attached to a quotation.
+      wordBreak = true;
+    } else if (
+      part.type === "html" &&
+      (part.value.startsWith("<!--") || phrasingTag(part.value))
     ) {
       continue;
     } else if (terminalAtomTypes.has(part.type) && part.children?.length) {
       stack.push(part.children.values());
     } else return null;
   }
-  return number ? { kind: "citation" } : initial;
+  if (number) return { kind: "citation" };
+  return wordBreak ? null : initial;
 }
 
 // Read the last visible base character, walking back over detached
