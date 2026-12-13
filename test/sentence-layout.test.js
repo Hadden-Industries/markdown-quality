@@ -2254,6 +2254,55 @@ test("an unconfirmed attachment cannot keep its enclosing group open", () => {
   }
 });
 
+test("a possessive after an annotation is distinct from a link inside a double contraction", () => {
+  for (const phrase of [
+    "I wouldn'[t](./)'ve gone.",
+    "I wouldn'[t](./)’ve gone.",
+    "I wouldn'*t*'ve gone.",
+  ]) {
+    const input = "She said '" + phrase + "' Next.\n";
+    const output = input.replace(" Next.", "\nNext.");
+    assert.equal(formatSentences(input, parse(input)), output, input);
+    assert.deepEqual(kinds(input), [[1, "fused"]], input);
+    assert.equal(formatSentences(output, parse(output)), output, input);
+  }
+});
+
+test("inner quote pairs cannot validate an older reference", () => {
+  for (const prefix of ["", "He wrote '*Yes.*'[ref](./). "]) {
+    const inner = "Read [1](./)'*Wait!*'Go!''";
+    const input = prefix + inner + " Next.\n";
+    const output = prefix.replace(". ", ".\n") + inner + "\nNext.\n";
+    assert.equal(formatSentences(input, parse(input)), output, input);
+    assert.equal(formatSentences(output, parse(output)), output, input);
+    assert.deepEqual(kinds(input), [[1, "fused"]], input);
+  }
+});
+
+test("numeric separators and possessives do not end confirmed speech", () => {
+  for (const body of [
+    "He said '*Wait!*'Pay 1’000 francs!''",
+    "Read [1](./)'*Wait!*'Check the users’ notes!''",
+    "Read [1](./)'*Wait!*'Pay 1’000 francs!''",
+  ]) {
+    const input = "‘" + body + "’ Next. Last.\n";
+    const output = input.replace(" Next. Last.", "\nNext.\nLast.");
+    assert.equal(formatSentences(input, parse(input)), output, input);
+    assert.equal(formatSentences(output, parse(output)), output, input);
+    assert.deepEqual(kinds(input), [[1, "fused"]], input);
+  }
+  for (const sample of ["name=''", "quotes ('')"]) {
+    const input =
+      "‘He wrote '*Yes.*'[ref](./).’[s](./) Use " + sample + ". Next.\n";
+    assert.equal(
+      formatSentences(input, parse(input)),
+      input.replace(". Next.", ".\nNext."),
+      input,
+    );
+    assert.deepEqual(kinds(input), [[1, "fused"]], input);
+  }
+});
+
 test("only complete prose atoms expose terminal punctuation", () => {
   const cases = [
     ['He said "one. Two." End.', 'He said "one. Two."\nEnd.'],

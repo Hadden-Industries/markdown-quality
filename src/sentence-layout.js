@@ -817,11 +817,16 @@ function apostropheRole(text, token, previous, inQuote) {
       const after = adjacentWord(text, token, true).tail;
       const name =
         /^['’]\p{L}/u.test(after) &&
-        !opaqueSuffix({ tail: after.slice(1), delimiter: -1 }, true);
+        !/^['’]s(?![\p{L}\p{M}\p{N}])/iu.test(after);
       if (!name && !letter.test(after)) {
         // A linked contraction letter still belongs to the word.
         // A possessive after the annotation belongs outside it.
-        if (token.raw === "’" && opaqueSuffix(adjacentWord(text, token), true))
+        if (
+          token.raw === "’" &&
+          (previous?.wordEnd ||
+            letterOrDigit.test(text[token.start - 1] ?? "")) &&
+          opaqueSuffix(adjacentWord(text, token), true)
+        )
           return "internal";
         return "close";
       }
@@ -834,13 +839,16 @@ function apostropheRole(text, token, previous, inQuote) {
   } else {
     const left =
       text[token.start - 1] === "\\" ? token.start - 2 : token.start - 1;
-    if (
-      (letterOrDigit.test(text[left] ?? "") || previous?.wordEnd) &&
-      (token.raw === "’" ? letter : letterOrDigit).test(
-        adjacentWord(text, token).tail,
+    if (letterOrDigit.test(text[left] ?? "") || previous?.wordEnd) {
+      const right = adjacentWord(text, token).tail;
+      // A decimal separator has digits on both sides. A superscript
+      // annotation after a quotation does not continue the word.
+      if (
+        (token.raw === "’" ? letter : letterOrDigit).test(right) ||
+        (/\p{Nd}/u.test(text[left]) && /^\p{Nd}/u.test(right))
       )
-    )
-      return "internal";
+        return "internal";
+    }
   }
 }
 
@@ -872,14 +880,11 @@ function pairedOpenings(text, paragraph, quotes, diagnostic, hints) {
         parents.push(candidate);
         candidate = undefined;
       } else if (role !== "internal") {
-        if (frames.at(-1) === token.raw && candidate === undefined) {
-          // The attachment closes a definite quote by default. Keep
-          // only its possible reopening in the surrounding group.
-          frames.pop();
-          candidate =
-            parents.pop() ?? (role === "open" ? token.start : undefined);
-        } else if (role === "open") {
+        if (role === "open") {
           candidate = token.start;
+        } else if (frames.at(-1) === token.raw && candidate === undefined) {
+          frames.pop();
+          candidate = parents.pop();
         } else {
           if (
             !afterSpace &&
@@ -899,7 +904,8 @@ function pairedOpenings(text, paragraph, quotes, diagnostic, hints) {
         nested &&
         token.raw === "’" &&
         !afterSpace &&
-        apostropheRole(text, token, previous, true) === "internal"
+        (apostropheRole(text, token, previous, true) === "internal" ||
+          (frames.at(-1) === "'" && letter.test(text[token.start - 1] ?? "")))
           ? null
           : delimiterRole(
               text,
@@ -911,9 +917,21 @@ function pairedOpenings(text, paragraph, quotes, diagnostic, hints) {
         frames.push(openings.get(token.raw));
         parents.push(candidate);
         candidate = undefined;
-      } else if (role === "close" && frames.at(-1) === token.raw) {
-        frames.pop();
-        candidate = parents.pop();
+      } else if (role === "close") {
+        // A group closer settles a still-ambiguous attachment inside
+        // it as a closure. Never let a later pair see into that group.
+        if (
+          candidate !== undefined &&
+          frames.at(-1) === "'" &&
+          frames.at(-2) === token.raw
+        ) {
+          frames.pop();
+          parents.pop();
+        }
+        if (frames.at(-1) === token.raw) {
+          frames.pop();
+          candidate = parents.pop();
+        }
       }
     }
     previous = token;
