@@ -79,7 +79,7 @@ export async function prepareFormattedDocument(
         protectedLiterals.text,
         context.config.analyzerLimits,
         memo,
-        protectedLiterals.inlineHtmlStarts,
+        protectedLiterals.inlineHtml,
       ),
     );
     return layoutPolicy(protect(normalizeTrailingWhitespace(output, memo)));
