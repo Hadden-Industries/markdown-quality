@@ -1975,6 +1975,8 @@ test("a numeric citation ends a word without hiding the closing quote", () => {
 test("annotations and postpositions remain outside quoted terminal punctuation", () => {
   for (const [prefix, tail] of [
     ["He wrote '*Yes.*'¹ and left.", "Next."],
+    ["Read 'x\u0304'¹.", "Next."],
+    ["Read 'x&#x304;'¹.", "Next."],
     ["'*Go!*'라고 외쳤다.", "다음 문장이다."],
     ["He wrote '*Yes.*'**[ref](./)** and left.", "Next."],
     ["He wrote '*Yes.*'[*ref*](./) and left.", "Next."],
@@ -2435,6 +2437,7 @@ test("a linked ending uses the visible label independently of surrounding markup
     for (const [prefix, ending] of [
       ["She said 'I wouldn'", "'ve gone.'"],
       ["‘He said '*Wait!*'I can’", "¹ go!''’"],
+      ["‘He said '*Wait!*'I can’", "\x60 --help\x60!''’"],
     ]) {
       const first = prefix + "[" + label + "](./)" + ending;
       const input = first + " Next.\n";
