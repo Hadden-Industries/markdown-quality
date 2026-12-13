@@ -34,12 +34,11 @@ export function protectOpaqueLiterals(
     // contain source literals and their surrounding block owns the bytes.
     if (!node.position && (node.type === "text" || node.type === "link"))
       return;
-    // The label supplies the lookup key for both shortcut and collapsed
-    // links. The sentence scanner already treats the resolved reference
-    // as one atom, so it must see the exact key that matched the definition.
-    const reference =
-      node.type === "linkReference" && node.referenceType !== "full";
-    if (reference && sentencePass) return;
+    // The sentence scanner treats links as atoms. It needs the authored
+    // label both for reference lookup and for visible citation text.
+    // Keep HTML and code protected for the independent layout pass.
+    const link = node.type === "link" || node.type === "linkReference";
+    if (link && sentencePass) return;
     const inlineContext =
       inline || ["paragraph", "heading", "tableCell"].includes(node.type);
     const start = node.position.start.offset,
@@ -78,7 +77,7 @@ export function protectOpaqueLiterals(
     const before = records.length;
     for (const child of node.children ?? [])
       visit(child, inlineContext, inHeading || node.type === "heading");
-    if (reference && records.length !== before) maskedLabel = true;
+    if (link && records.length !== before) maskedLabel = true;
   }
   visit(tree);
   // Source-order spans permit one assembly. Rebuilding a megabyte document per

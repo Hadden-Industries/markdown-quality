@@ -1717,6 +1717,70 @@ test("an opaque contraction can end at a closing quote or a numeric citation", (
   }
 });
 
+test("marked inline names retain possessives and contractions", () => {
+  for (const name of [
+    "[Acme Inc.](./)",
+    "*Acme Inc.*",
+    "[Foo?](./)",
+    "[**Foo?**](./)",
+  ]) {
+    for (const rest of ["'s stock rose.", "'ll recover."]) {
+      const input = name + rest + " Next.\n";
+      const output = input.replace(" Next", "\nNext");
+      assert.deepEqual(kinds(input), [[1, "fused"]], input);
+      assert.equal(formatSentences(input, parse(input)), output, input);
+      assert.equal(formatSentences(output, parse(output)), output, input);
+    }
+  }
+});
+
+test("citations and HTML comments are not the first half of a word", () => {
+  for (const prefix of [
+    "[1](./)",
+    "[1**2**](./)",
+    "[^1]",
+    "<!-- -->",
+    "<!--word-->",
+  ]) {
+    const input =
+      "He wrote:" + prefix + "'*Hello* there.'\nNext.\n\n[^1]: Note.\n";
+    assert.equal(formatSentences(input, parse(input)), input, input);
+    assert.deepEqual(kinds(input), [], input);
+    const fused = input.replace("\nNext.", " Next.");
+    assert.equal(formatSentences(fused, parse(fused)), input, input);
+    assert.deepEqual(kinds(fused), [[1, "fused"]], input);
+  }
+});
+
+test("citation labels retain combining marks and omit invisible comments", async () => {
+  for (const label of [
+    "Q&#x301;",
+    "**Q**&#x301;",
+    "Q\u0301",
+    "1<!-- -->",
+    "1<!--hidden-->**2**",
+  ]) {
+    const input =
+      "She wrote 'See map'[" + label + "](https://example.com). Next.\n";
+    const output = input.replace(" Next", "\nNext");
+    assert.equal(formatSentences(input, parse(input)), output, label);
+    assert.equal(formatSentences(output, parse(output)), output, label);
+    assert.deepEqual(kinds(input), [[1, "fused"]], label);
+    const report = await processLogicalDocument({
+      root: fileURLToPath(new URL("../", import.meta.url)),
+      path: "docs/sentence-example.md",
+      content: Buffer.from(input),
+      mode: "format",
+    });
+    assert.deepEqual(report.errors, [], label);
+    assert.equal(
+      Buffer.from(report.document.contentBase64, "base64").toString(),
+      output,
+      label,
+    );
+  }
+});
+
 test("only complete prose atoms expose terminal punctuation", () => {
   const cases = [
     ['He said "one. Two." End.', 'He said "one. Two."\nEnd.'],
