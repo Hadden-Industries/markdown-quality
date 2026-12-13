@@ -216,6 +216,7 @@ Punctuation at a Markdown boundary can produce a different result from 4.0.1.
   A possessive or contraction can continue after an opaque object.
   For example, the apostrophe in `It[](./)'ll work. Next step.` belongs to the contraction.
   Ordinary quoted speech after an image keeps its quotation marks.
+  For example, the opening quote in `'T-shirt or jacket?'` starts speech even when it touches an image.
 - A shortcut reference uses the visible label.
   A leading code span or emphasized phrase can begin a sentence in its own right.
   Inline code is kept literal.
@@ -223,12 +224,17 @@ Punctuation at a Markdown boundary can produce a different result from 4.0.1.
 - A symbol or citation without a word can take its cue from following prose.
   For example, `Ready! [^†] .env contains settings.` can break before the footnote when its definition exists.
   The leading period in `\.env` is still part of the filename.
+  The dots in `./` and `../` belong to a relative path, including when a character reference spells the slash.
   An isolated punctuation mark supplies no word by itself.
   A visible number can supply a word when a citation has none, as in `Done! $5&nbsp;[^†].`
   When a word follows the number, its case can still affect a break after a period.
   Character references contribute their rendered characters to this search.
   An encoded stop such as `&excl;` ends the search without creating a new place to break.
   A literal asterisk without matching emphasis markers stays punctuation when the formatter joins lines.
+- A plain sentence in square brackets can start a line even when its first letter is lowercase.
+  The formatter checks for punctuation inside the brackets in the same run of plain text.
+  It can look across a soft line it will join.
+  Separate Markdown elements inside the brackets keep their own rules.
 - A sentence check attributes findings to physical source lines.
   The formatter can look across a soft break it will join.
   A hard break, an explicit quote continuation or a protected separator limits that lookahead.

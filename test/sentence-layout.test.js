@@ -1290,6 +1290,115 @@ test("opaque objects keep contraction suffixes separate from quoted speech", asy
   }
 });
 
+test("a bracketed sentence sees only the soft lines available to layout", async () => {
+  for (const eol of ["\n", "\r\n"]) {
+    for (const start of ["lowercase", "*lowercase", "_lowercase"]) {
+      const first = "Ready. [" + start;
+      const body = "text.]";
+      const text = first + eol + body + eol;
+      const expected = "Ready." + eol + "[" + start + " " + body + eol;
+      const options = { endOfLine: "preserve" };
+      assert.deepEqual(kinds(text), [[2, "wrap"]], text);
+      assert.equal(formatSentences(text, parse(text), options), expected);
+      assert.equal(
+        formatSentences(expected, parse(expected), options),
+        expected,
+      );
+      for (const mode of ["check", "format"]) {
+        const report = await processLogicalDocument({
+          root: fileURLToPath(new URL("../", import.meta.url)),
+          path: "docs/sentence-example.md",
+          content: Buffer.from(text),
+          mode,
+        });
+        assert.deepEqual(report.errors, [], text);
+        // The joined label lacks a definition. Preserve the authored
+        // bytes when the independent rule rejects the proposed layout.
+        assert.equal(report.exitCode, 1, text);
+        assert.deepEqual(report.writtenPaths, []);
+        assert.equal(
+          Buffer.from(report.document.contentBase64, "base64").toString(),
+          text,
+        );
+        assert.ok(
+          report.diagnostics.some(
+            ({ rule }) =>
+              rule ===
+              (mode === "format" ? "markdown/no-missing-label-refs" : "layout"),
+          ),
+          text,
+        );
+      }
+    }
+  }
+  for (const text of [
+    "> Ready. [lowercase\n> text.]\n",
+    "Ready. [lowercase\\\ntext.]\n",
+    "Ready. [lowercase  \ntext.]\n",
+    "Ready. [lowercase.\nnext]\n",
+  ]) {
+    assert.equal(formatSentences(text, parse(text)), text, text);
+    assert.equal(
+      kinds(text).some(([, rule]) => rule === "fused"),
+      false,
+      text,
+    );
+  }
+});
+
+test("directory prefixes never create sentence boundaries inside paths", () => {
+  for (const prefix of ["./", "../", "\\./", "\\../"]) {
+    for (const component of ["2026", "README", "κατάλογος"]) {
+      const input =
+        "One. Two.\n\nSee " + prefix + component + "[^†].\n\n[^†]: Note.\n";
+      const output = input.replace("One. Two.", "One.\nTwo.");
+      assert.deepEqual(kinds(input), [[1, "fused"]], input);
+      assert.equal(formatSentences(input, parse(input)), output, input);
+      assert.equal(formatSentences(output, parse(output)), output, input);
+    }
+  }
+  for (const prefix of ["./ ", "../ "]) {
+    const input = "One. Two.\n\n" + prefix.repeat(2000) + "README\n";
+    const tree = parse(input);
+    assert.deepEqual(kinds(input), [[1, "fused"]]);
+    assert.equal(
+      formatSentences(input, tree),
+      input.replace("One. Two.", "One.\nTwo."),
+    );
+  }
+});
+
+test("symbol cues read the rendered dots and slash of a relative path", () => {
+  for (const prefix of [
+    "&#46;&#46;/",
+    ".&#46;/",
+    "\\.\\./",
+    ".\\./",
+    "..&#47;",
+    ".\\/",
+    "&period;&period;&sol;",
+  ]) {
+    const text = "Done! 🔧 " + prefix + "docs contains settings.\n";
+    const expected = text.replace("Done! ", "Done!\n");
+    assert.deepEqual(kinds(text), [[1, "fused"]], text);
+    assert.equal(formatSentences(text, parse(text)), expected, text);
+    assert.equal(formatSentences(expected, parse(expected)), expected, text);
+  }
+});
+
+test("single quotes around hyphenated words after images retain their closing stops", () => {
+  for (const speech of [
+    "'T-shirt or jacket?'",
+    "'Re-enter now.'",
+    "'Re: the report.'",
+    "'T‑shirt or *jacket*?'",
+  ]) {
+    const text = "![Speaker](pic.png)" + speech + "\nNext.\n";
+    assert.equal(formatSentences(text, parse(text)), text, speech);
+    assert.deepEqual(kinds(text), [], speech);
+  }
+});
+
 test("only complete prose atoms expose terminal punctuation", () => {
   const cases = [
     ['He said "one. Two." End.', 'He said "one. Two."\nEnd.'],
