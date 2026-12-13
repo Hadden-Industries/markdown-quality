@@ -1599,6 +1599,72 @@ test("speech after an image can nest directly inside single quotes", () => {
   }
 });
 
+test("a bounded word can span sibling emphasis and the next text node", () => {
+  for (const word of [
+    "*T*-shirt",
+    "**Re**-enter",
+    "*T*-[shirt](./)",
+    "[T](x)-*shirt*",
+    "*R***e**-enter",
+  ]) {
+    const output = "![Speaker](x)'" + word + " or jacket? Try both.'\nNext.\n";
+    assert.equal(formatSentences(output, parse(output)), output, word);
+    assert.deepEqual(kinds(output), [], word);
+    const input = output.replace("\nNext", " Next");
+    assert.equal(formatSentences(input, parse(input)), output, word);
+    assert.deepEqual(kinds(input), [[1, "fused"]], word);
+  }
+});
+
+test("word-internal apostrophes survive decoded text and emphasis", () => {
+  for (const word of [
+    "D'Artagnan",
+    "*D'Artagnan*",
+    "D&#39;Artagnan",
+    "D&apos;Artagnan",
+    "**D&#39;Artagnan**",
+    "D’Artagnan",
+    "[D'Artagnan](target)",
+  ]) {
+    const input = "![Speaker](x)'" + word + " is here.' Next.\n";
+    const output = input.replace(" Next", "\nNext");
+    assert.equal(formatSentences(input, parse(input)), output, word);
+    assert.equal(formatSentences(output, parse(output)), output, word);
+    assert.deepEqual(kinds(input), [[1, "fused"]], word);
+  }
+  for (const word of ["*D*", "[D](./)", "**D**", "D"]) {
+    const quoted = "![Legend](x)'" + word + "' means diameter. Next step.\n";
+    const output = quoted.replace(" Next", "\nNext");
+    assert.equal(formatSentences(quoted, parse(quoted)), output, quoted);
+    assert.deepEqual(kinds(quoted), [[1, "fused"]], quoted);
+  }
+  const input = "![Legend](x)'D\\' means diameter. Next step.\n";
+  assert.equal(
+    formatSentences(input, parse(input)),
+    input.replace(" Next", "\nNext"),
+  );
+  assert.deepEqual(kinds(input), [[1, "fused"]]);
+});
+
+test("a citation cannot reopen the preceding quote around an opaque object", () => {
+  for (const citation of [
+    "[1](https://example.com)",
+    "[s](./)",
+    "[1]",
+    "[**1**](./)",
+    "[^1]",
+  ]) {
+    const input =
+      "She wrote 'See ![map](x)'" +
+      citation +
+      ". Next. Last.\n\n[1]: https://example.com\n\n[^1]: Note.\n";
+    const output = input.replace(". Next. Last.", ".\nNext.\nLast.");
+    assert.equal(formatSentences(input, parse(input)), output, citation);
+    assert.equal(formatSentences(output, parse(output)), output, citation);
+    assert.deepEqual(kinds(input), [[1, "fused"]], citation);
+  }
+});
+
 test("only complete prose atoms expose terminal punctuation", () => {
   const cases = [
     ['He said "one. Two." End.', 'He said "one. Two."\nEnd.'],

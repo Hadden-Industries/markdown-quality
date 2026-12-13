@@ -574,7 +574,10 @@ function* tokens(text, paragraph, quoteDepth, diagnostic, inlineHtml) {
         raw,
         lineBreak,
         textEnd: end,
-        following: raw === "'" ? following : undefined,
+        adjacent:
+          raw === "'"
+            ? { nodes: paragraph.children, index: index + 1, diagnostic }
+            : undefined,
         nextInline,
         kind: lineBreak || whitespace.test(raw) ? "gap" : "text",
       };
@@ -595,46 +598,71 @@ function followsAbbreviation(text, start, paragraphStart) {
   );
 }
 
-// Read only the word ending touching this object. A later possessive
-// or a quotation in another clause cannot pair with this apostrophe.
-// Four visible characters cover a two-letter suffix, hyphen and letter.
-function adjacentWord(text, token) {
-  let tail = "";
-  let cursor = token.end;
-  let remaining = 4;
-  while (remaining && cursor < token.textEnd) {
-    const unit = visibleUnit(text, cursor, token.textEnd);
-    // Only the literal delimiter can pair in the source token stream.
-    if (unit.value === "'" && text[cursor] !== "'") return tail;
-    tail += unit.value;
-    cursor = unit.end;
-    remaining--;
+// Iterate over visible text only. Stop at an image, a break, an
+// empty link or any other boundary instead of reading its metadata.
+function* adjacentText(token) {
+  yield { start: token.end, end: token.textEnd };
+  const stack = [{ ...token.adjacent }];
+  while (stack.length) {
+    const current = stack.at(-1);
+    const child = current.nodes[current.index++];
+    if (!child) {
+      stack.pop();
+    } else if (child.type === "text" && stack.length === 1) {
+      // Only top-level text participates in the delimiter scan.
+      const span = token.adjacent.diagnostic
+        ? diagnosticPosition(child)
+        : child.position;
+      if (!span) return;
+      yield { start: span.start.offset, end: span.end.offset };
+    } else if (child.type === "text" || child.type === "inlineCode") {
+      yield { value: child.value };
+    } else if (
+      (terminalAtomTypes.has(child.type) || child.type === "linkReference") &&
+      child.children?.length
+    ) {
+      stack.push({ nodes: child.children, index: 0 });
+    } else return;
   }
-  if (remaining && token.following) {
-    // Follow the leading branch of adjacent visible markup only. An
-    // image, a break or an empty link cannot supply text from metadata.
-    let first = token.following;
-    while (
-      first?.children &&
-      (terminalAtomTypes.has(first.type) || first.type === "linkReference")
-    )
-      first = first.children[0];
-    if (first?.type === "text" || first?.type === "inlineCode") {
-      for (const point of first.value) {
-        if (point === "'") break;
-        tail += point;
-        if (--remaining === 0) break;
-      }
-    }
-  }
-  return tail;
 }
 
-function opaqueSuffix(tail) {
-  const suffix = /^(?:[sdmt]|ll|ve|re)(?![\p{L}\p{M}\p{N}'’])/iu.exec(
-    tail,
-  )?.[0];
-  if (!suffix) return false;
+// Four visible characters cover a two-letter suffix, hyphen and letter.
+// Retain the position of a source delimiter separately. A rendered
+// apostrophe may be part of a name even when it cannot close a quote.
+function adjacentWord(text, token) {
+  let tail = "";
+  let delimiter = -1;
+  let remaining = 4;
+  function append(value) {
+    for (const point of value) {
+      if (whitespace.test(point)) return false;
+      tail += point;
+      if (--remaining === 0) return false;
+    }
+    return true;
+  }
+  for (const { start, end, value } of adjacentText(token)) {
+    if (value !== undefined) {
+      if (!append(value)) break;
+      continue;
+    }
+    for (let cursor = start; cursor < end;) {
+      const unit = visibleUnit(text, cursor, end);
+      if (unit.value === "'" && text[cursor] !== "&" && delimiter < 0)
+        delimiter = tail.length;
+      if (!append(unit.value)) return { tail, delimiter };
+      cursor = unit.end;
+    }
+  }
+  return { tail, delimiter };
+}
+
+function opaqueSuffix({ tail, delimiter }) {
+  const suffix =
+    /^(?:[sdmt]|ll|ve|re)(?![\p{L}\p{M}\p{N}]|['’][\p{L}\p{N}])/iu.exec(
+      tail,
+    )?.[0];
+  if (!suffix || suffix.length === delimiter) return false;
   const rest = tail.slice(suffix.length);
   if (suffix.toLowerCase() === "re" && rest.startsWith(":")) return false;
   // T-shirt and Re-enter open speech. The possessive in bird's-eye
@@ -649,9 +677,19 @@ function closingDelimiter(text, token, frames, afterSpace, previous) {
   // not a preceding letter in the first word of adjacent quoted speech.
   if (raw === "'" && !afterSpace) {
     if (previous?.opaque) {
+      // An attached citation follows the quoted object. Its label does
+      // not supply an opening word for a new quotation inside that one.
+      if (
+        frames.at(-1) === "'" &&
+        token.end === token.textEnd &&
+        ["link", "linkReference", "footnoteReference"].includes(
+          token.adjacent.nodes[token.adjacent.index]?.type,
+        )
+      )
+        return "close";
       const word = adjacentWord(text, token);
       if (opaqueSuffix(word)) return null;
-      if (letterOrDigit.test(word)) return "open";
+      if (letterOrDigit.test(word.tail)) return "open";
     } else if (
       (letterOrDigit.test(text[token.start - 1] ?? "") ||
         previous?.kind === "atom") &&
