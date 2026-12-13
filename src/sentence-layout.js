@@ -257,6 +257,27 @@ function lastAtomMark(text, node) {
   return Boolean(mark && terminalMarks.test(mark));
 }
 
+function inlineBoundary(text, node, { start, end }) {
+  const offset = start.offset;
+  return {
+    start: offset,
+    end: end.offset,
+    kind: node.type === "break" ? "hardBreak" : "atom",
+    code: node.type === "inlineCode",
+    html: node.type === "html",
+    footnote: node.type === "footnoteReference",
+    starter: openingAtomTypes.has(node.type),
+    emptyLink: node.type === "link" && node.children.length === 0,
+    shortcut: node.referenceType === "shortcut" ? node.type : undefined,
+    hold:
+      (node.type === "delete" &&
+        text[offset] === "~" &&
+        text[offset + 1] !== "~") ||
+      (node.type === "inlineCode" && text.startsWith("\x60\x60\x60", offset)) ||
+      (node.type === "footnoteReference" && text[end.offset] === ":"),
+  };
+}
+
 function* tokens(text, paragraph, quoteDepth, diagnostic) {
   for (const [index, node] of paragraph.children.entries()) {
     // A recovered range can attribute a diagnostic. Only a genuine
@@ -270,25 +291,17 @@ function* tokens(text, paragraph, quoteDepth, diagnostic) {
       end = range.end.offset;
     if (node.type !== "text") {
       yield {
-        start,
-        end,
-        kind: node.type === "break" ? "hardBreak" : "atom",
-        code: node.type === "inlineCode",
-        footnote: node.type === "footnoteReference",
-        starter: openingAtomTypes.has(node.type),
-        emptyLink: node.type === "link" && node.children.length === 0,
-        shortcut: node.referenceType === "shortcut" ? node.type : undefined,
+        ...inlineBoundary(text, node, range),
         mark: lastAtomMark(text, node),
-        hold:
-          node.type === "delete" &&
-          text[start] === "~" &&
-          text[start + 1] !== "~",
       };
       continue;
     }
     const following = paragraph.children[index + 1];
-    const beforeAtom =
-      following?.position && openingAtomTypes.has(following.type);
+    const nextInline =
+      following?.position &&
+      (openingAtomTypes.has(following.type) || following.type === "html")
+        ? inlineBoundary(text, following, following.position)
+        : undefined;
     for (let cursor = start; cursor < end;) {
       const offset = cursor;
       // Empty delimiters can extend a terminal run. Keep their source
@@ -329,7 +342,7 @@ function* tokens(text, paragraph, quoteDepth, diagnostic) {
         raw,
         lineBreak,
         textEnd: end,
-        beforeAtom,
+        nextInline,
         kind: lineBreak || whitespace.test(raw) ? "gap" : "text",
       };
     }
@@ -392,8 +405,27 @@ function followingWord(text, token, diagnostic, quotes) {
     numeric ||= letterOrDigit.test(scalar);
     cursor += scalar.length;
   }
-  // Null denotes the following parsed atom, independent of its contents.
-  return token.beforeAtom ? null : numeric ? "0" : "";
+  return token.nextInline ? null : numeric ? "0" : "";
+}
+
+function sentenceLower(value) {
+  return lowering.test(value) && !georgianInitial.test(value);
+}
+
+function inlineStarter(text, next) {
+  if (next.footnote || next.shortcut === "linkReference") {
+    const start = next.start + (next.footnote ? 2 : 1);
+    if (/[.!?]/u.test(text.slice(start, next.end - 1)))
+      return { valid: true, lower: false, hold: next.hold, sentence: true };
+    const initial = text.slice(start, start + 2);
+    return {
+      valid: true,
+      lower: sentenceLower(initial),
+      hold: next.hold,
+      initial,
+    };
+  }
+  return { valid: next.starter, lower: false, hold: next.hold };
 }
 
 function starter(
@@ -405,20 +437,7 @@ function starter(
   diagnostic,
   quotes,
 ) {
-  if (next.footnote || next.shortcut === "linkReference") {
-    const start = next.start + (next.footnote ? 2 : 1);
-    if (/[.!?]/u.test(text.slice(start, next.end - 1)))
-      return { valid: true, lower: false, hold: false, sentence: true };
-    const initial = text.slice(start, start + 2);
-    return {
-      valid: true,
-      lower: lowering.test(initial) && !georgianInitial.test(initial),
-      hold: false,
-      initial,
-    };
-  }
-  if (next.kind === "atom")
-    return { valid: next.starter, lower: false, hold: next.hold };
+  if (next.kind === "atom") return inlineStarter(text, next);
   if (delimiter === "close") return { valid: false, lower: false, hold: false };
   const raw = next.raw;
   // A fresh line before an apparent Markdown block marker is not a safe edit.
@@ -441,7 +460,13 @@ function starter(
     firstItem &&
     (/^\)[ \t](?=\S|[ \t])/u.test(suffix) ||
       /^\.[ \t]+[\p{Lowercase}]/u.test(suffix));
-  const hold = heading || ordered || raw === "~" || raw === "|" || raw === ">";
+  const hold =
+    heading ||
+    ordered ||
+    raw === "~" ||
+    raw === "|" ||
+    raw === ">" ||
+    text.startsWith("\x60\x60\x60", next.start);
   if (
     terminalMarks.test(raw) ||
     (!attached &&
@@ -459,7 +484,9 @@ function starter(
     )
       cursor++;
     initial = text.slice(cursor, cursor + 2);
-    if (!initial || /^[\r\n]/u.test(initial))
+    // A soft break immediately after an opener will be joined. Let the
+    // same text-node lookahead as other prefixes decide what follows.
+    if (!initial || (attached && /^[\r\n]/u.test(initial)))
       return { valid: false, lower: false, hold };
     if (
       attached &&
@@ -486,14 +513,27 @@ function starter(
     !(delimiter === "open" && /^[*_`]/u.test(initial))
   ) {
     initial = followingWord(text, next, diagnostic, quotes);
-    if (initial === null)
-      return { valid: true, lower: false, hold, sentence: true };
+    if (initial === null) {
+      // The symbol would open the new line. Consult the following
+      // inline for case and provenance, never for a replacement range.
+      const inline = next.nextInline;
+      if (inline.html)
+        // A comment opener has its own emphatic mark. Do not treat
+        // element names or attributes as visible sentence starters.
+        return {
+          valid: true,
+          lower: !text.startsWith("<!--", inline.start),
+          hold,
+        };
+      const after = inlineStarter(text, inline);
+      return { ...after, hold, sentence: !after.lower, inline };
+    }
     prefix = delimiter !== "open" && !attached && raw !== "*";
   }
   return {
     prefix,
     valid: Boolean(initial),
-    lower: lowering.test(initial) && !georgianInitial.test(initial),
+    lower: sentenceLower(initial),
     hold,
     initial,
   };
@@ -502,15 +542,22 @@ function starter(
 // Edit eligibility is stricter than the audit. An attached word may make
 // the whole document uneditable, even inside a quoted sentence.
 function startsSentence(text, previous, token, next, gap, diagnostic, quotes) {
-  if (!next.valid) return false;
+  if (!next.valid || (previous.atomEnd && next.inline)) return false;
   if (previous.mark === "strong") return true;
-  if (token.emptyLink) {
-    const destination = text.slice(token.start + 3, token.end - 1);
+  const boundary = next.inline ?? token;
+  if (boundary.emptyLink) {
+    const destination = text
+      .slice(boundary.start + 3, boundary.end - 1)
+      .replace(/^</u, "");
     if (previous.abbreviation || !destination) return false;
     if (!gap) return /^[\p{Uppercase}\p{N}]/u.test(destination);
-    if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//u.test(destination)) return true;
+    if (/^(?:https?|file):\/\//iu.test(destination)) return true;
     const first = /[\p{L}\p{N}.!?]/u.exec(destination);
-    return Boolean(first && !lowering.test(first[0]));
+    if (first?.[0] === ".") {
+      const afterDots = /^[./]+(\p{L})/u.exec(destination);
+      return Boolean(afterDots && sentenceLower(afterDots[1]));
+    }
+    return Boolean(first && !sentenceLower(first[0]));
   }
   if (gap)
     return (
@@ -522,7 +569,7 @@ function startsSentence(text, previous, token, next, gap, diagnostic, quotes) {
   if (
     previous.closedMark === "weak" &&
     /^\p{N}/u.test(token.raw ?? "") &&
-    lowering.test(followingWord(text, token, diagnostic, quotes) ?? "")
+    sentenceLower(followingWord(text, token, diagnostic, quotes) ?? "")
   )
     return false;
   if (previous.closedMark || previous.kind === "group")
@@ -596,9 +643,9 @@ function scanParagraph(text, paragraph, quotes, visit, diagnostic = false) {
     if (token.shortcut === "imageReference") {
       const label = text.slice(token.start + 2, token.end - 1);
       const punctuated = /[.!?]/u.test(label);
-      const eligible =
-        /^[\p{L}\p{N}(.!?]/u.test(label) &&
-        (!punctuated || frames.length === 0);
+      const eligible = punctuated
+        ? frames.length === 0
+        : /^[\p{L}\p{N}(]/u.test(label);
       if (eligible && !diagnostic) return false;
       if (eligible && punctuated) visit("fused", gap, token);
       previous = gap = undefined;
@@ -675,8 +722,8 @@ function scanParagraph(text, paragraph, quotes, visit, diagnostic = false) {
         );
         const nestedLabel =
           frames.length &&
-          token.raw === "[" &&
-          (text[token.end] === "[" || next.sentence);
+          ((token.raw === "[" && (text[token.end] === "[" || next.sentence)) ||
+            (token.shortcut === "linkReference" && next.sentence));
         if (
           !nestedLabel &&
           startsSentence(text, previous, token, next, gap, diagnostic, quotes)
@@ -732,8 +779,12 @@ function scanParagraph(text, paragraph, quotes, visit, diagnostic = false) {
     // break but does not request a new one. Unmatched closers are prose.
     const bracketEnd = ends && paired && token.raw === "]";
     const atomEnd =
-      (token.kind === "atom" && token.mark) || (ends && previous.atomEnd);
-    const closedMark = ends && !bracketEnd && !atomEnd ? previous.mark : null;
+      (token.kind === "atom" && token.mark) ||
+      (ends && !bracketEnd && previous.atomEnd);
+    const closedMark =
+      ends && !bracketEnd && !atomEnd
+        ? (previous.closedMark ?? previous.mark)
+        : null;
     const promoted =
       atomEnd || (token.kind === "group" && token.mark) || Boolean(closedMark);
     previous = {

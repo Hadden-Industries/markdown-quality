@@ -185,6 +185,30 @@ The effective `policy.markdownRules` retains `info`, and informational findings 
 Markdown lint findings use diagnostic source `markdown`.
 Formatting whitespace policy, canonical layout and preservation guards are not lint rules and cannot be disabled.
 
+## Sentence layout
+
+The first-party formatter aims to put each prose sentence on its own line.
+It reads Markdown paragraphs, including prose inside lists and quotations.
+It can replace an existing gap with a line break or join a soft continuation with a space.
+It keeps paragraph boundaries and explicit hard breaks.
+For example, `First sentence. Second sentence.` becomes two lines.
+The decimal in `Version 3.14 is ready.` stays together.
+
+The formatter considers the punctuation and the first word of the next sentence.
+A period before a lowercase continuation usually stays on the same line.
+Question marks, exclamation marks and ideographic stops can separate sentences without a capital letter.
+Abbreviations, initials, quotes and Markdown references affect that decision.
+For example, `Dr. Vale arrived. She sat down.` breaks before `She`.
+An attached shortcut citation such as `See this.[ref]` with a matching definition can stay beside the preceding period.
+An inline link with visible text can start a new sentence.
+
+The formatter checks that a proposed break keeps the meaning and structure of the document.
+If a sentence has no editable gap, the formatter can leave sentence placement unchanged throughout the document and still report a `sentence` finding.
+This also applies when a new line would start a Markdown block, such as a footnote definition.
+For example, `Alpha!Beta.` needs an author to decide whether to add a space.
+Use a format preview to see the proposed edits and any remaining findings before writing.
+The `normalize` operation does not apply sentence layout edits.
+
 ## Selection, boundaries and omissions
 
 Full selection discovers files that match `include`, including hidden authored directories and GitHub metadata.
