@@ -1,5 +1,76 @@
 # First-party Markdown Quality runtime
 
+## Replan for sentence verification and handoff
+
+**DEC-14, implementation reassessment of 13 December 2026.**
+Keep DEC-13, the seven completed slices, the R3 route and the signed review schedule.
+This is a scoped change to how the remaining sentence findings are evaluated.
+The implementation goal remains an offline package with no production npm dependencies.
+
+### Why the review kept growing
+
+The first 15 native reviews from `3705858` through `1ce0245` returned 62 findings.
+The last ten rounds all examined interactions among quotations, apostrophes, Markdown and citations.
+From the first policy commit to that last reviewed revision, seven files gained 1,501 lines and lost 130.
+The sentence tests alone gained 953 lines.
+The tests and implementation changed together, so a passing focused suite on a single revision cannot settle whether the next proposed punctuation rule is useful.
+
+Two probes reproduced failures to converge after a soft line joined.
+One showed repeated scans across relative paths, with about four times the work when the number of paths doubled.
+Five exposed disagreements between the authored and protected views of a document.
+Six showed that a decision about one word could prevent useful edits elsewhere.
+The other 48 concerned new sentence boundary examples.
+Some exposed an actual violation of the guide.
+None of these verdicts demonstrated a changed frozen corpus result, damage to a protected literal or a changed Markdown structure.
+These are observations about the reviewed examples, not proof about arbitrary input.
+
+The recurring error in the process was treating a new difference from the preceding commit as a new compatibility obligation.
+Local exceptions for one apostrophe then changed how the next apostrophe was interpreted.
+A marker used to protect literal text could also be mistaken for the original word.
+Keep the fixes that separate authored text, editable gaps and parsed inline roles.
+A wholesale rollback would lose verified fixes for convergence and repeated scanning.
+Reproducing every undocumented legacy choice has no finite acceptance test.
+
+### Remaining work and stopping rule
+
+SLICE-007 continues to cover REQ-01 through REQ-08.
+For REQ-04 and REQ-05, apply the following order to the current signed candidate.
+
+1. Preserve the authoritative evidence.
+   Hold the two published 4.0.1 comparisons, release examples, source mapping, positions, outputs and refusal expectations fixed.
+   Confirm the production dependency closure and installed package independently of sentence policy.
+2. Check safety and stability.
+   A change to meaning, an altered literal, an unsafe or partial write, an unstable second pass, a broken resource limit or a demonstrated growth regression requires repair.
+   Use actual public calls as well as direct sentence observations.
+   Compare the protected and authored views and identify the first decision at which they disagree.
+3. Check the documented v5 rules.
+   A reproducible contradiction of an existing rule warrants a focused repair with an adjacent counterexample.
+   In particular, keep a linked contraction attached, distinguish an initial followed by letters from one followed by an annotation, and keep enclosing punctuation with the correct quotation.
+   Check the interaction through plain text and inline formatting.
+4. Record the disposition of every review finding.
+   A different soft wrap on an unlisted punctuation combination alone does not establish a defect.
+   Identify the controlling rule, actual outcome and effect on the preceding checks.
+   Retain a nonblocking example with its reason in the evidence record.
+   Do not add a new public rule or a new golden output solely to match a parent revision.
+5. Freeze the repair and its tests before the expensive checks.
+   Verify the exact signed archive, affected selection, installed sentence suite, compatibility pins and all paired workloads.
+   For every signed repair, run the prescribed native review and verify the exact diff read and substantive verdict.
+   Reuse evidence only where the relevant inputs and scope are unchanged.
+   If a material defect remains, repair its cause and review the new checkpoint.
+   If the same issue recurs without new evidence or a different causal explanation, stop repeating that approach and record the unresolved obligation.
+6. End ordinary implementation when the signed candidate passes the applicable checks and each finding is fixed or rejected with evidence.
+   A policy dispute that changes the accepted contract belongs to the maintainer.
+   Separate outstanding specialist, workflow and release obligations from the local product result.
+   Keep the signed history and original review transcripts.
+
+Retain the original logs and their digests before releasing their temporary directories.
+After each run, check remaining consumers, process completion and recovery holds.
+Use HISEW to retire spent task-owned scratch.
+Keep the installed reference, frozen corpora and verified toolchain only while they are needed.
+Preserve unresolved operations by their original identifiers.
+Leave the Recycle Bin alone.
+No hosted workflow, outside review, publication or push is authorized.
+
 ## Controlling amendment for sentence compatibility
 
 **DEC-13, maintainer decision of 13 December 2026.**

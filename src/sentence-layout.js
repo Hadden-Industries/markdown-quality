@@ -710,7 +710,15 @@ function* adjacentText(token, afterLabel) {
         const span = token.adjacent.diagnostic
           ? diagnosticPosition(next)
           : next.position;
-        if (span) yield { citationEnd: span.start.offset };
+        if (span)
+          yield {
+            citationEnd: {
+              start: span.start.offset,
+              end: span.start.offset + 1,
+              textEnd: span.end.offset,
+              adjacent: { ...current, index: current.index + 1 },
+            },
+          };
       }
       return;
     } else if (child.type === "text" && stack.length === 1) {
@@ -739,7 +747,7 @@ function* adjacentText(token, afterLabel) {
 // Four visible characters cover a two-letter suffix, hyphen and letter.
 // Retain the position of a source delimiter separately. A rendered
 // apostrophe may be part of a name even when it cannot close a quote.
-function adjacentWord(text, token, afterLabel = false) {
+function adjacentWord(text, token, afterLabel = false, checkSuffix = true) {
   const word = { tail: "", delimiter: -1, startsInCode: false };
   let remaining = adjacentWordLimit;
   function append(value) {
@@ -755,7 +763,14 @@ function adjacentWord(text, token, afterLabel = false) {
     afterLabel,
   )) {
     if (citationEnd !== undefined) {
-      if (word.delimiter < 0 && text[citationEnd] === "'")
+      // A second ending can follow a citation between contractions.
+      // Inspect that suffix once, without following a chain recursively.
+      if (
+        word.delimiter < 0 &&
+        text[citationEnd.start] === "'" &&
+        (!checkSuffix ||
+          !opaqueSuffix(adjacentWord(text, citationEnd, false, false), false))
+      )
         word.delimiter = word.tail.length;
       break;
     }
@@ -789,6 +804,44 @@ function opaqueSuffix({ tail, delimiter, startsInCode }, inQuote) {
   return suffix === "s" || !/^[-\u2010\u2011]\p{L}/u.test(rest);
 }
 
+function beginsWithLink(node) {
+  while (
+    node?.type === "emphasis" ||
+    node?.type === "strong" ||
+    node?.type === "delete"
+  )
+    node = node.children[0];
+  return node?.type === "link" || node?.type === "linkReference";
+}
+
+// When an inline already ends in a stop, its quote normally closes
+// the enclosing speech. Two closing quotes can mark directly nested
+// speech. Stop at the next delimiter, ignoring word-internal apostrophes.
+function pairedClose(text, token) {
+  const { nodes, index, diagnostic } = token.adjacent;
+  for (let i = index - 1; i < nodes.length; i++) {
+    const node = nodes[i];
+    if (node.type === "break") return false;
+    if (node.type !== "text") continue;
+    const span = diagnostic ? diagnosticPosition(node) : node.position;
+    if (!span) return false;
+    const start = i === index - 1 ? token.end : span.start.offset;
+    const end = span.end.offset;
+    for (let cursor = start; cursor < end; cursor++) {
+      if (text[cursor] !== "'") continue;
+      if (cursor + 1 < end && text[cursor + 1] === "'") return true;
+      if (
+        cursor === start ||
+        !letterOrDigit.test(text[cursor - 1]) ||
+        cursor + 1 === end ||
+        !letterOrDigit.test(text[cursor + 1])
+      )
+        return false;
+    }
+  }
+  return false;
+}
+
 function closingDelimiter(text, token, frames, afterSpace, previous) {
   const raw = token.raw;
   const straight = raw === '"' || raw === "'";
@@ -796,20 +849,27 @@ function closingDelimiter(text, token, frames, afterSpace, previous) {
   // not a preceding letter in the first word of adjacent quoted speech.
   if (raw === "'" && !afterSpace) {
     const inQuote = frames.at(-1) === "'";
-    if (inQuote && token.end === token.textEnd) {
-      const next = token.adjacent.nodes[token.adjacent.index];
-      if (
-        citation(next) ||
-        (previous?.mark &&
-          (next?.type === "link" || next?.type === "linkReference")) ||
+    const next =
+      token.end === token.textEnd
+        ? token.adjacent.nodes[token.adjacent.index]
+        : undefined;
+    if (
+      inQuote &&
+      next &&
+      (citation(next) ||
         (citation(next, true) &&
-          !letterOrDigit.test(adjacentWord(text, token, true).tail))
-      )
-        return "close";
-    }
+          !letter.test(adjacentWord(text, token, true).tail)))
+    )
+      return "close";
     if (previous?.kind === "atom" && !previous.wordEnd) {
       const word = adjacentWord(text, token);
       if (opaqueSuffix(word, inQuote)) return null;
+      if (
+        inQuote &&
+        previous.mark &&
+        (beginsWithLink(next) || !pairedClose(text, token))
+      )
+        return "close";
       if (letterOrDigit.test(word.tail)) return "open";
     } else {
       // The token immediately before an escaped apostrophe is its
