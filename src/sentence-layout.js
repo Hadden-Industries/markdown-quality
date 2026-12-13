@@ -767,7 +767,8 @@ function* adjacentText(token, afterLabel) {
       };
     } else if (
       (terminalAtomTypes.has(child.type) || child.type === "linkReference") &&
-      child.children?.length
+      child.children?.length &&
+      !opaqueInline(child)
     ) {
       stack.push({ nodes: child.children, index: 0 });
     } else return;
@@ -778,14 +779,11 @@ function* adjacentText(token, afterLabel) {
 // Retain the position of a source delimiter separately. A rendered
 // apostrophe may be part of a name even when it cannot close a quote.
 function adjacentWord(text, token, afterLabel = false, checkSuffix = true) {
-  const word = { tail: "", delimiter: -1, startsInCode: false, gap: false };
+  const word = { tail: "", delimiter: -1, startsInCode: false };
   let remaining = adjacentWordLimit;
   function append(value) {
     for (const point of value) {
-      if (whitespace.test(point)) {
-        word.gap = !word.tail;
-        return false;
-      }
+      if (whitespace.test(point)) return false;
       word.tail += point;
       if (--remaining === 0) return false;
     }
@@ -816,7 +814,10 @@ function adjacentWord(text, token, afterLabel = false, checkSuffix = true) {
       const unit = visibleUnit(text, cursor, end);
       if (unit.value === "'" && text[cursor] !== "&" && word.delimiter < 0)
         word.delimiter = word.tail.length;
-      if (!append(unit.value)) return word;
+      if (!append(unit.value)) {
+        if (afterLabel && !word.tail) word.gap = { start: unit.end, end };
+        return word;
+      }
       cursor = unit.end;
     }
   }
@@ -865,9 +866,28 @@ function wordBefore(text, token, previous) {
   return finalWordCharacter(text.slice(Math.max(0, end - 2), end));
 }
 
+// A space after a label is also normal for a title annotation. Require
+// the closing quote on the first stop in the immediately adjacent prose.
+// Each such span belongs to a single label. Never search another clause,
+// an inline object or a later sentence for a matching delimiter.
+function closesSpeech(text, gap) {
+  if (!gap) return false;
+  let terminal = false;
+  for (let cursor = gap.start; cursor < gap.end;) {
+    if (text[cursor] === "'") return terminal;
+    const unit = visibleUnit(text, cursor, gap.end);
+    if (terminalMarks.test(unit.value)) terminal = true;
+    else if (terminal || !/^[\p{L}\p{M}\p{N}\s]$/u.test(unit.value))
+      return false;
+    cursor = unit.end;
+  }
+  return false;
+}
+
 // Use the same word classification in the delimiter stack and when
 // locating paired closers. A Markdown node edge need not be a word edge.
 function apostropheRole(text, token, previous, inQuote) {
+  let linkedWord;
   const next =
     token.end === token.textEnd
       ? token.adjacent.nodes[token.adjacent.index]
@@ -892,25 +912,26 @@ function apostropheRole(text, token, previous, inQuote) {
           (!ending || !continuation.startsInCode) &&
           left
         ) {
-          // In active speech a complete ending can join the preceding
-          // word before a prose gap. A hard break, an opaque boundary
-          // or the end of the label alone cannot provide that gap.
-          const separated = continuation.gap && !continuation.startsInCode;
           const negative = /^[nN]$/u.test(left) && /^[tT]$/u.test(label.tail);
           if (
             ending
               ? /^[dt]$/iu.test(label.tail) && /^['’]ve/iu.test(after)
-              : (token.raw === "’" || negative || separated) &&
-                opaqueSuffix(label, true, after)
+              : opaqueSuffix(label, true, after) &&
+                (token.raw === "’" ||
+                  negative ||
+                  closesSpeech(text, continuation.gap))
           )
             return "internal";
         }
         return "close";
       }
+      // Reuse the visible continuation. Reading from the apostrophe
+      // again would stop at the very HTML that joined the word.
+      if (!label.decorated) linkedWord = { ...label, tail: label.tail + after };
     }
   }
   if (previous?.kind === "atom" && !previous.wordEnd) {
-    const word = adjacentWord(text, token);
+    const word = linkedWord ?? adjacentWord(text, token);
     if (opaqueSuffix(word, inQuote)) return "internal";
     if (letterOrDigit.test(word.tail)) return "open";
   } else {
@@ -920,7 +941,7 @@ function apostropheRole(text, token, previous, inQuote) {
       // source token ends in markup. Inside speech, ordinary decimal
       // digits can follow an elision, while superscripts annotate it.
       if (!inQuote) return "internal";
-      const right = adjacentWord(text, token).tail;
+      const right = (linkedWord ?? adjacentWord(text, token)).tail;
       if (
         letter.test(right) ||
         (/^\p{Nd}/u.test(right) && (token.raw === "'" || /\p{Nd}/u.test(left)))
