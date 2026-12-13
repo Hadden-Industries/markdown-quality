@@ -804,84 +804,80 @@ function opaqueSuffix({ tail, delimiter, startsInCode }, inQuote) {
   return suffix === "s" || !/^[-\u2010\u2011]\p{L}/u.test(rest);
 }
 
-function beginsWithLink(node) {
-  while (
-    node?.type === "emphasis" ||
-    node?.type === "strong" ||
-    node?.type === "delete"
+// Use the same word classification in the delimiter stack and when
+// locating paired closers. A Markdown node edge need not be a word edge.
+function apostropheRole(text, token, previous, inQuote) {
+  const next =
+    token.end === token.textEnd
+      ? token.adjacent.nodes[token.adjacent.index]
+      : undefined;
+  if (
+    inQuote &&
+    next &&
+    (citation(next) ||
+      (citation(next, true) &&
+        !letter.test(adjacentWord(text, token, true).tail)))
   )
-    node = node.children[0];
-  return node?.type === "link" || node?.type === "linkReference";
-}
-
-// When an inline already ends in a stop, its quote normally closes
-// the enclosing speech. Two closing quotes can mark directly nested
-// speech. Stop at the next delimiter, ignoring word-internal apostrophes.
-function pairedClose(text, token) {
-  const { nodes, index, diagnostic } = token.adjacent;
-  for (let i = index - 1; i < nodes.length; i++) {
-    const node = nodes[i];
-    if (node.type === "break") return false;
-    if (node.type !== "text") continue;
-    const span = diagnostic ? diagnosticPosition(node) : node.position;
-    if (!span) return false;
-    const start = i === index - 1 ? token.end : span.start.offset;
-    const end = span.end.offset;
-    for (let cursor = start; cursor < end; cursor++) {
-      if (text[cursor] !== "'") continue;
-      if (cursor + 1 < end && text[cursor + 1] === "'") return true;
-      if (
-        cursor === start ||
-        !letterOrDigit.test(text[cursor - 1]) ||
-        cursor + 1 === end ||
-        !letterOrDigit.test(text[cursor + 1])
-      )
-        return false;
-    }
+    return "close";
+  if (previous?.kind === "atom" && !previous.wordEnd) {
+    const word = adjacentWord(text, token);
+    if (opaqueSuffix(word, inQuote)) return "internal";
+    if (letterOrDigit.test(word.tail)) return "open";
+  } else {
+    const left =
+      text[token.start - 1] === "\\" ? token.start - 2 : token.start - 1;
+    if (
+      (letterOrDigit.test(text[left] ?? "") || previous?.wordEnd) &&
+      letterOrDigit.test(adjacentWord(text, token).tail)
+    )
+      return "internal";
   }
-  return false;
 }
 
-function closingDelimiter(text, token, frames, afterSpace, previous) {
+// Index only on demand, once per paragraph. Inline markup never supplies
+// raw quotation delimiters. A word-internal apostrophe does not break
+// the association between an opening quote and a pair of source closers.
+function pairedOpenings(text, paragraph, quotes, diagnostic, hints) {
+  const openings = new Set();
+  let candidate, previous;
+  for (const token of tokens(text, paragraph, quotes, diagnostic, hints)) {
+    if (token.kind === "hardBreak") {
+      candidate = undefined;
+    } else if (token.raw === "'") {
+      if (token.end < token.textEnd && text[token.end] === "'") {
+        if (candidate !== undefined) openings.add(candidate);
+        candidate = undefined;
+      } else if (apostropheRole(text, token, previous, true) !== "internal") {
+        candidate = token.start;
+      }
+    }
+    previous = token;
+  }
+  return openings;
+}
+
+function closingDelimiter(
+  text,
+  token,
+  frames,
+  afterSpace,
+  previous,
+  pairedClose,
+) {
   const raw = token.raw;
   const straight = raw === '"' || raw === "'";
-  // An opaque object can take a contraction or possessive. It is
-  // not a preceding letter in the first word of adjacent quoted speech.
   if (raw === "'" && !afterSpace) {
     const inQuote = frames.at(-1) === "'";
-    const next =
-      token.end === token.textEnd
-        ? token.adjacent.nodes[token.adjacent.index]
-        : undefined;
+    const role = apostropheRole(text, token, previous, inQuote);
+    if (role === "internal") return null;
     if (
+      role === "open" &&
       inQuote &&
-      next &&
-      (citation(next) ||
-        (citation(next, true) &&
-          !letter.test(adjacentWord(text, token, true).tail)))
+      previous.mark &&
+      !pairedClose(token.start)
     )
       return "close";
-    if (previous?.kind === "atom" && !previous.wordEnd) {
-      const word = adjacentWord(text, token);
-      if (opaqueSuffix(word, inQuote)) return null;
-      if (
-        inQuote &&
-        previous.mark &&
-        (beginsWithLink(next) || !pairedClose(text, token))
-      )
-        return "close";
-      if (letterOrDigit.test(word.tail)) return "open";
-    } else {
-      // The token immediately before an escaped apostrophe is its
-      // backslash. Its preceding letter still belongs to the same word.
-      const left =
-        text[token.start - 1] === "\\" ? token.start - 2 : token.start - 1;
-      if (
-        (letterOrDigit.test(text[left] ?? "") || previous?.wordEnd) &&
-        letterOrDigit.test(adjacentWord(text, token).tail)
-      )
-        return null;
-    }
+    if (role) return role;
   }
   if (frames.at(-1) === raw || closingOnly.has(raw)) return "close";
   if (
@@ -1170,6 +1166,11 @@ function scanParagraph(
     }
     return joined.has(offset);
   }
+  let pairs;
+  function pairedClose(start) {
+    pairs ??= pairedOpenings(text, paragraph, quotes, diagnostic, hints);
+    return pairs.has(start);
+  }
   let previous, gap;
   // A task marker precedes the paragraph's source start, preventing its
   // visible prefix from being parsed as a standalone link definition.
@@ -1215,6 +1216,7 @@ function scanParagraph(
             frames,
             Boolean(gap) || !previous,
             previous,
+            pairedClose,
           )
         : null;
     // Nonbreaking spaces and other Unicode separators are authored

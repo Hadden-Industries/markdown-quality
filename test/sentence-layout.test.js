@@ -2004,6 +2004,37 @@ test("marked names keep linked contraction endings and citations between suffixe
   }
 });
 
+test("nested quotation pairs use the same visible words as apostrophe classification", async () => {
+  for (const speech of [
+    "D'Angelo!",
+    "D'[A](./)ngelo!",
+    "*D*'[A](./)ngelo!",
+    "D'*Angelo*!",
+    "[Stop](./)!",
+    "**[Stop](./)**!",
+    "[**Stop**](./)!",
+  ]) {
+    const input = "He said '*Wait!*'" + speech + "'' Next. Last.\n";
+    const output = input.replace(" Next. Last.", "\nNext.\nLast.");
+    assert.equal(formatSentences(input, parse(input)), output, input);
+    assert.deepEqual(kinds(input), [[1, "fused"]], input);
+    assert.equal(formatSentences(output, parse(output)), output, input);
+    assert.deepEqual(kinds(output), [], input);
+    const report = await processLogicalDocument({
+      root: fileURLToPath(new URL("../", import.meta.url)),
+      path: "docs/sentence-example.md",
+      content: Buffer.from(input),
+      mode: "format",
+    });
+    assert.deepEqual(report.errors, [], input);
+    assert.equal(
+      Buffer.from(report.document.contentBase64, "base64").toString(),
+      output,
+      input,
+    );
+  }
+});
+
 test("only complete prose atoms expose terminal punctuation", () => {
   const cases = [
     ['He said "one. Two." End.', 'He said "one. Two."\nEnd.'],
