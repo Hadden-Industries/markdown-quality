@@ -213,8 +213,13 @@ Punctuation at a Markdown boundary can produce a different result from 4.0.1.
   Alternative text and local links still receive their own checks.
   A possessive or contraction can continue after an opaque object.
   For example, the apostrophe in `It[](./)'ll work. Next step.` belongs to the contraction.
-  Ordinary quoted speech after an image keeps its quotation marks.
-  For example, the opening quote in `'T-shirt or jacket?'` starts speech even when it touches an image.
+  A later apostrophe in a word such as `authors'` cannot change that decision.
+  For a straight apostrophe touching an opaque object, the formatter reads only the adjacent text.
+  It recognizes the complete endings `'s`, `'d`, `'t`, `'m`, `'ll`, `'ve` and `'re` without regard to case.
+  A hyphen followed by a letter continues the word, except for the lowercase possessive in compounds such as `bird's-eye`.
+  Thus `'T-shirt or jacket?'` and `'S-bend ahead?'` start quoted speech.
+  The prefix `'Re:` also starts speech.
+  For ambiguous speech starting with an isolated ending, use curly quotation marks or a space before the opening quote.
 - A shortcut reference uses the visible label.
   A leading code span or emphasized phrase can begin a sentence in its own right.
   Inline code is kept literal.
