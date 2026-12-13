@@ -2283,6 +2283,7 @@ test("numeric separators and possessives do not end confirmed speech", () => {
   for (const body of [
     "He said '*Wait!*'Pay 1’000 francs!''",
     "Read [1](./)'*Wait!*'Check the users’ notes!''",
+    "Read [1](./)'*Wait!*'Check the *users*’ notes!''",
     "Read [1](./)'*Wait!*'Pay 1’000 francs!''",
   ]) {
     const input = "‘" + body + "’ Next. Last.\n";
@@ -2347,6 +2348,80 @@ test("enclosing groups isolate every pending attachment and restore earlier spee
     input.replace(". Use", ".\nUse").replace(". Next.", ".\nNext."),
   );
   assert.deepEqual(kinds(input), [[1, "fused"]]);
+});
+
+test("a whole contraction after a title annotation stays outside the quoted title", () => {
+  for (const label of ["a", "b", "s", "d", "m", "t"]) {
+    for (const suffix of ["’s", "’ll", "'s", "'ll"]) {
+      const first = "The film 'Up'[" + label + "](./)" + suffix + " score won.";
+      const input = first + " Next. Last.\n";
+      const output = first + "\nNext.\nLast.\n";
+      assert.equal(formatSentences(input, parse(input)), output, input);
+      assert.deepEqual(kinds(input), [[1, "fused"]], input);
+      assert.equal(formatSentences(output, parse(output)), output, input);
+    }
+  }
+});
+
+test("definite speech protects the surrounding quotation until a real closing mark", () => {
+  for (const [start, end, quote] of [
+    ["‘", "’", "She can’t."],
+    ['"', '"', 'Say "hi".'],
+  ]) {
+    const first =
+      start + "He said '*Wait!*'Read [1](./)'" + quote + "' Then go.''" + end;
+    const input = first + " Next. Last.\n";
+    const output = first + "\nNext.\nLast.\n";
+    assert.equal(formatSentences(input, parse(input)), output, input);
+    assert.deepEqual(kinds(input), [[1, "fused"]], input);
+    assert.equal(formatSentences(output, parse(output)), output, input);
+  }
+});
+
+test("an empty value cannot confirm rejected attachments from an earlier clause", () => {
+  const attachment = "[1](./)'*Yes.*'[ref](./)";
+  for (const count of [1, 2, 4, 12]) {
+    for (const [left, right] of [
+      ["", " in users' guides"],
+      ["‘", "’"],
+      ["(", ")"],
+    ]) {
+      const first =
+        "Read " +
+        left +
+        Array(count).fill(attachment).join(" or ") +
+        right +
+        ".";
+      const input = first + " Use name=''. Next.\n";
+      const output = first + "\nUse name=''.\nNext.\n";
+      assert.equal(formatSentences(input, parse(input)), output, input);
+      assert.equal(formatSentences(output, parse(output)), output, input);
+      assert.deepEqual(kinds(input), [[1, "fused"]], input);
+    }
+  }
+});
+
+test("a literal ampersand cannot contribute the last letter of a word", () => {
+  for (const ref of ["&eacute;", "&#233;", "&#xe9;"]) {
+    for (const n of [0, 2]) {
+      const first = "Use '" + "\\".repeat(n) + ref + "'s value. More.'";
+      const input = first + " Next.\n";
+      const tree = parse(input);
+      assert.ok(tree.children[0].children[0].value.includes("é"));
+      const output = first + "\nNext.\n";
+      assert.equal(formatSentences(input, tree), output, input);
+      assert.equal(formatSentences(output, parse(output)), output, input);
+    }
+    for (const n of [1, 3]) {
+      const input = "Use '" + "\\".repeat(n) + ref + "'s value. Next. Last.\n";
+      const tree = parse(input);
+      assert.ok(tree.children[0].children[0].value.includes(ref));
+      const output = input.replace(" Next. Last.", "\nNext.\nLast.");
+      assert.equal(formatSentences(input, tree), output, input);
+      assert.deepEqual(kinds(input), [[1, "fused"]], input);
+      assert.equal(formatSentences(output, parse(output)), output, input);
+    }
+  }
 });
 
 test("only complete prose atoms expose terminal punctuation", () => {

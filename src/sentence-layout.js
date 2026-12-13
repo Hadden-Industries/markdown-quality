@@ -819,7 +819,11 @@ function wordBefore(text, token, previous) {
     let i = end - 2;
     while (i >= 0 && /[a-zA-Z0-9#]/u.test(text[i])) i--;
     const ref = readCharacterReference(text, i);
-    if (ref?.end === end) return endsWithWord(ref.value);
+    if (ref?.end === end) {
+      let start = i;
+      while (start > 0 && text[start - 1] === "\\") start--;
+      return (i - start) % 2 === 0 && endsWithWord(ref.value);
+    }
   }
   return /[\p{L}\p{N}]$/u.test(text.slice(Math.max(0, end - 2), end));
 }
@@ -840,14 +844,15 @@ function apostropheRole(text, token, previous, inQuote) {
         apostrophe &&
         opaqueSuffix({ tail: after.slice(1), delimiter: -1 }, true);
       if (!letter.test(after) && (!apostrophe || ending)) {
-        // With two endings, the linked letter must itself be an
-        // ending of a visible word. Otherwise the label is a citation.
-        if (
-          (token.raw === "’" || ending) &&
-          wordBefore(text, token, previous)
-        ) {
+        // Two independently valid endings need not form a compound
+        // contraction. Only the linked forms 'd've and 't've do here.
+        if (wordBefore(text, token, previous)) {
           const label = adjacentWord(text, token);
-          if (opaqueSuffix({ ...label, tail: label.tail[0] ?? "" }, true))
+          if (
+            ending
+              ? !label.startsInCode && /^[dt]['’]ve$/iu.test(label.tail)
+              : token.raw === "’" && opaqueSuffix(label, true)
+          )
             return "internal";
         }
         return "close";
@@ -908,10 +913,18 @@ function pairedOpenings(text, paragraph, quotes, diagnostic, hints) {
         ) {
           paired.add(speech.candidate);
           speech.candidate = undefined;
-        } else speech = speech.parent ?? {};
+        } else {
+          // A rejected attachment closes its definite group. Resolve
+          // earlier pending attachments in this group before applying
+          // the current delimiter, so none can be revived by later text.
+          while (speech.candidate !== undefined && speech.parent)
+            speech = speech.parent;
+          speech = speech.parent ?? {};
+        }
       }
     } else if (token.kind === "text") {
-      const nested = speech.candidate !== undefined;
+      const nested =
+        speech.candidate !== undefined || speech.parent !== undefined;
       const curly =
         nested && token.raw === "’" && !afterSpace
           ? apostropheRole(text, token, previous, true)
@@ -922,6 +935,7 @@ function pairedOpenings(text, paragraph, quotes, diagnostic, hints) {
         nested &&
         token.raw === "’" &&
         !afterSpace &&
+        whitespace.test(text[token.end] ?? "") &&
         wordBefore(text, token, previous);
       const role =
         curly === "internal" || possessive
