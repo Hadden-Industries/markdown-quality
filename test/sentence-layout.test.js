@@ -1392,10 +1392,64 @@ test("single quotes around hyphenated words after images retain their closing st
     "'Re-enter now.'",
     "'Re: the report.'",
     "'T‑shirt or *jacket*?'",
+    "'T-shirt or *jacket?*'",
   ]) {
     const text = "![Speaker](pic.png)" + speech + "\nNext.\n";
     assert.equal(formatSentences(text, parse(text)), text, speech);
     assert.deepEqual(kinds(text), [], speech);
+  }
+});
+
+test("directory prefixes can begin a sentence without introducing stops inside it", () => {
+  for (const prefix of [
+    "./",
+    "\\./",
+    "../",
+    "&#46;/",
+    "..&sol;",
+    "../../",
+    "./../",
+    "../&period;&period;/",
+  ]) {
+    for (const cue of ["", "🔧 ", "[^†] "]) {
+      const input =
+        "Done! " + cue + prefix + "README.md explains why.\n\n[^†]: Note.\n";
+      const output = input.replace("Done! ", "Done!\n");
+      assert.deepEqual(kinds(input), [[1, "fused"]], input);
+      assert.equal(formatSentences(input, parse(input)), output, input);
+      assert.equal(formatSentences(output, parse(output)), output, input);
+    }
+  }
+});
+
+test("bracket punctuation cannot see through a retained closing stop", () => {
+  for (const phrase of ["“Go.”", "'Go.'", "(Go.)", "(“Go.”)", "«Go.»"]) {
+    const input = "Ready. [he said " + phrase + "\nThen he left.]\n";
+    assert.equal(formatSentences(input, parse(input)), input, phrase);
+    assert.deepEqual(kinds(input), [], phrase);
+    const joined = input.replace("Go.", "Go");
+    const result = joined
+      .replace("Ready. ", "Ready.\n")
+      .replace("\nThen", " Then");
+    assert.equal(formatSentences(joined, parse(joined)), result, phrase);
+    assert.equal(formatSentences(result, parse(result)), result, phrase);
+  }
+});
+
+test("a quotation can contain opaque contractions and possessive compounds", () => {
+  for (const phrase of [
+    "It[](https://example.com)'ll work",
+    "A bird[](./)'s-eye view",
+    "A cat![icon](x)'s-eye lens",
+  ]) {
+    const quoted = "She said '" + phrase + ".'\nNext step.\n";
+    assert.equal(formatSentences(quoted, parse(quoted)), quoted, quoted);
+    assert.deepEqual(kinds(quoted), [], quoted);
+    const input = phrase + ". Next step. Last step.\n";
+    const output = phrase + ".\nNext step.\nLast step.\n";
+    assert.equal(formatSentences(input, parse(input)), output, input);
+    assert.equal(formatSentences(output, parse(output)), output, input);
+    assert.deepEqual(kinds(input), [[1, "fused"]], input);
   }
 });
 
