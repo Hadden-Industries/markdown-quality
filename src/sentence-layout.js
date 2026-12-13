@@ -693,16 +693,27 @@ function endsInWord(nodes, index, inlineEndings) {
 
 // Iterate over visible text only. Stop at an image, a break, an
 // empty link or any other boundary instead of reading its metadata.
-function* adjacentText(token) {
-  yield { start: token.end, end: token.textEnd };
+function* adjacentText(token, afterLabel) {
+  if (!afterLabel) yield { start: token.end, end: token.textEnd };
   const stack = [{ ...token.adjacent }];
+  if (afterLabel) stack[0].index++;
   while (stack.length) {
     const current = stack.at(-1);
     const child = current.nodes[current.index++];
     if (!child) {
       stack.pop();
-    } else if (citation(child)) return;
-    else if (child.type === "text" && stack.length === 1) {
+    } else if (citation(child)) {
+      // A citation ends the word. Retain the position of a quote
+      // immediately after it, without reading its label as prose.
+      const next = current.nodes[current.index];
+      if (stack.length === 1 && next?.type === "text") {
+        const span = token.adjacent.diagnostic
+          ? diagnosticPosition(next)
+          : next.position;
+        if (span) yield { citationEnd: span.start.offset };
+      }
+      return;
+    } else if (child.type === "text" && stack.length === 1) {
       // Only top-level text participates in the delimiter scan.
       const span = token.adjacent.diagnostic
         ? diagnosticPosition(child)
@@ -711,6 +722,7 @@ function* adjacentText(token) {
       yield { start: span.start.offset, end: span.end.offset };
     } else if (child.type === "text" || child.type === "inlineCode") {
       yield {
+        code: child.type === "inlineCode",
         value:
           token.adjacent.inlineEndings?.get(child.position?.end.offset)
             ?.prefix ?? child.value,
@@ -727,35 +739,44 @@ function* adjacentText(token) {
 // Four visible characters cover a two-letter suffix, hyphen and letter.
 // Retain the position of a source delimiter separately. A rendered
 // apostrophe may be part of a name even when it cannot close a quote.
-function adjacentWord(text, token) {
-  let tail = "";
-  let delimiter = -1;
+function adjacentWord(text, token, afterLabel = false) {
+  const word = { tail: "", delimiter: -1, startsInCode: false };
   let remaining = adjacentWordLimit;
   function append(value) {
     for (const point of value) {
       if (whitespace.test(point)) return false;
-      tail += point;
+      word.tail += point;
       if (--remaining === 0) return false;
     }
     return true;
   }
-  for (const { start, end, value } of adjacentText(token)) {
+  for (const { start, end, value, code, citationEnd } of adjacentText(
+    token,
+    afterLabel,
+  )) {
+    if (citationEnd !== undefined) {
+      if (word.delimiter < 0 && text[citationEnd] === "'")
+        word.delimiter = word.tail.length;
+      break;
+    }
     if (value !== undefined) {
+      if (code && !word.tail) word.startsInCode = true;
       if (!append(value)) break;
       continue;
     }
     for (let cursor = start; cursor < end;) {
       const unit = visibleUnit(text, cursor, end);
-      if (unit.value === "'" && text[cursor] !== "&" && delimiter < 0)
-        delimiter = tail.length;
-      if (!append(unit.value)) return { tail, delimiter };
+      if (unit.value === "'" && text[cursor] !== "&" && word.delimiter < 0)
+        word.delimiter = word.tail.length;
+      if (!append(unit.value)) return word;
       cursor = unit.end;
     }
   }
-  return { tail, delimiter };
+  return word;
 }
 
-function opaqueSuffix({ tail, delimiter }, inQuote) {
+function opaqueSuffix({ tail, delimiter, startsInCode }, inQuote) {
+  if (startsInCode) return false;
   const suffix =
     /^(?:[sdmt]|ll|ve|re)(?![\p{L}\p{M}\p{N}]|['’][\p{L}\p{N}])/iu.exec(
       tail,
@@ -775,16 +796,21 @@ function closingDelimiter(text, token, frames, afterSpace, previous) {
   // not a preceding letter in the first word of adjacent quoted speech.
   if (raw === "'" && !afterSpace) {
     const inQuote = frames.at(-1) === "'";
-    if (
-      inQuote &&
-      token.end === token.textEnd &&
-      citation(token.adjacent.nodes[token.adjacent.index], true)
-    )
-      return "close";
+    if (inQuote && token.end === token.textEnd) {
+      const next = token.adjacent.nodes[token.adjacent.index];
+      if (
+        citation(next) ||
+        (previous?.mark &&
+          (next?.type === "link" || next?.type === "linkReference")) ||
+        (citation(next, true) &&
+          !letterOrDigit.test(adjacentWord(text, token, true).tail))
+      )
+        return "close";
+    }
     if (previous?.kind === "atom" && !previous.wordEnd) {
       const word = adjacentWord(text, token);
       if (opaqueSuffix(word, inQuote)) return null;
-      if (!previous.mark && letterOrDigit.test(word.tail)) return "open";
+      if (letterOrDigit.test(word.tail)) return "open";
     } else {
       // The token immediately before an escaped apostrophe is its
       // backslash. Its preceding letter still belongs to the same word.
