@@ -205,6 +205,28 @@ test("recovered URL spans affect only prose diagnostics, not the authority to ed
   assert.ok(mixed.diagnostics.some((d) => d.rule === "wrap" && d.line === 2));
 });
 
+test("SDK check and format keep the authored diagnostic line for an uneditable sentence boundary", async (t) => {
+  const root = consumer(t);
+  const content = Buffer.from(
+    "# Heading\n\nBonjour à tous. Ça va bien! 漢字です。次の文です。 Ελληνικά. Άλλη πρόταση.\n",
+  );
+  for (const mode of ["check", "format"]) {
+    const report = await processLogicalDocument({
+      root,
+      path: "multilingual.md",
+      mode,
+      content,
+    });
+    assert.equal(report.exitCode, 1, JSON.stringify(report.errors));
+    assert.deepEqual(report.errors, []);
+    assert.deepEqual(diagnosticTuples(report.diagnostics), [
+      ["sentence", "fused", "error", 3, 1],
+    ]);
+    assert.deepEqual(report.writtenPaths, []);
+    if (mode === "format") assert.deepEqual(candidateBytes(report), content);
+  }
+});
+
 test("recovered prose does not make the preceding literal-only row sentence text", async (t) => {
   const root = consumer(t);
   const content = Buffer.from(

@@ -131,6 +131,16 @@ test("a leading list code block uses the marker width on all its rows", () => {
   }
 });
 
+test("a leading nested list keeps its own code fence and continuation columns", () => {
+  const source = "- - ~~~js\n    a\n    ~~~\n\n    Inner.\n\n  After.\n";
+  const printed = layout(source, { tabWidth: 4 });
+  assert.equal(
+    printed,
+    `- - ${fence}js\n    a\n    ${fence}\n\n      Inner.\n\n  After.\n`,
+  );
+  assert.equal(layout(printed, { tabWidth: 4 }), printed);
+});
+
 test("destinations and titles round-trip when unwrapped text would change their meaning", () => {
   for (const [input, expected] of [
     ["[//]: <> (comment)", '[//]: <> "comment"'],

@@ -44,6 +44,7 @@ import {
   bindNativeSbom,
   bindRecipientSbom,
   bindCoreSbom,
+  reconcileFirstPartySboms,
   reconcileMergedSbom,
   verifyRecipientSbom,
 } from "./distribution-sbom.js";
@@ -1039,10 +1040,16 @@ export async function qualifyDistributionSbom(
       "--version",
       release.version,
     ]);
-    reconcileMergedSbom(
-      readJson(merged),
-      inputs.map((path) => readJson(path)),
-    );
+    const composition = readJson(merged);
+    const originals = inputs.map((path) => readJson(path));
+    if (firstParty)
+      reconcileFirstPartySboms(
+        originals[0],
+        composition,
+        release.archives[0],
+        release.engine,
+      );
+    else reconcileMergedSbom(composition, originals);
     const validation = validate(merged);
     writeFileSync(join(output, "cyclonedx-validation.txt"), validation, {
       flag: "wx",

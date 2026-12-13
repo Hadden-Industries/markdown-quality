@@ -418,8 +418,10 @@ export function printMarkdown(
             // Further blocks can add up to three columns before they
             // would be parsed as indented code.
             const width = marker.length + 1;
+            // After a nested marker on the opening line, wider padding
+            // could absorb the next sibling into the inner list.
             const continuation =
-              item.children.length > 1
+              item.children.length > 1 && item.children[0].type !== "list"
                 ? Math.min(width + 3, Math.max(width, tabWidth))
                 : width;
             const indent = " ".repeat(continuation);

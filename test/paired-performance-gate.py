@@ -188,6 +188,30 @@ class FirstPartyPairedGateTests(unittest.TestCase):
         candidate["diagnostics"][0]["column"] += 1
         self.assertNotEqual(project(baseline, "wasm"), project(candidate, "first-party"))
 
+    def test_lane_graph_binds_core_edges_and_omits_only_the_consumer_root(self):
+        approve = FIRST_PARTY["approved_lock"]
+        name, path = FIRST_PARTY["CORE_NAME"], FIRST_PARTY["CORE_LOCATION"]
+        core = {"version": "4.0.1", "integrity": "sha512-test", "filename": "core.tgz"}
+        libraries = {"node_modules/plain": {"version": "1.0.0", "integrity": "sha512-library"}}
+        spec = "file:archives/core.tgz"
+        installed = {"version": core["version"], "integrity": core["integrity"], "resolved": spec,
+                     "dependencies": {"plain": "^1.0.0"}}
+
+        def capture(record, consumer):
+            root = {"name": consumer, "dependencies": {name: spec}}
+            lock = {"lockfileVersion": 3, "packages": {"": root, path: record, **libraries}}
+            raw = json.dumps(lock).encode()
+            with patch.dict(approve.__globals__, pinned_bytes=Mock(return_value=raw)):
+                digest, records = approve(Path("package-lock.json"), hashlib.sha256(raw).hexdigest(),
+                                          core, "wasm")
+            self.assertEqual(records, libraries)
+            return digest
+
+        original = capture(installed, "windows")
+        self.assertEqual(original, capture(dict(reversed(installed.items())), "ubuntu"))
+        for replacement in ({}, {"plain": "~1.0.0"}, {"different": "^1.0.0"}):
+            self.assertNotEqual(original, capture({**installed, "dependencies": replacement}, "windows"))
+
     def test_owner_admission_requires_both_lanes_to_replay_the_same_release_tuple(self):
         windows, ubuntu = "windows-x64", "ubuntu-26.04-x64"
         pins = {windows: "1" * 64, ubuntu: "2" * 64}

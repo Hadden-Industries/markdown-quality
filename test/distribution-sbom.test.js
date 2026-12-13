@@ -584,6 +584,7 @@ test("v5 requires the core alone and records the exact JavaScript engine digest"
         components: structuredClone(input.components),
       },
     ],
+    dependencies: [{ ref: "distribution", dependsOn: ["root"] }],
   });
   const reconcile = (core, merged = compose(core)) =>
     reconcileFirstPartySboms(core, merged, archive, engine);
@@ -610,6 +611,32 @@ test("v5 requires the core alone and records the exact JavaScript engine digest"
   const staleFile = structuredClone(original);
   staleFile.components[1].hashes[0].content = "0".repeat(64);
   assert.throws(() => reconcile(staleFile), /Unmapped core file/u);
+  for (const content of ["0".repeat(64), archive.files[0].sha256]) {
+    const conflicting = structuredClone(original);
+    conflicting.components[1].hashes.push({ alg: "SHA-256", content });
+    assert.throws(() => reconcile(conflicting), /metadata digest/u);
+  }
+  const unexpected = [{ type: "library", name: "prettier", version: "3.10.2" }];
+  for (const target of ["core", "merged"]) {
+    const modified = structuredClone(original);
+    const combined = compose(modified);
+    const document = target === "core" ? modified : combined;
+    const leaves =
+      target === "core"
+        ? modified.components
+        : combined.components[0].components;
+    for (const parent of [document.metadata.component, ...leaves]) {
+      parent.components = unexpected;
+      assert.throws(() => reconcile(modified, combined), /nested component/u);
+      delete parent.components;
+    }
+  }
+  const disconnected = compose(original);
+  disconnected.dependencies = [];
+  assert.throws(
+    () => reconcile(original, disconnected),
+    /distribution dependency/u,
+  );
   const incomplete = compose(original);
   incomplete.components[0].components.pop();
   assert.throws(

@@ -211,6 +211,10 @@ def approved_lock(path, digest, core, backend):
     ensure(document["lockfileVersion"] == 3, "Unsupported paired consumer lock.")
     graph = dict(document["packages"])
     root = graph.pop("")
+    # The consumer project name may differ by host. Keep every installed
+    # record, including the core's own dependency edges, in the lane digest.
+    # Only the external packages require an independent npm readback.
+    installed_graph_sha256 = canonical_digest(graph)
     installed = graph.pop(CORE_LOCATION)
     ensure(root["dependencies"] == {CORE_NAME: installed["resolved"]}
            and installed["integrity"] == core["integrity"] and installed["version"] == core["version"]
@@ -220,7 +224,7 @@ def approved_lock(path, digest, core, backend):
         ensure(not graph and not any(installed.get(key) for key in
             ("dependencies", "optionalDependencies", "peerDependencies", "bundledDependencies", "bundleDependencies")),
             "First-party lock includes unexpected runtime dependencies.")
-    return raw, graph
+    return installed_graph_sha256, graph
 
 
 def verify_installed_arm(consumer, manifest_path, manifest_sha, lock_sha, backend, source):
@@ -674,11 +678,11 @@ def replay_lane(root, evidence_sha256, baseline_source, baseline_manifest, candi
         originals = root / (backend + "-originals")
         core, identity = approved_core(originals, pin, backend, source)
         lock_sha = run[backend]["lockSha256"]
-        _, graph = approved_lock(originals / "package-lock.json", lock_sha, core, backend)
+        installed_graph_sha256, graph = approved_lock(originals / "package-lock.json", lock_sha, core, backend)
         ensure(run[backend] == {**identity, "lockSha256": lock_sha}, "Arm is bound to another package or lock.")
         if backend == BASELINE:
             validate_dependencies_original(root / "baseline-npm-readback.json", graph, run["baselineDependenciesSha256"])
-            dependency_graph_sha256 = canonical_digest(graph)
+            dependency_graph_sha256 = installed_graph_sha256
     verify_workload_preimages(root, run, observer)
     verified_parity = json.loads(pinned_bytes(root / "parity/verification.json", seal["paritySha256"]))
     ensure(verified_parity == verify_parity(root / "parity", run), "Prototype, fault or convergence originals changed.")

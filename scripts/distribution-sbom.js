@@ -21,6 +21,14 @@ export function bindCoreSbom(bom, { archive, inventory, wasm, engine }) {
     assert.equal(engine.target, "node");
     assert.match(engine.sourceSha256, /^[a-f0-9]{64}$/u);
     const bound = bindJavaScriptCoreSbom(bom, archive, null);
+    for (const component of bound.components) {
+      if (component.type === "file")
+        assert.equal(
+          component.hashes.filter(({ alg }) => alg === "SHA-256").length,
+          1,
+          "Ambiguous package metadata digest",
+        );
+    }
     bound.metadata.component.properties = [
       {
         name: "markdown-quality:coverage",
@@ -445,6 +453,18 @@ export function reconcileFirstPartySboms(core, merged, archive, engine) {
   assert.equal(merged.bomFormat, "CycloneDX");
   assert.equal(merged.metadata.component.name, "markdown-quality-distribution");
   assert.equal(merged.metadata.component.version, archive.version);
+  const [combined] = merged.components;
+  for (const leaf of [
+    core.metadata.component,
+    ...core.components,
+    merged.metadata.component,
+    ...combined.components,
+  ])
+    assert.deepEqual(
+      leaf.components ?? [],
+      [],
+      "Unexpected nested component in first-party inventory",
+    );
   const expected = bindCoreSbom(structuredClone(core), { archive, engine });
   assert.deepEqual(
     core,
@@ -452,6 +472,29 @@ export function reconcileFirstPartySboms(core, merged, archive, engine) {
     "Stored core attribution differs from the release",
   );
   reconcileMergedSbom(merged, [core]);
+  // Hierarchical composition adds exactly one parent dependency, in
+  // addition to the namespaced relationships checked above.
+  const parent = merged.metadata.component["bom-ref"];
+  const child = combined["bom-ref"];
+  assert.ok(
+    typeof parent === "string" &&
+      parent &&
+      typeof child === "string" &&
+      child &&
+      child !== parent,
+  );
+  assert.deepEqual(
+    (merged.dependencies ?? [])
+      .filter(({ ref }) => ref === parent)
+      .map(({ dependsOn }) => dependsOn),
+    [[child]],
+    "Missing or ambiguous distribution dependency on the core",
+  );
+  assert.equal(
+    merged.dependencies.length,
+    (core.dependencies?.length ?? 0) + 1,
+    "Unexpected relationships in first-party inventory",
+  );
 }
 
 /** Native hierarchical composition must conserve components, rights and graph edges. */

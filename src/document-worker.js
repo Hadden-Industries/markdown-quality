@@ -164,6 +164,8 @@ parentPort.on(
           context.config.analyzerLimits,
           documents.map((document) => document.literalExclusions),
         );
+        for (const findings of diagnostics)
+          diagnosticBudget(findings, context.config.analyzerLimits);
         respond({ diagnostics });
         return;
       }
