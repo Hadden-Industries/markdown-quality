@@ -16,12 +16,29 @@ export function displayLiteral(source, node) {
   return !raw.slice(2, -2).includes("$$");
 }
 
-// Only closing phrasing tags can carry a preceding word through to
-// adjacent prose. Attributes, comments and standalone elements cannot.
-export function closesInlineTag(raw) {
-  return /^<\/(?:a|abbr|b|bdi|bdo|cite|code|data|del|dfn|em|i|ins|kbd|mark|q|s|samp|small|span|strong|sub|sup|time|u|var)[ \t\r\n]*>$/iu.test(
-    raw,
-  );
+// Read the element name of an already parsed inline HTML token.
+// Attributes cannot contribute to a citation or a preceding word.
+export function phrasingTag(value) {
+  const match =
+    /^<(\/?)(?:a|abbr|b|bdi|bdo|cite|code|data|del|dfn|em|i|ins|kbd|mark|q|s|samp|small|span|strong|sub|sup|time|u|var)(?=[ \t\r\n/>])/iu.exec(
+      value,
+    );
+  return match ? (match[1] ? "close" : "open") : null;
+}
+
+export const adjacentWordLimit = 4;
+function codeHints(value) {
+  let prefix = "";
+  let remaining = adjacentWordLimit;
+  for (const point of value) {
+    prefix += point;
+    if (--remaining === 0) break;
+  }
+  return {
+    prefix,
+    word: endsWithWord(value),
+    last: value.trimEnd().at(-1) ?? "",
+  };
 }
 
 export function endsWithWord(value) {
@@ -83,8 +100,8 @@ export function protectOpaqueLiterals(
         replacement,
         raw,
         inlineHtml: inline && node.type === "html",
-        codeWordEnd:
-          node.type === "inlineCode" ? endsWithWord(node.value) : undefined,
+        code: node.type === "inlineCode" ? codeHints(node.value) : undefined,
+        html: inline && node.type === "html" ? node.value : undefined,
       });
       return;
     }
@@ -106,22 +123,22 @@ export function protectOpaqueLiterals(
   for (const record of records) {
     protectedPieces.push(text.slice(offset, record.start), record.replacement);
     if (record.inlineHtml) {
-      const { raw } = record;
+      const { html } = record;
       inlineHtml.set(record.start + displacement, {
-        canBreak: canContinueWithHtml(raw),
-        comment: raw.startsWith("<!--"),
-        hasWord: /[\p{L}\p{N}]/u.test(raw),
+        canBreak: canContinueWithHtml(html),
+        comment: html.startsWith("<!--"),
+        hasWord: /[\p{L}\p{N}]/u.test(html),
       });
     }
-    // A replacement may cover multiple tokens. Record only the
-    // boundary role at its end, without exposing code to sentence edits.
-    if (record.inlineHtml || record.codeWordEnd !== undefined) {
+    // A replacement may cover multiple tokens. The bounded prefix and
+    // ending describe the original without granting access to edit it.
+    if (record.inlineHtml || record.code) {
       const start = record.start + displacement;
       inlineEndings.set(start + record.replacement.length, {
         start,
-        word: record.codeWordEnd,
-        closing: record.inlineHtml && closesInlineTag(record.raw),
-        comment: record.inlineHtml && record.raw.startsWith("<!--"),
+        ...record.code,
+        closing: record.inlineHtml && phrasingTag(record.html) === "close",
+        comment: record.inlineHtml && record.html.startsWith("<!--"),
       });
     }
     displacement += record.replacement.length - record.raw.length;

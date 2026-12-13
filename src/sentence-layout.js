@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { diagnosticCollector, exceeds, fail } from "./contracts.js";
 import {
-  closesInlineTag,
+  phrasingTag,
+  adjacentWordLimit,
   displayLiteral,
   endsWithWord,
 } from "./literal-protection.js";
@@ -250,7 +251,7 @@ function consumeLinePrefix(text, cursor, end, quoteDepth) {
   return spaces ? Math.min(end, horizontal.lastIndex) : cursor;
 }
 
-function lastAtomMark(text, node) {
+function lastAtomMark(text, node, inlineEndings) {
   if (!terminalAtomTypes.has(node.type)) return false;
   while (node.children?.length) {
     node = node.children.at(-1);
@@ -260,7 +261,7 @@ function lastAtomMark(text, node) {
   const { start, end } = node.position;
   const value =
     node.type === "inlineCode"
-      ? node.value
+      ? (inlineEndings?.get(end.offset)?.last ?? node.value)
       : text.slice(start.offset, end.offset);
   const mark = value?.trimEnd().at(-1);
   return Boolean(mark && terminalMarks.test(mark));
@@ -523,7 +524,7 @@ function* tokens(
     if (node.type !== "text") {
       yield {
         ...boundary(node, range),
-        mark: lastAtomMark(text, node),
+        mark: lastAtomMark(text, node, inlineEndings),
         wordEnd:
           text[end] === "'" &&
           endsInWord(paragraph.children, index, inlineEndings),
@@ -589,7 +590,12 @@ function* tokens(
         textEnd: end,
         adjacent:
           raw === "'"
-            ? { nodes: paragraph.children, index: index + 1, diagnostic }
+            ? {
+                nodes: paragraph.children,
+                index: index + 1,
+                diagnostic,
+                inlineEndings,
+              }
             : undefined,
         nextInline,
         kind: lineBreak || whitespace.test(raw) ? "gap" : "text",
@@ -631,7 +637,10 @@ function citation(node, allowInitial = false) {
         else if (allowInitial && !number && letter.test(point)) initial = true;
         else return false;
       }
-    } else if (part.type === "html" && part.value.startsWith("<!--")) {
+    } else if (
+      part.type === "html" &&
+      (part.value.startsWith("<!--") || phrasingTag(part.value))
+    ) {
       continue;
     } else if (terminalAtomTypes.has(part.type) && part.children?.length) {
       stack.push(part.children.values());
@@ -664,7 +673,7 @@ function endsInWord(nodes, index, inlineEndings) {
         current.index--;
     } else if (node.type === "html") {
       if (
-        !closesInlineTag(node.value) &&
+        phrasingTag(node.value) !== "close" &&
         !(stack.length > 1 && node.value.startsWith("<!--"))
       )
         return false;
@@ -701,7 +710,11 @@ function* adjacentText(token) {
       if (!span) return;
       yield { start: span.start.offset, end: span.end.offset };
     } else if (child.type === "text" || child.type === "inlineCode") {
-      yield { value: child.value };
+      yield {
+        value:
+          token.adjacent.inlineEndings?.get(child.position?.end.offset)
+            ?.prefix ?? child.value,
+      };
     } else if (
       (terminalAtomTypes.has(child.type) || child.type === "linkReference") &&
       child.children?.length
@@ -717,7 +730,7 @@ function* adjacentText(token) {
 function adjacentWord(text, token) {
   let tail = "";
   let delimiter = -1;
-  let remaining = 4;
+  let remaining = adjacentWordLimit;
   function append(value) {
     for (const point of value) {
       if (whitespace.test(point)) return false;

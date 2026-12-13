@@ -1847,6 +1847,60 @@ test("speech after a citation or comment can nest directly in a quotation", () =
   }
 });
 
+test("HTML presentation inside a citation contributes no label characters", () => {
+  for (const label of [
+    "<sup>1</sup>",
+    "<span title='Other'>1</span>",
+    "<b>1</b><i>2</i>",
+  ]) {
+    const input = "He wrote:[" + label + "](./)'Hello.'\nNext.\n";
+    assert.equal(formatSentences(input, parse(input)), input, label);
+    assert.deepEqual(kinds(input), [], label);
+  }
+  const input = "[<span title='1'>D</span>](./)'Artagnan. He waved.\n";
+  assert.equal(
+    formatSentences(input, parse(input)),
+    input.replace(" He", "\nHe"),
+  );
+});
+
+test("protected inline roles match the source across both formatter passes", async () => {
+  for (const [prefix, tail] of [
+    ["Print 'key<!-- -->'\x60: \nvalue\x60.", "Next."],
+    ["Print 'key<!-- -->'**\x60: \nvalue\x60**.", "Next."],
+    [
+      "She used '\x60echo \nhi!\x60'[ref](https://example.com) in users' guides.",
+      "Next.",
+    ],
+    [
+      "She used '**\x60echo \nhi!\x60**'[ref](https://example.com) in users' guides.",
+      "Next.",
+    ],
+    ["> <em>D</em\n>     >'Artagnan.", "He waved."],
+  ]) {
+    const input = prefix + " " + tail + "\n";
+    const output =
+      prefix + (prefix.startsWith(">") ? "\n> " : "\n") + tail + "\n";
+    assert.equal(formatSentences(input, parse(input)), output, input);
+    assert.equal(formatSentences(output, parse(output)), output, input);
+    for (const text of [input, output]) {
+      const report = await processLogicalDocument({
+        root: fileURLToPath(new URL("../", import.meta.url)),
+        path: "docs/sentence-example.md",
+        content: Buffer.from(text),
+        mode: "format",
+      });
+      assert.deepEqual(report.errors, [], text);
+      assert.equal(report.exitCode, 0, JSON.stringify(report.diagnostics));
+      assert.equal(
+        Buffer.from(report.document.contentBase64, "base64").toString(),
+        output,
+        text,
+      );
+    }
+  }
+});
+
 test("only complete prose atoms expose terminal punctuation", () => {
   const cases = [
     ['He said "one. Two." End.', 'He said "one. Two."\nEnd.'],
