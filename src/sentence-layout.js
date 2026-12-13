@@ -624,7 +624,6 @@ function citationLabel(node) {
   if (node?.type !== "link" && node?.type !== "linkReference") return null;
   const stack = [node.children.values()];
   let number = false;
-  let wordBreak = false;
   let padding = false;
   let initial = null;
   while (stack.length) {
@@ -654,22 +653,16 @@ function citationLabel(node) {
       }
     } else if (
       part.type === "html" &&
-      /^<wbr(?=[ \t\r\n/>])/iu.test(part.value)
-    ) {
-      // A word break may interrupt a long number. It does not turn
-      // an adjoining letter into an initial attached to a quotation.
-      wordBreak = true;
-    } else if (
-      part.type === "html" &&
-      (part.value.startsWith("<!--") || phrasingTag(part.value))
+      (part.value.startsWith("<!--") ||
+        /^<wbr(?=[ \t\r\n/>])/iu.test(part.value) ||
+        phrasingTag(part.value))
     ) {
       continue;
     } else if (terminalAtomTypes.has(part.type) && part.children?.length) {
       stack.push(part.children.values());
     } else return null;
   }
-  if (number) return { kind: "citation" };
-  return wordBreak ? null : initial;
+  return number ? { kind: "citation" } : initial;
 }
 
 // Read the last visible base character, walking back over detached
@@ -875,19 +868,21 @@ function apostropheRole(text, token, previous, inQuote) {
       if (!letter.test(after) && (!apostrophe || ending)) {
         // Two independently valid endings need not form a compound
         // contraction. Only the linked forms 'd've and 't've do here.
+        const left = wordBefore(text, token, previous);
         if (
           !label.decorated &&
           !label.startsInCode &&
           (!ending || !continuation.startsInCode) &&
-          wordBefore(text, token, previous)
+          left
         ) {
-          // Only undecorated prose letters form English suffixes.
-          // Keep the following spelling separate so a hyphen can
-          // continue a word without admitting an annotation as text.
+          // A linked t completing n't is a word ending regardless of
+          // a word-break opportunity before or after the visible letter.
+          const negative = /^[nN]$/u.test(left) && /^[tT]$/u.test(label.tail);
           if (
             ending
               ? /^[dt]$/iu.test(label.tail) && /^['’]ve/iu.test(after)
-              : token.raw === "’" && opaqueSuffix(label, true, after)
+              : (token.raw === "’" || negative) &&
+                opaqueSuffix(label, true, after)
           )
             return "internal";
         }
