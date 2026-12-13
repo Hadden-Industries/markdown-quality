@@ -12,14 +12,18 @@ const letterOrDigit = /^[\p{L}\p{N}]/u;
 const letter = /^\p{L}/u;
 const casedInitial = /^\p{Cased}/u;
 const casedEnding = /\p{Cased}\p{M}*$/u;
-// The published sentence policy treats Mkhedruli as caseless prose.
-const georgianInitial = /^\p{Script=Georgian}/u;
-const georgianEnding = /\p{Script=Georgian}\p{M}*$/u;
+// Only Mkhedruli and Mtavruli act as caseless prose in the published
+// sentence policy. Asomtavruli and Nuskhuri retain case distinctions.
+const georgianInitial =
+  /^[\u10d0-\u10fa\u10fd-\u10ff\u1c90-\u1cba\u1cbd-\u1cbf]/u;
+const georgianEnding =
+  /[\u10d0-\u10fa\u10fd-\u10ff\u1c90-\u1cba\u1cbd-\u1cbf]\p{M}*$/u;
 const wideOpening = /^[（【「『]$/u;
 const emptyGroup =
   /\([ \t]*\)|\[[ \t]*\]|\{[ \t]*\}|（[ \t]*）|【[ \t]*】|「[ \t]*」|『[ \t]*』/uy;
 const bracketText = /[^\[\]\r\n]*\]/uy;
-const pictograph = /^\p{Extended_Pictographic}/u;
+const upperAfterGap = /\s*\p{Uppercase}/uy;
+const connectorWord = /\p{Pc}*[\p{L}\p{N}]/uy;
 const whitespace = /^\s/u;
 const horizontal = /[^\S\r\n]/uy;
 const lexeme =
@@ -272,6 +276,8 @@ function* tokens(text, paragraph, quoteDepth, diagnostic) {
         code: node.type === "inlineCode",
         footnote: node.type === "footnoteReference",
         starter: openingAtomTypes.has(node.type),
+        emptyLink: node.type === "link" && node.children.length === 0,
+        shortcut: node.referenceType === "shortcut" ? node.type : undefined,
         mark: lastAtomMark(text, node),
         hold:
           node.type === "delete" &&
@@ -291,6 +297,20 @@ function* tokens(text, paragraph, quoteDepth, diagnostic) {
         emptyGroup.lastIndex = cursor;
         if (emptyGroup.test(text) && emptyGroup.lastIndex <= end) {
           cursor = emptyGroup.lastIndex;
+          if (cursor - offset > 2) {
+            // A padded option marker like ( ) can introduce a number.
+            // Only a following capital preserves its sentence boundary.
+            upperAfterGap.lastIndex = cursor;
+            yield {
+              start: offset,
+              end: cursor,
+              kind: "group",
+              raw: text.slice(offset, cursor),
+              mark:
+                upperAfterGap.test(text) &&
+                upperAfterGap.lastIndex <= paragraph.position.end.offset,
+            };
+          }
           continue;
         }
       }
@@ -346,7 +366,32 @@ function closingDelimiter(text, token, frames, afterSpace, previous) {
   return null;
 }
 
+// A period can look past punctuation for the case of the next word. A
+// symbol alone before another terminal is decoration, even after a strong
+// stop. Each search ends by the next terminal or physical line boundary.
+function followingWord(text, start, end) {
+  let numeric = false;
+  for (let cursor = start; cursor < end;) {
+    const scalar = String.fromCodePoint(text.codePointAt(cursor));
+    if (letter.test(scalar)) return scalar;
+    if (terminalMarks.test(scalar) || scalar === "\n" || scalar === "\r") break;
+    numeric ||= letterOrDigit.test(scalar);
+    cursor += scalar.length;
+  }
+  return numeric ? "0" : "";
+}
+
 function starter(text, next, delimiter, paragraphEnd, attached = false) {
+  if (next.footnote || next.shortcut === "linkReference") {
+    const start = next.start + (next.footnote ? 2 : 1);
+    const initial = text.slice(start, start + 2);
+    return {
+      valid: true,
+      lower: lowering.test(initial) && !georgianInitial.test(initial),
+      hold: false,
+      initial,
+    };
+  }
   if (next.kind === "atom")
     return { valid: next.starter, lower: false, hold: next.hold };
   if (delimiter === "close") return { valid: false, lower: false, hold: false };
@@ -357,12 +402,13 @@ function starter(text, next, delimiter, paragraphEnd, attached = false) {
     return { valid: false, lower: false, hold: true };
   if (raw === "#" && /^\d/u.test(text[next.end] ?? ""))
     return { valid: false, lower: false, hold: false };
-  // A connector can start a sentence only when it prefixes a word.
-  if (
-    /^\p{Pc}$/u.test(raw) &&
-    !letterOrDigit.test(text.slice(next.end, next.end + 2))
-  )
-    return { valid: false, lower: false, hold: false };
+  // A run of connectors can start an identifier. A dangling connector
+  // before punctuation cannot open a new sentence.
+  if (/^\p{Pc}$/u.test(raw)) {
+    connectorWord.lastIndex = next.end;
+    if (!connectorWord.test(text) || connectorWord.lastIndex > paragraphEnd)
+      return { valid: false, lower: false, hold: false };
+  }
   const suffix = text.slice(next.end, next.end + 7);
   const heading = raw === "#" && /^#{0,5}(?:[ \t\r\n]|$)/u.test(suffix);
   const firstItem = /^0{0,8}1$/u.test(raw);
@@ -375,7 +421,7 @@ function starter(text, next, delimiter, paragraphEnd, attached = false) {
     terminalMarks.test(raw) ||
     (!attached &&
       delimiter !== "open" &&
-      /^[&,;:，；：、"'\u2019\p{Co}\p{Sc}\p{Pd}§]$/u.test(raw))
+      /^[&,;:，；：、"'\u2019\p{Co}\p{Pd}§]$/u.test(raw))
   )
     return { valid: false, lower: false, hold };
   let initial = raw;
@@ -409,12 +455,53 @@ function starter(text, next, delimiter, paragraphEnd, attached = false) {
     )
       return { valid: true, lower: false, hold, sentence: true };
   }
+  let prefix = false;
+  if (
+    !letterOrDigit.test(initial) &&
+    !(delimiter === "open" && /^[*_`]/u.test(initial))
+  ) {
+    initial = followingWord(text, next.start, paragraphEnd);
+    prefix = delimiter !== "open" && !attached && raw !== "*";
+  }
   return {
-    valid: true,
+    prefix,
+    valid: Boolean(initial),
     lower: lowering.test(initial) && !georgianInitial.test(initial),
     hold,
     initial,
   };
+}
+
+// Edit eligibility is stricter than the audit. An attached word may make
+// the whole document uneditable, even inside a quoted sentence.
+function startsSentence(text, previous, token, next, gap, diagnostic) {
+  if (!next.valid || (token.emptyLink && previous.mark === "weak"))
+    return false;
+  if (previous.mark === "strong") return true;
+  if (gap) return !previous.abbreviation && !next.lower;
+  if (previous.closedMark || previous.kind === "group")
+    return (
+      letterOrDigit.test(token.raw ?? "") &&
+      (!next.lower || (!diagnostic && previous.closedMark === "strong"))
+    );
+  if (previous.promoted || next.lower || token.raw === "*") return false;
+
+  if (!previous.abbreviation) {
+    if (token.kind === "atom")
+      return (
+        !next.hold ||
+        !lowering.test(text.slice(token.start + 1, token.start + 3))
+      );
+    if (next.sentence || next.prefix) return true;
+  }
+  // An uncased letter can begin a sentence immediately after a period.
+  // An uppercase letter can also begin one after a noncased ending.
+  return (
+    letter.test(next.initial ?? "") &&
+    (!previous.casedBefore ||
+      !casedInitial.test(next.initial) ||
+      georgianInitial.test(next.initial))
+  );
 }
 
 function wordAllowsWrap(raw) {
@@ -439,7 +526,6 @@ function scanParagraph(text, paragraph, quotes, visit, diagnostic = false) {
   const alertEnd = start.offset + (alert?.[0].length ?? 0);
   let previous, gap;
   let brackets = 0;
-  let lastWord;
   for (const token of tokens(text, paragraph, quotes, diagnostic)) {
     if (token.start < alertEnd) continue;
     if (token.kind === "hardBreak") {
@@ -459,6 +545,15 @@ function scanParagraph(text, paragraph, quotes, visit, diagnostic = false) {
       continue;
     }
 
+    // Shortcut image labels expose a literal bang followed by a bracket.
+    // Neither that mark nor the label is a separate editable sentence.
+    if (token.shortcut === "imageReference") {
+      if (!diagnostic) return false;
+      if (/[.!?。！？]/u.test(text.slice(token.start + 2, token.end - 1)))
+        visit("fused", gap, token);
+      previous = gap = undefined;
+      continue;
+    }
     // Wide quotation marks leave their contents in the prose stream.
     // An opening mark touching a terminal travels with that terminal.
     const wide = token.kind === "text" && wideOpening.test(token.raw);
@@ -489,7 +584,7 @@ function scanParagraph(text, paragraph, quotes, visit, diagnostic = false) {
           quotes > 0 &&
           lineStart > 0 &&
           /^[ \t]*>/u.test(intervening.slice(lineStart));
-        if (!previous.mark && !explicitQuote)
+        if (!previous.mark && !previous.bracketEnd && !explicitQuote)
           visit("join", { ...gap, end: token.start }, token);
         if (
           !previous.mark &&
@@ -500,7 +595,13 @@ function scanParagraph(text, paragraph, quotes, visit, diagnostic = false) {
           visit("wrap", gap, token);
       } else if (
         previous.mark &&
-        (frames.length === 0 || (!diagnostic && !gap && brackets === 0)) &&
+        token.kind !== "group" &&
+        (frames.length === 0 ||
+          (!diagnostic &&
+            !gap &&
+            brackets === 0 &&
+            token.kind === "text" &&
+            (letterOrDigit.test(token.raw) || delimiter === "open"))) &&
         (!token.footnote || gap) &&
         !(previous.promoted && token.kind === "atom")
       ) {
@@ -510,47 +611,18 @@ function scanParagraph(text, paragraph, quotes, visit, diagnostic = false) {
           delimiter !== "close" &&
           openings.has(token.raw);
         const next = starter(text, token, delimiter, end.offset, attached);
-        // A trailing pictograph without further prose is decoration. Cache
-        // the last letter or number once when this distinction is needed.
-        if (token.kind === "text" && pictograph.test(token.raw)) {
-          if (lastWord === undefined) {
-            lastWord = -1;
-            const source = text.slice(start.offset, end.offset);
-            for (const word of source.matchAll(/[\p{L}\p{N}]+/gu))
-              lastWord = start.offset + word.index;
-          }
-          if (token.start > lastWord) next.valid = false;
-        }
-        // An adjacent uncased letter can begin a sentence after a period.
-        // An uppercase letter can also begin one after a noncased ending.
-        const adjacentPeriod =
-          !gap &&
-          !previous.promoted &&
-          previous.mark === "weak" &&
-          (((token.kind === "atom" || next.sentence) &&
-            !previous.abbreviation) ||
-            (letter.test(next.initial ?? "") &&
-              !next.lower &&
-              (!previous.casedBefore ||
-                !casedInitial.test(next.initial) ||
-                georgianInitial.test(next.initial))));
-        // Unspaced strong marks are still findings. Visual repair cannot add
-        // a new space to prose whose parsed text had no space.
-        const separates =
-          next.valid &&
-          (adjacentPeriod ||
-            (!previous.abbreviation &&
-              (previous.mark === "strong"
-                ? Boolean(gap) || !next.hold
-                : Boolean(gap) && (!next.lower || next.hold))));
-        if (separates) {
+        if (startsSentence(text, previous, token, next, gap, diagnostic)) {
           if (!diagnostic && (!gap || next.hold)) return false;
           const attachedGroup =
             attached &&
             /^[({\['"“‘«‹]/u.test(token.raw) &&
             text[token.end] !== token.raw &&
             letterOrDigit.test(next.initial ?? "");
-          if (!attachedGroup && !previous.abbreviation)
+          const citation =
+            !gap &&
+            token.shortcut === "linkReference" &&
+            letterOrDigit.test(next.initial);
+          if (!attachedGroup && !citation && !previous.abbreviation)
             visit("fused", gap, token);
           if (gap && !next.hold) visit("split", gap, token);
         }
@@ -575,27 +647,34 @@ function scanParagraph(text, paragraph, quotes, visit, diagnostic = false) {
       frames.push(openings.get(token.raw));
       if (token.raw === "[") brackets++;
     }
-    if (delimiter === "close" && frames.at(-1) === token.raw) {
+    const paired = delimiter === "close" && frames.at(-1) === token.raw;
+    if (paired) {
       frames.pop();
       if (token.raw === "]") brackets--;
     }
     const direct = token.kind === "text" && terminalMarks.test(token.raw);
+    const ends = delimiter === "close" && !gap && Boolean(previous?.mark);
+    // Inside a literal label, a terminator protects the following line
+    // break but does not request a new one. Unmatched closers are prose.
+    const bracketEnd = ends && paired && token.raw === "]";
+    const closedMark = ends && !bracketEnd ? previous.mark : null;
     const promoted =
-      (token.kind === "atom" && token.mark) ||
-      (delimiter === "close" &&
-        token.raw !== "]" &&
-        !gap &&
-        Boolean(previous?.mark));
+      ((token.kind === "atom" || token.kind === "group") && token.mark) ||
+      Boolean(closedMark);
     previous = {
       ...token,
       mark: direct
         ? [...token.raw].some((mark) => !periods.has(mark))
           ? "strong"
           : "weak"
-        : promoted
-          ? "weak"
-          : null,
+        : closedMark && /^[）】」』]$/u.test(token.raw)
+          ? closedMark
+          : promoted
+            ? "weak"
+            : null,
       promoted,
+      closedMark,
+      bracketEnd,
       casedBefore:
         direct &&
         previous?.end === token.start &&

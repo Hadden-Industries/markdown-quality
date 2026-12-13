@@ -174,6 +174,10 @@ test("tight boundaries through punctuation and mixed scripts preserve diagnostic
     ["English.\x60中文\x60。", true, true],
     ["Dr.[Link](url).", false, false],
     ["ქართული.ტექსტი.", true, true],
+    ["ᲜᲔᲢᲘ.English.", true, true],
+    ["ႠႡ.English.", false, false],
+    ["ⴀⴁ.ႠႡ.", false, false],
+    ["ႠႡ. ⴀⴁ.", false, false],
     ["სხვა. მეორე.", false, true, "სხვა.\nმეორე."],
     ["漢字です.次の文です。", true, true],
     ["English.漢字。", true, true],
@@ -196,6 +200,157 @@ test("tight boundaries through punctuation and mixed scripts preserve diagnostic
       hold ? text : null,
       body,
     );
+    assert.deepEqual(
+      kinds(text),
+      fused
+        ? [
+            [1, "fused"],
+            [3, "fused"],
+          ]
+        : [[1, "fused"]],
+      body,
+    );
+  }
+});
+
+test("a closing square bracket can preserve a line break without introducing one", () => {
+  for (const [source, expected = source, findings = []] of [
+    ["He wrote [Yes.]\nNext sentence.\n"],
+    ["He wrote [Yes.] Next sentence.\n"],
+    ["[Testing!]\nnext example.\n"],
+    ["A [label]\ncontinues.\n", "A [label] continues.\n"],
+    [
+      "An unmatched bracket.] Next sentence.\n",
+      "An unmatched bracket.]\nNext sentence.\n",
+      [[1, "fused"]],
+    ],
+    ["An unmatched bracket.]\nNext sentence.\n"],
+  ]) {
+    assert.equal(formatSentences(source, parse(source)), expected);
+    assert.deepEqual(kinds(source), findings);
+  }
+});
+
+test("punctuation and inline labels retain independent word and edit decisions", () => {
+  const cases = [
+    ["Ready! __filename is local.", "Ready!\n__filename is local."],
+    ["Ready. __filename is local."],
+    ["Ready! ___name", "Ready!\n___name"],
+    ["Use $5.20. Another.", "Use $5.20.\nAnother."],
+    ["Ready. $5.20", "Ready.\n$5.20"],
+    ["Ready. ~5 minutes left."],
+    ["Ready. ~5", null],
+    ["Ready. ~old~ New release.", null],
+    ["Ready.~old~ New release."],
+    ["Ready.~Alpha~", null],
+    ["Ready. (*word*)", "Ready.\n(*word*)"],
+    ["Ready.~~old~~ New release.", null],
+    ["Ready.[](https://example.com)"],
+    ["Ready. [text](page.md)", "Ready.\n[text](page.md)"],
+    ["Ready.[text](page.md)", null],
+    ["Ready. /a/file"],
+    ["Welcome!🇨🇦"],
+    ["Ready! ☐"],
+    ["Great!±"],
+    ["Ready! ✓"],
+    ["Ready! []"],
+    ["The operation finished!🎉. Next.", "The operation finished!🎉.\nNext."],
+  ];
+  for (const [body, placed] of cases) {
+    const text = "Alpha. Beta.\n\n" + body + "\n";
+    const expected =
+      placed === null ? text : "Alpha.\nBeta.\n\n" + (placed ?? body) + "\n";
+    const tree = parse(text);
+    assert.equal(formatSentences(text, tree), expected, body);
+    assert.equal(
+      formatSentences(text, tree, { detectionOnly: true }),
+      expected === text ? text : null,
+      body,
+    );
+    assert.deepEqual(
+      kinds(text),
+      placed === undefined
+        ? [[1, "fused"]]
+        : [
+            [1, "fused"],
+            [3, "fused"],
+          ],
+      body,
+    );
+  }
+});
+
+test("shortcut citations keep their label semantics beside a terminal", () => {
+  const suffix = "\n\n[ref]: https://example.com\n";
+  for (const [body, hold, fused, expected = body] of [
+    ["See this.[ref]", false, false],
+    ["See this. [ref]", false, false],
+    ["See this.[Ref]", true, false],
+    ["See this. [Ref]", false, true, "See this.\n[Ref]"],
+    ["See this.[ref][]", true, true],
+    ["See this.[label][ref]", true, true],
+    ["See this![ref]", true, false],
+    ["See this![label][ref]", false, false],
+    ["See this.[](https://example.com)", false, false],
+  ]) {
+    const text = "One. Two.\n\n" + body + suffix;
+    assert.equal(
+      formatSentences(text, parse(text)),
+      hold ? text : "One.\nTwo.\n\n" + expected + suffix,
+      body,
+    );
+    assert.deepEqual(
+      kinds(text),
+      fused
+        ? [
+            [1, "fused"],
+            [3, "fused"],
+          ]
+        : [[1, "fused"]],
+      body,
+    );
+  }
+});
+
+test("footnote labels keep their case and shortcut image punctuation stays visible", () => {
+  for (const [body, expected, fused] of [
+    ["See this. [^ref]", "See this. [^ref]", false],
+    ["See this. [^Ref]", "See this.\n[^Ref]", true],
+    ["See this![x.]", "See this![x.]", true],
+  ]) {
+    const tail = "\n\n[^ref]: Explanation.\n\n[x.]: img.png\n";
+    assert.equal(
+      formatSentences(body + tail, parse(body + tail)),
+      expected + tail,
+    );
+    assert.deepEqual(kinds(body + tail), fused ? [[1, "fused"]] : []);
+  }
+});
+
+test("adjacent words after quotes, nested operators and option markers use their own boundaries", () => {
+  for (const [body, placed = body, fused = false] of [
+    ["This applies if (x != y)."],
+    ["This applies if (x!=y)."],
+    ["This applies if (x!+y)."],
+    ["[**Please** proceed.]\nNext sentence."],
+    ["Select one.( ) 1 ( ) 2"],
+    ["Select one.( )\n1 ( ) 2", "Select one.( ) 1 ( ) 2"],
+    ["Select one.( ) 1) First"],
+    ["Select one.() Next.", "Select one.()\nNext.", true],
+    ["Select one.( ) Next.", "Select one.( )\nNext.", true],
+    ["Next.( )Next.", null, true],
+    ["**Hi.**中文。"],
+    ["小明笑了。“好！”他说。", null, true],
+    ["小明笑了。“好！”", null],
+    ["“Hi.”Hello.", null, true],
+    ["“Hi.”hello."],
+    ["“Hi!”hello.", null],
+    ["「よし。」 hello.", "「よし。」\nhello.", true],
+  ]) {
+    const text = "Alpha. Beta.\n\n" + body + "\n";
+    const expected =
+      placed === null ? text : "Alpha.\nBeta.\n\n" + placed + "\n";
+    assert.equal(formatSentences(text, parse(text)), expected, body);
     assert.deepEqual(
       kinds(text),
       fused
