@@ -32,7 +32,6 @@ const georgianEnding =
 const wideOpening = /^[（【「『]$/u;
 const emptyGroup =
   /\([ \t]*\)|\[[ \t]*\]|\{[ \t]*\}|（[ \t]*）|【[ \t]*】|「[ \t]*」|『[ \t]*』/uy;
-const bracketText = /[^\[\]\r\n]*\]/uy;
 const upperAfterGap = /\s*["'\p{Pi}「『]*\p{Uppercase}/uy;
 const connectorWord = /\p{Pc}*[\p{L}\p{N}]/uy;
 const whitespace = /^\s/u;
@@ -359,6 +358,33 @@ function referenceWord(text, node, range, diagnostic, quotes) {
   }
 }
 
+// Read one Markdown escape, character reference or Unicode scalar inside
+// the authored text span. Do not interpret decoded text as fresh markup.
+function visibleUnit(text, cursor, end) {
+  if (cursor >= end) return;
+  if (text[cursor] === "&") {
+    const ref = readCharacterReference(text, cursor);
+    if (ref && ref.end <= end) return ref;
+  }
+  if (
+    text[cursor] === "\\" &&
+    cursor + 1 < end &&
+    /[!-/:-@[-`{-~]/u.test(text[cursor + 1])
+  )
+    cursor++;
+  const value = String.fromCodePoint(text.codePointAt(cursor));
+  return { value, end: cursor + value.length };
+}
+
+// The caller already consumed one or two dots. Inspect at most the
+// remaining dot and slash, irrespective of how either was spelled.
+function directoryEnd(text, cursor, end, allowParent) {
+  let next = visibleUnit(text, cursor, end);
+  if (allowParent && next?.value === ".")
+    next = visibleUnit(text, next.end, end);
+  return next?.value === "/" ? next.end : undefined;
+}
+
 // Read one text node. An empty string marks a stop, undefined means
 // the node ran out of text and null defers to the next inline for a
 // symbol. A rendered stop ends the search without creating an editable
@@ -374,36 +400,21 @@ function proseWord(text, start, end, diagnostic, quotes, symbol) {
     )
       return numeric ?? "";
 
-    const ref = raw === "&" && readCharacterReference(text, cursor);
-    let visible;
-    if (ref && ref.end <= end) {
-      visible = ref.value;
-      cursor = ref.end;
-    } else {
-      if (
-        raw === "\\" &&
-        cursor + 1 < end &&
-        /[!-/:-@[-`{-~]/u.test(text[cursor + 1])
-      )
-        cursor++;
-      visible = String.fromCodePoint(text.codePointAt(cursor));
-      cursor += visible.length;
-    }
-
-    for (const point of visible) {
+    const unit = visibleUnit(text, cursor, end);
+    cursor = unit.end;
+    for (const point of unit.value) {
       if (letter.test(point)) return point;
       if (letterOrDigit.test(point)) {
         if (!symbol) return point;
         numeric = "0";
       }
-      if (
-        point === "." &&
-        separated &&
-        /^(?:\.?\/|[\p{L}\p{N}_])/u.test(
-          text.slice(cursor, Math.min(end, cursor + 2)),
+      if (point === "." && separated) {
+        const path = directoryEnd(text, cursor, end, true);
+        if (path !== undefined) cursor = path;
+        else if (
+          !/^[\p{L}\p{N}_]/u.test(visibleUnit(text, cursor, end)?.value ?? "")
         )
-      ) {
-        if (cursor < end && text[cursor] === ".") cursor++;
+          return numeric ?? "";
       } else if (terminalMarks.test(point)) return numeric ?? "";
       separated = whitespace.test(point);
     }
@@ -568,20 +579,44 @@ function followsAbbreviation(text, start, paragraphStart) {
   );
 }
 
+// An English suffix after an opaque object must be a complete suffix.
+// A hyphenated word or a paired quotation ending in a stop takes priority.
+// Only the first token of this text node can follow the opaque object.
+function opaqueSuffix(text, token) {
+  const following = text.slice(
+    token.end,
+    Math.min(token.textEnd, token.end + 6),
+  );
+  if (
+    !/^(?:[sdmt]|ll|ve|re)(?![\p{L}\p{M}\p{N}'’]|[-\u2010\u2011]\p{L})/iu.test(
+      following,
+    )
+  )
+    return false;
+  for (let cursor = token.end; cursor < token.textEnd; cursor++) {
+    if (text[cursor] !== "'") continue;
+    if (terminalMarks.test(text[cursor - 1])) return false;
+    if (
+      !letterOrDigit.test(text[cursor - 1]) ||
+      !letterOrDigit.test(text[cursor + 1] ?? "")
+    )
+      break;
+  }
+  return true;
+}
+
 function closingDelimiter(text, token, frames, afterSpace, previous) {
   const raw = token.raw;
   const straight = raw === '"' || raw === "'";
   // An opaque object can take a contraction or possessive. It is
   // not a preceding letter in the first word of adjacent quoted speech.
   if (raw === "'" && !afterSpace) {
-    const following = text.slice(token.end, token.end + 4);
     if (previous?.opaque) {
-      if (/^(?:[sdmt]|ll|ve|re)(?![\p{L}\p{M}\p{N}'’])/iu.test(following))
-        return null;
+      if (opaqueSuffix(text, token)) return null;
     } else if (
       (letterOrDigit.test(text[token.start - 1] ?? "") ||
         previous?.kind === "atom") &&
-      letterOrDigit.test(following)
+      letterOrDigit.test(text.slice(token.end, token.end + 2))
     )
       return null;
   }
@@ -647,6 +682,29 @@ function inlineStarter(next, afterSymbol = false) {
     };
   }
   return { valid: next.starter, lower: false, hold: next.hold };
+}
+
+// Only a literal bracket pair in this text node can supply its own
+// sentence. Layout can join soft lines, while diagnostics use source rows.
+function bracketedSentence(text, token, diagnostic, quotes) {
+  let mark = false;
+  let previous;
+  for (let cursor = token.end; cursor < token.textEnd; cursor++) {
+    const ch = text[cursor];
+    if (ch === "[") return false;
+    if (ch === "]") return mark;
+    if (ch === "\n" || ch === "\r") {
+      if (
+        diagnostic ||
+        terminalMarks.test(previous ?? "") ||
+        !joinableBreak(text, cursor, quotes)
+      )
+        return false;
+    }
+    if (!whitespace.test(ch)) previous = ch;
+    if (/[.!?。！？]/u.test(ch)) mark = true;
+  }
+  return false;
 }
 
 function starter(
@@ -719,16 +777,8 @@ function starter(
   }
   // A self-contained bracketed sentence can open a new line even when
   // the first visible letter is lowercase. A plain label cannot.
-  if (raw === "[") {
-    bracketText.lastIndex = next.end;
-    const body = bracketText.exec(text);
-    if (
-      body &&
-      bracketText.lastIndex <= paragraphEnd &&
-      /[.!?。！？]/u.test(body[0])
-    )
-      return { valid: true, lower: false, hold, sentence: true };
-  }
+  if (raw === "[" && bracketedSentence(text, next, diagnostic, quotes))
+    return { valid: true, lower: false, hold, sentence: true };
   let prefix = false;
   // Parsed emphasis and code already have inline boundaries. Literal
   // markers are punctuation on both sides of a soft-line join.
@@ -1008,7 +1058,16 @@ function scanParagraph(
       frames.pop();
       if (token.raw === "]") brackets--;
     }
-    const direct = token.kind === "text" && terminalMarks.test(token.raw);
+    // A slash belongs to the path, never to a sentence after the dot.
+    // Avoid starting another suffix scan for every successive ./ or ../.
+    const direct =
+      token.kind === "text" &&
+      terminalMarks.test(token.raw) &&
+      !(
+        (token.raw === "." || token.raw === "..") &&
+        directoryEnd(text, token.end, token.textEnd, token.raw === ".") !==
+          undefined
+      );
     const ends = delimiter === "close" && !gap && Boolean(previous?.mark);
     // Inside a literal label, a terminator protects the following line
     // break but does not request a new one. Unmatched closers are prose.
