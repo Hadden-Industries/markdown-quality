@@ -36,13 +36,13 @@ function codeHints(value) {
   }
   return {
     prefix,
-    word: endsWithWord(value),
+    word: finalWordCharacter(value),
     last: value.trimEnd().at(-1) ?? "",
   };
 }
 
-export function endsWithWord(value) {
-  return /[\p{L}\p{N}]\p{M}*$/u.test(value);
+export function finalWordCharacter(value) {
+  return /([\p{L}\p{N}])\p{M}*$/u.exec(value)?.[1] ?? "";
 }
 
 /** Keep opaque metadata/HTML and whitespace-sensitive code spans out of printers. */
