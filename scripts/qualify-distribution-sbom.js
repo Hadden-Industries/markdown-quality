@@ -258,7 +258,8 @@ function verifyExtractedArchive(root, archive) {
 }
 
 /** Admit the actual installed or extracted core once, before any recipient tool reads it. */
-function verifyCoreTree(root, archive, release, wasm) {
+export function verifyCoreTree(root, archive, release) {
+  const { backend, kind } = releaseContract(release.version);
   verifyExtractedArchive(root, archive);
   const metadata = JSON.parse(readOwned(root, "package.json"));
   assert.equal(metadata.name, archive.package);
@@ -269,14 +270,14 @@ function verifyCoreTree(root, archive, release, wasm) {
     metadata,
     release.source.lockSha256,
   );
-  if (wasm) {
+  if (backend === "wasm") {
     const toolManifest = readOwned(root, "assets/tool-manifest.json");
     assert.equal(hash(toolManifest), release.toolManifestSha256);
     assert.deepEqual(JSON.parse(toolManifest), release.wasm);
   }
-  if (releaseContract(release.version).backend === "first-party")
+  if (backend === "first-party")
     verifyFirstPartyArchiveInventory(release, archive.files);
-  if (releaseContract(release.version).kind === "core-only") {
+  if (kind === "core-only") {
     assert.deepEqual(
       JSON.parse(readOwned(root, "assets/source-identity.json")),
       release.source,
@@ -547,7 +548,7 @@ async function qualifyWindowsRecipients({
       readOwned(install, "archives/" + archive.filename).equals(archiveBytes),
     );
     const installed = join(install, "node_modules", archive.package);
-    verifyCoreTree(installed, archive, release, true);
+    verifyCoreTree(installed, archive, release);
     for (const companion of companions)
       assert.ok(
         !existsSync(join(install, "node_modules", companion)),
@@ -884,7 +885,7 @@ export async function qualifyDistributionSbom(
       });
       const inventory =
         archive.name === "core"
-          ? verifyCoreTree(extracted, archive, release, wasm)
+          ? verifyCoreTree(extracted, archive, release)
           : verifyExtractedArchive(extracted, archive);
       if (archive.name === "core" && coreOnly) {
         shippedMetadata = JSON.parse(readOwned(extracted, "package.json"));

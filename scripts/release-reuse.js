@@ -313,6 +313,7 @@ export async function reuseQualification({
           version: promoted.version,
           platform: candidate.platform,
           node: candidate.node,
+          engine: promoted.engine,
           readMeasuredCorpusEvidence: () =>
             releaseBytes(
               join(measurements, "qualification.json"),

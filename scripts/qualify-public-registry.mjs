@@ -657,6 +657,7 @@ try {
           node: process.version,
           platform,
           wasmSha256: expectedEngine?.wasmSha256,
+          engine: expectedEngine,
         };
         ({ performance: performanceEvidence, report: corpusReport } =
           createMeasuredCorpusEvidence(reportBytes, subject, actualPython));

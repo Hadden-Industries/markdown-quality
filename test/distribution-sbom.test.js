@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 import {
   reconcileEmbeddedRustSbom,
   reconcileMergedSbom,
+  reconcileFirstPartySboms,
   verifyRecipientSbom,
   bindCoreSbom,
   bindNativeSbom,
@@ -563,6 +564,58 @@ test("v5 requires the core alone and records the exact JavaScript engine digest"
     engine.sourceSha256,
   );
   assert.deepEqual(core.hashes, [{ alg: "SHA-256", content: archive.sha256 }]);
+  const original = bind();
+  original.bomFormat = "CycloneDX";
+  original.metadata.component["bom-ref"] = "root";
+  original.components[0]["bom-ref"] = "library";
+  original.components[1]["bom-ref"] = "manifest";
+  const compose = (input) => ({
+    bomFormat: "CycloneDX",
+    metadata: {
+      component: {
+        "bom-ref": "distribution",
+        name: "markdown-quality-distribution",
+        version: archive.version,
+      },
+    },
+    components: [
+      {
+        ...structuredClone(input.metadata.component),
+        components: structuredClone(input.components),
+      },
+    ],
+  });
+  const reconcile = (core, merged = compose(core)) =>
+    reconcileFirstPartySboms(core, merged, archive, engine);
+  reconcile(original);
+  for (const change of [
+    (component) => {
+      component.hashes[0].content = "0".repeat(64);
+    },
+    (component) => {
+      component.properties[1].value = "0".repeat(64);
+    },
+    (component) => {
+      component.version = "5.0.1";
+    },
+  ]) {
+    const stale = structuredClone(original);
+    change(stale.metadata.component);
+    assert.throws(() => reconcile(stale), /core attribution/u);
+    assert.throws(
+      () => reconcile(original, compose(stale)),
+      /package root|package attribution/u,
+    );
+  }
+  const staleFile = structuredClone(original);
+  staleFile.components[1].hashes[0].content = "0".repeat(64);
+  assert.throws(() => reconcile(staleFile), /Unmapped core file/u);
+  const incomplete = compose(original);
+  incomplete.components[0].components.pop();
+  assert.throws(
+    () => reconcile(original, incomplete),
+    /lost component coverage/u,
+  );
   for (const invalid of [
     { engine: null },
     { engine: { ...engine, version: "4.0.1" } },

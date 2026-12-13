@@ -31,6 +31,7 @@ import {
   createMeasuredCorpusEvidence,
   encodeConsumerLayoutReport,
   validateConsumer,
+  verifyMeasuredCorpusEvidence,
 } from "../scripts/ci-consumer.js";
 import { snapperEngineIdentity as engine } from "../src/snapper-tool.js";
 import {
@@ -157,7 +158,10 @@ test("corpus evidence retains only the reviewed ordered additions for each relea
   const { consumer } = f.records.find(
     ({ lane }) => lane.node === nodeSupport.reference,
   );
-  const observed = measuredCorpusOriginal(consumer.performance, consumer);
+  const subject = { ...consumer, engine: firstPartyEngine(version) };
+  const observed = measuredCorpusOriginal(consumer.performance, subject);
+  for (const corpus of Object.values(observed.corpora))
+    for (const sample of corpus.observations) sample.engine = subject.engine;
   const python = consumer.performance.python;
   const encode = () => Buffer.from(JSON.stringify(observed));
   const reviewed = {
@@ -166,21 +170,21 @@ test("corpus evidence retains only the reviewed ordered additions for each relea
   };
   const field = "reviewedDiagnosticAdditionsSha256";
   assert.throws(
-    () => createMeasuredCorpusEvidence(encode(), consumer, python),
+    () => createMeasuredCorpusEvidence(encode(), subject, python),
     /owlapi reviewed diagnostic additions/u,
   );
   for (const [name, digest] of Object.entries(reviewed))
     observed.corpora[name][field] = digest;
   const { performance } = createMeasuredCorpusEvidence(
     encode(),
-    consumer,
+    subject,
     python,
   );
   for (const [name, digest] of Object.entries(reviewed))
     assert.equal(performance.corpora[name][field], digest);
   observed.corpora.webvowl[field] = reviewed.owlapi;
   assert.throws(
-    () => createMeasuredCorpusEvidence(encode(), consumer, python),
+    () => createMeasuredCorpusEvidence(encode(), subject, python),
     /webvowl reviewed diagnostic additions/u,
   );
 
@@ -206,6 +210,57 @@ test("corpus evidence retains only the reviewed ordered additions for each relea
         python,
       ),
     /owlapi unexpected diagnostic additions/u,
+  );
+});
+
+test("v5 measured samples bind the complete trusted engine during capture and replay", () => {
+  const version = "5.0.0";
+  const f = fixture(1, false, version);
+  const { consumer } = f.records.find(
+    ({ lane }) => lane.node === nodeSupport.reference,
+  );
+  const engine = { ...firstPartyEngine(version), sourceSha256: "2".repeat(64) };
+  const subject = { ...consumer, engine };
+  const observed = measuredCorpusOriginal(consumer.performance, subject);
+  for (const [name, corpus] of Object.entries(observed.corpora)) {
+    corpus.reviewedDiagnosticAdditionsSha256 =
+      corpusOracles.reviewedDiagnosticAdditions["4.0.1"].corpora[name];
+    for (const sample of corpus.observations) sample.engine = { ...engine };
+  }
+  const encode = () => Buffer.from(JSON.stringify(observed));
+  const sample = observed.corpora.webvowl.observations.at(-1);
+  const capture = () =>
+    createMeasuredCorpusEvidence(encode(), subject, consumer.performance.python)
+      .performance;
+  const performance = capture();
+  sample.engine = firstPartyEngine(version);
+  assert.throws(capture, /webvowl measured sample engine differs/u);
+
+  const bytes = encode();
+  const changed = {
+    ...performance,
+    reportSha256: createHash("sha256").update(bytes).digest("hex"),
+  };
+  assert.throws(
+    () =>
+      verifyMeasuredCorpusEvidence(changed, {
+        ...subject,
+        readMeasuredCorpusEvidence: () => bytes,
+      }),
+    /webvowl measured sample engine differs/u,
+  );
+  assert.deepEqual(
+    performance.corpora.webvowl.observations.at(-1).engine,
+    engine,
+  );
+  verifyMeasuredCorpusEvidence(performance, subject);
+  performance.corpora.webvowl.observations.at(-1).engine = {
+    ...engine,
+    extra: true,
+  };
+  assert.throws(
+    () => verifyMeasuredCorpusEvidence(performance, subject),
+    /webvowl measured sample engine differs/u,
   );
 });
 

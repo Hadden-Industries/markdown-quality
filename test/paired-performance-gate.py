@@ -8,7 +8,7 @@ import math
 import runpy
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -78,6 +78,52 @@ class PairedGateTests(unittest.TestCase):
 
 
 class FirstPartyPairedGateTests(unittest.TestCase):
+    def test_paired_corpus_uses_sdk_validation_after_the_versioned_oracle(self):
+        observe = FIRST_PARTY["observe"]
+        state = observe.__globals__
+        observer = state["observer"]
+        spec_path = Path("owlapi/spec.json")
+        output = Path("arm")
+        identity = {"version": "4.0.1"}
+        result = {"package": {"version": "4.0.1"}, "engine": {"backend": "wasm"}}
+        spec = {"method": "corpus", "root": "corpus", "oracle": "incumbent.json", "config": "config.json", "exitCode": 1}
+        originals = {spec_path: spec, output / "worker-count.json": {"workers": 1}}
+        verify_identity = Mock()
+        verify_corpus = Mock(return_value="c" * 64)
+        validator = Mock()
+        stdout_sha256 = "a" * 64
+        with patch.dict(state, read=originals.__getitem__, write=Mock(), verify_inputs=Mock(),
+                        file_digest=Mock(return_value=Mock(hexdigest=Mock(return_value=stdout_sha256))),
+                        pinned_bytes=Mock(return_value=json.dumps(result).encode()), verify_report_identity=verify_identity,
+                        corpus_additions=verify_corpus, outcome_digest=Mock()), \
+             patch.dict(observer, isolated_environment=Mock(return_value={}), performance_command=Mock(),
+                        observe_process=Mock(return_value=(1, 1, {"timedOut": False, "activeDescendants": 0})),
+                        result_telemetry=Mock(return_value={})), \
+             patch.dict(state["legacy"], cli_path=Mock(), verify_public_workload=Mock()), \
+             patch.object(state["subprocess"], "run", validator):
+            observe("node", Path("package"), "wasm", identity, spec_path, output)
+        verify_identity.assert_called_once_with(result, "wasm", identity)
+        verify_corpus.assert_called_once_with("owlapi", Path("incumbent.json"), spec, result)
+        self.assertEqual(validator.call_args.args[0][2], "validate-reviewed-corpus-result")
+        self.assertEqual(validator.call_args.args[0][-2:], [str(output / "stdout.json"), stdout_sha256])
+
+    def test_both_paired_observer_entries_delegate_to_the_owned_scope(self):
+        main = FIRST_PARTY["main"]
+        state = main.__globals__
+        operation = Mock()
+        owned = Mock()
+        identity = {"version": "4.0.1"}
+        for action, probes in (("--observe", False), ("--observe-workers", True)):
+            with self.subTest(action=action), \
+                 patch.object(sys, "argv", ["pairs", action, "node", "package", "wasm", "run", "spec", "output"]), \
+                 patch.dict(state, observe=operation, read=Mock(return_value={"wasm": identity})), \
+                 patch.dict(state["observer"], observe_in_owned_scope=owned):
+                self.assertEqual(main(), 0)
+                owned.assert_called_once_with(operation, "node", Path("package"), "wasm", identity,
+                                              Path("spec"), Path("output"), probes)
+                operation.assert_not_called()
+                owned.reset_mock()
+
     def test_corpus_review_preserves_order_and_raw_source_names(self):
         verify = FIRST_PARTY["observer"]["verify_corpus_diagnostics"]
         kept = {"source": "quality", "rule": "one", "line": 2}
@@ -147,7 +193,9 @@ class FirstPartyPairedGateTests(unittest.TestCase):
         pins = {windows: "1" * 64, ubuntu: "2" * 64}
         receipts = {windows: windows, ubuntu: ubuntu}
         common = {"baseline": {"version": "4.0.1"}, "candidate": {"version": "5.0.0"},
-                  "workloadPreimageSha256": "3" * 64, "passed": True, "workloads": {}}
+                  "workloadPreimageSha256": "3" * 64, "dependencyGraphSha256": "4" * 64,
+                  "outcomes": {"owlapi": "5" * 64}, "targetedOutcomes": {"clean-check.json": "6" * 64},
+                  "cliWorkerOutcomes": {"cold-cli-check-one": "7" * 64}, "passed": True, "workloads": {}}
 
         def replay(root, _pin, *_approved):
             return {"lane": root, **common}
@@ -162,15 +210,16 @@ class FirstPartyPairedGateTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "independent reference lane"):
                 admit(receipts, {windows: pins[windows], ubuntu: pins[windows]}, "", "", "", "")
 
-        def swapped(root, _pin, *_approved):
-            result = replay(root, _pin)
-            if root == ubuntu:
-                result["candidate"] = {"version": "5.0.1"}
-            return result
+        for field in ("candidate", "dependencyGraphSha256", "outcomes", "targetedOutcomes", "cliWorkerOutcomes"):
+            def swapped(root, _pin, *_approved):
+                result = replay(root, _pin)
+                if root == ubuntu:
+                    result[field] = {"different": "8" * 64}
+                return result
 
-        with patch.dict(admit.__globals__, replay_lane=swapped):
-            with self.assertRaisesRegex(ValueError, "disagree on candidate"):
-                admit(receipts, pins, "", "", "", "")
+            with self.subTest(field=field), patch.dict(admit.__globals__, replay_lane=swapped):
+                with self.assertRaisesRegex(ValueError, f"disagree on {field}"):
+                    admit(receipts, pins, "", "", "", "")
 
 
 if __name__ == "__main__":

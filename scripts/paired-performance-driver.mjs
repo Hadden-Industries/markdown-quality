@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Reference-platform qualification driver. Command-line check timing starts the real bin directly.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createRequire } from "node:module";
@@ -77,7 +78,7 @@ async function direct({ packageRoot, backend, spec }) {
   };
 }
 
-async function checkPublic(sdk, packageRoot, result, spec, backend) {
+async function checkPublic(sdk, packageRoot, result, spec, exactOracle) {
   if (spec.mode === "check") {
     const { admitCheckEvidence } = await fromPackage(
       packageRoot,
@@ -92,7 +93,7 @@ async function checkPublic(sdk, packageRoot, result, spec, backend) {
   assert.deepEqual(result.errors, []);
   assert.deepEqual(result.selection.files, [...spec.files].sort());
   assert.deepEqual(result.writtenPaths, []);
-  if (spec.oracle && backend !== "first-party") {
+  if (spec.oracle && exactOracle) {
     const oracle = read(spec.oracle);
     assert.deepEqual(result.diagnostics, oracle.diagnostics);
     assert.deepEqual(result.selection.files, oracle.selection.files);
@@ -102,8 +103,14 @@ async function checkPublic(sdk, packageRoot, result, spec, backend) {
 if (!isMainThread) {
   parentPort.postMessage(await direct(workerData));
 } else {
-  const [action, packageRoot, backend, specPath, argument] =
-    process.argv.slice(2);
+  const [
+    action,
+    packageRoot,
+    backend,
+    specPath,
+    argument,
+    reviewedResultSha256,
+  ] = process.argv.slice(2);
   assert.ok(["native", "wasm", "first-party"].includes(backend));
   const spec = read(specPath);
   if (action === "direct") {
@@ -132,7 +139,17 @@ if (!isMainThread) {
       pathToFileURL(require.resolve("@hadden-industries/markdown-quality"))
     );
     if (action === "validate-result") {
-      await checkPublic(sdk, packageRoot, read(argument), spec, backend);
+      await checkPublic(sdk, packageRoot, read(argument), spec, true);
+    } else if (action === "validate-reviewed-corpus-result") {
+      assert.ok(spec.method === "corpus" && backend !== "native");
+      // The paired controller has already verified the full engine identity
+      // and reviewed findings. Validate the same result with its installed SDK.
+      const bytes = readFileSync(argument);
+      assert.equal(
+        createHash("sha256").update(bytes).digest("hex"),
+        reviewedResultSha256,
+      );
+      await checkPublic(sdk, packageRoot, JSON.parse(bytes), spec, false);
     } else {
       assert.equal(action, "sdk");
       let workers = 0;

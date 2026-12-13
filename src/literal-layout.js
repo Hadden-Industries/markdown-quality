@@ -2,6 +2,7 @@
 import { fail } from "./contracts.js";
 import { printMarkdown } from "./markdown-printer.js";
 import { parse } from "./analysis.js";
+import { displayLiteral } from "./literal-protection.js";
 
 /** Return split-array literal row indices, optionally collecting empty indented code rows. */
 export function protectedLiteralRows(
@@ -12,6 +13,16 @@ export function protectedLiteralRows(
   const rows = text.split(/(\r\n|\r|\n)/u);
   const selected = new Set();
   function visit(node, quoteDepth = 0) {
+    if (displayLiteral(text, node)) {
+      // Trailing bytes on the closing delimiter are outside the payload.
+      for (
+        let line = node.position.start.line;
+        line < node.position.end.line;
+        line++
+      )
+        selected.add((line - 1) * 2);
+      return;
+    }
     if (node.type === "blockquote") quoteDepth++;
     if (node.type === "code") {
       // The parser locates actual opening fences at their marker; indented code

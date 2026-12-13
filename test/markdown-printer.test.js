@@ -116,6 +116,21 @@ test("list padding stays valid even at the largest configured tab width", () => 
     }
   }
 });
+test("a leading list code block uses the marker width on all its rows", () => {
+  for (const [marker, width] of [
+    ["-", 2],
+    ["10.", 4],
+  ]) {
+    const content = " ".repeat(width);
+    const later = " ".repeat(width + 2);
+    const source = `${marker} ~~~text\n${content}  literal  \n${content}~~~\n\n${content}Following paragraph.\n`;
+    const expected = `${marker} ${fence}text\n${content}  literal  \n${content}${fence}\n\n${later}Following paragraph.\n`;
+    const formatted = layout(source, { tabWidth: width + 2 });
+    assert.equal(formatted, expected);
+    assert.equal(layout(formatted, { tabWidth: width + 2 }), expected);
+  }
+});
+
 test("destinations and titles round-trip when unwrapped text would change their meaning", () => {
   for (const [input, expected] of [
     ["[//]: <> (comment)", '[//]: <> "comment"'],

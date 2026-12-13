@@ -438,6 +438,22 @@ export function reconcileWasmRuntimeEdges(
   return bom;
 }
 
+/** Reopen both v5 originals without repairing a stale attribution in place. */
+export function reconcileFirstPartySboms(core, merged, archive, engine) {
+  assert.equal(releaseContract(archive.version).backend, "first-party");
+  assert.equal(core.bomFormat, "CycloneDX");
+  assert.equal(merged.bomFormat, "CycloneDX");
+  assert.equal(merged.metadata.component.name, "markdown-quality-distribution");
+  assert.equal(merged.metadata.component.version, archive.version);
+  const expected = bindCoreSbom(structuredClone(core), { archive, engine });
+  assert.deepEqual(
+    core,
+    expected,
+    "Stored core attribution differs from the release",
+  );
+  reconcileMergedSbom(merged, [core]);
+}
+
 /** Native hierarchical composition must conserve components, rights and graph edges. */
 export function reconcileMergedSbom(merged, inputs) {
   assert.equal(merged.components.length, inputs.length);
