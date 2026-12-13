@@ -359,11 +359,60 @@ function referenceWord(text, node, range, diagnostic, quotes) {
   }
 }
 
-function filePrefix(text, start, prefix, dot = prefix) {
-  return (
-    (prefix === start || whitespace.test(text[prefix - 1])) &&
-    /^(?:\.?\/|[\p{L}\p{N}_])/u.test(text.slice(dot + 1, dot + 3))
-  );
+// Read one text node. An empty string marks a stop, undefined means
+// the node ran out of text and null defers to the next inline for a
+// symbol. A rendered stop ends the search without creating an editable
+// gap in the middle of a character reference.
+function proseWord(text, start, end, diagnostic, quotes, symbol) {
+  let separated = true;
+  let numeric;
+  for (let cursor = start; cursor < end;) {
+    const raw = text[cursor];
+    if (
+      (raw === "\n" || raw === "\r") &&
+      (diagnostic || !joinableBreak(text, cursor, quotes))
+    )
+      return numeric ?? "";
+
+    const ref = raw === "&" && readCharacterReference(text, cursor);
+    let visible;
+    if (ref && ref.end <= end) {
+      visible = ref.value;
+      cursor = ref.end;
+    } else {
+      if (
+        raw === "\\" &&
+        cursor + 1 < end &&
+        /[!-/:-@[-`{-~]/u.test(text[cursor + 1])
+      )
+        cursor++;
+      visible = String.fromCodePoint(text.codePointAt(cursor));
+      cursor += visible.length;
+    }
+
+    for (const point of visible) {
+      if (letter.test(point)) return point;
+      if (letterOrDigit.test(point)) {
+        if (!symbol) return point;
+        numeric = "0";
+      }
+      if (
+        point === "." &&
+        separated &&
+        /^(?:\.?\/|[\p{L}\p{N}_])/u.test(
+          text.slice(cursor, Math.min(end, cursor + 2)),
+        )
+      ) {
+        if (cursor < end && text[cursor] === ".") cursor++;
+      } else if (terminalMarks.test(point)) return numeric ?? "";
+      separated = whitespace.test(point);
+    }
+  }
+  // Symbols prefer the case of an available word. An amount still
+  // counts when the next citation or comment cannot supply that word.
+  const inline = symbol?.nextInline;
+  if (inline && inlineStarter(inline, true).valid) return null;
+  return numeric;
 }
 
 // An empty comment or symbol-only label borrows evidence of a word from
@@ -399,54 +448,8 @@ function followingProse(text, paragraph, quoteDepth, diagnostic) {
       if (openingAtomTypes.has(node.type)) word = true;
       continue;
     }
-    for (let cursor = start; cursor < end;) {
-      if (
-        text[cursor] === "\\" &&
-        /[!-/:-@[-`{-~]/u.test(text[cursor + 1] ?? "")
-      ) {
-        if (
-          text[cursor + 1] === "." &&
-          filePrefix(text, start, cursor, cursor + 1)
-        ) {
-          cursor += text[cursor + 2] === "." ? 3 : 2;
-          continue;
-        }
-        if (terminalMarks.test(text[cursor + 1])) {
-          word = undefined;
-          break;
-        }
-        cursor += 2;
-        continue;
-      }
-      const ref = readCharacterReference(text, cursor);
-      if (ref && ref.end <= end) {
-        const visible = /[\p{L}\p{N}]/u.exec(ref.value);
-        if (visible) {
-          word = visible[0];
-          break;
-        }
-        cursor = ref.end;
-        continue;
-      }
-      const scalar = String.fromCodePoint(text.codePointAt(cursor));
-      cursor += scalar.length;
-      if (scalar === "." && filePrefix(text, start, cursor - 1)) {
-        if (text[cursor] === ".") cursor++;
-        continue;
-      }
-      if (letterOrDigit.test(scalar)) {
-        word = scalar;
-        break;
-      }
-      if (
-        terminalMarks.test(scalar) ||
-        ((scalar === "\n" || scalar === "\r") &&
-          (diagnostic || !joinableBreak(text, cursor - 1, quoteDepth)))
-      ) {
-        word = undefined;
-        break;
-      }
-    }
+    const cue = proseWord(text, start, end, diagnostic, quoteDepth);
+    if (cue !== undefined) word = cue || undefined;
   }
   return following;
 }
@@ -568,12 +571,13 @@ function followsAbbreviation(text, start, paragraphStart) {
 function closingDelimiter(text, token, frames, afterSpace, previous) {
   const raw = token.raw;
   const straight = raw === '"' || raw === "'";
-  // An opaque object can take a possessive suffix, but the object is
+  // An opaque object can take a contraction or possessive. It is
   // not a preceding letter in the first word of adjacent quoted speech.
   if (raw === "'" && !afterSpace) {
-    const following = text.slice(token.end, token.end + 3);
+    const following = text.slice(token.end, token.end + 4);
     if (previous?.opaque) {
-      if (/^[sS](?![\p{L}\p{M}\p{N}'’])/u.test(following)) return null;
+      if (/^(?:[sdmt]|ll|ve|re)(?![\p{L}\p{M}\p{N}'’])/iu.test(following))
+        return null;
     } else if (
       (letterOrDigit.test(text[token.start - 1] ?? "") ||
         previous?.kind === "atom") &&
@@ -598,52 +602,29 @@ function closingDelimiter(text, token, frames, afterSpace, previous) {
 // stop. Never read a link destination or code spelling as surrounding prose.
 // Only the formatting pass can look across a line it would itself join.
 function followingWord(text, token, diagnostic, quotes) {
-  const end = token.textEnd;
-  let numeric = false;
-  for (let cursor = token.start; cursor < end;) {
-    // A numeric character reference can render punctuation or whitespace.
-    // Its source digits and a named reference's spelling are not words.
-    if (
-      text[cursor] === "\\" &&
-      cursor + 1 < end &&
-      /[!-/:-@[-`{-~]/u.test(text[cursor + 1])
-    ) {
-      cursor++;
-    } else if (text[cursor] === "&") {
-      const ref = readCharacterReference(text, cursor);
-      if (ref && ref.end <= end) {
-        for (const point of ref.value) {
-          if (letter.test(point)) return point;
-          numeric ||= letterOrDigit.test(point);
-        }
-        cursor = ref.end;
-        continue;
-      }
-    }
-    const scalar = String.fromCodePoint(text.codePointAt(cursor));
-    if (letter.test(scalar)) return scalar;
-    if (terminalMarks.test(scalar)) return numeric ? "0" : "";
-    if (scalar === "\n" || scalar === "\r") {
-      if (diagnostic || !joinableBreak(text, cursor, quotes))
-        return numeric ? "0" : "";
-    }
-    numeric ||= letterOrDigit.test(scalar);
-    cursor += scalar.length;
-  }
-  return token.nextInline &&
-    !token.nextInline.opaque &&
-    token.nextInline.referenceWord !== null
-    ? null
-    : numeric
-      ? "0"
-      : "";
+  const cue = proseWord(
+    text,
+    token.start,
+    token.textEnd,
+    diagnostic,
+    quotes,
+    token,
+  );
+  return cue === undefined ? "" : cue;
 }
 
 function sentenceLower(value) {
   return lowering.test(value) && !georgianInitial.test(value);
 }
 
-function inlineStarter(next) {
+function inlineStarter(next, afterSymbol = false) {
+  if (afterSymbol && next.html) {
+    // A word can follow several tags, or be an autolink label.
+    return {
+      valid: !next.comment || next.hasWord || Boolean(next.followingWord),
+      lower: !next.comment,
+    };
+  }
   if (next.opaque || next.referenceWord === null)
     return { valid: false, lower: false, hold: false };
   if (next.footnote || next.shortcut === "linkReference") {
@@ -749,33 +730,20 @@ function starter(
       return { valid: true, lower: false, hold, sentence: true };
   }
   let prefix = false;
-  if (
-    !letterOrDigit.test(initial) &&
-    !(delimiter === "open" && /^[*_`]/u.test(initial))
-  ) {
+  // Parsed emphasis and code already have inline boundaries. Literal
+  // markers are punctuation on both sides of a soft-line join.
+  if (!letterOrDigit.test(initial)) {
     initial = followingWord(text, next, diagnostic, quotes);
     if (initial === null) {
       // The symbol would open the new line. Consult the following
       // inline for case and provenance, never for a replacement range.
       const inline = next.nextInline;
-      if (inline.html) {
-        const comment = inline.comment;
-        // A later word may follow several tags, or be an autolink label.
-        const hasWord =
-          !comment || inline.hasWord || Boolean(inline.followingWord);
-        return {
-          valid: hasWord,
-          lower: !comment,
-          hold,
-          inline,
-        };
-      }
-      const after = inlineStarter(inline);
+      const after = inlineStarter(inline, true);
       return {
         valid: after.valid,
         lower: after.lower,
         hold,
-        sentence: !after.lower,
+        sentence: !inline.html && !after.lower,
         inline,
       };
     }
