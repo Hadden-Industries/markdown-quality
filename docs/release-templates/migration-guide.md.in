@@ -43,6 +43,16 @@ Verify the engine's package version and source digest in place of the previous W
 The core has no production npm dependencies.
 Use the [historical KaTeX audit notice](katex-advisory.md) when examining a lockfile for a published release that installed those dependencies.
 
+### Version 5 sentence layout
+
+Review a format preview when upgrading documents that mix punctuation, citations, symbols and Markdown markup.
+The [first-party sentence policy](consumer-guide.md#sentence-layout) preserves the checked release examples and corpus results.
+Other punctuation decisions can differ from 4.0.1.
+Images and empty-label links no longer supply sentence text.
+For example, the punctuation in a shortcut image label cannot block sentence repairs in another paragraph.
+Shortcut references preserve the roles of inline code and emphasis, and escaped file names can supply the next word.
+Keep the existing independent link, accessibility and literal-preservation checks enabled.
+
 ### Version 5 file selection
 
 Review the `include` and `exclude` lists in the policy you use, including any policy selected with `--config`.

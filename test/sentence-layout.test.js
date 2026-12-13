@@ -289,7 +289,7 @@ test("shortcut citations keep their label semantics beside a terminal", () => {
     ["See this. [Ref]", false, true, "See this.\n[Ref]"],
     ["See this.[ref][]", true, true],
     ["See this.[label][ref]", true, true],
-    ["See this![ref]", true, false],
+    ["See this![ref]", false, false],
     ["See this![label][ref]", false, false],
     ["See this.[](https://example.com)", false, false],
   ]) {
@@ -312,11 +312,11 @@ test("shortcut citations keep their label semantics beside a terminal", () => {
   }
 });
 
-test("footnote labels keep their case and shortcut image punctuation stays visible", () => {
+test("footnote labels keep their case and shortcut images stay opaque", () => {
   for (const [body, expected, fused] of [
     ["See this. [^ref]", "See this. [^ref]", false],
     ["See this. [^Ref]", "See this.\n[^Ref]", true],
-    ["See this![x.]", "See this![x.]", true],
+    ["See this![x.]", "See this![x.]", false],
   ]) {
     const tail = "\n\n[^ref]: Explanation.\n\n[x.]: img.png\n";
     assert.equal(
@@ -432,13 +432,8 @@ test("label punctuation and shortcut images respect enclosing prose", () => {
     ["(See ![x.y])", false, false],
     ["![🚀 Launch]", false, false],
     ["(See ![Logo.svg])", false, false],
-    ["![Logo.svg]", true, true],
-    [
-      "Done. [](https://example.com) Next step.",
-      false,
-      true,
-      "Done.\n[](https://example.com) Next step.",
-    ],
+    ["![Logo.svg]", false, false],
+    ["Done. [](https://example.com) Next step.", false, false],
     ["Done.[](https://example.com) Next step.", false, false],
   ]) {
     const text = "One. Two.\n\n" + body + refs;
@@ -505,15 +500,10 @@ test("prefixed citations, quoted annotations and potential block openers retain 
     ["Ready. 🔗 [ref]", false, false],
     ["Ready. 🔗 [^ref]", false, false],
     ["Ready. 🔗 [guide.md]", false, true, "Ready.\n🔗 [guide.md]"],
-    ["![🚀 Launch!]", true, true],
+    ["![🚀 Launch!]", false, false],
     ["They asked (“What?”)¹ and left.", true, true],
     ["Done. [](../README.md) Next step.", false, false],
-    [
-      "Done. [](<../path>) Next step.",
-      false,
-      true,
-      "Done.\n[](<../path>) Next step.",
-    ],
+    ["Done. [](<../path>) Next step.", false, false],
     ["He wrote “Yes.”¹ ქართული.", true, true],
   ]) {
     const text = "One. Two.\n\n" + body + refs;
@@ -568,20 +558,14 @@ test("symbol prefixes keep their own edit gap separate from labels and destinati
     ["Done. 🎉 <!-- -->"],
     ["Done. 🎉 <!-- ... -->"],
     ["Done. 🎉 <!-- --> More.", "Done.\n🎉 <!-- --> More."],
-    ["Ready.🔗 [](https://example.org)", null],
-    ["Ready.🔗[](https://example.org)", null],
-    ["Done. [](./2025-report.md)", "Done.\n[](./2025-report.md)"],
-    ["Done. [](../2025/notes.md)", "Done.\n[](../2025/notes.md)"],
+    ["Ready.🔗 [](https://example.org)"],
+    ["Ready.🔗[](https://example.org)"],
+    ["Done. [](./2025-report.md)"],
+    ["Done. [](../2025/notes.md)"],
     ["Done. [](../2025/NOTES.md)"],
     ["Done.[](<HTTPS://example.org/foo(1)>)"],
-    [
-      "She asked “What?” 🔗 [](consumer-guide.md)",
-      "She asked “What?”\n🔗 [](consumer-guide.md)",
-    ],
-    [
-      "She asked “What?” [](consumer-guide.md)",
-      "She asked “What?”\n[](consumer-guide.md)",
-    ],
+    ["She asked “What?” 🔗 [](consumer-guide.md)"],
+    ["She asked “What?” [](consumer-guide.md)"],
     ["She said “Hi.” [details](url)", "She said “Hi.”\n[details](url)"],
     ["“**Hi.**” [details](url)"],
     ["Fig.→[日本語]\n\n[日本語]: https://example.com"],
@@ -674,7 +658,7 @@ test("wrapping and quoted starters respect the actual words and the original mar
     ["Ready. [](../1.2/notes.md)"],
     ["Ready! [](./1.md)"],
     ["Ready! [](../README.md)"],
-    ["Ready. [](./1/notes.md)", "Ready.\n[](./1/notes.md)"],
+    ["Ready. [](./1/notes.md)"],
     ["She said “Hi.” [^†]"],
     ["She said “Hi.” [^†] Next.", "She said “Hi.”\n[^†] Next."],
     ["「完了。」 [](../README.md)"],
@@ -773,14 +757,12 @@ test("citation words use their authored lines and decoded text", () => {
   }
 });
 
-test("quoted autolinks, relative fragments and long separators retain their boundary", () => {
+test("quoted autolinks and task markers keep their sentence cues", () => {
   for (const [body, expected] of [
     [
       "“Ready?” 🔗 alex@example.org replied.",
       "“Ready?”\n🔗 alex@example.org replied.",
     ],
-    ["Ready! [](./#installation) Next.", "Ready!\n[](./#installation) Next."],
-    ["Ready! [](./) then go.", "Ready!\n[](./) then go."],
     [
       "- [x] [**Status**]: Done! Next task.",
       "- [x] [**Status**]: Done!\n      Next task.",
@@ -790,9 +772,15 @@ test("quoted autolinks, relative fragments and long separators retain their boun
     assert.equal(formatSentences(text, parse(text)), expected + "\n");
     assert.deepEqual(kinds(text), [[1, "fused"]]);
   }
-  const long = "Ready. [](." + "/".repeat(32_768) + "1.md)\n";
-  assert.equal(formatSentences(long, parse(long)), long);
-  assert.deepEqual(kinds(long), []);
+  for (const target of [
+    "./#installation",
+    "./",
+    "." + "/".repeat(32_768) + "1.md",
+  ]) {
+    const text = "Ready! [](" + target + ") Next.\n";
+    assert.equal(formatSentences(text, parse(text)), text);
+    assert.deepEqual(kinds(text), []);
+  }
 });
 
 test("the public formatter sees the original comment and words after its protected wrapper", async () => {
@@ -867,7 +855,7 @@ test("prose lookahead observes opaque lines, escape spelling and empty-link dest
     ["Ready! [^†] [](../README.md)"],
     ["Ready! [](./)"],
     ["Ready!🔗 [](./)"],
-    ["Ready! [](./) then go.", "Ready!\n[](./) then go."],
+    ["Ready! [](./) then go."],
     ["“Finished.” 🔗 alex@example.org replied."],
     [
       "“Ready?” 🔗 alex@example.org replied.",
@@ -934,12 +922,9 @@ test("lookahead distinguishes decoded labels, escaped stops and wordless relativ
     ["Done. [^†] ![system diagram] Next."],
     ["Ready! [^†] \\!\nNext."],
     ["Done. [](./) Next."],
-    ["Done. [^†] [](./) then go.", "Done.\n[^†] [](./) then go."],
-    [
-      'Ready! [^†] [](./ "here") then go.',
-      'Ready!\n[^†] [](./ "here") then go.',
-    ],
-    ["Ready! [^†] [](#_) Next.", "Ready!\n[^†] [](#_) Next."],
+    ["Done. [^†] [](./) then go."],
+    ['Ready! [^†] [](./ "here") then go.'],
+    ["Ready! [^†] [](#_) Next."],
     ["Done. [](//𐐨.example.com/)"],
   ]) {
     const text = body + suffix;
@@ -948,6 +933,90 @@ test("lookahead distinguishes decoded labels, escaped stops and wordless relativ
   }
   const multiline = "Alpha!Beta.\n\nDone. [^†] [guide\n.md]" + suffix;
   assert.deepEqual(kinds(multiline), [[1, "fused"]]);
+});
+
+test("image and empty-link metadata cannot withhold unrelated sentence edits", () => {
+  const suffix =
+    "\n\n[^†]: Note.\n\n[Status diagram]: https://example.com/diagram.png\n";
+  for (const media of [
+    "![Status diagram]",
+    "![Status diagram][]",
+    "![Diagram!](https://example.com/diagram.png)",
+    "[![Diagram.](image.png)](https://example.com)",
+    "[][Status diagram]",
+    "[](./)",
+    "[](../README.md)",
+    "[](./#installation) Next.",
+    '[](./ "here") then go.',
+    "[](./) 5 more remain.",
+    "[](#_) Next.",
+    "[](\n<https://example.com>) Next.",
+    "[](//𐐨.example.com/)",
+  ]) {
+    for (const prefix of ["Ready. ", "Ready! [^†] ", "Ready.🔗 "]) {
+      const text = "One. Two.\n\n" + prefix + media + suffix;
+      const expected = text.replace("One. Two.", "One.\nTwo.");
+      assert.equal(formatSentences(text, parse(text)), expected, text);
+      assert.equal(formatSentences(expected, parse(expected)), expected, text);
+      assert.deepEqual(kinds(text), [[1, "fused"]], text);
+    }
+  }
+});
+
+test("the public SDK formats other prose beside shortcut images without reading their metadata as sentences", async () => {
+  for (const label of ["Status diagram", "Logo.svg", "🚀 Launch!"]) {
+    const body =
+      "One. Two.\n\nReady. [^†] ![" +
+      label +
+      "]\n\n[^†]: Note.\n\n[" +
+      label +
+      "]: https://example.com/image.png\n";
+    const root = fileURLToPath(new URL("../", import.meta.url));
+    const { diagnostics, document, errors, writtenPaths, exitCode } =
+      await processLogicalDocument({
+        root,
+        path: "docs/sentence-example.md",
+        content: Buffer.from(body),
+        mode: "format",
+      });
+    assert.deepEqual(errors, []);
+    assert.equal(exitCode, 0, JSON.stringify(diagnostics));
+    assert.deepEqual(writtenPaths, []);
+    assert.equal(
+      Buffer.from(document.contentBase64, "base64").toString(),
+      body.replace("One. Two.", "One.\nTwo."),
+    );
+  }
+});
+
+test("shortcut label markup is interpreted as parsed and footnote identifiers retain their spelling", () => {
+  for (const label of ["\x60npm\x60", "*npm*", "**npm**", "\x60&amp;\x60"]) {
+    const text =
+      "Install Node. [" +
+      label +
+      "] is included.\n\n[" +
+      label +
+      "]: https://example.com\n";
+    assert.equal(
+      formatSentences(text, parse(text)),
+      text.replace("Node. ", "Node.\n"),
+      text,
+    );
+    assert.deepEqual(kinds(text), [[1, "fused"]]);
+  }
+  for (const id of ["n&#46;1", "n&period;1", "n\\.1"]) {
+    const text = "Read this.[^" + id + "]\n\n[^" + id + "]: Note.\n";
+    assert.equal(formatSentences(text, parse(text)), text);
+    assert.deepEqual(kinds(text), []);
+  }
+  for (const name of [".env", "\\.env", "./docs", "\\./docs"]) {
+    const text = "Ready! [^†] " + name + " contains settings.\n\n[^†]: Note.\n";
+    assert.equal(
+      formatSentences(text, parse(text)),
+      text.replace("Ready! ", "Ready!\n"),
+    );
+    assert.deepEqual(kinds(text), [[1, "fused"]]);
+  }
 });
 
 test("only complete prose atoms expose terminal punctuation", () => {

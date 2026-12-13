@@ -1,5 +1,38 @@
 # First-party Markdown Quality runtime
 
+## Controlling amendment for sentence compatibility
+
+**DEC-13, maintainer decision of 13 December 2026.**
+Version 5 owns a documented [sentence layout policy](../consumer-guide.md#sentence-layout).
+Preserve the deployed behavior on the two frozen corpora and the release fixtures.
+Preserve authored meaning on every input, hold unsafe edits, fix instability and keep the independent convergence, resource and write safeguards.
+Outside the frozen cases, accept documented punctuation differences from 4.0.1.
+This controls the scope of DEC-06, DEC-11, DEC-12, REQ-04, REQ-05 and the sentence checks in SLICE-006 and SLICE-007.
+It leaves the selection, comparison, severity and release evidence contracts unchanged.
+
+The original formatter sometimes holds edits across a document because a shortcut image label contains punctuation.
+It can also choose a sentence break from a filename, fragment, optional title or the capitalization of a word after an empty link.
+Reproducing those decisions made unrelated edits depend on metadata.
+Treat images and links with no textual label as opaque inline boundaries.
+Their descriptions, destinations and titles supply neither a sentence start nor a word to an earlier symbol.
+Changing only those fields must not change sentence placement elsewhere.
+Keep alternative text, destination and reference checks independent.
+
+Use the parsed inline structure of shortcut references.
+Read ordinary prose and code spans according to their Markdown roles.
+Do not let encoded punctuation in a footnote identifier create an attached sentence stop.
+Preserve authored rows for diagnostics and use only editable soft continuations when planning layout.
+Document the treatment of escapes and symbols, including dot-prefixed file names.
+The [migration guide](../migration-guide.md#version-5-sentence-layout) describes the consumer impact.
+
+Keep the original signed characterization tests as historical evidence.
+Change only the outside-fixture expectations superseded by this decision and add independent tests that vary image labels, destination spellings, titles, markup and line endings.
+Compare the check results, format previews and normalization previews for all 130 selected documents against published 4.0.1.
+Run the installed release examples, fault probes, repeat-write checks and all 12 local workload pairs.
+Do not change an oracle or the diagnostic mapping to admit a mismatch.
+Outside that evidence, assess a reported difference against the documented policy, stability, meaning, write safety and resource limits.
+A difference in an undocumented punctuation heuristic alone does not require restoring it.
+
 ## Sentence preservation decisions from implementation
 
 **DEC-12, implementation evidence of 13 December 2026.**
