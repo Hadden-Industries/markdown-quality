@@ -92,22 +92,43 @@ function meaning(text) {
 // and list indentation cannot enter payload bytes. This policy protects
 // a single display occupying the paragraph, not inline expressions.
 function displayPayloads(text) {
-  if (!text.includes("$")) return [];
+  if (!text.includes("$$")) return [];
   const parser = parse({ extensions: [gfm(), frontmatter(["yaml"])] });
   const events = postprocess(
     parser.document().write(preprocess()(text, undefined, true)),
   );
+  const tasks = new Map();
+  for (const [kind, token] of events) {
+    if (kind === "enter" && token.type === "taskListCheck")
+      tasks.set(token.start.offset, token.end.offset - token.start.offset);
+  }
   const values = [];
+  const bom = text.startsWith("\uFEFF") ? 1 : 0;
   for (const [kind, token, context] of events) {
     if (kind !== "enter" || token.type !== "paragraph") continue;
-    const raw = context.sliceSerialize(token).replace(/[ \t]+$/u, "");
+    let raw = context.sliceSerialize(token).replace(/[ \t]+$/u, "");
+    const marker = tasks.get(token.start.offset);
+    if (marker) raw = raw.slice(marker).replace(/^(?:[ \t]+|\r\n?|\n)/u, "");
     if (
-      raw.startsWith("$") &&
+      raw.startsWith("$$") &&
       raw.length >= 4 &&
-      raw.endsWith("$") &&
-      !raw.slice(2, -2).includes("$")
-    )
-      values.push(raw.replace(/\r\n?/gu, "\n"));
+      raw.endsWith("$$") &&
+      !raw.slice(2, -2).includes("$$")
+    ) {
+      // The parser replaces NUL with U+FFFD. Container prefixes cannot
+      // contain either character, so their original order disambiguates
+      // literal replacement characters without restoring indentation.
+      const replacements = [];
+      if (raw.includes("\uFFFD")) {
+        const original = text.slice(
+          token.start.offset + bom,
+          token.end.offset + bom,
+        );
+        for (const point of original)
+          if (point === "\0" || point === "\uFFFD") replacements.push(point);
+      }
+      values.push({ payload: raw.replace(/\r\n?/gu, "\n"), replacements });
+    }
   }
   return values;
 }
