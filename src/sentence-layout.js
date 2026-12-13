@@ -8,6 +8,7 @@ import {
   completesDefinition,
   footnoteContinuation,
   opensFootnoteDefinition,
+  parse,
 } from "./markdown-parser.js";
 
 // Observed sentence policy, independent of the installed ICU segmentation data.
@@ -306,6 +307,23 @@ function joinableBreak(text, cursor, quotes) {
   );
 }
 
+// Return the first word for a case-sensitive destination, true for an
+// independent starter, and undefined for a link with no eligible prose.
+function emptyLinkWord(text, boundary, following) {
+  const spelling = text.slice(boundary.start + 3, boundary.end - 1);
+  const destination = spelling.replace(/^</u, "");
+  if (/^(?:https?|file):\/\//iu.test(destination)) return true;
+  const first = /[\p{L}\p{N}.!?]/u.exec(destination)?.[0];
+  if (first !== ".") return first;
+  // Consume leading dot segments once. A later period starts an
+  // extension or version component, not a new relative prefix.
+  let cursor = 0;
+  while (destination[cursor] === "." || destination[cursor] === "/") cursor++;
+  if (cursor === destination.length) return following;
+  const afterDots = /^[#/\p{N}_-]*(\p{L})/u.exec(destination.slice(cursor));
+  return afterDots && sentenceLower(afterDots[1]) ? true : undefined;
+}
+
 // An empty comment or symbol-only label borrows evidence of a word from
 // visible prose. Walk the parsed inlines once, in reverse. Audit sees only
 // the authored row. Layout also sees through a soft break it can join.
@@ -321,6 +339,12 @@ function followingProse(text, paragraph, quoteDepth, diagnostic) {
     }
     const start = range.start.offset,
       end = range.end.offset;
+    if (diagnostic && range.start.line !== range.end.line) word = undefined;
+    if (node.type === "link" && node.children.length === 0) {
+      following.set(node, word);
+      word = emptyLinkWord(text, { start, end }, word);
+      continue;
+    }
     if (
       node.type === "html" ||
       node.type === "footnoteReference" ||
@@ -328,9 +352,12 @@ function followingProse(text, paragraph, quoteDepth, diagnostic) {
     ) {
       following.set(node, word);
       if (node.type === "html") continue;
-      const label = node.label ?? node.identifier ?? "";
-      const visible = /[\p{L}\p{N}]/u.exec(label);
-      if (visible) word = visible[0];
+      const current = inlineStarter(text, {
+        ...inlineBoundary(text, node, range),
+        followingWord: word,
+      });
+      if (current.valid)
+        word = current.sentence ? true : (current.initial ?? word);
       continue;
     }
     if (node.type !== "text") {
@@ -340,6 +367,13 @@ function followingProse(text, paragraph, quoteDepth, diagnostic) {
       continue;
     }
     for (let cursor = start; cursor < end;) {
+      if (
+        text[cursor] === "\\" &&
+        /[!-/:-@[-`{-~]/u.test(text[cursor + 1] ?? "")
+      ) {
+        cursor += 2;
+        continue;
+      }
       const ref = readCharacterReference(text, cursor);
       if (ref && ref.end <= end) {
         const visible = /[\p{L}\p{N}]/u.exec(ref.value);
@@ -352,6 +386,14 @@ function followingProse(text, paragraph, quoteDepth, diagnostic) {
       }
       const scalar = String.fromCodePoint(text.codePointAt(cursor));
       cursor += scalar.length;
+      if (
+        scalar === "." &&
+        (cursor - 1 === start || whitespace.test(text[cursor - 2])) &&
+        /^(?:\.?\/|[\p{L}\p{N}_])/u.test(text.slice(cursor, cursor + 2))
+      ) {
+        if (text[cursor] === ".") cursor++;
+        continue;
+      }
       if (letterOrDigit.test(scalar)) {
         word = scalar;
         break;
@@ -384,6 +426,7 @@ function* tokens(text, paragraph, quoteDepth, diagnostic, inlineHtml) {
     }
     if (
       result.comment ||
+      result.emptyLink ||
       result.footnote ||
       result.shortcut === "linkReference"
     ) {
@@ -676,7 +719,8 @@ function startsSentence(text, previous, token, next, gap, diagnostic, quotes) {
   if (
     previous.closedMark &&
     previous.mark === "weak" &&
-    token.bareLabel &&
+    boundary.bareLabel &&
+    (!next.inline || previous.closedMark === "weak") &&
     sentenceLower(text.slice(boundary.start, boundary.start + 2))
   )
     return false;
@@ -684,22 +728,11 @@ function startsSentence(text, previous, token, next, gap, diagnostic, quotes) {
     const spelling = text.slice(boundary.start + 3, boundary.end - 1);
     if (previous.abbreviation || !spelling) return false;
     if (!gap && !next.inline) return /^[\p{Uppercase}\p{N}]/u.test(spelling);
-    const destination = spelling.replace(/^</u, "");
-    if (/^(?:https?|file):\/\//iu.test(destination)) return true;
-    const first = /[\p{L}\p{N}.!?]/u.exec(destination);
-    if (first?.[0] === ".") {
-      // Consume leading dot segments once. A later period starts an
-      // extension or version component, not a new relative prefix.
-      let cursor = 0;
-      while (destination[cursor] === "." || destination[cursor] === "/")
-        cursor++;
-      if (cursor === destination.length) return previous.mark === "strong";
-      const afterDots = /^[#/\p{N}_-]*(\p{L})/u.exec(destination.slice(cursor));
-      return Boolean(afterDots && sentenceLower(afterDots[1]));
-    }
+    const first = emptyLinkWord(text, boundary, boundary.followingWord);
     return Boolean(
       first &&
-      (previous.mark === "strong" ||
+      (first === true ||
+        previous.mark === "strong" ||
         previous.closedMark === "strong" ||
         !sentenceLower(first[0])),
     );
@@ -1046,6 +1079,32 @@ function preservesListStructure(tree) {
   return true;
 }
 
+// A proposed line can become a table header or an ordered list only
+// after the other gap decisions settle. Check the actual block hierarchy
+// of the complete proposal. The caller still verifies meaning and bytes.
+function sameBlocks(before, after) {
+  const pending = [before, after];
+  while (pending.length) {
+    const right = pending.pop();
+    const left = pending.pop();
+    if (left.type !== right.type) return false;
+    if (
+      ![
+        "root",
+        "blockquote",
+        "list",
+        "listItem",
+        "footnoteDefinition",
+      ].includes(left.type)
+    )
+      continue;
+    if (left.children.length !== right.children.length) return false;
+    for (let i = 0; i < left.children.length; i++)
+      pending.push(left.children[i], right.children[i]);
+  }
+  return true;
+}
+
 /** Layout-owned line prefixes belong to the same Markdown paragraph. A list
  * or quote marker on its first line becomes the proper continuation prefix.
  */
@@ -1057,6 +1116,7 @@ export function formatSentences(
     maximumBytes = null,
     detectionOnly = false,
     inlineHtml,
+    parseCandidate = parse,
   } = {},
 ) {
   // Hold all sentence edits when a continuation paragraph would cross a
@@ -1068,6 +1128,8 @@ export function formatSentences(
       ? "\r\n"
       : "\n";
   const pieces = [];
+  const checkBlocks = /\||1[.)][ \t]/u.test(text);
+  const collect = !detectionOnly || checkBlocks;
   let bytes = 0;
   function append(piece) {
     bytes += Buffer.byteLength(piece);
@@ -1082,7 +1144,7 @@ export function formatSentences(
       quotes,
       (kind, gap) => {
         if (kind !== "join" && kind !== "split") return;
-        if (!detectionOnly) {
+        if (collect) {
           append(text.slice(position, gap.start));
           append(
             kind === "join"
@@ -1104,11 +1166,16 @@ export function formatSentences(
     if (editable === false) return text;
   }
   if (position === 0) return text;
-  if (detectionOnly) return null;
+  if (!collect) return null;
   append(text.slice(position));
+  // A size-limited precheck is only a reuse decision. Never reparse an
+  // incomplete proposal. The actual format operation owns its output limit.
+  if (detectionOnly && exceeds(bytes, maximumBytes)) return null;
   if (exceeds(bytes, maximumBytes))
     fail("NATIVE_FAILURE", "Sentence output exceeds the selected size limit.");
-  return pieces.join("");
+  const candidate = pieces.join("");
+  if (checkBlocks && !sameBlocks(tree, parseCandidate(candidate))) return text;
+  return detectionOnly ? null : candidate;
 }
 
 /** Emit ordered, budgeted sentence findings; authored long-line findings
