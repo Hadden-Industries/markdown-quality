@@ -574,6 +574,7 @@ function* tokens(text, paragraph, quoteDepth, diagnostic, inlineHtml) {
         raw,
         lineBreak,
         textEnd: end,
+        following: raw === "'" ? following : undefined,
         nextInline,
         kind: lineBreak || whitespace.test(raw) ? "gap" : "text",
       };
@@ -597,14 +598,39 @@ function followsAbbreviation(text, start, paragraphStart) {
 // Read only the word ending touching this object. A later possessive
 // or a quotation in another clause cannot pair with this apostrophe.
 // Four visible characters cover a two-letter suffix, hyphen and letter.
-function opaqueSuffix(text, token) {
+function adjacentWord(text, token) {
   let tail = "";
   let cursor = token.end;
-  for (let count = 0; count < 4 && cursor < token.textEnd; count++) {
+  let remaining = 4;
+  while (remaining && cursor < token.textEnd) {
     const unit = visibleUnit(text, cursor, token.textEnd);
+    // Only the literal delimiter can pair in the source token stream.
+    if (unit.value === "'" && text[cursor] !== "'") return tail;
     tail += unit.value;
     cursor = unit.end;
+    remaining--;
   }
+  if (remaining && token.following) {
+    // Follow the leading branch of adjacent visible markup only. An
+    // image, a break or an empty link cannot supply text from metadata.
+    let first = token.following;
+    while (
+      first?.children &&
+      (terminalAtomTypes.has(first.type) || first.type === "linkReference")
+    )
+      first = first.children[0];
+    if (first?.type === "text" || first?.type === "inlineCode") {
+      for (const point of first.value) {
+        if (point === "'") break;
+        tail += point;
+        if (--remaining === 0) break;
+      }
+    }
+  }
+  return tail;
+}
+
+function opaqueSuffix(tail) {
   const suffix = /^(?:[sdmt]|ll|ve|re)(?![\p{L}\p{M}\p{N}'’])/iu.exec(
     tail,
   )?.[0];
@@ -623,7 +649,9 @@ function closingDelimiter(text, token, frames, afterSpace, previous) {
   // not a preceding letter in the first word of adjacent quoted speech.
   if (raw === "'" && !afterSpace) {
     if (previous?.opaque) {
-      if (opaqueSuffix(text, token)) return null;
+      const word = adjacentWord(text, token);
+      if (opaqueSuffix(word)) return null;
+      if (letterOrDigit.test(word)) return "open";
     } else if (
       (letterOrDigit.test(text[token.start - 1] ?? "") ||
         previous?.kind === "atom") &&
