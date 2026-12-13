@@ -2035,6 +2035,55 @@ test("nested quotation pairs use the same visible words as apostrophe classifica
   }
 });
 
+test("a closing quote pair belongs to its own enclosing delimiters", async () => {
+  for (const reference of ["[ref](./)", "**[ref](./)**"]) {
+    for (const example of [
+      "('')",
+      "(use '')",
+      "(''Stop!' he cried.')",
+      "“''Stop!' he cried.”",
+      "''",
+    ]) {
+      const first = "He wrote '*Yes.*'" + reference + " and left.";
+      const second = "Use two quotes " + example + " for a blank.";
+      const input = first + " " + second + " Next.\n";
+      const output = first + "\n" + second + "\nNext.\n";
+      assert.equal(formatSentences(input, parse(input)), output, input);
+      assert.deepEqual(kinds(input), [[1, "fused"]], input);
+      assert.equal(formatSentences(output, parse(output)), output, input);
+    }
+  }
+  for (const speech of [
+    "Wait (now!)",
+    "He said (use '') and left.",
+    "D'[A](./)ngelo (stop!)",
+  ]) {
+    const input = "He said '*Wait!*'" + speech + "'' Next.\n";
+    const output = input.replace(" Next.", "\nNext.");
+    assert.equal(formatSentences(input, parse(input)), output, input);
+    assert.deepEqual(kinds(input), [[1, "fused"]], input);
+    assert.equal(formatSentences(output, parse(output)), output, input);
+  }
+  const input =
+    "He wrote '*Yes.*'[ref](https://example.com) and left. Use two quotes ('') for a blank. Next.\n";
+  const output = input.replace(". Use", ".\nUse").replace(". Next", ".\nNext");
+  for (const mode of ["check", "format"]) {
+    const report = await processLogicalDocument({
+      root: fileURLToPath(new URL("../", import.meta.url)),
+      path: "docs/sentence-example.md",
+      content: Buffer.from(input),
+      mode,
+    });
+    assert.deepEqual(report.errors, []);
+    if (mode === "check") assert.equal(report.exitCode, 1);
+    else
+      assert.equal(
+        Buffer.from(report.document.contentBase64, "base64").toString(),
+        output,
+      );
+  }
+});
+
 test("only complete prose atoms expose terminal punctuation", () => {
   const cases = [
     ['He said "one. Two." End.', 'He said "one. Two."\nEnd.'],
