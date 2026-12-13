@@ -202,6 +202,32 @@ For example, `Dr. Vale arrived. She sat down.` breaks before `She`.
 An attached shortcut citation such as `See this.[ref]` with a matching definition can stay beside the preceding period.
 An inline link with visible text can start a new sentence.
 
+### What counts as prose
+
+Version 5 uses the Markdown structure to decide which words and punctuation belong to a sentence.
+The examples below describe the first-party policy.
+Punctuation at a Markdown boundary can produce a different result from 4.0.1.
+
+- Images and links without a textual label are opaque boundaries.
+  An image description, URL, filename, fragment or optional title cannot supply the next word.
+  For example, changing `[](./)` to `[](../README.md)` after a period does not create a sentence break.
+  An image such as `![Logo.svg]` with a matching definition does not prevent fixes in another paragraph.
+  Alternative text and local links still receive their own checks.
+- A shortcut reference uses the visible label.
+  A leading code span or emphasized phrase can begin a sentence in its own right.
+  Inline code is kept literal.
+  In a footnote label, an encoded period such as `&#46;` does not make an attached note a new sentence.
+- A symbol or citation without a word can take its cue from following prose.
+  For example, `Ready! [^†] .env contains settings.` can break before the footnote when its definition exists.
+  The leading period in `\.env` is still part of the filename.
+  An isolated punctuation mark supplies no word by itself.
+- A sentence check attributes findings to physical source lines.
+  The formatter can look across a soft break it will join.
+  A hard break, an explicit quote continuation or a protected separator limits that lookahead.
+  Empty HTML comments do not turn tag names or attributes into prose.
+
+### When a break is safe
+
 The formatter checks that a proposed break keeps the meaning and structure of the document.
 It can replace ordinary spaces and tabs between sentences, but keeps nonbreaking spaces as authored.
 A break before an inline element such as `<kbd>` is possible when the element remains part of the paragraph.

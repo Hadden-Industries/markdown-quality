@@ -183,7 +183,6 @@ const terminalAtomTypes = new Set([
   "delete",
   "inlineCode",
   "link",
-  "image",
 ]);
 const opaqueBlocks = new Set([
   "heading",
@@ -256,18 +255,10 @@ function lastAtomMark(text, node) {
   }
   if (!node.position) return false;
   const { start, end } = node.position;
-  let value;
-  if (node.type === "image") {
-    // Drop the URL/title entirely. A terminal is visible through a simple
-    // image label only when the spelling of that label is independently clear.
-    value = /^\x21\[([^\[\]\\]*)\]\(/u.exec(
-      text.slice(start.offset, end.offset),
-    )?.[1];
-  } else
-    value =
-      node.type === "inlineCode"
-        ? node.value
-        : text.slice(start.offset, end.offset);
+  const value =
+    node.type === "inlineCode"
+      ? node.value
+      : text.slice(start.offset, end.offset);
   const mark = value?.trimEnd().at(-1);
   return Boolean(mark && terminalMarks.test(mark));
 }
@@ -282,8 +273,7 @@ function inlineBoundary(text, node, { start, end }) {
     html: node.type === "html",
     footnote: node.type === "footnoteReference",
     starter: openingAtomTypes.has(node.type),
-    emptyLink: node.type === "link" && node.children.length === 0,
-    destination: node.type === "link" ? node.url : undefined,
+    opaque: opaqueInline(node),
     bareLabel:
       node.type === "link" &&
       !["<", "["].includes(text[offset]) &&
@@ -311,32 +301,52 @@ function joinableBreak(text, cursor, quotes) {
   );
 }
 
-// Return the first word for a case-sensitive destination, true for an
-// independent starter, and undefined for a link with no eligible prose.
-function emptyLinkWord(destination, following) {
-  if (/^(?:https?|file):\/\//iu.test(destination)) return true;
-  const first = /[\p{L}\p{N}.!?]/u.exec(destination)?.[0];
-  if (first !== ".") return first ?? following;
-  // Consume leading dot segments once. A later period starts an
-  // extension or version component, not a new relative prefix.
-  let cursor = 0;
-  while (destination[cursor] === "." || destination[cursor] === "/") cursor++;
-  if (cursor === destination.length)
-    return typeof following === "string" && sentenceLower(following)
-      ? true
-      : undefined;
-  const afterDots = /^[#/\p{N}_-]*(\p{L})/u.exec(destination.slice(cursor));
-  return afterDots && sentenceLower(afterDots[1]) ? true : undefined;
+// Images and non-textual links are opaque boundaries. Neither the
+// destination, title nor alternative text supplies a word to a neighbour.
+function opaqueInline(node) {
+  if (node.type === "image" || node.type === "imageReference") return true;
+  if (node.type !== "link" && node.type !== "linkReference") return false;
+  const pending = [node];
+  while (pending.length) {
+    const current = pending.pop();
+    if (
+      (current.type === "text" || current.type === "inlineCode") &&
+      current.value.trim()
+    )
+      return false;
+    for (const child of current.children ?? []) pending.push(child);
+  }
+  return true;
 }
 
-// Labels may contain Markdown escapes, entities and physical line folds.
-// Establish the source row before decoding the visible spelling.
-function referenceWord(text, token, diagnostic) {
-  const prefix = token.footnote || token.shortcut === "imageReference" ? 2 : 1;
-  const raw = text.slice(token.start + prefix, token.end - 1);
-  const value = decodeMarkdown(diagnostic ? raw.split(/[\r\n]/u, 1)[0] : raw);
-  if (/[.!?]/u.test(value)) return true;
-  return /[\p{L}\p{N}]/u.exec(value)?.[0];
+// Case follows the first visible letter. Only authored, unescaped
+// punctuation can turn a plain reference label into a sentence cue.
+function labelWord(raw) {
+  for (const match of raw.matchAll(/\\[!-\/:-@\x5b-\x60{-~]|[.!?]/gu))
+    if (match[0].length === 1) return true;
+  return /[\p{L}\p{N}]/u.exec(decodeMarkdown(raw))?.[0];
+}
+
+function referenceWord(text, node, range, diagnostic) {
+  if (node.type === "footnoteReference")
+    return labelWord(text.slice(range.start.offset + 2, range.end.offset - 1));
+  for (const child of node.children ?? []) {
+    const span = diagnostic ? diagnosticPosition(child) : child.position;
+    if (!span || (diagnostic && span.start.line !== range.start.line)) break;
+    if (child.type === "text") {
+      const raw = text.slice(span.start.offset, span.end.offset);
+      const word = labelWord(diagnostic ? raw.split(/[\r\n]/u, 1)[0] : raw);
+      if (word !== undefined) return word;
+    } else if (child.type === "break" || opaqueInline(child)) break;
+    else if (openingAtomTypes.has(child.type)) return true;
+  }
+}
+
+function filePrefix(text, start, prefix, dot = prefix) {
+  return (
+    (prefix === start || whitespace.test(text[prefix - 1])) &&
+    /^(?:\.?\/|[\p{L}\p{N}_])/u.test(text.slice(dot + 1, dot + 3))
+  );
 }
 
 // An empty comment or symbol-only label borrows evidence of a word from
@@ -348,18 +358,13 @@ function followingProse(text, paragraph, quoteDepth, diagnostic) {
   for (let index = paragraph.children.length - 1; index >= 0; index--) {
     const node = paragraph.children[index];
     const range = diagnostic ? diagnosticPosition(node) : node.position;
-    if (!range || node.type === "break") {
+    if (!range || node.type === "break" || opaqueInline(node)) {
       word = undefined;
       continue;
     }
     const start = range.start.offset,
       end = range.end.offset;
     if (diagnostic && range.start.line !== range.end.line) word = undefined;
-    if (node.type === "link" && node.children.length === 0) {
-      following.set(node, word);
-      word = emptyLinkWord(node.url, word);
-      continue;
-    }
     if (
       node.type === "html" ||
       node.type === "footnoteReference" ||
@@ -367,9 +372,7 @@ function followingProse(text, paragraph, quoteDepth, diagnostic) {
     ) {
       following.set(node, word);
       if (node.type === "html") continue;
-      word =
-        referenceWord(text, inlineBoundary(text, node, range), diagnostic) ??
-        word;
+      word = referenceWord(text, node, range, diagnostic) ?? word;
       continue;
     }
     if (node.type !== "text") {
@@ -383,6 +386,13 @@ function followingProse(text, paragraph, quoteDepth, diagnostic) {
         text[cursor] === "\\" &&
         /[!-/:-@[-`{-~]/u.test(text[cursor + 1] ?? "")
       ) {
+        if (
+          text[cursor + 1] === "." &&
+          filePrefix(text, start, cursor, cursor + 1)
+        ) {
+          cursor += text[cursor + 2] === "." ? 3 : 2;
+          continue;
+        }
         if (terminalMarks.test(text[cursor + 1])) {
           word = undefined;
           break;
@@ -402,11 +412,7 @@ function followingProse(text, paragraph, quoteDepth, diagnostic) {
       }
       const scalar = String.fromCodePoint(text.codePointAt(cursor));
       cursor += scalar.length;
-      if (
-        scalar === "." &&
-        (cursor - 1 === start || whitespace.test(text[cursor - 2])) &&
-        /^(?:\.?\/|[\p{L}\p{N}_])/u.test(text.slice(cursor, cursor + 2))
-      ) {
+      if (scalar === "." && filePrefix(text, start, cursor - 1)) {
         if (text[cursor] === ".") cursor++;
         continue;
       }
@@ -432,7 +438,7 @@ function* tokens(text, paragraph, quoteDepth, diagnostic, inlineHtml) {
   function boundary(node, range) {
     const result = inlineBoundary(text, node, range);
     if (result.footnote || result.shortcut)
-      result.referenceWord = referenceWord(text, result, diagnostic);
+      result.referenceWord = referenceWord(text, node, range, diagnostic);
     if (result.html) {
       const original = inlineHtml?.get(result.start);
       result.comment =
@@ -444,7 +450,6 @@ function* tokens(text, paragraph, quoteDepth, diagnostic, inlineHtml) {
     }
     if (
       result.comment ||
-      result.emptyLink ||
       result.footnote ||
       result.shortcut === "linkReference"
     ) {
@@ -584,6 +589,7 @@ function sentenceLower(value) {
 }
 
 function inlineStarter(next) {
+  if (next.opaque) return { valid: false, lower: false, hold: false };
   if (next.footnote || next.shortcut === "linkReference") {
     if (next.referenceWord === true)
       return { valid: true, lower: false, hold: next.hold, sentence: true };
@@ -741,19 +747,6 @@ function startsSentence(text, previous, token, next, gap, diagnostic, quotes) {
     sentenceLower(text.slice(boundary.start, boundary.start + 2))
   )
     return false;
-  if (boundary.emptyLink) {
-    const spelling = text.slice(boundary.start + 3, boundary.end - 1);
-    if (previous.abbreviation || !spelling) return false;
-    if (!gap && !next.inline) return /^[\p{Uppercase}\p{N}]/u.test(spelling);
-    const first = emptyLinkWord(boundary.destination, boundary.followingWord);
-    return Boolean(
-      first &&
-      (first === true ||
-        previous.mark === "strong" ||
-        previous.closedMark === "strong" ||
-        !sentenceLower(first)),
-    );
-  }
   if (previous.mark === "strong") return true;
   if (gap)
     return (
@@ -845,16 +838,7 @@ function scanParagraph(
       continue;
     }
 
-    // Shortcut image labels expose a literal bang followed by a bracket.
-    // Neither that mark nor the label is a separate editable sentence.
-    if (token.shortcut === "imageReference") {
-      const label = text.slice(token.start + 2, token.end - 1);
-      const punctuated = /[.!?]/u.test(label);
-      const eligible = punctuated
-        ? frames.length === 0
-        : /^[\p{L}\p{N}(]/u.test(label);
-      if (eligible && !diagnostic) return false;
-      if (eligible && punctuated) visit("fused", gap, token);
+    if (token.opaque) {
       previous = gap = undefined;
       continue;
     }
@@ -968,12 +952,7 @@ function scanParagraph(
             !gap &&
             token.shortcut === "linkReference" &&
             letterOrDigit.test(next.initial ?? "");
-          if (
-            !attachedGroup &&
-            !citation &&
-            !(token.emptyLink && !gap) &&
-            !previous.abbreviation
-          )
+          if (!attachedGroup && !citation && !previous.abbreviation)
             visit("fused", gap, token);
           if (gap && !next.hold) visit("split", gap, token);
         }
