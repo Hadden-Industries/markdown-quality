@@ -2169,6 +2169,43 @@ test("an unconfirmed quote leaves later and enclosing speech independent", async
   }
 });
 
+test("nested quotation evidence survives definite speech and visible typographic apostrophes", () => {
+  for (const speech of [
+    "Read [1](./)'Stop!' Then go.",
+    "Read [1](./)'Stop! and go.' Then go.",
+    "Read <!-- -->'Stop!' Then go.",
+    "Read ![speaker](./)'Stop!' Then go.",
+    "Read [1](./)'Stop!'",
+  ]) {
+    const output = "He said '*Wait!*'" + speech + "''\nNext.\nLast.\n";
+    const input = output.replace("\nNext.\nLast.", " Next. Last.");
+    assert.equal(formatSentences(output, parse(output)), output, output);
+    assert.deepEqual(kinds(output), [], output);
+    assert.equal(formatSentences(input, parse(input)), output, input);
+    assert.deepEqual(kinds(input), [[1, "fused"]], input);
+  }
+  for (const apostrophe of ["'", "’"]) {
+    for (const phrase of [
+      "D" + apostrophe + "Angelo!",
+      "*D*" + apostrophe + "Angelo!",
+      "[D](./)" + apostrophe + "Angelo!",
+      "I wouldn[](./)" + apostrophe + "t",
+    ]) {
+      const first =
+        "‘He said '*Wait!*'" +
+        phrase +
+        "''’" +
+        (phrase.endsWith("t") ? "." : "");
+      const output = first + "\nNext.\nLast.\n";
+      const input = first + " Next. Last.\n";
+      assert.equal(formatSentences(output, parse(output)), output, output);
+      assert.deepEqual(kinds(output), [], output);
+      assert.equal(formatSentences(input, parse(input)), output, input);
+      assert.deepEqual(kinds(input), [[1, "fused"]], input);
+    }
+  }
+});
+
 test("only complete prose atoms expose terminal punctuation", () => {
   const cases = [
     ['He said "one. Two." End.', 'He said "one. Two."\nEnd.'],

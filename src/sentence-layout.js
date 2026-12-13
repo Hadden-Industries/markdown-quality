@@ -526,7 +526,7 @@ function* tokens(
         ...boundary(node, range),
         mark: lastAtomMark(text, node, inlineEndings),
         wordEnd:
-          text[end] === "'" &&
+          (text[end] === "'" || text[end] === "’") &&
           endsInWord(paragraph.children, index, inlineEndings),
       };
       continue;
@@ -816,7 +816,7 @@ function apostropheRole(text, token, previous, inQuote) {
     next &&
     (citation(next) ||
       (citation(next, true) &&
-        !letter.test(adjacentWord(text, token, true).tail)))
+        !/^['’]?\p{L}/u.test(adjacentWord(text, token, true).tail)))
   )
     return "close";
   if (previous?.kind === "atom" && !previous.wordEnd) {
@@ -852,16 +852,30 @@ function pairedOpenings(text, paragraph, quotes, diagnostic, hints) {
       frames.length = parents.length = 0;
       candidate = undefined;
     } else if (token.raw === "'") {
-      if (token.end < token.textEnd && text[token.end] === "'") {
-        if (!afterSpace && candidate !== undefined) paired.add(candidate);
+      const role = afterSpace
+        ? undefined
+        : apostropheRole(text, token, previous, true);
+      // A definite opening owns its own group. A marked attachment
+      // remains only a candidate, pending two closers in that group.
+      if (role === "open" && !previous.mark) {
+        frames.push(token.raw);
+        parents.push(candidate);
         candidate = undefined;
-      } else {
-        const role = afterSpace
-          ? undefined
-          : apostropheRole(text, token, previous, true);
-        if (role !== "internal")
-          candidate =
-            role === "open" && previous?.mark ? token.start : undefined;
+      } else if (role !== "internal") {
+        if (role === "open") candidate = token.start;
+        else if (frames.at(-1) === token.raw && candidate === undefined) {
+          frames.pop();
+          candidate = parents.pop();
+        } else {
+          if (
+            !afterSpace &&
+            candidate !== undefined &&
+            token.end < token.textEnd &&
+            text[token.end] === "'"
+          )
+            paired.add(candidate);
+          candidate = undefined;
+        }
       }
     } else if (token.kind === "text") {
       // A new quotation in the speech cannot close a double quote
@@ -871,7 +885,7 @@ function pairedOpenings(text, paragraph, quotes, diagnostic, hints) {
         nested &&
         token.raw === "’" &&
         !afterSpace &&
-        apostropheRole(text, token, previous, false) === "internal"
+        apostropheRole(text, token, previous, true) === "internal"
           ? null
           : delimiterRole(
               text,
