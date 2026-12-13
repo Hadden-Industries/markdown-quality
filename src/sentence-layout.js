@@ -743,7 +743,9 @@ function* adjacentText(token, afterLabel) {
       // Skip a protected wrapper as one unit without reading its marker.
       const hint = token.adjacent.inlineHtml?.get(child.position?.start.offset);
       const role = hint ? hint.role : phrasingTag(child.value);
-      if (role !== "open" && role !== "word-break") return;
+      // Phrasing tags can wrap any part of the continuation. Neither
+      // edge of a wrapper implies a boundary in the visible word.
+      if (!role) return;
       if (hint) {
         while (
           current.index < current.nodes.length &&
@@ -814,10 +816,7 @@ function adjacentWord(text, token, afterLabel = false, checkSuffix = true) {
       const unit = visibleUnit(text, cursor, end);
       if (unit.value === "'" && text[cursor] !== "&" && word.delimiter < 0)
         word.delimiter = word.tail.length;
-      if (!append(unit.value)) {
-        if (afterLabel && !word.tail) word.gap = { start: unit.end, end };
-        return word;
-      }
+      if (!append(unit.value)) return word;
       cursor = unit.end;
     }
   }
@@ -866,24 +865,6 @@ function wordBefore(text, token, previous) {
   return finalWordCharacter(text.slice(Math.max(0, end - 2), end));
 }
 
-// A space after a label is also normal for a title annotation. Require
-// the closing quote on the first stop in the immediately adjacent prose.
-// Each such span belongs to a single label. Never search another clause,
-// an inline object or a later sentence for a matching delimiter.
-function closesSpeech(text, gap) {
-  if (!gap) return false;
-  let terminal = false;
-  for (let cursor = gap.start; cursor < gap.end;) {
-    if (text[cursor] === "'") return terminal;
-    const unit = visibleUnit(text, cursor, gap.end);
-    if (terminalMarks.test(unit.value)) terminal = true;
-    else if (terminal || !/^[\p{L}\p{M}\p{N}\s]$/u.test(unit.value))
-      return false;
-    cursor = unit.end;
-  }
-  return false;
-}
-
 // Use the same word classification in the delimiter stack and when
 // locating paired closers. A Markdown node edge need not be a word edge.
 function apostropheRole(text, token, previous, inQuote) {
@@ -912,14 +893,16 @@ function apostropheRole(text, token, previous, inQuote) {
           (!ending || !continuation.startsInCode) &&
           left
         ) {
-          const negative = /^[nN]$/u.test(left) && /^[tT]$/u.test(label.tail);
+          // For a straight quote, use the visible letters straddling
+          // the apostrophe. Only the constrained pairs n’t and I’m
+          // supply local evidence beyond an isolated initial. Layout
+          // in the following clause cannot resolve this boundary.
+          const pairedEnding = /^(?:nt|im)$/iu.test(left + label.tail);
           if (
             ending
               ? /^[dt]$/iu.test(label.tail) && /^['’]ve/iu.test(after)
               : opaqueSuffix(label, true, after) &&
-                (token.raw === "’" ||
-                  negative ||
-                  closesSpeech(text, continuation.gap))
+                (token.raw === "’" || pairedEnding)
           )
             return "internal";
         }

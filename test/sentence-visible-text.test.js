@@ -95,6 +95,17 @@ test("a complete linked ending stays with its host inside the quotation", async 
   }
 });
 
+test("the following clause does not decide the preceding contraction", async () => {
+  for (const suffix of ["m", "[m](./)"]) {
+    const start = "She said 'I'" + suffix;
+    await verify(
+      start + " *ready.*' Next. Last.\n",
+      start + " *ready.*'\nNext.\nLast.\n",
+    );
+    await beforeNext(start + " ready. Are you?'");
+  }
+});
+
 test("a gap after an independent initial cannot keep a title open", async () => {
   await verify(
     "The film 'Up'[M](./) won. Next. Last.\n",
@@ -105,6 +116,10 @@ test("a gap after an independent initial cannot keep a title open", async () => 
 test("an annotation after quoted punctuation has one visible continuation", async () => {
   for (const rest of ["ource", "<em>ource</em>"])
     await beforeNext("He wrote '*Yes.*'[s](./)" + rest + " and left.");
+  for (const rest of ["ef", "<em>ef</em>", "<em>e</em>f"]) {
+    const first = "He wrote '*Yes.*'[r](./)" + rest + " and left.";
+    await verify(first + " Next. Last.\n", first + "\nNext.\nLast.\n");
+  }
 });
 
 test("a textless link separates the linked initial from later prose", async () => {
