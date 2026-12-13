@@ -1103,6 +1103,71 @@ test("opaque objects keep adjacent apostrophes and preceding numeric cues", () =
   }
 });
 
+test("symbol lookahead counts visible numbers before a blocked reference or image", () => {
+  const image = "![Badge](https://example.com/image.jpg)";
+  for (const space of ["&#160;", "&nbsp;", "&#xA0;", "\u00a0"]) {
+    const text = "One. Two.\n\nDone!🎉" + space + image + "\n";
+    assert.equal(
+      formatSentences(text, parse(text)),
+      text.replace("One. Two.", "One.\nTwo."),
+      space,
+    );
+    assert.deepEqual(kinds(text), [[1, "fused"]], space);
+  }
+  for (const amount of ["$5", "$&#53;", "$&#x35;"]) {
+    const text =
+      "> Done! " +
+      amount +
+      " [★\n> plan] is available.\n\n[★ plan]: https://example.com\n";
+    const expected = text.replace("Done! ", "Done!\n> ");
+    assert.equal(formatSentences(text, parse(text)), expected);
+    assert.deepEqual(kinds(text), [[1, "fused"]]);
+    assert.equal(formatSentences(expected, parse(expected)), expected);
+  }
+});
+
+test("a trailing HTML child cannot conceal a quote boundary in a shortcut label", () => {
+  const text =
+    "One. Two.\n\n> Ready.[†<br\n> />] Next step.\n\n[†<br />]: https://example.com\n";
+  const tree = parse(text);
+  const ref = tree.children[1].children[0].children.find(
+    (node) => node.type === "linkReference",
+  );
+  assert.equal(ref.referenceType, "shortcut");
+  assert.equal(ref.children.at(-1).type, "html");
+  assert.equal(
+    formatSentences(text, tree),
+    text.replace("One. Two.", "One.\nTwo."),
+  );
+  assert.deepEqual(kinds(text), [[1, "fused"]]);
+});
+
+test("balanced speech after an image or an empty link preserves its closing stop", async () => {
+  for (const media of [
+    "![Speaker](https://example.com/image.jpg)",
+    "[](target)",
+  ]) {
+    for (const speech of ["'Hello.'", "'She spoke.'"]) {
+      const text = media + speech + "\nNext.\n";
+      assert.equal(formatSentences(text, parse(text)), text);
+      assert.deepEqual(kinds(text), []);
+    }
+  }
+  const text = "![Speaker](https://example.com/image.jpg)'Hello.'\nNext.\n";
+  const report = await processLogicalDocument({
+    root: fileURLToPath(new URL("../", import.meta.url)),
+    path: "docs/sentence-example.md",
+    mode: "format",
+    content: Buffer.from(text),
+  });
+  assert.deepEqual(report.errors, []);
+  assert.equal(report.exitCode, 0, JSON.stringify(report.diagnostics));
+  assert.equal(
+    Buffer.from(report.document.contentBase64, "base64").toString(),
+    text,
+  );
+});
+
 test("only complete prose atoms expose terminal punctuation", () => {
   const cases = [
     ['He said "one. Two." End.', 'He said "one. Two."\nEnd.'],

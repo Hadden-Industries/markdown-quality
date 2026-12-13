@@ -338,7 +338,10 @@ function referenceWord(text, node, range, diagnostic, quotes) {
     if (!span || child.type === "break" || opaqueInline(child)) return null;
     // Check the source between child nodes as well as their contents.
     // Explicit container markers can lie outside both inline spans.
-    const end = child.type === "text" ? span.end.offset : span.start.offset;
+    const end =
+      child.type === "text" || child.type === "html"
+        ? span.end.offset
+        : span.start.offset;
     while (cursor < end) {
       if (
         (text[cursor] === "\n" || text[cursor] === "\r") &&
@@ -565,13 +568,19 @@ function followsAbbreviation(text, start, paragraphStart) {
 function closingDelimiter(text, token, frames, afterSpace, previous) {
   const raw = token.raw;
   const straight = raw === '"' || raw === "'";
-  const contraction =
-    raw === "'" &&
-    !afterSpace &&
-    (letterOrDigit.test(text[token.start - 1] ?? "") ||
-      previous?.kind === "atom") &&
-    letterOrDigit.test(text[token.end] ?? "");
-  if (contraction) return null;
+  // An opaque object can take a possessive suffix, but the object is
+  // not a preceding letter in the first word of adjacent quoted speech.
+  if (raw === "'" && !afterSpace) {
+    const following = text.slice(token.end, token.end + 3);
+    if (previous?.opaque) {
+      if (/^[sS](?![\p{L}\p{M}\p{N}'’])/u.test(following)) return null;
+    } else if (
+      (letterOrDigit.test(text[token.start - 1] ?? "") ||
+        previous?.kind === "atom") &&
+      letterOrDigit.test(following)
+    )
+      return null;
+  }
   if (frames.at(-1) === raw || closingOnly.has(raw)) return "close";
   if (
     openings.has(raw) &&
@@ -592,6 +601,25 @@ function followingWord(text, token, diagnostic, quotes) {
   const end = token.textEnd;
   let numeric = false;
   for (let cursor = token.start; cursor < end;) {
+    // A numeric character reference can render punctuation or whitespace.
+    // Its source digits and a named reference's spelling are not words.
+    if (
+      text[cursor] === "\\" &&
+      cursor + 1 < end &&
+      /[!-/:-@[-`{-~]/u.test(text[cursor + 1])
+    ) {
+      cursor++;
+    } else if (text[cursor] === "&") {
+      const ref = readCharacterReference(text, cursor);
+      if (ref && ref.end <= end) {
+        for (const point of ref.value) {
+          if (letter.test(point)) return point;
+          numeric ||= letterOrDigit.test(point);
+        }
+        cursor = ref.end;
+        continue;
+      }
+    }
     const scalar = String.fromCodePoint(text.codePointAt(cursor));
     if (letter.test(scalar)) return scalar;
     if (terminalMarks.test(scalar)) return numeric ? "0" : "";
@@ -602,7 +630,9 @@ function followingWord(text, token, diagnostic, quotes) {
     numeric ||= letterOrDigit.test(scalar);
     cursor += scalar.length;
   }
-  return token.nextInline && !token.nextInline.opaque
+  return token.nextInline &&
+    !token.nextInline.opaque &&
+    token.nextInline.referenceWord !== null
     ? null
     : numeric
       ? "0"
