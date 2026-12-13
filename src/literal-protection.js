@@ -17,9 +17,15 @@ export function displayLiteral(source, node) {
 }
 
 /** Keep opaque metadata/HTML and whitespace-sensitive code spans out of printers. */
-export function protectOpaqueLiterals(text, memo, endOfLine) {
+export function protectOpaqueLiterals(
+  text,
+  memo,
+  endOfLine,
+  sentencePass = false,
+) {
   const tree = memo ? memo.parse(text) : parse(text);
   const records = [];
+  let maskedLabel = false;
   const seed = "MQ_OPAQUE_" + createHash("sha256").update(text).digest("hex");
   if (text.includes(seed))
     fail("PRESERVATION", "Literal protection collision.");
@@ -28,6 +34,12 @@ export function protectOpaqueLiterals(text, memo, endOfLine) {
     // contain source literals and their surrounding block owns the bytes.
     if (!node.position && (node.type === "text" || node.type === "link"))
       return;
+    // The label supplies the lookup key for both shortcut and collapsed
+    // links. The sentence scanner already treats the resolved reference
+    // as one atom, so it must see the exact key that matched the definition.
+    const reference =
+      node.type === "linkReference" && node.referenceType !== "full";
+    if (reference && sentencePass) return;
     const inlineContext =
       inline || ["paragraph", "heading", "tableCell"].includes(node.type);
     const start = node.position.start.offset,
@@ -63,8 +75,10 @@ export function protectOpaqueLiterals(text, memo, endOfLine) {
       });
       return;
     }
+    const before = records.length;
     for (const child of node.children ?? [])
       visit(child, inlineContext, inHeading || node.type === "heading");
+    if (reference && records.length !== before) maskedLabel = true;
   }
   visit(tree);
   // Source-order spans permit one assembly. Rebuilding a megabyte document per
@@ -92,6 +106,9 @@ export function protectOpaqueLiterals(text, memo, endOfLine) {
   return {
     text: protectedPieces.join(""),
     inlineHtml,
+    sentenceView: maskedLabel
+      ? () => protectOpaqueLiterals(text, memo, endOfLine, true)
+      : undefined,
     restore(output) {
       const eol = endOfLine === "crlf" ? "\r\n" : "\n";
       const pieces = [],

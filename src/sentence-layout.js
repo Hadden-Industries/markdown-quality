@@ -327,18 +327,32 @@ function labelWord(raw) {
   return /[\p{L}\p{N}]/u.exec(decodeMarkdown(raw))?.[0];
 }
 
-function referenceWord(text, node, range, diagnostic) {
+// A null cue means the search was blocked. A label with no word and no
+// barrier instead yields undefined and may borrow following prose.
+function referenceWord(text, node, range, diagnostic, quotes) {
   if (node.type === "footnoteReference")
     return labelWord(text.slice(range.start.offset + 2, range.end.offset - 1));
+  let cursor = range.start.offset + 1;
   for (const child of node.children ?? []) {
     const span = diagnostic ? diagnosticPosition(child) : child.position;
-    if (!span || (diagnostic && span.start.line !== range.start.line)) break;
+    if (!span || child.type === "break" || opaqueInline(child)) return null;
+    // Check the source between child nodes as well as their contents.
+    // Explicit container markers can lie outside both inline spans.
+    const end = child.type === "text" ? span.end.offset : span.start.offset;
+    while (cursor < end) {
+      if (
+        (text[cursor] === "\n" || text[cursor] === "\r") &&
+        (diagnostic || !joinableBreak(text, cursor, quotes))
+      )
+        break;
+      cursor++;
+    }
     if (child.type === "text") {
-      const raw = text.slice(span.start.offset, span.end.offset);
-      const word = labelWord(diagnostic ? raw.split(/[\r\n]/u, 1)[0] : raw);
+      const word = labelWord(text.slice(span.start.offset, cursor));
       if (word !== undefined) return word;
-    } else if (child.type === "break" || opaqueInline(child)) break;
-    else if (openingAtomTypes.has(child.type)) return true;
+    }
+    if (cursor < end) return null;
+    if (openingAtomTypes.has(child.type)) return true;
   }
 }
 
@@ -372,7 +386,8 @@ function followingProse(text, paragraph, quoteDepth, diagnostic) {
     ) {
       following.set(node, word);
       if (node.type === "html") continue;
-      word = referenceWord(text, node, range, diagnostic) ?? word;
+      const cue = referenceWord(text, node, range, diagnostic, quoteDepth);
+      if (cue !== undefined) word = cue ?? undefined;
       continue;
     }
     if (node.type !== "text") {
@@ -438,7 +453,13 @@ function* tokens(text, paragraph, quoteDepth, diagnostic, inlineHtml) {
   function boundary(node, range) {
     const result = inlineBoundary(text, node, range);
     if (result.footnote || result.shortcut)
-      result.referenceWord = referenceWord(text, node, range, diagnostic);
+      result.referenceWord = referenceWord(
+        text,
+        node,
+        range,
+        diagnostic,
+        quoteDepth,
+      );
     if (result.html) {
       const original = inlineHtml?.get(result.start);
       result.comment =
@@ -581,7 +602,11 @@ function followingWord(text, token, diagnostic, quotes) {
     numeric ||= letterOrDigit.test(scalar);
     cursor += scalar.length;
   }
-  return token.nextInline ? null : numeric ? "0" : "";
+  return token.nextInline && !token.nextInline.opaque
+    ? null
+    : numeric
+      ? "0"
+      : "";
 }
 
 function sentenceLower(value) {
@@ -589,7 +614,8 @@ function sentenceLower(value) {
 }
 
 function inlineStarter(next) {
-  if (next.opaque) return { valid: false, lower: false, hold: false };
+  if (next.opaque || next.referenceWord === null)
+    return { valid: false, lower: false, hold: false };
   if (next.footnote || next.shortcut === "linkReference") {
     if (next.referenceWord === true)
       return { valid: true, lower: false, hold: next.hold, sentence: true };
@@ -839,7 +865,9 @@ function scanParagraph(
     }
 
     if (token.opaque) {
-      previous = gap = undefined;
+      // Retain adjacency for a possessive apostrophe, never word evidence.
+      previous = token;
+      gap = undefined;
       continue;
     }
     // Wide quotation marks leave their contents in the prose stream.
@@ -863,7 +891,7 @@ function scanParagraph(
     // content. The Markdown preservation check folds only ASCII gaps.
     const editable =
       !gap || !/[^ \t\r\n>]/u.test(text.slice(gap.start, gap.end));
-    if (previous && (editable || diagnostic)) {
+    if (previous && !previous.opaque && (editable || diagnostic)) {
       if (gap?.lineBreak) {
         const intervening = quotes ? text.slice(gap.start, token.start) : "";
         const lineStart =

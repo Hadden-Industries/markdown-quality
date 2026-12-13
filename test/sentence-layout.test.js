@@ -1019,6 +1019,90 @@ test("shortcut label markup is interpreted as parsed and footnote identifiers re
   }
 });
 
+test("the public formatter retains resolved reference labels through literal protection", async () => {
+  for (const label of ["<kbd>Enter</kbd>", "<em>Return</em>"]) {
+    const body =
+      "Done. [" +
+      label +
+      "] is ready.\n\n[" +
+      label +
+      "]: https://example.com\n";
+    const expected = body.replace("Done. ", "Done.\n");
+    for (const content of [body, expected]) {
+      const report = await processLogicalDocument({
+        root: fileURLToPath(new URL("../", import.meta.url)),
+        path: "docs/sentence-example.md",
+        content: Buffer.from(content),
+        mode: "format",
+      });
+      assert.deepEqual(report.errors, []);
+      assert.equal(report.exitCode, 0, JSON.stringify(report.diagnostics));
+      assert.equal(
+        Buffer.from(report.document.contentBase64, "base64").toString(),
+        expected,
+      );
+    }
+  }
+});
+
+test("a shortcut label cannot borrow a word across a hard break or quote boundary", () => {
+  for (const [paragraph, definition] of [
+    ["> Ready.[†\n> *example*] continues.", "[† *example*]"],
+    ["Ready.[†\\\nexample] Next.", "[†\\ example]"],
+    ["Ready. [^†] [†\\\nexample] Next.", "[†\\ example]"],
+  ]) {
+    const suffix =
+      "\n\n" + definition + ": https://example.com\n\n[^†]: Note.\n";
+    const text = "One. Two.\n\n" + paragraph + suffix;
+    const tree = parse(text);
+    const nodes = tree.children.flatMap((n) =>
+      n.type === "blockquote" ? n.children : n,
+    );
+    assert.ok(
+      nodes.some((n) =>
+        n.children?.some(
+          (c) => c.type === "linkReference" && c.referenceType === "shortcut",
+        ),
+      ),
+      paragraph,
+    );
+    assert.equal(
+      formatSentences(text, tree),
+      text.replace("One. Two.", "One.\nTwo."),
+      paragraph,
+    );
+    assert.deepEqual(kinds(text), [[1, "fused"]], paragraph);
+  }
+});
+
+test("opaque objects keep adjacent apostrophes and preceding numeric cues", () => {
+  for (const media of [
+    "![Acme](https://example.com/logo.svg)",
+    "[](target)",
+    "![Badge]",
+  ]) {
+    const suffix = "\n\n[Badge]: https://example.com/logo.svg\n";
+    for (const [body, expected] of [
+      [
+        "Check " + media + "'s status. Next step.",
+        "Check " + media + "'s status.\nNext step.",
+      ],
+      ["Done! $5 " + media, "Done!\n$5 " + media],
+      ["Done. $5 " + media, "Done.\n$5 " + media],
+    ]) {
+      assert.equal(
+        formatSentences(body + suffix, parse(body + suffix)),
+        expected + suffix,
+      );
+      assert.deepEqual(kinds(body + suffix), [[1, "fused"]]);
+      assert.equal(
+        formatSentences(expected + suffix, parse(expected + suffix)),
+        expected + suffix,
+      );
+    }
+  }
+});
+
 test("only complete prose atoms expose terminal punctuation", () => {
   const cases = [
     ['He said "one. Two." End.', 'He said "one. Two."\nEnd.'],
