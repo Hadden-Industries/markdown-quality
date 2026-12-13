@@ -32,6 +32,42 @@ test("first-party sentence checks return explicit receipts for clean, empty and 
   );
 });
 
+test("temporary sentence edits do not consume the public diagnostic allowance", async (t) => {
+  const root = consumer(t);
+  const request = {
+    root,
+    path: "notes.md",
+    mode: "check",
+    content: Buffer.from("Alpha. Beta.\n\nGamma. Delta.\n"),
+    analyzerLimits: { maxDocumentDiagnostics: 1, maxDiagnosticJsonBytes: 195 },
+  };
+  const drift = await processLogicalDocument(request);
+  assert.deepEqual(drift.errors, []);
+  assert.deepEqual(
+    drift.diagnostics.map(({ rule }) => rule),
+    ["layout"],
+  );
+  const formatted = await processLogicalDocument({
+    ...request,
+    mode: "format",
+  });
+  assert.deepEqual(formatted.errors, []);
+  assert.equal(
+    Buffer.from(formatted.document.contentBase64, "base64").toString(),
+    "Alpha.\nBeta.\n\nGamma.\nDelta.\n",
+  );
+  const retained = await processLogicalDocument({
+    ...request,
+    content: Buffer.from("Alpha!Beta.\n\nGamma!Delta.\n"),
+  });
+  assert.equal(retained.errors[0]?.code, "DIAGNOSTIC_LIMIT");
+  const truncated = await processLogicalDocument({
+    ...request,
+    analyzerLimits: { maxSentenceFormatterOutputBytes: 195 },
+  });
+  assert.equal(truncated.errors[0]?.code, "NATIVE_FAILURE");
+});
+
 test("consumer EditorConfig cannot change the shipped sentence policy", async (t) => {
   const root = consumer(t, {
     ".editorconfig": "[*]\nend_of_line = crlf\nmax_line_length = 1\n",

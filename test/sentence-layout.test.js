@@ -86,6 +86,129 @@ test("joins and fusions have independent diagnostics", () => {
   ]);
 });
 
+test("an uneditable sentence boundary holds sentence edits across the document", () => {
+  const editable = "Bonjour à tous. Ça va bien!\n\n";
+  const formatted = "Bonjour à tous.\nÇa va bien!\n\n";
+  const cases = [
+    [
+      "漢字です。次の文です。\n",
+      true,
+      [
+        [1, "fused"],
+        [3, "fused"],
+      ],
+    ],
+    [
+      "漢字です。 次の文です。\n",
+      false,
+      [
+        [1, "fused"],
+        [3, "fused"],
+      ],
+    ],
+    [
+      "Did it work?Yes.\n",
+      true,
+      [
+        [1, "fused"],
+        [3, "fused"],
+      ],
+    ],
+    [
+      "Gamma. 1) Something.\n",
+      true,
+      [
+        [1, "fused"],
+        [3, "fused"],
+      ],
+    ],
+    ["Alpha.Beta.\n", false, [[1, "fused"]]],
+    ["Wait!_.\n", false, [[1, "fused"]]],
+  ];
+  for (const [body, hold, findings] of cases) {
+    const text = editable + body;
+    const tree = parse(text);
+    const placed = body.replace("。 次", "。\n次");
+    assert.equal(formatSentences(text, tree), hold ? text : formatted + placed);
+    assert.equal(
+      formatSentences(text, tree, { detectionOnly: true }),
+      hold ? text : null,
+    );
+    assert.deepEqual(kinds(text), findings);
+  }
+});
+
+test("tight boundaries through punctuation and mixed scripts preserve diagnostics and authored bytes", () => {
+  const prose = "Alpha. Beta.\n\n";
+  const formatted = "Alpha.\nBeta.\n\n";
+  const cases = [
+    ['"Gamma!Delta."', true, false],
+    ['Alice said "Gamma!Delta." End.', true, true],
+    ['"Gamma! Delta."', false, false],
+    ["(Gamma!Delta.)", true, false],
+    ["[Gamma!Delta.]", false, false],
+    ["OK?[Delta].", true, false],
+    ["OK?(Delta).", true, false],
+    ["OK?（Delta）.", true, true],
+    ["OK? (Delta).", false, true, "OK?\n(Delta)."],
+    ["OK? [Delta].", false, true, "OK?\n[Delta]."],
+    ["OK?[ Delta].", false, false],
+    ["OK?[] Delta.", false, true, "OK?[]\nDelta."],
+    ["OK?() lower.", false, true, "OK?()\nlower."],
+    ["OK?（ Delta）.", false, true, "OK?（\nDelta）."],
+    ["Alpha!（） lower.", false, true, "Alpha!（）\nlower."],
+    ["Test.『English』", true, true],
+    ["Alpha![] 🌏", false, false],
+    ["Alpha! 👋.", false, false],
+    ["Alpha! 🌏 The end.", false, true, "Alpha!\n🌏 The end."],
+    ["Alpha. [lower.] Second.", false, true, "Alpha.\n[lower.] Second."],
+    ["Alpha. [lower] Next.", false, false],
+    ["Alpha.[Word.] After.", true, true],
+    ["Alpha.[word.] After.", true, true],
+    ["[Gamma!Delta.] Then.", false, false],
+    ["「Gamma!Delta.」", true, true],
+    ["「First. Next.」", false, true, "「First.\nNext.」"],
+    ["English.[中文](./word.md)。", true, true],
+    ["中文.[word](./path.md)。", true, true],
+    ["English.*中文*。", true, true],
+    ["English.\x60中文\x60。", true, true],
+    ["Dr.[Link](url).", false, false],
+    ["ქართული.ტექსტი.", true, true],
+    ["სხვა. მეორე.", false, true, "სხვა.\nმეორე."],
+    ["漢字です.次の文です。", true, true],
+    ["English.漢字。", true, true],
+    ["A.中文。", true, false],
+    ["தமிழ்.தொடர்ச்சி.", true, true],
+    ["中文.12.", false, false],
+    ["Éclair.À la fin.", false, false],
+    ["3.14.", false, false],
+  ];
+  for (const [body, hold, fused, candidate = body] of cases) {
+    const text = prose + body + "\n";
+    const tree = parse(text);
+    assert.equal(
+      formatSentences(text, tree),
+      hold ? text : formatted + candidate + "\n",
+      body,
+    );
+    assert.equal(
+      formatSentences(text, tree, { detectionOnly: true }),
+      hold ? text : null,
+      body,
+    );
+    assert.deepEqual(
+      kinds(text),
+      fused
+        ? [
+            [1, "fused"],
+            [3, "fused"],
+          ]
+        : [[1, "fused"]],
+      body,
+    );
+  }
+});
+
 test("only complete prose atoms expose terminal punctuation", () => {
   const cases = [
     ['He said "one. Two." End.', 'He said "one. Two."\nEnd.'],

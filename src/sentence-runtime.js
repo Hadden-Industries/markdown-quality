@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { parse } from "./analysis.js";
-import { exceeds, fail } from "./contracts.js";
+import { exceeds, fail, OperationError } from "./contracts.js";
 import { admitEngineTool } from "./engine-identity.js";
 import { auditSentenceLayout, formatSentences } from "./sentence-layout.js";
 
@@ -28,14 +28,36 @@ export function createSentenceRuntime(claim, config = {}) {
       limit(output, budgets.maxSentenceFormatterOutputBytes);
       return output;
     },
-    check(text, budgets, remainingBytes) {
+    check(
+      text,
+      budgets,
+      remainingBytes = budgets.maxSentenceFormatterOutputBytes,
+    ) {
       if (exceeds(Buffer.byteLength(text), budgets.maxDocumentBytes))
         fail(
           "DOCUMENT_LIMIT",
           "Sentence input exceeds the selected size limit.",
         );
       const tree = parse(text, config.syntax);
-      const diagnostics = auditSentenceLayout(text, tree, budgets);
+      // Raw reports include tentative findings that a layout pass can repair.
+      // Bound them by the remaining formatter output, then apply the public
+      // diagnostic policy to the findings that survive verification.
+      let diagnostics;
+      try {
+        diagnostics = auditSentenceLayout(text, tree, {
+          maxDocumentDiagnostics: null,
+          maxDiagnosticJsonBytes: remainingBytes,
+        });
+      } catch (error) {
+        if (!(
+          error instanceof OperationError && error.code === "DIAGNOSTIC_LIMIT"
+        ))
+          throw error;
+        fail(
+          "NATIVE_FAILURE",
+          "Sentence output exceeds the selected size limit.",
+        );
+      }
       const wouldReformat =
         formatSentences(text, tree, { ...options, detectionOnly: true }) !==
         text;
