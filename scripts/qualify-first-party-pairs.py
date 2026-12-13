@@ -280,16 +280,22 @@ def observe(node, package, backend, identity, spec_path, output, instrument_cli=
     ensure(code == (0 if method == "direct" else spec["exitCode"]),
            "Observed exit differs from the frozen workload.")
     verify_inputs(spec)
-    result = read(stdout)
+    result = (json.loads(pinned_bytes(stdout, process["stdoutSha256"]))
+              if method == "corpus" else read(stdout))
     additions_sha256 = None
     if method != "direct":
         verify_report_identity(result, backend, identity)
         legacy["verify_public_workload"](result, spec, code)
+        validation = "validate-result"
+        validation_inputs = []
         if method == "corpus":
             additions_sha256 = corpus_additions(spec_path.parent.name, Path(spec["oracle"]), spec, result)
+            ensure(additions_sha256 is not None, "Paired corpus requires the reviewed diagnostic additions.")
+            validation = "validate-reviewed-corpus-result"
+            validation_inputs.append(process["stdoutSha256"])
         subprocess.run(
-            [node, str(legacy["DRIVER"]), "validate-result", str(package),
-             backend, str(spec_path), str(stdout)],
+            [node, str(legacy["DRIVER"]), validation, str(package),
+             backend, str(spec_path), str(stdout), *validation_inputs],
             cwd=root, env=env, timeout=30, check=True, capture_output=True,
         )
     worker_data = read(worker_path) if method in ("sdk", "corpus") else None
@@ -458,6 +464,7 @@ def verify_cli_probes(directory, seal, run, expected_outcomes):
     probes = seal["cliWorkerObservations"]
     expected = {name for name, spec in run["workloadPreimages"].items() if spec["method"] == "cli"}
     ensure(set(probes) == expected, "Missing separately instrumented CLI scopes.")
+    verified = {}
     for name in sorted(expected):
         ensure(set(probes[name]) == set(BACKENDS), "Both arms require separate CLI worker originals.")
         outcomes = set()
@@ -471,6 +478,8 @@ def verify_cli_probes(directory, seal, run, expected_outcomes):
             ensure(counts == legacy["cli_worker_counts"](events), "CLI worker counts differ from the original events.")
             outcomes.add(arm["outcomeSha256"])
         ensure(outcomes == {expected_outcomes[name]}, "Instrumented worker observations drift from measured public outcomes.")
+        verified[name] = next(iter(outcomes))
+    return verified
 
 
 def retain_with_identity(path, data, expected, message):
@@ -624,6 +633,7 @@ def verify_arm(root, record, spec, run, corpus=None):
         if method == "corpus":
             name, original = corpus
             additions_sha256 = corpus_additions(name, original, spec, raw)
+            ensure(additions_sha256 is not None, "Paired corpus requires the reviewed diagnostic additions.")
         ensure(record["resultFields"] == sorted(raw.keys())
                and all(record[key] == value for key, value in observer["result_telemetry"](raw).items()),
                "Public result schema or field inventory differs.")
@@ -668,6 +678,7 @@ def replay_lane(root, evidence_sha256, baseline_source, baseline_manifest, candi
         ensure(run[backend] == {**identity, "lockSha256": lock_sha}, "Arm is bound to another package or lock.")
         if backend == BASELINE:
             validate_dependencies_original(root / "baseline-npm-readback.json", graph, run["baselineDependenciesSha256"])
+            dependency_graph_sha256 = canonical_digest(graph)
     verify_workload_preimages(root, run, observer)
     verified_parity = json.loads(pinned_bytes(root / "parity/verification.json", seal["paritySha256"]))
     ensure(verified_parity == verify_parity(root / "parity", run), "Prototype, fault or convergence originals changed.")
@@ -692,13 +703,15 @@ def replay_lane(root, evidence_sha256, baseline_source, baseline_manifest, candi
         ensure(len(observed_outcomes) == 1, "Paired workload outcomes drift between repetitions.")
         outcomes[workload] = next(iter(observed_outcomes))
         decisions[workload] = first_party_gate(workload, pairs)
-    verify_cli_probes(root, seal, run, outcomes)
+    cli_worker_outcomes = verify_cli_probes(root, seal, run, outcomes)
     passed = all(row["status"] in ("passed", "recorded") for row in decisions.values())
     ensure(aggregate == {"schemaVersion": 2, "passed": passed, "workloads": decisions},
            "First-party gate differs from replayed originals.")
     return {"lane": lane, "passed": passed, "workloads": decisions,
             "baseline": owner_identity(run[BASELINE]), "candidate": owner_identity(run[CANDIDATE]),
-            "workloadPreimageSha256": run["workloadPreimageSha256"]}
+            "workloadPreimageSha256": run["workloadPreimageSha256"], "dependencyGraphSha256": dependency_graph_sha256,
+            "outcomes": outcomes, "targetedOutcomes": verified_parity["outcomes"],
+            "cliWorkerOutcomes": cli_worker_outcomes}
 
 
 def owner_identity(value):
@@ -713,7 +726,8 @@ def admit_release(receipts, pins, baseline_source, baseline_manifest, candidate_
     first = lanes[LANES[0]]
     for lane, result in lanes.items():
         ensure(result["lane"] == lane and result["passed"] is True, "Both lanes must independently pass.")
-        for field in ("baseline", "candidate", "workloadPreimageSha256"):
+        for field in ("baseline", "candidate", "workloadPreimageSha256", "dependencyGraphSha256",
+                      "outcomes", "targetedOutcomes", "cliWorkerOutcomes"):
             ensure(result[field] == first[field], f"Qualification lanes disagree on {field}.")
     return {"schemaVersion": 2, "kind": "paired-first-party-comparison", "passed": True,
             "baseline": first["baseline"], "candidate": first["candidate"],
@@ -725,8 +739,10 @@ def main():
     if len(sys.argv) > 1 and sys.argv[1] in ("--observe", "--observe-workers"):
         action, node, package, backend, run, spec, output = sys.argv[1:]
         ensure(backend in BACKENDS, "Unrecognized paired observation backend.")
-        observe(node, Path(package), backend, read(Path(run))[backend],
-                Path(spec), Path(output), instrument_cli=action == "--observe-workers")
+        observer["observe_in_owned_scope"](
+            observe, node, Path(package), backend, read(Path(run))[backend],
+            Path(spec), Path(output), action == "--observe-workers",
+        )
         return 0
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--admit-release", action="store_true")

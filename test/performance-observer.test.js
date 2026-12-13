@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -219,17 +220,20 @@ test(
   async (t) => {
     const root = consumer(t);
     const pids = join(root, "pids.json");
-    const cli = join(root, "hanging-cli.mjs");
+    const cli = join(root, "src", "cli.js");
+    mkdirSync(join(root, "src"));
+    writeFileSync(cli, "export {};\n");
     writeFileSync(
       join(root, "package.json"),
       JSON.stringify({
         name: "@hadden-industries/markdown-quality",
+        version: "5.0.0",
         type: "module",
-        exports: "./quality.js",
+        exports: "./src/quality.js",
       }),
     );
     writeFileSync(
-      join(root, "quality.js"),
+      join(root, "src", "quality.js"),
       `import {spawn} from 'node:child_process';
        import {renameSync,writeFileSync} from 'node:fs';
        const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore',detached:true});

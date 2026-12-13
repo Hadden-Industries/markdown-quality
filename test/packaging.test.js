@@ -18,6 +18,7 @@ import { checkLinks, parse } from "../src/analysis.js";
 import { digest, metadata } from "../src/contracts.js";
 import { resultSchemaVersion } from "../src/result-construction.js";
 import { qualifyRuntime } from "../scripts/qualify-runtime.js";
+import { verifyCoreTree } from "../scripts/qualify-distribution-sbom.js";
 import {
   expectedResultVersion,
   qualifyMinimalConsumer,
@@ -131,6 +132,7 @@ test(
           `${layout} offline install`,
           () => frozen.install(root, layout),
         );
+        assert.equal(verifyCoreTree(installedCore, core, release), null);
         const installedFiles = readdirSync(installedCore, {
           recursive: true,
           withFileTypes: true,

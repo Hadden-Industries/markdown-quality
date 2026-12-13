@@ -315,7 +315,7 @@ export function printMarkdown(
     context,
     tight = false,
     document = false,
-    taskContinuation = "",
+    listItem,
   ) {
     const output = [];
     let prior;
@@ -352,11 +352,31 @@ export function printMarkdown(
           (prior.type === "html" && node.type === "html" && adjacent);
         output.push(continuation ? "\n" : "\n\n");
       }
-      const blockContext =
-        !prior && taskContinuation && node.type === "paragraph"
-          ? { ...context, taskContinuation }
-          : context;
-      output.push(block(node, blockContext, bullet, document && !prior));
+      const taskContinuation =
+        !prior && listItem?.task && node.type === "paragraph"
+          ? " ".repeat(listItem.task.length)
+          : "";
+      const blockContext = taskContinuation
+        ? { ...context, taskContinuation }
+        : context;
+      const value = block(node, blockContext, bullet, document && !prior);
+      if (!listItem) output.push(value);
+      else if (prior) {
+        const { indent } = listItem;
+        const first = value && !value.startsWith("\n") ? indent : "";
+        output.push(prefixRows(value, first, indent));
+      } else {
+        const { marker, task, width, indent } = listItem;
+        // A leading fence opens at the marker's content column. Extra
+        // indentation on its own rows would become part of the code value.
+        const rowIndent = node.type === "code" ? " ".repeat(width) : indent;
+        const firstValue = task + value;
+        output.push(
+          firstValue || children.length > 1
+            ? prefixRows(firstValue, marker.padEnd(width), rowIndent)
+            : marker,
+        );
+      }
       prior = node;
     }
     return output.join("");
@@ -409,15 +429,13 @@ export function printMarkdown(
                 : item.checked === false
                   ? "[ ] "
                   : "";
-            const value =
-              task +
-              blocks(
-                item.children,
-                { ...context, listMarker: marker },
-                !item.spread,
-                false,
-                " ".repeat(task.length),
-              );
+            const value = blocks(
+              item.children,
+              { ...context, listMarker: marker },
+              !item.spread,
+              false,
+              { marker, task, width, indent },
+            );
             const prior = node.children[index - 1];
             const separator = !prior
               ? ""
@@ -425,10 +443,7 @@ export function printMarkdown(
                   item.position.start.line > prior.position.end.line + 1
                 ? "\n\n"
                 : "\n";
-            return (
-              separator +
-              (value ? prefixRows(value, marker.padEnd(width), indent) : marker)
-            );
+            return separator + (value || marker);
           })
           .join("");
       case "code": {

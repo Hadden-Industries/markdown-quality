@@ -483,7 +483,7 @@ export function packRelease(
           "Qualification cache requires a real staging namespace",
         );
       // A refused recovery must not produce another staging generation.
-      cacheOperation(output, "recover");
+      cacheOperation(output, advanceCache ? "recover" : "prepare");
     }
     generation = mkdtempSync(join(workspace, ".markdown-quality-release-"));
     const response = JSON.parse(
@@ -629,25 +629,13 @@ export function packRelease(
     if (advanceCache)
       return advanceQualificationCache(output, generation, inventory, sbom);
     if (coordinated) {
-      cacheOperation(output, "recover");
-      if (
-        lstatSync(output, { throwIfNoEntry: false }) &&
-        !emptyDestination(output)
-      )
-        return reopenPack(output, inventory, sbom);
-      try {
-        cacheOperation(output, "publish", {
-          generation: basename(generation),
-          proposed: capturePack(generation),
-        });
-      } catch (error) {
-        // A competing delivery can win between the preflight and lease.
-        // Reopen every original before reusing its complete generation.
-        if (!error.message.includes("publication lost its vacant destination"))
-          throw error;
-        return reopenPack(output, inventory, sbom);
-      }
-      return inventory;
+      // Decide vacancy and deliver under the same lease. Validate the
+      // complete winner regardless of which process supplied its bytes.
+      cacheOperation(output, "ensure", {
+        generation: basename(generation),
+        proposed: capturePack(generation),
+      });
+      return reopenPack(output, inventory, sbom);
     }
     if (!lstatSync(output, { throwIfNoEntry: false })) {
       try {

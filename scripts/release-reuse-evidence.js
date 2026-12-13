@@ -17,7 +17,10 @@ import { verifyPromotion } from "./release-qualification.js";
 import { releaseContract } from "./release-coordinates.js";
 import { ubuntuRunner, windowsRunner } from "./runner-policy.js";
 import { verifyRecipientOrigin } from "./distribution-recipient-origin.js";
-import { verifyRecipientSbom } from "./distribution-sbom.js";
+import {
+  reconcileFirstPartySboms,
+  verifyRecipientSbom,
+} from "./distribution-sbom.js";
 import { comparisonCorePackage } from "./comparison-consumer-lock.js";
 import { native } from "./commands.js";
 import { budgets } from "./qualification-budgets.js";
@@ -133,6 +136,13 @@ export function verifyDistributionRecipientCoverage(
     );
     return bytes;
   };
+  if (firstParty)
+    reconcileFirstPartySboms(
+      JSON.parse(read("core-distribution.cdx.json")),
+      JSON.parse(read("distribution-sbom.cdx.json")),
+      core,
+      release.engine,
+    );
   const recipients = runners.flatMap((runner, index) => {
     const records = inventory.recipientNpmGraphs[runner];
     assert.deepEqual(Object.keys(records).sort(), [...layouts].sort());

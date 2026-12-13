@@ -85,7 +85,7 @@ function verifyCorpusCorrectness(evidence, version, wasmSha256) {
 }
 
 /** Use the same projection when recording and reopening a measured original. */
-function projectMeasuredCorpora(corpora) {
+function projectMeasuredCorpora(corpora, firstParty) {
   return Object.fromEntries(
     Object.entries(corpora).map(([name, result]) => [
       name,
@@ -102,11 +102,18 @@ function projectMeasuredCorpora(corpora) {
             result.reviewedDiagnosticAdditionsSha256,
         }),
         observations: result.observations.map(
-          ({ elapsedMs, peakTreeBytes, activeDescendants, resultSha256 }) => ({
+          ({
             elapsedMs,
             peakTreeBytes,
             activeDescendants,
             resultSha256,
+            engine,
+          }) => ({
+            elapsedMs,
+            peakTreeBytes,
+            activeDescendants,
+            resultSha256,
+            ...(firstParty && { engine }),
           }),
         ),
       },
@@ -114,7 +121,30 @@ function projectMeasuredCorpora(corpora) {
   );
 }
 
-function readMeasuredCorpusOriginal(bytes, { version, node, platform }) {
+function firstPartyMeasuredEngine(version, engine) {
+  if (releaseContract(version).backend !== "first-party") return undefined;
+  assert.ok(
+    matchesEngineSchema(engine, engineIdentitySchema) &&
+      engine.version === version,
+    "V5 measurements require a trusted engine identity for this release",
+  );
+  return engine;
+}
+
+function assertMeasuredSampleEngine(name, sample, engine) {
+  if (engine)
+    assert.deepEqual(
+      sample.engine,
+      engine,
+      `${name} measured sample engine differs from the trusted release`,
+    );
+}
+
+function readMeasuredCorpusOriginal(
+  bytes,
+  { version, node, platform, engine },
+) {
+  const trustedEngine = firstPartyMeasuredEngine(version, engine);
   const original = JSON.parse(bytes);
   assert.equal(original.schemaVersion, 1, "Invalid measured original schema");
   assert.equal(
@@ -143,6 +173,7 @@ function readMeasuredCorpusOriginal(bytes, { version, node, platform }) {
         version,
         `${name} measured original belongs to another package version`,
       );
+      assertMeasuredSampleEngine(name, sample, trustedEngine);
       assert.equal(sample.timedOut, false, `${name} measured sample timed out`);
       assert.equal(
         sample.exitCode,
@@ -177,7 +208,10 @@ export function createMeasuredCorpusEvidence(bytes, subject, python) {
     schemaVersion: report.schemaVersion,
     python,
     reportSha256: createHash("sha256").update(bytes).digest("hex"),
-    corpora: projectMeasuredCorpora(report.corpora),
+    corpora: projectMeasuredCorpora(
+      report.corpora,
+      releaseContract(subject.version).backend === "first-party",
+    ),
   };
   verifyMeasuredCorpusEvidence(performance, subject);
   return { performance, report };
@@ -231,8 +265,10 @@ export function verifyMeasuredCorpusEvidence(
     readMeasuredCorpusEvidence,
     allowsArchivedIncumbent,
     wasmSha256,
+    engine,
   },
 ) {
+  const trustedEngine = firstPartyMeasuredEngine(version, engine);
   verifyMeasuredHeader(performance);
   assert.match(
     performance.reportSha256,
@@ -249,7 +285,9 @@ export function verifyMeasuredCorpusEvidence(
       "Measured receipt differs from the original runner report digest",
     );
     originalCorpora = projectMeasuredCorpora(
-      readMeasuredCorpusOriginal(bytes, { version, platform, node }).corpora,
+      readMeasuredCorpusOriginal(bytes, { version, platform, node, engine })
+        .corpora,
+      trustedEngine !== undefined,
     );
     recoverIncumbent =
       Object.values(performance.corpora).some(
@@ -274,6 +312,7 @@ export function verifyMeasuredCorpusEvidence(
       `Invalid ${name} measured resultSha256`,
     );
     for (const sample of corpus.observations) {
+      assertMeasuredSampleEngine(name, sample, trustedEngine);
       assert.ok(
         Number.isFinite(sample.elapsedMs) && sample.elapsedMs > 0,
         `Invalid ${name} measured elapsedMs`,
@@ -596,6 +635,7 @@ export function validateConsumer(
         readMeasuredCorpusEvidence,
         allowsArchivedIncumbent,
         wasmSha256: engine?.wasmSha256,
+        engine,
       });
     else {
       verifyMeasuredHeader(performance);

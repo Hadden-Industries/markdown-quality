@@ -314,6 +314,7 @@ export async function reuseQualification({
           platform: candidate.platform,
           node: candidate.node,
           wasmSha256: promoted.wasm?.engine.wasm.sha256,
+          engine: promoted.engine,
           readMeasuredCorpusEvidence: () =>
             releaseBytes(
               join(measurements, "qualification.json"),

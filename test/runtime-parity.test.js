@@ -222,7 +222,8 @@ test("recovered prose does not make the preceding literal-only row sentence text
 
 test("display formulas preserve internal spaces and lines while adjoining prose is formatted", async (t) => {
   const root = consumer(t);
-  const formula = "$$\nx^2  +  y^2 = z^2\nalpha. Beta.\n$$";
+  const formula =
+    "$$\nx^2  +  y^2 = z^2\na = {}_bX_*c  \nb = z^2\t\nalpha. Beta.\n$$";
   for (const eol of ["\n", "\r\n"]) {
     const before = (formula + "\n\nOne sentence. Two sentences.\n").replaceAll(
       "\n",
@@ -241,5 +242,30 @@ test("display formulas preserve internal spaces and lines while adjoining prose 
         .replaceAll("\r\n", "\n")
         .startsWith(formula + "\n\nOne sentence.\nTwo sentences."),
     );
+    const checked = await processLogicalDocument({
+      root,
+      mode: "check",
+      path: "proof.md",
+      content: Buffer.from(output),
+    });
+    assert.deepEqual(checked.errors, []);
+    assert.ok(
+      !checked.diagnostics.some(({ rule }) => rule === "trailing-whitespace"),
+    );
   }
+});
+
+test("SDK formatting preserves a leading list code block at a wide tab width", async (t) => {
+  const root = consumer(t, {}, { layout: { tabWidth: 4 } });
+  const report = await processLogicalDocument({
+    root,
+    mode: "format",
+    path: "example.md",
+    content: Buffer.from("- ~~~js\n  const value = 1;  \n  ~~~\n\n  Result.\n"),
+  });
+  assert.equal(report.exitCode, 0, JSON.stringify(report.errors));
+  assert.equal(
+    candidateBytes(report).toString(),
+    "- \x60\x60\x60js\n  const value = 1;  \n  \x60\x60\x60\n\n    Result.\n",
+  );
 });

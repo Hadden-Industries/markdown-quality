@@ -20,13 +20,19 @@ import { tmpdir } from "node:os";
 import { canonicalJson } from "../../src/contracts.js";
 import { provideRepositoryJson } from "../../scripts/native-json-documents.mjs";
 import { repositoryPython } from "../../scripts/python-target.js";
-import { releaseQualificationDirectory } from "../../scripts/release-coordinates.js";
+import {
+  releaseContract,
+  releaseQualificationDirectory,
+} from "../../scripts/release-coordinates.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const read = (file) => JSON.parse(readFileSync(file, "utf8"));
-const packed = releaseQualificationDirectory(
+const { qualificationDirectory: packed, backend } = releaseContract(
   read(join(root, "package.json")).version,
 );
+const releaseAuthority =
+  backend === "first-party" ? "package.json" : "assets/tool-manifest.json";
+const releaseInputs = [...new Set(["package.json", releaseAuthority])];
 const manifestPath = join(root, packed, "release-manifest.json");
 const release = existsSync(manifestPath) ? read(manifestPath) : null;
 const core = release?.archives[0];
@@ -353,8 +359,7 @@ test("closing a paused native body revokes delivery and settles its owned child"
 
 test("EOF after admitted metadata cannot replace the explicit completion frame", async (t) => {
   const directory = fixture(t, [
-    "package.json",
-    "assets/tool-manifest.json",
+    ...releaseInputs,
     ...(release
       ? [packed + "/release-manifest.json", packed + "/" + core.filename]
       : []),
@@ -381,7 +386,7 @@ test("EOF after admitted metadata cannot replace the explicit completion frame",
       }
     }, /completion missing/u);
     assert.deepEqual(paths, [
-      "assets/tool-manifest.json",
+      releaseAuthority,
       "test/fixtures/performance-oracles.json",
       ...incumbentFiles,
       ...(release
@@ -394,7 +399,7 @@ test("EOF after admitted metadata cannot replace the explicit completion frame",
 });
 
 test("EOF within a sample cannot admit a complete archived document", async (t) => {
-  const directory = fixture(t, ["package.json", "assets/tool-manifest.json"]);
+  const directory = fixture(t, releaseInputs);
   const collector = join(directory, "scripts/collect-json-documents.py");
   const owner = readFileSync(collector, "utf8");
   const frameBody = [
