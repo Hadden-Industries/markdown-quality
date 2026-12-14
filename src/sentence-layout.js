@@ -1345,6 +1345,20 @@ function citationStartsAt(token) {
   return false;
 }
 
+// A word continuation needs evidence beyond two adjacent letters.
+// An attached label and unspaced uncased prose can follow a real close.
+function internalCurlyMark(text, token, previous) {
+  const role = apostropheRole(text, token, previous, true);
+  if (role !== "internal") return false;
+  const word = adjacentWord(text, token);
+  if (opaqueSuffix(word, true)) return true;
+  if (annotationCandidate(text, token, role, adjacentLink(token))) return false;
+  return (
+    casedInitial.test(word.tail) &&
+    casedEnding.test(wordBefore(text, token, previous) || "")
+  );
+}
+
 // Determine whether the text node right after an attached link starts
 // an actual sentence or clause boundary rather than continuing value text.
 function labelBoundary(text, following, diagnostic) {
@@ -1371,6 +1385,7 @@ function quoteEvent(
   track,
   run,
   diagnostic,
+  storage,
 ) {
   const role = gap ? undefined : apostropheRole(text, token, previous, true);
   const internal = role === "internal" || role === "linked";
@@ -1387,7 +1402,7 @@ function quoteEvent(
     gap &&
     (letterOrDigit.test(next ?? "") || (inlineContent && !terminalLabel));
   const quotedRun = track.openRun === run;
-  const event = {
+  const event = storage("edges", {
     token,
     role,
     internal,
@@ -1395,6 +1410,11 @@ function quoteEvent(
     run,
     inlineContent,
     terminalLabel,
+    // Only the preceding eligible mark in this group and spelling
+    // can provide nesting evidence. The global list mixes scopes.
+    adjacentOperator: Boolean(track.last?.operator && track.last.run === run),
+    followsAssignment:
+      track.last?.operator === "=" && track.last.hasImmediateContent,
     hasImmediateContent: Boolean(
       (next && !whitespace.test(next) && next !== "'") ||
       (inlineContent && !terminalLabel),
@@ -1414,7 +1434,7 @@ function quoteEvent(
       !whitespace.test(next) &&
       !wrapEndings.test(next) &&
       !closingOnly.has(next),
-  };
+  });
   // Only provisional attachments can also end a quotation. Never
   // connect a contraction to the next mark as an independent opener.
   if (!internal || attached) {
@@ -1438,26 +1458,24 @@ function quoteEvent(
   return event;
 }
 
-// Skip complete resolved operand intervals in amortized constant time.
+// Values bind right to left within a single track. When close is set,
+// skip is final, even when the resolved suffix has no successor.
 function nextUnclaimed(event) {
-  let current = event;
-  while (current?.close) current = current.skip ?? current.close.next;
-  if (event?.close && current !== event) event.skip = current;
-  return current;
+  return event?.close ? event.skip : event;
 }
 
-// A quoted punctuation run owns two free marks, including when it
-// contains resolved concatenated operand pairs in the same run.
+// The gap-free suffix is computed with the same lifetime as skip.
 function pairedLiteral(event) {
-  if (!event?.prefix) return false;
-  let current = event.next,
-    expectedRun = event.run;
-  while (current?.close) {
-    if (current.run !== expectedRun) return false;
-    expectedRun = current.close.run;
-    current = current.close.next;
-  }
-  return Boolean(current?.canClose && current.run === expectedRun);
+  return Boolean(event?.prefix && adjacentEnd(event));
+}
+
+function adjacentEnd(event) {
+  const next = event.next;
+  return Boolean(
+    next &&
+    event.run === next.run &&
+    (next.close ? next.adjacentEnd : next.canClose),
+  );
 }
 
 // An unrelated assignment or possessive cannot close an outer value.
@@ -1504,22 +1522,44 @@ function recomputeEnclosing(tracks) {
 
 // Reject closing marks that follow an operator inside a value rather than
 // opening a new operand, including before a sentence stop or dangling operator.
-function canOpenOperand(text, event, prevOrdered) {
-  if (event.terminalLabel && event.next?.close) return false;
-  const sameRunAfterOp =
-    prevOrdered && prevOrdered.next === event && prevOrdered.run === event.run;
-  if (sameRunAfterOp && event.operator !== "=") return false;
+function canOpenOperand(text, event) {
+  if (
+    event.terminalLabel &&
+    event.next?.close &&
+    !independentEnd(nextUnclaimed(event.next))
+  )
+    return false;
+  if (event.adjacentOperator && event.operator !== "=") return false;
   const { token } = event;
   const first = visibleUnit(text, token.end, token.textEnd);
   if (!first) return event.inlineContent || citationStartsAt(token);
   if (first.value === "'" && !token.escaped) return true;
+  // An operator before a gap is also valid data when the value and
+  // its containing quotation have independent source closers.
   if (/^\p{Sm}$/u.test(first.value) && event.run !== event.next?.run)
-    return false;
+    return (
+      independentEnd(event.next) &&
+      independentEnd(nextUnclaimed(event.next?.next))
+    );
   if (!terminalMarks.test(first.value)) return true;
   let cursor = first.end;
   for (let step = 0; step < 2; step++) {
     const unit = visibleUnit(text, cursor, token.textEnd);
-    if (!unit) return false;
+    if (!unit) {
+      // A leading dot can be the last text token before a styled name.
+      if (step !== 0 || !periods.has(first.value) || !token.nextInline)
+        return false;
+      for (const part of adjacentText(token, { throughHtml: true })) {
+        if (part.start === token.end) continue;
+        const cue =
+          part.value ??
+          (part.start === undefined
+            ? ""
+            : visibleUnit(text, part.start, part.end)?.value);
+        return letterOrDigit.test(cue ?? "");
+      }
+      return false;
+    }
     if (
       (unit.value === "'" && !token.escaped) ||
       (token.escaped && text[cursor] === "\\" && text[cursor + 1] === "'")
@@ -1538,42 +1578,37 @@ function canOpenOperand(text, event, prevOrdered) {
 function bindValues(text, ordered, tracks) {
   for (let i = ordered.length - 1; i >= 0; i--) {
     const event = ordered[i];
-    const prevOrdered = i > 0 ? ordered[i - 1] : undefined;
-    const sameRunNested =
-      prevOrdered &&
-      prevOrdered.next === event &&
-      prevOrdered.run === event.run;
-    if (!canOpenOperand(text, event, prevOrdered)) continue;
-    const closer = nextUnclaimed(event.next);
+    if (!canOpenOperand(text, event)) continue;
+    let closer = nextUnclaimed(event.next);
     const enclosedAssignment =
-      event.operator === "=" &&
-      prevOrdered?.operator === "=" &&
-      !prevOrdered.close;
-    if (
-      !closer?.canClose ||
-      (((!event.hasImmediateContent && !enclosedAssignment) || sameRunNested) &&
-        pairedLiteral(closer)) ||
-      (closer.trailing && event.terminalLabel && closer.run !== event.run)
-    )
+      event.operator === "=" && event.followsAssignment;
+    // A linked suffix is only a fallback close. Commit to the longer
+    // interval before caching the successor seen by earlier openers.
+    if (closer?.role === "linked" && !closer.terminalLabel) {
+      const later = nextUnclaimed(closer.next);
+      if (independentEnd(later)) closer = later;
+    }
+    if (!closer?.canClose) continue;
+    const needsContent =
+      (!event.hasImmediateContent || event.quotedKey) && !enclosedAssignment;
+    if ((needsContent || event.adjacentOperator) && pairedLiteral(closer))
       continue;
     const remaining = nextUnclaimed(closer.next);
-    if (
-      sameRunNested &&
-      (closer.run !== event.run || !independentEnd(remaining))
-    )
-      continue;
-    if (closer.trailing && event.enclosing && !independentEnd(remaining))
-      continue;
+    // A possible possessive is weak evidence. Accept a nested value
+    // spanning whitespace only if it leaves a separate outer closer.
+    const competingEnd =
+      closer.trailing &&
+      (event.enclosing ||
+        enclosedAssignment ||
+        (event.terminalLabel && closer.run !== event.run));
+    const outer = independentEnd(remaining);
+    if ((event.adjacentOperator || competingEnd) && !outer) continue;
+    event.skip = remaining;
+    event.adjacentEnd = adjacentEnd(closer);
     event.close = closer;
-    if (event.operator === "=" && independentEnd(remaining))
-      event.outer = remaining;
+    if (event.operator === "=" && outer) event.outer = remaining;
   }
   recomputeEnclosing(tracks);
-  for (const event of ordered) {
-    if (!event.close || event.operator !== "=") continue;
-    const remaining = nextUnclaimed(event.close.next);
-    event.outer = independentEnd(remaining) ? remaining : undefined;
-  }
 }
 
 // Exclude a wide opener/closer as quoted literal data only when the
@@ -1587,7 +1622,7 @@ function quotedWideLiteral(text, token, previous, prevGap, openSingleQuotes) {
     text[token.end] !== "'"
   )
     return false;
-  if (!prevGap && previous.word) return false;
+  if (previous.closedSingle || (!prevGap && previous.word)) return false;
   const after = token.end + 1;
   if (after === token.textEnd) {
     const nextNode = token.adjacent?.nodes[token.adjacent.index];
@@ -1599,18 +1634,50 @@ function quotedWideLiteral(text, token, previous, prevGap, openSingleQuotes) {
   return true;
 }
 
-function unwindNonWide(stack, raw, includeSingle = false) {
-  for (let i = stack.length - 1; i >= 0; i--) {
-    if (
-      !stack[i].wide &&
-      (includeSingle ? stack[i].single : !stack[i].single) &&
-      stack[i].close === raw
-    ) {
-      stack.length = i;
-      return true;
+// Save the previous position for each closing character. A successful
+// unwind removes frames once. A failed search is a single lookup.
+function wideStack(stack) {
+  const nearest = new Map();
+  let singles = 0,
+    wide = -1;
+  function push(frame) {
+    frame.prior = nearest.get(frame.close);
+    if (frame.wide) {
+      frame.parentWide = wide;
+      wide = stack.length;
     }
+    if (frame.single) singles++;
+    nearest.set(frame.close, stack.length);
+    stack.push(frame);
   }
-  return false;
+  function pop() {
+    const frame = stack.pop();
+    if (frame.wide) wide = frame.parentWide;
+    if (frame.single) singles--;
+    if (frame.prior === undefined) nearest.delete(frame.close);
+    else nearest.set(frame.close, frame.prior);
+    return frame;
+  }
+  function unwind(close) {
+    const index = nearest.get(close);
+    if (index === undefined) return false;
+    while (stack.length > index) pop();
+    return true;
+  }
+  return {
+    push,
+    pop,
+    unwind,
+    reset() {
+      while (stack.length) pop();
+    },
+    get singles() {
+      return singles;
+    },
+    get innerSingle() {
+      return (nearest.get("'") ?? -1) > wide;
+    },
+  };
 }
 
 // Wide punctuation also occurs as quoted data. Resolve only matched
@@ -1619,32 +1686,24 @@ function unwindNonWide(stack, raw, includeSingle = false) {
 // outer wide pairs.
 function wideGroups(text, paragraph, quotes, diagnostic, hints) {
   const starts = new Set(),
-    stack = [];
+    stack = hints.quoteStorage?.("wide", []) ?? [];
+  const frames = wideStack(stack);
   let previous,
-    prevGap = true,
-    openSingle = 0;
+    prevGap = true;
   for (const token of tokens(text, paragraph, quotes, diagnostic, hints)) {
     const gap =
       !previous || previous.kind === "gap" || previous.kind === "hardBreak";
     if (token.kind === "hardBreak") {
-      stack.length = 0;
-      openSingle = 0;
+      frames.reset();
     } else if (token.kind === "text") {
       const raw = token.raw;
       if (raw === "'") {
         const role = gap
           ? undefined
-          : apostropheRole(text, token, previous, openSingle > 0);
+          : apostropheRole(text, token, previous, frames.singles > 0);
         if (role !== "internal" && role !== "linked") {
           const topIsSingle = stack.at(-1)?.single === true;
-          let hasInnerSingle = false;
-          for (let i = stack.length - 1; i >= 0; i--) {
-            if (stack[i].single) {
-              hasInnerSingle = true;
-              break;
-            }
-            if (stack[i].wide) break;
-          }
+          const hasInnerSingle = frames.innerSingle;
           const nextCh =
             token.end < token.textEnd
               ? (visibleUnit(text, token.end, token.textEnd)?.value ?? "")
@@ -1683,40 +1742,47 @@ function wideGroups(text, paragraph, quotes, diagnostic, hints) {
             canStartInner &&
             (!topIsSingle || afterOperator || afterOpenDelim)
           ) {
-            stack.push({ wide: false, single: true, close: "'" });
-            openSingle++;
-          } else if (openSingle > 0 && unwindNonWide(stack, "'", true)) {
-            openSingle--;
+            frames.push({ wide: false, single: true, close: "'" });
+          } else if (hasInnerSingle || afterOpenDelim) {
+            // A quoted opener may itself be data inside the inner
+            // quotation. A possessive cannot cross the wide frame.
+            token.closedSingle = frames.unwind("'");
           }
         }
       } else if (
         raw === "’" &&
         !gap &&
-        apostropheRole(text, token, previous, true) === "internal"
+        internalCurlyMark(text, token, previous)
       ) {
         // Word-internal curly apostrophe does not close an enclosing group.
       } else if (wideOpening.test(raw)) {
-        if (!quotedWideLiteral(text, token, previous, prevGap, openSingle))
-          stack.push({
+        if (!quotedWideLiteral(text, token, previous, prevGap, frames.singles))
+          frames.push({
             wide: true,
             start: token.start,
             close: openings.get(raw),
           });
       } else if (/^[）】」』]$/u.test(raw)) {
-        if (!quotedWideLiteral(text, token, previous, prevGap, openSingle)) {
-          if (stack.at(-1)?.close === raw) starts.add(stack.pop().start);
+        if (
+          !quotedWideLiteral(text, token, previous, prevGap, frames.singles)
+        ) {
+          if (stack.at(-1)?.close === raw) starts.add(frames.pop().start);
         }
       } else if (raw === '"') {
-        if (!unwindNonWide(stack, '"')) stack.push({ wide: false, close: '"' });
+        if (
+          !frames.unwind('"') &&
+          delimiterRole(text, token, [], gap) === "open"
+        )
+          frames.push({ wide: false, close: '"' });
       } else if (stack.at(-1)?.close === raw) {
-        stack.pop();
+        frames.pop();
       } else if (openings.has(raw)) {
-        stack.push({ wide: false, close: openings.get(raw) });
+        frames.push({ wide: false, close: openings.get(raw) });
       } else if (closingOnly.has(raw)) {
-        unwindNonWide(stack, raw);
+        frames.unwind(raw);
       }
-      if (previous)
-        previous.word = !prevGap && Boolean(wordBefore(text, previous));
+      if (raw === "'")
+        token.word = !gap && Boolean(wordBefore(text, token, previous));
     }
     prevGap = gap;
     previous = token;
@@ -1734,8 +1800,11 @@ function delimiterEvidence(
   hints,
   opensGroup,
 ) {
+  // Optional per-call collection wrappers let tests count actual reads,
+  // including failed frame lookups and exhausted operand chains.
+  const quoteStorage = hints.quoteStorage ?? ((kind, value) => value);
   const events = new Map(),
-    frames = [],
+    frames = quoteStorage("frames", []),
     parents = [],
     ordered = [],
     tracks = [];
@@ -1773,6 +1842,7 @@ function delimiterEvidence(
         track,
         run,
         diagnostic,
+        quoteStorage,
       );
       events.set(token.start, event);
       if (operator) ordered.push(event);
@@ -1780,8 +1850,8 @@ function delimiterEvidence(
       const internalCurly =
         token.raw === "’" &&
         !gap &&
-        frames.includes("’") &&
-        (apostropheRole(text, token, previous, true) === "internal" ||
+        frames.at(-1) === "’" &&
+        (internalCurlyMark(text, token, previous) ||
           trailingApostrophe(text, token, previous));
       const role = internalCurly
         ? null
@@ -1898,14 +1968,18 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
       const operandQuote = opensOperand(text, token, evidence, speech);
       // Keep a complete title with its attached label. The same
       // spelling within a word can still have a later speech closer.
-      if (
+      const labelClose =
         evidence.standaloneLabel &&
         !speech.value &&
         evidence.role === "internal" &&
-        !independentEnd(nextUnclaimed(evidence.next))
-      )
-        values.set(token.start, "close");
-      const role = afterSpace || operandQuote ? undefined : evidence.role;
+        !independentEnd(nextUnclaimed(evidence.next));
+      if (labelClose) values.set(token.start, "close");
+      const role =
+        afterSpace || operandQuote
+          ? undefined
+          : labelClose
+            ? "close"
+            : evidence.role;
       const assignment =
         !token.escaped && operandQuote && evidence.operator === "=";
       const innerOperatorLiteral =
@@ -2082,7 +2156,7 @@ function closingDelimiter(
     raw === "’" &&
     !afterSpace &&
     frames.at(-1) === "’" &&
-    apostropheRole(text, token, previous, true) === "internal"
+    internalCurlyMark(text, token, previous)
   )
     return null;
   if (raw === "'" && !afterSpace) {
@@ -2707,6 +2781,7 @@ export function formatSentences(
     inlineHtml,
     inlineEndings,
     parseCandidate = parse,
+    quoteStorage,
     restore,
   } = {},
 ) {
@@ -2749,7 +2824,7 @@ export function formatSentences(
         position = gap.end;
       },
       false,
-      { inlineHtml, inlineEndings },
+      { inlineHtml, inlineEndings, quoteStorage },
       task,
     );
     // A replacement cannot insert a new space into authored prose or create a
