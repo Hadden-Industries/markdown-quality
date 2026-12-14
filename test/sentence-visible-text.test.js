@@ -535,6 +535,52 @@ test("local quote pairs can enclose padding, code, abbreviations and escaped spe
   await beforeNext(`"He said 'I'[m](./) ready. Enter " " here.'"`);
 });
 
+test("escaped assignments leave the next sentence independent even in long runs", () => {
+  const text = "Examples: " + "name=\\' \\' ".repeat(1600) + "done. Next.\n";
+  const expected = text.replace("done. Next.", "done.\nNext.");
+  // Count scalar reads on this input alone. A timing threshold would
+  // depend on the host. A scan per escape exceeds this budget by orders
+  // of magnitude and fails before traversing all the repeated suffixes.
+  let reads = 0;
+  const observed = Object(text);
+  observed.codePointAt = (offset) => {
+    assert.ok(++reads <= 4 * text.length, "repeated escaped-quote scan");
+    return text.codePointAt(offset);
+  };
+  assert.equal(formatSentences(observed, parse(text)), expected);
+  assert.equal(formatSentences(expected, parse(expected)), expected);
+});
+
+test("marked operand endings and source annotations retain their visible roles", async () => {
+  for (const key of [
+    "`items[0]`",
+    "`call()`",
+    "`field_`",
+    "*field_*",
+    "field_",
+  ])
+    await beforeNext("She said 'Set " + key + "='Alice'. Then save.'");
+  await beforeNext("Set text='Say \\'Hi\\'. Type key='[docs](./).");
+  await beforeNext(
+    "She wrote 'I'[m](./) fluent. I use C++'[1](./) in the users' guide.",
+  );
+  await beforeNext("She said 'Set suffix=' kg'[1](./). Then save.'");
+  for (const first of [
+    "Set suffix=' kg'[units](./).",
+    "Set debug='true'[See<br>RE](./).",
+  ])
+    await verify(first + " Restart.\n", first + "\nRestart.\n");
+});
+
+test("a local value can contain a contraction or a known abbreviation", async () => {
+  const first = "Set debug='true'[see docs](./).";
+  for (const second of [
+    "Set message=' I can't wait'.",
+    "Set suffix=', Dr. Evans'.",
+  ])
+    await verify(first + " " + second + "\n", first + "\n" + second + "\n");
+});
+
 // The two ambiguous cases are outside this repair. Permit an unchanged
 // preview or a break after the complete utterance, never within it.
 test("deferred labels do not gain edits inside quoted text", async () => {

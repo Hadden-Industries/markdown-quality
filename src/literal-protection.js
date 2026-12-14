@@ -30,6 +30,10 @@ export function phrasingTag(value) {
 }
 
 export const adjacentWordLimit = 4;
+export function endsOperand(value) {
+  return /[\p{L}\p{M}\p{N}\p{Pc})\]]$/u.test(value);
+}
+
 function codeHints(value) {
   let prefix = "";
   let remaining = adjacentWordLimit;
@@ -39,6 +43,7 @@ function codeHints(value) {
   }
   return {
     prefix,
+    operand: endsOperand(value),
     word: finalWordCharacter(value),
     host: hostFragment(value),
     last: value.trimEnd().at(-1) ?? "",
