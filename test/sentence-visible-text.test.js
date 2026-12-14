@@ -535,20 +535,50 @@ test("local quote pairs can enclose padding, code, abbreviations and escaped spe
   await beforeNext(`"He said 'I'[m](./) ready. Enter " " here.'"`);
 });
 
-test("escaped assignments leave the next sentence independent even in long runs", () => {
-  const text = "Examples: " + "name=\\' \\' ".repeat(1600) + "done. Next.\n";
-  const expected = text.replace("done. Next.", "done.\nNext.");
+function withReadBudget(text) {
   // Count scalar reads on this input alone. A timing threshold would
-  // depend on the host. A scan per escape exceeds this budget by orders
+  // depend on the host. A scan per quote exceeds this budget by orders
   // of magnitude and fails before traversing all the repeated suffixes.
   let reads = 0;
   const observed = Object(text);
   observed.codePointAt = (offset) => {
-    assert.ok(++reads <= 4 * text.length, "repeated escaped-quote scan");
+    assert.ok(++reads <= 4 * text.length, "repeated quote scan");
     return text.codePointAt(offset);
   };
-  assert.equal(formatSentences(observed, parse(text)), expected);
+  return formatSentences(observed, parse(text));
+}
+
+test("escaped assignments leave the next sentence independent even in long runs", () => {
+  const text = "Examples: " + "name=\\' \\' ".repeat(1600) + "done. Next.\n";
+  const expected = text.replace("done. Next.", "done.\nNext.");
+  assert.equal(withReadBudget(text), expected);
   assert.equal(formatSentences(expected, parse(expected)), expected);
+});
+
+test("encoded measurements cannot trigger overlapping quotation scans", () => {
+  const text =
+    "The film 'Up'[s](./) won. " + "&#53;' [1](./) ".repeat(800) + "done.\n";
+  const result = withReadBudget(text);
+  assert.equal(formatSentences(result, parse(result)), result);
+});
+
+test("local assignments keep padded values and escaped delimiters", async () => {
+  for (const suffix of ["ms", "123"])
+    await beforeNext(
+      "She said 'Set suffix=' " + suffix + "' for latency. Then save.'",
+    );
+  await beforeNext("She said 'I'[m](./) setting suffix=\\' kg\\'.'");
+  await beforeNext(
+    "He said 'I'[m](./) fluent. I write C++' but I don't use '--help'.",
+  );
+});
+
+test("a separate assignment can start after a literal or annotation", async () => {
+  for (const [first, second] of [
+    ["Type 'name='[docs](./).", "Set name='Alice'."],
+    ["Set debug='true'[docs](./).", "Set msg='[Hello](./)! Try again.'\nNext."],
+  ])
+    await verify(first + " " + second + "\n", first + "\n" + second + "\n");
 });
 
 test("marked operand endings and source annotations retain their visible roles", async () => {
