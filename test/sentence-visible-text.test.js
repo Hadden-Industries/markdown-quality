@@ -394,6 +394,65 @@ test("quoted content is visible across markup but a following comma stays outsid
   );
 });
 
+test("an equals sign as data cannot open a new assignment", async () => {
+  for (const name of ["=", "key=", "==", ":", "+"]) {
+    for (const next of ["Then press '+'.", "Then use x='y'."]) {
+      const first = "Set sep='" + name + "'.";
+      await verify(first + " " + next + "\n", first + "\n" + next + "\n");
+    }
+  }
+  await verify("Type 'C='. Then use x='y'.\n", "Type 'C='.\nThen use x='y'.\n");
+});
+
+test("a continuing name leaves the value closer for its annotation", async () => {
+  for (const name of [
+    "D'Angelo",
+    "D'[A](./)ngelo",
+    "D'[A](./)<em>ngelo</em>",
+  ]) {
+    const value = "Set message='I met " + name + ". He waved'[see docs](./).";
+    await verify(value + "\n", value + "\n");
+    // A terminal stop in the quote can retain an authored break.
+    const authored = value.replace(". He waved", ".\nHe waved") + "\n";
+    await verify(authored, authored);
+    await beforeNext(value);
+  }
+  await beforeNext("Set msg='He'[s](./) ready. He waved'[see docs](./).");
+});
+
+test("the end of a quotation wrapper leaves the sentence stop outside", async () => {
+  for (const quote of [
+    "'",
+    "<span>'</span>",
+    '<span class="quote">\'</span>',
+    "<em><span>'</span></em>",
+  ])
+    await beforeNext("She said 'I'[m](./) ready. Call me" + quote + ".");
+  const first = "She said 'I'[m](./) ready. Call me<span>'</span>.";
+  await verify(first + " 'Next.'\n", first + "\n'Next.'\n");
+});
+
+test("a quoted separator or numeric link owns its closing mark", async () => {
+  const title = "The film 'Up'[s](./) won.";
+  for (const value of [", ", ", and ", " / ", "; ", " -- ", ",", ": "]) {
+    const second = "Join names with last+'" + value + "'+first.";
+    await verify(title + " " + second + "\n", title + "\n" + second + "\n");
+  }
+  for (const label of [
+    "[1](./)",
+    "[1<wbr>2](./)",
+    "[**2**](./)",
+    "<em>[1](./)</em>",
+    "[1](./)<wbr>",
+  ]) {
+    const second = "She said 'Select '" + label + "' to continue.'";
+    await verify(
+      title + " " + second + " Next.\n",
+      title + "\n" + second + "\nNext.\n",
+    );
+  }
+});
+
 // The two ambiguous cases are outside this repair. Permit an unchanged
 // preview or a break after the complete utterance, never within it.
 test("deferred labels do not gain edits inside quoted text", async () => {
