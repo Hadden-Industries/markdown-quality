@@ -494,6 +494,8 @@ function* tokens(
       );
     if (result.html) {
       const original = inlineHtml?.get(result.start);
+      const ending = inlineEndings?.get(result.end);
+      result.tagRole = ending ? ending.role : phrasingTag(node.value);
       result.comment =
         original?.comment ?? text.startsWith("<!--", result.start);
       result.hasWord =
@@ -721,13 +723,20 @@ function visibleEnding(nodes, index, inlineEndings) {
   return false;
 }
 
-// A linked m can contract only a whole I. The apostrophe ends the
-// current parsed text node. Read at most two preceding visible scalars,
-// including a neighbour in an earlier emphasis or link.
-function standaloneI({ nodes, index, inlineEndings }) {
+function hostIndex({ index }, previous) {
+  // The token owns the text node ending in the apostrophe. An adjacent
+  // opaque object can separate that node from its visible host.
+  return previous?.opaque ? index - 3 : index - 1;
+}
+
+// A linked m can contract only a whole I. Read at most two preceding
+// visible scalars, including a neighbour in an earlier emphasis or link.
+function standaloneI(adjacent, previous) {
+  const { nodes, index, inlineEndings } = adjacent;
+  const start = hostIndex(adjacent, previous);
   const before = nodes[index - 1];
   let found = false;
-  for (const part of precedingText(nodes, index - 1, inlineEndings, true)) {
+  for (const part of precedingText(nodes, start, inlineEndings, true)) {
     let value =
       part === before ? part.value.slice(0, -1) : (part.suffix ?? part.value);
     if (!value) continue;
@@ -743,7 +752,10 @@ function standaloneI({ nodes, index, inlineEndings }) {
 
 // Iterate over visible text only. Stop at an image, a break, an
 // empty link or any other boundary instead of reading its metadata.
-function* adjacentText(token, afterLabel) {
+function* adjacentText(
+  token,
+  { afterLabel = false, throughHtml = afterLabel },
+) {
   if (!afterLabel) yield { start: token.end, end: token.textEnd };
   const stack = [{ ...token.adjacent }];
   if (afterLabel) stack[0].index++;
@@ -774,7 +786,7 @@ function* adjacentText(token, afterLabel) {
           };
       }
       return;
-    } else if (child.type === "html" && afterLabel) {
+    } else if (child.type === "html" && throughHtml) {
       // Only authored phrasing markup can continue a linked word.
       // Skip a protected wrapper as one unit without reading its marker.
       const hint = token.adjacent.inlineHtml?.get(child.position?.start.offset);
@@ -830,10 +842,9 @@ function adjacentWord(text, token, afterLabel = false, checkSuffix = true) {
     }
     return true;
   }
-  for (const { start, end, value, code, citationEnd } of adjacentText(
-    token,
+  for (const { start, end, value, code, citationEnd } of adjacentText(token, {
     afterLabel,
-  )) {
+  })) {
     if (citationEnd !== undefined) {
       // A second ending can follow a citation between contractions.
       // Inspect that suffix once, without following a chain recursively.
@@ -886,8 +897,12 @@ function wordBefore(text, token, previous) {
   if (previous?.kind === "atom") {
     if (previous.wordEnd) return previous.wordEnd;
     if (!previous.opaque) return false;
-    const { nodes, index, inlineEndings } = token.adjacent;
-    return visibleEnding(nodes, index - 3, inlineEndings);
+    const { nodes, inlineEndings } = token.adjacent;
+    return visibleEnding(
+      nodes,
+      hostIndex(token.adjacent, previous),
+      inlineEndings,
+    );
   }
   let end = token.start;
   if (text[end - 1] === "\\") end--;
@@ -940,7 +955,8 @@ function apostropheRole(text, token, previous, inQuote) {
               return "internal";
             if (
               /^[sd]$/iu.test(label.tail) ||
-              (/^[m]$/iu.test(label.tail) && standaloneI(token.adjacent))
+              (/^m$/iu.test(label.tail) &&
+                standaloneI(token.adjacent, previous))
             )
               return "linked";
           }
@@ -973,21 +989,62 @@ function apostropheRole(text, token, previous, inQuote) {
   }
 }
 
-// A trailing possessive cannot independently establish a quotation.
-// In the ambiguous straight-quote case a following capital can instead
-// signal the next sentence. Inspect only the adjacent rendered gap.
-function possiblePossessive(text, token, previous) {
-  let unit = visibleUnit(text, token.end, token.textEnd);
-  if (
-    !whitespace.test(unit?.value ?? "") ||
-    !/^[sS]$/u.test(wordBefore(text, token, previous))
-  )
-    return false;
-  if (token.raw === "’") return true;
-  do {
-    unit = visibleUnit(text, unit.end, token.textEnd);
-  } while (unit && whitespace.test(unit.value));
-  return !unit || !casedInitial.test(unit.value) || sentenceLower(unit.value);
+// An undefined cue means no gap. An empty string represents a gap
+// followed by a boundary. Only adjacent rendered text can supply a cue.
+function afterGap(text, token) {
+  let gap = false;
+  for (const { start, end, value, citationEnd, code } of adjacentText(token, {
+    throughHtml: true,
+  })) {
+    if (citationEnd || code) break;
+    if (value !== undefined) {
+      for (const point of value) {
+        if (!whitespace.test(point)) return gap ? point : undefined;
+        gap = true;
+      }
+    } else {
+      for (let cursor = start; cursor < end;) {
+        const unit = visibleUnit(text, cursor, end);
+        if (!whitespace.test(unit.value)) return gap ? unit.value : undefined;
+        gap = true;
+        cursor = unit.end;
+      }
+    }
+  }
+  return gap ? "" : undefined;
+}
+
+// A possible possessive or a measurement before continuing prose is
+// insufficient evidence to link an earlier annotation to its host.
+function trailingApostrophe(text, token, previous) {
+  const left = wordBefore(text, token, previous);
+  if (!/^[sS\p{Nd}]$/u.test(left)) return false;
+  const cue = afterGap(text, token);
+  if (cue === undefined) return false;
+  if (token.raw === "’") return /^[sS]$/u.test(left);
+  return !casedInitial.test(cue) || sentenceLower(cue);
+}
+
+function beginsInnerSpeech(text, token, previous, afterSpace) {
+  if (afterSpace) return true;
+  if (previous.html)
+    return previous.tagRole === "open" || previous.tagRole === "anchor-open";
+  // In dialogue, punctuation attached on the left with a gap on the
+  // right closes the current speech. An operator can start a fresh pair.
+  return (
+    previous.kind === "text" &&
+    previous.raw !== "'" &&
+    previous.raw !== '"' &&
+    !closingOnly.has(previous.raw) &&
+    delimiterRole(text, token, [], false) === "open" &&
+    afterGap(text, token) === undefined
+  );
+}
+
+function confirmLinked(speech, paired) {
+  if (!speech.endings) return;
+  for (const offset of speech.endings) paired.add(offset);
+  speech.endings = undefined;
 }
 
 // Index only on demand, once per paragraph. Inline markup never supplies
@@ -1012,32 +1069,27 @@ function pairedOpenings(text, paragraph, quotes, diagnostic, hints) {
       const role = afterSpace
         ? undefined
         : apostropheRole(text, token, previous, true);
-      // Keep ambiguous endings local to one quotation. A fresh quote
-      // owns its own closer, even in an empty pair. A possible possessive
-      // supplies no evidence either way. Never rescan the following prose.
-      const nestedStart =
-        speech.endings &&
-        (afterSpace ||
-          (!role &&
-            previous.kind === "text" &&
-            previous.raw !== "'" &&
-            !closingOnly.has(previous.raw) &&
-            delimiterRole(text, token, [], false) === "open"));
+      const pending = speech.endings || speech.insidePending;
       if (role === "linked") {
         (speech.endings ??= []).push(token.start);
-      } else if (nestedStart) {
-        speech = { parent: speech };
+      } else if (
+        pending &&
+        !role &&
+        beginsInnerSpeech(text, token, previous, afterSpace)
+      ) {
+        speech = { parent: speech, insidePending: true };
       } else if (role === "open") {
-        if (previous.mark) speech.candidate = token.start;
-        else speech = { parent: speech };
+        if (previous.mark) {
+          // Rejection means this mark closes the quotation. Acceptance
+          // requires two closers, also proving a distinct outer close.
+          confirmLinked(speech, paired);
+          speech.candidate = token.start;
+        } else speech = { parent: speech, insidePending: Boolean(pending) };
       } else if (
         role !== "internal" &&
-        !(speech.endings && possiblePossessive(text, token, previous))
+        !(pending && trailingApostrophe(text, token, previous))
       ) {
-        if (speech.endings) {
-          for (const offset of speech.endings) paired.add(offset);
-          speech.endings = undefined;
-        }
+        confirmLinked(speech, paired);
         if (
           !afterSpace &&
           speech.candidate !== undefined &&
@@ -1057,18 +1109,20 @@ function pairedOpenings(text, paragraph, quotes, diagnostic, hints) {
       }
     } else if (token.kind === "text") {
       const nested =
-        speech.candidate !== undefined || speech.parent !== undefined;
+        speech.candidate !== undefined ||
+        speech.parent !== undefined ||
+        Boolean(speech.endings);
       const curly =
         nested && token.raw === "’" && !afterSpace
           ? apostropheRole(text, token, previous, true)
           : undefined;
       const possessive =
         curly !== "close" &&
-        speech.parent &&
+        (speech.parent || speech.endings) &&
         nested &&
         token.raw === "’" &&
         !afterSpace &&
-        possiblePossessive(text, token, previous);
+        trailingApostrophe(text, token, previous);
       const role =
         curly === "internal" || possessive
           ? null

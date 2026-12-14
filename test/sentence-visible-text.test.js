@@ -233,6 +233,35 @@ test("a textless HTML link ends a word regardless of its attributes or wrappers"
   );
 });
 
+test("dialogue and annotations preserve the preceding linked ending", async () => {
+  for (const phrase of [
+    "'I'[m](./) ready. Come too,' she said.",
+    "'I'[m](./) ready. Come too…' she said.",
+    "‘She said 'I'[m](./) meeting D’Angelo.'’",
+    "She said 'I'[m](./) *ready.*'[ref](./) and left.",
+  ])
+    await beforeNext(phrase);
+});
+
+test("an opaque intervening object keeps the original host boundary", async () => {
+  for (const object of ["[](./)", "![text](./)"]) {
+    await beforeNext("She said 'I" + object + "'[m](./) ready.'");
+    const title = "The film 'Taxi" + object + "'[M](./) won.";
+    await verify(title + " I'm 6' tall.\n", title + "\nI'm 6' tall.\n");
+  }
+});
+
+test("a later frame keeps its possessives and opening tags", async () => {
+  const title = "The film 'Up'[s](./) won.";
+  for (const next of [
+    "She read 'The users' guide' aloud.",
+    "The <em>users'</em> guide changed.",
+    "Use <kbd>''</kbd>.",
+    "I'm 6' tall.",
+  ])
+    await verify(title + " " + next + "\n", title + "\n" + next + "\n");
+});
+
 // The two ambiguous cases are outside this repair. Permit an unchanged
 // preview or a break after the complete utterance, never within it.
 test("deferred labels do not gain edits inside quoted text", async () => {
