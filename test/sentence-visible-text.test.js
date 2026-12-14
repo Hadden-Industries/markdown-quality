@@ -28,12 +28,12 @@ function meaning(text) {
   return tree;
 }
 
-function checkLayout(input, expected) {
+function checkLayout(input, expected, line = 1) {
   const tree = parse(input);
   const findings = auditSentenceLayout(input, tree);
   assert.deepEqual(
     findings.map(({ line, column, rule }) => [line, column, rule]),
-    input === expected ? [] : [[1, 1, "fused"]],
+    input === expected ? [] : [[line, 1, "fused"]],
     input,
   );
   assert.equal(formatSentences(input, tree), expected, input);
@@ -260,6 +260,42 @@ test("a later frame keeps its possessives and opening tags", async () => {
     "I'm 6' tall.",
   ])
     await verify(title + " " + next + "\n", title + "\n" + next + "\n");
+});
+
+test("an enclosing quote and a confirmed nested pair keep their own closers", async () => {
+  await beforeNext(
+    `She said 'I'[m](./) sure "The film 'Up'[s](./) won" is correct.'`,
+  );
+  const title = "The film 'Up'[s](./) won.";
+  const speech = "He said '*Wait!*'I see. Maybe later…'' and left.";
+  await verify(title + " " + speech + "\n", title + "\n" + speech + "\n");
+});
+
+test("visible dialogue punctuation and quoted values survive HTML wrappers", async () => {
+  await beforeNext("'I'[m](./) ready. Come too,<span>'</span> she said.");
+  const title = "The film 'Up'[s](./) won.";
+  const setting = "Set name=' ' for a space.";
+  await verify(
+    title + " " + setting + " Next.\n",
+    title + "\n" + setting + "\nNext.\n",
+  );
+  for (const value of ["", " ", "word", " word"])
+    await beforeNext(
+      "She said 'I'[m](./) setting name='" + value + "' for testing.'",
+    );
+});
+
+test("visible identifiers are distinct from measurements and possessive cues", async () => {
+  for (const name of ["IPv6", "IPv**6**", "IPv&#54;", "[IPv6](./)"])
+    await beforeNext("She said 'I'[m](./) ready. Use " + name + "' and left.");
+  const title = "The film 'Up'[s](./) won.";
+  for (const name of ["[API](./)", "<span>API</span>", "*API*"]) {
+    const sentence = "The users' " + name + " keys expired.";
+    await verify(title + " " + sentence + "\n", title + "\n" + sentence + "\n");
+  }
+  const first =
+    "She said 'I'[m](./) ready. Use \x60text  \nIPv1234\x60' and left.";
+  checkLayout(first + " Next.\n", first + "\nNext.\n", 2);
 });
 
 // The two ambiguous cases are outside this repair. Permit an unchanged

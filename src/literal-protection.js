@@ -40,9 +40,27 @@ function codeHints(value) {
   return {
     prefix,
     word: finalWordCharacter(value),
-    suffix: value.slice(-3),
+    host: hostFragment(value),
     last: value.trimEnd().at(-1) ?? "",
   };
+}
+
+// A fixed-size summary suffices even for a long protected identifier.
+// Numeric fragments can join across nodes. Any other continuation turns
+// a single I or a decimal run into an ordinary word.
+export function hostFragment(value) {
+  let kind;
+  for (let i = value.length; i > 0;) {
+    const end = i;
+    if (/[\uDC00-\uDFFF]/u.test(value[--i]) && i > 0) i--;
+    const point = value.slice(i, end);
+    if (!/[\p{L}\p{N}\p{M}\p{Pc}]/u.test(point))
+      return { kind, boundary: true };
+    if (!kind && /^[iI]$/u.test(point)) kind = "pronoun";
+    else if (kind !== "pronoun" && /^\p{Nd}$/u.test(point)) kind = "number";
+    else return { kind: "other", boundary: true };
+  }
+  return { kind, boundary: false };
 }
 
 export function finalWordCharacter(value) {
