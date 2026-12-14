@@ -1211,7 +1211,7 @@ function opensContent(
           return (
             operator === "=" &&
             !cited &&
-            (!needsOuter || independentEnd(candidate?.next))
+            (!needsOuter || independentEnd(nextUnclaimed(candidate?.next)))
           );
         if (role !== "internal") return role === "close";
         cursor++;
@@ -1345,7 +1345,33 @@ function citationStartsAt(token) {
   return false;
 }
 
-function quoteEvent(text, token, previous, gap, operator, track, run) {
+// Determine whether the text node right after an attached link starts
+// an actual sentence or clause boundary rather than continuing value text.
+function labelBoundary(text, following, diagnostic) {
+  if (following?.type !== "text") return false;
+  const span = diagnostic ? diagnosticPosition(following) : following.position;
+  if (!span) return false;
+  const first = visibleUnit(text, span.start.offset, span.end.offset);
+  if (!first) return false;
+  if (wrapEndings.test(first.value)) return true;
+  if (!terminalMarks.test(first.value)) return false;
+  if (!periods.has(first.value)) return true;
+  if (directoryEnd(text, first.end, span.end.offset, true) !== undefined)
+    return false;
+  const second = visibleUnit(text, first.end, span.end.offset);
+  return !second || !letterOrDigit.test(second.value);
+}
+
+function quoteEvent(
+  text,
+  token,
+  previous,
+  gap,
+  operator,
+  track,
+  run,
+  diagnostic,
+) {
   const role = gap ? undefined : apostropheRole(text, token, previous, true);
   const internal = role === "internal" || role === "linked";
   const link = adjacentLink(token);
@@ -1354,9 +1380,7 @@ function quoteEvent(text, token, previous, gap, operator, track, run) {
   const following = token.adjacent.nodes[token.adjacent.index + 1];
   const citation = citationStartsAt(token);
   const terminalLabel = Boolean(
-    link &&
-    following?.type === "text" &&
-    terminalMarks.test(following.value[0]),
+    link && labelBoundary(text, following, diagnostic),
   );
   const inlineContent = !next && Boolean(token.nextInline) && !citation;
   const opener =
@@ -1364,12 +1388,17 @@ function quoteEvent(text, token, previous, gap, operator, track, run) {
     (letterOrDigit.test(next ?? "") || (inlineContent && !terminalLabel));
   const quotedRun = track.openRun === run;
   const event = {
+    token,
     role,
     internal,
     operator,
     run,
     inlineContent,
     terminalLabel,
+    hasImmediateContent: Boolean(
+      (next && !whitespace.test(next) && next !== "'") ||
+      (inlineContent && !terminalLabel),
+    ),
     word: !gap && Boolean(wordBefore(text, token, previous)),
     enclosing: track.open,
     canClose: !opener && (!internal || attached),
@@ -1389,84 +1418,307 @@ function quoteEvent(text, token, previous, gap, operator, track, run) {
   // Only provisional attachments can also end a quotation. Never
   // connect a contraction to the next mark as an independent opener.
   if (!internal || attached) {
+    track.first ??= event;
     if (track.last) track.last.next = event;
     track.last = event;
     if (opener) track.open = true;
-    else if (role !== "linked" || !pronounEnding(citationLabel(link)))
-      track.open = false;
+    else if (attached) {
+      if (
+        track.open &&
+        !(
+          role === "linked" &&
+          pronounEnding(citationLabel(link)) &&
+          !terminalLabel
+        )
+      )
+        track.open = false;
+    } else if (!operator) track.open = false;
   }
   track.openRun = opener ? run : undefined;
   return event;
 }
 
-// A quoted punctuation run owns two free marks. If the second
-// already introduces a resolved operand, the intervening symbols
-// can instead concatenate the values on either side.
+// Skip complete resolved operand intervals in amortized constant time.
+function nextUnclaimed(event) {
+  let current = event;
+  while (current?.close) current = current.skip ?? current.close.next;
+  if (event?.close && current !== event) event.skip = current;
+  return current;
+}
+
+// A quoted punctuation run owns two free marks, including when it
+// contains resolved concatenated operand pairs in the same run.
 function pairedLiteral(event) {
-  return (
-    event?.prefix &&
-    event.next?.canClose &&
-    event.run === event.next.run &&
-    !event.next.close
-  );
+  if (!event?.prefix) return false;
+  let current = event.next,
+    expectedRun = event.run;
+  while (current?.close) {
+    if (current.run !== expectedRun) return false;
+    expectedRun = current.close.run;
+    current = current.close.next;
+  }
+  return Boolean(current?.canClose && current.run === expectedRun);
 }
 
 // An unrelated assignment or possessive cannot close an outer value.
 function independentEnd(event) {
-  return (
+  return Boolean(
     event?.canClose &&
     event.operator !== "=" &&
     !event.close &&
     !event.trailing &&
-    !pairedLiteral(event)
+    !pairedLiteral(event),
   );
+}
+
+// Recompute outer speech state after inner operand intervals are bound.
+function recomputeEnclosing(tracks) {
+  for (const track of tracks) {
+    let open = false;
+    let skipUntil;
+    for (let cur = track.first; cur; cur = cur.next) {
+      if (skipUntil) {
+        if (cur === skipUntil) skipUntil = undefined;
+        continue;
+      }
+      cur.enclosing = open;
+      if (cur.close) {
+        skipUntil = cur.close;
+        continue;
+      }
+      if (!cur.canClose) open = true;
+      else if (cur.attached) {
+        if (
+          open &&
+          !(
+            cur.role === "linked" &&
+            pronounEnding(citationLabel(adjacentLink(cur.token))) &&
+            !cur.terminalLabel
+          )
+        )
+          open = false;
+      } else open = false;
+    }
+  }
+}
+
+// Reject closing marks that follow an operator inside a value rather than
+// opening a new operand, including before a sentence stop or dangling operator.
+function canOpenOperand(text, event, prevOrdered) {
+  if (event.terminalLabel && event.next?.close) return false;
+  const sameRunAfterOp =
+    prevOrdered && prevOrdered.next === event && prevOrdered.run === event.run;
+  if (sameRunAfterOp && event.operator !== "=") return false;
+  const { token } = event;
+  const first = visibleUnit(text, token.end, token.textEnd);
+  if (!first) return event.inlineContent || citationStartsAt(token);
+  if (first.value === "'" && !token.escaped) return true;
+  if (/^\p{Sm}$/u.test(first.value) && event.run !== event.next?.run)
+    return false;
+  if (!terminalMarks.test(first.value)) return true;
+  let cursor = first.end;
+  for (let step = 0; step < 2; step++) {
+    const unit = visibleUnit(text, cursor, token.textEnd);
+    if (!unit) return false;
+    if (
+      (unit.value === "'" && !token.escaped) ||
+      (token.escaped && text[cursor] === "\\" && text[cursor + 1] === "'")
+    )
+      return true;
+    if (step === 0 && !whitespace.test(unit.value)) return true;
+    if (step === 1) return false;
+    cursor = unit.end;
+  }
+  return false;
 }
 
 // Resolve innermost assignments first. The next unclaimed mark after
 // a complete child can be reserved for its parent. Each step reads
 // only neighbors already resolved, even in a deeply nested paragraph.
-function bindValues(ordered) {
+function bindValues(text, ordered, tracks) {
   for (let i = ordered.length - 1; i >= 0; i--) {
     const event = ordered[i];
-    // Resolve ownership before interpreting a preceding operator.
-    // A literal equals sign alone does not start another assignment.
-    // A later possessive can follow a terminal annotation, whereas
-    // an ordinary emphasized first word remains part of the value.
-    const closer = event.next?.outer ?? event.next;
+    const prevOrdered = i > 0 ? ordered[i - 1] : undefined;
+    const sameRunNested =
+      prevOrdered &&
+      prevOrdered.next === event &&
+      prevOrdered.run === event.run;
+    if (!canOpenOperand(text, event, prevOrdered)) continue;
+    const closer = nextUnclaimed(event.next);
+    const enclosedAssignment =
+      event.operator === "=" &&
+      prevOrdered?.operator === "=" &&
+      !prevOrdered.close;
     if (
       !closer?.canClose ||
-      pairedLiteral(closer) ||
-      closer.close ||
+      (((!event.hasImmediateContent && !enclosedAssignment) || sameRunNested) &&
+        pairedLiteral(closer)) ||
       (closer.trailing && event.terminalLabel && closer.run !== event.run)
     )
       continue;
+    const remaining = nextUnclaimed(closer.next);
+    if (
+      sameRunNested &&
+      (closer.run !== event.run || !independentEnd(remaining))
+    )
+      continue;
+    if (closer.trailing && event.enclosing && !independentEnd(remaining))
+      continue;
     event.close = closer;
-    const remaining = closer.next?.outer ?? closer.next;
     if (event.operator === "=" && independentEnd(remaining))
       event.outer = remaining;
   }
+  recomputeEnclosing(tracks);
+  for (const event of ordered) {
+    if (!event.close || event.operator !== "=") continue;
+    const remaining = nextUnclaimed(event.close.next);
+    event.outer = independentEnd(remaining) ? remaining : undefined;
+  }
+}
+
+// Exclude a wide opener/closer as quoted literal data only when the
+// adjacent apostrophes actually quote that standalone character.
+function quotedWideLiteral(text, token, previous, prevGap, openSingleQuotes) {
+  if (
+    !previous ||
+    previous.raw !== "'" ||
+    previous.escaped ||
+    token.end >= token.textEnd ||
+    text[token.end] !== "'"
+  )
+    return false;
+  if (!prevGap && previous.word) return false;
+  const after = token.end + 1;
+  if (after === token.textEnd) {
+    const nextNode = token.adjacent?.nodes[token.adjacent.index];
+    return !nextNode || !openingAtomTypes.has(nextNode.type);
+  }
+  const ch = visibleUnit(text, after, token.textEnd)?.value ?? "";
+  if (letterOrDigit.test(ch)) return false;
+  if (ch === "'") return openSingleQuotes > 1;
+  return true;
+}
+
+function unwindNonWide(stack, raw, includeSingle = false) {
+  for (let i = stack.length - 1; i >= 0; i--) {
+    if (
+      !stack[i].wide &&
+      (includeSingle ? stack[i].single : !stack[i].single) &&
+      stack[i].close === raw
+    ) {
+      stack.length = i;
+      return true;
+    }
+  }
+  return false;
 }
 
 // Wide punctuation also occurs as quoted data. Resolve only matched
-// delimiters in this paragraph, excluding literal opening characters.
-// Tokens keep code, link destinations and HTML out of the scan.
+// wide delimiters in this paragraph, isolating inner quotation and
+// delimiter subgroups so unmatched literals inside them cannot obstruct
+// outer wide pairs.
 function wideGroups(text, paragraph, quotes, diagnostic, hints) {
   const starts = new Set(),
     stack = [];
-  let previous;
+  let previous,
+    prevGap = true,
+    openSingle = 0;
   for (const token of tokens(text, paragraph, quotes, diagnostic, hints)) {
-    if (token.kind === "hardBreak") stack.length = 0;
-    else if (token.kind === "text") {
-      if (wideOpening.test(token.raw)) {
-        const quoted =
-          previous?.raw === "'" &&
-          token.end < token.textEnd &&
-          text[token.end] === "'";
-        if (!quoted)
-          stack.push({ start: token.start, close: openings.get(token.raw) });
-      } else if (stack.at(-1)?.close === token.raw)
-        starts.add(stack.pop().start);
+    const gap =
+      !previous || previous.kind === "gap" || previous.kind === "hardBreak";
+    if (token.kind === "hardBreak") {
+      stack.length = 0;
+      openSingle = 0;
+    } else if (token.kind === "text") {
+      const raw = token.raw;
+      if (raw === "'") {
+        const role = gap
+          ? undefined
+          : apostropheRole(text, token, previous, openSingle > 0);
+        if (role !== "internal" && role !== "linked") {
+          const topIsSingle = stack.at(-1)?.single === true;
+          let hasInnerSingle = false;
+          for (let i = stack.length - 1; i >= 0; i--) {
+            if (stack[i].single) {
+              hasInnerSingle = true;
+              break;
+            }
+            if (stack[i].wide) break;
+          }
+          const nextCh =
+            token.end < token.textEnd
+              ? (visibleUnit(text, token.end, token.textEnd)?.value ?? "")
+              : "";
+          const afterOpenDelim =
+            !gap &&
+            previous?.kind === "text" &&
+            openings.has(previous.raw) &&
+            previous.raw !== "'" &&
+            previous.raw !== '"';
+          const afterOperator =
+            !gap &&
+            (previous?.raw === "=" || /^\p{Sm}$/u.test(previous?.raw ?? ""));
+          const canStartInner =
+            role === "open" ||
+            ((afterOperator || afterOpenDelim) &&
+              Boolean(
+                (nextCh &&
+                  !whitespace.test(nextCh) &&
+                  !terminalMarks.test(nextCh) &&
+                  !wrapEndings.test(nextCh) &&
+                  !closingOnly.has(nextCh)) ||
+                (token.end === token.textEnd && token.nextInline),
+              )) ||
+            (gap &&
+              !hasInnerSingle &&
+              Boolean(
+                (nextCh &&
+                  !closingOnly.has(nextCh) &&
+                  !wrapEndings.test(nextCh) &&
+                  (!terminalMarks.test(nextCh) ||
+                    text[token.end + 1] === "'")) ||
+                (token.end === token.textEnd && token.nextInline),
+              ));
+          if (
+            canStartInner &&
+            (!topIsSingle || afterOperator || afterOpenDelim)
+          ) {
+            stack.push({ wide: false, single: true, close: "'" });
+            openSingle++;
+          } else if (openSingle > 0 && unwindNonWide(stack, "'", true)) {
+            openSingle--;
+          }
+        }
+      } else if (
+        raw === "’" &&
+        !gap &&
+        apostropheRole(text, token, previous, true) === "internal"
+      ) {
+        // Word-internal curly apostrophe does not close an enclosing group.
+      } else if (wideOpening.test(raw)) {
+        if (!quotedWideLiteral(text, token, previous, prevGap, openSingle))
+          stack.push({
+            wide: true,
+            start: token.start,
+            close: openings.get(raw),
+          });
+      } else if (/^[）】」』]$/u.test(raw)) {
+        if (!quotedWideLiteral(text, token, previous, prevGap, openSingle)) {
+          if (stack.at(-1)?.close === raw) starts.add(stack.pop().start);
+        }
+      } else if (raw === '"') {
+        if (!unwindNonWide(stack, '"')) stack.push({ wide: false, close: '"' });
+      } else if (stack.at(-1)?.close === raw) {
+        stack.pop();
+      } else if (openings.has(raw)) {
+        stack.push({ wide: false, close: openings.get(raw) });
+      } else if (closingOnly.has(raw)) {
+        unwindNonWide(stack, raw);
+      }
+      if (previous)
+        previous.word = !prevGap && Boolean(wordBefore(text, previous));
     }
+    prevGap = gap;
     previous = token;
   }
   return starts;
@@ -1485,7 +1737,8 @@ function delimiterEvidence(
   const events = new Map(),
     frames = [],
     parents = [],
-    ordered = [];
+    ordered = [],
+    tracks = [];
   let scope = {},
     previous,
     run = 0,
@@ -1505,7 +1758,12 @@ function delimiterEvidence(
     )
       run++;
     if (token.raw === "'") {
-      const track = (scope[token.escaped ? "escaped" : "plain"] ??= {});
+      const key = token.escaped ? "escaped" : "plain";
+      let track = scope[key];
+      if (!track) {
+        track = scope[key] = {};
+        tracks.push(track);
+      }
       const event = quoteEvent(
         text,
         token,
@@ -1514,11 +1772,20 @@ function delimiterEvidence(
         operator,
         track,
         run,
+        diagnostic,
       );
       events.set(token.start, event);
       if (operator) ordered.push(event);
     } else if (token.kind === "text") {
-      const role = delimiterRole(text, token, frames, gap);
+      const internalCurly =
+        token.raw === "’" &&
+        !gap &&
+        frames.includes("’") &&
+        (apostropheRole(text, token, previous, true) === "internal" ||
+          trailingApostrophe(text, token, previous));
+      const role = internalCurly
+        ? null
+        : delimiterRole(text, token, frames, gap);
       if (role === "open" && opensGroup(token)) {
         frames.push(openings.get(token.raw));
         parents.push(scope);
@@ -1543,7 +1810,7 @@ function delimiterEvidence(
     }
     previous = token;
   }
-  bindValues(ordered);
+  bindValues(text, ordered, tracks);
   return events;
 }
 
@@ -1553,7 +1820,9 @@ function opensOperand(text, token, event, speech) {
     !(
       (!token.escaped && event.operator === "=") ||
       speech.endings ||
-      speech.insidePending
+      speech.insidePending ||
+      speech.value ||
+      speech.parent
     )
   )
     return;
@@ -1562,18 +1831,26 @@ function opensOperand(text, token, event, speech) {
   if (event.quotedKey && !event.outer) return false;
   if (
     speech.value &&
-    (!event.close || (speech.value.annotation === undefined && !event.outer))
+    (!event.close ||
+      ((speech.value.annotation === undefined ||
+        !token.events?.get(speech.value.annotation)?.terminalLabel) &&
+        !event.outer &&
+        event.operator === "="))
   )
     return false;
+  if (!event.close) return false;
   if (
-    (token.escaped || event.inlineContent) &&
-    event.operator === "=" &&
-    event.close
+    event.operator !== "=" &&
+    (speech.value || speech.parent) &&
+    !token.escaped &&
+    !independentEnd(nextUnclaimed(event.close.next))
   )
+    return false;
+  if ((token.escaped || event.inlineContent) && event.operator === "=")
     return true;
   return opensContent(text, token, {
     operator: event.operator,
-    needsOuter: event.enclosing,
+    needsOuter: Boolean(event.enclosing),
   });
 }
 
@@ -1625,17 +1902,26 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
         evidence.standaloneLabel &&
         !speech.value &&
         evidence.role === "internal" &&
-        !independentEnd(evidence.next)
+        !independentEnd(nextUnclaimed(evidence.next))
       )
         values.set(token.start, "close");
       const role = afterSpace || operandQuote ? undefined : evidence.role;
       const assignment =
         !token.escaped && operandQuote && evidence.operator === "=";
+      const innerOperatorLiteral =
+        !token.escaped &&
+        operandQuote &&
+        evidence.operator !== "=" &&
+        (speech.value || speech.parent) &&
+        evidence.close &&
+        independentEnd(nextUnclaimed(evidence.close.next));
       const nestedValue =
-        assignment &&
-        speech.value &&
-        speech.value.annotation === undefined &&
-        evidence.outer;
+        (assignment &&
+          speech.value &&
+          (speech.value.annotation === undefined ||
+            !events.get(speech.value.annotation)?.terminalLabel) &&
+          evidence.outer) ||
+        (innerOperatorLiteral && Boolean(speech.value));
       if (
         speech.value &&
         !nestedValue &&
@@ -1673,7 +1959,10 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
         speech.value?.escapes.push(token.start);
       } else if (role === "linked") {
         (speech.endings ??= []).push(token.start);
-      } else if (assignment && (!speech.value || nestedValue)) {
+      } else if (
+        (assignment && (!speech.value || nestedValue)) ||
+        innerOperatorLiteral
+      ) {
         speech = {
           parent: speech,
           insidePending: Boolean(pending),
@@ -1782,11 +2071,20 @@ function closingDelimiter(
   const raw = token.raw;
   if (
     raw === "'" &&
-    (token.escaped || previous?.raw === "=" || frames.at(-1) === "'")
+    (token.escaped ||
+      /^\p{Sm}$/u.test(previous?.raw ?? "") ||
+      frames.at(-1) === "'")
   ) {
     const value = quoteIndex().values.get(token.start);
     if (value) return value === "internal" ? null : value;
   }
+  if (
+    raw === "’" &&
+    !afterSpace &&
+    frames.at(-1) === "’" &&
+    apostropheRole(text, token, previous, true) === "internal"
+  )
+    return null;
   if (raw === "'" && !afterSpace) {
     const inQuote = frames.at(-1) === "'";
     const role = apostropheRole(text, token, previous, inQuote);

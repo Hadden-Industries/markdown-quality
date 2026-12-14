@@ -838,4 +838,81 @@ export const sentenceExamples = [
     "Set debug='true'[docs](./). Set msg='Hi '+name+'!'.\n",
     "Set debug='true'[docs](./).\nSet msg='Hi '+name+'!'.\n",
   ),
+
+  // Remaining unambiguous b0be5f3 review cases and 58c8842 review regressions.
+  ...pair(
+    "follow-up/01",
+    "She said 'Set timeout=' 10 ms' and mode='fast'. Then save.' Next.\n",
+    "She said 'Set timeout=' 10 ms' and mode='fast'. Then save.'\nNext.\n",
+  ),
+  ...pair(
+    "follow-up/03",
+    "She wrote ‘Set debug='true'[docs](./). Set msg='Don’t panic. Stay calm.'’ Next.\n",
+    "She wrote ‘Set debug='true'[docs](./). Set msg='Don’t panic. Stay calm.'’\nNext.\n",
+  ),
+  ...pair(
+    "follow-up/04",
+    "She said 'O'[Brien](./) arrived. Set x='ok'. Then go.' Next.\n",
+    "She said 'O'[Brien](./) arrived. Set x='ok'. Then go.'\nNext.\n",
+  ),
+  ...pair(
+    "follow-up/05",
+    "Set msg='I'[m](./) ready. Set prefix='From '[1](./). Then go.' Next.\n",
+    "Set msg='I'[m](./) ready. Set prefix='From '[1](./). Then go.'\nNext.\n",
+  ),
+  ...pair(
+    "follow-up/06",
+    "She wrote 'I'[m](./) ready. Set x='ok'. Enter key=' to reset users' settings. Next.\n",
+    "She wrote 'I'[m](./) ready. Set x='ok'. Enter key=' to reset users' settings.\nNext.\n",
+  ),
+  ...pair(
+    "follow-up/07",
+    "She said \\'I\\'[m](./) ready. Set prefix=\\'id=\\'. Then save.\\' Next.\n",
+    "She said \\'I\\'[m](./) ready. Set prefix=\\'id=\\'. Then save.\\'\nNext.\n",
+  ),
+  ...pair(
+    "selected-review/01",
+    "Set prompt='Set mode='auto'. Then use path+'/'+file.' Next.\n",
+    "Set prompt='Set mode='auto'. Then use path+'/'+file.'\nNext.\n",
+  ),
+  ...pair(
+    "selected-review/02",
+    "Set debug='true'[docs](./). Set lang='C++'. Update users' scripts.\n",
+    "Set debug='true'[docs](./).\nSet lang='C++'.\nUpdate users' scripts.\n",
+  ),
+  ...pair(
+    "selected-review/02-isolated",
+    "Set debug='true'[docs](./). Set lang='C++'.\n",
+    "Set debug='true'[docs](./).\nSet lang='C++'.\n",
+  ),
+  ...pair(
+    "selected-review/03",
+    "Use 'Echo'[docs](./). Pass '--color='blue'' to the command.\n",
+    "Use 'Echo'[docs](./).\nPass '--color='blue'' to the command.\n",
+  ),
+  ...pair(
+    "selected-review/04",
+    "Set msg='（'OK' saves）. Then go.' Next.\n",
+    "Set msg='（'OK' saves）. Then go.'\nNext.\n",
+  ),
+  sentence(
+    "selected-review/05",
+    "Set prompt='Set prefix='Done. Next: '.'.\n",
+    "Set prompt='Set prefix='Done. Next: '.'.\n",
+  ),
+  sentence(
+    "selected-review/06",
+    "Set msg='I'[m](./) ready. Type key='[docs](./), then reset users' profiles.\n",
+    "Set msg='I'[m](./) ready. Type key='[docs](./), then reset users' profiles.\n",
+  ),
+  ...pair(
+    "selected-review/07",
+    "Set msg='Click （press 'OK' to insert \"【\"）. Then go.' Next.\n",
+    "Set msg='Click （press 'OK' to insert \"【\"）. Then go.'\nNext.\n",
+  ),
+  ...pair(
+    "selected-review/08",
+    "Set debug='true'[docs](./). Set label='[2](./).5 hours' for clarity.\n",
+    "Set debug='true'[docs](./).\nSet label='[2](./).5 hours' for clarity.\n",
+  ),
 ];

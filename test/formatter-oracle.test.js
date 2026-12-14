@@ -31,14 +31,14 @@ test("the pinned formatting stages match the reviewed fixture inventory", async 
     );
   }
   const { comparison } = report;
-  assert.deepEqual(comparison.inventory, { layout: 60, sentence: 294 });
-  assert.equal(comparison.cases.length, 354);
+  assert.deepEqual(comparison.inventory, { layout: 60, sentence: 322 });
+  assert.equal(comparison.cases.length, 382);
   assert.deepEqual(comparison.referenceOnly, []);
   assert.deepEqual(comparison.failures, []);
   for (const [name, both, candidateOnly] of [
-    ["preservation", 312, 42],
-    ["stability", 354, 0],
-    ["sentenceOutput", 144, 150],
+    ["preservation", 340, 42],
+    ["stability", 382, 0],
+    ["sentenceOutput", 153, 169],
   ]) {
     assert.deepEqual(comparison[name], {
       both,
@@ -54,23 +54,46 @@ test("the pinned formatting stages match the reviewed fixture inventory", async 
     ).length,
     4,
   );
-  for (const id of ["02a", "02b", "08", "10", "11", "12"]) {
-    for (const suffix of ["", "-isolated"]) {
-      const key = "follow-up/" + id + suffix;
-      const fused = comparison.cases.find((item) => item.id === key);
-      const authored = comparison.cases.find(
-        (item) => item.id === key + "-authored",
-      );
-      assert.equal(authored.input, fused.expected, key);
-      assert.equal(authored.expected, fused.expected, key);
-      assert.deepEqual(fused.candidate.first.diagnostics, [["fused", 1]], key);
-      assert.deepEqual(authored.candidate.first.diagnostics, [], key);
-      for (const row of [fused, authored]) {
-        assert.equal(row.candidate.first.output, fused.expected, key);
-        assert.equal(row.candidate.repeat.output, fused.expected, key);
-        assert.deepEqual(row.candidate.repeat.diagnostics, [], key);
-      }
+  for (const key of [
+    "follow-up/01",
+    "follow-up/03",
+    "follow-up/04",
+    "follow-up/05",
+    "follow-up/06",
+    "follow-up/07",
+    "selected-review/01",
+    "selected-review/02",
+    "selected-review/02-isolated",
+    "selected-review/03",
+    "selected-review/04",
+    "selected-review/07",
+    "selected-review/08",
+    ...["02a", "02b", "08", "10", "11", "12"].flatMap((id) => [
+      "follow-up/" + id,
+      "follow-up/" + id + "-isolated",
+    ]),
+  ]) {
+    const fused = comparison.cases.find((item) => item.id === key);
+    const authored = comparison.cases.find(
+      (item) => item.id === key + "-authored",
+    );
+    assert.equal(authored.input, fused.expected, key);
+    assert.equal(authored.expected, fused.expected, key);
+    assert.deepEqual(fused.candidate.first.diagnostics, [["fused", 1]], key);
+    assert.deepEqual(authored.candidate.first.diagnostics, [], key);
+    for (const row of [fused, authored]) {
+      assert.equal(row.candidate.first.output, fused.expected, key);
+      assert.equal(row.candidate.repeat.output, fused.expected, key);
+      assert.deepEqual(row.candidate.repeat.diagnostics, [], key);
     }
+  }
+  for (const key of ["selected-review/05", "selected-review/06"]) {
+    const row = comparison.cases.find((item) => item.id === key);
+    assert.equal(row.input, row.expected, key);
+    assert.equal(row.candidate.first.output, row.expected, key);
+    assert.equal(row.candidate.repeat.output, row.expected, key);
+    assert.deepEqual(row.candidate.first.diagnostics, [], key);
+    assert.deepEqual(row.candidate.repeat.diagnostics, [], key);
   }
   for (const id of ["possessive", "title"]) {
     const required =
@@ -172,7 +195,7 @@ test("the development supplement freezes exact bytes without requiring a private
     return createHash("sha256").update(bytes).digest("hex");
   }
   assert.equal(literalInputs.length, 42);
-  assert.equal(sentenceExamples.length, 278);
+  assert.equal(sentenceExamples.length, 306);
   assert.equal(
     digest(literalInputs),
     "974c86a3ed97243b23e57418a4f6241b5ba8f95c05e0930e6dfba7cbd1e1c2be",
@@ -188,10 +211,18 @@ test("the development supplement freezes exact bytes without requiring a private
   assert.equal(
     digest(
       sentenceExamples
-        .slice(254)
+        .slice(254, 278)
         .map(({ id, input, expected }) => [id, input, expected.output]),
     ),
     "251e90af621f75fb498f8c311bcc10327fc37a8ec84e651b864cff1f17c4b3a1",
+  );
+  assert.equal(
+    digest(
+      sentenceExamples
+        .slice(278)
+        .map(({ id, input, expected }) => [id, input, expected.output]),
+    ),
+    "de0fb6de70b0fcafbc7b4eea0fca51ed632938825b28f12ebf20eae0c0f7bee2",
   );
 });
 

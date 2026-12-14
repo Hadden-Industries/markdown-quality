@@ -728,11 +728,43 @@ test("an attached label can end a title without breaking a linked surname", asyn
 // Each fused fixture also has a separately frozen authored control.
 // Exercise both through the protected view and public document API.
 for (const { id, input, expected } of sentenceExamples) {
-  if (id.startsWith("follow-up/") && !id.endsWith("-authored"))
+  if (
+    (id.startsWith("follow-up/") || id.startsWith("selected-review/")) &&
+    !id.endsWith("-authored")
+  )
     test("independent sentence boundary " + id, async () => {
       await verify(input, expected.output);
     });
 }
+
+test("adjacent operand chains, wide subgroups, decimal continuations and read budgets", async () => {
+  await verify(
+    "Set prompt='Set mode='auto'. Then use a+'/'+b+'.'+c.' Next.\n",
+    "Set prompt='Set mode='auto'. Then use a+'/'+b+'.'+c.'\nNext.\n",
+  );
+  await verify(
+    "Use 'Echo'[docs](./). Pass '--msg='Hi. Bye.'' to the command.\n",
+    "Use 'Echo'[docs](./).\nPass '--msg='Hi. Bye.'' to the command.\n",
+  );
+  for (const body of [
+    "Set msg='（'' saves）. Then go.'",
+    "Set msg='【'OK' saves】. Then go.'",
+    'Set msg=\'Click （replace "【" with "】"）. Then go.\'',
+    "Set msg='Click （press 'OK' or 'type 【'）. Then go.'",
+  ])
+    await verify(body + " Next.\n", body + "\nNext.\n");
+  for (const label of ["[2](./).&#53; hours", "[a](./)./bin files"]) {
+    const first = "Set debug='true'[docs](./).";
+    const second = "Set label='" + label + "' for clarity.";
+    await verify(first + " " + second + "\n", first + "\n" + second + "\n");
+  }
+  const prefix = "Set flag='true'[docs](./).";
+  const body =
+    "Set prompt='Set a=" + "'1' and b=".repeat(400) + "'2'. Then go.'";
+  const wanted = prefix + "\n" + body + "\nNext.\n";
+  assert.equal(withReadBudget(prefix + " " + body + " Next.\n"), wanted);
+  assert.equal(formatSentences(wanted, parse(wanted)), wanted);
+});
 
 // The two ambiguous cases are outside this repair. Permit an unchanged
 // preview or a break after the complete utterance, never within it.
