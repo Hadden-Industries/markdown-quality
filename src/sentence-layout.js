@@ -1109,12 +1109,28 @@ function localMark(text, token, cursor, start, end, nodeIndex) {
     textEnd: end,
     adjacent: { ...token.adjacent, start, index: nodeIndex },
   };
-  // A word-internal mark cannot open a scan of its own. Continue
-  // only across these marks, never across a potential new opener.
+  // A continuation is safe only when the main scanner cannot start a
+  // new search at this mark. Require an adjacent source word as well
+  // as its rendered equivalent. An entity's semicolon is punctuation
+  // in the token stream even when the entity represents a digit.
   const word = token.raw === "'" && cursor > start && wordBefore(text, mark);
-  if (word && letterOrDigit.test(next)) return "internal";
-  if (word && trailingApostrophe(text, mark)) return "internal";
-  if (next) return letterOrDigit.test(next) ? "open" : "close";
+  const inline = word && letterOrDigit.test(text[cursor - 1]);
+  if (word && letterOrDigit.test(next)) return inline ? "internal" : "open";
+  if (word && trailingApostrophe(text, mark)) return "trailing";
+  if (next) {
+    if (letterOrDigit.test(next)) return "open";
+    // A word separated from a punctuation literal owns neither mark.
+    if (
+      whitespace.test(text[cursor - 1] ?? "") &&
+      !whitespace.test(next) &&
+      !wrapEndings.test(next) &&
+      !terminalMarks.test(next) &&
+      !closingOnly.has(next) &&
+      !/^\p{Sm}$/u.test(next)
+    )
+      return "open";
+    return "close";
+  }
   if (!nextNode) return "close";
   if (word && adjacentLink(mark)) {
     const role = apostropheRole(text, mark, undefined, true);
@@ -1122,7 +1138,7 @@ function localMark(text, token, cursor, start, end, nodeIndex) {
       role === "linked" ||
       (role === "internal" && !annotationCandidate(text, mark, role, nextNode))
     )
-      return "internal";
+      return inline ? "internal" : "open";
     return "close";
   }
   const hint = token.adjacent.inlineHtml?.get(nextNode.position?.start.offset);
@@ -1140,10 +1156,11 @@ function localMark(text, token, cursor, start, end, nodeIndex) {
 function opensContent(
   text,
   token,
-  { expression = false, withinWrapper = false, requirePair = false } = {},
+  { operator, withinWrapper = false, requirePair = false } = {},
 ) {
   let content = false,
     gap = false,
+    interiorGap = false,
     terminal = false,
     pastStop = false,
     cited = false;
@@ -1180,6 +1197,10 @@ function opensContent(
         // a closer for a pending operator or annotation.
         if (!gap && !requirePair) return true;
         const role = localMark(text, token, cursor, start, end, nodeIndex);
+        // A single padded unit or number can end an assigned value.
+        // A possessive beyond a further gap is ambiguous. Stop here.
+        if (role === "trailing")
+          return operator === "=" && !cited && !interiorGap;
         if (role !== "internal") return role === "close";
         cursor++;
         continue;
@@ -1187,12 +1208,13 @@ function opensContent(
       const unit = visibleUnit(text, cursor, end);
       if (whitespace.test(unit.value)) {
         gap = true;
+        if (content) interiorGap = true;
         if (terminal) pastStop = true;
       } else {
         if (pastStop) return false;
         if (letterOrDigit.test(unit.value)) {
           if (!gap && !requirePair) return true;
-          if (!expression && !requirePair && !cited) return false;
+          if (!operator && !requirePair && !cited) return false;
         } else if (
           !content &&
           !gap &&
@@ -1246,11 +1268,9 @@ function adjacentLink(token) {
   if (next?.type === "link" || next?.type === "linkReference") return next;
 }
 
-function startsSeparateValue(text, token, assignment, afterSpace, link, value) {
+function startsSeparateValue(text, token, assignment, afterSpace, link) {
   if (token.escaped) return false;
-  // An equals sign at the end of the current value is data unless
-  // there is already an independent closing annotation.
-  if (assignment) return value.annotation !== undefined;
+  if (assignment) return true;
   // Padding followed immediately by external punctuation ends the value.
   if (
     !afterSpace ||
@@ -1327,33 +1347,29 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
     } else if (token.raw === "'") {
       const link = speech.value && adjacentLink(token);
       const expression = operand && /^\p{Sm}$/u.test(visible?.raw ?? "");
-      // Escaped quotes cannot introduce an assignment. Scanning
-      // from each one would repeatedly traverse the same suffix.
+      // An escaped pair can belong to pending speech without
+      // introducing an assignment. Its matching escape ends the scan.
       const needsExpression =
         expression &&
-        !token.escaped &&
-        (visible.raw === "=" || speech.endings || speech.insidePending);
+        ((!token.escaped && visible.raw === "=") ||
+          speech.endings ||
+          speech.insidePending);
       const operandQuote = needsExpression
         ? opensContent(text, token, {
-            expression: true,
-            requirePair: Boolean(link),
+            operator: visible.raw,
+            requirePair: Boolean(
+              link && (speech.value.annotation === undefined || speech.endings),
+            ),
           })
         : undefined;
       const role =
         afterSpace || operandQuote
           ? undefined
           : apostropheRole(text, token, previous, true);
-      const assignment = operandQuote && visible.raw === "=";
+      const assignment = !token.escaped && operandQuote && visible.raw === "=";
       if (
         speech.value &&
-        startsSeparateValue(
-          text,
-          token,
-          assignment,
-          afterSpace,
-          link,
-          speech.value,
-        )
+        startsSeparateValue(text, token, assignment, afterSpace, link)
       ) {
         speech = speech.parent;
       } else if (
