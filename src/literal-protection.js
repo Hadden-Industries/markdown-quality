@@ -20,8 +20,10 @@ export function displayLiteral(source, node) {
 // Attributes cannot contribute to a citation or a preceding word.
 export function phrasingTag(value) {
   if (/^<wbr(?=[ \t\r\n/>])/iu.test(value)) return "word-break";
+  if (/^<\/?a(?=[ \t\r\n/>])/iu.test(value))
+    return value[1] === "/" ? "anchor-close" : "anchor-open";
   const match =
-    /^<(\/?)(?:a|abbr|b|bdi|bdo|cite|code|data|del|dfn|em|i|ins|kbd|mark|q|s|samp|small|span|strong|sub|sup|time|u|var)(?=[ \t\r\n/>])/iu.exec(
+    /^<(\/?)(?:abbr|b|bdi|bdo|cite|code|data|del|dfn|em|i|ins|kbd|mark|q|s|samp|small|span|strong|sub|sup|time|u|var)(?=[ \t\r\n/>])/iu.exec(
       value,
     );
   return match ? (match[1] ? "close" : "open") : null;
@@ -38,6 +40,7 @@ function codeHints(value) {
   return {
     prefix,
     word: finalWordCharacter(value),
+    suffix: value.slice(-3),
     last: value.trimEnd().at(-1) ?? "",
   };
 }
@@ -143,7 +146,7 @@ export function protectOpaqueLiterals(
       inlineEndings.set(start + record.replacement.length, {
         start,
         ...record.code,
-        closing: role === "close" || role === "word-break",
+        role,
         comment: record.inlineHtml && record.html.startsWith("<!--"),
       });
     }

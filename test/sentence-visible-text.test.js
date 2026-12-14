@@ -168,6 +168,71 @@ test("independent initials, citations, opaque content and hard breaks remain bou
     await verify(text, text);
 });
 
+test("an independent closing quote keeps complete linked endings inside speech", async () => {
+  for (const phrase of [
+    "She said 'He'[s](./) ready.'",
+    "She said 'I'[d](./) go.'",
+    "She said '*She*'[s<wbr>](./) ready. Are you?'",
+    "She said 'Sam'[d](./) *agree.*'",
+    "She said 'He'[s](./) sure I'[d](./) go.'",
+    "She said 'I'[d](./) go (if I could).'",
+  ])
+    await beforeNext(phrase);
+});
+
+test("a linked initial after a title needs separate evidence of speech", async () => {
+  for (const title of [
+    "'Taxi'[M](./)",
+    "'*Taxi*'[m](./)",
+    "'Ta**x**i'[M](./)",
+    "'Tax[i](./)'[m](./)",
+    "'Tax<em>i</em>'[m](./)",
+    "'Tax&#105;'[M](./)",
+    "'Up'[s](./)",
+    "'Up'[d](./)",
+  ]) {
+    const first = "The film " + title + " won.";
+    await verify(first + " Next. Last.\n", first + "\nNext.\nLast.\n");
+  }
+  for (const host of ["I", "*I*", "[I](./)", "&#73;", "<em>I</em>"])
+    await beforeNext("She said '" + host + "'[m](./) ready.'");
+});
+
+test("a later quotation or possessive cannot close a title a second time", async () => {
+  for (const rest of [
+    "The users' choices matter.",
+    "The *users*' choices matter.",
+    "Another title is 'Sun'.",
+    "Use name=''.",
+    "(They said 'Wait!')",
+  ]) {
+    const title = "The film 'Up'[s](./) won.";
+    await verify(
+      title + " " + rest + " Next.\n",
+      title + "\n" + rest + "\nNext.\n",
+    );
+  }
+  await verify(
+    "The film 'Tax**i**'[M](./) won. I'm 6' tall.\n",
+    "The film 'Tax**i**'[M](./) won.\nI'm 6' tall.\n",
+  );
+});
+
+test("a textless HTML link ends a word regardless of its attributes or wrappers", async () => {
+  for (const link of [
+    '<a href="./"></a>',
+    '<A HREF="./word"><em><wbr></em></A>',
+    '<a title="Word" href="./"></a>',
+    '<a href="./"><!-- prose --></a>',
+  ]) {
+    const first = "Read 'Example'[Q](./)" + link + "today.";
+    await verify(first + " Next. Last.\n", first + "\nNext.\nLast.\n");
+  }
+  await beforeNext(
+    "She said 'I met D'[A](./)<a href=\"./\"><em>nge</em></a>lo. He waved.'",
+  );
+});
+
 // The two ambiguous cases are outside this repair. Permit an unchanged
 // preview or a break after the complete utterance, never within it.
 test("deferred labels do not gain edits inside quoted text", async () => {
