@@ -529,14 +529,13 @@ function* tokens(
         ...boundary(node, range),
         mark: lastAtomMark(text, node, inlineEndings),
         wordEnd:
-          (text[end] === "'" || text[end] === "’") &&
+          (text[end] === "'" ||
+            text[end] === "’" ||
+            text.startsWith("\\'", end)) &&
           visibleEnding(paragraph.children, index, inlineEndings),
       };
       continue;
     }
-    // Only a complete, quoted assignment in this authored text span
-    // owns a pair. A mathematical symbol on its own is never evidence.
-    let valueEnd = -1;
     const following = paragraph.children[index + 1];
     const nextInline =
       following?.position &&
@@ -585,20 +584,16 @@ function* tokens(
         if (first.value === ".")
           cursor = directoryEnd(text, first.end, end, true) ?? cursor;
       }
-      const raw = text.slice(offset, cursor);
-      let valueQuote;
-      if (raw === "'") {
-        if (offset === valueEnd) valueQuote = "close";
-        else if (offset > start && text[offset - 1] === "=") {
-          const value = /^'(?:[^'\\\r\n]|\\[^\r\n])*'(?![\p{L}\p{N}])/u.exec(
-            text.slice(offset, end),
-          );
-          if (value) {
-            valueEnd = offset + value[0].length - 1;
-            valueQuote = "open";
-          }
-        }
-      }
+      // Keep the escaped mark and its source span together, so both
+      // delimiter passes see the same preceding atom.
+      const escaped =
+        text[offset] === "\\" && cursor < end && text[cursor] === "'";
+      if (
+        escaped ||
+        (text[offset] === "\\" && cursor < end && text[cursor] === "\\")
+      )
+        cursor++;
+      const raw = escaped ? "'" : text.slice(offset, cursor);
       const lineBreak = raw === "\n" || raw === "\r" || raw === "\r\n";
       if (lineBreak) cursor = consumeLinePrefix(text, cursor, end, quoteDepth);
       yield {
@@ -607,7 +602,7 @@ function* tokens(
         raw,
         lineBreak,
         textEnd: end,
-        valueQuote,
+        escaped,
         adjacent:
           raw === "'" || raw === "’"
             ? {
@@ -742,13 +737,7 @@ function visibleEnding(nodes, index, inlineEndings) {
   return false;
 }
 
-function hostIndex({ nodes, index, start }, previous) {
-  // An escape at the start of the text node belongs to the apostrophe.
-  // Read through one intervening opaque object on either spelling.
-  if (previous?.raw === "\\" && previous.start === start) {
-    const host = nodes[index - 2];
-    return host && opaqueInline(host) ? index - 3 : index - 2;
-  }
+function hostIndex({ index }, previous) {
   return previous?.opaque ? index - 3 : index - 1;
 }
 
@@ -940,12 +929,9 @@ function opaqueSuffix(
 // An empty object can interrupt a word without being part of it.
 // Never infer a preceding word from a link destination or tag spelling.
 function wordBefore(text, token, previous) {
-  if (
-    previous?.kind === "atom" ||
-    (previous?.raw === "\\" && previous.start === token.adjacent.start)
-  ) {
+  if (previous?.kind === "atom") {
     if (previous.wordEnd) return previous.wordEnd;
-    if (previous.kind === "atom" && !previous.opaque) return false;
+    if (!previous.opaque) return false;
     const { nodes, inlineEndings } = token.adjacent;
     return visibleEnding(
       nodes,
@@ -1080,13 +1066,17 @@ function trailingApostrophe(text, token, previous) {
   return !casedInitial.test(cue) || sentenceLower(cue);
 }
 
-function beginsInnerSpeech(text, token, visible, previous) {
+function beginsInnerSpeech(text, token, visible, previous, inner) {
   if (!visible || visible.kind === "gap" || visible.kind === "hardBreak")
-    return true;
+    return (
+      !inner ||
+      (afterGap(text, token) === undefined &&
+        !wrapEndings.test(text[token.end] ?? ""))
+    );
   // A new inline container may introduce quoted content. A closing
   // dialogue mark can itself be wrapped, with a gap on its right.
   if (previous?.tagRole === "open" || previous?.tagRole === "anchor-open")
-    return afterGap(text, token) === undefined;
+    return token.end < token.textEnd && afterGap(text, token) === undefined;
   return (
     visible.kind === "text" &&
     visible.raw !== "'" &&
@@ -1107,8 +1097,9 @@ function confirmLinked(speech, paired) {
 // Index only on demand, once per paragraph. Inline markup never supplies
 // raw quotation delimiters. A word-internal apostrophe does not break
 // the association between an opening quote and a pair of source closers.
-function pairedOpenings(text, paragraph, quotes, diagnostic, hints) {
+function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
   const paired = new Set();
+  const values = new Map();
   const frames = [];
   // A group owns its entire chain of quotations. Closing that group
   // restores its parent directly, regardless of how many attachments
@@ -1123,23 +1114,49 @@ function pairedOpenings(text, paragraph, quotes, diagnostic, hints) {
     if (token.kind === "hardBreak") {
       frames.length = groups.length = 0;
       speech = {};
-    } else if (token.raw === "'" && !token.valueQuote) {
+    } else if (token.raw === "'") {
       const role = afterSpace
         ? undefined
         : apostropheRole(text, token, previous, true);
+      // A fresh opener after a gap cannot terminate a preceding
+      // assignment. In particular a quoted word may itself end in '='.
+      if (
+        speech.value &&
+        afterSpace &&
+        token.end < token.textEnd &&
+        letterOrDigit.test(visibleUnit(text, token.end, token.textEnd).value)
+      ) {
+        speech = speech.parent;
+      }
       const pending = speech.endings || speech.insidePending;
       const closesPair =
         !afterSpace &&
         speech.candidate !== undefined &&
         token.end < token.textEnd &&
         text[token.end] === "'";
-      if (role === "linked") {
+      // A value owns its quotes until an actual close. Escapes, soft
+      // line breaks and inline markup are not alternate delimiters.
+      if (speech.value && token.escaped) {
+        speech.value.escapes.push(token.start);
+      } else if (role === "linked") {
         (speech.endings ??= []).push(token.start);
       } else if (
+        !role &&
+        !speech.value &&
+        !token.escaped &&
+        visible?.raw === "="
+      ) {
+        speech = {
+          parent: speech,
+          insidePending: Boolean(pending),
+          value: { start: token.start, escapes: [] },
+        };
+      } else if (
         pending &&
+        !speech.value &&
         !role &&
         !closesPair &&
-        beginsInnerSpeech(text, token, visible, previous)
+        beginsInnerSpeech(text, token, visible, previous, speech.insidePending)
       ) {
         speech = { parent: speech, insidePending: true };
       } else if (role === "open") {
@@ -1151,9 +1168,14 @@ function pairedOpenings(text, paragraph, quotes, diagnostic, hints) {
         } else speech = { parent: speech, insidePending: Boolean(pending) };
       } else if (
         role !== "internal" &&
-        !(pending && trailingApostrophe(text, token, previous))
+        !(pending && !speech.value && trailingApostrophe(text, token, previous))
       ) {
         confirmLinked(speech, paired);
+        if (speech.value) {
+          values.set(speech.value.start, "open");
+          for (const at of speech.value.escapes) values.set(at, "internal");
+          values.set(token.start, "close");
+        }
         if (closesPair) {
           paired.add(speech.candidate);
           speech.candidate = undefined;
@@ -1182,18 +1204,19 @@ function pairedOpenings(text, paragraph, quotes, diagnostic, hints) {
         token.raw === "’" &&
         !afterSpace &&
         trailingApostrophe(text, token, previous);
+      const nestedDouble =
+        token.raw === '"' &&
+        (nested ||
+          (speech.endings &&
+            afterSpace &&
+            token.end < token.textEnd &&
+            !whitespace.test(
+              visibleUnit(text, token.end, token.textEnd).value,
+            )));
       const role =
-        token.valueQuote ??
-        (curly === "internal" || possessive
+        curly === "internal" || possessive
           ? null
-          : delimiterRole(
-              text,
-              token,
-              token.raw === '"' && (nested || (speech.endings && afterSpace))
-                ? []
-                : frames,
-              afterSpace,
-            ));
+          : delimiterRole(text, token, nestedDouble ? [] : frames, afterSpace);
       if (role === "open") {
         frames.push(openings.get(token.raw));
         groups.push(speech);
@@ -1206,7 +1229,7 @@ function pairedOpenings(text, paragraph, quotes, diagnostic, hints) {
     previous = token;
     if (!token.tagRole) visible = token;
   }
-  return paired;
+  return { paired, values };
 }
 
 function closingDelimiter(
@@ -1215,20 +1238,27 @@ function closingDelimiter(
   frames,
   afterSpace,
   previous,
-  pairedClose,
+  quoteIndex,
 ) {
   const raw = token.raw;
-  if (token.valueQuote) return token.valueQuote;
+  if (
+    raw === "'" &&
+    (token.escaped || previous?.raw === "=" || frames.at(-1) === "'")
+  ) {
+    const value = quoteIndex().values.get(token.start);
+    if (value) return value === "internal" ? null : value;
+  }
   if (raw === "'" && !afterSpace) {
     const inQuote = frames.at(-1) === "'";
     const role = apostropheRole(text, token, previous, inQuote);
-    if (role === "linked") return pairedClose(token.start) ? null : "close";
+    if (role === "linked")
+      return quoteIndex().paired.has(token.start) ? null : "close";
     if (role === "internal") return null;
     if (
       role === "open" &&
       inQuote &&
       previous.mark &&
-      !pairedClose(token.start)
+      !quoteIndex().paired.has(token.start)
     )
       return "close";
     if (role) return role;
@@ -1527,9 +1557,8 @@ function scanParagraph(
     return joined.has(offset);
   }
   let pairs;
-  function pairedClose(start) {
-    pairs ??= pairedOpenings(text, paragraph, quotes, diagnostic, hints);
-    return pairs.has(start);
+  function quoteIndex() {
+    return (pairs ??= indexQuotes(text, paragraph, quotes, diagnostic, hints));
   }
   let previous, gap;
   // A task marker precedes the paragraph's source start, preventing its
@@ -1576,7 +1605,7 @@ function scanParagraph(
             frames,
             Boolean(gap) || !previous,
             previous,
-            pairedClose,
+            quoteIndex,
           )
         : null;
     // Nonbreaking spaces and other Unicode separators are authored
