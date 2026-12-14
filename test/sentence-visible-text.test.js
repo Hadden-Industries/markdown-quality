@@ -611,6 +611,27 @@ test("a local value can contain a contraction or a known abbreviation", async ()
     await verify(first + " " + second + "\n", first + "\n" + second + "\n");
 });
 
+test("a padded assignment can leave a closer for the enclosing quotation", async () => {
+  await beforeNext("She said 'Set timeout=' 10 ms' and retry.'");
+  await beforeNext("Check the 'id=' fields' values.");
+  for (const name of ["René", "Ren&eacute;", "Ren𐐀"])
+    await beforeNext("She said 'Set title=' " + name + "'s book'. Then save.'");
+});
+
+test("separate source marks confirm assignment and speech boundaries", async () => {
+  await beforeNext("Set msg='Say \\'Hi\\'. Name='+name.");
+  await beforeNext("Set msg='Call O'[Brien](./). Use key='[docs](./).");
+  await beforeNext(
+    "She said \\'I\\'[m](./) ready. I write C++\\' and pressed \\'OK\\'.",
+  );
+  const prefix = "Set debug='true'[docs](./).";
+  const value = "Set sep=' '—one space.";
+  await verify(
+    prefix + " " + value + " Next.\n",
+    prefix + "\n" + value + "\nNext.\n",
+  );
+});
+
 // The two ambiguous cases are outside this repair. Permit an unchanged
 // preview or a break after the complete utterance, never within it.
 test("deferred labels do not gain edits inside quoted text", async () => {

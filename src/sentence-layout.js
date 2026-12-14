@@ -1109,12 +1109,9 @@ function localMark(text, token, cursor, start, end, nodeIndex) {
     textEnd: end,
     adjacent: { ...token.adjacent, start, index: nodeIndex },
   };
-  // A continuation is safe only when the main scanner cannot start a
-  // new search at this mark. Require an adjacent source word as well
-  // as its rendered equivalent. An entity's semicolon is punctuation
-  // in the token stream even when the entity represents a digit.
+  // Use the decision for the actual token, including decoded letters.
   const word = token.raw === "'" && cursor > start && wordBefore(text, mark);
-  const inline = word && letterOrDigit.test(text[cursor - 1]);
+  const inline = token.events?.get(cursor)?.internal;
   if (word && letterOrDigit.test(next)) return inline ? "internal" : "open";
   if (word && trailingApostrophe(text, mark)) return "trailing";
   if (next) {
@@ -1156,11 +1153,15 @@ function localMark(text, token, cursor, start, end, nodeIndex) {
 function opensContent(
   text,
   token,
-  { operator, withinWrapper = false, requirePair = false } = {},
+  {
+    operator,
+    withinWrapper = false,
+    requirePair = false,
+    needsOuter = false,
+  } = {},
 ) {
   let content = false,
     gap = false,
-    interiorGap = false,
     terminal = false,
     pastStop = false,
     cited = false;
@@ -1191,16 +1192,23 @@ function opensContent(
         text[cursor] === "\\" &&
         text[cursor + 1] === token.raw
       )
-        return true;
+        return Boolean(token.events?.get(cursor)?.canClose);
       if (text[cursor] === token.raw) {
         // A subsequent opener or the apostrophe in a word is not
         // a closer for a pending operator or annotation.
-        if (!gap && !requirePair) return true;
+        if (
+          (!gap && !requirePair) ||
+          (!content && operator === "=" && token.events?.get(cursor)?.canClose)
+        )
+          return true;
         const role = localMark(text, token, cursor, start, end, nodeIndex);
-        // A single padded unit or number can end an assigned value.
-        // A possessive beyond a further gap is ambiguous. Stop here.
+        // Reserve a separate closing mark for the surrounding speech.
         if (role === "trailing")
-          return operator === "=" && !cited && !interiorGap;
+          return (
+            operator === "=" &&
+            !cited &&
+            (!needsOuter || Boolean(token.events?.get(cursor)?.nextCanClose))
+          );
         if (role !== "internal") return role === "close";
         cursor++;
         continue;
@@ -1208,7 +1216,6 @@ function opensContent(
       const unit = visibleUnit(text, cursor, end);
       if (whitespace.test(unit.value)) {
         gap = true;
-        if (content) interiorGap = true;
         if (terminal) pastStop = true;
       } else {
         if (pastStop) return false;
@@ -1323,10 +1330,67 @@ function confirmLinked(speech, paired) {
   speech.endings = undefined;
 }
 
+// Record just the delimiter events, not the paragraph's token stream.
+// Quotes with the same spelling share a successor only within their
+// current prose run. A confirmed internal mark has no search of its
+// own and can be passed by a scan from the preceding delimiter.
+function delimiterEvidence(text, paragraph, quotes, diagnostic, hints) {
+  const events = new Map(),
+    latest = new Map();
+  let previous,
+    runOpener = false;
+  for (const token of tokens(text, paragraph, quotes, diagnostic, hints)) {
+    const gap =
+      !previous || previous.kind === "gap" || previous.kind === "hardBreak";
+    if (token.kind === "hardBreak" || (token.opaque && !token.tagRole)) {
+      latest.clear();
+      runOpener = false;
+    }
+    if (token.kind === "gap") runOpener = false;
+    if (token.raw === "'") {
+      // A word in a label can be a provisional annotation, so retain
+      // that possible end when linking the neighboring marks.
+      const role = gap
+        ? undefined
+        : apostropheRole(text, token, previous, true);
+      const link = adjacentLink(token);
+      const internal = role === "internal" || role === "linked";
+      const next =
+        token.end < token.textEnd
+          ? visibleUnit(text, token.end, token.textEnd)?.value
+          : undefined;
+      const attached = internal && annotationCandidate(text, token, role, link);
+      const opener =
+        gap &&
+        (letterOrDigit.test(next ?? "") ||
+          (!next && Boolean(token.nextInline)));
+      // A quoted key such as 'name=' can own the whole unbroken run.
+      const event = {
+        role,
+        internal,
+        canClose: !opener && (!internal || attached),
+        quotedKey:
+          runOpener &&
+          (!next || whitespace.test(next) || terminalMarks.test(next)),
+      };
+      events.set(token.start, event);
+      if (!internal || attached) {
+        const prior = latest.get(token.escaped);
+        if (prior) prior.nextCanClose = event.canClose;
+        latest.set(token.escaped, event);
+      }
+      runOpener = opener;
+    }
+    previous = token;
+  }
+  return events;
+}
+
 // Index only on demand, once per paragraph. Inline markup never supplies
 // raw quotation delimiters. A word-internal apostrophe does not break
 // the association between an opening quote and a pair of source closers.
 function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
+  const events = delimiterEvidence(text, paragraph, quotes, diagnostic, hints);
   const paired = new Set();
   const values = new Map();
   const frames = [];
@@ -1345,6 +1409,8 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
       frames.length = groups.length = 0;
       speech = {};
     } else if (token.raw === "'") {
+      token.events = events;
+      const evidence = events.get(token.start);
       const link = speech.value && adjacentLink(token);
       const expression = operand && /^\p{Sm}$/u.test(visible?.raw ?? "");
       // An escaped pair can belong to pending speech without
@@ -1354,18 +1420,21 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
         ((!token.escaped && visible.raw === "=") ||
           speech.endings ||
           speech.insidePending);
+      // Do not discard an active value for an unpaired expression.
+      // An earlier annotation is provisional until the next value
+      // has a source closer. This may span more than one sentence.
+      const continuingValue =
+        speech.value &&
+        (speech.value.annotation === undefined || !evidence.nextCanClose);
       const operandQuote = needsExpression
-        ? opensContent(text, token, {
+        ? !evidence.quotedKey &&
+          !continuingValue &&
+          opensContent(text, token, {
             operator: visible.raw,
-            requirePair: Boolean(
-              link && (speech.value.annotation === undefined || speech.endings),
-            ),
+            needsOuter: Boolean(speech.endings),
           })
         : undefined;
-      const role =
-        afterSpace || operandQuote
-          ? undefined
-          : apostropheRole(text, token, previous, true);
+      const role = afterSpace || operandQuote ? undefined : evidence.role;
       const assignment = !token.escaped && operandQuote && visible.raw === "=";
       if (
         speech.value &&
