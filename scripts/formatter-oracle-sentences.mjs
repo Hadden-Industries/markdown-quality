@@ -1,0 +1,778 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Synthetic SDK examples and manually specified sentence outputs from the
+// 2316964 acceptance set (233 rows, 232 distinct inputs) and the 22 review
+// observations in the sentence ownership replan. No engine output is loaded.
+// sdk/title-control is identical to sdk/initial-after-title.
+// Pairing reuses the expected bytes as the authored control, including EOL.
+function sentence(id, input, output) {
+  return { stage: "sentence", id, input, expected: { output } };
+}
+
+function pair(id, input, output) {
+  return [
+    sentence(id, input, output),
+    sentence(id + "-authored", output, output),
+  ];
+}
+
+function unchanged(id, input) {
+  return sentence(id, input, input);
+}
+
+export const sentenceExamples = [
+  // sdk
+  unchanged(
+    "sdk/title-initial",
+    "Read 'The Sun'[<sup>t</sup>](./). Next. Last.\n",
+  ),
+  sentence(
+    "sdk/linked-ending",
+    "She said 'I'[m<wbr>](./) ready.' Next.\n",
+    "She said 'I'[m<wbr>](./) ready.'\nNext.\n",
+  ),
+  unchanged(
+    "sdk/linked-ending-separated",
+    "She said 'I'[m<wbr>](./) ready.'\nNext.\n",
+  ),
+  unchanged(
+    "sdk/paired-quote",
+    "He said '*Wait!*'[I<wbr>](./) will!'' Next. Last.\n",
+  ),
+  sentence(
+    "sdk/word-ending",
+    "She said 'I [can<wbr>](./)'[t<wbr>](./) go.' Next.\n",
+    "She said 'I [can<wbr>](./)'[t<wbr>](./) go.'\nNext.\n",
+  ),
+  sentence(
+    "sdk/emphasized-name",
+    "She said 'I met D'[A<wbr>](./)<em>ngelo</em>. He waved.' Next.\n",
+    "She said 'I met D'[A<wbr>](./)<em>ngelo</em>. He waved.'\nNext.\n",
+  ),
+  sentence(
+    "sdk/ordinary",
+    "She said 'I'm ready.' Next.\n",
+    "She said 'I'm ready.'\nNext.\n",
+  ),
+  sentence(
+    "sdk/simple-link",
+    "She said 'I'[m](./) ready.' Next.\n",
+    "She said 'I'[m](./) ready.'\nNext.\n",
+  ),
+  sentence(
+    "sdk/first-tag",
+    "She said 'I'[<wbr>m](./) ready.' Next.\n",
+    "She said 'I'[<wbr>m](./) ready.'\nNext.\n",
+  ),
+  sentence(
+    "sdk/plain-host",
+    "She said 'I [can](./)'[t](./) go.' Next.\n",
+    "She said 'I [can](./)'[t](./) go.'\nNext.\n",
+  ),
+  sentence(
+    "sdk/leading-tag",
+    "She said 'I [<wbr>can](./)'[<wbr>t](./) go.' Next.\n",
+    "She said 'I [<wbr>can](./)'[<wbr>t](./) go.'\nNext.\n",
+  ),
+  sentence(
+    "sdk/no-name-emphasis",
+    "She said 'I met D'[A<wbr>](./)ngelo. He waved.' Next.\n",
+    "She said 'I met D'[A<wbr>](./)ngelo. He waved.'\nNext.\n",
+  ),
+  sentence(
+    "sdk/simple-name",
+    "She said 'I met D'[A](./)ngelo. He waved.' Next.\n",
+    "She said 'I met D'[A](./)ngelo. He waved.'\nNext.\n",
+  ),
+  sentence(
+    "sdk/numeric",
+    "She wrote 'See map'[1](./) for details. Next.\n",
+    "She wrote 'See map'[1](./) for details.\nNext.\n",
+  ),
+  sentence(
+    "sdk/independent-initial",
+    "She wrote 'See map'[Q](./) for details. Next.\n",
+    "She wrote 'See map'[Q](./) for details.\nNext.\n",
+  ),
+  sentence(
+    "sdk/opaque-image",
+    "She wrote 'See map'[Q](./) ![Hidden](https://example.com/image.jpg). Next.\n",
+    "She wrote 'See map'[Q](./) ![Hidden](https://example.com/image.jpg).\nNext.\n",
+  ),
+  unchanged("sdk/hard-break", "She said 'I'[m](./) ready.'\\\nNext.\n"),
+  unchanged("sdk/code", "```\nShe said 'I'[m<wbr>](./) ready.' Next.\n```\n"),
+  sentence(
+    "sdk/initial-after-title",
+    "The film 'Up'[M](./) won. Next. Last.\n",
+    "The film 'Up'[M](./) won.\nNext.\nLast.\n",
+  ),
+  sentence(
+    "sdk/html-continuation",
+    "He wrote '*Yes.*'[s](./)<em>ource</em> and left. Next.\n",
+    "He wrote '*Yes.*'[s](./)<em>ource</em> and left.\nNext.\n",
+  ),
+  sentence(
+    "sdk/opaque-break",
+    "Read 'Example'[Q](./)[<wbr>](./)today. Next.\n",
+    "Read 'Example'[Q](./)[<wbr>](./)today.\nNext.\n",
+  ),
+  sentence(
+    "sdk/plain-continuation",
+    "He wrote '*Yes.*'[s](./)ource and left. Next.\n",
+    "He wrote '*Yes.*'[s](./)ource and left.\nNext.\n",
+  ),
+  sentence(
+    "sdk/opaque-empty",
+    "Read 'Example'[Q](./)[](./)today. Next.\n",
+    "Read 'Example'[Q](./)[](./)today.\nNext.\n",
+  ),
+  sentence(
+    "sdk/emphasized-speech",
+    "She said 'I'[m](./) *ready.*' Next. Last.\n",
+    "She said 'I'[m](./) *ready.*'\nNext.\nLast.\n",
+  ),
+  sentence(
+    "sdk/multi-speech",
+    "She said 'I'[m](./) ready. Are you?' Next.\n",
+    "She said 'I'[m](./) ready. Are you?'\nNext.\n",
+  ),
+  sentence(
+    "sdk/closing-tag",
+    "He wrote '*Yes.*'[r](./)<em>e</em>f and left. Next. Last.\n",
+    "He wrote '*Yes.*'[r](./)<em>e</em>f and left.\nNext.\nLast.\n",
+  ),
+  sentence(
+    "sdk/emphasized-control",
+    "She said 'I'm *ready.*' Next. Last.\n",
+    "She said 'I'm *ready.*'\nNext.\nLast.\n",
+  ),
+  sentence(
+    "sdk/text-control",
+    "He wrote '*Yes.*'[r](./)ef and left. Next. Last.\n",
+    "He wrote '*Yes.*'[r](./)ef and left.\nNext.\nLast.\n",
+  ),
+  sentence(
+    "sdk/full-control",
+    "He wrote '*Yes.*'[r](./)<em>ef</em> and left. Next. Last.\n",
+    "He wrote '*Yes.*'[r](./)<em>ef</em> and left.\nNext.\nLast.\n",
+  ),
+  ...pair(
+    "sdk/s",
+    "She said 'He'[s](./) ready.' Next.\n",
+    "She said 'He'[s](./) ready.'\nNext.\n",
+  ),
+  ...pair(
+    "sdk/d",
+    "She said 'I'[d](./) go.' Next.\n",
+    "She said 'I'[d](./) go.'\nNext.\n",
+  ),
+  ...pair(
+    "sdk/taxi",
+    "The film 'Taxi'[M](./) won. Next. Last.\n",
+    "The film 'Taxi'[M](./) won.\nNext.\nLast.\n",
+  ),
+  ...pair(
+    "sdk/anchor",
+    "Read 'Example'[Q](./)<a href=\"./\"></a>today. Next. Last.\n",
+    "Read 'Example'[Q](./)<a href=\"./\"></a>today.\nNext.\nLast.\n",
+  ),
+  sentence(
+    "sdk/s-control",
+    "She said 'He's ready.' Next.\n",
+    "She said 'He's ready.'\nNext.\n",
+  ),
+  sentence(
+    "sdk/d-control",
+    "She said 'I'd go.' Next.\n",
+    "She said 'I'd go.'\nNext.\n",
+  ),
+  sentence(
+    "sdk/anchor-control",
+    "Read 'Example'[Q](./)[](./)today. Next. Last.\n",
+    "Read 'Example'[Q](./)[](./)today.\nNext.\nLast.\n",
+  ),
+
+  // verdict-examples
+  ...pair(
+    "verdict-examples/dialogue",
+    "'I'[m](./) ready. Come too,' she said. Next.\n",
+    "'I'[m](./) ready. Come too,' she said.\nNext.\n",
+  ),
+  ...pair(
+    "verdict-examples/curly",
+    "‘She said 'I'[m](./) meeting D’Angelo.'’ Next.\n",
+    "‘She said 'I'[m](./) meeting D’Angelo.'’\nNext.\n",
+  ),
+  ...pair(
+    "verdict-examples/attachment",
+    "She said 'I'[m](./) *ready.*'[ref](./) and left. Next.\n",
+    "She said 'I'[m](./) *ready.*'[ref](./) and left.\nNext.\n",
+  ),
+  ...pair(
+    "verdict-examples/opaque",
+    "She said 'I[](./)'[m](./) ready.' Next.\n",
+    "She said 'I[](./)'[m](./) ready.'\nNext.\n",
+  ),
+  ...pair(
+    "verdict-examples/nested",
+    "The film 'Up'[s](./) won. She read 'The users' guide' aloud.\n",
+    "The film 'Up'[s](./) won.\nShe read 'The users' guide' aloud.\n",
+  ),
+  ...pair(
+    "verdict-examples/spaced",
+    "The film 'Up'[s](./) won. The <em>users'</em> guide changed.\n",
+    "The film 'Up'[s](./) won.\nThe <em>users'</em> guide changed.\n",
+  ),
+  ...pair(
+    "verdict-examples/fresh",
+    "The film 'Up'[s](./) won. Use <kbd>''</kbd>.\n",
+    "The film 'Up'[s](./) won.\nUse <kbd>''</kbd>.\n",
+  ),
+
+  // frame-examples
+  ...pair(
+    "frame-examples/enclosing",
+    "She said 'I'[m](./) sure \"The film 'Up'[s](./) won\" is correct.' Next.\n",
+    "She said 'I'[m](./) sure \"The film 'Up'[s](./) won\" is correct.'\nNext.\n",
+  ),
+  ...pair(
+    "frame-examples/tagged",
+    "'I'[m](./) ready. Come too,<span>'</span> she said. Next.\n",
+    "'I'[m](./) ready. Come too,<span>'</span> she said.\nNext.\n",
+  ),
+  ...pair(
+    "frame-examples/assignment",
+    "The film 'Up'[s](./) won. Set name=' ' for a space. Next.\n",
+    "The film 'Up'[s](./) won.\nSet name=' ' for a space.\nNext.\n",
+  ),
+  ...pair(
+    "frame-examples/paired",
+    "The film 'Up'[s](./) won. He said '*Wait!*'I see. Maybe later…'' and left.\n",
+    "The film 'Up'[s](./) won.\nHe said '*Wait!*'I see. Maybe later…'' and left.\n",
+  ),
+  ...pair(
+    "frame-examples/identifier",
+    "She said 'I'[m](./) ready. Use IPv6' and left. Next.\n",
+    "She said 'I'[m](./) ready. Use IPv6' and left.\nNext.\n",
+  ),
+  ...pair(
+    "frame-examples/plural",
+    "The film 'Up'[s](./) won. The users' [API](./) keys expired.\n",
+    "The film 'Up'[s](./) won.\nThe users' [API](./) keys expired.\n",
+  ),
+
+  // guard
+  ...pair(
+    "guard/math",
+    "Select 'C++' as the language. Click 'Save'.\n",
+    "Select 'C++' as the language.\nClick 'Save'.\n",
+  ),
+  ...pair(
+    "guard/escaped",
+    "She said 'I\\'[m](./) ready.' Next.\n",
+    "She said 'I\\'[m](./) ready.'\nNext.\n",
+  ),
+  ...pair(
+    "guard/doubles",
+    '"He said \'I\'[m](./) ready to say "hi".\'" Next.\n',
+    '"He said \'I\'[m](./) ready to say "hi".\'"\nNext.\n',
+  ),
+  ...pair(
+    "guard/value",
+    "She said 'I'[m](./) ready. Set name=' ', then save.' Next.\n",
+    "She said 'I'[m](./) ready. Set name=' ', then save.'\nNext.\n",
+  ),
+  ...pair(
+    "guard/label",
+    "The film 'Up'[s](./) won. The users'[ guide](./) changed.\n",
+    "The film 'Up'[s](./) won.\nThe users'[ guide](./) changed.\n",
+  ),
+  ...pair(
+    "guard/entity",
+    "The film 'Up'[s](./) won. The users'[&#32;guide](./) changed.\n",
+    "The film 'Up'[s](./) won.\nThe users'[&#32;guide](./) changed.\n",
+  ),
+  unchanged(
+    "guard/closing",
+    "When she said <span>'I'[m](./) ready. Call Chris'</span> I nodded.\n",
+  ),
+  ...pair(
+    "guard/nested-value",
+    "The film 'Up'[s](./) won. He said '*Wait!*'Use name='' for blank.'' and left.\n",
+    "The film 'Up'[s](./) won.\nHe said '*Wait!*'Use name='' for blank.'' and left.\n",
+  ),
+  ...pair(
+    "guard/keys",
+    "The film 'Up'[s](./) won. Press <kbd>Ctrl</kbd><kbd>'?'</kbd> to continue.\n",
+    "The film 'Up'[s](./) won.\nPress <kbd>Ctrl</kbd><kbd>'?'</kbd> to continue.\n",
+  ),
+
+  // stability
+  ...pair(
+    "stability/soft",
+    "She said 'Set name='New\nYork'.' Next.\n",
+    "She said 'Set name='New York'.'\nNext.\n",
+  ),
+  ...pair(
+    "stability/continuation",
+    "Set message='I'[m](./) ready. Call me.' Next.\n",
+    "Set message='I'[m](./) ready. Call me.'\nNext.\n",
+  ),
+  ...pair(
+    "stability/inline",
+    "She said 'Use name='A<wbr>lice'. Then save.' Next.\n",
+    "She said 'Use name='A<wbr>lice'. Then save.'\nNext.\n",
+  ),
+  ...pair(
+    "stability/opaque-escape",
+    "Read[](./)\\'T-shirt or jacket?' Next.\n",
+    "Read[](./)\\'T-shirt or jacket?'\nNext.\n",
+  ),
+  ...pair(
+    "stability/wrapped-close",
+    "When she said 'I'[m](./) ready. Call me<span>'</span>, I nodded. Next.\n",
+    "When she said 'I'[m](./) ready. Call me<span>'</span>, I nodded.\nNext.\n",
+  ),
+  ...pair(
+    "stability/padded",
+    "She said 'I'[m](./) ready. Enter ' ' for a blank.' Next.\n",
+    "She said 'I'[m](./) ready. Enter ' ' for a blank.'\nNext.\n",
+  ),
+  ...pair(
+    "stability/escaped-value",
+    "She said 'Set title='\\'Hello\\''. Then save.' Next.\n",
+    "She said 'Set title='\\'Hello\\''. Then save.'\nNext.\n",
+  ),
+  ...pair(
+    "stability/padded-frame",
+    "She said 'I'[m](./) sure \"The film 'Up'[s](./) won \" is correct.' Next.\n",
+    "She said 'I'[m](./) sure \"The film 'Up'[s](./) won \" is correct.'\nNext.\n",
+  ),
+
+  // edges
+  ...pair(
+    "edges/inner-escape",
+    "Set text='Say \\'Hi\\'.' Next.\n",
+    "Set text='Say \\'Hi\\'.'\nNext.\n",
+  ),
+  ...pair(
+    "edges/equals",
+    "Type '='. Then use x='y'.\n",
+    "Type '='.\nThen use x='y'.\n",
+  ),
+  ...pair(
+    "edges/annotation",
+    "Set debug='true'[see docs](./). Restart. Retry.\n",
+    "Set debug='true'[see docs](./).\nRestart.\nRetry.\n",
+  ),
+  ...pair(
+    "edges/path",
+    "She said 'I'[m](./) ready. Set path='\\./'. Then save.' Next.\n",
+    "She said 'I'[m](./) ready. Set path='\\./'. Then save.'\nNext.\n",
+  ),
+  ...pair(
+    "edges/nested-mark",
+    '"He said \'I\'[m](./) ready to say "*hi*".\'" Next.\n',
+    '"He said \'I\'[m](./) ready to say "*hi*".\'"\nNext.\n',
+  ),
+  ...pair(
+    "edges/key",
+    "The film 'Up'[s](./) won. Press Ctrl+<kbd>'<em>X</em>'</kbd> now.\n",
+    "The film 'Up'[s](./) won.\nPress Ctrl+<kbd>'<em>X</em>'</kbd> now.\n",
+  ),
+  ...pair(
+    "edges/comma",
+    "The film 'Up'[s](./) won. She said 'Enter ',' for a comma.' Next.\n",
+    "The film 'Up'[s](./) won.\nShe said 'Enter ',' for a comma.'\nNext.\n",
+  ),
+
+  // boundaries
+  sentence(
+    "boundaries/equals-value",
+    "Set sep='='. Then press '+'.\n",
+    "Set sep='='.\nThen press '+'.\n",
+  ),
+  unchanged(
+    "boundaries/equals-value-other-layout",
+    "Set sep='='.\nThen press '+'.\n",
+  ),
+  unchanged(
+    "boundaries/word-and-reference",
+    "Set message='I met D'[A](./)ngelo. He waved'[see docs](./).\n",
+  ),
+  unchanged(
+    "boundaries/word-and-reference-other-layout",
+    "Set message='I met D'[A](./)ngelo.\nHe waved'[see docs](./).\n",
+  ),
+  sentence(
+    "boundaries/wrapper-stop",
+    "She said 'I'[m](./) ready. Call me<span>'</span>. Next.\n",
+    "She said 'I'[m](./) ready. Call me<span>'</span>.\nNext.\n",
+  ),
+  unchanged(
+    "boundaries/wrapper-stop-other-layout",
+    "She said 'I'[m](./) ready. Call me<span>'</span>.\nNext.\n",
+  ),
+  sentence(
+    "boundaries/separator",
+    "The film 'Up'[s](./) won. Join names with last+', '+first.\n",
+    "The film 'Up'[s](./) won.\nJoin names with last+', '+first.\n",
+  ),
+  unchanged(
+    "boundaries/separator-other-layout",
+    "The film 'Up'[s](./) won.\nJoin names with last+', '+first.\n",
+  ),
+  sentence(
+    "boundaries/quoted-link",
+    "The film 'Up'[s](./) won. She said 'Select '[1](./)' to continue.' Next.\n",
+    "The film 'Up'[s](./) won.\nShe said 'Select '[1](./)' to continue.'\nNext.\n",
+  ),
+  unchanged(
+    "boundaries/quoted-link-other-layout",
+    "The film 'Up'[s](./) won.\nShe said 'Select '[1](./)' to continue.'\nNext.\n",
+  ),
+
+  // structural
+  ...pair(
+    "structural/operand",
+    "She said 'Set **name**='Alice'. Then save.' Next.\n",
+    "She said 'Set **name**='Alice'. Then save.'\nNext.\n",
+  ),
+  ...pair(
+    "structural/later",
+    "Set debug='true'[see docs](./). Set sep=','. Next.\n",
+    "Set debug='true'[see docs](./).\nSet sep=','.\nNext.\n",
+  ),
+  ...pair(
+    "structural/code-agreement",
+    "'I'[m](./) ready. Wait—' `... \ntext` 'No.' Next.\n",
+    "'I'[m](./) ready. Wait—' `... \ntext` 'No.'\nNext.\n",
+  ),
+  ...pair(
+    "structural/comma-after",
+    "When she said 'I'[m](./) ready. The rate is 5%', I nodded. Next.\n",
+    "When she said 'I'[m](./) ready. The rate is 5%', I nodded.\nNext.\n",
+  ),
+  ...pair(
+    "structural/fresh-start",
+    "'I'[m](./) ready. Wait—' 'No.' Next.\n",
+    "'I'[m](./) ready. Wait—' 'No.'\nNext.\n",
+  ),
+  ...pair(
+    "structural/padded-annotation",
+    "Set msg='I'[m](./) ready. Call me '[see docs](./). Next.\n",
+    "Set msg='I'[m](./) ready. Call me '[see docs](./).\nNext.\n",
+  ),
+  ...pair(
+    "structural/contraction",
+    "Set debug='true'[s](./). It won'[t](./) help.\n",
+    "Set debug='true'[s](./).\nIt won'[t](./) help.\n",
+  ),
+  ...pair(
+    "structural/file",
+    "The film 'Up'[s](./) won. Use file+'.md'.\n",
+    "The film 'Up'[s](./) won.\nUse file+'.md'.\n",
+  ),
+  ...pair(
+    "structural/citation",
+    "'I'[m](./) ready. Come too,' [1](./) she said. Next.\n",
+    "'I'[m](./) ready. Come too,' [1](./) she said.\nNext.\n",
+  ),
+  ...pair(
+    "structural/escaped-child",
+    "The film 'Up'[s](./) won. She said \\'I\\'[m](./) ready. Call me.\\' Next.\n",
+    "The film 'Up'[s](./) won.\nShe said \\'I\\'[m](./) ready. Call me.\\'\nNext.\n",
+  ),
+  ...pair(
+    "structural/wrapped-pair",
+    "The film 'Up'[s](./) won. Use last+<span>'</span>,<span>'</span>+first.\n",
+    "The film 'Up'[s](./) won.\nUse last+<span>'</span>,<span>'</span>+first.\n",
+  ),
+
+  // pairs
+  ...pair(
+    "pairs/label-after",
+    "Set debug='true'[see docs](./). Click '[Save](./)'.\n",
+    "Set debug='true'[see docs](./).\nClick '[Save](./)'.\n",
+  ),
+  ...pair(
+    "pairs/joined-label",
+    "Set debug='true'[s<wbr>ource](./). Restart.\n",
+    "Set debug='true'[s<wbr>ource](./).\nRestart.\n",
+  ),
+  ...pair(
+    "pairs/spaced-label",
+    "Set mode='auto'[D. Smith](./). Restart.\n",
+    "Set mode='auto'[D. Smith](./).\nRestart.\n",
+  ),
+  ...pair(
+    "pairs/key-no-value",
+    "She said 'I'[m](./) ready. Type **key**='. Next.\n",
+    "She said 'I'[m](./) ready. Type **key**='.\nNext.\n",
+  ),
+  ...pair(
+    "pairs/key-in-value",
+    "Set msg='I'[m](./) ready. Type key='. Next.\n",
+    "Set msg='I'[m](./) ready. Type key='.\nNext.\n",
+  ),
+  ...pair(
+    "pairs/contraction-after",
+    "He said 'I'[m](./) fluent. I write C++' but I don't believe him. Next.\n",
+    "He said 'I'[m](./) fluent. I write C++' but I don't believe him.\nNext.\n",
+  ),
+  ...pair(
+    "pairs/empty-key",
+    "Use '**+**=' to update users' scores. Next.\n",
+    "Use '**+**=' to update users' scores.\nNext.\n",
+  ),
+  ...pair(
+    "pairs/sup",
+    "She said 'I'[m](./) ready. Battery is at 50%'<sup>[1](./)</sup>. Next.\n",
+    "She said 'I'[m](./) ready. Battery is at 50%'<sup>[1](./)</sup>.\nNext.\n",
+  ),
+  ...pair(
+    "pairs/escaped-inside",
+    "The film 'Up'[s](./) won. She said 'I'[m](./) ready. Say \\'hi\\'.'\nNext.\n",
+    "The film 'Up'[s](./) won.\nShe said 'I'[m](./) ready. Say \\'hi\\'.'\nNext.\n",
+  ),
+  ...pair(
+    "pairs/spaces",
+    '"He said \'I\'[m](./) ready. Enter " " here.\'" Next.\n',
+    '"He said \'I\'[m](./) ready. Enter " " here.\'"\nNext.\n',
+  ),
+  ...pair(
+    "pairs/short-form",
+    "The rule 'Suffix'[s](./) applies. Use name+', Jr.' instead.\n",
+    "The rule 'Suffix'[s](./) applies.\nUse name+', Jr.' instead.\n",
+  ),
+  ...pair(
+    "pairs/code-value",
+    "The film 'Up'[s](./) won. Use last+', `and` '+first.\n",
+    "The film 'Up'[s](./) won.\nUse last+', `and` '+first.\n",
+  ),
+  unchanged("pairs/no-value", "She said 'I'[m](./) ready. Type **key**='.\n"),
+  unchanged("pairs/alt-value", "Set msg='I'[m](./) ready. Type key='.\n"),
+  unchanged(
+    "pairs/after",
+    "He said 'I'[m](./) fluent. I write C++' but I don't believe him.\n",
+  ),
+  unchanged(
+    "pairs/number",
+    "She said 'I'[m](./) ready. Battery is at 50%'<sup>[1](./)</sup>.\n",
+  ),
+
+  // span
+  ...pair(
+    "span/operand-0",
+    "She said 'Set `items[0]`='Alice'. Then save.' Next.\n",
+    "She said 'Set `items[0]`='Alice'. Then save.'\nNext.\n",
+  ),
+  ...pair(
+    "span/operand-2",
+    "She said 'Set `field_`='Alice'. Then save.' Next.\n",
+    "She said 'Set `field_`='Alice'. Then save.'\nNext.\n",
+  ),
+  ...pair(
+    "span/operand-4",
+    "She said 'Set *field_*='Alice'. Then save.' Next.\n",
+    "She said 'Set *field_*='Alice'. Then save.'\nNext.\n",
+  ),
+  ...pair(
+    "span/operand-6",
+    "She said 'Set `call()`='Alice'. Then save.' Next.\n",
+    "She said 'Set `call()`='Alice'. Then save.'\nNext.\n",
+  ),
+  ...pair(
+    "span/operand-8",
+    "She said 'Set items[0]='Alice'. Then save.' Next.\n",
+    "She said 'Set items[0]='Alice'. Then save.'\nNext.\n",
+  ),
+  ...pair(
+    "span/operand-10",
+    "She said 'Set field_='Alice'. Then save.' Next.\n",
+    "She said 'Set field_='Alice'. Then save.'\nNext.\n",
+  ),
+  ...pair(
+    "span/prior",
+    "Set text='Say \\'Hi\\'. Type key='[docs](./). Next.\n",
+    "Set text='Say \\'Hi\\'. Type key='[docs](./).\nNext.\n",
+  ),
+  ...pair(
+    "span/possessive",
+    "She wrote 'I'[m](./) fluent. I use C++'[1](./) in the users' guide. Next.\n",
+    "She wrote 'I'[m](./) fluent. I use C++'[1](./) in the users' guide.\nNext.\n",
+  ),
+  ...pair(
+    "span/cite",
+    "She said 'Set suffix=' kg'[1](./). Then save.' Next.\n",
+    "She said 'Set suffix=' kg'[1](./). Then save.'\nNext.\n",
+  ),
+  ...pair(
+    "span/units",
+    "Set suffix=' kg'[units](./). Restart.\n",
+    "Set suffix=' kg'[units](./).\nRestart.\n",
+  ),
+  ...pair(
+    "span/inside",
+    "Set debug='true'[see docs](./). Set message=' I can't wait'.\n",
+    "Set debug='true'[see docs](./).\nSet message=' I can't wait'.\n",
+  ),
+  ...pair(
+    "span/abbr",
+    "Set debug='true'[see docs](./). Set suffix=', Dr. Evans'.\n",
+    "Set debug='true'[see docs](./).\nSet suffix=', Dr. Evans'.\n",
+  ),
+  ...pair(
+    "span/broken-label",
+    "Set debug='true'[See<br>RE](./). Restart.\n",
+    "Set debug='true'[See<br>RE](./).\nRestart.\n",
+  ),
+  unchanged(
+    "span/prior-original",
+    "Set text='Say \\'Hi\\'. Type key='[docs](./).\n",
+  ),
+  unchanged(
+    "span/possessive-original",
+    "She wrote 'I'[m](./) fluent. I use C++'[1](./) in the users' guide.\n",
+  ),
+
+  // local
+  ...pair(
+    "local/ms",
+    "She said 'Set suffix=' ms' for latency. Then save.' Next.\n",
+    "She said 'Set suffix=' ms' for latency. Then save.'\nNext.\n",
+  ),
+  ...pair(
+    "local/123",
+    "She said 'Set suffix=' 123' for latency. Then save.' Next.\n",
+    "She said 'Set suffix=' 123' for latency. Then save.'\nNext.\n",
+  ),
+  ...pair(
+    "local/literal",
+    "He said 'I'[m](./) fluent. I write C++' but I don't use '--help'. Next.\n",
+    "He said 'I'[m](./) fluent. I write C++' but I don't use '--help'.\nNext.\n",
+  ),
+  ...pair(
+    "local/new",
+    "Type 'name='[docs](./). Set name='Alice'.\n",
+    "Type 'name='[docs](./).\nSet name='Alice'.\n",
+  ),
+  ...pair(
+    "local/escaped",
+    "She said 'I'[m](./) setting suffix=\\' kg\\'.' Next.\n",
+    "She said 'I'[m](./) setting suffix=\\' kg\\'.'\nNext.\n",
+  ),
+  ...pair(
+    "local/link",
+    "Set debug='true'[docs](./). Set msg='[Hello](./)! Try again.'\nNext.\n",
+    "Set debug='true'[docs](./).\nSet msg='[Hello](./)! Try again.'\nNext.\n",
+  ),
+  sentence(
+    "local/link-fused",
+    "Set debug='true'[docs](./). Set msg='[Hello](./)! Try again.' Next.\n",
+    "Set debug='true'[docs](./).\nSet msg='[Hello](./)! Try again.'\nNext.\n",
+  ),
+
+  // pivot
+  ...pair(
+    "pivot/unit",
+    "She said 'Set timeout=' 10 ms' and retry.' Next.\n",
+    "She said 'Set timeout=' 10 ms' and retry.'\nNext.\n",
+  ),
+  ...pair(
+    "pivot/fields",
+    "Check the 'id=' fields' values. Next.\n",
+    "Check the 'id=' fields' values.\nNext.\n",
+  ),
+  ...pair(
+    "pivot/entity",
+    "She said 'Set title=' Ren&eacute;'s book'. Then save.' Next.\n",
+    "She said 'Set title=' Ren&eacute;'s book'. Then save.'\nNext.\n",
+  ),
+  ...pair(
+    "pivot/literal",
+    "She said 'Set title=' René's book'. Then save.' Next.\n",
+    "She said 'Set title=' René's book'. Then save.'\nNext.\n",
+  ),
+  ...pair(
+    "pivot/unicode",
+    "She said 'Set title=' Ren𐐀's book'. Then save.' Next.\n",
+    "She said 'Set title=' Ren𐐀's book'. Then save.'\nNext.\n",
+  ),
+  ...pair(
+    "pivot/concat",
+    "Set msg='Say \\'Hi\\'. Name='+name. Next.\n",
+    "Set msg='Say \\'Hi\\'. Name='+name.\nNext.\n",
+  ),
+  ...pair(
+    "pivot/padding",
+    "Set debug='true'[docs](./). Set sep=' '—one space. Next.\n",
+    "Set debug='true'[docs](./).\nSet sep=' '—one space.\nNext.\n",
+  ),
+  ...pair(
+    "pivot/later-escape",
+    "She said \\'I\\'[m](./) ready. I write C++\\' and pressed \\'OK\\'. Next.\n",
+    "She said \\'I\\'[m](./) ready. I write C++\\' and pressed \\'OK\\'.\nNext.\n",
+  ),
+  ...pair(
+    "pivot/attached",
+    "Set msg='Call O'[Brien](./). Use key='[docs](./). Next.\n",
+    "Set msg='Call O'[Brien](./). Use key='[docs](./).\nNext.\n",
+  ),
+
+  // Review examples on 2316964. Keep the public case IDs.
+  ...pair(
+    "opening-env",
+    "She wrote 'file='.env'. Save it.' Next.\n",
+    "She wrote 'file='.env'. Save it.'\nNext.\n",
+  ),
+  ...pair(
+    "opening-inline",
+    "She wrote 'status='*ready*'. Save it.' Next.\n",
+    "She wrote 'status='*ready*'. Save it.'\nNext.\n",
+  ),
+  ...pair(
+    "nested",
+    "Set prompt='Use color='blue'. Then save.' Next.\n",
+    "Set prompt='Use color='blue'. Then save.'\nNext.\n",
+  ),
+  ...pair(
+    "possessive",
+    "Run 'export VAR=' to reset users' settings. Then restart.\n",
+    "Run 'export VAR=' to reset users' settings.\nThen restart.\n",
+  ),
+  ...pair(
+    "group",
+    "Set debug='true'[docs](./). Set msg='Log in (click 'OK'). Then go.' Next.\n",
+    "Set debug='true'[docs](./).\nSet msg='Log in (click 'OK'). Then go.'\nNext.\n",
+  ),
+  ...pair(
+    "image",
+    "Set debug='true'[docs](./). Set msg='Click ![OK](./). Then go.' Next.\n",
+    "Set debug='true'[docs](./).\nSet msg='Click ![OK](./). Then go.'\nNext.\n",
+  ),
+  ...pair(
+    "opaque",
+    "Set debug='true'[docs](./). Set msg='Click [](./). Then go.' Next.\n",
+    "Set debug='true'[docs](./).\nSet msg='Click [](./). Then go.'\nNext.\n",
+  ),
+  ...pair(
+    "citation",
+    "Set debug='true'[docs](./). Set prefix='From '[1](./). Restart.\n",
+    "Set debug='true'[docs](./).\nSet prefix='From '[1](./).\nRestart.\n",
+  ),
+  ...pair(
+    "escape",
+    "Use 'Echo'[s](./). Set msg=\\' Don\\'t panic. Stay calm.\\'. Next.\n",
+    "Use 'Echo'[s](./).\nSet msg=\\' Don\\'t panic. Stay calm.\\'.\nNext.\n",
+  ),
+  ...pair(
+    "title",
+    "The rule 'Suffix'[s](./) applies. Set suffix=' ms' for latency.\n",
+    "The rule 'Suffix'[s](./) applies.\nSet suffix=' ms' for latency.\n",
+  ),
+  ...pair(
+    "punctuation",
+    "Print 'It'[s](./) ready. Code=' '%s' in order. Next.\n",
+    "Print 'It'[s](./) ready. Code=' '%s' in order.\nNext.\n",
+  ),
+];

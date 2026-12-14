@@ -15,6 +15,7 @@ import { frontmatter } from "micromark-extension-frontmatter";
 import { gfm } from "micromark-extension-gfm";
 import * as prettier from "prettier";
 import { defaultAnalyzerLimits as limits } from "../src/analyzer-limits.js";
+import { OperationError } from "../src/contracts.js";
 import { resolveEngineTool } from "../src/engine-identity.js";
 import { formatLayout } from "../src/literal-layout.js";
 import { formatterDefaults } from "../src/preset.js";
@@ -22,6 +23,8 @@ import { createSentenceRuntime } from "../src/sentence-runtime.js";
 import { resolveSnapperTool } from "../src/snapper-tool.js";
 import { createSnapperRuntime } from "../src/wasm-tool.js";
 import { fixtures } from "./formatter-oracle-cases.mjs";
+import { literalInputs, literalOptions } from "./formatter-oracle-literals.mjs";
+import { sentenceExamples } from "./formatter-oracle-sentences.mjs";
 
 // The local v4 snapshot and the issued v4.0.1 package report the same
 // Snapper version but have different patches. Never interchange them.
@@ -232,6 +235,149 @@ export function assessFixture(fixture, reference, candidate, repeat) {
   };
 }
 
+// Fixture identity is exact, including the stage, line endings and padding.
+// Only identical expectations may share a single observation.
+export function distinctInputs(entries) {
+  const unique = new Map(),
+    ids = new Set();
+  for (const fixture of entries) {
+    const { id, stage, input, expected } = fixture;
+    assert.ok(stage === "layout" || stage === "sentence", id);
+    assert.equal(typeof input, "string", id);
+    if (stage === "sentence")
+      assert.equal(typeof expected?.output, "string", id);
+    const key = stage + "\0" + input;
+    const prior = unique.get(key);
+    if (prior) {
+      const { id: priorId, ...left } = prior;
+      const { id: nextId, ...right } = fixture;
+      assert.deepEqual(
+        left,
+        right,
+        "Conflicting fixtures: " + priorId + " and " + nextId,
+      );
+      continue;
+    }
+    assert.ok(!ids.has(id), "Duplicate fixture ID: " + id);
+    ids.add(id);
+    unique.set(key, fixture);
+  }
+  return [...unique.values()];
+}
+
+const layoutExamples = literalInputs.map((input, index) => ({
+  stage: "layout",
+  id: "literal-" + (index + 1),
+  input,
+  options: literalOptions(input),
+}));
+
+// Both engines get their own first pass and repeat, even if the other
+// refuses. An unavailable observation is never scored as a successful tie.
+async function measureEngine(observe, fixture, original) {
+  const result = { status: "completed", preserved: null, stable: null };
+  try {
+    result.first = await observe(fixture.input);
+    assert.equal(typeof result.first.output, "string");
+    result.preserved = isDeepStrictEqual(
+      original,
+      meaning(result.first.output),
+    );
+    if (fixture.stage === "sentence")
+      result.exact = result.first.output === fixture.expected.output;
+    result.repeat = await observe(result.first.output);
+    assert.equal(typeof result.repeat.output, "string");
+    result.stable = result.repeat.output === result.first.output;
+  } catch (error) {
+    result.status =
+      error instanceof OperationError &&
+      (error.code === "PRESERVATION" || error.code.endsWith("_LIMIT"))
+        ? "refused"
+        : "failed";
+    result.error = {
+      code: error?.code,
+      message: error?.message ?? String(error),
+    };
+  }
+  return result;
+}
+
+export async function compareCase(fixture, reference, candidate) {
+  const { id, stage, input, options } = fixture;
+  const original = meaning(input);
+  const left = await measureEngine(reference, fixture, original);
+  const right = await measureEngine(candidate, fixture, original);
+  return {
+    id,
+    stage,
+    input,
+    options,
+    ...(stage === "sentence" ? { expected: fixture.expected.output } : {}),
+    reference: left,
+    candidate: right,
+    sameOutput:
+      left.first && right.first
+        ? left.first.output === right.first.output
+        : null,
+  };
+}
+
+function outcomes(cases, field) {
+  const result = {
+    both: 0,
+    referenceOnly: 0,
+    candidateOnly: 0,
+    neither: 0,
+    unavailable: 0,
+  };
+  for (const { reference, candidate } of cases) {
+    const a = reference[field],
+      b = candidate[field];
+    if (typeof a !== "boolean" || typeof b !== "boolean") result.unavailable++;
+    else if (a && b) result.both++;
+    else if (a) result.referenceOnly++;
+    else if (b) result.candidateOnly++;
+    else result.neither++;
+  }
+  return result;
+}
+
+// Preservation, stability and exact sentence bytes are independent
+// requirements. A formatting preference does not win a layout case.
+export function summarizeComparison(cases) {
+  const sentences = cases.filter((row) => row.stage === "sentence");
+  const failures = [],
+    referenceOnly = [];
+  for (const { id, stage, reference, candidate } of cases) {
+    const required =
+      stage === "sentence"
+        ? ["preserved", "stable", "exact"]
+        : ["preserved", "stable"];
+    if (
+      required.some((key) => reference[key] === true && candidate[key] !== true)
+    )
+      referenceOnly.push(id);
+    if (
+      reference.status !== "completed" ||
+      candidate.status !== "completed" ||
+      required.some((key) => candidate[key] !== true)
+    )
+      failures.push(id);
+  }
+  return {
+    inventory: {
+      layout: cases.length - sentences.length,
+      sentence: sentences.length,
+    },
+    preservation: outcomes(cases, "preserved"),
+    stability: outcomes(cases, "stable"),
+    sentenceOutput: outcomes(sentences, "exact"),
+    referenceOnly,
+    failures,
+    cases,
+  };
+}
+
 async function observeFormatters() {
   const snapper = resolveSnapperTool();
   assert.deepEqual(
@@ -247,49 +393,59 @@ async function observeFormatters() {
   );
   const historical = await createSnapperRuntime(snapper);
   const current = createSentenceRuntime(resolveEngineTool());
-  const cases = [];
+  const cases = [],
+    measured = [];
+  const inventory = distinctInputs([
+    ...fixtures,
+    ...layoutExamples,
+    ...sentenceExamples,
+  ]);
   assert.ok(fixtures.length > 0, "The formatter oracle requires fixtures");
-  assert.equal(
-    new Set(fixtures.map((f) => f.id)).size,
-    fixtures.length,
-    "Duplicate fixture ID",
-  );
-  for (const fixture of fixtures) {
-    const { stage, input, options } = fixture;
-    try {
-      let reference, candidate, repeat;
-      if (stage === "layout") {
-        const format = async (text) => ({
-          output: await formatLayout(text, {
-            ...formatterDefaults,
-            ...options,
-            plugins: [],
-          }),
-        });
-        reference = {
-          output: await prettier.format(input, {
-            ...prettierOptions,
-            ...options,
-          }),
-        };
-        candidate = await format(input);
-        repeat = await format(candidate.output);
-      } else {
-        assert.equal(stage, "sentence");
-        reference = sentenceObservation(historical, "snapper", input);
-        candidate = sentenceObservation(current, "sentence", input);
-        repeat = sentenceObservation(current, "sentence", candidate.output);
-      }
-      cases.push(assessFixture(fixture, reference, candidate, repeat));
-    } catch (error) {
+  for (const fixture of inventory) {
+    const { stage, input, options, id } = fixture;
+    const result =
+      stage === "layout"
+        ? await compareCase(
+            fixture,
+            async (text) => ({
+              output: await prettier.format(text, {
+                ...prettierOptions,
+                ...options,
+              }),
+            }),
+            async (text) => ({
+              output: await formatLayout(text, {
+                ...formatterDefaults,
+                ...options,
+                plugins: [],
+              }),
+            }),
+          )
+        : await compareCase(
+            fixture,
+            (text) => sentenceObservation(historical, "snapper", text),
+            (text) => sentenceObservation(current, "sentence", text),
+          );
+    measured.push(result);
+    if (!fixtures.includes(fixture)) continue;
+    const { reference, candidate } = result;
+    if (reference.status === "completed" && candidate.status === "completed")
+      cases.push(
+        assessFixture(
+          fixture,
+          reference.first,
+          candidate.first,
+          candidate.repeat,
+        ),
+      );
+    else
       cases.push({
-        id: fixture.id,
+        id,
         stage,
         input,
         classification: "regression",
-        problems: [error.message],
+        problems: [reference.error, candidate.error].filter(Boolean),
       });
-    }
   }
   const counts = {
     equivalent: 0,
@@ -304,6 +460,7 @@ async function observeFormatters() {
     candidate: current.identity,
     counts,
     cases,
+    comparison: summarizeComparison(measured),
   };
 }
 
@@ -339,5 +496,6 @@ if (parentPort && workerData === workerTag) {
 ) {
   const report = await compareFormatters();
   console.log(JSON.stringify(report, null, 2));
-  if (report.counts.regression) process.exitCode = 1;
+  if (report.counts.regression || report.comparison.failures.length)
+    process.exitCode = 1;
 }

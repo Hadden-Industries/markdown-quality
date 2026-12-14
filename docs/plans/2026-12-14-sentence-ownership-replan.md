@@ -107,6 +107,25 @@ Only the residual decision about editable prose gaps belongs here.
 There is no need to change the parser, introduce a compatibility shim or select new software.
 Private documents stay local.
 
+## Permanent development comparison
+
+The maintainer extended this slice to require independent proof of the two historical-only wins, `possessive` and `title`, and their authored counterparts.
+Use the same runtime repair and keep the original 34 reviewed fixtures and classifications intact.
+Share the 42 literal-layout inputs with their existing tests, including their line-ending choices.
+Freeze the 233 synthetic SDK observations from `2316964` as 232 distinct inputs, plus the 22 latest review observations.
+Only the test strings, expected outputs and provenance belong in the repository.
+Deduplicate by stage and exact input, rejecting conflicting expectations.
+
+Pin Prettier 3.10.2 and the existing checkout-specific Snapper 0.11.9 identities.
+Compare both engines for meaning, literal preservation and a stable second pass on 60 layout and 270 sentence inputs.
+Score approved sentence bytes separately.
+The 42 added layout inputs have no preferred style.
+Report ties, differences, refusals and failures per engine.
+Fail on any first-party preservation, stability or approved-output miss and on any comparator-only win.
+One success cannot offset a loss on a different case.
+Keep the published 4.0.1 comparison independent.
+The development fixtures and reference engines stay out of the production package.
+
 ## Verification and release
 
 Before the signed implementation checkpoint, run formatting, lint, source checks, the focused sentence suites, the combined replay, the generated scenarios, the formatter comparison and the independent oracle tests.

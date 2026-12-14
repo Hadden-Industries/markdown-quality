@@ -632,6 +632,98 @@ test("separate source marks confirm assignment and speech boundaries", async () 
   );
 });
 
+test("independent value pairs preserve the enclosing speech or prompt", async () => {
+  for (const assignment of ["file='.env'", "status='*ready*'"])
+    await beforeNext("She wrote '" + assignment + ". Save it.'");
+  await beforeNext("Set prompt='Use color='blue'. Then save.'");
+  await beforeNext("Print 'It'[s](./) ready. Code=' '%s' in order.");
+});
+
+test("groups and opaque atoms leave the enclosing value intact", async () => {
+  const first = "Set debug='true'[docs](./).";
+  for (const content of [
+    "Log in (click 'OK')",
+    "Click ![OK](./)",
+    "Click [](./)",
+  ]) {
+    const message = "Set msg='" + content + ". Then go.'";
+    await verify(
+      first + " " + message + " Next.\n",
+      first + "\n" + message + "\nNext.\n",
+    );
+  }
+  const padded = "Set prefix='From '[1](./).";
+  await verify(
+    first + " " + padded + " Restart.\n",
+    first + "\n" + padded + "\nRestart.\n",
+  );
+});
+
+test("title annotations and later possessives do not own assigned values", async () => {
+  const command = "Run 'export VAR=' to reset users' settings.";
+  await verify(command + " Then restart.\n", command + "\nThen restart.\n");
+  const title = "The rule 'Suffix'[s](./) applies.";
+  const suffix = "Set suffix=' ms' for latency.\n";
+  await verify(title + " " + suffix, title + "\n" + suffix);
+  const echo = "Use 'Echo'[s](./).";
+  const escaped = "Set msg=\\' Don\\'t panic. Stay calm.\\'.";
+  await verify(
+    echo + " " + escaped + " Next.\n",
+    echo + "\n" + escaped + "\nNext.\n",
+  );
+});
+
+test("an independent following assignment cannot take an earlier closing mark", async () => {
+  const follow = "Set enabled='yes'.\n";
+  for (const first of [
+    "Check the 'id=' fields' values.",
+    "Set msg='Say \\'Hi\\'. Name='+name.",
+    "Set msg='Call O'[Brien](./). Use key='[docs](./).",
+  ]) {
+    await verify(first + " Next. " + follow, first + "\nNext.\n" + follow);
+  }
+  const prefix = "Set title='bold'[docs](./).";
+  const prompt = "Set message='Assign color='blue'. Then save it.'";
+  await verify(
+    prefix + " " + prompt + " Next.\n",
+    prefix + "\n" + prompt + "\nNext.\n",
+  );
+});
+
+test("nested assignments and sibling groups have a bounded read count", () => {
+  for (const body of [
+    "Set x=" +
+      "'Use x=".repeat(400) +
+      "'inner'" +
+      ". Then save'".repeat(400) +
+      ".",
+    "Set msg='Click " + "(press 'OK') ".repeat(400) + "now. Then go.'",
+  ]) {
+    const prefix = "Set flag='true'[docs](./).";
+    const wanted = prefix + "\n" + body + "\nNext.\n";
+    assert.equal(withReadBudget(prefix + " " + body + " Next.\n"), wanted);
+    assert.equal(formatSentences(wanted, parse(wanted)), wanted);
+  }
+});
+
+test("an attached label can end a title without breaking a linked surname", async () => {
+  const title = "Use 'Echo'[docs](./).";
+  const set = "Set suffix=' 10 ms' for latency.\n";
+  await verify(title + " " + set, title + "\n" + set);
+  await beforeNext("She said 'O'[Neil](./). He waved.'");
+  const prefix = "Set flag='true'[docs](./).";
+  for (const body of [
+    "Set msg='Look （press 'OK'）. Then go.'",
+    "Set msg='![OK](./)! Then go.'",
+    "Set prefix=' kg'<sup>[1](./)</sup>.",
+    "Set msg='Use name='*yes*' or alt='red'. Then go.'",
+  ])
+    await verify(
+      prefix + " " + body + " Next.\n",
+      prefix + "\n" + body + "\nNext.\n",
+    );
+});
+
 // The two ambiguous cases are outside this repair. Permit an unchanged
 // preview or a break after the complete utterance, never within it.
 test("deferred labels do not gain edits inside quoted text", async () => {
