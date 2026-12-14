@@ -211,7 +211,7 @@ class QualificationAdmissionTests(unittest.TestCase):
     def test_empty_or_substituted_corpora_refuse(self):
         pairs = self.root / "six-corpus"
         pairs.mkdir()
-        summary = {"node": "v26.14.0", "platform": "win32", "corpora": {}}
+        summary = {"node": PAIRS["REFERENCE_NODE"], "platform": "win32", "corpora": {}}
         raw = encoded(summary)
         (pairs / "qualification.json").write_bytes(raw)
         run = {"host": {"system": "win32"}, "corpora": {}}

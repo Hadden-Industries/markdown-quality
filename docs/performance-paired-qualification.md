@@ -47,11 +47,12 @@ This procedure and its measurements concern the native 3.0.4 control and the Web
 An owner may [reuse a retained comparison](release-operations.md#reuse-performance-evidence) when the shipped implementation and entry points match.
 
 Run [the paired qualifier](../scripts/qualify-performance-pairs.py) on Windows x64 and hardware-backed Ubuntu 26.04 AMD64 after the runtime and packaging slices are signed.
-Both lanes use Node 26.14.0, the clean native control at commit 47e65d53dfd373ee5b087130ee2219e2c6797f35 and the same exact clean core-only candidate.
+For new runs both lanes use Node 26.15.0, the clean native control at commit 47e65d53dfd373ee5b087130ee2219e2c6797f35 and the same exact clean core-only candidate.
 Keep both consumers' npm locks and install from the admitted archives with lifecycle scripts disabled.
 Both installations must match all 157 frozen non-wrapper dependency records.
 The verifier compares each installed package directory with the npm archive authenticated by that record’s integrity.
 
+Use the verifier from the original measurement revision when replaying older evidence under its recorded toolchain.
 Provide the reference Node executable and npm 11.21.2 entry point through `--node` and `--npm-cli`.
 Pass both installed consumer roots, sibling release manifests and their independently obtained SHA-256 digests using `--native-consumer`, `--native-manifest`, `--native-manifest-sha256`, `--wasm-consumer`, `--wasm-manifest` and `--wasm-manifest-sha256`.
 Pass each independently hashed `package-lock.json` with `--native-lock-sha256` and `--wasm-lock-sha256`.
