@@ -586,13 +586,10 @@ function* tokens(
       }
       // Keep the escaped mark and its source span together, so both
       // delimiter passes see the same preceding atom.
-      const escaped =
-        text[offset] === "\\" && cursor < end && text[cursor] === "'";
-      if (
-        escaped ||
-        (text[offset] === "\\" && cursor < end && text[cursor] === "\\")
-      )
-        cursor++;
+      const escapePrefix =
+        text[offset] === "\\" && cursor === offset + 1 && cursor < end;
+      const escaped = escapePrefix && text[cursor] === "'";
+      if (escaped || (escapePrefix && text[cursor] === "\\")) cursor++;
       const raw = escaped ? "'" : text.slice(offset, cursor);
       const lineBreak = raw === "\n" || raw === "\r" || raw === "\r\n";
       if (lineBreak) cursor = consumeLinePrefix(text, cursor, end, quoteDepth);
@@ -604,7 +601,7 @@ function* tokens(
         textEnd: end,
         escaped,
         adjacent:
-          raw === "'" || raw === "’"
+          raw === "'" || raw === "’" || raw === '"'
             ? {
                 nodes: paragraph.children,
                 start,
@@ -1066,17 +1063,38 @@ function trailingApostrophe(text, token, previous) {
   return !casedInitial.test(cue) || sentenceLower(cue);
 }
 
+// Read at most two rendered points through the same transparent spans.
+// A comma can be quoted as its own key, or follow a wrapped closer.
+function* followingPoints(text, token) {
+  for (const { start, end, value, citationEnd } of adjacentText(token, {
+    throughHtml: true,
+  })) {
+    if (citationEnd) return;
+    if (value !== undefined) yield* value;
+    else
+      for (let cursor = start; cursor < end;) {
+        const unit = visibleUnit(text, cursor, end);
+        yield* unit.value;
+        cursor = unit.end;
+      }
+  }
+}
+
+function opensContent(text, token) {
+  const points = followingPoints(text, token);
+  const first = points.next().value;
+  if (!first || whitespace.test(first)) return false;
+  return (
+    (!wrapEndings.test(first) && !closingOnly.has(first)) ||
+    points.next().value === token.raw
+  );
+}
+
 function beginsInnerSpeech(text, token, visible, previous, inner) {
   if (!visible || visible.kind === "gap" || visible.kind === "hardBreak")
-    return (
-      !inner ||
-      (afterGap(text, token) === undefined &&
-        !wrapEndings.test(text[token.end] ?? ""))
-    );
-  // A new inline container may introduce quoted content. A closing
-  // dialogue mark can itself be wrapped, with a gap on its right.
+    return !inner || opensContent(text, token);
   if (previous?.tagRole === "open" || previous?.tagRole === "anchor-open")
-    return token.end < token.textEnd && afterGap(text, token) === undefined;
+    return opensContent(text, token);
   return (
     visible.kind === "text" &&
     visible.raw !== "'" &&
@@ -1084,8 +1102,15 @@ function beginsInnerSpeech(text, token, visible, previous, inner) {
     !closingOnly.has(visible.raw) &&
     !letterOrDigit.test(visible.raw) &&
     !terminalMarks.test(visible.raw) &&
-    afterGap(text, token) === undefined
+    opensContent(text, token)
   );
+}
+
+function recordValue(values, value, close) {
+  if (value.annotation !== undefined) values.delete(value.annotation);
+  values.set(value.start, "open");
+  for (const at of value.escapes) values.set(at, "internal");
+  values.set(close, "close");
 }
 
 function confirmLinked(speech, paired) {
@@ -1122,11 +1147,30 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
       // assignment. In particular a quoted word may itself end in '='.
       if (
         speech.value &&
-        afterSpace &&
-        token.end < token.textEnd &&
-        letterOrDigit.test(visibleUnit(text, token.end, token.textEnd).value)
+        !token.escaped &&
+        (visible?.raw === "=" ||
+          (afterSpace &&
+            token.end < token.textEnd &&
+            letterOrDigit.test(
+              visibleUnit(text, token.end, token.textEnd).value,
+            )))
       ) {
         speech = speech.parent;
+      }
+      // Keep the first ambiguous annotation as a fallback. Only a
+      // confirmed later closer in this value may displace it.
+      if (
+        speech.value &&
+        speech.value.annotation === undefined &&
+        !token.escaped &&
+        (role === "linked" || role === "internal") &&
+        token.end === token.textEnd
+      ) {
+        const next = token.adjacent.nodes[token.adjacent.index];
+        if (next?.type === "link" || next?.type === "linkReference") {
+          recordValue(values, speech.value, token.start);
+          speech.value.annotation = token.start;
+        }
       }
       const pending = speech.endings || speech.insidePending;
       const closesPair =
@@ -1171,11 +1215,7 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
         !(pending && !speech.value && trailingApostrophe(text, token, previous))
       ) {
         confirmLinked(speech, paired);
-        if (speech.value) {
-          values.set(speech.value.start, "open");
-          for (const at of speech.value.escapes) values.set(at, "internal");
-          values.set(token.start, "close");
-        }
+        if (speech.value) recordValue(values, speech.value, token.start);
         if (closesPair) {
           paired.add(speech.candidate);
           speech.candidate = undefined;
@@ -1206,13 +1246,7 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
         trailingApostrophe(text, token, previous);
       const nestedDouble =
         token.raw === '"' &&
-        (nested ||
-          (speech.endings &&
-            afterSpace &&
-            token.end < token.textEnd &&
-            !whitespace.test(
-              visibleUnit(text, token.end, token.textEnd).value,
-            )));
+        (nested || (speech.endings && afterSpace && opensContent(text, token)));
       const role =
         curly === "internal" || possessive
           ? null

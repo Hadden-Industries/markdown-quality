@@ -368,6 +368,32 @@ test("escaping and padding leave the visible quotation context intact", async ()
   );
 });
 
+test("an assignment keeps escaped marks, independent names and annotations distinct", async () => {
+  await beforeNext("Set text='Say \\'Hi\\'.'");
+  await verify("Type '='. Then use x='y'.\n", "Type '='.\nThen use x='y'.\n");
+  const first = "Set debug='true'[see docs](./).";
+  await verify(first + " Restart. Retry.\n", first + "\nRestart.\nRetry.\n");
+  for (const path of ["./", "\\./"])
+    await beforeNext(
+      "She said 'I'[m](./) ready. Set path='" + path + "'. Then save.'",
+    );
+});
+
+test("quoted content is visible across markup but a following comma stays outside", async () => {
+  for (const name of ["*hi*", "[hi](./)", "<em>hi</em>"])
+    await beforeNext(`"He said 'I'[m](./) ready to say "${name}".'"`);
+  const title = "The film 'Up'[s](./) won.";
+  for (const key of ["X", ","]) {
+    const command = "Press Ctrl+<kbd>'<em>" + key + "</em>'</kbd> now.";
+    await verify(title + " " + command + "\n", title + "\n" + command + "\n");
+  }
+  const speech = "She said 'Enter ',' for a comma.'";
+  await verify(
+    title + " " + speech + " Next.\n",
+    title + "\n" + speech + "\nNext.\n",
+  );
+});
+
 // The two ambiguous cases are outside this repair. Permit an unchanged
 // preview or a break after the complete utterance, never within it.
 test("deferred labels do not gain edits inside quoted text", async () => {
