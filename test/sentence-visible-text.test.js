@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { fromMarkdown } from "mdast-util-from-markdown";
+import { sentenceExamples } from "../scripts/formatter-oracle-sentences.mjs";
 import { parse } from "../src/analysis.js";
 import { protectOpaqueLiterals } from "../src/literal-protection.js";
 import { processLogicalDocument } from "../src/quality.js";
@@ -723,6 +724,15 @@ test("an attached label can end a title without breaking a linked surname", asyn
       prefix + "\n" + body + "\nNext.\n",
     );
 });
+
+// Each fused fixture also has a separately frozen authored control.
+// Exercise both through the protected view and public document API.
+for (const { id, input, expected } of sentenceExamples) {
+  if (id.startsWith("follow-up/") && !id.endsWith("-authored"))
+    test("independent sentence boundary " + id, async () => {
+      await verify(input, expected.output);
+    });
+}
 
 // The two ambiguous cases are outside this repair. Permit an unchanged
 // preview or a break after the complete utterance, never within it.

@@ -1369,6 +1369,7 @@ function quoteEvent(text, token, previous, gap, operator, track, run) {
     operator,
     run,
     inlineContent,
+    terminalLabel,
     word: !gap && Boolean(wordBefore(text, token, previous)),
     enclosing: track.open,
     canClose: !opener && (!internal || attached),
@@ -1383,7 +1384,6 @@ function quoteEvent(text, token, previous, gap, operator, track, run) {
       next &&
       !whitespace.test(next) &&
       !wrapEndings.test(next) &&
-      !terminalMarks.test(next) &&
       !closingOnly.has(next),
   };
   // Only provisional attachments can also end a quotation. Never
@@ -1399,8 +1399,16 @@ function quoteEvent(text, token, previous, gap, operator, track, run) {
   return event;
 }
 
+// A quoted punctuation run owns two free marks. If the second
+// already introduces a resolved operand, the intervening symbols
+// can instead concatenate the values on either side.
 function pairedLiteral(event) {
-  return event?.prefix && event.next?.canClose && event.run === event.next.run;
+  return (
+    event?.prefix &&
+    event.next?.canClose &&
+    event.run === event.next.run &&
+    !event.next.close
+  );
 }
 
 // An unrelated assignment or possessive cannot close an outer value.
@@ -1408,6 +1416,7 @@ function independentEnd(event) {
   return (
     event?.canClose &&
     event.operator !== "=" &&
+    !event.close &&
     !event.trailing &&
     !pairedLiteral(event)
   );
@@ -1419,12 +1428,16 @@ function independentEnd(event) {
 function bindValues(ordered) {
   for (let i = ordered.length - 1; i >= 0; i--) {
     const event = ordered[i];
+    // Resolve ownership before interpreting a preceding operator.
+    // A literal equals sign alone does not start another assignment.
+    // A later possessive can follow a terminal annotation, whereas
+    // an ordinary emphasized first word remains part of the value.
     const closer = event.next?.outer ?? event.next;
     if (
       !closer?.canClose ||
       pairedLiteral(closer) ||
-      (closer.operator === "=" && closer.next?.canClose) ||
-      (closer.trailing && event.inlineContent && closer.run !== event.run)
+      closer.close ||
+      (closer.trailing && event.terminalLabel && closer.run !== event.run)
     )
       continue;
     event.close = closer;
@@ -1434,9 +1447,41 @@ function bindValues(ordered) {
   }
 }
 
+// Wide punctuation also occurs as quoted data. Resolve only matched
+// delimiters in this paragraph, excluding literal opening characters.
+// Tokens keep code, link destinations and HTML out of the scan.
+function wideGroups(text, paragraph, quotes, diagnostic, hints) {
+  const starts = new Set(),
+    stack = [];
+  let previous;
+  for (const token of tokens(text, paragraph, quotes, diagnostic, hints)) {
+    if (token.kind === "hardBreak") stack.length = 0;
+    else if (token.kind === "text") {
+      if (wideOpening.test(token.raw)) {
+        const quoted =
+          previous?.raw === "'" &&
+          token.end < token.textEnd &&
+          text[token.end] === "'";
+        if (!quoted)
+          stack.push({ start: token.start, close: openings.get(token.raw) });
+      } else if (stack.at(-1)?.close === token.raw)
+        starts.add(stack.pop().start);
+    }
+    previous = token;
+  }
+  return starts;
+}
+
 // Each spelling has its own neighbors in the current group. A hard
 // break ends every group. An opaque object interrupts the word alone.
-function delimiterEvidence(text, paragraph, quotes, diagnostic, hints) {
+function delimiterEvidence(
+  text,
+  paragraph,
+  quotes,
+  diagnostic,
+  hints,
+  opensGroup,
+) {
   const events = new Map(),
     frames = [],
     parents = [],
@@ -1474,7 +1519,7 @@ function delimiterEvidence(text, paragraph, quotes, diagnostic, hints) {
       if (operator) ordered.push(event);
     } else if (token.kind === "text") {
       const role = delimiterRole(text, token, frames, gap);
-      if (role === "open") {
+      if (role === "open" && opensGroup(token)) {
         frames.push(openings.get(token.raw));
         parents.push(scope);
         scope = {};
@@ -1536,7 +1581,23 @@ function opensOperand(text, token, event, speech) {
 // raw quotation delimiters. A word-internal apostrophe does not break
 // the association between an opening quote and a pair of source closers.
 function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
-  const events = delimiterEvidence(text, paragraph, quotes, diagnostic, hints);
+  let wide;
+  function opensGroup(token) {
+    return (
+      !wideOpening.test(token.raw) ||
+      (wide ??= wideGroups(text, paragraph, quotes, diagnostic, hints)).has(
+        token.start,
+      )
+    );
+  }
+  const events = delimiterEvidence(
+    text,
+    paragraph,
+    quotes,
+    diagnostic,
+    hints,
+    opensGroup,
+  );
   const paired = new Set();
   const values = new Map();
   const frames = [];
@@ -1695,7 +1756,7 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
         curly === "internal" || possessive
           ? null
           : delimiterRole(text, token, nestedDouble ? [] : frames, afterSpace);
-      if (role === "open") {
+      if (role === "open" && opensGroup(token)) {
         frames.push(openings.get(token.raw));
         groups.push(speech);
         speech = {};
@@ -1707,7 +1768,7 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
     previous = token;
     if (!token.tagRole) visible = token;
   }
-  return { paired, values };
+  return { paired, values, opensGroup };
 }
 
 function closingDelimiter(
@@ -2204,7 +2265,10 @@ function scanParagraph(
     }
     // Wide groups normally leave prose exposed. Inside a quoted
     // value, isolate their marks until the matching group closes.
-    if (delimiter === "open" && (!wide || frames.at(-1) === "'")) {
+    if (
+      delimiter === "open" &&
+      (!wide || (frames.at(-1) === "'" && quoteIndex().opensGroup(token)))
+    ) {
       frames.push(openings.get(token.raw));
       if (token.raw === "[") brackets++;
     }

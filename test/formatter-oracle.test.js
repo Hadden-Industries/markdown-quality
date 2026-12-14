@@ -31,14 +31,14 @@ test("the pinned formatting stages match the reviewed fixture inventory", async 
     );
   }
   const { comparison } = report;
-  assert.deepEqual(comparison.inventory, { layout: 60, sentence: 270 });
-  assert.equal(comparison.cases.length, 330);
+  assert.deepEqual(comparison.inventory, { layout: 60, sentence: 294 });
+  assert.equal(comparison.cases.length, 354);
   assert.deepEqual(comparison.referenceOnly, []);
   assert.deepEqual(comparison.failures, []);
   for (const [name, both, candidateOnly] of [
-    ["preservation", 288, 42],
-    ["stability", 330, 0],
-    ["sentenceOutput", 123, 147],
+    ["preservation", 312, 42],
+    ["stability", 354, 0],
+    ["sentenceOutput", 144, 150],
   ]) {
     assert.deepEqual(comparison[name], {
       both,
@@ -54,6 +54,24 @@ test("the pinned formatting stages match the reviewed fixture inventory", async 
     ).length,
     4,
   );
+  for (const id of ["02a", "02b", "08", "10", "11", "12"]) {
+    for (const suffix of ["", "-isolated"]) {
+      const key = "follow-up/" + id + suffix;
+      const fused = comparison.cases.find((item) => item.id === key);
+      const authored = comparison.cases.find(
+        (item) => item.id === key + "-authored",
+      );
+      assert.equal(authored.input, fused.expected, key);
+      assert.equal(authored.expected, fused.expected, key);
+      assert.deepEqual(fused.candidate.first.diagnostics, [["fused", 1]], key);
+      assert.deepEqual(authored.candidate.first.diagnostics, [], key);
+      for (const row of [fused, authored]) {
+        assert.equal(row.candidate.first.output, fused.expected, key);
+        assert.equal(row.candidate.repeat.output, fused.expected, key);
+        assert.deepEqual(row.candidate.repeat.diagnostics, [], key);
+      }
+    }
+  }
   for (const id of ["possessive", "title"]) {
     const required =
       id === "possessive"
@@ -154,20 +172,26 @@ test("the development supplement freezes exact bytes without requiring a private
     return createHash("sha256").update(bytes).digest("hex");
   }
   assert.equal(literalInputs.length, 42);
-  assert.equal(sentenceExamples.length, 254);
+  assert.equal(sentenceExamples.length, 278);
   assert.equal(
     digest(literalInputs),
     "974c86a3ed97243b23e57418a4f6241b5ba8f95c05e0930e6dfba7cbd1e1c2be",
   );
   assert.equal(
     digest(
-      sentenceExamples.map(({ id, input, expected }) => [
-        id,
-        input,
-        expected.output,
-      ]),
+      sentenceExamples
+        .slice(0, 254)
+        .map(({ id, input, expected }) => [id, input, expected.output]),
     ),
     "2979ab3d2b4840f480153bfb1bb1a8cd33401212172364fd34b83acd9c5b2dd7",
+  );
+  assert.equal(
+    digest(
+      sentenceExamples
+        .slice(254)
+        .map(({ id, input, expected }) => [id, input, expected.output]),
+    ),
+    "251e90af621f75fb498f8c311bcc10327fc37a8ec84e651b864cff1f17c4b3a1",
   );
 });
 

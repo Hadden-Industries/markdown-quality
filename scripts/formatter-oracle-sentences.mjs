@@ -775,4 +775,67 @@ export const sentenceExamples = [
     "Print 'It'[s](./) ready. Code=' '%s' in order. Next.\n",
     "Print 'It'[s](./) ready. Code=' '%s' in order.\nNext.\n",
   ),
+
+  // Selected b0be5f3 review cases. Isolate the disputed gap so an
+  // unrelated edit before Next cannot hide a false clean result.
+  ...pair(
+    "follow-up/02a",
+    "Set msg='Name='+name. Press '?'. Next.\n",
+    "Set msg='Name='+name.\nPress '?'.\nNext.\n",
+  ),
+  ...pair(
+    "follow-up/02a-isolated",
+    "Set msg='Name='+name. Press '?'.\n",
+    "Set msg='Name='+name.\nPress '?'.\n",
+  ),
+  ...pair(
+    "follow-up/02b",
+    "Set msg='Name='+name. Use file+'.md'. Next.\n",
+    "Set msg='Name='+name.\nUse file+'.md'.\nNext.\n",
+  ),
+  ...pair(
+    "follow-up/02b-isolated",
+    "Set msg='Name='+name. Use file+'.md'.\n",
+    "Set msg='Name='+name.\nUse file+'.md'.\n",
+  ),
+  ...pair(
+    "follow-up/08",
+    "Set debug='true'[docs](./). Set prefix='user='. Then use x='y'. Next.\n",
+    "Set debug='true'[docs](./).\nSet prefix='user='.\nThen use x='y'.\nNext.\n",
+  ),
+  ...pair(
+    "follow-up/08-isolated",
+    "Set debug='true'[docs](./). Set prefix='user='. Then use x='y'.\n",
+    "Set debug='true'[docs](./).\nSet prefix='user='.\nThen use x='y'.\n",
+  ),
+  ...pair(
+    "follow-up/10",
+    "Use '（' to open a group. Then go. Next.\n",
+    "Use '（' to open a group.\nThen go.\nNext.\n",
+  ),
+  ...pair(
+    "follow-up/10-isolated",
+    "Use '（' to open a group. Then go.\n",
+    "Use '（' to open a group.\nThen go.\n",
+  ),
+  ...pair(
+    "follow-up/11",
+    "Set debug='true'[docs](./). Set label='*Save* files' for clarity. Next.\n",
+    "Set debug='true'[docs](./).\nSet label='*Save* files' for clarity.\nNext.\n",
+  ),
+  ...pair(
+    "follow-up/11-isolated",
+    "Set debug='true'[docs](./). Set label='*Save* files' for clarity.\n",
+    "Set debug='true'[docs](./).\nSet label='*Save* files' for clarity.\n",
+  ),
+  ...pair(
+    "follow-up/12",
+    "Set debug='true'[docs](./). Set msg='Hi '+name+'!'. Next.\n",
+    "Set debug='true'[docs](./).\nSet msg='Hi '+name+'!'.\nNext.\n",
+  ),
+  ...pair(
+    "follow-up/12-isolated",
+    "Set debug='true'[docs](./). Set msg='Hi '+name+'!'.\n",
+    "Set debug='true'[docs](./).\nSet msg='Hi '+name+'!'.\n",
+  ),
 ];
