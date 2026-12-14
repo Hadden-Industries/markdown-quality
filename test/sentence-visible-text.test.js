@@ -497,6 +497,44 @@ test("a gap after dialogue cannot borrow a new speaker, citation or literal", as
   await verify(literal, literal);
 });
 
+test("an entire annotation is distinct from a linked ending or an independently quoted link", async () => {
+  for (const label of ["see docs", "s<wbr>ource", "D. Smith", "re*ad*"]) {
+    const value = "Set debug='true'[" + label + "](./).";
+    for (const action of ["Restart.", "Click '[Save](./)'."]) {
+      await verify(value + " " + action + "\n", value + "\n" + action + "\n");
+    }
+  }
+  await beforeNext("Set msg='We'[r<wbr>e](./) ready. Call us.'");
+});
+
+test("operators at the end of speech cannot borrow a later apostrophe", async () => {
+  for (const lead of ["She said 'I'[m](./)", "Set msg='I'[m](./)"]) {
+    for (const key of ["key", "**key**", "[key](./)", "`key`"])
+      await beforeNext(lead + " ready. Type " + key + "='.");
+  }
+  await beforeNext(
+    "He said 'I'[m](./) fluent. I write C++' but I don't believe him.",
+  );
+  await beforeNext("Use '**+**=' to update users' scores.");
+  await beforeNext("Use '+=' to update users' scores.");
+  for (const citation of ["[1](./)", "<sup>[1](./)</sup>"])
+    await beforeNext(
+      "She said 'I'[m](./) ready. Battery is at 50%'" + citation + ".",
+    );
+});
+
+test("local quote pairs can enclose padding, code, abbreviations and escaped speech", async () => {
+  const film = "The film 'Up'[s](./) won.";
+  const rule = "The rule 'Suffix'[s](./) applies.";
+  for (const [first, second] of [
+    [rule, "Use name+', Jr.' instead."],
+    [film, "Use last+', `and` '+first."],
+    [film, "She said 'I'[m](./) ready. Say \\'hi\\'.'\nNext."],
+  ])
+    await verify(first + " " + second + "\n", first + "\n" + second + "\n");
+  await beforeNext(`"He said 'I'[m](./) ready. Enter " " here.'"`);
+});
+
 // The two ambiguous cases are outside this repair. Permit an unchanged
 // preview or a break after the complete utterance, never within it.
 test("deferred labels do not gain edits inside quoted text", async () => {
