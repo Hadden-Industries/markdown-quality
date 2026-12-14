@@ -3,9 +3,16 @@
 // For machine-readable observations use node scripts/compare-formatters.mjs.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createHash } from "node:crypto";
 import { inspect } from "node:util";
+import { OperationError } from "../src/contracts.js";
+import { literalInputs } from "../scripts/formatter-oracle-literals.mjs";
+import { sentenceExamples } from "../scripts/formatter-oracle-sentences.mjs";
 import {
   assessFixture,
+  compareCase,
+  distinctInputs,
+  summarizeComparison,
   compareFormatters,
 } from "../scripts/compare-formatters.mjs";
 
@@ -22,6 +29,56 @@ test("the pinned formatting stages match the reviewed fixture inventory", async 
         );
       },
     );
+  }
+  const { comparison } = report;
+  assert.deepEqual(comparison.inventory, { layout: 60, sentence: 270 });
+  assert.equal(comparison.cases.length, 330);
+  assert.deepEqual(comparison.referenceOnly, []);
+  assert.deepEqual(comparison.failures, []);
+  for (const [name, both, candidateOnly] of [
+    ["preservation", 288, 42],
+    ["stability", 330, 0],
+    ["sentenceOutput", 123, 147],
+  ]) {
+    assert.deepEqual(comparison[name], {
+      both,
+      candidateOnly,
+      referenceOnly: 0,
+      neither: 0,
+      unavailable: 0,
+    });
+  }
+  assert.equal(
+    comparison.cases.filter(
+      (c) => c.id.startsWith("literal-") && c.options?.endOfLine === "crlf",
+    ).length,
+    4,
+  );
+  for (const id of ["possessive", "title"]) {
+    const required =
+      id === "possessive"
+        ? "Run 'export VAR=' to reset users' settings.\nThen restart.\n"
+        : "The rule 'Suffix'[s](./) applies.\nSet suffix=' ms' for latency.\n";
+    for (const key of [id, id + "-authored"]) {
+      const row = comparison.cases.find((item) => item.id === key);
+      assert.equal(row.stage, "sentence");
+      assert.equal(
+        row.input,
+        key === id ? required.replace("\n", " ") : required,
+      );
+      assert.equal(row.expected, required);
+      for (const engine of [row.reference, row.candidate]) {
+        assert.equal(engine.first.output, required);
+        assert.equal(engine.repeat.output, required);
+        assert.deepEqual(engine.repeat.diagnostics, []);
+        assert.deepEqual(
+          engine.first.diagnostics,
+          key === id ? [["fused", 1]] : [],
+        );
+        assert.equal(engine.preserved, true);
+        assert.equal(engine.stable, true);
+      }
+    }
   }
   assert.equal(report.cases.filter((c) => c.stage === "layout").length, 18);
   assert.equal(report.cases.filter((c) => c.stage === "sentence").length, 16);
@@ -87,6 +144,138 @@ test("even an approved byte expectation cannot authorize lost content", () => {
       changed,
       "Changed Markdown meaning",
     );
+  }
+});
+
+test("the development supplement freezes exact bytes without requiring a private corpus", () => {
+  function digest(rows) {
+    // json-identity-contract: digest; owner: formatter oracle; reason: SHA-256 binds the ordered fixture strings including escapes, line endings and authored controls.
+    const bytes = JSON.stringify(rows);
+    return createHash("sha256").update(bytes).digest("hex");
+  }
+  assert.equal(literalInputs.length, 42);
+  assert.equal(sentenceExamples.length, 254);
+  assert.equal(
+    digest(literalInputs),
+    "974c86a3ed97243b23e57418a4f6241b5ba8f95c05e0930e6dfba7cbd1e1c2be",
+  );
+  assert.equal(
+    digest(
+      sentenceExamples.map(({ id, input, expected }) => [
+        id,
+        input,
+        expected.output,
+      ]),
+    ),
+    "2979ab3d2b4840f480153bfb1bb1a8cd33401212172364fd34b83acd9c5b2dd7",
+  );
+});
+
+test("deduplication respects stage, exact line endings and conflicting expectations", () => {
+  const duplicate = { ...fixture, id: "alias" };
+  const crlf = {
+    ...fixture,
+    id: "windows",
+    input: "First. Second.\r\n",
+    expected: { output: "First.\r\nSecond.\r\n" },
+  };
+  const layout = { id: "prose", stage: "layout", input: fixture.input };
+  assert.deepEqual(distinctInputs([fixture, duplicate, layout, crlf]), [
+    fixture,
+    layout,
+    crlf,
+  ]);
+  assert.throws(
+    () =>
+      distinctInputs([
+        fixture,
+        { ...duplicate, expected: { output: fixture.input } },
+      ]),
+    /Conflicting fixtures/u,
+  );
+  assert.throws(
+    () => distinctInputs([fixture, { ...layout, id: fixture.id }]),
+    /Duplicate fixture ID/u,
+  );
+});
+
+test("layout style never earns credit and both engines must preserve literals", async () => {
+  const same = (output) => async () => ({ output });
+  const style = { id: "style", stage: "layout", input: "*word*\n" };
+  const item = await compareCase(style, same("_word_\n"), same(style.input));
+  assert.equal(item.sameOutput, false);
+  assert.equal(item.candidate.exact, undefined);
+  assert.deepEqual(summarizeComparison([item]).failures, []);
+  const literal = {
+    id: "literal",
+    stage: "layout",
+    input: "~~~text\nx  \n~~~\n",
+  };
+  const changed = literal.input.replace("x  ", "x");
+  for (const side of ["reference", "candidate"]) {
+    const row = await compareCase(
+      literal,
+      same(side === "reference" ? changed : literal.input),
+      same(side === "candidate" ? changed : literal.input),
+    );
+    assert.equal(row[side].preserved, false);
+    assert.deepEqual(
+      summarizeComparison([row]).failures,
+      side === "candidate" ? ["literal"] : [],
+    );
+  }
+});
+
+test("one historical win blocks the comparison even with more first-party wins", async () => {
+  const pass = () => stable;
+  const miss = () => ({ output: fixture.input });
+  const report = summarizeComparison([
+    await compareCase(fixture, pass, miss),
+    await compareCase({ ...fixture, id: "other" }, miss, pass),
+    await compareCase({ ...fixture, id: "another" }, miss, pass),
+    await compareCase({ ...fixture, id: "neither" }, miss, miss),
+  ]);
+  assert.equal(report.sentenceOutput.candidateOnly, 2);
+  assert.equal(report.sentenceOutput.neither, 1);
+  assert.deepEqual(report.referenceOnly, [fixture.id]);
+  assert.deepEqual(report.failures, [fixture.id, "neither"]);
+});
+
+test("both second passes, refusals and engine failures remain visible", async () => {
+  const unstable = (text) => ({
+    output: text === fixture.input ? stable.output : fixture.input,
+  });
+  const refusal = () => {
+    throw new OperationError("PRESERVATION", "cannot preserve");
+  };
+  const failure = () => {
+    throw new OperationError("NATIVE_FAILURE", "unavailable");
+  };
+  for (const side of ["reference", "candidate"]) {
+    for (const [observe, status] of [
+      [unstable, "completed"],
+      [refusal, "refused"],
+      [failure, "failed"],
+    ]) {
+      const pass = () => stable;
+      const row = await compareCase(
+        fixture,
+        side === "reference" ? observe : pass,
+        side === "candidate" ? observe : pass,
+      );
+      assert.equal(row[side].status, status);
+      assert.equal(row[side].stable, observe === unstable ? false : null);
+      assert.equal(
+        row[side === "candidate" ? "reference" : "candidate"].stable,
+        true,
+      );
+      const summary = summarizeComparison([row]);
+      assert.equal(summary.stability.unavailable, observe === unstable ? 0 : 1);
+      assert.deepEqual(
+        summary.failures,
+        side === "reference" && observe === unstable ? [] : [fixture.id],
+      );
+    }
   }
 });
 
