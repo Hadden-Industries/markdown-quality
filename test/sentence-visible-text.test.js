@@ -854,6 +854,69 @@ test("ownership remains local across formatting, scope boundaries and quoted pun
   await beforeNext("She wrote ‘Don’t change O’Brien. Keep it.’");
 });
 
+test("curly names and numeric separators stay within the utterance", async () => {
+  {
+    const authored = "She said ‘O’[Neil](./) arrived. He waved.’\nNext.\n";
+    await verify(authored, authored);
+  }
+  {
+    const authored = "She said ‘Use 1’000 units. Then retry.’\nNext.\n";
+    await verify(authored, authored);
+  }
+});
+
+test("a complete operand or group cannot lend its marks to a later clause", async () => {
+  {
+    const authored =
+      "Set prefix='id='.\nSet msg='Try \\'Hi\\'. Call Chris' now.\n";
+    await verify(authored, authored);
+  }
+  {
+    const authored =
+      "Set prompt='path(name='log')+'.txt'. Then save.'\nNext.\n";
+    await verify(authored, authored);
+  }
+  await verify(
+    "Run 'export VAR='[docs](./). Set x='ok'. Check users' IDs.\n",
+    "Run 'export VAR='[docs](./).\nSet x='ok'.\nCheck users' IDs.\n",
+  );
+  await verify(
+    "Use 'id='+id. Type ',' to separate entries.\n",
+    "Use 'id='+id.\nType ',' to separate entries.\n",
+  );
+  await verify(
+    "Set prefix='id=' for users' records. Check users' IDs.\n",
+    "Set prefix='id=' for users' records.\nCheck users' IDs.\n",
+  );
+  await verify(
+    "The film 'Up'[s](./) won. Read 'Echo'[docs](./).\nSet msg='Hi '+name+'!'.\n",
+    "The film 'Up'[s](./) won.\nRead 'Echo'[docs](./).\nSet msg='Hi '+name+'!'.\n",
+  );
+});
+
+test("nested labels and sibling quotations leave the speech end available", async () => {
+  {
+    const authored =
+      "She said 'Set file='.*env*' and press 'OK'. Then go.'\nNext.\n";
+    await verify(authored, authored);
+  }
+  {
+    const authored =
+      "Set prompt='mode='auto'[S](./) by default. Then save.'\nNext.\n";
+    await verify(authored, authored);
+  }
+  {
+    const authored =
+      "Set msg='Click （press 'type 【 here'）. Then go.'\nNext.\n";
+    await verify(authored, authored);
+  }
+  {
+    const authored =
+      "Set msg='Click （press 'OK' when \"Continue (type \"yes\")\" appears）. Then go.'\nNext.\n";
+    await verify(authored, authored);
+  }
+});
+
 // The two ambiguous cases are outside this repair. Permit an unchanged
 // preview or a break after the complete utterance, never within it.
 test("deferred labels do not gain edits inside quoted text", async () => {
