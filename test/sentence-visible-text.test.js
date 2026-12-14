@@ -332,6 +332,42 @@ test("inline boundaries distinguish a label gap from subsequent prose", async ()
   }
 });
 
+test("an assignment has the same delimiters before and after a soft join", async () => {
+  const input = "She said 'Set name='New\nYork'.' Next.\n";
+  const expected = "She said 'Set name='New York'.'\nNext.\n";
+  assert.equal(formatSentences(input, parse(input)), expected);
+  assert.deepEqual(meaning(input), meaning(expected));
+  assert.equal((await observe(input, "check")).exit, 1);
+  assert.deepEqual(await observe(input, "format"), {
+    exit: 0,
+    output: expected,
+    rules: [],
+  });
+  await verify(expected, expected);
+  for (const phrase of [
+    "Set message='I'[m](./) ready. Call me.'",
+    "She said 'Use name='A<wbr>lice'. Then save.'",
+    "She said 'Set title='\\'Hello\\''. Then save.'",
+    "She said 'I'[m](./) ready. Enter ' ' for a blank.'",
+    "She said 'I'[m](./) ready. Set name = ' ' for a blank.'",
+  ])
+    await beforeNext(phrase);
+});
+
+test("escaping and padding leave the visible quotation context intact", async () => {
+  for (const phrase of [
+    "Read[](./)\\'T-shirt or jacket?'",
+    "Read![text](./)\\'T-shirt or jacket?'",
+    "When she said 'I'[m](./) ready. Call me<span>'</span>, I nodded.",
+    `She said 'I'[m](./) sure "The film 'Up'[s](./) won " is correct.'`,
+  ])
+    await beforeNext(phrase);
+  await verify(
+    "Select 'C=' as the language. Click 'Save'.\n",
+    "Select 'C=' as the language.\nClick 'Save'.\n",
+  );
+});
+
 // The two ambiguous cases are outside this repair. Permit an unchanged
 // preview or a break after the complete utterance, never within it.
 test("deferred labels do not gain edits inside quoted text", async () => {
