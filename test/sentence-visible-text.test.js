@@ -453,6 +453,50 @@ test("a quoted separator or numeric link owns its closing mark", async () => {
   }
 });
 
+test("an assignment can start at a visible operand and end at a padded annotation", async () => {
+  for (const key of ["name", "**name**", "[name](./)", "\x60name\x60"]) {
+    await beforeNext("She said 'Set " + key + "='Alice'. Then save.'");
+  }
+  await beforeNext("Set msg='I'[m](./) ready. Call me '[see docs](./).");
+  const first = "Set debug='true'[see docs](./).";
+  await verify(
+    first + " Set sep=','. Next.\n",
+    first + "\nSet sep=','.\nNext.\n",
+  );
+  const annotated = "Set debug='true'[s](./).";
+  await verify(
+    annotated + " It won'[t](./) help.\n",
+    annotated + "\nIt won'[t](./) help.\n",
+  );
+});
+
+test("quoted operators retain their operand across styling", async () => {
+  const title = "The film 'Up'[s](./) won.";
+  for (const sentence of [
+    "Use file+'.md'.",
+    "Use last+<span>'</span>,<span>'</span>+first.",
+    "Use last+', '+first.",
+  ])
+    await verify(title + " " + sentence + "\n", title + "\n" + sentence + "\n");
+  const dialogue = "She said \\'I\\'[m](./) ready. Call me.\\'";
+  await verify(
+    title + " " + dialogue + " Next.\n",
+    title + "\n" + dialogue + "\nNext.\n",
+  );
+});
+
+test("a gap after dialogue cannot borrow a new speaker, citation or literal", async () => {
+  for (const dialogue of [
+    "When she said 'I'[m](./) ready. The rate is 5%', I nodded.",
+    "'I'[m](./) ready. Come too,' [1](./) she said.",
+    "'I'[m](./) ready. Wait—' 'No.'",
+    "She said 'I'[m](./) ready. We still write C++' I nodded.",
+  ])
+    await beforeNext(dialogue);
+  const literal = "'I'[m](./) ready. Wait—' \x60... \ntext\x60 'No.'\nNext.\n";
+  await verify(literal, literal);
+});
+
 // The two ambiguous cases are outside this repair. Permit an unchanged
 // preview or a break after the complete utterance, never within it.
 test("deferred labels do not gain edits inside quoted text", async () => {

@@ -598,7 +598,6 @@ function* tokens(
         end: cursor,
         raw,
         lineBreak,
-        textStart: start,
         textEnd: end,
         escaped,
         adjacent:
@@ -1081,57 +1080,71 @@ function trailingApostrophe(text, token, previous) {
   return !casedInitial.test(cue) || sentenceLower(cue);
 }
 
-// A leading separator can introduce a word or stand on its own. In
-// the latter case require its matching source quote. Stop at the next
-// word, delimiter or opaque edge, never at punctuation in metadata.
-function opensContent(text, token, withinWrapper = false) {
-  let first = true;
-  let prefix = false;
-  for (const { start, end, value, citation } of adjacentText(token, {
+// An operator can introduce a separator or a dot-prefixed name. In
+// ordinary prose a gap after a closer belongs to the next clause.
+// An inline atom supplies only its leading cue, never its metadata.
+function opensContent(
+  text,
+  token,
+  { expression = false, withinWrapper = false, padded = false } = {},
+) {
+  let started = false,
+    sawGap = false,
+    afterSpace = false,
+    sawWord = false;
+  for (const { start, end, value, citation, code } of adjacentText(token, {
     throughHtml: true,
     quoted: true,
     withinWrapper,
   })) {
-    if (citation) {
-      // Only a subsequent source delimiter or visible prose may
-      // complete the quotation. Citation digits cannot supply either.
-      first = false;
-      prefix = true;
-      continue;
-    }
+    if (citation) return !started;
     if (value !== undefined) {
       if (!value) continue;
-      if ((first || prefix) && !whitespace.test(value)) return true;
-      if (/[\p{L}\p{N}]/u.test(value)) return false;
-      first = false;
+      if (!sawGap) return !whitespace.test(value);
+      if (!expression || code) return false;
+      afterSpace = false;
       continue;
     }
     for (let cursor = start; cursor < end;) {
+      if (text[cursor] === token.raw) {
+        // A quote before a word after padding can start another
+        // utterance instead of closing an operator's separator.
+        return (
+          !afterSpace ||
+          !expression ||
+          !letterOrDigit.test(visibleUnit(text, cursor + 1, end)?.value ?? "")
+        );
+      }
       const unit = visibleUnit(text, cursor, end);
-      if (text[cursor] === token.raw) return true;
-      if (
-        first &&
-        !whitespace.test(unit.value) &&
+      afterSpace = whitespace.test(unit.value);
+      if (afterSpace) {
+        if (!started && !expression && !padded) return false;
+        sawGap = true;
+      } else if (letterOrDigit.test(unit.value)) {
+        if (!sawGap) return true;
+        if (!expression) return false;
+        sawWord = true;
+      } else if (sawWord && terminalMarks.test(unit.value)) return false;
+      else if (
+        !started &&
         !wrapEndings.test(unit.value) &&
         !terminalMarks.test(unit.value) &&
         !closingOnly.has(unit.value)
       )
         return true;
-      if (letterOrDigit.test(unit.value)) return prefix;
-      if (first)
-        prefix = wrapEndings.test(unit.value) && !closingOnly.has(unit.value);
-      first = false;
+      started = true;
       cursor = unit.end;
     }
   }
   return false;
 }
 
-function beginsInnerSpeech(text, token, visible, previous, inner) {
+function beginsInnerSpeech(text, token, visible, previous, inner, expression) {
   if (!visible || visible.kind === "gap" || visible.kind === "hardBreak")
     return !inner || opensContent(text, token);
+  if (expression) return opensContent(text, token, { expression: true });
   if (previous?.tagRole === "open" || previous?.tagRole === "anchor-open")
-    return opensContent(text, token, true);
+    return opensContent(text, token, { withinWrapper: true });
   return (
     visible.kind === "text" &&
     visible.raw !== "'" &&
@@ -1143,15 +1156,37 @@ function beginsInnerSpeech(text, token, visible, previous, inner) {
   );
 }
 
-function isAssignment(text, operator) {
-  if (operator?.raw !== "=") return false;
-  // Include a compound operator in the same source run. Do not treat
-  // a standalone quoted operator as an identifier.
-  let end = operator.start;
-  while (end > operator.textStart && /\p{Sm}/u.test(text[end - 1])) end--;
-  return /[\p{L}\p{N}\p{Pc})\]]$/u.test(
-    text.slice(Math.max(operator.textStart, end - 2), end),
-  );
+function adjacentLink(token) {
+  if (token.end !== token.textEnd) return;
+  const next = token.adjacent.nodes[token.adjacent.index];
+  if (next?.type === "link" || next?.type === "linkReference") return next;
+}
+
+function startsSeparateValue(text, token, assignment, afterSpace, value, link) {
+  if (token.escaped) return false;
+  // A new named value after an annotation is independent even if
+  // its first character is punctuation. A label next to a padded
+  // closing mark does not, by itself, introduce new quoted content.
+  if (assignment && value.annotation !== undefined) return true;
+  if ((!assignment && !afterSpace) || link) return false;
+  if (
+    token.end < token.textEnd &&
+    (terminalMarks.test(text[token.end]) || wrapEndings.test(text[token.end]))
+  )
+    return false;
+  return opensContent(text, token, { padded: true });
+}
+
+function annotationCandidate(text, token, role, link) {
+  if (!link || token.escaped || (role !== "linked" && role !== "internal"))
+    return false;
+  // A definite contraction or a continuing name is never an annotation.
+  if (
+    role === "internal" &&
+    (citationLabel(link) || opaqueSuffix(adjacentWord(text, token), true))
+  )
+    return false;
+  return !letter.test(adjacentWord(text, token, true).tail);
 }
 
 function recordValue(values, value, close) {
@@ -1181,7 +1216,8 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
   const groups = [];
   let speech = {},
     previous,
-    visible;
+    visible,
+    operand = false;
   for (const token of tokens(text, paragraph, quotes, diagnostic, hints)) {
     const afterSpace =
       !previous || previous.kind === "gap" || previous.kind === "hardBreak";
@@ -1192,42 +1228,29 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
       const role = afterSpace
         ? undefined
         : apostropheRole(text, token, previous, true);
-      const assignment = isAssignment(text, visible);
-      // Keep the active value when its last character is an equals
-      // sign followed by closing punctuation. A new assignment or a
-      // fresh opener after a gap needs independent content on the right.
+      const expression = operand && /^\p{Sm}$/u.test(visible?.raw ?? "");
+      const assignment = expression && visible.raw === "=";
+      const link = speech.value && adjacentLink(token);
       if (
         speech.value &&
-        !token.escaped &&
-        (assignment || afterSpace) &&
-        !(
-          token.end < token.textEnd &&
-          (terminalMarks.test(text[token.end]) ||
-            wrapEndings.test(text[token.end]))
-        ) &&
-        opensContent(text, token)
+        startsSeparateValue(
+          text,
+          token,
+          assignment,
+          afterSpace,
+          speech.value,
+          link,
+        )
       ) {
         speech = speech.parent;
-      }
-      // A link inside a continuing word cannot close the value. A later
-      // annotation may instead confirm an earlier contraction and take
-      // its place as the fallback. Each pending ending is consumed once.
-      if (
+      } else if (
         speech.value &&
         (speech.value.annotation === undefined || speech.endings) &&
-        !token.escaped &&
-        (role === "linked" || role === "internal") &&
-        token.end === token.textEnd
+        annotationCandidate(text, token, role, link)
       ) {
-        const next = token.adjacent.nodes[token.adjacent.index];
-        if (
-          (next?.type === "link" || next?.type === "linkReference") &&
-          !letter.test(adjacentWord(text, token, true).tail)
-        ) {
-          confirmLinked(speech, paired);
-          recordValue(values, speech.value, token.start);
-          speech.value.annotation = token.start;
-        }
+        confirmLinked(speech, paired);
+        recordValue(values, speech.value, token.start);
+        speech.value.annotation = token.start;
       }
       const pending = speech.endings || speech.insidePending;
       const closesPair =
@@ -1237,7 +1260,10 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
         text[token.end] === "'";
       // A value owns its quotes until an actual close. Escapes, soft
       // line breaks and inline markup are not alternate delimiters.
-      if (token.escaped && (speech.value || (speech.insidePending && !role))) {
+      if (
+        token.escaped &&
+        (speech.value || (speech.insidePending && !speech.endings && !role))
+      ) {
         // A literal mark inside an independent quotation cannot return
         // ownership to an earlier pending annotation.
         speech.value?.escapes.push(token.start);
@@ -1254,7 +1280,14 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
         !speech.value &&
         !role &&
         !closesPair &&
-        beginsInnerSpeech(text, token, visible, previous, speech.insidePending)
+        beginsInnerSpeech(
+          text,
+          token,
+          visible,
+          previous,
+          speech.insidePending,
+          expression,
+        )
       ) {
         speech = { parent: speech, insidePending: true };
       } else if (role === "open") {
@@ -1315,7 +1348,16 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
       }
     }
     previous = token;
-    if (!token.tagRole) visible = token;
+    if (!token.tagRole) {
+      // Retain the visible operand through compound operators and tags.
+      // No source slice can borrow the end of an HTML attribute.
+      if (!/^\p{Sm}$/u.test(token.raw ?? ""))
+        operand =
+          token.kind === "atom"
+            ? !token.opaque && !token.html && !token.footnote
+            : /[\p{L}\p{M}\p{N}\p{Pc})\]]$/u.test(token.raw ?? "");
+      visible = token;
+    }
   }
   return { paired, values };
 }
