@@ -598,6 +598,7 @@ function* tokens(
         end: cursor,
         raw,
         lineBreak,
+        textStart: start,
         textEnd: end,
         escaped,
         adjacent:
@@ -778,7 +779,12 @@ function hostKind(text, token, previous) {
 // empty link or any other boundary instead of reading its metadata.
 function* adjacentText(
   token,
-  { afterLabel = false, throughHtml = afterLabel },
+  {
+    afterLabel = false,
+    throughHtml = afterLabel,
+    quoted = false,
+    withinWrapper = false,
+  },
 ) {
   if (!afterLabel) yield { start: token.end, end: token.textEnd };
   const stack = [{ ...token.adjacent }];
@@ -793,6 +799,12 @@ function* adjacentText(
     if (!child) {
       stack.pop();
     } else if (citationLabel(child)?.kind === "citation") {
+      // In a quotation a citation can be the entire content. Its
+      // payload is never word or delimiter evidence.
+      if (quoted) {
+        yield { citation: true };
+        continue;
+      }
       // A citation ends the word. Retain the position of a quote
       // immediately after it, without reading its label as prose.
       const next = current.nodes[current.index];
@@ -821,6 +833,12 @@ function* adjacentText(
       // A paired anchor without a label is a boundary just like []().
       // A visible child clears the pending opening, even inside emphasis.
       if (!role || (role === "anchor-close" && emptyAnchor)) return;
+      if (
+        withinWrapper &&
+        !depth &&
+        (role === "close" || role === "anchor-close")
+      )
+        return;
       if (role === "anchor-open") emptyAnchor = true;
       if (role === "open" || role === "anchor-open") depth++;
       else if (role === "close" || role === "anchor-close")
@@ -1063,38 +1081,57 @@ function trailingApostrophe(text, token, previous) {
   return !casedInitial.test(cue) || sentenceLower(cue);
 }
 
-// Read at most two rendered points through the same transparent spans.
-// A comma can be quoted as its own key, or follow a wrapped closer.
-function* followingPoints(text, token) {
-  for (const { start, end, value, citationEnd } of adjacentText(token, {
+// A leading separator can introduce a word or stand on its own. In
+// the latter case require its matching source quote. Stop at the next
+// word, delimiter or opaque edge, never at punctuation in metadata.
+function opensContent(text, token, withinWrapper = false) {
+  let first = true;
+  let prefix = false;
+  for (const { start, end, value, citation } of adjacentText(token, {
     throughHtml: true,
+    quoted: true,
+    withinWrapper,
   })) {
-    if (citationEnd) return;
-    if (value !== undefined) yield* value;
-    else
-      for (let cursor = start; cursor < end;) {
-        const unit = visibleUnit(text, cursor, end);
-        yield* unit.value;
-        cursor = unit.end;
-      }
+    if (citation) {
+      // Only a subsequent source delimiter or visible prose may
+      // complete the quotation. Citation digits cannot supply either.
+      first = false;
+      prefix = true;
+      continue;
+    }
+    if (value !== undefined) {
+      if (!value) continue;
+      if ((first || prefix) && !whitespace.test(value)) return true;
+      if (/[\p{L}\p{N}]/u.test(value)) return false;
+      first = false;
+      continue;
+    }
+    for (let cursor = start; cursor < end;) {
+      const unit = visibleUnit(text, cursor, end);
+      if (text[cursor] === token.raw) return true;
+      if (
+        first &&
+        !whitespace.test(unit.value) &&
+        !wrapEndings.test(unit.value) &&
+        !terminalMarks.test(unit.value) &&
+        !closingOnly.has(unit.value)
+      )
+        return true;
+      if (letterOrDigit.test(unit.value)) return prefix;
+      if (first)
+        prefix = wrapEndings.test(unit.value) && !closingOnly.has(unit.value);
+      first = false;
+      cursor = unit.end;
+    }
   }
-}
-
-function opensContent(text, token) {
-  const points = followingPoints(text, token);
-  const first = points.next().value;
-  if (!first || whitespace.test(first)) return false;
-  return (
-    (!wrapEndings.test(first) && !closingOnly.has(first)) ||
-    points.next().value === token.raw
-  );
+  return false;
 }
 
 function beginsInnerSpeech(text, token, visible, previous, inner) {
   if (!visible || visible.kind === "gap" || visible.kind === "hardBreak")
     return !inner || opensContent(text, token);
   if (previous?.tagRole === "open" || previous?.tagRole === "anchor-open")
-    return opensContent(text, token);
+    return opensContent(text, token, true);
   return (
     visible.kind === "text" &&
     visible.raw !== "'" &&
@@ -1106,10 +1143,22 @@ function beginsInnerSpeech(text, token, visible, previous, inner) {
   );
 }
 
+function isAssignment(text, operator) {
+  if (operator?.raw !== "=") return false;
+  // Include a compound operator in the same source run. Do not treat
+  // a standalone quoted operator as an identifier.
+  let end = operator.start;
+  while (end > operator.textStart && /\p{Sm}/u.test(text[end - 1])) end--;
+  return /[\p{L}\p{N}\p{Pc})\]]$/u.test(
+    text.slice(Math.max(operator.textStart, end - 2), end),
+  );
+}
+
 function recordValue(values, value, close) {
   if (value.annotation !== undefined) values.delete(value.annotation);
   values.set(value.start, "open");
   for (const at of value.escapes) values.set(at, "internal");
+  value.escapes.length = 0;
   values.set(close, "close");
 }
 
@@ -1143,31 +1192,39 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
       const role = afterSpace
         ? undefined
         : apostropheRole(text, token, previous, true);
-      // A fresh opener after a gap cannot terminate a preceding
-      // assignment. In particular a quoted word may itself end in '='.
+      const assignment = isAssignment(text, visible);
+      // Keep the active value when its last character is an equals
+      // sign followed by closing punctuation. A new assignment or a
+      // fresh opener after a gap needs independent content on the right.
       if (
         speech.value &&
         !token.escaped &&
-        (visible?.raw === "=" ||
-          (afterSpace &&
-            token.end < token.textEnd &&
-            letterOrDigit.test(
-              visibleUnit(text, token.end, token.textEnd).value,
-            )))
+        (assignment || afterSpace) &&
+        !(
+          token.end < token.textEnd &&
+          (terminalMarks.test(text[token.end]) ||
+            wrapEndings.test(text[token.end]))
+        ) &&
+        opensContent(text, token)
       ) {
         speech = speech.parent;
       }
-      // Keep the first ambiguous annotation as a fallback. Only a
-      // confirmed later closer in this value may displace it.
+      // A link inside a continuing word cannot close the value. A later
+      // annotation may instead confirm an earlier contraction and take
+      // its place as the fallback. Each pending ending is consumed once.
       if (
         speech.value &&
-        speech.value.annotation === undefined &&
+        (speech.value.annotation === undefined || speech.endings) &&
         !token.escaped &&
         (role === "linked" || role === "internal") &&
         token.end === token.textEnd
       ) {
         const next = token.adjacent.nodes[token.adjacent.index];
-        if (next?.type === "link" || next?.type === "linkReference") {
+        if (
+          (next?.type === "link" || next?.type === "linkReference") &&
+          !letter.test(adjacentWord(text, token, true).tail)
+        ) {
+          confirmLinked(speech, paired);
           recordValue(values, speech.value, token.start);
           speech.value.annotation = token.start;
         }
@@ -1180,16 +1237,13 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
         text[token.end] === "'";
       // A value owns its quotes until an actual close. Escapes, soft
       // line breaks and inline markup are not alternate delimiters.
-      if (speech.value && token.escaped) {
-        speech.value.escapes.push(token.start);
+      if (token.escaped && (speech.value || (speech.insidePending && !role))) {
+        // A literal mark inside an independent quotation cannot return
+        // ownership to an earlier pending annotation.
+        speech.value?.escapes.push(token.start);
       } else if (role === "linked") {
         (speech.endings ??= []).push(token.start);
-      } else if (
-        !role &&
-        !speech.value &&
-        !token.escaped &&
-        visible?.raw === "="
-      ) {
+      } else if (!role && !speech.value && !token.escaped && assignment) {
         speech = {
           parent: speech,
           insidePending: Boolean(pending),
