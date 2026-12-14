@@ -65,9 +65,9 @@ async function observe(input, mode) {
   };
 }
 
-async function verify(input, expected) {
+async function verify(input, expected, line = 1) {
   for (const source of new Set([input, expected])) {
-    checkLayout(source, expected);
+    checkLayout(source, expected, line);
     const changed = source !== expected;
     assert.deepEqual(
       await observe(source, "check"),
@@ -764,6 +764,94 @@ test("adjacent operand chains, wide subgroups, decimal continuations and read bu
   const wanted = prefix + "\n" + body + "\nNext.\n";
   assert.equal(withReadBudget(prefix + " " + body + " Next.\n"), wanted);
   assert.equal(formatSentences(wanted, parse(wanted)), wanted);
+});
+
+for (const { id, input, expected } of sentenceExamples) {
+  if (id.startsWith("review-3ba/") && !id.endsWith("-authored"))
+    test("frozen boundary " + id, () =>
+      verify(input, expected.output, id === "review-3ba/04" ? 2 : 1),
+    );
+}
+
+// Observe the actual collection reads in the scanner. Counting source
+// characters cannot detect repeated hops over bound events or stack scans.
+function measuredQuoteWork(text) {
+  const reads = { edges: 0, wide: 0, frames: 0 };
+  function quoteStorage(kind, value) {
+    return new Proxy(value, {
+      get(target, key, receiver) {
+        if (kind === "edges") {
+          if (key === "next" || key === "skip" || key === "close")
+            reads.edges++;
+        } else if (typeof key === "string" && /^\d+$/u.test(key)) reads[kind]++;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+  }
+  const expected = text.replace(" Next.\n", "\nNext.\n");
+  assert.equal(formatSentences(text, parse(text), { quoteStorage }), expected);
+  assert.equal(formatSentences(expected, parse(expected)), expected);
+  return reads;
+}
+
+for (const [family, metric, source] of [
+  [
+    "exhausted operand chains",
+    "edges",
+    (n) => "Set " + "x='ok', ".repeat(n - 1) + "x='ok'. Next.\n",
+  ],
+  ...['"x" ', "'x' "].map((word) => [
+    "wide groups with " + word.trim(),
+    "wide",
+    (n) =>
+      "Set msg='（" +
+      "(".repeat(n) +
+      word.repeat(n) +
+      ")".repeat(n) +
+      "）. Then go.' Next.\n",
+  ]),
+  [
+    "curly apostrophes",
+    "frames",
+    (n) =>
+      "Set msg='" +
+      "(".repeat(n) +
+      "It’s ".repeat(n) +
+      ")".repeat(n) +
+      ". Then go.' Next.\n",
+  ],
+])
+  test("bounded quote work for " + family, () => {
+    let last;
+    for (const n of [64, 128, 256, 512]) {
+      const count = measuredQuoteWork(source(n))[metric];
+      assert.ok(count >= n, "the requested traversal must be exercised");
+      if (last !== undefined)
+        assert.ok(
+          count <= last * 3,
+          `${family}: ${last} to ${count} reads on doubling`,
+        );
+      last = count;
+    }
+  });
+
+test("ownership remains local across formatting, scope boundaries and quoted punctuation", async () => {
+  for (const first of [
+    "She wrote 'file='.[env](./)'. Save it.'",
+    "She wrote 'file='.<em>env</em>'. Save it.'",
+    "Set msg='Click （use 'OK' or 'type 【'）'.",
+    "She said 'Set limit='≥ 10'. Then save.'",
+  ]) {
+    const authored = first + "\nNext.\n";
+    await verify(authored, authored);
+  }
+  const command = "Type 'key='[docs](./).";
+  const prefix = "(Set x='ok'.)";
+  await verify(
+    prefix + " " + command + " Use '?' instead.\n",
+    prefix + "\n" + command + "\nUse '?' instead.\n",
+  );
+  await beforeNext("She wrote ‘Don’t change O’Brien. Keep it.’");
 });
 
 // The two ambiguous cases are outside this repair. Permit an unchanged

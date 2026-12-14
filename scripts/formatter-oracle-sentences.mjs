@@ -915,4 +915,76 @@ export const sentenceExamples = [
     "Set debug='true'[docs](./). Set label='[2](./).5 hours' for clarity.\n",
     "Set debug='true'[docs](./).\nSet label='[2](./).5 hours' for clarity.\n",
   ),
+
+  // 6dd7ad3 review. The ambiguous fused readings have only authored controls.
+  ...pair(
+    "review-3ba/02-cjk",
+    "她说‘你好’然后离开。 下一句。\n",
+    "她说‘你好’然后离开。\n下一句。\n",
+  ),
+  ...pair(
+    "review-3ba/02-link",
+    "Read ‘Echo’[docs](./). Next.\n",
+    "Read ‘Echo’[docs](./).\nNext.\n",
+  ),
+  unchanged(
+    "review-3ba/03",
+    "Set prompt='name='Ada Lovelace'. Continue.'\nNext.\n",
+  ),
+  ...pair(
+    "review-3ba/04",
+    "Set x='ok'.\\\nType 'key='[docs](./). Use '?' instead.\n",
+    "Set x='ok'.\\\nType 'key='[docs](./).\nUse '?' instead.\n",
+  ),
+  ...pair(
+    "review-3ba/04-control",
+    "Type 'key='[docs](./). Use '?' instead.\n",
+    "Type 'key='[docs](./).\nUse '?' instead.\n",
+  ),
+  ...pair(
+    "review-3ba/05",
+    "Set msg='Type key=' to update users' settings. Then save.\n",
+    "Set msg='Type key=' to update users' settings.\nThen save.\n",
+  ),
+  ...pair(
+    "review-3ba/06",
+    "Enter 'id='[docs](./) in the box. Type '?' instead.\n",
+    "Enter 'id='[docs](./) in the box.\nType '?' instead.\n",
+  ),
+  unchanged(
+    "review-3ba/07",
+    "She said 'Set limit='> 100'. Then save.'\nNext.\n",
+  ),
+  unchanged("review-3ba/08", "She wrote 'file='.*env*'. Save it.'\nNext.\n"),
+  unchanged(
+    "review-3ba/09",
+    "She said 'Set greeting='[Hi](./), James' and save. Then go.'\nNext.\n",
+  ),
+  unchanged(
+    "review-3ba/10",
+    "She said 'Set msg='[Hello](./)! Set x='ok'.' and save.'\nNext.\n",
+  ),
+  ...pair(
+    "review-3ba/11",
+    "Use 'Echo'[docs](./). Set msg='I'[m](./) ready.'\n",
+    "Use 'Echo'[docs](./).\nSet msg='I'[m](./) ready.'\n",
+  ),
+  ...pair(
+    "review-3ba/12",
+    "Set msg='Click （press 'OK'）'. Next.\n",
+    "Set msg='Click （press 'OK'）'.\nNext.\n",
+  ),
+  unchanged(
+    "review-3ba/13",
+    "Set msg='See （users' guide）. Then go.'\nNext.\n",
+  ),
+  unchanged(
+    "review-3ba/14",
+    "Set msg='Press （use 'OK' on 24\" screens）. Then go.'\nNext.\n",
+  ),
+  ...pair(
+    "review-3ba/17",
+    "The film 'Up'[s](./) won. Read 'Echo'[docs](./).\nUse file+'.md'.\n",
+    "The film 'Up'[s](./) won.\nRead 'Echo'[docs](./).\nUse file+'.md'.\n",
+  ),
 ];

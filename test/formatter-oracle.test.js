@@ -31,14 +31,14 @@ test("the pinned formatting stages match the reviewed fixture inventory", async 
     );
   }
   const { comparison } = report;
-  assert.deepEqual(comparison.inventory, { layout: 60, sentence: 322 });
-  assert.equal(comparison.cases.length, 382);
+  assert.deepEqual(comparison.inventory, { layout: 60, sentence: 347 });
+  assert.equal(comparison.cases.length, 407);
   assert.deepEqual(comparison.referenceOnly, []);
   assert.deepEqual(comparison.failures, []);
   for (const [name, both, candidateOnly] of [
-    ["preservation", 340, 42],
-    ["stability", 382, 0],
-    ["sentenceOutput", 153, 169],
+    ["preservation", 365, 42],
+    ["stability", 407, 0],
+    ["sentenceOutput", 173, 174],
   ]) {
     assert.deepEqual(comparison[name], {
       both,
@@ -54,6 +54,18 @@ test("the pinned formatting stages match the reviewed fixture inventory", async 
     ).length,
     4,
   );
+  for (const row of comparison.cases.filter((item) =>
+    item.id.startsWith("review-3ba/"),
+  )) {
+    const changed = row.input !== row.expected;
+    const line = row.id === "review-3ba/04" ? 2 : 1;
+    assert.deepEqual(
+      row.candidate.first.diagnostics,
+      changed ? [["fused", line]] : [],
+      row.id,
+    );
+    assert.deepEqual(row.candidate.repeat.diagnostics, [], row.id);
+  }
   for (const key of [
     "follow-up/01",
     "follow-up/03",
@@ -195,7 +207,7 @@ test("the development supplement freezes exact bytes without requiring a private
     return createHash("sha256").update(bytes).digest("hex");
   }
   assert.equal(literalInputs.length, 42);
-  assert.equal(sentenceExamples.length, 306);
+  assert.equal(sentenceExamples.length, 331);
   assert.equal(
     digest(literalInputs),
     "974c86a3ed97243b23e57418a4f6241b5ba8f95c05e0930e6dfba7cbd1e1c2be",
@@ -219,10 +231,18 @@ test("the development supplement freezes exact bytes without requiring a private
   assert.equal(
     digest(
       sentenceExamples
-        .slice(278)
+        .slice(278, 306)
         .map(({ id, input, expected }) => [id, input, expected.output]),
     ),
     "de0fb6de70b0fcafbc7b4eea0fca51ed632938825b28f12ebf20eae0c0f7bee2",
+  );
+  assert.equal(
+    digest(
+      sentenceExamples
+        .slice(306)
+        .map(({ id, input, expected }) => [id, input, expected.output]),
+    ),
+    "a340ae0f416f51150a7c213a80d902ab0b412e255e640a61d106a41a243454ea",
   );
 });
 
