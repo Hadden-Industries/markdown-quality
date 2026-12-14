@@ -5,6 +5,7 @@ import {
   adjacentWordLimit,
   displayLiteral,
   finalWordCharacter,
+  endsOperand,
   hostFragment,
 } from "./literal-protection.js";
 import { diagnosticPosition } from "./markdown-inlines.js";
@@ -725,6 +726,14 @@ function* precedingText(nodes, index, inlineEndings, throughOpening = false) {
       stack.push({ nodes: node.children, index: node.children.length - 1 });
     } else return;
   }
+  // A suffix match requires complete traversal. Early returns above
+  // report an opaque boundary even if some trailing text was visible.
+  return true;
+}
+
+function visibleOperand(node, inlineEndings) {
+  const { done, value: part } = precedingText([node], 0, inlineEndings).next();
+  return !done && (part.operand ?? endsOperand(part.value));
 }
 
 function visibleEnding(nodes, index, inlineEndings) {
@@ -790,7 +799,7 @@ function* adjacentText(
     yield {
       start: token.end,
       end: token.textEnd,
-      nextNode: token.adjacent.nodes[token.adjacent.index],
+      nodeIndex: token.adjacent.index,
     };
   const stack = [{ ...token.adjacent }];
   if (afterLabel) stack[0].index++;
@@ -865,7 +874,7 @@ function* adjacentText(
         start: span.start.offset,
         end: span.end.offset,
         wrapped: depth > 0,
-        nextNode: current.nodes[current.index],
+        nodeIndex: current.index,
       };
     } else if (child.type === "text" || child.type === "inlineCode") {
       yield {
@@ -1090,16 +1099,38 @@ function trailingApostrophe(text, token, previous) {
 // A matching mark directly before more text can belong to a word
 // or introduce another quotation. Use the original tag role even
 // when protection substituted an inline atom.
-function closesLocalPair(text, token, cursor, end, nextNode) {
+function localMark(text, token, cursor, start, end, nodeIndex) {
+  const nextNode = token.adjacent.nodes[nodeIndex];
   const next = visibleUnit(text, cursor + 1, end)?.value ?? "";
-  if (next) return !letterOrDigit.test(next);
-  if (!nextNode) return true;
+  const mark = {
+    raw: token.raw,
+    start: cursor,
+    end: cursor + 1,
+    textEnd: end,
+    adjacent: { ...token.adjacent, start, index: nodeIndex },
+  };
+  // A word-internal mark cannot open a scan of its own. Continue
+  // only across these marks, never across a potential new opener.
+  const word = token.raw === "'" && cursor > start && wordBefore(text, mark);
+  if (word && letterOrDigit.test(next)) return "internal";
+  if (word && trailingApostrophe(text, mark)) return "internal";
+  if (next) return letterOrDigit.test(next) ? "open" : "close";
+  if (!nextNode) return "close";
+  if (word && adjacentLink(mark)) {
+    const role = apostropheRole(text, mark, undefined, true);
+    if (
+      role === "linked" ||
+      (role === "internal" && !annotationCandidate(text, mark, role, nextNode))
+    )
+      return "internal";
+    return "close";
+  }
   const hint = token.adjacent.inlineHtml?.get(nextNode.position?.start.offset);
   if (hint || nextNode.type === "html") {
     const role = hint ? hint.role : phrasingTag(nextNode.value);
-    return role !== "open" && role !== "anchor-open";
+    return role === "open" || role === "anchor-open" ? "open" : "close";
   }
-  return !openingAtomTypes.has(nextNode.type);
+  return openingAtomTypes.has(nextNode.type) ? "open" : "close";
 }
 
 // A visible word can begin a quotation immediately. For an ambiguous
@@ -1116,7 +1147,7 @@ function opensContent(
     terminal = false,
     pastStop = false,
     cited = false;
-  for (const { start, end, value, citation, nextNode } of adjacentText(token, {
+  for (const { start, end, value, citation, nodeIndex } of adjacentText(token, {
     throughHtml: true,
     quoted: true,
     withinWrapper,
@@ -1138,13 +1169,20 @@ function opensContent(
       continue;
     }
     for (let cursor = start; cursor < end;) {
+      if (
+        token.escaped &&
+        text[cursor] === "\\" &&
+        text[cursor + 1] === token.raw
+      )
+        return true;
       if (text[cursor] === token.raw) {
         // A subsequent opener or the apostrophe in a word is not
         // a closer for a pending operator or annotation.
-        return (
-          (!gap && !requirePair) ||
-          closesLocalPair(text, token, cursor, end, nextNode)
-        );
+        if (!gap && !requirePair) return true;
+        const role = localMark(text, token, cursor, start, end, nodeIndex);
+        if (role !== "internal") return role === "close";
+        cursor++;
+        continue;
       }
       const unit = visibleUnit(text, cursor, end);
       if (whitespace.test(unit.value)) {
@@ -1165,7 +1203,12 @@ function opensContent(
         )
           return true;
         content = true;
-        terminal = terminalMarks.test(unit.value);
+        terminal =
+          terminalMarks.test(unit.value) &&
+          !(
+            periods.has(unit.value) &&
+            followsAbbreviation(text, cursor, token.end)
+          );
       }
       cursor = unit.end;
     }
@@ -1203,9 +1246,11 @@ function adjacentLink(token) {
   if (next?.type === "link" || next?.type === "linkReference") return next;
 }
 
-function startsSeparateValue(text, token, assignment, afterSpace, link) {
+function startsSeparateValue(text, token, assignment, afterSpace, link, value) {
   if (token.escaped) return false;
-  if (assignment) return true;
+  // An equals sign at the end of the current value is data unless
+  // there is already an independent closing annotation.
+  if (assignment) return value.annotation !== undefined;
   // Padding followed immediately by external punctuation ends the value.
   if (
     !afterSpace ||
@@ -1222,17 +1267,14 @@ function startsSeparateValue(text, token, assignment, afterSpace, link) {
 // just one text node is insufficient when the label contains markup.
 function completeLinkedEnding(link, token) {
   let tail = "";
-  for (const part of precedingText(
-    [link],
-    0,
-    token.adjacent.inlineEndings,
-    true,
-  )) {
+  const parts = precedingText([link], 0, token.adjacent.inlineEndings, true);
+  for (;;) {
+    const { value: part, done } = parts.next();
+    if (done) return part === true && /^(?:ll|ve|re)$/iu.test(tail);
     if (part.type !== "text" || part.value.length + tail.length > 2)
       return false;
     tail = part.value + tail;
   }
-  return /^(?:ll|ve|re)$/iu.test(tail);
 }
 
 function annotationCandidate(text, token, role, link) {
@@ -1283,19 +1325,35 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
       frames.length = groups.length = 0;
       speech = {};
     } else if (token.raw === "'") {
+      const link = speech.value && adjacentLink(token);
       const expression = operand && /^\p{Sm}$/u.test(visible?.raw ?? "");
-      const operandQuote = expression
-        ? opensContent(text, token, { expression: true })
+      // Escaped quotes cannot introduce an assignment. Scanning
+      // from each one would repeatedly traverse the same suffix.
+      const needsExpression =
+        expression &&
+        !token.escaped &&
+        (visible.raw === "=" || speech.endings || speech.insidePending);
+      const operandQuote = needsExpression
+        ? opensContent(text, token, {
+            expression: true,
+            requirePair: Boolean(link),
+          })
         : undefined;
       const role =
         afterSpace || operandQuote
           ? undefined
           : apostropheRole(text, token, previous, true);
       const assignment = operandQuote && visible.raw === "=";
-      const link = speech.value && adjacentLink(token);
       if (
         speech.value &&
-        startsSeparateValue(text, token, assignment, afterSpace, link)
+        startsSeparateValue(
+          text,
+          token,
+          assignment,
+          afterSpace,
+          link,
+          speech.value,
+        )
       ) {
         speech = speech.parent;
       } else if (
@@ -1427,8 +1485,8 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
       if (!/^\p{Sm}$/u.test(token.raw ?? ""))
         operand =
           token.kind === "atom"
-            ? Boolean(visibleEnding([token.node], 0, hints.inlineEndings))
-            : /[\p{L}\p{M}\p{N}\p{Pc})\]]$/u.test(token.raw ?? "");
+            ? visibleOperand(token.node, hints.inlineEndings)
+            : endsOperand(token.raw ?? "");
       visible = token;
     }
   }
