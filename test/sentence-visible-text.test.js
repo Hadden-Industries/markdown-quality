@@ -298,6 +298,40 @@ test("visible identifiers are distinct from measurements and possessive cues", a
   checkLayout(first + " Next.\n", first + "\nNext.\n", 2);
 });
 
+test("only matched assignment values own their delimiters", async () => {
+  await verify(
+    "Select 'C++' as the language. Click 'Save'.\n",
+    "Select 'C++' as the language.\nClick 'Save'.\n",
+  );
+  await beforeNext("She said 'I'[m](./) ready. Set name=' ', then save.'");
+  const title = "The film 'Up'[s](./) won.";
+  const speech = "He said '*Wait!*'Use name='' for blank.'' and left.";
+  await verify(title + " " + speech + "\n", title + "\n" + speech + "\n");
+});
+
+test("escaped contractions and inner double quotes keep authored breaks", async () => {
+  for (const host of ["I", "*I*", "[I](./)"])
+    await beforeNext("She said '" + host + "\\'[m](./) ready.'");
+  await beforeNext(`"He said 'I'[m](./) ready to say "hi".'"`);
+});
+
+test("inline boundaries distinguish a label gap from subsequent prose", async () => {
+  const title = "The film 'Up'[s](./) won.";
+  for (const rest of [
+    "The users'[ guide](./) changed.",
+    "The users'[&#32;guide](./) changed.",
+    "Press <kbd>Ctrl</kbd><kbd>'?'</kbd> to continue.",
+  ])
+    await verify(title + " " + rest + "\n", title + "\n" + rest + "\n");
+  for (const edge of ["</span>", "</span><wbr>"]) {
+    const text =
+      "When she said <span>'I'[m](./) ready. Call Chris'" +
+      edge +
+      " I nodded.\n";
+    await verify(text, text);
+  }
+});
+
 // The two ambiguous cases are outside this repair. Permit an unchanged
 // preview or a break after the complete utterance, never within it.
 test("deferred labels do not gain edits inside quoted text", async () => {
