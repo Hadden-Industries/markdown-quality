@@ -283,8 +283,7 @@ Moving an import to development dependencies while resolving it from a parent in
 ### DEC-01. Own the runtime and reuse the platform
 
 Retain the Node floor of 22.13.0, Windows x64 and glibc Linux x64 and the project's Node 22, 24 and 26 qualification lines.
-The original comparison used the repository reference of Node 26.14.0.
-On 14 December the maintainer selected Node 26.15.0 for subsequent qualification to match the local runtime.
+The observed local Node is 26.15.0 and the repository reference pin is 26.14.0.
 Keep the declared pins for reproducible before and after comparisons and record actual versions for every run.
 Check the [Node release channels](https://nodejs.org/en/about/previous-releases) when qualifying current supported patches.
 Keep Node filesystem, worker, crypto, URL, text decoding, Unicode normalization and existing Git inventory operations.
