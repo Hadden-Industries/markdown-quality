@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { nodeSupport } from "../scripts/node-matrix.js";
 import { hash } from "../scripts/release-bytes.js";
 import {
   recipientOrigin,
@@ -239,7 +240,7 @@ test("complete distribution refuses a copied BOM or a swapped platform/layout or
   const runners = ["windows-2025-vs2026", "ubuntu-26.04"];
   const platforms = ["win32-x64", "linux-x64"];
   const manifestSha256 = "c".repeat(64);
-  const node = "v26.14.0",
+  const node = `v${nodeSupport.reference}`,
     npm = "11.21.2";
   const lockBytes = Buffer.from(
     JSON.stringify({

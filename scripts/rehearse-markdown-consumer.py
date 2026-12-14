@@ -14,10 +14,12 @@ import subprocess
 import sys
 import zipfile
 
+from performance_host import NODE_SUPPORT
 from wasm_report_identity import validate_recorded_engine
 
 
 HERE = Path(__file__).resolve().parent
+REFERENCE_NODE = NODE_SUPPORT["reference"]
 CORE = "@hadden-industries/markdown-quality"
 COMPANIONS = {CORE + "-win32-x64", CORE + "-linux-x64"}
 PROJECTS = {
@@ -239,8 +241,8 @@ def record(output, name, command, root, env, timeout=180):
 def tool_identities(node, npm, output):
     result = record(output, "node-identity",
                     [node, "-p", "JSON.stringify([process.version, process.platform, process.arch])"], output, None, 15)
-    require(result.returncode == 0 and json.loads(result.stdout) == ["v26.14.0", "win32", "x64"],
-            "The rehearsal uses the reference Windows x64 Node 26.14.0 runtime")
+    require(result.returncode == 0 and json.loads(result.stdout) == ["v" + REFERENCE_NODE, "win32", "x64"],
+            f"The rehearsal uses the reference Windows x64 Node {REFERENCE_NODE} runtime")
     result = record(output, "npm-version", [node, npm, "--version"], output, None, 15)
     npm_version = result.stdout.decode("ascii").strip()
     require(result.returncode == 0 and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", npm_version),
@@ -248,7 +250,7 @@ def tool_identities(node, npm, output):
     metadata = read(npm.parent.parent / "package.json")
     require(metadata["name"] == "npm" and metadata["version"] == npm_version,
             "The selected npm version differs from its package metadata")
-    return {"node": {"version": "26.14.0", "platform": "win32", "arch": "x64",
+    return {"node": {"version": REFERENCE_NODE, "platform": "win32", "arch": "x64",
                      "path": str(node), "sha256": digest(node.read_bytes())},
             "npm": {"version": npm_version, "path": str(npm), "sha256": digest(npm.read_bytes())}}
 
@@ -265,7 +267,7 @@ def observed_report(ran, root, operation, dry_run, version, candidate_tool=None)
     same_root = observed_root is None and operation != "inspect" or (
         isinstance(observed_root, str) and Path(observed_root) == root)
     require(report["package"] == {"name": CORE, "version": version} and report["schemaVersion"] == expected_schema
-            and report["runtime"]["node"] == "26.14.0" and report["exitCode"] == ran.returncode
+            and report["runtime"]["node"] == REFERENCE_NODE and report["exitCode"] == ran.returncode
             and same_root and report["operation"] == operation and report["dryRun"] is dry_run
             and not report["writtenPaths"] and not report["errors"],
             f"The {operation} report disagrees with the installed package, invocation mode or exit status")
