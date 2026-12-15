@@ -619,7 +619,17 @@ function* tokens(
         if (part.kind === "hardBreak") scopes.length = 0;
         if (
           part.kind === "gap" &&
-          (previous?.mark || terminalMarks.test(previous?.raw ?? ""))
+          ((previous?.mark && !previous.abbreviated) ||
+            (terminalMarks.test(previous?.raw ?? "") &&
+              !(
+                previous.raw === "." &&
+                followsAbbreviation(
+                  text,
+                  previous.start,
+                  paragraph.position.start.offset,
+                  false,
+                )
+              )))
         )
           stops++;
         if (part.raw === "“") {
@@ -683,11 +693,7 @@ function* tokens(
             /^\p{Nd}/u.test(host) && /^\p{Nd}{3}(?!\p{Nd})/u.test(next);
           const leading = digits && link && hostKind(text, part, left, true);
           const group =
-            digits &&
-            (!link ||
-              leading === "number" ||
-              leading === "long-number" ||
-              leading === "range");
+            digits && (!link || leading === "number" || leading === "range");
           const quantity =
             group &&
             (!link ||
@@ -754,6 +760,7 @@ function* tokens(
     if (result.html) {
       const original = inlineHtml?.get(result.start);
       const ending = inlineEndings?.get(result.end);
+      result.wrapperEnd = original?.end;
       // Protected tags can span several tokens. Anchor this decision to the
       // start of the original tag, never the closing wrapper.
       const at = ending?.start ?? result.start;
@@ -914,6 +921,7 @@ function* tokens(
               }
             : undefined,
         nextInline,
+        eligibleEnd: literal?.start ?? end,
         kind: lineBreak || whitespace.test(raw) ? "gap" : "text",
       };
     }
@@ -1077,14 +1085,20 @@ function hostKind(text, token, previous, group = false) {
     }
     fragment ??= hostFragment(part.value, part.type === "inlineCode");
     if (range) {
-      if (fragment.kind === "number") return "range";
+      if (fragment.kind === "number")
+        return digits > 3 ? "long-number" : "range";
       break;
     }
     if (group && fragment.ellipsis && digits) {
       range = true;
       continue;
     }
-    if (group && fragment.dotted) return fragment.rangeEnd ? "range" : "other";
+    if (group && fragment.dotted)
+      return fragment.rangeEnd
+        ? digits + fragment.digits > 3
+          ? "long-number"
+          : "range"
+        : "other";
     if (group && fragment.kind === "number") digits += fragment.digits;
     if (fragment.kind) {
       if (kind && (kind !== "number" || fragment.kind !== "number"))
@@ -2727,15 +2741,27 @@ function wideGroups(text, paragraph, quotes, diagnostic, hints) {
 // context in both passes. A fresh command assigning a value and an
 // attached terminal are evidence against a personal initial.
 function nameFollows(text, gap) {
-  const tail = text.slice(gap.end, gap.textEnd);
+  // Do not inspect a protected expression or an explicit quote
+  // continuation. Stop at this node or its transparent right edge.
+  const end = gap.eligibleEnd ?? gap.textEnd;
+  const source = text.slice(gap.end, end);
+  const boundary = /[\r\n][ \t]*>/u.exec(source);
+  const tail = boundary ? source.slice(0, boundary.index) : source;
   const name = /^[ \t\r\n]*\p{Lu}\p{L}*/u.exec(tail);
   if (!name) return false;
   const rest = tail.slice(name[0].length);
   // A transparent wrapper may hold the assignment target.
   if (
+    !boundary &&
+    end === gap.textEnd &&
     gap.nextInline &&
     !gap.nextInline.opaque &&
-    text[gap.nextInline.end] === "=" &&
+    /^(?:=|[!?]\p{L})/u.test(
+      text.slice(
+        gap.nextInline.wrapperEnd ?? gap.nextInline.end,
+        (gap.nextInline.wrapperEnd ?? gap.nextInline.end) + 3,
+      ),
+    ) &&
     /^[ \t\r\n]+[\p{L}\p{N}_-]*$/u.test(rest)
   )
     return false;

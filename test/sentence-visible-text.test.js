@@ -1614,6 +1614,37 @@ test("an unrelated final line cannot hide a prior mandatory stop", async () => {
   }
 });
 
+test("prices and surrounding prose cannot displace formulas with terminal operators", async () => {
+  await verify(
+    "Use $2/xy!  \\cdot  f(x)$. I paid 5$.\n",
+    "Use $2/xy!  \\cdot  f(x)$.\nI paid 5$.\n",
+  );
+  await verify(
+    "It costs $10k/month. Use y=-$E = mc^2. Extra terms$.\n",
+    "It costs $10k/month.\nUse y=-$E = mc^2. Extra terms$.\n",
+  );
+  await verify(
+    "It costs $10/month! + tax. Use y=-$E = mc^2. Extra terms$.\n",
+    "It costs $10/month! + tax.\nUse y=-$E = mc^2. Extra terms$.\n",
+  );
+  await verify(
+    "Use $E(X | Y)  +  |b|$cm. I paid 5$.\n",
+    "Use $E(X | Y)  +  |b|$cm.\nI paid 5$.\n",
+  );
+  await verify(
+    "Pick *A.* Set msg<wbr>='ok'.\n",
+    "Pick *A.*\nSet msg<wbr>='ok'.\n",
+  );
+  await verify(
+    "She said ‘I’[m ready](./) for *Dr.* Smith. Call us’ and left.\n",
+    "She said ‘I’[m ready](./) for *Dr.* Smith. Call us’ and left.\n",
+  );
+  await verify(
+    "> Ask *J.* Smith\n> Then use $N!M!$.\n",
+    "> Ask *J.* Smith\n> Then use $N!M!$.\n",
+  );
+});
+
 test("unchanged bytes retain uneditable findings across prices and styled hosts", async () => {
   const cases = [
     ["It costs $10/month. Alpha!Beta. Use x=$a  +  b$.\n", [["fused", 1]]],
@@ -1686,6 +1717,16 @@ test("unchanged bytes retain uneditable findings across prices and styled hosts"
       "She said 'Set x='ok'[docs](./) and ask *J.* Smith for users' IDs!'Next.\n",
       [["fused", 1]],
     ],
+    ["Price: $10 | Stock: <5. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
+    ["Price \\($): 10. Alpha!Beta. Tax \\($): 5.\n", [["fused", 1]]],
+    [
+      "Set x='ok'[docs](./) and choose option *A.*\nThen *wait*!Set y='no'.\n",
+      [["fused", 2]],
+    ],
+    [
+      "Download ‘Releases 2020...2025’[123.45 KB](./).\nAlpha!Beta.\nThe files are my parents’.\n",
+      [["fused", 2]],
+    ],
   ];
   for (const [text, findings] of cases) {
     const tree = parse(text);
@@ -1752,7 +1793,7 @@ test("disjoint formula selection equals exhaustive matching on short paths", () 
         start: 2 * i,
         end: 2 * i + 3,
         strong: Math.floor(kinds / 3 ** i) % 3 === 2,
-        rate: Math.floor(kinds / 3 ** i) % 3 === 0,
+        credible: Math.floor(kinds / 3 ** i) % 3 !== 0,
       }));
       let best = [],
         strong = -1,
@@ -1761,16 +1802,16 @@ test("disjoint formula selection equals exhaustive matching on short paths", () 
         if (mask & (mask << 1)) continue;
         const selected = chain.filter((_, i) => mask & (1 << i));
         const weight = selected.filter((p) => p.strong).length;
-        const nonRates = selected.filter((p) => !p.rate).length;
+        const credible = selected.filter((p) => p.credible).length;
         if (
           weight > strong ||
           (weight === strong &&
-            (nonRates > formulas ||
-              (nonRates === formulas && selected.length > best.length)))
+            (credible > formulas ||
+              (credible === formulas && selected.length > best.length)))
         ) {
           best = selected;
           strong = weight;
-          formulas = nonRates;
+          formulas = credible;
         }
       }
       assert.deepEqual([...disjointExpressions(chain)], best);
@@ -1787,9 +1828,9 @@ test("disjoint formula selection equals exhaustive matching on short paths", () 
         reads++;
         return 2 * i + 3;
       },
-      get rate() {
+      get credible() {
         reads++;
-        return false;
+        return true;
       },
       get strong() {
         reads++;
