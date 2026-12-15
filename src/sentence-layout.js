@@ -304,7 +304,7 @@ function lastAtomMark(text, node, inlineEndings) {
         text,
         start.offset + value.trimEnd().length - 1,
         start.offset,
-        false,
+        /^[A-Z]\.$/u.test(value.trim()),
       ),
   };
 }
@@ -535,22 +535,30 @@ function followingProse(text, paragraph, quoteDepth, diagnostic) {
   return following;
 }
 
-// A single parsed atom may contain several visible words. Only a
-// complete one-letter host immediately after the opening mark can
-// confirm the linked pronoun on the strength of a weak later close.
-function wholePronoun(token, inlineEndings) {
-  if (token.kind === "text") return /^[iI]$/u.test(token.raw);
+// Distinguish an initial in a title from a pronoun at a clause edge.
+// A transparent wrapper can contain the preceding clause too.
+function clausePronoun(text, token, earlier, inlineEndings) {
+  const begins =
+    earlier?.raw === "‘" ||
+    (earlier?.kind === "gap" &&
+      /[,;:!?，；：！？]/u.test(text[earlier.start - 1] ?? ""));
+  if (token.kind === "text") return begins && /^[iI]$/u.test(token.raw);
   if (!token.node) return false;
   const fragments = precedingText([token.node], 0, inlineEndings, true);
-  const last = fragments.next();
-  if (
-    last.done ||
-    last.value.type !== "text" ||
-    !/^[iI]$/u.test(last.value.value)
-  )
-    return false;
-  const done = fragments.next();
-  return done.done && done.value === true;
+  let host = false;
+  for (;;) {
+    const part = fragments.next();
+    if (part.done) return begins && host && part.value === true;
+    if (part.value.type !== "text") return false;
+    let value = part.value.value;
+    if (!host) {
+      if (!/[iI]$/u.test(value)) return false;
+      host = true;
+      value = value.slice(0, -1);
+    }
+    const left = value.trimEnd();
+    if (left) return /[,;:!?，；：！？]$/u.test(left);
+  }
 }
 
 function* tokens(
@@ -647,9 +655,7 @@ function* tokens(
           if (
             quantity ||
             word === "name" ||
-            (extended &&
-              earlier?.raw === "‘" &&
-              wholePronoun(left, inlineEndings))
+            (extended && clausePronoun(text, left, earlier, inlineEndings))
           )
             strong.push(part.start);
           else if (word || group || extended) words.push(part.start);

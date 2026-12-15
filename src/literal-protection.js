@@ -31,12 +31,16 @@ function expressionKind(body) {
   if (!number) return "symbolic";
   const rest = body.slice(number[0].length);
   if (/^\\[a-zA-Z]/u.test(rest)) return "numeric";
-  const op = /^[=^_×÷√±∑∫+*/−-][ \t\r\n]*(?:[+−-][ \t\r\n]*)?/u.exec(rest);
+  const op = /^[\p{Sm}^_*/-][ \t\r\n]*(?:[+−-][ \t\r\n]*)?/u.exec(rest);
   if (!op) return;
   // A symbol or group is a legitimate operand. A sentence stop
   // immediately after a price suffix cannot supply one.
   const right = rest.slice(op[0].length);
-  if (/^(?:[\p{L}\p{N}\p{Sm}]|\p{Ps}(?=\S)|\\[a-zA-Z]|[.,]\p{Nd})/u.test(right))
+  if (
+    /^(?:[\p{L}\p{N}\p{Sm}]|\p{Ps}[ \t\r\n]*(?!\p{Pe})\S|\\[a-zA-Z]|[.,]\p{Nd})/u.test(
+      right,
+    )
+  )
     return "numeric";
 }
 
@@ -71,56 +75,67 @@ function* expressionCandidates(text, start, end, softGap) {
     }
     // Include a complete scalar on either side, within this text node.
     const before = text.slice(Math.max(start, i - 2), i);
-    const after = text.slice(i + 1, Math.min(end, i + 3));
+    const after = text.slice(i + 1, Math.min(end, i + 4));
     const opens =
       after && !/^\s/u.test(after) && !/[\p{L}\p{N}]$/u.test(before);
-    if (left >= 0 && !/\s$/u.test(before) && !/^\p{Nd}/u.test(after)) {
+    if (left >= 0 && !/\s$/u.test(before) && !/^[.,]?\p{Nd}/u.test(after)) {
       const kind = expressionKind(text.slice(left + 1, i));
-      if (kind) yield { start: left, end: i + 1, joins, kind };
+      if (kind) {
+        // A delimiter after an assignment or opening punctuation is
+        // weaker evidence of a close. A sentence stop followed by a gap
+        // does not independently suggest a new expression.
+        const opener = text.slice(left + 1, Math.min(i, left + 4));
+        const strong =
+          !/(?:[\p{Ps}\p{Pi}=]|(?:^|\s)["'])$/u.test(before) &&
+          !/^[.!?,;:]\s/u.test(opener);
+        yield { start: left, end: i + 1, joins, strong };
+      }
     }
     left = opens ? i : -1;
     joins = undefined;
   }
 }
 
-// Delay commitment by one candidate. A price or a dangling opener
-// must not borrow the start of a complete expression. An adjacent unit
-// on its own offers no competing pair. Retire each used endpoint once.
-export function* inlineExpressions(
-  text,
-  start = 0,
-  end = text.length,
-  softGap,
-) {
-  let pending;
-  for (const candidate of expressionCandidates(text, start, end, softGap)) {
-    if (pending) {
-      const shared = pending.end === candidate.start + 1;
-      if (shared) {
-        const before = text.slice(
-          Math.max(start, candidate.start - 2),
-          candidate.start,
-        );
-        const opensGroup = /(?:[\p{Ps}\p{Pi}\p{Sm}]|(?:^|\s)["'])$/u.test(
-          before,
-        );
-        if (
-          opensGroup ||
-          (pending.kind === "numeric" && candidate.kind === "symbolic")
-        ) {
-          pending = candidate;
-          continue;
-        }
-      }
-      yield pending;
-      if (shared) {
-        pending = undefined;
-        continue;
-      }
+// Adjacent candidates conflict only at their shared dollar. Maximize
+// independently supported spans first, then the total number retained.
+// Keep the earlier solution on a tie. Never copy a growing prefix.
+function* selectChain(chain) {
+  const keep = new Uint8Array(chain.length);
+  let strong = 0,
+    total = 0,
+    priorStrong = 0,
+    priorTotal = 0;
+  for (let i = 0; i < chain.length; i++) {
+    const withStrong = priorStrong + Number(chain[i].strong);
+    const withTotal = priorTotal + 1;
+    priorStrong = strong;
+    priorTotal = total;
+    if (withStrong > strong || (withStrong === strong && withTotal > total)) {
+      keep[i] = 1;
+      strong = withStrong;
+      total = withTotal;
     }
-    pending = candidate;
   }
-  if (pending) yield pending;
+  // Recover the chosen intervals without recursion, then emit them in
+  // source order. A retained pair retires its immediate predecessor.
+  for (let i = chain.length - 1; i > 0; i--) if (keep[i]) keep[--i] = 0;
+  for (let i = 0; i < chain.length; i++) if (keep[i]) yield chain[i];
+}
+
+export function* disjointExpressions(candidates) {
+  const chain = [];
+  for (const candidate of candidates) {
+    if (chain.length && chain.at(-1).end !== candidate.start + 1) {
+      yield* selectChain(chain);
+      chain.length = 0;
+    }
+    chain.push(candidate);
+  }
+  if (chain.length) yield* selectChain(chain);
+}
+
+export function inlineExpressions(text, start = 0, end = text.length, softGap) {
+  return disjointExpressions(expressionCandidates(text, start, end, softGap));
 }
 
 // Read the element name of an already parsed inline HTML token.
@@ -178,9 +193,7 @@ export function hostFragment(value) {
           /^[.,．]$/u.test(point) &&
           !(
             value.endsWith("...", i + 1) &&
-            !/[\p{L}\p{N}\p{Pc}.]$/u.test(
-              value.slice(Math.max(0, i - 4), i - 2),
-            )
+            !/[\p{N}.]$/u.test(value.slice(Math.max(0, i - 4), i - 2))
           ),
       };
     if (!kind && /^[iI]$/u.test(point)) kind = "pronoun";
