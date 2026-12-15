@@ -255,6 +255,10 @@ function consumeLinePrefix(text, cursor, end, quoteDepth) {
   return spaces ? Math.min(end, horizontal.lastIndex) : cursor;
 }
 
+function continuingEllipsis(mark, next) {
+  return mark === "..." && sentenceLower(next);
+}
+
 // Validate a soft continuation before assigning any dollar signs to
 // this expression. The exact accepted range is also the only editable gap.
 function expressionGap(text, start, end, quotes) {
@@ -267,7 +271,13 @@ function expressionGap(text, start, end, quotes) {
   if (next >= end || !/^[ \t\r\n]+$/u.test(text.slice(start, next))) return;
   let left = start;
   while (left > 0 && /[ \t]/u.test(text[left - 1])) left--;
-  if (terminalMarks.test(text[left - 1] ?? "")) return;
+  let first = left;
+  while (first > 0 && terminalMarks.test(text[first - 1])) first--;
+  if (
+    first < left &&
+    !continuingEllipsis(text.slice(first, left), text.slice(next, next + 2))
+  )
+    return;
   return { start: left, end: next };
 }
 
@@ -284,7 +294,18 @@ function lastAtomMark(text, node, inlineEndings) {
       ? (inlineEndings?.get(end.offset)?.last ?? node.value)
       : text.slice(start.offset, end.offset);
   const mark = value?.trimEnd().at(-1);
-  return Boolean(mark && terminalMarks.test(mark));
+  if (!mark || !terminalMarks.test(mark)) return false;
+  return {
+    mark: true,
+    abbreviated:
+      node.type === "text" &&
+      mark === "." &&
+      followsAbbreviation(
+        text,
+        start.offset + value.trimEnd().length - 1,
+        start.offset,
+      ),
+  };
 }
 
 // Emphasis around a single annotation does not erase the preceding
@@ -598,16 +619,15 @@ function* tokens(
               (leading === "number" && /^\p{Nd}{3}[.,]\p{Nd}/u.test(next)) ||
               (completeLabelToken(link, part, true) &&
                 /^\p{Nd}{3}(?:[.,]\p{Nd}|$)/u.test(next)));
-          // An initial in a longer label may be an ending only if
-          // this scope independently supplies the enclosing close.
-          if (quantity || word === "name") strong.push(part.start);
-          else if (
-            word ||
-            group ||
-            (link &&
-              linkedEnding(text, part, left, link, rendered).extendedPronoun)
-          )
-            words.push(part.start);
+          // A pronoun at the opening of speech and a linked ending
+          // can be confirmed by an s-final word. An initial within a
+          // title still needs a definite close, not a trailing possessive.
+          const extended =
+            link &&
+            linkedEnding(text, part, left, link, rendered).extendedPronoun;
+          if (quantity || word === "name" || (extended && earlier?.raw === "‘"))
+            strong.push(part.start);
+          else if (word || group || extended) words.push(part.start);
           else if (
             !link ||
             !labelBoundary(
@@ -683,7 +703,7 @@ function* tokens(
     if (node.type !== "text") {
       yield {
         ...boundary(node, range),
-        mark: lastAtomMark(text, node, inlineEndings),
+        ...lastAtomMark(text, node, inlineEndings),
         node,
         wordEnd:
           (text[end] === "'" ||
@@ -2646,7 +2666,8 @@ function delimiterEvidence(
     // boundary into the admission of a new, independent assignment.
     if (
       token.kind === "gap" &&
-      (previous?.mark || terminalMarks.test(previous?.raw ?? ""))
+      ((previous?.mark && !previous.abbreviated) ||
+        terminalMarks.test(previous?.raw ?? ""))
     ) {
       if (scope.plain) scope.plain.cut = token.start;
       if (scope.escaped) scope.escaped.cut = token.start;
@@ -3591,9 +3612,7 @@ function scanParagraph(
         // A tentative quote role cannot by itself justify a join. Use
         // the same evidence in the preliminary pass and the edit pass.
         const ellipsis =
-          previous.raw === "..." &&
-          token.kind === "text" &&
-          sentenceLower(token.raw);
+          token.kind === "text" && continuingEllipsis(previous.raw, token.raw);
         const continuation =
           (!previous.mark || ellipsis) &&
           !previous.possibleStop &&

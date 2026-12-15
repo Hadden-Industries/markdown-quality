@@ -20,6 +20,18 @@ export function isLineBreak(value) {
   return /^<br(?=[ \t\r\n/>])/iu.test(value);
 }
 
+// An operator on a leading amount needs its own right operand. A
+// suffix on a price cannot borrow mathematical evidence from later prose.
+function expressionBody(body) {
+  if (!/^\p{Nd}/u.test(body)) return true;
+  const left = /^\p{Nd}+(?:[.,]\p{Nd}+)?[\p{L}\p{M}]*[ \t\r\n]*/u.exec(body)[0];
+  const rest = body.slice(left.length);
+  if (/^\\[a-zA-Z]/u.test(rest)) return true;
+  return /^[=^_×÷√±∑∫+*/−-][ \t\r\n]*(?:[+−-][ \t\r\n]*)?(?:[\p{L}\p{N}\p{Ps}√∑∫]|\\[a-zA-Z]|\.\p{Nd})/u.test(
+    rest,
+  );
+}
+
 // An expression stays in one parsed text node. The layout pass can
 // recognize a single line assembled across ordinary soft wraps. The
 // dollar signs must be single, unescaped and touch their payload. Never
@@ -59,29 +71,21 @@ export function* inlineExpressions(
     // Include a complete scalar on either side, within this text node.
     const before = text.slice(Math.max(start, i - 2), i);
     const after = text.slice(i + 1, Math.min(end, i + 3));
-    // A word or TeX command immediately after an opening sign takes
-    // precedence over closing an earlier unmatched dollar.
     const opens =
       after && !/^\s/u.test(after) && !/[\p{L}\p{N}]$/u.test(before);
+    // A following unit is ordinary text after a close. Only genuine
+    // opening punctuation introduces a competing expression here.
+    const competing = opens && /(?:[\p{Ps}\p{Pi}]|(?:^|\s)["'])$/u.test(before);
     if (
       left >= 0 &&
       !/\s$/u.test(before) &&
       !/^\p{Nd}/u.test(after) &&
-      !(opens && (/^[\p{L}\\]/u.test(after) || /[([{“‘]$/u.test(before)))
+      !competing &&
+      expressionBody(text.slice(left + 1, i))
     ) {
-      // Only a mathematical continuation of the leading operand can
-      // distinguish a number from a price. Never search later prose.
-      const body = text.slice(left + 1, i);
-      if (
-        !/^\p{Nd}/u.test(body) ||
-        /^\p{Nd}+(?:[.,]\p{Nd}+)?[\p{L}\p{M}]*[ \t\r\n]*(?:[=^_×÷√±∑∫+*/−-]|\\[a-zA-Z])/u.test(
-          body,
-        )
-      ) {
-        yield { start: left, end: i + 1, joins };
-        left = -1;
-        continue;
-      }
+      yield { start: left, end: i + 1, joins };
+      left = -1;
+      continue;
     }
     // A rejected close can open the next expression.
     left = opens ? i : -1;
@@ -136,7 +140,12 @@ export function hostFragment(value) {
     if (/[\uDC00-\uDFFF]/u.test(value[--i]) && i > 0) i--;
     const point = value.slice(i, end);
     if (!/[\p{L}\p{N}\p{M}\p{Pc}]/u.test(point))
-      return { kind, digits, boundary: true, dotted: /^[.,．]$/u.test(point) };
+      return {
+        kind,
+        digits,
+        boundary: true,
+        dotted: /^[.,．]$/u.test(point) && !value.endsWith("...", i + 1),
+      };
     if (!kind && /^[iI]$/u.test(point)) kind = "pronoun";
     else if (!kind && /^\p{L}$/u.test(point)) kind = "initial";
     else if ((!kind || kind === "number") && /^\p{Nd}$/u.test(point)) {
