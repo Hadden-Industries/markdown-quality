@@ -1701,6 +1701,42 @@ test("signed operands, grouped separators and interval endpoints remain literal"
   );
 });
 
+test("operands, postfix expressions and complete interval endpoints keep their original spelling", async () => {
+  await verify(
+    "It costs $10k/month! + tax. Use y=-$E = mc^2. Extra terms$.\n",
+    "It costs $10k/month! + tax.\nUse y=-$E = mc^2. Extra terms$.\n",
+  );
+  await verify(
+    "Use $2  +  ln x. See f(x)$m/s². I paid 5$.\n",
+    "Use $2  +  ln x. See f(x)$m/s².\nI paid 5$.\n",
+  );
+  await verify(
+    "It costs $10/month! + .50 tax. Use y=-$E = mc^2. Extra terms$.\n",
+    "It costs $10/month! + .50 tax.\nUse y=-$E = mc^2. Extra terms$.\n",
+  );
+  await verify(
+    "It costs $10/month. Use ($x  +  {}\\sqrt{3}$).\n",
+    "It costs $10/month.\nUse ($x  +  {}\\sqrt{3}$).\n",
+  );
+  await verify(
+    "Define $2 | n  :<=>  n \\bmod 2 = 0$.\n",
+    "Define $2 | n  :<=>  n \\bmod 2 = 0$.\n",
+  );
+  await verify(
+    "It costs $10/month. Use x=$a/b!  =  2$.\n",
+    "It costs $10/month.\nUse x=$a/b!  =  2$.\n",
+  );
+  await verify("Use \\[$]0,  1/2[$\\].\n", "Use \\[$]0,  1/2[$\\].\n");
+  await verify(
+    "Use \\[$]0,  \\sqrt{2}[$\\].\n",
+    "Use \\[$]0,  \\sqrt{2}[$\\].\n",
+  );
+  await verify(
+    "Use $|]0,  1[|$m/s². I paid 5$.\n",
+    "Use $|]0,  1[|$m/s².\nI paid 5$.\n",
+  );
+});
+
 test("unchanged bytes retain uneditable findings across prices and styled hosts", async () => {
   const cases = [
     ["It costs $10/month. Alpha!Beta. Use x=$a  +  b$.\n", [["fused", 1]]],
@@ -1795,6 +1831,13 @@ test("unchanged bytes retain uneditable findings across prices and styled hosts"
     ["Price: $10 | Change: +USD 5. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
     ["Price \\[$]: 10. Alpha!Beta. Later, tax \\[$]: 5.\n", [["fused", 1]]],
     ["Ask *J.* Smith about $x$ \nAlpha!Beta.\n", [["fused", 2]]],
+    ["Tickets cost $10 + \\$5. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
+    ["Price: $10 | Stock: ≤5. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
+    [
+      "Download ‘Release 1’[123.45 KB](./).\nSto&#112;!Check users’ records.\n",
+      [["fused", 2]],
+    ],
+    ["Ask *J.* Smith about $N!M! + 1$.\nAlpha!Beta.\n", [["fused", 2]]],
   ];
   for (const [text, findings] of cases) {
     const tree = parse(text);

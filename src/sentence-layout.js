@@ -11,6 +11,7 @@ import {
   hostFragment,
 } from "./literal-protection.js";
 import { diagnosticPosition } from "./markdown-inlines.js";
+import { maximumLength as maximumReferenceLength } from "./named-references.js";
 import {
   decodeMarkdown,
   readCharacterReference,
@@ -550,6 +551,18 @@ function uppercaseLabel(link, inlineEndings) {
 
 // Character-reference terminators are not rendered punctuation.
 // Look back over just the adjacent source word when decoding is needed.
+function renderedWordBefore(text, end) {
+  const floor = Math.max(0, end - maximumReferenceLength);
+  const amp = text.slice(floor, end).lastIndexOf("&");
+  if (amp < 0) return false;
+  const start = floor + amp;
+  const ref = readCharacterReference(text, start);
+  if (!ref || ref.end !== end) return false;
+  let prefix = start;
+  while (prefix > 0 && text[prefix - 1] === "\\") prefix--;
+  return (start - prefix) % 2 === 0 && /[\p{L}\p{N}]$/u.test(ref.value);
+}
+
 function clauseBeforeGap(text, end) {
   while (end > 0) {
     if (text[end - 1] !== ";") return /[,:!?，；：！？]/u.test(text[end - 1]);
@@ -637,7 +650,10 @@ function* tokens(
         if (
           part.kind === "text" &&
           letterOrDigit.test(part.raw) &&
-          (letterOrDigit.test(before?.raw ?? "") || before?.kind === "atom") &&
+          (letterOrDigit.test(before?.raw ?? "") ||
+            before?.kind === "atom" ||
+            (before?.raw === ";" &&
+              renderedWordBefore(text, previous.start))) &&
           /^[!?！？]$/u.test(previous?.raw ?? "")
         )
           stops++;
@@ -2752,9 +2768,7 @@ function wideGroups(text, paragraph, quotes, diagnostic, hints) {
 function nameFollows(text, gap) {
   // Do not inspect a protected expression or an explicit quote
   // continuation. Stop at this node or its transparent right edge.
-  const boundary = /[^\S \t\r\n]|[\r\n][ \t]*>/u.exec(
-    text.slice(gap.end, gap.textEnd),
-  );
+  const boundary = /[\r\n][ \t]*>/u.exec(text.slice(gap.end, gap.textEnd));
   const end = boundary ? gap.end + boundary.index : gap.textEnd;
   let source = text.slice(gap.end, end);
   if (gap.formulaAhead) {
@@ -2773,13 +2787,15 @@ function nameFollows(text, gap) {
     pieces.push(text.slice(cursor, end));
     source = pieces.join("");
   }
-  const tail = source;
+  const separator = source.search(/[^\S \t\r\n]/u);
+  const tail = separator < 0 ? source : source.slice(0, separator);
   const name = /^[ \t\r\n]*\p{Lu}\p{L}*/u.exec(tail);
   if (!name) return false;
   const rest = tail.slice(name[0].length);
   // A transparent wrapper may hold the assignment target.
   if (
     !boundary &&
+    separator < 0 &&
     gap.nextInline &&
     !gap.nextInline.opaque &&
     /^(?:=|[!?]\p{L})/u.test(

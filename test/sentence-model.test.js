@@ -43,6 +43,14 @@ const expressions = [
   "$E(X|Y)  +  |b|$m/s",
   "$]0,  1]$",
   "$]0,5;  1,5[$",
+  "$x  =  +.25$",
+  "$x  +  {}\\sqrt{3}$",
+  "$2  +  ln x. See f(x)$m/s²",
+  "$2 | n  :<=>  n \\bmod 2 = 0$",
+  "$a/b!  =  2$",
+  "$]0,  1/2[$",
+  "$]0,  \\sqrt{2}[$",
+  "$|]0,  1[|$m/s²",
 ];
 const prices = [
   "It costs $10/month.",
@@ -58,7 +66,11 @@ const prices = [
   "Price ($)10.",
   "It costs $10/month! + sales tax.",
   "Price: $10 | Change: +USD 5.",
-  "Price ($)10.",
+  "Price \\[$]: 10.",
+  "It costs $10k/month! + tax.",
+  "It costs $10/month! + .50 tax.",
+  "Tickets cost $10 + \\$5.",
+  "Price: $10 | Stock: ≤5.",
 ];
 const contexts = [
   ["Use x=", "."],
@@ -83,13 +95,55 @@ function* documents() {
             yield { price, context, expression, suffix, held };
 }
 
-function inspect(model) {
+// Construct terms independently of expression detection. A smaller
+// operand replaces a whole nested term when reducing a failure.
+function* operands() {
+  const signs = ["-1", "+.5", "2", "z"];
+  const wrappers = [
+    (x) => "(" + x + ")",
+    (x) => "\\sqrt{" + x + "}",
+    (x) => "|" + x + "|",
+    (x) => "y^{" + x + "}",
+  ];
+  for (const atom of signs)
+    for (const outer of wrappers)
+      for (const inner of wrappers) {
+        yield [outer(inner(atom)), inner(atom), atom];
+      }
+}
+
+function* nested() {
+  for (const price of [
+    "It costs $10k/month! + tax.",
+    "It costs $10/month! + .50 tax.",
+    "Price: $10 | Stock: ≤5.",
+  ])
+    for (const left of ["x!", "2x", "x/y!"])
+      for (const op of ["+", "=", "<="])
+        for (const terms of operands()) {
+          const wrap = (t) => "$" + left + "  " + op + "  " + t + "$cm";
+          yield {
+            price,
+            context: ["Use x=", "."],
+            expression: wrap(terms[0]),
+            simpler: terms.slice(1).map(wrap),
+            suffix: "I paid 5$.",
+            held: false,
+          };
+        }
+}
+
+function render(model) {
   const { price, expression, context, suffix, held } = model;
   const [left, right] = context ?? ["Use ", "."];
   const parts = [price, left + expression + right, suffix].filter(Boolean);
   const extra = held ? "\n\nAlpha!Beta." : "";
   const input = parts.join(" ") + extra + "\n";
   const target = held ? input : parts.join("\n") + "\n";
+  return { input, target, expression, held };
+}
+function inspect(model) {
+  const { input, target, expression, held } = render(model);
   const tree = parse(input);
   const printed = printMarkdown(input, tree);
   const first = formatSentences(input, tree);
@@ -111,8 +165,16 @@ function inspect(model) {
 }
 
 test("generated prices, expressions and neighboring stops retain their independent roles", () => {
+  checkDocuments(documents(), 46332);
+  checkDocuments(nested(), 1728);
+});
+function checkDocuments(examples, total) {
   let count = 0;
-  for (let model of documents()) {
+  const seen = new Set();
+  for (let model of examples) {
+    const { input } = render(model);
+    assert.ok(!seen.has(input), input);
+    seen.add(input);
     count++;
     let failure = inspect(model);
     if (!failure) continue;
@@ -125,7 +187,16 @@ test("generated prices, expressions and neighboring stops retain their independe
         failure = observed;
       }
     }
+    for (const expression of model.simpler ?? []) {
+      const smaller = { ...model, expression };
+      const observed = inspect(smaller);
+      if (observed?.error === failure.error) {
+        model = smaller;
+        failure = observed;
+      }
+    }
     assert.fail("case " + count + ", " + failure.error + "\n" + failure.input);
   }
-  assert.equal(count, 28644);
-});
+  assert.equal(count, total);
+  assert.equal(seen.size, count);
+}
