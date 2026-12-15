@@ -605,7 +605,8 @@ function* tokens(
       // An ordinary annotation still needs a definite end. An elision
       // starts a word and cannot confirm the preceding title.
       const scopes = [];
-      let pending = [],
+      let stops = 0,
+        pending = [],
         strong = [],
         words = [];
       let previous, before;
@@ -616,13 +617,19 @@ function* tokens(
         // A possessive inside another quotation cannot close the
         // earlier title. Restore its evidence on leaving the nested scope.
         if (part.kind === "hardBreak") scopes.length = 0;
+        if (
+          part.kind === "gap" &&
+          (previous?.mark || terminalMarks.test(previous?.raw ?? ""))
+        )
+          stops++;
         if (part.raw === "“") {
-          scopes.push({ pending, strong, words });
+          scopes.push({ pending, strong, words, stops });
+          stops = 0;
           pending = [];
           strong = [];
           words = [];
         } else if (part.raw === "”" && scopes.length)
-          ({ pending, strong, words } = scopes.pop());
+          ({ pending, strong, words, stops } = scopes.pop());
         if (part.kind === "hardBreak" || part.raw === "‘")
           pending.length = strong.length = words.length = 0;
         const left = previous,
@@ -677,12 +684,16 @@ function* tokens(
           const leading = digits && link && hostKind(text, part, left, true);
           const group =
             digits &&
-            (!link || leading === "number" || leading === "long-number");
+            (!link ||
+              leading === "number" ||
+              leading === "long-number" ||
+              leading === "range");
           const quantity =
             group &&
             (!link ||
               (leading === "number" && /^\p{Nd}{3}[.,]\p{Nd}/u.test(next)) ||
-              (completeLabelToken(link, part, true) &&
+              (leading !== "range" &&
+                completeLabelToken(link, part, true) &&
                 /^\p{Nd}{3}(?:[.,]\p{Nd}|$)/u.test(next)));
           // A pronoun at the opening of speech and a linked ending
           // can be confirmed by an s-final word. An initial within a
@@ -699,7 +710,7 @@ function* tokens(
                   uppercaseLabel(link, inlineEndings))) &&
               clausePronoun(text, left, earlier, inlineEndings))
           )
-            strong.push(part.start);
+            strong.push({ at: part.start, stops });
           else if (word || group || extended) words.push(part.start);
           else if (
             !link ||
@@ -713,12 +724,17 @@ function* tokens(
         } else {
           // A weak possessive is not an endpoint for a pending word.
           // The closing mark can follow an inline atom or a clause comma.
-          if (!trailingApostrophe(text, part, left)) {
+          const weak = trailingApostrophe(text, part, left);
+          if (!weak) {
             for (const at of words) curlyPairs.add(at);
             words.length = 0;
             for (const at of pending) curlyPairs.add(at);
           }
-          for (const at of strong) curlyPairs.add(at);
+          // A weak possessive cannot confirm through an independent sentence.
+          for (const candidate of strong) {
+            if (weak && stops - candidate.stops > 1) words.push(candidate.at);
+            else curlyPairs.add(candidate.at);
+          }
           pending.length = strong.length = 0;
         }
       }
@@ -1061,14 +1077,14 @@ function hostKind(text, token, previous, group = false) {
     }
     fragment ??= hostFragment(part.value, part.type === "inlineCode");
     if (range) {
-      if (fragment.kind === "number") return "other";
+      if (fragment.kind === "number") return "range";
       break;
     }
     if (group && fragment.ellipsis && digits) {
       range = true;
       continue;
     }
-    if (group && fragment.dotted) return "other";
+    if (group && fragment.dotted) return fragment.rangeEnd ? "range" : "other";
     if (group && fragment.kind === "number") digits += fragment.digits;
     if (fragment.kind) {
       if (kind && (kind !== "number" || fragment.kind !== "number"))
@@ -2715,6 +2731,15 @@ function nameFollows(text, gap) {
   const name = /^[ \t\r\n]*\p{Lu}\p{L}*/u.exec(tail);
   if (!name) return false;
   const rest = tail.slice(name[0].length);
+  // A transparent wrapper may hold the assignment target.
+  if (
+    gap.nextInline &&
+    !gap.nextInline.opaque &&
+    text[gap.nextInline.end] === "=" &&
+    /^[ \t\r\n]+[\p{L}\p{N}_-]*$/u.test(rest)
+  )
+    return false;
+  if (/^[^.!?。！？]*[!?]\p{Lu}/u.test(rest)) return false;
   return !/^(?:[!?]\p{L}|[ \t\r\n]+[\p{L}\p{N}_-]+=)/u.test(rest);
 }
 
@@ -2759,7 +2784,9 @@ function delimiterEvidence(
     // boundary into the admission of a new, independent assignment.
     if (
       token.kind === "gap" &&
-      ((previous?.mark && !previous.abbreviated) ||
+      ((previous?.mark &&
+        !previous.abbreviated &&
+        (!previous.initial || !nameFollows(text, token))) ||
         terminalMarks.test(previous?.raw ?? ""))
     ) {
       if (scope.plain) scope.plain.cut = token.start;

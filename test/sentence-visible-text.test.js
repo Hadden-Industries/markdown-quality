@@ -1566,6 +1566,54 @@ test("prices cannot borrow a complete operand after an operator or an unmatched 
   );
 });
 
+test("a complete expression outranks a possible rate even before an adjacent unit", async () => {
+  await verify(
+    "Define $2 | n  :⇔  ∃k ∈ ℤ, n = 2k$.\n",
+    "Define $2 | n  :⇔  ∃k ∈ ℤ, n = 2k$.\n",
+  );
+  await verify(
+    "It costs $10/month. Use d=$a  +  | x |$cm.\n",
+    "It costs $10/month.\nUse d=$a  +  | x |$cm.\n",
+  );
+  await verify(
+    "Use $2x/ab!  +  f(x)$cm. It costs 5$.\n",
+    "Use $2x/ab!  +  f(x)$cm.\nIt costs 5$.\n",
+  );
+  await verify(
+    "Pick 'X' or *A.* Set **msg**='ok'.\n",
+    "Pick 'X' or *A.*\nSet **msg**='ok'.\n",
+  );
+  await verify(
+    "She said ‘Pay 1’000.00`...`15’[234.50 CHF](./). Then call.’\n",
+    "She said ‘Pay 1’000.00`...`15’[234.50 CHF](./). Then call.’\n",
+  );
+  await verify("Use \\[$]0,  1[$\\].\n", "Use \\[$]0,  1[$\\].\n");
+  for (const operand of ["+∞", "a  +  | x |", "a  +  |x|"]) {
+    const formula = "$" + operand + "$cm";
+    const input = "It costs $10/month. Use " + formula + ".\n";
+    await verify(input, input.replace(". Use", ".\nUse"));
+  }
+});
+test("an unrelated final line cannot hide a prior mandatory stop", async () => {
+  const first = "Read ‘I’[M SMITH, 2024](./).\nAlpha!Beta.\n";
+  for (const suffix of [
+    "",
+    "See “The ‘New’ Guide” for users’ records.\n",
+    "See “The ‘New’ Guide” for records.\n",
+  ]) {
+    const text = first + suffix;
+    assert.deepEqual(
+      auditSentenceLayout(text, parse(text)).map((t) => [t.rule, t.line]),
+      [["fused", 2]],
+    );
+    assert.deepEqual(await observe(text, "check"), {
+      exit: 1,
+      output: text,
+      rules: ["fused"],
+    });
+  }
+});
+
 test("unchanged bytes retain uneditable findings across prices and styled hosts", async () => {
   const cases = [
     ["It costs $10/month. Alpha!Beta. Use x=$a  +  b$.\n", [["fused", 1]]],
@@ -1629,6 +1677,15 @@ test("unchanged bytes retain uneditable findings across prices and styled hosts"
       "Read ‘Volume:&nbsp; I’[m = 1](./).\nAlpha!Beta.\nSee “Users’ Guide”.\n",
       [["fused", 2]],
     ],
+    ["It costs $10/month. Alpha!Beta. Use t=$+∞$s.\n", [["fused", 1]]],
+    [
+      "Read ‘I’[M SMITH, 2024](./).\nAlpha!Beta.\nSee “The ‘New’ Guide” for users’ records.\n",
+      [["fused", 2]],
+    ],
+    [
+      "She said 'Set x='ok'[docs](./) and ask *J.* Smith for users' IDs!'Next.\n",
+      [["fused", 1]],
+    ],
   ];
   for (const [text, findings] of cases) {
     const tree = parse(text);
@@ -1690,24 +1747,30 @@ test("competing expression candidates never share a dollar or rescan an earlier 
 test("disjoint formula selection equals exhaustive matching on short paths", () => {
   // Independent enumeration is deliberately limited to tiny paths.
   for (let n = 1; n <= 8; n++) {
-    for (let kinds = 0; kinds < 2 ** n; kinds++) {
+    for (let kinds = 0; kinds < 3 ** n; kinds++) {
       const chain = Array.from({ length: n }, (_, i) => ({
         start: 2 * i,
         end: 2 * i + 3,
-        strong: Boolean(kinds & (1 << i)),
+        strong: Math.floor(kinds / 3 ** i) % 3 === 2,
+        rate: Math.floor(kinds / 3 ** i) % 3 === 0,
       }));
       let best = [],
-        strong = -1;
+        strong = -1,
+        formulas = -1;
       for (let mask = 0; mask < 2 ** n; mask++) {
         if (mask & (mask << 1)) continue;
         const selected = chain.filter((_, i) => mask & (1 << i));
         const weight = selected.filter((p) => p.strong).length;
+        const nonRates = selected.filter((p) => !p.rate).length;
         if (
           weight > strong ||
-          (weight === strong && selected.length > best.length)
+          (weight === strong &&
+            (nonRates > formulas ||
+              (nonRates === formulas && selected.length > best.length)))
         ) {
           best = selected;
           strong = weight;
+          formulas = nonRates;
         }
       }
       assert.deepEqual([...disjointExpressions(chain)], best);
@@ -1723,6 +1786,10 @@ test("disjoint formula selection equals exhaustive matching on short paths", () 
       get end() {
         reads++;
         return 2 * i + 3;
+      },
+      get rate() {
+        reads++;
+        return false;
       },
       get strong() {
         reads++;

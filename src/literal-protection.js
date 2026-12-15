@@ -32,7 +32,12 @@ function expressionKind(body) {
   const rest = body.slice(number[0].length);
   // A rate followed by a prose stop cannot outrank a later
   // independently delimited expression. Keep isolated divisions.
-  if (/^\/\p{L}{2,}[.!?](?=\s)/u.test(rest)) return "rate";
+  if (
+    !/\p{L}/u.test(number[0]) &&
+    /^\/\p{L}{2,}[.!?](?=\s)/u.test(rest) &&
+    !/^\/\p{L}{2,}!\s+[\p{Sm}^_*/-]/u.test(rest)
+  )
+    return "rate";
   if (/^\\[a-zA-Z]/u.test(rest)) return "numeric";
   const op = /^[\p{Sm}^_*/-][ \t\r\n]*(?:[+−-][ \t\r\n]*)?/u.exec(rest);
   if (!op) return;
@@ -49,7 +54,9 @@ function expressionKind(body) {
     const field = /^\p{L}[\p{L}\p{M}\p{N} \t_-]*[:：]/u.exec(right);
     if (
       field &&
-      !/^[ \t]*(?:\\[a-zA-Z]|[=≡])/u.test(right.slice(field[0].length))
+      !/^[ \t]*(?:\\[a-zA-Z]|(?![+−-])\p{Sm})/u.test(
+        right.slice(field[0].length),
+      )
     )
       return;
   }
@@ -71,8 +78,7 @@ function terminalBarCloses(body) {
     }
     if (body[i] !== "|") continue;
     if (i === body.length - 1) return open;
-    if (open && !/\s/u.test(body[i - 1])) open = false;
-    else if (!/\s/u.test(body[i + 1])) open = true;
+    open = !open;
   }
   return false;
 }
@@ -112,10 +118,14 @@ function* expressionCandidates(text, start, end, softGap) {
     const opens =
       after && !/^\s/u.test(after) && !/[\p{L}\p{N}]$/u.test(before);
     // A currency sign alone between matching brackets labels a field.
+    // Count the escape run preceding the opening bracket in this node.
+    let escapeStart = i - 1;
+    while (escapeStart > start && text[escapeStart - 1] === "\\") escapeStart--;
     if (
-      (before.endsWith("(") && after.startsWith(")")) ||
-      (before.endsWith("[") && after.startsWith("]")) ||
-      (before.endsWith("{") && after.startsWith("}"))
+      (i - 1 - escapeStart) % 2 === 0 &&
+      ((before.endsWith("(") && after.startsWith(")")) ||
+        (before.endsWith("[") && after.startsWith("]")) ||
+        (before.endsWith("{") && after.startsWith("}")))
     ) {
       left = -1;
       joins = undefined;
@@ -142,7 +152,7 @@ function* expressionCandidates(text, start, end, softGap) {
           kind !== "rate" &&
           plausibleStart &&
           (!opens || terminal || pairedBar || symbolOperand || !operator);
-        yield { start: left, end: i + 1, joins, strong };
+        yield { start: left, end: i + 1, joins, strong, rate: kind === "rate" };
       }
     }
     left = opens ? i : -1;
@@ -151,22 +161,33 @@ function* expressionCandidates(text, start, end, softGap) {
 }
 
 // Adjacent candidates conflict only at their shared dollar. Maximize
-// independently supported spans first, then the total number retained.
+// independently supported spans, then all non-rate spans, then the
+// total. A complete expression outranks a possible price conflict.
 // Keep the earlier solution on a tie. Never copy a growing prefix.
 function* selectChain(chain) {
   const keep = new Uint8Array(chain.length);
   let strong = 0,
+    formulas = 0,
+    priorFormulas = 0,
     total = 0,
     priorStrong = 0,
     priorTotal = 0;
   for (let i = 0; i < chain.length; i++) {
     const withStrong = priorStrong + Number(chain[i].strong);
     const withTotal = priorTotal + 1;
+    const withFormulas = priorFormulas + Number(!chain[i].rate);
+    priorFormulas = formulas;
     priorStrong = strong;
     priorTotal = total;
-    if (withStrong > strong || (withStrong === strong && withTotal > total)) {
+    if (
+      withStrong > strong ||
+      (withStrong === strong &&
+        (withFormulas > formulas ||
+          (withFormulas === formulas && withTotal > total)))
+    ) {
       keep[i] = 1;
       strong = withStrong;
+      formulas = withFormulas;
       total = withTotal;
     }
   }
@@ -244,6 +265,7 @@ export function hostFragment(value, code = false) {
         digits,
         boundary: true,
         ellipsis: value === "...",
+        rangeEnd: kind === "number" && value.endsWith("...", i + 1),
         dotted:
           /^[.,．]$/u.test(point) &&
           !(
