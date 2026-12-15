@@ -297,7 +297,8 @@ function base(tokens, start) {
       !v.space &&
       (isNumber(tokens.get(end - 1)) || tokens.get(end - 1).kind === "quantity")
     ) {
-      coefficient = true;
+      coefficient = variable(v);
+      if (coefficient) explicit = true;
       end = v.next;
       continue;
     }
@@ -398,7 +399,8 @@ function expression(tokens, start = 0, limit = tokens.length) {
   let last = start,
     relationSeen = false,
     equated = false;
-  let algebraic = false,
+  let leadingPower = false,
+    algebraic = false,
     bars = 0,
     firstOperator;
   if (tokens.get(start)?.value === "!" && start + 1 < limit) {
@@ -412,6 +414,10 @@ function expression(tokens, start = 0, limit = tokens.length) {
       ((start > 0 && [",", ";", ":"].includes(t.value)) ||
         ((formal || operators > 0) && [",", ";"].includes(t.value)))
     ) {
+      if (start === 0 && at + 1 === limit) {
+        last = ++at;
+        break;
+      }
       separators++;
       needed = true;
       at++;
@@ -429,9 +435,9 @@ function expression(tokens, start = 0, limit = tokens.length) {
       continue;
     }
     if (t.value === "|") {
-      const role = start === 0 && !bars ? barRole(tokens, at) : undefined;
-      if (role?.kind === "column") break;
-      if (role) {
+      const role = !bars ? barRole(tokens, at) : undefined;
+      if (start === 0 && role?.kind === "column") break;
+      if (role && role.kind !== "column") {
         relationSeen = true;
         equated = true;
         needed = true;
@@ -441,10 +447,36 @@ function expression(tokens, start = 0, limit = tokens.length) {
       }
       if (bars && !needed) {
         bars--;
+        explicit = true;
         at = decoratedEnd(tokens, at + 1).end;
         if (!bars) last = at;
         needed = false;
         continue;
+      }
+      // A script on an evaluation bar qualifies the previous term.
+      if (!bars && !needed) {
+        const script = decoratedEnd(tokens, at + 1);
+        if (script.power) {
+          explicit = true;
+          formal = true;
+          last = at = script.end;
+          continue;
+        }
+        // A spaced binary double bar needs a real right-hand term.
+        if (
+          t.space &&
+          tokens.get(at + 1)?.value === "|" &&
+          !tokens.get(at + 1).space &&
+          tokens.get(at + 2)?.space &&
+          base(tokens, at + 2)
+        ) {
+          explicit = true;
+          formal = true;
+          needed = true;
+          operators++;
+          at += 2;
+          continue;
+        }
       }
       if (needed || !t.space || !tokens.get(at + 1)?.space) {
         // Consecutive opening bars can wrap a second norm. Only
@@ -467,7 +499,9 @@ function expression(tokens, start = 0, limit = tokens.length) {
         !t.space &&
         isName(tokens.get(at - 1)) &&
         isName(tokens.get(at + 1)) &&
-        !tokens.get(at + 1).space;
+        !tokens.get(at + 1).space &&
+        !variable(tokens.get(at - 1)) &&
+        !variable(tokens.get(at + 1));
       if (!hyphenated) {
         explicit = true;
         firstOperator ??= t.value;
@@ -480,6 +514,7 @@ function expression(tokens, start = 0, limit = tokens.length) {
     const term = base(tokens, at);
     if (!term) break;
     if (!needed) implicit = true;
+    if (!terms && term.powered) leadingPower = true;
     const atom = tokens.get(term.atom);
     const factor = term.coefficient || isNumber(atom) || variable(atom);
     const factorial =
@@ -542,6 +577,7 @@ function expression(tokens, start = 0, limit = tokens.length) {
     explicit,
     equated,
     algebraic,
+    leadingPower,
     operators,
     firstOperator,
   };
@@ -631,7 +667,11 @@ function price(tokens) {
   if (isName(tokens.get(end)) && !tokens.get(end).space)
     end = unitEnd(tokens, end) ?? end + 1;
   let rate = false;
-  if (tokens.get(end)?.value === "/") {
+  if (
+    tokens.get(end)?.value === "/" &&
+    !tokens.get(end).space &&
+    !tokens.get(end + 1)?.space
+  ) {
     const denominator = unitEnd(tokens, end + 1);
     if (denominator) {
       end = denominator;
@@ -639,7 +679,8 @@ function price(tokens) {
     }
   }
   let at = end,
-    qualified = rate;
+    qualified = rate,
+    escapedCharge = false;
   if (tokens.get(at)?.value === "!" && signs.has(tokens.get(at + 1)?.value))
     at++;
   const charge = signs.has(tokens.get(at)?.value);
@@ -652,9 +693,13 @@ function price(tokens) {
       break;
     }
     if (t.kind === "group") {
+      const followedByCharge =
+        signs.has(tokens.get(t.next)?.value) &&
+        tokens.get(t.next + 1)?.value === "\\$" &&
+        isNumber(tokens.get(t.next + 2));
       if (
         (!t.space && !(t.value === "（" && at === end)) ||
-        t.mathematical ||
+        (t.mathematical && !followedByCharge) ||
         (charge && signs.has(tokens.get(at - 1)?.value))
       )
         return { kind: "none" };
@@ -668,6 +713,7 @@ function price(tokens) {
       isNumber(tokens.get(at + 2))
     ) {
       qualified = true;
+      escapedCharge = true;
       at += 3;
       continue;
     }
@@ -687,15 +733,17 @@ function price(tokens) {
         right: right > at && !reference ? right : undefined,
         stop: at,
         qualified,
+        escapedCharge,
       };
     }
+    if (t.value === "\\$" && isNumber(tokens.get(at + 1))) escapedCharge = true;
     if (
       t.value === "%" ||
       t.value === "\\$" ||
       (charge &&
         t.kind === "quantity" &&
-        tokens.get(at + 1)?.space &&
-        isName(tokens.get(at + 1)))
+        isName(tokens.get(at + 1)) &&
+        (tokens.get(at + 1).space || !variable(tokens.get(at + 1))))
     )
       qualified = true;
     if (!(
@@ -744,14 +792,23 @@ function classify(tokens, math, money, opens) {
   if (money.kind === "column") return money.right ? undefined : "tentative";
   if (numeric) {
     const cue = tokens.get(signed + 1);
-    const op = isName(cue) && !cue.space ? tokens.get(signed + 2) : cue;
+    // A separated identifier needs an attached mathematical operation.
+    // Later operators in ordinary prose cannot establish this cue.
+    const next = tokens.get(signed + 2);
+    const op = isName(cue) && (!cue.space || variable(cue)) ? next : cue;
     const looks =
-      (variable(cue) && (math.equated || math.explicit)) ||
       isMark(op) ||
       op?.kind === "group" ||
       op?.kind === "command" ||
       post.has(op?.value);
     if (!looks) return;
+    // A separated currency charge is positive evidence even when its
+    // other end competes with a fresh expression. An established
+    // equation or powered leading term retains its own operands.
+    if (money.escapedCharge && !math.equated && !math.leadingPower) {
+      if (money.right) return;
+      if (opens) return "tentative";
+    }
     if (opens && !rightEdge(tokens, math))
       return money.right ? undefined : "tentative";
     if (
@@ -768,7 +825,14 @@ function classify(tokens, math, money, opens) {
     )
       return "certain";
     if (money.right) return;
-    if (math.kind === "partial") return opens ? "tentative" : undefined;
+    if (math.kind === "partial") {
+      // A delimited formula with an admitted cue can use notation
+      // outside this reader. Failure to parse gives it no priority.
+      return opens ||
+        (money.kind === "none" && lastAmount(tokens) === undefined)
+        ? "tentative"
+        : undefined;
+    }
     if (money.stop !== undefined && opens) {
       const tail = tokens.get(tokens.length - 1);
       if (
@@ -779,7 +843,11 @@ function classify(tokens, math, money, opens) {
         return "tentative";
       return "possible";
     }
-    if (math.kind !== "operation" && math.kind !== "product") return;
+    // An isolated delimited span with the required local cue can be
+    // literal without complete notation support. Do not treat this as
+    // affirmative evidence when two intervals share a mark.
+    if (math.kind !== "operation" && math.kind !== "product")
+      return money.kind === "none" ? "tentative" : undefined;
     if (tokens.get(math.end - 1)?.value === "\\$") return;
   }
   if (math.kind === "relation" || math.equated) return "certain";
