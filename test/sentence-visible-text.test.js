@@ -934,6 +934,65 @@ test("an attached annotation keeps the stop of the quoted sentence", async () =>
   }
 });
 
+// Combine independently specified outcomes. A later possessive, elision
+// or balanced command cannot donate a closing mark to the first sentence.
+test("complete titles and commands remain closed under concatenation", () => {
+  for (const first of [
+    "Read ‘Echo’[docs](./).",
+    "Read 'Echo'[docs](./).",
+    "Type 'id='.",
+    "Set prefix='id='[docs](./).",
+    "Set flag='true'[docs](./).",
+    "Type 'width=', then enter 6'.",
+    "Set x='ok'.",
+    "Use 'config().key=' for the users' IDs.",
+  ])
+    for (const tail of [
+      "It was popular in the ’90s.",
+      "Compare users’ names with their managers’.",
+      "Check users' records.",
+      "Pass '--color='blue'' to the command.",
+      "The default is 5'.",
+      "Type 'id='.\nUse ',' instead.",
+      "She said 'I'[m](./) ready. Call me.'\nNext.",
+      "Set x='ok'.\nShe said 'I'[m](./) ready. Call me.'\nNext.",
+    ]) {
+      const authored = first + "\n" + tail + "\n";
+      checkLayout(first + " " + tail.replaceAll("\n", " ") + "\n", authored);
+      checkLayout(authored, authored);
+    }
+});
+
+test("adding a sibling preserves both endpoints of a child operand", () => {
+  for (const prefix of ["She said 'Set retries=", "Set prompt='Set retries="])
+    for (const value of [
+      "'5'",
+      "' '",
+      "'auto'",
+      "'auto'[docs](./)",
+      "'He's ready'",
+      "'He'[s](./) ready'",
+    ])
+      for (const sibling of [
+        "",
+        " and press 'OK'",
+        " and press 'OK'[docs](./)",
+      ]) {
+        const body = prefix + value + sibling + ". Then go.'";
+        const authored = body + "\nNext.\n";
+        checkLayout(body + " Next.\n", authored);
+        checkLayout(authored, authored);
+      }
+});
+
+test("emphasis does not turn a textless link into a sentence annotation", () => {
+  for (const marker of ["", "*", "**"])
+    for (const link of ["[](./)", "[![x](./)](./)"]) {
+      const text = "She said ‘Go.’" + marker + link + marker + " Next.\n";
+      checkLayout(text, text);
+    }
+});
+
 // The two ambiguous cases are outside this repair. Permit an unchanged
 // preview or a break after the complete utterance, never within it.
 test("deferred labels do not gain edits inside quoted text", async () => {

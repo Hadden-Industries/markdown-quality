@@ -52,7 +52,7 @@ function codeHints(value) {
 
 // A fixed-size summary suffices even for a long protected identifier.
 // Numeric fragments can join across nodes. Any other continuation turns
-// a single I or a decimal run into an ordinary word.
+// a single initial, pronoun or decimal run into an ordinary word.
 export function hostFragment(value) {
   let kind;
   for (let i = value.length; i > 0;) {
@@ -62,7 +62,9 @@ export function hostFragment(value) {
     if (!/[\p{L}\p{N}\p{M}\p{Pc}]/u.test(point))
       return { kind, boundary: true };
     if (!kind && /^[iI]$/u.test(point)) kind = "pronoun";
-    else if (kind !== "pronoun" && /^\p{Nd}$/u.test(point)) kind = "number";
+    else if (!kind && /^\p{Lu}$/u.test(point)) kind = "initial";
+    else if ((!kind || kind === "number") && /^\p{Nd}$/u.test(point))
+      kind = "number";
     else return { kind: "other", boundary: true };
   }
   return { kind, boundary: false };
