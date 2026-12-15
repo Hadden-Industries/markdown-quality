@@ -351,6 +351,45 @@ test("the reviewed reader keeps exact mathematical spellings and price refusals"
     await verifyDollarCase({ id, input, target, blocked });
 });
 
+test("adjacent charges and symbolic coefficients agree with the historical sentence requirements", async () => {
+  for (const [id, input, blocked, target = input] of [
+    [
+      "01",
+      "It costs $10 a month + tax. Use (1)$E  =  mc^2$.\n",
+      false,
+      "It costs $10 a month + tax.\nUse (1)$E  =  mc^2$.\n",
+    ],
+    ["02a", "Only $10 + \\$5! Alpha!Beta. I paid 5$.\n", true, undefined],
+    ["02b", "Only $10k! + \\$5 tax. Alpha!Beta. I paid 5$.\n", true, undefined],
+    [
+      "03",
+      "Price: $10 (per m^2) + \\$5 shipping. Alpha!Beta. I paid 5$.\n",
+      true,
+      undefined,
+    ],
+    [
+      "04",
+      "Price: $10 + ½hr of labor. Use (1)$E  =  mc^2$.\n",
+      false,
+      "Price: $10 + ½hr of labor.\nUse (1)$E  =  mc^2$.\n",
+    ],
+    ["05", "Compute $2x-y.  Extra terms$.\n", false, undefined],
+    ["06", "Use $2  +  f (2x). Case 2$.\n", false, undefined],
+    ["07", "Compute $2  /  x^{1/2}. Case 2$.\n", false, undefined],
+    ["08", "Compute $2  +  x = 4,$ where x is real.\n", false, undefined],
+    ["09", "Compute $2  +  x^2|_{x=3}  =  11$.\n", false, undefined],
+    [
+      "10",
+      "Rate $5/h. Use (1)$\\boxed{2 | n  :⇔  n \\bmod 2 = 0}$.\n",
+      false,
+      "Rate $5/h.\nUse (1)$\\boxed{2 | n  :⇔  n \\bmod 2 = 0}$.\n",
+    ],
+    ["11", "Check $2^2  ||  12$ for exact divisibility.\n", false, undefined],
+    ["12", "Compute $2（|x|,  |y|）. Case 2$.\n", false, undefined],
+  ])
+    await verifyDollarCase({ id, input, target, blocked });
+});
+
 test("terminal ownership preserves complete formulas and exterior diagnostics", async () => {
   const literal = [
     "Use $2  (x + 1). Case 2$.\n",

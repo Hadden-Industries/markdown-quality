@@ -286,6 +286,59 @@ test("nested absolute values require every closer at each depth", () => {
   }
 });
 
+test("an isolated mathematical cue need not resolve all notation to keep the literal", () => {
+  for (const body of [
+    "2  +  x = 4,",
+    "2  +  x^2|_{x=3}  =  11",
+    "2x-y.  Extra terms",
+    "2^2  ||  12",
+    "2（|x|,  |y|）. Case 2",
+  ]) {
+    const literal = "$" + body + "$";
+    const input = "Compute " + literal + ".\n";
+    assert.deepEqual(
+      [...inlineExpressions(input)].map((t) => input.slice(t.start, t.end)),
+      [literal],
+      body,
+    );
+  }
+  for (const body of ["2 +", "x |", "x = (y +)"])
+    assert(!expressionEvidence(body, "", "x", true, false)?.independent, body);
+});
+
+test("ordinary costs cannot borrow a following mathematical opener", () => {
+  const seen = new Set();
+  for (const price of [
+    "It costs $10 a month + tax.",
+    "Price: $10 + ½hr of labor.",
+    "Only $10 + \\$5!",
+    "Price: $10 (per m^2) + \\$5 shipping.",
+    "Rate $5/h.",
+  ])
+    for (const variable of ["x", "y", "𝑛"])
+      for (const term of [
+        "2  " + variable + "^2  =  8. Extra terms",
+        "2  +  f (2" + variable + "). Case 2",
+        "2  /  " + variable + "^{1/2}. Case 2",
+        "2  +  " + variable + "^2|_{" + variable + "=3}  =  11",
+        "2^2  ||  12" + variable,
+        "\\boxed{2 | " + variable + "  :⇔  " + variable + " \\bmod 2 = 0}",
+        "2  +  " + variable + " = 4,",
+      ])
+        for (const suffix of [".", "cm. Alpha!Beta. I paid 5$."]) {
+          const header = price + " Use (1)";
+          const literal = "$" + term + "$";
+          const input = header + literal + suffix + "\n";
+          assert.deepEqual(
+            [...inlineExpressions(input)].map((t) => [t.start, t.end]),
+            [[header.length, header.length + literal.length]],
+            input,
+          );
+          seen.add(input);
+        }
+  assert.equal(seen.size, 210);
+});
+
 test("a trailing bar remains incomplete without an operand", () => {
   for (const body of ["10 |", "x |", "x + |"]) {
     const reading = readDollarPair(body, true, false);
