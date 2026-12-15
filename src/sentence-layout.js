@@ -637,6 +637,7 @@ function* tokens(
         if (
           part.kind === "text" &&
           letterOrDigit.test(part.raw) &&
+          (letterOrDigit.test(before?.raw ?? "") || before?.kind === "atom") &&
           /^[!?！？]$/u.test(previous?.raw ?? "")
         )
           stops++;
@@ -2751,7 +2752,9 @@ function wideGroups(text, paragraph, quotes, diagnostic, hints) {
 function nameFollows(text, gap) {
   // Do not inspect a protected expression or an explicit quote
   // continuation. Stop at this node or its transparent right edge.
-  const boundary = /[\r\n][ \t]*>/u.exec(text.slice(gap.end, gap.textEnd));
+  const boundary = /[^\S \t\r\n]|[\r\n][ \t]*>/u.exec(
+    text.slice(gap.end, gap.textEnd),
+  );
   const end = boundary ? gap.end + boundary.index : gap.textEnd;
   let source = text.slice(gap.end, end);
   if (gap.formulaAhead) {
