@@ -297,6 +297,7 @@ function lastAtomMark(text, node, inlineEndings) {
   if (!mark || !terminalMarks.test(mark)) return false;
   return {
     mark: true,
+    initial: node.type === "text" && /^[A-Z]\.$/u.test(value.trim()),
     abbreviated:
       node.type === "text" &&
       mark === "." &&
@@ -304,7 +305,7 @@ function lastAtomMark(text, node, inlineEndings) {
         text,
         start.offset + value.trimEnd().length - 1,
         start.offset,
-        /^[A-Z]\.$/u.test(value.trim()),
+        false,
       ),
   };
 }
@@ -535,13 +536,22 @@ function followingProse(text, paragraph, quoteDepth, diagnostic) {
   return following;
 }
 
+// Character-reference terminators are not rendered punctuation.
+// Look back over just the adjacent source word when decoding is needed.
+function clauseBeforeGap(text, end) {
+  if (text[end - 1] !== ";")
+    return /[,:!?，；：！？]/u.test(text[end - 1] ?? "");
+  let start = end - 1;
+  while (start > 0 && !whitespace.test(text[start - 1])) start--;
+  return /[,;:!?，；：！？]$/u.test(decodeMarkdown(text.slice(start, end)));
+}
+
 // Distinguish an initial in a title from a pronoun at a clause edge.
 // A transparent wrapper can contain the preceding clause too.
 function clausePronoun(text, token, earlier, inlineEndings) {
   const begins =
     earlier?.raw === "‘" ||
-    (earlier?.kind === "gap" &&
-      /[,;:!?，；：！？]/u.test(text[earlier.start - 1] ?? ""));
+    (earlier?.kind === "gap" && clauseBeforeGap(text, earlier.start));
   if (token.kind === "text") return begins && /^[iI]$/u.test(token.raw);
   if (!token.node) return false;
   const fragments = precedingText([token.node], 0, inlineEndings, true);
@@ -655,7 +665,9 @@ function* tokens(
           if (
             quantity ||
             word === "name" ||
-            (extended && clausePronoun(text, left, earlier, inlineEndings))
+            (extended &&
+              sentenceLower(rendered.tail) &&
+              clausePronoun(text, left, earlier, inlineEndings))
           )
             strong.push(part.start);
           else if (word || group || extended) words.push(part.start);
@@ -1016,7 +1028,7 @@ function hostKind(text, token, previous, group = false) {
         ),
       );
     }
-    fragment ??= hostFragment(part.value);
+    fragment ??= hostFragment(part.value, part.type === "inlineCode");
     if (group && fragment.dotted) return "other";
     if (group && fragment.kind === "number") digits += fragment.digits;
     if (fragment.kind) {
@@ -2697,7 +2709,9 @@ function delimiterEvidence(
     // boundary into the admission of a new, independent assignment.
     if (
       token.kind === "gap" &&
-      ((previous?.mark && !previous.abbreviated) ||
+      ((previous?.mark &&
+        !previous.abbreviated &&
+        (!previous.initial || token.lineBreak)) ||
         terminalMarks.test(previous?.raw ?? ""))
     ) {
       if (scope.plain) scope.plain.cut = token.start;
