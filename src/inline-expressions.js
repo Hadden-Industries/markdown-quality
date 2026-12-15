@@ -96,8 +96,20 @@ function firstClause(text) {
       if (/[\p{Sm}^_*/\\]/u.test(ch)) return;
     } else if (/[.!?]/u.test(ch) && /\s/u.test(text[i + 1])) {
       const after = skip(text, i + 1);
-      if (ch === "!" && (continuation(text, after) || definition(text, after)))
-        continue;
+      if (ch === "!") {
+        const operation = continuation(text, after);
+        // A signed charge can begin a separate phrase after a price.
+        // Leave that reading open unless the right-hand term supplies
+        // evidence for a continued expression.
+        if (
+          definition(text, after) ||
+          (operation &&
+            (!/^[+−-]$/u.test(operation.sign) ||
+              operation.right.role !== "word" ||
+              text[operation.right.end] === "("))
+        )
+          continue;
+      }
       return {
         head: text.slice(0, i).trim(),
         stop: ch,
@@ -113,18 +125,22 @@ function firstClause(text) {
 function priceField(text) {
   const match = /^\|\s*[\p{L}\p{M}][\p{L}\p{M}\p{N} \t_-]*[:：]/u.exec(text);
   if (!match || definition(text, match[0].length)) return false;
-  const close = text.indexOf("|", match[0].length);
-  if (close !== -1 && definition(text, close + 1)) {
-    const inside = text.slice(1, close).trim();
-    // A delimiter attached to both sides of one operand can own
-    // the relation. A standalone column separator cannot.
+  // A definition can begin with its own operand. Test only that
+  // operand, never an operator in a subsequent field.
+  const value = operand(text, match[0].length);
+  if (!value) return true;
+  const end = afterPostfix(text, value.end);
+  if (text[end] === "|") {
+    // A norm holds a single ratio. An intervening phrase leaves
+    // the later bar available as a column separator.
     if (
+      value.end === end &&
       !/\s/u.test(text[1]) &&
-      !/\s/u.test(text[close - 1]) &&
-      !/[.!?]\s/u.test(inside)
+      !/\s/u.test(match[0].slice(1).trim()) &&
+      definition(text, end + 1)
     )
       return false;
-  }
+  } else if (definition(text, end) || continuation(text, end)) return false;
   return true;
 }
 
@@ -139,6 +155,8 @@ function chargeClause(text) {
   }
   if (text[at] === "!") at = skip(text, at + 1);
   if (/^[+−-]$/u.test(text[at] ?? "")) at = skip(text, at + 1);
+  // A note follows a gap. A function applied to a group is one term.
+  if (/[\p{L}\p{N}\p{M}]\(/u.test(text)) return false;
   // Surcharges, annotations and surrounding prose. A relation,
   // exponent or TeX control would leave the clause unexplained.
   return /^(?:\\?\$)?[\p{L}\p{M}\p{N}%.,\s()]*$/u.test(text.slice(at));
@@ -175,7 +193,8 @@ function endsInAmount(text) {
       if (!before) return true;
       if (!/[\s:：]/u.test(text[before - 1])) return false;
       const label = text.slice(0, before).trimEnd();
-      if (/[.!?]$/u.test(label)) return true;
+      if (before !== at && /[=\p{Sm}]\s*[\p{L}\p{M}\p{N}]+$/u.test(label))
+        return false;
       return /(?:^|[^\p{L}\p{M}\\])[\p{L}\p{M}]+[:：]?$/u.test(label);
     }
     at = end;
@@ -184,6 +203,7 @@ function endsInAmount(text) {
 }
 
 function monetaryReading(body, first) {
+  if (first.start && !/^[+−-]\s*$/u.test(body.slice(0, first.start))) return;
   const end =
     first.role === "number" ? amountEnd(body, first.start) : first.end;
   const suffix = body
@@ -192,23 +212,32 @@ function monetaryReading(body, first) {
     .trim();
   if (first.role === "word") {
     // A unit ratio can introduce ordinary prose without a full stop.
+    if (suffix[0] !== "/") return;
+    const denominator = operand(suffix, 1);
+    if (!denominator || denominator.role !== "word") return;
+    const next = afterPostfix(suffix, denominator.end);
     if (
-      /^\/[\p{L}\p{M}][\p{L}\p{M}\p{N}^]*(?=$|[\s\p{Pe}\p{Pf}\p{Pd}|,.!?])/u.test(
-        suffix,
-      ) &&
-      endsInAmount(suffix)
+      definition(suffix, next) ||
+      (continuation(suffix, next) && suffix[next] !== "|")
     )
-      return "possible";
+      return;
+    if (endsInAmount(suffix)) return "possible";
     return;
   }
   if (priceField(suffix)) return endsInAmount(suffix) ? "pair" : "possible";
   const clause = firstClause(suffix);
   if (!clause?.rest || !chargeClause(clause.head)) return;
-  if (
-    clause.stop === "!" &&
-    /^[\p{Ll}\p{Lo}][\p{L}\p{M}]*\s+\p{Nd}+(?:[.,]\p{Nd}+)?$/u.test(clause.rest)
-  )
-    return;
+  if (clause.stop === "!") {
+    const infix = read(word, clause.rest, 0);
+    if (infix && infix < clause.rest.length && /\s/u.test(clause.rest[infix])) {
+      const value = operand(clause.rest, infix);
+      if (
+        value?.role === "number" &&
+        amountEnd(clause.rest, value.start) === clause.rest.length
+      )
+        return;
+    }
+  }
   return endsInAmount(clause.rest) ? "pair" : "possible";
 }
 
@@ -354,6 +383,18 @@ function terminalBarCloses(body) {
   return false;
 }
 
+// A symbolic product can have implicit multiplication. Require
+// complete terms before assigning evidence to an otherwise plain span.
+function symbolicTerms(text, at) {
+  while (at < text.length) {
+    const next = skip(text, at);
+    const end = read(word, text, next);
+    if (end === next) return Boolean(continuation(text, next));
+    at = end;
+  }
+  return true;
+}
+
 export function expressionEvidence(body, before, after, opens, bracketed) {
   const interval = intervalBody(body);
   const kind = expressionRole(body, interval, opens);
@@ -390,6 +431,13 @@ export function expressionEvidence(body, before, after, opens, bracketed) {
         pairedBar ||
         interval ||
         !operatorEnd);
-    return { strong, credible, provisional: kind === "provisional" };
+    // Only affirmative operands can win the secondary comparison.
+    // Prose, a possible charge and a dangling operator get no bonus.
+    const symbolic =
+      kind === "plain" &&
+      complete &&
+      atom?.role === "word" &&
+      symbolicTerms(body, atom.end);
+    return { strong, credible, independent: credible || symbolic };
   }
 }

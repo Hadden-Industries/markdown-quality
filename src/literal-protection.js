@@ -84,7 +84,7 @@ export function* expressionCandidates(text, start, end, softGap) {
 }
 
 // Adjacent candidates conflict only at their shared dollar. Maximize
-// strong, credible and nonmonetary spans in that order, then the
+// strong, credible and independently supported spans in that order, then the
 // total. Two provisional charges cannot displace an intact formula.
 // Keep the earlier solution on a tie. Never copy a growing prefix.
 function* selectChain(chain) {
@@ -101,7 +101,8 @@ function* selectChain(chain) {
     const withStrong = priorStrong + Number(chain[i].strong);
     const withTotal = priorTotal + 1;
     const withFormulas = priorFormulas + Number(chain[i].credible);
-    const withIndependent = priorIndependent + Number(!chain[i].provisional);
+    const withIndependent =
+      priorIndependent + Number(chain[i].independent === true);
     priorIndependent = independent;
     priorFormulas = formulas;
     priorStrong = strong;

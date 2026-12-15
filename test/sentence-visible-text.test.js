@@ -1843,8 +1843,37 @@ test("a price label with a tab still reports the attached sentence", async () =>
   }
 });
 
+test("infix numbers and complete equations cannot close a price passage", async () => {
+  for (const text of [
+    "Compute $2 + 3! mod 1,000,000$.\n",
+    "Use $2  +  x. Let y = x +1$.\n",
+    "Use $2  +  x. For x = 1, see Eq. 3$.\n",
+    "Define $2 | n : n  ≡  0 mod 2$.\n",
+    "Use $2  +  f(x). Set x to 3$.\n",
+    "Use $±2  +  x. Case 2$.\n",
+    "Compute $2 + 3! mod -5$.\n",
+    "Compute $2 + 3! mod .50$.\n",
+    "Use $2  +  x. Let y = x + 1$.\n",
+    "Use ${}2  +  x. Case 2$.\n",
+  ])
+    await verify(text, text);
+});
+
 test("unchanged bytes retain uneditable findings across prices and styled hosts", async () => {
   const cases = [
+    ["Use $2  +  ln x. See f(x)$. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
+    [
+      "It costs $10/month. Alpha!Beta. Use x=$a/b = c mod 5$.\n",
+      [["fused", 1]],
+    ],
+    [
+      "Save $10/month! + shipping & handling. Alpha!Beta. I paid 5$.\n",
+      [["fused", 1]],
+    ],
+    [
+      "Price: $10 |Stock: in stores only| → Buy now. Alpha!Beta. I paid 5$.\n",
+      [["fused", 1]],
+    ],
     ["It costs $10/month today. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
     ["It costs $10 (incl. tax). Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
     ["It costs $10 (tax included). Alpha!Beta. I paid .50$.\n", [["fused", 1]]],
@@ -2035,7 +2064,7 @@ test("disjoint formula selection equals exhaustive matching on short paths", () 
         end: 2 * i + 3,
         strong: Math.floor(kinds / 4 ** i) % 4 === 3,
         credible: Math.floor(kinds / 4 ** i) % 4 >= 2,
-        provisional: Math.floor(kinds / 4 ** i) % 4 === 0,
+        independent: Math.floor(kinds / 4 ** i) % 4 >= 1,
       }));
       let best = [],
         strong = -1,
@@ -2046,7 +2075,7 @@ test("disjoint formula selection equals exhaustive matching on short paths", () 
         const selected = chain.filter((_, i) => mask & (1 << i));
         const weight = selected.filter((p) => p.strong).length;
         const credible = selected.filter((p) => p.credible).length;
-        const ordinary = selected.filter((p) => !p.provisional).length;
+        const ordinary = selected.filter((p) => p.independent).length;
         if (
           weight > strong ||
           (weight === strong &&
@@ -2067,7 +2096,7 @@ test("disjoint formula selection equals exhaustive matching on short paths", () 
   }
   for (const count of [64, 512, 4096]) {
     let reads = 0,
-      provisionalReads = 0;
+      independentReads = 0;
     const chain = Array.from({ length: count }, (_, i) => ({
       get start() {
         reads++;
@@ -2077,8 +2106,8 @@ test("disjoint formula selection equals exhaustive matching on short paths", () 
         reads++;
         return 2 * i + 3;
       },
-      get provisional() {
-        provisionalReads++;
+      get independent() {
+        independentReads++;
         return false;
       },
       get credible() {
@@ -2093,7 +2122,7 @@ test("disjoint formula selection equals exhaustive matching on short paths", () 
     const chosen = [...disjointExpressions(chain)];
     assert.equal(chosen.length, count / 2);
     assert.ok(reads <= 4 * count);
-    assert.equal(provisionalReads, count);
+    assert.equal(independentReads, count);
     assert.ok(chosen.every((p, i) => p === chain[2 * i]));
   }
 });
