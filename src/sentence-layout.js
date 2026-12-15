@@ -604,7 +604,8 @@ function* tokens(
       // A digit group or linked name carries its own word evidence.
       // An ordinary annotation still needs a definite end. An elision
       // starts a word and cannot confirm the preceding title.
-      const pending = [],
+      const scopes = [];
+      let pending = [],
         strong = [],
         words = [];
       let previous, before;
@@ -612,6 +613,16 @@ function* tokens(
         inlineHtml,
         inlineEndings,
       })) {
+        // A possessive inside another quotation cannot close the
+        // earlier title. Restore its evidence on leaving the nested scope.
+        if (part.kind === "hardBreak") scopes.length = 0;
+        if (part.raw === "“") {
+          scopes.push({ pending, strong, words });
+          pending = [];
+          strong = [];
+          words = [];
+        } else if (part.raw === "”" && scopes.length)
+          ({ pending, strong, words } = scopes.pop());
         if (part.kind === "hardBreak" || part.raw === "‘")
           pending.length = strong.length = words.length = 0;
         const left = previous,
@@ -1025,7 +1036,8 @@ function hostIndex({ index }, previous) {
 // most two scalars. A measurement needs a run of decimal digits all the
 // way to a word boundary. Stop at an opaque object or any other word.
 function hostKind(text, token, previous, group = false) {
-  let digits = 0;
+  let digits = 0,
+    range = false;
   const { nodes, index, inlineEndings, start } = token.adjacent;
   let kind;
   for (const part of precedingText(
@@ -1048,6 +1060,14 @@ function hostKind(text, token, previous, group = false) {
       );
     }
     fragment ??= hostFragment(part.value, part.type === "inlineCode");
+    if (range) {
+      if (fragment.kind === "number") return "other";
+      break;
+    }
+    if (group && fragment.ellipsis && digits) {
+      range = true;
+      continue;
+    }
     if (group && fragment.dotted) return "other";
     if (group && fragment.kind === "number") digits += fragment.digits;
     if (fragment.kind) {
@@ -2739,9 +2759,7 @@ function delimiterEvidence(
     // boundary into the admission of a new, independent assignment.
     if (
       token.kind === "gap" &&
-      ((previous?.mark &&
-        !previous.abbreviated &&
-        (!previous.initial || !nameFollows(text, token))) ||
+      ((previous?.mark && !previous.abbreviated) ||
         terminalMarks.test(previous?.raw ?? ""))
     ) {
       if (scope.plain) scope.plain.cut = token.start;
@@ -3483,6 +3501,7 @@ function starter(
 // the whole document uneditable, even inside a quoted sentence.
 function startsSentence(text, previous, token, next, gap, diagnostic, quotes) {
   if (!next.valid || (previous.atomEnd && next.inline)) return false;
+  if (previous.initial && gap && nameFollows(text, gap)) return false;
   const boundary = next.inline ?? token;
   if (
     previous.closedMark &&

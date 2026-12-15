@@ -1530,6 +1530,42 @@ test("literal starts, symbol endings and quotation cues survive transparent mark
     await verify(text, text);
 });
 
+test("prices cannot borrow a complete operand after an operator or an unmatched bar", async () => {
+  for (const amount of ["$10/month", "$5.50/month", "$.99/month"])
+    for (const prefix of [
+      "Use x=",
+      "Use x>=",
+      "Use x<=",
+      "Use x≠",
+      "Use x==",
+      "Use x∈",
+      "Use (",
+      "First |x|, then |",
+      "Use x + ",
+    ])
+      for (const formula of [
+        "$a  +  b$",
+        "$E = mc^2. Extra terms$",
+        "$2  +  |x|$",
+      ]) {
+        const source = amount + ". " + prefix + formula + ".";
+        const ranges = [...inlineExpressions(source)];
+        assert.deepEqual(
+          ranges.map((r) => source.slice(r.start, r.end)),
+          [formula],
+          source,
+        );
+      }
+  await verify(
+    "It costs $10/month. Use x>=$E = mc^2. Extra terms$.\n",
+    "It costs $10/month.\nUse x>=$E = mc^2. Extra terms$.\n",
+  );
+  await verify(
+    "It costs $10/month. First |x|, then |$a  +  b$|.\n",
+    "It costs $10/month.\nFirst |x|, then |$a  +  b$|.\n",
+  );
+});
+
 test("unchanged bytes retain uneditable findings across prices and styled hosts", async () => {
   const cases = [
     ["It costs $10/month. Alpha!Beta. Use x=$a  +  b$.\n", [["fused", 1]]],
@@ -1575,6 +1611,24 @@ test("unchanged bytes retain uneditable findings across prices and styled hosts"
     ["Price: $10 | Stock: 4. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
     ["Use $2 + |x|$cm. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
     ["Use $]0, 1[$.\nAlpha!Beta.\n", [["fused", 2]]],
+    ["Price ($): 10. Alpha!Beta. Tax ($): 5.\n", [["fused", 1]]],
+    ["Price: $10 | Change: +5%. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
+    [
+      "Set x='ok'[docs](./) and choose option *A.*\nThen wait!Set y='no'.\n",
+      [["fused", 2]],
+    ],
+    [
+      "Download ‘Range 1`...`15’[123.45 KB](./).\nAlpha!Beta.\nCheck users’ permissions.\n",
+      [["fused", 2]],
+    ],
+    [
+      "Read ‘I’[M SMITH, 2024](./).\nAlpha!Beta.\nSee “Users’ Guide”.\n",
+      [["fused", 2]],
+    ],
+    [
+      "Read ‘Volume:&nbsp; I’[m = 1](./).\nAlpha!Beta.\nSee “Users’ Guide”.\n",
+      [["fused", 2]],
+    ],
   ];
   for (const [text, findings] of cases) {
     const tree = parse(text);

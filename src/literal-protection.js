@@ -30,6 +30,9 @@ function expressionKind(body) {
     );
   if (!number) return "symbolic";
   const rest = body.slice(number[0].length);
+  // A rate followed by a prose stop cannot outrank a later
+  // independently delimited expression. Keep isolated divisions.
+  if (/^\/\p{L}{2,}[.!?](?=\s)/u.test(rest)) return "rate";
   if (/^\\[a-zA-Z]/u.test(rest)) return "numeric";
   const op = /^[\p{Sm}^_*/-][ \t\r\n]*(?:[+−-][ \t\r\n]*)?/u.exec(rest);
   if (!op) return;
@@ -46,7 +49,7 @@ function expressionKind(body) {
     const field = /^\p{L}[\p{L}\p{M}\p{N} \t_-]*[:：]/u.exec(right);
     if (
       field &&
-      !/^[ \t]*(?:\\[a-zA-Z]|\p{Sm})/u.test(right.slice(field[0].length))
+      !/^[ \t]*(?:\\[a-zA-Z]|[=≡])/u.test(right.slice(field[0].length))
     )
       return;
   }
@@ -56,6 +59,22 @@ function expressionKind(body) {
     )
   )
     return "numeric";
+}
+
+// Consume each unescaped bar once, never reusing a complete pair.
+function terminalBarCloses(body) {
+  let open = false;
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] === "\\") {
+      i++;
+      continue;
+    }
+    if (body[i] !== "|") continue;
+    if (i === body.length - 1) return open;
+    if (open && !/\s/u.test(body[i - 1])) open = false;
+    else if (!/\s/u.test(body[i + 1])) open = true;
+  }
+  return false;
 }
 
 // Discover each interval between consecutive eligible dollar signs once.
@@ -92,23 +111,35 @@ function* expressionCandidates(text, start, end, softGap) {
     const after = text.slice(i + 1, Math.min(end, i + 4));
     const opens =
       after && !/^\s/u.test(after) && !/[\p{L}\p{N}]$/u.test(before);
+    // A currency sign alone between matching brackets labels a field.
+    if (
+      (before.endsWith("(") && after.startsWith(")")) ||
+      (before.endsWith("[") && after.startsWith("]")) ||
+      (before.endsWith("{") && after.startsWith("}"))
+    ) {
+      left = -1;
+      joins = undefined;
+      continue;
+    }
     if (left >= 0 && !/\s$/u.test(before) && !/^[.,]?\p{Nd}/u.test(after)) {
       const raw = text.slice(left + 1, i);
       // The gap map has already excluded hard breaks and explicit
       // continuations. Classify the spelling that the editor will see.
       const body = joins ? raw.replace(/[ \t\r\n]+/gu, " ") : raw;
-      if (expressionKind(body)) {
+      const kind = expressionKind(body);
+      if (kind) {
         // Flank evidence ranks competing pairs only. A complete isolated
         // expression may start with a negation or open interval.
         const plausibleStart = !/^[\p{Pe}\p{Pf}]|^[.!?,;:]\s/u.test(body);
-        const pairedBar =
-          body.endsWith("|") && body.indexOf("|") < body.length - 1;
+        const pairedBar = body.endsWith("|") && terminalBarCloses(body);
         const operator = /(?:[\p{Ps}\p{Pi}\p{Sm}]|(?:^|\s)["'])$/u.test(before);
         // A following sentence boundary closes the expression even when
         // its final operand is a symbol, as in an unbounded interval.
         const terminal = /^(?:[\p{Pe}\p{Pf}]|[.!?,;:](?:\s|$))/u.test(after);
-        const symbolOperand = /[\p{Sm}^_*/-][ \t]*\p{Sm}$/u.test(body);
+        const symbolOperand =
+          /[\p{Sm}^_*/-][ \t]+\p{Sm}$/u.test(body) && !body.endsWith("|");
         const strong =
+          kind !== "rate" &&
           plausibleStart &&
           (!opens || terminal || pairedBar || symbolOperand || !operator);
         yield { start: left, end: i + 1, joins, strong };
@@ -212,6 +243,7 @@ export function hostFragment(value, code = false) {
         kind,
         digits,
         boundary: true,
+        ellipsis: value === "...",
         dotted:
           /^[.,．]$/u.test(point) &&
           !(
