@@ -1847,4 +1847,22 @@ export const sentenceExamples = [
     "She said 'Go.'[source](./) Set a='O'[Neil](./) won.'\nSet b='He'[s](./) here.'\n",
     "She said 'Go.'[source](./)\nSet a='O'[Neil](./) won.'\nSet b='He'[s](./) here.'\n",
   ),
+
+  // Both independent references separate the later instruction and
+  // report the authored version clean on these three inputs.
+  ...pair(
+    "review-3ba/complete-03",
+    'Press ‘X’[help](./). Try "’Tis the Season". Next.\n',
+    'Press ‘X’[help](./).\nTry "’Tis the Season".\nNext.\n',
+  ),
+  ...pair(
+    "review-3ba/complete-03b",
+    "Press ‘X’[help](./). See the ’[21](./) edition.\n",
+    "Press ‘X’[help](./).\nSee the ’[21](./) edition.\n",
+  ),
+  ...pair(
+    "review-3ba/complete-08",
+    "Set letter='I'[M](./). The width is 6'.\n",
+    "Set letter='I'[M](./).\nThe width is 6'.\n",
+  ),
 ];

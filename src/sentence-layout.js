@@ -527,23 +527,26 @@ function* tokens(
         const host = wordBefore(text, part, left);
         const next = adjacentWord(text, part).tail;
         const link = adjacentLink(part, true);
-        // A numeric label can annotate the close of padded speech or
-        // an inner quote. Only an unambiguous opener supplies evidence
-        // for an abbreviated year written as a linked number.
-        const opener =
-          left?.kind === "text" &&
-          openings.has(left.raw) &&
-          openings.get(left.raw) !== left.raw;
-        if (
-          !host &&
-          (((!left ||
-            left.kind === "gap" ||
-            left.kind === "hardBreak" ||
-            opener) &&
-            letterOrDigit.test(next)) ||
-            (opener && citationLabel(link)?.kind === "citation"))
-        )
-          continue;
+        // A leading word elision may follow a straight opening quote.
+        // A numeric link after a closing quote or at a terminal boundary
+        // is instead an annotation. Do not treat it as a new word.
+        if (!host) {
+          const opening = left?.kind === "text" && openings.has(left.raw);
+          const separated =
+            !left || left.kind === "gap" || left.kind === "hardBreak";
+          if ((opening || separated) && letterOrDigit.test(next)) continue;
+          if (
+            citationLabel(link)?.kind === "citation" &&
+            ((opening && openings.get(left.raw) !== left.raw) ||
+              (separated &&
+                !labelBoundary(
+                  text,
+                  part.adjacent.nodes[part.adjacent.index + 1],
+                  diagnostic,
+                )))
+          )
+            continue;
+        }
         if (
           host &&
           !citationStartsAt(part) &&
@@ -555,7 +558,7 @@ function* tokens(
               /^\p{Nd}{3}(?!\p{Nd})/u.test(next) &&
               (!link ||
                 (hostKind(text, part, left) === "number" &&
-                  /^\p{Nd}{3}[.,]\p{Nd}/u.test(next)))) ||
+                  /^\p{Nd}{3}(?:[.,]\p{Nd}|$)/u.test(next)))) ||
             word === "name"
           )
             strong.push(part.start);
@@ -1591,7 +1594,17 @@ function quoteEvent(
     track.last?.operator === "=" &&
     track.last.hasImmediateContent &&
     !track.last.stop;
-  const contraction = role === "linked" && pronounEnding(citationLabel(link));
+  // Label punctuation may be inside the link. Inspect the same visible
+  // word used for ordinary contractions before treating it as an annotation.
+  const rendered = attached && adjacentWord(text, token);
+  const suffix =
+    role === "linked" || Boolean(rendered && opaqueSuffix(rendered, true));
+  const pronoun = role === "linked" && pronounEnding(citationLabel(link));
+  const contraction =
+    pronoun ||
+    (role === "internal" &&
+      suffix &&
+      hostKind(text, token, previous) === "pronoun");
   const event = storage("edges", {
     token,
     role,
@@ -1599,20 +1612,15 @@ function quoteEvent(
     operator,
     run,
     inlineContent,
+    gap,
+    suffix,
     terminalLabel,
     sentenceLabel: boundary === "stop",
     joinedRight: /^[\p{L}\p{Nd}]/u.test(next ?? ""),
     afterStop: stopBeforeQuote(previous, gap),
     previousStop: track.cut,
     linkedWord:
-      attached &&
-      linkedWordKind(
-        text,
-        token,
-        previous,
-        left,
-        adjacentWord(text, token).tail,
-      ),
+      attached && linkedWordKind(text, token, previous, left, rendered.tail),
     numeric:
       /^\p{Nd}/u.test(left || "") &&
       hostKind(text, token, previous) === "number",
@@ -1643,6 +1651,7 @@ function quoteEvent(
           )
         : whitespace.test(text[unit.end])),
     ),
+    possessiveStop: /[sS]$/u.test(left || "") && terminalMarks.test(next ?? ""),
     weakEnd: /[sS]$/u.test(left || "") && whitespace.test(next ?? ""),
     hasImmediateContent: Boolean(
       (next && !whitespace.test(next) && next !== "'") ||
@@ -1655,7 +1664,7 @@ function quoteEvent(
     annotation: citation || (attached && terminalLabel),
     attached,
     contraction,
-    pronoun: contraction && !terminalLabel,
+    pronoun: pronoun && !terminalLabel,
     standaloneLabel: attached && quotedRun,
     quotedKey:
       quotedRun &&
@@ -1802,17 +1811,29 @@ function weakEnd(mark) {
   return Boolean(mark && (mark.numeric || mark.weakEnd));
 }
 
+// A punctuation literal and a terminal possessive are not independent
+// witnesses for extending an earlier label.
+function canSupplyOuterEnd(mark) {
+  return (
+    independentEnd(mark) &&
+    !(mark.gap && mark.hasImmediateContent) &&
+    !mark.possessiveStop
+  );
+}
 function directStop(mark) {
   return atTerminal(mark) && !weakEnd(mark) && !mark.joinedRight;
 }
 
-function separateEnds(child, parent) {
+// Adjacency is logical. A complete assignment can intervene, but a mark with
+// a remaining attachment or an open alternative still needs its own end.
+function separateEnds(child, parent, linked = false) {
   return (
     atTerminal(child) &&
-    directStop(parent) &&
-    child.next === parent &&
+    (directStop(parent) || (linked && parent?.numeric && parent.stop)) &&
+    (child.next === parent ||
+      (child.next?.selfContained && child.next.skip === parent)) &&
     independentEnd(child) &&
-    independentEnd(parent)
+    canSupplyOuterEnd(parent)
   );
 }
 
@@ -1822,10 +1843,12 @@ function crossedStop(left, right) {
   return right?.previousStop > left.token.start;
 }
 
+function continuation(mark) {
+  return mark.suffix || Boolean(mark.linkedWord);
+}
+
 function completeAnnotation(mark) {
-  return (
-    mark.role !== "linked" && !mark.linkedWord && crossedStop(mark, mark.next)
-  );
+  return !continuation(mark) && crossedStop(mark, mark.next);
 }
 
 function reservedAnnotation(event) {
@@ -1856,7 +1879,7 @@ function siblingInterval(start) {
       (!atTerminal(later) ||
         end.role === "linked" ||
         end.linkedWord === "name") &&
-      independentEnd(parent) &&
+      canSupplyOuterEnd(parent) &&
       // Past a sentence stop a measurement or possessive cannot prove
       // a parent end. Within the prompt a final number is ordinary data.
       !(later.afterStop && weakEnd(parent))
@@ -1864,8 +1887,15 @@ function siblingInterval(start) {
       end = later;
     else if (end.pronoun) return;
   }
-  const outer = nextUnclaimed(end.next);
-  if (independentEnd(outer)) return { start, end, outer };
+  const first = nextUnclaimed(end.next);
+  // Leave the definite close with its owner across a possessive and
+  // propagate the word decision when this interval is actually used.
+  const possessive =
+    first?.weakEnd && directStop(first.next) && independentEnd(first.next)
+      ? first
+      : undefined;
+  const outer = possessive?.next ?? first;
+  if (independentEnd(outer)) return { start, end, outer, possessive };
 }
 
 // A linked label retains its selected endpoint unless the proposed
@@ -1873,9 +1903,13 @@ function siblingInterval(start) {
 // cannot supply such a closer past terminal punctuation.
 function extendsAttachment(current, proposed) {
   return (
-    independentEnd(proposed) &&
+    canSupplyOuterEnd(proposed) &&
     !completeAnnotation(current) &&
-    !(current.terminalLabel && weakEnd(proposed) && !current.contraction)
+    !(
+      current.terminalLabel &&
+      weakEnd(proposed) &&
+      (current.sentenceLabel || !current.contraction)
+    )
   );
 }
 
@@ -1886,6 +1920,12 @@ function endAfterSiblings(next) {
 
 function bindEnd(event, closer) {
   event.skip = nextUnclaimed(closer.next);
+  // A complete, unannotated intervening assignment owns both marks.
+  // Cache this property with its successor to keep the lookup bounded.
+  event.selfContained =
+    !closer.attached &&
+    !atTerminal(closer) &&
+    (!closer.next?.close || closer.next.selfContained);
   event.adjacentEnd = adjacentEnd(closer);
   event.close = closer;
 }
@@ -1917,7 +1957,8 @@ function bindValues(text, ordered, tracks) {
     ) {
       const next = nextUnclaimed(closer.next);
       const child =
-        !closer.contraction && crossedStop(closer, next)
+        (closer.terminalLabel || !continuation(closer)) &&
+        crossedStop(closer, next)
           ? undefined
           : siblingInterval(next);
       const later = child?.outer ?? next;
@@ -1926,14 +1967,13 @@ function bindValues(text, ordered, tracks) {
         event.followsAssignment ||
         event.precededByValue ||
         event.enclosing;
-      // Once a child reaches a stop, its remaining parent end must be
-      // directly available. Skipping another bound assignment would
-      // let it borrow a closer from the following instruction.
+      // A child at a stop requires a distinct parent end. Only a
+      // self-contained assignment can intervene between confirmed ends.
       if (
         extendsAttachment(closer, later) &&
         (!nested ||
           (child && atTerminal(later)
-            ? separateEnds(later, later.next)
+            ? separateEnds(later, later.next, closer.contraction)
             : independentEnd(endAfterSiblings(later.next))))
       ) {
         event.child = child;
@@ -2604,7 +2644,11 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
   const values = new Map();
   function keepSibling(interval, previous) {
     if (!interval) return;
-    const { start, end } = interval;
+    const { start, end, possessive } = interval;
+    if (possessive) {
+      siblings.set(possessive.token.start, undefined);
+      values.set(possessive.token.start, "internal");
+    }
     siblings.set(start.token.start, previous?.token.start);
     siblings.set(end.token.start, undefined);
     values.set(start.token.start, "open");

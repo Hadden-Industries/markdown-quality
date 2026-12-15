@@ -1124,6 +1124,65 @@ test("emphasis around a file size keeps the preceding identifier intact", async 
   }
 });
 
+test("moving link edges cannot split an otherwise identical rendered word", async () => {
+  for (const host of [
+    "He's",
+    "He'[s](./)",
+    "He'd",
+    "He'[d](./)",
+    "O'Neill",
+    "O'[Neill](./)",
+  ]) {
+    await beforeNext("Set msg='" + host + " ready. Press 'OK'.'");
+  }
+  for (const host of ["I'm,", "I'[m](./),", "I'[m,](./)"]) {
+    const text = "Set msg='" + host + " as usual, ready. Go to step 2'.\n";
+    await verify(text, text);
+  }
+  for (const amount of ["000 francs", "*000 francs*", "*[000 francs](./)*"]) {
+    const text = "She said ‘Pay 1’" + amount + ". Check users’ IDs.’\n";
+    await verify(text, text);
+  }
+});
+
+test("intervening assignments and later possessives do not own an earlier speech end", async () => {
+  for (const action of ["set x=ok", "set x='ok'"]) {
+    await beforeNext(
+      "She said 'He yelled 'Go now!' Then I " + action + " and left.'",
+    );
+  }
+  const first = "She said 'Set mode='auto' and press 'X'[Help](./) now.'";
+  await verify(
+    first + " Next. Use ',' instead.\n",
+    first + "\nNext.\nUse ',' instead.\n",
+  );
+  const choice = "She said 'Press 'X'[help](./).'";
+  await verify(
+    choice + " Those files are my parents'.\n",
+    choice + "\nThose files are my parents'.\n",
+  );
+  for (const step of ["2", "two"]) {
+    await beforeNext(
+      "She said 'Set msg='I'[m](./) ready. Press 'OK'.' Then go to step " +
+        step +
+        "'.",
+    );
+  }
+  await beforeNext(
+    "Set prompt='Set x='5'. Press 'OK'[docs](./) first. Check users' IDs.'",
+  );
+});
+
+test("a one-letter title and a linked initial cannot capture a padded operand", () => {
+  for (const initial of ["s", "d"])
+    for (const unit of [" ms", " 5 ms", " 5 seconds"]) {
+      const first = "The film 'I'[" + initial + "](./) won.";
+      const second = "Set name='" + unit + "' for latency.\n";
+      checkLayout(first + " " + second, first + "\n" + second);
+      checkLayout(first + "\n" + second, first + "\n" + second);
+    }
+});
+
 // The two ambiguous cases are outside this repair. Permit an unchanged
 // preview or a break after the complete utterance, never within it.
 test("deferred labels do not gain edits inside quoted text", async () => {
