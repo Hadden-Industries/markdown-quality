@@ -2762,6 +2762,24 @@ function wideGroups(text, paragraph, quotes, diagnostic, hints) {
   return starts;
 }
 
+// Masked expressions are opaque here. Inspect actual rendered whitespace
+// outside them, leaving source offsets and escaped ampersands intact.
+function protectedSeparator(source) {
+  for (let i = 0; i < source.length; i++) {
+    if (
+      source[i] === "\\" &&
+      /^[!-/:-@[-\x60{-~]$/u.test(source[i + 1] ?? "")
+    ) {
+      i++;
+      continue;
+    }
+    const ref = source[i] === "&" && readCharacterReference(source, i);
+    if (/[^\S \t\r\n]/u.test(ref ? ref.value : source[i])) return i;
+    if (ref) i = ref.end - 1;
+  }
+  return -1;
+}
+
 // An editable gap can change spelling. Use the adjacent lexical
 // context in both passes. A fresh command assigning a value and an
 // attached terminal are evidence against a personal initial.
@@ -2787,7 +2805,7 @@ function nameFollows(text, gap) {
     pieces.push(text.slice(cursor, end));
     source = pieces.join("");
   }
-  const separator = source.search(/[^\S \t\r\n]/u);
+  const separator = protectedSeparator(source);
   const tail = separator < 0 ? source : source.slice(0, separator);
   const name = /^[ \t\r\n]*\p{Lu}\p{L}*/u.exec(tail);
   if (!name) return false;
