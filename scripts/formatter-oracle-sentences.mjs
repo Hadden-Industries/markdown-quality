@@ -1232,4 +1232,73 @@ export const sentenceExamples = [
     "The film 'Up'[s](./) won.\nShe said 'I'[m](./) ready. Say 'hi'.'\nNext.\n",
   ),
   unchanged("review-3ba/plain-end", "She said 'I'm ready. Say 'hi'.'\nNext.\n"),
+
+  // Retain distinct child and parent endpoints across keys, measurements,
+  // quoted marks and links. Unchanged text must also check clean.
+  ...pair(
+    "review-3ba/ownership-01",
+    "Run 'export VAR=''' to reset the variable. Then restart.\n",
+    "Run 'export VAR=''' to reset the variable.\nThen restart.\n",
+  ),
+  unchanged(
+    "review-3ba/ownership-02",
+    "She said ‘Pay 1’000 francs. Check users’ IDs.’\nNext.\n",
+  ),
+  ...pair(
+    "review-3ba/ownership-03",
+    "Read ‘Getting Started’[see docs](./) first. Check users’ permissions.\n",
+    "Read ‘Getting Started’[see docs](./) first.\nCheck users’ permissions.\n",
+  ),
+  unchanged(
+    "review-3ba/ownership-04",
+    "She said ‘Pay 1’000 francs. Then retry.’*[source](./)*\n",
+  ),
+  ...pair(
+    "review-3ba/ownership-05",
+    "Set msg='*Type* key=' to update users' settings. Then save.\n",
+    "Set msg='*Type* key=' to update users' settings.\nThen save.\n",
+  ),
+  ...pair(
+    "review-3ba/ownership-06",
+    "Use 'config().key=' for the users' IDs. Next.\n",
+    "Use 'config().key=' for the users' IDs.\nNext.\n",
+  ),
+  unchanged(
+    "review-3ba/ownership-07",
+    "Set prompt='Set mode='auto' and msg='He'[s](./) ready'. Then save.'\nNext.\n",
+  ),
+  unchanged(
+    "review-3ba/ownership-08",
+    "She said 'O'[Neil](./) arrived. Set prefix='id='. Then go.'\nNext.\n",
+  ),
+  unchanged(
+    "review-3ba/ownership-09",
+    "She wrote 'suffix=', Jr.'. Then save.'\nNext.\n",
+  ),
+  ...pair(
+    "review-3ba/ownership-10",
+    "Set msg='Type key=' to update users' settings. Press 'OK' if the width is 6'.\n",
+    "Set msg='Type key=' to update users' settings.\nPress 'OK' if the width is 6'.\n",
+  ),
+  unchanged(
+    "review-3ba/ownership-11",
+    "Set msg='I'[m](./) ready. Set x='ok' and press 'OK'.'\n",
+  ),
+  ...pair(
+    "review-3ba/ownership-12",
+    'Type （"width=", then 24" for inches）. Next.\n',
+    'Type （"width=", then 24" for inches）.\nNext.\n',
+  ),
+  unchanged(
+    "review-3ba/ownership-13",
+    "Set msg='Select （use 'Tall （6'）' for adults）. Then save.'\nNext.\n",
+  ),
+  unchanged(
+    "review-3ba/ownership-14",
+    "Set prompt='Set msg='[Help](./). Type '?' for options'.'\n",
+  ),
+  unchanged(
+    "review-3ba/ownership-15",
+    "Set msg='Set x='ok'. Type 'id='. Set sep=' '.'\nNext.\n",
+  ),
 ];

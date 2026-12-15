@@ -925,6 +925,15 @@ test("nested labels and sibling quotations leave the speech end available", asyn
   }
 });
 
+test("an attached annotation keeps the stop of the quoted sentence", async () => {
+  for (const label of ["[note](./)", "*[note](./)*", "**[note](./)**"]) {
+    const quoted = "She said ‘Pay 3’500 now. Then retry.’" + label;
+    await beforeNext(quoted);
+    const continued = quoted + " and left.\nNext.\n";
+    await verify(continued, continued);
+  }
+});
+
 // The two ambiguous cases are outside this repair. Permit an unchanged
 // preview or a break after the complete utterance, never within it.
 test("deferred labels do not gain edits inside quoted text", async () => {
