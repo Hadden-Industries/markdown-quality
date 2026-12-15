@@ -62,7 +62,7 @@ export function hostFragment(value) {
     if (!/[\p{L}\p{N}\p{M}\p{Pc}]/u.test(point))
       return { kind, boundary: true };
     if (!kind && /^[iI]$/u.test(point)) kind = "pronoun";
-    else if (!kind && /^\p{Lu}$/u.test(point)) kind = "initial";
+    else if (!kind && /^\p{L}$/u.test(point)) kind = "initial";
     else if ((!kind || kind === "number") && /^\p{Nd}$/u.test(point))
       kind = "number";
     else return { kind: "other", boundary: true };
