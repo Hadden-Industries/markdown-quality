@@ -1301,4 +1301,79 @@ export const sentenceExamples = [
     "review-3ba/ownership-15",
     "Set msg='Set x='ok'. Type 'id='. Set sep=' '.'\nNext.\n",
   ),
+
+  // Complete titles, commands and child operands keep their own ends
+  // when a later clause introduces separate marks or measurements.
+  unchanged(
+    "review-3ba/composition-01",
+    "She said 'Set retries='5' and press 'Save'. Then go.'\nNext.\n",
+  ),
+  unchanged(
+    "review-3ba/composition-01b",
+    "She said 'sep=' ' and press 'OK'. Then go.'\n",
+  ),
+  unchanged(
+    "review-3ba/composition-02",
+    "Set flag='true'[docs](./).\nSet x='ok'.\nShe said 'I'[m](./) ready. Call me.'\nNext.\n",
+  ),
+  ...pair(
+    "review-3ba/composition-03",
+    "She said 'Set mode='auto'[docs](./) and press 'OK'.' Next. Last.\n",
+    "She said 'Set mode='auto'[docs](./) and press 'OK'.'\nNext.\nLast.\n",
+  ),
+  ...pair(
+    "review-3ba/composition-04",
+    "Read 'Echo'[docs](./). Type 'id='. Use ',' instead.\n",
+    "Read 'Echo'[docs](./).\nType 'id='.\nUse ',' instead.\n",
+  ),
+  ...pair(
+    "review-3ba/composition-05",
+    "Read ‘Echo’[docs](./). It was popular in the ’90s.\n",
+    "Read ‘Echo’[docs](./).\nIt was popular in the ’90s.\n",
+  ),
+  ...pair(
+    "review-3ba/composition-06",
+    "Set prefix='id='[docs](./). Pass '--color='blue'' to the command.\n",
+    "Set prefix='id='[docs](./).\nPass '--color='blue'' to the command.\n",
+  ),
+  ...pair(
+    "review-3ba/composition-07",
+    "Type 'width=', then enter 6'. The default is 5'.\n",
+    "Type 'width=', then enter 6'.\nThe default is 5'.\n",
+  ),
+  ...pair(
+    "review-3ba/composition-08",
+    "Read ‘Echo’[docs](./). Compare users’ names with their managers’.\n",
+    "Read ‘Echo’[docs](./).\nCompare users’ names with their managers’.\n",
+  ),
+  ...pair(
+    "review-3ba/composition-09",
+    "Set prompt='Set x='ok' and mode='auto'[S](./) by default. Then save.' Next. Last.\n",
+    "Set prompt='Set x='ok' and mode='auto'[S](./) by default. Then save.'\nNext.\nLast.\n",
+  ),
+  unchanged(
+    "review-3ba/composition-10",
+    "She wrote 'Set sep=''' to enter an apostrophe. Then press 'OK'.'\nNext.\n",
+  ),
+  unchanged(
+    "review-3ba/composition-11",
+    'Read （"Set suffix=".txt". Save it."）.\nNext.\n',
+  ),
+  unchanged(
+    "review-3ba/composition-12",
+    "When she said 'O'[Neil](./) arrived. Call Chris' I nodded.\n",
+  ),
+  unchanged(
+    "review-3ba/composition-13",
+    "She said ‘*O*’[Neil](./) won. Congratulations’ before leaving.\n",
+  ),
+  unchanged(
+    "review-3ba/composition-14",
+    "She wrote ‘I owe you 1’000 francs. Please accept *this*’ on the card.\n",
+  ),
+  unchanged(
+    "review-3ba/composition-15",
+    "Set msg='Start a list （type '（1'）. Then go.'\nNext.\n",
+  ),
+  unchanged("review-3ba/composition-16", "She said ‘Go.’*[](./)* Next.\n"),
 ];
