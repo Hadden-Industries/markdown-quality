@@ -496,12 +496,10 @@ function* tokens(
       })) {
         if (part.kind === "hardBreak" || part.raw === "‘") pending.length = 0;
         if (part.raw !== "’") continue;
-        if (adjacentLink(part)) pending.push(part.start);
-        else if (
-          !letterOrDigit.test(
-            visibleUnit(text, part.end, part.textEnd)?.value ?? "",
-          )
-        ) {
+        const next = visibleUnit(text, part.end, part.textEnd)?.value;
+        if (adjacentLink(part) || letterOrDigit.test(next ?? ""))
+          pending.push(part.start);
+        else if (!trailingApostrophe(text, part)) {
           for (const start of pending) curlyPairs.add(start);
           pending.length = 0;
         }
@@ -1378,8 +1376,10 @@ function internalCurlyMark(text, token, previous) {
   if (role !== "internal") return false;
   const word = adjacentWord(text, token);
   if (opaqueSuffix(word, true)) return true;
-  if (/^\p{Nd}/u.test(word.tail)) return true;
-  if (annotationCandidate(text, token, role, adjacentLink(token)))
+  if (
+    /^\p{Nd}/u.test(word.tail) ||
+    annotationCandidate(text, token, role, adjacentLink(token))
+  )
     return token.adjacent.followedByCurlyClose(token.start);
   return (
     casedInitial.test(word.tail) &&
@@ -1402,6 +1402,20 @@ function labelBoundary(text, following, diagnostic) {
     return false;
   const second = visibleUnit(text, first.end, span.end.offset);
   return !second || !letterOrDigit.test(second.value);
+}
+
+// Share the leading-dot decision between operand and stop detection.
+function continuesInlineName(text, token) {
+  for (const part of adjacentText(token, { throughHtml: true })) {
+    if (part.start === token.end) continue;
+    const cue =
+      part.value ??
+      (part.start === undefined
+        ? ""
+        : visibleUnit(text, part.start, part.end)?.value);
+    return letterOrDigit.test(cue ?? "");
+  }
+  return false;
 }
 
 function quoteEvent(
@@ -1442,7 +1456,9 @@ function quoteEvent(
     terminalLabel,
     // Only the preceding eligible mark in this group and spelling
     // can provide nesting evidence. The global list mixes scopes.
-    adjacentOperator: Boolean(track.last?.operator && track.last.run === run),
+    adjacentOperator: Boolean(
+      track.last?.operator && track.last.run === run && !track.completedGroup,
+    ),
     followsAssignment:
       track.last?.operator === "=" &&
       track.last.hasImmediateContent &&
@@ -1450,7 +1466,13 @@ function quoteEvent(
     stop: Boolean(
       next &&
       terminalMarks.test(next) &&
-      (unit.end >= token.textEnd || whitespace.test(text[unit.end])),
+      (unit.end >= token.textEnd
+        ? !(
+            periods.has(next) &&
+            token.nextInline &&
+            continuesInlineName(text, token)
+          )
+        : whitespace.test(text[unit.end])),
     ),
     weakEnd: /[sS]$/u.test(left || "") && whitespace.test(next ?? ""),
     hasImmediateContent: Boolean(
@@ -1463,6 +1485,8 @@ function quoteEvent(
     trailing: !gap && !internal && trailingApostrophe(text, token, previous),
     annotation: citation || (attached && terminalLabel),
     attached,
+    pronoun:
+      role === "linked" && pronounEnding(citationLabel(link)) && !terminalLabel,
     standaloneLabel: attached && quotedRun,
     quotedKey:
       quotedRun && (!next || whitespace.test(next) || terminalMarks.test(next)),
@@ -1481,17 +1505,10 @@ function quoteEvent(
     track.last = event;
     if (opener) track.open = true;
     else if (attached) {
-      if (
-        track.open &&
-        !(
-          role === "linked" &&
-          pronounEnding(citationLabel(link)) &&
-          !terminalLabel
-        )
-      )
-        track.open = false;
+      if (!event.pronoun) track.open = false;
     } else if (!operator) track.open = false;
   }
+  track.completedGroup = false;
   track.openRun = opener ? run : undefined;
   return event;
 }
@@ -1544,15 +1561,7 @@ function recomputeEnclosing(tracks) {
       }
       if (!cur.canClose) open = true;
       else if (cur.attached) {
-        if (
-          open &&
-          !(
-            cur.role === "linked" &&
-            pronounEnding(citationLabel(adjacentLink(cur.token))) &&
-            !cur.terminalLabel
-          )
-        )
-          open = false;
+        if (!cur.pronoun) open = false;
       } else open = false;
     }
   }
@@ -1565,7 +1574,11 @@ function canOpenOperand(text, event) {
   // a quoted command. Reserve a real end for each of the two scopes.
   if (event.terminalLabel && event.next?.close) {
     const inner = nextUnclaimed(event.next);
-    if (!independentEnd(inner) || !independentEnd(nextUnclaimed(inner.next)))
+    if (
+      !independentEnd(inner) ||
+      ((event.enclosing || event.followsAssignment) &&
+        !independentEnd(nextUnclaimed(inner.next)))
+    )
       return false;
   }
   if (event.adjacentOperator && event.operator !== "=") return false;
@@ -1577,7 +1590,7 @@ function canOpenOperand(text, event) {
   // its containing quotation have independent source closers.
   if (/^\p{Sm}$/u.test(first.value) && event.run !== event.next?.run)
     return (
-      whitespace.test(
+      /^[\s\p{Nd}]/u.test(
         visibleUnit(text, first.end, token.textEnd)?.value ?? "",
       ) &&
       independentEnd(event.next) &&
@@ -1591,16 +1604,7 @@ function canOpenOperand(text, event) {
       // A leading dot can be the last text token before a styled name.
       if (step !== 0 || !periods.has(first.value) || !token.nextInline)
         return false;
-      for (const part of adjacentText(token, { throughHtml: true })) {
-        if (part.start === token.end) continue;
-        const cue =
-          part.value ??
-          (part.start === undefined
-            ? ""
-            : visibleUnit(text, part.start, part.end)?.value);
-        return letterOrDigit.test(cue ?? "");
-      }
-      return false;
+      return continuesInlineName(text, token);
     }
     if (
       (unit.value === "'" && !token.escaped) ||
@@ -1626,11 +1630,16 @@ function bindValues(text, ordered, tracks) {
       event.operator === "=" && event.followsAssignment;
     // A linked suffix is only a fallback close. Commit to the longer
     // interval before caching the successor seen by earlier openers.
-    if (closer?.role === "linked" && !closer.terminalLabel) {
+    if (closer?.attached && !closer.terminalLabel) {
       const later = nextUnclaimed(closer.next);
       if (
         independentEnd(later) &&
-        (!event.adjacentOperator || independentEnd(nextUnclaimed(later.next)))
+        (!(
+          event.adjacentOperator ||
+          event.followsAssignment ||
+          event.enclosing
+        ) ||
+          independentEnd(nextUnclaimed(later.next)))
       )
         closer = later;
     }
@@ -1649,8 +1658,11 @@ function bindValues(text, ordered, tracks) {
         (event.terminalLabel && closer.run !== event.run));
     // Two potential possessives do not prove a nested assignment,
     // even if the second one precedes a capitalized abbreviation.
-    const outer =
-      independentEnd(remaining) && !(competingEnd && remaining.weakEnd);
+    const ambiguousTail =
+      !event.hasImmediateContent &&
+      (competingEnd || closer.attached) &&
+      remaining?.weakEnd;
+    const outer = independentEnd(remaining) && !ambiguousTail;
     if ((event.adjacentOperator || competingEnd) && !outer) continue;
     event.skip = remaining;
     event.adjacentEnd = adjacentEnd(closer);
@@ -1806,7 +1818,11 @@ function wideGroups(text, paragraph, quotes, diagnostic, hints) {
           ) {
             // A quoted opener may itself be data inside the inner
             // quotation. A possessive cannot cross the wide frame.
-            token.closedSingle = frames.unwind("'");
+            // Defer a possible close beneath a wide opener. Its own
+            // matching bracket wins over this provisional reading.
+            if (!hasInnerSingle && !afterOpenDelim && stack.at(-1)?.wide)
+              stack.at(-1).pendingSingle = true;
+            else token.closedSingle = frames.unwind("'");
           }
         }
       } else if (
@@ -1826,13 +1842,16 @@ function wideGroups(text, paragraph, quotes, diagnostic, hints) {
         if (
           !quotedWideLiteral(text, token, previous, prevGap, frames.singles)
         ) {
+          if (stack.at(-1)?.pendingSingle && stack.at(-1).close !== raw)
+            frames.unwind("'");
           if (stack.at(-1)?.close === raw) starts.add(frames.pop().start);
         }
       } else if (raw === '"') {
         const group = stack.at(-1);
         // A nested group may introduce its own double quote. A numeric
         // measurement does not open a new frame.
-        const nested = group && !group.wide && group.close !== '"';
+        const nested =
+          group && !group.wide && !group.single && group.close !== '"';
         const opens = delimiterRole(text, token, [], gap) === "open";
         if (nested && opens) frames.push({ wide: false, close: '"' });
         else if (!frames.unwind('"') && opens)
@@ -1926,7 +1945,10 @@ function delimiterEvidence(
       } else if (role === "close" && frames.at(-1) === token.raw) {
         frames.pop();
         scope = parents.pop();
-        run++;
+        // A balanced child separates operators without creating a
+        // whitespace gap inside a continuous quoted label.
+        if (scope.plain) scope.plain.completedGroup = true;
+        if (scope.escaped) scope.escaped.completedGroup = true;
       }
     }
     // Compound operators retain a rendered operand through tags.
@@ -2037,15 +2059,20 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
         !speech.value &&
         evidence.role === "internal" &&
         !independentEnd(nextUnclaimed(evidence.next));
+      const pendingLabel =
+        labelClose &&
+        speech.parent?.endings &&
+        events.get(speech.parent.endings.at(-1));
       if (labelClose) {
         values.set(token.start, "close");
-        // A second independent title settles the earlier tentative
-        // attachment before a later operand can claim it.
-        if (
-          speech.parent?.endings &&
+        // Only an independent title settles a tentative earlier label.
+        // A confirmed pronoun keeps its enclosing quotation instead.
+        if (pendingLabel?.pronoun && speech.start !== undefined)
+          values.set(speech.start, "open");
+        else if (
+          pendingLabel?.standaloneLabel &&
           !speech.parent.value &&
-          evidence.terminalLabel &&
-          events.get(speech.parent.endings.at(-1))?.standaloneLabel
+          evidence.terminalLabel
         )
           speech.parent.endings = undefined;
       }
@@ -2060,15 +2087,25 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
         !token.escaped && operandQuote && evidence.operator === "=";
       // A paired sibling must not close the enclosing speech. Use
       // the same two source positions in the layout pass.
-      if (assignment && evidence.enclosing && evidence.close) {
-        const sibling = evidence.close.next;
+      const completed = pendingLabel?.pronoun
+        ? evidence
+        : assignment && evidence.enclosing && evidence.close;
+      if (completed) {
+        const sibling = completed.next;
+        let end = sibling?.next;
+        if (
+          end?.attached &&
+          !end.terminalLabel &&
+          independentEnd(nextUnclaimed(end.next))
+        )
+          end = nextUnclaimed(end.next);
         if (
           pairedLiteral(sibling) &&
-          sibling.next?.canClose &&
-          independentEnd(nextUnclaimed(sibling.next.next))
+          end?.canClose &&
+          independentEnd(nextUnclaimed(end.next))
         ) {
           values.set(sibling.token.start, "open");
-          values.set(sibling.next.token.start, "close");
+          values.set(end.token.start, "close");
         }
       }
       const innerOperatorLiteral =
@@ -2155,6 +2192,7 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
         speech = {
           parent: speech,
           insidePending: true,
+          start: token.start,
           escaped: token.escaped ? token.start : undefined,
         };
       } else if (role === "open") {
