@@ -42,8 +42,14 @@ function expressionKind(body) {
     .replace(/^(?:\{[ \t\r\n]*\}[ \t\r\n]*)+/u, "");
   // A column separator introducing a named field is prose. A bar
   // inside the right operand of another operator remains mathematical.
-  if (op[0][0] === "|" && /^\p{L}[\p{L}\p{M}\p{N} \t_-]*[:：]/u.test(right))
-    return;
+  if (op[0][0] === "|") {
+    const field = /^\p{L}[\p{L}\p{M}\p{N} \t_-]*[:：]/u.exec(right);
+    if (
+      field &&
+      !/^[ \t]*(?:\\[a-zA-Z]|\p{Sm})/u.test(right.slice(field[0].length))
+    )
+      return;
+  }
   if (
     /^(?:[\p{L}\p{N}\p{Sm}]|\p{Ps}[ \t\r\n]*(?!\p{Pe})\S|\\[a-zA-Z]|[.,]\p{Nd})/u.test(
       right,
@@ -85,18 +91,26 @@ function* expressionCandidates(text, start, end, softGap) {
     const before = text.slice(Math.max(start, i - 2), i);
     const after = text.slice(i + 1, Math.min(end, i + 4));
     const opens =
-      after &&
-      !/^[\s\p{Pe}\p{Pf}]/u.test(after) &&
-      !/^[.!?,;:]\s/u.test(after) &&
-      !/[\p{L}\p{N}]$/u.test(before);
+      after && !/^\s/u.test(after) && !/[\p{L}\p{N}]$/u.test(before);
     if (left >= 0 && !/\s$/u.test(before) && !/^[.,]?\p{Nd}/u.test(after)) {
-      const kind = expressionKind(text.slice(left + 1, i));
-      if (kind) {
-        // A delimiter after an assignment or opening punctuation is
-        // weaker evidence of a close. A sentence stop followed by a gap
-        // does not independently suggest a new expression.
+      const raw = text.slice(left + 1, i);
+      // The gap map has already excluded hard breaks and explicit
+      // continuations. Classify the spelling that the editor will see.
+      const body = joins ? raw.replace(/[ \t\r\n]+/gu, " ") : raw;
+      if (expressionKind(body)) {
+        // Flank evidence ranks competing pairs only. A complete isolated
+        // expression may start with a negation or open interval.
+        const plausibleStart = !/^[\p{Pe}\p{Pf}]|^[.!?,;:]\s/u.test(body);
+        const pairedBar =
+          body.endsWith("|") && body.indexOf("|") < body.length - 1;
+        const operator = /(?:[\p{Ps}\p{Pi}\p{Sm}]|(?:^|\s)["'])$/u.test(before);
+        // A following sentence boundary closes the expression even when
+        // its final operand is a symbol, as in an unbounded interval.
+        const terminal = /^(?:[\p{Pe}\p{Pf}]|[.!?,;:](?:\s|$))/u.test(after);
+        const symbolOperand = /[\p{Sm}^_*/-][ \t]*\p{Sm}$/u.test(body);
         const strong =
-          !opens || !/(?:[\p{Ps}\p{Pi}\p{Sm}]|(?:^|\s)["'])$/u.test(before);
+          plausibleStart &&
+          (!opens || terminal || pairedBar || symbolOperand || !operator);
         yield { start: left, end: i + 1, joins, strong };
       }
     }
@@ -201,7 +215,7 @@ export function hostFragment(value, code = false) {
         dotted:
           /^[.,．]$/u.test(point) &&
           !(
-            !code &&
+            (!code || !kind) &&
             value.endsWith("...", i + 1) &&
             !/[\p{N}.]$/u.test(value.slice(Math.max(0, i - 4), i - 2))
           ),
