@@ -988,9 +988,23 @@ test("adding a sibling preserves both endpoints of a child operand", () => {
 test("emphasis does not turn a textless link into a sentence annotation", () => {
   for (const marker of ["", "*", "**"])
     for (const link of ["[](./)", "[![x](./)](./)"]) {
-      const text = "She said ‘Go.’" + marker + link + marker + " Next.\n";
-      checkLayout(text, text);
+      for (const gap of [" ", "\n"]) {
+        const text =
+          "She said ‘Go.’" + marker + link + marker + gap + "Next.\n";
+        checkLayout(text, text);
+      }
     }
+});
+
+test("an exterior stop survives sibling choices in speech and assignments", async () => {
+  for (const prefix of ["She said '", "Set msg='"]) {
+    for (const text of [
+      "Press 'OK' or 'Back'[docs](./). Then go.",
+      "Set x='ok'. Pass '--color='green''. Then save.",
+      "I'[m](./), as usual, ready. Let's go.",
+    ])
+      await beforeNext(prefix + text + "'");
+  }
 });
 
 // The two ambiguous cases are outside this repair. Permit an unchanged

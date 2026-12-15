@@ -1376,4 +1376,88 @@ export const sentenceExamples = [
     "Set msg='Start a list （type '（1'）. Then go.'\nNext.\n",
   ),
   unchanged("review-3ba/composition-16", "She said ‘Go.’*[](./)* Next.\n"),
+
+  // The disputed internal gap and each independent exterior stop are
+  // separate obligations. An authored line also has to check clean.
+  unchanged(
+    "review-3ba/gap-01",
+    "Set msg='I'[m](./), as always, ready. Let's go.'\nNext.\n",
+  ),
+  unchanged("review-3ba/gap-02", "She said ‘Go.’*[](./)*\nNext.\n"),
+  unchanged(
+    "review-3ba/gap-03",
+    "Set msg='Set x='ok'. Pass '--color='blue''. Then save.'\nNext.\n",
+  ),
+  ...pair(
+    "review-3ba/gap-04",
+    "Run 'export VAR=' to reset users' settings. Set msg='I'[m](./) ready.'\n",
+    "Run 'export VAR=' to reset users' settings.\nSet msg='I'[m](./) ready.'\n",
+  ),
+  ...pair(
+    "review-3ba/gap-05",
+    "Run 'export VAR='''. She said 'He'[s](./) ready.' Next.\n",
+    "Run 'export VAR='''.\nShe said 'He'[s](./) ready.'\nNext.\n",
+  ),
+  unchanged(
+    "review-3ba/gap-06",
+    "She wrote 'suffix=' ms' means milliseconds. Try it.'\nNext.\n",
+  ),
+  unchanged(
+    "review-3ba/gap-07",
+    "Set prompt='msg='[Hello](./)! Set x='ok'.' and save.'\nNext.\n",
+  ),
+  unchanged(
+    "review-3ba/gap-08",
+    "She wrote 'suffix=', January 2025'. Then save.'\nNext.\n",
+  ),
+  ...pair(
+    "review-3ba/gap-09",
+    "Press 'X'[See controls](./). Check users' settings.\n",
+    "Press 'X'[See controls](./).\nCheck users' settings.\n",
+  ),
+  ...pair(
+    "review-3ba/gap-09b",
+    "Press ‘X’[See controls](./). Check users’ settings.\n",
+    "Press ‘X’[See controls](./).\nCheck users’ settings.\n",
+  ),
+  ...pair(
+    "review-3ba/gap-10",
+    "Read ‘Chapter 5’[2025 edition](./). Check users’ records.\n",
+    "Read ‘Chapter 5’[2025 edition](./).\nCheck users’ records.\n",
+  ),
+  unchanged(
+    "review-3ba/gap-11",
+    "She said ‘It’s five o’[clock](./). Time to go.’\nNext.\n",
+  ),
+  unchanged(
+    "review-3ba/gap-11b",
+    "She said 'Y'[all](./), come here. Hurry.'\nNext.\n",
+  ),
+  unchanged(
+    "review-3ba/gap-12",
+    "She said ‘Y’[all](./) can leave. Check users’ records.’\nNext.\n",
+  ),
+  ...pair(
+    "review-3ba/gap-13",
+    "She said 'Set retries='5' and press 'OK'[docs](./) now.' It is 6'.\n",
+    "She said 'Set retries='5' and press 'OK'[docs](./) now.'\nIt is 6'.\n",
+  ),
+  unchanged(
+    "review-3ba/gap-14",
+    "She said 'Press 'OK' or 'Back'[docs](./). Then go.'\nNext.\n",
+  ),
+  unchanged(
+    "review-3ba/gap-15",
+    "Set msg='Select （use 'Tall （6'）' and type '【'）. Then go.'\nNext.\n",
+  ),
+  unchanged("review-3ba/gap-02i", "She said ‘Go.’*[![x](./)](./)*\nNext.\n"),
+  unchanged(
+    "review-3ba/gap-06b",
+    "She wrote 'timeout=' 10 ms' means milliseconds. Try it.'\nNext.\n",
+  ),
+  sentence(
+    "review-3ba/gap-09c",
+    "Press ‘X’[See controls](./). Check users' settings.\n",
+    "Press ‘X’[See controls](./).\nCheck users' settings.\n",
+  ),
 ];
