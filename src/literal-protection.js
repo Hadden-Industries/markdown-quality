@@ -35,7 +35,15 @@ function expressionKind(body) {
   if (!op) return;
   // A symbol or group is a legitimate operand. A sentence stop
   // immediately after a price suffix cannot supply one.
-  const right = rest.slice(op[0].length);
+  // Empty TeX groups can separate the operator from its operand.
+  // They do not themselves count as a value.
+  const right = rest
+    .slice(op[0].length)
+    .replace(/^(?:\{[ \t\r\n]*\}[ \t\r\n]*)+/u, "");
+  // A column separator introducing a named field is prose. A bar
+  // inside the right operand of another operator remains mathematical.
+  if (op[0][0] === "|" && /^\p{L}[\p{L}\p{M}\p{N} \t_-]*[:：]/u.test(right))
+    return;
   if (
     /^(?:[\p{L}\p{N}\p{Sm}]|\p{Ps}[ \t\r\n]*(?!\p{Pe})\S|\\[a-zA-Z]|[.,]\p{Nd})/u.test(
       right,
@@ -77,17 +85,18 @@ function* expressionCandidates(text, start, end, softGap) {
     const before = text.slice(Math.max(start, i - 2), i);
     const after = text.slice(i + 1, Math.min(end, i + 4));
     const opens =
-      after && !/^\s/u.test(after) && !/[\p{L}\p{N}]$/u.test(before);
+      after &&
+      !/^[\s\p{Pe}\p{Pf}]/u.test(after) &&
+      !/^[.!?,;:]\s/u.test(after) &&
+      !/[\p{L}\p{N}]$/u.test(before);
     if (left >= 0 && !/\s$/u.test(before) && !/^[.,]?\p{Nd}/u.test(after)) {
       const kind = expressionKind(text.slice(left + 1, i));
       if (kind) {
         // A delimiter after an assignment or opening punctuation is
         // weaker evidence of a close. A sentence stop followed by a gap
         // does not independently suggest a new expression.
-        const opener = text.slice(left + 1, Math.min(i, left + 4));
         const strong =
-          !/(?:[\p{Ps}\p{Pi}=]|(?:^|\s)["'])$/u.test(before) &&
-          !/^[.!?,;:]\s/u.test(opener);
+          !opens || !/(?:[\p{Ps}\p{Pi}\p{Sm}]|(?:^|\s)["'])$/u.test(before);
         yield { start: left, end: i + 1, joins, strong };
       }
     }
@@ -169,7 +178,7 @@ function codeHints(value) {
     prefix,
     operand: endsOperand(value),
     word: finalWordCharacter(value),
-    host: hostFragment(value),
+    host: hostFragment(value, true),
     last: value.trimEnd().at(-1) ?? "",
   };
 }
@@ -177,7 +186,7 @@ function codeHints(value) {
 // A fixed-size summary suffices even for a long protected identifier.
 // Numeric fragments can join across nodes. Any other continuation turns
 // a single initial, pronoun or decimal run into an ordinary word.
-export function hostFragment(value) {
+export function hostFragment(value, code = false) {
   let kind,
     digits = 0;
   for (let i = value.length; i > 0;) {
@@ -192,6 +201,7 @@ export function hostFragment(value) {
         dotted:
           /^[.,．]$/u.test(point) &&
           !(
+            !code &&
             value.endsWith("...", i + 1) &&
             !/[\p{N}.]$/u.test(value.slice(Math.max(0, i - 4), i - 2))
           ),

@@ -1462,6 +1462,17 @@ test("a confirmed formula owns its delimiters after a price or rate", async () =
   }
 });
 
+test("a complete formula beats a price on either side of its assignment", async () => {
+  for (const operator of ["=", "≠", "≤", "+"]) {
+    const next = "Use x" + operator + "$a  +  b. Extra terms$.\n";
+    await verify("It costs $10/month. " + next, "It costs $10/month.\n" + next);
+  }
+  for (const group of ["", "{}", "{ }", "{} {}"]) {
+    const literal = "Use $2  +  " + group + "\\sqrt{3}. More$.\n";
+    await verify(literal, literal);
+  }
+});
+
 test("unchanged bytes retain uneditable findings across prices and styled hosts", async () => {
   const cases = [
     ["It costs $10/month. Alpha!Beta. Use x=$a  +  b$.\n", [["fused", 1]]],
@@ -1484,6 +1495,27 @@ test("unchanged bytes retain uneditable findings across prices and styled hosts"
       "Download ‘Diff `1...2`’[123.45 KB](./).\nAlpha!Beta.\nSee “Users’ Guide”.\n",
       [["fused", 2]],
     ],
+    [
+      "It costs $10/month. Use ($a  +  f(x)$). Alpha!Beta. I paid 5$.\n",
+      [["fused", 1]],
+    ],
+    [
+      "Set x='ok'[docs](./) and choose option *A.*\nWait!Set y='no'.\n",
+      [["fused", 2]],
+    ],
+    [
+      "Read ‘Appendi&#120; I’[M Smith](./).\nAlpha!Beta.\nCheck users’ records.\n",
+      [["fused", 2]],
+    ],
+    [
+      "Download ‘Range `0xA...15`’[123.45 KB](./).\nAlpha!Beta.\nCheck users’ permissions.\n",
+      [["fused", 2]],
+    ],
+    [
+      "Read ‘*Volume: I*’[M Smith, 2024](./).\nAlpha!Beta.\nCheck users’ records.\n",
+      [["fused", 2]],
+    ],
+    ["Price: $10 | Stock: 4. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
   ];
   for (const [text, findings] of cases) {
     const tree = parse(text);
