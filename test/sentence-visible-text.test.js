@@ -769,7 +769,15 @@ test("adjacent operand chains, wide subgroups, decimal continuations and read bu
 for (const { id, input, expected } of sentenceExamples) {
   if (id.startsWith("review-3ba/") && !id.endsWith("-authored"))
     test("frozen boundary " + id, () =>
-      verify(input, expected.output, id === "review-3ba/04" ? 2 : 1),
+      verify(
+        input,
+        expected.output,
+        id === "review-3ba/scope-01-control"
+          ? 3
+          : id === "review-3ba/04"
+            ? 2
+            : 1,
+      ),
     );
 }
 
@@ -913,32 +921,6 @@ test("nested labels and sibling quotations leave the speech end available", asyn
   {
     const authored =
       "Set msg='Click （press 'OK' when \"Continue (type \"yes\")\" appears）. Then go.'\nNext.\n";
-    await verify(authored, authored);
-  }
-});
-
-test("local spans preserve earlier annotations and independent sentence findings", async () => {
-  for (const [first, rest] of [
-    ["Set debug='true'[docs](./).", "Type 'id=', then check users' records."],
-    ["Read 'Echo'[docs](./).", "Type 'id='.\nCheck users' IDs."],
-    ['Choose （"Press \'OK\'" on 24" screens）.', "Next."],
-  ])
-    await verify(
-      first + " " + rest.replace("\n", " ") + "\n",
-      first + "\n" + rest + "\n",
-    );
-});
-
-test("reserving quote endpoints keeps children, escapes and siblings visible", async () => {
-  for (const body of [
-    "She said 'Set prefix='id=', then press 'OK'.'",
-    "Set prompt='suffix=', Jr.' for names. Then go.'",
-    "Set prompt='greeting='[Hi](./), James' for names. Then go.'",
-    "She said 'Use prefix='\\'id\\'=', then go.'",
-    "She said 'Use prefix='【'id'】=', then go.'",
-    'She said "Insert （use "【" and "】"）. Then save."',
-  ]) {
-    const authored = body + "\nNext.\n";
     await verify(authored, authored);
   }
 });

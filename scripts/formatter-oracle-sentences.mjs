@@ -1064,4 +1064,172 @@ export const sentenceExamples = [
     "review-3ba/interval-13",
     "She said \"Set msg='Click （press 'say \"hello\"'）. Then go.'\"\nNext.\n",
   ),
+
+  // Keep independent gaps around siblings, group literals and visible words.
+  unchanged(
+    "review-3ba/interval-04a",
+    "She said ‘Use 1’000 units. Then retry’[1](./).\n",
+  ),
+  unchanged(
+    "review-3ba/interval-04b",
+    "She said ‘Pay 1’**000** francs. Then retry.’\n",
+  ),
+  unchanged(
+    "review-3ba/interval-05",
+    "She said ‘O’[Neil](./) won. Congratulations’ before leaving.\n",
+  ),
+  ...pair(
+    "review-3ba/interval-06",
+    "Set prompt='Set x='ok' and y='auto'[docs](./) now.' Next. Last.\n",
+    "Set prompt='Set x='ok' and y='auto'[docs](./) now.'\nNext.\nLast.\n",
+  ),
+  ...pair(
+    "review-3ba/interval-07",
+    "Set prefix='User ID='[docs](./) now. Set msg='I'[m](./) ready.' Next.\n",
+    "Set prefix='User ID='[docs](./) now.\nSet msg='I'[m](./) ready.'\nNext.\n",
+  ),
+  unchanged(
+    "review-3ba/interval-08",
+    "She said 'Set msg='I'[m](./) ready' and press 'OK'. Then save.'\nNext.\n",
+  ),
+  unchanged(
+    "review-3ba/interval-09",
+    "She said 'Set mode='auto' and press 'OK'[docs](./) now. Then go.'\nNext.\n",
+  ),
+  unchanged(
+    "review-3ba/interval-10",
+    "She wrote 'config().file='.env'. Then press 'OK'.'\nNext.\n",
+  ),
+  unchanged(
+    "review-3ba/interval-11",
+    "Set prompt='price()+1'000+' CHF'. Then save.'\nNext.\n",
+  ),
+  unchanged(
+    "review-3ba/interval-12",
+    "Set msg='Click （press 'type （ here'）. Then go.'\nNext.\n",
+  ),
+  ...pair(
+    "review-3ba/interval-14",
+    "Set prefix='.*env* KEY='[docs](./). Type '?' for help.\n",
+    "Set prefix='.*env* KEY='[docs](./).\nType '?' for help.\n",
+  ),
+
+  // A reserved pair leaves all nested source tokens visible.
+  ...pair(
+    "review-3ba/children-01",
+    "Set debug='true'[docs](./). Type 'id=', then check users' records.\n",
+    "Set debug='true'[docs](./).\nType 'id=', then check users' records.\n",
+  ),
+  ...pair(
+    "review-3ba/children-02",
+    "Read 'Echo'[docs](./). Type 'id='. Check users' IDs.\n",
+    "Read 'Echo'[docs](./).\nType 'id='.\nCheck users' IDs.\n",
+  ),
+  unchanged(
+    "review-3ba/children-03",
+    "She said 'Set prefix='id=', then press 'OK'.'\nNext.\n",
+  ),
+  unchanged(
+    "review-3ba/children-04",
+    "Set prompt='suffix=', Jr.' for names. Then go.'\nNext.\n",
+  ),
+  unchanged(
+    "review-3ba/children-04b",
+    "Set prompt='greeting='[Hi](./), James' for names. Then go.'\nNext.\n",
+  ),
+  unchanged(
+    "review-3ba/children-05",
+    "She said 'Use prefix='\\'id\\'=', then go.'\nNext.\n",
+  ),
+  unchanged(
+    "review-3ba/children-06",
+    "She said 'Use prefix='【'id'】=', then go.'\nNext.\n",
+  ),
+  ...pair(
+    "review-3ba/children-07",
+    'Choose （"Press \'OK\'" on 24" screens）. Next.\n',
+    'Choose （"Press \'OK\'" on 24" screens）.\nNext.\n',
+  ),
+  unchanged(
+    "review-3ba/children-08",
+    'She said "Insert （use "【" and "】"）. Then save."\nNext.\n',
+  ),
+
+  // The same endpoints govern grouping, diagnostics and the layout pass.
+  unchanged("review-3ba/scope-01", "She said 'Use '!=', not '=='.'\n"),
+  ...pair(
+    "review-3ba/scope-01-control",
+    "She said 'Use '!=', not '=='.'\n\nDone. Next.\n",
+    "She said 'Use '!=', not '=='.'\n\nDone.\nNext.\n",
+  ),
+  ...pair(
+    "review-3ba/scope-02a",
+    "Type 'id='[docs](./). Use ',' instead.\n",
+    "Type 'id='[docs](./).\nUse ',' instead.\n",
+  ),
+  ...pair(
+    "review-3ba/scope-02b",
+    "Use 'width=', then check users' settings. The default width is 6'.\n",
+    "Use 'width=', then check users' settings.\nThe default width is 6'.\n",
+  ),
+  unchanged(
+    "review-3ba/scope-03",
+    "Type 'id='.\nSet msg='Try \\'Hi\\'. Call Chris' now.\n",
+  ),
+  unchanged(
+    "review-3ba/scope-04",
+    "Set msg='Set x='ok'. Type '='. Then go.'\nNext.\n",
+  ),
+  unchanged(
+    "review-3ba/scope-05",
+    "Set msg='I'[m](./) ready. Type 'id='. Then go.'\nNext.\n",
+  ),
+  ...pair(
+    "review-3ba/scope-06",
+    'Insert （use "(" and ")"）. Next.\n',
+    'Insert （use "(" and ")"）.\nNext.\n',
+  ),
+  unchanged(
+    "review-3ba/scope-07",
+    "Set msg='Click （press 'OK' then type 'id='[docs](./)）. Then go.'\nNext.\n",
+  ),
+  ...pair(
+    "review-3ba/scope-08",
+    'Choose （"Set mode=\'auto\' and theme="blue""）. Next.\n',
+    'Choose （"Set mode=\'auto\' and theme="blue""）.\nNext.\n',
+  ),
+
+  // Quoted marks are data. A nested quotation has its own end even
+  // when its parent contains a linked or plain contraction.
+  ...pair(
+    "review-3ba/literal-mark",
+    "She said 'Set name='\"'. Then save.' Next.\n",
+    "She said 'Set name='\"'. Then save.'\nNext.\n",
+  ),
+  ...pair(
+    "review-3ba/literal-operator",
+    "The film 'Up'[s](./) won. Append last+'''+first.\n",
+    "The film 'Up'[s](./) won.\nAppend last+'''+first.\n",
+  ),
+  ...pair(
+    "review-3ba/literal-word",
+    "The film 'Up'[s](./) won. Join with ''' now.\n",
+    "The film 'Up'[s](./) won.\nJoin with ''' now.\n",
+  ),
+  ...pair(
+    "review-3ba/literal-data",
+    "The film 'Up'[s](./) won. Type ''' for a break.\n",
+    "The film 'Up'[s](./) won.\nType ''' for a break.\n",
+  ),
+  ...pair(
+    "review-3ba/literal-value",
+    "The film 'Up'[s](./) won. Set sep=''' then continue.\n",
+    "The film 'Up'[s](./) won.\nSet sep=''' then continue.\n",
+  ),
+  ...pair(
+    "review-3ba/nested-end",
+    "The film 'Up'[s](./) won. She said 'I'[m](./) ready. Say 'hi'.'\nNext.\n",
+    "The film 'Up'[s](./) won.\nShe said 'I'[m](./) ready. Say 'hi'.'\nNext.\n",
+  ),
+  unchanged("review-3ba/plain-end", "She said 'I'm ready. Say 'hi'.'\nNext.\n"),
 ];
