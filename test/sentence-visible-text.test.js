@@ -1093,6 +1093,37 @@ test("a choice followed by a comma stays in the same assigned or spoken message"
     );
 });
 
+test("annotated statements cannot share closing marks with another assignment", () => {
+  for (const first of [
+    "She said 'Go.'[source](./)",
+    "Set flag='true'[docs](./) first.",
+    "She said 'Set mode='auto'[docs](./) and press 'OK'.'",
+    "Set msg='I'[m](./), as usual, ready. Go to step 2'.",
+  ])
+    for (const tail of [
+      "Use ',' instead.",
+      "The width is 6'.",
+      "Press 'OK' to confirm users' IDs.",
+      "Set msg='He'[s](./) ready.'",
+      "Set a='O'[Neil](./) won.'\nSet b='He'[s](./) here.'",
+    ]) {
+      const expected = first + "\n" + tail + "\n";
+      checkLayout(first + " " + tail.replaceAll("\n", " ") + "\n", expected);
+      checkLayout(expected, expected);
+    }
+});
+
+test("emphasis around a file size keeps the preceding identifier intact", async () => {
+  for (const marker of ["", "*", "**"]) {
+    const first =
+      "Download ‘Release c5’" + marker + "[123.4 KB](./)" + marker + ".";
+    await verify(
+      first + " Check users’ records.\n",
+      first + "\nCheck users’ records.\n",
+    );
+  }
+});
+
 // The two ambiguous cases are outside this repair. Permit an unchanged
 // preview or a break after the complete utterance, never within it.
 test("deferred labels do not gain edits inside quoted text", async () => {

@@ -1720,4 +1720,131 @@ export const sentenceExamples = [
     "Check the 'user id=' form values. Press 'OK' if the width is 6'.\n",
     "Check the 'user id=' form values.\nPress 'OK' if the width is 6'.\n",
   ),
+
+  // 01 and 01-transcript deliberately differ at the final apostrophe.
+  // The unwrapped 05 control is already covered by terminal-08.
+  unchanged(
+    "review-3ba/intervals-01",
+    "She said 'Go.'[source](./)\nSet a='O'[Neil](./) won.'\nSet b='He'[s](./) here.\n",
+  ),
+  ...pair(
+    "review-3ba/intervals-02",
+    "Set flag='true'[docs](./) first. Press 'OK' to confirm users' IDs.\n",
+    "Set flag='true'[docs](./) first.\nPress 'OK' to confirm users' IDs.\n",
+  ),
+  ...pair(
+    "review-3ba/intervals-03",
+    "She said 'Set mode='auto'[docs](./) and press 'OK'.' Use ',' instead.\n",
+    "She said 'Set mode='auto'[docs](./) and press 'OK'.'\nUse ',' instead.\n",
+  ),
+  ...pair(
+    "review-3ba/intervals-04",
+    "She said 'Set x='ok' and pick 'O'[Neill](./)'. Then go.' Next.\n",
+    "She said 'Set x='ok' and pick 'O'[Neill](./)'. Then go.'\nNext.\n",
+  ),
+  ...pair(
+    "review-3ba/intervals-05",
+    "Download ‘Guide v2’*[123.4 KB](./)*. Check users’ permissions.\n",
+    "Download ‘Guide v2’*[123.4 KB](./)*.\nCheck users’ permissions.\n",
+  ),
+  ...pair(
+    "review-3ba/intervals-06",
+    "She said 'Set retries='5' now. Press 'OK' to go to step 2'. Next.\n",
+    "She said 'Set retries='5' now. Press 'OK' to go to step 2'.\nNext.\n",
+  ),
+  ...pair(
+    "review-3ba/intervals-07",
+    "Set msg='I'[m](./), as usual, ready. Go to step 2'. Next.\n",
+    "Set msg='I'[m](./), as usual, ready. Go to step 2'.\nNext.\n",
+  ),
+  ...pair(
+    "review-3ba/intervals-08",
+    "She said 'I'[m](./) ready. Press 'X'[docs](./).' Set msg='He'[s](./) ready.'\n",
+    "She said 'I'[m](./) ready. Press 'X'[docs](./).'\nSet msg='He'[s](./) ready.'\n",
+  ),
+  ...pair(
+    "review-3ba/intervals-09",
+    "She said 'He yelled 'O'[Neill](./), come here!' Then I left'. Next.\n",
+    "She said 'He yelled 'O'[Neill](./), come here!' Then I left'.\nNext.\n",
+  ),
+  ...pair(
+    "review-3ba/intervals-10",
+    'She said ‘Pay 1’000 now. Press "OK"’[1](./). Next.\n',
+    'She said ‘Pay 1’000 now. Press "OK"’[1](./).\nNext.\n',
+  ),
+  ...pair(
+    "review-3ba/intervals-03b",
+    "She said 'Set mode='auto'[docs](./) and press 'OK'.' The width is 6'.\n",
+    "She said 'Set mode='auto'[docs](./) and press 'OK'.'\nThe width is 6'.\n",
+  ),
+  unchanged(
+    "review-3ba/intervals-10b",
+    "Set msg=‘ Pay 1’000. Then save ’[1](./).\n",
+  ),
+  unchanged(
+    "review-3ba/intervals-01-control",
+    "She said 'Go.'[source](./)\nSet a='O'[Neil](./) won.'\n",
+  ),
+  sentence(
+    "review-3ba/intervals-02-control",
+    "Set flag='true'[docs](./). Press 'OK' to confirm users' IDs.\n",
+    "Set flag='true'[docs](./).\nPress 'OK' to confirm users' IDs.\n",
+  ),
+  sentence(
+    "review-3ba/intervals-03-control",
+    "She said 'Set mode='auto'[docs](./) and press 'OK'.' Next.\n",
+    "She said 'Set mode='auto'[docs](./) and press 'OK'.'\nNext.\n",
+  ),
+  sentence(
+    "review-3ba/intervals-04-control",
+    "She said 'Set x='ok' and pick 'O'Neill'. Then go.' Next.\n",
+    "She said 'Set x='ok' and pick 'O'Neill'. Then go.'\nNext.\n",
+  ),
+  sentence(
+    "review-3ba/intervals-06-control",
+    "She said 'Set retries='5' now. Press 'OK' to go to step two'. Next.\n",
+    "She said 'Set retries='5' now. Press 'OK' to go to step two'.\nNext.\n",
+  ),
+  sentence(
+    "review-3ba/intervals-07-control",
+    "Set msg='I'm, as usual, ready. Go to step 2'. Next.\n",
+    "Set msg='I'm, as usual, ready. Go to step 2'.\nNext.\n",
+  ),
+  sentence(
+    "review-3ba/intervals-08-control",
+    "She said 'I'[m](./) ready. Press 'X'[docs](./).' Next.\n",
+    "She said 'I'[m](./) ready. Press 'X'[docs](./).'\nNext.\n",
+  ),
+  sentence(
+    "review-3ba/intervals-09-control",
+    "She said 'He yelled 'O'[Neill](./), come here!' Then I left.' Next.\n",
+    "She said 'He yelled 'O'[Neill](./), come here!' Then I left.'\nNext.\n",
+  ),
+  sentence(
+    "review-3ba/intervals-10-control",
+    "She said ‘Pay 1’000 now. Press OK’[1](./). Next.\n",
+    "She said ‘Pay 1’000 now. Press OK’[1](./).\nNext.\n",
+  ),
+  sentence(
+    "review-3ba/intervals-03b-control",
+    "She said 'Set mode='auto'[docs](./) and press 'OK'.' The width is six feet.\n",
+    "She said 'Set mode='auto'[docs](./) and press 'OK'.'\nThe width is six feet.\n",
+  ),
+  unchanged(
+    "review-3ba/intervals-10b-control",
+    "Set msg=‘ Pay 1’000. Then save’[1](./).\n",
+  ),
+  unchanged(
+    "review-3ba/intervals-01-transcript",
+    "She said 'Go.'[source](./)\nSet a='O'[Neil](./) won.'\nSet b='He'[s](./) here.'\n",
+  ),
+  unchanged(
+    "review-3ba/intervals-01-strong",
+    "She said 'Go!'[source](./)\nSet a='O'[Neil](./) won.'\nSet b='He'[s](./) here.'\n",
+  ),
+  sentence(
+    "review-3ba/intervals-01-fused",
+    "She said 'Go.'[source](./) Set a='O'[Neil](./) won.'\nSet b='He'[s](./) here.'\n",
+    "She said 'Go.'[source](./)\nSet a='O'[Neil](./) won.'\nSet b='He'[s](./) here.'\n",
+  ),
 ];

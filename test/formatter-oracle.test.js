@@ -31,14 +31,14 @@ test("the pinned formatting stages match the reviewed fixture inventory", async 
     );
   }
   const { comparison } = report;
-  assert.deepEqual(comparison.inventory, { layout: 60, sentence: 571 });
-  assert.equal(comparison.cases.length, 631);
+  assert.deepEqual(comparison.inventory, { layout: 60, sentence: 607 });
+  assert.equal(comparison.cases.length, 667);
   assert.deepEqual(comparison.referenceOnly, []);
   assert.deepEqual(comparison.failures, []);
   for (const [name, both, candidateOnly] of [
-    ["preservation", 589, 42],
-    ["stability", 631, 0],
-    ["sentenceOutput", 298, 273],
+    ["preservation", 625, 42],
+    ["stability", 667, 0],
+    ["sentenceOutput", 312, 295],
   ]) {
     assert.deepEqual(comparison[name], {
       both,
@@ -212,7 +212,7 @@ test("the development supplement freezes exact bytes without requiring a private
     return createHash("sha256").update(bytes).digest("hex");
   }
   assert.equal(literalInputs.length, 42);
-  assert.equal(sentenceExamples.length, 555);
+  assert.equal(sentenceExamples.length, 591);
   assert.equal(
     digest(literalInputs),
     "974c86a3ed97243b23e57418a4f6241b5ba8f95c05e0930e6dfba7cbd1e1c2be",
@@ -316,10 +316,18 @@ test("the development supplement freezes exact bytes without requiring a private
   assert.equal(
     digest(
       sentenceExamples
-        .slice(531)
+        .slice(531, 555)
         .map(({ id, input, expected }) => [id, input, expected.output]),
     ),
     "31c97f503398c84bb272fec4bc94698c698039115964167894fbea4a9c4a9231",
+  );
+  assert.equal(
+    digest(
+      sentenceExamples
+        .slice(555)
+        .map(({ id, input, expected }) => [id, input, expected.output]),
+    ),
+    "67dada8cce2585afdb6028f56e4c5aa112f8711b560d17b1c7221b5d110f6425",
   );
 });
 
