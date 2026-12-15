@@ -1766,6 +1766,23 @@ test("Unicode numbers and complete expression operands retain spacing across ind
   );
 });
 
+test("TeX controls and complete operations stay protected before amounts", async () => {
+  await verify("Use $2\\,x  +  3$.\n", "Use $2\\,x  +  3$.\n");
+  await verify("Use $2\\! x$.\n", "Use $2\\! x$.\n");
+  await verify("Use $2 + n! \\cdot x = 4$.\n", "Use $2 + n! \\cdot x = 4$.\n");
+  await verify("Use $2/x = 1. Set x = 2$.\n", "Use $2/x = 1. Set x = 2$.\n");
+  await verify("Use $2 + x^2. Let x = 3$.\n", "Use $2 + x^2. Let x = 3$.\n");
+  await verify(
+    "The cost is $10 + |$x  +  y$|.\n",
+    "The cost is $10 + |$x  +  y$|.\n",
+  );
+  await verify("Use $2\\|A:B\\|  =  4$.\n", "Use $2\\|A:B\\|  =  4$.\n");
+  await verify(
+    "It costs $10/month. Use ($-2/x. Extra terms$).\n",
+    "It costs $10/month.\nUse ($-2/x. Extra terms$).\n",
+  );
+});
+
 test("unchanged bytes retain uneditable findings across prices and styled hosts", async () => {
   const cases = [
     ["It costs $10/month. Alpha!Beta. Use x=$a  +  b$.\n", [["fused", 1]]],
@@ -1874,6 +1891,9 @@ test("unchanged bytes retain uneditable findings across prices and styled hosts"
     ["It costs $10/month. Alpha!Beta. Use ($x→+∞$).\n", [["fused", 1]]],
     ["Use $2 + ∞$m/s^2. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
     ["Ask *J.* Smith about $x + 1$&nbsp;\nAlpha!Beta.\n", [["fused", 2]]],
+    ["It costs $10 (tax included). Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
+    ["It costs $10! + sales tax. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
+    ["Tickets cost $10 + ½% tax. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
   ];
   for (const [text, findings] of cases) {
     const tree = parse(text);

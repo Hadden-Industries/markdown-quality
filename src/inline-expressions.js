@@ -82,15 +82,25 @@ function afterPostfix(text, at) {
   return skip(text, read(/[!′']+/uy, text, skip(text, at)));
 }
 
+// A trailing amount needs an independent prose phrase. A bare final
+// number on the right of a relation is not evidence of currency.
+function laterPrice(body, start) {
+  const tail = /\s\p{Nd}+(?:[.,]\p{Nd}+)?$/u.exec(body);
+  if (!tail || tail.index <= start) return false;
+  const prefix = body.slice(start, tail.index).trimEnd();
+  return /[\p{L}\p{M}]$/u.test(prefix) && /[.!?]\s+\p{L}/u.test(prefix);
+}
+
+function texCommand(body, start) {
+  return read(command, body, start) > start && !/[|$]/u.test(body[start + 1]);
+}
+
 function numericRole(body, first) {
   const end = read(word, body, first.end);
   const next = skip(body, end);
   const factor = operand(body, next);
-  if (
-    factor?.role === "group" ||
-    /^\\[a-zA-Z]/u.test(body.slice(next, next + 2))
-  )
-    return "formula";
+  if (texCommand(body, next)) return "formula";
+  if (factor?.role === "group" && next === end) return "formula";
   const step = continuation(body, afterPostfix(body, end));
   if (!step) return;
   if (
@@ -100,36 +110,38 @@ function numericRole(body, first) {
   )
     return;
   if (step.sign === "|") {
+    // A paired norm followed by an equation is not a column label.
+    const bar = body.indexOf("|", step.right.end);
+    if (bar >= 0 && definition(body, bar + 1)) return "formula";
     const field = /^\p{L}[\p{L}\p{M}\p{N} \t_-]*[:：]/u.exec(
       body.slice(step.right.start),
     );
     if (field && !definition(body, step.right.start + field[0].length)) return;
   }
-  return operandRole(body, step, true);
+  return operandRole(body, step, true, first.start > 0);
 }
 
-// A unit or charge followed by a prose stop has weaker evidence
-// than a complete neighboring expression. A postfix continuation,
-// however, owns its operator and right operand.
-function operandRole(body, step, amount) {
+// Decide from the actual operand end. A power, relation or other
+// mathematical continuation completes the expression before any
+// subsequent prose can influence this local decision.
+function operandRole(body, step, amount, signed = false) {
   const right = step.right;
-  if (right.role === "symbol" && right.end === body.length) return "terminal";
-  if (right.role !== "word" || !["/", "+", "-", "−"].includes(step.sign))
-    return "formula";
+  if (right.role === "symbol" && right.end === body.length)
+    return body.endsWith("|") ? "plain" : "terminal";
+  if (!["/", "+", "-", "−"].includes(step.sign)) return "formula";
+  if (laterPrice(body, right.end)) return amount ? undefined : "plain";
+  const next = afterPostfix(body, right.end);
+  if (texCommand(body, next) || continuation(body, next)) return "formula";
   if (
+    amount &&
+    !signed &&
     step.sign === "/" &&
-    /[.!?]\s+\p{L}/u.test(body.slice(right.end)) &&
-    /\s\p{Nd}+(?:[.,]\p{Nd}+)?$/u.test(body)
+    right.role === "word" &&
+    right.end - right.start > 1 &&
+    /^[.!?]\s/u.test(body.slice(right.end))
   )
-    return amount ? undefined : "plain";
-  const suffix = body.slice(right.end);
-  const stop = /^[\p{N}\p{M}\p{Pe}|]*(?:\^\p{N}+)?[.!?]\s+/u.exec(suffix);
-  if (!stop) return "formula";
-  if (body[right.end] === "!" && continuation(body, right.end + 1))
-    return "formula";
-  if (/\s\p{Nd}+(?:[.,]\p{Nd}+)?$/u.test(body))
-    return amount ? undefined : "plain";
-  return amount && step.sign === "/" ? "plain" : "formula";
+    return "plain";
+  return "formula";
 }
 
 function symbolRole(body, first) {

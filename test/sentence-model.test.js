@@ -4,7 +4,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parse } from "../src/analysis.js";
-import { protectOpaqueLiterals } from "../src/literal-protection.js";
+import {
+  inlineExpressions,
+  protectOpaqueLiterals,
+} from "../src/literal-protection.js";
 import {
   auditSentenceLayout,
   formatSentences,
@@ -63,6 +66,16 @@ const expressions = [
   "$!(p  ∧  q)$",
   "$n  !  +  2$",
   "$x + 1$",
+  "$2\\,x  +  3$",
+  "$2\\! x$",
+  "$2 + n! \\cdot x = 4$",
+  "$2/x = 1. Set x = 2$",
+  "$2 + x^2. Let x = 3$",
+  "$2\\|A:B\\|  =  4$",
+  "$-2/x. Extra terms$",
+  "$a  +  | x |$m/s²",
+  "$n! \\cdot x = 4$",
+  "$n!/x  =  4$",
 ];
 const prices = [
   "It costs $10/month.",
@@ -85,6 +98,9 @@ const prices = [
   "Price: $10 | Stock: ≤5.",
   "Price: $10 \\| Stock: 4.",
   "Tickets cost $10 + tax.",
+  "It costs $10 (tax included).",
+  "It costs $10! + sales tax.",
+  "Tickets cost $10 + ½% tax.",
 ];
 const contexts = [
   ["Use x=", "."],
@@ -180,7 +196,7 @@ function inspect(model) {
 }
 
 test("generated prices, expressions and neighboring stops retain their independent roles", () => {
-  checkDocuments(documents(), 73440);
+  checkDocuments(documents(), 101016);
   checkDocuments(nested(), 1728);
 });
 function checkDocuments(examples, total) {
@@ -215,3 +231,23 @@ function checkDocuments(examples, total) {
   assert.equal(count, total);
   assert.equal(seen.size, count);
 }
+
+test("ordinary prices cannot claim the independent sentence between two amounts", () => {
+  let count = 0;
+  for (const price of prices)
+    for (const clause of ["Alpha!Beta.", "*Alpha*!Beta.", "Alph&#97;!Beta."])
+      for (const amount of ["5$", "5.50$", "5,50$", "𝟝$"]) {
+        const input = price + " " + clause + " I paid " + amount + ".\n";
+        const tree = parse(input);
+        assert.deepEqual([...inlineExpressions(input)], [], input);
+        assert.ok(
+          auditSentenceLayout(input, tree).some(
+            (t) => t.rule === "fused" && t.line === 1,
+          ),
+          input,
+        );
+        assert.equal(formatSentences(input, tree), input);
+        count++;
+      }
+  assert.equal(count, 276);
+});
