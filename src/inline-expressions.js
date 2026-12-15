@@ -3,7 +3,7 @@
 // pairing, never a request to render, evaluate or normalize its contents.
 const space = /\s+/uy;
 const decimal = /(?:\p{Nd}+(?:[.,]\p{Nd}+)?|[.,]\p{Nd}+)/uy;
-const word = /[\p{L}\p{M}][\p{L}\p{M}\p{Nd}]*/uy;
+const word = /[\p{L}\p{M}][\p{L}\p{M}\p{N}]*/uy;
 const command = /\\(?:[a-zA-Z]+|[^\s])/uy;
 const operator = /(?:[<=>]+|[\p{Sm}^_*/-])/uy;
 const emptyGroup = /\{\s*\}/uy;
@@ -36,7 +36,10 @@ function operand(text, at) {
   if (end !== start) return { role: "word", start, end };
   end = read(command, text, start);
   if (end !== start) {
-    if (text[start + 1] === "$" && read(decimal, text, end) > end) return;
+    if (text[start + 1] === "$") {
+      const amount = read(decimal, text, end);
+      if (amount > end) return { role: "currency", start, end: amount };
+    }
     return { role: "command", start, end };
   }
   const first = scalar(text, start);
@@ -45,16 +48,19 @@ function operand(text, at) {
     if (!next || /^\p{Pe}$/u.test(next)) return;
     return { role: "group", start, end: start + first.length };
   }
+  if (/^\p{N}$/u.test(first))
+    return { role: "numeric-symbol", start, end: start + first.length };
   if (/^\p{Sm}$/u.test(first))
     return { role: "symbol", start, end: start + first.length };
 }
 
 function continuation(text, at) {
   const start = skip(text, at);
-  const end = read(operator, text, start);
+  const escaped = text.startsWith("\\|", start);
+  const end = escaped ? start + 2 : read(operator, text, start);
   if (end === start) return;
   const right = operand(text, end);
-  if (right) return { sign: text.slice(start, end), right };
+  if (right) return { sign: escaped ? "|" : text.slice(start, end), right };
 }
 
 // Read a complete relation before examining its value. Ordinary signs
@@ -62,48 +68,76 @@ function continuation(text, at) {
 function definition(text, at) {
   const start = skip(text, at);
   if (/^\\[a-zA-Z]/u.test(text.slice(start, start + 2))) return true;
+  if (/^[∃∀∄]$/u.test(text[start] ?? ""))
+    return Boolean(operand(text, start + 1));
   const end = read(operator, text, start);
   return (
     definitions.test(text.slice(start, end)) && Boolean(operand(text, end))
   );
 }
 
+// An operator following a postfix mark starts the next term even
+// when padding separates the mark from its operand.
+function afterPostfix(text, at) {
+  return skip(text, read(/[!′']+/uy, text, skip(text, at)));
+}
+
 function numericRole(body, first) {
-  let end = first.end;
-  // A coefficient and a suffixed price share this spelling. The
-  // competing end must still complete the current operand.
-  end = read(word, body, end);
+  const end = read(word, body, first.end);
   const next = skip(body, end);
-  if (read(command, body, next) > next) return "formula";
-  const step = continuation(body, next);
+  const factor = operand(body, next);
+  if (
+    factor?.role === "group" ||
+    /^\\[a-zA-Z]/u.test(body.slice(next, next + 2))
+  )
+    return "formula";
+  const step = continuation(body, afterPostfix(body, end));
   if (!step) return;
+  if (
+    step.right.role === "currency" &&
+    !definitions.test(step.sign) &&
+    !definition(body, step.right.end)
+  )
+    return;
   if (step.sign === "|") {
     const field = /^\p{L}[\p{L}\p{M}\p{N} \t_-]*[:：]/u.exec(
       body.slice(step.right.start),
     );
     if (field && !definition(body, step.right.start + field[0].length)) return;
   }
-  return "formula";
+  return operandRole(body, step, true);
 }
 
-// A ratio ending in a sentence stop can be a unit following a real
-// closing dollar. A factorial with a continuation is still an operand.
+// A unit or charge followed by a prose stop has weaker evidence
+// than a complete neighboring expression. A postfix continuation,
+// however, owns its operator and right operand.
+function operandRole(body, step, amount) {
+  const right = step.right;
+  if (right.role === "symbol" && right.end === body.length) return "terminal";
+  if (right.role !== "word" || !["/", "+", "-", "−"].includes(step.sign))
+    return "formula";
+  if (
+    step.sign === "/" &&
+    /[.!?]\s+\p{L}/u.test(body.slice(right.end)) &&
+    /\s\p{Nd}+(?:[.,]\p{Nd}+)?$/u.test(body)
+  )
+    return amount ? undefined : "plain";
+  const suffix = body.slice(right.end);
+  const stop = /^[\p{N}\p{M}\p{Pe}|]*(?:\^\p{N}+)?[.!?]\s+/u.exec(suffix);
+  if (!stop) return "formula";
+  if (body[right.end] === "!" && continuation(body, right.end + 1))
+    return "formula";
+  if (/\s\p{Nd}+(?:[.,]\p{Nd}+)?$/u.test(body))
+    return amount ? undefined : "plain";
+  return amount && step.sign === "/" ? "plain" : "formula";
+}
+
 function symbolRole(body, first) {
   if (first.role !== "word") return "formula";
-  const end = skip(body, read(/[!′']+/uy, body, first.end));
+  const end = afterPostfix(body, first.end);
   if (end === body.length || /^[\\([{]/u.test(body[end])) return "formula";
   const step = continuation(body, end);
-  if (!step) return "plain";
-  if (step.sign === "/" && step.right.role === "word") {
-    const rest = body.slice(step.right.end);
-    if (
-      /^[\p{N}\p{M}\p{Pe}|]*[.!?]\s/u.test(rest) &&
-      /\s\p{Nd}+(?:[.,]\p{Nd}+)?$/u.test(body) &&
-      !(body[step.right.end] === "!" && continuation(body, step.right.end + 1))
-    )
-      return "plain";
-  }
-  return "formula";
+  return step ? operandRole(body, step, false) : "plain";
 }
 
 // Reversed brackets are interval notation only with two mathematical
@@ -160,7 +194,7 @@ function intervalBody(body) {
 function expressionRole(body, interval) {
   if (interval) return "formula";
   const first = operand(body, 0);
-  if (!first) return /^[!¬]\s*\p{L}/u.test(body) ? "formula" : "plain";
+  if (!first) return body[0] === "!" && operand(body, 1) ? "formula" : "plain";
   if (first.role === "number") return numericRole(body, first);
   if (/^[\p{Sm}%]*[.!?,;:]\s/u.test(body)) return "plain";
   return symbolRole(body, first);
@@ -210,7 +244,7 @@ export function expressionEvidence(body, before, after, opens, bracketed) {
     // expression may start with a negation or open interval.
 
     const pairedBar = body.endsWith("|") && terminalBarCloses(body);
-    const operatorEnd = /(?:[\p{Ps}\p{Pi}\p{Sm}*/-]|(?:^|\s)["'])$/u.test(
+    const operatorEnd = /(?:[\p{Ps}\p{Pi}\p{Pd}\p{Sm}*/]|(?:^|\s)["'])$/u.test(
       before,
     );
     // A following sentence boundary closes the expression even when
@@ -229,9 +263,15 @@ export function expressionEvidence(body, before, after, opens, bracketed) {
       symbol ||
       symbolOperand ||
       !operatorEnd;
-    const credible = kind === "formula" && complete;
+    const credible = kind === "terminal" || (kind === "formula" && complete);
     const strong =
-      credible && (!opens || terminal || pairedBar || interval || !operatorEnd);
+      credible &&
+      (kind === "terminal" ||
+        !opens ||
+        terminal ||
+        pairedBar ||
+        interval ||
+        !operatorEnd);
     return { strong, credible };
   }
 }

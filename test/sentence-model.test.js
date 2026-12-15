@@ -51,6 +51,18 @@ const expressions = [
   "$]0,  1/2[$",
   "$]0,  \\sqrt{2}[$",
   "$|]0,  1[|$m/s²",
+  "$2  +  ½. Extra terms$",
+  "$x² + y²$",
+  "$-2(x + 1)  =  4$",
+  "$-2!  +  3$",
+  "$2  ×  \\$5  =  \\$10$",
+  "$x→∞$",
+  "$x→+∞$",
+  "$2 + ∞$m/s^2",
+  "$2 | n  :  ∃k ∈ ℤ, n = 2k$",
+  "$!(p  ∧  q)$",
+  "$n  !  +  2$",
+  "$x + 1$",
 ];
 const prices = [
   "It costs $10/month.",
@@ -71,6 +83,8 @@ const prices = [
   "It costs $10/month! + .50 tax.",
   "Tickets cost $10 + \\$5.",
   "Price: $10 | Stock: ≤5.",
+  "Price: $10 \\| Stock: 4.",
+  "Tickets cost $10 + tax.",
 ];
 const contexts = [
   ["Use x=", "."],
@@ -84,6 +98,7 @@ const contexts = [
   ["Use x∈", "."],
   ["Use x + ", "."],
   ["Use ", "."],
+  ["The formula—", "—is useful."],
 ];
 function* documents() {
   // All combinations are small enough to exercise on every run.
@@ -165,7 +180,7 @@ function inspect(model) {
 }
 
 test("generated prices, expressions and neighboring stops retain their independent roles", () => {
-  checkDocuments(documents(), 46332);
+  checkDocuments(documents(), 73440);
   checkDocuments(nested(), 1728);
 });
 function checkDocuments(examples, total) {

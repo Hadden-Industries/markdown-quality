@@ -1737,6 +1737,35 @@ test("operands, postfix expressions and complete interval endpoints keep their o
   );
 });
 
+test("Unicode numbers and complete expression operands retain spacing across independent prose", async () => {
+  await verify(
+    "It costs $10/month. The formula—$E = mc^2. Extra terms$—is useful.\n",
+    "It costs $10/month.\nThe formula—$E = mc^2. Extra terms$—is useful.\n",
+  );
+  await verify(
+    "Use $2  +  ½. Extra terms$.\n",
+    "Use $2  +  ½. Extra terms$.\n",
+  );
+  await verify("Use $-2(x + 1)  =  4$.\n", "Use $-2(x + 1)  =  4$.\n");
+  await verify("Use $-2!  +  3$.\n", "Use $-2!  +  3$.\n");
+  await verify(
+    "Use $2  ×  \\$5  =  \\$10$.\n",
+    "Use $2  ×  \\$5  =  \\$10$.\n",
+  );
+  await verify(
+    "Define $2 | n  :  ∃k ∈ ℤ, n = 2k$.\n",
+    "Define $2 | n  :  ∃k ∈ ℤ, n = 2k$.\n",
+  );
+  await verify(
+    "It costs $10/month. Use ($!(p  ∧  q)$).\n",
+    "It costs $10/month.\nUse ($!(p  ∧  q)$).\n",
+  );
+  await verify(
+    "It costs $10/month. Use ($n  !  +  2$).\n",
+    "It costs $10/month.\nUse ($n  !  +  2$).\n",
+  );
+});
+
 test("unchanged bytes retain uneditable findings across prices and styled hosts", async () => {
   const cases = [
     ["It costs $10/month. Alpha!Beta. Use x=$a  +  b$.\n", [["fused", 1]]],
@@ -1838,6 +1867,13 @@ test("unchanged bytes retain uneditable findings across prices and styled hosts"
       [["fused", 2]],
     ],
     ["Ask *J.* Smith about $N!M! + 1$.\nAlpha!Beta.\n", [["fused", 2]]],
+    ["It costs $10/month. Alpha!Beta. Use ($x² + y²$).\n", [["fused", 1]]],
+    ["Price: $10 \\| Stock: 4. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
+    ["Tickets cost $10 + tax. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
+    ["It costs $10/month. Alpha!Beta. Use ($x→∞$).\n", [["fused", 1]]],
+    ["It costs $10/month. Alpha!Beta. Use ($x→+∞$).\n", [["fused", 1]]],
+    ["Use $2 + ∞$m/s^2. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
+    ["Ask *J.* Smith about $x + 1$&nbsp;\nAlpha!Beta.\n", [["fused", 2]]],
   ];
   for (const [text, findings] of cases) {
     const tree = parse(text);
