@@ -29,7 +29,9 @@ export function phrasingTag(value) {
   return match ? (match[1] ? "close" : "open") : null;
 }
 
-export const adjacentWordLimit = 4;
+// Three grouped digits, a decimal separator and one more digit.
+// Keep protected code prefixes and authored text on the same bound.
+export const adjacentWordLimit = 5;
 export function endsOperand(value) {
   return /[\p{L}\p{M}\p{N}\p{Pc})\]]$/u.test(value);
 }

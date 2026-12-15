@@ -1007,6 +1007,31 @@ test("an exterior stop survives sibling choices in speech and assignments", asyn
   }
 });
 
+test("a quoted choice cannot take a linked contraction's closing mark", async () => {
+  for (const host of ["I'm", "I'[m](./)"]) {
+    for (const choice of [
+      "'X'[docs](./)",
+      "'K'[help](./)",
+      "'X'[see docs](./)",
+    ]) {
+      await beforeNext("She said '" + host + " ready. Press " + choice + ".'");
+    }
+  }
+});
+
+test("visible word and amount evidence can span markup within a link", async () => {
+  for (const first of [
+    "Call O’[Neill-Smith](./).",
+    "Call O’[Neill-*Smith*](./).",
+    "Call O’[*Neill*-Smith](./).",
+    "Pay 1’[234.50 CHF](./).",
+    "Pay 1’[**234**.50 CHF](./).",
+  ]) {
+    const text = "She said ‘" + first + " Then retry.’\nNext.\n";
+    await verify(text, text);
+  }
+});
+
 // The two ambiguous cases are outside this repair. Permit an unchanged
 // preview or a break after the complete utterance, never within it.
 test("deferred labels do not gain edits inside quoted text", async () => {
