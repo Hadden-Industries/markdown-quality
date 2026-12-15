@@ -1783,8 +1783,33 @@ test("TeX controls and complete operations stay protected before amounts", async
   );
 });
 
+test("an entire operation takes precedence over a possible monetary ending", async () => {
+  for (const expression of [
+    "2 (x  +  1) =  4. Extra terms",
+    "2 (x  +  1)",
+    "2 + x = 4. Set y \\le 3",
+    "2 + x = 4. Set y ≤ 3",
+    "2 + 3! mod 2",
+    "2 + n! mod 2",
+  ]) {
+    const source = "Use $" + expression + "$.\n";
+    await verify(source, source);
+  }
+  for (const unit of ["h", "hour"]) {
+    const rate = "Rate: $5/" + unit + ".";
+    const next = "Calculate 2^$n  +  1$.\n";
+    await verify(rate + " " + next, rate + "\n" + next);
+  }
+});
+
 test("unchanged bytes retain uneditable findings across prices and styled hosts", async () => {
   const cases = [
+    ["Tickets cost $10 + tax. Alpha!Beta. Total: 5$.\n", [["fused", 1]]],
+    ["Tickets cost $10 \\+ tax. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
+    [
+      "Price: $10 | Stock: 4 | → Buy now. Alpha!Beta. I paid 5$.\n",
+      [["fused", 1]],
+    ],
     ["It costs $10/month. Alpha!Beta. Use x=$a  +  b$.\n", [["fused", 1]]],
     [
       "It costs $.99...\nfor now. Alpha!Beta. Yesterday I paid 5$.\n",
