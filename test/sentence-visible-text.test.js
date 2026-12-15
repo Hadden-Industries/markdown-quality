@@ -1645,6 +1645,33 @@ test("prices and surrounding prose cannot displace formulas with terminal operat
   );
 });
 
+test("adding a price cannot change the approved contents of an independent expression", async () => {
+  await verify(
+    "Tickets cost $10 + tax. Use a=$n!  +  2. More$.\n",
+    "Tickets cost $10 + tax.\nUse a=$n!  +  2. More$.\n",
+  );
+  await verify(
+    "It costs $10/month. Use x=$! p = ¬p$.\n",
+    "It costs $10/month.\nUse x=$! p = ¬p$.\n",
+  );
+  await verify(
+    "Discount: $2/xy!  +  z^{2}$%. I paid 5$.\n",
+    "Discount: $2/xy!  +  z^{2}$%.\nI paid 5$.\n",
+  );
+  await verify(
+    "Define $2 | n  :⟷  ∃k ∈ ℤ, n = 2k$.\n",
+    "Define $2 | n  :⟷  ∃k ∈ ℤ, n = 2k$.\n",
+  );
+  await verify(
+    "Tickets cost $10 + tax. Use v=$a  +  2|x|$cm.\n",
+    "Tickets cost $10 + tax.\nUse v=$a  +  2|x|$cm.\n",
+  );
+  await verify(
+    "Use \\[$]\\alpha,  \\beta[$\\].\n",
+    "Use \\[$]\\alpha,  \\beta[$\\].\n",
+  );
+});
+
 test("unchanged bytes retain uneditable findings across prices and styled hosts", async () => {
   const cases = [
     ["It costs $10/month. Alpha!Beta. Use x=$a  +  b$.\n", [["fused", 1]]],
@@ -1725,6 +1752,15 @@ test("unchanged bytes retain uneditable findings across prices and styled hosts"
     ],
     [
       "Download ‘Releases 2020...2025’[123.45 KB](./).\nAlpha!Beta.\nThe files are my parents’.\n",
+      [["fused", 2]],
+    ],
+    ["Price ($)10. Alpha!Beta. Tax ($)5.\n", [["fused", 1]]],
+    [
+      "Download ‘Release 1’[123.45 KB](./) from Acme Inc.\nAlpha!Beta.\nCheck users’ records.\n",
+      [["fused", 2]],
+    ],
+    [
+      "Set x='ok'[docs](./) and choose option *A.*\nThen use $x$ and wait!Set y='no'.\n",
       [["fused", 2]],
     ],
   ];

@@ -632,6 +632,14 @@ function* tokens(
               )))
         )
           stops++;
+        // An attached stop can be diagnostic-only. It still separates
+        // statements for the purpose of retiring weak quote evidence.
+        if (
+          part.kind === "text" &&
+          letterOrDigit.test(part.raw) &&
+          /^[!?！？]$/u.test(previous?.raw ?? "")
+        )
+          stops++;
         if (part.raw === "“") {
           scopes.push({ pending, strong, words, stops });
           stops = 0;
@@ -921,7 +929,7 @@ function* tokens(
               }
             : undefined,
         nextInline,
-        eligibleEnd: literal?.start ?? end,
+        formulaAhead: literal !== undefined,
         kind: lineBreak || whitespace.test(raw) ? "gap" : "text",
       };
     }
@@ -2743,17 +2751,32 @@ function wideGroups(text, paragraph, quotes, diagnostic, hints) {
 function nameFollows(text, gap) {
   // Do not inspect a protected expression or an explicit quote
   // continuation. Stop at this node or its transparent right edge.
-  const end = gap.eligibleEnd ?? gap.textEnd;
-  const source = text.slice(gap.end, end);
-  const boundary = /[\r\n][ \t]*>/u.exec(source);
-  const tail = boundary ? source.slice(0, boundary.index) : source;
+  const boundary = /[\r\n][ \t]*>/u.exec(text.slice(gap.end, gap.textEnd));
+  const end = boundary ? gap.end + boundary.index : gap.textEnd;
+  let source = text.slice(gap.end, end);
+  if (gap.formulaAhead) {
+    // Mask expression interiors without losing the remaining prose.
+    let cursor = gap.end;
+    const pieces = [];
+    for (const span of inlineExpressions(
+      text,
+      cursor,
+      end,
+      (value, at, limit) => expressionGap(value, at, limit, 0),
+    )) {
+      pieces.push(text.slice(cursor, span.start), "\uFFFC");
+      cursor = span.end;
+    }
+    pieces.push(text.slice(cursor, end));
+    source = pieces.join("");
+  }
+  const tail = source;
   const name = /^[ \t\r\n]*\p{Lu}\p{L}*/u.exec(tail);
   if (!name) return false;
   const rest = tail.slice(name[0].length);
   // A transparent wrapper may hold the assignment target.
   if (
     !boundary &&
-    end === gap.textEnd &&
     gap.nextInline &&
     !gap.nextInline.opaque &&
     /^(?:=|[!?]\p{L})/u.test(

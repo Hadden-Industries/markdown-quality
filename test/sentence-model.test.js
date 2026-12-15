@@ -22,6 +22,20 @@ const expressions = [
   "$2x/ab!  +  f(x)$cm",
   "$2  +  |x|$",
   "$+∞$s",
+  "$n!  +  2. More$",
+  "$! p = ¬p$",
+  "$2/xy!  +  z^{2}$%",
+  "$2 | n  :⟷  ∃k ∈ ℤ, n = 2k$",
+  "$a  +  2|x|$cm",
+  "$]0,  1[$",
+  "$]\\alpha,  \\beta[$",
+  "$2  +  ( x + y ). More$",
+  "$2x^2  +  y$",
+  "$x  +  f(x)$cm",
+  "$x + \\$y. More$",
+  "$a  +  b$",
+  "$2 | n  :\\iff  n \\bmod 2 = 0$",
+  "$2 | n  :⇔  ∃k ∈ ℤ, n = 2k$",
 ];
 const prices = [
   "It costs $10/month.",
@@ -30,6 +44,11 @@ const prices = [
   "Price: $10 | Stock: <5.",
   "Price: $10 | Change: +5%.",
   "Price ($): 10.",
+  "Tickets cost $10 + tax.",
+  "It costs $5.50/month.",
+  "It costs $10/month! + tax.",
+  "Price \\($): 10.",
+  "Price ($)10.",
 ];
 const contexts = [
   ["Use x=", "."],
@@ -38,6 +57,11 @@ const contexts = [
   ["Use (", ")."],
   ["Use y=-", "."],
   ["Use x≠", "."],
+  ["Use x<=", "."],
+  ["Use x==", "."],
+  ["Use x∈", "."],
+  ["Use x + ", "."],
+  ["Use ", "."],
 ];
 function* documents() {
   // All combinations are small enough to exercise on every run.
@@ -93,5 +117,5 @@ test("generated prices, expressions and neighboring stops retain their independe
     }
     assert.fail("case " + count + ", " + failure.error + "\n" + failure.input);
   }
-  assert.equal(count, 2160);
+  assert.equal(count, 17424);
 });
