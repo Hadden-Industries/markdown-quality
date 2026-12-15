@@ -1,4 +1,10 @@
 {
+  "firstPartyBaseline": {
+    "version": "4.0.1",
+    "source": "bc1039fc0bba3de115980c62551dd8ae9cb04a33",
+    "coreSha256": "c6c3c8c958fb38c6223b60339dbeded18c6b87a1f84d7bce434c301faac52c23",
+    "coreIntegrity": "sha512-g/Fv36Cx0GFCxtCqJaihUGGaoC2MEmM0/FbsFDcEx+cm/kR3NYTWqPsS5wh9mgBNwmzXa4Lv+bfXh7RFV8a9Ww=="
+  },
   "firstPairs": 15,
   "extendedPairs": 30,
   "maxPublicMs": 30000,

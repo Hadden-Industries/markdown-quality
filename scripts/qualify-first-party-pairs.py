@@ -29,7 +29,7 @@ CONSUMER_NPM = read(ROOT.parent / "assets/node-support.json")["consumerNpm"]
 
 
 from paired_performance_gate import (
-    EXTENDED_PAIRS, FIRST_PAIRS, WORKLOAD_LIMITS, evaluate_completed, pair_order,
+    EXTENDED_PAIRS, FIRST_PAIRS, POLICY, WORKLOAD_LIMITS, evaluate_completed, pair_order,
 )
 
 BASELINE, CANDIDATE = "wasm", "first-party"
@@ -150,7 +150,7 @@ SHA = re.compile(r"[a-f0-9]{64}")
 def approved_core(directory, manifest_sha, backend, source):
     manifest = json.loads(pinned_bytes(directory / "release-manifest.json", manifest_sha))
     version = manifest["version"]
-    expected_version = version == "4.0.1" if backend == BASELINE else bool(V5_VERSION.fullmatch(version))
+    expected_version = version == POLICY["firstPartyBaseline"]["version"] if backend == BASELINE else bool(V5_VERSION.fullmatch(version))
     ensure(expected_version and manifest["schemaVersion"] == (2 if backend == BASELINE else 3),
            "Wrong baseline or candidate release coordinate.")
     ensure(manifest["source"]["clean"] is True and manifest["source"]["head"] == source,
@@ -173,6 +173,8 @@ def approved_core(directory, manifest_sha, backend, source):
         "coreSha256": core["sha256"], "coreIntegrity": core["integrity"],
     }
     if backend == BASELINE:
+        ensure(identity == {**POLICY["firstPartyBaseline"], "manifestSha256": manifest_sha},
+               "Comparison requires the issued baseline source, core digest and registry integrity.")
         original_tool = bodies["package/assets/tool-manifest.json"]
         tool = json.loads(original_tool)
         ensure(tool == manifest["wasm"] and tool["engine"]["backend"] == "wasm"
@@ -386,6 +388,28 @@ def run_pairs(output, run, specs, packages, node):
     return decisions, ledger_sha256, probes
 
 
+def verify_write_pass(raw, spec, name):
+    """Both real passes must account for the complete, originally staged selection."""
+    first = name == "first-pass"
+    targets = spec["writeExpected"]
+    paths = sorted(targets)
+    documents = raw["documentResults"]
+    ensure(name in ("first-pass", "second-pass") and raw["operation"] == "format"
+           and raw["dryRun"] is False and type(raw["exitCode"]) is int and raw["exitCode"] == 0
+           and raw["operationStatus"] == "completed" and raw["qualityStatus"] == "clean"
+           and raw["qualityBasis"] == "applied" and raw["selection"]["files"] == paths
+           and raw["writtenPaths"] == (paths if first else []), f"Wrong {name} selection or write effect.")
+    ensure([doc["path"] for doc in documents] == paths, f"Incomplete {name} document inventory.")
+    for doc in documents:
+        path = doc["path"]
+        candidate = doc["candidate"]
+        expected_input = sha256(spec["writeInputs"][path].encode("utf-8")) if first else targets[path]
+        ensure(doc["analysisStatus"] == "completed" and doc["writeStatus"] == ("written" if first else "unchanged")
+               and isinstance(candidate, dict) and candidate["inputSha256"] == expected_input
+               and candidate["outputSha256"] == targets[path] and candidate["changed"] is first,
+               f"Wrong {name} proposal at {path}.")
+
+
 def verify_parity(directory, run):
     spec = read(directory / "spec.json")
     ensure(spec == legacy["parity_spec"](), "Parity inputs differ from the approved originals.")
@@ -431,13 +455,11 @@ def verify_parity(directory, run):
             report_hashes[f"{backend}/{name}.json"] = file_digest(original).hexdigest()
         fused = next(item for item in spec["fixtures"] if item["name"] == "fused")
         ensure(file_digest(root / "fault-data/fused.md").hexdigest() == fused["sha256"], "Fault changed input bytes.")
-        for name, expected_paths in (("first-pass", sorted(spec["writeExpected"])), ("second-pass", [])):
+        for name in ("first-pass", "second-pass"):
             original = root / (name + ".json")
             raw = read(original)
             verify_report_identity(raw, backend, run[backend])
-            ensure(raw["operation"] == "format" and raw["dryRun"] is False and raw["exitCode"] == 0
-                   and raw["writtenPaths"] == expected_paths and raw["operationStatus"] == "completed",
-                   f"Wrong write or convergence effect: {backend}/{name}.")
+            verify_write_pass(raw, spec, name)
             report_hashes[f"{backend}/{name}.json"] = file_digest(original).hexdigest()
         for path, digest in spec["writeExpected"].items():
             ensure(file_digest(root / "second-pass-data" / path).hexdigest() == digest,
@@ -657,6 +679,16 @@ def verify_arm(root, record, spec, run, corpus=None):
            "Outcome digest differs from the original result.")
 
 
+def verify_measured_spec(directory, spec):
+    """Bind the file consumed by the observers to the exact producer serialization."""
+    pinned_bytes(directory / "spec.json", sha256(legacy["formatted_json"](spec)))
+
+
+def verify_memory_metric(run):
+    ensure(run["memoryMetric"] == observer["MEMORY_METRICS"][run["host"]["system"]],
+           "Memory metric differs from the declared reference platform.")
+
+
 def replay_lane(root, evidence_sha256, baseline_source, baseline_manifest, candidate_source, candidate_manifest):
     seal = json.loads(pinned_bytes(root / "evidence.json", evidence_sha256))
     run = json.loads(pinned_bytes(root / "run.json", seal["runSha256"]))
@@ -665,6 +697,7 @@ def replay_lane(root, evidence_sha256, baseline_source, baseline_manifest, candi
     ensure(seal["schemaVersion"] == run["schemaVersion"] == 2 and seal["kind"] == run["kind"] == "paired-first-party-lane"
            and seal["lane"] == lane and lane == lane_for(run["host"]["system"], run["host"]["architecture"]),
            "Wrong first-party lane evidence format or host.")
+    verify_memory_metric(run)
     ensure(run["node"] == REFERENCE_NODE and run["npm"] == CONSUMER_NPM,
            "Lane uses a different locked Node or npm toolchain.")
     if lane == UBUNTU:
@@ -692,6 +725,7 @@ def replay_lane(root, evidence_sha256, baseline_source, baseline_manifest, candi
     for workload, policy_limit in WORKLOAD_LIMITS.items():
         spec = run["workloadPreimages"][workload]
         directory = root / workload
+        verify_measured_spec(directory, spec)
         ledger = pinned_bytes(directory / "pairs.ndjson", seal["ledgerSha256"][workload])
         pairs = [json.loads(row) for row in ledger.splitlines()]
         observed_outcomes = set()

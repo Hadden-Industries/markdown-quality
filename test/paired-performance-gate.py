@@ -29,6 +29,64 @@ def synthetic(ratios, *, milliseconds=100, memory=10_000_000):
 
 
 class PairedGateTests(unittest.TestCase):
+    def test_write_pass_requires_complete_document_evidence(self):
+        verify = FIRST_PARTY["verify_write_pass"]
+        inputs = {"b.md": "Two. Next.\n", "a.md": "One. Next.\n"}
+        targets = {path: hashlib.sha256(body.replace(". ", ".\n").encode()).hexdigest()
+                   for path, body in inputs.items()}
+        spec = {"writeInputs": inputs, "writeExpected": targets}
+        paths = sorted(inputs)
+        for name, first in (("first-pass", True), ("second-pass", False)):
+            documents = []
+            for path in paths:
+                original = hashlib.sha256(inputs[path].encode()).hexdigest()
+                candidate = {"inputSha256": original if first else targets[path],
+                             "outputSha256": targets[path], "changed": first}
+                documents.append({"path": path, "candidate": candidate, "analysisStatus": "completed",
+                                  "writeStatus": "written" if first else "unchanged"})
+            raw = {"operation": "format", "dryRun": False, "exitCode": 0, "operationStatus": "completed",
+                   "qualityStatus": "clean", "qualityBasis": "applied", "selection": {"files": paths},
+                   "writtenPaths": paths if first else [], "documentResults": documents}
+            verify(raw, spec, name)
+            for label, change in (
+                ("empty", {"selection": {"files": []}, "documentResults": []}),
+                ("selection", {"selection": {"files": paths[::-1]}}),
+                ("duplicate", {"documentResults": documents + [documents[0]]}),
+                ("path", {"documentResults": [documents[0], {**documents[1], "path": "c.md"}]}),
+                ("analysis", {"documentResults": [documents[0], {**documents[1], "analysisStatus": "incomplete"}]}),
+                ("status", {"documentResults": [documents[0], {**documents[1], "writeStatus": "pending"}]}),
+                ("writes", {"writtenPaths": [] if first else paths}),
+            ):
+                with self.subTest(name=name, case=label), self.assertRaises(ValueError):
+                    verify({**raw, **change}, spec, name)
+            for field, value in (("inputSha256", "0" * 64), ("outputSha256", "0" * 64),
+                                 ("changed", not first), ("changed", int(first))):
+                bad = {**documents[0], "candidate": {**documents[0]["candidate"], field: value}}
+                with self.subTest(name=name, field=field, value=value), self.assertRaises(ValueError):
+                    verify({**raw, "documentResults": [bad, documents[1]]}, spec, name)
+
+    def test_memory_metric_is_bound_to_the_host(self):
+        verify = FIRST_PARTY["verify_memory_metric"]
+        metrics = FIRST_PARTY["observer"]["MEMORY_METRICS"]
+        for system, other in (("win32", "linux"), ("linux", "win32")):
+            run = {"host": {"system": system}, "memoryMetric": metrics[system]}
+            verify(run)
+            with self.subTest(system=system), self.assertRaises(ValueError):
+                verify({**run, "memoryMetric": metrics[other]})
+
+    def test_measured_spec_requires_the_declared_bytes(self):
+        verify = FIRST_PARTY["verify_measured_spec"]
+        directory = Path("direct-format")
+        spec = {"method": "direct", "input": "Café. Next.\n"}
+        expected = FIRST_PARTY["legacy"]["formatted_json"](spec)
+        pinned = Mock(return_value=expected)
+        with patch.dict(verify.__globals__, pinned_bytes=pinned):
+            verify(directory, spec)
+            pinned.assert_called_once_with(directory / "spec.json", hashlib.sha256(expected).hexdigest())
+            pinned.side_effect = ValueError("spec changed")
+            with self.assertRaisesRegex(ValueError, "spec changed"):
+                verify(directory, spec)
+
     def test_decisive_speedup_and_slowdown(self):
         self.assertEqual(evaluate_completed("sdk-dirty-check-32", synthetic([0.89] * 15))["status"], "passed")
         self.assertEqual(evaluate_completed("sdk-dirty-check-32", synthetic([1.04] * 15))["status"], "failed-ratio")

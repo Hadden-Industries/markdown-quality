@@ -41,10 +41,12 @@ const artifact = {
 };
 const prior = {
   version: "4.0.1",
-  source: "d".repeat(40),
+  source: "bc1039fc0bba3de115980c62551dd8ae9cb04a33",
   manifestSha256: "e".repeat(64),
-  coreSha256: "f".repeat(64),
-  coreIntegrity: integrity(2),
+  coreSha256:
+    "c6c3c8c958fb38c6223b60339dbeded18c6b87a1f84d7bce434c301faac52c23",
+  coreIntegrity:
+    "sha512-g/Fv36Cx0GFCxtCqJaihUGGaoC2MEmM0/FbsFDcEx+cm/kR3NYTWqPsS5wh9mgBNwmzXa4Lv+bfXh7RFV8a9Ww==",
 };
 const release = {
   version: artifact.version,
@@ -174,6 +176,49 @@ const admit = (record, selected = release, phase = "review") => {
     phase,
   );
 };
+
+test("a later patch can compare with the published baseline while restoring its own predecessor", () => {
+  const record = review();
+  const version = "5.0.1";
+  const candidate = { ...artifact, version };
+  const restore = {
+    version: "5.0.0",
+    source: "d".repeat(40),
+    manifestSha256: "8".repeat(64),
+    coreSha256: "f".repeat(64),
+    coreIntegrity: integrity(2),
+  };
+  record.version = version;
+  record.readiness.artifact = candidate;
+  record.guards.defaults[corePackage] = record.guards.selectedLabels[
+    corePackage
+  ] = restore.version;
+  const rehearsal = record.readiness.restore;
+  rehearsal.artifact = restore;
+  const readback = JSON.parse(rehearsal.observedAssignments);
+  const bytes = JSON.stringify({
+    ...readback,
+    candidate,
+    restore,
+    assignments: { [corePackage]: restore.version },
+  });
+  rehearsal.observedAssignments = bytes;
+  rehearsal.observedAssignmentsSha256 = hash(Buffer.from(bytes));
+  const measured = { ...pairedObservation(), candidate };
+  setPerformance(record, measured);
+  const selected = { ...release, version };
+  assert.deepEqual(admit(record, selected), record);
+  for (const baseline of [
+    restore,
+    { ...prior, source: restore.source },
+    { ...prior, coreSha256: restore.coreSha256 },
+    { ...prior, coreIntegrity: restore.coreIntegrity },
+    { ...prior, manifestSha256: "invalid" },
+  ]) {
+    setPerformance(record, { ...measured, baseline });
+    assert.throws(() => admit(record, selected));
+  }
+});
 
 test("v5 requires exact measured core restore and paired major-release evidence", () => {
   const record = review();

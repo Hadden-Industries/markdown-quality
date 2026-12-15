@@ -108,7 +108,15 @@ function verifyPerformance(readiness, release, previous) {
   assert.equal(observed.schemaVersion, 2);
   assert.equal(observed.kind, "paired-first-party-comparison");
   assert.equal(observed.passed, true);
-  assert.deepEqual(observed.baseline, previous);
+  // The benchmark always measures the issued 4.0.1 core. Restoration
+  // follows the stable tag, which may have advanced to a later release.
+  assert.match(observed.baseline.manifestSha256, sha256);
+  assert.deepEqual(observed.baseline, {
+    ...policy.firstPartyBaseline,
+    manifestSha256: observed.baseline.manifestSha256,
+  });
+  if (previous.version === policy.firstPartyBaseline.version)
+    assert.deepEqual(observed.baseline, previous);
   assert.deepEqual(observed.candidate, {
     ...readiness.artifact,
     manifestSha256:
