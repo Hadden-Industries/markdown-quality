@@ -12,11 +12,19 @@ const close = new Map([
   ["(", ")"],
   ["[", "]"],
   ["{", "}"],
+  ["⌊", "⌋"],
+  ["⌈", "⌉"],
+  ["⟨", "⟩"],
+  ["⟦", "⟧"],
+  ["〈", "〉"],
+  ["（", "）"],
+  ["［", "］"],
+  ["｛", "｝"],
 ]);
 const signs = new Set(["+", "-", "−"]);
 const unary = new Set(["+", "-", "−", "±", "¬", "∃", "∀", "∄"]);
 const post = new Set(["!", "′", "'"]);
-const stops = new Set([".", "!", "?"]);
+const stops = new Set([".", "!", "?", "...", "…"]);
 const equations =
   /^(?:=+|<=>|=>|[≡≔≕\u2190-\u21ff\u27f0-\u27ff\u2900-\u297f])$/u;
 function read(re, text, i) {
@@ -24,12 +32,97 @@ function read(re, text, i) {
   return re.test(text) ? re.lastIndex : i;
 }
 
+// Each page stores source offsets and one link per token. While a
+// delimiter is open its link points to the enclosing opener. Once
+// closed it jumps past the group. Unmatched delimiters remain marks.
+// The cache bounds the number of retained objects and source slices.
+const pageSize = 2048;
+const types = ["mark", "number", "name", "command", "quantity", "group"];
+const gapFlag = 8,
+  validFlag = 16,
+  escapeFlag = 32,
+  mathFlag = 64;
+class TokenTable {
+  constructor(source) {
+    this.source = source;
+    this.pages = [];
+    this.cache = [];
+    this.length = 0;
+  }
+  append(start, end, kind, space, escaped, parent) {
+    const i = this.length++;
+    const slot = i % pageSize;
+    if (!slot) {
+      const size = Math.min(pageSize, this.source.length - i);
+      this.pages.push({
+        positions: new Uint32Array(3 * size),
+        tags: new Uint8Array(size),
+      });
+    }
+    const p = this.pages[this.pages.length - 1];
+    p.positions[3 * slot] = start;
+    p.positions[3 * slot + 1] = end;
+    p.positions[3 * slot + 2] = parent + 1;
+    p.tags[slot] =
+      types.indexOf(kind) | (space ? gapFlag : 0) | (escaped ? escapeFlag : 0);
+    return i;
+  }
+  join(open, valid, mathematical) {
+    const p = this.pages[Math.floor(open / pageSize)];
+    const slot = open % pageSize;
+    const link = slot * 3 + 2;
+    const previous = p.positions[link] - 1;
+    p.positions[link] = this.length;
+    p.tags[slot] =
+      types.indexOf("group") |
+      (p.tags[slot] & gapFlag) |
+      (valid ? validFlag : 0) |
+      (mathematical ? mathFlag : 0);
+    this.cache[open % 32] = undefined;
+    return previous;
+  }
+  get(index) {
+    if (!(index >= 0 && index < this.length)) return;
+    const slot = index % 32;
+    const recent = this.cache[slot];
+    if (recent?.index === index) return recent;
+    const p = this.pages[Math.floor(index / pageSize)];
+    const j = index % pageSize,
+      flags = p.tags[j],
+      kind = types[flags & 7];
+    const start = p.positions[j * 3],
+      end = p.positions[j * 3 + 1];
+    const token = {
+      index,
+      start,
+      end,
+      kind,
+      space: Boolean(flags & gapFlag),
+      valid: Boolean(flags & validFlag),
+      mathematical: Boolean(flags & mathFlag),
+      value: this.source.slice(
+        start + Number(Boolean(flags & escapeFlag)),
+        end,
+      ),
+      next: kind === "group" ? p.positions[j * 3 + 2] : index + 1,
+    };
+    this.cache[slot] = token;
+    return token;
+  }
+  *entries() {
+    for (let i = 0; i < this.length; i++) yield [i, this.get(i)];
+  }
+  *[Symbol.iterator]() {
+    for (let i = 0; i < this.length; i++) yield this.get(i);
+  }
+}
+
 // Forward offsets never move backwards. Resolve nested group extents here
 // so both readers can skip a whole group in one step, without recursion.
 export function dollarTokens(text) {
-  const tokens = [],
-    stack = [];
-  let at = 0;
+  const tokens = new TokenTable(text);
+  let at = 0,
+    open = -1;
   while (at < text.length) {
     const start = read(whitespace, text, at);
     if (start === text.length) break;
@@ -55,32 +148,24 @@ export function dollarTokens(text) {
       end = start + c.length;
       if (/^\p{N}$/u.test(c)) kind = "quantity";
     }
+    if (kind === "mark" && text.startsWith("...", start)) end = start + 3;
     let value = text.slice(start, end);
     if (kind === "command" && /^\\[|+*/-]$/u.test(value)) {
       kind = "mark";
       value = value.slice(1);
     }
-    const index = tokens.length;
-    const token = {
+    const index = tokens.append(
       start,
       end,
-      value,
       kind,
-      space: start !== at,
-      next: index + 1,
-    };
-    tokens.push(token);
-    if (close.has(value)) {
-      stack.push(index);
-    } else if (
-      stack.length &&
-      close.get(tokens[stack.at(-1)].value) === value
-    ) {
-      const begin = stack.pop();
-      const opening = tokens[begin];
-      opening.next = index + 1;
-      opening.kind = "group";
-      opening.valid = validGroup(tokens, begin, index);
+      start !== at,
+      end - start !== value.length,
+      open,
+    );
+    if (close.has(value)) open = index;
+    else if (open >= 0 && isClosure(tokens.get(open).value, value)) {
+      const details = groupInfo(tokens, open, index);
+      open = tokens.join(open, details.valid, details.math);
     }
     at = end;
   }
@@ -108,59 +193,68 @@ function isSymbol(t) {
 function plainAtom(t) {
   return t && (t.kind === "group" ? t.valid : t.kind !== "mark" || isSymbol(t));
 }
-// Process the immediate children of each completed group exactly once.
-// A closed pair is a source extent, not proof of a complete argument.
-function validGroup(tokens, open, closeIndex) {
-  let needed = true,
-    bar = false;
-  for (let i = open + 1; i < closeIndex; i = tokens[i].next) {
-    const t = tokens[i];
-    if (t.value === "|") {
-      if (bar && !needed) {
-        bar = false;
-        continue;
-      }
-      if (needed) {
-        bar = true;
-        continue;
-      }
-    }
-    if (needed && unary.has(t.value)) continue;
-    if (!needed && post.has(t.value)) continue;
-    if (!needed && (isMark(t) || [",", ":", ";"].includes(t.value))) {
-      needed = true;
-      continue;
-    }
-    if (!plainAtom(t)) return false;
-    needed = false;
-  }
-  return !needed && !bar;
+function isClosure(left, right) {
+  return (
+    close.get(left) === right ||
+    (left === "[" && right === ")") ||
+    (left === "(" && right === "]")
+  );
+}
+
+// Process each immediate child with the same expression reader used at
+// top level. Completed children jump over their contents, so nested
+// delimiters do not require recursion or repeated scans of a suffix.
+function groupInfo(tokens, open, end) {
+  const first = tokens.get(open),
+    last = tokens.get(end);
+  if (
+    first.value === "{" &&
+    /^\\(?:text(?:rm|sf|it|bf|tt)?|mbox|operatorname)$/u.test(
+      tokens.get(open - 1)?.value ?? "",
+    )
+  )
+    return { valid: true, math: true };
+  const mixed = close.get(first.value) !== last.value;
+  // Inside a half-open numeric interval, one compact comma can also
+  // separate the two endpoints. Decimal commas use a semicolon.
+  const compactInterval =
+    end === open + 2 && /^\p{Nd}+,\p{Nd}+$/u.test(tokens.get(open + 1).value);
+  const result = expression(tokens, open + 1, end);
+  if (
+    result.kind === "partial" ||
+    result.end !== end ||
+    (mixed && result.separators !== 1 && !compactInterval)
+  )
+    return { valid: false, math: false };
+  return { valid: true, math: result.explicit };
 }
 
 function decoratedEnd(tokens, at) {
+  let power = false;
   while (at < tokens.length) {
-    const t = tokens[at];
+    const t = tokens.get(at);
     if (post.has(t.value)) {
       at++;
       continue;
     }
     if (!["^", "_"].includes(t.value)) break;
     let exponent = at + 1;
-    if (signs.has(tokens[exponent]?.value)) exponent++;
-    if (!plainAtom(tokens[exponent])) break;
-    at = tokens[exponent].next;
+    if (signs.has(tokens.get(exponent)?.value)) exponent++;
+    if (!plainAtom(tokens.get(exponent))) break;
+    power = true;
+    at = tokens.get(exponent).next;
   }
-  return at;
+  return { end: at, power };
 }
 
 function base(tokens, start) {
   let at = start;
   while (
-    unary.has(tokens[at]?.value) ||
-    (tokens[at]?.value === "{" && tokens[at].next === at + 2)
+    unary.has(tokens.get(at)?.value) ||
+    (tokens.get(at)?.value === "{" && tokens.get(at).next === at + 2)
   )
-    at = tokens[at].next;
-  const t = tokens[at];
+    at = tokens.get(at).next;
+  const t = tokens.get(at);
   if (!plainAtom(t)) return;
   let end = t.next;
   let formal =
@@ -168,13 +262,13 @@ function base(tokens, start) {
     t.kind === "command" ||
     t.kind === "quantity" ||
     isSymbol(t) ||
-    tokens[start].value === "±" ||
-    tokens[start].value === "{";
+    tokens.get(start).value === "±" ||
+    tokens.get(start).value === "{";
   for (;;) {
-    const next = decoratedEnd(tokens, end);
-    if (next > end && !post.has(tokens[next - 1].value)) formal = true;
-    end = next;
-    const v = tokens[end];
+    const decorated = decoratedEnd(tokens, end);
+    if (decorated.power) formal = true;
+    end = decorated.end;
+    const v = tokens.get(end);
     if (!v) break;
     if (
       (v.kind === "group" && v.valid) ||
@@ -184,7 +278,7 @@ function base(tokens, start) {
       end = v.next;
       continue;
     }
-    if (isName(v) && !v.space && isNumber(tokens[end - 1])) {
+    if (isName(v) && !v.space && isNumber(tokens.get(end - 1))) {
       end = v.next;
       continue;
     }
@@ -204,7 +298,7 @@ function isEquation(t) {
   );
 }
 function definition(tokens, at) {
-  return Boolean(isEquation(tokens[at]) && base(tokens, at + 1));
+  return Boolean(isEquation(tokens.get(at)) && base(tokens, at + 1));
 }
 
 // A reversed bracket pair denotes an interval only with two endpoints.
@@ -222,7 +316,7 @@ function interval(text) {
         const term = base(tokens, at);
         if (!term) return false;
         if (term.end === tokens.length) return true;
-        if (!isMark(tokens[term.end])) return false;
+        if (!isMark(tokens.get(term.end))) return false;
         at = term.end + 1;
       }
     })
@@ -232,35 +326,39 @@ function interval(text) {
 // The first value in a column and the right operand of a ratio occupy
 // the same position. Look for an equation at that exact term boundary.
 function barRole(tokens, at) {
-  if (tokens[at]?.value !== "|") return;
+  if (tokens.get(at)?.value !== "|") return;
   let i = at + 1;
   while (
     i < tokens.length &&
-    (isName(tokens[i]) ||
-      isNumber(tokens[i]) ||
-      tokens[i].value === "-" ||
-      tokens[i].value === "_")
+    (isName(tokens.get(i)) ||
+      isNumber(tokens.get(i)) ||
+      tokens.get(i).value === "-" ||
+      tokens.get(i).value === "_")
   )
     i++;
-  if (i === at + 1 || ![":", "："].includes(tokens[i]?.value)) return;
+  if (i === at + 1 || ![":", "："].includes(tokens.get(i)?.value)) return;
   // A leading field comparison such as "=5" has no left operand.
   // An equivalence or quantifier after the colon can introduce a
   // definition. In all cases read the right side before accepting it.
   const start = i + 1;
-  const lead = tokens[start];
-  if (lead && !/^[=<>]+$/u.test(lead.value) && definition(tokens, start))
+  const lead = tokens.get(start);
+  if (
+    lead &&
+    (!/^[=<>]+$/u.test(lead.value) || lead.value === "<=>") &&
+    definition(tokens, start)
+  )
     return { kind: "definition", right: start + 1 };
   const value = base(tokens, start);
   if (value && definition(tokens, value.end))
     return { kind: "definition", right: value.end + 1 };
   if (
     value &&
-    tokens[value.end]?.value === "|" &&
-    !tokens[at + 1].space &&
-    !tokens[value.end].space &&
+    tokens.get(value.end)?.value === "|" &&
+    !tokens.get(at + 1).space &&
+    !tokens.get(value.end).space &&
     i === at + 2
   ) {
-    const end = decoratedEnd(tokens, value.end + 1);
+    const { end } = decoratedEnd(tokens, value.end + 1);
     if (definition(tokens, end)) return { kind: "norm", right: end + 1 };
   }
   return { kind: "column" };
@@ -268,24 +366,44 @@ function barRole(tokens, at) {
 
 // A single, nonrecursive walk over complete terms. A sentence stop can
 // introduce an annotation only after an established expression.
-function expression(tokens) {
-  let at = 0,
+function expression(tokens, start = 0, limit = tokens.length) {
+  let separators = 0,
+    explicit = false,
+    infixBar = false;
+  let at = start,
     terms = 0,
     operators = 0,
     formal = false,
     implicit = false,
     needed = true;
-  let last = 0,
+  let last = start,
     relationSeen = false,
     equated = false;
   let bar = false,
     firstOperator;
-  if (tokens[0]?.value === "!" && tokens[1]) {
+  if (tokens.get(start)?.value === "!" && start + 1 < limit) {
     formal = true;
     at++;
   }
-  while (at < tokens.length) {
-    const t = tokens[at];
+  while (at < limit) {
+    const t = tokens.get(at);
+    if (start > 0 && !needed && [",", ";", ":"].includes(t.value)) {
+      separators++;
+      needed = true;
+      at++;
+      continue;
+    }
+    if (
+      needed &&
+      operators &&
+      ["...", "…"].includes(t.value) &&
+      isMark(tokens.get(at + 1))
+    ) {
+      needed = false;
+      last = ++at;
+      formal = true;
+      continue;
+    }
     if (t.value === "|") {
       const role = barRole(tokens, at);
       if (role?.kind === "column") break;
@@ -299,12 +417,13 @@ function expression(tokens) {
       }
       if (bar) {
         bar = false;
-        at = decoratedEnd(tokens, at + 1);
+        at = decoratedEnd(tokens, at + 1).end;
         last = at;
         needed = false;
         continue;
       }
-      if (needed || !t.space || !tokens[at + 1]?.space) {
+      if (needed || !t.space || !tokens.get(at + 1)?.space) {
+        infixBar = !needed;
         bar = true;
         at++;
         formal = true;
@@ -316,6 +435,13 @@ function expression(tokens) {
         formal = true;
         equated = true;
       }
+      const hyphenated =
+        t.value === "-" &&
+        !t.space &&
+        isName(tokens.get(at - 1)) &&
+        isName(tokens.get(at + 1)) &&
+        !tokens.get(at + 1).space;
+      if (!hyphenated) explicit = true;
       firstOperator ??= t.value;
       operators++;
       needed = true;
@@ -328,62 +454,84 @@ function expression(tokens) {
     if (
       operators > 0 &&
       firstOperator !== "/" &&
-      post.has(tokens[term.end - 1].value) &&
-      isMark(tokens[term.end])
+      post.has(tokens.get(term.end - 1).value) &&
+      isMark(tokens.get(term.end))
     )
       formal = true;
     if (term.formal) formal = true;
+    if (t.mathematical || t.kind === "command" || isNumber(t)) explicit = true;
     terms++;
     at = term.end;
     if (!bar) last = at;
     needed = false;
     if (
-      tokens[at - 1].value === "!" &&
-      isName(tokens[at]) &&
-      tokens[at].space
+      tokens.get(at - 1).value === "!" &&
+      isName(tokens.get(at)) &&
+      tokens.get(at).space
     ) {
       const rhs = base(tokens, at + 1);
-      const arithmetic = formal || (operators > 0 && firstOperator !== "/");
-      if (rhs && isNumber(tokens[rhs.atom]) && arithmetic) formal = true;
+      const host = tokens.get(term.atom);
+      const arithmetic =
+        formal ||
+        (operators > 0 &&
+          firstOperator !== "/" &&
+          (isNumber(host) || host.value.length === 1));
+      if (rhs && isNumber(tokens.get(rhs.atom)) && arithmetic) formal = true;
       else break;
     }
+  }
+  if (bar && infixBar && !needed && at === limit) {
+    last = at;
+    bar = false;
   }
   if (
     !terms ||
     needed ||
     bar ||
-    (tokens[at]?.kind === "group" && !tokens[at].valid)
+    (tokens.get(at)?.kind === "group" && !tokens.get(at).valid)
   )
     return { end: last, kind: "partial" };
-  if (relationSeen) return { end: last, kind: "relation" };
-  if (equated) return { end: last, kind: "expression", equated: true };
-  if (formal) return { end: at, kind: "expression" };
-  if (operators) return { end: at, kind: "operation" };
-  if (implicit) return { end: at, kind: "product" };
-  return { end: at, kind: "atom" };
+  const kind = relationSeen
+    ? "relation"
+    : equated || formal
+      ? "expression"
+      : operators
+        ? "operation"
+        : implicit
+          ? "product"
+          : "atom";
+  return {
+    end: last,
+    kind,
+    separators,
+    explicit,
+    equated,
+    operators,
+    firstOperator,
+  };
 }
 
 // The right amount must be a whole token. An argument in an equation
 // or a subscript is not a new monetary endpoint.
-function lastAmount(tokens) {
+function lastAmount(tokens, column = false) {
   const last = tokens.length - 1;
-  if (!isNumber(tokens[last])) return;
+  if (!isNumber(tokens.get(last))) return;
   let at = last;
-  if (signs.has(tokens[last - 1]?.value)) at--;
+  if (signs.has(tokens.get(last - 1)?.value)) at--;
   if (at <= 0) return;
-  const label = tokens[at - 1];
+  const label = tokens.get(at - 1);
   if ([":", "："].includes(label.value)) return at;
-  if (!tokens[at].space) return;
+  if (!tokens.get(at).space) return;
   if (stops.has(label.value)) {
     // A number following a reference inside an equation can be its
     // annotation. A separate amount starts a new clause.
-    for (let i = at - 2; i > 0 && !stops.has(tokens[i].value); i--) {
-      if (isEquation(tokens[i])) return;
+    for (let i = at - 2; i > 0 && !stops.has(tokens.get(i).value); i--) {
+      if (isEquation(tokens.get(i))) return;
     }
     return at;
   }
   if (!isName(label)) return;
-  if (isEquation(tokens[at - 2])) return;
+  if (!column && isEquation(tokens.get(at - 2))) return;
   return at;
 }
 
@@ -391,13 +539,18 @@ function lastAmount(tokens) {
 // borrow a closing dollar. A denominator can carry a unit exponent.
 // A call, relation or operation after it establishes a different reading.
 function unitEnd(tokens, at) {
-  if (!isName(tokens[at])) return;
+  if (!isName(tokens.get(at))) return;
   let end = at + 1;
-  if (tokens[end]?.value === "^") {
+  if (tokens.get(end)?.value === "^") {
     let power = end + 1;
-    if (signs.has(tokens[power]?.value)) power++;
-    const t = tokens[power];
-    if (!isNumber(t) && !(t?.kind === "group" && t.valid)) return;
+    if (signs.has(tokens.get(power)?.value)) power++;
+    const t = tokens.get(power);
+    if (!isNumber(t)) {
+      if (t?.kind !== "group" || !t.valid) return;
+      const exponent =
+        power + 1 + Number(signs.has(tokens.get(power + 1)?.value));
+      if (!isNumber(tokens.get(exponent)) || exponent + 2 !== t.next) return;
+    }
     end = t.next;
   }
   return end;
@@ -406,14 +559,14 @@ function unit(tokens) {
   let end = unitEnd(tokens, 0);
   if (!end) return;
   if (
-    tokens[end]?.value === "/" &&
-    !tokens[end].space &&
-    !tokens[end + 1]?.space
+    tokens.get(end)?.value === "/" &&
+    !tokens.get(end).space &&
+    !tokens.get(end + 1)?.space
   ) {
     end = unitEnd(tokens, end + 1);
     if (!end) return;
   }
-  const next = tokens[end];
+  const next = tokens.get(end);
   if (
     !next ||
     next.kind === "group" ||
@@ -429,16 +582,16 @@ function unit(tokens) {
 // operation on the price itself.
 function price(tokens) {
   const right = lastAmount(tokens);
-  const first = signs.has(tokens[0]?.value) ? 1 : 0;
-  if (!isNumber(tokens[first])) {
+  const first = signs.has(tokens.get(0)?.value) ? 1 : 0;
+  if (!isNumber(tokens.get(first))) {
     const end = unit(tokens);
     return end && right > end ? { kind: "unit", end, right } : { kind: "none" };
   }
   let end = first + 1;
-  if (isName(tokens[end]) && !tokens[end].space)
+  if (isName(tokens.get(end)) && !tokens.get(end).space)
     end = unitEnd(tokens, end) ?? end + 1;
   let rate = false;
-  if (tokens[end]?.value === "/") {
+  if (tokens.get(end)?.value === "/") {
     const denominator = unitEnd(tokens, end + 1);
     if (denominator) {
       end = denominator;
@@ -447,28 +600,45 @@ function price(tokens) {
   }
   let at = end,
     qualified = rate;
-  if (tokens[at]?.value === "!" && signs.has(tokens[at + 1]?.value)) at++;
-  const charge = signs.has(tokens[at]?.value);
+  if (tokens.get(at)?.value === "!" && signs.has(tokens.get(at + 1)?.value))
+    at++;
+  const charge = signs.has(tokens.get(at)?.value);
   if (charge) at++;
   while (at < tokens.length) {
-    const t = tokens[at];
+    const t = tokens.get(at);
     if (t.value === "|") {
       if (barRole(tokens, at)?.kind === "column")
-        return { kind: "column", end, right };
+        return { kind: "column", end, right: lastAmount(tokens, true) };
       break;
     }
     if (t.kind === "group") {
-      if (!t.space || (charge && t.valid)) return { kind: "none" };
+      if (
+        !t.space ||
+        t.mathematical ||
+        (charge && signs.has(tokens.get(at - 1)?.value))
+      )
+        return { kind: "none" };
       qualified = true;
       at = t.next;
       continue;
     }
-    if (stops.has(t.value) && tokens[at + 1]?.space) {
+    if (
+      signs.has(t.value) &&
+      tokens.get(at + 1)?.value === "\\$" &&
+      isNumber(tokens.get(at + 2))
+    ) {
+      qualified = true;
+      at += 3;
+      continue;
+    }
+    if (stops.has(t.value)) {
+      while (stops.has(tokens.get(at + 1)?.value)) at++;
+      if (!tokens.get(at + 1)?.space) break;
       // A reference number in a mathematical annotation is not an
       // independent amount. A standalone amount after a rate is valid.
       const reference =
         right > at &&
-        stops.has(tokens[right - 1].value) &&
+        stops.has(tokens.get(right - 1).value) &&
         charge &&
         !qualified;
       return {
@@ -479,7 +649,12 @@ function price(tokens) {
         qualified,
       };
     }
-    if (t.value === "%" || t.value === "\\$") qualified = true;
+    if (
+      t.value === "%" ||
+      t.value === "\\$" ||
+      (charge && t.kind === "quantity" && isName(tokens.get(at + 1)))
+    )
+      qualified = true;
     if (!(
       isName(t) ||
       isNumber(t) ||
@@ -492,29 +667,50 @@ function price(tokens) {
   return { kind: "none", end };
 }
 
+// A competing opener can be consumed only after a completed term or a
+// bounded annotation. In particular a rate followed by an unmatched
+// closing bracket or a pending assignment cannot own the next opener.
+function rightEdge(tokens, math) {
+  if (math.kind === "partial") return false;
+  if (math.end === tokens.length) return true;
+  if (
+    !stops.has(tokens.get(math.end)?.value) &&
+    !stops.has(tokens.get(math.end - 1)?.value)
+  )
+    return false;
+  const last = tokens.get(tokens.length - 1);
+  return (
+    last.kind !== "mark" ||
+    post.has(last.value) ||
+    /^[\p{Pe}\p{Pf}]$/u.test(last.value)
+  );
+}
+
 // Give an explicit mathematical construction priority over an apparent
 // price. An operator or a column separator alone does not qualify.
 function classify(tokens, math, money, opens) {
-  const t = tokens[0];
+  const t = tokens.get(0);
   if (!t) return;
   const signed = signs.has(t.value) ? 1 : 0;
-  const numeric = isNumber(tokens[signed]);
+  const numeric = isNumber(tokens.get(signed));
   // The remaining order is significant. Independent mathematical
   // relations win over a field prefix. Verified prices with two
   // endpoints are excluded. Incomplete alternatives cannot preempt
   // a complete formula on the other side of a shared dollar.
-  if (math.kind === "relation" || math.equated) return "certain";
-  if (money.kind === "unit") return "unit";
+
   if (money.kind === "column") return money.right ? undefined : "tentative";
   if (numeric) {
-    const cue = tokens[signed + 1];
-    const op = isName(cue) && !cue.space ? tokens[signed + 2] : cue;
+    const cue = tokens.get(signed + 1);
+    const op = isName(cue) && !cue.space ? tokens.get(signed + 2) : cue;
     const looks =
       isMark(op) ||
       op?.kind === "group" ||
       op?.kind === "command" ||
       post.has(op?.value);
     if (!looks) return;
+    if (opens && !rightEdge(tokens, math))
+      return money.right ? undefined : "tentative";
+    if (math.kind === "relation" || math.equated) return "certain";
     if (cue?.value === "|")
       return math.kind === "partial" ? "tentative" : "certain";
     if (
@@ -525,7 +721,7 @@ function classify(tokens, math, money, opens) {
     if (money.right) return;
     if (math.kind === "partial") return opens ? "tentative" : undefined;
     if (money.stop !== undefined && opens) {
-      const tail = tokens.at(-1);
+      const tail = tokens.get(tokens.length - 1);
       if (
         isMark(tail) ||
         close.has(tail.value) ||
@@ -535,8 +731,18 @@ function classify(tokens, math, money, opens) {
       return "possible";
     }
     if (math.kind !== "operation" && math.kind !== "product") return;
-    if (tokens[math.end - 1]?.value === "\\$") return;
+    if (tokens.get(math.end - 1)?.value === "\\$") return;
   }
+  if (math.kind === "relation" || math.equated) return "certain";
+  if (
+    money.kind === "unit" &&
+    !(
+      math.end === tokens.length &&
+      math.operators > 0 &&
+      math.firstOperator !== "/"
+    )
+  )
+    return "unit";
   if (math.kind === "partial") return "tentative";
   if (math.kind === "atom" && math.end < tokens.length) return "possible";
   if (math.kind === "product" && math.end < tokens.length) return "possible";
@@ -560,22 +766,26 @@ export function readDollarTokens(tokens, opens, reversed = false) {
   // Both walks return exclusive token ends. Convert to source offsets
   // only after arbitration. An unfinished term never points past EOF.
   const position = (at) =>
-    at === undefined ? undefined : (tokens[at - 1]?.end ?? 0);
+    at === undefined ? undefined : (tokens.get(at - 1)?.end ?? 0);
   return {
     kind,
     math: { kind: math.kind, end: position(math.end) },
     money: {
       kind: money.kind,
       end: position(money.end),
-      right: tokens[money.right]?.start,
+      right: tokens.get(money.right)?.start,
     },
     count: tokens.length,
   };
 }
 
-export function expressionEvidence(body, _before, _after, opens, bracketed) {
+export function expressionEvidence(body, _before, after, opens, bracketed) {
   const { kind } = readDollarPair(body, opens, bracketed);
-  if (!kind) return;
+  if (
+    !kind ||
+    (kind === "tentative" && opens && /^[+−-][.,]?\p{Nd}/u.test(after))
+  )
+    return;
   return {
     strong: kind === "certain",
     credible: kind === "certain" || kind === "possible",

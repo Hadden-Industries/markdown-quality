@@ -325,3 +325,68 @@ test("the reviewed reader keeps exact mathematical spellings and price refusals"
   for (const [id, input, target, blocked] of examples)
     await verifyDollarCase({ id, input, target, blocked });
 });
+
+test("terminal ownership preserves complete formulas and exterior diagnostics", async () => {
+  const literal = [
+    "Use $2  (x + 1). Case 2$.\n",
+    "Compute $2  /  x^{n+1}. Case 2$.\n",
+    "Define $2 | n  :<=>  n \\bmod 2 = 0. Case 2$.\n",
+    "Compute $2  ^  3!$.\n",
+    "Compute $2  +  ⌊x⌋  =  3$.\n",
+    "Compute $2  ∈  [1, 3)$ here.\n",
+    "Use $2  +  \\frac{2|x|}{3}  =  4$.\n",
+    "Compute $2  +  (x + {}\\sqrt{3}) =  4$.\n",
+    "Use $2 \\text{sq.  ft.}$ per panel.\n",
+    "Use $2  +  3  +  …  +  n$.\n",
+    "Use $2  +  3  +  ...  +  n$.\n",
+  ];
+  const prices = [
+    "The fee ($10/month) is final. Alpha!Beta. Use x=$a  +  b$.\n",
+    "Tickets cost $10 + tax (per ticket). Alpha!Beta. I paid 5$.\n",
+    "It costs $10/month. Alpha!Beta. Use (1)$sin  x  +  cos 2$.\n",
+    "Price: $10 per ticket → Buy now. Alpha!Beta. I paid 5$.\n",
+    "Only $10! Alpha!Beta. Discount ($-5).\n",
+    "Only $10 + tax! Save 5% today. Alpha!Beta. I paid 5$.\n",
+    "Tickets cost $10 + \\$5 shipping + \\$2 tax. Alpha!Beta. I paid 5$.\n",
+    "Tickets cost $10/month!! Alpha!Beta. I paid 5$.\n",
+    "Tickets cost $10/month... Alpha!Beta. I paid 5$.\n",
+    "Price: $10 | Note: Alpha!Beta | Total = USD 5$.\n",
+    "Entry costs $10 + ½ the usual fee. Alpha!Beta. I paid 5$.\n",
+  ];
+  for (const blocked of [false, true]) {
+    for (const input of blocked ? prices : literal)
+      await verifyDollarCase({ id: input, input, target: input, blocked });
+  }
+});
+
+test("default document worker checks dense and deeply nested expressions without a higher heap limit", async () => {
+  const n = 750_000;
+  for (const body of [
+    "x+".repeat(n) + "x",
+    "x+".repeat(n),
+    "(".repeat(n) + "x" + ")".repeat(n),
+  ]) {
+    const text = "Sum $" + body + "$.\n";
+    assert.ok(Buffer.byteLength(text) < 2 * 1024 * 1024);
+    for (let pass = 0; pass < 2; pass++) {
+      const result = await processLogicalDocument({
+        root,
+        mode: "check",
+        path: "docs/sentence-example.md",
+        content: Buffer.from(text),
+      });
+      assert.deepEqual(result.errors, []);
+      assert.equal(result.exitCode, 0);
+      assert.deepEqual(result.writtenPaths, []);
+      assert.deepEqual(
+        result.diagnostics.map((t) => [t.rule, t.line]),
+        [["quality/long-prose-line", 1]],
+      );
+      assert.ok(
+        Buffer.from(result.document.contentBase64, "base64").equals(
+          Buffer.from(text),
+        ),
+      );
+    }
+  }
+});

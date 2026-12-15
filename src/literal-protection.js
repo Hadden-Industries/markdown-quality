@@ -51,9 +51,10 @@ export function* expressionCandidates(text, start, end, softGap) {
       left = -1;
       continue;
     }
-    // Include a complete scalar on either side, within this text node.
+    // Include the full first digit even after a sign and a decimal
+    // separator, without crossing this text node.
     const before = text.slice(Math.max(start, i - 2), i);
-    const after = text.slice(i + 1, Math.min(end, i + 4));
+    const after = text.slice(i + 1, Math.min(end, i + 5));
     const opens =
       after && !/^\s/u.test(after) && !/[\p{L}\p{N}]$/u.test(before);
     // A field marker is a rendered singleton even when the opening
