@@ -30,21 +30,14 @@ function expressionKind(body) {
     );
   if (!number) return "symbolic";
   const rest = body.slice(number[0].length);
-  // A rate followed by a prose stop cannot outrank a later
-  // independently delimited expression. Keep isolated divisions.
-  // A suffix on an amount need not be a variable. Treat the rate
-  // as provisional through prose. An explicit TeX or arithmetic
-  // continuation after a factorial supplies positive math evidence.
-  const rate = /^\/\p{L}{2,}([.!?])\s+/u.exec(rest);
-  if (rate) {
-    const following = rest.slice(rate[0].length);
-    if (
-      rate[1] !== "!" ||
-      !/^(?:\\[a-zA-Z]|[\p{Sm}^_*/-]\s*(?:\p{L}\w*\s*\(|[\p{Ps}\p{N}\\]))/u.test(
-        following,
-      )
-    )
-      return "rate";
+  // A factorial followed by a mathematical continuation belongs to
+  // its operand. A rate followed by prose has no such confirmation.
+  let tail = rest;
+  for (;;) {
+    const rate = /^[+−/-]\s*\p{L}{2,}([.!?])\s+/u.exec(tail);
+    if (!rate) break;
+    tail = tail.slice(rate[0].length);
+    if (rate[1] !== "!" || !mathContinuation(tail)) return "rate";
   }
   if (/^\\[a-zA-Z]/u.test(rest)) return "numeric";
   const op = /^[\p{Sm}^_*/-][ \t\r\n]*(?:[+−-][ \t\r\n]*)?/u.exec(rest);
@@ -60,11 +53,7 @@ function expressionKind(body) {
   // inside the right operand of another operator remains mathematical.
   if (op[0][0] === "|") {
     const field = /^\p{L}[\p{L}\p{M}\p{N} \t_-]*[:：]/u.exec(right);
-    if (
-      field &&
-      !/^[ \t]*(?:\\[a-zA-Z]|[=≡⇔↔⟺≔])/u.test(right.slice(field[0].length))
-    )
-      return;
+    if (field && !definitionValue(right.slice(field[0].length))) return;
   }
   if (
     /^(?:[\p{L}\p{N}\p{Sm}]|\p{Ps}[ \t\r\n]*(?!\p{Pe})\S|\\[a-zA-Z]|[.,]\p{Nd})/u.test(
@@ -74,16 +63,52 @@ function expressionKind(body) {
     return "numeric";
 }
 
-// An interval starting with a word needs affirmative evidence to
-// outrank its neighbor. A unit followed by prose can still form an
-// isolated pair, but does not displace a complete operand.
+// Check the local operands of a continuation. A prose fragment
+// separated by a sentence stop cannot establish the next operand.
+function mathContinuation(right) {
+  return /^(?:\\[a-zA-Z]|\p{Ps}|[\p{Sm}^_*/-]\s*(?:[\p{L}\p{N}\p{Ps}\p{Sm}]|\\\S))/u.test(
+    right,
+  );
+}
+
+// A named field can introduce a signed or comparison-valued number.
+// A relation and a symbolic right hand side establish a definition.
+function definitionValue(value) {
+  const right = value.trimStart();
+  if (/^\\[a-zA-Z]/u.test(right)) return true;
+  const relation = /^\p{Sm}+/u.exec(right);
+  if (!relation) return false;
+  const operand = right.slice(relation[0].length).trimStart();
+  return (
+    /^(?:[\p{L}\p{Ps}]|\\[a-zA-Z])/u.test(operand) ||
+    (/^\p{Sm}/u.test(operand) && /(?:=|\\[a-zA-Z])/u.test(operand))
+  );
+}
+
 function operandEvidence(body, kind) {
   if (kind !== "symbolic") return kind === "numeric";
   const word = /^\p{L}[\p{L}\p{N}\p{M}]*/u.exec(body);
-  if (!word) return true;
-  const right = body.slice(word[0].length).trimStart();
+  if (!word) {
+    // A leading stop is weak only if it is followed by prose. The
+    // expression can begin with unary punctuation or an interval.
+    if (/^[\p{Pe}\p{Pf}]|^[\p{Sm}%]*[.!?,;:]\s/u.test(body))
+      return (
+        intervalBody(body) ||
+        /^[!¬]\s*\p{L}[\p{L}\p{M}\p{N}]*\s*(?:\p{Sm}|$)/u.test(body)
+      );
+    return true;
+  }
+  const next = body.slice(word[0].length).trimStart();
+  return !next || mathContinuation(next.replace(/^[!′']+\s*/u, ""));
+}
+
+// Recognize the complete leading and trailing brackets and two
+// endpoints before overriding a bracketed currency sign.
+function intervalBody(body) {
   return (
-    !right || /^(?:\\[a-zA-Z]|\p{Ps}|[\p{Sm}^_*/-](?![.!?,;:]|$))/u.test(right)
+    body.startsWith("]") &&
+    body.endsWith("[") &&
+    /^[^,;]+[,;][^,;]+$/u.test(body.slice(1, -1))
   );
 }
 
@@ -107,6 +132,9 @@ function terminalBarCloses(body) {
     while (before >= 0 && /\s/u.test(body[before])) before--;
     if (
       before < 0 ||
+      (before === i - 1 &&
+        /[\p{L}\p{N}\p{Pe}]$/u.test(body.slice(Math.max(0, i - 2), i)) &&
+        !/\s/u.test(body[i + 1])) ||
       /[\p{Ps}\p{Sm},;:*/-]/u.test(body[before]) ||
       (/\s/u.test(body[i - 1]) && !/\s/u.test(body[i + 1]))
     )
@@ -120,6 +148,7 @@ function terminalBarCloses(body) {
 function* expressionCandidates(text, start, end, softGap) {
   if (!text.slice(start, end).includes("$")) return;
   let left = -1,
+    labelStart = false,
     joins;
   for (let i = start; i < end; i++) {
     const ch = text[i];
@@ -156,22 +185,16 @@ function* expressionCandidates(text, start, end, softGap) {
       (before.endsWith("(") && after.startsWith(")")) ||
       (before.endsWith("[") && after.startsWith("]")) ||
       (before.endsWith("{") && after.startsWith("}"));
-    if (currencyLabel && !/^[\p{Pe}][+\p{N}\p{L}−-]/u.test(after)) {
-      left = -1;
-      joins = undefined;
-      continue;
-    }
     if (left >= 0 && !/\s$/u.test(before) && !/^[.,]?\p{Nd}/u.test(after)) {
       const raw = text.slice(left + 1, i);
       // The gap map has already excluded hard breaks and explicit
       // continuations. Classify the spelling that the editor will see.
       const body = joins ? raw.replace(/[ \t\r\n]+/gu, " ") : raw;
       const kind = expressionKind(body);
-      if (kind) {
+      if (kind && (!(labelStart || currencyLabel) || intervalBody(body))) {
         // Flank evidence ranks competing pairs only. A complete isolated
         // expression may start with a negation or open interval.
-        const plausibleStart = !/^[\p{Pe}\p{Pf}]|^[.!?,;:]\s/u.test(body);
-        const credible = plausibleStart && operandEvidence(body, kind);
+        const credible = operandEvidence(body, kind);
         const pairedBar = body.endsWith("|") && terminalBarCloses(body);
         const operator = /(?:[\p{Ps}\p{Pi}\p{Sm}]|(?:^|\s)["'])$/u.test(before);
         // A following sentence boundary closes the expression even when
@@ -181,10 +204,16 @@ function* expressionCandidates(text, start, end, softGap) {
           /[\p{Sm}^_*/-][ \t]+\p{Sm}$/u.test(body) && !body.endsWith("|");
         const strong =
           credible &&
-          (!opens || terminal || pairedBar || symbolOperand || !operator);
+          (!opens ||
+            terminal ||
+            pairedBar ||
+            intervalBody(body) ||
+            symbolOperand ||
+            !operator);
         yield { start: left, end: i + 1, joins, strong, credible };
       }
     }
+    labelStart = currencyLabel;
     left = opens ? i : -1;
     joins = undefined;
   }
