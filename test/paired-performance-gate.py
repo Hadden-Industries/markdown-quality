@@ -31,9 +31,11 @@ def synthetic(ratios, *, milliseconds=100, memory=10_000_000):
 class PairedGateTests(unittest.TestCase):
     def test_write_pass_requires_complete_document_evidence(self):
         verify = FIRST_PARTY["verify_write_pass"]
-        inputs = {"b.md": "Two. Next.\n", "a.md": "One. Next.\n"}
-        targets = {path: hashlib.sha256(body.replace(". ", ".\n").encode()).hexdigest()
+        inputs = {"b.md": "Two. Next.\n", "a.md": "Café.   Next.\n"}
+        outputs = {path: body.replace(".   ", ".\n").replace(". ", ".\n").encode("utf-8")
                    for path, body in inputs.items()}
+        targets = {path: hashlib.sha256(body).hexdigest() for path, body in outputs.items()}
+        sizes = {path: len(body) for path, body in outputs.items()}
         spec = {"writeInputs": inputs, "writeExpected": targets}
         paths = sorted(inputs)
         for name, first in (("first-pass", True), ("second-pass", False)):
@@ -41,16 +43,21 @@ class PairedGateTests(unittest.TestCase):
             for path in paths:
                 original = hashlib.sha256(inputs[path].encode()).hexdigest()
                 candidate = {"inputSha256": original if first else targets[path],
-                             "outputSha256": targets[path], "changed": first}
+                             "outputSha256": targets[path], "changed": first,
+                             "inputBytes": len(inputs[path].encode("utf-8")) if first else sizes[path],
+                             "outputBytes": sizes[path]}
                 documents.append({"path": path, "candidate": candidate, "analysisStatus": "completed",
                                   "writeStatus": "written" if first else "unchanged"})
             raw = {"operation": "format", "dryRun": False, "exitCode": 0, "operationStatus": "completed",
-                   "qualityStatus": "clean", "qualityBasis": "applied", "selection": {"files": paths},
+                   "qualityStatus": "clean", "qualityBasis": "applied", "document": None,
+                   "selection": {"mode": "explicit", "files": paths},
                    "writtenPaths": paths if first else [], "documentResults": documents}
-            verify(raw, spec, name)
+            verify(raw, spec, name, sizes)
             for label, change in (
-                ("empty", {"selection": {"files": []}, "documentResults": []}),
-                ("selection", {"selection": {"files": paths[::-1]}}),
+                ("empty", {"selection": {"mode": "explicit", "files": []}, "documentResults": []}),
+                ("mode", {"selection": {"mode": "full", "files": paths}}),
+                ("logical document", {"document": {"path": "a.md"}}),
+                ("selection", {"selection": {"mode": "explicit", "files": paths[::-1]}}),
                 ("duplicate", {"documentResults": documents + [documents[0]]}),
                 ("path", {"documentResults": [documents[0], {**documents[1], "path": "c.md"}]}),
                 ("analysis", {"documentResults": [documents[0], {**documents[1], "analysisStatus": "incomplete"}]}),
@@ -58,12 +65,19 @@ class PairedGateTests(unittest.TestCase):
                 ("writes", {"writtenPaths": [] if first else paths}),
             ):
                 with self.subTest(name=name, case=label), self.assertRaises(ValueError):
-                    verify({**raw, **change}, spec, name)
+                    verify({**raw, **change}, spec, name, sizes)
             for field, value in (("inputSha256", "0" * 64), ("outputSha256", "0" * 64),
-                                 ("changed", not first), ("changed", int(first))):
+                                 ("changed", not first), ("changed", int(first)),
+                                 ("inputBytes", 0), ("outputBytes", 0), ("inputBytes", True),
+                                 ("outputBytes", float(sizes["a.md"])), ("outputBytes", sizes["a.md"] - 1)):
                 bad = {**documents[0], "candidate": {**documents[0]["candidate"], field: value}}
                 with self.subTest(name=name, field=field, value=value), self.assertRaises(ValueError):
-                    verify({**raw, "documentResults": [bad, documents[1]]}, spec, name)
+                    verify({**raw, "documentResults": [bad, documents[1]]}, spec, name, sizes)
+            for field in ("inputBytes", "outputBytes"):
+                bad = {**documents[0], "candidate": dict(documents[0]["candidate"])}
+                del bad["candidate"][field]
+                with self.subTest(name=name, missing=field), self.assertRaises(ValueError):
+                    verify({**raw, "documentResults": [bad, documents[1]]}, spec, name, sizes)
 
     def test_memory_metric_is_bound_to_the_host(self):
         verify = FIRST_PARTY["verify_memory_metric"]
