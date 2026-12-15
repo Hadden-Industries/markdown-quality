@@ -6,34 +6,8 @@ import {
   readDollarTokens,
   readDollarPair,
   expressionEvidence,
-} from "./dollar-reader.js";
-import {
-  dollarCases,
-  expressionCases,
-  monetaryCases,
-  mixedCases,
-} from "./dollar-grammar-cases.js";
-
-test("the two readers distinguish complete expressions from independent amounts", () => {
-  for (const { id, input, spans } of [
-    ...dollarCases,
-    ...expressionCases(),
-    ...monetaryCases(),
-    ...mixedCases,
-  ]) {
-    if (spans.length) {
-      for (const [a, b] of spans) {
-        const body = input.slice(a + 1, b - 1);
-        const info = readDollarPair(body, true, false);
-        assert.ok(info.kind === "certain" || info.kind === "possible", id);
-        assert.ok(info.math.end > 0 && info.math.end <= body.length, id);
-      }
-    } else {
-      const body = input.slice(input.indexOf("$") + 1, input.lastIndexOf("$"));
-      assert.equal(readDollarPair(body, false, false).kind, undefined, id);
-    }
-  }
-});
+} from "../src/inline-expressions.js";
+import { inlineExpressions } from "../src/literal-protection.js";
 
 test("term extents include attached arguments, postfixes and powers", () => {
   for (const term of [
@@ -52,7 +26,7 @@ test("term extents include attached arguments, postfixes and powers", () => {
   for (const term of ["x =", "2 + ", "(", "x + (y"]) {
     assert.equal(readDollarPair(term, true, false).math.kind, "partial", term);
   }
-  for (const unit of ["m/s", "m/s²", "m/s^2", "m/s^{-2}"]) {
+  for (const unit of ["m/s", "m/s²", "m/s^2", "m/s^{-2}", "cm^2", "cm²"]) {
     const text = unit + ". Next. I paid 5";
     const info = readDollarPair(text, false, false);
     assert.equal(info.kind, "unit", text);
@@ -108,4 +82,99 @@ test("term and price walks stay bounded as complete and incomplete groups grow",
       );
     }
   }
+});
+
+test("numeric tokens take the longest complete decimal or grouped spelling", () => {
+  for (const number of [
+    "0.1234",
+    "0,1234",
+    "1.234567890",
+    "5,000.00",
+    "1,000,000",
+    "1\u202f000,25",
+    "𝟘.𝟙𝟚𝟛𝟜",
+  ]) {
+    const [token, ...rest] = dollarTokens(number);
+    assert.deepEqual(rest, [], number);
+    assert.equal(token.kind, "number");
+    assert.equal(token.end, number.length);
+  }
+});
+
+test("term ends are independent of annotations and unfinished continuations", () => {
+  const expressions = [
+    "2|x:(y+1)|  =  4",
+    "2|a:b!|  ≡  1 mod 5",
+    "2|x:(y+1)|^2  =  4",
+    "2|x:(y+1)|!  =  4",
+    "sin  x  =  c mod 5",
+    "2  +  3! mod 5",
+    "2  +  n! mod 5",
+    "2 + (x)",
+    "x",
+    "x^2",
+    "x!",
+    "x = (2+y)",
+  ];
+  for (const expression of expressions) {
+    for (const tail of [
+      "",
+      ". Case 2",
+      ". See Eq. 3",
+      " +",
+      " =",
+      " + (y",
+      " + (y +)",
+    ]) {
+      const text = expression + tail;
+      const info = readDollarPair(text, true, false);
+      assert.equal(info.math.end, expression.length, text);
+      assert.equal(info.math.kind === "partial", tail.startsWith(" "), text);
+      if (tail.startsWith(" ")) {
+        const evidence = expressionEvidence(text, "", "", true, false);
+        assert(!evidence?.credible && !evidence?.independent, text);
+      }
+    }
+  }
+  for (const body of ["]0, 1[", "]0, (1 + x)[", "]0, 1]"]) {
+    const pair = readDollarPair(body, false, true);
+    assert.equal(pair.math.kind, "interval");
+    assert.equal(pair.math.end, body.length);
+  }
+  for (const body of ["]0, (1 +)[", "]0, ((x +))[", "]0, (x ^)["])
+    assert.equal(
+      expressionEvidence(body, "", "", false, true),
+      undefined,
+      body,
+    );
+});
+
+test("joint selection cannot borrow a complete term or its endpoints", () => {
+  let count = 0;
+  for (const atom of ["x", "2x", "f(y)", "(z + 1)"])
+    for (const postfix of ["", "!", "^2"])
+      for (const expression of [
+        "2|r:" + atom + postfix + "|^2  =  4",
+        "sin  " + atom + postfix + "  =  c mod 5",
+        "a / " + atom + postfix + "  ≡  0 mod 3",
+      ])
+        for (const annotation of ["", ". Case 2"]) {
+          const literal = "$" + expression + annotation + "$";
+          assert.equal(
+            readDollarPair(expression + annotation, true, false).math.end,
+            expression.length,
+            literal,
+          );
+          for (const before of ["Use ", "Rate $5/h. Use x="])
+            for (const after of [".", "cm^2. Alpha!Beta. I paid 5$."]) {
+              const input = before + literal + after + "\n";
+              assert.deepEqual(
+                [...inlineExpressions(input)].map((t) => [t.start, t.end]),
+                [[before.length, before.length + literal.length]],
+                input,
+              );
+              count++;
+            }
+        }
+  assert.equal(count, 288);
 });
