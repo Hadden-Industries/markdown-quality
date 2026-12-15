@@ -1633,4 +1633,91 @@ export const sentenceExamples = [
     "Run 'export VAR='''. Check Acme company's policy.\n",
     "Run 'export VAR='''.\nCheck Acme company's policy.\n",
   ),
+
+  // Exercise the same parent and child ends with punctuation on either
+  // side of a mark. Later clauses do not supply a closer for earlier text.
+  ...pair(
+    "review-3ba/edge-01",
+    "She said 'Press 'X'[help](./), then quit. Go home.' Next.\n",
+    "She said 'Press 'X'[help](./), then quit. Go home.'\nNext.\n",
+  ),
+  unchanged(
+    "review-3ba/edge-02",
+    "She said ‘Pay CHF1’234.50. Check users’ IDs.’\n",
+  ),
+  ...pair(
+    "review-3ba/edge-03",
+    "Read ‘Getting Started’[docs](./) first. See the appendix (’21 edition).\n",
+    "Read ‘Getting Started’[docs](./) first.\nSee the appendix (’21 edition).\n",
+  ),
+  ...pair(
+    "review-3ba/edge-04",
+    "She said 'Press 'X'[docs](./).' Check Acme Inc.'s policy.\n",
+    "She said 'Press 'X'[docs](./).'\nCheck Acme Inc.'s policy.\n",
+  ),
+  ...pair(
+    "review-3ba/edge-05",
+    "Set flag='true'[S](./), then save. Check users' records.\n",
+    "Set flag='true'[S](./), then save.\nCheck users' records.\n",
+  ),
+  ...pair(
+    "review-3ba/edge-06",
+    "Set prompt='Set mode='auto' and press 'OK'[docs](./) now'. The width is 6'.\n",
+    "Set prompt='Set mode='auto' and press 'OK'[docs](./) now'.\nThe width is 6'.\n",
+  ),
+  unchanged(
+    "review-3ba/edge-07",
+    "She wrote 'Set sep='''. It represents an apostrophe.'¹ and left.\n",
+  ),
+  unchanged(
+    "review-3ba/edge-08",
+    "She said 'I'[m](./) fine. He yelled 'O'[Neill](./), come here!' Then I left.'\n",
+  ),
+  ...pair(
+    "review-3ba/edge-09",
+    "Check the 'user id=' fields' values. Press 'OK' if the width is 6'.\n",
+    "Check the 'user id=' fields' values.\nPress 'OK' if the width is 6'.\n",
+  ),
+  sentence(
+    "review-3ba/edge-01-control",
+    "She said 'Press 'X'[help](./). then quit. Go home.' Next.\n",
+    "She said 'Press 'X'[help](./). then quit. Go home.'\nNext.\n",
+  ),
+  unchanged(
+    "review-3ba/edge-02-control",
+    "She said ‘Pay CHF 1’234.50. Check users’ IDs.’\n",
+  ),
+  sentence(
+    "review-3ba/edge-03-control",
+    "Read ‘Getting Started’[docs](./) first. See the appendix (’[21](./) edition).\n",
+    "Read ‘Getting Started’[docs](./) first.\nSee the appendix (’[21](./) edition).\n",
+  ),
+  sentence(
+    "review-3ba/edge-04-control",
+    "She said 'Press 'X'[docs](./).' Check Acme company's policy.\n",
+    "She said 'Press 'X'[docs](./).'\nCheck Acme company's policy.\n",
+  ),
+  sentence(
+    "review-3ba/edge-05-control",
+    "Set flag='true'[docs](./), then save. Check users' records.\n",
+    "Set flag='true'[docs](./), then save.\nCheck users' records.\n",
+  ),
+  sentence(
+    "review-3ba/edge-06-control",
+    "Set prompt='Set mode='auto' and press 'OK'[docs](./) now'. The width is six feet.\n",
+    "Set prompt='Set mode='auto' and press 'OK'[docs](./) now'.\nThe width is six feet.\n",
+  ),
+  unchanged(
+    "review-3ba/edge-07-control",
+    "She wrote 'Set sep='''. It represents an apostrophe.' and left.\n",
+  ),
+  unchanged(
+    "review-3ba/edge-08-control",
+    "She said 'I'[m](./) fine. He yelled 'O'Neill, come here!' Then I left.'\n",
+  ),
+  sentence(
+    "review-3ba/edge-09-control",
+    "Check the 'user id=' form values. Press 'OK' if the width is 6'.\n",
+    "Check the 'user id=' form values.\nPress 'OK' if the width is 6'.\n",
+  ),
 ];

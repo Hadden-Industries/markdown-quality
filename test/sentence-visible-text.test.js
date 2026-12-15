@@ -1050,6 +1050,49 @@ test("compact values and nested voices retain their own terminal gaps", async ()
   }
 });
 
+test("moving an exterior stop does not let the next sentence claim a closer", () => {
+  for (const prefix of [
+    "She said 'Set retries='5' now. Press 'OK'. Then go",
+    "Set prompt='Set mode='auto' and press 'OK'[docs](./) now",
+  ]) {
+    for (const ending of [".'", "'."]) {
+      const first = prefix + ending;
+      for (const tail of [
+        "Check users' records.",
+        "Check users' IDs.",
+        "The width is 6'.",
+        "See the appendix (’21 edition).",
+        "See the appendix (’[21](./) edition).",
+        "Try ’em all.",
+        "Check Acme Inc.'s policy.",
+        "She said 'He'[s](./) ready.'",
+        "She said 'I'[m](./) ready.'",
+        "Repeat.",
+      ]) {
+        const expected = first + "\n" + tail + "\n";
+        checkLayout(first + " " + tail + "\n", expected);
+        checkLayout(expected, expected);
+      }
+    }
+  }
+});
+
+test("a choice followed by a comma stays in the same assigned or spoken message", async () => {
+  for (const intro of ["She said '", "Set msg='"]) {
+    for (const host of ["I'm", "I'[m](./)"]) {
+      await beforeNext(
+        intro + host + " ready. Press 'X'[help](./), then quit. Then go.'",
+      );
+    }
+  }
+  for (const host of ["O", "*O*"])
+    await beforeNext(
+      "She said 'I'[m](./) fine. He yelled '" +
+        host +
+        "'[Neill](./), come here!' Then I left.'",
+    );
+});
+
 // The two ambiguous cases are outside this repair. Permit an unchanged
 // preview or a break after the complete utterance, never within it.
 test("deferred labels do not gain edits inside quoted text", async () => {
