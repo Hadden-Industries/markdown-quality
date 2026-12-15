@@ -239,7 +239,7 @@ export function assessFixture(fixture, reference, candidate, repeat) {
 // Only identical expectations may share a single observation.
 export function distinctInputs(entries) {
   const unique = new Map(),
-    ids = new Set();
+    ids = new Map();
   for (const fixture of entries) {
     const { id, stage, input, expected } = fixture;
     assert.ok(stage === "layout" || stage === "sentence", id);
@@ -248,6 +248,10 @@ export function distinctInputs(entries) {
       assert.equal(typeof expected?.output, "string", id);
     const key = stage + "\0" + input;
     const prior = unique.get(key);
+    // An alias still occupies its ID even if the input is observed once.
+    if (ids.has(id))
+      assert.equal(ids.get(id), key, "Duplicate fixture ID: " + id);
+    ids.set(id, key);
     if (prior) {
       const { id: priorId, ...left } = prior;
       const { id: nextId, ...right } = fixture;
@@ -258,8 +262,6 @@ export function distinctInputs(entries) {
       );
       continue;
     }
-    assert.ok(!ids.has(id), "Duplicate fixture ID: " + id);
-    ids.add(id);
     unique.set(key, fixture);
   }
   return [...unique.values()];
