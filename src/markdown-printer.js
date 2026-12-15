@@ -207,12 +207,15 @@ function renderInlines(text, children, context) {
             fail("PRESERVATION", "Reference label has no authored brackets.");
           return prefix + label + "]" + raw.slice(index);
         }
+        // Destinations and titles came from decoded values. Restore table
+        // escaping on the resource only, leaving the authored label intact.
+        const resource =
+          escapedDestination(node.url, false) + titleSuffix(node.title);
         return (
           prefix +
           label +
           "](" +
-          escapedDestination(node.url, false) +
-          titleSuffix(node.title) +
+          (table ? resource.replaceAll("|", "\\|") : resource) +
           ")"
         );
       }
@@ -395,10 +398,12 @@ export function printMarkdown(
         const value = node.children.some((child) => !child.position)
           ? recoveredHeading(sourceOf(text, node, context.quotes))
           : renderInlines(text, node.children, { ...context, heading: true });
-        return (
-          "#".repeat(node.depth) +
-          (value ? " " + value.replace(horizontalEdges, "") : "")
-        );
+        // A trailing, space-delimited hash run would be parsed as the
+        // optional ATX closing sequence. Protect its first literal hash.
+        const title = value
+          .replace(horizontalEdges, "")
+          .replace(/(^|[ \t])(#+)$/u, "$1\\$2");
+        return "#".repeat(node.depth) + (title ? " " + title : "");
       }
       case "thematicBreak":
         if (context.listMarker)

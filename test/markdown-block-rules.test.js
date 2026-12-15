@@ -86,6 +86,14 @@ const sortFindings = (items) =>
 
 for (const [label, text] of [
   [
+    "numeric text before an HTML image",
+    '<div>I <3 <img src="heart.png"></div>\n',
+  ],
+  [
+    "unquoted anchor retains its trailing slash",
+    '<img alt="Chart" id=chart/>\n\n[Chart](#chart/)\n',
+  ],
+  [
     "indented, untagged and annotated fences",
     "    indented\n\n> ~~~\n> content\n> ~~~\n\n```js\ncode\n```\n\n```js title\ncode\n```\n",
   ],

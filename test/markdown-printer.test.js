@@ -170,3 +170,38 @@ test("cell content and recovered headings keep authored Unicode and omit heading
   }
   assert.equal(layout("- foo\n  ***\n  bar\n"), "- foo\n  ***\n  bar\n");
 });
+
+test("table destinations and titles keep literal pipes inside their cells", () => {
+  for (const media of [
+    "[link](https://example.test/a\\|b)",
+    '[link](https://example.test/a "one\\|two")',
+    "![image](https://example.test/a\\|b)",
+    '[link](<https://example.test/a(b)\\|c> "one\\|two")',
+  ]) {
+    const source = "| A | B |\n|---|---|\n| " + media + " | x |\n";
+    const printed = layout(source);
+    assert.ok(printed.includes(media), printed);
+    assert.equal(parse(printed).children[0].children[1].children.length, 2);
+    assert.equal(layout(printed), printed);
+  }
+  assert.equal(
+    layout("[link](https://example.test/a|b)\n"),
+    "[link](https://example.test/a|b)\n",
+  );
+});
+
+test("literal trailing hashes survive conversion to an ATX heading", () => {
+  for (const [text, output] of [
+    ["Issue #\n===\n", "# Issue \\#\n"],
+    ["Issue ###\n---\n", "## Issue \\###\n"],
+    ["> Issue ##\n> ===\n", "> # Issue \\##\n"],
+    ["#######\n===\n", "# \\#######\n"],
+    ["Issue \\#\n===\n", "# Issue \\#\n"],
+    ["# Closing hashes ###\n", "# Closing hashes\n"],
+    ["C#\n===\n", "# C#\n"],
+  ]) {
+    assert.equal(layout(text), output, text);
+    assert.equal(layout(output), output);
+    assert.equal(parse(output).children[0].type, parse(text).children[0].type);
+  }
+});

@@ -321,7 +321,9 @@ The slash after `**` at the start of each brace alternative requires a containin
 Use separate patterns `**/generated/**` and `**/dist/**` to cover the root-level directories as well.
 
 `!(*.draft).@(md|markdown)` matches `guide.md` and `guide.markdown` while omitting `guide.draft.md` and `guide.draft.markdown`.
-Use `!(*.draft).[mM][dD]` to select the same non-draft basenames with any case spelling of the `.md` extension.
+Use `!(*.draft).@(md|mD|Md|MD)` to select only the four case spellings of the `.md` extension for those non-draft basenames.
+A plain member list such as `[mM]` also matches its literal bracketed spelling.
+For example, `!(*.draft).[mM][dD]` can select `guide.[mM]d` as well as `guide.md`.
 
 Version 5 rejects quotes outside bracket classes, bare pipes, ordinary parentheses, doubled leading negation, unclosed groups or braces, and empty alternatives.
 It rejects empty, reversed or unclosed bracket classes, brace ranges with steps or unsupported endpoints, and postfix `+` or `?` on a group or `+` on a class.

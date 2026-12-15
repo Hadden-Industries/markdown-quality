@@ -1542,4 +1542,95 @@ export const sentenceExamples = [
     "She said 'Set mode='auto'[S](./).' Next.\n",
     "She said 'Set mode='auto'[S](./).'\nNext.\n",
   ),
+
+  // Compare independently complete siblings, terminal annotations and
+  // clause continuations with their authored and unlinked counterparts.
+  ...pair(
+    "review-3ba/terminal-01",
+    "She said 'Set retries='5' now. Press 'Save'. Then go.' Next.\n",
+    "She said 'Set retries='5' now. Press 'Save'. Then go.'\nNext.\n",
+  ),
+  ...pair(
+    "review-3ba/terminal-02",
+    "Set msg='I'[m](./), as usual, ready. Type key='. Next.\n",
+    "Set msg='I'[m](./), as usual, ready. Type key='.\nNext.\n",
+  ),
+  ...pair(
+    "review-3ba/terminal-03",
+    "She said 'I'[m](./) ready. Press 'X'[How-to](./).' Next.\n",
+    "She said 'I'[m](./) ready. Press 'X'[How-to](./).'\nNext.\n",
+  ),
+  unchanged(
+    "review-3ba/terminal-04",
+    "She said 'He yelled 'Y'[all](./), come here!' Then I left.'\n",
+  ),
+  ...pair(
+    "review-3ba/terminal-05",
+    "Set prompt='Set mode='auto' and click 'I'[m](./) ready'. Go to step 2'. Next.\n",
+    "Set prompt='Set mode='auto' and click 'I'[m](./) ready'. Go to step 2'.\nNext.\n",
+  ),
+  ...pair(
+    "review-3ba/terminal-06",
+    "She said 'Set retries='5' and press 'OK'[S](./) now.' Check users' IDs.\n",
+    "She said 'Set retries='5' and press 'OK'[S](./) now.'\nCheck users' IDs.\n",
+  ),
+  ...pair(
+    "review-3ba/terminal-07",
+    "Press ‘X’[help](./). Try ’em all.\n",
+    "Press ‘X’[help](./).\nTry ’em all.\n",
+  ),
+  ...pair(
+    "review-3ba/terminal-08",
+    "Download ‘Guide v2’[123.4 KB](./). Check users’ permissions.\n",
+    "Download ‘Guide v2’[123.4 KB](./).\nCheck users’ permissions.\n",
+  ),
+  ...pair(
+    "review-3ba/terminal-09",
+    "Run 'export VAR='''. Check Acme Inc.'s policy.\n",
+    "Run 'export VAR='''.\nCheck Acme Inc.'s policy.\n",
+  ),
+  sentence(
+    "review-3ba/terminal-01-control",
+    "She said 'Set retries='auto' now. Press 'Save'. Then go.' Next.\n",
+    "She said 'Set retries='auto' now. Press 'Save'. Then go.'\nNext.\n",
+  ),
+  sentence(
+    "review-3ba/terminal-02-control",
+    "Set msg='I'm, as usual, ready. Type key='. Next.\n",
+    "Set msg='I'm, as usual, ready. Type key='.\nNext.\n",
+  ),
+  sentence(
+    "review-3ba/terminal-03-control",
+    "She said 'I'[m](./) ready. Press 'X'[see docs](./).' Next.\n",
+    "She said 'I'[m](./) ready. Press 'X'[see docs](./).'\nNext.\n",
+  ),
+  unchanged(
+    "review-3ba/terminal-04-control",
+    "She said 'He yelled 'Y'all, come here!' Then I left.'\n",
+  ),
+  sentence(
+    "review-3ba/terminal-05-control",
+    "Set prompt='Set mode='auto' and click 'I'[m](./) ready'. Go to step two'. Next.\n",
+    "Set prompt='Set mode='auto' and click 'I'[m](./) ready'. Go to step two'.\nNext.\n",
+  ),
+  sentence(
+    "review-3ba/terminal-06-control",
+    "She said 'Set retries='5' and press 'OK'[S](./) now.' Check users' ids.\n",
+    "She said 'Set retries='5' and press 'OK'[S](./) now.'\nCheck users' ids.\n",
+  ),
+  sentence(
+    "review-3ba/terminal-07-control",
+    "Press ‘X’[help](./). Try them all.\n",
+    "Press ‘X’[help](./).\nTry them all.\n",
+  ),
+  sentence(
+    "review-3ba/terminal-08-control",
+    "Download ‘Guide v2’[2025 edition](./). Check users’ permissions.\n",
+    "Download ‘Guide v2’[2025 edition](./).\nCheck users’ permissions.\n",
+  ),
+  sentence(
+    "review-3ba/terminal-09-control",
+    "Run 'export VAR='''. Check Acme company's policy.\n",
+    "Run 'export VAR='''.\nCheck Acme company's policy.\n",
+  ),
 ];

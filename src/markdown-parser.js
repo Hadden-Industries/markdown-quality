@@ -143,19 +143,21 @@ const thematic =
 const atx = /^(#{1,6})(?=[ \t]|$)/u;
 const underline = /^(=+|-+)[ \t]*$/u;
 const footnote = /^\[\^((?:\\[\[\]\\]|[^\s[\]\\]|\\(?![\[\]\\])){1,999})\]:/u;
+// HTML tag names fold ASCII case only. Unicode case folding also accepts
+// letters such as long s, turning ordinary prose into an HTML block.
 const tagBlock =
-  /^<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[ \t>]|\/>|$)/iu;
+  /^<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[ \t>]|\/>|$)/i;
 const singleTag =
-  /^<(?:\/[a-z][\da-z-]*[ \t]*|[a-z][\da-z-]*(?:[ \t]+[a-z_:][\w.:-]*(?:[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|[^"'\x60<>= \t]+))?)*[ \t]*\/?)>[ \t]*$/iu;
+  /^<(?:\/[a-z][\da-z-]*[ \t]*|[a-z][\da-z-]*(?:[ \t]+[a-z_:][\w.:-]*(?:[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|[^"'\x60<>= \t]+))?)*[ \t]*\/?)>[ \t]*$/i;
 
 function htmlBlock(value, interrupt) {
   if (value[0] !== "<") return;
-  if (/^<(?:script|pre|style|textarea)(?=[ \t>]|$)/iu.test(value))
-    return /<\/(?:script|pre|style|textarea)>/iu;
+  if (/^<(?:script|pre|style|textarea)(?=[ \t>]|$)/i.test(value))
+    return /<\/(?:script|pre|style|textarea)>/i;
   if (value.startsWith("<!--")) return /-->/u;
   if (value.startsWith("<?")) return /\?>/u;
   if (value.startsWith("<![CDATA[")) return /\]\]>/u;
-  if (/^<![a-z]/iu.test(value)) return />/u;
+  if (/^<![a-z]/i.test(value)) return />/u;
   if (tagBlock.test(value) || (!interrupt && singleTag.test(value)))
     return true;
 }
@@ -201,7 +203,9 @@ export function footnoteContinuation(prefix) {
 
 /** Only an opening inline element can safely follow a new prose break. */
 export function canContinueWithHtml(raw) {
-  return /^<[a-z]/iu.test(raw) && !htmlBlock(raw.split(/[\r\n]/u, 1)[0], true);
+  return (
+    /^<[a-zA-Z]/u.test(raw) && !htmlBlock(raw.split(/[\r\n]/u, 1)[0], true)
+  );
 }
 
 function startsBlock(line, interrupt = true) {
