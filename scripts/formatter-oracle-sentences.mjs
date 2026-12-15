@@ -1460,4 +1460,86 @@ export const sentenceExamples = [
     "Press ‘X’[See controls](./). Check users' settings.\n",
     "Press ‘X’[See controls](./).\nCheck users' settings.\n",
   ),
+
+  // Check direct and borrowed closing marks separately. Plain, linked
+  // and emphasized controls express the same visible content.
+  ...pair(
+    "review-3ba/ends-01",
+    "Set debug='true'[s](./). Check users' records.\n",
+    "Set debug='true'[s](./).\nCheck users' records.\n",
+  ),
+  ...pair(
+    "review-3ba/ends-02",
+    "Set flag='true'[S](./). The width is 6'.\n",
+    "Set flag='true'[S](./).\nThe width is 6'.\n",
+  ),
+  unchanged(
+    "review-3ba/ends-03",
+    "She said ‘Y’[all](./) can leave. *Hurry!*’\n",
+  ),
+  unchanged(
+    "review-3ba/ends-03b",
+    "‘Y’[all](./) are late. Hurry up,’ she said.\n",
+  ),
+  ...pair(
+    "review-3ba/ends-04",
+    "She wrote 'Set sep='''. It represents an apostrophe.' Next.\n",
+    "She wrote 'Set sep='''. It represents an apostrophe.'\nNext.\n",
+  ),
+  ...pair(
+    "review-3ba/ends-05",
+    "She said 'Set mode='auto' and pick 'It'[s](./) done!' to continue. Then save.' Next.\n",
+    "She said 'Set mode='auto' and pick 'It'[s](./) done!' to continue. Then save.'\nNext.\n",
+  ),
+  ...pair(
+    "review-3ba/ends-06",
+    "Type 'width=', then enter 6'. She said 'He'[s](./) ready.'\n",
+    "Type 'width=', then enter 6'.\nShe said 'He'[s](./) ready.'\n",
+  ),
+  ...pair(
+    "review-3ba/ends-06b",
+    "Use 'id=' for users' IDs. She said 'He'[s](./) ready.'\n",
+    "Use 'id=' for users' IDs.\nShe said 'He'[s](./) ready.'\n",
+  ),
+  unchanged(
+    "review-3ba/ends-07",
+    "She said 'I'[m](./) ready. Press 'X'[docs](./).'\n",
+  ),
+  unchanged(
+    "review-3ba/ends-08",
+    "She said ‘Call O’[Neill-Smith](./). He can help.’\n",
+  ),
+  unchanged(
+    "review-3ba/ends-09",
+    "She said ‘Pay 1’[234.50 CHF](./). Then retry.’\n",
+  ),
+  unchanged(
+    "review-3ba/ends-03plain",
+    "She said ‘Y’[all](./) can leave. Hurry!’\n",
+  ),
+  unchanged(
+    "review-3ba/ends-07plain",
+    "She said 'I'm ready. Press 'X'[docs](./).'\n",
+  ),
+  unchanged(
+    "review-3ba/ends-07annotation",
+    "She said 'I'[m](./) ready. Press 'X'[see docs](./).'\n",
+  ),
+  unchanged(
+    "review-3ba/ends-08tail",
+    "She said ‘Call O’[Neill](./)-Smith. He can help.’\n",
+  ),
+  unchanged(
+    "review-3ba/ends-09plain",
+    "She said ‘Pay 1’234.50 CHF. Then retry.’\n",
+  ),
+  unchanged(
+    "review-3ba/ends-09em",
+    "She said ‘Pay 1’*234.50 CHF*. Then retry.’\n",
+  ),
+  sentence(
+    "review-3ba/ends-01speech",
+    "She said 'Set mode='auto'[S](./).' Next.\n",
+    "She said 'Set mode='auto'[S](./).'\nNext.\n",
+  ),
 ];

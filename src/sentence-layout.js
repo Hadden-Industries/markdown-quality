@@ -535,9 +535,9 @@ function* tokens(
         ) {
           const word = linkedWordKind(text, part, left, host, next);
           if (
-            (!link &&
-              /^\p{Nd}/u.test(host) &&
-              /^\p{Nd}{3}(?!\p{Nd})/u.test(next)) ||
+            (/^\p{Nd}/u.test(host) &&
+              /^\p{Nd}{3}(?!\p{Nd})/u.test(next) &&
+              (!link || /^\p{Nd}{3}[.,]\p{Nd}/u.test(next))) ||
             word === "name"
           )
             strong.push(part.start);
@@ -552,15 +552,14 @@ function* tokens(
           )
             pending.push(part.start);
         } else {
-          // A complete linked word may cross a weak possessive. A genuine
-          // closing stop settles it without endorsing a multiword label.
-          if (terminalMarks.test(left?.raw ?? "")) {
+          // A weak possessive is not an endpoint for a pending word.
+          // The closing mark can follow an inline atom or a clause comma.
+          if (!trailingApostrophe(text, part, left)) {
             for (const at of words) curlyPairs.add(at);
             words.length = 0;
+            for (const at of pending) curlyPairs.add(at);
           }
           for (const at of strong) curlyPairs.add(at);
-          if (!trailingApostrophe(text, part, left))
-            for (const at of pending) curlyPairs.add(at);
           pending.length = strong.length = 0;
         }
       }
@@ -1456,17 +1455,31 @@ function linkedWordKind(text, token, previous, host, tail) {
     token.adjacent.inlineEndings,
     true,
   );
+  // Fragments arrive right to left. A hyphen is internal only with
+  // letters on both sides, even if emphasis splits the visible name.
+  let rightLetter = false,
+    needsLeft = false;
   for (;;) {
     const piece = fragments.next();
     if (piece.done) {
-      if (piece.value !== true) return;
+      if (piece.value !== true || needsLeft) return;
       break;
     }
-    if (
-      piece.value.type !== "text" ||
-      !/^[\p{L}\p{M}]+$/u.test(piece.value.value)
-    )
-      return;
+    if (piece.value.type !== "text") return;
+    const value = piece.value.value;
+    for (let i = value.length; i > 0;) {
+      const end = i;
+      if (/[\uDC00-\uDFFF]/u.test(value[--i]) && i > 0) i--;
+      const point = value.slice(i, end);
+      if (/^\p{M}$/u.test(point)) continue;
+      if (letter.test(point)) {
+        rightLetter = true;
+        needsLeft = false;
+      } else if (rightLetter && /^[-‐‑]$/u.test(point)) {
+        needsLeft = true;
+        rightLetter = false;
+      } else return;
+    }
   }
   // Inspect the visible host, including any earlier inline fragments.
   // Source positions cannot be inferred from decoded character counts.
@@ -1569,6 +1582,7 @@ function quoteEvent(
     inlineContent,
     terminalLabel,
     afterStop: stopBeforeQuote(previous, gap),
+    previousStop: track.cut,
     linkedWord:
       attached &&
       linkedWordKind(
@@ -1764,16 +1778,27 @@ function siblingInterval(start) {
   if (!end?.canClose || end.close) return;
   if (end.attached && !end.terminalLabel) {
     const later = nextUnclaimed(end.next);
+    const parent = nextUnclaimed(later?.next);
     if (
-      independentEnd(later) &&
-      !later.afterStop &&
-      independentEnd(nextUnclaimed(later.next))
+      extendsAttachment(end, later) &&
+      (!later.afterStop || end.role === "linked") &&
+      independentEnd(parent) &&
+      !parent.numeric
     )
       end = later;
     else if (end.pronoun) return;
   }
   const outer = nextUnclaimed(end.next);
   if (independentEnd(outer)) return { start, end, outer };
+}
+
+// A linked label retains its selected endpoint unless the proposed
+// replacement is a free closer. A measurement in the following sentence
+// cannot supply such a closer past terminal punctuation.
+function extendsAttachment(current, proposed) {
+  return (
+    independentEnd(proposed) && !(current.terminalLabel && proposed.numeric)
+  );
 }
 
 function endAfterSiblings(next) {
@@ -1814,7 +1839,7 @@ function bindValues(text, ordered, tracks) {
     ) {
       const later = endAfterSiblings(closer.next);
       if (
-        independentEnd(later) &&
+        extendsAttachment(closer, later) &&
         (!(
           event.adjacentOperator ||
           event.followsAssignment ||
@@ -1853,8 +1878,12 @@ function bindValues(text, ordered, tracks) {
     // A compact or padded value has a local end. A possible possessive
     // further away still needs direct evidence before a new sibling.
     const candidate = nextUnclaimed(closer.next);
+    // Evidence reached by crossing an independent stop belongs to
+    // the following component, not to the earlier weak end.
+    const crossesStop = candidate?.previousStop > closer.token.start;
     const sibling =
       (!closer.trailing || event.run === closer.run || padded) &&
+      !(crossesStop && (closer.weakEnd || closer.numeric)) &&
       siblingInterval(candidate);
     const remaining = sibling ? sibling.outer : candidate;
     // A possible possessive is weak evidence. Accept a nested value
@@ -2488,7 +2517,12 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
       }
       if (hasParent && pairedLiteral(mark)) {
         const end = nextUnclaimed(mark.next);
-        if (end?.canClose && !end.linkedWord && end.role !== "linked") {
+        if (
+          end?.canClose &&
+          (!end.linkedWord ||
+            (end.linkedWord === "word" && end.terminalLabel)) &&
+          end.role !== "linked"
+        ) {
           pending.push({ start: mark, end });
           mark = end;
           continue;
@@ -2526,9 +2560,15 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
       )
         speech = speech.parent;
     } else if (token.raw === "'''" && events.has(token.start)) {
-      const after = endAfterSiblings(events.get(token.start).before.next);
-      if (terminalMarks.test(text[token.end] ?? "") || !independentEnd(after))
-        values.set(token.start, "emptyTail");
+      // Beyond a stop, require a direct closing witness in this track.
+      // An independent later value cannot lend us its own parent end.
+      const next = events.get(token.start).before.next;
+      const after = terminalMarks.test(text[token.end] ?? "")
+        ? next?.afterStop
+          ? next
+          : undefined
+        : endAfterSiblings(next);
+      if (!independentEnd(after)) values.set(token.start, "emptyTail");
     } else if (token.raw === "'") {
       token.events = events;
       const evidence = events.get(token.start);
@@ -2562,21 +2602,24 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
       // Keep a complete title with its attached label. The same
       // spelling within a word can still have a later speech closer.
       const successor = nextUnclaimed(evidence.next);
+      // Resolve a quoted choice within a pending contraction before
+      // interpreting a single-letter label as a word continuation.
+      const priorLabel =
+        speech.parent?.endings && events.get(speech.parent.endings.at(-1));
       const labelClose =
         evidence.standaloneLabel &&
         !speech.value &&
         evidence.role === "internal" &&
         (evidence.linkedWord === "name" ||
-        (evidence.linkedWord === "word" && successor?.afterStop)
+        (evidence.linkedWord === "word" &&
+          successor?.afterStop &&
+          !priorLabel?.pronoun)
           ? !successor?.canClose
           : evidence.terminalLabel ||
             !independentEnd(successor) ||
             successor.weakEnd ||
             successor.numeric);
-      const pendingLabel =
-        labelClose &&
-        speech.parent?.endings &&
-        events.get(speech.parent.endings.at(-1));
+      const pendingLabel = labelClose && priorLabel;
       if (labelClose) {
         values.set(token.start, "close");
         // Only an independent title settles a tentative earlier label.
@@ -2683,7 +2726,6 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
             reserved:
               localStart ||
               (evidence.close?.attached &&
-                evidence.close.role !== "linked" &&
                 evidence.close.terminalLabel &&
                 evidence.close.run === evidence.run) ||
               (nestedValue && evidence.outer)
