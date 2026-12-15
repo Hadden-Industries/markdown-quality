@@ -44,7 +44,7 @@ const emptyGroup =
 const upperAfterGap = /\s*["'\p{Pi}「『]*\p{Uppercase}/uy;
 const connectorWord = /\p{Pc}*[\p{L}\p{N}]/uy;
 const whitespace = /^\s/u;
-const horizontal = /[^\S\r\n]/uy;
+const horizontal = /[^\S\r\n]+/uy;
 const lexeme =
   /\r\n|[\r\n]|[^\S\r\n]+|[.!?．․﹒。！？｡؟։።।॥‼⁇⁈⁉﹗﹖]+|[\p{L}\p{N}\p{M}]+|./uy;
 const openings = new Map([
@@ -253,6 +253,22 @@ function consumeLinePrefix(text, cursor, end, quoteDepth) {
   horizontal.lastIndex = cursor;
   const spaces = horizontal.exec(text);
   return spaces ? Math.min(end, horizontal.lastIndex) : cursor;
+}
+
+// Validate a soft continuation before assigning any dollar signs to
+// this expression. The exact accepted range is also the only editable gap.
+function expressionGap(text, start, end, quotes) {
+  const next = consumeLinePrefix(
+    text,
+    start + (text.startsWith("\r\n", start) ? 2 : 1),
+    end,
+    quotes,
+  );
+  if (next >= end || !/^[ \t\r\n]+$/u.test(text.slice(start, next))) return;
+  let left = start;
+  while (left > 0 && /[ \t]/u.test(text[left - 1])) left--;
+  if (terminalMarks.test(text[left - 1] ?? "")) return;
+  return { start: left, end: next };
 }
 
 function lastAtomMark(text, node, inlineEndings) {
@@ -529,7 +545,8 @@ function* tokens(
         previous = part;
         if (part.raw !== "’") continue;
         const host = wordBefore(text, part, left);
-        const next = adjacentWord(text, part).tail;
+        const rendered = adjacentWord(text, part);
+        const next = rendered.tail;
         const link = adjacentLink(part);
         // A leading word elision may follow a straight opening quote.
         // A numeric link after a closing quote or at a terminal boundary
@@ -581,8 +598,16 @@ function* tokens(
               (leading === "number" && /^\p{Nd}{3}[.,]\p{Nd}/u.test(next)) ||
               (completeLabelToken(link, part, true) &&
                 /^\p{Nd}{3}(?:[.,]\p{Nd}|$)/u.test(next)));
+          // An initial in a longer label may be an ending only if
+          // this scope independently supplies the enclosing close.
           if (quantity || word === "name") strong.push(part.start);
-          else if (word || group) words.push(part.start);
+          else if (
+            word ||
+            group ||
+            (link &&
+              linkedEnding(text, part, left, link, rendered).extendedPronoun)
+          )
+            words.push(part.start);
           else if (
             !link ||
             !labelBoundary(
@@ -674,7 +699,9 @@ function* tokens(
       (openingAtomTypes.has(following.type) || following.type === "html")
         ? boundary(following, following.position)
         : undefined;
-    const literals = inlineExpressions(text, start, end, true);
+    const literals = inlineExpressions(text, start, end, (source, at, limit) =>
+      expressionGap(source, at, limit, quoteDepth),
+    );
     let literal = literals.next().value;
     for (let cursor = start; cursor < end;) {
       const offset = cursor;
@@ -686,6 +713,7 @@ function* tokens(
           end: cursor,
           raw: "$",
           formula: true,
+          joins: literal.joins,
           textEnd: end,
           nextInline,
         };
@@ -938,6 +966,7 @@ function hostKind(text, token, previous, group = false) {
       );
     }
     fragment ??= hostFragment(part.value);
+    if (group && fragment.dotted) return "other";
     if (group && fragment.kind === "number") digits += fragment.digits;
     if (fragment.kind) {
       if (kind && (kind !== "number" || fragment.kind !== "number"))
@@ -1602,7 +1631,9 @@ function internalCurlyMark(text, token, previous) {
       link,
       word,
     );
-    if (wholeEnding || extendedPronoun) return true;
+    if (wholeEnding) return true;
+    if (extendedPronoun)
+      return token.adjacent.followedByCurlyClose(token.start);
   } else if (opaqueSuffix(word, true)) return true;
   if (
     /^\p{Nd}/u.test(word.tail) ||
@@ -2613,7 +2644,10 @@ function delimiterEvidence(
       run++;
     // Do not carry a close-capable word from across a potential sentence
     // boundary into the admission of a new, independent assignment.
-    if (token.kind === "gap" && terminalMarks.test(previous?.raw ?? "")) {
+    if (
+      token.kind === "gap" &&
+      (previous?.mark || terminalMarks.test(previous?.raw ?? ""))
+    ) {
       if (scope.plain) scope.plain.cut = token.start;
       if (scope.escaped) scope.escaped.cut = token.start;
     }
@@ -3651,23 +3685,11 @@ function scanParagraph(
 
     // Resolve the expression and its preceding stop on the same pass.
     // A parsed hard break or inline element already ends the text node.
-    if (token.formula) {
-      const source = text.slice(token.start, token.end);
-      for (const match of source.matchAll(/\r\n?|\n/gu)) {
-        const start = token.start + match.index;
-        const end = consumeLinePrefix(
-          text,
-          start + match[0].length,
-          token.end,
-          quotes,
-        );
-        if (quotes && text.slice(start, end).includes(">")) continue;
-        if (!/^[ \t\r\n]+$/u.test(text.slice(start, end))) continue;
-        const pad = { start, end };
-        visit("join", pad, { start: end });
-        visit("wrap", pad, { start: end });
+    if (token.joins)
+      for (const gap of token.joins) {
+        visit("join", gap, { start: gap.end });
+        visit("wrap", gap, { start: gap.end });
       }
-    }
     // The historical sentence policy also wraps a single code-space
     // after an unparenthesized operator before an ASCII capital. A single
     // CommonMark line ending and a single space have equal literal value.

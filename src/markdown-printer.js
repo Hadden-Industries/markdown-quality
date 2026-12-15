@@ -161,20 +161,28 @@ function normalizeProse(raw, heading) {
 
 function renderInlines(text, children, context) {
   const { quotes, heading, table } = context;
-  const render = (node, index, siblings) => {
+  function renderChildren(node, identifier) {
+    return node.children
+      .map((child, index, siblings) =>
+        render(child, index, siblings, identifier),
+      )
+      .join("");
+  }
+  const render = (node, index, siblings, identifier = false) => {
     const raw = node.position
       ? sourceOf(text, node, quotes)
       : (node.value ?? "");
     switch (node.type) {
       case "text": {
         let plain = normalizeText(raw, heading);
-        // Apply block-start escaping only to the outer text of a paragraph.
-        // Escapes inside shortcut and collapsed labels change the identifier.
+        // A numeric marker at the edge of a label is still followed by
+        // inline syntax. Limit standalone number escapes to paragraph text.
         if (siblings === children && !heading && !table)
           plain = plain.replace(/\n([0-9]{1,9})\.(?=\n|$)/gu, "\n$1\\.");
-        // A hard break loses indentation when printed. Preserve an authored hash as text.
+        // A hard break loses indentation even inside emphasis or a link.
+        // Shortcut and collapsed labels must retain their identifier.
         if (
-          siblings === children &&
+          !identifier &&
           siblings?.[index - 1]?.type === "break" &&
           /^#{1,6}(?:[ \t]|$)/u.test(plain)
         )
@@ -210,7 +218,7 @@ function renderInlines(text, children, context) {
                 ? "~~"
                 : "~"
               : "*";
-        return marker + node.children.map(render).join("") + marker;
+        return marker + renderChildren(node, identifier) + marker;
       }
       case "footnoteReference":
         return raw;
@@ -225,7 +233,12 @@ function renderInlines(text, children, context) {
           return raw || node.children.map(render).join("");
         const label = image
           ? imageLabel(raw)
-          : node.children.map(render).join("");
+          : renderChildren(
+              node,
+              identifier ||
+                node.referenceType === "shortcut" ||
+                node.referenceType === "collapsed",
+            );
         if (node.referenceType === "shortcut") return prefix + label + "]";
         if (node.referenceType === "collapsed") return prefix + label + "][]";
         if (node.referenceType === "full") {

@@ -1900,4 +1900,20 @@ export const sentenceExamples = [
     "The price is $x. Now US$𝟙𝟘.\n",
     "The price is $x.\nNow US$𝟙𝟘.\n",
   ),
+
+  // Whole expressions, list indentation and transparent annotation boundaries.
+  unchanged("scope/01", "Use $2  +  \\sqrt{3}. More$.\n"),
+  unchanged("scope/01-coefficient", "Use $2x^2. More$.\n"),
+  unchanged("scope/02", "> Set $PATH.\n> Use ($E = mc^2. Extra terms$).\n"),
+  ...pair("scope/04", "- [ ] Use $x +\ny$.\n", "- [ ] Use $x + y$.\n"),
+  ...pair(
+    "scope/06",
+    "Read ‘Appendix I’[M Smith](./).\nFirst sentence. Second sentence.\n",
+    "Read ‘Appendix I’[M Smith](./).\nFirst sentence.\nSecond sentence.\n",
+  ),
+  ...pair(
+    "scope/07",
+    "She said 'Set x='ok' and press 'OK' for details' and *left.* Those files are my parents'.\n",
+    "She said 'Set x='ok' and press 'OK' for details' and *left.*\nThose files are my parents'.\n",
+  ),
 ];
