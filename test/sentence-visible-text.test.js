@@ -1359,6 +1359,86 @@ test("a dotted identifier cannot hide a separate uneditable stop", async () => {
   }
 });
 
+test("a closing dollar before a unit keeps numeric and grouped expressions literal", async () => {
+  for (const formula of [
+    "$x  +  f(x)$",
+    "$2  +  \\sqrt{3}$",
+    "$2  +  (a + b)$",
+    "$3  +  -x$",
+    "$2x^2  +  y$",
+  ]) {
+    const text = "The length is " + formula + "cm.\n";
+    await verify(text, text);
+    await beforeNext(text.trim());
+  }
+});
+test("an expression and ordinary prose agree on lowercase ellipsis continuations", async () => {
+  for (const eol of ["\n", "\r\n"]) {
+    const source = "First. $x..." + eol + "y$." + eol;
+    const target = "First." + eol + "$x... y$." + eol;
+    assert.equal(
+      formatSentences(source, parse(source), { endOfLine: "preserve" }),
+      target,
+    );
+    assert.equal(
+      formatSentences(target, parse(target), { endOfLine: "preserve" }),
+      target,
+    );
+    assert.deepEqual(meaning(source), meaning(target));
+    assert.equal((await observe(source, "check")).exit, 1);
+    const output = await observe(source, "format");
+    assert.deepEqual(output, {
+      exit: 0,
+      output: "First.\n$x... y$.\n",
+      rules: [],
+    });
+    await verify(output.output, output.output);
+  }
+});
+test("a trailing price operator cannot hide an uneditable sentence boundary", async () => {
+  for (const price of ["$10+", "$10.50+", "$𝟙𝟘+"]) {
+    const text =
+      "Tickets are " + price + ". Alpha!Beta. Last time I paid 5$.\n";
+    assert.deepEqual(
+      auditSentenceLayout(text, parse(text)).map((t) => [t.rule, t.line]),
+      [["fused", 1]],
+    );
+    for (const mode of ["check", "format"])
+      assert.deepEqual(await observe(text, mode), {
+        exit: 1,
+        output: text,
+        rules: ["fused"],
+      });
+  }
+});
+test("linked speech, styled abbreviations and ellipses retain equivalent ownership", async () => {
+  for (const words of [
+    "I’m ready",
+    "I’[m](./) ready",
+    "I’[m ready](./)",
+    "I’[*m* ready](./)",
+  ]) {
+    const t = "She said ‘" + words + ". Call us’ and left.\n";
+    await verify(t, t);
+  }
+  for (const title of ["Dr.", "*Dr.*", "**Dr.**", "[Dr.](./)"]) {
+    const t =
+      "She said 'Set x='ok' and press 'OK' to send users' files to " +
+      title +
+      " Jones'.\n";
+    await verify(t, t);
+  }
+  for (const amount of [
+    "234.50 CHF",
+    "*234.50 CHF*",
+    "[234.50 CHF](./)",
+    "*[234.50 CHF](./)*",
+  ]) {
+    const t = "She said ‘Pay ...1’" + amount + ". Then retry.’\n";
+    await verify(t, t);
+  }
+});
+
 // The two ambiguous cases are outside this repair. Permit an unchanged
 // preview or a break after the complete utterance, never within it.
 test("deferred labels do not gain edits inside quoted text", async () => {
