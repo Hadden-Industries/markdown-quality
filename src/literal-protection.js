@@ -20,28 +20,29 @@ export function isLineBreak(value) {
   return /^<br(?=[ \t\r\n/>])/iu.test(value);
 }
 
-// An operator on a leading amount needs its own right operand. A
-// suffix on a price cannot borrow mathematical evidence from later prose.
-function expressionBody(body) {
-  if (!/^\p{Nd}/u.test(body)) return true;
-  const left = /^\p{Nd}+(?:[.,]\p{Nd}+)?[\p{L}\p{M}]*[ \t\r\n]*/u.exec(body)[0];
-  const rest = body.slice(left.length);
-  if (/^\\[a-zA-Z]/u.test(rest)) return true;
-  return /^[=^_×÷√±∑∫+*/−-][ \t\r\n]*(?:[+−-][ \t\r\n]*)?(?:[\p{L}\p{N}\p{Ps}√∑∫]|\\[a-zA-Z]|\.\p{Nd})/u.test(
-    rest,
-  );
+// Prices have the same opening syntax as numeric expressions. Require
+// an operator with a right operand attached to the leading number, or
+// a TeX command. A leading decimal point does not change this rule.
+function expressionKind(body) {
+  const number =
+    /^(?:\p{Nd}+(?:[.,]\p{Nd}+)?|[.,]\p{Nd}+)[\p{L}\p{M}]*[ \t\r\n]*/u.exec(
+      body,
+    );
+  if (!number) return "symbolic";
+  const rest = body.slice(number[0].length);
+  if (/^\\[a-zA-Z]/u.test(rest)) return "numeric";
+  const op = /^[=^_×÷√±∑∫+*/−-][ \t\r\n]*(?:[+−-][ \t\r\n]*)?/u.exec(rest);
+  if (!op) return;
+  // A symbol or group is a legitimate operand. A sentence stop
+  // immediately after a price suffix cannot supply one.
+  const right = rest.slice(op[0].length);
+  if (/^(?:[\p{L}\p{N}\p{Sm}]|\p{Ps}(?=\S)|\\[a-zA-Z]|[.,]\p{Nd})/u.test(right))
+    return "numeric";
 }
 
-// An expression stays in one parsed text node. The layout pass can
-// recognize a single line assembled across ordinary soft wraps. The
-// dollar signs must be single, unescaped and touch their payload. Never
-// let an ordinary price borrow a currency symbol from a later amount.
-export function* inlineExpressions(
-  text,
-  start = 0,
-  end = text.length,
-  softGap,
-) {
+// Discover each interval between consecutive eligible dollar signs once.
+// Two intervals may propose the same sign. Neither receives ownership yet.
+function* expressionCandidates(text, start, end, softGap) {
   if (!text.slice(start, end).includes("$")) return;
   let left = -1,
     joins;
@@ -73,24 +74,53 @@ export function* inlineExpressions(
     const after = text.slice(i + 1, Math.min(end, i + 3));
     const opens =
       after && !/^\s/u.test(after) && !/[\p{L}\p{N}]$/u.test(before);
-    // A following unit is ordinary text after a close. Only genuine
-    // opening punctuation introduces a competing expression here.
-    const competing = opens && /(?:[\p{Ps}\p{Pi}]|(?:^|\s)["'])$/u.test(before);
-    if (
-      left >= 0 &&
-      !/\s$/u.test(before) &&
-      !/^\p{Nd}/u.test(after) &&
-      !competing &&
-      expressionBody(text.slice(left + 1, i))
-    ) {
-      yield { start: left, end: i + 1, joins };
-      left = -1;
-      continue;
+    if (left >= 0 && !/\s$/u.test(before) && !/^\p{Nd}/u.test(after)) {
+      const kind = expressionKind(text.slice(left + 1, i));
+      if (kind) yield { start: left, end: i + 1, joins, kind };
     }
-    // A rejected close can open the next expression.
     left = opens ? i : -1;
     joins = undefined;
   }
+}
+
+// Delay commitment by one candidate. A price or a dangling opener
+// must not borrow the start of a complete expression. An adjacent unit
+// on its own offers no competing pair. Retire each used endpoint once.
+export function* inlineExpressions(
+  text,
+  start = 0,
+  end = text.length,
+  softGap,
+) {
+  let pending;
+  for (const candidate of expressionCandidates(text, start, end, softGap)) {
+    if (pending) {
+      const shared = pending.end === candidate.start + 1;
+      if (shared) {
+        const before = text.slice(
+          Math.max(start, candidate.start - 2),
+          candidate.start,
+        );
+        const opensGroup = /(?:[\p{Ps}\p{Pi}\p{Sm}]|(?:^|\s)["'])$/u.test(
+          before,
+        );
+        if (
+          opensGroup ||
+          (pending.kind === "numeric" && candidate.kind === "symbolic")
+        ) {
+          pending = candidate;
+          continue;
+        }
+      }
+      yield pending;
+      if (shared) {
+        pending = undefined;
+        continue;
+      }
+    }
+    pending = candidate;
+  }
+  if (pending) yield pending;
 }
 
 // Read the element name of an already parsed inline HTML token.
@@ -144,7 +174,14 @@ export function hostFragment(value) {
         kind,
         digits,
         boundary: true,
-        dotted: /^[.,．]$/u.test(point) && !value.endsWith("...", i + 1),
+        dotted:
+          /^[.,．]$/u.test(point) &&
+          !(
+            value.endsWith("...", i + 1) &&
+            !/[\p{L}\p{N}\p{Pc}.]$/u.test(
+              value.slice(Math.max(0, i - 4), i - 2),
+            )
+          ),
       };
     if (!kind && /^[iI]$/u.test(point)) kind = "pronoun";
     else if (!kind && /^\p{L}$/u.test(point)) kind = "initial";

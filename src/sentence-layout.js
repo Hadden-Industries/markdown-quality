@@ -304,6 +304,7 @@ function lastAtomMark(text, node, inlineEndings) {
         text,
         start.offset + value.trimEnd().length - 1,
         start.offset,
+        false,
       ),
   };
 }
@@ -534,6 +535,24 @@ function followingProse(text, paragraph, quoteDepth, diagnostic) {
   return following;
 }
 
+// A single parsed atom may contain several visible words. Only a
+// complete one-letter host immediately after the opening mark can
+// confirm the linked pronoun on the strength of a weak later close.
+function wholePronoun(token, inlineEndings) {
+  if (token.kind === "text") return /^[iI]$/u.test(token.raw);
+  if (!token.node) return false;
+  const fragments = precedingText([token.node], 0, inlineEndings, true);
+  const last = fragments.next();
+  if (
+    last.done ||
+    last.value.type !== "text" ||
+    !/^[iI]$/u.test(last.value.value)
+  )
+    return false;
+  const done = fragments.next();
+  return done.done && done.value === true;
+}
+
 function* tokens(
   text,
   paragraph,
@@ -625,7 +644,13 @@ function* tokens(
           const extended =
             link &&
             linkedEnding(text, part, left, link, rendered).extendedPronoun;
-          if (quantity || word === "name" || (extended && earlier?.raw === "‘"))
+          if (
+            quantity ||
+            word === "name" ||
+            (extended &&
+              earlier?.raw === "‘" &&
+              wholePronoun(left, inlineEndings))
+          )
             strong.push(part.start);
           else if (word || group || extended) words.push(part.start);
           else if (
@@ -831,7 +856,7 @@ function* tokens(
   }
 }
 
-function followsAbbreviation(text, start, paragraphStart) {
+function followsAbbreviation(text, start, paragraphStart, initials = true) {
   // All admitted abbreviations are short. Bound lookbehind independently of
   // paragraph length, and include one extra code unit for a word boundary.
   const preceding = text.slice(Math.max(paragraphStart, start - 12), start);
@@ -840,7 +865,7 @@ function followsAbbreviation(text, start, paragraphStart) {
   const [, boundary, word] = form;
   return (
     abbreviations.has(word) ||
-    (/^[A-Z]$/u.test(word) && boundary !== "/" && boundary !== "_")
+    (initials && /^[A-Z]$/u.test(word) && boundary !== "/" && boundary !== "_")
   );
 }
 

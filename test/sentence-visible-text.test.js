@@ -5,7 +5,10 @@ import { fileURLToPath } from "node:url";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { sentenceExamples } from "../scripts/formatter-oracle-sentences.mjs";
 import { parse } from "../src/analysis.js";
-import { protectOpaqueLiterals } from "../src/literal-protection.js";
+import {
+  inlineExpressions,
+  protectOpaqueLiterals,
+} from "../src/literal-protection.js";
 import { processLogicalDocument } from "../src/quality.js";
 import {
   auditSentenceLayout,
@@ -1436,6 +1439,105 @@ test("linked speech, styled abbreviations and ellipses retain equivalent ownersh
   ]) {
     const t = "She said ‘Pay ...1’" + amount + ". Then retry.’\n";
     await verify(t, t);
+  }
+});
+
+test("a confirmed formula owns its delimiters after a price or rate", async () => {
+  for (const math of [
+    "$2  +  |x|. More$",
+    "$2  +  ∞. More$",
+    "$2  +  \\sqrt{3}. More$",
+  ]) {
+    const literal = "Use " + math + ".\n";
+    await verify(literal, literal);
+    await beforeNext(literal.trim());
+  }
+  for (const price of ["$10/month", "$10.50/day", "$.99", "$0.99"]) {
+    for (const body of ["$a  +  b$", "$2  +  |x|$", "$z  +  f(x)$cm"]) {
+      const first = "It costs " + price + ".";
+      const next = "Use x=" + body + ".\n";
+      await verify(first + " " + next, first + "\n" + next);
+    }
+  }
+});
+
+test("unchanged bytes retain uneditable findings across prices and styled hosts", async () => {
+  const cases = [
+    ["It costs $10/month. Alpha!Beta. Use x=$a  +  b$.\n", [["fused", 1]]],
+    [
+      "It costs $.99...\nfor now. Alpha!Beta. Yesterday I paid 5$.\n",
+      [
+        ["fused", 2],
+        ["wrap", 2],
+      ],
+    ],
+    [
+      "Read ‘*Appendix I*’[M Smith](./).\nAlpha!Beta.\nSee “Users’ Guide”.\n",
+      [["fused", 2]],
+    ],
+    [
+      "Set x='ok'[docs](./) and choose *option A.*\nWait!Set y='no'.\n",
+      [["fused", 2]],
+    ],
+    [
+      "Download ‘Diff `1...2`’[123.45 KB](./).\nAlpha!Beta.\nSee “Users’ Guide”.\n",
+      [["fused", 2]],
+    ],
+  ];
+  for (const [text, findings] of cases) {
+    const tree = parse(text);
+    assert.deepEqual(
+      auditSentenceLayout(text, tree).map((t) => [t.rule, t.line]),
+      findings,
+      text,
+    );
+    assert.equal(formatSentences(text, tree), text, text);
+    for (const mode of ["check", "format"]) {
+      const report = await processLogicalDocument({
+        root,
+        mode,
+        path: "docs/diagnostic.md",
+        content: Buffer.from(text),
+      });
+      assert.equal(report.exitCode, 1, text);
+      assert.deepEqual(report.errors, []);
+      assert.deepEqual(report.writtenPaths, []);
+      assert.deepEqual(
+        report.diagnostics.map((t) => [t.rule, t.line]),
+        findings,
+        text,
+      );
+      assert.equal(
+        Buffer.from(report.document.contentBase64, "base64").toString(),
+        text,
+      );
+    }
+  }
+});
+
+test("competing expression candidates never share a dollar or rescan an earlier wrap", () => {
+  const unit = "Pay $10/month. Use x=$a +\nb$. Then $f(x)$cm. ";
+  for (const count of [1, 32, 256]) {
+    const source = unit.repeat(count);
+    let visits = 0;
+    const ranges = [
+      ...inlineExpressions(source, 0, source.length, (_text, start) => {
+        visits++;
+        return { start, end: start + 1 };
+      }),
+    ];
+    assert.equal(visits, count);
+    assert.equal(ranges.length, 2 * count);
+    let end = 0;
+    for (const [i, r] of ranges.entries()) {
+      assert.ok(r.start >= end);
+      assert.equal(
+        source.slice(r.start, r.end),
+        i % 2 === 0 ? "$a +\nb$" : "$f(x)$",
+      );
+      assert.equal(r.joins?.length ?? 0, i % 2 === 0 ? 1 : 0);
+      end = r.end;
+    }
   }
 });
 
