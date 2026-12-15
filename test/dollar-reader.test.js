@@ -226,3 +226,74 @@ test("token storage remains bounded across complete and unmatched groups", () =>
     assert.ok(tokens.cache.length <= 32);
   }
 });
+
+test("coefficient, group and unit roles survive adjacent instructions", () => {
+  const seen = new Set();
+  for (const variable of ["x", "𝑛", "θ"])
+    for (const body of [
+      "2  " + variable + "^2  =  8. Extra terms",
+      "2 + " + variable + "! mod 5",
+      "2" + variable + "!!  +  3",
+      "2  +  f (" + variable + "^2). Case 2",
+      "2  +  f(" + variable + "),  " + variable + " ∈ (0, 1)",
+      "2" + variable + "  +  ½" + variable + ". Case 2",
+      "2" + variable + "^2  +  \\$5  -  \\$3. Case 2",
+      "2  +  \\sqrt{" + variable + "! z}  =  4",
+      "2  +  \\frac{|" + variable + ":y|}{3}  =  4",
+    ])
+      for (const prefix of ["Use ", "Rate $5/h. Use x=", "Price: $10 |"])
+        for (const suffix of [
+          ".",
+          "cm for a one-time fee of 5$.",
+          "V/Hz^{1/2}. Alpha!Beta. I paid 5$.",
+        ]) {
+          const literal = "$" + body + "$";
+          const text = prefix + literal + suffix + "\n";
+          seen.add(text);
+          assert.deepEqual(
+            [...inlineExpressions(text)].map((t) => [t.start, t.end]),
+            [[prefix.length, prefix.length + literal.length]],
+            text,
+          );
+        }
+  assert.equal(seen.size, 243);
+});
+test("counts and annotations do not confer arithmetic evidence on their own", () => {
+  for (const amount of ["$10", "$.50", "$-2"])
+    for (const note of [
+      " (2 adults)",
+      " (3 rooms)",
+      " + tax (per ticket)",
+      "（税込）",
+    ])
+      for (const ending of ["I paid 5$.", "Total: 𝟝$."]) {
+        const text = amount + note + ". Alpha!Beta. " + ending + "\n";
+        assert.deepEqual([...inlineExpressions(text)], [], text);
+      }
+});
+test("nested absolute values require every closer at each depth", () => {
+  for (const n of [1, 2, 3, 16, 128]) {
+    const bars = "|".repeat(n);
+    const formula = "x! + " + bars + "-1" + bars;
+    const complete = readDollarPair(formula, true, false);
+    assert.equal(complete.math.end, formula.length, formula);
+    assert.equal(complete.kind, "certain", formula);
+    assert.equal(
+      readDollarPair(formula.slice(0, -1), true, false).math.kind,
+      "partial",
+      formula,
+    );
+  }
+});
+
+test("a trailing bar remains incomplete without an operand", () => {
+  for (const body of ["10 |", "x |", "x + |"]) {
+    const reading = readDollarPair(body, true, false);
+    assert.equal(reading.math.kind, "partial", body);
+    assert.ok(reading.math.end < body.length, body);
+    assert.ok(
+      !expressionEvidence(body, "", "E", true, false)?.independent,
+      body,
+    );
+  }
+});
