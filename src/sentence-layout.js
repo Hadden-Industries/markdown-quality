@@ -1672,6 +1672,129 @@ function bindValues(text, ordered, tracks) {
   recomputeEnclosing(tracks);
 }
 
+// Settle locally complete source intervals before resolving ambiguous
+// apostrophes. Each bracket suspends its parent's candidates. A pair
+// consumes both marks, and any competing opener in the same scope is
+// retired. This permits nesting but never crossing or sharing an end.
+function localIntervals(text, paragraph, quotes, diagnostic, hints) {
+  const spans = new Map(),
+    groups = [];
+  let scope = {},
+    previous,
+    run = 0;
+  function claim(start, right) {
+    const span = { start, end: right.end };
+    spans.set(start, span);
+    spans.set(right.start, span);
+  }
+  for (const token of tokens(text, paragraph, quotes, diagnostic, hints)) {
+    const gap =
+      !previous || previous.kind === "gap" || previous.kind === "hardBreak";
+    if (token.kind === "hardBreak") {
+      groups.length = 0;
+      scope = {};
+    } else if (token.kind === "gap") run++;
+    else if (token.kind === "text") {
+      const raw = token.raw;
+      if (raw === "'") {
+        const internal =
+          scope.double !== undefined &&
+          !gap &&
+          apostropheRole(text, token, previous, true) === "internal";
+        if (!token.escaped && !internal) {
+          scope.double = undefined;
+          const left = scope.single;
+          // A compact literal ending in an assignment operator has
+          // its own closing quote when the rest of the run is external.
+          if (
+            left &&
+            left.run === run &&
+            previous?.raw === "=" &&
+            endsExpression(text, token)
+          ) {
+            claim(left.start, token);
+            scope.single = undefined;
+          } else
+            scope.single =
+              gap || /^\p{Sm}$/u.test(previous?.raw ?? "")
+                ? { start: token.start, run }
+                : undefined;
+        }
+      } else if (raw === '"') {
+        scope.single = undefined;
+        if (scope.double !== undefined && !gap) {
+          claim(scope.double, token);
+          scope.double = undefined;
+        } else if (scope.wide && delimiterRole(text, token, [], gap) === "open")
+          scope.double = token.start;
+      } else if (openings.has(raw)) {
+        groups.push(scope);
+        scope = {
+          close: openings.get(raw),
+          wide: scope.wide || wideOpening.test(raw),
+        };
+      } else if (raw === scope.close) scope = groups.pop();
+    }
+    previous = token;
+  }
+  return spans;
+}
+
+// A token followed by external punctuation, an attached annotation or a
+// complete concatenated operand has its own end. The next prose clause
+// must not lend it a closing mark.
+function endsExpression(text, token) {
+  const link = adjacentLink(token);
+  if (link)
+    return labelBoundary(
+      text,
+      token.adjacent.nodes[token.adjacent.index + 1],
+      token.adjacent.diagnostic,
+    );
+  const first = visibleUnit(text, token.end, token.textEnd);
+  if (!first) return false;
+  let unit = first;
+  if (/^\p{Sm}$/u.test(first.value)) {
+    unit = visibleUnit(text, unit.end, token.textEnd);
+    if (!unit || !letterOrDigit.test(unit.value)) return false;
+    while (letterOrDigit.test(unit.value)) {
+      unit = visibleUnit(text, unit.end, token.textEnd);
+      if (!unit) return false;
+    }
+  }
+  if (
+    unit.end === token.textEnd &&
+    token.nextInline &&
+    periods.has(unit.value) &&
+    continuesInlineName(text, token)
+  )
+    return false;
+  return (
+    (terminalMarks.test(unit.value) || wrapEndings.test(unit.value)) &&
+    (unit.end === token.textEnd || whitespace.test(text[unit.end]))
+  );
+}
+
+// Each subsequent ownership pass sees the same complete spans as one
+// object. The layout pass still reads the original source and offsets.
+function* ownershipTokens(text, paragraph, quotes, diagnostic, hints) {
+  const source = tokens(text, paragraph, quotes, diagnostic, hints);
+  if (!hints.spans.size) {
+    yield* source;
+    return;
+  }
+  let through = -1;
+  for (const token of source) {
+    if (token.start < through) continue;
+    const span = hints.spans.get(token.start);
+    if (!span) yield token;
+    else {
+      through = span.end;
+      yield { kind: "group", start: span.start, end: span.end };
+    }
+  }
+}
+
 // Exclude a wide opener/closer as quoted literal data only when the
 // adjacent apostrophes actually quote that standalone character.
 function quotedWideLiteral(text, token, previous, prevGap, openSingleQuotes) {
@@ -1758,7 +1881,13 @@ function wideGroups(text, paragraph, quotes, diagnostic, hints) {
   const frames = wideStack(stack);
   let previous,
     prevGap = true;
-  for (const token of tokens(text, paragraph, quotes, diagnostic, hints)) {
+  for (const token of ownershipTokens(
+    text,
+    paragraph,
+    quotes,
+    diagnostic,
+    hints,
+  )) {
     const gap =
       !previous || previous.kind === "gap" || previous.kind === "hardBreak";
     if (token.kind === "hardBreak") {
@@ -1895,7 +2024,13 @@ function delimiterEvidence(
     run = 0,
     operand = false,
     operator;
-  for (const token of tokens(text, paragraph, quotes, diagnostic, hints)) {
+  for (const token of ownershipTokens(
+    text,
+    paragraph,
+    quotes,
+    diagnostic,
+    hints,
+  )) {
     const gap =
       !previous || previous.kind === "gap" || previous.kind === "hardBreak";
     if (token.kind === "hardBreak") {
@@ -2041,7 +2176,13 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
   let speech = {},
     previous,
     visible;
-  for (const token of tokens(text, paragraph, quotes, diagnostic, hints)) {
+  for (const token of ownershipTokens(
+    text,
+    paragraph,
+    quotes,
+    diagnostic,
+    hints,
+  )) {
     const afterSpace =
       !previous || previous.kind === "gap" || previous.kind === "hardBreak";
     if (token.kind === "hardBreak") {
@@ -2565,6 +2706,7 @@ function scanParagraph(
   hints = {},
   task = false,
   joinsOnly = false,
+  sharedIntervals,
 ) {
   if (displayLiteral(text, paragraph)) return;
   const { inlineHtml } = hints;
@@ -2597,13 +2739,22 @@ function scanParagraph(
         hints,
         task,
         true,
+        intervals,
       );
     }
     return joined.has(offset);
   }
-  let pairs;
+  // Reuse the same source-offset decisions in the preliminary join pass.
+  let pairs, spans;
+  const intervals =
+    sharedIntervals ??
+    (() =>
+      (spans ??= localIntervals(text, paragraph, quotes, diagnostic, hints)));
   function quoteIndex() {
-    return (pairs ??= indexQuotes(text, paragraph, quotes, diagnostic, hints));
+    return (pairs ??= indexQuotes(text, paragraph, quotes, diagnostic, {
+      ...hints,
+      spans: intervals(),
+    }));
   }
   let previous, gap;
   // A task marker precedes the paragraph's source start, preventing its
@@ -2642,8 +2793,15 @@ function scanParagraph(
       previous.casedBefore = false;
       continue;
     }
-    const delimiter =
-      token.kind === "text"
+    const local =
+      token.raw === "'" || token.raw === '"'
+        ? intervals().get(token.start)
+        : undefined;
+    const delimiter = local
+      ? local.start === token.start
+        ? "open"
+        : "close"
+      : token.kind === "text"
         ? closingDelimiter(
             text,
             token,

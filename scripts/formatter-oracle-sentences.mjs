@@ -1043,4 +1043,25 @@ export const sentenceExamples = [
     "review-3ba/group-13",
     "Set msg='Click （press 'OK' when \"Read 'Echo'[docs](./)\" appears）. Then go.'\nNext.\n",
   ),
+
+  // Independent interval decisions on aca2dc0. The final row is authored 13.
+  ...pair(
+    "review-3ba/interval-01",
+    "Type 'id=', then check users' records. Check users' IDs.\n",
+    "Type 'id=', then check users' records.\nCheck users' IDs.\n",
+  ),
+  ...pair(
+    "review-3ba/interval-02",
+    "Use '--id='[docs](./). Set x='ok'. Check users' IDs.\n",
+    "Use '--id='[docs](./).\nSet x='ok'.\nCheck users' IDs.\n",
+  ),
+  ...pair(
+    "review-3ba/interval-03",
+    "Set label='Count='+10. Check users' IDs and groups' IDs.\n",
+    "Set label='Count='+10.\nCheck users' IDs and groups' IDs.\n",
+  ),
+  unchanged(
+    "review-3ba/interval-13",
+    "She said \"Set msg='Click （press 'say \"hello\"'）. Then go.'\"\nNext.\n",
+  ),
 ];
