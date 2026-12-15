@@ -391,3 +391,54 @@ test("currency amounts and note scopes preserve the original diagnostic line", (
         assert.equal(formatSentences(source, parse(source)), source);
       }
 });
+
+test("a later amount and ordinary prose cannot take an established closing mark", () => {
+  const inputs = new Set();
+  for (const formula of expressions) {
+    for (const prefix of [
+      "Use ",
+      "Pay $10/month. Use (",
+      "Price: $5 (tax included). Try x=",
+    ]) {
+      const head = prefix + formula + (prefix.endsWith("(") ? ")" : "");
+      for (const tail of [
+        ". Alpha!Beta. I paid 5$.",
+        ". Alpha!Beta. Total: 5$.",
+        " and pay 5$. Alpha!Beta.",
+        ", then pay 5$. Alpha!Beta.",
+        " for 5$. Alpha!Beta.",
+        ". Alpha!Beta. I paid .50$.",
+        ". Alpha!Beta. I paid 0.50$.",
+      ]) {
+        const text = head + tail + "\n";
+        inputs.add(text);
+        const expected = [
+          prefix.length,
+          prefix.length + formula.lastIndexOf("$") + 1,
+        ];
+        assert.deepEqual(
+          [...inlineExpressions(text)].map((c) => [c.start, c.end]),
+          [expected],
+          text,
+        );
+        assert.ok(
+          auditSentenceLayout(text, parse(text)).some(
+            (d) => d.rule === "fused" && d.line === 1,
+          ),
+          text,
+        );
+        assert.equal(formatSentences(text, parse(text)), text, text);
+      }
+    }
+  }
+  assert.equal(inputs.size, 1281);
+});
+
+test("punctuation-led prose receives no independent expression credit", () => {
+  const source = "Use $2  +  ln x. See f(x)$. Alpha!Beta. I paid 5$.\n";
+  const choices = [...expressionCandidates(source, 0, source.length)];
+  assert.equal(choices.length, 2);
+  assert.equal(choices[0].end - 1, choices[1].start);
+  assert.equal(choices[1].independent, false);
+  assert.deepEqual([...inlineExpressions(source)], [choices[0]]);
+});
