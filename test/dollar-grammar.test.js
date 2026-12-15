@@ -81,6 +81,31 @@ test("approved price edits keep the Markdown paragraph and all non-gap content",
   }
 });
 
+test("coefficient and group evidence survives the complete document pipeline", async () => {
+  for (const [id, input, blocked] of [
+    ["01", "Solve $2  x^2  =  8. Extra terms$.\n", false],
+    ["02", "Tickets cost $10 (2 adults). Alpha!Beta. I paid 5$.\n", true],
+    ["03", "Use $2  +  f(x),  x ∈ (0, 1)$cm. Alpha!Beta. I paid 5$.\n", true],
+    ["04", "Price: $10 |$E  =  mc^2$|.\n", false],
+    ["05", "Use $2  +  ln x. See f(x)$cm for a one-time fee of 5$.\n", false],
+    [
+      "06",
+      "Use $2  +  ln x. See f(x)$V/Hz^{1/2}. Alpha!Beta. I paid 5$.\n",
+      true,
+    ],
+    ["07", "Compute $2  +  f (x^2). Case 2$.\n", false],
+    ["08", "Compute $2  +  𝑛! mod 5$.\n", false],
+    ["09a", "Compute $2  +  \\sqrt{n! x}  =  4$.\n", false],
+    ["09b", "Compute $2  +  \\frac{|x:y|}{3}  =  4$.\n", false],
+    ["10a", "Compute $2  +  3!. Case 2$.\n", false],
+    ["10b", "Use $2n!!  +  3$.\n", false],
+    ["11", "Compute $2x  +  ½y. Case 2$.\n", false],
+    ["12", "Compute $2x^2  +  \\$5  -  \\$3. Case 2$.\n", false],
+    ["13", "Price: $10（税込）. Alpha!Beta. I paid 5$.\n", true],
+  ])
+    await verifyDollarCase({ id, input, target: input, blocked });
+});
+
 test("literal ranges, diagnostic obligations and approved targets are frozen", () => {
   for (const [cases, expected] of [
     [

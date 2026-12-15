@@ -190,6 +190,9 @@ function isSymbol(t) {
     !equations.test(t.value)
   );
 }
+function variable(t) {
+  return isName(t) && /^\p{L}\p{M}*$/u.test(t.value);
+}
 function plainAtom(t) {
   return t && (t.kind === "group" ? t.valid : t.kind !== "mark" || isSymbol(t));
 }
@@ -257,6 +260,10 @@ function base(tokens, start) {
   const t = tokens.get(at);
   if (!plainAtom(t)) return;
   let end = t.next;
+  let powered = false,
+    coefficient = false,
+    postfixed = false,
+    explicit = t.mathematical || t.kind === "command";
   let formal =
     t.kind === "group" ||
     t.kind === "command" ||
@@ -266,7 +273,13 @@ function base(tokens, start) {
     tokens.get(start).value === "{";
   for (;;) {
     const decorated = decoratedEnd(tokens, end);
-    if (decorated.power) formal = true;
+    if (decorated.power) {
+      powered = true;
+      formal = true;
+      explicit = true;
+    }
+    if (decorated.end > end && post.has(tokens.get(decorated.end - 1).value))
+      postfixed = true;
     end = decorated.end;
     const v = tokens.get(end);
     if (!v) break;
@@ -275,16 +288,22 @@ function base(tokens, start) {
       (v.kind === "command" && !isEquation(v))
     ) {
       formal = true;
+      if (v.mathematical || v.kind === "command") explicit = true;
       end = v.next;
       continue;
     }
-    if (isName(v) && !v.space && isNumber(tokens.get(end - 1))) {
+    if (
+      isName(v) &&
+      !v.space &&
+      (isNumber(tokens.get(end - 1)) || tokens.get(end - 1).kind === "quantity")
+    ) {
+      coefficient = true;
       end = v.next;
       continue;
     }
     break;
   }
-  return { atom: at, end, formal };
+  return { atom: at, end, formal, explicit, powered, coefficient, postfixed };
 }
 
 const commandRelation =
@@ -379,7 +398,8 @@ function expression(tokens, start = 0, limit = tokens.length) {
   let last = start,
     relationSeen = false,
     equated = false;
-  let bar = false,
+  let algebraic = false,
+    bars = 0,
     firstOperator;
   if (tokens.get(start)?.value === "!" && start + 1 < limit) {
     formal = true;
@@ -387,7 +407,11 @@ function expression(tokens, start = 0, limit = tokens.length) {
   }
   while (at < limit) {
     const t = tokens.get(at);
-    if (start > 0 && !needed && [",", ";", ":"].includes(t.value)) {
+    if (
+      !needed &&
+      ((start > 0 && [",", ";", ":"].includes(t.value)) ||
+        ((formal || operators > 0) && [",", ";"].includes(t.value)))
+    ) {
       separators++;
       needed = true;
       at++;
@@ -405,7 +429,7 @@ function expression(tokens, start = 0, limit = tokens.length) {
       continue;
     }
     if (t.value === "|") {
-      const role = barRole(tokens, at);
+      const role = start === 0 && !bars ? barRole(tokens, at) : undefined;
       if (role?.kind === "column") break;
       if (role) {
         relationSeen = true;
@@ -415,16 +439,19 @@ function expression(tokens, start = 0, limit = tokens.length) {
         operators++;
         continue;
       }
-      if (bar) {
-        bar = false;
+      if (bars && !needed) {
+        bars--;
         at = decoratedEnd(tokens, at + 1).end;
-        last = at;
+        if (!bars) last = at;
         needed = false;
         continue;
       }
       if (needed || !t.space || !tokens.get(at + 1)?.space) {
-        infixBar = !needed;
-        bar = true;
+        // Consecutive opening bars can wrap a second norm. Only
+        // the outermost one can also be a binary separator.
+        if (!bars) infixBar = !needed;
+        bars++;
+        needed = true;
         at++;
         formal = true;
         continue;
@@ -441,9 +468,11 @@ function expression(tokens, start = 0, limit = tokens.length) {
         isName(tokens.get(at - 1)) &&
         isName(tokens.get(at + 1)) &&
         !tokens.get(at + 1).space;
-      if (!hyphenated) explicit = true;
-      firstOperator ??= t.value;
-      operators++;
+      if (!hyphenated) {
+        explicit = true;
+        firstOperator ??= t.value;
+        operators++;
+      }
       needed = true;
       at++;
       continue;
@@ -451,20 +480,26 @@ function expression(tokens, start = 0, limit = tokens.length) {
     const term = base(tokens, at);
     if (!term) break;
     if (!needed) implicit = true;
+    const atom = tokens.get(term.atom);
+    const factor = term.coefficient || isNumber(atom) || variable(atom);
+    const factorial =
+      term.postfixed &&
+      factor &&
+      ((operators > 0 && firstOperator !== "/") ||
+        (term.coefficient && isMark(tokens.get(term.end))));
     if (
-      operators > 0 &&
-      firstOperator !== "/" &&
-      post.has(tokens.get(term.end - 1).value) &&
-      isMark(tokens.get(term.end))
+      factorial ||
+      (term.coefficient && (term.powered || atom.kind === "quantity"))
     )
-      formal = true;
-    if (term.formal) formal = true;
-    if (t.mathematical || t.kind === "command" || isNumber(t)) explicit = true;
+      algebraic = true;
+    if (term.formal || algebraic) formal = true;
+    if (term.explicit || factorial) explicit = true;
     terms++;
     at = term.end;
-    if (!bar) last = at;
+    if (!bars) last = at;
     needed = false;
     if (
+      start === 0 &&
       tokens.get(at - 1).value === "!" &&
       isName(tokens.get(at)) &&
       tokens.get(at).space
@@ -475,19 +510,19 @@ function expression(tokens, start = 0, limit = tokens.length) {
         formal ||
         (operators > 0 &&
           firstOperator !== "/" &&
-          (isNumber(host) || host.value.length === 1));
+          (isNumber(host) || variable(host)));
       if (rhs && isNumber(tokens.get(rhs.atom)) && arithmetic) formal = true;
       else break;
     }
   }
-  if (bar && infixBar && !needed && at === limit) {
+  if (bars === 1 && infixBar && !needed && at === limit) {
     last = at;
-    bar = false;
+    bars = 0;
   }
   if (
     !terms ||
     needed ||
-    bar ||
+    bars ||
     (tokens.get(at)?.kind === "group" && !tokens.get(at).valid)
   )
     return { end: last, kind: "partial" };
@@ -506,6 +541,7 @@ function expression(tokens, start = 0, limit = tokens.length) {
     separators,
     explicit,
     equated,
+    algebraic,
     operators,
     firstOperator,
   };
@@ -549,7 +585,11 @@ function unitEnd(tokens, at) {
       if (t?.kind !== "group" || !t.valid) return;
       const exponent =
         power + 1 + Number(signs.has(tokens.get(power + 1)?.value));
-      if (!isNumber(tokens.get(exponent)) || exponent + 2 !== t.next) return;
+      if (!isNumber(tokens.get(exponent))) return;
+      const rational =
+        tokens.get(exponent + 1)?.value === "/" &&
+        isNumber(tokens.get(exponent + 2));
+      if (exponent + (rational ? 4 : 2) !== t.next) return;
     }
     end = t.next;
   }
@@ -613,7 +653,7 @@ function price(tokens) {
     }
     if (t.kind === "group") {
       if (
-        !t.space ||
+        (!t.space && !(t.value === "（" && at === end)) ||
         t.mathematical ||
         (charge && signs.has(tokens.get(at - 1)?.value))
       )
@@ -652,7 +692,10 @@ function price(tokens) {
     if (
       t.value === "%" ||
       t.value === "\\$" ||
-      (charge && t.kind === "quantity" && isName(tokens.get(at + 1)))
+      (charge &&
+        t.kind === "quantity" &&
+        tokens.get(at + 1)?.space &&
+        isName(tokens.get(at + 1)))
     )
       qualified = true;
     if (!(
@@ -703,6 +746,7 @@ function classify(tokens, math, money, opens) {
     const cue = tokens.get(signed + 1);
     const op = isName(cue) && !cue.space ? tokens.get(signed + 2) : cue;
     const looks =
+      (variable(cue) && (math.equated || math.explicit)) ||
       isMark(op) ||
       op?.kind === "group" ||
       op?.kind === "command" ||
@@ -710,7 +754,12 @@ function classify(tokens, math, money, opens) {
     if (!looks) return;
     if (opens && !rightEdge(tokens, math))
       return money.right ? undefined : "tentative";
-    if (math.kind === "relation" || math.equated) return "certain";
+    if (
+      math.kind === "relation" ||
+      math.equated ||
+      (math.algebraic && math.kind !== "partial")
+    )
+      return "certain";
     if (cue?.value === "|")
       return math.kind === "partial" ? "tentative" : "certain";
     if (
