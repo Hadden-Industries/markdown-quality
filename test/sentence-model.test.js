@@ -251,3 +251,55 @@ test("ordinary prices cannot claim the independent sentence between two amounts"
       }
   assert.equal(count, 276);
 });
+
+// Calculate the span from independent components. No expression parser
+// or formatting result participates in the expectation.
+test("independent price and equation clauses cannot borrow one another's delimiters", () => {
+  const sources = new Set();
+  for (const price of [
+    "Rate: $5/h.",
+    "Rate: $5/hour.",
+    "Price: $10 | Stock: 4 | → Buy now.",
+    "Tickets cost $10 \\+ tax.",
+    "It costs $10 (tax included).",
+    "Tickets cost $10 + tax.",
+  ]) {
+    for (const amount of ["Total: 5$", "Total:𝟝$", "I paid 5.50$"]) {
+      const prose = price + " Alpha!Beta. " + amount + ".\n";
+      assert.deepEqual([...inlineExpressions(prose)], [], prose);
+      assert.deepEqual(
+        auditSentenceLayout(prose, parse(prose)).map((d) => [d.rule, d.line]),
+        [["fused", 1]],
+        prose,
+      );
+      for (const prefix of ["Use ", "Calculate 2^", "Use f(", "Use x="])
+        for (const coefficient of ["2", "3.5"])
+          for (const pad of ["", "  "])
+            for (const operand of [
+              "(x  +  1)",
+              "(y^2  -  1)",
+              "((z  +  1) / 2)",
+            ])
+              for (const relation of ["=", "≤", "\\le"]) {
+                const head = price + " " + prefix;
+                const body =
+                  "$" +
+                  coefficient +
+                  pad +
+                  operand +
+                  " " +
+                  relation +
+                  "  4. Extra terms$";
+                const end = prefix.endsWith("(") ? "). " : ". ";
+                const input = head + body + end + amount + ".\n";
+                sources.add(input);
+                assert.deepEqual(
+                  [...inlineExpressions(input)].map((t) => [t.start, t.end]),
+                  [[head.length, head.length + body.length]],
+                  input,
+                );
+              }
+    }
+  }
+  assert.equal(sources.size, 2592);
+});

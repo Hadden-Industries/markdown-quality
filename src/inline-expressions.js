@@ -82,25 +82,80 @@ function afterPostfix(text, at) {
   return skip(text, read(/[!′']+/uy, text, skip(text, at)));
 }
 
-// A trailing amount needs an independent prose phrase. A bare final
-// number on the right of a relation is not evidence of currency.
-function laterPrice(body, start) {
-  const tail = /\s\p{Nd}+(?:[.,]\p{Nd}+)?$/u.exec(body);
-  if (!tail || tail.index <= start) return false;
-  const prefix = body.slice(start, tail.index).trimEnd();
-  return /[\p{L}\p{M}]$/u.test(prefix) && /[.!?]\s+\p{L}/u.test(prefix);
+// Read the first clause as a possible charge, independently of its
+// mathematical reading. Require a complete unit, field, note or charge.
+// A relation, power or operation inside a group does not fit this grammar.
+function chargeClause(text) {
+  const unit = read(word, text, 0);
+  let at = skip(text, unit);
+  if (text[at] === "|") {
+    const field = /^\|\s*[\p{L}\p{M}][\p{L}\p{M}\p{N} _-]*[:：]/u.exec(
+      text.slice(at),
+    );
+    return Boolean(field && !definition(text, at + field[0].length));
+  }
+  if (text[at] === "/") {
+    const start = skip(text, at + 1);
+    const end = read(word, text, start);
+    if (end === start) return false;
+    at = skip(text, end);
+  }
+  if (at === text.length) return true;
+  if (text[at] === "(")
+    return /^\([\p{L}\p{M}\p{N}%.,\s]+\)$/u.test(text.slice(at));
+  if (text[at] === "!") at = skip(text, at + 1);
+  if (!/^[+−-]$/u.test(text[at] ?? "")) return false;
+  const charge = skip(text, at + 1);
+  return /^(?:\\?\$)?[\p{L}\p{N}\p{M}%.,\s]+$/u.test(text.slice(charge));
 }
 
-function texCommand(body, start) {
-  return read(command, body, start) > start && !/[|$]/u.test(body[start + 1]);
+// A trailing amount needs its own introducer. A bare final digit or
+// the last letters of a TeX command cannot establish a second price.
+function endsInAmount(text) {
+  const amount = /[\s:：]\p{Nd}+(?:[.,]\p{Nd}+)?$/u.exec(text);
+  if (!amount) return false;
+  const label = text.slice(0, amount.index).trimEnd();
+  return /(?:^|[^\p{L}\p{M}\\])[\p{L}\p{M}]+[:：]?$/u.test(label);
+}
+
+function monetaryReading(body, first) {
+  if (first.start) return;
+  const stop = /[.!?]\s+(?=\S)/u.exec(body);
+  if (!stop) return;
+  const clause = body
+    .slice(first.end, stop.index)
+    .replace(/\\([+\-*/|])/gu, "$1")
+    .trim();
+  if (first.role === "word") {
+    // A unit attached to a preceding expression can itself look like
+    // division. Look only through the unit, before surrounding prose.
+    if (
+      !/^\/[\p{L}\p{M}][\p{L}\p{M}\p{N}^]*(?=$|[\s\p{Pe}\p{Pf}\p{Pd}|,])/u.test(
+        clause,
+      )
+    )
+      return;
+  } else if (!chargeClause(clause)) return;
+  const rest = body.slice(stop.index + stop[0].length);
+  // A factorial followed by a single lowercase infix operation
+  // has no independent prose clause identifying the final amount.
+  if (
+    body[stop.index] === "!" &&
+    /^[\p{Ll}\p{Lo}][\p{L}\p{M}]*\s+\p{Nd}+(?:[.,]\p{Nd}+)?$/u.test(rest)
+  )
+    return;
+  return endsInAmount(rest) ? "pair" : "possible";
 }
 
 function numericRole(body, first) {
   const end = read(word, body, first.end);
   const next = skip(body, end);
   const factor = operand(body, next);
-  if (texCommand(body, next)) return "formula";
-  if (factor?.role === "group" && next === end) return "formula";
+  if (
+    factor?.role === "group" ||
+    (factor?.role === "command" && body[next + 1] !== "|")
+  )
+    return "formula";
   const step = continuation(body, afterPostfix(body, end));
   if (!step) return;
   if (
@@ -109,47 +164,25 @@ function numericRole(body, first) {
     !definition(body, step.right.end)
   )
     return;
-  if (step.sign === "|") {
-    // A paired norm followed by an equation is not a column label.
-    const bar = body.indexOf("|", step.right.end);
-    if (bar >= 0 && definition(body, bar + 1)) return "formula";
-    const field = /^\p{L}[\p{L}\p{M}\p{N} \t_-]*[:：]/u.exec(
-      body.slice(step.right.start),
-    );
-    if (field && !definition(body, step.right.start + field[0].length)) return;
-  }
-  return operandRole(body, step, true, first.start > 0);
+  return operandRole(body, step);
 }
 
-// Decide from the actual operand end. A power, relation or other
-// mathematical continuation completes the expression before any
-// subsequent prose can influence this local decision.
-function operandRole(body, step, amount, signed = false) {
+function operandRole(body, step) {
   const right = step.right;
   if (right.role === "symbol" && right.end === body.length)
     return body.endsWith("|") ? "plain" : "terminal";
-  if (!["/", "+", "-", "−"].includes(step.sign)) return "formula";
-  if (laterPrice(body, right.end)) return amount ? undefined : "plain";
-  const next = afterPostfix(body, right.end);
-  if (texCommand(body, next) || continuation(body, next)) return "formula";
-  if (
-    amount &&
-    !signed &&
-    step.sign === "/" &&
-    right.role === "word" &&
-    right.end - right.start > 1 &&
-    /^[.!?]\s/u.test(body.slice(right.end))
-  )
-    return "plain";
   return "formula";
 }
 
 function symbolRole(body, first) {
   if (first.role !== "word") return "formula";
+  // An apparent unit can compete with a preceding expression, but
+  // a symbolic numerator alone cannot establish a monetary opening.
+  if (monetaryReading(body, first) === "pair") return "plain";
   const end = afterPostfix(body, first.end);
   if (end === body.length || /^[\\([{]/u.test(body[end])) return "formula";
   const step = continuation(body, end);
-  return step ? operandRole(body, step, false) : "plain";
+  return step ? operandRole(body, step) : "plain";
 }
 
 // Reversed brackets are interval notation only with two mathematical
@@ -207,7 +240,13 @@ function expressionRole(body, interval) {
   if (interval) return "formula";
   const first = operand(body, 0);
   if (!first) return body[0] === "!" && operand(body, 1) ? "formula" : "plain";
-  if (first.role === "number") return numericRole(body, first);
+  if (first.role === "number") {
+    const role = numericRole(body, first);
+    if (!role) return;
+    const monetary = monetaryReading(body, first);
+    if (monetary === "pair") return;
+    return monetary === "possible" ? "plain" : role;
+  }
   if (/^[\p{Sm}%]*[.!?,;:]\s/u.test(body)) return "plain";
   return symbolRole(body, first);
 }
