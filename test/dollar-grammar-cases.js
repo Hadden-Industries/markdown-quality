@@ -135,35 +135,48 @@ export function* monetaryCases() {
 // when changing the generated cross-product.
 export const mixedCases = [
   formula(
-    "compound",
+    "dollar-mixed/compound",
     "Pay $10/day. Alpha!Beta. Use (",
     "$g(2x)^3  →  ∞$",
     ").",
     true,
   ),
   formula(
-    "group",
+    "dollar-mixed/group",
     "Define ",
     "$2|x:(t+1)!|  =  4. Case 2$",
     "m/s^3. Alpha!Beta. I paid 5$.",
     true,
   ),
   formula(
-    "application",
+    "dollar-mixed/application",
     "Rate $5/h. Alpha!Beta. Use ",
     "$a/f(2x)  ≡  c mod 5$",
     ".",
     true,
   ),
   formula(
-    "coefficient",
+    "dollar-mixed/coefficient",
     "Use ",
     "$sin  3y  =  0$",
     "m/s². Alpha!Beta. Total: 3$.",
     true,
   ),
-  formula("postfix", "Compute ", "$4 + n!  +  z^3. Case 4$", ".", false),
-  price("column", "Price: $5 | Stock: >=10. Alpha!Beta. Total: 3$."),
-  price("discount", "Price: $15 | Note: Alpha!Beta | Rebate -2$."),
-  price("imperative", "Only $5/day! Save 2$.", "Only $5/day!\nSave 2$."),
+  formula(
+    "dollar-mixed/postfix",
+    "Compute ",
+    "$4 + n!  +  z^3. Case 4$",
+    ".",
+    false,
+  ),
+  price(
+    "dollar-mixed/column",
+    "Price: $5 | Stock: >=10. Alpha!Beta. Total: 3$.",
+  ),
+  price("dollar-mixed/discount", "Price: $15 | Note: Alpha!Beta | Rebate -2$."),
+  price(
+    "dollar-mixed/imperative",
+    "Only $5/day! Save 2$.",
+    "Only $5/day!\nSave 2$.",
+  ),
 ];
