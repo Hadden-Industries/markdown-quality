@@ -6,6 +6,7 @@ import { fromMarkdown } from "mdast-util-from-markdown";
 import { sentenceExamples } from "../scripts/formatter-oracle-sentences.mjs";
 import { parse } from "../src/analysis.js";
 import {
+  disjointExpressions,
   inlineExpressions,
   protectOpaqueLiterals,
 } from "../src/literal-protection.js";
@@ -1539,6 +1540,115 @@ test("competing expression candidates never share a dollar or rescan an earlier 
       end = r.end;
     }
   }
+});
+
+test("disjoint formula selection equals exhaustive matching on short paths", () => {
+  // Independent enumeration is deliberately limited to tiny paths.
+  for (let n = 1; n <= 8; n++) {
+    for (let kinds = 0; kinds < 2 ** n; kinds++) {
+      const chain = Array.from({ length: n }, (_, i) => ({
+        start: 2 * i,
+        end: 2 * i + 3,
+        strong: Boolean(kinds & (1 << i)),
+      }));
+      let best = [],
+        strong = -1;
+      for (let mask = 0; mask < 2 ** n; mask++) {
+        if (mask & (mask << 1)) continue;
+        const selected = chain.filter((_, i) => mask & (1 << i));
+        const weight = selected.filter((p) => p.strong).length;
+        if (
+          weight > strong ||
+          (weight === strong && selected.length > best.length)
+        ) {
+          best = selected;
+          strong = weight;
+        }
+      }
+      assert.deepEqual([...disjointExpressions(chain)], best);
+    }
+  }
+  for (const count of [64, 512, 4096]) {
+    let reads = 0;
+    const chain = Array.from({ length: count }, (_, i) => ({
+      get start() {
+        reads++;
+        return 2 * i;
+      },
+      get end() {
+        reads++;
+        return 2 * i + 3;
+      },
+      get strong() {
+        reads++;
+        return i % 2 === 0;
+      },
+    }));
+    const chosen = [...disjointExpressions(chain)];
+    assert.equal(chosen.length, count / 2);
+    assert.ok(reads <= 4 * count);
+    assert.ok(chosen.every((p, i) => p === chain[2 * i]));
+  }
+});
+
+test("a displaced dollar interval cannot remove either neighboring formula", async () => {
+  const atoms = [
+    "$2  +  f(x)$cm",
+    "$a  +  b$",
+    "$2  +  ( x + y ). More$",
+    "$.5  <  x  <  1$",
+    "$2x^2  +  y$",
+    "$2  +  |x|$",
+  ];
+  for (const x of atoms) await verify("Use " + x + ".\n", "Use " + x + ".\n");
+  const input = "Use " + atoms[0] + " and (" + atoms[1] + ")kg.\n";
+  await verify(input, input);
+  const run = Array.from(
+    { length: 8 },
+    (_, i) => "(" + atoms[i % atoms.length] + ")kg",
+  ).join(" and ");
+  const source = "Use " + run + ". Next.\n";
+  const target = "Use " + run + ".\nNext.\n";
+  checkLayout(source, target);
+  checkLayout(target, target);
+  for (const text of [source, target])
+    assert.deepEqual(await observe(text, "format"), {
+      exit: 0,
+      output: target,
+      rules: ["quality/long-prose-line"],
+    });
+});
+
+test("later prices cannot absorb an earlier mandatory diagnostic", async () => {
+  for (const text of [
+    "Use $x + |y|$. Alpha!Beta. I paid 5$.\n",
+    "Use $2 + f(x)$. Alpha!Beta. I paid 5$.\n",
+    "Prices: $10/month. Alpha!Beta. Tax ($.99) extra.\n",
+  ]) {
+    assert.deepEqual(
+      auditSentenceLayout(text, parse(text)).map((t) => [t.rule, t.line]),
+      [["fused", 1]],
+      text,
+    );
+    for (const mode of ["check", "format"])
+      assert.deepEqual(
+        await observe(text, mode),
+        { exit: 1, output: text, rules: ["fused"] },
+        text,
+      );
+  }
+});
+
+test("an initial, clause and numeric range retain their roles across emphasis", async () => {
+  for (const text of [
+    "Set x='ok'[docs](./) and ask *J.* Smith to set y='no'.\n",
+    "She said ‘*Yes, I*’[m ready](./). Call us’ and left.\n",
+    "She said ‘The total is...1’[234.50 CHF](./). Pay today.’\n",
+    "She said ‘Yes, I’[m ready](./). Call us’ and left.\n",
+    "She said ‘Yes, *I*’[m ready](./). Call us’ and left.\n",
+    "She said ‘The total *is*...1’[234.50 CHF](./). Pay today.’\n",
+  ])
+    await verify(text, text);
 });
 
 // The two ambiguous cases are outside this repair. Permit an unchanged
