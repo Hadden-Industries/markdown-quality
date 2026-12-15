@@ -1276,6 +1276,89 @@ test("a one-letter title and a linked initial cannot capture a padded operand", 
     }
 });
 
+test("paired math, linked annotations and styled stops use the same gap boundaries", async () => {
+  for (const { id, input, expected } of sentenceExamples.filter((x) =>
+    x.id.startsWith("scope/"),
+  )) {
+    const target = expected.output;
+    const diagnostics = {
+      "scope/04": [["wrap", 2]],
+      "scope/06": [["fused", 2]],
+      "scope/07": [["fused", 1]],
+    };
+    assert.deepEqual(
+      auditSentenceLayout(input, parse(input)).map((t) => [t.rule, t.line]),
+      diagnostics[id] ?? [],
+      id,
+    );
+    assert.equal(formatSentences(input, parse(input)), target, id);
+    assert.deepEqual(meaning(input), meaning(target), id);
+    const check = await observe(input, "check");
+    assert.equal(check.exit, input === target ? 0 : 1, id);
+    assert.deepEqual(
+      await observe(input, "format"),
+      { exit: 0, output: target, rules: [] },
+      id,
+    );
+  }
+});
+
+test("indentation after a hard break cannot create headings inside ordinary inline markup", async () => {
+  for (const [left, right] of [
+    ["*", "*"],
+    ["**", "**"],
+    ["[", "](./)"],
+    ["[*", "*](./)"],
+  ]) {
+    const input = left + "First  \n    # tag" + right + ".\n";
+    const expected = left + "First\\\n\\# tag" + right + ".\n";
+    assert.deepEqual(meaning(input), meaning(expected));
+    assert.deepEqual(await observe(input, "format"), {
+      exit: 0,
+      output: expected,
+      rules: [],
+    });
+    await verify(expected, expected);
+  }
+  for (const suffix of ["", "[]", "[step 2.]"]) {
+    const source = "Read [step\n2.]" + suffix + " now.\n\n[step 2.]: ./\n";
+    await verify(source, source);
+  }
+});
+
+test("a dotted identifier cannot hide a separate uneditable stop", async () => {
+  for (const identifier of ["v1.2", "v1.*2*", "r5", "2025"]) {
+    const input =
+      "Download ‘Release " +
+      identifier +
+      "’[123.45 KB](./).\nAlpha!Beta.\nSee “Users’ Guide”.\n";
+    assert.deepEqual(
+      auditSentenceLayout(input, parse(input)).map((t) => [t.rule, t.line]),
+      [["fused", 2]],
+      input,
+    );
+    for (const mode of ["check", "format"]) {
+      const r = await processLogicalDocument({
+        root,
+        path: "docs/identifier.md",
+        mode,
+        content: Buffer.from(input),
+      });
+      assert.equal(r.exitCode, 1, input);
+      assert.deepEqual(r.errors, []);
+      assert.deepEqual(r.writtenPaths, []);
+      assert.deepEqual(
+        r.diagnostics.map((t) => [t.rule, t.line]),
+        [["fused", 2]],
+      );
+      assert.equal(
+        Buffer.from(r.document.contentBase64, "base64").toString(),
+        input,
+      );
+    }
+  }
+});
+
 // The two ambiguous cases are outside this repair. Permit an unchanged
 // preview or a break after the complete utterance, never within it.
 test("deferred labels do not gain edits inside quoted text", async () => {
