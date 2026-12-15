@@ -222,7 +222,7 @@ function inlinePadding(raw, index) {
 
 /** Recognize the raw resource destination the rule compares with identifiers.
  * The AST's decoded URL would change the handling of entities and angle brackets. */
-function mediaDestination(raw, start) {
+function mediaDestination(raw, start, stopAtLineEnd) {
   const begin = inlinePadding(raw, start);
   const close = raw.length - 1;
   let end = begin;
@@ -235,6 +235,7 @@ function mediaDestination(raw, start) {
       end < close &&
       raw[end] !== "(" &&
       raw[end] !== ")" &&
+      !(stopAtLineEnd && (raw[end] === "\n" || raw[end] === "\r")) &&
       !isHorizontalSpace(raw[end])
     )
       end++;
@@ -266,7 +267,12 @@ function referenceDestination(raw) {
     } else if (character === ")") {
       if (--depth < 0) return undefined;
     } else if (!depth && character === rightBracket && raw[index + 1] === "(") {
-      const destination = mediaDestination(raw, index + 2);
+      // Keep the original raw spelling when it is already a complete
+      // destination. A multiword title on the next line may require
+      // the line ending itself to delimit the destination.
+      const destination =
+        mediaDestination(raw, index + 2, false) ??
+        mediaDestination(raw, index + 2, true);
       if (destination !== undefined) return destination;
     }
   }

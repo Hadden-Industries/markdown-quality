@@ -7,6 +7,24 @@ import { parseHtmlFragment } from "../src/html-fragment.js";
 
 const cases = [
   [
+    "overlapping script escape end 1",
+    "<script><!--><script></script><img id=seen>",
+    {
+      ids: ["seen"],
+      disallowed: [{ line: 1, column: 1, construct: "<script>" }],
+      missingAlt: [{ line: 1, column: 31 }],
+    },
+  ],
+  [
+    "overlapping script escape end 2",
+    "<script><!---><script></script><img id=seen>",
+    {
+      ids: ["seen"],
+      disallowed: [{ line: 1, column: 1, construct: "<script>" }],
+      missingAlt: [{ line: 1, column: 32 }],
+    },
+  ],
+  [
     "nested and mismatched headings",
     "<h1 id=a>One<h2 id=b>Two</h2></h1><h3>Three</h4>",
     { ids: ["a", "b"], headingTexts: ["Two"] },

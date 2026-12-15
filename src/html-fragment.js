@@ -190,6 +190,9 @@ function rawEnd(text, start, name) {
     const word = lower(match[0]);
     if (word === "<!--") {
       if (layer === 0) layer = 1;
+      // The final dashes of the opener can also begin the escape end.
+      // Resume at the first dash, still strictly after the opening '<'.
+      markers.lastIndex -= 2;
     } else if (word === "-->") layer = 0;
     else if (word === "<script") {
       if (layer === 1) layer = 2;

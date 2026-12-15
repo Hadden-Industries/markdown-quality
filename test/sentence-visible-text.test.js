@@ -1032,6 +1032,24 @@ test("visible word and amount evidence can span markup within a link", async () 
   }
 });
 
+test("compact values and nested voices retain their own terminal gaps", async () => {
+  for (const opener of ["She said '", "Set prompt='"]) {
+    for (const value of ["'5'", "'auto'", "' ms'"]) {
+      await beforeNext(
+        opener +
+          "Set retries=" +
+          value +
+          " now. Press 'OK'[docs](./). Then go.'",
+      );
+    }
+  }
+  for (const subject of ["Y'all", "Y'[all](./)"]) {
+    await beforeNext(
+      "She said 'He yelled '" + subject + ", come here!' Then I left.'",
+    );
+  }
+});
+
 // The two ambiguous cases are outside this repair. Permit an unchanged
 // preview or a break after the complete utterance, never within it.
 test("deferred labels do not gain edits inside quoted text", async () => {

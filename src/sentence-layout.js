@@ -527,7 +527,15 @@ function* tokens(
         const host = wordBefore(text, part, left);
         const next = adjacentWord(text, part).tail;
         const link = adjacentLink(part);
-        if (!host && /^\p{Nd}/u.test(next)) continue;
+        // A leading elision has no left-hand host and cannot confirm any
+        // earlier quotation. A stop before an annotation still closes it.
+        if (
+          !host &&
+          !link &&
+          (left?.kind === "gap" || left?.kind === "hardBreak" || !left) &&
+          letterOrDigit.test(next)
+        )
+          continue;
         if (
           host &&
           !citationStartsAt(part) &&
@@ -537,6 +545,7 @@ function* tokens(
           if (
             (/^\p{Nd}/u.test(host) &&
               /^\p{Nd}{3}(?!\p{Nd})/u.test(next) &&
+              hostKind(text, part, left) === "number" &&
               (!link || /^\p{Nd}{3}[.,]\p{Nd}/u.test(next))) ||
             word === "name"
           )
@@ -1504,21 +1513,21 @@ function internalCurlyMark(text, token, previous) {
   );
 }
 
-// Determine whether the text node right after an attached link starts
-// an actual sentence or clause boundary rather than continuing value text.
+// A clause boundary can end an annotation without proving the end
+// of the enclosing sentence. Keep that distinction through layout.
 function labelBoundary(text, following, diagnostic) {
   if (following?.type !== "text") return false;
   const span = diagnostic ? diagnosticPosition(following) : following.position;
   if (!span) return false;
   const first = visibleUnit(text, span.start.offset, span.end.offset);
   if (!first) return false;
-  if (wrapEndings.test(first.value)) return true;
+  if (wrapEndings.test(first.value)) return "clause";
   if (!terminalMarks.test(first.value)) return false;
-  if (!periods.has(first.value)) return true;
+  if (!periods.has(first.value)) return "stop";
   if (directoryEnd(text, first.end, span.end.offset, true) !== undefined)
     return false;
   const second = visibleUnit(text, first.end, span.end.offset);
-  return !second || !letterOrDigit.test(second.value);
+  return !second || !letterOrDigit.test(second.value) ? "stop" : false;
 }
 
 // Share the leading-dot decision between operand and stop detection.
@@ -1561,9 +1570,8 @@ function quoteEvent(
   const left = gap ? false : wordBefore(text, token, previous);
   const following = token.adjacent.nodes[token.adjacent.index + 1];
   const citation = citationStartsAt(token);
-  const terminalLabel = Boolean(
-    link && labelBoundary(text, following, diagnostic),
-  );
+  const boundary = link && labelBoundary(text, following, diagnostic);
+  const terminalLabel = Boolean(boundary);
   const inlineContent = !next && Boolean(token.nextInline) && !citation;
   const opener =
     gap &&
@@ -1581,6 +1589,8 @@ function quoteEvent(
     run,
     inlineContent,
     terminalLabel,
+    sentenceLabel: boundary === "stop",
+    joinedRight: letterOrDigit.test(next ?? ""),
     afterStop: stopBeforeQuote(previous, gap),
     previousStop: track.cut,
     linkedWord:
@@ -1783,7 +1793,9 @@ function siblingInterval(start) {
       extendsAttachment(end, later) &&
       (!later.afterStop || end.role === "linked") &&
       independentEnd(parent) &&
-      !parent.numeric
+      // Past a sentence stop a measurement or possessive cannot prove
+      // a parent end. Within the prompt a final number is ordinary data.
+      !(later.afterStop && (parent.numeric || parent.weakEnd))
     )
       end = later;
     else if (end.pronoun) return;
@@ -1875,15 +1887,21 @@ function bindValues(text, ordered, tracks) {
       pairedLiteral(closer)
     )
       continue;
-    // A compact or padded value has a local end. A possible possessive
-    // further away still needs direct evidence before a new sibling.
     const candidate = nextUnclaimed(closer.next);
-    // Evidence reached by crossing an independent stop belongs to
-    // the following component, not to the earlier weak end.
+    // Evidence past an independent stop belongs to the new component.
     const crossesStop = candidate?.previousStop > closer.token.start;
+    // A compact child keeps its own paired end across a later command.
+    // One run of leading padding can precede its content.
+    const compact =
+      event.run === closer.run ||
+      padded ||
+      (event.operator === "=" &&
+        closer.run === event.run + 1 &&
+        event.token.end < event.token.textEnd &&
+        whitespace.test(text[event.token.end]));
     const sibling =
-      (!closer.trailing || event.run === closer.run || padded) &&
-      !(crossesStop && (closer.weakEnd || closer.numeric)) &&
+      (!closer.trailing || compact) &&
+      !(crossesStop && !compact && (closer.weakEnd || closer.numeric)) &&
       siblingInterval(candidate);
     const remaining = sibling ? sibling.outer : candidate;
     // A possible possessive is weak evidence. Accept a nested value
@@ -2042,10 +2060,12 @@ function localIntervals(text, paragraph, quotes, diagnostic, hints) {
 function endsExpression(text, token) {
   const link = adjacentLink(token);
   if (link)
-    return labelBoundary(
-      text,
-      token.adjacent.nodes[token.adjacent.index + 1],
-      token.adjacent.diagnostic,
+    return Boolean(
+      labelBoundary(
+        text,
+        token.adjacent.nodes[token.adjacent.index + 1],
+        token.adjacent.diagnostic,
+      ),
     );
   const first = visibleUnit(text, token.end, token.textEnd);
   if (!first) return false;
@@ -2455,7 +2475,11 @@ function opensOperand(text, token, event, speech) {
   )
     return false;
   if (!event.close) return false;
-  if (speech.value && event.outer && event.paddedEnd === event.close)
+  if (
+    event.outer &&
+    ((speech.value && event.paddedEnd === event.close) ||
+      (event.enclosing && event.sibling))
+  )
     return true;
   if (
     event.operator !== "=" &&
@@ -2515,12 +2539,28 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
         mark = mark.close;
         continue;
       }
+      // A word-internal mark cannot end the inner speech. Only reserve
+      // the longer interpretation if there are two distinct terminal ends.
+      if (hasParent && mark.prefix) {
+        const first = nextUnclaimed(mark.next);
+        const child = first?.linkedWord ? nextUnclaimed(first.next) : first;
+        const parent = nextUnclaimed(child?.next);
+        if (
+          child?.afterStop &&
+          parent?.afterStop &&
+          independentEnd(child) &&
+          independentEnd(parent)
+        ) {
+          pending.push({ start: mark, end: child });
+          mark = child;
+          continue;
+        }
+      }
       if (hasParent && pairedLiteral(mark)) {
         const end = nextUnclaimed(mark.next);
         if (
           end?.canClose &&
-          (!end.linkedWord ||
-            (end.linkedWord === "word" && end.terminalLabel)) &&
+          (!end.linkedWord || end.sentenceLabel) &&
           end.role !== "linked"
         ) {
           pending.push({ start: mark, end });
@@ -2564,7 +2604,7 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
       // An independent later value cannot lend us its own parent end.
       const next = events.get(token.start).before.next;
       const after = terminalMarks.test(text[token.end] ?? "")
-        ? next?.afterStop
+        ? next?.afterStop && !next.joinedRight
           ? next
           : undefined
         : endAfterSiblings(next);
@@ -2610,10 +2650,9 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
         evidence.standaloneLabel &&
         !speech.value &&
         evidence.role === "internal" &&
+        (!priorLabel?.pronoun &&
         (evidence.linkedWord === "name" ||
-        (evidence.linkedWord === "word" &&
-          successor?.afterStop &&
-          !priorLabel?.pronoun)
+          (evidence.linkedWord === "word" && successor?.afterStop))
           ? !successor?.canClose
           : evidence.terminalLabel ||
             !independentEnd(successor) ||
@@ -2726,7 +2765,9 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
             reserved:
               localStart ||
               (evidence.close?.attached &&
-                evidence.close.terminalLabel &&
+                (evidence.close.sentenceLabel ||
+                  (evidence.close.terminalLabel &&
+                    evidence.close.role !== "linked")) &&
                 evidence.close.run === evidence.run) ||
               (nestedValue && evidence.outer)
                 ? evidence.close?.token.start

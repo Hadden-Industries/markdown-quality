@@ -31,6 +31,16 @@ function reference(text, syntax = { frontmatter: "yaml" }) {
 // spread and task padding. Keep the executable reference in development only.
 const examples = [
   [
+    "ASCII HTML block delimiters and link labels",
+    [
+      "<ſcript>\n\n[x](missing.md)\n",
+      "<SCRIPT>\n</ſcript>\n\n[hidden](missing.md)\n</ScRiPt>\n\n[x](missing.md)\n",
+      "<ſection>\n[visible](missing.md)\n",
+      "> - ~~~\n>   example\n  [outside](missing.md)\n",
+      "[^n ](missing.md)\n\n[^n]: A note.\n",
+    ],
+  ],
+  [
     "a table header takes precedence over a definition-like row",
     [
       "note\n[r]: missing.md\n|---|\n\n[r]\n",
