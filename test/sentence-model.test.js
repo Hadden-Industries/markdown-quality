@@ -36,6 +36,13 @@ const expressions = [
   "$a  +  b$",
   "$2 | n  :\\iff  n \\bmod 2 = 0$",
   "$2 | n  :⇔  ∃k ∈ ℤ, n = 2k$",
+  "$x  =  -1$",
+  "$x  =  -.25$",
+  "$2x  +  yz. See f(x)$m/s",
+  "$2 | n  :⇔  0 = n \\bmod 2$",
+  "$E(X|Y)  +  |b|$m/s",
+  "$]0,  1]$",
+  "$]0,5;  1,5[$",
 ];
 const prices = [
   "It costs $10/month.",
@@ -48,6 +55,9 @@ const prices = [
   "It costs $5.50/month.",
   "It costs $10/month! + tax.",
   "Price \\($): 10.",
+  "Price ($)10.",
+  "It costs $10/month! + sales tax.",
+  "Price: $10 | Change: +USD 5.",
   "Price ($)10.",
 ];
 const contexts = [
@@ -117,5 +127,5 @@ test("generated prices, expressions and neighboring stops retain their independe
     }
     assert.fail("case " + count + ", " + failure.error + "\n" + failure.input);
   }
-  assert.equal(count, 17424);
+  assert.equal(count, 28644);
 });

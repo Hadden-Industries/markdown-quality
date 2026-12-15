@@ -33,8 +33,11 @@ function expressionKind(body) {
   // A factorial followed by a mathematical continuation belongs to
   // its operand. A rate followed by prose has no such confirmation.
   let tail = rest;
-  for (;;) {
-    const rate = /^[+−/-]\s*\p{L}{2,}([.!?])\s+/u.exec(tail);
+  // Coefficients in a sum are mathematical. A slash can also
+  // introduce a unit after a suffixed price.
+  const coefficient = /\p{L}/u.test(number[0]);
+  while (!coefficient || tail.startsWith("/")) {
+    const rate = /^[+−/-]\s*\p{L}{2,}(?:[ \t]+\p{L}+)*([.!?])\s+/u.exec(tail);
     if (!rate) break;
     tail = tail.slice(rate[0].length);
     if (rate[1] !== "!" || !mathContinuation(tail)) return "rate";
@@ -55,33 +58,32 @@ function expressionKind(body) {
     const field = /^\p{L}[\p{L}\p{M}\p{N} \t_-]*[:：]/u.exec(right);
     if (field && !definitionValue(right.slice(field[0].length))) return;
   }
-  if (
-    /^(?:[\p{L}\p{N}\p{Sm}]|\p{Ps}[ \t\r\n]*(?!\p{Pe})\S|\\[a-zA-Z]|[.,]\p{Nd})/u.test(
-      right,
-    )
-  )
-    return "numeric";
+  if (operandStart(right)) return "numeric";
 }
 
 // Check the local operands of a continuation. A prose fragment
 // separated by a sentence stop cannot establish the next operand.
 function mathContinuation(right) {
-  return /^(?:\\[a-zA-Z]|\p{Ps}|[\p{Sm}^_*/-]\s*(?:[\p{L}\p{N}\p{Ps}\p{Sm}]|\\\S))/u.test(
+  if (/^(?:\\[a-zA-Z]|\p{Ps})/u.test(right)) return true;
+  const op = /^[\p{Sm}^_*/-]\s*(?:[+−-]\s*)?/u.exec(right);
+  return Boolean(op && operandStart(right.slice(op[0].length)));
+}
+
+function operandStart(right) {
+  return /^(?:[\p{L}\p{N}\p{Sm}]|\p{Ps}\s*(?!\p{Pe})\S|\\\S|[.,]\p{Nd})/u.test(
     right,
   );
 }
 
-// A named field can introduce a signed or comparison-valued number.
-// A relation and a symbolic right hand side establish a definition.
+// A sign on a price is not a defining relation. Once established,
+// a relation may have a number, variable or symbol on the right.
 function definitionValue(value) {
   const right = value.trimStart();
   if (/^\\[a-zA-Z]/u.test(right)) return true;
+  if (/^[+−±<>-]/u.test(right)) return false;
   const relation = /^\p{Sm}+/u.exec(right);
-  if (!relation) return false;
-  const operand = right.slice(relation[0].length).trimStart();
-  return (
-    /^(?:[\p{L}\p{Ps}]|\\[a-zA-Z])/u.test(operand) ||
-    (/^\p{Sm}/u.test(operand) && /(?:=|\\[a-zA-Z])/u.test(operand))
+  return Boolean(
+    relation && operandStart(right.slice(relation[0].length).trimStart()),
   );
 }
 
@@ -99,28 +101,48 @@ function operandEvidence(body, kind) {
     return true;
   }
   const next = body.slice(word[0].length).trimStart();
+  // A unit ratio before a sentence stop can begin on the closing
+  // sign of the preceding literal. It supplies no independent evidence
+  // when the candidate ends with a separate currency amount.
+  if (
+    /^\/[\p{L}\p{M}]+[\p{Pe}|]*[.!?]\s/u.test(next) &&
+    /\s\p{Nd}+(?:[.,]\p{Nd}+)?$/u.test(body)
+  )
+    return false;
   return !next || mathContinuation(next.replace(/^[!′']+\s*/u, ""));
 }
 
 // Recognize the complete leading and trailing brackets and two
 // endpoints before overriding a bracketed currency sign.
 function intervalBody(body) {
+  if (!body.startsWith("]") || !["[", "]"].includes(body.at(-1))) return false;
+  const contents = body.slice(1, -1);
+  const separator = contents.includes(";") ? ";" : ",";
+  const endpoints = contents.split(separator);
   return (
-    body.startsWith("]") &&
-    body.endsWith("[") &&
-    /^[^,;]+[,;][^,;]+$/u.test(body.slice(1, -1))
+    endpoints.length === 2 &&
+    endpoints.every((endpoint) => {
+      const term = endpoint.trim();
+      return /^(?:[+−-]?\s*(?:\p{Nd}+(?:[.,]\p{Nd}+)?|[.,]\p{Nd}+|∞|\p{L}[\p{L}\p{M}\p{Nd}]*|\\[a-zA-Z]+))$/u.test(
+        term,
+      );
+    })
   );
 }
 
 // Consume each unescaped bar once, never reusing a complete pair.
 function terminalBarCloses(body) {
-  let open = false;
+  let open = false,
+    depth = 0;
   for (let i = 0; i < body.length; i++) {
     if (body[i] === "\\") {
       i++;
       continue;
     }
-    if (body[i] !== "|") continue;
+    // A group-local infix bar cannot participate in a later top-level pair.
+    if (/\p{Ps}/u.test(body[i])) depth++;
+    if (/\p{Pe}/u.test(body[i]) && depth) depth--;
+    if (depth || body[i] !== "|") continue;
     if (i === body.length - 1) return open;
     if (open) {
       open = false;

@@ -1672,6 +1672,35 @@ test("adding a price cannot change the approved contents of an independent expre
   );
 });
 
+test("signed operands, grouped separators and interval endpoints remain literal", async () => {
+  await verify(
+    "It costs $10/month. Use ($x  =  -1$).\n",
+    "It costs $10/month.\nUse ($x  =  -1$).\n",
+  );
+  await verify(
+    "It costs $10/month! + sales tax. Use y=-$E = mc^2. Extra terms$.\n",
+    "It costs $10/month! + sales tax.\nUse y=-$E = mc^2. Extra terms$.\n",
+  );
+  await verify(
+    "Use $2x  +  yz. See f(x)$m/s. I paid 5$.\n",
+    "Use $2x  +  yz. See f(x)$m/s.\nI paid 5$.\n",
+  );
+  await verify(
+    "Define $2 | n  :⇔  0 = n \\bmod 2$.\n",
+    "Define $2 | n  :⇔  0 = n \\bmod 2$.\n",
+  );
+  await verify(
+    "Use $E(X|Y)  +  |b|$m/s. I paid 5$.\n",
+    "Use $E(X|Y)  +  |b|$m/s.\nI paid 5$.\n",
+  );
+  await verify("Use \\[$]0,  1]$\\].\n", "Use \\[$]0,  1]$\\].\n");
+  await verify("Use \\[$]0,5;  1,5[$\\].\n", "Use \\[$]0,5;  1,5[$\\].\n");
+  await verify(
+    "She said ‘I’[m ready](./). Type \\[!NOTE] to notify us’ and left.\n",
+    "She said ‘I’[m ready](./). Type \\[!NOTE] to notify us’ and left.\n",
+  );
+});
+
 test("unchanged bytes retain uneditable findings across prices and styled hosts", async () => {
   const cases = [
     ["It costs $10/month. Alpha!Beta. Use x=$a  +  b$.\n", [["fused", 1]]],
@@ -1763,6 +1792,9 @@ test("unchanged bytes retain uneditable findings across prices and styled hosts"
       "Set x='ok'[docs](./) and choose option *A.*\nThen use $x$ and wait!Set y='no'.\n",
       [["fused", 2]],
     ],
+    ["Price: $10 | Change: +USD 5. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
+    ["Price \\[$]: 10. Alpha!Beta. Later, tax \\[$]: 5.\n", [["fused", 1]]],
+    ["Ask *J.* Smith about $x$ \nAlpha!Beta.\n", [["fused", 2]]],
   ];
   for (const [text, findings] of cases) {
     const tree = parse(text);
