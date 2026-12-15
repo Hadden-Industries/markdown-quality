@@ -1,0 +1,67 @@
+External sentence boundary fixtures
+
+These data files are for offline development tests only. They are separate
+from the project code and are excluded from the consumer npm archive. No
+formatter generated the expected results. Upstream material retains its
+own terms. Source snapshots were checked on 2026-12-15.
+
+mdreflow.json.gz
+----------------
+Copyright the mdreflow contributors. Distributed under Apache-2.0.
+See LICENSE-mdreflow.txt and https://www.apache.org/licenses/LICENSE-2.0
+https://github.com/jbeda/mdreflow/tree/e0027370a44c2a8452fda7f5b1e4176b2efaef52/testdata
+
+All 38 default input/golden pairs from the testdata directory are stored
+verbatim as UTF-8 strings. Each name identifies testdata/<name>.md and
+testdata/<name>.golden.md. inputBlob and expectedBlob are the original
+Git blob IDs, including line endings and padding. Only the packaging has
+changed. The separate paragraph and width-based modes and fuzz inputs do
+not define the default sentence-per-line convention. For the TOML fixture,
+the candidate is configured for TOML front matter.
+
+en-gum.json.gz
+--------------
+Georgetown University Multilayer Corpus (GUM), Universal Dependencies
+English-GUM test split. Credit to the GUM annotators, Georgetown University,
+and UD contributors Siyao Peng and Amir Zeldes. Original work titles,
+authors and source links are in GUM-sources.txt and the document records.
+See https://gucorpling.org/gum/ and https://universaldependencies.org/treebanks/en_gum/
+Amir Zeldes (2017), The GUM Corpus: Creating Multilayer Resources in the
+Classroom, Language Resources and Evaluation 51(3), 581-612.
+https://github.com/UniversalDependencies/UD_English-GUM/blob/8e168382a25686ca6253deb7c4ef839494ddb154/en_gum-ud-test.conllu
+Source SHA-256: 40854b004a1475412c8cdd0ba9536d77e4876467238d8e035718dd33bd29c1e3
+The GUM data and their adaptation are distributed under CC-BY-NC-SA-4.0.
+See LICENSE-GUM.txt and https://creativecommons.org/licenses/by-nc-sa/4.0/
+The license notice is reproduced with trailing whitespace removed.
+Keep this noncommercial test data separate from any commercial use.
+No endorsement by the authors or annotators is implied.
+
+The adaptation extracts # text and # sent_id, document metadata, paragraph
+grouping and speaker IDs from the CoNLL-U test file. Token and syntactic
+annotation columns are omitted. Each of the 30 documents preserves its
+original occurrence order. Each sentence record indexes a dictionary of
+verbatim sentence texts in first-occurrence order. This retains 1,464 IDs
+for 1,431 distinct texts, without case, punctuation or Unicode folding.
+
+The loader appends LF to each individual text. It also derives positive
+examples from consecutive sentences within a paragraph and speaker turn.
+A space joins the inputs and LF joins the targets. These 897 observations
+yield 892 unique pairs. The joins are test transformations, not original
+Markdown or a claim that the source contained LF at those positions.
+Repeated texts and pairs keep every source ID. The corpus contains no
+training or development split.
+
+Running the checks
+------------------
+node --test test/external-sentence-corpus.test.js
+node test/external-sentence-benchmark.mjs
+
+The first command verifies the data and compares the raw sentence stages.
+The second lists source IDs for disagreements. Exact upstream wording and
+line placement are independent comparison data. External conventions do
+not change the v5 contract. Whole Markdown policy, lint and SDK write
+admission belong to separate suites. For whitespace-aligned text, missing
+and additional breaks use UTF-16 offsets after removing ASCII spaces,
+tabs, CR and LF. Unaligned cases retain exact-output, preservation and
+repeat checks. Shared differences and additional breaks remain explicit
+for review. Run the existing formatter oracle separately.

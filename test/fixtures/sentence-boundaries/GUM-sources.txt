@@ -1,0 +1,152 @@
+Original work credits from the English GUM test split at 8e168382a25686ca6253deb7c4ef839494ddb154.
+See NOTICE.txt and LICENSE-GUM.txt for attribution and terms.
+
+GUM_academic_discrimination
+The prevalence of discrimination across racial groups in contemporary America: Results from a nationally representative sample of adults
+Brian B. Boutwell, Joseph L. Nedelec, Bo Winegard, and others (see URL)
+http://journals.plos.org/plosone/article?id=10.1371/journal.pone.0183356
+
+GUM_academic_eegimaa
+Why are they named after death? Name giving, name changing and death prevention names in Gújjolaay Eegimaa (Banjal)
+Serge Sagna, Emmanuel Bassène
+http://hdl.handle.net/10125/24652
+
+GUM_bio_dvorak
+Antonin Dvorak
+Wikipedia, The Free Encyclopedia
+https://en.wikipedia.org/wiki/Anton%C3%ADn_Dvo%C5%99%C3%A1k
+
+GUM_bio_jespersen
+Otto Jespersen
+Wikipedia, The Free Encyclopedia
+https://en.wikipedia.org/wiki/Otto_Jespersen
+
+GUM_conversation_lambada
+Lambada
+Santa Barbara Corpus of Spoken American English (ed. John W. Du Bois)
+https://www.linguistics.ucsb.edu/research/santa-barbara-corpus#SBC002
+
+GUM_conversation_retirement
+This Retirement Bit
+Santa Barbara Corpus of Spoken American English (ed. John W. Du Bois)
+https://www.linguistics.ucsb.edu/research/santa-barbara-corpus#SBC011
+
+GUM_court_insanity
+Michael Jones v. United States
+Supreme Court of the United States
+https://www.oyez.org/cases/1982/81-5195
+
+GUM_court_mitigation
+Supreme Court of Ohio - Case No. 2022-1037 State v. Hurt
+Supreme Court of Ohio
+https://ohiochannel.org/video/supreme-court-of-ohio-case-no-2022-1037-state-v-hurt
+
+GUM_essay_fear
+The Politics of Fear - How it Manipulates Us to Tribalism
+Arash Javanbakht
+https://openwa.pressbooks.pub/lwtech88readings/
+
+GUM_essay_system
+Fix the Machine, Not the Person (Swartz)
+Aaron Swartz
+https://openwa.pressbooks.pub/lwtech88readings/chapter/72-fix-the-machine-not-the-person-swartz/
+
+GUM_fiction_falling
+Falling
+Benjamin Rosenbaum
+http://smallbeerpress.com/wp-content/uploads/Rosenbaum_Ant_King.pdf
+
+GUM_fiction_teeth
+Perfect Teeth
+Jonathan Munn
+http://thepowerfactory.com/pivot/entry.php?id=25&w=thepowerfactory_1
+
+GUM_interview_hill
+Wikinews interviews Christopher Hill, U.S. Republican Party presidential candidate
+Wikinews
+https://en.wikinews.org/wiki/Wikinews_interviews_Christopher_Hill,_U.S._Republican_Party_presidential_candidate
+
+GUM_interview_libertarian
+Wikinews interviews Robert Sarvis, Libertarian Party nominee for Governor of Virginia
+Wikinews
+https://en.wikinews.org/wiki/Wikinews_interviews_Robert_Sarvis,_Libertarian_Party_nominee_for_Governor_of_Virginia
+
+GUM_letter_attorney
+Phillips / Mathée Collection: Legal correspondence, 1964-1971
+William Helmuth Mathée
+https://www.loc.gov/resource/mss85928.0103/
+
+GUM_letter_mandela
+Letter from Nelson Mandela to Sir de Villiers Graaff, leader of the United Party, 23 May 1961
+Nelson Mandela
+https://omalley.nelsonmandela.org/index.php/site/q/03lv01538/04lv01600/05lv01617/06lv01622.htm
+
+GUM_news_nasa
+NASA celebrates 30th anniversary of first shuttle launch; announces new homes for retired shuttles
+Wikinews
+https://en.wikinews.org/wiki/NASA_celebrates_30th_anniversary_of_first_shuttle_launch;_announces_new_homes_for_retired_shuttles
+
+GUM_news_sensitive
+Sensitive Canadian document found on rainy streets
+Wikinews
+https://en.wikinews.org/wiki/Sensitive_Canadian_document_found_on_rainy_streets
+
+GUM_podcast_bezos
+Feel the Void Episode 4: Earth To Jeff Bezos
+Derek "Proseed" Postlewaite
+https://archive.org/details/ep-earth-to-jeff-bezos
+
+GUM_podcast_multitasking
+Multitasking Doesn’t Work. So Why Do We Keep Trying?
+Stephen Dubner
+https://freakonomics.com/podcast/multitasking-doesnt-work-so-why-do-we-keep-trying/
+
+GUM_speech_austria
+Statement by H.E. Dr. Michael Spindelegger Vice-Chancellor and Federal Minister for European and International Affairs of the Republic of Austria at the 66th Session of the General Assembly of the United Nations
+Michael Spindelegger
+https://dataverse.harvard.edu/dataset.xhtml?persistentId=doi:10.7910/DVN/0TJX8Y
+
+GUM_speech_newzealand
+COVID-19—New Zealand’s First Confirmed Case
+David Clark
+https://www.parliament.nz/resource/en-NZ/HansD_20200303_20200303/685241d36f4efca4eb8b2a852a74d606ff8cbb5b
+
+GUM_textbook_chemistry
+Chemistry: Atoms First 2e
+Paul Flowers, Edward J. Neth, William R. Robinson, Klaus Theopold, Richard Langley
+https://openstax.org/details/books/chemistry-atoms-first-2e
+
+GUM_textbook_union
+U.S. History
+P. Scott Corbett, Volker Janssen, John M. Lund, Todd Pfannestiel, Sylvie Waskiewicz, Paul Vickery
+https://openstax.org/books/us-history/pages/15-4-the-union-triumphant
+
+GUM_vlog_london
+LONDON ROOM TOUR VLOG | KharmaMedic
+Kharma Medic
+https://www.youtube.com/watch?v=j9WbRNahGWk&ab_channel=KharmaMedic
+
+GUM_vlog_studying
+college day in my life: preparing for finals, study guides, yoga, etc
+Melissa Lucy
+https://www.youtube.com/watch?v=Efm3zOP97WM
+
+GUM_voyage_oakland
+Oakland
+Andrewssi2, Challenger l, Ikan Kekek and others (see URL)
+https://en.wikivoyage.org/wiki/Oakland
+
+GUM_voyage_vavau
+Vava'u
+DaGizza, Wrh2Bot, Ikan Kekek and others (see URL)
+https://en.wikivoyage.org/wiki/Vava'u
+
+GUM_whow_cactus
+How to Grow Beavertail Cactus
+Alex, Carolyn Barratt, WRM and others (see URL)
+https://www.wikihow.com/Grow-Beavertail-Cactus
+
+GUM_whow_mice
+How to Get Rid of Mice Naturally
+Zodi, Basia Dajewski, Zach and others (see URL)
+https://www.wikihow.com/Get-Rid-of-Mice-Naturally
