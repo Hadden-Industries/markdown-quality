@@ -32,12 +32,20 @@ function expressionKind(body) {
   const rest = body.slice(number[0].length);
   // A rate followed by a prose stop cannot outrank a later
   // independently delimited expression. Keep isolated divisions.
-  if (
-    !/\p{L}/u.test(number[0]) &&
-    /^\/\p{L}{2,}[.!?](?=\s)/u.test(rest) &&
-    !/^\/\p{L}{2,}!\s+[\p{Sm}^_*/-]/u.test(rest)
-  )
-    return "rate";
+  // A suffix on an amount need not be a variable. Treat the rate
+  // as provisional through prose. An explicit TeX or arithmetic
+  // continuation after a factorial supplies positive math evidence.
+  const rate = /^\/\p{L}{2,}([.!?])\s+/u.exec(rest);
+  if (rate) {
+    const following = rest.slice(rate[0].length);
+    if (
+      rate[1] !== "!" ||
+      !/^(?:\\[a-zA-Z]|[\p{Sm}^_*/-]\s*(?:\p{L}\w*\s*\(|[\p{Ps}\p{N}\\]))/u.test(
+        following,
+      )
+    )
+      return "rate";
+  }
   if (/^\\[a-zA-Z]/u.test(rest)) return "numeric";
   const op = /^[\p{Sm}^_*/-][ \t\r\n]*(?:[+−-][ \t\r\n]*)?/u.exec(rest);
   if (!op) return;
@@ -54,9 +62,7 @@ function expressionKind(body) {
     const field = /^\p{L}[\p{L}\p{M}\p{N} \t_-]*[:：]/u.exec(right);
     if (
       field &&
-      !/^[ \t]*(?:\\[a-zA-Z]|(?![+−-])\p{Sm})/u.test(
-        right.slice(field[0].length),
-      )
+      !/^[ \t]*(?:\\[a-zA-Z]|[=≡⇔↔⟺≔])/u.test(right.slice(field[0].length))
     )
       return;
   }
@@ -66,6 +72,19 @@ function expressionKind(body) {
     )
   )
     return "numeric";
+}
+
+// An interval starting with a word needs affirmative evidence to
+// outrank its neighbor. A unit followed by prose can still form an
+// isolated pair, but does not displace a complete operand.
+function operandEvidence(body, kind) {
+  if (kind !== "symbolic") return kind === "numeric";
+  const word = /^\p{L}[\p{L}\p{N}\p{M}]*/u.exec(body);
+  if (!word) return true;
+  const right = body.slice(word[0].length).trimStart();
+  return (
+    !right || /^(?:\\[a-zA-Z]|\p{Ps}|[\p{Sm}^_*/-](?![.!?,;:]|$))/u.test(right)
+  );
 }
 
 // Consume each unescaped bar once, never reusing a complete pair.
@@ -78,7 +97,20 @@ function terminalBarCloses(body) {
     }
     if (body[i] !== "|") continue;
     if (i === body.length - 1) return open;
-    open = !open;
+    if (open) {
+      open = false;
+      continue;
+    }
+    // An infix separator between operands does not start an absolute
+    // value. Look through padding only to the adjacent symbol.
+    let before = i - 1;
+    while (before >= 0 && /\s/u.test(body[before])) before--;
+    if (
+      before < 0 ||
+      /[\p{Ps}\p{Sm},;:*/-]/u.test(body[before]) ||
+      (/\s/u.test(body[i - 1]) && !/\s/u.test(body[i + 1]))
+    )
+      open = true;
   }
   return false;
 }
@@ -117,16 +149,14 @@ function* expressionCandidates(text, start, end, softGap) {
     const after = text.slice(i + 1, Math.min(end, i + 4));
     const opens =
       after && !/^\s/u.test(after) && !/[\p{L}\p{N}]$/u.test(before);
-    // A currency sign alone between matching brackets labels a field.
-    // Count the escape run preceding the opening bracket in this node.
-    let escapeStart = i - 1;
-    while (escapeStart > start && text[escapeStart - 1] === "\\") escapeStart--;
-    if (
-      (i - 1 - escapeStart) % 2 === 0 &&
-      ((before.endsWith("(") && after.startsWith(")")) ||
-        (before.endsWith("[") && after.startsWith("]")) ||
-        (before.endsWith("{") && after.startsWith("}")))
-    ) {
+    // A field marker is a rendered singleton even when the opening
+    // bracket is escaped. A leading interval bracket still has its own
+    // operand when a nonempty interval follows the dollar.
+    const currencyLabel =
+      (before.endsWith("(") && after.startsWith(")")) ||
+      (before.endsWith("[") && after.startsWith("]")) ||
+      (before.endsWith("{") && after.startsWith("}"));
+    if (currencyLabel && !/^[\p{Pe}][+\p{N}\p{L}−-]/u.test(after)) {
       left = -1;
       joins = undefined;
       continue;
@@ -141,6 +171,7 @@ function* expressionCandidates(text, start, end, softGap) {
         // Flank evidence ranks competing pairs only. A complete isolated
         // expression may start with a negation or open interval.
         const plausibleStart = !/^[\p{Pe}\p{Pf}]|^[.!?,;:]\s/u.test(body);
+        const credible = plausibleStart && operandEvidence(body, kind);
         const pairedBar = body.endsWith("|") && terminalBarCloses(body);
         const operator = /(?:[\p{Ps}\p{Pi}\p{Sm}]|(?:^|\s)["'])$/u.test(before);
         // A following sentence boundary closes the expression even when
@@ -149,10 +180,9 @@ function* expressionCandidates(text, start, end, softGap) {
         const symbolOperand =
           /[\p{Sm}^_*/-][ \t]+\p{Sm}$/u.test(body) && !body.endsWith("|");
         const strong =
-          kind !== "rate" &&
-          plausibleStart &&
+          credible &&
           (!opens || terminal || pairedBar || symbolOperand || !operator);
-        yield { start: left, end: i + 1, joins, strong, rate: kind === "rate" };
+        yield { start: left, end: i + 1, joins, strong, credible };
       }
     }
     left = opens ? i : -1;
@@ -161,7 +191,7 @@ function* expressionCandidates(text, start, end, softGap) {
 }
 
 // Adjacent candidates conflict only at their shared dollar. Maximize
-// independently supported spans, then all non-rate spans, then the
+// independently supported spans, then all credible spans, then the
 // total. A complete expression outranks a possible price conflict.
 // Keep the earlier solution on a tie. Never copy a growing prefix.
 function* selectChain(chain) {
@@ -175,7 +205,7 @@ function* selectChain(chain) {
   for (let i = 0; i < chain.length; i++) {
     const withStrong = priorStrong + Number(chain[i].strong);
     const withTotal = priorTotal + 1;
-    const withFormulas = priorFormulas + Number(!chain[i].rate);
+    const withFormulas = priorFormulas + Number(chain[i].credible);
     priorFormulas = formulas;
     priorStrong = strong;
     priorTotal = total;
