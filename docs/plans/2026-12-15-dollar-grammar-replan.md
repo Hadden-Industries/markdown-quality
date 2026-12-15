@@ -51,12 +51,14 @@ Further changes to the order of those predicates trade failures.
 
 ## Proposed grammar and order
 
-1. **Tokenize the supported source once.** Keep original source start and exclusive end, Unicode scalar, line, normalized editable gap and parsed text-node identity.
+1. **Tokenize the supported source once.**
+   Keep original source start and exclusive end, Unicode scalar, line, normalized editable gap and parsed text-node identity.
    Stop at hard breaks, protected objects, block transitions and explicit display delimiters.
    Keep original spellings of escapes, controls and dollar runs.
    Do not concatenate text across unrelated scopes.
    Bring forward the existing soft-gap and source-position maps.
-2. **Read complete terms.** Build a bounded iterative stack for paired groups, commands with arguments, prefix signs, decimal and grouped numbers, identifiers, calls, bars, postfix operators and powers.
+2. **Read complete terms.**
+   Build a bounded iterative stack for paired groups, commands with arguments, prefix signs, decimal and grouped numbers, identifiers, calls, bars, postfix operators and powers.
    Return the exclusive end of the last complete term and a distinct incomplete result.
    A compact arrow with an infinity operand, a numeric coefficient in a symbolic product and a denominator with an argument must consume all their tokens.
    Keep mathematical sign and empty-group evidence.
@@ -64,14 +66,16 @@ Further changes to the order of those predicates trade failures.
    A phrase after a complete expression can be an annotation.
    It cannot retroactively turn its operand into a price.
    Require explicit evidence for a factorial continuation beyond the mere presence of a word followed by a number.
-3. **Read complete monetary constructions separately.** Reuse the number tokens.
+3. **Read complete monetary constructions separately.**
+   Reuse the number tokens.
    Recognize standalone amounts on either side of the currency mark, rates with a unit exponent, parenthetical notes, charge phrases and label/value columns.
    Partition columns before interpreting comparison operators, ranges or signed adjustments.
    Keep field names, tabs and note-internal stops in scope.
    A comparison or range inside a monetary column does not confer mathematical status on the entire price passage.
    A stop outside a closed price note can start a separate instruction.
    Record the endpoints and extent of each complete price, without shielding prose in between.
-4. **Apply a single ordered decision.** A hard boundary disallows crossing.
+4. **Apply a single ordered decision.**
+   A hard boundary disallows crossing.
    Reserve independently completed formulas with real start and end evidence before considering incomplete or punctuation-led alternatives.
    A confirmed monetary endpoint cannot shield an unrelated sentence or claim a neighboring confirmed expression.
    An attached unit belongs outside the preceding formula.
@@ -80,7 +84,8 @@ Further changes to the order of those predicates trade failures.
    Preserve an established enclosure when appending unrelated text.
    Apply the linear disjoint-interval selector only to admissible alternatives, with named evidence classes and deterministic ties.
    Recheck that selected spans cannot overlap or share an endpoint.
-5. **Leave genuine ties local.** No inferred crossing of prose, erasure of authored gaps or clean result from an incomplete interpretation.
+5. **Leave genuine ties local.**
+   No inferred crossing of prose, erasure of authored gaps or clean result from an incomplete interpretation.
    The existing policy governs the demonstrated examples.
    Where two complete readings of identical source demand incompatible edits, capture that exact pair with the two results.
    The owner decision would be whether a new refusal or a change to the default delimiter syntax is acceptable.
@@ -123,7 +128,8 @@ Run plan-required checks, the normal signed checkpoint and the exact native Astr
 Record exact diff coverage and verdict independently.
 Keep specialist review after ordinary resolution and require the HISEW matrix separately.
 
-**Exit criterion.** The baseline fails the 15-case gate.
+**Exit criterion.**
+The baseline fails the 15-case gate.
 Require all 15, every previously approved boundary, preservation, line and repeat invariants and zero new reference-only losses.
 If the grammar cannot decide two irreconcilable interpretations, stop on the exact conflict.
 Do not seed an unbounded series of individual punctuation amendments or rerun a review merely for a different verdict.
