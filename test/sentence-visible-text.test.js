@@ -1802,8 +1802,57 @@ test("an entire operation takes precedence over a possible monetary ending", asy
   }
 });
 
+test("math relations and symbolic expressions keep their local delimiters", async () => {
+  for (const text of [
+    "Compute $2 + 3! ≡ 3 mod 5$.\n",
+    "Use $2\\|A:B\\| = 4. Case 2$.\n",
+    "Use $2  +  ln x. See f(x)$m/s for 5$.\n",
+  ])
+    await verify(text, text);
+  await verify(
+    "It costs $10 (tax included). Solve ($sin  x  =  0$).\n",
+    "It costs $10 (tax included).\nSolve ($sin  x  =  0$).\n",
+  );
+});
+
+test("a price label with a tab still reports the attached sentence", async () => {
+  const text = "Price: $10 | Unit\tprice: 4. Alpha!Beta. I paid 5$.\n";
+  for (const mode of ["check", "format"]) {
+    const report = await processLogicalDocument({
+      root,
+      mode,
+      path: "docs/diagnostic.md",
+      content: Buffer.from(text),
+    });
+    assert.equal(report.exitCode, 1);
+    assert.deepEqual(report.writtenPaths, []);
+    assert.deepEqual(report.errors, []);
+    assert.deepEqual(
+      report.diagnostics.map((t) => [t.rule, t.line]),
+      mode === "check"
+        ? [
+            ["fused", 1],
+            ["layout", 1],
+          ]
+        : [["fused", 1]],
+    );
+    assert.equal(
+      Buffer.from(report.document.contentBase64, "base64").toString(),
+      text,
+    );
+  }
+});
+
 test("unchanged bytes retain uneditable findings across prices and styled hosts", async () => {
   const cases = [
+    ["It costs $10/month today. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
+    ["It costs $10 (incl. tax). Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
+    ["It costs $10 (tax included). Alpha!Beta. I paid .50$.\n", [["fused", 1]]],
+    ["Price: $10 | Note: Alpha!Beta | Total: 5$.\n", [["fused", 1]]],
+    [
+      "Discount: $-10.00 (per ticket). Alpha!Beta. I paid 5$.\n",
+      [["fused", 1]],
+    ],
     ["Tickets cost $10 + tax. Alpha!Beta. Total: 5$.\n", [["fused", 1]]],
     ["Tickets cost $10 \\+ tax. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
     [
@@ -1980,37 +2029,45 @@ test("competing expression candidates never share a dollar or rescan an earlier 
 test("disjoint formula selection equals exhaustive matching on short paths", () => {
   // Independent enumeration is deliberately limited to tiny paths.
   for (let n = 1; n <= 8; n++) {
-    for (let kinds = 0; kinds < 3 ** n; kinds++) {
+    for (let kinds = 0; kinds < 4 ** n; kinds++) {
       const chain = Array.from({ length: n }, (_, i) => ({
         start: 2 * i,
         end: 2 * i + 3,
-        strong: Math.floor(kinds / 3 ** i) % 3 === 2,
-        credible: Math.floor(kinds / 3 ** i) % 3 !== 0,
+        strong: Math.floor(kinds / 4 ** i) % 4 === 3,
+        credible: Math.floor(kinds / 4 ** i) % 4 >= 2,
+        provisional: Math.floor(kinds / 4 ** i) % 4 === 0,
       }));
       let best = [],
         strong = -1,
-        formulas = -1;
+        formulas = -1,
+        independent = -1;
       for (let mask = 0; mask < 2 ** n; mask++) {
         if (mask & (mask << 1)) continue;
         const selected = chain.filter((_, i) => mask & (1 << i));
         const weight = selected.filter((p) => p.strong).length;
         const credible = selected.filter((p) => p.credible).length;
+        const ordinary = selected.filter((p) => !p.provisional).length;
         if (
           weight > strong ||
           (weight === strong &&
             (credible > formulas ||
-              (credible === formulas && selected.length > best.length)))
+              (credible === formulas &&
+                (ordinary > independent ||
+                  (ordinary === independent &&
+                    selected.length > best.length)))))
         ) {
           best = selected;
           strong = weight;
           formulas = credible;
+          independent = ordinary;
         }
       }
       assert.deepEqual([...disjointExpressions(chain)], best);
     }
   }
   for (const count of [64, 512, 4096]) {
-    let reads = 0;
+    let reads = 0,
+      provisionalReads = 0;
     const chain = Array.from({ length: count }, (_, i) => ({
       get start() {
         reads++;
@@ -2019,6 +2076,10 @@ test("disjoint formula selection equals exhaustive matching on short paths", () 
       get end() {
         reads++;
         return 2 * i + 3;
+      },
+      get provisional() {
+        provisionalReads++;
+        return false;
       },
       get credible() {
         reads++;
@@ -2032,6 +2093,7 @@ test("disjoint formula selection equals exhaustive matching on short paths", () 
     const chosen = [...disjointExpressions(chain)];
     assert.equal(chosen.length, count / 2);
     assert.ok(reads <= 4 * count);
+    assert.equal(provisionalReads, count);
     assert.ok(chosen.every((p, i) => p === chain[2 * i]));
   }
 });
