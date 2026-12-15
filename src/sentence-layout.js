@@ -531,9 +531,11 @@ function* tokens(
         // earlier quotation. A stop before an annotation still closes it.
         if (
           !host &&
-          !link &&
-          (left?.kind === "gap" || left?.kind === "hardBreak" || !left) &&
-          letterOrDigit.test(next)
+          (left?.kind === "gap" ||
+            left?.kind === "hardBreak" ||
+            !left ||
+            openings.has(left.raw)) &&
+          (letterOrDigit.test(next) || citationLabel(link)?.kind === "citation")
         )
           continue;
         if (
@@ -545,8 +547,9 @@ function* tokens(
           if (
             (/^\p{Nd}/u.test(host) &&
               /^\p{Nd}{3}(?!\p{Nd})/u.test(next) &&
-              hostKind(text, part, left) === "number" &&
-              (!link || /^\p{Nd}{3}[.,]\p{Nd}/u.test(next))) ||
+              (!link ||
+                (hostKind(text, part, left) === "number" &&
+                  /^\p{Nd}{3}[.,]\p{Nd}/u.test(next)))) ||
             word === "name"
           )
             strong.push(part.start);
@@ -1590,7 +1593,7 @@ function quoteEvent(
     inlineContent,
     terminalLabel,
     sentenceLabel: boundary === "stop",
-    joinedRight: letterOrDigit.test(next ?? ""),
+    joinedRight: /^[\p{L}\p{Nd}]/u.test(next ?? ""),
     afterStop: stopBeforeQuote(previous, gap),
     previousStop: track.cut,
     linkedWord:
@@ -1701,6 +1704,7 @@ function independentEnd(event) {
     event.operator !== "=" &&
     !event.close &&
     !event.trailing &&
+    !(event.afterStop && event.joinedRight) &&
     !pairedLiteral(event),
   );
 }
@@ -1779,6 +1783,43 @@ function canOpenOperand(text, event) {
   return false;
 }
 
+// A terminal may be inside the quotation, outside it or following a
+// label. A number or possessive in a later sentence supplies no strong
+// evidence that an earlier quotation was still open.
+function atTerminal(mark) {
+  return Boolean(mark && (mark.stop || mark.afterStop || mark.sentenceLabel));
+}
+
+function weakEnd(mark) {
+  return Boolean(mark && (mark.numeric || mark.weakEnd));
+}
+
+function directStop(mark) {
+  return atTerminal(mark) && !weakEnd(mark) && !mark.joinedRight;
+}
+
+function separateEnds(child, parent) {
+  return (
+    child?.afterStop &&
+    parent?.afterStop &&
+    independentEnd(child) &&
+    independentEnd(parent)
+  );
+}
+
+function reservedAnnotation(event) {
+  const mark = event.close;
+  if (!mark?.attached || !mark.terminalLabel || mark.run !== event.run)
+    return false;
+  // A comma can follow a genuine linked contraction. An independently
+  // available speech end keeps that word inside the quotation.
+  return (
+    mark.sentenceLabel ||
+    mark.role !== "linked" ||
+    !directStop(nextUnclaimed(mark.next))
+  );
+}
+
 // A sibling is a complete child and a distinct remaining parent end.
 // Reject a pair if either mark has been assigned to a different interval.
 // Resolve a linked suffix here, before either caller consumes the pair.
@@ -1791,11 +1832,11 @@ function siblingInterval(start) {
     const parent = nextUnclaimed(later?.next);
     if (
       extendsAttachment(end, later) &&
-      (!later.afterStop || end.role === "linked") &&
+      (!atTerminal(later) || end.role === "linked") &&
       independentEnd(parent) &&
       // Past a sentence stop a measurement or possessive cannot prove
       // a parent end. Within the prompt a final number is ordinary data.
-      !(later.afterStop && (parent.numeric || parent.weakEnd))
+      !(later.afterStop && weakEnd(parent))
     )
       end = later;
     else if (end.pronoun) return;
@@ -1809,7 +1850,7 @@ function siblingInterval(start) {
 // cannot supply such a closer past terminal punctuation.
 function extendsAttachment(current, proposed) {
   return (
-    independentEnd(proposed) && !(current.terminalLabel && proposed.numeric)
+    independentEnd(proposed) && !(current.terminalLabel && weakEnd(proposed))
   );
 }
 
@@ -1849,7 +1890,12 @@ function bindValues(text, ordered, tracks) {
       (!closer.terminalLabel || closer.role === "linked") &&
       (!event.precededByValue || closer.role === "linked")
     ) {
-      const later = endAfterSiblings(closer.next);
+      const next = nextUnclaimed(closer.next);
+      const child =
+        closer.terminalLabel && next?.previousStop > closer.token.start
+          ? undefined
+          : siblingInterval(next);
+      const later = child?.outer ?? next;
       if (
         extendsAttachment(closer, later) &&
         (!(
@@ -1859,8 +1905,10 @@ function bindValues(text, ordered, tracks) {
           event.enclosing
         ) ||
           independentEnd(endAfterSiblings(later.next)))
-      )
+      ) {
+        event.child = child;
         closer = later;
+      }
     }
     // A linked operand may contain its own quoted option. Step over
     // the option only with distinct ends for both operand and parent.
@@ -1899,10 +1947,14 @@ function bindValues(text, ordered, tracks) {
         closer.run === event.run + 1 &&
         event.token.end < event.token.textEnd &&
         whitespace.test(text[event.token.end]));
-    const sibling =
-      (!closer.trailing || compact) &&
-      !(crossesStop && !compact && (closer.weakEnd || closer.numeric)) &&
-      siblingInterval(candidate);
+    let sibling = (!closer.trailing || compact) && siblingInterval(candidate);
+    if (
+      sibling &&
+      crossesStop &&
+      weakEnd(closer) &&
+      (!compact || weakEnd(sibling.outer))
+    )
+      sibling = undefined;
     const remaining = sibling ? sibling.outer : candidate;
     // A possible possessive is weak evidence. Accept a nested value
     // spanning whitespace only if it leaves a separate outer closer.
@@ -2539,18 +2591,17 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
         mark = mark.close;
         continue;
       }
+      if (hasParent && mark.pronoun) continue;
       // A word-internal mark cannot end the inner speech. Only reserve
       // the longer interpretation if there are two distinct terminal ends.
-      if (hasParent && mark.prefix) {
+      if (
+        hasParent &&
+        (mark.prefix || (mark.inlineContent && !mark.attached))
+      ) {
         const first = nextUnclaimed(mark.next);
         const child = first?.linkedWord ? nextUnclaimed(first.next) : first;
         const parent = nextUnclaimed(child?.next);
-        if (
-          child?.afterStop &&
-          parent?.afterStop &&
-          independentEnd(child) &&
-          independentEnd(parent)
-        ) {
+        if (separateEnds(child, parent)) {
           pending.push({ start: mark, end: child });
           mark = child;
           continue;
@@ -2560,7 +2611,7 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
         const end = nextUnclaimed(mark.next);
         if (
           end?.canClose &&
-          (!end.linkedWord || end.sentenceLabel) &&
+          (!end.linkedWord || end.terminalLabel) &&
           end.role !== "linked"
         ) {
           pending.push({ start: mark, end });
@@ -2650,7 +2701,8 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
         evidence.standaloneLabel &&
         !speech.value &&
         evidence.role === "internal" &&
-        (!priorLabel?.pronoun &&
+        ((!priorLabel?.pronoun ||
+          separateEnds(successor, nextUnclaimed(successor?.next))) &&
         (evidence.linkedWord === "name" ||
           (evidence.linkedWord === "word" && successor?.afterStop))
           ? !successor?.canClose
@@ -2764,11 +2816,7 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
             escapes: [],
             reserved:
               localStart ||
-              (evidence.close?.attached &&
-                (evidence.close.sentenceLabel ||
-                  (evidence.close.terminalLabel &&
-                    evidence.close.role !== "linked")) &&
-                evidence.close.run === evidence.run) ||
+              reservedAnnotation(evidence) ||
               (nestedValue && evidence.outer)
                 ? evidence.close?.token.start
                 : undefined,
