@@ -60,15 +60,16 @@ const prettierOptions = {
 // Use the development parser, independent of both printers and the v5
 // preservation check. Fold soft ASCII gaps only in ordinary prose. Leave
 // code, raw HTML, metadata, destinations and nonbreaking spaces intact.
-function meaning(text) {
+function meaning(text, options) {
+  const dialect = options?.syntax?.frontmatter ?? "yaml";
   const tree = fromMarkdown(text, {
-    extensions: [gfm(), frontmatter(["yaml"])],
-    mdastExtensions: [gfmFromMarkdown(), frontmatterFromMarkdown(["yaml"])],
+    extensions: [gfm(), frontmatter([dialect])],
+    mdastExtensions: [gfmFromMarkdown(), frontmatterFromMarkdown([dialect])],
   });
   const pending = [tree];
   const headings = new GithubSlugger();
   const anchors = [];
-  const formulas = displayPayloads(text);
+  const formulas = displayPayloads(text, dialect);
   while (pending.length) {
     const node = pending.pop();
     if (node.type === "heading") {
@@ -82,7 +83,7 @@ function meaning(text) {
       node.value = node.value.replace(/[ \t\r\n]+/gu, " ");
     else if (node.type === "inlineCode")
       node.value = node.value.replace(/\r\n?|\n/gu, " ");
-    else if (["code", "html", "yaml"].includes(node.type))
+    else if (["code", "html", "yaml", "toml"].includes(node.type))
       node.value = node.value.replace(/\r\n?/gu, "\n");
     if (node.children)
       for (let i = node.children.length - 1; i >= 0; i--)
@@ -94,9 +95,9 @@ function meaning(text) {
 // Use the parser's paragraph stream so BOM offsets, blockquote markers
 // and list indentation cannot enter payload bytes. This policy protects
 // a single display occupying the paragraph, not inline expressions.
-function displayPayloads(text) {
+function displayPayloads(text, dialect) {
   if (!text.includes("$$")) return [];
-  const parser = parse({ extensions: [gfm(), frontmatter(["yaml"])] });
+  const parser = parse({ extensions: [gfm(), frontmatter([dialect])] });
   const events = postprocess(
     parser.document().write(preprocess()(text, undefined, true)),
   );
@@ -187,11 +188,14 @@ export function assessFixture(fixture, reference, candidate, repeat) {
   const { input, expected, reason } = fixture;
   const approved = fixture.reference ?? expected;
   const declared = fixture.classification ?? "equivalent";
-  const original = meaning(input);
-  const preserved = isDeepStrictEqual(original, meaning(candidate.output));
+  const original = meaning(input, fixture.options);
+  const preserved = isDeepStrictEqual(
+    original,
+    meaning(candidate.output, fixture.options),
+  );
   const referencePreserved = isDeepStrictEqual(
     original,
-    meaning(reference.output),
+    meaning(reference.output, fixture.options),
   );
   const same = isDeepStrictEqual(reference, candidate);
   const problems = [];
@@ -283,7 +287,7 @@ async function measureEngine(observe, fixture, original) {
     assert.equal(typeof result.first.output, "string");
     result.preserved = isDeepStrictEqual(
       original,
-      meaning(result.first.output),
+      meaning(result.first.output, fixture.options),
     );
     if (fixture.stage === "sentence")
       result.exact = result.first.output === fixture.expected.output;
@@ -306,7 +310,7 @@ async function measureEngine(observe, fixture, original) {
 
 export async function compareCase(fixture, reference, candidate) {
   const { id, stage, input, options } = fixture;
-  const original = meaning(input);
+  const original = meaning(input, fixture.options);
   const left = await measureEngine(reference, fixture, original);
   const right = await measureEngine(candidate, fixture, original);
   return {

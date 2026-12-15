@@ -1865,4 +1865,27 @@ export const sentenceExamples = [
     "Set letter='I'[M](./). The width is 6'.\n",
     "Set letter='I'[M](./).\nThe width is 6'.\n",
   ),
+
+  // Both independent references separate these four instructions and
+  // accept the matching authored boundaries without a diagnostic.
+  ...pair(
+    "review-3ba/label-05",
+    "Set mode='auto'[D. Smith](./) by default. Check users' records.\n",
+    "Set mode='auto'[D. Smith](./) by default.\nCheck users' records.\n",
+  ),
+  ...pair(
+    "review-3ba/label-07",
+    "Download ‘Annual Report 2025’[123 KB](./). Check users’ permissions.\n",
+    "Download ‘Annual Report 2025’[123 KB](./).\nCheck users’ permissions.\n",
+  ),
+  ...pair(
+    "review-3ba/label-09",
+    "Set key='X'[docs](./) first. Press 'OK' to confirm users' IDs.\n",
+    "Set key='X'[docs](./) first.\nPress 'OK' to confirm users' IDs.\n",
+  ),
+  ...pair(
+    "review-3ba/label-10",
+    "She said 'Set x='ok' and press 'OK' for details' and left. Those files are my parents'.\n",
+    "She said 'Set x='ok' and press 'OK' for details' and left.\nThose files are my parents'.\n",
+  ),
 ];

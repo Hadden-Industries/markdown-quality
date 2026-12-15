@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { inlineExpressions } from "./literal-protection.js";
 import { digest, fail } from "./contracts.js";
 
 const eol = /\r\n|\r|\n/gu;
@@ -133,25 +134,48 @@ function imageLabel(raw) {
 }
 
 function normalizeText(raw, heading) {
+  let offset = 0;
+  const pieces = [];
+  for (const range of inlineExpressions(raw)) {
+    pieces.push(
+      normalizeProse(raw.slice(offset, range.start), heading),
+      raw.slice(range.start, range.end),
+    );
+    offset = range.end;
+  }
+  if (!offset) return normalizeProse(raw, heading);
+  pieces.push(normalizeProse(raw.slice(offset), heading));
+  return pieces.join("");
+}
+
+function normalizeProse(raw, heading) {
   const spaced = raw.replace(/[ \t]*\n[ \t]*/gu, heading ? " " : "\n");
   return (
     spaced
       // A numeric marker can be literal prose at a soft continuation. Join it
       // to the preceding words rather than giving it block-start prominence.
       .replace(/\n(?=[0-9]{1,9}[.)][ \t])/gu, " ")
+      // A standalone number produced by sentence splitting remains prose.
+      .replace(/\n([0-9]{1,9})\.(?=\n|$)/gu, "\n$1\\.")
       .replace(/[ \t]+/gu, " ")
   );
 }
 
 function renderInlines(text, children, context) {
   const { quotes, heading, table } = context;
-  const render = (node) => {
+  const render = (node, index, siblings) => {
     const raw = node.position
       ? sourceOf(text, node, quotes)
       : (node.value ?? "");
     switch (node.type) {
       case "text": {
-        const plain = normalizeText(raw, heading);
+        let plain = normalizeText(raw, heading);
+        // A hard break loses indentation when printed. Preserve an authored hash as text.
+        if (
+          siblings?.[index - 1]?.type === "break" &&
+          /^#{1,6}(?:[ \t]|$)/u.test(plain)
+        )
+          plain = "\\" + plain;
         return context.taskContinuation
           ? plain.replaceAll("\n", "\n" + context.taskContinuation)
           : plain;

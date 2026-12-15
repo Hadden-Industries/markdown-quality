@@ -16,6 +16,53 @@ export function displayLiteral(source, node) {
   return !raw.slice(2, -2).includes("$$");
 }
 
+export function isLineBreak(value) {
+  return /^<br(?=[ \t\r\n/>])/iu.test(value);
+}
+
+// Recognize a single-line expression in one authored text node. The
+// dollar signs must be single, unescaped and touch their payload. Never
+// let an ordinary price borrow a currency symbol from a later amount.
+export function* inlineExpressions(text, start = 0, end = text.length) {
+  if (!text.slice(start, end).includes("$")) return;
+  let left = -1;
+  for (let i = start; i < end; i++) {
+    const ch = text[i];
+    if (ch === "\r" || ch === "\n") {
+      left = -1;
+      continue;
+    }
+    if (ch === "\\") {
+      if (i + 1 < end && text[i + 1] !== "\r" && text[i + 1] !== "\n") i++;
+      continue;
+    }
+    if (ch !== "$") continue;
+    if (i + 1 < end && text[i + 1] === "$") {
+      while (i + 1 < end && text[i + 1] === "$") i++;
+      left = -1;
+      continue;
+    }
+    const before = i > start ? text[i - 1] : "",
+      after = i + 1 < end ? text[i + 1] : "";
+    if (left >= 0 && !/\s/u.test(before) && !/\p{Nd}/u.test(after)) {
+      // Require mathematical evidence before treating a leading
+      // amount as the start of an expression.
+      const body = text.slice(left + 1, i);
+      if (
+        !/^\p{Nd}/u.test(body) ||
+        /[=^_×÷√±∑∫]|\\[a-zA-Z]+|\p{Nd}[ \t]*[+*/−-][ \t]*[\p{L}\p{Nd}]/u.test(
+          body,
+        )
+      )
+        yield { start: left, end: i + 1 };
+      left = -1;
+    } else {
+      left =
+        after && !/\s/u.test(after) && !/[\p{L}\p{N}]/u.test(before) ? i : -1;
+    }
+  }
+}
+
 // Read the element name of an already parsed inline HTML token.
 // Attributes cannot contribute to a citation or a preceding word.
 export function phrasingTag(value) {
@@ -173,6 +220,7 @@ export function protectOpaqueLiterals(
       inlineEndings.set(start + record.replacement.length, {
         start,
         ...record.code,
+        lineBreak: record.inlineHtml && isLineBreak(record.html),
         role,
         comment: record.inlineHtml && record.html.startsWith("<!--"),
       });

@@ -14,7 +14,7 @@ import { externalCases } from "./external-sentence-corpus.js";
 const snapper = await createSnapperRuntime(resolveSnapperTool());
 const tool = resolveEngineTool();
 const standard = createSentenceRuntime(tool);
-const toml = createSentenceRuntime(tool, { syntax: { frontmatter: "toml" } });
+
 const observe = (engine) => (text) => ({ output: engine.format(text, limits) });
 
 // Compare line positions only where all three strings have the same
@@ -67,8 +67,9 @@ for (const row of externalCases()) {
   stats.occurrences += row.origins.length;
 
   // Match the declared delimiter family instead of interpreting TOML as prose.
-  const engine =
-    kind === "markdown" && input.startsWith("+++\n") ? toml : standard;
+  const engine = row.options
+    ? createSentenceRuntime(tool, row.options)
+    : standard;
   const { reference, candidate } = await compareCase(
     row,
     observe(snapper),
@@ -102,7 +103,7 @@ else {
   if (
     failures.length ||
     Object.values(results).some(
-      (x) => x.referenceOnly.length || x.missing.length,
+      (x) => x.referenceOnly.length || x.missing.length || x.additional.length,
     )
   )
     process.exitCode = 1;
