@@ -536,14 +536,31 @@ function followingProse(text, paragraph, quoteDepth, diagnostic) {
   return following;
 }
 
+// An uppercase utterance may supply its linked ending in any
+// transparent wrapper. Inspect the label rather than its destination.
+function uppercaseLabel(link, inlineEndings) {
+  const parts = precedingText([link], 0, inlineEndings, true);
+  for (;;) {
+    const { done, value } = parts.next();
+    if (done) return value === true;
+    if (value.type !== "text" || /\p{Lowercase}/u.test(value.value))
+      return false;
+  }
+}
+
 // Character-reference terminators are not rendered punctuation.
 // Look back over just the adjacent source word when decoding is needed.
 function clauseBeforeGap(text, end) {
-  if (text[end - 1] !== ";")
-    return /[,:!?，；：！？]/u.test(text[end - 1] ?? "");
-  let start = end - 1;
-  while (start > 0 && !whitespace.test(text[start - 1])) start--;
-  return /[,;:!?，；：！？]$/u.test(decodeMarkdown(text.slice(start, end)));
+  while (end > 0) {
+    if (text[end - 1] !== ";") return /[,:!?，；：！？]/u.test(text[end - 1]);
+    let start = end - 1;
+    while (start > 0 && !whitespace.test(text[start - 1])) start--;
+    const visible = decodeMarkdown(text.slice(start, end)).trimEnd();
+    if (visible) return /[,;:!?，；：！？]$/u.test(visible);
+    end = start;
+    while (end > 0 && whitespace.test(text[end - 1])) end--;
+  }
+  return false;
 }
 
 // Distinguish an initial in a title from a pronoun at a clause edge.
@@ -666,7 +683,9 @@ function* tokens(
             quantity ||
             word === "name" ||
             (extended &&
-              sentenceLower(rendered.tail) &&
+              (sentenceLower(rendered.tail) ||
+                (earlier?.raw === "‘" &&
+                  uppercaseLabel(link, inlineEndings))) &&
               clausePronoun(text, left, earlier, inlineEndings))
           )
             strong.push(part.start);
@@ -2668,6 +2687,17 @@ function wideGroups(text, paragraph, quotes, diagnostic, hints) {
   return starts;
 }
 
+// An editable gap can change spelling. Use the adjacent lexical
+// context in both passes. A fresh command assigning a value and an
+// attached terminal are evidence against a personal initial.
+function nameFollows(text, gap) {
+  const tail = text.slice(gap.end, gap.textEnd);
+  const name = /^[ \t\r\n]*\p{Lu}\p{L}*/u.exec(tail);
+  if (!name) return false;
+  const rest = tail.slice(name[0].length);
+  return !/^(?:[!?]\p{L}|[ \t\r\n]+[\p{L}\p{N}_-]+=)/u.test(rest);
+}
+
 // Each spelling has its own neighbors in the current group. A hard
 // break ends every group. An opaque object interrupts the word alone.
 function delimiterEvidence(
@@ -2711,7 +2741,7 @@ function delimiterEvidence(
       token.kind === "gap" &&
       ((previous?.mark &&
         !previous.abbreviated &&
-        (!previous.initial || token.lineBreak)) ||
+        (!previous.initial || !nameFollows(text, token))) ||
         terminalMarks.test(previous?.raw ?? ""))
     ) {
       if (scope.plain) scope.plain.cut = token.start;

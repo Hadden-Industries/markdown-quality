@@ -1473,6 +1473,63 @@ test("a complete formula beats a price on either side of its assignment", async 
   }
 });
 
+const gapExamples = [
+  "Price: $10 | Unit\nprice: 4. I paid 5$.\n",
+  "Pick 'X' or *A.* Set msg='I'[m](./) using 'safe'.' Next.\n",
+];
+test("swapping one soft gap never changes the second sentence pass", () => {
+  const seeds = new Set([
+    ...gapExamples,
+    ...sentenceExamples.map((x) => x.input),
+  ]);
+  const seen = new Set();
+  for (const input of seeds)
+    for (const match of input.matchAll(/(?<=\S)[ \n](?=\S)/gu)) {
+      const source =
+        input.slice(0, match.index) +
+        (match[0] === " " ? "\n" : " ") +
+        input.slice(match.index + 1);
+      if (seen.has(source)) continue;
+      seen.add(source);
+      const once = formatSentences(source, parse(source));
+      assert.equal(formatSentences(once, parse(once)), once, source);
+    }
+});
+
+test("pricing fields and styled initial boundaries agree across soft wraps", async () => {
+  const price = "Price: $10 | Unit price: 4.\nI paid 5$.\n";
+  const option = "Pick 'X' or *A.*\nSet msg='I'[m](./) using 'safe'.'\nNext.\n";
+  for (const [input, target] of [
+    [gapExamples[0], price],
+    [gapExamples[1], option],
+  ]) {
+    assert.equal((await observe(input, "check")).exit, 1, input);
+    assert.deepEqual(await observe(input, "format"), {
+      exit: 0,
+      output: target,
+      rules: [],
+    });
+    await verify(target, target);
+  }
+});
+
+test("literal starts, symbol endings and quotation cues survive transparent markup", async () => {
+  await verify(
+    "It costs $10/month. Use x=$a  +  |b|$.\n",
+    "It costs $10/month.\nUse x=$a  +  |b|$.\n",
+  );
+  for (const text of [
+    "Use $! p = ¬p$.\n",
+    "Define $2 | n  :\\iff  n \\bmod 2 = 0$.\n",
+    "She yelled ‘I’[M READY](./). CALL US’ and left.\n",
+    "She said ‘Yes,&nbsp; I’[m ready](./). Call us’ and left.\n",
+    "She said ‘Pay `...`1’[234.50 CHF](./). Call us’ and left.\n",
+    "She yelled ‘*I*’[*M READY*](./). CALL US’ and left.\n",
+    "She said ‘Yes, &nbsp; I’[m ready](./). Call us’ and left.\n",
+  ])
+    await verify(text, text);
+});
+
 test("unchanged bytes retain uneditable findings across prices and styled hosts", async () => {
   const cases = [
     ["It costs $10/month. Alpha!Beta. Use x=$a  +  b$.\n", [["fused", 1]]],
@@ -1516,6 +1573,8 @@ test("unchanged bytes retain uneditable findings across prices and styled hosts"
       [["fused", 2]],
     ],
     ["Price: $10 | Stock: 4. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
+    ["Use $2 + |x|$cm. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
+    ["Use $]0, 1[$.\nAlpha!Beta.\n", [["fused", 2]]],
   ];
   for (const [text, findings] of cases) {
     const tree = parse(text);
