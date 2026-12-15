@@ -42,6 +42,10 @@ export function externalCases() {
         input,
         expected: { output },
         stage: "sentence",
+        ...(kind === "markdown" &&
+          input.startsWith("+++\n") && {
+            options: { syntax: { frontmatter: "toml" } },
+          }),
         origins: [id],
       });
     }

@@ -6,6 +6,11 @@ import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { Worker } from "node:worker_threads";
+import { fileURLToPath } from "node:url";
+import { parse, postprocess, preprocess } from "micromark";
+import { math } from "micromark-extension-math";
+import { processLogicalDocument } from "../src/quality.js";
+import { compareCase } from "../scripts/compare-formatters.mjs";
 import { fixtures } from "../scripts/formatter-oracle-cases.mjs";
 import { literalInputs } from "../scripts/formatter-oracle-literals.mjs";
 import { sentenceExamples } from "../scripts/formatter-oracle-sentences.mjs";
@@ -115,12 +120,12 @@ test("external sentences preserve Markdown, converge and keep every exact Snappe
     assert.equal(row.occurrences, occurrences);
     assert.deepEqual(row.referenceOnly, [], kind);
     assert.deepEqual(row.missing, [], kind);
-    if (row.additional.length || row.unaligned.length)
+    assert.deepEqual(row.additional, [], kind);
+    if (row.unaligned.length)
       t.diagnostic(
         kind +
           " — " +
           JSON.stringify({
-            additional: row.additional,
             unaligned: row.unaligned,
           }),
       );
@@ -139,4 +144,120 @@ test("external sentences preserve Markdown, converge and keep every exact Snappe
         " shared differences",
     );
   }
+
+  // Line endings, nested containers and post-definition prose follow
+  // the v5 contract. Other dialects are outside the Markdown grammar.
+  // Two cases need the full printer below to normalize hard breaks.
+  const allowed = new Set(
+    [
+      "crlf",
+      "deep-nesting-passthrough",
+      "link-ref-def-no-blank",
+      "directive-fence",
+      "hugo-shortcodes",
+      "mdx-import-export",
+      "hard-breaks",
+      "block-interrupt-escape",
+    ].map((name) => "mdreflow/" + name),
+  );
+  assert.deepEqual(
+    results.markdown.neither.filter((id) => !allowed.has(id)),
+    [],
+  );
+  // A new structural difference must not silently bypass break checks.
+  const unaligned = new Set([
+    "mdreflow/deep-nesting-passthrough",
+    "mdreflow/hard-breaks",
+    "mdreflow/block-interrupt-escape",
+  ]);
+  for (const row of Object.values(results))
+    assert.deepEqual(
+      row.unaligned.filter((id) => !unaligned.has(id)),
+      [],
+    );
+});
+
+test("hard breaks and literal block starters survive the complete document pipeline", async () => {
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  for (const name of ["hard-breaks", "block-interrupt-escape"]) {
+    const { input, expected } = mdreflow.pairs.find((row) => row.name === name);
+    for (const source of [input, expected])
+      for (const mode of ["check", "format"]) {
+        const result = await processLogicalDocument({
+          root,
+          mode,
+          path: "docs/continuation.md",
+          content: Buffer.from(source),
+        });
+        assert.deepEqual(result.errors, [], name);
+        assert.deepEqual(result.writtenPaths, [], name);
+        const changed = mode === "check" && source !== expected;
+        assert.equal(result.exitCode, changed ? 1 : 0, name);
+        assert.deepEqual(
+          result.diagnostics.map((t) => t.rule),
+          changed ? ["layout", "trailing-whitespace"] : [],
+          name,
+        );
+        assert.equal(
+          Buffer.from(result.document.contentBase64, "base64").toString(),
+          mode === "check" ? source : expected,
+          name,
+        );
+      }
+  }
+});
+
+test("collapsing TOML metadata into prose fails preservation on either side", async () => {
+  const row = externalCases().find(
+    (row) => row.id === "mdreflow/toml-front-matter",
+  );
+  const collapse = (text) => ({
+    output: text.replace(
+      /^[\s\S]*?\n\+\+\+\n/u,
+      (block) => block.trimEnd().replaceAll("\n", " ") + "\n",
+    ),
+  });
+  const unchanged = (output) => ({ output });
+  const result = await compareCase(row, collapse, collapse);
+  for (const side of [result.reference, result.candidate]) {
+    assert.equal(side.status, "completed");
+    assert.equal(side.preserved, false);
+  }
+  const clean = await compareCase(row, unchanged, () => row.expected);
+  assert.equal(clean.reference.preserved, true);
+  assert.equal(clean.candidate.preserved, true);
+});
+
+test("the Markdown printer and sentence stage preserve shared inline math spans", async () => {
+  // Consult the development parser only on shared syntax. It also
+  // recognizes dollar forms that the sentence policy treats as prices.
+  function expressions(source) {
+    const events = postprocess(
+      parse({ extensions: [math()] })
+        .document()
+        .write(preprocess()(source, undefined, true)),
+    );
+    return events
+      .filter(([kind, token]) => kind === "enter" && token.type === "mathText")
+      .map(([, token, context]) => context.sliceSerialize(token));
+  }
+  const spans = ["$E = mc^2. Extra terms$", "$x  +  y. More$"];
+  const first = "Use " + spans.join(" and ") + ".";
+  const input = first + " Next.\n";
+  const expected = first + "\nNext.\n";
+  assert.deepEqual(expressions(input), spans);
+  const result = await processLogicalDocument({
+    root: fileURLToPath(new URL("../", import.meta.url)),
+    path: "docs/expressions.md",
+    mode: "format",
+    content: Buffer.from(input),
+  });
+  assert.equal(result.exitCode, 0);
+  assert.deepEqual(result.writtenPaths, []);
+  const output = Buffer.from(
+    result.document.contentBase64,
+    "base64",
+  ).toString();
+  assert.equal(output, expected);
+  assert.deepEqual(expressions(output), spans);
 });

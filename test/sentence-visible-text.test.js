@@ -1200,3 +1200,130 @@ test("deferred labels do not gain edits inside quoted text", async () => {
     assert.equal((await observe(output, "format")).output, output);
   }
 });
+
+test("a complete title and annotation retain their own stop across the next clause", () => {
+  const titles = [
+    "Read ‘Getting Started’",
+    "Use 'config().key='",
+    "Download ‘Annual Report 2025’",
+    "Set mode='auto'",
+  ];
+  const labels = [
+    "[docs](./)",
+    "[D. Smith](./)",
+    "[123 KB](./)",
+    "*[see docs](./)*",
+  ];
+  const tails = [
+    "Next.",
+    "Check users’ permissions.",
+    "Press 'OK' to confirm users' IDs.",
+    "The width is 6'.",
+  ];
+  for (const title of titles)
+    for (const label of labels)
+      for (const tail of tails) {
+        const first = title + label + ".";
+        const expected = first + "\n" + tail + "\n";
+        checkLayout(first + " " + tail + "\n", expected);
+        checkLayout(expected, expected);
+      }
+});
+
+test("quoted values retain their own ends across clause punctuation, padding and options", async () => {
+  for (const ending of ["I'm,", "I'[m](./),", "I'[m,](./)", "I'[*m*](./),"]) {
+    const text =
+      "Set msg='" + ending + " as usual, ready. Press 'OK'.'[1](./)\nNext.\n";
+    await verify(text, text);
+  }
+  for (const value of [
+    'She said ‘Pay 1’000. Press "OK"’[docs](./).\n',
+    "Set msg='I'[m](./) ready. Press 'OK' for details'.\n",
+    "Set msg=‘ Pay 1’000. Then save. ’[1](./)\n",
+    "Set msg='I'[m](./)... ready. Go to step 2'.\n",
+  ])
+    await verify(value, value);
+  await beforeNext("Set msg='I'[m](./) ready. Press 'OK' to save '.");
+});
+
+test("an intervening sentence isolates a later measurement or possessive", async () => {
+  await verify(
+    "She said 'Press 'X'[help](./).' Set msg='Check users' records.'\n",
+    "She said 'Press 'X'[help](./).'\nSet msg='Check users' records.'\n",
+  );
+  await verify(
+    "She said 'Set letter='I'[M](./) and press 'OK'.' Next. The width is 6'.\n",
+    "She said 'Set letter='I'[M](./) and press 'OK'.'\nNext.\nThe width is 6'.\n",
+  );
+});
+
+test("inline expressions keep their spelling and the surrounding sentences stay editable", async () => {
+  for (const [input, expected] of [
+    ["$E = mc^2. Extra terms$\n", "$E = mc^2. Extra terms$\n"],
+    [
+      "Use $E = mc^2. Extra terms$. Next.\n",
+      "Use $E = mc^2. Extra terms$.\nNext.\n",
+    ],
+    [
+      "Try $a +  b. Extra$ and $t  = z! Why?$. Next.\n",
+      "Try $a +  b. Extra$ and $t  = z! Why?$.\nNext.\n",
+    ],
+    [
+      "First. $E = mc^2. Extra terms$ holds. Next.\n",
+      "First.\n$E = mc^2. Extra terms$ holds.\nNext.\n",
+    ],
+    [
+      "It costs $5. Next item costs $10. Continue.\n",
+      "It costs $5.\nNext item costs $10.\nContinue.\n",
+    ],
+    [
+      "Write \\$E = mc^2. Extra terms\\$. Next.\n",
+      "Write \\$E = mc^2.\nExtra terms\\$.\nNext.\n",
+    ],
+    [
+      "Write $E = mc^2. Extra terms. Next.\n",
+      "Write $E = mc^2.\nExtra terms.\nNext.\n",
+    ],
+    [
+      "Use $x + \\$y. More$ for this. Next.\n",
+      "Use $x + \\$y. More$ for this.\nNext.\n",
+    ],
+    [
+      "Use `$E = mc^2. Extra terms$`. Next.\n",
+      "Use `$E = mc^2. Extra terms$`.\nNext.\n",
+    ],
+    [
+      "It costs $5. A second item is 10$. Next.\n",
+      "It costs $5.\nA second item is 10$.\nNext.\n",
+    ],
+  ])
+    await verify(input, expected);
+  const display = "$$\nE = mc^2. Extra terms\n$$\n\n";
+  await verify(display + "First. Next.\n", display + "First.\nNext.\n", 5);
+});
+test("the ending of a rendered word can precede more content in the same link", async () => {
+  await verify(
+    "Set msg='I'[m ready](./). Press 'OK'.' Next.\n",
+    "Set msg='I'[m ready](./). Press 'OK'.'\nNext.\n",
+  );
+  await verify(
+    "Set msg='I'[m, as usual,](./) ready. Press 'OK'.' Next.\n",
+    "Set msg='I'[m, as usual,](./) ready. Press 'OK'.'\nNext.\n",
+  );
+  await verify(
+    "Set msg='He'[s](./), as usual, ready. Press 'OK'.' Next.\n",
+    "Set msg='He'[s](./), as usual, ready. Press 'OK'.'\nNext.\n",
+  );
+  await verify(
+    "Read ‘Getting Started’[D.Smith](./). Next.\n",
+    "Read ‘Getting Started’[D.Smith](./).\nNext.\n",
+  );
+  await verify("Check $7/2. Extra$. Next.\n", "Check $7/2. Extra$.\nNext.\n");
+});
+
+test("attached HTML line breaks keep their source lines across tags and emphasis", async () => {
+  for (const end of ["here.<BR/>", "**here.**<br>", "here<br />"]) {
+    const text = "It ends " + end + "\nNext line.\n";
+    await verify(text, text);
+  }
+});

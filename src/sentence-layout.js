@@ -4,6 +4,8 @@ import {
   phrasingTag,
   adjacentWordLimit,
   displayLiteral,
+  inlineExpressions,
+  isLineBreak,
   finalWordCharacter,
   endsOperand,
   hostFragment,
@@ -514,24 +516,34 @@ function* tokens(
       const pending = [],
         strong = [],
         words = [];
-      let previous;
+      let previous, before;
       for (const part of tokens(text, paragraph, quoteDepth, diagnostic, {
         inlineHtml,
         inlineEndings,
       })) {
         if (part.kind === "hardBreak" || part.raw === "‘")
           pending.length = strong.length = words.length = 0;
-        const left = previous;
+        const left = previous,
+          earlier = before;
+        before = left;
         previous = part;
         if (part.raw !== "’") continue;
         const host = wordBefore(text, part, left);
         const next = adjacentWord(text, part).tail;
-        const link = adjacentLink(part, true);
+        const link = adjacentLink(part);
         // A leading word elision may follow a straight opening quote.
         // A numeric link after a closing quote or at a terminal boundary
         // is instead an annotation. Do not treat it as a new word.
         if (!host) {
-          const opening = left?.kind === "text" && openings.has(left.raw);
+          // A straight mark after a word closes the inner quotation.
+          const opening =
+            left?.kind === "text" &&
+            openings.has(left.raw) &&
+            (openings.get(left.raw) !== left.raw ||
+              !earlier ||
+              earlier.kind === "gap" ||
+              earlier.kind === "hardBreak" ||
+              openings.has(earlier.raw));
           const separated =
             !left || left.kind === "gap" || left.kind === "hardBreak";
           if ((opening || separated) && letterOrDigit.test(next)) continue;
@@ -539,6 +551,7 @@ function* tokens(
             citationLabel(link)?.kind === "citation" &&
             ((opening && openings.get(left.raw) !== left.raw) ||
               (separated &&
+                part.adjacent.nodes[part.adjacent.index + 1] &&
                 !labelBoundary(
                   text,
                   part.adjacent.nodes[part.adjacent.index + 1],
@@ -553,16 +566,21 @@ function* tokens(
           (link || letterOrDigit.test(next))
         ) {
           const word = linkedWordKind(text, part, left, host, next);
+          // Digits with a unit in the same label need an independent
+          // closing mark. A trailing possessive cannot confirm the group.
+          const group =
+            /^\p{Nd}/u.test(host) &&
+            /^\p{Nd}{3}(?!\p{Nd})/u.test(next) &&
+            (!link || hostKind(text, part, left) === "number");
           if (
-            (/^\p{Nd}/u.test(host) &&
-              /^\p{Nd}{3}(?!\p{Nd})/u.test(next) &&
+            (group &&
               (!link ||
-                (hostKind(text, part, left) === "number" &&
+                (completeLabelToken(link, part, true) &&
                   /^\p{Nd}{3}(?:[.,]\p{Nd}|$)/u.test(next)))) ||
             word === "name"
           )
             strong.push(part.start);
-          else if (word) words.push(part.start);
+          else if (word || group) words.push(part.start);
           else if (
             !link ||
             !labelBoundary(
@@ -600,6 +618,13 @@ function* tokens(
     if (result.html) {
       const original = inlineHtml?.get(result.start);
       const ending = inlineEndings?.get(result.end);
+      // Protected tags can span several tokens. Anchor this decision to the
+      // start of the original tag, never the closing wrapper.
+      const at = ending?.start ?? result.start;
+      result.attachedBreak =
+        (ending ? ending.lineBreak : isLineBreak(node.value)) &&
+        at > paragraph.position.start.offset &&
+        !whitespace.test(text[at - 1]);
       result.tagRole = ending ? ending.role : phrasingTag(node.value);
       result.comment =
         original?.comment ?? text.startsWith("<!--", result.start);
@@ -647,8 +672,24 @@ function* tokens(
       (openingAtomTypes.has(following.type) || following.type === "html")
         ? boundary(following, following.position)
         : undefined;
+    const literals = inlineExpressions(text, start, end);
+    let literal = literals.next().value;
     for (let cursor = start; cursor < end;) {
       const offset = cursor;
+      if (literal?.start === offset) {
+        cursor = literal.end;
+        yield {
+          kind: "text",
+          start: offset,
+          end: cursor,
+          raw: "$",
+          formula: true,
+          textEnd: end,
+          nextInline,
+        };
+        literal = literals.next().value;
+        continue;
+      }
       // Empty delimiters can extend a terminal run. Keep their source
       // bytes on the preceding line and inspect the gap after the group.
       if (
@@ -1118,7 +1159,7 @@ function apostropheRole(text, token, previous, inQuote) {
       ? token.adjacent.nodes[token.adjacent.index]
       : undefined;
   if (inQuote && next) {
-    const label = citationLabel(next);
+    const label = citationLabel(unwrapEmphasis(next));
     if (label?.kind === "citation") return "close";
     if (label?.kind === "initial") {
       const continuation = adjacentWord(text, token, true);
@@ -1393,10 +1434,10 @@ function beginsInnerSpeech(
   );
 }
 
-function adjacentLink(token, throughEmphasis = false) {
+function adjacentLink(token) {
   if (token.end !== token.textEnd) return;
   const node = token.adjacent.nodes[token.adjacent.index];
-  const next = throughEmphasis && node ? unwrapEmphasis(node) : node;
+  const next = node && unwrapEmphasis(node);
   if (next?.type === "link" || next?.type === "linkReference") return next;
 }
 
@@ -1426,6 +1467,26 @@ function completeLinkedEnding(link, token) {
     if (part.type !== "text" || part.value.length + tail.length > 2)
       return false;
     tail = part.value + tail;
+  }
+}
+
+// A truncated word prefix cannot establish a role for an entire label.
+function completeLabelToken(link, token, numeric = false) {
+  const parts = precedingText([link], 0, token.adjacent.inlineEndings, true);
+  let letters = false;
+  for (;;) {
+    const { done, value } = parts.next();
+    if (done) return value === true;
+    if (value.type !== "text") return false;
+    if (numeric) {
+      if (!/^[\p{Nd}.,]+$/u.test(value.value)) return false;
+      continue;
+    }
+    // Read right to left. Punctuation may trail the ending, never
+    // introduce a second word or a name following an initial.
+    if (!(letters ? /^\p{L}+$/u : /^\p{L}*\p{P}*$/u).test(value.value))
+      return false;
+    letters ||= letter.test(value.value);
   }
 }
 
@@ -1514,7 +1575,9 @@ function internalCurlyMark(text, token, previous) {
   const role = apostropheRole(text, token, previous, true);
   if (role !== "internal") return false;
   const word = adjacentWord(text, token);
-  if (opaqueSuffix(word, true)) return true;
+  const link = adjacentLink(token);
+  if (opaqueSuffix(word, true) && (!link || completeLabelToken(link, token)))
+    return true;
   if (
     /^\p{Nd}/u.test(word.tail) ||
     annotationCandidate(text, token, role, adjacentLink(token))
@@ -1537,6 +1600,15 @@ function labelBoundary(text, following, diagnostic) {
   if (wrapEndings.test(first.value)) return "clause";
   if (!terminalMarks.test(first.value)) return false;
   if (!periods.has(first.value)) return "stop";
+  if (text.startsWith("...", span.start.offset)) {
+    horizontal.lastIndex = span.start.offset + 3;
+    if (
+      horizontal.test(text) &&
+      horizontal.lastIndex < span.end.offset &&
+      sentenceLower(text.slice(horizontal.lastIndex, horizontal.lastIndex + 2))
+    )
+      return "clause";
+  }
   if (directoryEnd(text, first.end, span.end.offset, true) !== undefined)
     return false;
   const second = visibleUnit(text, first.end, span.end.offset);
@@ -1597,14 +1669,21 @@ function quoteEvent(
   // Label punctuation may be inside the link. Inspect the same visible
   // word used for ordinary contractions before treating it as an annotation.
   const rendered = attached && adjacentWord(text, token);
-  const suffix =
-    role === "linked" || Boolean(rendered && opaqueSuffix(rendered, true));
-  const pronoun = role === "linked" && pronounEnding(citationLabel(link));
-  const contraction =
-    pronoun ||
-    (role === "internal" &&
-      suffix &&
-      hostKind(text, token, previous) === "pronoun");
+  const hostEnding = rendered && opaqueSuffix(rendered, true);
+  const wholeEnding = hostEnding && completeLabelToken(link, token);
+  // In a link spanning several words only an independently confirmed
+  // host and ending can override the ordinary annotation interpretation.
+  const pronounHost =
+    hostEnding && hostKind(text, token, previous) === "pronoun";
+  const extendedPronoun =
+    pronounHost &&
+    !wholeEnding &&
+    pronounEnding({ tail: rendered.tail.replace(/[,;:]$/u, "") });
+  const suffix = role === "linked" || wholeEnding || extendedPronoun;
+  const pronoun =
+    (role === "linked" && pronounEnding(citationLabel(link))) ||
+    extendedPronoun;
+  const contraction = pronoun || (role === "internal" && suffix && pronounHost);
   const event = storage("edges", {
     token,
     role,
@@ -1616,6 +1695,13 @@ function quoteEvent(
     suffix,
     terminalLabel,
     sentenceLabel: boundary === "stop",
+    // A confirmed contraction can span clause punctuation. A sentence
+    // boundary still retires this evidence before the next operand.
+    continuingWord:
+      extendedPronoun ||
+      ((contraction ||
+        (role === "linked" && sentenceLower(rendered?.tail ?? ""))) &&
+        boundary !== "stop"),
     joinedRight: /^[\p{L}\p{Nd}]/u.test(next ?? ""),
     afterStop: stopBeforeQuote(previous, gap),
     previousStop: track.cut,
@@ -1813,11 +1899,11 @@ function weakEnd(mark) {
 
 // A punctuation literal and a terminal possessive are not independent
 // witnesses for extending an earlier label.
-function canSupplyOuterEnd(mark) {
+function canSupplyOuterEnd(mark, confirmedWord = false) {
   return (
     independentEnd(mark) &&
-    !(mark.gap && mark.hasImmediateContent) &&
-    !mark.possessiveStop
+    !(mark.gap && mark.hasImmediateContent && !mark.stop) &&
+    (confirmedWord || !mark.possessiveStop)
   );
 }
 function directStop(mark) {
@@ -1829,7 +1915,11 @@ function directStop(mark) {
 function separateEnds(child, parent, linked = false) {
   return (
     atTerminal(child) &&
-    (directStop(parent) || (linked && parent?.numeric && parent.stop)) &&
+    (directStop(parent) ||
+      (linked &&
+        parent?.numeric &&
+        parent.stop &&
+        !crossedStop(child, parent))) &&
     (child.next === parent ||
       (child.next?.selfContained && child.next.skip === parent)) &&
     independentEnd(child) &&
@@ -1891,7 +1981,7 @@ function siblingInterval(start) {
   // Leave the definite close with its owner across a possessive and
   // propagate the word decision when this interval is actually used.
   const possessive =
-    first?.weakEnd && directStop(first.next) && independentEnd(first.next)
+    first?.weakEnd && directStop(first.next) && canSupplyOuterEnd(first.next)
       ? first
       : undefined;
   const outer = possessive?.next ?? first;
@@ -1903,7 +1993,12 @@ function siblingInterval(start) {
 // cannot supply such a closer past terminal punctuation.
 function extendsAttachment(current, proposed) {
   return (
-    canSupplyOuterEnd(proposed) &&
+    canSupplyOuterEnd(proposed, current.continuingWord) &&
+    !(
+      current.linkedWord === "word" &&
+      crossedStop(current, proposed) &&
+      weakEnd(proposed)
+    ) &&
     !completeAnnotation(current) &&
     !(
       current.terminalLabel &&
@@ -1924,6 +2019,8 @@ function bindEnd(event, closer) {
   // Cache this property with its successor to keep the lookup bounded.
   event.selfContained =
     !closer.attached &&
+    !closer.trailing &&
+    !closer.weakEnd &&
     !atTerminal(closer) &&
     (!closer.next?.close || closer.next.selfContained);
   event.adjacentEnd = adjacentEnd(closer);
@@ -1952,12 +2049,15 @@ function bindValues(text, ordered, tracks) {
     // interval before caching the successor seen by earlier openers.
     if (
       closer?.attached &&
-      (!closer.terminalLabel || closer.role === "linked") &&
+      (!closer.terminalLabel ||
+        closer.role === "linked" ||
+        closer.continuingWord) &&
       (!event.precededByValue || closer.role === "linked")
     ) {
       const next = nextUnclaimed(closer.next);
       const child =
-        (closer.terminalLabel || !continuation(closer)) &&
+        ((closer.terminalLabel && !closer.continuingWord) ||
+          !continuation(closer)) &&
         crossedStop(closer, next)
           ? undefined
           : siblingInterval(next);
@@ -3125,6 +3225,7 @@ function starter(
   quotes,
   canJoin,
 ) {
+  if (next.formula) return { valid: true, lower: false, hold: false };
   if (next.kind === "atom") return inlineStarter(next);
   if (delimiter === "close") return { valid: false, lower: false, hold: false };
   const raw = next.raw;
@@ -3424,7 +3525,14 @@ function scanParagraph(
           /^[ \t]*>/u.test(intervening.slice(lineStart));
         // A tentative quote role cannot by itself justify a join. Use
         // the same evidence in the preliminary pass and the edit pass.
-        const continuation = !previous.mark && !previous.possibleStop;
+        const ellipsis =
+          previous.raw === "..." &&
+          token.kind === "text" &&
+          sentenceLower(token.raw);
+        const continuation =
+          (!previous.mark || ellipsis) &&
+          !previous.possibleStop &&
+          !previous.attachedBreak;
         if (continuation && !previous.bracketEnd && !explicitQuote)
           visit("join", { ...gap, end: token.start }, token);
         if (

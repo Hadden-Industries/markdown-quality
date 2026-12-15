@@ -129,6 +129,22 @@ test("repository formatting consumers include modules and their imported leaves"
     );
     assert.ok(report.selected.includes("test/formatting.test.js"), seed);
   }
+  for (const seed of [
+    "src/sentence-layout.js",
+    "test/external-sentence-benchmark.mjs",
+  ]) {
+    const report = await selectFromGraphs(
+      [graph],
+      [seed],
+      tests,
+      policy.relations,
+    );
+    assert.ok(report.appliedRules.includes("sentence-benchmark-worker"), seed);
+    assert.ok(
+      report.selected.includes("test/external-sentence-corpus.test.js"),
+      seed,
+    );
+  }
 });
 
 test("real worker, spawned CLI and generated-program seeds retain each failing consumer", async (t) => {

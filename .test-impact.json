@@ -86,6 +86,14 @@
       "fixture": "test/affected-tests.test.js supplemental chain"
     },
     {
+      "id": "sentence-benchmark-worker",
+      "dependency": "test/external-sentence-benchmark.mjs",
+      "consumer": "test/external-sentence-corpus.test.js",
+      "kind": "worker-url",
+      "evidence": "The external corpus suite starts the benchmark in a worker to isolate the historical WASM loader",
+      "fixture": "test/affected-tests.test.js repository formatting consumers and sentence layout seed"
+    },
+    {
       "id": "document-worker",
       "dependency": "src/document-worker.js",
       "consumer": "src/document-analysis.js",
