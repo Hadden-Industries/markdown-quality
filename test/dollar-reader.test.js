@@ -69,13 +69,15 @@ test("term and price walks stay bounded as complete and incomplete groups grow",
         end = t.end;
       }
       let visits = 0;
-      const watched = new Proxy(tokens, {
-        get(target, key) {
-          if (typeof key === "string" && /^\d+$/u.test(key)) visits++;
-          return target[key];
+      const watched = {
+        length: tokens.length,
+        get(index) {
+          visits++;
+          return tokens.get(index);
         },
-      });
+      };
       readDollarTokens(watched, true);
+      assert.ok(visits > 0);
       assert.ok(
         visits <= 40 * tokens.length + 40,
         visits + " visits for " + tokens.length + " tokens",
@@ -177,4 +179,50 @@ test("joint selection cannot borrow a complete term or its endpoints", () => {
             }
         }
   assert.equal(count, 288);
+});
+
+test("mathematical and textual groups preserve the correct exclusive ends", () => {
+  for (const body of [
+    "2  ^  3!",
+    "2  +  ⌊x⌋  =  3",
+    "2  ∈  [1, 3)",
+    "2  ∈  [1,3)",
+    "2  ∈  (1, 3]",
+    "2  +  \\frac{2|x|}{3}  =  4",
+    "2  +  (x + {}\\sqrt{3}) =  4",
+    "2 \\text{sq.  ft.}",
+    "2  +  3  +  …  +  n",
+    "2  +  3  +  ...  +  n",
+  ]) {
+    const pair = readDollarPair(body, false, false);
+    assert.equal(pair.kind, "certain", body);
+    assert.equal(pair.math.end, body.length, body);
+  }
+  for (const body of ["x = ⌊y +⌋", "x = (y + {})", "x = (y + …)", "x = [y +)"])
+    assert.equal(readDollarPair(body, true, false).math.kind, "partial", body);
+});
+
+test("signed monetary openers cannot close a price passage", () => {
+  for (const amount of ["-5", "+5", "−.50", "-𝟝", "-.𝟝𝟘"]) {
+    const input = "Only $10! Alpha!Beta. Discount ($" + amount + ").";
+    assert.deepEqual([...inlineExpressions(input)], [], input);
+  }
+});
+
+test("token storage remains bounded across complete and unmatched groups", () => {
+  for (const size of [2047, 2048, 2049, 16384]) {
+    const raw = "(".repeat(size) + "x" + ")".repeat(size - 1);
+    const tokens = dollarTokens(raw);
+    assert.equal(tokens.length, raw.length);
+    assert.equal(tokens.get(0).next, 1);
+    assert.equal(tokens.get(1).next, raw.length);
+    assert.equal(tokens.get(size).value, "x");
+    assert.equal(tokens.get(1).valid, true);
+    const bytes = tokens.pages.reduce(
+      (n, page) => n + page.positions.byteLength + page.tags.byteLength,
+      0,
+    );
+    assert.ok(bytes <= 13 * raw.length);
+    assert.ok(tokens.cache.length <= 32);
+  }
 });
