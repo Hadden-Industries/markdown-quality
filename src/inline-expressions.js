@@ -1,443 +1,584 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Read local lexical roles from one candidate. A role is evidence for
-// pairing, never a request to render, evaluate or normalize its contents.
-const space = /\s+/uy;
-const decimal = /(?:\p{Nd}+(?:[.,]\p{Nd}+)?|[.,]\p{Nd}+)/uy;
-const word = /[\p{L}\p{M}][\p{L}\p{M}\p{N}]*/uy;
-const command = /\\(?:[a-zA-Z]+|[^\s])/uy;
-const operator = /(?:[<=>]+|[\p{Sm}^_*/-])/uy;
-const emptyGroup = /\{\s*\}/uy;
-const definitions =
-  /^(?:<=>|=>|=+|[≡≔≕\u2190-\u21ff\u27f0-\u27ff\u2900-\u297f])$/u;
-function read(pattern, text, at) {
-  pattern.lastIndex = at;
-  return pattern.test(text) ? pattern.lastIndex : at;
-}
-function skip(text, start) {
-  return read(space, text, start);
-}
-function scalar(text, at) {
-  return at < text.length ? String.fromCodePoint(text.codePointAt(at)) : "";
-}
-
-// Both numeric and symbolic continuations admit the same operand.
-// Empty groups and unary signs do not satisfy the operand themselves.
-function operand(text, at) {
-  let start = skip(text, at);
-  if (/^[+−±-]$/u.test(text[start] ?? "")) start = skip(text, start + 1);
-  for (;;) {
-    const next = read(emptyGroup, text, start);
-    if (next === start) break;
-    start = skip(text, next);
-  }
-  let end = read(decimal, text, start);
-  if (end !== start) return { role: "number", start, end };
-  end = read(word, text, start);
-  if (end !== start) return { role: "word", start, end };
-  end = read(command, text, start);
-  if (end !== start) {
-    if (text[start + 1] === "$") {
-      const amount = read(decimal, text, end);
-      if (amount > end) return { role: "currency", start, end: amount };
-    }
-    return { role: "command", start, end };
-  }
-  const first = scalar(text, start);
-  if (/^\p{Ps}$/u.test(first)) {
-    const next = scalar(text, skip(text, start + first.length));
-    if (!next || /^\p{Pe}$/u.test(next)) return;
-    return { role: "group", start, end: start + first.length };
-  }
-  if (/^\p{N}$/u.test(first))
-    return { role: "numeric-symbol", start, end: start + first.length };
-  if (/^\p{Sm}$/u.test(first))
-    return { role: "symbol", start, end: start + first.length };
+// One adjacent dollar pair. Evidence is derived from source tokens. The
+// caller owns Markdown scopes, editable line endings and interval selection.
+const simpleNumber = /(?:\p{Nd}+(?:[.,]\p{Nd}+)?|[.,]\p{Nd}+)/uy;
+const decimal =
+  /(?:\p{Nd}{1,3}([.,\u00a0\u202f])\p{Nd}{3}(?:\1\p{Nd}{3})*(?:[.,]\p{Nd}+)?|\p{Nd}+(?:[.,]\p{Nd}+)?|[.,]\p{Nd}+)/uy;
+const identifier = /[\p{L}\p{M}][\p{L}\p{M}\p{N}]*/uy;
+const control = /\\(?:[a-zA-Z]+|[^\s])/uy;
+const whitespace = /\s+/uy;
+const relation = /[<=>]+/uy;
+const close = new Map([
+  ["(", ")"],
+  ["[", "]"],
+  ["{", "}"],
+]);
+const signs = new Set(["+", "-", "−"]);
+const unary = new Set(["+", "-", "−", "±", "¬", "∃", "∀", "∄"]);
+const post = new Set(["!", "′", "'"]);
+const stops = new Set([".", "!", "?"]);
+const equations =
+  /^(?:=+|<=>|=>|[≡≔≕\u2190-\u21ff\u27f0-\u27ff\u2900-\u297f])$/u;
+function read(re, text, i) {
+  re.lastIndex = i;
+  return re.test(text) ? re.lastIndex : i;
 }
 
-function continuation(text, at) {
-  const start = skip(text, at);
-  const escaped = text.startsWith("\\|", start);
-  const end = escaped ? start + 2 : read(operator, text, start);
-  if (end === start) return;
-  const right = operand(text, end);
-  if (right) return { sign: escaped ? "|" : text.slice(start, end), right };
-}
-
-// Read a complete relation before examining its value. Ordinary signs
-// and comparisons on field values are not definition relations.
-function definition(text, at) {
-  const start = skip(text, at);
-  if (/^\\[a-zA-Z]/u.test(text.slice(start, start + 2))) return true;
-  if (/^[∃∀∄]$/u.test(text[start] ?? ""))
-    return Boolean(operand(text, start + 1));
-  const end = read(operator, text, start);
-  return (
-    definitions.test(text.slice(start, end)) && Boolean(operand(text, end))
-  );
-}
-
-// An operator following a postfix mark starts the next term even
-// when padding separates the mark from its operand.
-function afterPostfix(text, at) {
-  return skip(text, read(/[!′']+/uy, text, skip(text, at)));
-}
-
-// Read the first clause at its own depth. A stop in a price note
-// belongs to the note. An operator inside a group is arithmetic evidence.
-function firstClause(text) {
-  let depth = 0;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (ch === "(") depth++;
-    else if (ch === ")") {
-      if (!depth) return;
-      depth--;
-    } else if (depth) {
-      if (/[\p{Sm}^_*/\\]/u.test(ch)) return;
-    } else if (/[.!?]/u.test(ch) && /\s/u.test(text[i + 1])) {
-      const after = skip(text, i + 1);
-      if (ch === "!") {
-        const operation = continuation(text, after);
-        // A signed charge can begin a separate phrase after a price.
-        // Leave that reading open unless the right-hand term supplies
-        // evidence for a continued expression.
-        if (
-          definition(text, after) ||
-          (operation &&
-            (!/^[+−-]$/u.test(operation.sign) ||
-              operation.right.role !== "word" ||
-              text[operation.right.end] === "("))
-        )
-          continue;
-      }
-      return {
-        head: text.slice(0, i).trim(),
-        stop: ch,
-        rest: text.slice(after),
-      };
-    }
-  }
-  if (!depth) return { head: text.trim(), rest: "" };
-}
-
-// A field owns only its own value. A paired bar with an immediate
-// relation can instead enclose one operand such as a ratio.
-function priceField(text) {
-  const match = /^\|\s*[\p{L}\p{M}][\p{L}\p{M}\p{N} \t_-]*[:：]/u.exec(text);
-  if (!match || definition(text, match[0].length)) return false;
-  // A definition can begin with its own operand. Test only that
-  // operand, never an operator in a subsequent field.
-  const value = operand(text, match[0].length);
-  if (!value) return true;
-  const end = afterPostfix(text, value.end);
-  if (text[end] === "|") {
-    // A norm holds a single ratio. An intervening phrase leaves
-    // the later bar available as a column separator.
-    if (
-      value.end === end &&
-      !/\s/u.test(text[1]) &&
-      !/\s/u.test(match[0].slice(1).trim()) &&
-      definition(text, end + 1)
-    )
-      return false;
-  } else if (definition(text, end) || continuation(text, end)) return false;
-  return true;
-}
-
-function chargeClause(text) {
-  let at = skip(text, read(word, text, 0));
-  if (text[at] === "|") return priceField(text.slice(at));
-  if (text[at] === "/") {
-    const start = skip(text, at + 1);
-    const end = read(word, text, start);
-    if (end === start) return false;
-    at = skip(text, end);
-  }
-  if (text[at] === "!") at = skip(text, at + 1);
-  if (/^[+−-]$/u.test(text[at] ?? "")) at = skip(text, at + 1);
-  // A note follows a gap. A function applied to a group is one term.
-  if (/[\p{L}\p{N}\p{M}]\(/u.test(text)) return false;
-  // Surcharges, annotations and surrounding prose. A relation,
-  // exponent or TeX control would leave the clause unexplained.
-  return /^(?:\\?\$)?[\p{L}\p{M}\p{N}%.,\s()]*$/u.test(text.slice(at));
-}
-
-// Read grouping separators only between whole groups of three digits.
-// The ordinary single-separator spelling stays identical to decimal.
-function amountEnd(text, start) {
-  const end = read(decimal, text, start);
-  if (end === start || !/[.,\u00a0\u202f]/u.test(text[end] ?? "")) return end;
-  return Math.max(
-    end,
-    read(
-      /\p{Nd}{1,3}([.,\u00a0\u202f])\p{Nd}{3}(?:\1\p{Nd}{3})*(?:[.,]\p{Nd}+)?/uy,
-      text,
-      start,
-    ),
-  );
-}
-
-// A monetary endpoint uses the same signed operand and decimal rules
-// on either side. Read one token at a time, never retry a numeric suffix.
-function endsInAmount(text) {
+// Forward offsets never move backwards. Resolve nested group extents here
+// so both readers can skip a whole group in one step, without recursion.
+export function dollarTokens(text) {
+  const tokens = [],
+    stack = [];
   let at = 0;
   while (at < text.length) {
-    const end = amountEnd(text, at);
-    if (end === at) {
+    const start = read(whitespace, text, at);
+    if (start === text.length) break;
+    let end = Math.max(
+        read(decimal, text, start),
+        read(simpleNumber, text, start),
+      ),
+      kind = "number";
+    if (end === start) {
+      kind = "name";
+      end = read(identifier, text, start);
+    }
+    if (end === start) {
+      kind = "command";
+      end = read(control, text, start);
+    }
+    if (end === start) {
+      kind = "mark";
+      end = read(relation, text, start);
+    }
+    if (end === start) {
+      const c = String.fromCodePoint(text.codePointAt(start));
+      end = start + c.length;
+      if (/^\p{N}$/u.test(c)) kind = "quantity";
+    }
+    let value = text.slice(start, end);
+    if (kind === "command" && /^\\[|+*/-]$/u.test(value)) {
+      kind = "mark";
+      value = value.slice(1);
+    }
+    const index = tokens.length;
+    const token = {
+      start,
+      end,
+      value,
+      kind,
+      space: start !== at,
+      next: index + 1,
+    };
+    tokens.push(token);
+    if (close.has(value)) {
+      stack.push(index);
+    } else if (
+      stack.length &&
+      close.get(tokens[stack.at(-1)].value) === value
+    ) {
+      const begin = stack.pop();
+      const opening = tokens[begin];
+      opening.next = index + 1;
+      opening.kind = "group";
+      opening.valid = validGroup(tokens, begin, index);
+    }
+    at = end;
+  }
+  return tokens;
+}
+
+function isNumber(t) {
+  return t?.kind === "number";
+}
+function isName(t) {
+  return t?.kind === "name";
+}
+function isMark(t) {
+  return t?.kind === "mark" && /^(?:[=<>]+|[\p{Sm}^_*/-])$/u.test(t.value);
+}
+function isSymbol(t) {
+  return (
+    t?.kind === "mark" &&
+    /^\p{Sm}$/u.test(t.value) &&
+    !signs.has(t.value) &&
+    t.value !== "|" &&
+    !equations.test(t.value)
+  );
+}
+function plainAtom(t) {
+  return t && (t.kind === "group" ? t.valid : t.kind !== "mark" || isSymbol(t));
+}
+// Process the immediate children of each completed group exactly once.
+// A closed pair is a source extent, not proof of a complete argument.
+function validGroup(tokens, open, closeIndex) {
+  let needed = true,
+    bar = false;
+  for (let i = open + 1; i < closeIndex; i = tokens[i].next) {
+    const t = tokens[i];
+    if (t.value === "|") {
+      if (bar && !needed) {
+        bar = false;
+        continue;
+      }
+      if (needed) {
+        bar = true;
+        continue;
+      }
+    }
+    if (needed && unary.has(t.value)) continue;
+    if (!needed && post.has(t.value)) continue;
+    if (!needed && (isMark(t) || [",", ":", ";"].includes(t.value))) {
+      needed = true;
+      continue;
+    }
+    if (!plainAtom(t)) return false;
+    needed = false;
+  }
+  return !needed && !bar;
+}
+
+function decoratedEnd(tokens, at) {
+  while (at < tokens.length) {
+    const t = tokens[at];
+    if (post.has(t.value)) {
       at++;
       continue;
     }
-    if (end === text.length) {
-      let before = at;
-      if (/[+−-]/u.test(text[before - 1])) before--;
-      if (!before) return true;
-      if (!/[\s:：]/u.test(text[before - 1])) return false;
-      const label = text.slice(0, before).trimEnd();
-      if (before !== at && /[=\p{Sm}]\s*[\p{L}\p{M}\p{N}]+$/u.test(label))
-        return false;
-      return /(?:^|[^\p{L}\p{M}\\])[\p{L}\p{M}]+[:：]?$/u.test(label);
-    }
-    at = end;
+    if (!["^", "_"].includes(t.value)) break;
+    let exponent = at + 1;
+    if (signs.has(tokens[exponent]?.value)) exponent++;
+    if (!plainAtom(tokens[exponent])) break;
+    at = tokens[exponent].next;
   }
-  return false;
+  return at;
 }
 
-function monetaryReading(body, first) {
-  if (first.start && !/^[+−-]\s*$/u.test(body.slice(0, first.start))) return;
-  const end =
-    first.role === "number" ? amountEnd(body, first.start) : first.end;
-  const suffix = body
-    .slice(end)
-    .replace(/\\([+\-*/|])/gu, "$1")
-    .trim();
-  if (first.role === "word") {
-    // A unit ratio can introduce ordinary prose without a full stop.
-    if (suffix[0] !== "/") return;
-    const denominator = operand(suffix, 1);
-    if (!denominator || denominator.role !== "word") return;
-    const next = afterPostfix(suffix, denominator.end);
+function base(tokens, start) {
+  let at = start;
+  while (
+    unary.has(tokens[at]?.value) ||
+    (tokens[at]?.value === "{" && tokens[at].next === at + 2)
+  )
+    at = tokens[at].next;
+  const t = tokens[at];
+  if (!plainAtom(t)) return;
+  let end = t.next;
+  let formal =
+    t.kind === "group" ||
+    t.kind === "command" ||
+    t.kind === "quantity" ||
+    isSymbol(t) ||
+    tokens[start].value === "±" ||
+    tokens[start].value === "{";
+  for (;;) {
+    const next = decoratedEnd(tokens, end);
+    if (next > end && !post.has(tokens[next - 1].value)) formal = true;
+    end = next;
+    const v = tokens[end];
+    if (!v) break;
     if (
-      definition(suffix, next) ||
-      (continuation(suffix, next) && suffix[next] !== "|")
-    )
-      return;
-    if (endsInAmount(suffix)) return "possible";
-    return;
-  }
-  if (priceField(suffix)) return endsInAmount(suffix) ? "pair" : "possible";
-  const clause = firstClause(suffix);
-  if (!clause?.rest || !chargeClause(clause.head)) return;
-  if (clause.stop === "!") {
-    const infix = read(word, clause.rest, 0);
-    if (infix && infix < clause.rest.length && /\s/u.test(clause.rest[infix])) {
-      const value = operand(clause.rest, infix);
-      if (
-        value?.role === "number" &&
-        amountEnd(clause.rest, value.start) === clause.rest.length
-      )
-        return;
-    }
-  }
-  return endsInAmount(clause.rest) ? "pair" : "possible";
-}
-
-function numericRole(body, first) {
-  const end = read(word, body, first.end);
-  const next = skip(body, end);
-  const factor = operand(body, next);
-  if (
-    factor?.role === "group" ||
-    (factor?.role === "command" && body[next + 1] !== "|")
-  )
-    return "formula";
-  const step = continuation(body, afterPostfix(body, end));
-  if (!step) return;
-  if (
-    step.right.role === "currency" &&
-    !definitions.test(step.sign) &&
-    !definition(body, step.right.end)
-  )
-    return;
-  return operandRole(body, step);
-}
-
-function operandRole(body, step) {
-  const right = step.right;
-  if (right.role === "symbol" && right.end === body.length)
-    return body.endsWith("|") ? "plain" : "terminal";
-  return "formula";
-}
-
-function symbolRole(body, first) {
-  if (first.role !== "word") return "formula";
-  // An apparent unit can compete with a preceding expression, but
-  // a symbolic numerator alone cannot establish a monetary opening.
-  if (monetaryReading(body, first)) return "provisional";
-  const end = afterPostfix(body, first.end);
-  if (end === body.length || /^[\\([{]/u.test(body[end])) return "formula";
-  const step = continuation(body, end);
-  return step ? operandRole(body, step) : "plain";
-}
-
-// Reversed brackets are interval notation only with two mathematical
-// endpoints. A semicolon separates endpoints using decimal commas.
-function intervalEndpoint(term) {
-  if (!term) return false;
-  let i = 0,
-    needed = true;
-  const groups = [];
-  while (i < term.length) {
-    i = skip(term, i);
-    if (i === term.length) break;
-    const ch = term[i];
-    if (ch === "(" || ch === "{") {
-      groups.push(ch === "(" ? ")" : "}");
-      needed = true;
-      i++;
+      (v.kind === "group" && v.valid) ||
+      (v.kind === "command" && !isEquation(v))
+    ) {
+      formal = true;
+      end = v.next;
       continue;
     }
-    if (ch === ")" || ch === "}") {
-      if (needed || groups.pop() !== ch) return false;
-      i++;
-      needed = false;
+    if (isName(v) && !v.space && isNumber(tokens[end - 1])) {
+      end = v.next;
       continue;
     }
-    if (!needed) {
-      const next = read(operator, term, i);
-      if (next > i) {
-        needed = true;
-        i = next;
-        continue;
-      }
-      return false;
-    }
-    const value = operand(term, i);
-    if (!value || value.role === "group") return false;
-    needed = false;
-    i = value.end;
+    break;
   }
-  return !needed && !groups.length;
+  return { atom: at, end, formal };
 }
-function intervalBody(body) {
-  if (!body.startsWith("]") || !["[", "]"].includes(body.at(-1))) return false;
-  const inner = body.slice(1, -1);
-  const split = inner.includes(";") ? ";" : ",";
-  const at = inner.indexOf(split);
+
+const commandRelation =
+  /^\\(?:iff|implies|equiv|Leftrightarrow|Rightarrow|Leftarrow|leq?|geq?|ne[q]?|in|to)$/u;
+function isEquation(t) {
   return (
-    at > 0 &&
-    at === inner.lastIndexOf(split) &&
-    intervalEndpoint(inner.slice(0, at).trim()) &&
-    intervalEndpoint(inner.slice(at + 1).trim())
+    t &&
+    (equations.test(t.value) ||
+      commandRelation.test(t.value) ||
+      /^(?:∃|∀|∄)$/u.test(t.value))
   );
 }
-function expressionRole(body, interval, opens) {
-  if (interval) return "formula";
-  const first = operand(body, 0);
-  if (!first) return body[0] === "!" && operand(body, 1) ? "formula" : "plain";
-  if (first.role === "number") {
-    const role = numericRole(body, first);
-    if (!role) return;
-    const monetary = monetaryReading(body, first);
-    if (monetary === "pair") return;
-    // A provisional charge can only preempt a formula on the right
-    // when the second delimiter can actually open that formula.
-    return monetary === "possible" && opens ? "provisional" : role;
-  }
-  if (/^[\p{Sm}%]*[.!?,;:]\s/u.test(body)) return "plain";
-  return symbolRole(body, first);
+function definition(tokens, at) {
+  return Boolean(isEquation(tokens[at]) && base(tokens, at + 1));
 }
 
-// Consume each unescaped bar once, never reusing a complete pair.
-function terminalBarCloses(body) {
-  if (body.startsWith("|") && intervalBody(body.slice(1, -1))) return true;
-  let open = false,
-    depth = 0;
-  for (let i = 0; i < body.length; i++) {
-    if (body[i] === "\\") {
-      i++;
+// A reversed bracket pair denotes an interval only with two endpoints.
+// Use a semicolon when a comma belongs to a decimal.
+function interval(text) {
+  if (text[0] !== "]" || !["[", "]"].includes(text.at(-1))) return false;
+  const inside = text.slice(1, -1);
+  const parts = inside.split(inside.includes(";") ? ";" : ",");
+  return (
+    parts.length === 2 &&
+    parts.every((part) => {
+      const tokens = dollarTokens(part);
+      let at = 0;
+      for (;;) {
+        const term = base(tokens, at);
+        if (!term) return false;
+        if (term.end === tokens.length) return true;
+        if (!isMark(tokens[term.end])) return false;
+        at = term.end + 1;
+      }
+    })
+  );
+}
+
+// The first value in a column and the right operand of a ratio occupy
+// the same position. Look for an equation at that exact term boundary.
+function barRole(tokens, at) {
+  if (tokens[at]?.value !== "|") return;
+  let i = at + 1;
+  while (
+    i < tokens.length &&
+    (isName(tokens[i]) ||
+      isNumber(tokens[i]) ||
+      tokens[i].value === "-" ||
+      tokens[i].value === "_")
+  )
+    i++;
+  if (i === at + 1 || ![":", "："].includes(tokens[i]?.value)) return;
+  // A leading field comparison such as "=5" has no left operand.
+  // An equivalence or quantifier after the colon can introduce a
+  // definition. In all cases read the right side before accepting it.
+  const start = i + 1;
+  const lead = tokens[start];
+  if (lead && !/^[=<>]+$/u.test(lead.value) && definition(tokens, start))
+    return { kind: "definition", right: start + 1 };
+  const value = base(tokens, start);
+  if (value && definition(tokens, value.end))
+    return { kind: "definition", right: value.end + 1 };
+  if (
+    value &&
+    tokens[value.end]?.value === "|" &&
+    !tokens[at + 1].space &&
+    !tokens[value.end].space &&
+    i === at + 2
+  ) {
+    const end = decoratedEnd(tokens, value.end + 1);
+    if (definition(tokens, end)) return { kind: "norm", right: end + 1 };
+  }
+  return { kind: "column" };
+}
+
+// A single, nonrecursive walk over complete terms. A sentence stop can
+// introduce an annotation only after an established expression.
+function expression(tokens) {
+  let at = 0,
+    terms = 0,
+    operators = 0,
+    formal = false,
+    implicit = false,
+    needed = true;
+  let last = 0,
+    relationSeen = false,
+    equated = false;
+  let bar = false,
+    firstOperator;
+  if (tokens[0]?.value === "!" && tokens[1]) {
+    formal = true;
+    at++;
+  }
+  while (at < tokens.length) {
+    const t = tokens[at];
+    if (t.value === "|") {
+      const role = barRole(tokens, at);
+      if (role?.kind === "column") break;
+      if (role) {
+        relationSeen = true;
+        equated = true;
+        needed = true;
+        at = role.right;
+        operators++;
+        continue;
+      }
+      if (bar) {
+        bar = false;
+        at = decoratedEnd(tokens, at + 1);
+        last = at;
+        needed = false;
+        continue;
+      }
+      if (needed || !t.space || !tokens[at + 1]?.space) {
+        bar = true;
+        at++;
+        formal = true;
+        continue;
+      }
+    }
+    if (!needed && (isMark(t) || isEquation(t))) {
+      if (isEquation(t)) {
+        formal = true;
+        equated = true;
+      }
+      firstOperator ??= t.value;
+      operators++;
+      needed = true;
+      at++;
       continue;
     }
-    // A group-local infix bar cannot participate in a later top-level pair.
-    if (/\p{Ps}/u.test(body[i])) depth++;
-    if (/\p{Pe}/u.test(body[i]) && depth) depth--;
-    if (depth || body[i] !== "|") continue;
-    if (i === body.length - 1) return open;
-    if (open) {
-      open = false;
-      continue;
-    }
-    // An infix separator between operands does not start an absolute
-    // value. Look through padding only to the adjacent symbol.
-    let before = i - 1;
-    while (before >= 0 && /\s/u.test(body[before])) before--;
+    const term = base(tokens, at);
+    if (!term) break;
+    if (!needed) implicit = true;
     if (
-      before < 0 ||
-      (before === i - 1 &&
-        /[\p{L}\p{N}\p{Pe}]$/u.test(body.slice(Math.max(0, i - 2), i)) &&
-        !/\s/u.test(body[i + 1])) ||
-      /[\p{Ps}\p{Sm},;:*/-]/u.test(body[before]) ||
-      (/\s/u.test(body[i - 1]) && !/\s/u.test(body[i + 1]))
+      operators > 0 &&
+      firstOperator !== "/" &&
+      post.has(tokens[term.end - 1].value) &&
+      isMark(tokens[term.end])
     )
-      open = true;
+      formal = true;
+    if (term.formal) formal = true;
+    terms++;
+    at = term.end;
+    if (!bar) last = at;
+    needed = false;
+    if (
+      tokens[at - 1].value === "!" &&
+      isName(tokens[at]) &&
+      tokens[at].space
+    ) {
+      const rhs = base(tokens, at + 1);
+      const arithmetic = formal || (operators > 0 && firstOperator !== "/");
+      if (rhs && isNumber(tokens[rhs.atom]) && arithmetic) formal = true;
+      else break;
+    }
   }
-  return false;
+  if (
+    !terms ||
+    needed ||
+    bar ||
+    (tokens[at]?.kind === "group" && !tokens[at].valid)
+  )
+    return { end: last, kind: "partial" };
+  if (relationSeen) return { end: last, kind: "relation" };
+  if (equated) return { end: last, kind: "expression", equated: true };
+  if (formal) return { end: at, kind: "expression" };
+  if (operators) return { end: at, kind: "operation" };
+  if (implicit) return { end: at, kind: "product" };
+  return { end: at, kind: "atom" };
 }
 
-// A symbolic product can have implicit multiplication. Require
-// complete terms before assigning evidence to an otherwise plain span.
-function symbolicTerms(text, at) {
-  while (at < text.length) {
-    const next = skip(text, at);
-    const end = read(word, text, next);
-    if (end === next) return Boolean(continuation(text, next));
-    at = end;
+// The right amount must be a whole token. An argument in an equation
+// or a subscript is not a new monetary endpoint.
+function lastAmount(tokens) {
+  const last = tokens.length - 1;
+  if (!isNumber(tokens[last])) return;
+  let at = last;
+  if (signs.has(tokens[last - 1]?.value)) at--;
+  if (at <= 0) return;
+  const label = tokens[at - 1];
+  if ([":", "："].includes(label.value)) return at;
+  if (!tokens[at].space) return;
+  if (stops.has(label.value)) {
+    // A number following a reference inside an equation can be its
+    // annotation. A separate amount starts a new clause.
+    for (let i = at - 2; i > 0 && !stops.has(tokens[i].value); i--) {
+      if (isEquation(tokens[i])) return;
+    }
+    return at;
   }
-  return true;
+  if (!isName(label)) return;
+  if (isEquation(tokens[at - 2])) return;
+  return at;
 }
 
-export function expressionEvidence(body, before, after, opens, bracketed) {
-  const interval = intervalBody(body);
-  const kind = expressionRole(body, interval, opens);
-  if (kind && (!bracketed || interval)) {
-    // Flank evidence ranks competing pairs only. A complete isolated
-    // expression may start with a negation or open interval.
-
-    const pairedBar = body.endsWith("|") && terminalBarCloses(body);
-    const operatorEnd = /(?:[\p{Ps}\p{Pi}\p{Pd}\p{Sm}*/]|(?:^|\s)["'])$/u.test(
-      before,
-    );
-    // A following sentence boundary closes the expression even when
-    // its final operand is a symbol, as in an unbounded interval.
-    const terminal = /^(?:[\p{Pe}\p{Pf}]|[.!?,;:](?:\s|$))/u.test(after);
-    const symbolOperand =
-      /[\p{Sm}^_*/-][ \t]+\p{Sm}$/u.test(body) && !body.endsWith("|");
-    // An incomplete assignment, comparison or group before a new opener
-    // does not supply independent evidence for the earlier interval.
-    const atom = operand(body, 0);
-    const symbol = atom?.role === "symbol" && atom.end === body.length;
-    const complete =
-      !opens ||
-      pairedBar ||
-      interval ||
-      symbol ||
-      symbolOperand ||
-      !operatorEnd;
-    const credible = kind === "terminal" || (kind === "formula" && complete);
-    const strong =
-      credible &&
-      (kind === "terminal" ||
-        !opens ||
-        terminal ||
-        pairedBar ||
-        interval ||
-        !operatorEnd);
-    // Only affirmative operands can win the secondary comparison.
-    // Prose, a possible charge and a dangling operator get no bonus.
-    const symbolic =
-      kind === "plain" &&
-      complete &&
-      atom?.role === "word" &&
-      symbolicTerms(body, atom.end);
-    return { strong, credible, independent: credible || symbolic };
+// When the first token could be an attached unit, a later price can
+// borrow a closing dollar. A denominator can carry a unit exponent.
+// A call, relation or operation after it establishes a different reading.
+function unitEnd(tokens, at) {
+  if (!isName(tokens[at])) return;
+  let end = at + 1;
+  if (tokens[end]?.value === "^") {
+    let power = end + 1;
+    if (signs.has(tokens[power]?.value)) power++;
+    const t = tokens[power];
+    if (!isNumber(t) && !(t?.kind === "group" && t.valid)) return;
+    end = t.next;
   }
+  return end;
+}
+function unit(tokens) {
+  let end = unitEnd(tokens, 0);
+  if (!end) return;
+  if (
+    tokens[end]?.value === "/" &&
+    !tokens[end].space &&
+    !tokens[end + 1]?.space
+  ) {
+    end = unitEnd(tokens, end + 1);
+    if (!end) return;
+  }
+  const next = tokens[end];
+  if (
+    !next ||
+    next.kind === "group" ||
+    next.kind === "command" ||
+    (isMark(next) && next.value !== "|")
+  )
+    return;
+  return end;
+}
+
+// Price grammar. Partition columns after a complete amount, rate or
+// note. Do not treat arithmetic embedded in an annotation as an
+// operation on the price itself.
+function price(tokens) {
+  const right = lastAmount(tokens);
+  const first = signs.has(tokens[0]?.value) ? 1 : 0;
+  if (!isNumber(tokens[first])) {
+    const end = unit(tokens);
+    return end && right > end ? { kind: "unit", end, right } : { kind: "none" };
+  }
+  let end = first + 1;
+  if (isName(tokens[end]) && !tokens[end].space)
+    end = unitEnd(tokens, end) ?? end + 1;
+  let rate = false;
+  if (tokens[end]?.value === "/") {
+    const denominator = unitEnd(tokens, end + 1);
+    if (denominator) {
+      end = denominator;
+      rate = true;
+    }
+  }
+  let at = end,
+    qualified = rate;
+  if (tokens[at]?.value === "!" && signs.has(tokens[at + 1]?.value)) at++;
+  const charge = signs.has(tokens[at]?.value);
+  if (charge) at++;
+  while (at < tokens.length) {
+    const t = tokens[at];
+    if (t.value === "|") {
+      if (barRole(tokens, at)?.kind === "column")
+        return { kind: "column", end, right };
+      break;
+    }
+    if (t.kind === "group") {
+      if (!t.space || (charge && t.valid)) return { kind: "none" };
+      qualified = true;
+      at = t.next;
+      continue;
+    }
+    if (stops.has(t.value) && tokens[at + 1]?.space) {
+      // A reference number in a mathematical annotation is not an
+      // independent amount. A standalone amount after a rate is valid.
+      const reference =
+        right > at &&
+        stops.has(tokens[right - 1].value) &&
+        charge &&
+        !qualified;
+      return {
+        kind: rate ? "rate" : "price",
+        end,
+        right: right > at && !reference ? right : undefined,
+        stop: at,
+        qualified,
+      };
+    }
+    if (t.value === "%" || t.value === "\\$") qualified = true;
+    if (!(
+      isName(t) ||
+      isNumber(t) ||
+      t.kind === "quantity" ||
+      ["%", ",", "&", "\\$"].includes(t.value)
+    ))
+      break;
+    at++;
+  }
+  return { kind: "none", end };
+}
+
+// Give an explicit mathematical construction priority over an apparent
+// price. An operator or a column separator alone does not qualify.
+function classify(tokens, math, money, opens) {
+  const t = tokens[0];
+  if (!t) return;
+  const signed = signs.has(t.value) ? 1 : 0;
+  const numeric = isNumber(tokens[signed]);
+  // The remaining order is significant. Independent mathematical
+  // relations win over a field prefix. Verified prices with two
+  // endpoints are excluded. Incomplete alternatives cannot preempt
+  // a complete formula on the other side of a shared dollar.
+  if (math.kind === "relation" || math.equated) return "certain";
+  if (money.kind === "unit") return "unit";
+  if (money.kind === "column") return money.right ? undefined : "tentative";
+  if (numeric) {
+    const cue = tokens[signed + 1];
+    const op = isName(cue) && !cue.space ? tokens[signed + 2] : cue;
+    const looks =
+      isMark(op) ||
+      op?.kind === "group" ||
+      op?.kind === "command" ||
+      post.has(op?.value);
+    if (!looks) return;
+    if (cue?.value === "|")
+      return math.kind === "partial" ? "tentative" : "certain";
+    if (
+      math.kind === "expression" &&
+      (!money.qualified || (!money.right && !opens))
+    )
+      return "certain";
+    if (money.right) return;
+    if (math.kind === "partial") return opens ? "tentative" : undefined;
+    if (money.stop !== undefined && opens) {
+      const tail = tokens.at(-1);
+      if (
+        isMark(tail) ||
+        close.has(tail.value) ||
+        (tail.kind === "mark" && !/^[\p{Pe}\p{Pf}]$/u.test(tail.value))
+      )
+        return "tentative";
+      return "possible";
+    }
+    if (math.kind !== "operation" && math.kind !== "product") return;
+    if (tokens[math.end - 1]?.value === "\\$") return;
+  }
+  if (math.kind === "partial") return "tentative";
+  if (math.kind === "atom" && math.end < tokens.length) return "possible";
+  if (math.kind === "product" && math.end < tokens.length) return "possible";
+  return "certain";
+}
+
+export function readDollarPair(body, opens, bracketed) {
+  const reversed =
+    interval(body) ||
+    (body.startsWith("|") && body.endsWith("|") && interval(body.slice(1, -1)));
+  if (bracketed && !reversed) return { kind: undefined };
+  return readDollarTokens(dollarTokens(body), opens, reversed);
+}
+
+export function readDollarTokens(tokens, opens, reversed = false) {
+  const math = reversed
+    ? { kind: "interval", end: tokens.length }
+    : expression(tokens);
+  const money = price(tokens);
+  const kind = reversed ? "certain" : classify(tokens, math, money, opens);
+  // Both walks return exclusive token ends. Convert to source offsets
+  // only after arbitration. An unfinished term never points past EOF.
+  const position = (at) =>
+    at === undefined ? undefined : (tokens[at - 1]?.end ?? 0);
+  return {
+    kind,
+    math: { kind: math.kind, end: position(math.end) },
+    money: {
+      kind: money.kind,
+      end: position(money.end),
+      right: tokens[money.right]?.start,
+    },
+    count: tokens.length,
+  };
+}
+
+export function expressionEvidence(body, _before, _after, opens, bracketed) {
+  const { kind } = readDollarPair(body, opens, bracketed);
+  if (!kind) return;
+  return {
+    strong: kind === "certain",
+    credible: kind === "certain" || kind === "possible",
+    independent: kind !== "tentative",
+  };
 }

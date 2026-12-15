@@ -1,6 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { parse } from "../src/analysis.js";
+import {
+  inlineExpressions,
+  protectOpaqueLiterals,
+} from "../src/literal-protection.js";
+import { printMarkdown } from "../src/markdown-printer.js";
+import { processLogicalDocument } from "../src/quality.js";
+import {
+  auditSentenceLayout,
+  formatSentences,
+} from "../src/sentence-layout.js";
+
 import { createHash } from "node:crypto";
 import { distinctInputs } from "../scripts/compare-formatters.mjs";
 import { fixtures } from "../scripts/formatter-oracle-cases.mjs";
@@ -13,6 +26,8 @@ import {
   monetaryCases,
   mixedCases,
 } from "./dollar-grammar-cases.js";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
 
 test("the dollar grammar has a consistent independent inventory", () => {
   const ids = new Set(),
@@ -124,4 +139,189 @@ test("dollar case IDs and source expectations are compatible with the historical
   }));
   const merged = distinctInputs([...existing, ...additions]);
   assert.equal(merged.length, 694 + 839);
+});
+
+test("selected dollar spans preserve literal spelling and unrelated findings", () => {
+  for (const { id, input, target, blocked, spans } of [
+    ...dollarCases,
+    ...expressionCases(),
+    ...monetaryCases(),
+    ...mixedCases,
+  ]) {
+    const tree = parse(input);
+    assert.deepEqual(
+      [...inlineExpressions(input)].map((t) => [t.start, t.end]),
+      spans,
+      id,
+    );
+    const printed = printMarkdown(input, tree);
+    for (const [a, b] of spans) assert(printed.includes(input.slice(a, b)), id);
+    assert.deepEqual(
+      auditSentenceLayout(input, tree).map((t) => [t.rule, t.line]),
+      blocked || input !== target ? [["fused", 1]] : [],
+      id,
+    );
+    const view = protectOpaqueLiterals(input, undefined, "lf");
+    const marked = view.sentenceView?.() ?? view;
+    assert.equal(
+      marked.restore(formatSentences(marked.text, parse(marked.text), marked)),
+      target,
+      id,
+    );
+    assert.equal(formatSentences(input, tree), target, id);
+    assert.equal(formatSentences(target, parse(target)), target, id);
+  }
+});
+
+test("dollar review examples have exact check, format and repeat behavior through the SDK", async () => {
+  for (const example of [...dollarCases, ...mixedCases])
+    await verifyDollarCase(example);
+});
+
+async function verifyDollarCase({ id, input, target, blocked }) {
+  const expected = blocked ? [["fused", 1]] : [];
+  for (const [mode, content] of [
+    ["check", input],
+    ["format", input],
+    ["format", target],
+    ["check", target],
+  ]) {
+    const changed = content !== target;
+    const result = await processLogicalDocument({
+      root,
+      mode,
+      path: "docs/sentence-example.md",
+      content: Buffer.from(content),
+    });
+    assert.deepEqual(result.errors, [], id);
+    assert.deepEqual(result.writtenPaths, [], id);
+    const pending = mode === "check" && changed;
+    assert.equal(result.exitCode, Number(blocked || pending), id);
+    assert.deepEqual(
+      result.diagnostics.map((t) => [t.rule, t.line]),
+      pending ? [["layout", 1]] : expected,
+      id,
+    );
+    assert.equal(
+      Buffer.from(result.document.contentBase64, "base64").toString("utf8"),
+      mode === "check" ? content : target,
+      id,
+    );
+  }
+}
+
+test("the reviewed reader keeps exact mathematical spellings and price refusals", async () => {
+  const examples = [
+    [
+      "01a",
+      "Compute $0.1234  +  x = 0$.\n",
+      "Compute $0.1234  +  x = 0$.\n",
+      false,
+    ],
+    [
+      "01b",
+      "It costs $10/month. Alpha!Beta. I paid 0.1234$.\n",
+      "It costs $10/month. Alpha!Beta. I paid 0.1234$.\n",
+      true,
+    ],
+    [
+      "02",
+      "Use $2|x:(y+1)| = 4 +$a  +  b$.\n",
+      "Use $2|x:(y+1)| = 4 +$a  +  b$.\n",
+      false,
+    ],
+    [
+      "03",
+      "It costs $10/month. Alpha!Beta. Use (1)$sin  x  =  c mod 5$.\n",
+      "It costs $10/month. Alpha!Beta. Use (1)$sin  x  =  c mod 5$.\n",
+      true,
+    ],
+    [
+      "04",
+      "Price: $10 | Discount: \\$5. Alpha!Beta. I paid 5$.\n",
+      "Price: $10 | Discount: \\$5. Alpha!Beta. I paid 5$.\n",
+      true,
+    ],
+    [
+      "05",
+      "Price: $10 | Stock: =5. Alpha!Beta. Use x=$a  +  b$.\n",
+      "Price: $10 | Stock: =5. Alpha!Beta. Use x=$a  +  b$.\n",
+      true,
+    ],
+    [
+      "06a",
+      "Price: $10/month | Stock: <=5. Alpha!Beta. Use x=$a  +  b$.\n",
+      "Price: $10/month | Stock: <=5. Alpha!Beta. Use x=$a  +  b$.\n",
+      true,
+    ],
+    [
+      "06b",
+      "Price: $10 (tax included) | Note: Alpha!Beta | Discount -5$.\n",
+      "Price: $10 (tax included) | Note: Alpha!Beta | Discount -5$.\n",
+      true,
+    ],
+    [
+      "07a",
+      "Price: $10/m^2. Alpha!Beta. Use x=$a  +  b$.\n",
+      "Price: $10/m^2. Alpha!Beta. Use x=$a  +  b$.\n",
+      true,
+    ],
+    [
+      "07b",
+      "Price: $10/m^2. Alpha!Beta. I paid 5$.\n",
+      "Price: $10/m^2. Alpha!Beta. I paid 5$.\n",
+      true,
+    ],
+    [
+      "08",
+      "Use $2  +  ln x. See f(x)$cm^2. Alpha!Beta. I paid 5$.\n",
+      "Use $2  +  ln x. See f(x)$cm^2. Alpha!Beta. I paid 5$.\n",
+      true,
+    ],
+    [
+      "09",
+      "Price: $10 (non-refundable). Alpha!Beta. Use x=$a  +  b$.\n",
+      "Price: $10 (non-refundable). Alpha!Beta. Use x=$a  +  b$.\n",
+      true,
+    ],
+    ["10a", "Only $10! save 5$.\n", "Only $10!\nsave 5$.\n", false],
+    [
+      "10b",
+      "Compute $2  +  3! mod 5. See Eq. 3$.\n",
+      "Compute $2  +  3! mod 5. See Eq. 3$.\n",
+      false,
+    ],
+    [
+      "11",
+      "Compute $2  +  ln x. See Eq. 3$.\n",
+      "Compute $2  +  ln x. See Eq. 3$.\n",
+      false,
+    ],
+    [
+      "12",
+      "Use $2  +  (x). Extra terms$.\n",
+      "Use $2  +  (x). Extra terms$.\n",
+      false,
+    ],
+    [
+      "13a",
+      "Compute $2|x:(y+1)|^2  =  4. Case 2$.\n",
+      "Compute $2|x:(y+1)|^2  =  4. Case 2$.\n",
+      false,
+    ],
+    [
+      "13b",
+      "Compute $2|x:(y+1)|!  =  4. Case 2$.\n",
+      "Compute $2|x:(y+1)|!  =  4. Case 2$.\n",
+      false,
+    ],
+    [
+      "15",
+      "Rate $5/h. Use x=$-2  +  ln x. See f(x)$cm. Alpha!Beta. I paid 5$.\n",
+      "Rate $5/h. Use x=$-2  +  ln x. See f(x)$cm. Alpha!Beta. I paid 5$.\n",
+      true,
+    ],
+  ];
+  for (const [id, input, target, blocked] of examples)
+    await verifyDollarCase({ id, input, target, blocked });
 });
