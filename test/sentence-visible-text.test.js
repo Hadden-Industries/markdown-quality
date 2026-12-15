@@ -917,6 +917,32 @@ test("nested labels and sibling quotations leave the speech end available", asyn
   }
 });
 
+test("local spans preserve earlier annotations and independent sentence findings", async () => {
+  for (const [first, rest] of [
+    ["Set debug='true'[docs](./).", "Type 'id=', then check users' records."],
+    ["Read 'Echo'[docs](./).", "Type 'id='.\nCheck users' IDs."],
+    ['Choose （"Press \'OK\'" on 24" screens）.', "Next."],
+  ])
+    await verify(
+      first + " " + rest.replace("\n", " ") + "\n",
+      first + "\n" + rest + "\n",
+    );
+});
+
+test("reserving quote endpoints keeps children, escapes and siblings visible", async () => {
+  for (const body of [
+    "She said 'Set prefix='id=', then press 'OK'.'",
+    "Set prompt='suffix=', Jr.' for names. Then go.'",
+    "Set prompt='greeting='[Hi](./), James' for names. Then go.'",
+    "She said 'Use prefix='\\'id\\'=', then go.'",
+    "She said 'Use prefix='【'id'】=', then go.'",
+    'She said "Insert （use "【" and "】"）. Then save."',
+  ]) {
+    const authored = body + "\nNext.\n";
+    await verify(authored, authored);
+  }
+});
+
 // The two ambiguous cases are outside this repair. Permit an unchanged
 // preview or a break after the complete utterance, never within it.
 test("deferred labels do not gain edits inside quoted text", async () => {

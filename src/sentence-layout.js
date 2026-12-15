@@ -1664,6 +1664,9 @@ function bindValues(text, ordered, tracks) {
       remaining?.weakEnd;
     const outer = independentEnd(remaining) && !ambiguousTail;
     if ((event.adjacentOperator || competingEnd) && !outer) continue;
+    // A compact value owns its end unless there is evidence of a
+    // complete inner value and a distinct, non-possessive outer close.
+    if (event.localEnd && (!outer || remaining.weakEnd)) continue;
     event.skip = remaining;
     event.adjacentEnd = adjacentEnd(closer);
     event.close = closer;
@@ -1702,7 +1705,6 @@ function localIntervals(text, paragraph, quotes, diagnostic, hints) {
           !gap &&
           apostropheRole(text, token, previous, true) === "internal";
         if (!token.escaped && !internal) {
-          scope.double = undefined;
           const left = scope.single;
           // A compact literal ending in an assignment operator has
           // its own closing quote when the rest of the run is external.
@@ -1727,6 +1729,14 @@ function localIntervals(text, paragraph, quotes, diagnostic, hints) {
           scope.double = undefined;
         } else if (scope.wide && delimiterRole(text, token, [], gap) === "open")
           scope.double = token.start;
+      } else if (
+        scope.double !== undefined &&
+        previous?.start === scope.double &&
+        token.end < token.textEnd &&
+        text[token.end] === '"'
+      ) {
+        // A single quoted character is content, even when it can
+        // otherwise begin or end a bracket group.
       } else if (openings.has(raw)) {
         groups.push(scope);
         scope = {
@@ -1775,24 +1785,12 @@ function endsExpression(text, token) {
   );
 }
 
-// Each subsequent ownership pass sees the same complete spans as one
-// object. The layout pass still reads the original source and offsets.
-function* ownershipTokens(text, paragraph, quotes, diagnostic, hints) {
-  const source = tokens(text, paragraph, quotes, diagnostic, hints);
-  if (!hints.spans.size) {
-    yield* source;
-    return;
-  }
-  let through = -1;
-  for (const token of source) {
-    if (token.start < through) continue;
-    const span = hints.spans.get(token.start);
-    if (!span) yield token;
-    else {
-      through = span.end;
-      yield { kind: "group", start: span.start, end: span.end };
-    }
-  }
+// Assign endpoints without deleting any intervening source tokens.
+// Single-quote candidates are committed after inner operands are bound.
+function doubleRole(spans, token) {
+  if (token.raw !== '"') return;
+  const span = spans.get(token.start);
+  if (span) return span.start === token.start ? "open" : "close";
 }
 
 // Exclude a wide opener/closer as quoted literal data only when the
@@ -1881,13 +1879,7 @@ function wideGroups(text, paragraph, quotes, diagnostic, hints) {
   const frames = wideStack(stack);
   let previous,
     prevGap = true;
-  for (const token of ownershipTokens(
-    text,
-    paragraph,
-    quotes,
-    diagnostic,
-    hints,
-  )) {
+  for (const token of tokens(text, paragraph, quotes, diagnostic, hints)) {
     const gap =
       !previous || previous.kind === "gap" || previous.kind === "hardBreak";
     if (token.kind === "hardBreak") {
@@ -1977,13 +1969,15 @@ function wideGroups(text, paragraph, quotes, diagnostic, hints) {
         }
       } else if (raw === '"') {
         const group = stack.at(-1);
+        const local = doubleRole(hints.spans, token);
         // A nested group may introduce its own double quote. A numeric
         // measurement does not open a new frame.
         const nested =
           group && !group.wide && !group.single && group.close !== '"';
         const opens = delimiterRole(text, token, [], gap) === "open";
-        if (nested && opens) frames.push({ wide: false, close: '"' });
-        else if (!frames.unwind('"') && opens)
+        if (local === "open" || (!local && nested && opens))
+          frames.push({ wide: false, close: '"' });
+        else if (!frames.unwind('"') && !local && opens)
           frames.push({ wide: false, close: '"' });
       } else if (stack.at(-1)?.close === raw) {
         frames.pop();
@@ -2024,13 +2018,7 @@ function delimiterEvidence(
     run = 0,
     operand = false,
     operator;
-  for (const token of ownershipTokens(
-    text,
-    paragraph,
-    quotes,
-    diagnostic,
-    hints,
-  )) {
+  for (const token of tokens(text, paragraph, quotes, diagnostic, hints)) {
     const gap =
       !previous || previous.kind === "gap" || previous.kind === "hardBreak";
     if (token.kind === "hardBreak") {
@@ -2062,7 +2050,11 @@ function delimiterEvidence(
         quoteStorage,
       );
       events.set(token.start, event);
-      if (operator) ordered.push(event);
+      if (operator) {
+        const span = hints.spans.get(token.start);
+        event.localEnd = span && span.start !== token.start;
+        ordered.push(event);
+      }
     } else if (token.kind === "text") {
       const internalCurly =
         token.raw === "’" &&
@@ -2072,7 +2064,8 @@ function delimiterEvidence(
           trailingApostrophe(text, token, previous));
       const role = internalCurly
         ? null
-        : delimiterRole(text, token, frames, gap);
+        : (doubleRole(hints.spans, token) ??
+          delimiterRole(text, token, frames, gap));
       if (role === "open" && opensGroup(token)) {
         frames.push(openings.get(token.raw));
         parents.push(scope);
@@ -2176,13 +2169,7 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
   let speech = {},
     previous,
     visible;
-  for (const token of ownershipTokens(
-    text,
-    paragraph,
-    quotes,
-    diagnostic,
-    hints,
-  )) {
+  for (const token of tokens(text, paragraph, quotes, diagnostic, hints)) {
     const afterSpace =
       !previous || previous.kind === "gap" || previous.kind === "hardBreak";
     if (token.kind === "hardBreak") {
@@ -2393,7 +2380,8 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
       const role =
         curly === "internal" || possessive
           ? null
-          : delimiterRole(text, token, nestedDouble ? [] : frames, afterSpace);
+          : (doubleRole(hints.spans, token) ??
+            delimiterRole(text, token, nestedDouble ? [] : frames, afterSpace));
       if (role === "open" && opensGroup(token)) {
         frames.push(openings.get(token.raw));
         groups.push(speech);
@@ -2745,6 +2733,8 @@ function scanParagraph(
     return joined.has(offset);
   }
   // Reuse the same source-offset decisions in the preliminary join pass.
+  // Leave the original tokens visible to each phase, including any
+  // protected escapes and structural groups inside a claimed pair.
   let pairs, spans;
   const intervals =
     sharedIntervals ??
@@ -2793,15 +2783,9 @@ function scanParagraph(
       previous.casedBefore = false;
       continue;
     }
-    const local =
-      token.raw === "'" || token.raw === '"'
-        ? intervals().get(token.start)
-        : undefined;
-    const delimiter = local
-      ? local.start === token.start
-        ? "open"
-        : "close"
-      : token.kind === "text"
+    const delimiter =
+      (token.raw === '"' ? doubleRole(intervals(), token) : undefined) ??
+      (token.kind === "text"
         ? closingDelimiter(
             text,
             token,
@@ -2810,7 +2794,7 @@ function scanParagraph(
             previous,
             quoteIndex,
           )
-        : null;
+        : null);
     // Nonbreaking spaces and other Unicode separators are authored
     // content. The Markdown preservation check folds only ASCII gaps.
     const editable =
