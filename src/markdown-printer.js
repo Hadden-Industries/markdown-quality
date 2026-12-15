@@ -155,8 +155,6 @@ function normalizeProse(raw, heading) {
       // A numeric marker can be literal prose at a soft continuation. Join it
       // to the preceding words rather than giving it block-start prominence.
       .replace(/\n(?=[0-9]{1,9}[.)][ \t])/gu, " ")
-      // A standalone number produced by sentence splitting remains prose.
-      .replace(/\n([0-9]{1,9})\.(?=\n|$)/gu, "\n$1\\.")
       .replace(/[ \t]+/gu, " ")
   );
 }
@@ -170,8 +168,13 @@ function renderInlines(text, children, context) {
     switch (node.type) {
       case "text": {
         let plain = normalizeText(raw, heading);
+        // Apply block-start escaping only to the outer text of a paragraph.
+        // Escapes inside shortcut and collapsed labels change the identifier.
+        if (siblings === children && !heading && !table)
+          plain = plain.replace(/\n([0-9]{1,9})\.(?=\n|$)/gu, "\n$1\\.");
         // A hard break loses indentation when printed. Preserve an authored hash as text.
         if (
+          siblings === children &&
           siblings?.[index - 1]?.type === "break" &&
           /^#{1,6}(?:[ \t]|$)/u.test(plain)
         )

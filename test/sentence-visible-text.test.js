@@ -333,6 +333,99 @@ test("inline boundaries distinguish a label gap from subsequent prose", async ()
   }
 });
 
+test("reference labels, compact operands and enclosing quotations retain their source boundaries", async () => {
+  {
+    const text = "Read [step\n2.] now.\n\n[step 2.]: ./\n";
+    await verify(text, text);
+  }
+  {
+    const text = "She said ‘I’[m ready](./). Call me.’\nNext.\n";
+    await verify(text, text);
+  }
+  await verify(
+    "She said 'He yelled 'Go now!' Then I set x='yes' and left.' Next.\n",
+    "She said 'He yelled 'Go now!' Then I set x='yes' and left.'\nNext.\n",
+  );
+  await verify(
+    "She said 'He yelled 'Go now!' Then I set x='5' and left.' Next.\n",
+    "She said 'He yelled 'Go now!' Then I set x='5' and left.'\nNext.\n",
+  );
+  {
+    const text =
+      "She said 'Set msg='I'[m](./) ready. Press 'OK' now'. Then go to step 2'.\nNext.\n";
+    await verify(text, text);
+  }
+  {
+    const text =
+      "Set prompt='Set x='ok' and press 'OK'. Then update users' records'.\nNext.\n";
+    await verify(text, text);
+  }
+  {
+    const text =
+      "She said ‘Pay 1’[234.50 CHF](./). Call us’ and left.\nNext.\n";
+    await verify(text, text);
+  }
+  {
+    const text = "She said ‘I’[*m* ready](./). Call me.’\nNext.\n";
+    await verify(text, text);
+  }
+  await verify(
+    "Download ‘Annual Report 2024’[123.50 KB](./). Check users’ permissions.\n",
+    "Download ‘Annual Report 2024’[123.50 KB](./).\nCheck users’ permissions.\n",
+  );
+});
+
+test("a soft join cannot change expression starts or ellipsis ownership on a second pass", async () => {
+  for (const [input, expected, line] of [
+    ["First. $x +\ny$.\n", "First.\n$x + y$.\n", 1],
+    [
+      "Set msg='I'[m](./)...\nready. Press 'OK'.' Next.\n",
+      "Set msg='I'[m](./)... ready. Press 'OK'.'\nNext.\n",
+      2,
+    ],
+  ]) {
+    for (const lf of ["\n", "\r\n"]) {
+      const source = input.replaceAll("\n", lf);
+      const target = expected.replaceAll("\n", lf);
+      const tree = parse(source);
+      assert.deepEqual(
+        auditSentenceLayout(source, tree).map((v) => [v.rule, v.line]),
+        [
+          ["fused", line],
+          ["wrap", 2],
+        ],
+      );
+      assert.equal(
+        formatSentences(source, tree, { endOfLine: "preserve" }),
+        target,
+      );
+      assert.equal(
+        formatSentences(target, parse(target), { endOfLine: "preserve" }),
+        target,
+      );
+      assert.deepEqual(meaning(source), meaning(target));
+      const checked = await observe(source, "check");
+      assert.equal(checked.exit, 1);
+      const formatted = await observe(source, "format");
+      assert.deepEqual(formatted, { exit: 0, output: expected, rules: [] });
+    }
+    await verify(expected, expected);
+  }
+});
+
+test("mathematical evidence belongs to the leading number and ends at a hard break", async () => {
+  for (const price of ["$5", "$4.50", "$𝟛"]) {
+    for (const delimiter of [" ", "\n", "\\\n"]) {
+      const first = "It costs " + price + ".";
+      const second = "See the 2-D model ($E = mc^2. Extra terms$).\n";
+      await verify(
+        first + delimiter + second,
+        first + (delimiter === " " ? "\n" : delimiter) + second,
+      );
+    }
+  }
+});
+
 test("an assignment has the same delimiters before and after a soft join", async () => {
   const input = "She said 'Set name='New\nYork'.' Next.\n";
   const expected = "She said 'Set name='New York'.'\nNext.\n";

@@ -14,6 +14,7 @@ import { parse, postprocess, preprocess } from "micromark";
 import { frontmatter } from "micromark-extension-frontmatter";
 import { gfm } from "micromark-extension-gfm";
 import * as prettier from "prettier";
+import { referenceMatters } from "./reference-frontmatter.mjs";
 import { defaultAnalyzerLimits as limits } from "../src/analyzer-limits.js";
 import { OperationError } from "../src/contracts.js";
 import { resolveEngineTool } from "../src/engine-identity.js";
@@ -61,15 +62,15 @@ const prettierOptions = {
 // preservation check. Fold soft ASCII gaps only in ordinary prose. Leave
 // code, raw HTML, metadata, destinations and nonbreaking spaces intact.
 function meaning(text, options) {
-  const dialect = options?.syntax?.frontmatter ?? "yaml";
+  const matters = referenceMatters(options?.syntax);
   const tree = fromMarkdown(text, {
-    extensions: [gfm(), frontmatter([dialect])],
-    mdastExtensions: [gfmFromMarkdown(), frontmatterFromMarkdown([dialect])],
+    extensions: [gfm(), frontmatter(matters)],
+    mdastExtensions: [gfmFromMarkdown(), frontmatterFromMarkdown(matters)],
   });
   const pending = [tree];
   const headings = new GithubSlugger();
   const anchors = [];
-  const formulas = displayPayloads(text, dialect);
+  const formulas = displayPayloads(text, matters);
   while (pending.length) {
     const node = pending.pop();
     if (node.type === "heading") {
@@ -83,7 +84,7 @@ function meaning(text, options) {
       node.value = node.value.replace(/[ \t\r\n]+/gu, " ");
     else if (node.type === "inlineCode")
       node.value = node.value.replace(/\r\n?|\n/gu, " ");
-    else if (["code", "html", "yaml", "toml"].includes(node.type))
+    else if (["code", "html", "yaml", "toml", "json"].includes(node.type))
       node.value = node.value.replace(/\r\n?/gu, "\n");
     if (node.children)
       for (let i = node.children.length - 1; i >= 0; i--)
@@ -95,9 +96,9 @@ function meaning(text, options) {
 // Use the parser's paragraph stream so BOM offsets, blockquote markers
 // and list indentation cannot enter payload bytes. This policy protects
 // a single display occupying the paragraph, not inline expressions.
-function displayPayloads(text, dialect) {
+function displayPayloads(text, matters) {
   if (!text.includes("$$")) return [];
-  const parser = parse({ extensions: [gfm(), frontmatter([dialect])] });
+  const parser = parse({ extensions: [gfm(), frontmatter(matters)] });
   const events = postprocess(
     parser.document().write(preprocess()(text, undefined, true)),
   );

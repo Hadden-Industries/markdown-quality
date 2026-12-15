@@ -7,20 +7,10 @@ import { frontmatterFromMarkdown } from "mdast-util-frontmatter";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { parse } from "../src/markdown-parser.js";
+import { referenceMatters } from "../scripts/reference-frontmatter.mjs";
 
-function reference(text, syntax = { frontmatter: "yaml" }) {
-  const matters =
-    syntax.frontmatter === false
-      ? []
-      : syntax.frontmatter === "json"
-        ? [{ type: "json", marker: "-", anywhere: false }]
-        : [
-            {
-              type: syntax.frontmatter,
-              marker: syntax.frontmatter === "toml" ? "+" : "-",
-              anywhere: false,
-            },
-          ];
+function reference(text, syntax) {
+  const matters = referenceMatters(syntax);
   return fromMarkdown(text, {
     extensions: [gfm({ singleTilde: true }), frontmatter(matters)],
     mdastExtensions: [gfmFromMarkdown(), frontmatterFromMarkdown(matters)],

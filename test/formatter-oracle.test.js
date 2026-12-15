@@ -31,14 +31,14 @@ test("the pinned formatting stages match the reviewed fixture inventory", async 
     );
   }
   const { comparison } = report;
-  assert.deepEqual(comparison.inventory, { layout: 60, sentence: 621 });
-  assert.equal(comparison.cases.length, 681);
+  assert.deepEqual(comparison.inventory, { layout: 60, sentence: 625 });
+  assert.equal(comparison.cases.length, 685);
   assert.deepEqual(comparison.referenceOnly, []);
   assert.deepEqual(comparison.failures, []);
   for (const [name, both, candidateOnly] of [
-    ["preservation", 639, 42],
-    ["stability", 681, 0],
-    ["sentenceOutput", 326, 295],
+    ["preservation", 643, 42],
+    ["stability", 685, 0],
+    ["sentenceOutput", 330, 295],
   ]) {
     assert.deepEqual(comparison[name], {
       both,
@@ -212,7 +212,7 @@ test("the development supplement freezes exact bytes without requiring a private
     return createHash("sha256").update(bytes).digest("hex");
   }
   assert.equal(literalInputs.length, 42);
-  assert.equal(sentenceExamples.length, 605);
+  assert.equal(sentenceExamples.length, 609);
   assert.equal(
     digest(literalInputs),
     "974c86a3ed97243b23e57418a4f6241b5ba8f95c05e0930e6dfba7cbd1e1c2be",
@@ -340,10 +340,18 @@ test("the development supplement freezes exact bytes without requiring a private
   assert.equal(
     digest(
       sentenceExamples
-        .slice(597)
+        .slice(597, 605)
         .map(({ id, input, expected }) => [id, input, expected.output]),
     ),
     "7aa048fae7d318ef96829bf01a0f2ae5c3259464a23c0fc0cddae01e2a2acc6c",
+  );
+  assert.equal(
+    digest(
+      sentenceExamples
+        .slice(605)
+        .map(({ id, input, expected }) => [id, input, expected.output]),
+    ),
+    "fab555c020000d777004245eb7fa30181028f02b4544e623fb15d7edccaa7958",
   );
 });
 
@@ -663,6 +671,37 @@ test("display boundaries follow the parsed task item and retain source character
       changed,
       changed,
       "Changed Markdown meaning",
+    );
+  }
+});
+
+test("the comparison parser honors disabled and JSON front matter on both sides", async () => {
+  // The blank line prevents a Setext heading when metadata is disabled.
+  const input = '---\n{"name": "a  b"}\n\n---\n\n$$\nx  + y\n$$\n';
+  for (const frontmatter of [false, "json", "yaml", "toml"]) {
+    const row = {
+      id: "frontmatter",
+      stage: "sentence",
+      input,
+      expected: { output: input },
+      options: { syntax: { frontmatter } },
+    };
+    const identity = (output) => ({ output });
+    const result = await compareCase(row, identity, identity);
+    for (const side of [result.reference, result.candidate]) {
+      assert.equal(side.status, "completed");
+      assert.equal(side.preserved, true);
+      assert.equal(side.stable, true);
+    }
+    const changed = await compareCase(
+      row,
+      (text) => ({ output: text.replace("x  + y", "x + y") }),
+      (text) => ({ output: text.replace("a  b", "a b") }),
+    );
+    assert.equal(changed.reference.preserved, false);
+    assert.equal(
+      changed.candidate.preserved,
+      frontmatter === false || frontmatter === "toml",
     );
   }
 });
