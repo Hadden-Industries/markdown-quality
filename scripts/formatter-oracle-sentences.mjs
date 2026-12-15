@@ -987,4 +987,60 @@ export const sentenceExamples = [
     "The film 'Up'[s](./) won. Read 'Echo'[docs](./).\nUse file+'.md'.\n",
     "The film 'Up'[s](./) won.\nRead 'Echo'[docs](./).\nUse file+'.md'.\n",
   ),
+
+  // Paired scope controls and preserved exterior breaks from fd0041d.
+  unchanged(
+    "review-3ba/group-01",
+    "She said 'Set limit='≥10 ms'. Then save.'\nNext.\n",
+  ),
+  unchanged(
+    "review-3ba/group-01-plus",
+    "She said 'Set limit='+10 ms'. Then save.'\nNext.\n",
+  ),
+  unchanged(
+    "review-3ba/group-02",
+    "Set prompt='Set name='O'[Neil](./)'. Then save.'\nNext.\n",
+  ),
+  ...pair(
+    "review-3ba/group-03",
+    "Use 'getUser().name'[docs](./). Then save.\n",
+    "Use 'getUser().name'[docs](./).\nThen save.\n",
+  ),
+  ...pair(
+    "review-3ba/group-04",
+    "Read ‘Echo’[docs](./). Check users’ records.\n",
+    "Read ‘Echo’[docs](./).\nCheck users’ records.\n",
+  ),
+  ...pair(
+    "review-3ba/group-05",
+    "Read ‘Chapter 5’[2nd edition](./). Next.\n",
+    "Read ‘Chapter 5’[2nd edition](./).\nNext.\n",
+  ),
+  ...pair(
+    "review-3ba/group-05-cjk",
+    "按‘1’2次。 按‘2’3次。\n",
+    "按‘1’2次。\n按‘2’3次。\n",
+  ),
+  unchanged(
+    "review-3ba/group-07",
+    "Set msg='[Start](./). Set x='ok'. Click \\'Save\\'. Then exit.'\nNext.\n",
+  ),
+  ...pair(
+    "review-3ba/group-09",
+    "Set prefix='id='[docs](./). I'[m](./) checking users' IDs.\n",
+    "Set prefix='id='[docs](./).\nI'[m](./) checking users' IDs.\n",
+  ),
+  unchanged(
+    "review-3ba/group-10",
+    "She said 'Set x='ok' and select 'I'[m](./) online (beta)'. Then go.'\nNext.\n",
+  ),
+  ...pair(
+    "review-3ba/group-12",
+    "Set msg='Click （press 'See 【users' IDs】'）. Then go.' Next.\n",
+    "Set msg='Click （press 'See 【users' IDs】'）. Then go.'\nNext.\n",
+  ),
+  unchanged(
+    "review-3ba/group-13",
+    "Set msg='Click （press 'OK' when \"Read 'Echo'[docs](./)\" appears）. Then go.'\nNext.\n",
+  ),
 ];
