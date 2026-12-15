@@ -173,7 +173,7 @@ def approved_core(directory, manifest_sha, backend, source):
         "coreSha256": core["sha256"], "coreIntegrity": core["integrity"],
     }
     if backend == BASELINE:
-        ensure(identity == {**POLICY["firstPartyBaseline"], "manifestSha256": manifest_sha},
+        ensure(identity == POLICY["firstPartyBaseline"],
                "Comparison requires the issued baseline source, core digest and registry integrity.")
         original_tool = bodies["package/assets/tool-manifest.json"]
         tool = json.loads(original_tool)
@@ -388,7 +388,7 @@ def run_pairs(output, run, specs, packages, node):
     return decisions, ledger_sha256, probes
 
 
-def verify_write_pass(raw, spec, name):
+def verify_write_pass(raw, spec, name, sizes):
     """Both real passes must account for the complete, originally staged selection."""
     first = name == "first-pass"
     targets = spec["writeExpected"]
@@ -397,16 +397,21 @@ def verify_write_pass(raw, spec, name):
     ensure(name in ("first-pass", "second-pass") and raw["operation"] == "format"
            and raw["dryRun"] is False and type(raw["exitCode"]) is int and raw["exitCode"] == 0
            and raw["operationStatus"] == "completed" and raw["qualityStatus"] == "clean"
-           and raw["qualityBasis"] == "applied" and raw["selection"]["files"] == paths
+           and raw["qualityBasis"] == "applied" and "document" in raw and raw["document"] is None
+           and raw["selection"].get("mode") == "explicit" and raw["selection"]["files"] == paths
            and raw["writtenPaths"] == (paths if first else []), f"Wrong {name} selection or write effect.")
     ensure([doc["path"] for doc in documents] == paths, f"Incomplete {name} document inventory.")
     for doc in documents:
         path = doc["path"]
         candidate = doc["candidate"]
-        expected_input = sha256(spec["writeInputs"][path].encode("utf-8")) if first else targets[path]
+        initial = spec["writeInputs"][path].encode("utf-8")
+        expected_input = sha256(initial) if first else targets[path]
+        input_size = len(initial) if first else sizes[path]
         ensure(doc["analysisStatus"] == "completed" and doc["writeStatus"] == ("written" if first else "unchanged")
                and isinstance(candidate, dict) and candidate["inputSha256"] == expected_input
-               and candidate["outputSha256"] == targets[path] and candidate["changed"] is first,
+               and candidate["outputSha256"] == targets[path] and candidate["changed"] is first
+               and type(candidate.get("inputBytes")) is int and candidate["inputBytes"] == input_size
+               and type(candidate.get("outputBytes")) is int and candidate["outputBytes"] == sizes[path],
                f"Wrong {name} proposal at {path}.")
 
 
@@ -455,15 +460,15 @@ def verify_parity(directory, run):
             report_hashes[f"{backend}/{name}.json"] = file_digest(original).hexdigest()
         fused = next(item for item in spec["fixtures"] if item["name"] == "fused")
         ensure(file_digest(root / "fault-data/fused.md").hexdigest() == fused["sha256"], "Fault changed input bytes.")
+        # Use the same hash-verified converged bytes on both passes.
+        sizes = {path: len(pinned_bytes(root / "second-pass-data" / path, digest))
+                 for path, digest in spec["writeExpected"].items()}
         for name in ("first-pass", "second-pass"):
             original = root / (name + ".json")
             raw = read(original)
             verify_report_identity(raw, backend, run[backend])
-            verify_write_pass(raw, spec, name)
+            verify_write_pass(raw, spec, name, sizes)
             report_hashes[f"{backend}/{name}.json"] = file_digest(original).hexdigest()
-        for path, digest in spec["writeExpected"].items():
-            ensure(file_digest(root / "second-pass-data" / path).hexdigest() == digest,
-                   f"Unexpected converged fixture bytes: {backend}/{path}.")
     return {"reports": report_hashes, "outcomes": outcomes}
 
 

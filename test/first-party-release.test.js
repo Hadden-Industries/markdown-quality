@@ -42,7 +42,8 @@ const artifact = {
 const prior = {
   version: "4.0.1",
   source: "bc1039fc0bba3de115980c62551dd8ae9cb04a33",
-  manifestSha256: "e".repeat(64),
+  manifestSha256:
+    "70d1c37c85862d6049d8bbaf9bfb886f2157a73c999af9bdaa6eaa01635b045d",
   coreSha256:
     "c6c3c8c958fb38c6223b60339dbeded18c6b87a1f84d7bce434c301faac52c23",
   coreIntegrity:
@@ -214,6 +215,8 @@ test("a later patch can compare with the published baseline while restoring its 
     { ...prior, coreSha256: restore.coreSha256 },
     { ...prior, coreIntegrity: restore.coreIntegrity },
     { ...prior, manifestSha256: "invalid" },
+    { ...prior, manifestSha256: restore.manifestSha256 },
+    { ...prior, manifestSha256: candidate.manifestSha256 },
   ]) {
     setPerformance(record, { ...measured, baseline });
     assert.throws(() => admit(record, selected));
