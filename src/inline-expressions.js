@@ -82,69 +82,134 @@ function afterPostfix(text, at) {
   return skip(text, read(/[!′']+/uy, text, skip(text, at)));
 }
 
-// Read the first clause as a possible charge, independently of its
-// mathematical reading. Require a complete unit, field, note or charge.
-// A relation, power or operation inside a group does not fit this grammar.
-function chargeClause(text) {
-  const unit = read(word, text, 0);
-  let at = skip(text, unit);
-  if (text[at] === "|") {
-    const field = /^\|\s*[\p{L}\p{M}][\p{L}\p{M}\p{N} _-]*[:：]/u.exec(
-      text.slice(at),
-    );
-    return Boolean(field && !definition(text, at + field[0].length));
+// Read the first clause at its own depth. A stop in a price note
+// belongs to the note. An operator inside a group is arithmetic evidence.
+function firstClause(text) {
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "(") depth++;
+    else if (ch === ")") {
+      if (!depth) return;
+      depth--;
+    } else if (depth) {
+      if (/[\p{Sm}^_*/\\]/u.test(ch)) return;
+    } else if (/[.!?]/u.test(ch) && /\s/u.test(text[i + 1])) {
+      const after = skip(text, i + 1);
+      if (ch === "!" && (continuation(text, after) || definition(text, after)))
+        continue;
+      return {
+        head: text.slice(0, i).trim(),
+        stop: ch,
+        rest: text.slice(after),
+      };
+    }
   }
+  if (!depth) return { head: text.trim(), rest: "" };
+}
+
+// A field owns only its own value. A paired bar with an immediate
+// relation can instead enclose one operand such as a ratio.
+function priceField(text) {
+  const match = /^\|\s*[\p{L}\p{M}][\p{L}\p{M}\p{N} \t_-]*[:：]/u.exec(text);
+  if (!match || definition(text, match[0].length)) return false;
+  const close = text.indexOf("|", match[0].length);
+  if (close !== -1 && definition(text, close + 1)) {
+    const inside = text.slice(1, close).trim();
+    // A delimiter attached to both sides of one operand can own
+    // the relation. A standalone column separator cannot.
+    if (
+      !/\s/u.test(text[1]) &&
+      !/\s/u.test(text[close - 1]) &&
+      !/[.!?]\s/u.test(inside)
+    )
+      return false;
+  }
+  return true;
+}
+
+function chargeClause(text) {
+  let at = skip(text, read(word, text, 0));
+  if (text[at] === "|") return priceField(text.slice(at));
   if (text[at] === "/") {
     const start = skip(text, at + 1);
     const end = read(word, text, start);
     if (end === start) return false;
     at = skip(text, end);
   }
-  if (at === text.length) return true;
-  if (text[at] === "(")
-    return /^\([\p{L}\p{M}\p{N}%.,\s]+\)$/u.test(text.slice(at));
   if (text[at] === "!") at = skip(text, at + 1);
-  if (!/^[+−-]$/u.test(text[at] ?? "")) return false;
-  const charge = skip(text, at + 1);
-  return /^(?:\\?\$)?[\p{L}\p{N}\p{M}%.,\s]+$/u.test(text.slice(charge));
+  if (/^[+−-]$/u.test(text[at] ?? "")) at = skip(text, at + 1);
+  // Surcharges, annotations and surrounding prose. A relation,
+  // exponent or TeX control would leave the clause unexplained.
+  return /^(?:\\?\$)?[\p{L}\p{M}\p{N}%.,\s()]*$/u.test(text.slice(at));
 }
 
-// A trailing amount needs its own introducer. A bare final digit or
-// the last letters of a TeX command cannot establish a second price.
+// Read grouping separators only between whole groups of three digits.
+// The ordinary single-separator spelling stays identical to decimal.
+function amountEnd(text, start) {
+  const end = read(decimal, text, start);
+  if (end === start || !/[.,\u00a0\u202f]/u.test(text[end] ?? "")) return end;
+  return Math.max(
+    end,
+    read(
+      /\p{Nd}{1,3}([.,\u00a0\u202f])\p{Nd}{3}(?:\1\p{Nd}{3})*(?:[.,]\p{Nd}+)?/uy,
+      text,
+      start,
+    ),
+  );
+}
+
+// A monetary endpoint uses the same signed operand and decimal rules
+// on either side. Read one token at a time, never retry a numeric suffix.
 function endsInAmount(text) {
-  const amount = /[\s:：]\p{Nd}+(?:[.,]\p{Nd}+)?$/u.exec(text);
-  if (!amount) return false;
-  const label = text.slice(0, amount.index).trimEnd();
-  return /(?:^|[^\p{L}\p{M}\\])[\p{L}\p{M}]+[:：]?$/u.test(label);
+  let at = 0;
+  while (at < text.length) {
+    const end = amountEnd(text, at);
+    if (end === at) {
+      at++;
+      continue;
+    }
+    if (end === text.length) {
+      let before = at;
+      if (/[+−-]/u.test(text[before - 1])) before--;
+      if (!before) return true;
+      if (!/[\s:：]/u.test(text[before - 1])) return false;
+      const label = text.slice(0, before).trimEnd();
+      if (/[.!?]$/u.test(label)) return true;
+      return /(?:^|[^\p{L}\p{M}\\])[\p{L}\p{M}]+[:：]?$/u.test(label);
+    }
+    at = end;
+  }
+  return false;
 }
 
 function monetaryReading(body, first) {
-  if (first.start) return;
-  const stop = /[.!?]\s+(?=\S)/u.exec(body);
-  if (!stop) return;
-  const clause = body
-    .slice(first.end, stop.index)
+  const end =
+    first.role === "number" ? amountEnd(body, first.start) : first.end;
+  const suffix = body
+    .slice(end)
     .replace(/\\([+\-*/|])/gu, "$1")
     .trim();
   if (first.role === "word") {
-    // A unit attached to a preceding expression can itself look like
-    // division. Look only through the unit, before surrounding prose.
+    // A unit ratio can introduce ordinary prose without a full stop.
     if (
-      !/^\/[\p{L}\p{M}][\p{L}\p{M}\p{N}^]*(?=$|[\s\p{Pe}\p{Pf}\p{Pd}|,])/u.test(
-        clause,
-      )
+      /^\/[\p{L}\p{M}][\p{L}\p{M}\p{N}^]*(?=$|[\s\p{Pe}\p{Pf}\p{Pd}|,.!?])/u.test(
+        suffix,
+      ) &&
+      endsInAmount(suffix)
     )
-      return;
-  } else if (!chargeClause(clause)) return;
-  const rest = body.slice(stop.index + stop[0].length);
-  // A factorial followed by a single lowercase infix operation
-  // has no independent prose clause identifying the final amount.
+      return "possible";
+    return;
+  }
+  if (priceField(suffix)) return endsInAmount(suffix) ? "pair" : "possible";
+  const clause = firstClause(suffix);
+  if (!clause?.rest || !chargeClause(clause.head)) return;
   if (
-    body[stop.index] === "!" &&
-    /^[\p{Ll}\p{Lo}][\p{L}\p{M}]*\s+\p{Nd}+(?:[.,]\p{Nd}+)?$/u.test(rest)
+    clause.stop === "!" &&
+    /^[\p{Ll}\p{Lo}][\p{L}\p{M}]*\s+\p{Nd}+(?:[.,]\p{Nd}+)?$/u.test(clause.rest)
   )
     return;
-  return endsInAmount(rest) ? "pair" : "possible";
+  return endsInAmount(clause.rest) ? "pair" : "possible";
 }
 
 function numericRole(body, first) {
@@ -178,7 +243,7 @@ function symbolRole(body, first) {
   if (first.role !== "word") return "formula";
   // An apparent unit can compete with a preceding expression, but
   // a symbolic numerator alone cannot establish a monetary opening.
-  if (monetaryReading(body, first) === "pair") return "plain";
+  if (monetaryReading(body, first)) return "provisional";
   const end = afterPostfix(body, first.end);
   if (end === body.length || /^[\\([{]/u.test(body[end])) return "formula";
   const step = continuation(body, end);
@@ -236,7 +301,7 @@ function intervalBody(body) {
     intervalEndpoint(inner.slice(at + 1).trim())
   );
 }
-function expressionRole(body, interval) {
+function expressionRole(body, interval, opens) {
   if (interval) return "formula";
   const first = operand(body, 0);
   if (!first) return body[0] === "!" && operand(body, 1) ? "formula" : "plain";
@@ -245,7 +310,9 @@ function expressionRole(body, interval) {
     if (!role) return;
     const monetary = monetaryReading(body, first);
     if (monetary === "pair") return;
-    return monetary === "possible" ? "plain" : role;
+    // A provisional charge can only preempt a formula on the right
+    // when the second delimiter can actually open that formula.
+    return monetary === "possible" && opens ? "provisional" : role;
   }
   if (/^[\p{Sm}%]*[.!?,;:]\s/u.test(body)) return "plain";
   return symbolRole(body, first);
@@ -289,7 +356,7 @@ function terminalBarCloses(body) {
 
 export function expressionEvidence(body, before, after, opens, bracketed) {
   const interval = intervalBody(body);
-  const kind = expressionRole(body, interval);
+  const kind = expressionRole(body, interval, opens);
   if (kind && (!bracketed || interval)) {
     // Flank evidence ranks competing pairs only. A complete isolated
     // expression may start with a negation or open interval.
@@ -323,6 +390,6 @@ export function expressionEvidence(body, before, after, opens, bracketed) {
         pairedBar ||
         interval ||
         !operatorEnd);
-    return { strong, credible };
+    return { strong, credible, provisional: kind === "provisional" };
   }
 }

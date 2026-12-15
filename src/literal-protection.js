@@ -23,7 +23,7 @@ export function isLineBreak(value) {
 
 // Discover each interval between consecutive eligible dollar signs once.
 // Two intervals may propose the same sign. Neither receives ownership yet.
-function* expressionCandidates(text, start, end, softGap) {
+export function* expressionCandidates(text, start, end, softGap) {
   if (!text.slice(start, end).includes("$")) return;
   let left = -1,
     labelStart = false,
@@ -84,14 +84,16 @@ function* expressionCandidates(text, start, end, softGap) {
 }
 
 // Adjacent candidates conflict only at their shared dollar. Maximize
-// independently supported spans, then all credible spans, then the
-// total. A complete expression outranks a possible price conflict.
+// strong, credible and nonmonetary spans in that order, then the
+// total. Two provisional charges cannot displace an intact formula.
 // Keep the earlier solution on a tie. Never copy a growing prefix.
 function* selectChain(chain) {
   const keep = new Uint8Array(chain.length);
   let strong = 0,
     formulas = 0,
     priorFormulas = 0,
+    independent = 0,
+    priorIndependent = 0,
     total = 0,
     priorStrong = 0,
     priorTotal = 0;
@@ -99,6 +101,8 @@ function* selectChain(chain) {
     const withStrong = priorStrong + Number(chain[i].strong);
     const withTotal = priorTotal + 1;
     const withFormulas = priorFormulas + Number(chain[i].credible);
+    const withIndependent = priorIndependent + Number(!chain[i].provisional);
+    priorIndependent = independent;
     priorFormulas = formulas;
     priorStrong = strong;
     priorTotal = total;
@@ -106,11 +110,14 @@ function* selectChain(chain) {
       withStrong > strong ||
       (withStrong === strong &&
         (withFormulas > formulas ||
-          (withFormulas === formulas && withTotal > total)))
+          (withFormulas === formulas &&
+            (withIndependent > independent ||
+              (withIndependent === independent && withTotal > total)))))
     ) {
       keep[i] = 1;
       strong = withStrong;
       formulas = withFormulas;
+      independent = withIndependent;
       total = withTotal;
     }
   }

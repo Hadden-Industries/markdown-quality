@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { parse } from "../src/analysis.js";
 import {
+  expressionCandidates,
   inlineExpressions,
   protectOpaqueLiterals,
 } from "../src/literal-protection.js";
@@ -302,4 +303,91 @@ test("independent price and equation clauses cannot borrow one another's delimit
     }
   }
   assert.equal(sources.size, 2592);
+});
+
+// Cover actual competing intervals. The numeric coefficient matrix
+// above exercises different admission rules, since a dollar directly
+// followed by a digit cannot close the preceding candidate.
+test("symbolic starts and attached units exercise both shared endpoints", () => {
+  const sources = new Set();
+  const reached = { neither: 0, left: 0, right: 0, both: 0 };
+  for (const price of [
+    "",
+    "It costs $10 (tax included). ",
+    "Rate: $5/h. ",
+    "Offer $-10.00 (per ticket). ",
+  ])
+    for (const prefix of ["Use (", "Use x=", "Calculate 2^"])
+      for (const formula of [
+        "$sin  x  =  0$",
+        "$x  +  y$",
+        "$\\sqrt{a  +  b}$",
+        "$(x  +  1)$",
+        "$n  +  1$",
+        "$a  b$",
+        "$2  +  ln x. See f(x)$",
+      ])
+        for (const suffix of [
+          "",
+          "m/s for 5$",
+          "m/s² for .50$",
+          "m/s. I paid 5$",
+        ]) {
+          const head = price + prefix;
+          const input =
+            head +
+            formula +
+            suffix +
+            (prefix.endsWith("(") ? ")." : ".") +
+            "\n";
+          assert(!sources.has(input), input);
+          sources.add(input);
+          const start = head.length,
+            end = start + formula.length;
+          const candidates = [...expressionCandidates(input, 0, input.length)];
+          const left = candidates.some((c) => c.end - 1 === start);
+          const right = candidates.some((c) => c.start === end - 1);
+          reached[
+            left ? (right ? "both" : "left") : right ? "right" : "neither"
+          ]++;
+          assert.deepEqual(
+            [...inlineExpressions(input)].map((c) => [c.start, c.end]),
+            [[start, end]],
+            input,
+          );
+        }
+  assert.equal(sources.size, 336);
+  assert.deepEqual(reached, { neither: 66, left: 162, right: 54, both: 54 });
+});
+
+test("currency amounts and note scopes preserve the original diagnostic line", () => {
+  for (const price of [
+    "$10/month today.",
+    "$10 (incl. tax).",
+    "$10 (incl. tax (local)).",
+    "$-10.00 (per ticket).",
+    "$.50 (local).",
+    "$10 | Unit\tprice: 4.",
+    "$10 | Unit price: 4.",
+  ])
+    for (const amount of ["5$", "5.00$", ".50$", "0.50$", "-.50$", "1,000.00$"])
+      for (const intro of ["I paid ", "Total: "]) {
+        const source =
+          "Details\n\nPrice: " +
+          price +
+          " Alpha!Beta. " +
+          intro +
+          amount +
+          ".\n";
+        assert.deepEqual([...inlineExpressions(source)], [], source);
+        assert.deepEqual(
+          auditSentenceLayout(source, parse(source)).map((t) => [
+            t.rule,
+            t.line,
+          ]),
+          [["fused", 3]],
+          source,
+        );
+        assert.equal(formatSentences(source, parse(source)), source);
+      }
 });
