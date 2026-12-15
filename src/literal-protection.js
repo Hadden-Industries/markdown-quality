@@ -20,16 +20,22 @@ export function isLineBreak(value) {
   return /^<br(?=[ \t\r\n/>])/iu.test(value);
 }
 
-// Recognize a single-line expression in one authored text node. The
+// An expression stays in one parsed text node. The layout pass can
+// recognize a single line assembled across ordinary soft wraps. The
 // dollar signs must be single, unescaped and touch their payload. Never
 // let an ordinary price borrow a currency symbol from a later amount.
-export function* inlineExpressions(text, start = 0, end = text.length) {
+export function* inlineExpressions(
+  text,
+  start = 0,
+  end = text.length,
+  soft = false,
+) {
   if (!text.slice(start, end).includes("$")) return;
   let left = -1;
   for (let i = start; i < end; i++) {
     const ch = text[i];
     if (ch === "\r" || ch === "\n") {
-      left = -1;
+      if (!soft) left = -1;
       continue;
     }
     if (ch === "\\") {
@@ -42,24 +48,27 @@ export function* inlineExpressions(text, start = 0, end = text.length) {
       left = -1;
       continue;
     }
-    const before = i > start ? text[i - 1] : "",
-      after = i + 1 < end ? text[i + 1] : "";
-    if (left >= 0 && !/\s/u.test(before) && !/\p{Nd}/u.test(after)) {
-      // Require mathematical evidence before treating a leading
-      // amount as the start of an expression.
+    // Include a complete scalar on either side, within this text node.
+    const before = text.slice(Math.max(start, i - 2), i);
+    const after = text.slice(i + 1, Math.min(end, i + 3));
+    if (left >= 0 && !/\s$/u.test(before) && !/^\p{Nd}/u.test(after)) {
+      // Only a mathematical continuation of the leading operand can
+      // distinguish a number from a price. Never search later prose.
       const body = text.slice(left + 1, i);
       if (
         !/^\p{Nd}/u.test(body) ||
-        /[=^_×÷√±∑∫]|\\[a-zA-Z]+|\p{Nd}[ \t]*[+*/−-][ \t]*[\p{L}\p{Nd}]/u.test(
+        /^\p{Nd}+(?:[.,]\p{Nd}+)?[ \t\r\n]*(?:[=^_×÷√±∑∫]|\\[a-zA-Z]|[+*/−-][ \t\r\n]*[\p{L}\p{Nd}])/u.test(
           body,
         )
-      )
+      ) {
         yield { start: left, end: i + 1 };
-      left = -1;
-    } else {
-      left =
-        after && !/\s/u.test(after) && !/[\p{L}\p{N}]/u.test(before) ? i : -1;
+        left = -1;
+        continue;
+      }
     }
+    // A rejected close can open the next expression.
+    left =
+      after && !/^\s/u.test(after) && !/[\p{L}\p{N}]$/u.test(before) ? i : -1;
   }
 }
 
@@ -103,20 +112,22 @@ function codeHints(value) {
 // Numeric fragments can join across nodes. Any other continuation turns
 // a single initial, pronoun or decimal run into an ordinary word.
 export function hostFragment(value) {
-  let kind;
+  let kind,
+    digits = 0;
   for (let i = value.length; i > 0;) {
     const end = i;
     if (/[\uDC00-\uDFFF]/u.test(value[--i]) && i > 0) i--;
     const point = value.slice(i, end);
     if (!/[\p{L}\p{N}\p{M}\p{Pc}]/u.test(point))
-      return { kind, boundary: true };
+      return { kind, digits, boundary: true };
     if (!kind && /^[iI]$/u.test(point)) kind = "pronoun";
     else if (!kind && /^\p{L}$/u.test(point)) kind = "initial";
-    else if ((!kind || kind === "number") && /^\p{Nd}$/u.test(point))
+    else if ((!kind || kind === "number") && /^\p{Nd}$/u.test(point)) {
       kind = "number";
-    else return { kind: "other", boundary: true };
+      digits++;
+    } else return { kind: "other", boundary: true };
   }
-  return { kind, boundary: false };
+  return { kind, digits, boundary: false };
 }
 
 export function finalWordCharacter(value) {

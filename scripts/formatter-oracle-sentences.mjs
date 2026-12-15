@@ -1888,4 +1888,16 @@ export const sentenceExamples = [
     "She said 'Set x='ok' and press 'OK' for details' and left. Those files are my parents'.\n",
     "She said 'Set x='ok' and press 'OK' for details' and left.\nThose files are my parents'.\n",
   ),
+
+  // Price boundaries and full Unicode digit cues agreed by both references.
+  ...pair(
+    "review-3ba/operand-01",
+    "It costs $5. See the 2-D model ($E = mc^2. Extra terms$).\n",
+    "It costs $5.\nSee the 2-D model ($E = mc^2. Extra terms$).\n",
+  ),
+  ...pair(
+    "review-3ba/operand-10",
+    "The price is $x. Now US$𝟙𝟘.\n",
+    "The price is $x.\nNow US$𝟙𝟘.\n",
+  ),
 ];

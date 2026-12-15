@@ -566,20 +566,22 @@ function* tokens(
           (link || letterOrDigit.test(next))
         ) {
           const word = linkedWordKind(text, part, left, host, next);
-          // Digits with a unit in the same label need an independent
-          // closing mark. A trailing possessive cannot confirm the group.
+          // The leading group of a quantity has one to three digits.
+          // A year or identifier before a file-size label cannot establish
+          // a grouping on the strength of a later possessive alone.
+          const digits =
+            /^\p{Nd}/u.test(host) && /^\p{Nd}{3}(?!\p{Nd})/u.test(next);
+          const leading = digits && link && hostKind(text, part, left, true);
           const group =
-            /^\p{Nd}/u.test(host) &&
-            /^\p{Nd}{3}(?!\p{Nd})/u.test(next) &&
-            (!link || hostKind(text, part, left) === "number");
-          if (
-            (group &&
-              (!link ||
-                (completeLabelToken(link, part, true) &&
-                  /^\p{Nd}{3}(?:[.,]\p{Nd}|$)/u.test(next)))) ||
-            word === "name"
-          )
-            strong.push(part.start);
+            digits &&
+            (!link || leading === "number" || leading === "long-number");
+          const quantity =
+            group &&
+            (!link ||
+              (leading === "number" && /^\p{Nd}{3}[.,]\p{Nd}/u.test(next)) ||
+              (completeLabelToken(link, part, true) &&
+                /^\p{Nd}{3}(?:[.,]\p{Nd}|$)/u.test(next)));
+          if (quantity || word === "name") strong.push(part.start);
           else if (word || group) words.push(part.start);
           else if (
             !link ||
@@ -672,7 +674,7 @@ function* tokens(
       (openingAtomTypes.has(following.type) || following.type === "html")
         ? boundary(following, following.position)
         : undefined;
-    const literals = inlineExpressions(text, start, end);
+    const literals = inlineExpressions(text, start, end, true);
     let literal = literals.next().value;
     for (let cursor = start; cursor < end;) {
       const offset = cursor;
@@ -912,7 +914,8 @@ function hostIndex({ index }, previous) {
 // Read the word, not just its last letter. The linked pronoun needs at
 // most two scalars. A measurement needs a run of decimal digits all the
 // way to a word boundary. Stop at an opaque object or any other word.
-function hostKind(text, token, previous) {
+function hostKind(text, token, previous, group = false) {
+  let digits = 0;
   const { nodes, index, inlineEndings, start } = token.adjacent;
   let kind;
   for (const part of precedingText(
@@ -935,6 +938,7 @@ function hostKind(text, token, previous) {
       );
     }
     fragment ??= hostFragment(part.value);
+    if (group && fragment.kind === "number") digits += fragment.digits;
     if (fragment.kind) {
       if (kind && (kind !== "number" || fragment.kind !== "number"))
         return "other";
@@ -942,7 +946,7 @@ function hostKind(text, token, previous) {
     }
     if (fragment.boundary) break;
   }
-  return kind;
+  return group && kind === "number" && digits > 3 ? "long-number" : kind;
 }
 
 // Iterate over visible text only. Stop at an image, a break, an
@@ -1571,16 +1575,38 @@ function linkedWordKind(text, token, previous, host, tail) {
   return /^\p{Lu}/u.test(host) && /^\p{Lu}/u.test(tail) ? "name" : "word";
 }
 
+function linkedEnding(text, token, previous, link, rendered) {
+  const hostEnding = rendered && opaqueSuffix(rendered, true);
+  const wholeEnding = hostEnding && completeLabelToken(link, token);
+  // In a link spanning several words only an independently confirmed
+  // host and ending can override the ordinary annotation interpretation.
+  const pronounHost =
+    hostEnding && hostKind(text, token, previous) === "pronoun";
+  const extendedPronoun =
+    pronounHost &&
+    !wholeEnding &&
+    pronounEnding({ tail: rendered.tail.replace(/[,;:]$/u, "") });
+  return { wholeEnding, extendedPronoun, pronounHost };
+}
+
 function internalCurlyMark(text, token, previous) {
   const role = apostropheRole(text, token, previous, true);
   if (role !== "internal") return false;
   const word = adjacentWord(text, token);
   const link = adjacentLink(token);
-  if (opaqueSuffix(word, true) && (!link || completeLabelToken(link, token)))
-    return true;
+  if (link) {
+    const { wholeEnding, extendedPronoun } = linkedEnding(
+      text,
+      token,
+      previous,
+      link,
+      word,
+    );
+    if (wholeEnding || extendedPronoun) return true;
+  } else if (opaqueSuffix(word, true)) return true;
   if (
     /^\p{Nd}/u.test(word.tail) ||
-    annotationCandidate(text, token, role, adjacentLink(token))
+    annotationCandidate(text, token, role, link)
   )
     return token.adjacent.followedByCurlyClose(token.start);
   return (
@@ -1601,11 +1627,12 @@ function labelBoundary(text, following, diagnostic) {
   if (!terminalMarks.test(first.value)) return false;
   if (!periods.has(first.value)) return "stop";
   if (text.startsWith("...", span.start.offset)) {
-    horizontal.lastIndex = span.start.offset + 3;
+    const gap = /[ \t\r\n]+/uy;
+    gap.lastIndex = span.start.offset + 3;
     if (
-      horizontal.test(text) &&
-      horizontal.lastIndex < span.end.offset &&
-      sentenceLower(text.slice(horizontal.lastIndex, horizontal.lastIndex + 2))
+      gap.test(text) &&
+      gap.lastIndex < span.end.offset &&
+      sentenceLower(text.slice(gap.lastIndex, gap.lastIndex + 2))
     )
       return "clause";
   }
@@ -1669,16 +1696,13 @@ function quoteEvent(
   // Label punctuation may be inside the link. Inspect the same visible
   // word used for ordinary contractions before treating it as an annotation.
   const rendered = attached && adjacentWord(text, token);
-  const hostEnding = rendered && opaqueSuffix(rendered, true);
-  const wholeEnding = hostEnding && completeLabelToken(link, token);
-  // In a link spanning several words only an independently confirmed
-  // host and ending can override the ordinary annotation interpretation.
-  const pronounHost =
-    hostEnding && hostKind(text, token, previous) === "pronoun";
-  const extendedPronoun =
-    pronounHost &&
-    !wholeEnding &&
-    pronounEnding({ tail: rendered.tail.replace(/[,;:]$/u, "") });
+  const { wholeEnding, extendedPronoun, pronounHost } = linkedEnding(
+    text,
+    token,
+    previous,
+    link,
+    rendered,
+  );
   const suffix = role === "linked" || wholeEnding || extendedPronoun;
   const pronoun =
     (role === "linked" && pronounEnding(citationLabel(link))) ||
@@ -1705,6 +1729,8 @@ function quoteEvent(
     joinedRight: /^[\p{L}\p{Nd}]/u.test(next ?? ""),
     afterStop: stopBeforeQuote(previous, gap),
     previousStop: track.cut,
+    // The following stop of this child is not an intervening sentence.
+    afterPunctuation: unit?.end,
     linkedWord:
       attached && linkedWordKind(text, token, previous, left, rendered.tail),
     numeric:
@@ -1919,7 +1945,8 @@ function separateEnds(child, parent, linked = false) {
       (linked &&
         parent?.numeric &&
         parent.stop &&
-        !crossedStop(child, parent))) &&
+        (!crossedStop(child, parent) ||
+          (child.stop && child.afterPunctuation === parent.previousStop)))) &&
     (child.next === parent ||
       (child.next?.selfContained && child.next.skip === parent)) &&
     independentEnd(child) &&
@@ -1980,8 +2007,12 @@ function siblingInterval(start) {
   const first = nextUnclaimed(end.next);
   // Leave the definite close with its owner across a possessive and
   // propagate the word decision when this interval is actually used.
+  // Without a new sentence, a noun after a possessive can end the
+  // current value even if the noun itself ends in s.
   const possessive =
-    first?.weakEnd && directStop(first.next) && canSupplyOuterEnd(first.next)
+    first?.weakEnd &&
+    directStop(first.next) &&
+    canSupplyOuterEnd(first.next, !crossedStop(first, first.next))
       ? first
       : undefined;
   const outer = possessive?.next ?? first;
@@ -2019,8 +2050,8 @@ function bindEnd(event, closer) {
   // Cache this property with its successor to keep the lookup bounded.
   event.selfContained =
     !closer.attached &&
-    !closer.trailing &&
-    !closer.weakEnd &&
+    // A compact value owns its end, including a final digit or s.
+    (event.run === closer.run || (!closer.trailing && !closer.weakEnd)) &&
     !atTerminal(closer) &&
     (!closer.next?.close || closer.next.selfContained);
   event.adjacentEnd = adjacentEnd(closer);
@@ -3618,6 +3649,25 @@ function scanParagraph(
       }
     }
 
+    // Resolve the expression and its preceding stop on the same pass.
+    // A parsed hard break or inline element already ends the text node.
+    if (token.formula) {
+      const source = text.slice(token.start, token.end);
+      for (const match of source.matchAll(/\r\n?|\n/gu)) {
+        const start = token.start + match.index;
+        const end = consumeLinePrefix(
+          text,
+          start + match[0].length,
+          token.end,
+          quotes,
+        );
+        if (quotes && text.slice(start, end).includes(">")) continue;
+        if (!/^[ \t\r\n]+$/u.test(text.slice(start, end))) continue;
+        const pad = { start, end };
+        visit("join", pad, { start: end });
+        visit("wrap", pad, { start: end });
+      }
+    }
     // The historical sentence policy also wraps a single code-space
     // after an unparenthesized operator before an ASCII capital. A single
     // CommonMark line ending and a single space have equal literal value.
