@@ -190,6 +190,17 @@ function isSymbol(t) {
     !equations.test(t.value)
   );
 }
+function proseHyphen(tokens, at) {
+  const t = tokens.get(at);
+  return (
+    t.value === "-" &&
+    !t.space &&
+    isName(tokens.get(at - 1)) &&
+    isName(tokens.get(at + 1)) &&
+    !tokens.get(at + 1).space &&
+    !(variable(tokens.get(at - 1)) && variable(tokens.get(at + 1)))
+  );
+}
 function variable(t) {
   return isName(t) && /^\p{L}\p{M}*$/u.test(t.value);
 }
@@ -297,7 +308,11 @@ function base(tokens, start) {
       !v.space &&
       (isNumber(tokens.get(end - 1)) || tokens.get(end - 1).kind === "quantity")
     ) {
-      coefficient = variable(v);
+      // A suffix is ambiguous on its own. A following word can
+      // complete a measurement phrase, while a script or the end
+      // of the factor supports an implicit symbolic product.
+      const following = tokens.get(v.next);
+      coefficient = !(following?.space && isName(following));
       if (coefficient) explicit = true;
       end = v.next;
       continue;
@@ -389,7 +404,7 @@ function barRole(tokens, at) {
 function expression(tokens, start = 0, limit = tokens.length) {
   let separators = 0,
     explicit = false,
-    infixBar = false;
+    infixWidth = 0;
   let at = start,
     terms = 0,
     operators = 0,
@@ -400,6 +415,7 @@ function expression(tokens, start = 0, limit = tokens.length) {
     relationSeen = false,
     equated = false;
   let leadingPower = false,
+    fractional = false,
     algebraic = false,
     bars = 0,
     firstOperator;
@@ -439,6 +455,7 @@ function expression(tokens, start = 0, limit = tokens.length) {
       if (start === 0 && role?.kind === "column") break;
       if (role && role.kind !== "column") {
         relationSeen = true;
+        explicit = true;
         equated = true;
         needed = true;
         at = role.right;
@@ -462,26 +479,19 @@ function expression(tokens, start = 0, limit = tokens.length) {
           last = at = script.end;
           continue;
         }
-        // A spaced binary double bar needs a real right-hand term.
-        if (
-          t.space &&
-          tokens.get(at + 1)?.value === "|" &&
-          !tokens.get(at + 1).space &&
-          tokens.get(at + 2)?.space &&
-          base(tokens, at + 2)
-        ) {
-          explicit = true;
-          formal = true;
-          needed = true;
-          operators++;
-          at += 2;
-          continue;
-        }
       }
       if (needed || !t.space || !tokens.get(at + 1)?.space) {
         // Consecutive opening bars can wrap a second norm. Only
         // the outermost one can also be a binary separator.
-        if (!bars) infixBar = !needed;
+        // Give a complete norm the first claim. A run between two
+        // terms can be a binary operator only if no closing run
+        // appeared by the end of the scope.
+        if (!bars)
+          infixWidth = needed
+            ? 0
+            : tokens.get(at + 1)?.value === "|" && !tokens.get(at + 1).space
+              ? 2
+              : 1;
         bars++;
         needed = true;
         at++;
@@ -494,14 +504,7 @@ function expression(tokens, start = 0, limit = tokens.length) {
         formal = true;
         equated = true;
       }
-      const hyphenated =
-        t.value === "-" &&
-        !t.space &&
-        isName(tokens.get(at - 1)) &&
-        isName(tokens.get(at + 1)) &&
-        !tokens.get(at + 1).space &&
-        !variable(tokens.get(at - 1)) &&
-        !variable(tokens.get(at + 1));
+      const hyphenated = proseHyphen(tokens, at);
       if (!hyphenated) {
         explicit = true;
         firstOperator ??= t.value;
@@ -527,6 +530,7 @@ function expression(tokens, start = 0, limit = tokens.length) {
       (term.coefficient && (term.powered || atom.kind === "quantity"))
     )
       algebraic = true;
+    if (term.coefficient && atom.kind === "quantity") fractional = true;
     if (term.formal || algebraic) formal = true;
     if (term.explicit || factorial) explicit = true;
     terms++;
@@ -550,7 +554,7 @@ function expression(tokens, start = 0, limit = tokens.length) {
       else break;
     }
   }
-  if (bars === 1 && infixBar && !needed && at === limit) {
+  if (bars && bars === infixWidth && !needed && at === limit) {
     last = at;
     bars = 0;
   }
@@ -578,6 +582,7 @@ function expression(tokens, start = 0, limit = tokens.length) {
     equated,
     algebraic,
     leadingPower,
+    fractional,
     operators,
     firstOperator,
   };
@@ -593,6 +598,7 @@ function lastAmount(tokens, column = false) {
   if (at <= 0) return;
   const label = tokens.get(at - 1);
   if ([":", "："].includes(label.value)) return at;
+  if (close.has(label.value) && label.space) return at;
   if (!tokens.get(at).space) return;
   if (stops.has(label.value)) {
     // A number following a reference inside an equation can be its
@@ -667,12 +673,12 @@ function price(tokens) {
   if (isName(tokens.get(end)) && !tokens.get(end).space)
     end = unitEnd(tokens, end) ?? end + 1;
   let rate = false;
-  if (
-    tokens.get(end)?.value === "/" &&
-    !tokens.get(end).space &&
-    !tokens.get(end + 1)?.space
-  ) {
-    const denominator = unitEnd(tokens, end + 1);
+  if (tokens.get(end)?.value === "/") {
+    const spaced = tokens.get(end).space || tokens.get(end + 1)?.space;
+    const denominator =
+      spaced && tokens.get(end + 2)?.value === "^"
+        ? undefined
+        : unitEnd(tokens, end + 1);
     if (denominator) {
       end = denominator;
       rate = true;
@@ -699,7 +705,7 @@ function price(tokens) {
         isNumber(tokens.get(t.next + 2));
       if (
         (!t.space && !(t.value === "（" && at === end)) ||
-        (t.mathematical && !followedByCharge) ||
+        (t.mathematical && (charge || !followedByCharge)) ||
         (charge && signs.has(tokens.get(at - 1)?.value))
       )
         return { kind: "none" };
@@ -719,6 +725,7 @@ function price(tokens) {
     }
     if (stops.has(t.value)) {
       while (stops.has(tokens.get(at + 1)?.value)) at++;
+      while (/^[\p{Pe}\p{Pf}"']$/u.test(tokens.get(at + 1)?.value ?? "")) at++;
       if (!tokens.get(at + 1)?.space) break;
       // A reference number in a mathematical annotation is not an
       // independent amount. A standalone amount after a rate is valid.
@@ -743,10 +750,13 @@ function price(tokens) {
       (charge &&
         t.kind === "quantity" &&
         isName(tokens.get(at + 1)) &&
-        (tokens.get(at + 1).space || !variable(tokens.get(at + 1))))
+        (tokens.get(at + 1).space ||
+          (isName(tokens.get(at + 2)) && tokens.get(at + 2).space)))
     )
       qualified = true;
     if (!(
+      proseHyphen(tokens, at) ||
+      /^[\p{Pe}\p{Pf}]$/u.test(t.value) ||
       isName(t) ||
       isNumber(t) ||
       t.kind === "quantity" ||
@@ -755,7 +765,7 @@ function price(tokens) {
       break;
     at++;
   }
-  return { kind: "none", end };
+  return { kind: rate ? "rate" : "none", end };
 }
 
 // A competing opener can be consumed only after a completed term or a
@@ -794,8 +804,10 @@ function classify(tokens, math, money, opens) {
     const cue = tokens.get(signed + 1);
     // A separated identifier needs an attached mathematical operation.
     // Later operators in ordinary prose cannot establish this cue.
-    const next = tokens.get(signed + 2);
-    const op = isName(cue) && (!cue.space || variable(cue)) ? next : cue;
+    let next = signed + 1;
+    if (isName(cue) && !cue.space) next++;
+    while (variable(tokens.get(next))) next++;
+    const op = tokens.get(next);
     const looks =
       isMark(op) ||
       op?.kind === "group" ||
@@ -805,10 +817,21 @@ function classify(tokens, math, money, opens) {
     // A separated currency charge is positive evidence even when its
     // other end competes with a fresh expression. An established
     // equation or powered leading term retains its own operands.
-    if (money.escapedCharge && !math.equated && !math.leadingPower) {
+    if (
+      money.escapedCharge &&
+      !math.equated &&
+      !math.leadingPower &&
+      !math.fractional
+    ) {
       if (money.right) return;
       if (opens) return "tentative";
     }
+    if (
+      opens &&
+      money.kind === "rate" &&
+      [",", ";"].includes(tokens.get(tokens.length - 1)?.value)
+    )
+      return "tentative";
     if (opens && !rightEdge(tokens, math))
       return money.right ? undefined : "tentative";
     if (
@@ -847,7 +870,9 @@ function classify(tokens, math, money, opens) {
     // literal without complete notation support. Do not treat this as
     // affirmative evidence when two intervals share a mark.
     if (math.kind !== "operation" && math.kind !== "product")
-      return money.kind === "none" ? "tentative" : undefined;
+      return money.kind === "none" && lastAmount(tokens) === undefined
+        ? "tentative"
+        : undefined;
     if (tokens.get(math.end - 1)?.value === "\\$") return;
   }
   if (math.kind === "relation" || math.equated) return "certain";
