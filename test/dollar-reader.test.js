@@ -339,6 +339,36 @@ test("ordinary costs cannot borrow a following mathematical opener", () => {
   assert.equal(seen.size, 210);
 });
 
+test("complete products keep their own endpoints after prices and before units", () => {
+  const seen = new Set();
+  for (const start of [
+    "It costs $10 / month. Use (1)",
+    "Price: $10 (24h access). Alpha!Beta. Use (1)",
+    "Rate $5/h,",
+    "I bought a $10 T-shirt. Alpha!Beta. Use (1)",
+  ])
+    for (const name of ["x", "a", "θ"])
+      for (const term of [
+        "2  " + name + " y^2  =  8. Extra terms",
+        "2" + name + "y!  +  3. Case 2",
+        "2" + name + "  +  ½yz. Case 2",
+        "2  || " + name + " ||",
+        "2  +  f (2|" + name + ":b| = 4). Case 2",
+        "2 + ½" + name + " + \\$5 - \\$3. Case 2",
+      ])
+        for (const tail of [".", "cm. Alpha!Beta. I paid 5$."]) {
+          const literal = "$" + term + "$",
+            input = start + literal + tail + "\n";
+          seen.add(input);
+          assert.deepEqual(
+            [...inlineExpressions(input)].map((c) => [c.start, c.end]),
+            [[start.length, start.length + literal.length]],
+            input,
+          );
+        }
+  assert.equal(seen.size, 144);
+});
+
 test("a trailing bar remains incomplete without an operand", () => {
   for (const body of ["10 |", "x |", "x + |"]) {
     const reading = readDollarPair(body, true, false);

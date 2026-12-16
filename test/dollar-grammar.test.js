@@ -203,8 +203,36 @@ test("dollar review examples have exact check, format and repeat behavior throug
     await verifyDollarCase(example);
 });
 
-async function verifyDollarCase({ id, input, target, blocked }) {
-  const expected = blocked ? [["fused", 1]] : [];
+test("independent products and exterior price stops agree with the historical checks", async () => {
+  const observations = [
+    ["01a", "Solve $2  x y^2  =  8. Extra terms$.\n", false, 1],
+    ["01b", "Solve $2 x y = N!M!$.\n", false, 1],
+    [
+      "02",
+      "It costs $10 / month. Use (1)$E  =  mc^2$.\n",
+      false,
+      1,
+      "It costs $10 / month.\nUse (1)$E  =  mc^2$.\n",
+    ],
+    ["03", "Use $2  || x ||$cm. Alpha!Beta. I paid 5$.\n", true, 1],
+    ["04", "Price: $10 (24h access). Alpha!Beta. Use (1)$x$.\n", true, 1],
+    ["05", "I bought a $10 T-shirt. Alpha!Beta. Use (1)$x$.\n", true, 1],
+    ["06", "Compute $2  +  f (2|a:b| = 4). Case 2$.\n", false, 1],
+    ["07", "Rate $5/h,$E  =  mc^2. Extra terms$.\n", false, 1],
+    ["08a", "Compute $2πr^2/h. Case 2$.\n", false, 1],
+    ["08b", "Compute $2xy!  +  3. Case 2$.\n", false, 1],
+    ["09", "Compute $2x  +  ½yz. Case 2$.\n", false, 1],
+    ["10", "Compute $2  +  ½x  +  \\$5  -  \\$3. Case 2$.\n", false, 1],
+    ["11", "Compute $2  +  f (x^2)  +  \\$5  -  \\$3. Case 2$.\n", false, 1],
+    ["12", "She said “Only $10!”\nAlpha!Beta. I paid 5$.\n", true, 2],
+    ["13", "He said “Tickets cost $10+.”\nAlpha!Beta. Drinks (5$).\n", true, 2],
+  ];
+  for (const [id, input, blocked, line, target = input] of observations)
+    await verifyDollarCase({ id, input, target, blocked, line });
+});
+
+async function verifyDollarCase({ id, input, target, blocked, line = 1 }) {
+  const expected = blocked ? [["fused", line]] : [];
   for (const [mode, content] of [
     ["check", input],
     ["format", input],
