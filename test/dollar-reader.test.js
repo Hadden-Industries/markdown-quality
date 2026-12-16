@@ -369,6 +369,58 @@ test("complete products keep their own endpoints after prices and before units",
   assert.equal(seen.size, 144);
 });
 
+test("a terminal operation cannot borrow an adjacent monetary delimiter", () => {
+  const seen = new Set();
+  for (const rate of [
+    "$5/h,",
+    "$10 (12oz). Use (1)",
+    "$10 + tax for ½hr. Use (1)",
+    "$10 a T-shirt + tax. Use (1)",
+  ])
+    for (const variable of ["x", "z", "𝑛"])
+      for (const term of [
+        "2  /  " + variable + "! mod 5",
+        "2" + variable + "-yz.  Extra terms",
+        "2 + f (2" + variable + " y). Case 2",
+        "2  +  ½" + variable + " y. Case 2",
+        "2^2  ||  12. Case 2",
+        "2  +  f (" + variable + " || y). Case 2",
+        "2/" + variable + "  =  sin(30°)",
+        "2/" + variable + "  =  4,",
+        "2/" + variable + "  +  y,",
+        "2" + variable + "′.  Case 2",
+      ])
+        for (const tail of [".", "cm. Alpha!Beta. I paid 5$."]) {
+          const head = "Price: " + rate,
+            literal = "$" + term + "$",
+            input = head + literal + tail + "\n";
+          if (seen.has(input)) continue;
+          seen.add(input);
+          assert.deepEqual(
+            [...inlineExpressions(input)].map((t) => [t.start, t.end]),
+            [[head.length, head.length + literal.length]],
+            input,
+          );
+        }
+  assert.equal(seen.size, 224);
+});
+
+test("charge qualifiers cannot hide a separate amount", () => {
+  for (const amount of ["$10", "$.50", "$-2"])
+    for (const note of [
+      " (24h)",
+      " (12oz)",
+      " + tax for ½hr",
+      " a T-shirt + tax",
+      " + \\$5 per ½h",
+      " + tax (per m^2) + \\$5 shipping",
+    ])
+      for (const cost of ["5$.", "Total: 𝟝$.", "I paid .50$."]) {
+        const input = amount + note + ". Alpha!Beta. " + cost + "\n";
+        assert.deepEqual([...inlineExpressions(input)], [], input);
+      }
+});
+
 test("a trailing bar remains incomplete without an operand", () => {
   for (const body of ["10 |", "x |", "x + |"]) {
     const reading = readDollarPair(body, true, false);
