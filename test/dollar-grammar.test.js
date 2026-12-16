@@ -231,6 +231,32 @@ test("independent products and exterior price stops agree with the historical ch
     await verifyDollarCase({ id, input, target, blocked, line });
 });
 
+test("established products and closed prices keep independent sentence outcomes", async () => {
+  const observations = [
+    ["01", "Price: $10 (12oz). Alpha!Beta. Use (1)$E  =  mc^2$.\n", true],
+    ["02", "Compute $2  /  x! mod 5$.\n", false],
+    ["03", "Compute $2x-yz.  Extra terms$.\n", false],
+    ["04", "Parking costs $10 + \\$5 per ½h. Alpha!Beta. I paid 5$.\n", true],
+    [
+      "05",
+      "Price: $10 + tax (per m^2) + \\$5 shipping. Alpha!Beta. I paid 5$.\n",
+      true,
+    ],
+    ["06", "Parking costs $10 + tax for ½hr. Alpha!Beta. Use (1)$x$.\n", true],
+    ["07", "I paid $10 a T-shirt + tax. Alpha!Beta. Use (1)$x$.\n", true],
+    ["08a", "Compute $2  +  f (2x y). Case 2$.\n", false],
+    ["08b", "Compute $2  +  ½x y. Case 2$.\n", false],
+    ["09", "Check $2^2  ||  12. Case 2$.\n", false],
+    ["10", "Compute $2  +  f (x || y). Case 2$.\n", false],
+    ["11", "Compute $2/x  =  sin(30°)$ here.\n", false],
+    ["12a", "Solve $2/x  =  4,$then pay 5$.\n", false],
+    ["12b", "Use $2/x  +  y,$then pay 5$.\n", false],
+    ["13", "Compute $2x′.  Case 2$.\n", false],
+  ];
+  for (const [id, input, blocked] of observations)
+    await verifyDollarCase({ id, input, target: input, blocked });
+});
+
 async function verifyDollarCase({ id, input, target, blocked, line = 1 }) {
   const expected = blocked ? [["fused", line]] : [];
   for (const [mode, content] of [
