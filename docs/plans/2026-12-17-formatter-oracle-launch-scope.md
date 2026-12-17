@@ -96,9 +96,14 @@ The challenge input is the normalized inventory projected from the separately ve
 Its compact UTF-8 JSON frame contains the ordered `cases` with `id` and `inputSha256`, followed by LF.
 Every revealed case needs a matching mandatory first-pass obligation.
 For each applicable role, freeze the stage, operation, one-based pass, and input digest in the obligation's measurement key.
+Every sentence obligation includes its own checkout Snapper measurement, and every layout obligation includes its own Prettier measurement.
 Each peer measures the same stage, operation and pass as the candidate within that obligation.
 First-pass input digests match across roles.
-Each subject supplies its own independently frozen repeat input digest.
+For a repeat, the scope names its `caseId` and `previousMeasurement`, which is the preceding obligation in the same case, cohort, stage and operation.
+Pass numbers are contiguous from the first measurement.
+The measured predecessor supplies its `outputSha256` from actual output bytes for each role.
+The repeat's independently frozen input digest must match that role's preceding output digest.
+A completed adverse measurement can supply its actual output bytes when they are available.
 The strict report records the scope digest, the same subject identities, the producer exit result, and each measured key with its status.
 Use the pinned Prettier role for layout obligations and the locally verifiable signed first parent when comparing checkpoint progress.
 The scope and report readers each admit up to 64 MiB for the combined inventory.

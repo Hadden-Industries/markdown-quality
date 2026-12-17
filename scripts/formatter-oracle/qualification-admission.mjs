@@ -7,6 +7,8 @@ import { hash, releaseBytes } from "../release-bytes.js";
 import { releaseContract } from "../release-coordinates.js";
 import {
   assessStrictReport,
+  measurementSeriesProblem,
+  missingStageReference,
   pairedMeasurementKeys,
   qualificationProfile,
   qualificationScopeProblem,
@@ -68,17 +70,20 @@ export function verifyChallengeInventory(
       covered: new Set(),
     });
   }
-  for (const {
-    caseId,
-    cohort,
-    mandatory,
-    references,
-    measurements,
-  } of obligations) {
-    if (cohort !== "challenge") continue;
+  const challengeObligations = obligations.filter(
+    ({ cohort }) => cohort === "challenge",
+  );
+  for (const obligation of challengeObligations) {
+    const { caseId, mandatory, references, measurements } = obligation;
     const item = cases.get(caseId);
     assert(item, "Unknown challenge case: " + caseId);
     assert.equal(mandatory, true, "Challenge obligation must be mandatory");
+    assert(
+      Array.isArray(references),
+      "Challenge obligation requires references",
+    );
+    const missing = missingStageReference(obligation);
+    assert(!missing, missing);
     for (const [role, key] of Object.entries(measurements ?? {})) {
       if (key?.pass !== 1) continue;
       assert.equal(
@@ -112,6 +117,8 @@ export function verifyChallengeInventory(
         covered.has(role),
         "Missing pass-1 challenge obligation for " + id + " (" + role + ")",
       );
+  const problem = measurementSeriesProblem(challengeObligations);
+  assert(!problem, problem);
 }
 
 function qualificationGit(root, args, options) {

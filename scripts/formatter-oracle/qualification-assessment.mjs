@@ -9,6 +9,9 @@ const referenceStages = new Map([
   ["checkout-snapper", "sentence"],
   ["prettier-layout", "layout"],
 ]);
+const stageReferences = new Map(
+  [...referenceStages].map(([reference, stage]) => [stage, reference]),
+);
 const requiredStages = ["layout", "physical", "sdk", "sentence"];
 
 function validKey(key) {
@@ -48,6 +51,58 @@ export function pairedMeasurementKeys(candidate, peer) {
   );
 }
 
+export function missingStageReference({
+  id,
+  caseId,
+  references,
+  measurements,
+}) {
+  const stage = measurements?.candidate?.stage;
+  const reference = stageReferences.get(stage);
+  if (reference && !references.includes(reference))
+    return `${stage[0].toUpperCase()}${stage.slice(1)} obligation requires ${reference}: ${id ?? caseId}`;
+}
+
+/** Link each repeat to an observation of the same case and operation. */
+export function measurementSeriesProblem(obligations) {
+  const byId = new Map();
+  for (const obligation of obligations) {
+    const { id } = obligation;
+    if (typeof id !== "string" || id.length === 0 || byId.has(id))
+      return "Invalid or repeated qualification obligation: " + id;
+    byId.set(id, obligation);
+  }
+  for (const {
+    id,
+    caseId,
+    cohort,
+    measurements,
+    previousMeasurement,
+  } of obligations) {
+    const current = measurements.candidate;
+    if (current.pass === 1 && previousMeasurement === undefined) continue;
+    const previous = byId.get(previousMeasurement);
+    if (
+      current.pass <= 1 ||
+      typeof caseId !== "string" ||
+      caseId.length === 0 ||
+      !previous ||
+      previous.caseId !== caseId ||
+      previous.cohort !== cohort ||
+      !Object.entries(measurements).every(([role, key]) => {
+        const earlier = previous.measurements[role];
+        return (
+          earlier &&
+          earlier.stage === key.stage &&
+          earlier.operation === key.operation &&
+          earlier.pass === key.pass - 1
+        );
+      })
+    )
+      return "Missing matching predecessor for repeat: " + id;
+  }
+}
+
 export function qualificationScopeProblem(scope) {
   if (
     scope.version !== 2 ||
@@ -68,7 +123,8 @@ export function qualificationScopeProblem(scope) {
 
   const stages = new Set(),
     usedReferences = new Set();
-  for (const { id, mandatory, references, measurements } of scope.obligations) {
+  for (const obligation of scope.obligations) {
+    const { id, mandatory, references, measurements } = obligation;
     if (!Array.isArray(references)) return "invalid-measurement-scope";
     if (references.some((role) => !referenceStages.has(role)))
       return "unadmitted-reference";
@@ -84,8 +140,6 @@ export function qualificationScopeProblem(scope) {
     )
       return "invalid-measurement-scope";
     const candidate = measurements.candidate;
-    if (candidate.stage === "layout" && !references.includes("prettier-layout"))
-      return "Layout obligation requires prettier-layout: " + id;
     for (const role of references) {
       if (
         referenceStages.get(role) !== candidate.stage ||
@@ -94,6 +148,8 @@ export function qualificationScopeProblem(scope) {
         return "Mismatched reference measurement for " + id + " (" + role + ")";
       usedReferences.add(role);
     }
+    const missing = missingStageReference(obligation);
+    if (missing) return missing;
     if (
       scope.parentObserved &&
       !pairedMeasurementKeys(candidate, measurements.parent)
@@ -107,6 +163,7 @@ export function qualificationScopeProblem(scope) {
   for (const role of referenceStages.keys())
     if (!usedReferences.has(role))
       return "No observations requested for " + role;
+  return measurementSeriesProblem(scope.obligations);
 }
 
 /** Consume evidence for the frozen scope without using the producer's verdict. */
@@ -133,11 +190,16 @@ export function assessStrictReport(scope, report) {
         typeof row.id !== "string" ||
         typeof row.role !== "string" ||
         !["pass", "fail", "unavailable"].includes(row.status) ||
-        (row.status === "unavailable" && !row.reason),
+        (row.status === "unavailable" && !row.reason) ||
+        (row.outputSha256 !== undefined &&
+          (typeof row.outputSha256 !== "string" ||
+            !digest.test(row.outputSha256))),
     )
   )
     return incomplete("invalid-observation");
-  for (const { id, role, key } of report.records) {
+  const observations = new Map();
+  for (const record of report.records) {
+    const { id, role, key } = record;
     const measurements = expected.get(id);
     if (
       measurements &&
@@ -145,6 +207,26 @@ export function assessStrictReport(scope, report) {
       !same(key, measurements[role])
     )
       return incomplete("wrong-observation-key");
+    const roles = observations.get(id) ?? new Map();
+    if (roles.has(role)) return incomplete("duplicate-observation");
+    roles.set(role, record);
+    observations.set(id, roles);
+  }
+  for (const { id, previousMeasurement, measurements } of scope.obligations) {
+    if (previousMeasurement === undefined) continue;
+    for (const [role, key] of Object.entries(measurements)) {
+      const current = observations.get(id)?.get(role);
+      const earlier = observations.get(previousMeasurement)?.get(role);
+      if (
+        !current ||
+        !earlier ||
+        earlier.status === "unavailable" ||
+        earlier.outputSha256 !== key.inputSha256
+      )
+        return incomplete(
+          "Unbound repeat observation: " + id + " (" + role + ")",
+        );
+    }
   }
   const result = assessOracleRun({
     mode: "strict",

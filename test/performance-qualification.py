@@ -25,7 +25,9 @@ class QualificationTests(unittest.TestCase):
             cli = root / "src/cli.js"
             cli.parent.mkdir()
             output = root / "observations"
-            with (patch.object(qualifier, "load_incumbent") as load,
+            with (patch.object(qualifier.sys, "platform", "linux"),
+                  patch.object(qualifier, "observe_in_owned_scope") as own,
+                  patch.object(qualifier, "load_incumbent") as load,
                   patch.object(qualifier.subprocess, "Popen") as launch,
                   patch.object(qualifier, "observe_process") as observe):
                 with self.assertRaisesRegex(ValueError, "4.0.1 corpus measurements are retired"):
@@ -37,7 +39,13 @@ class QualificationTests(unittest.TestCase):
                 load.assert_not_called()
                 launch.assert_not_called()
                 observe.assert_not_called()
+                own.assert_not_called()
                 self.assertFalse(output.exists())
+
+            (root / "package.json").write_text('{"version":"5.0.0"}')
+            with patch.object(qualifier, "observe_in_owned_scope", return_value="owned") as own:
+                self.assertEqual(qualifier.observe("node", str(cli), root, output), "owned")
+                own.assert_called_once_with(qualifier.observe_owned, "node", str(cli), root, output, None, True)
 
     def test_complete_reports_match_preexisting_oracles(self):
         for name in qualifier.CORPORA:
