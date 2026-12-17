@@ -435,6 +435,22 @@ test("equal aggregate wins do not hide a lost independent gap", () => {
   );
 });
 
+test("candidate-only assessments reserve the parent and candidate role names", () => {
+  for (const role of ["parent", "candidate"]) {
+    const result = assessOracleRun({
+      mode: "strict",
+      parentObserved: false,
+      obligations: [{ id: "gap", references: [role] }],
+      records: [
+        { id: "gap", role: "candidate", status: "fail" },
+        { id: "gap", role, status: "fail" },
+      ],
+    });
+    assert.equal(result.exitCode, 2);
+    assert(result.problems.includes("reserved-reference-role:" + role));
+  }
+});
+
 test("observation transport admits status zero only after exact result finalization", () => {
   const identity = { role: "parent", mode: "strict", source: "e".repeat(40) };
   const expected = { identity, keys: ["raw/E/01", "logical/E/01"] };
