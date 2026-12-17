@@ -179,27 +179,22 @@ test("the witness reports the first unrelated error during reduction or replay",
   const start =
     "document.input === " + JSON.stringify(witness.original.document.input);
   const end = "document.input === " + JSON.stringify(witness.document.input);
-  const script = `
-    import("./scripts/formatter-oracle/generate-pilot.mjs").then(async ({ reduceEndpointWitness }) => {
-      try {
-        await reduceEndpointWitness(${witness.seed}, ${JSON.stringify(witness.path)});
-      } catch (error) {
-        console.log(JSON.stringify({message: error.message, cause: error.cause?.message ?? error.cause}));
-        process.exitCode = 2;
-      }
-    });
-  `;
   for (const [failure, cause] of [
-    [`if (${start}) throw null;`, null],
-    [`if (${end}) throw new Error("final failure");`, "final failure"],
+    [`if (${start}) throw null;`, { type: "null", value: null }],
+    [`if (${start}) throw undefined;`, { type: "undefined" }],
+    [
+      `if (${end}) throw new Error("final failure");`,
+      { type: "Error", message: "final failure" },
+    ],
     [
       `if (${start}) throw new Error("first failure"); if (${end}) throw new Error("final failure");`,
-      "first failure",
+      { type: "Error", message: "first failure" },
     ],
     [
       `if (${end} && ++visits > 1) throw new Error("replay failure");`,
-      "replay failure",
+      { type: "Error", message: "replay failure" },
     ],
+    [`if (${start}) return [];`, { type: "AssertionError" }],
   ]) {
     const alternate = `
       export * from ${actual};
@@ -218,16 +213,21 @@ test("the witness reports the first unrelated error during reduction or replay",
     const register = dataUrl(
       `import { register } from "node:module"; register(${JSON.stringify(loader)});`,
     );
-    const result = spawnSync(
-      process.execPath,
-      ["--import", register, "-e", script],
-      { cwd: root, env: cleanEnvironment, encoding: "utf8", timeout: 15_000 },
+    const result = runGenerator(
+      ["--import", register],
+      String(witness.seed),
+      witness.path,
     );
-    assert.ifError(result.error);
     assert.equal(result.status, 2, result.stdout + result.stderr);
-    assert.deepEqual(JSON.parse(result.stdout), {
-      message: "Endpoint campaign failed for an unrelated reason",
-      cause,
-    });
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.complete, false);
+    assert.equal(
+      report.error,
+      "Endpoint campaign failed for an unrelated reason",
+    );
+    if (cause.type === "AssertionError") {
+      assert.equal(report.cause.type, cause.type);
+      assert.match(report.cause.message, /formula-endpoint/u);
+    } else assert.deepEqual(report.cause, cause);
   }
 });
