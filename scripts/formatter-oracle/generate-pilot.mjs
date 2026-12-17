@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 import * as fc from "fast-check";
 import { expressionDerivations } from "../../test/dollar-grammar-cases.js";
+import { oracleCommandFailure } from "./command-failure.mjs";
 import {
   generatedFaults,
   renderGeneratedCase,
@@ -57,6 +58,24 @@ function modelsFor(challenge) {
 
 export const seedSampleSize = 80;
 
+function campaignOptions(seed, path) {
+  // fast-check merges caller options with the host's global settings.
+  // Use the pinned supplier's default random generator and no host plugins.
+  return {
+    seed,
+    randomType: undefined,
+    path: path ?? "",
+    numRuns: seedSampleSize,
+    verbose: 0,
+    maxSkipsPerRun: 100,
+    examples: [],
+    endOnFailure: path !== undefined,
+    noDefaultPlugins: true,
+    noGlobalPlugins: true,
+    plugins: [],
+  };
+}
+
 function requireSeed(seed) {
   assert(
     Number.isInteger(seed) && seed >= -0x80000000 && seed <= 0x7fffffff,
@@ -73,10 +92,7 @@ export async function generatePilot(seed, { challenge = false } = {}) {
         fc.constantFrom(...models.map((model) => ({ cell, model }))),
       ),
     ),
-    {
-      seed,
-      numRuns: seedSampleSize,
-    },
+    campaignOptions(seed),
   );
   const covered = new Set(sample.map(({ cell }) => cell));
   const filled = cells.filter(({ cell }) => !covered.has(cell));
@@ -177,11 +193,7 @@ export async function reduceEndpointWitness(seed, path) {
 async function runWitness(property, seed, path) {
   let details;
   await fc.assert(property, {
-    seed,
-    path,
-    numRuns: seedSampleSize,
-    ...(path === undefined ? {} : { endOnFailure: true }),
-    noDefaultPlugins: true,
+    ...campaignOptions(seed, path),
     plugins: [
       () => ({
         onAllRunsComplete(result) {
@@ -191,17 +203,6 @@ async function runWitness(property, seed, path) {
     ],
   });
   return details;
-}
-
-function reportCause(cause) {
-  if (cause instanceof Error)
-    return { type: cause.name, message: cause.message };
-  if (cause === null) return { type: "null", value: null };
-  const type = typeof cause;
-  if (type === "string" || type === "boolean") return { type, value: cause };
-  if (type === "number" || type === "bigint" || type === "symbol")
-    return { type, value: String(cause) };
-  return { type };
 }
 
 if (
@@ -229,17 +230,7 @@ if (
         : await generatePilot(seed, { challenge: mode === "challenge" });
     console.log(JSON.stringify(result));
   } catch (error) {
-    const failure = reportCause(error);
-    let cause = failure.message === undefined ? failure : undefined;
-    if (error instanceof Error && Object.hasOwn(error, "cause"))
-      cause = reportCause(error.cause);
-    console.log(
-      JSON.stringify({
-        complete: false,
-        error: failure.message ?? "Generator failed",
-        cause,
-      }),
-    );
     process.exitCode = 2;
+    console.log(oracleCommandFailure(error));
   }
 }

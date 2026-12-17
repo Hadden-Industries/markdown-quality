@@ -34,15 +34,10 @@ const cleanEnvironment = Object.fromEntries(
 const dataUrl = (source) =>
   "data:text/javascript;base64," + Buffer.from(source).toString("base64");
 
-function runGenerator(nodeArgs, ...args) {
+function runGenerator(nodeArgs, mode, ...args) {
   const result = spawnSync(
     process.execPath,
-    [
-      ...nodeArgs,
-      "scripts/formatter-oracle/generate-pilot.mjs",
-      "witness",
-      ...args,
-    ],
+    [...nodeArgs, "scripts/formatter-oracle/generate-pilot.mjs", mode, ...args],
     { cwd: root, env: cleanEnvironment, encoding: "utf8", timeout: 15_000 },
   );
   assert.ifError(result.error);
@@ -158,16 +153,52 @@ test("editing a generated model cannot affect any other cohort or witness", asyn
 });
 
 test("the generator CLI admits the recorded replay and rejects invalid arguments", () => {
-  const parsed = runGenerator([], String(witness.seed), witness.path);
+  const parsed = runGenerator(
+    [],
+    "witness",
+    String(witness.seed),
+    witness.path,
+  );
   assert.equal(parsed.status, 0, parsed.stderr);
   assert.deepEqual(JSON.parse(parsed.stdout), witness);
   for (const bad of [
-    runGenerator([], "invalid"),
-    runGenerator([], String(witness.seed), "80"),
+    runGenerator([], "witness", "invalid"),
+    runGenerator([], "witness", String(witness.seed), "80"),
   ]) {
     assert.equal(bad.status, 2, bad.stderr);
     assert.equal(JSON.parse(bad.stdout).complete, false);
   }
+});
+
+test("frozen campaigns ignore caller fast-check parameters and plugins", () => {
+  const preload = dataUrl(`
+    import { configureGlobal, ignoreEqualValues, installGlobalPlugin } from ${JSON.stringify(import.meta.resolve("fast-check"))};
+    configureGlobal({
+      endOnFailure: true, path: "59", numRuns: 1,
+      randomType() { throw new Error("Unapproved random generator"); },
+      examples: ["Unapproved example"], plugins: [ignoreEqualValues()],
+    });
+    installGlobalPlugin(ignoreEqualValues());
+  `);
+  const flags = ["--import", preload];
+  for (const [mode, cohort] of [
+    ["training", training],
+    ["challenge", challenge],
+  ]) {
+    const result = runGenerator(flags, mode, String(cohort.seed));
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.sampled, cohort.sampled);
+    assert.equal(generatedIdentity(report.models), cohort.sha256);
+  }
+  const result = runGenerator(
+    flags,
+    "witness",
+    String(witness.seed),
+    witness.path,
+  );
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), witness);
 });
 
 test("the witness reports the first unrelated error during reduction or replay", () => {
@@ -182,6 +213,14 @@ test("the witness reports the first unrelated error during reduction or replay",
   for (const [failure, cause] of [
     [`if (${start}) throw null;`, { type: "null", value: null }],
     [`if (${start}) throw undefined;`, { type: "undefined" }],
+    [
+      `if (${start}) throw Object.assign(new Error("first"), { message: 10n });`,
+      { type: "Error", message: "10" },
+    ],
+    [
+      `if (${start}) throw Object.defineProperty(new Error("first"), "message", { get() { throw new Error("unreadable"); } });`,
+      null,
+    ],
     [
       `if (${end}) throw new Error("final failure");`,
       { type: "Error", message: "final failure" },
@@ -215,12 +254,20 @@ test("the witness reports the first unrelated error during reduction or replay",
     );
     const result = runGenerator(
       ["--import", register],
+      "witness",
       String(witness.seed),
       witness.path,
     );
     assert.equal(result.status, 2, result.stdout + result.stderr);
     const report = JSON.parse(result.stdout);
     assert.equal(report.complete, false);
+    if (cause === null) {
+      assert.deepEqual(report, {
+        complete: false,
+        error: "Generator or replay failed",
+      });
+      continue;
+    }
     assert.equal(
       report.error,
       "Endpoint campaign failed for an unrelated reason",

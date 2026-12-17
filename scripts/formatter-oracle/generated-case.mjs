@@ -15,6 +15,7 @@ import {
   formatSentences,
 } from "../../src/sentence-layout.js";
 import { expectedOracleDiagnostic } from "./diagnostic.mjs";
+import { oracleCommandFailure } from "./command-failure.mjs";
 
 export function renderGeneratedCase({
   amount,
@@ -217,7 +218,7 @@ if (
         (result.witness.original?.failures.length ?? 0) > 0,
     );
   } catch (error) {
-    console.log(JSON.stringify({ complete: false, error: error.message }));
     process.exitCode = 2;
+    console.log(oracleCommandFailure(error));
   }
 }
