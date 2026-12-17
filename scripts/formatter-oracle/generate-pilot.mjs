@@ -1,21 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { runOracleCli } from "./command-failure.mjs";
 
 function campaignFiles() {
   // Qualification independently checks the ordered returned cohort against
   // the reviewed digest after these filesystem snapshots agree.
   const generator = new URL(import.meta.resolve("./pilot-generation.mjs"));
+  const renderer = pathToFileURL(
+    realpathSync.native(
+      fileURLToPath(new URL("./generated-corpus.mjs", generator)),
+    ),
+  );
   const fingerprint = (file) =>
     createHash("sha256")
       .update(readFileSync(new URL(file, generator)))
       .digest("hex");
   return {
     generatorSha256: fingerprint(generator),
-    rendererSha256: fingerprint("./generated-corpus.mjs"),
-    diagnosticsSha256: fingerprint("./diagnostic.mjs"),
+    rendererSha256: fingerprint(renderer),
+    diagnosticsSha256: fingerprint(new URL("./diagnostic.mjs", renderer)),
     termsSha256: fingerprint("../../test/dollar-grammar-cases.js"),
     lockSha256: fingerprint("../../package-lock.json"),
   };

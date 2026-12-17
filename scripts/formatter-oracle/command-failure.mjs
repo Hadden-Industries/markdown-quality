@@ -59,16 +59,32 @@ function deliverResult(line) {
   });
 }
 
-/** Enter through the same physical file even when invoked via a link. */
-function isEntrypoint({ main, url }) {
-  if (main === true) return true;
-  if (!process.argv[1] || hasEvaluatedSource(process.execArgv)) return false;
+const entryClaims = Symbol.for(
+  "markdown-quality.formatter-oracle.entry-claims",
+);
+
+/** Claim a physical CLI once, even when Node preloads it under another URL. */
+function claimEntrypoint({ main, url }) {
+  if (
+    !process.argv[1] ||
+    process.execArgv.some((flag) => flag === "-c" || flag === "--check") ||
+    hasEvaluatedSource(process.execArgv)
+  )
+    return false;
   try {
+    const moduleUrl = new URL(url);
+    if (moduleUrl.search || moduleUrl.hash) return false;
     // The native resolver removes Windows extended-path aliases.
-    return (
-      realpathSync.native(process.argv[1]) ===
-      realpathSync.native(fileURLToPath(url))
-    );
+    const executable = realpathSync.native(process.argv[1]);
+    // Node can load a separate helper instance under another path spelling.
+    const claimedEntries = (globalThis[entryClaims] ??= new Set());
+    if (
+      (!main && executable !== realpathSync.native(fileURLToPath(moduleUrl))) ||
+      claimedEntries.has(executable)
+    )
+      return false;
+    claimedEntries.add(executable);
+    return true;
   } catch {
     return false;
   }
@@ -76,11 +92,7 @@ function isEntrypoint({ main, url }) {
 
 function hasEvaluatedSource(args) {
   return args.some((flag, index) => {
-    if (
-      /^(?:-[pe]*e[pe]*|--eval)(?:=|$)/u.test(flag) ||
-      /^(?:-p|--print)=/u.test(flag)
-    )
-      return true;
+    if (/^(?:-[pe]*e[pe]*|--eval)(?:=|$)/u.test(flag)) return true;
     const operand = args[index + 1];
     return (
       (flag === "-p" || flag === "--print") &&
@@ -91,7 +103,7 @@ function hasEvaluatedSource(args) {
 }
 
 export async function runOracleCli(meta, observe) {
-  if (!isEntrypoint(meta)) return;
+  if (!claimEntrypoint(meta)) return;
   process.exitCode = 2;
   let line, resultCode;
   try {

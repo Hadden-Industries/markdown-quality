@@ -25,8 +25,15 @@ export function assertOraclePaths({ root, env, file, valid, invalid }) {
       path,
     ]),
     ["--import", pathToFileURL(absolute).href, absolute],
+    ["--import", pathToFileURL(absolute).href + "?probe", absolute],
+    ["--import", pathToFileURL(absolute).href + "#probe", absolute],
+    ["--import", pathToFileURL(absolute).href, "--print=true", "--", absolute],
     ["--print", "--", absolute],
   ];
+  if (process.platform === "win32") {
+    const caseAlias = absolute.replace(/\bscripts\b/iu, "Scripts");
+    invocations.push(["--import", pathToFileURL(absolute).href, caseAlias]);
+  }
   for (const invocation of invocations) {
     for (const [args, status] of [
       [valid, 0],
@@ -45,6 +52,16 @@ export function assertOraclePaths({ root, env, file, valid, invalid }) {
       if (status === 2) assert.equal(report.complete, false);
       else reports.push(report);
     }
+  }
+  for (const flag of ["-c", "--check"]) {
+    const result = spawnSync(
+      process.execPath,
+      [flag, "--import", pathToFileURL(absolute).href, absolute],
+      { cwd: root, env, encoding: "utf8", timeout: 15_000 },
+    );
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.equal(result.stdout, "");
   }
   return reports;
 }
