@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // One adjacent dollar pair. Evidence is derived from source tokens. The
 // caller owns Markdown scopes, editable line endings and interval selection.
+import { numberedReferenceAbbreviations } from "./sentence-policy.js";
+
 const simpleNumber = /(?:\p{Nd}+(?:[.,]\p{Nd}+)?|[.,]\p{Nd}+)/uy;
 const decimal =
   /(?:\p{Nd}{1,3}([.,\u00a0\u202f])\p{Nd}{3}(?:\1\p{Nd}{3})*(?:[.,]\p{Nd}+)?|\p{Nd}+(?:[.,]\p{Nd}+)?|[.,]\p{Nd}+)/uy;
@@ -29,6 +31,22 @@ const measurementUnit =
   /^(?:[µμmckMG]?(?:m|s|g|L|l|ℓ|Hz|W|Pa)|h|min|d|ft|in|mi|yd|lb|oz)$/u;
 const namedApplication =
   /^(?:(?:a|arc)?(?:sin|cos|tan|cot|sec|csc)h?|ln|log|exp|sqrt)$/iu;
+const numberedReferenceLabels = new Set([
+  "Case",
+  "Chapter",
+  "Corollary",
+  "Definition",
+  "Equation",
+  "Example",
+  "Exercise",
+  "Figure",
+  "Lemma",
+  "Proposition",
+  "Reference",
+  "Section",
+  "Table",
+  "Theorem",
+]);
 const equations =
   /^(?:=+|<=>|=>|[≡≔≕∈∉⊂⊆⊃⊇\u2190-\u21ff\u27f0-\u27ff\u2900-\u297f])$/u;
 function read(re, text, i) {
@@ -212,7 +230,7 @@ function proseHyphen(tokens, at) {
   );
 }
 function variable(t) {
-  return isName(t) && /^\p{L}\p{M}*$/u.test(t.value);
+  return isName(t) && /^\p{L}\p{M}*[₀-₉]*$/u.test(t.value);
 }
 function plainAtom(t) {
   return t && (t.kind === "group" ? t.valid : t.kind !== "mark" || isSymbol(t));
@@ -253,7 +271,7 @@ function groupInfo(tokens, open, end) {
   return {
     valid: true,
     math: result.explicit,
-    arithmetic: (result.operators > 0 && result.symbolic) || result.compound,
+    arithmetic: result.operators > 0 || result.compound,
   };
 }
 
@@ -471,7 +489,6 @@ function expression(tokens, start = 0, limit = tokens.length) {
     equated = false;
   let leadingPower = false,
     compound = false,
-    symbolic = false,
     fractional = false,
     algebraic = false,
     bars = 0,
@@ -597,7 +614,6 @@ function expression(tokens, start = 0, limit = tokens.length) {
     if (term.formal || algebraic) formal = true;
     if (term.explicit || factorial) explicit = true;
     compound ||= term.compound;
-    symbolic ||= term.symbolic;
     terms++;
     at = term.end;
     if (!bars) last = at;
@@ -616,10 +632,14 @@ function expression(tokens, start = 0, limit = tokens.length) {
       );
       const continuingEquation =
         rhs &&
-        ((operators > 0 && variable(atom)) ||
-          (term.coefficient && rhs.coefficient)) &&
-        (variable(tokens.get(at)) ||
-          namedApplication.test(tokens.get(at).value)) &&
+        ((operators > 0 &&
+          variable(atom) &&
+          (variable(tokens.get(at)) ||
+            namedApplication.test(tokens.get(at).value))) ||
+          (term.symbolic &&
+            rhs.symbolic &&
+            term.coefficient &&
+            rhs.coefficient)) &&
         isNumber(tokens.get(rhs.atom)) &&
         isEquation(tokens.get(rhs.end));
       if (
@@ -669,7 +689,6 @@ function expression(tokens, start = 0, limit = tokens.length) {
     fractional,
     operators,
     compound,
-    symbolic,
     firstOperator,
   };
 }
@@ -956,15 +975,17 @@ function monetaryProsePrefix(tokens, end) {
     const argument = tokens.get(at + 1);
     const coefficient = tokens.get(at + 2);
     const previous = tokens.get(at - 1);
+    const knownCall = namedApplication.test(token.value);
     if (
       (argument?.kind === "group" &&
         argument.valid &&
         !argument.space &&
         (!isName(previous) ||
-          variable(previous) ||
-          namedApplication.test(previous.value))) ||
-      variable(argument) ||
-      (isNumber(argument) && variable(coefficient) && !coefficient.space)
+          (!words && variable(previous)) ||
+          (knownCall && namedApplication.test(previous.value)))) ||
+      (knownCall &&
+        (variable(argument) ||
+          (isNumber(argument) && variable(coefficient) && !coefficient.space)))
     )
       continue;
     if (++words === 2) return true;
@@ -1011,18 +1032,41 @@ function formulaAnnotation(tokens, math) {
     !math.explicit ||
     tokens.get(end)?.value !== "."
   )
-    return false;
+    return;
   const number = tokens.get(tokens.length - 1);
-  if (!isNumber(number) || !number.space) return false;
+  if (!isNumber(number) || !number.space) {
+    // An attached argument disambiguates a reference to a mathematical
+    // call from the opening of a separate instruction.
+    for (let at = end + 1; at < tokens.length; at++) {
+      const name = tokens.get(at);
+      if (!isName(name) || !name.space) break;
+      const argument = tokens.get(at + 1);
+      if (
+        at > end + 1 &&
+        (variable(name) || namedApplication.test(name.value)) &&
+        argument?.kind === "group" &&
+        argument.valid &&
+        !argument.space &&
+        argument.next === tokens.length
+      )
+        return "reference";
+    }
+    return;
+  }
   const abbreviation = tokens.get(tokens.length - 2)?.value === ".";
   const stop = tokens.length - 1 - Number(abbreviation);
-  if (stop <= end + 1 || (!abbreviation && stop !== end + 2)) return false;
+  if (stop <= end + 1 || (!abbreviation && stop !== end + 2)) return;
   for (let at = end + 1; at < stop; at++) {
     const label = tokens.get(at);
-    if (!label.space || !/^\p{Lu}[\p{L}\p{M}]*$/u.test(label.value))
-      return false;
+    if (!label.space || !isName(label)) return;
   }
-  return !abbreviation || tokens.get(stop - 1).value.length <= 4;
+  const marker = tokens.get(stop - 1).value;
+  if (abbreviation)
+    return numberedReferenceAbbreviations.includes(marker)
+      ? "reference"
+      : undefined;
+  if (numberedReferenceLabels.has(marker)) return "reference";
+  if (/^\p{Lu}/u.test(marker)) return "caption";
 }
 
 // Give an explicit mathematical construction priority over an apparent
@@ -1040,15 +1084,18 @@ function classify(tokens, math, money, opens) {
         lastAmount(tokens) > math.end + 1))
   )
     return;
-  if (
-    numeric &&
-    !monetaryPrefix &&
-    !opens &&
-    // A unit in a price note alone does not establish a formula.
-    (!money.qualified || !money.right || math.operators > 0 || math.compound) &&
-    formulaAnnotation(tokens, math)
-  )
-    return "certain";
+  if (numeric && !monetaryPrefix) {
+    const annotation = formulaAnnotation(tokens, math);
+    const mathematicalHost =
+      math.equated ||
+      math.compound ||
+      (math.operators > 0 && math.firstOperator !== "/");
+    if (
+      (annotation === "reference" && mathematicalHost) ||
+      (annotation && !opens && !(money.qualified && money.right))
+    )
+      return "certain";
+  }
   // The remaining order is significant. Independent mathematical
   // relations win over a field prefix. Verified prices with two
   // endpoints are excluded. Incomplete alternatives cannot preempt
