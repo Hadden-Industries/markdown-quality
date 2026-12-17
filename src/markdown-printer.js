@@ -6,20 +6,17 @@ const eol = /\r\n|\r|\n/gu;
 const horizontalEdges = /^[ \t]+|[ \t]+$/gu;
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-function sourceOf(text, node, quotes, explicitQuoteBreaks) {
+function sourceOf(text, node, quotes) {
   const { start, end } = node.position;
   const rows = text.slice(start.offset, end.offset).split(eol);
-  let boundary = rows[0].length;
   for (let index = 1; index < rows.length; index++) {
     let line = rows[index];
     for (let depth = 0; depth < quotes; depth++) {
       const match = /^[ \t]*>[ \t]?/u.exec(line);
       if (!match) break;
-      explicitQuoteBreaks?.add(boundary);
       line = line.slice(match[0].length);
     }
     rows[index] = line.replace(/^[ \t]+/u, "");
-    boundary += 1 + rows[index].length;
   }
   return rows.join("\n");
 }
@@ -136,15 +133,10 @@ function imageLabel(raw) {
   fail("PRESERVATION", "Image label has no final authored bracket.");
 }
 
-function normalizeText(raw, heading, explicitQuoteBreaks) {
+function normalizeText(raw, heading, quotes) {
   let offset = 0;
   const pieces = [];
-  const softGap = heading
-    ? undefined
-    : (text, start, end) => {
-        if (!explicitQuoteBreaks?.has(start))
-          return expressionGap(text, start, end);
-      };
+  const softGap = heading || quotes ? undefined : expressionGap;
   for (const range of dollarLayout(raw, 0, raw.length, softGap)) {
     pieces.push(
       normalizeProse(raw.slice(offset, range.start), heading),
@@ -178,18 +170,12 @@ function renderInlines(text, children, context) {
       .join("");
   }
   const render = (node, index, siblings, identifier = false) => {
-    const explicitQuoteBreaks =
-      quotes &&
-      node.type === "text" &&
-      node.position?.start.line < node.position?.end.line
-        ? new Set()
-        : undefined;
     const raw = node.position
-      ? sourceOf(text, node, quotes, explicitQuoteBreaks)
+      ? sourceOf(text, node, quotes)
       : (node.value ?? "");
     switch (node.type) {
       case "text": {
-        let plain = normalizeText(raw, heading, explicitQuoteBreaks);
+        let plain = normalizeText(raw, heading, quotes);
         // A numeric marker at the edge of a label is still followed by
         // inline syntax. Limit standalone number escapes to paragraph text.
         if (siblings === children && !heading && !table)

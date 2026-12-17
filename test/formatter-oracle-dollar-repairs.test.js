@@ -27,7 +27,8 @@ const review = JSON.parse(
 );
 
 async function assertOutcome(observer, item) {
-  let measured = await observer.observeRaw(item);
+  const rawItem = item.rawTarget ? { ...item, target: item.rawTarget } : item;
+  let measured = await observer.observeRaw(rawItem);
   if (item.rawWrapLine) {
     const fused = expectedOracleDiagnostic("fused", 1, "sentence");
     const wrap = expectedOracleDiagnostic("wrap", item.rawWrapLine, "sentence");
@@ -37,8 +38,29 @@ async function assertOutcome(observer, item) {
       first: { ...measured.first, diagnostics: [fused] },
     };
   }
-  const raw = gradeRawMeasurement(item, measured);
-  assert.deepEqual(raw, { complete: true, failures: [] }, item.id);
+  if (item.rawFindings) {
+    // The raw lazy continuation may join without diagnosing a fused
+    // sentence. The first printer supplies the explicit quote prefix.
+    assert.equal(measured.status, "completed", item.id);
+    assert.equal(measured.preserved, true, item.id);
+    assert.deepEqual(
+      measured.first,
+      {
+        output: rawItem.target,
+        wouldReformat: rawItem.input !== rawItem.target,
+        diagnostics: item.rawFindings,
+      },
+      item.id,
+    );
+    assert.deepEqual(
+      measured.repeat,
+      { output: rawItem.target, wouldReformat: false, diagnostics: [] },
+      item.id,
+    );
+  } else {
+    const raw = gradeRawMeasurement(rawItem, measured);
+    assert.deepEqual(raw, { complete: true, failures: [] }, item.id);
+  }
   const coordinator = await observer.observeCoordinator(item.input);
   assert.equal(coordinator.output, item.target, item.id);
   const sdk = gradePublicObservation(
@@ -52,6 +74,23 @@ async function assertOutcome(observer, item) {
     item.id,
   );
 }
+
+test("the 23 reviewed clause ownership witnesses stay exact at each route", async (t) => {
+  const observer = sourceObservation(root);
+  const { cases } = JSON.parse(
+    readFileSync(
+      new URL(
+        "./fixtures/formatter-oracle/clause-ownership-replay.json",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
+  assert.equal(cases.length, 23);
+  assert.equal(new Set(cases.map(({ id }) => id)).size, 23);
+  for (const item of cases)
+    await t.test(item.id, () => assertOutcome(observer, item));
+});
 
 test("the 15 approved money and formula repairs pass independently at each route", async () => {
   const observer = sourceObservation(root);
@@ -780,6 +819,14 @@ test("a complete price note can establish a separate labelled amount", async (t)
 
 test("authored-gap holds keep independent diagnostics and sentence edits visible", async () => {
   const observer = sourceObservation(root);
+  const outsideProse =
+    "Calculate $10 (cash/credit) for tiles!Offer ends today. Case 5$ extra.\n";
+  await assertOutcome(observer, {
+    id: "attached-prose-after-complete-operand",
+    input: outsideProse,
+    target: outsideProse,
+    line: 1,
+  });
   const unresolved = "Compute $2  (3V / 4A).  Save 7$. Next.\n";
   assert.equal(
     formatSentences(unresolved, parse(unresolved)),
