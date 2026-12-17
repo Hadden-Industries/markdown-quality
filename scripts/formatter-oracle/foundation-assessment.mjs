@@ -126,6 +126,18 @@ function foundationRanges(item, measures) {
 export function assessFoundationCase(mode, item, historical, source) {
   if (source.status !== "complete")
     return { status: "incomplete", exitCode: 2, source };
+  if (
+    !historical.raw.complete ||
+    !historical.sdk.complete ||
+    !historical.reference.complete
+  )
+    return { status: "incomplete", exitCode: 2, reason: "historical-control" };
+  if (!foundationCases.some((approved) => isDeepStrictEqual(approved, item)))
+    return {
+      status: "incomplete",
+      exitCode: 2,
+      reason: "unapproved-foundation-expectation",
+    };
   const { context, measures } = source;
   const expected = foundationIdentity(mode, item, context.configuration);
   if (!isDeepStrictEqual(source.identity, expected))
@@ -170,12 +182,6 @@ export function assessFoundationCase(mode, item, historical, source) {
   ];
   const obligations = [];
   const records = [];
-  const prior = foundationCases.some(
-    (approved) =>
-      approved.id === item.id &&
-      approved.input === item.input &&
-      approved.target === item.target,
-  );
   // The archived failing SDK calibrates the sensitivity detector. The
   // approved current foundation cases protect the already achieved gains.
   for (const { stage, properties, candidate, references } of checks) {
@@ -183,14 +189,9 @@ export function assessFoundationCase(mode, item, historical, source) {
       const id = item.id + "/" + stage + "/" + property;
       obligations.push({
         id,
-        prior,
+        prior: true,
         mandatory: true,
         references: Object.keys(references),
-      });
-      records.push({
-        id,
-        role: "parent",
-        status: prior ? "pass" : "unavailable",
       });
       for (const [role, grade] of Object.entries({
         candidate,
@@ -228,7 +229,12 @@ export function assessFoundationCase(mode, item, historical, source) {
     },
     ranges: foundationRanges(item, measures),
   };
-  const assessed = assessOracleRun({ mode, obligations, records });
+  const assessed = assessOracleRun({
+    mode,
+    obligations,
+    records,
+    parentObserved: false,
+  });
   const missing = assessed.exitCode === 2 || !stageEvidence.cli.complete;
   const preserved =
     stageEvidence.coordinator.matches &&
@@ -239,6 +245,7 @@ export function assessFoundationCase(mode, item, historical, source) {
     status: missing ? "incomplete" : passing ? "pass" : "adverse",
     exitCode: missing ? 2 : Number(!passing),
     assessment: assessed,
+    parentComparison: "unavailable",
     historicalControl: {
       rawFailures: historical.raw.failures,
       sdkFailures: historical.sdk.failures,

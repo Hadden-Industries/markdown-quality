@@ -155,7 +155,9 @@ test(
       report.foundation.historicalSubject.historical.category,
       "sdk-only",
     );
-    assert.deepEqual(report.foundation.assessment.parentMissing, []);
+    assert.equal(report.foundation.assessment.parentMissing, null);
+    assert.equal(report.foundation.assessment.progress, null);
+    assert.equal(report.foundation.parentComparison, "unavailable");
     assert.deepEqual(report.foundation.historicalControl.ungradedRepeat, [
       "repeat-diagnostics",
       "repeat-exit",
@@ -241,7 +243,8 @@ test("the real worker preserves E/01 and independently ranks its stages", () => 
   };
   const result = assessFoundationCase("strict", item, historical, source);
   assert.equal(result.exitCode, 0);
-  assert.deepEqual(result.assessment.parentMissing, []);
+  assert.equal(result.assessment.parentMissing, null);
+  assert.equal(result.assessment.introduced, null);
   assert.deepEqual(
     result.historicalControl.sdkFailures,
     historical.sdk.failures,
@@ -291,6 +294,21 @@ test("the real worker preserves E/01 and independently ranks its stages", () => 
     assessFoundationCase("progress", item, historical, source).reason,
     "source-identity",
   );
+  assert.equal(
+    assessFoundationCase("strict", { ...item, line: 1 }, historical, source)
+      .reason,
+    "unapproved-foundation-expectation",
+  );
+  for (const stage of ["raw", "sdk", "reference"]) {
+    const unavailable = {
+      ...historical,
+      [stage]: { complete: false, failures: [] },
+    };
+    assert.equal(
+      assessFoundationCase("strict", item, unavailable, source).reason,
+      "historical-control",
+    );
+  }
   const concealed = structuredClone(source);
   concealed.measures.coordinator.observed[0].restored = changed;
   assert.equal(
