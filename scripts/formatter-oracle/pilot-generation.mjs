@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Explicit development generation and witness reduction. Ordinary replay uses generated-case.mjs.
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import * as fc from "fast-check";
 import { expressionDerivations } from "../../test/dollar-grammar-cases.js";
 import {
@@ -59,14 +57,10 @@ function modelsFor(challenge) {
 
 export const seedSampleSize = 80;
 
-function campaignProvenance(options, challenge, models) {
-  const fingerprint = (path) =>
-    createHash("sha256")
-      .update(readFileSync(new URL(path, import.meta.url)))
-      .digest("hex");
+export function campaignMetadata(mode, seed, path, report) {
+  const options = campaignOptions(seed, path);
   const {
-    seed,
-    path,
+    path: resolvedPath,
     numRuns,
     verbose,
     maxSkipsPerRun,
@@ -77,10 +71,10 @@ function campaignProvenance(options, challenge, models) {
   } = options;
   return {
     seed,
-    mode: challenge ? "challenge" : "training",
+    mode,
     supplierVersion: fc.__version,
     parameters: {
-      path,
+      path: resolvedPath,
       numRuns,
       verbose,
       maxSkipsPerRun,
@@ -90,11 +84,9 @@ function campaignProvenance(options, challenge, models) {
       noGlobalPlugins,
       randomType: "supplier-default",
     },
-    generatorSha256: fingerprint("./pilot-generation.mjs"),
-    rendererSha256: fingerprint("./generated-corpus.mjs"),
-    termsSha256: fingerprint("../../test/dollar-grammar-cases.js"),
-    lockSha256: fingerprint("../../package-lock.json"),
-    orderedCohortSha256: generatedIdentity(models),
+    ...(mode === "witness"
+      ? { witnessSha256: generatedIdentity(report) }
+      : { orderedCohortSha256: generatedIdentity(report.models) }),
   };
 }
 
@@ -149,7 +141,6 @@ export async function generatePilot(seed, { challenge = false } = {}) {
   }
   const models = [...selected.values()];
   return {
-    provenance: campaignProvenance(options, challenge, models),
     sampled: sample.length,
     required: cells.map(({ cell }) => cell),
     filled: filled.map(({ cell }) => cell),

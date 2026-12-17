@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { once } from "node:events";
 import { readFileSync } from "node:fs";
-import { resolve, toNamespacedPath } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
@@ -23,6 +21,10 @@ import {
 } from "../scripts/formatter-oracle/generated-corpus.mjs";
 import { processLogicalDocument } from "../src/quality.js";
 import { loadConfiguration } from "../src/configuration.js";
+import {
+  assertClosedOraclePipe,
+  assertOraclePaths,
+} from "./formatter-oracle-cli-support.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const readFixture = (name) =>
@@ -35,18 +37,6 @@ const readFixture = (name) =>
 const legacy = readFixture("generated-pilot.json");
 const current = readFixture("generated-interactions.json");
 const { witness } = current;
-const commandCases = [
-  [
-    "generate-pilot.mjs",
-    ["witness", String(witness.seed)],
-    ["witness", "invalid"],
-  ],
-  [
-    "generated-case.mjs",
-    ["test/fixtures/formatter-oracle/generated-interactions.json"],
-    [],
-  ],
-];
 const childEnvironment = Object.fromEntries(
   Object.entries(process.env).filter(
     ([key]) => !/^(?:NODE_OPTIONS|NODE_TEST_CONTEXT)$/iu.test(key),
@@ -55,62 +45,27 @@ const childEnvironment = Object.fromEntries(
 const dataUrl = (source) =>
   "data:text/javascript;base64," + Buffer.from(source).toString("base64");
 
-test("native path aliases and an unavailable product CLI cannot suppress either oracle", () => {
-  const loader = dataUrl(`export function load(url, context, next) {
-    if (url.endsWith("/src/cli-admission.js")) throw new Error("Unrelated CLI unavailable");
-    return next(url, context);
-  }`);
-  const register = dataUrl(
-    `import { register } from "node:module"; register(${JSON.stringify(loader)});`,
-  );
-  for (const [file, valid, invalid] of commandCases) {
-    const absolute = resolve(root, "scripts/formatter-oracle", file);
-    for (const path of new Set([absolute, toNamespacedPath(absolute)])) {
-      for (const [args, status] of [
-        [valid, 0],
-        [invalid, 2],
-      ]) {
-        const result = spawnSync(
-          process.execPath,
-          ["--import", register, path, ...args],
-          {
-            cwd: root,
-            env: childEnvironment,
-            encoding: "utf8",
-            timeout: 15_000,
-          },
-        );
-        assert.ifError(result.error);
-        assert.equal(result.status, status, result.stdout + result.stderr);
-        assert.equal(result.stdout.trim().split("\n").length, 1);
-        const report = JSON.parse(result.stdout);
-        if (status === 2) assert.equal(report.complete, false);
-        else if (file === "generate-pilot.mjs")
-          assert.deepEqual(report, witness);
-        else assert.equal(report.complete, true);
-      }
-    }
-  }
+const replayCommand = {
+  root,
+  env: childEnvironment,
+  file: "generated-case.mjs",
+  valid: ["test/fixtures/formatter-oracle/generated-interactions.json"],
+  invalid: [],
+};
+
+test("the offline CLI works through native paths without the product CLI", () => {
+  for (const report of assertOraclePaths(replayCommand))
+    assert.equal(report.complete, true);
 });
 
 test(
-  "a closed stdout reader prevents either CLI from reporting success",
+  "an offline replay cannot report success through a closed stdout pipe",
   { timeout: 15_000 },
   async () => {
-    for (const [file, args] of commandCases) {
-      const child = spawn(
-        process.execPath,
-        ["scripts/formatter-oracle/" + file, ...args],
-        {
-          cwd: root,
-          env: childEnvironment,
-          stdio: ["ignore", "pipe", "ignore"],
-        },
-      );
-      const closed = once(child, "close");
-      child.stdout.destroy();
-      assert.deepEqual(await closed, [2, null], file);
-    }
+    await assertClosedOraclePipe({
+      ...replayCommand,
+      args: replayCommand.valid,
+    });
   },
 );
 
@@ -257,21 +212,25 @@ test("the CLI modules import without running either implementation", () => {
   const register = dataUrl(
     `import { register } from "node:module"; register(${JSON.stringify(loader)});`,
   );
-  const result = spawnSync(
-    process.execPath,
-    [
-      "--import",
-      register,
-      "-e",
-      `
-    Promise.all(${JSON.stringify(["generate-pilot.mjs", "generated-case.mjs"].map(moduleUrl))}.map(url => import(url))).then(() => console.log("imported"));
-  `,
-    ],
-    { cwd: root, env: childEnvironment, encoding: "utf8", timeout: 15_000 },
-  );
-  assert.ifError(result.error);
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.equal(result.stdout.trim(), "imported");
+  for (const name of ["generate-pilot.mjs", "generated-case.mjs"]) {
+    const url = moduleUrl(name);
+    for (const args of [[], [fileURLToPath(url)]]) {
+      const result = spawnSync(
+        process.execPath,
+        [
+          "--import",
+          register,
+          "-e",
+          `import(${JSON.stringify(url)}).then(() => console.log("imported"));`,
+          ...args,
+        ],
+        { cwd: root, env: childEnvironment, encoding: "utf8", timeout: 15_000 },
+      );
+      assert.ifError(result.error);
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      assert.equal(result.stdout.trim(), "imported");
+    }
+  }
 });
 
 test("a finished replay with a lost approved literal reports an adverse status", () => {
