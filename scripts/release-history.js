@@ -77,6 +77,7 @@ import {
 import { stagingStepNames } from "./publication-steps.js";
 import {
   githubWriterRequired,
+  matchesRecoveryTarget,
   operationPackages,
   retirementJournalVersion,
   resumesOperation,
@@ -2577,18 +2578,7 @@ async function admitRecoveryTargets(
   for (const name of operation.scope.npm) {
     if (operation.targets[name] === null) continue;
     const expected = operation.targetQualifications[name];
-    if (
-      admittedTarget?.qualificationSha256 === expected &&
-      admittedTarget.qualified.version === operation.targets[name]
-    ) {
-      assert.equal(
-        admittedTarget.qualified.archives.find(
-          (entry) => entry.package === name,
-        ).integrity,
-        operation.targetIntegrities[name],
-      );
-      continue;
-    }
+    if (matchesRecoveryTarget(operation, name, admittedTarget)) continue;
     const target = checkpoints
       .flatMap(checkpointTargets)
       .find(

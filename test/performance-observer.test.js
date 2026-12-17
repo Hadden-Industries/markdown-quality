@@ -55,6 +55,7 @@ test("corpus driver maps historical controls onto the selected formatter vocabul
     join(root, "package.json"),
     JSON.stringify({
       name: "@hadden-industries/markdown-quality",
+      version: "4.1.0",
       type: "module",
       exports: "./fixture.mjs",
     }),
@@ -101,6 +102,51 @@ test("corpus driver maps historical controls onto the selected formatter vocabul
       { encoding: "utf8" },
     );
     assert.deepEqual(JSON.parse(result).analyzerLimits, limits);
+  }
+});
+
+test("corpus driver rejects a different installed SDK before imports or validation", (t) => {
+  const root = consumer(t);
+  const name = "@hadden-industries/markdown-quality";
+  const cli = join(root, "fixture.mjs");
+  const driver = fileURLToPath(
+    new URL("../scripts/performance-check.mjs", import.meta.url),
+  );
+  const packageRoot = join(root, "node_modules", name);
+  mkdirSync(packageRoot, { recursive: true });
+  writeFileSync(
+    join(root, "package.json"),
+    JSON.stringify({ name, version: "5.0.0" }),
+  );
+  writeFileSync(cli, "export {};");
+  writeFileSync(
+    join(packageRoot, "index.mjs"),
+    "process.stdout.write('wrong SDK reached'); export const validateQualityResult=()=>{}; export const runQuality=()=>({exitCode:0});",
+  );
+  const input = join(root, "report.json");
+  writeFileSync(input, "{}");
+  for (const [actualName, version, expected] of [
+    [name, "4.0.1", /4\.0\.1.*retired/u],
+    [name, "5.0.0", /does not belong to the intended CLI package/u],
+    ["wrong-sdk", "5.0.0", /does not belong to the intended CLI package/u],
+  ]) {
+    writeFileSync(
+      join(packageRoot, "package.json"),
+      JSON.stringify({ name: actualName, version, exports: "./index.mjs" }),
+    );
+    for (const args of [
+      [root, "{}"],
+      ["--validate-result", input],
+    ]) {
+      const observed = spawnSync(process.execPath, [driver, cli, ...args], {
+        encoding: "utf8",
+        timeout: 5000,
+        windowsHide: true,
+      });
+      assert.equal(observed.stdout, "", observed.stderr);
+      assert.equal(observed.status, 1, observed.stderr);
+      assert.match(observed.stderr, expected);
+    }
   }
 });
 

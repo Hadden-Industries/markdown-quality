@@ -740,7 +740,7 @@ export function verifyPayloads(
               manifest,
               qualified.manifestSha256,
               "review",
-              reviewOptions,
+              { historical: true },
             );
       assert.equal(stagedReview.controller, origin.source);
       assert.equal(stagedReview.operationId, qualified.decision.operationId);

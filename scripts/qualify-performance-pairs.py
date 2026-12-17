@@ -413,12 +413,12 @@ def observe_package_metadata(package, expected_version):
 
 def observe(node, package, backend, expected_version, spec_path, output, observer, instrument_cli=False):
     """Record an arm and admit its public result only for the parent lane's frozen version."""
+    package = Path(package).resolve(strict=True)
     metadata = observe_package_metadata(package, expected_version)
-    return observe_admitted(node, package, backend, expected_version, spec_path, output, observer,
-                            instrument_cli, metadata)
+    return observe_admitted(node, package, backend, spec_path, output, observer, instrument_cli, metadata)
 
 
-def observe_admitted(node, package, backend, expected_version, spec_path, output, observer, instrument_cli, metadata):
+def observe_admitted(node, package, backend, spec_path, output, observer, instrument_cli, metadata):
     spec = read(spec_path)
     root = Path(spec["root"])
     verify_inputs(spec)
@@ -459,7 +459,7 @@ def observe_admitted(node, package, backend, expected_version, spec_path, output
     verify_inputs(spec)
     raw = read(stdout_path)
     if method != "direct":
-        verify_report_identity(raw, backend, read(Path(package) / "assets/tool-manifest.json"), expected_version)
+        verify_report_identity(raw, backend, read(package / "assets/tool-manifest.json"), metadata["version"])
         verify_public_workload(raw, spec, code)
         if method == "corpus":
             verify_corpus_outcome(raw, read(Path(spec["oracle"])), observer)
@@ -1216,10 +1216,11 @@ def main():
         return 0 if result["passed"] else 2
     if len(sys.argv) > 1 and sys.argv[1] in ("--observe", "--observe-workers"):
         node, package, backend, expected_version, spec_path, output = sys.argv[2:]
+        package = Path(package).resolve(strict=True)
         metadata = observe_package_metadata(package, expected_version)
         observer = runpy.run_path(str(ROOT / "qualify-performance.py"))
         observer["observe_in_owned_scope"](
-            observe_admitted, node, package, backend, expected_version, Path(spec_path), Path(output), observer,
+            observe_admitted, node, package, backend, Path(spec_path), Path(output), observer,
             sys.argv[1] == "--observe-workers", metadata,
         )
         return 0

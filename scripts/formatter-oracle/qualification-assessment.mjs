@@ -63,38 +63,74 @@ export function missingStageReference({
     return `${stage[0].toUpperCase()}${stage.slice(1)} obligation requires ${reference}: ${id ?? caseId}`;
 }
 
-/** Link each repeat to an observation of the same case and operation. */
+function executionIdentity({ id, caseId, cohort, variant }, role, key) {
+  const identity = [
+    caseId === undefined ? "obligation" : "case",
+    caseId ?? id,
+    cohort,
+    variant,
+  ];
+  if (key)
+    identity.push(role, key.stage, key.operation, key.pass, key.inputSha256);
+  return JSON.stringify(identity);
+}
+
+function precedingOperation(stage, operation, pass) {
+  // The actual SDK sequence runs check and format on authored bytes.
+  // Its second check reads the same formatted bytes as the format repeat.
+  if (stage === "sdk" && operation === "check")
+    return pass === 2 ? "format" : undefined;
+  return operation;
+}
+
+/** Link each repeat to its measured predecessor in the same case. */
 export function measurementSeriesProblem(obligations) {
   const byId = new Map();
+  const initialSdkInputs = new Map();
   for (const obligation of obligations) {
-    const { id } = obligation;
+    const { id, caseId, cohort, variant } = obligation;
     if (typeof id !== "string" || id.length === 0 || byId.has(id))
       return "Invalid or repeated qualification obligation: " + id;
+    if (
+      [caseId, cohort, variant].some(
+        (value) =>
+          value !== undefined &&
+          (typeof value !== "string" || value.length === 0),
+      )
+    )
+      return "Invalid qualification case identity: " + id;
     byId.set(id, obligation);
   }
-  for (const {
-    id,
-    caseId,
-    cohort,
-    measurements,
-    previousMeasurement,
-  } of obligations) {
+  for (const obligation of obligations) {
+    const { id, caseId, measurements, previousMeasurement } = obligation;
     const current = measurements.candidate;
-    if (current.pass === 1 && previousMeasurement === undefined) continue;
+    if (current.pass === 1 && previousMeasurement === undefined) {
+      if (
+        current.stage === "sdk" &&
+        ["check", "format"].includes(current.operation)
+      ) {
+        const execution = executionIdentity(obligation);
+        const previous = initialSdkInputs.get(execution);
+        if (previous !== undefined && previous !== current.inputSha256)
+          return "SDK initial measurements use different input for " + id;
+        initialSdkInputs.set(execution, current.inputSha256);
+      }
+      continue;
+    }
     const previous = byId.get(previousMeasurement);
     if (
       current.pass <= 1 ||
       typeof caseId !== "string" ||
       caseId.length === 0 ||
       !previous ||
-      previous.caseId !== caseId ||
-      previous.cohort !== cohort ||
+      executionIdentity(previous) !== executionIdentity(obligation) ||
       !Object.entries(measurements).every(([role, key]) => {
         const earlier = previous.measurements[role];
         return (
           earlier &&
           earlier.stage === key.stage &&
-          earlier.operation === key.operation &&
+          earlier.operation ===
+            precedingOperation(key.stage, key.operation, key.pass) &&
           earlier.pass === key.pass - 1
         );
       })
@@ -180,7 +216,7 @@ export function assessStrictReport(scope, report) {
   if (!same(report.subjects, scope.subjects))
     return incomplete("wrong-subjects");
   const expected = new Map(
-    scope.obligations.map(({ id, measurements }) => [id, measurements]),
+    scope.obligations.map((obligation) => [obligation.id, obligation]),
   );
   if (!Array.isArray(report.records)) return incomplete("missing-observations");
   if (
@@ -198,15 +234,33 @@ export function assessStrictReport(scope, report) {
   )
     return incomplete("invalid-observation");
   const observations = new Map();
+  const observedOutputs = new Map();
+  const linkageProblems = [];
   for (const record of report.records) {
     const { id, role, key } = record;
-    const measurements = expected.get(id);
-    if (
-      measurements &&
-      Object.hasOwn(measurements, role) &&
-      !same(key, measurements[role])
-    )
-      return incomplete("wrong-observation-key");
+    const obligation = expected.get(id);
+    if (obligation && Object.hasOwn(obligation.measurements, role)) {
+      if (!same(key, obligation.measurements[role]))
+        return incomplete("wrong-observation-key");
+      if (
+        record.status !== "unavailable" &&
+        record.outputSha256 !== undefined
+      ) {
+        const identity = executionIdentity(obligation, role, key);
+        const original = observedOutputs.get(identity);
+        if (original && original.outputSha256 !== record.outputSha256)
+          linkageProblems.push(
+            "Conflicting outputs for " +
+              original.id +
+              " and " +
+              id +
+              " (" +
+              role +
+              ")",
+          );
+        else observedOutputs.set(identity, record);
+      }
+    }
     const roles = observations.get(id) ?? new Map();
     if (roles.has(role)) return incomplete("duplicate-observation");
     roles.set(role, record);
@@ -223,7 +277,7 @@ export function assessStrictReport(scope, report) {
         earlier.status === "unavailable" ||
         earlier.outputSha256 !== key.inputSha256
       )
-        return incomplete(
+        linkageProblems.push(
           "Unbound repeat observation: " + id + " (" + role + ")",
         );
     }
@@ -236,6 +290,13 @@ export function assessStrictReport(scope, report) {
     conflicts: scope.conflicts,
     parentObserved: scope.parentObserved,
   });
+  if (linkageProblems.length)
+    return {
+      status: "incomplete",
+      exitCode: 2,
+      problems: [...(result.problems ?? []), ...linkageProblems],
+      unavailable: result.unavailable ?? [],
+    };
   if (result.exitCode !== 2 && report.exitCode !== result.exitCode)
     return incomplete("inconsistent-producer-exit");
   return result;

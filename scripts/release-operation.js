@@ -347,6 +347,29 @@ export function readReleaseOperation(
   return { operation, bytes };
 }
 
+/** Recognize an already authenticated archive as one of the approved recovery targets. */
+export function matchesRecoveryTarget(operation, name, admittedTarget) {
+  if (
+    !operation.scope.npm.includes(name) ||
+    operation.targets[name] === null ||
+    !admittedTarget ||
+    admittedTarget.qualificationSha256 !==
+      operation.targetQualifications[name] ||
+    admittedTarget.qualified.version !== operation.targets[name]
+  )
+    return false;
+  const member = admittedTarget.qualified.archives.find(
+    (archive) => archive.package === name,
+  );
+  assert.ok(member, "Recovery package is absent from its approved archive");
+  assert.equal(
+    member.integrity,
+    operation.targetIntegrities[name],
+    "Recovery archive differs from the approved target integrity",
+  );
+  return true;
+}
+
 /** A label removal needs the owner's exact package/current/absent preview, never an inferred one. */
 function requireApprovedDeletion(operation, name) {
   assert.ok(

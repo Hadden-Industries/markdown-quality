@@ -87,6 +87,96 @@ function greenReport(frozen = scope) {
   };
 }
 
+function sdkSeries() {
+  const frozen = structuredClone(scope);
+  const format = frozen.obligations.find(({ id }) => id === "sdk-format");
+  format.caseId = "sdk-document";
+  const check = structuredClone(format);
+  check.id = "sdk-check";
+  check.measurements.candidate.operation = "check";
+  const repeat = structuredClone(format);
+  repeat.id = "sdk-repeat";
+  repeat.previousMeasurement = format.id;
+  repeat.measurements.candidate.pass = 2;
+  repeat.measurements.candidate.inputSha256 = hash(
+    "the formatter changed the bytes",
+  );
+  const recheck = structuredClone(repeat);
+  recheck.id = "sdk-recheck";
+  recheck.measurements.candidate.operation = "check";
+  frozen.obligations.push(check, repeat, recheck);
+  const report = greenReport(frozen);
+  report.records.find(({ id }) => id === check.id).outputSha256 =
+    check.measurements.candidate.inputSha256;
+  report.records.find(({ id }) => id === format.id).outputSha256 =
+    repeat.measurements.candidate.inputSha256;
+  return { frozen, report, format, check, repeat, recheck };
+}
+
+test("SDK check and format start from authored bytes, then both reruns consume format output", () => {
+  const { frozen, report, check, recheck } = sdkSeries();
+  assert.equal(assessStrictReport(frozen, report).status, "pass");
+  const differentInitial = structuredClone(frozen);
+  const differentReport = structuredClone(report);
+  const differentCheck = differentInitial.obligations.find(
+    ({ id }) => id === check.id,
+  );
+  differentCheck.measurements.candidate.inputSha256 = hash(
+    "the formatted bytes are not the authored input",
+  );
+  differentReport.records.find(({ id }) => id === check.id).key = {
+    ...differentCheck.measurements.candidate,
+  };
+  assert.equal(
+    assessStrictReport(differentInitial, differentReport).status,
+    "incomplete",
+  );
+  recheck.previousMeasurement = check.id;
+  recheck.measurements.candidate.inputSha256 =
+    check.measurements.candidate.inputSha256;
+  report.records.find(({ id }) => id === recheck.id).key = {
+    ...recheck.measurements.candidate,
+  };
+  assert.equal(assessStrictReport(frozen, report).status, "incomplete");
+});
+
+test("independent assertions cannot report conflicting bytes from one measured execution", () => {
+  const { frozen, report, format, repeat } = sdkSeries();
+  const other = structuredClone(format);
+  other.id = "format-preservation";
+  other.mandatory = false;
+  frozen.obligations.push(other);
+  const original = report.records.find(({ id }) => id === format.id);
+  const assertion = { ...original, id: other.id, status: "fail" };
+  report.records.push(assertion);
+  assert.equal(assessStrictReport(frozen, report).status, "pass");
+  assertion.outputSha256 = hash("different bytes from the same execution");
+  repeat.previousMeasurement = other.id;
+  repeat.measurements.candidate.inputSha256 = assertion.outputSha256;
+  report.records.find(({ id }) => id === repeat.id).key = {
+    ...repeat.measurements.candidate,
+  };
+  assert.equal(assessStrictReport(frozen, report).status, "incomplete");
+});
+
+test("unbound repeats retain every independent missing or unavailable observation", () => {
+  const { frozen, report, format, check } = sdkSeries();
+  const predecessor = report.records.find(({ id }) => id === format.id);
+  predecessor.status = "unavailable";
+  predecessor.reason = "formatter process produced no report";
+  delete predecessor.outputSha256;
+  report.records = report.records.filter(({ id }) => id !== check.id);
+  const result = assessStrictReport(frozen, report);
+  assert.equal(result.status, "incomplete");
+  assert(
+    result.problems.some((item) => item.includes("Unbound repeat observation")),
+  );
+  assert.deepEqual(result.unavailable, [
+    { role: "candidate", id: format.id, reason: predecessor.reason },
+    { role: "candidate", id: check.id, reason: "missing" },
+  ]);
+});
+
 test("strict admission recomputes overlapping losses from the full required inventory", () => {
   const report = greenReport();
   assert.equal(assessStrictReport(scope, report).status, "pass");
