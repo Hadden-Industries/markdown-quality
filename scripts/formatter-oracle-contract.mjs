@@ -8,16 +8,18 @@ import { deepFreeze } from "../src/contracts.js";
 import { effectivePolicy } from "../src/preset.js";
 import { validateQualityResult } from "../src/result-validation.js";
 
-export const replayCases = readFileSync(
-  new URL("../test/fixtures/formatter-oracle/history.jsonl", import.meta.url),
-  "utf8",
-)
-  .trimEnd()
-  .split(/\r?\n/u)
-  .map((text) => {
-    const [id, line, input, target] = JSON.parse(text);
-    return { id, line, input, target: target ?? input };
-  });
+export const replayCases = deepFreeze(
+  readFileSync(
+    new URL("../test/fixtures/formatter-oracle/history.jsonl", import.meta.url),
+    "utf8",
+  )
+    .trimEnd()
+    .split(/\r?\n/u)
+    .map((text) => {
+      const [id, line, input, target] = JSON.parse(text);
+      return { id, line, input, target: target ?? input };
+    }),
+);
 
 const backticks = String.fromCharCode(96).repeat(2);
 export const quotationCases = [
@@ -25,8 +27,8 @@ export const quotationCases = [
   ["interior", "Hello world. How are you?"],
 ].flatMap(([name, speech]) => {
   const literal = backticks + speech + "''";
-  const lead = "He said ";
-  const before = lead + literal;
+  const lead = "He said";
+  const before = lead + " " + literal;
   const after = "Then he left.\n";
   const target = before + "\n" + after;
   return [
@@ -481,10 +483,12 @@ export function summarizeQuotationRun(cases, context, cohort = quotationCases) {
     cases.every(
       ({ status, observation, logical, reference }, index) =>
         status === "completed" &&
+        observation?.input === cohort[index].input &&
         typeof observation?.output === "string" &&
         typeof observation.repeat === "string" &&
         (!context.requireReference ||
           (reference?.status === "completed" &&
+            reference.observation?.input === cohort[index].input &&
             typeof reference.observation?.output === "string" &&
             typeof reference.observation.repeat === "string")) &&
         exactPassKeys(logical) &&
