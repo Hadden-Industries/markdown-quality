@@ -1,45 +1,42 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Development entry for the approved TeX quotation witnesses.
-import { parse } from "../src/analysis.js";
+import { defaultAnalyzerLimits as limits } from "../src/analyzer-limits.js";
+import { resolveEngineTool } from "../src/engine-identity.js";
 import { processLogicalDocument } from "../src/quality.js";
-import {
-  auditSentenceLayout,
-  formatSentences,
-} from "../src/sentence-layout.js";
+import { createSentenceRuntime } from "../src/sentence-runtime.js";
 import { compareCase } from "./compare-formatters.mjs";
 import {
   assessObservation,
   assessPublicObservation,
+  projectLogicalObservation,
   quotationCases,
 } from "./formatter-oracle-contract.mjs";
 
+const runtime = createSentenceRuntime(resolveEngineTool());
+const path = "docs/sentence-example.md";
+const root = process.argv[2] ?? process.cwd();
+
 async function observe(input) {
-  const tree = parse(input);
+  const { report } = runtime.check(
+    input,
+    limits,
+    limits.maxSentenceFormatterOutputBytes,
+  );
   return {
-    output: formatSentences(input, tree),
-    diagnostics: auditSentenceLayout(input, tree).map(({ rule, line }) => [
-      rule,
-      line,
-    ]),
+    output: runtime.format(input, limits),
+    wouldReformat: report.wouldReformat,
+    diagnostics: report.diagnostics.map(({ rule, line }) => [rule, line]),
   };
 }
 
 async function observeSdk(mode, input) {
   const result = await processLogicalDocument({
-    root: process.cwd(),
-    path: "docs/sentence-example.md",
+    root,
+    path,
     mode,
     content: Buffer.from(input),
   });
-  return {
-    output: Buffer.from(result.document.contentBase64, "base64").toString(
-      "utf8",
-    ),
-    diagnostics: result.diagnostics.map(({ rule, line }) => [rule, line]),
-    exitCode: result.exitCode,
-    errors: result.errors,
-    writes: result.writtenPaths,
-  };
+  return projectLogicalObservation(result, path);
 }
 
 const cases = [];
@@ -61,17 +58,30 @@ for (const item of quotationCases) {
     repeat: candidate.repeat.output,
     diagnostics: candidate.first.diagnostics,
     repeatedDiagnostics: candidate.repeat.diagnostics,
+    wouldReformat: candidate.first.wouldReformat,
+    repeatWouldReformat: candidate.repeat.wouldReformat,
     preserved: candidate.preserved,
   };
   const check = await observeSdk("check", item.input);
-  const format = await observeSdk("format", item.input);
-  const repeat = await observeSdk("format", format.output);
-  const recheck = await observeSdk("check", format.output);
+  const format =
+    check.status === "completed"
+      ? await observeSdk("format", item.input)
+      : null;
+  const repeat =
+    format?.status === "completed"
+      ? await observeSdk("format", format.output)
+      : null;
+  const recheck =
+    format?.status === "completed"
+      ? await observeSdk("check", format.output)
+      : null;
   const logical = { check, format, repeat, recheck };
   cases.push({
     ...item,
-    status: Object.values(logical).some(({ exitCode }) => exitCode === 2)
-      ? "failed"
+    status: Object.values(logical).some(
+      (operation) => operation?.status !== "completed",
+    )
+      ? "incomplete"
       : candidate.status,
     observation,
     logical,

@@ -49,6 +49,10 @@ export function assessObservation(item, observed) {
   if (observed.input !== item.input) return ["input-identity"];
   if (observed.output !== item.target) failures.push("exact-output");
   if (observed.repeat !== observed.output) failures.push("convergence");
+  if (observed.wouldReformat !== (item.input !== item.target))
+    failures.push("check-would-reformat");
+  if (observed.repeatWouldReformat !== false)
+    failures.push("repeat-would-reformat");
   if (observed.preserved !== true) failures.push("meaning");
   const residual = item.line ? [["fused", item.line]] : [];
   const initial = item.input !== item.target ? [["fused", 1]] : residual;
@@ -72,10 +76,10 @@ export function assessPublicObservation(item, observed) {
   for (const [label, result, output, diagnostics] of [
     ["check", check, item.input, changed ? [["layout", 1]] : residual],
     ["format", format, item.target, residual],
-    ["repeat", repeat, item.target, residual],
-    ["recheck", recheck, item.target, residual],
+    ["repeat", repeat, format?.output, residual],
+    ["recheck", recheck, format?.output, residual],
   ]) {
-    if (!result) {
+    if (!result || result.status !== "completed") {
       failed.push(label + "-unavailable");
       continue;
     }
@@ -88,4 +92,32 @@ export function assessPublicObservation(item, observed) {
     if (!isDeepStrictEqual(result.writes, [])) failed.push(label + "-writes");
   }
   return failed;
+}
+
+/** Project the SDK result only after establishing that its analysis ran. */
+export function projectLogicalObservation(result, path) {
+  const { selection, document, documentResults, exitCode } = result;
+  const exactAnalysis =
+    isDeepStrictEqual(selection?.files, [path]) &&
+    isDeepStrictEqual(selection?.omissions, []) &&
+    documentResults?.length === 1 &&
+    documentResults[0].path === path &&
+    documentResults[0].analysisStatus === "completed" &&
+    typeof document?.contentBase64 === "string";
+  return {
+    status:
+      exactAnalysis && (exitCode === 0 || exitCode === 1)
+        ? "completed"
+        : "incomplete",
+    output:
+      typeof document?.contentBase64 === "string"
+        ? Buffer.from(document.contentBase64, "base64").toString("utf8")
+        : null,
+    selection,
+    documentResults,
+    diagnostics: result.diagnostics.map(({ rule, line }) => [rule, line]),
+    exitCode,
+    errors: result.errors,
+    writes: result.writtenPaths,
+  };
 }
