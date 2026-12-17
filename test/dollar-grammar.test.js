@@ -257,6 +257,31 @@ test("established products and closed prices keep independent sentence outcomes"
     await verifyDollarCase({ id, input, target: input, blocked });
 });
 
+test("complete annotations and monetary endpoints produce correct diagnostics and exact bytes", async () => {
+  const observations = [
+    ["01", "Compute $2/x,  x  ≡  1 mod 5$.\n", false],
+    ["02a", "Only $10 / h! Save 5$.\n", false, "Only $10 / h!\nSave 5$.\n"],
+    [
+      "02b",
+      "Only $10 (tax included)! Save 5% today. Alpha!Beta. I paid 5$.\n",
+      true,
+    ],
+    ["03", "Rate $5/h. Alpha!Beta. Use (1)$-2  +  ½x. See f(x)$.\n", true],
+    ["04", "Price: $10 (24h a day). Alpha!Beta. Use (1)$x  +  y$.\n", true],
+    ["05", "Rate: $10/month (tax included),$x  +  y$.\n", false],
+    ["06", "Compute $2  x-yz  =  0$.\n", false],
+    ["07", "Only $10!—today only. Alpha!Beta. I paid 5$.\n", true],
+    ["08", "Compute $2  ⌊3x⌋. Case 2$.\n", false],
+    ["09", "Compute $2  +  f (2πr). Case 2$.\n", false],
+    ["10", "Compute $2  +  sin ½x. Case 2$.\n", false],
+    ["11", "Compute $2  +  sin (x^2)  +  \\$5. Case 2$.\n", false],
+    ["12", "Price: $10 (cash|card). Alpha!Beta. I paid 5$.\n", true],
+    ["13", "Adjustable stand: $10 (0°-90°). Alpha!Beta. I paid 5$.\n", true],
+  ];
+  for (const [id, input, blocked, target = input] of observations)
+    await verifyDollarCase({ id, input, target, blocked });
+});
+
 async function verifyDollarCase({ id, input, target, blocked, line = 1 }) {
   const expected = blocked ? [["fused", line]] : [];
   for (const [mode, content] of [
