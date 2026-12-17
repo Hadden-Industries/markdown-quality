@@ -325,6 +325,45 @@ test("the fresh campaign CLI refuses a changed on-disk recipe during generation"
   );
 });
 
+test("the diagnostic fingerprint follows the resolved renderer's directory", () => {
+  const renderer = new URL(
+    "../scripts/formatter-oracle/generated-corpus.mjs",
+    import.meta.url,
+  );
+  const linked = new URL("./linked-recipe/generated-corpus.mjs", renderer);
+  const diagnostic = new URL("./diagnostic.mjs", linked);
+  const alternative = "Independently identified diagnostic helper";
+  const preload = dataUrl(`
+    import fs from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    const resolve = fs.realpathSync.native;
+    const read = fs.readFileSync;
+    fs.realpathSync.native = (path, ...options) => path === ${JSON.stringify(fileURLToPath(renderer))}
+      ? ${JSON.stringify(fileURLToPath(linked))}
+      : resolve(path, ...options);
+    fs.readFileSync = (file, ...options) => {
+      if (file?.href === ${JSON.stringify(linked.href)})
+        return read(new URL(${JSON.stringify(renderer.href)}), ...options);
+      if (file?.href === ${JSON.stringify(diagnostic.href)})
+        return Buffer.from(${JSON.stringify(alternative)});
+      return read(file, ...options);
+    };
+    syncBuiltinESMExports();
+  `);
+  const result = runGenerator(
+    ["--import", preload],
+    "witness",
+    String(witness.seed),
+  );
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.deepEqual(report.witness, witness);
+  assert.equal(
+    report.provenance.diagnosticsSha256,
+    createHash("sha256").update(alternative).digest("hex"),
+  );
+});
+
 test("the witness reports the first unrelated error during reduction or replay", () => {
   const original = new URL(
     "../scripts/formatter-oracle/generated-corpus.mjs",
