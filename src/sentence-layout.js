@@ -587,19 +587,27 @@ function escapedTexMark(text, start) {
   return (start - left) % 2 !== 0;
 }
 
+const texNumericCitation = /\$\^(?:\{\p{Nd}+\}|\p{Nd}+)\$/uy;
+
 function texClosingEdge(text, first, token) {
   let at = first.start - 1;
   if (at >= 0 && !whitespace.test(text[at])) return true;
   const after = text[token.end] ?? "";
   if (quoteCloser.test(after)) return true;
-  // A property name can follow an internal dot. An exterior superscript
-  // citation does not start an identifier.
-  if (
-    terminalMarks.test(after) &&
-    (after !== "." ||
-      !/^[\p{ID_Start}$_]/u.test(text.slice(token.end + 1, token.end + 3)))
-  )
-    return true;
+  if (after === "," && whitespace.test(text[token.end + 1] ?? " ")) return true;
+  if (terminalMarks.test(after)) {
+    const next = token.end + 1;
+    if (after !== "." || !/^[\p{ID_Start}$_]/u.test(text.slice(next, next + 2)))
+      return true;
+    // Both an identifier and a delimited numeric citation can start with
+    // a dollar. The latter must consume its own closing sign in this node.
+    texNumericCitation.lastIndex = next;
+    if (
+      texNumericCitation.test(text) &&
+      texNumericCitation.lastIndex <= token.textEnd
+    )
+      return true;
+  }
   while (at >= 0 && whitespace.test(text[at])) at--;
   return at >= 0 && terminalMarks.test(text[at]);
 }
@@ -637,20 +645,29 @@ function quotedTexMarkerEnd(text, token) {
 // enclosing close from the consecutive eligible TeX and curly marks.
 function texMeasurementMarks(text, prose, start, groupEnds, stack, pending) {
   const measurements = new Set();
+  const marksByScope = [];
   const trailing = new Uint32Array(stack.length);
   const doubleMarks = new Uint16Array(stack.length);
   let previous,
     depth = 0;
-  pending[0] = 0;
+  function clear(frame) {
+    pending[frame] = trailing[frame] = 0;
+    marksByScope[frame] = undefined;
+  }
+  function confirm(frame) {
+    for (const offset of marksByScope[frame] ?? []) measurements.add(offset);
+    clear(frame);
+  }
+  clear(0);
   for (const token of prose) {
     if (token.kind === "hardBreak") {
       depth = 0;
-      pending[0] = trailing[0] = 0;
+      clear(0);
     }
     const at = token.start - start;
     if (depth && stack[depth] === at + 1) {
-      if (pending[depth] && trailing[depth] === at + 1)
-        measurements.add(start + pending[depth] - 1);
+      if (pending[depth] && trailing[depth] === at + 1) confirm(depth);
+      else clear(depth);
       depth--;
       previous = token;
       continue;
@@ -658,12 +675,12 @@ function texMeasurementMarks(text, prose, start, groupEnds, stack, pending) {
     const literalEnd = quotedTexMarkerEnd(text, token);
     if (groupEnds[at] || literalEnd !== undefined) {
       stack[++depth] = groupEnds[at] || literalEnd - start + 1;
-      pending[depth] = trailing[depth] = 0;
+      clear(depth);
       previous = token;
       continue;
     }
     if (token.kind === "text" && token.raw === "“" && !token.escaped)
-      pending[depth] = trailing[depth] = 0;
+      clear(depth);
     if (pending[depth] && texPairStart(text, previous, token)) {
       // Only the first eligible TeX pair after the numeric mark
       // can supply its enclosing close.
@@ -672,23 +689,26 @@ function texMeasurementMarks(text, prose, start, groupEnds, stack, pending) {
         text.charCodeAt(token.end) === doubleMarks[depth]
       )
         trailing[depth] = token.end - start + 1;
-      else pending[depth] = trailing[depth] = 0;
+      else clear(depth);
     }
     if (
       token.kind === "text" &&
       (token.raw === "”" || token.raw === '"') &&
       !token.escaped
     ) {
-      if (pending[depth] && trailing[depth] === at + 1)
-        measurements.add(start + pending[depth] - 1);
+      if (pending[depth] && trailing[depth] === at + 1) confirm(depth);
       trailing[depth] = 0;
-      pending[depth] =
+      if (
         previous?.kind === "text" &&
         previous.end === token.start &&
         /\p{Nd}$/u.test(previous.raw)
-          ? at + 1
-          : 0;
-      doubleMarks[depth] = token.raw.charCodeAt(0);
+      ) {
+        const mark = token.raw.charCodeAt(0);
+        if (doubleMarks[depth] !== mark) clear(depth);
+        (marksByScope[depth] ??= []).push(token.start);
+        pending[depth] = at + 1;
+        doubleMarks[depth] = mark;
+      } else clear(depth);
     }
     previous = token;
   }

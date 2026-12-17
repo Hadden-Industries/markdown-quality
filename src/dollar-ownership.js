@@ -10,7 +10,7 @@ const charged = /(?:^|[\s([{])(?:only|costs?|priced|paid|pays?)\s*[:：]?\s*$/iu
 const chargeAction =
   /^(?:(?:I|we|you|they)\s+)?(?:save|pay|paid|cost|costs|charge|charged)(?:\s+another)?$/iu;
 const labeledAmount = /^(?:total|discount|rebate):$/iu;
-const resultCaption = /^(?:result|answer)$/iu;
+export const resultCaption = /^(?:result|answer)$/iu;
 const handoffAction = /^(?:use|evaluate|compute|solve)$/iu;
 const stop = /^(?:[.!?。！？]+|…)$/u;
 
@@ -31,7 +31,10 @@ function openingAmount(tokens, price, readUnit) {
     if (!end) return;
   }
   const qualifier = tokens.get(end);
-  if (qualifier?.kind === "group" && qualifier.space) end = qualifier.next;
+  if (qualifier?.kind === "group" && qualifier.space) {
+    if (!price.qualified || price.stop !== qualifier.next) return;
+    end = qualifier.next;
+  }
   if (rate && /^[,;]$/u.test(tokens.get(end)?.value ?? "")) {
     const count = tokens.get(end + 1);
     const operator = tokens.get(end + 2);
@@ -71,36 +74,36 @@ function terminalAmount(tokens, body, clause) {
   if (chargeAction.test(verb) || labeledAmount.test(verb)) return token.start;
 }
 
-// A single balanced note may account for all the apparent arithmetic.
-// In that case independent price evidence can assign the final numeral.
-function terminalAfterPriceNote(
+// A completed price clause may own a later labelled amount. Its outer
+// qualifier corroborates a rate, total or measure; a textual note can
+// establish an amount on its own. A note consumes its own arithmetic.
+function labelledPriceAmount(
   tokens,
   head,
   { math, price, annotation, exteriorAmountQualifier, readNote, monetaryNote },
 ) {
   if (
     !head ||
-    head.rate ||
-    price.kind !== "price" ||
+    (price.kind !== "price" && price.kind !== "rate") ||
     !price.qualified ||
-    price.end !== head.amountEnd ||
-    annotation !== "reference" ||
-    math.operators !== 0 ||
-    math.equated ||
+    !["reference", "reference-phrase"].includes(annotation) ||
     head.end !== price.stop ||
     price.stop !== math.end ||
-    price.right !== price.stop + 2 ||
     price.right !== tokens.length - 1
   )
     return;
-  const group = tokens.get(head.amountEnd);
   const number = tokens.get(price.right);
+  if (number?.kind !== "number" || !number.space) return;
+  if (exteriorAmountQualifier && (price.rateUnit || price.monetaryTotal))
+    return number.start;
+  const group = tokens.get(head.amountEnd);
   if (
+    price.end !== head.amountEnd ||
+    math.operators !== 0 ||
+    math.equated ||
     group?.kind !== "group" ||
     !group.space ||
-    group.next !== head.end ||
-    number?.kind !== "number" ||
-    !number.space
+    group.next !== head.end
   )
     return;
   const note = readNote(group);
@@ -124,6 +127,7 @@ export function deriveDollarRoles(tokens, evidence) {
     start,
     end,
     opens,
+    isProse,
   } = evidence;
   const mathFrame = calculation.test(prefix);
   const chargeFrame = charged.test(prefix);
@@ -141,32 +145,53 @@ export function deriveDollarRoles(tokens, evidence) {
       i = current.next;
     }
   }
-  const noteAmount =
+  const labelledAmount =
     chargeFrame && !mathFrame
-      ? terminalAfterPriceNote(tokens, head, evidence)
+      ? labelledPriceAmount(tokens, head, evidence)
       : undefined;
   const trailing =
-    noteAmount ??
+    labelledAmount ??
     (clause < 0 ? undefined : terminalAmount(tokens, body, clause));
   const reference =
     annotation &&
     (annotation !== "caption" ||
       resultCaption.test(tokens.get(math.end + 1)?.value ?? ""));
-  const core = math.explicit && math.kind !== "partial";
-  const formula = core && reference && noteAmount === undefined;
+  const core =
+    math.explicit &&
+    math.kind !== "partial" &&
+    !isProse(math.end, mathFrame && math.operators > 1);
+  const formula = core && reference && labelledAmount === undefined;
+
+  // The next candidate may claim a dollar after a price and a complete
+  // calculation prompt. Its admissibility belongs to the interval scanner.
+  if (head && opens && trailing === undefined && clause === head.end) {
+    const action = tokens.get(clause + 1);
+    const operand = tokens.get(clause + 2);
+    const argument =
+      operand?.kind === "name" ? tokens.get(operand.next) : operand;
+    if (
+      handoffAction.test(action?.value ?? "") &&
+      argument?.kind === "group" &&
+      argument.next === tokens.length
+    )
+      return { kind: "handoff" };
+  }
 
   if (mathFrame && formula && trailing === undefined)
     return { kind: "formula", start, end };
-  if (!mathFrame && !formula && head && trailing !== undefined)
+  // A complete intervening sentence ends any dispute over the first
+  // boundary. A hold must survive the independent edit on the next pass.
+  const sameClause = clause === head?.end;
+  if (head && trailing !== undefined && !formula && (!mathFrame || !sameClause))
     return {
       kind: "amounts",
       leading: [start, start + 1 + tokens.get(head.amountEnd - 1).end],
       terminal: [start + 1 + trailing, end],
     };
-
   if (
-    (mathFrame && core && head && trailing !== undefined) ||
-    (chargeFrame && head && formula)
+    sameClause &&
+    ((mathFrame && core && head && trailing !== undefined) ||
+      (chargeFrame && head && formula && (!head.rate || price.rateUnit)))
   ) {
     const boundary = mathFrame ? clause : math.end;
     const before = tokens.get(boundary);
@@ -181,24 +206,5 @@ export function deriveDollarRoles(tokens, evidence) {
         start: start + 1 + before.end,
         end: start + 1 + after.start,
       };
-  }
-
-  // A scoped price can hand its next dollar to an independent formula.
-  // The interval scanner must still observe a credible neighbor there.
-  if (
-    !mathFrame &&
-    head &&
-    opens &&
-    trailing === undefined &&
-    clause === head.end
-  ) {
-    const action = tokens.get(clause + 1);
-    const argument = tokens.get(clause + 2);
-    if (
-      handoffAction.test(action?.value ?? "") &&
-      argument?.kind === "group" &&
-      argument.next === tokens.length
-    )
-      return { kind: "handoff" };
   }
 }

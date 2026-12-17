@@ -30,10 +30,12 @@ function fieldBoundary(text, start, end) {
 // Both stages assign ownership over the same editable gap. Explicit quote
 // prefixes, hard breaks and sentence stops cannot join dollar operands.
 export function expressionGap(text, start, end, quotes = 0) {
+  // The printer puts a quote marker on every emitted continuation,
+  // including a lazy line. Use that boundary in the source view too.
+  if (quotes) return;
   let next = start + (text.startsWith("\r\n", start) ? 2 : 1);
   while (next < end && /[ \t]/u.test(text[next])) next++;
-  if (next >= end || /\s/u.test(text[next]) || (quotes && text[next] === ">"))
-    return;
+  if (next >= end || /\s/u.test(text[next])) return;
   let left = start;
   while (left > 0 && /[ \t]/u.test(text[left - 1])) left--;
   let first = left;
@@ -144,7 +146,7 @@ function* dollarProposals(text, start, end, softGap) {
 
 export function* expressionCandidates(text, start, end, softGap) {
   for (const candidate of dollarProposals(text, start, end, softGap)) {
-    if (!candidate.authoredGap) yield candidate;
+    if (!candidate.hold) yield candidate;
   }
 }
 
@@ -163,15 +165,24 @@ function* selectChain(chain) {
     priorStrong = 0,
     priorTotal = 0;
   for (let i = 0; i < chain.length; i++) {
-    const withStrong = priorStrong + Number(chain[i].strong);
+    const candidate = chain[i];
+    const credible = candidate.credible;
+    const withStrong = priorStrong + Number(candidate.strong);
     const withTotal = priorTotal + 1;
-    const withFormulas = priorFormulas + Number(chain[i].credible);
+    const withFormulas = priorFormulas + Number(credible);
     const withIndependent =
-      priorIndependent + Number(chain[i].independent === true);
+      priorIndependent + Number(candidate.independent === true);
     priorIndependent = independent;
     priorFormulas = formulas;
     priorStrong = strong;
     priorTotal = total;
+    // Keep the hold's original endpoints in the chain. An unconfirmed
+    // neighbor cannot claim one and conceal prose while the gap is disputed.
+    if (
+      candidate.hold ||
+      (!credible && (chain[i - 1]?.hold || chain[i + 1]?.hold))
+    )
+      continue;
     if (
       withStrong > strong ||
       (withStrong === strong &&
@@ -190,19 +201,21 @@ function* selectChain(chain) {
   // Recover the chosen intervals without recursion, then emit them in
   // source order. A retained pair retires its immediate predecessor.
   for (let i = chain.length - 1; i > 0; i--) if (keep[i]) keep[--i] = 0;
-  for (let i = 0; i < chain.length; i++) if (keep[i]) yield chain[i];
+  for (let i = 0; i < chain.length; i++) {
+    const candidate = chain[i];
+    if (keep[i]) yield candidate;
+    else if (candidate.hold && !keep[i - 1] && !keep[i + 1])
+      yield {
+        start: candidate.hold.start,
+        end: candidate.hold.end,
+        authoredGap: true,
+      };
+  }
 }
 
 export function* disjointExpressions(candidates) {
   const chain = [];
   for (const candidate of candidates) {
-    if (candidate.authoredGap) {
-      // The disputed whitespace owns neither shared dollar endpoint.
-      yield* selectChain(chain);
-      chain.length = 0;
-      yield candidate;
-      continue;
-    }
     if (chain.length && chain.at(-1).end !== candidate.start + 1) {
       yield* selectChain(chain);
       chain.length = 0;
