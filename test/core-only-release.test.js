@@ -122,6 +122,27 @@ function verifyCoreReview(record, candidate = release) {
   );
 }
 
+test("the retained 4.0.1 performance decision cannot authorize a fresh Wasm review", () => {
+  const candidate = { ...release, version: "4.0.1" };
+  const record = coreReviewFixture(candidate, manifestSha256);
+  const bytes = Buffer.from(JSON.stringify(record));
+  assert.throws(
+    () => verifyCoreReview(record, candidate),
+    /4\.0\.1 performance comparison is retired/u,
+  );
+  assert.deepEqual(
+    verifyReleaseAcceptance(
+      bytes,
+      hash(bytes),
+      candidate,
+      manifestSha256,
+      "review",
+      { historical: true },
+    ),
+    record,
+  );
+});
+
 test("owner review may omit performance admission for minor and patch releases", () => {
   for (const version of ["4.0.1", "4.1.0", "4.0.0"]) {
     const candidate = { ...release, version };
@@ -151,6 +172,13 @@ test("owner review may omit performance admission for minor and patch releases",
       /supplied together/u,
     );
     record.readiness.performanceAdmissionSha256 = hash(performanceAdmission);
+    if (version === "4.0.1") {
+      assert.throws(
+        () => verifyCoreReview(record, candidate),
+        /4\.0\.1 performance comparison is retired/u,
+      );
+      continue;
+    }
     assert.equal(verifyCoreReview(record, candidate).version, version);
     record.readiness.performanceAdmissionSha256 = hash("wrong evidence");
     assert.throws(() => verifyCoreReview(record, candidate));
@@ -981,26 +1009,21 @@ test("an admitted Windows inventory cannot stand in for both offline recipient l
     );
 });
 
-test("partial recovery attributes the original interrupted core-only request to its schema-3 decision", async () => {
+async function assertOriginalPartialRecovery(version) {
   const member = {
     ...core,
     name: "core",
-    version: release.version,
-    filename: "hadden-industries-markdown-quality-4.0.0.tgz",
+    version,
+    filename: `hadden-industries-markdown-quality-${version}.tgz`,
   };
-  const affected = { ...release, archives: [member], schemaVersion: 2 };
+  const affected = {
+    ...release,
+    version,
+    archives: [member],
+    schemaVersion: 2,
+  };
   const manifest = JSON.stringify(affected);
-  const accepted = review();
-  accepted.manifestSha256 = hash(manifest);
-  accepted.readiness.artifact.manifestSha256 = accepted.manifestSha256;
-  const performance = decodePairedReleaseFixture(
-    accepted.readiness.performanceAdmission,
-  );
-  performance.candidateManifestSha256 = accepted.manifestSha256;
-  accepted.readiness.performanceAdmission = JSON.stringify(performance);
-  accepted.readiness.performanceAdmissionSha256 = hash(
-    accepted.readiness.performanceAdmission,
-  );
+  const accepted = coreReviewFixture(affected, hash(manifest));
   const decisionBytes = JSON.stringify(accepted);
   const decision = {
     channel: accepted.channel,
@@ -1072,7 +1095,7 @@ test("partial recovery attributes the original interrupted core-only request to 
     label: "pilot",
     originalJournals: { [corePackage]: hash(journal) },
     scope: { npm: [corePackage] },
-    priors: { [corePackage]: "4.0.0" },
+    priors: { [corePackage]: version },
     targets: { [corePackage]: null },
     originalJournalSha256: hash(journal),
   };
@@ -1083,7 +1106,7 @@ test("partial recovery attributes the original interrupted core-only request to 
       if (args[1].includes("/git/ref/tags/"))
         return JSON.stringify({ object: { sha: "d".repeat(40) } });
       if (args[1].includes("/git/tags/")) return "{}";
-      assert.match(args[1], /\/releases\/tags\/v4\.0\.0$/u);
+      assert(args[1].endsWith(`/releases/tags/v${version}`));
       return JSON.stringify({
         immutable: false,
         draft: true,
@@ -1127,6 +1150,11 @@ test("partial recovery attributes the original interrupted core-only request to 
     ),
   );
   assert.equal(successfulReadbacks, 1);
+}
+
+test("partial recovery attributes the original interrupted core-only request to its schema-3 decision", async (t) => {
+  for (const version of ["4.0.0", "4.0.1"])
+    await t.test(version, () => assertOriginalPartialRecovery(version));
 });
 
 test("one core pilot request needs its authenticated origin and an uncertain response cannot be replayed", (t) => {

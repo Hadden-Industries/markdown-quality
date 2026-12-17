@@ -129,6 +129,7 @@ function completedArchive(
       join(input, "bundle"),
       logical,
       gitSource(qualified, process.cwd()),
+      { historical: true },
     );
     const qualificationAsset = assets.find(
       ({ name }) => name === "qualification.json",

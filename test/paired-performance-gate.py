@@ -201,7 +201,7 @@ class FirstPartyPairedGateTests(unittest.TestCase):
         verify = FIRST_PARTY["observer"]["verify_corpus_diagnostics"]
         kept = {"source": "quality", "rule": "one", "line": 2}
         added = {"source": "snapper", "rule": "fused", "line": 7}
-        current = {**added, "source": "sentence"}
+        current = {**added, "source": "sentence", "line": 8}
         expected = {"diagnostics": [kept]}
         digest = hashlib.sha256(json.dumps([[1, added]], separators=(",", ":"), sort_keys=True).encode()).hexdigest()
         pins = {"4.0.1": {"wasmSha256": "a" * 64, "corpora": {"owlapi": digest}}}
@@ -209,10 +209,19 @@ class FirstPartyPairedGateTests(unittest.TestCase):
                     "diagnostics": [kept, added]}
         result = {"package": {"version": "5.0.0"}, "engine": {"backend": "first-party"},
                   "schemaVersion": 7, "diagnostics": [kept, current]}
-        with patch.dict(verify.__globals__["ORACLES"], reviewedDiagnosticAdditions=pins):
-            for report in (previous, result):
-                self.assertEqual(verify("owlapi", expected, report), digest)
+        current_digest = hashlib.sha256(json.dumps([[1, {**current, "source": "snapper"}]],
+                                                   separators=(",", ":"), sort_keys=True).encode()).hexdigest()
+        with patch.dict(verify.__globals__["ORACLES"], reviewedDiagnosticAdditions=pins,
+                        firstPartyDiagnosticAdditions={"owlapi": current_digest}):
+            self.assertEqual(verify("owlapi", expected, previous), digest)
+            self.assertEqual(verify("owlapi", expected, result), current_digest)
             self.assertEqual(result["diagnostics"][1]["source"], "sentence")
+        with patch.dict(verify.__globals__["ORACLES"],
+                        reviewedDiagnosticAdditions={"4.0.1": {**pins["4.0.1"], "corpora": {"owlapi": current_digest}}},
+                        firstPartyDiagnosticAdditions={"owlapi": digest}):
+            for report in (previous, result):
+                with self.assertRaisesRegex(ValueError, "approved ordered diagnostic additions"):
+                    verify("owlapi", expected, report)
             for changed in ([current, kept], [kept, added], [kept], [current], [kept, {**current, "line": 8}]):
                 with self.assertRaises(ValueError):
                     verify("owlapi", expected, {**result, "diagnostics": changed})

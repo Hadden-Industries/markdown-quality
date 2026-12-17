@@ -170,7 +170,7 @@ export function verifyReleaseAcceptance(
       "Independent formatter rights review is required",
     );
     if (backend === "wasm")
-      verifyWasmReleaseReadiness(record, release, manifestSha);
+      verifyWasmReleaseReadiness(record, release, manifestSha, options);
     if (backend === "first-party")
       verifyFirstPartyReleaseReadiness(record, release, manifestSha, options);
   } else {

@@ -455,7 +455,12 @@ export function verifyProvider(provider, expected) {
   }
 }
 
-export function verifyPayloads(qualified, directory, sourceArchive) {
+export function verifyPayloads(
+  qualified,
+  directory,
+  sourceArchive,
+  reviewOptions,
+) {
   verifyQualification(qualified);
   const contract = releaseContract(qualified.version);
   const coreOnly = contract.kind === "core-only";
@@ -692,6 +697,7 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
       manifest,
       qualified.manifestSha256,
       "review",
+      reviewOptions,
     );
     const acceptance = verifyReleaseAcceptance(
       regularBytes(join(directory, "release-acceptance.json")),
@@ -734,6 +740,7 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
               manifest,
               qualified.manifestSha256,
               "review",
+              reviewOptions,
             );
       assert.equal(stagedReview.controller, origin.source);
       assert.equal(stagedReview.operationId, qualified.decision.operationId);
@@ -898,11 +905,27 @@ export function verifyPayloads(qualified, directory, sourceArchive) {
   return payloads;
 }
 
-export function verifyBundle(qualified, directory, sourceArchive) {
+export function verifyBundle(
+  qualified,
+  directory,
+  sourceArchive,
+  reviewOptions,
+) {
   const evidence = readJson(join(directory, "release-evidence-manifest.json"));
   if (evidence.schemaVersion === 3)
-    return verifyCompactBundle(qualified, directory, sourceArchive, evidence);
-  const payloads = verifyPayloads(qualified, directory, sourceArchive);
+    return verifyCompactBundle(
+      qualified,
+      directory,
+      sourceArchive,
+      evidence,
+      reviewOptions,
+    );
+  const payloads = verifyPayloads(
+    qualified,
+    directory,
+    sourceArchive,
+    reviewOptions,
+  );
   assert.deepEqual(evidence, {
     schemaVersion: 1,
     repository,
@@ -1020,7 +1043,13 @@ export function compactReleaseBundle(
 }
 
 /** Authenticate the outer ZIP and every logical member, including genuine empty logs. */
-function verifyCompactBundle(qualified, directory, sourceArchive, evidence) {
+function verifyCompactBundle(
+  qualified,
+  directory,
+  sourceArchive,
+  evidence,
+  reviewOptions,
+) {
   assert.equal(evidence.repository, repository);
   assert.equal(evidence.version, qualified.version);
   assert.equal(evidence.source, qualified.source);
@@ -1121,7 +1150,7 @@ function verifyCompactBundle(qualified, directory, sourceArchive, evidence) {
       { flag: "wx" },
     );
     // Reuse the historical logical contract instead of inventing a weaker ZIP-only reader.
-    verifyBundle(qualified, logical, sourceArchive);
+    verifyBundle(qualified, logical, sourceArchive, reviewOptions);
     const bytes = regularBytes(
       join(directory, "release-evidence-manifest.json"),
     );
@@ -1145,8 +1174,14 @@ export function materializeReleaseBundle(
   directory,
   output,
   sourceArchive,
+  reviewOptions,
 ) {
-  const assets = verifyBundle(qualified, directory, sourceArchive);
+  const assets = verifyBundle(
+    qualified,
+    directory,
+    sourceArchive,
+    reviewOptions,
+  );
   const index = readJson(join(directory, "release-evidence-manifest.json"));
   mkdirSync(output);
   const scratch = mkdtempSync(

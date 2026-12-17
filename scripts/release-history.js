@@ -2615,6 +2615,7 @@ async function admitRecoveryTargets(
         verifyTag: verifyReleaseTag,
       });
       const acquired = acquireIndexedRelease(release, scratch, gh, {
+        historical: true,
         retainedQualification: qualified,
       });
       assert.deepEqual(acquired.qualified, qualified);

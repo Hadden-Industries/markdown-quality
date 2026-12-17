@@ -180,6 +180,27 @@ test("strict measurements cannot substitute a retired role or omit an independen
   }
 });
 
+test("each raw sentence obligation needs its own checkout Snapper measurement", () => {
+  const missing = structuredClone(scope);
+  const challenge = missing.obligations.find(({ id }) => id === "challenge");
+  challenge.caseId = "revealed-a";
+  challenge.references = [];
+  delete challenge.measurements["checkout-snapper"];
+  const key = challenge.measurements.candidate;
+  assert.deepEqual(assessStrictReport(missing, greenReport(missing)).problems, [
+    "Sentence obligation requires checkout-snapper: challenge",
+  ]);
+  const inventory = Buffer.from(
+    JSON.stringify({
+      cases: [{ id: challenge.caseId, inputSha256: key.inputSha256 }],
+    }) + "\n",
+  );
+  assert.throws(
+    () => admission.verifyChallengeInventory(inventory, [challenge]),
+    /requires checkout-snapper/u,
+  );
+});
+
 test("strict profile binds the active reference roles and independent stages", () => {
   const active = qualificationProfile(false);
   const bytes = (profile) => Buffer.from(JSON.stringify(profile) + "\n");
@@ -241,8 +262,11 @@ test("strict progress pairs every parent observation with the same execution key
     row.measurements.parent[field] = row.measurements.candidate[field];
     parent.key[field] = row.measurements.candidate[field];
   }
+  row.caseId = "physical-document";
   const repeat = {
     id: "physical-repeat",
+    caseId: row.caseId,
+    previousMeasurement: row.id,
     mandatory: true,
     references: [],
     measurements: {
@@ -260,13 +284,71 @@ test("strict progress pairs every parent observation with the same execution key
   };
   paired.obligations.push(repeat);
   const repeatReport = greenReport(paired);
+  for (const prior of repeatReport.records.filter(({ id }) => id === row.id))
+    prior.outputSha256 = repeat.measurements[prior.role].inputSha256;
   repeatReport.records.find(
-    (row) => row.id === parent.id && row.role === "parent",
+    ({ id, role }) => id === row.id && role === "parent",
   ).status = "fail";
   assert.equal(assessStrictReport(paired, repeatReport).status, "pass");
-  repeatReport.records.at(-1).key.inputSha256 =
-    repeat.measurements.candidate.inputSha256;
-  assert.equal(assessStrictReport(paired, repeatReport).status, "incomplete");
+  const exercises = [
+    (frozen) => {
+      delete frozen.obligations.at(-1).previousMeasurement;
+    },
+    (frozen) => {
+      frozen.obligations.at(-1).caseId = "different-document";
+    },
+    (frozen, observation) => {
+      for (const key of Object.values(frozen.obligations.at(-1).measurements))
+        key.operation = "normalize";
+      for (const record of observation.records.filter(
+        ({ id }) => id === repeat.id,
+      ))
+        record.key.operation = "normalize";
+    },
+    (frozen, observation) => {
+      for (const key of Object.values(frozen.obligations.at(-1).measurements))
+        key.pass = 3;
+      for (const record of observation.records.filter(
+        ({ id }) => id === repeat.id,
+      ))
+        record.key.pass = 3;
+    },
+    (_, observation) => {
+      observation.records.at(-1).key.inputSha256 =
+        repeat.measurements.candidate.inputSha256;
+    },
+    (_, observation) => {
+      const prior = observation.records.find(
+        ({ id, role }) => id === row.id && role === "parent",
+      );
+      prior.outputSha256 = repeat.measurements.candidate.inputSha256;
+    },
+    (_, observation) => {
+      const prior = observation.records.find(
+        ({ id, role }) => id === row.id && role === "parent",
+      );
+      prior.status = "unavailable";
+      prior.reason = "no measured output";
+    },
+    (_, observation) => {
+      const prior = observation.records.find(
+        ({ id, role }) => id === row.id && role === "parent",
+      );
+      observation.records.push({ ...prior });
+    },
+    (_, observation) => {
+      const prior = observation.records.find(
+        ({ id, role }) => id === row.id && role === "parent",
+      );
+      delete prior.outputSha256;
+    },
+  ];
+  for (const arrange of exercises) {
+    const frozen = structuredClone(paired),
+      observation = structuredClone(repeatReport);
+    arrange(frozen, observation);
+    assert.equal(assessStrictReport(frozen, observation).status, "incomplete");
+  }
 });
 
 test("package verification rejects an otherwise green report for the previous signed tree", (t) => {
@@ -364,6 +446,7 @@ test("qualification binds challenge obligations to the full approved inventory",
   ];
   const bytes = Buffer.from(JSON.stringify({ cases }) + "\n");
   const obligations = cases.map(({ id, inputSha256 }) => ({
+    id: id + "-format",
     caseId: id,
     cohort: "challenge",
     mandatory: true,
@@ -386,6 +469,8 @@ test("qualification binds challenge obligations to the full approved inventory",
   }));
   const repeat = {
     ...obligations[0],
+    id: "revealed-a-repeat",
+    previousMeasurement: obligations[0].id,
     measurements: {
       candidate: {
         ...obligations[0].measurements.candidate,
@@ -528,8 +613,10 @@ test("strict scope requires the Prettier observer for each frozen layout case", 
   );
   obligation.measurements.candidate.stage = "layout";
   await assert.rejects(qualify, /targets another commit/u);
+  obligation.caseId = layout.id;
   const repeat = structuredClone(obligation);
   repeat.id += "-repeat";
+  repeat.previousMeasurement = obligation.id;
   repeat.measurements.candidate.pass = 2;
   repeat.measurements["prettier-layout"].pass = 2;
   repeat.measurements["prettier-layout"].inputSha256 = hash(

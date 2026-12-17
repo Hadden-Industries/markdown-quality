@@ -378,6 +378,7 @@ def result_telemetry(result):
 
 
 def observe(node, cli, corpus, output, configuration=None, *, measure=True):
+    measurement_package_version(cli)
     return observe_in_owned_scope(observe_owned, node, cli, corpus, Path(output), configuration, measure)
 
 

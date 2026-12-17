@@ -42,6 +42,33 @@ The launch-scope amendment defines the active strict profile, the independent CI
 Retain the signed checkpoint cadence and whole-diff ordinary review.
 An unresolved prerequisite keeps the reserved challenge sealed and specialist review pending.
 
+### Disposition after the next grouped review
+
+Qualification checkpoint `1e2e736c06d1f0ab3980871ef60b04b471ca43be` and formatter checkpoint `e1a79840a8d2bf33d8518a66828140f02bb95215` received adverse exact verdicts.
+The cumulative verdict from `c10da02817f844163644e8532ecaa7cb99f89bb6` is also adverse.
+Retain all 9 qualification, 8 formatter and 14 cumulative review records with their aliases and original patch coverage.
+The passing 23 reviewed product examples, prior regression replay and 130 physical documents remain evidence for their measured inputs.
+The newer witnesses identify other losses of accepted formula bytes, authored quotation boundaries and required diagnostics.
+
+Repair qualification independently.
+Require the appropriate reference in each sentence or layout observation.
+Bind each repeat to its own role's preceding measured output within the same case, cohort, stage and operation.
+The standalone and paired observers establish package eligibility before dispatch.
+Authenticated historical reopens retain access to original evidence, and fresh decisions continue to reject retired comparison credit.
+
+Hold the signed product checkpoint while testing one changed decision mechanism in a disposable copy.
+Separate the independently parsed monetary clause from source ranges consumed by complete expressions and their attached references.
+Retain an eligible delimiter interval through arbitration, so a losing intervening candidate cannot erase it.
+Resolve the closing mark using the confirmed enclosing quotation and measurement scope.
+Keep the exact reviewed inputs, nearest opposites, previous 23 and existing regression union frozen.
+Record the first differing stage for every loss against the signed parent, the applicable cumulative baseline and pinned checkout Snapper.
+Promote only after the combined replay passes every approved product obligation, preserves prior successes and meets the existing resource bounds.
+If the shadow trades a prior success or leaves a required decision unresolved, retain the smallest opposing pair as a release blocker and end this approach.
+The recorded shadow passed all 22 new required examples and 37 of 38 scored new rows.
+It lost eight of the 367 frozen gains and split the previously clean price control with a space after the exclamation mark.
+The product checkpoint stays held, and the shadow source remains separate from the release-evidence repair.
+Keep the reserved challenge and specialist review pending while ordinary product findings are open.
+
 **Decision after critical review.**
 The working version still fails an agreed family.
 On the 96 original TeX-style examples both pinned raw engines met 96 targets and the working engine met eight.
