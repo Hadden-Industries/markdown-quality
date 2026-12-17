@@ -54,9 +54,47 @@ const replayCommand = {
   invalid: [],
 };
 
+function assertReplayOutcome(report, fixture, expectedExit) {
+  const { training, challenge } = fixture;
+  assert.equal(report.complete, true);
+  assert.equal(report.cases, training.models.length + challenge.models.length);
+  assert.deepEqual(report.cohortDigests, [training.sha256, challenge.sha256]);
+  assert(Array.isArray(report.failures));
+  assert(
+    report.failures.every(
+      ({ failures }) => Array.isArray(failures) && failures.length > 0,
+    ),
+  );
+  assert.equal(
+    Object.hasOwn(report.witness, "original"),
+    Object.hasOwn(fixture.witness, "original"),
+  );
+  const reduced = fixture.witness;
+  const witnesses = [[report.witness, reduced]];
+  if (reduced.original)
+    witnesses.push([report.witness.original, reduced.original]);
+  for (const [result, { document }] of witnesses) {
+    assert.deepEqual(
+      result.failures,
+      generatedFaults(document, result.observation),
+    );
+    assert.deepEqual(result.injected, [reduced.injectedFault]);
+    const [start, end] = document.expression;
+    assert.deepEqual(result.injectedSpans, [[start, end - 1]]);
+  }
+  const adverse =
+    report.failures.length > 0 ||
+    witnesses.some(([result]) => result.failures.length > 0);
+  assert.equal(
+    Number(adverse),
+    expectedExit,
+    "Replay evidence and reported exit disagree",
+  );
+}
+
 test("the offline CLI works through native paths without the product CLI", () => {
   for (const report of assertOraclePaths(replayCommand))
-    assert.equal(report.complete, true);
+    assertReplayOutcome(report, current, 0);
 });
 
 test("the parent denies absent, repeated, malformed and exit-inconsistent output", () => {
@@ -74,6 +112,27 @@ test("the parent denies absent, repeated, malformed and exit-inconsistent output
     );
   assert.throws(() =>
     readOracleCommandResult({ status: 1, stdout: valid, stderr: "" }, 0),
+  );
+  const result = spawnSync(
+    process.execPath,
+    ["scripts/formatter-oracle/" + replayCommand.file, ...replayCommand.valid],
+    { cwd: root, env: childEnvironment, encoding: "utf8", timeout: 15_000 },
+  );
+  const report = readOracleCommandResult(result, 0);
+  assertReplayOutcome(report, current, 0);
+  assert.throws(() => assertReplayOutcome({ complete: true }, current, 0));
+  assert.throws(() => assertReplayOutcome(report, legacy, 0));
+  const forged = structuredClone(report);
+  forged.witness.original.failures = ["target"];
+  assert.throws(() => assertReplayOutcome(forged, current, 0));
+  assert.throws(
+    () =>
+      assertReplayOutcome(
+        { ...report, failures: [{ failures: ["target"] }] },
+        current,
+        0,
+      ),
+    /reported exit disagree/u,
   );
 });
 
@@ -124,11 +183,12 @@ test("both promoted corpora replay in a process with the supplier blocked", () =
     );
     assert.ifError(replay.error);
     assert.equal(replay.status, 0, replay.stdout + replay.stderr);
-    const report = JSON.parse(replay.stdout);
+    const report = readOracleCommandResult(replay, 0);
     assert.equal(report.complete, true);
     assert.equal(report.cases, cases);
     assert.equal(report.competing, competing);
     const fixture = readFixture(name);
+    assertReplayOutcome(report, fixture, 0);
     assert.deepEqual(report.cohortDigests, [
       fixture.training.sha256,
       fixture.challenge.sha256,
@@ -285,7 +345,8 @@ test("a finished replay with a lost approved literal reports an adverse status",
   );
   assert.ifError(result.error);
   assert.equal(result.status, 1, result.stdout + result.stderr);
-  const report = JSON.parse(result.stdout);
+  const report = readOracleCommandResult(result, 1);
+  assertReplayOutcome(report, current, 1);
   assert.equal(report.complete, true);
   assert.deepEqual(report.witness.original.failures, ["target"]);
 });
