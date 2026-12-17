@@ -155,37 +155,53 @@ test("formatter oracle resources and CLI seeds reach their actual consumers", as
   const suites = [
     "test/formatter-oracle-contract.test.js",
     "test/formatter-oracle.test.js",
+    "test/formatter-oracle-import.test.js",
   ];
-  for (const [seed, rule, consumer] of [
-    ["scripts/formatter-oracle-contract.mjs", null, suites[0]],
+  for (const [seed, rule, consumers] of [
+    ["scripts/formatter-oracle-contract.mjs", null, [suites[0], suites[2]]],
     [
       "scripts/observe-formatter-quotation.mjs",
       "formatter-oracle-quotation-cli",
-      suites[0],
+      [suites[0]],
     ],
     [
       "scripts/reconcile-formatter-inventory.mjs",
       "formatter-oracle-inventory-cli",
-      suites[0],
+      [suites[0]],
     ],
     [
       "test/fixtures/formatter-oracle/history.jsonl",
       "formatter-oracle-history",
-      suites[0],
+      [suites[0], suites[2]],
     ],
     [
       "test/fixtures/formatter-oracle/review-a56e2df.json",
       "formatter-oracle-open-review",
-      suites[0],
+      [suites[0]],
     ],
     [
       "test/fixtures/formatter-oracle/incumbent-wins.json",
       "formatter-oracle-incumbent-wins",
-      suites[1],
+      [suites[1]],
+    ],
+    [
+      "test/fixtures/formatter-oracle/snapper-pilot.json",
+      "formatter-oracle-snapper-pilot-fixture",
+      [suites[2]],
+    ],
+    [
+      "scripts/formatter-oracle/snapper-pilot.mjs",
+      "formatter-oracle-snapper-pilot-cli",
+      [suites[2]],
+    ],
+    [
+      "scripts/formatter-oracle/snapper-pilot-sources.mjs",
+      "formatter-oracle-snapper-pilot-sources-cli",
+      [suites[2]],
     ],
   ]) {
     const report = await selectFromGraphs([graph], [seed], suites, relations);
-    assert.deepEqual(report.selected, [consumer], seed);
+    assert.deepEqual(report.selected, consumers, seed);
     if (rule) assert.ok(report.appliedRules.includes(rule), seed);
   }
 });
