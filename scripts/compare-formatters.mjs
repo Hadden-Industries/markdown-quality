@@ -29,7 +29,7 @@ import { sentenceExamples } from "./formatter-oracle-sentences.mjs";
 
 // The local v4 snapshot and the issued v4.0.1 package report the same
 // Snapper version but have different patches. Never interchange them.
-const pins = {
+export const formatterReferencePins = Object.freeze({
   prettier: "3.10.2",
   snapper: "0.11.9",
   wasmSha256:
@@ -38,7 +38,7 @@ const pins = {
     "48384231a723e8a5af88e92c5e4ee8bae7bef84264a453aa544d96174a9d209f",
   sentencePolicySha256:
     "75fa368d649844b5c2259b485bf7eed41607d87e2e637b89eae757336938e9cf",
-};
+});
 
 // Preserve the historical Markdown options independently of current defaults.
 const prettierOptions = {
@@ -395,7 +395,7 @@ async function observeFormatters() {
       glueSha256: snapper.glueSha256,
       sentencePolicySha256: snapper.sentencePolicySha256,
     },
-    pins,
+    formatterReferencePins,
     "Review the reference identity before changing the oracle",
   );
   const historical = await createSnapperRuntime(snapper);
@@ -463,7 +463,11 @@ async function observeFormatters() {
   for (const item of cases) counts[item.classification]++;
   return {
     schemaVersion: 1,
-    references: { ...pins, snapperOrigin: "checkout-v4", prettierOptions },
+    references: {
+      ...formatterReferencePins,
+      snapperOrigin: "checkout-v4",
+      prettierOptions,
+    },
     candidate: current.identity,
     counts,
     cases,

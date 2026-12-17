@@ -1,18 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { compareCase } from "../scripts/compare-formatters.mjs";
-import { assessObservation } from "../scripts/formatter-oracle-contract.mjs";
+import { Worker } from "node:worker_threads";
 import {
   expandSnapperPilot,
   readSnapperPilot,
 } from "../scripts/formatter-oracle/snapper-pilot.mjs";
-import { defaultAnalyzerLimits as limits } from "../src/analyzer-limits.js";
-import { resolveSnapperTool } from "../src/snapper-tool.js";
-import { createSnapperRuntime } from "../src/wasm-tool.js";
 
 const fixtureUrl = new URL(
   "./fixtures/formatter-oracle/snapper-pilot.json",
@@ -38,6 +35,24 @@ test("the portable pilot retains the six ordered input and expectation fingerpri
   assert.throws(
     () => expandSnapperPilot(reassigned),
     /provenance and alias identity/u,
+  );
+  const conflictingScope = invalid();
+  conflictingScope.later.profile = "Width 16 with safety checks on.";
+  assert.throws(() => expandSnapperPilot(conflictingScope), /execution scope/u);
+  const omittedLimits = invalid();
+  omittedLimits.nativeExtraction.limits = [];
+  assert.throws(() => expandSnapperPilot(omittedLimits), /execution scope/u);
+  const falseFingerprint = invalid();
+  falseFingerprint.verification.payloads.markdownMatrix.sha256 = "0".repeat(64);
+  assert.throws(
+    () => expandSnapperPilot(falseFingerprint),
+    /Declared pilot fingerprints/u,
+  );
+  const missingFingerprints = invalid();
+  delete missingFingerprints.verification;
+  assert.throws(
+    () => expandSnapperPilot(missingFingerprints),
+    /Declared pilot fingerprints/u,
   );
 });
 
@@ -75,46 +90,15 @@ test("the source verification command rejects missing source roots", () => {
 });
 
 test("checkout Snapper meets the raw quotation and authored controls", async () => {
-  const { quotationPairs, authoredQuotationInputs } = readSnapperPilot();
-  const tool = resolveSnapperTool();
-  assert.equal(
-    tool.wasmSha256,
-    "336241cb53be79a6ba4b7ee5a7b496ecb07fac63e6178ab809191bb5c7e27717",
+  // Snapper's glue keeps a module-level WASM instance.
+  const worker = new Worker(
+    new URL("./formatter-oracle-pilot-worker.mjs", import.meta.url),
   );
-  const runtime = await createSnapperRuntime(tool);
-  const cases = quotationPairs.concat(
-    authoredQuotationInputs.map((input) => [input, input]),
-  );
-  const measure = (text) => ({
-    ...runtime.check(text, limits, limits.maxSentenceFormatterOutputBytes)
-      .report,
-    output: runtime.format(text, limits),
+  let report;
+  worker.once("message", (value) => {
+    report = value;
   });
-  for (const [index, [input, target]] of cases.entries()) {
-    const item = { id: String(index + 1), input, target, line: 0 };
-    const { candidate } = await compareCase(
-      { ...item, stage: "sentence", expected: { output: target } },
-      () => ({ output: target }),
-      measure,
-    );
-    assert.equal(candidate.status, "completed", item.id);
-    assert.deepEqual(
-      assessObservation(
-        item,
-        {
-          input,
-          output: candidate.first.output,
-          repeat: candidate.repeat.output,
-          wouldReformat: candidate.first.wouldReformat,
-          diagnostics: candidate.first.diagnostics,
-          repeatedDiagnostics: candidate.repeat.diagnostics,
-          repeatWouldReformat: candidate.repeat.wouldReformat,
-          preserved: candidate.preserved,
-        },
-        "snapper",
-      ),
-      [],
-      "pilot input " + item.id,
-    );
-  }
+  const [code] = await once(worker, "exit");
+  assert.equal(code, 0);
+  assert.deepEqual(report, { observations: 156 });
 });
