@@ -2,15 +2,17 @@
 
 V5 qualification uses the [current packed-corpus gates](performance-qualification.md#packed-and-hosted-qualification) and the [release runbook](release-operations.md#reuse-performance-evidence).
 
-## First-party v5 paired measurement
+## Retired first-party paired measurement
 
-Use [the first-party paired producer](../scripts/qualify-first-party-pairs.py) for the v5 release decision.
+The maintainer retired the 4.0.1 comparison for new qualification.
+The previous paired procedure below records historical evidence.
+Its producer and release admission are disabled for new comparisons against that version.
+The signed v5 correctness comparisons and candidate-only time and memory checks continue.
+Paired release admission remains open pending an approved versioned successor policy.
 The hosted [product-corpus run](performance-qualification.md#packed-and-hosted-qualification) remains a separate requirement on the trusted platform lanes.
 
-Run the paired producer on the Windows x64 and hardware-backed Ubuntu 26.04 lanes with the same reference Node and consumer npm from [the runtime policy](../assets/node-support.json).
-The baseline must be the published 4.0.1 core carrying the reviewed Markdown sentence fix.
-The earlier local 4.0.1 build has a different engine digest and cannot supply that baseline.
-Use independently admitted baseline and candidate installations, their exact archive manifests and lockfiles, and the same frozen corpus inputs.
+The historical producer used Windows x64 and hardware-backed Ubuntu 26.04 with the same reference Node and consumer npm from [the runtime policy](../assets/node-support.json).
+It used the published 4.0.1 core, independently admitted installations, exact archive manifests and lockfiles, and frozen corpus inputs.
 
 ```sh
 python scripts/qualify-first-party-pairs.py \

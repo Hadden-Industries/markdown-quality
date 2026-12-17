@@ -698,6 +698,7 @@ export function verifyRetirementEvidence(
     manifest,
     stable.manifestSha256,
     "review",
+    { historical: true },
   );
   const acceptance = verifyReleaseAcceptance(
     get("stable-acceptance.json").bytes,

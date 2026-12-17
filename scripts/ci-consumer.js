@@ -40,16 +40,20 @@ function verifyPinnedCorpus(name, corpus, pinned, archivedIncumbent) {
 }
 
 function verifyReviewedDiagnosticAdditions(name, corpus, version, wasmSha256) {
-  const reviewed = corpusOracles.reviewedDiagnosticAdditions["4.0.1"];
   const digest = corpus.reviewedDiagnosticAdditionsSha256;
-  const firstParty = releaseContract(version).backend === "first-party";
+  if (releaseContract(version).backend === "first-party") {
+    assert.equal(
+      digest,
+      corpusOracles.firstPartyDiagnosticAdditions[name],
+      `${name} reviewed diagnostic additions differ from the pinned oracle`,
+    );
+    return;
+  }
+  const reviewed = corpusOracles.reviewedDiagnosticAdditions["4.0.1"];
   const reviewedWasm =
     version === "4.0.1" &&
     (wasmSha256 === undefined || wasmSha256 === reviewed.wasmSha256);
-  if (
-    firstParty ||
-    (reviewedWasm && (wasmSha256 !== undefined || digest !== undefined))
-  ) {
+  if (reviewedWasm && (wasmSha256 !== undefined || digest !== undefined)) {
     assert.equal(
       digest,
       reviewed.corpora[name],

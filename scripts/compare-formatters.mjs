@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Run from the checkout with node scripts/compare-formatters.mjs.
 // This read-only development comparison probes the two formatting stages
-// separately. The published 4.0.1 package remains the release oracle.
+// separately against pinned checkout Snapper and Prettier.
 import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
 import { pathToFileURL } from "node:url";

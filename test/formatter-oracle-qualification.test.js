@@ -1,45 +1,66 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { fixtures } from "../scripts/formatter-oracle-cases.mjs";
 import * as admission from "../scripts/formatter-oracle/qualification-admission.mjs";
-import { assessStrictReport } from "../scripts/formatter-oracle/qualification-assessment.mjs";
+import {
+  assessStrictReport,
+  qualificationProfile,
+} from "../scripts/formatter-oracle/qualification-assessment.mjs";
 import { hash } from "../scripts/release-bytes.js";
 import { qualificationTestPartitions } from "../scripts/verification-suites.js";
+import { freezeFixture, git } from "./git-fixture.js";
 
 const scope = {
-  version: 1,
+  version: 2,
   sha256: hash("reviewed scope"),
   subjects: {
     candidate: { head: "candidate" },
     "checkout-snapper": { wasm: "checkout" },
-    "issued-snapper": { wasm: "issued" },
-    "issued-sdk": { head: "signed stable" },
+    "prettier-layout": { version: "3.10.2" },
   },
   parentObserved: false,
   targeted: [],
   conflicts: [],
   obligations: [
-    { id: "literal", references: ["checkout-snapper"], prior: true },
-    { id: "physical-format", references: ["issued-sdk"], mandatory: true },
+    {
+      id: "literal",
+      stage: "sentence",
+      references: ["checkout-snapper"],
+      prior: true,
+    },
+    {
+      id: "physical-format",
+      stage: "physical",
+      references: [],
+      mandatory: true,
+    },
+    { id: "sdk-format", stage: "sdk", references: [], mandatory: true },
+    {
+      id: "layout-format",
+      stage: "layout",
+      references: ["prettier-layout"],
+      mandatory: true,
+    },
     {
       id: "challenge",
       cohort: "challenge",
-      references: ["issued-snapper"],
+      stage: "sentence",
+      references: ["checkout-snapper"],
       mandatory: true,
     },
-  ].map((obligation) => ({
+  ].map(({ stage, ...obligation }) => ({
     ...obligation,
     measurements: Object.fromEntries(
       ["candidate", ...obligation.references].map((role) => [
         role,
         {
-          stage: "sdk",
+          stage,
           operation: "format",
           pass: 1,
           inputSha256: hash(obligation.id),
@@ -49,14 +70,14 @@ const scope = {
   })),
 };
 
-function greenReport() {
+function greenReport(frozen = scope) {
   return {
     mode: "strict",
-    scopeSha256: scope.sha256,
-    subjects: structuredClone(scope.subjects),
+    scopeSha256: frozen.sha256,
+    subjects: structuredClone(frozen.subjects),
     exitCode: 0,
-    records: scope.obligations.flatMap(({ id, references, measurements }) =>
-      ["candidate", ...references].map((role) => ({
+    records: frozen.obligations.flatMap(({ id, measurements }) =>
+      Object.keys(measurements).map((role) => ({
         id,
         role,
         status: "pass",
@@ -112,18 +133,18 @@ test("strict admission binds each observation to the independently frozen execut
   }
 });
 
-test("strict admission rejects an omitted cohort, additional row, or substituted issued source", () => {
+test("strict admission rejects an omitted cohort, additional row, or substituted reference", () => {
   const omitted = greenReport();
   omitted.records = omitted.records.filter(({ id }) => id !== "challenge");
   assert.deepEqual(assessStrictReport(scope, omitted).unavailable, [
     { role: "candidate", id: "challenge", reason: "missing" },
-    { role: "issued-snapper", id: "challenge", reason: "missing" },
+    { role: "checkout-snapper", id: "challenge", reason: "missing" },
   ]);
   const extra = greenReport();
   extra.records.push({ id: "literal", role: "issued-sdk", status: "pass" });
   assert.equal(assessStrictReport(scope, extra).status, "incomplete");
   const substituted = greenReport();
-  substituted.subjects["issued-sdk"] = substituted.subjects.candidate;
+  substituted.subjects["checkout-snapper"] = substituted.subjects.candidate;
   assert.deepEqual(assessStrictReport(scope, substituted).problems, [
     "wrong-subjects",
   ]);
@@ -136,6 +157,116 @@ test("strict admission rejects an omitted cohort, additional row, or substituted
   assert.deepEqual(assessStrictReport(unknown, greenReport()).problems, [
     "unadmitted-reference",
   ]);
+});
+
+test("strict measurements cannot substitute a retired role or omit an independent stage", () => {
+  const retired = structuredClone(scope);
+  retired.subjects["issued-sdk"] = { head: "retired" };
+  retired.obligations[1].references.push("issued-sdk");
+  retired.obligations[1].measurements["issued-sdk"] =
+    retired.obligations[1].measurements.candidate;
+  assert.equal(
+    assessStrictReport(retired, greenReport(retired)).status,
+    "incomplete",
+  );
+
+  for (const id of ["physical-format", "sdk-format"]) {
+    const omitted = structuredClone(scope);
+    omitted.obligations = omitted.obligations.filter((row) => row.id !== id);
+    assert.equal(
+      assessStrictReport(omitted, greenReport(omitted)).status,
+      "incomplete",
+    );
+  }
+});
+
+test("strict profile binds the active reference roles and independent stages", () => {
+  const active = qualificationProfile(false);
+  const bytes = (profile) => Buffer.from(JSON.stringify(profile) + "\n");
+  assert.doesNotThrow(() =>
+    admission.verifyQualificationProfile(bytes(active), false),
+  );
+  for (const profile of [
+    { ...active, version: 1 },
+    { ...active, roles: [...active.roles, "issued-snapper"] },
+    {
+      ...active,
+      roles: active.roles.filter((role) => role !== "checkout-snapper"),
+    },
+    {
+      ...active,
+      requiredStages: active.requiredStages.filter(
+        (stage) => stage !== "physical",
+      ),
+    },
+  ]) {
+    assert.throws(
+      () => admission.verifyQualificationProfile(bytes(profile), false),
+      /profile differs/u,
+    );
+  }
+  assert.throws(
+    () => admission.verifyQualificationProfile(bytes(active), true),
+    /profile differs/u,
+  );
+});
+
+test("strict progress pairs every parent observation with the same execution key", () => {
+  const paired = structuredClone(scope);
+  paired.parentObserved = true;
+  paired.targeted = ["physical-format"];
+  paired.subjects.parent = { head: "parent" };
+  for (const { measurements } of paired.obligations)
+    measurements.parent = { ...measurements.candidate };
+  const report = greenReport(paired);
+  const parent = report.records.find(
+    (row) => row.id === "physical-format" && row.role === "parent",
+  );
+  parent.status = "fail";
+  assert.equal(assessStrictReport(paired, report).status, "pass");
+  const row = paired.obligations.find((item) => item.id === parent.id);
+  for (const [field, value] of Object.entries({
+    stage: "sdk",
+    operation: "check",
+    pass: 2,
+    inputSha256: hash("different first-pass input"),
+  })) {
+    row.measurements.parent[field] = value;
+    parent.key[field] = value;
+    assert.equal(
+      assessStrictReport(paired, report).status,
+      "incomplete",
+      field,
+    );
+    row.measurements.parent[field] = row.measurements.candidate[field];
+    parent.key[field] = row.measurements.candidate[field];
+  }
+  const repeat = {
+    id: "physical-repeat",
+    mandatory: true,
+    references: [],
+    measurements: {
+      candidate: {
+        ...row.measurements.candidate,
+        pass: 2,
+        inputSha256: hash("candidate first output"),
+      },
+      parent: {
+        ...row.measurements.parent,
+        pass: 2,
+        inputSha256: hash("parent first output"),
+      },
+    },
+  };
+  paired.obligations.push(repeat);
+  const repeatReport = greenReport(paired);
+  repeatReport.records.find(
+    (row) => row.id === parent.id && row.role === "parent",
+  ).status = "fail";
+  assert.equal(assessStrictReport(paired, repeatReport).status, "pass");
+  repeatReport.records.at(-1).key.inputSha256 =
+    repeat.measurements.candidate.inputSha256;
+  assert.equal(assessStrictReport(paired, repeatReport).status, "incomplete");
 });
 
 test("package verification rejects an otherwise green report for the previous signed tree", (t) => {
@@ -185,18 +316,45 @@ test("package verification rejects an otherwise green report for the previous si
   assert.match(JSON.parse(completed.stdout).error, /targets another commit/u);
 });
 
-test("qualification rejects a real commit substituted for the first parent", () => {
-  const root = fileURLToPath(new URL("../", import.meta.url));
-  const head = execFileSync("git", ["rev-parse", "HEAD"], {
-    cwd: root,
-    encoding: "utf8",
-    windowsHide: true,
-  }).trim();
-  assert.throws(
-    () =>
-      admission.verifyQualificationParent(root, { head, tree: "0".repeat(40) }),
-    /first parent|HEAD\^/u,
-  );
+test("qualification requires the known first parent", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "mq-oracle-parent-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const root = join(directory, "source");
+  mkdirSync(root);
+  const runGit = (...args) =>
+    execFileSync(git, args, {
+      cwd: directory,
+      encoding: "utf8",
+      windowsHide: true,
+    }).trim();
+  const source = join(root, "fixture.txt");
+  writeFileSync(source, "parent\n");
+  const parent = freezeFixture(root, "Known parent");
+  const tree = runGit("-C", root, "rev-parse", parent + "^{tree}");
+  writeFileSync(source, "candidate\n");
+  const head = freezeFixture(root, "Candidate");
+
+  await t.test("rejects a real commit substituted for the first parent", () => {
+    assert.throws(
+      () => admission.verifyQualificationParent(root, { head, tree }),
+      { message: /^Strict report scope targets another first parent\b/u },
+    );
+  });
+
+  await t.test("refuses a depth-one checkout with no first parent", () => {
+    const shallow = join(directory, "shallow");
+    runGit("clone", "--quiet", "--no-local", "--depth=1", root, shallow);
+    assert.equal(runGit("-C", shallow, "rev-parse", "HEAD"), head);
+    assert.equal(
+      runGit("-C", shallow, "rev-parse", "--is-shallow-repository"),
+      "true",
+    );
+    assert.throws(
+      () =>
+        admission.verifyQualificationParent(shallow, { head: parent, tree }),
+      { status: 128 },
+    );
+  });
 });
 
 test("qualification binds challenge obligations to the full approved inventory", () => {
@@ -209,11 +367,21 @@ test("qualification binds challenge obligations to the full approved inventory",
     caseId: id,
     cohort: "challenge",
     mandatory: true,
-    references: ["issued-sdk"],
+    references: ["checkout-snapper"],
     measurements: {
-      candidate: { stage: "sdk", operation: "format", pass: 1, inputSha256 },
-      "issued-sdk": { stage: "sdk", operation: "format", pass: 1, inputSha256 },
-      parent: { stage: "sdk", operation: "format", pass: 1, inputSha256 },
+      candidate: {
+        stage: "sentence",
+        operation: "format",
+        pass: 1,
+        inputSha256,
+      },
+      "checkout-snapper": {
+        stage: "sentence",
+        operation: "format",
+        pass: 1,
+        inputSha256,
+      },
+      parent: { stage: "sentence", operation: "format", pass: 1, inputSha256 },
     },
   }));
   const repeat = {
@@ -224,10 +392,10 @@ test("qualification binds challenge obligations to the full approved inventory",
         pass: 2,
         inputSha256: hash("formatted"),
       },
-      "issued-sdk": {
-        ...obligations[0].measurements["issued-sdk"],
+      "checkout-snapper": {
+        ...obligations[0].measurements["checkout-snapper"],
         pass: 2,
-        inputSha256: hash("issued formatted"),
+        inputSha256: hash("reference formatted"),
       },
       parent: {
         ...obligations[0].measurements.parent,
@@ -239,7 +407,7 @@ test("qualification binds challenge obligations to the full approved inventory",
   assert.doesNotThrow(() =>
     admission.verifyChallengeInventory(bytes, [...obligations, repeat], true),
   );
-  for (const role of ["issued-sdk", "parent"]) {
+  for (const role of ["checkout-snapper", "parent"]) {
     for (const change of [
       { operation: "check" },
       { stage: "raw" },
@@ -282,7 +450,7 @@ test("qualification binds challenge obligations to the full approved inventory",
       admission.verifyChallengeInventory(bytes, [...obligations, wrongDigest]),
     /input digest.*revealed-b/iu,
   );
-  for (const role of ["issued-sdk", "parent"]) {
+  for (const role of ["checkout-snapper", "parent"]) {
     const substituted = structuredClone(obligations);
     substituted[1].measurements[role].inputSha256 = cases[0].inputSha256;
     assert.throws(
@@ -311,10 +479,14 @@ test("strict scope requires the Prettier observer for each frozen layout case", 
   const layout = fixtures.find(({ id }) => id === "heading-spacing");
   const frozen = structuredClone(scope);
   frozen.subjects.candidate = { head: "0".repeat(40) };
-  const obligation = frozen.obligations[0];
+  const obligation = frozen.obligations.find(
+    (item) => item.id === "layout-format",
+  );
   obligation.id = layout.id;
   obligation.measurements.candidate.stage = layout.stage;
   obligation.measurements.candidate.inputSha256 = hash(layout.input);
+  obligation.references = [];
+  delete obligation.measurements["prettier-layout"];
   const qualify = async () => {
     const bytes = Buffer.from(JSON.stringify(frozen));
     writeFileSync(scopeFile, bytes);
@@ -344,7 +516,7 @@ test("strict scope requires the Prettier observer for each frozen layout case", 
     obligation.measurements["prettier-layout"][field] = value;
     await assert.rejects(
       qualify,
-      /Prettier layout measurement.*heading-spacing/u,
+      /reference measurement.*heading-spacing.*prettier-layout/u,
     );
     obligation.measurements["prettier-layout"][field] =
       obligation.measurements.candidate[field];
@@ -352,15 +524,18 @@ test("strict scope requires the Prettier observer for each frozen layout case", 
   obligation.measurements.candidate.stage = "sentence";
   await assert.rejects(
     qualify,
-    /Prettier layout measurement.*heading-spacing/u,
+    /reference measurement.*heading-spacing.*prettier-layout/u,
   );
   obligation.measurements.candidate.stage = "layout";
   await assert.rejects(qualify, /targets another commit/u);
-  obligation.measurements.candidate.pass = 2;
-  obligation.measurements["prettier-layout"].pass = 2;
-  obligation.measurements["prettier-layout"].inputSha256 = hash(
+  const repeat = structuredClone(obligation);
+  repeat.id += "-repeat";
+  repeat.measurements.candidate.pass = 2;
+  repeat.measurements["prettier-layout"].pass = 2;
+  repeat.measurements["prettier-layout"].inputSha256 = hash(
     "Prettier first output",
   );
+  frozen.obligations.push(repeat);
   await assert.rejects(qualify, /targets another commit/u);
 });
 
@@ -387,31 +562,34 @@ test("a full-sized strict scope reaches the stale-candidate refusal", async (t) 
   const directory = mkdtempSync(join(tmpdir(), "mq-large-oracle-scope-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const scopeFile = join(directory, "scope.json");
-  const references = ["checkout-snapper", "issued-snapper", "issued-sdk"];
+  const references = ["checkout-snapper"];
   const large = {
     ...scope,
     subjects: { ...scope.subjects, candidate: { head: "0".repeat(40) } },
-    obligations: Array.from({ length: 839 * 33 }, (_, index) => {
-      const caseId = "census-" + Math.floor(index / 33);
-      return {
-        id: caseId + "-measurement-" + (index % 33),
-        caseId,
-        cohort: index < 33 ? "challenge" : "census",
-        mandatory: true,
-        references,
-        measurements: Object.fromEntries(
-          ["candidate", ...references].map((role) => [
-            role,
-            {
-              stage: "sdk",
-              operation: "format",
-              pass: 1,
-              inputSha256: hash(caseId),
-            },
-          ]),
-        ),
-      };
-    }),
+    obligations: [
+      ...scope.obligations,
+      ...Array.from({ length: 839 * 33 }, (_, index) => {
+        const caseId = "census-" + Math.floor(index / 33);
+        return {
+          id: caseId + "-measurement-" + (index % 33),
+          caseId,
+          cohort: index < 33 ? "challenge" : "census",
+          mandatory: true,
+          references,
+          measurements: Object.fromEntries(
+            ["candidate", ...references].map((role) => [
+              role,
+              {
+                stage: "sentence",
+                operation: "format",
+                pass: 1,
+                inputSha256: hash(caseId),
+              },
+            ]),
+          ),
+        };
+      }),
+    ],
   };
   const bytes = Buffer.from(JSON.stringify(large));
   assert(bytes.length > 8 * 1024 * 1024);

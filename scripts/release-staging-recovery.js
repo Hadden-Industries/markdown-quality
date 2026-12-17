@@ -100,7 +100,7 @@ export function verifyPublishedStageOrigins(
 }
 
 /** Read the exact uncertain core request from an authenticated writer artifact. */
-function readUncertainCoreStage(entry) {
+function readUncertainCoreStage(entry, options) {
   const file = (name) => {
     const original = entry.files[name];
     assert.ok(original, "Missing original stage evidence for " + name);
@@ -139,6 +139,7 @@ function readUncertainCoreStage(entry) {
     release,
     manifestSha,
     "review",
+    options,
   );
   assert.equal(priorReview.controller, entry.run.head_sha);
   assert.equal(priorReview.operationId, originals.decision.operationId);
@@ -317,7 +318,7 @@ export async function authenticatePinnedRollbackStage(
   assert.equal(operation.priorPrerelease, false);
   assert.ok(operation.scope.npm.includes(corePackage));
   assert.equal(operation.targets[corePackage], rollbackRelease.version);
-  const original = readUncertainCoreStage(entry);
+  const original = readUncertainCoreStage(entry, { historical: true });
   const { release, priorReview } = original;
   assert.equal(release.version, operation.priors[corePackage]);
   assert.equal(release.source.clean, true);

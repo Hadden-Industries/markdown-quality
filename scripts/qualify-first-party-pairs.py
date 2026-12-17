@@ -34,6 +34,7 @@ from paired_performance_gate import (
 
 BASELINE, CANDIDATE = "wasm", "first-party"
 BACKENDS = (BASELINE, CANDIDATE)
+RETIRED_BASELINE = "The 4.0.1 performance comparison is retired; successor qualification is pending."
 _ROLE = {"native": BASELINE, "wasm": CANDIDATE}
 _INVERSE_ROLE = {value: key for key, value in _ROLE.items()}
 
@@ -551,91 +552,6 @@ def baseline_dependencies(output, node, npm, cache, consumer, graph):
     return sha256(result)
 
 
-def run_series(args):
-    host = actual_host_facts()
-    lane = lane_for(host["system"], host["architecture"])
-    provenance = None
-    if lane == UBUNTU:
-        provenance = ubuntu_provenance(args.ubuntu_provenance, args.ubuntu_provenance_sha256, host)
-    else:
-        ensure(args.ubuntu_provenance is None and args.ubuntu_provenance_sha256 is None,
-               "Ubuntu provenance is invalid on the Windows lane.")
-    node = str(args.node.resolve(strict=True))
-    npm = args.npm_cli.resolve(strict=True)
-    env = observer["isolated_environment"]()
-    ensure(subprocess.check_output([node, "--version"], env=env, timeout=15).decode().strip() == REFERENCE_NODE,
-           "Unsupported reference Node release.")
-    runtime = json.loads(subprocess.check_output(
-        [node, "-p", "JSON.stringify([process.platform,process.arch])"], env=env, timeout=15))
-    ensure(runtime == [host["system"], "x64"], "Node and the qualifying host disagree.")
-    ensure(subprocess.check_output([node, str(npm), "--version"], env=env, timeout=15).decode().strip() == CONSUMER_NPM,
-           "Unsupported reference npm release.")
-
-    output = args.output.resolve()
-    packages, identities, graphs, cores = {}, {}, {}, {}
-    admitted = {
-        BASELINE: (args.baseline_consumer, args.baseline_manifest,
-                   args.baseline_manifest_sha256, args.baseline_lock_sha256, args.baseline_commit),
-        CANDIDATE: (args.candidate_consumer, args.candidate_manifest,
-                    args.candidate_manifest_sha256, args.candidate_lock_sha256, args.candidate_commit),
-    }
-    for backend, (consumer, manifest_path, manifest_sha, lock_sha, commit) in admitted.items():
-        legacy["signed_commit"](args.source_repository, commit)
-        packages[backend], graphs[backend], cores[backend], identities[backend] = verify_installed_arm(
-            consumer.resolve(strict=True), manifest_path.resolve(strict=True),
-            manifest_sha, lock_sha, backend, commit,
-        )
-    output.mkdir()
-    for backend, (consumer, manifest_path, *_unused) in admitted.items():
-        retain_arm(output / (backend + "-originals"), manifest_path, consumer, cores[backend], identities[backend])
-    dependencies_sha = baseline_dependencies(
-        output, node, npm, args.dependency_cache.resolve(strict=True),
-        args.baseline_consumer.resolve(strict=True), graphs[BASELINE],
-    )
-    if provenance:
-        destination = output / "ubuntu-provenance"
-        destination.mkdir()
-        original_path = args.ubuntu_provenance
-        receipt = pinned_bytes(original_path / "provenance.json", provenance["provenanceSha256"])
-        (destination / "provenance.json").write_bytes(receipt)
-        for name, digest in json.loads(receipt)["originals"].items():
-            (destination / name).write_bytes(pinned_bytes(original_path / name, digest))
-
-    git_sources = {"owlapi": args.owlapi_source, "webvowl": args.webvowl_source}
-    specs, corpora = legacy["materialize"](output, args.corpora.resolve(strict=True), git_sources)
-    run = {
-        "schemaVersion": 2, "kind": "paired-first-party-lane", "lane": lane,
-        "host": host, "ubuntuProvenance": provenance, "node": REFERENCE_NODE, "npm": CONSUMER_NPM,
-        "nodeExecutableSha256": file_digest(Path(node)).hexdigest(), "npmEntrypointSha256": file_digest(npm).hexdigest(),
-        "baselineDependenciesSha256": dependencies_sha, **identities,
-        "corpora": corpora, "workloadPreimages": specs,
-        "workloadPreimageSha256": legacy["workload_preimage"](specs, corpora),
-        "memoryMetric": observer["MEMORY_METRICS"][host["system"]],
-    }
-    if args.prepare_only:
-        write(output / "run.json", run)
-        print(json.dumps({"prepared": True, "lane": lane, "output": str(output)}))
-        return 0
-
-    # Run untimed parity/fault/write proof and retain originals before taking measurements.
-    parity_sha = observe_parity(output, run, node, packages)
-    specs["sdk-idempotent-format"]["root"] = str(output / "parity" / BASELINE / "second-pass-data")
-    write(output / "run.json", run)
-    decisions, ledger_sha256, probes = run_pairs(output, run, specs, packages, node)
-    verify_workload_preimages(output, run, observer)
-    passed = all(row["status"] in ("passed", "recorded") for row in decisions.values())
-    write(output / "gate.json", {"schemaVersion": 2, "passed": passed, "workloads": decisions})
-    write(output / "evidence.json", {
-        "schemaVersion": 2, "kind": "paired-first-party-lane", "lane": lane,
-        "runSha256": file_digest(output / "run.json").hexdigest(),
-        "gateSha256": file_digest(output / "gate.json").hexdigest(),
-        "paritySha256": parity_sha, "cliWorkerObservations": probes, "ledgerSha256": ledger_sha256,
-    })
-    print(json.dumps({"passed": passed, "lane": lane, "output": str(output),
-                      "evidenceSha256": file_digest(output / "evidence.json").hexdigest()}))
-    return 0 if passed else 2
-
-
 def validate_dependencies_original(path, baseline_lock_graph, approved_sha):
     evidence = json.loads(pinned_bytes(path, approved_sha))
     records = evidence["records"]
@@ -761,7 +677,7 @@ def owner_identity(value):
     return {key: value[key] for key in ("version", "source", "manifestSha256", "coreSha256", "coreIntegrity")}
 
 
-def admit_release(receipts, pins, baseline_source, baseline_manifest, candidate_source, candidate_manifest):
+def read_historical_release(receipts, pins, baseline_source, baseline_manifest, candidate_source, candidate_manifest):
     ensure(set(receipts) == set(pins) == set(LANES) and len(set(pins.values())) == len(LANES),
            "Every independent reference lane needs an approved unique evidence digest.")
     lanes = {lane: replay_lane(receipts[lane], pins[lane], baseline_source, baseline_manifest, candidate_source, candidate_manifest)
@@ -779,46 +695,11 @@ def admit_release(receipts, pins, baseline_source, baseline_manifest, candidate_
 
 
 def main():
-    if len(sys.argv) > 1 and sys.argv[1] in ("--observe", "--observe-workers"):
-        action, node, package, backend, run, spec, output = sys.argv[1:]
-        ensure(backend in BACKENDS, "Unrecognized paired observation backend.")
-        observer["observe_in_owned_scope"](
-            observe, node, Path(package), backend, read(Path(run))[backend],
-            Path(spec), Path(output), action == "--observe-workers",
-        )
+    parser = argparse.ArgumentParser(description=RETIRED_BASELINE)
+    if sys.argv[1:] in (["--help"], ["-h"]):
+        parser.print_help()
         return 0
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--admit-release", action="store_true")
-    parser.add_argument("--prepare-only", action="store_true")
-    for option in ("baseline-commit", "candidate-commit", "baseline-manifest-sha256", "candidate-manifest-sha256"):
-        parser.add_argument("--" + option, required=True)
-    for option in ("windows", "ubuntu", "node", "npm-cli", "baseline-consumer", "baseline-manifest",
-                   "candidate-consumer", "candidate-manifest", "dependency-cache", "corpora",
-                   "owlapi-source", "webvowl-source", "source-repository", "ubuntu-provenance", "output"):
-        parser.add_argument("--" + option, type=Path)
-    for option in ("windows-evidence-sha256", "ubuntu-evidence-sha256", "baseline-lock-sha256",
-                   "candidate-lock-sha256", "ubuntu-provenance-sha256"):
-        parser.add_argument("--" + option)
-    args = parser.parse_args()
-    if args.admit_release:
-        ensure(not args.prepare_only and args.source_repository and args.windows and args.ubuntu
-               and args.windows_evidence_sha256 and args.ubuntu_evidence_sha256,
-               "Admission requires two authenticated original lane directories and a trusted source repository.")
-        for commit in (args.baseline_commit, args.candidate_commit):
-            legacy["signed_commit"](args.source_repository, commit)
-        admitted = admit_release(
-            {WINDOWS: args.windows, UBUNTU: args.ubuntu},
-            {WINDOWS: args.windows_evidence_sha256, UBUNTU: args.ubuntu_evidence_sha256},
-            args.baseline_commit, args.baseline_manifest_sha256,
-            args.candidate_commit, args.candidate_manifest_sha256,
-        )
-        print(json.dumps(admitted, separators=(",", ":")))
-        return 0
-    for field in ("node", "npm_cli", "baseline_consumer", "baseline_manifest", "baseline_lock_sha256",
-                  "candidate_consumer", "candidate_manifest", "candidate_lock_sha256", "dependency_cache",
-                  "corpora", "source_repository", "output"):
-        ensure(getattr(args, field), f"Missing required paired input: {field}.")
-    return run_series(args)
+    parser.exit(2, RETIRED_BASELINE + "\n")
 
 
 if __name__ == "__main__":

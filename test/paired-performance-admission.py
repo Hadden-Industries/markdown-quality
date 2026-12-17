@@ -182,7 +182,8 @@ class QualificationAdmissionTests(unittest.TestCase):
         candidate = "d" * 40
         manifest = "c" * 64
 
-        def replay(path, pin, commit, manifest_sha256):
+        def replay(path, pin, commit, manifest_sha256, *, for_promotion):
+            self.assertTrue(for_promotion)
             lane = next(lane for lane, candidate_path in receipts.items() if candidate_path == path)
             self.assertEqual(pin, pins[lane])
             self.assertEqual((commit, manifest_sha256), (candidate, manifest))
@@ -198,6 +199,18 @@ class QualificationAdmissionTests(unittest.TestCase):
                 with self.subTest(key=key), self.assertRaisesRegex(ValueError, "Both performance gates|different"):
                     admitted(receipts, pins, self.root, candidate, manifest)
                 ubuntu[key] = original
+
+    def test_retired_receipt_is_refused_before_replaying_observations(self):
+        replay = PAIRS["replay_gate"]
+        rows = {
+            "evidence.json": {"runSha256": "a", "gateSha256": "b"},
+            "run.json": {"wasm": {"version": "4.0.1"}},
+            "gate.json": {},
+        }
+        with patch.dict(replay.__globals__, {
+            "pinned_bytes": lambda path, _: encoded(rows[path.name]),
+        }), self.assertRaisesRegex(ValueError, "4\\.0\\.1 performance comparison is retired"):
+            replay(self.root, "seal", "commit", "manifest", for_promotion=True)
 
     def test_public_ledger_accounts_for_the_engine_field_only(self):
         compare = PAIRS["result_field_differences"]

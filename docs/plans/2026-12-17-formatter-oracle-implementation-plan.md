@@ -10,11 +10,37 @@ It grants no implementation, installation, commit, publication or external revie
 
 **Outcome.**
 Preserve every accepted v5 gain on a frozen, independently judged corpus.
-Satisfy each applicable requirement met by either historical Snapper engine or the published 4.0.1 package.
+Satisfy each independently justified sentence requirement met by pinned checkout Snapper.
 Also fix mandatory failures shared by all engines.
 A gain at one boundary cannot cancel a loss elsewhere.
 Report precisely which versions, inputs, operations and obligations support the result.
 No finite sample proves universal parity.
+
+## Active comparator and coordinated repair decision
+
+The maintainer retired the issued 4.0.1 comparison after signed checkpoint `308f8ee6bab0095de3b4ff5c32547efe9a7d86b2`.
+This decision applies to all later verification, including direct runs, archived observations, cached parity, physical diffs and aggregate entry points.
+The issued roles and their original records remain historical evidence.
+Keep the independently approved v5 gains and product obligations even when the sole sentence reference fails them.
+Checkout Snapper remains the pinned sentence reference.
+Prettier remains the applicable layout reference.
+Compare the 130 pinned documents with the approved expectations and signed v5 measurements.
+Run source, installed and isolated physical routes on the actual candidate.
+Keep the release held where retired paired performance admission lacks an approved successor.
+
+The coordinated repair starts from the signed hold and the exact 23 native product witnesses.
+It preserves the six earlier fixes, both price fixes and their opposites.
+Use one source-ranged clause decision for edits and diagnostics.
+Settle competing dollar endpoints before emitting a hold.
+A later independent sentence does not inherit a hold from the first amount.
+Require a complete algebra or price derivation, and carry the same physical quote and literal boundaries to printing and sentence editing.
+Keep confirmed measurements in their enclosing speech and distinguish a property name from a citation or exterior comma.
+Keep the paired first-input identities and the documented two-pass behavior.
+Freeze target bytes and check, format, repeat, refusal, diagnostic and write requirements before changing production code.
+
+The launch-scope amendment defines the active strict profile, the independent CI and evidence corrections, and the callback points.
+Retain the signed checkpoint cadence and whole-diff ordinary review.
+An unresolved prerequisite keeps the reserved challenge sealed and specialist review pending.
 
 **Decision after critical review.**
 The working version still fails an agreed family.
@@ -404,32 +430,32 @@ Doing so can change which backticks match and invalidate the expected result.
 
 ### DEC-02 · Identify each reference by content
 
-Use separate workers or processes and module caches for the two historical WASM instances.
+The original two-reference isolation evidence below remains historical.
+Run only the pinned checkout instance for the active sentence comparison.
 [The historical loader](../../src/wasm-tool.js) imports glue by a data URL derived from its bytes.
 The two distributions have identical glue, so separate filesystem locations cannot ensure independent instances.
 A worker that experienced a trap cannot supply subsequent evidence.
 Retire it, retain the failed observation and recover only through the supported bounded retry procedure.
-Prove isolation by reversing load order and recovering the asymmetric slash regression.
-Verify the identity inside each worker before accepting any observation.
+The prior reversed-load and asymmetric slash observations remain bound to their original roles.
+Verify the checkout identity inside its worker before accepting an active observation.
 
 | Role                      | Identity and owning mechanism                                                                                                                                                                                                                                                  |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Checkout Snapper          | [Build specification](../../scripts/snapper-wasm-build.json), upstream `407c2beb04607f6ccb421e6f6418dcc00e4c1e94`, the repository patch and `resolveSnapperTool` with `createSnapperRuntime`. WASM SHA-256 `336241cb53be79a6ba4b7ee5a7b496ecb07fac63e6178ab809191bb5c7e27717`. |
-| Issued Snapper            | Extract only from the admitted 4.0.1 package and load with its own adapter. WASM SHA-256 `9281d86b8661bb409e8da429c674933ce2a4aba98733e51112f49c7f5728a6fc`.                                                                                                                   |
-| Published SDK             | `@hadden-industries/markdown-quality@4.0.1`, source `bc1039fc0bba3de115980c62551dd8ae9cb04a33`, core SHA-256 `c6c3c8c958fb38c6223b60339dbeded18c6b87a1f84d7bce434c301faac52c23`. Use the actual installed export and the frozen consumer context.                              |
+| Retired issued Snapper    | Historical 4.0.1 module identity. WASM SHA-256 `9281d86b8661bb409e8da429c674933ce2a4aba98733e51112f49c7f5728a6fc`.                                                                                                                                                             |
+| Retired published SDK     | Historical 4.0.1 archive identity. Source `bc1039fc0bba3de115980c62551dd8ae9cb04a33`, core SHA-256 `c6c3c8c958fb38c6223b60339dbeded18c6b87a1f84d7bce434c301faac52c23`.                                                                                                         |
 | Layout                    | Prettier 3.10.2 under the existing historical options and first-party `formatLayout`. Keep the 42 extra literal inputs style-neutral.                                                                                                                                          |
 | Last accepted v5 behavior | Immutable signed source and admitted archive where available, plus the independently approved obligation IDs and exact evidence for each gain. Preserve successful obligations even when their checkpoint had other failures.                                                  |
 | Candidate                 | Separate raw `createSentenceRuntime`, restored protected view, printed layout, public SDK, selected CLI and installed package results. Identify unsigned and signed bytes separately.                                                                                          |
 
 Both historical engines report 0.11.9.
 Both observed glue hashes are `48384231a723e8a5af88e92c5e4ee8bae7bef84264a453aa544d96174a9d209f` and the sentence policy hash is `75fa368d649844b5c2259b485bf7eed41607d87e2e637b89eae757336938e9cf`.
-Verify WASM, glue, adapter, manifest, options and policy independently.
-Swapping identical glue bytes is a no-op and must not count as a killed mutation.
-Swap the different modules, change a glue byte in a disposable copy and assign a valid result to the wrong role.
-Reject each substitution independently, even if the version and most outputs agree.
+Verify the active WASM, glue, adapter, options and policy independently.
+The earlier wrong-module and changed-glue adversarial observations remain historical evidence.
+Reject retired role substitutions and incomplete current observations at admission.
 Keep the source archive, patch and build profile bound to their own identity.
-Use the [paired workload policy](../../scripts/paired-performance-workloads.json) for the published manifest, source, core digest and registry SHA-512.
-Reuse the archive and member checks in [paired qualification](../../scripts/qualify-first-party-pairs.py) and the [release readiness verifier](../../scripts/first-party-release-readiness.js).
+The [historical paired workload policy](../../scripts/paired-performance-workloads.json) identifies the original published manifest, source, core digest and registry SHA-512.
+Retain paired qualification and release readiness evidence under its original policy and withhold prospective credit.
 Do not conflate performance baseline identity with the stable restore target.
 Upstream native results, later upstream versions and runs with safety disabled are discovery sources.
 They have no power to replace either historical artifact.
@@ -478,7 +504,7 @@ Before Rust adoption, confirm upstream build inputs, exact transitive locks, too
 Recheck stable, non-yanked versions, actual transitive resolution and runtime floors before adoption.
 Freeze exact versions, approved terms, source and digest through the native package managers.
 Use the historic toolchain only for reproduction of historical artifacts.
-The issued 4.0.1 package and both Snapper engines remain evaluation subjects, independent of generator version.
+The pinned checkout Snapper identity remains independent of generator version.
 Never replace a historic pin with a moving latest tag.
 If the stable choice changes materially, recheck fit before freezing the run.
 Do not install an older fallback to mask an integration problem.
@@ -653,11 +679,11 @@ For a true input or execution error assert the required error code and incomplet
 | Cohort                                                        | Mandatory surfaces                                                                                                                                                                                                          |
 | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Prior approved obligations and later confirmed failures       | Original scope plus each affected consumer, including complete installed SDK behavior for sentence repairs. Preserve physical write, CLI and normalization cases wherever applicable.                                       |
-| 634 legacy sentences, 839 grammar cases and 72 adverse inputs | Both raw references, v5 raw and protected views, issued and v5 logical SDKs on the applicable document profile. Keep authored and refused controls.                                                                         |
-| Q1, slash and each promoted upstream family                   | Exercise all declared applicable raw rows. Carry all Q1 and slash controls and each promoted public obligation through both SDKs. Include physical positive and refused controls per changed behavior.                      |
+| 634 legacy sentences, 839 grammar cases and 72 adverse inputs | Pinned checkout Snapper, v5 raw and protected views, and the v5 logical SDK on the applicable profile. Keep authored and refused controls.                                                                                  |
+| Q1, slash and each promoted upstream family                   | Exercise all applicable raw rows and carry every promoted public obligation through the current SDK. Include physical positive and refused controls per changed behavior.                                                   |
 | Layout cases and external annotations                         | Preserve existing stage assertions, all earlier SDK checks and applicable independent reference observations. Promote each legitimate disagreement with a public control. No global mandate to adopt out-of-dialect output. |
 | Generated stress and discovery                                | Keep exact coverage of the original model and span properties. Freeze the public interaction cases before repair. Add every minimized material failure to permanent replay and retain full provenance.                      |
-| 130 real documents and release fixtures                       | Issued and candidate installed comparisons with the original operation, path and dependency settings. Keep all required modes, repeat passes, physical and package proofs.                                                  |
+| 130 real documents and release fixtures                       | Candidate physical results against approved expectations and signed v5 behavior under the original operation, path and dependency settings. Keep all modes, repeat passes, and physical and package proof.                  |
 
 Every row gets an applicability matrix before candidate scoring.
 Fill reference columns wherever they can perform the same operation.
@@ -701,7 +727,7 @@ Replay old and new expectations on unchanged inputs and retain the prior results
 An ID rename, split, merge or file move cannot remove an obligation.
 Expanding a case into several properties requires proving all surviving parts.
 
-Track the checkout module, issued module, issued SDK, parent and candidate separately for each eligible obligation.
+Track pinned checkout Snapper, the signed v5 parent and the candidate separately for each eligible obligation.
 Use the appropriate comparator for layout.
 Record pass, observed failure, unavailable evidence or inapplicable with a reason.
 Track genuine refusal and failure details under the applicable outcome.
@@ -931,7 +957,7 @@ The implementation owner collects proof and the maintainer accepts material chan
 | Requirement and acceptance                       | Observable threshold                                                                                                                                                                                        |
 | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | REQ-01 / AC-01 · Preserve the starting inventory | Every approved source ID, occurrence, previous v5 win, refusal and obligation is accounted for. Zero unexplained omissions, collisions or contradictory mandatory targets.                                  |
-| REQ-02 / AC-02 · Identify the true references    | Both raw identities and the published package are verified independently. Swapped, incomplete or stale evidence is rejected in both load orders.                                                            |
+| REQ-02 / AC-02 · Identify the true references    | Verify checkout Snapper and applicable Prettier identities independently. Reject swapped, incomplete, retired or stale measurements.                                                                        |
 | REQ-03 / AC-03 · Extract and explore             | Every discovered declaration and executed case has a disposition. Required generation cells are covered, supported cases replay and unresolved applicable omissions remain visible holds.                   |
 | REQ-04 / AC-04 · Judge independently             | Every mandatory property has an independent expectation and a comparable observation. Zero lost approved obligations, legitimate reference gaps or remaining mandatory failures at acceptance.              |
 | REQ-05 / AC-05 · Verify the detector             | Detect each of the 72 historical public failures on its named baseline and every targeted non-equivalent fault. Keep legitimate controls green and report any unavailable historical replay.                |
@@ -1203,12 +1229,13 @@ Do not silently remove any existing runtime coverage.
 
 After the final code checkpoint, freeze source, lock, input inventories, configuration, commands and tool versions.
 Reveal the challenge for the frozen candidate and replay all approved cases against the relevant signed artifacts.
-Verify original and candidate check, format and normalize observations on all 130 documents.
-Preserve the published source-name mappings, allowed release differences and the independent installed probes.
+Verify check, format and normalize observations on all 130 documents against the approved expectations and signed v5 behavior.
+Preserve the independent installed probes, required source names and allowed differences.
 Check candidate and disk bytes, diagnostics, refusals, complete file membership, repeated writes and limits.
 Check both bins, exported API, schemas, archive identity, notices, SBOM and dependency closure.
 Verify zero production dependencies and no embedded old engines or development data.
-Run the paired workloads under the maintained policy with the applicable platform and release evidence.
+Keep the approved workload budgets and applicable platform evidence.
+Withhold paired release acceptance until its replacement comparator policy is approved and measured.
 A local run cannot replace a missing hosted lane.
 
 Complete this slice's code and wiring before the signed ordinary review.
@@ -1418,7 +1445,7 @@ Do not promote a sample score to a universal superiority claim.
 
 ### Decision review after drafting
 
-The existing contract settles the no-loss rule, one preset, issued artifact authority and preservation of old gains.
+The existing contract settles the no-loss rule, one preset, the active reference authority and preservation of old gains.
 Engineering practice settles content pinning, independent expectations, strict failure accounting and isolated tooling.
 A small trial can expose a bad integration or scheduling assumption.
 Only full declared inventory reconciliation can establish extraction completeness.

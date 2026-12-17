@@ -261,6 +261,7 @@ function verifyCurrentWriterFiles(entry, version, reservedDecisions) {
       release,
       manifestSha,
       "review",
+      { historical: true },
     );
     assert.equal(review.controller, entry.run.head_sha);
     const map = JSON.parse(file("frozen-release/publication-origins.json"));

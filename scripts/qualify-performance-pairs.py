@@ -393,6 +393,7 @@ def cli_path(package):
 
 def observe(node, package, backend, expected_version, spec_path, output, observer, instrument_cli=False):
     """Record an arm and admit its public result only for the parent lane's frozen version."""
+    reject_retired_version(expected_version)
     spec = read(spec_path)
     root = Path(spec["root"])
     verify_inputs(spec)
@@ -804,7 +805,12 @@ def observer_process(command, stdout, stderr, observer):
                 child.wait(timeout=5)
 
 
+def reject_retired_version(version):
+    ensure(version != "4.0.1", "The 4.0.1 performance comparison is retired.")
+
+
 def run_series(args):
+    reject_retired_version(read(args.wasm_manifest).get("version"))
     host = actual_host_facts()
     lane = lane_for(host["system"], host["architecture"])
     provenance = None
@@ -1026,12 +1032,14 @@ def verify_report_identity(report, backend, tool, version):
         ensure("engine" not in report, "A native result reported a different backend.")
 
 
-def replay_gate(directory, evidence_sha256, commit, manifest_sha256):
+def replay_gate(directory, evidence_sha256, commit, manifest_sha256, *, for_promotion=False):
     """Reopen a sealed lane and recompute its policy from the original observations."""
     seal = json.loads(pinned_bytes(directory / "evidence.json", evidence_sha256))
     run = json.loads(pinned_bytes(directory / "run.json", seal["runSha256"]))
     gate = json.loads(pinned_bytes(directory / "gate.json", seal["gateSha256"]))
     candidate = run["wasm"]
+    if for_promotion:
+        reject_retired_version(candidate["version"])
     lane = run["lane"]
     host = run["host"]
     ensure(seal["schemaVersion"] == 1 and run["schemaVersion"] == 2 and seal["lane"] == lane
@@ -1137,7 +1145,7 @@ def admit_release_evidence(receipts, pins, source_repository, candidate_commit, 
     ensure(set(receipts) == set(pins) == set(LANES) and all(receipts.get(lane) and pins.get(lane) for lane in LANES),
            "Windows and hardware-backed Ubuntu 26.04 performance evidence are both required.")
     signed_commit(source_repository, candidate_commit)
-    results = {lane: replay_gate(receipts[lane], pins[lane], candidate_commit, candidate_manifest_sha256)
+    results = {lane: replay_gate(receipts[lane], pins[lane], candidate_commit, candidate_manifest_sha256, for_promotion=True)
                for lane in LANES}
     ensure(all(result["lane"] == lane and result["passed"] is True for lane, result in results.items()),
            "Both performance gates must pass under their own lane.")
@@ -1177,12 +1185,13 @@ def main():
         parser.add_argument("--wasm-manifest-sha256", required=True)
         args = parser.parse_args()
         signed_commit(args.source_repository, args.candidate_commit)
-        result = replay_gate(args.gate, args.evidence_sha256, args.candidate_commit, args.wasm_manifest_sha256)
+        result = replay_gate(args.gate, args.evidence_sha256, args.candidate_commit, args.wasm_manifest_sha256, for_promotion=True)
         print(json.dumps(result))
         return 0 if result["passed"] else 2
     if len(sys.argv) > 1 and sys.argv[1] in ("--observe", "--observe-workers"):
         observer = runpy.run_path(str(ROOT / "qualify-performance.py"))
         node, package, backend, expected_version, spec_path, output = sys.argv[2:]
+        reject_retired_version(expected_version)
         observer["observe_in_owned_scope"](
             observe, node, package, backend, expected_version, Path(spec_path), Path(output), observer,
             sys.argv[1] == "--observe-workers",

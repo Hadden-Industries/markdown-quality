@@ -18,6 +18,27 @@ POLICY_PATH = ".markdown-quality-trusted-inputs/policy.json"
 
 
 class QualificationTests(unittest.TestCase):
+    def test_retired_candidate_stops_before_reading_or_launching_comparison(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "package.json").write_text('{"version":"4.0.1"}')
+            cli = root / "src/cli.js"
+            cli.parent.mkdir()
+            output = root / "observations"
+            with (patch.object(qualifier, "load_incumbent") as load,
+                  patch.object(qualifier.subprocess, "Popen") as launch,
+                  patch.object(qualifier, "observe_process") as observe):
+                with self.assertRaisesRegex(ValueError, "4.0.1 corpus measurements are retired"):
+                    qualifier.qualify("node", str(cli), root / "corpora", output)
+                for measure in (True, False):
+                    with self.subTest(measure=measure):
+                        with self.assertRaisesRegex(ValueError, "4.0.1 corpus measurements are retired"):
+                            qualifier.observe("node", str(cli), root / "corpora", output, measure=measure)
+                load.assert_not_called()
+                launch.assert_not_called()
+                observe.assert_not_called()
+                self.assertFalse(output.exists())
+
     def test_complete_reports_match_preexisting_oracles(self):
         for name in qualifier.CORPORA:
             result = qualifier.load_incumbent(name)

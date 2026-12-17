@@ -179,22 +179,23 @@ class FirstPartyPairedGateTests(unittest.TestCase):
         self.assertEqual(validator.call_args.args[0][2], "validate-reviewed-corpus-result")
         self.assertEqual(validator.call_args.args[0][-2:], [str(output / "stdout.json"), stdout_sha256])
 
-    def test_both_paired_observer_entries_delegate_to_the_owned_scope(self):
+    def test_retired_entrypoints_refuse_before_reading_or_launching(self):
         main = FIRST_PARTY["main"]
         state = main.__globals__
         operation = Mock()
         owned = Mock()
-        identity = {"version": "4.0.1"}
-        for action, probes in (("--observe", False), ("--observe-workers", True)):
+        read = Mock()
+        for action in ("--observe", "--observe-workers", "--prepare-only", "--admit-release"):
             with self.subTest(action=action), \
                  patch.object(sys, "argv", ["pairs", action, "node", "package", "wasm", "run", "spec", "output"]), \
-                 patch.dict(state, observe=operation, read=Mock(return_value={"wasm": identity})), \
-                 patch.dict(state["observer"], observe_in_owned_scope=owned):
-                self.assertEqual(main(), 0)
-                owned.assert_called_once_with(operation, "node", Path("package"), "wasm", identity,
-                                              Path("spec"), Path("output"), probes)
-                operation.assert_not_called()
-                owned.reset_mock()
+                 patch.dict(state, observe=operation, read=read), \
+                 patch.dict(state["observer"], observe_in_owned_scope=owned), \
+                 self.assertRaises(SystemExit) as refused:
+                main()
+            self.assertEqual(refused.exception.code, 2)
+        operation.assert_not_called()
+        owned.assert_not_called()
+        read.assert_not_called()
 
     def test_corpus_review_preserves_order_and_raw_source_names(self):
         verify = FIRST_PARTY["observer"]["verify_corpus_diagnostics"]
@@ -296,7 +297,7 @@ class FirstPartyPairedGateTests(unittest.TestCase):
         def replay(root, _pin, *_approved):
             return {"lane": root, **common}
 
-        admit = FIRST_PARTY["admit_release"]
+        admit = FIRST_PARTY["read_historical_release"]
         with patch.dict(admit.__globals__, replay_lane=replay):
             result = admit(receipts, pins, "b" * 40, "b" * 64, "c" * 40, "c" * 64)
             self.assertEqual(result["schemaVersion"], 2)
