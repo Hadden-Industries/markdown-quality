@@ -421,6 +421,53 @@ test("charge qualifiers cannot hide a separate amount", () => {
       }
 });
 
+test("an independent clause following a rate cannot take the next expression's opener", () => {
+  const seen = new Set();
+  for (const prefix of [
+    "Rate: $10/month (tax included),",
+    "Price: $10 (24h a day). Alpha!Beta. Use (1)",
+    "Rate $5/h. Alpha!Beta. Use (1)",
+  ])
+    for (const name of ["x", "z", "π"])
+      for (const term of [
+        "2/" + name + ",  " + name + "  ≡  1 mod 5",
+        "-2  +  ½" + name + ". See f(" + name + ")",
+        "2  " + name + "-yz  =  0",
+        "2  ⌊3" + name + "⌋. Case 2",
+        "2  +  f (2" + name + "r). Case 2",
+        "2  +  sin ½" + name + ". Case 2",
+        "2  +  sin (" + name + "^2)  +  \\$5. Case 2",
+      ])
+        for (const tail of [".", "cm. Alpha!Beta. I paid 5$."]) {
+          const literal = "$" + term + "$",
+            input = prefix + literal + tail + "\n";
+          assert(!seen.has(input), input);
+          seen.add(input);
+          assert.deepEqual(
+            [...inlineExpressions(input)].map((t) => [t.start, t.end]),
+            [[prefix.length, prefix.length + literal.length]],
+            input,
+          );
+        }
+  assert.equal(seen.size, 126);
+});
+
+test("measurement and alternative phrases remain local to the price", () => {
+  for (const amount of ["$10", "$.50", "$-2"])
+    for (const note of [
+      " (24h a day)",
+      " (cash|credit card)",
+      " (cash|card)",
+      " (0°-90°)",
+      " (12oz / 350ml)",
+      " (tax included)! Save 5% today",
+    ])
+      for (const ending of ["Total: 𝟝$.", "I paid .50$."]) {
+        const input = amount + note + ". Alpha!Beta. " + ending + "\n";
+        assert.deepEqual([...inlineExpressions(input)], [], input);
+      }
+});
+
 test("a trailing bar remains incomplete without an operand", () => {
   for (const body of ["10 |", "x |", "x + |"]) {
     const reading = readDollarPair(body, true, false);
