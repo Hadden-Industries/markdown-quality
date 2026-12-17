@@ -58,7 +58,22 @@ function modelsFor(challenge) {
 export const seedSampleSize = 80;
 
 export function campaignMetadata(mode, seed, path, report) {
-  const options = campaignOptions(seed, path);
+  const parameters = campaignParameters(seed);
+  return {
+    seed,
+    mode,
+    supplierVersion: fc.__version,
+    parameters,
+    ...(path === undefined
+      ? {}
+      : { replayParameters: campaignParameters(seed, path) }),
+    ...(mode === "witness"
+      ? { witnessSha256: generatedIdentity(report) }
+      : { orderedCohortSha256: generatedIdentity(report.models) }),
+  };
+}
+
+function campaignParameters(seed, path) {
   const {
     path: resolvedPath,
     numRuns,
@@ -68,25 +83,17 @@ export function campaignMetadata(mode, seed, path, report) {
     endOnFailure,
     noDefaultPlugins,
     noGlobalPlugins,
-  } = options;
+  } = campaignOptions(seed, path);
   return {
-    seed,
-    mode,
-    supplierVersion: fc.__version,
-    parameters: {
-      path: resolvedPath,
-      numRuns,
-      verbose,
-      maxSkipsPerRun,
-      examples,
-      endOnFailure,
-      noDefaultPlugins,
-      noGlobalPlugins,
-      randomType: "supplier-default",
-    },
-    ...(mode === "witness"
-      ? { witnessSha256: generatedIdentity(report) }
-      : { orderedCohortSha256: generatedIdentity(report.models) }),
+    path: resolvedPath,
+    numRuns,
+    verbose,
+    maxSkipsPerRun,
+    examples,
+    endOnFailure,
+    noDefaultPlugins,
+    noGlobalPlugins,
+    randomType: "supplier-default",
   };
 }
 

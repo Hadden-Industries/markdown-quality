@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { resolve, toNamespacedPath } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const dataUrl = (source) =>
   "data:text/javascript;base64," + Buffer.from(source).toString("base64");
@@ -17,16 +18,26 @@ export function assertOraclePaths({ root, env, file, valid, invalid }) {
   );
   const absolute = resolve(root, "scripts/formatter-oracle", file);
   const reports = [];
-  for (const path of new Set([absolute, toNamespacedPath(absolute)])) {
+  const invocations = [
+    ...[...new Set([absolute, toNamespacedPath(absolute)])].map((path) => [
+      "--import",
+      register,
+      path,
+    ]),
+    ["--import", pathToFileURL(absolute).href, absolute],
+    ["--print", "--", absolute],
+  ];
+  for (const invocation of invocations) {
     for (const [args, status] of [
       [valid, 0],
       [invalid, 2],
     ]) {
-      const result = spawnSync(
-        process.execPath,
-        ["--import", register, path, ...args],
-        { cwd: root, env, encoding: "utf8", timeout: 15_000 },
-      );
+      const result = spawnSync(process.execPath, [...invocation, ...args], {
+        cwd: root,
+        env,
+        encoding: "utf8",
+        timeout: 15_000,
+      });
       assert.ifError(result.error);
       assert.equal(result.status, status, result.stdout + result.stderr);
       assert.equal(result.stdout.trim().split("\n").length, 1);

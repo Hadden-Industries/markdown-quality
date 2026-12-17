@@ -15,6 +15,7 @@ import {
   generatedIdentity,
   hasCompetingEndpoints,
   renderGeneratedCase,
+  replayGeneratedWitness,
 } from "../scripts/formatter-oracle/generated-corpus.mjs";
 import {
   assertClosedOraclePipe,
@@ -56,6 +57,7 @@ function assertCampaignFiles(provenance) {
   for (const [field, path] of [
     ["generatorSha256", "../scripts/formatter-oracle/pilot-generation.mjs"],
     ["rendererSha256", "../scripts/formatter-oracle/generated-corpus.mjs"],
+    ["diagnosticsSha256", "../scripts/formatter-oracle/diagnostic.mjs"],
     ["termsSha256", "./dollar-grammar-cases.js"],
     ["lockSha256", "../package-lock.json"],
   ]) {
@@ -69,15 +71,23 @@ function assertCampaignFiles(provenance) {
 }
 
 function assertReportedWitness(report, path = "") {
-  const { provenance, ...measured } = report;
+  const { provenance, witness: measured } = report;
   assert.deepEqual(measured, witness);
+  assert.deepEqual(replayGeneratedWitness(measured).failures, []);
   assertCampaignFiles(provenance);
   assert.equal(provenance.mode, "witness");
   assert.equal(provenance.seed, witness.seed);
   assert.equal(provenance.supplierVersion, supplierVersion);
   assert.equal(provenance.witnessSha256, generatedIdentity(witness));
-  assert.equal(provenance.parameters.path, path);
-  assert.equal(provenance.parameters.endOnFailure, path !== "");
+  assert.equal(provenance.parameters.path, "");
+  assert.equal(provenance.parameters.endOnFailure, false);
+  if (path)
+    assert.deepEqual(provenance.replayParameters, {
+      ...provenance.parameters,
+      path,
+      endOnFailure: true,
+    });
+  else assert.equal(provenance.replayParameters, undefined);
 }
 
 const generationCommand = {
@@ -285,7 +295,7 @@ test("frozen campaigns ignore caller fast-check parameters and plugins", () => {
 
 test("the fresh campaign CLI refuses a changed on-disk recipe during generation", () => {
   const subject = new URL(
-    "../scripts/formatter-oracle/generated-corpus.mjs",
+    "../scripts/formatter-oracle/diagnostic.mjs",
     import.meta.url,
   ).href;
   const preload = dataUrl(`
