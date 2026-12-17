@@ -124,6 +124,16 @@ test("the four foundation controls exercise live raw reference, candidate and pu
     ).complete,
     false,
   );
+  const substitutedReference = structuredClone(report.cases);
+  substitutedReference[1].reference = substitutedReference[0].reference;
+  assert.equal(
+    summarizeQuotationRun(
+      substitutedReference,
+      { ...resolved, requireReference: true },
+      foundationCases,
+    ).complete,
+    false,
+  );
   const unprepared = spawnSync(
     process.execPath,
     ["scripts/observe-formatter-quotation.mjs", "--foundation", "test"],
@@ -391,6 +401,23 @@ test("the historical detector panel preserves bytes, IDs and requirements", () =
     createHash("sha256").update(panel).digest("hex"),
     "56d64d75a0a2a1b8af7c54e1ab8b0e6066a5362ec4c9565f13bf662079e6329b",
   );
+  const authorized = panel
+    .toString("utf8")
+    .trimEnd()
+    .split(/\r?\n/u)
+    .map((text) => {
+      const [id, line, input, target] = JSON.parse(text);
+      return [id, input, target === null ? input : target, line];
+    });
+  const project = (cases) =>
+    cases.map(({ id, input, target, line }) => [id, input, target, line]);
+  assert.deepEqual(project(replayCases), authorized);
+  const swapped = structuredClone(replayCases);
+  [swapped[1].id, swapped[2].id] = [swapped[2].id, swapped[1].id];
+  assert.throws(() => assert.deepEqual(project(swapped), authorized), {
+    code: "ERR_ASSERTION",
+  });
+  assert.ok(Object.isFrozen(replayCases[1]));
   assert.equal(replayCases.length, 72);
   assert.equal(new Set(replayCases.map(({ id }) => id)).size, 72);
   assert.equal(replayCases.filter(({ line }) => line > 0).length, 23);
@@ -531,6 +558,14 @@ test("SDK format evidence grades the two independently observable quotation boun
     [item.target.trimEnd(), []],
     [item.target.replace("left.", "arrived."), []],
     [item.target.replace("said ", "said  "), []],
+    [item.target.replace("said ", "said\t"), []],
+    [item.target.replace("said ", "said\n"), []],
+    [
+      item.input
+        .replace("said ", "said\n")
+        .replace("world. How", "world.\nHow"),
+      ["format-literal-bytes", "format-exterior-break"],
+    ],
     [item.target.replace(item.after, ""), ["format-exterior-break"]],
     [item.target.replace("\n", "\n\n"), ["format-exterior-break"]],
     [
