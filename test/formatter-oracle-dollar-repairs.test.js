@@ -344,6 +344,131 @@ test("monetary boundaries and mathematical annotations use distinct evidence", a
       0,
       2,
     ],
+    ["symbolic-host-in-colon-field", "Compute: $2  (3x - 4y). Example 6$.\n"],
+    ["isolated-terminal-factorials", "Compute $2! n!$.\n"],
+    ["approximate-symbolic-application", "Compute $2x! erf 2x  ≈  f(x)$.\n"],
+    ["amount-like-right-coefficient", "Compute $2x! erf 2k  =  0$.\n"],
+    [
+      "dimensional-abbreviated-clause",
+      "Compute $2  (30° - 45°). See Eq. 3$.\n",
+    ],
+    ["ordinary-math-caption", "Compute $2  (3x - 4y). Result 3$.\n"],
+    [
+      "complete-equation-reference-phrase",
+      "Compute $2  +  erf x  =  erfc y. Proof in Section 2$.\n",
+    ],
+    [
+      "rate-before-measured-command",
+      "Only $10/h! Log 2h → save another 5$.\n",
+      "Only $10/h!\nLog 2h → save another 5$.\n",
+    ],
+    [
+      "quantity-qualifier-introduced-in-prose",
+      "The stand costs $10 (0°-90°). Case 5$ extra.\n",
+      "The stand costs $10 (0°-90°).\nCase 5$ extra.\n",
+    ],
+    [
+      "textual-qualifier-introduced-in-prose",
+      "A chair costs $10 (cash/credit). Table 5$ extra.\n",
+      "A chair costs $10 (cash/credit).\nTable 5$ extra.\n",
+    ],
+    [
+      "plural-price-caption",
+      "Price: $10 + service fee(s). Case 5$ extra.\n",
+      "Price: $10 + service fee(s).\nCase 5$ extra.\n",
+    ],
+    [
+      "dimensional-call-with-compound-suffix",
+      "Use $2  | n: n ∈ S. See f(n)$m/s^2 (at noon). Alpha!Beta. I paid 5$.\n",
+      undefined,
+      1,
+    ],
+    [
+      "dimensional-call-with-unlisted-denominator",
+      "Use $2  | n: n ∈ S. See f(n)$kg/mol. Alpha!Beta. I paid 5$.\n",
+      undefined,
+      1,
+    ],
+    [
+      "quotient-call-with-nested-unit-power",
+      "Use $2/x,  x = 1. See f(x)$V/Hz^{1/2}. Alpha!Beta. I paid 5$.\n",
+      undefined,
+      1,
+    ],
+    [
+      "textual-rate-before-competing-expression",
+      "Rate $10/month | n: n ∈ {1, 2, 3}. Use f(n)$m  n  =  2$.\n",
+      "Rate $10/month | n: n ∈ {1, 2, 3}.\nUse f(n)$m  n  =  2$.\n",
+    ],
+    [
+      "indexed-price-label-before-bang",
+      "Vitamin packs: $10 B₆! One box = 5$.\n",
+      "Vitamin packs: $10 B₆!\nOne box = 5$.\n",
+    ],
+    ["symbolic-host-after-colon", "Compute: $2  (3x - 4y). Example 6$.\n"],
+    ["isolated-factorials", "Compute $2! n!$.\n"],
+    ["approximate-factorial-application", "Compute $2x! erf 2x  ≈  f(x)$.\n"],
+    ["amount-like-symbolic-coefficient", "Compute $2x! erf 2k  =  0$.\n"],
+    [
+      "numeric-factorial-tex-relation",
+      "Compute $2/n! log 10 \\leq 1. Case 2$.\n",
+    ],
+    [
+      "dimensional-abbreviated-reference",
+      "Compute $2  (30° - 45°). See Eq. 3$.\n",
+    ],
+    [
+      "numbered-section-reference-phrase",
+      "Compute $2  +  erf x  =  erfc y. Proof in Section 2$.\n",
+    ],
+    [
+      "rate-before-measured-imperative",
+      "Only $10/h! Log 2h → save another 5$.\n",
+      "Only $10/h!\nLog 2h → save another 5$.\n",
+    ],
+    [
+      "currency-qualifier-without-colon",
+      "The stand costs $10 (0°-90°). Case 5$ extra.\n",
+      "The stand costs $10 (0°-90°).\nCase 5$ extra.\n",
+    ],
+    [
+      "textual-currency-qualifier",
+      "A chair costs $10 (cash/credit). Table 5$ extra.\n",
+      "A chair costs $10 (cash/credit).\nTable 5$ extra.\n",
+    ],
+    [
+      "plural-currency-qualifier",
+      "Price: $10 + service fee(s). Case 5$ extra.\n",
+      "Price: $10 + service fee(s).\nCase 5$ extra.\n",
+    ],
+    [
+      "spelled-rate-before-competing-expression",
+      "Rate $10/month | n: n ∈ {1, 2, 3}. Use f(n)$m  n  =  2$.\n",
+      "Rate $10/month | n: n ∈ {1, 2, 3}.\nUse f(n)$m  n  =  2$.\n",
+    ],
+    [
+      "indexed-product-before-instruction",
+      "Vitamin packs: $10 B₆! One box = 5$.\n",
+      "Vitamin packs: $10 B₆!\nOne box = 5$.\n",
+    ],
+    [
+      "compound-unit-with-prose-qualifier",
+      "Use $2  | n: n ∈ S. See f(n)$m/s^2 (at noon). Alpha!Beta. I paid 5$.\n",
+      undefined,
+      1,
+    ],
+    [
+      "compound-unit-without-predeclared-denominator",
+      "Use $2  | n: n ∈ S. See f(n)$kg/mol. Alpha!Beta. I paid 5$.\n",
+      undefined,
+      1,
+    ],
+    [
+      "unit-and-exterior-stop-after-quotient",
+      "Use $2/x,  x = 1. See f(x)$V/Hz^{1/2}. Alpha!Beta. I paid 5$.\n",
+      undefined,
+      1,
+    ],
   ]) {
     await assertOutcome(observer, {
       id: "dollar-repair/" + id,
@@ -352,5 +477,127 @@ test("monetary boundaries and mathematical annotations use distinct evidence", a
       line,
       rawWrapLine,
     });
+  }
+});
+
+test("price field and mathematical evidence survive editable continuations", async () => {
+  const observer = sourceObservation(root);
+  const cases = new Map();
+  for (const [id, prefix, body, target] of [
+    [
+      "angle-price",
+      "Price:",
+      "$10 (0°-90°). Case 5$ extra.",
+      "Price: $10 (0°-90°).\nCase 5$ extra.\n",
+    ],
+    [
+      "escaped-fee",
+      "Shipping:",
+      "$10 + \\$5 (zone A). Save 5$ today.",
+      "Shipping: $10 + \\$5 (zone A).\nSave 5$ today.\n",
+    ],
+    [
+      "price-field",
+      "Rate:",
+      "$10/month | n: n ∈ S. Use f(n)$m/n = 2$.",
+      "Rate: $10/month | n: n ∈ S. Use f(n)$m/n = 2$.\n",
+    ],
+    [
+      "symbolic-group",
+      "Compute:",
+      "$2  (3x - 4y). Case 2$.",
+      "Compute: $2  (3x - 4y). Case 2$.\n",
+    ],
+    [
+      "symbolic-binder",
+      "Use:",
+      "$2  | n: n ∈ S. See f(n)$m/s^2. Alpha!Beta. I paid 5$.",
+      undefined,
+    ],
+    [
+      "parenthesized-rate",
+      "Adjustable stand:",
+      "$10 (0°-90°). Case 5$ extra.",
+      "Adjustable stand: $10 (0°-90°).\nCase 5$ extra.\n",
+    ],
+  ]) {
+    for (const [opening, gap] of [
+      ["space", " "],
+      ["lf", "\n"],
+      ["crlf", "\r\n"],
+    ]) {
+      for (const [closing, suffix] of [
+        ["space", " "],
+        ["lf", "\n"],
+      ]) {
+        const alias = id + "/" + opening + "/" + closing;
+        const input =
+          prefix +
+          gap +
+          body.replace(/\$ (?=extra\.|today\.)/u, "$" + suffix) +
+          "\n";
+        const line = target ? 0 : opening === "space" ? 1 : 2;
+        const prior = cases.get(input);
+        if (prior) {
+          assert.equal(prior.target, target ?? input);
+          assert.equal(prior.line, line);
+          prior.aliases.push(alias);
+        } else {
+          cases.set(input, {
+            input,
+            target: target ?? input,
+            line,
+            aliases: [alias],
+          });
+        }
+      }
+    }
+  }
+  assert.equal(cases.size, 27);
+  for (const item of cases.values()) {
+    item.id = "opening-field/" + item.aliases.join(",");
+    const coordinator = await observer.observeCoordinator(item.input);
+    const observed = await observer.observeLogical(item);
+    if (!item.line) {
+      assert.equal(coordinator.output, item.target, item.id);
+      assert.deepEqual(
+        gradePublicObservation(item, observed, observer.context),
+        { complete: true, failures: [], knownRepeatInput: true },
+        item.id,
+      );
+      continue;
+    }
+    const again = await observer.observeCoordinator(coordinator.output);
+    assert.equal(again.output, coordinator.output, item.id);
+    const fused = expectedOracleDiagnostic(
+      "fused",
+      item.line,
+      "sentence",
+      "docs/sentence-example.md",
+    );
+    const layout = expectedOracleDiagnostic(
+      "layout",
+      1,
+      "formatter",
+      "docs/sentence-example.md",
+    );
+    for (const [pass, result] of Object.entries(observed)) {
+      const needsLayout =
+        item.input.includes("\r\n") && (pass === "check" || pass === "recheck");
+      assert.equal(result.status, "completed", item.id);
+      assert.equal(result.output, item.input, item.id);
+      assert.equal(result.exitCode, 1, item.id);
+      assert.deepEqual(result.writes, [], item.id);
+      assert.deepEqual(
+        result.diagnostics,
+        needsLayout ? [layout, fused] : [fused],
+        item.id,
+      );
+    }
+    assert.deepEqual(
+      Object.keys(observed),
+      ["check", "format", "repeat", "recheck"],
+      item.id,
+    );
   }
 });
