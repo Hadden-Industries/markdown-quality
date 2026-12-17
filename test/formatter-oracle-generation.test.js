@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -190,6 +191,35 @@ test("frozen campaigns ignore caller fast-check parameters and plugins", () => {
     const report = JSON.parse(result.stdout);
     assert.equal(report.sampled, cohort.sampled);
     assert.equal(generatedIdentity(report.models), cohort.sha256);
+    const provenance = report.provenance;
+    assert.equal(provenance.seed, cohort.seed);
+    assert.equal(provenance.mode, mode);
+    assert.equal(provenance.supplierVersion, supplierVersion);
+    assert.equal(provenance.orderedCohortSha256, cohort.sha256);
+    assert.deepEqual(provenance.parameters, {
+      path: "",
+      numRuns: cohort.sampled,
+      verbose: 0,
+      maxSkipsPerRun: 100,
+      examples: [],
+      endOnFailure: false,
+      noDefaultPlugins: true,
+      noGlobalPlugins: true,
+      randomType: "supplier-default",
+    });
+    for (const [field, path] of [
+      ["generatorSha256", "../scripts/formatter-oracle/pilot-generation.mjs"],
+      ["rendererSha256", "../scripts/formatter-oracle/generated-corpus.mjs"],
+      ["termsSha256", "./dollar-grammar-cases.js"],
+      ["lockSha256", "../package-lock.json"],
+    ]) {
+      assert.equal(
+        provenance[field],
+        createHash("sha256")
+          .update(readFileSync(new URL(path, import.meta.url)))
+          .digest("hex"),
+      );
+    }
   }
   const result = runGenerator(
     flags,

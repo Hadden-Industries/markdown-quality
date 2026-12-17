@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Explicit development generation and witness reduction. Ordinary replay uses generated-case.mjs.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import * as fc from "fast-check";
 import { expressionDerivations } from "../../test/dollar-grammar-cases.js";
 import {
+  generatedIdentity,
   generatedFaults,
   renderGeneratedCase,
   shortenGeneratedEndpoint,
@@ -56,6 +59,45 @@ function modelsFor(challenge) {
 
 export const seedSampleSize = 80;
 
+function campaignProvenance(options, challenge, models) {
+  const fingerprint = (path) =>
+    createHash("sha256")
+      .update(readFileSync(new URL(path, import.meta.url)))
+      .digest("hex");
+  const {
+    seed,
+    path,
+    numRuns,
+    verbose,
+    maxSkipsPerRun,
+    examples,
+    endOnFailure,
+    noDefaultPlugins,
+    noGlobalPlugins,
+  } = options;
+  return {
+    seed,
+    mode: challenge ? "challenge" : "training",
+    supplierVersion: fc.__version,
+    parameters: {
+      path,
+      numRuns,
+      verbose,
+      maxSkipsPerRun,
+      examples,
+      endOnFailure,
+      noDefaultPlugins,
+      noGlobalPlugins,
+      randomType: "supplier-default",
+    },
+    generatorSha256: fingerprint("./pilot-generation.mjs"),
+    rendererSha256: fingerprint("./generated-corpus.mjs"),
+    termsSha256: fingerprint("../../test/dollar-grammar-cases.js"),
+    lockSha256: fingerprint("../../package-lock.json"),
+    orderedCohortSha256: generatedIdentity(models),
+  };
+}
+
 function campaignOptions(seed, path) {
   // fast-check merges caller options with the host's global settings.
   // Use the pinned supplier's default random generator and no host plugins.
@@ -84,13 +126,14 @@ function requireSeed(seed) {
 export async function generatePilot(seed, { challenge = false } = {}) {
   requireSeed(seed);
   const cells = modelsFor(challenge);
+  const options = campaignOptions(seed);
   const sample = await fc.sample(
     fc.oneof(
       ...cells.map(({ cell, models }) =>
         fc.constantFrom(...models.map((model) => ({ cell, model }))),
       ),
     ),
-    campaignOptions(seed),
+    options,
   );
   const covered = new Set(sample.map(({ cell }) => cell));
   const filled = cells.filter(({ cell }) => !covered.has(cell));
@@ -104,11 +147,13 @@ export async function generatePilot(seed, { challenge = false } = {}) {
     const document = renderGeneratedCase(model);
     selected.set(document.input, { model, document });
   }
+  const models = [...selected.values()];
   return {
+    provenance: campaignProvenance(options, challenge, models),
     sampled: sample.length,
     required: cells.map(({ cell }) => cell),
     filled: filled.map(({ cell }) => cell),
-    models: [...selected.values()],
+    models,
   };
 }
 

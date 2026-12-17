@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { isEntrypoint } from "../../src/cli-admission.js";
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 const incomplete = '{"complete":false,"error":"Generator or replay failed"}';
 
@@ -41,15 +42,45 @@ function oracleCommandFailure(error) {
   }
 }
 
+function deliverResult(line) {
+  const output = process.stdout;
+  return new Promise((resolve) => {
+    const failed = () => resolve(false);
+    output.once("error", failed);
+    try {
+      output.write(line + "\n", (error) => {
+        if (!error) output.off("error", failed);
+        resolve(!error);
+      });
+    } catch {
+      output.off("error", failed);
+      resolve(false);
+    }
+  });
+}
+
 /** Enter through the same physical file even when invoked via a link. */
 export async function runOracleCli(url, observe) {
-  if (!isEntrypoint(url)) return;
+  if (!process.argv[1]) return;
+  try {
+    // The native resolver removes Windows extended-path aliases.
+    if (
+      realpathSync.native(process.argv[1]) !==
+      realpathSync.native(fileURLToPath(url))
+    )
+      return;
+  } catch {
+    return;
+  }
+  process.exitCode = 2;
+  let line, resultCode;
   try {
     const { report, exitCode } = await observe();
-    console.log(JSON.stringify(report));
-    process.exitCode = exitCode;
+    line = JSON.stringify(report);
+    resultCode = exitCode;
   } catch (error) {
-    process.exitCode = 2;
-    console.log(oracleCommandFailure(error));
+    line = oracleCommandFailure(error);
+    resultCode = 2;
   }
+  if (await deliverResult(line)) process.exitCode = resultCode;
 }
