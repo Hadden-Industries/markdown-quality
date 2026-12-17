@@ -52,7 +52,8 @@ async function replayHistoricalPanel(root, recorded, reference) {
     ({ historical, source: live }) =>
       historical.category !== "unavailable" &&
       live.raw.complete &&
-      live.sdk.complete,
+      live.sdk.complete &&
+      live.sdk.knownRepeatInput,
   );
   const correct = rows.every(
     ({ historical, source: live }) =>

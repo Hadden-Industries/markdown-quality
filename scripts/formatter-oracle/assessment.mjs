@@ -8,15 +8,22 @@ export function assessOracleRun({
   records,
   targeted = [],
   conflicts = [],
+  parentObserved = true,
 }) {
   const problems = [];
   if (mode !== "progress" && mode !== "strict") problems.push("missing-mode");
+  if (!parentObserved && targeted.length)
+    problems.push("missing-repair-parent");
   const declared = new Set();
   const expected = new Set();
   for (const { id, references } of obligations) {
     if (!id || declared.has(id)) problems.push("invalid-obligation:" + id);
     declared.add(id);
-    for (const role of ["parent", "candidate", ...references]) {
+    for (const role of [
+      "candidate",
+      ...references,
+      ...(parentObserved ? ["parent"] : []),
+    ]) {
       const key = keyFor(role, id);
       if (expected.has(key)) problems.push("duplicate-required:" + key);
       expected.add(key);
@@ -51,13 +58,15 @@ export function assessOracleRun({
       provedBy: references.filter((role) => passed(role, id)),
     }))
     .filter((g) => g.prior || g.mandatory || g.provedBy.length);
-  const priorMissing = new Set(
-    required.filter(({ id }) => !passed("parent", id)).map(({ id }) => id),
-  );
+  const priorMissing = parentObserved
+    ? new Set(
+        required.filter(({ id }) => !passed("parent", id)).map(({ id }) => id),
+      )
+    : null;
   const missing = required.filter(({ id }) => !passed("candidate", id));
-  const introduced = missing
-    .map(({ id }) => id)
-    .filter((id) => !priorMissing.has(id));
+  const introduced = priorMissing
+    ? missing.map(({ id }) => id).filter((id) => !priorMissing.has(id))
+    : null;
   const lostGain = missing.filter(({ prior }) => prior).map(({ id }) => id);
   const referenceGaps = missing
     .filter(({ provedBy }) => provedBy.length)
@@ -69,23 +78,23 @@ export function assessOracleRun({
     )
     .map(({ id }) => id);
   const unresolvedRepairs = targeted.filter(
-    (id) => !priorMissing.has(id) || !passed("candidate", id),
+    (id) => !priorMissing?.has(id) || !passed("candidate", id),
   );
   const progress =
-    !introduced.length &&
+    (introduced ? introduced.length === 0 : missing.length === 0) &&
     !lostGain.length &&
     !unresolvedRepairs.length &&
     (!targeted.length ||
-      (priorMissing.size > 0 && missing.length < priorMissing.size));
+      (priorMissing?.size > 0 && missing.length < priorMissing.size));
   const strict = missing.length === 0 && conflicts.length === 0;
   const accepted = mode === "strict" ? strict && progress : progress;
   return {
     status: accepted ? "pass" : "adverse",
     exitCode: Number(!accepted),
-    progress,
+    progress: parentObserved ? progress : null,
     strict,
     totalMissing: missing.map(({ id }) => id),
-    parentMissing: [...priorMissing],
+    parentMissing: priorMissing ? [...priorMissing] : null,
     introduced,
     lostGain,
     referenceGaps,
