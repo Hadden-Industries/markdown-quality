@@ -160,7 +160,11 @@ test("formatter oracle resources and CLI seeds reach their actual consumers", as
     "test/formatter-oracle-generation.test.js",
   ];
   for (const [seed, rule, consumers] of [
-    ["scripts/formatter-oracle-contract.mjs", null, [suites[0], suites[2]]],
+    [
+      "scripts/formatter-oracle-contract.mjs",
+      null,
+      [suites[0], suites[3], suites[2]],
+    ],
     [
       "scripts/formatter-oracle/diagnostic.mjs",
       null,
@@ -179,7 +183,7 @@ test("formatter oracle resources and CLI seeds reach their actual consumers", as
     [
       "test/fixtures/formatter-oracle/history.jsonl",
       "formatter-oracle-history",
-      [suites[0], suites[2]],
+      [suites[0], suites[3], suites[2]],
     ],
     [
       "test/fixtures/formatter-oracle/review-a56e2df.json",
