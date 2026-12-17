@@ -147,6 +147,49 @@ test("repository formatting consumers include modules and their imported leaves"
   }
 });
 
+test("formatter oracle resources and CLI seeds reach their actual consumers", async () => {
+  const graph = captureGraph(repositoryRoot);
+  const { relations } = JSON.parse(
+    readFileSync(join(repositoryRoot, ".test-impact.json")),
+  );
+  const suites = [
+    "test/formatter-oracle-contract.test.js",
+    "test/formatter-oracle.test.js",
+  ];
+  for (const [seed, rule, consumer] of [
+    ["scripts/formatter-oracle-contract.mjs", null, suites[0]],
+    [
+      "scripts/observe-formatter-quotation.mjs",
+      "formatter-oracle-quotation-cli",
+      suites[0],
+    ],
+    [
+      "scripts/reconcile-formatter-inventory.mjs",
+      "formatter-oracle-inventory-cli",
+      suites[0],
+    ],
+    [
+      "test/fixtures/formatter-oracle/history.jsonl",
+      "formatter-oracle-history",
+      suites[0],
+    ],
+    [
+      "test/fixtures/formatter-oracle/review-a56e2df.json",
+      "formatter-oracle-open-review",
+      suites[0],
+    ],
+    [
+      "test/fixtures/formatter-oracle/incumbent-wins.json",
+      "formatter-oracle-incumbent-wins",
+      suites[1],
+    ],
+  ]) {
+    const report = await selectFromGraphs([graph], [seed], suites, relations);
+    assert.deepEqual(report.selected, [consumer], seed);
+    if (rule) assert.ok(report.appliedRules.includes(rule), seed);
+  }
+});
+
 test("real worker, spawned CLI and generated-program seeds retain each failing consumer", async (t) => {
   const relation = (id, dependency, consumer, kind) => ({
     id,

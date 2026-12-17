@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -7,14 +8,70 @@ import { fileURLToPath } from "node:url";
 import {
   assessObservation,
   assessPublicObservation,
+  hasApprovedCheck,
+  oracleRequestId,
   projectLogicalObservation,
   quotationCases,
   replayCases,
+  summarizeQuotationRun,
 } from "../scripts/formatter-oracle-contract.mjs";
 import { processLogicalDocument } from "../src/quality.js";
 
 const logicalPath = "docs/sentence-example.md";
 const root = fileURLToPath(new URL("../", import.meta.url));
+
+test("the source quotation CLI reports a complete result and a separate admission failure", () => {
+  const command = "scripts/observe-formatter-quotation.mjs";
+  const run = (options = []) =>
+    spawnSync(process.execPath, [...options, command], {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+  const normal = run();
+  assert.ifError(normal.error);
+  const report = JSON.parse(normal.stdout);
+  assert.equal(report.complete, true);
+  assert.equal(normal.status, report.passes ? 0 : 1);
+  assert.deepEqual(
+    report.cases.map(({ id }) => id),
+    quotationCases.map(({ id }) => id),
+  );
+  const unsupported =
+    "data:text/javascript," +
+    encodeURIComponent(
+      'Object.defineProperty(process, "arch", { value: "arm64" })',
+    );
+  const refused = run(["--import", unsupported]);
+  assert.ifError(refused.error);
+  assert.equal(refused.status, 2);
+  const incomplete = JSON.parse(refused.stdout);
+  assert.equal(incomplete.complete, false);
+  assert.equal(incomplete.passes, false);
+  assert.deepEqual(
+    incomplete.cases.map(({ error }) => error.code),
+    Array(4).fill("UNSUPPORTED_PLATFORM"),
+  );
+});
+
+test("the inventory reconciliation CLI rejects a different fixture source", () => {
+  const observed = spawnSync(
+    process.execPath,
+    [
+      "scripts/reconcile-formatter-inventory.mjs",
+      "test/fixtures/formatter-oracle/history.jsonl",
+    ],
+    {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 10_000,
+    },
+  );
+  assert.ifError(observed.error);
+  assert.equal(observed.status, 1);
+  assert.equal(observed.stdout, "");
+  assert.match(observed.stderr, /Historical stream identity/u);
+});
 
 function finding(rule, line = 1) {
   const layout = rule === "layout";
@@ -28,6 +85,21 @@ function finding(rule, line = 1) {
       ? "Document requires formatting."
       : "Sentence layout: fused.",
   };
+}
+
+function bindPasses(item, observations) {
+  const firstOutput = observations.format.output;
+  return Object.fromEntries(
+    Object.entries(observations).map(([pass, observation]) => [
+      pass,
+      {
+        ...observation,
+        operation: pass === "check" || pass === "recheck" ? "check" : "format",
+        input: pass === "check" || pass === "format" ? item.input : firstOutput,
+        requestId: oracleRequestId(item, pass),
+      },
+    ]),
+  );
 }
 
 test("SDK admission binds live reports to the requested document, operation and input", async () => {
@@ -69,6 +141,25 @@ test("SDK admission binds live reports to the requested document, operation and 
   const wrongOutput = structuredClone(format);
   wrongOutput.documentResults[0].candidate.outputBytes += 1;
   assert.equal(admit(wrongOutput, "format", input), "incomplete");
+  for (const [field, value] of [
+    ["qualityStatus", "incomplete"],
+    ["qualityBasis", "input"],
+  ])
+    assert.equal(
+      admit({ ...format, [field]: value }, "format", input),
+      "incomplete",
+    );
+  const admitted = projectLogicalObservation(format, {
+    path,
+    input,
+    mode: "format",
+  });
+  format.documentResults[0].candidate.outputBytes += 9;
+  assert.equal(
+    admitted.documentResults[0].candidate.outputBytes,
+    Buffer.byteLength(target),
+  );
+  assert.ok(Object.isFrozen(admitted.documentResults[0].candidate));
 });
 
 test("the detector locates independent raw and public failures", () => {
@@ -93,46 +184,67 @@ test("the detector locates independent raw and public failures", () => {
       errors: [],
       writes: [],
     };
-    const publicResult = {
+    const publicResult = bindPasses(item, {
       check: good,
       format: good,
       repeat: good,
       recheck: good,
-    };
+    });
     assert.deepEqual(assessObservation(item, baseline), [], id);
     assert.deepEqual(assessPublicObservation(item, publicResult), [], id);
     if (id === "A/01") {
       const output = item.target.replace(". Extra", ".\nExtra");
       assert.deepEqual(
         assessObservation(item, { ...baseline, output, repeat: output }),
-        ["exact-output"],
+        ["exact-output", "check-format-agreement"],
       );
     } else if (id === "E/01") {
       const changed = { ...good, output: good.output.replace("  ", " ") };
       assert.deepEqual(
-        assessPublicObservation(item, {
-          ...publicResult,
-          format: changed,
-          repeat: changed,
-          recheck: changed,
-        }),
+        assessPublicObservation(
+          item,
+          bindPasses(item, {
+            check: good,
+            format: changed,
+            repeat: changed,
+            recheck: changed,
+          }),
+        ),
         ["format-bytes"],
       );
     } else {
       const missing = { ...good, diagnostics: [], exitCode: 0 };
-      for (const raw of ["reference", "candidate"]) {
+      for (const source of ["snapper", "sentence"]) {
+        const diagnostics = findings.map((record) => ({ ...record, source }));
+        const observation = {
+          ...baseline,
+          diagnostics,
+          repeatedDiagnostics: diagnostics,
+        };
         assert.deepEqual(
-          assessObservation(item, {
-            ...baseline,
-            diagnostics: [],
-            repeatedDiagnostics: [],
-          }),
+          assessObservation(item, observation, source),
+          [],
+          source,
+        );
+        assert.deepEqual(
+          assessObservation(
+            item,
+            {
+              ...observation,
+              diagnostics: [],
+              repeatedDiagnostics: [],
+            },
+            source,
+          ),
           ["check-diagnostics", "repeat-diagnostics"],
-          raw,
+          source,
         );
       }
       assert.deepEqual(
-        assessPublicObservation(item, { ...publicResult, recheck: missing }),
+        assessPublicObservation(item, {
+          ...publicResult,
+          recheck: { ...publicResult.recheck, ...missing },
+        }),
         ["recheck-diagnostics", "recheck-exit"],
       );
     }
@@ -242,19 +354,22 @@ test("SDK convergence and check echo use the actual first result", () => {
     errors: [],
     writes: [],
   };
-  const observed = {
+  const observed = bindPasses(item, {
     check: { ...base, exitCode: 1, diagnostics: [finding("layout")] },
     format: base,
     repeat: { ...base, output: item.target },
     recheck: { ...base, exitCode: 1, diagnostics: [finding("layout")] },
-  };
+  });
   assert.deepEqual(assessPublicObservation(item, observed), [
     "format-bytes",
     "repeat-bytes",
     "format-exterior-break",
   ]);
   assert.deepEqual(
-    assessPublicObservation(item, { ...observed, recheck: base }),
+    assessPublicObservation(item, {
+      ...observed,
+      recheck: { ...observed.recheck, ...base },
+    }),
     [
       "format-bytes",
       "repeat-bytes",
@@ -282,22 +397,27 @@ test("SDK format evidence grades the two independently observable quotation boun
       ["format-literal-bytes"],
     ],
     [item.input, ["format-exterior-break"]],
+    [item.target.trimEnd(), []],
+    [item.target.replace("left.", "arrived."), []],
     [
       item.input.replace("world. How", "world.\nHow"),
       ["format-literal-bytes", "format-exterior-break"],
     ],
   ]) {
     assert.deepEqual(
-      assessPublicObservation(item, {
-        check: observation(item.input, [finding("layout")], 1),
-        format: observation(actual),
-        repeat: observation(actual),
-        recheck:
-          actual === item.input
-            ? observation(actual, [finding("layout")], 1)
-            : observation(actual),
-      }),
-      failures.length ? ["format-bytes", ...failures] : [],
+      assessPublicObservation(
+        item,
+        bindPasses(item, {
+          check: observation(item.input, [finding("layout")], 1),
+          format: observation(actual),
+          repeat: observation(actual),
+          recheck:
+            actual === item.input
+              ? observation(actual, [finding("layout")], 1)
+              : observation(actual),
+        }),
+      ),
+      actual !== item.target ? ["format-bytes", ...failures] : [],
     );
   }
 });
@@ -317,22 +437,30 @@ test("diagnostic identity is part of the raw and SDK contracts", async () => {
     preserved: true,
   };
   assert.deepEqual(assessObservation(item, raw), ["check-diagnostics"]);
-  const run = async (mode) => {
+  const run = async (mode, pass, change) => {
+    const requestId = oracleRequestId(item, pass);
     const result = await processLogicalDocument({
       root,
       path: logicalPath,
       mode,
+      requestId,
       content: Buffer.from(item.input),
     });
+    change?.(result);
     return projectLogicalObservation(result, {
       input: item.input,
       path: logicalPath,
       mode,
+      requestId,
     });
   };
-  const check = await run("check");
-  const format = await run("format");
-  const operations = { check, format, repeat: format, recheck: check };
+  const [check, format, repeat, recheck] = await Promise.all([
+    run("check", "check"),
+    run("format", "format"),
+    run("format", "repeat"),
+    run("check", "recheck"),
+  ]);
+  const operations = { check, format, repeat, recheck };
   assert.deepEqual(assessPublicObservation(item, operations), []);
   assert.deepEqual(
     assessPublicObservation(item, {
@@ -341,6 +469,138 @@ test("diagnostic identity is part of the raw and SDK contracts", async () => {
     }),
     ["check-diagnostics"],
   );
+  assert.deepEqual(
+    assessPublicObservation(item, {
+      check,
+      format: check,
+      repeat: check,
+      recheck: check,
+    }),
+    ["format-identity", "repeat-identity", "recheck-identity"],
+  );
+  const corrupted = await run("format", "format", (result) => {
+    const wrong = Buffer.from(item.input.replace("Alpha!", "Alpha?"));
+    assert.notEqual(wrong.toString(), item.input);
+    result.documentResults[0].candidate.outputBytes = wrong.length;
+    result.documentResults[0].candidate.outputSha256 = createHash("sha256")
+      .update(wrong)
+      .digest("hex");
+    result.documentResults[0].candidate.changed = true;
+  });
+  assert.equal(corrupted.status, "completed");
+  assert.deepEqual(
+    assessPublicObservation(item, { ...operations, format: corrupted }),
+    ["format-proposal"],
+  );
+});
+
+test("second-pass checks retain the known editable input contract after a missed edit", () => {
+  const [fused, authored] = quotationCases;
+  for (const item of [fused, authored]) {
+    const raw = {
+      input: item.input,
+      output: fused.input,
+      repeat: fused.input,
+      wouldReformat: item === fused,
+      repeatWouldReformat: true,
+      diagnostics: item === fused ? [finding("fused")] : [],
+      repeatedDiagnostics: [finding("fused")],
+      preserved: true,
+    };
+    assert.deepEqual(assessObservation(item, raw), [
+      "exact-output",
+      "check-format-agreement",
+      "repeat-format-agreement",
+      "exterior-break",
+    ]);
+    assert.deepEqual(
+      assessObservation(item, {
+        ...raw,
+        repeatWouldReformat: false,
+        repeatedDiagnostics: [],
+      }),
+      [
+        "exact-output",
+        "check-format-agreement",
+        "repeat-would-reformat",
+        "repeat-diagnostics",
+        "exterior-break",
+      ],
+    );
+  }
+  const clean = {
+    status: "completed",
+    output: fused.input,
+    exitCode: 0,
+    diagnostics: [],
+    errors: [],
+    writes: [],
+  };
+  const check = { ...clean, output: authored.input };
+  const honest = { ...clean, exitCode: 1, diagnostics: [finding("layout")] };
+  const observed = bindPasses(authored, {
+    check,
+    format: clean,
+    repeat: clean,
+    recheck: honest,
+  });
+  assert.deepEqual(assessPublicObservation(authored, observed), [
+    "format-bytes",
+    "format-exterior-break",
+  ]);
+  assert.deepEqual(
+    assessPublicObservation(authored, {
+      ...observed,
+      recheck: { ...observed.recheck, ...clean },
+    }),
+    [
+      "format-bytes",
+      "recheck-diagnostics",
+      "recheck-exit",
+      "format-exterior-break",
+    ],
+  );
+  assert.ok(
+    assessPublicObservation(authored, {
+      ...observed,
+      format: observed.repeat,
+    }).includes("format-identity"),
+  );
+  assert.equal(hasApprovedCheck(authored, fused.input), true);
+  assert.equal(hasApprovedCheck(authored, fused.input.trimEnd()), false);
+});
+
+test("the complete Q1 run requires a single observed effective configuration", () => {
+  const configuration = "a".repeat(64);
+  const cases = quotationCases.map(({ id }) => ({
+    id,
+    status: "completed",
+    failures: [],
+    logical: Object.fromEntries(
+      ["check", "format", "repeat", "recheck"].map((pass) => [
+        pass,
+        { status: "completed", configuration },
+      ]),
+    ),
+  }));
+  assert.equal(summarizeQuotationRun(cases, configuration).passes, true);
+  assert.equal(summarizeQuotationRun(cases, "c".repeat(64)).complete, false);
+  cases[3].logical.check.configuration = "b".repeat(64);
+  assert.deepEqual(summarizeQuotationRun(cases, configuration), {
+    complete: false,
+    passes: false,
+    configuration: null,
+    configurationConflict: true,
+  });
+  cases[3].logical.check.configuration = undefined;
+  assert.equal(summarizeQuotationRun(cases, configuration).complete, false);
+  cases[3].logical.check.configuration = configuration;
+  assert.equal(
+    summarizeQuotationRun([...cases.slice(0, 3), cases[0]], configuration)
+      .complete,
+    false,
+  );
+  assert.equal(summarizeQuotationRun([], configuration).complete, false);
 });
 
 test("the open review cohort retains all case identities and expectations", () => {

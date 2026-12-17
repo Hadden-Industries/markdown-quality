@@ -94,6 +94,46 @@
       "fixture": "test/affected-tests.test.js repository formatting consumers and sentence layout seed"
     },
     {
+      "id": "formatter-oracle-history",
+      "dependency": "test/fixtures/formatter-oracle/history.jsonl",
+      "consumer": "scripts/formatter-oracle-contract.mjs",
+      "kind": "resource",
+      "evidence": "The formatter oracle loads the exact historical replay panel",
+      "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
+    },
+    {
+      "id": "formatter-oracle-incumbent-wins",
+      "dependency": "test/fixtures/formatter-oracle/incumbent-wins.json",
+      "consumer": "test/formatter-oracle.test.js",
+      "kind": "resource",
+      "evidence": "The permanent comparison asserts incumbent gains by individual case",
+      "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
+    },
+    {
+      "id": "formatter-oracle-open-review",
+      "dependency": "test/fixtures/formatter-oracle/review-a56e2df.json",
+      "consumer": "test/formatter-oracle-contract.test.js",
+      "kind": "resource",
+      "evidence": "The contract tests bind every retained open finding to its input and expectation",
+      "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
+    },
+    {
+      "id": "formatter-oracle-quotation-cli",
+      "dependency": "scripts/observe-formatter-quotation.mjs",
+      "consumer": "test/formatter-oracle-contract.test.js",
+      "kind": "spawn",
+      "evidence": "The contract suite invokes the source observer on the supported host and an unsupported architecture control",
+      "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
+    },
+    {
+      "id": "formatter-oracle-inventory-cli",
+      "dependency": "scripts/reconcile-formatter-inventory.mjs",
+      "consumer": "test/formatter-oracle-contract.test.js",
+      "kind": "spawn",
+      "evidence": "The contract suite invokes reconciliation with an independently identified wrong input",
+      "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
+    },
+    {
       "id": "document-worker",
       "dependency": "src/document-worker.js",
       "consumer": "src/document-analysis.js",

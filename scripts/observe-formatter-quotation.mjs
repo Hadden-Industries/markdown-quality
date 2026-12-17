@@ -4,6 +4,7 @@ import { lstatSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defaultAnalyzerLimits as limits } from "../src/analyzer-limits.js";
+import { loadConfiguration } from "../src/configuration.js";
 import { resolveEngineTool } from "../src/engine-identity.js";
 import { processLogicalDocument } from "../src/quality.js";
 import { createSentenceRuntime } from "../src/sentence-runtime.js";
@@ -11,13 +12,24 @@ import { compareCase } from "./compare-formatters.mjs";
 import {
   assessObservation,
   assessPublicObservation,
+  hasApprovedCheck,
+  oracleRequestId,
   projectLogicalObservation,
   quotationCases,
+  summarizeQuotationRun,
 } from "./formatter-oracle-contract.mjs";
 
 const path = "docs/sentence-example.md";
 const root = process.argv[2] ?? fileURLToPath(new URL("../", import.meta.url));
 let runtime;
+let configuration;
+let configurationError;
+try {
+  configuration = loadConfiguration({ root }).provenance
+    .effectiveConfigurationSha256;
+} catch (error) {
+  configurationError = { code: error.code, message: error.message };
+}
 
 async function observe(input) {
   runtime ??= createSentenceRuntime(resolveEngineTool());
@@ -33,7 +45,7 @@ async function observe(input) {
   };
 }
 
-async function observeSdk(mode, input) {
+async function observeSdk(item, pass, mode, input) {
   try {
     if (lstatSync(resolve(root, path), { throwIfNoEntry: false }))
       return {
@@ -46,13 +58,21 @@ async function observeSdk(mode, input) {
       errors: [{ code: error.code ?? "ORACLE_DOCUMENT_UNAVAILABLE", path }],
     };
   }
+  const requestId = oracleRequestId(item, pass);
   const result = await processLogicalDocument({
     root,
     path,
     mode,
+    requestId,
     content: Buffer.from(input),
   });
-  return projectLogicalObservation(result, { path, input, mode });
+  return projectLogicalObservation(result, {
+    path,
+    input,
+    mode,
+    requestId,
+    configuration,
+  });
 }
 
 const cases = [];
@@ -78,38 +98,41 @@ for (const item of quotationCases) {
     repeatWouldReformat: candidate.repeat.wouldReformat,
     preserved: candidate.preserved,
   };
-  const check = await observeSdk("check", item.input);
+  const check = await observeSdk(item, "check", "check", item.input);
   const format =
     check.status === "completed"
-      ? await observeSdk("format", item.input)
+      ? await observeSdk(item, "format", "format", item.input)
       : null;
   const repeat =
     format?.status === "completed"
-      ? await observeSdk("format", format.output)
+      ? await observeSdk(item, "repeat", "format", format.output)
       : null;
   const recheck =
     format?.status === "completed"
-      ? await observeSdk("check", format.output)
+      ? await observeSdk(item, "recheck", "check", format.output)
       : null;
   const logical = { check, format, repeat, recheck };
   cases.push({
     ...item,
     status: Object.values(logical).some(
-      (operation) =>
-        operation?.status !== "completed" ||
-        operation.configuration !== check.configuration,
+      (operation) => operation?.status !== "completed",
     )
       ? "incomplete"
       : candidate.status,
     observation,
     logical,
+    knownChecks: {
+      rawRepeat: hasApprovedCheck(item, observation.output),
+      sdkRecheck:
+        format?.status === "completed" && hasApprovedCheck(item, format.output),
+    },
     failures: [
       ...assessObservation(item, observation).map((fault) => "raw/" + fault),
       ...assessPublicObservation(item, logical).map((fault) => "sdk/" + fault),
     ],
   });
 }
-const complete = cases.every(({ status }) => status === "completed");
-const passes = complete && cases.every(({ failures }) => failures.length === 0);
-console.log(JSON.stringify({ complete, passes, cases }, null, 2));
+const run = summarizeQuotationRun(cases, configuration);
+console.log(JSON.stringify({ ...run, configurationError, cases }, null, 2));
+const { complete, passes } = run;
 process.exitCode = !complete ? 2 : passes ? 0 : 1;
