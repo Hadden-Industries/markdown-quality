@@ -41,7 +41,8 @@ const types = ["mark", "number", "name", "command", "quantity", "group"];
 const gapFlag = 8,
   validFlag = 16,
   escapeFlag = 32,
-  mathFlag = 64;
+  mathFlag = 64,
+  arithmeticFlag = 128;
 class TokenTable {
   constructor(source) {
     this.source = source;
@@ -67,7 +68,7 @@ class TokenTable {
       types.indexOf(kind) | (space ? gapFlag : 0) | (escaped ? escapeFlag : 0);
     return i;
   }
-  join(open, valid, mathematical) {
+  join(open, { valid, math, arithmetic }) {
     const p = this.pages[Math.floor(open / pageSize)];
     const slot = open % pageSize;
     const link = slot * 3 + 2;
@@ -77,7 +78,8 @@ class TokenTable {
       types.indexOf("group") |
       (p.tags[slot] & gapFlag) |
       (valid ? validFlag : 0) |
-      (mathematical ? mathFlag : 0);
+      (math ? mathFlag : 0) |
+      (arithmetic ? arithmeticFlag : 0);
     this.cache[open % 32] = undefined;
     return previous;
   }
@@ -100,6 +102,7 @@ class TokenTable {
       space: Boolean(flags & gapFlag),
       valid: Boolean(flags & validFlag),
       mathematical: Boolean(flags & mathFlag),
+      arithmetic: Boolean(flags & arithmeticFlag),
       value: this.source.slice(
         start + Number(Boolean(flags & escapeFlag)),
         end,
@@ -164,8 +167,7 @@ export function dollarTokens(text) {
     );
     if (close.has(value)) open = index;
     else if (open >= 0 && isClosure(tokens.get(open).value, value)) {
-      const details = groupInfo(tokens, open, index);
-      open = tokens.join(open, details.valid, details.math);
+      open = tokens.join(open, groupInfo(tokens, open, index));
     }
     at = end;
   }
@@ -244,7 +246,11 @@ function groupInfo(tokens, open, end) {
     (mixed && result.separators !== 1 && !compactInterval)
   )
     return { valid: false, math: false };
-  return { valid: true, math: result.explicit };
+  return {
+    valid: true,
+    math: result.explicit,
+    arithmetic: result.operators > 0 || result.compound,
+  };
 }
 
 function decoratedEnd(tokens, at) {
@@ -278,6 +284,7 @@ function base(tokens, start) {
   let powered = false,
     coefficient = false,
     postfixed = false,
+    compound = t.arithmetic,
     explicit = t.mathematical || t.kind === "command";
   let formal =
     t.kind === "group" ||
@@ -303,6 +310,7 @@ function base(tokens, start) {
       (v.kind === "command" && !isEquation(v))
     ) {
       formal = true;
+      compound ||= v.arithmetic;
       if (v.mathematical || v.kind === "command") explicit = true;
       end = v.next;
       continue;
@@ -329,7 +337,16 @@ function base(tokens, start) {
     }
     break;
   }
-  return { atom: at, end, formal, explicit, powered, coefficient, postfixed };
+  return {
+    atom: at,
+    end,
+    formal,
+    explicit,
+    powered,
+    coefficient,
+    postfixed,
+    compound,
+  };
 }
 
 const commandRelation =
@@ -394,14 +411,24 @@ function barRole(tokens, at) {
   )
     return { kind: "definition", right: start + 1 };
   const value = base(tokens, start);
-  // A membership-valued field still belongs to the preceding amount.
-  // It cannot establish an equation for the complete dollar interval.
   if (
     value &&
     isNumber(tokens.get(signs.has(tokens.get(0)?.value) ? 1 : 0)) &&
     /^[∈∉⊂⊆⊃⊇]$/u.test(tokens.get(value.end)?.value ?? "")
-  )
-    return { kind: "column" };
+  ) {
+    // A field value cannot establish a relation across the amount.
+    // A local binder or a completed evaluation bar supplies its own host.
+    const binder = tokens.get(at + 1);
+    const bound =
+      i === at + 2 &&
+      variable(binder) &&
+      binder.value === tokens.get(value.atom).value;
+    const member = base(tokens, value.end + 1);
+    const closing = tokens.get(member?.end);
+    const tail = closing?.value === "|" && decoratedEnd(tokens, closing.next);
+    if (!bound && !(tail && (tail.power || definition(tokens, tail.end))))
+      return { kind: "column" };
+  }
   if (value && definition(tokens, value.end))
     return { kind: "definition", right: value.end + 1 };
   if (
@@ -433,6 +460,7 @@ function expression(tokens, start = 0, limit = tokens.length) {
     relationSeen = false,
     equated = false;
   let leadingPower = false,
+    compound = false,
     fractional = false,
     algebraic = false,
     bars = 0,
@@ -557,6 +585,7 @@ function expression(tokens, start = 0, limit = tokens.length) {
       fractional = true;
     if (term.formal || algebraic) formal = true;
     if (term.explicit || factorial) explicit = true;
+    compound ||= term.compound;
     terms++;
     at = term.end;
     if (!bars) last = at;
@@ -574,11 +603,10 @@ function expression(tokens, start = 0, limit = tokens.length) {
         tokens.get(at).value,
       );
       const continuingEquation =
-        operators > 0 &&
-        variable(atom) &&
         rhs &&
+        ((operators > 0 && variable(atom)) ||
+          (term.coefficient && rhs.coefficient)) &&
         isNumber(tokens.get(rhs.atom)) &&
-        rhs.coefficient &&
         isEquation(tokens.get(rhs.end));
       if (
         (rhs && isNumber(tokens.get(rhs.atom)) && arithmetic) ||
@@ -626,6 +654,7 @@ function expression(tokens, start = 0, limit = tokens.length) {
     leadingPower,
     fractional,
     operators,
+    compound,
     firstOperator,
   };
 }
@@ -745,22 +774,7 @@ function priceNote(tokens, at, afterAmount, afterCharge) {
   // A group immediately after a binary operator is the operand.
   if (afterCharge && signs.has(tokens.get(at - 1)?.value)) return false;
   if (!opening.mathematical) return true;
-  if (afterAmount && noteItems(tokens, at + 1, opening.next - 1)) {
-    // Two different variable coefficients around subtraction are a
-    // complete mathematical operand. A lone quantity or a range in
-    // the same unit can still qualify the price.
-    const left = tokens.get(at + 2);
-    const right = tokens.get(at + 5);
-    return !(
-      isNumber(tokens.get(at + 1)) &&
-      variable(left) &&
-      signs.has(tokens.get(at + 3)?.value) &&
-      isNumber(tokens.get(at + 4)) &&
-      variable(right) &&
-      right.next === opening.next - 1 &&
-      left.value !== right.value
-    );
-  }
+  if (afterAmount && noteItems(tokens, at + 1, opening.next - 1)) return true;
   // A unit in a textual note can precede a second explicit fee.
   // A call argument has no intervening unit description.
   const first = tokens.get(at + 1),
@@ -921,7 +935,10 @@ function monetaryProsePrefix(tokens, end) {
     const argument = tokens.get(at + 1);
     const coefficient = tokens.get(at + 2);
     if (
-      (argument?.kind === "group" && argument.valid && !argument.space) ||
+      (argument?.kind === "group" &&
+        argument.valid &&
+        !argument.space &&
+        !isName(tokens.get(at - 1))) ||
       variable(argument) ||
       (isNumber(argument) && variable(coefficient) && !coefficient.space)
     )
@@ -999,7 +1016,7 @@ function classify(tokens, math, money, opens) {
     !monetaryPrefix &&
     !opens &&
     // A unit in a price note alone does not establish a formula.
-    (!money.qualified || !money.right || math.operators > 0) &&
+    (!money.qualified || !money.right || math.operators > 0 || math.compound) &&
     formulaAnnotation(tokens, math)
   )
     return "certain";

@@ -67,6 +67,8 @@ const openings = new Map([
 const closingOnly = new Set(
   [...openings.values()].filter((value) => !openings.has(value)),
 );
+const quoteCloser = /^(?:["'”’]|'')$/u;
+const attachedOpener = /^(?:[({\['"“‘«‹]|``)$/u;
 const wrapEndings = /[,;:)\]}、，；：）】]$/u;
 const wrapExemptWords = new Set([
   "and",
@@ -627,27 +629,58 @@ function escapedTexMark(text, start) {
   return (start - left) % 2 !== 0;
 }
 
+// Only a confirmed group isolates its own TeX marks. A mismatched
+// opener is retired when an enclosing, independently matched group ends.
+function texScopeEnds(prose, start, ends, stack) {
+  const left = "([{（【“‘«‹「『";
+  const right = ")]}）】”’»›」』";
+  const types = new Uint8Array(stack.length);
+  const live = new Uint32Array(right.length);
+  let depth = 0;
+  for (const token of prose) {
+    if (token.kind === "hardBreak") {
+      depth = 0;
+      live.fill(0);
+    }
+    if (token.kind !== "text" || token.escaped) continue;
+    const opens = left.indexOf(token.raw);
+    if (opens !== -1) {
+      stack[depth] = token.start - start;
+      types[depth++] = opens;
+      live[opens]++;
+      continue;
+    }
+    const closes = right.indexOf(token.raw);
+    if (closes === -1 || !live[closes]) continue;
+    while (types[depth - 1] !== closes) live[types[--depth]]--;
+    live[closes]--;
+    ends[stack[--depth]] = token.start - start + 1;
+  }
+}
+
 function texQuotationMarks(text, paragraph, quoteDepth, diagnostic, hints) {
   const { start, end } = paragraph.position;
   const source = text.slice(start.offset, end.offset);
   if (!source.includes("``") || !source.includes("''")) return;
-  const scopes = [{ pending: undefined }];
-  let first, marks;
-  for (const token of proseTokens(
-    text,
-    paragraph,
-    quoteDepth,
-    diagnostic,
-    hints,
-  )) {
+  const groupEnds = new Uint32Array(source.length);
+  const stack = new Uint32Array(source.length + 1);
+  const pending = new Uint32Array(stack.length);
+  const prose = () =>
+    proseTokens(text, paragraph, quoteDepth, diagnostic, hints);
+  texScopeEnds(prose(), start.offset, groupEnds, stack);
+  let first,
+    marks,
+    depth = 0;
+  for (const token of prose()) {
     if (token.kind === "hardBreak") {
-      scopes.length = 1;
-      scopes[0].pending = undefined;
+      depth = 0;
+      pending[0] = 0;
     }
-    if (token.kind === "text" && !token.escaped) {
-      if (token.raw === scopes.at(-1).close) scopes.pop();
-      else if (/^[([{（【]$/u.test(token.raw))
-        scopes.push({ close: openings.get(token.raw), pending: undefined });
+    const at = token.start - start.offset;
+    if (depth && stack[depth] === at + 1) depth--;
+    if (groupEnds[at]) {
+      stack[++depth] = groupEnds[at];
+      pending[depth] = 0;
     }
     if (
       first?.kind === "text" &&
@@ -663,13 +696,12 @@ function texQuotationMarks(text, paragraph, quoteDepth, diagnostic, hints) {
       text[token.end] !== token.raw &&
       !escapedTexMark(text, first.start)
     ) {
-      const scope = scopes.at(-1);
-      if (token.raw === "`") scope.pending = first.start;
-      else if (scope.pending !== undefined) {
+      if (token.raw === "`") pending[depth] = first.start - start.offset + 1;
+      else if (pending[depth]) {
         marks ??= new Uint8Array(end.offset - start.offset);
-        marks[scope.pending - start.offset] = 1;
+        marks[pending[depth] - 1] = 1;
         marks[first.start - start.offset] = 2;
-        scope.pending = undefined;
+        pending[depth] = 0;
       }
     }
     first = token;
@@ -3913,7 +3945,7 @@ function scanParagraph(
           visit("join", { ...gap, end: token.start }, token);
         if (
           continuation &&
-          !(previous.bracketEnd && /^["'”’]$/u.test(previous.raw)) &&
+          !(previous.bracketEnd && quoteCloser.test(previous.raw)) &&
           !wrapEndings.test(previous.raw ?? "") &&
           (previous.kind !== "atom" || explicitQuote) &&
           wordAllowsWrap(token.raw)
@@ -3980,7 +4012,7 @@ function scanParagraph(
           firstSplit = false;
           const attachedGroup =
             attached &&
-            /^[({\['"“‘«‹]/u.test(token.raw) &&
+            attachedOpener.test(token.raw) &&
             text[token.end] !== token.raw &&
             letterOrDigit.test(next.initial ?? "");
           const citation =
@@ -4034,7 +4066,7 @@ function scanParagraph(
     const ends = delimiter === "close" && !gap && Boolean(previous?.mark);
     const possibleStop =
       token.kind === "text" &&
-      /^(?:[’"'”]|'')$/u.test(token.raw) &&
+      quoteCloser.test(token.raw) &&
       stopBeforeQuote(previous, gap);
     // Inside a literal label, a terminator protects the following line
     // break but does not request a new one. Unmatched closers are prose.
@@ -4047,7 +4079,7 @@ function scanParagraph(
     const annotation =
       !gap &&
       previous?.closedMark &&
-      /^(?:[’”'"]|'')$/u.test(previous.raw) &&
+      quoteCloser.test(previous.raw) &&
       token.kind === "atom" &&
       !token.mark &&
       annotationLink(token.node);
