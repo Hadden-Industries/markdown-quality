@@ -72,6 +72,26 @@ export const dollarCases = [
   price("11b", "Price: $10k | Promo: Hurry!Sale ends today! Save 500$."),
 ];
 
+export function* expressionDerivations() {
+  for (const atom of ["x", "2x", "f(x)", "\\sqrt{3}"])
+    for (const wrap of [
+      (x) => x,
+      (x) => "(" + x + " + 1)",
+      (x) => "((" + x + " + 1)/2)",
+    ])
+      for (const postfix of ["", "!", "^2"]) {
+        const term = wrap(atom) + postfix;
+        for (const [family, body] of [
+          ["addition", "2 + 3!  +  " + term + ". Case 2"],
+          ["conditional", "2|r:" + term + "|  =  4. Case 2"],
+          ["sine", "sin  " + term + "  =  0"],
+          ["ratio", "a / " + term + "  ≡  1 mod 5"],
+          ["limit", term + "→∞"],
+        ])
+          yield { family, expression: "$" + body + "$" };
+      }
+}
+
 // Construct terms from supported operations. Every result has a known
 // expression and an unrelated attached sentence outside that expression.
 export function* expressionCases() {
@@ -82,32 +102,10 @@ export function* expressionCases() {
     ["Use ", "m/s² for .50$. Alpha!Beta."],
   ];
   let id = 0;
-  for (const atom of ["x", "2x", "f(x)", "\\sqrt{3}"])
-    for (const wrap of [
-      (x) => x,
-      (x) => "(" + x + " + 1)",
-      (x) => "((" + x + " + 1)/2)",
-    ])
-      for (const postfix of ["", "!", "^2"]) {
-        const term = wrap(atom) + postfix;
-        for (const expression of [
-          "2 + 3!  +  " + term + ". Case 2",
-          "2|r:" + term + "|  =  4. Case 2",
-          "sin  " + term + "  =  0",
-          "a / " + term + "  ≡  1 mod 5",
-          term + "→∞",
-        ])
-          for (const [before, after] of contexts)
-            yield formula(
-              "term-" + id++,
-              before,
-              "$" + expression + "$",
-              after,
-              true,
-            );
-      }
+  for (const { expression } of expressionDerivations())
+    for (const [before, after] of contexts)
+      yield formula("term-" + id++, before, expression, after, true);
 }
-
 export function* monetaryCases() {
   let id = 0;
   for (const amount of ["$12", "$.50", "$-10.00", "$10k"])

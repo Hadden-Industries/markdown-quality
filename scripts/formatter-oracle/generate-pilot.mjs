@@ -3,35 +3,58 @@
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 import * as fc from "fast-check";
-import { expressionCases } from "../../test/dollar-grammar-cases.js";
-import { generatedFaults, renderGeneratedCase } from "./generated-case.mjs";
+import { expressionDerivations } from "../../test/dollar-grammar-cases.js";
+import {
+  generatedFaults,
+  renderGeneratedCase,
+  shortenGeneratedEndpoint,
+} from "./generated-case.mjs";
 
 const amounts = ["$10/month", "$.50/day", "$10k/year"];
-const trainingFrames = [
-  ["Use ", "."],
-  ["Compute (", ")."],
-];
-const challengeFrames = [
-  ["Measure ", "."],
-  ["Verify (", ")."],
-];
-const selectedEquations = [
-  ...new Set(
-    Array.from(expressionCases(), ({ input, spans: [[start, end]] }) =>
-      input.slice(start, end),
-    ),
-  ),
-];
-export const seedSampleSize = 80;
+const contexts = {
+  isolated: { separator: ".\n", frame: ["Compute ", "."] },
+  adjacent: { separator: ", ", frame: ["compute (", ")."] },
+};
+const families = {
+  training: ["sine", "ratio", "limit", "conditional", "addition"],
+  challenge: ["radical-balance", "bar-relation"],
+};
 
-function documentModel(challenge) {
-  const frame = challenge ? challengeFrames : trainingFrames;
-  return fc.record({
-    amount: fc.constantFrom(...amounts),
-    expression: fc.constantFrom(...selectedEquations),
-    frame: fc.constantFrom(...frame),
-  });
+function challengeDerivations() {
+  return ["y", "t", "z"].flatMap((atom) => [
+    {
+      family: "radical-balance",
+      expression: `$g(${atom})  +  \\sqrt{${atom}^2 + 3}  =  0$`,
+    },
+    {
+      family: "bar-relation",
+      expression: `$|g((${atom}+1)/2)|  ≠  h(${atom})$`,
+    },
+  ]);
 }
+
+function modelsFor(challenge) {
+  const derivations = challenge
+    ? challengeDerivations()
+    : [...expressionDerivations()];
+  return families[challenge ? "challenge" : "training"].flatMap((family) =>
+    amounts.flatMap((amount) =>
+      Object.entries(contexts).map(([context, structure]) => ({
+        cell: `${family}/${amount}/${context}`,
+        models: derivations
+          .filter((row) => row.family === family)
+          .map((row) => ({
+            ...row,
+            amount,
+            ...structure,
+            competing: context === "adjacent" && !/^\$\d/u.test(row.expression),
+          })),
+      })),
+    ),
+  );
+}
+
+export const seedSampleSize = 80;
 
 function requireSeed(seed) {
   assert(
@@ -42,30 +65,87 @@ function requireSeed(seed) {
 
 export async function generatePilot(seed, { challenge = false } = {}) {
   requireSeed(seed);
-  const models = await fc.sample(documentModel(challenge), {
-    seed,
-    numRuns: seedSampleSize,
-  });
-  return models.map((model) => ({
-    model,
-    document: renderGeneratedCase(model),
-  }));
+  const cells = modelsFor(challenge);
+  const sample = await fc.sample(
+    fc.oneof(
+      ...cells.map(({ cell, models }) =>
+        fc.constantFrom(...models.map((model) => ({ cell, model }))),
+      ),
+    ),
+    {
+      seed,
+      numRuns: seedSampleSize,
+    },
+  );
+  const covered = new Set(sample.map(({ cell }) => cell));
+  const filled = cells.filter(({ cell }) => !covered.has(cell));
+  // A limit with a numeric-leading term cannot also exercise endpoint
+  // competition. The fixed first variant is nonnumeric for that family.
+  const selected = new Map();
+  for (const { model } of [
+    ...cells.map(({ models }) => ({ model: models[0] })),
+    ...sample,
+  ]) {
+    const document = renderGeneratedCase(model);
+    selected.set(document.input, { model, document });
+  }
+  return {
+    sampled: sample.length,
+    required: cells.map(({ cell }) => cell),
+    filled: filled.map(({ cell }) => cell),
+    models: [...selected.values()],
+  };
 }
 
 export async function reduceEndpointWitness(seed, path) {
   requireSeed(seed);
-  const property = fc.property(documentModel(false), (model) => {
+  if (path !== undefined) {
+    assert(
+      typeof path === "string" &&
+        path.length <= 64 &&
+        /^(?:0|[1-9]\d*)(?::(?:0|[1-9]\d*))*$/u.test(path) &&
+        path
+          .split(":")
+          .every((component) => Number.isSafeInteger(Number(component))) &&
+        Number(path.split(":")[0]) < seedSampleSize,
+      "Path must use bounded canonical campaign indices",
+    );
+  }
+  const competitors = modelsFor(false)
+    .flatMap(({ models }) => models)
+    .filter(({ competing, family }) => competing && family === "sine");
+  let original;
+  const property = fc.property(fc.constantFrom(...competitors), (model) => {
     const row = renderGeneratedCase(model);
-    const [start, end] = row.expression;
-    const mutated = {
-      spans: [[start, end - 1]],
-      diagnostics: [row.mandatory],
-      output: row.target,
-      repeat: row.target,
-    };
+    original ??= { model, document: row };
+    const mutated = shortenGeneratedEndpoint(row);
     const failures = generatedFaults(row, mutated);
     return failures.length !== 1 || failures[0] !== "formula-endpoint";
   });
+  const details = await runWitness(property, seed);
+  if (path !== undefined) {
+    assert.equal(
+      path,
+      details.counterexamplePath,
+      "Path must match the bounded seed campaign",
+    );
+    const replay = await runWitness(property, seed, path);
+    assert.deepEqual(replay.counterexample, details.counterexample);
+  }
+  const [model] = details.counterexample;
+  return {
+    schemaVersion: 2,
+    seed: details.seed,
+    path: details.counterexamplePath,
+    shrinks: details.numShrinks,
+    injectedFault: "formula-endpoint",
+    original,
+    model,
+    document: renderGeneratedCase(model),
+  };
+}
+
+async function runWitness(property, seed, path) {
   let details;
   await fc.assert(property, {
     seed,
@@ -85,16 +165,7 @@ export async function reduceEndpointWitness(seed, path) {
     details?.failed && details.counterexample?.length === 1,
     "A minimized endpoint counterexample is required",
   );
-  const [model] = details.counterexample;
-  return {
-    schemaVersion: 1,
-    seed: details.seed,
-    path: details.counterexamplePath,
-    shrinks: details.numShrinks,
-    injectedFault: "formula-endpoint",
-    model,
-    document: renderGeneratedCase(model),
-  };
+  return details;
 }
 
 if (

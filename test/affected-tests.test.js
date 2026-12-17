@@ -156,6 +156,7 @@ test("formatter oracle resources and CLI seeds reach their actual consumers", as
     "test/formatter-oracle-contract.test.js",
     "test/formatter-oracle.test.js",
     "test/formatter-oracle-import.test.js",
+    "test/formatter-oracle-generated-replay.test.js",
     "test/formatter-oracle-generation.test.js",
   ];
   for (const [seed, rule, consumers] of [
@@ -216,14 +217,24 @@ test("formatter oracle resources and CLI seeds reach their actual consumers", as
       [suites[3]],
     ],
     [
+      "test/fixtures/formatter-oracle/generated-interactions.json",
+      "formatter-oracle-interactions-generation-fixture",
+      [suites[3], suites[4]],
+    ],
+    [
+      "test/fixtures/formatter-oracle/generated-interactions.json",
+      "formatter-oracle-interactions-replay-fixture",
+      [suites[3], suites[4]],
+    ],
+    [
       "scripts/formatter-oracle/generate-pilot.mjs",
       "formatter-oracle-generate-cli",
-      [suites[3]],
+      [suites[3], suites[4]],
     ],
     [
       "scripts/formatter-oracle/generated-case.mjs",
       "formatter-oracle-generated-replay-cli",
-      [suites[3]],
+      [suites[3], suites[4]],
     ],
   ]) {
     const report = await selectFromGraphs([graph], [seed], suites, relations);
