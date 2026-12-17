@@ -56,6 +56,23 @@ function observe(engine, input) {
 }
 
 async function observeSdk(item, pass, mode, input) {
+  const target = item.localTarget;
+  if (target) {
+    let present = false;
+    try {
+      const entry = lstatSync(resolve(root, target.path), {
+        throwIfNoEntry: false,
+      });
+      present = target.kind === "file" ? entry?.isFile() : entry?.isDirectory();
+    } catch {
+      // The control requires a verified local destination.
+    }
+    if (!present)
+      return {
+        status: "incomplete",
+        errors: [{ code: "ORACLE_FIXTURE_DEPENDENCY", path: target.path }],
+      };
+  }
   try {
     if (lstatSync(resolve(root, path), { throwIfNoEntry: false }))
       return {
