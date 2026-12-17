@@ -61,14 +61,8 @@ function deliverResult(line) {
 
 /** Enter through the same physical file even when invoked via a link. */
 function isEntrypoint({ main, url }) {
-  if (typeof main === "boolean") return main;
-  if (
-    !process.argv[1] ||
-    process.execArgv.some((flag) =>
-      /^(?:-[pe]+|--(?:eval|print))(?:=|$)/u.test(flag),
-    )
-  )
-    return false;
+  if (main === true) return true;
+  if (!process.argv[1] || hasEvaluatedSource(process.execArgv)) return false;
   try {
     // The native resolver removes Windows extended-path aliases.
     return (
@@ -78,6 +72,22 @@ function isEntrypoint({ main, url }) {
   } catch {
     return false;
   }
+}
+
+function hasEvaluatedSource(args) {
+  return args.some((flag, index) => {
+    if (
+      /^(?:-[pe]*e[pe]*|--eval)(?:=|$)/u.test(flag) ||
+      /^(?:-p|--print)=/u.test(flag)
+    )
+      return true;
+    const operand = args[index + 1];
+    return (
+      (flag === "-p" || flag === "--print") &&
+      operand !== undefined &&
+      !operand.startsWith("-")
+    );
+  });
 }
 
 export async function runOracleCli(meta, observe) {

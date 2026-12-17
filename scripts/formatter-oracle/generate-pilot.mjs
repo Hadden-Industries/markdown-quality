@@ -7,20 +7,18 @@ import { runOracleCli } from "./command-failure.mjs";
 function campaignFiles() {
   // Qualification independently checks the ordered returned cohort against
   // the reviewed digest after these filesystem snapshots agree.
-  const files = {
-    generatorSha256: "./pilot-generation.mjs",
-    rendererSha256: "./generated-corpus.mjs",
-    termsSha256: "../../test/dollar-grammar-cases.js",
-    lockSha256: "../../package-lock.json",
+  const generator = new URL(import.meta.resolve("./pilot-generation.mjs"));
+  const fingerprint = (file) =>
+    createHash("sha256")
+      .update(readFileSync(new URL(file, generator)))
+      .digest("hex");
+  return {
+    generatorSha256: fingerprint(generator),
+    rendererSha256: fingerprint("./generated-corpus.mjs"),
+    diagnosticsSha256: fingerprint("./diagnostic.mjs"),
+    termsSha256: fingerprint("../../test/dollar-grammar-cases.js"),
+    lockSha256: fingerprint("../../package-lock.json"),
   };
-  return Object.fromEntries(
-    Object.entries(files).map(([field, path]) => [
-      field,
-      createHash("sha256")
-        .update(readFileSync(new URL(path, import.meta.url)))
-        .digest("hex"),
-    ]),
-  );
 }
 
 await runOracleCli(import.meta, async () => {
@@ -52,7 +50,7 @@ await runOracleCli(import.meta, async () => {
   );
   return {
     report: {
-      ...report,
+      ...(mode === "witness" ? { witness: report } : report),
       provenance: {
         ...campaignMetadata(mode, seed, path, report),
         sourceScope: "filesystem-snapshot-before-import-and-after-generation",
