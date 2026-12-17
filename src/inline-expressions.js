@@ -2,6 +2,7 @@
 // One adjacent dollar pair. Evidence is derived from source tokens. The
 // caller owns Markdown scopes, editable line endings and interval selection.
 import { numberedReferenceAbbreviations } from "./sentence-policy.js";
+import { amountScale, deriveDollarRoles, signs } from "./dollar-ownership.js";
 
 const simpleNumber = /(?:\p{Nd}+(?:[.,]\p{Nd}+)?|[.,]\p{Nd}+)/uy;
 const decimal =
@@ -23,7 +24,6 @@ const close = new Map([
   ["［", "］"],
   ["｛", "｝"],
 ]);
-const signs = new Set(["+", "-", "−"]);
 const unary = new Set(["+", "-", "−", "±", "¬", "∃", "∀", "∄"]);
 const post = new Set(["!", "′", "'", "°"]);
 const stops = new Set([".", "!", "?", "...", "…"]);
@@ -31,7 +31,6 @@ const measurementUnit =
   /^(?:[µμmckMG]?(?:m|s|g|L|l|ℓ|Hz|W|Pa)|h|hr|hrs|min|d|ft|in|mi|yd|lb|oz)$/u;
 const electricalUnit = /^(?:[µμmckMG]?(?:A|V|Ω|F|H|S))$/u;
 const textualRateUnit = /^(?:day|week|month|year|hour)s?$/iu;
-const amountScale = /^[kMB]$/u;
 const namedApplication =
   /^(?:(?:a|arc)?(?:sin|cos|tan|cot|sec|csc)h?|ln|log|exp|sqrt)$/iu;
 const numberedReferenceLabels = new Set([
@@ -1464,15 +1463,47 @@ export function expressionAlternatives(
   opens,
   bracketed,
   amountField,
+  scope,
 ) {
   const reversed = reversedInterval(body);
   if (bracketed && !reversed) return {};
-  const tokens = dollarTokens(body);
+  const tokens = dollarTokens(scope?.raw ?? body);
   const { math, money } = pairTerms(tokens, reversed);
   // An incomplete left span cannot claim a signed amount's opening
   // dollar, even if the amount does not belong to another expression.
   if (opens && /^[+−-][.,]?\p{Nd}/u.test(after) && !rightEdge(tokens, math))
     return {};
+  const roles =
+    scope &&
+    !reversed &&
+    deriveDollarRoles(tokens, {
+      math,
+      price: money,
+      annotation: formulaAnnotation(tokens, math),
+      body: scope.raw,
+      prefix: scope.prefix,
+      field: amountField,
+      start: scope.start,
+      end: scope.end,
+      opens,
+      readUnit: (index) => unitEnd(tokens, index),
+      exteriorAmountQualifier: amountContinuation.test(after),
+      readNote: (group) => noteItems(tokens, group.index + 1, group.next - 1),
+      monetaryNote: (extent) => monetaryProsePrefix(tokens, extent),
+    });
+  if (roles?.kind === "amounts") return {};
+  if (roles?.kind === "formula") {
+    const rank = {
+      start: roles.start,
+      end: roles.end,
+      ...protectionEvidence("certain", false, after),
+    };
+    return { isolated: rank, competing: rank };
+  }
+  if (roles?.kind === "unresolved") {
+    const hold = { start: roles.start, end: roles.end, authoredGap: true };
+    return { isolated: hold, competing: hold };
+  }
   const evidence = (competes) =>
     protectionEvidence(
       reversed
@@ -1482,5 +1513,9 @@ export function expressionAlternatives(
       after,
     );
   const isolated = evidence(false);
-  return { isolated, competing: opens ? evidence(true) : isolated };
+  return {
+    isolated,
+    competing:
+      roles?.kind === "handoff" ? undefined : opens ? evidence(true) : isolated,
+  };
 }

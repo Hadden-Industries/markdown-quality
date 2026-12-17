@@ -196,3 +196,25 @@ Verify initial challenge evidence at the comparison's operation, stage and pass.
 Freeze the reviewed reproductions and their opposing controls together with the prior repairs before measuring the experiment.
 If the experiment gives back an established result, retain the conflicting observations and withhold a signed product checkpoint.
 Reveal the independent challenge only after freezing a candidate that satisfies the ordinary findings.
+
+## Contextual dollar ownership after the M3 hold
+
+The held `8637e8f` classifier received identical local facts for a price with an angular note and a dimensional expression with a result caption.
+Carry the governing prose and terminal phrase into the same local ownership decision.
+Use the existing token table and Markdown scope boundaries.
+A full formula can own its numbered reference.
+A price can own its balanced note while visible prose leads to a separate amount.
+Leave the disputed gap in place when those readings conflict, and continue checking independent prose.
+
+The first disposable experiment resolved the six outstanding findings and lost two approved price edits.
+The follow-up preserves the completed note's scope and uses an exterior amount qualifier as evidence for a measured note.
+A textual note requires corroborating monetary prose inside that note.
+The amount ends at its dollar, before the exterior qualifier.
+Operators inside a consumed note supply no top-level algebraic evidence.
+An explicit mathematical governor and independent algebra retain their existing roles.
+
+The corrected disposable replay passed both original price cases, all six residuals, 36 prior review cases, 839 grammar cases, 54 contextual controls and 367 frozen consumer cases.
+The same-note calculation, qualifier deletion, exchanged labels, independent fused finding and real shared endpoint passed.
+The printer and sentence scanner share one dollar layout result for formula spans and authored whitespace holds.
+The TeX closer handles an exterior superscript separately from a property identifier.
+Keep the signed installed, corpus, comparative, resource and ordinary review gates before the reserved challenge or final Security review.

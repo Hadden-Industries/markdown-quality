@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { expressionGap, inlineExpressions } from "./literal-protection.js";
+import { dollarLayout, expressionGap } from "./literal-protection.js";
 import { digest, fail } from "./contracts.js";
 
 const eol = /\r\n|\r|\n/gu;
@@ -145,7 +145,7 @@ function normalizeText(raw, heading, explicitQuoteBreaks) {
         if (!explicitQuoteBreaks?.has(start))
           return expressionGap(text, start, end);
       };
-  for (const range of inlineExpressions(raw, 0, raw.length, softGap)) {
+  for (const range of dollarLayout(raw, 0, raw.length, softGap)) {
     pieces.push(
       normalizeProse(raw.slice(offset, range.start), heading),
       raw.slice(range.start, range.end),
