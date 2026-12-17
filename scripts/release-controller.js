@@ -25,6 +25,7 @@ import { requireManualControl } from "./release-continuation.js";
 import { verifyReleaseTag } from "./verify-release-tag.js";
 import {
   githubWriterRequired,
+  matchesRecoveryTarget,
   operationPackages,
   retirementGuardPackages,
   retirementJournalVersion,
@@ -395,6 +396,20 @@ export async function runReleaseController({
       assert.equal(release.tag_name, `v${qualified.version}`);
       assert.equal(release.immutable, true);
       assert.equal(release.draft, false);
+      const historical =
+        operation.operation === "partial" &&
+        operation.scope.npm.some((name) =>
+          matchesRecoveryTarget(operation, name, {
+            qualified,
+            qualificationSha256: env.QUALIFICATION_SHA,
+          }),
+        );
+      if (historical)
+        assert.equal(
+          release.id,
+          operation.releaseId,
+          "Primary recovery archive ID differs from owner approval",
+        );
       const assets = rollback
         ? rollbackArchiveAssets(release, qualified)
         : materializeReleaseBundle(
@@ -402,6 +417,7 @@ export async function runReleaseController({
             join(input, "bundle"),
             logical,
             gitSource(qualified, process.cwd()),
+            { historical },
           );
       if (!rollback) verifyInventory(release, assets);
       provider.gh([

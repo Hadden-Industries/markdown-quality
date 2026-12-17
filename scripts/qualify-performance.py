@@ -359,6 +359,7 @@ def measurement_package_version(cli):
 
 
 def performance_command(node, cli, corpus, config=None, backend=None, worker_path=None):
+    cli = str(Path(cli).resolve())
     version = measurement_package_version(cli)
     if backend is None:
         major = int(version.split(".", 1)[0])

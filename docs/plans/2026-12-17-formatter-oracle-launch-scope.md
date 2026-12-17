@@ -99,11 +99,16 @@ For each applicable role, freeze the stage, operation, one-based pass, and input
 Every sentence obligation includes its own checkout Snapper measurement, and every layout obligation includes its own Prettier measurement.
 Each peer measures the same stage, operation and pass as the candidate within that obligation.
 First-pass input digests match across roles.
-For a repeat, the scope names its `caseId` and `previousMeasurement`, which is the preceding obligation in the same case, cohort, stage and operation.
+For a repeat, the scope names its `caseId` and `previousMeasurement`, which is the preceding observation in the same case, cohort, variant and stage.
 Pass numbers are contiguous from the first measurement.
+Ordinary repeats use the same operation.
+For the SDK, the initial check and format use the authored input.
+Both the format repeat and the post-format check consume the first format's output.
 The measured predecessor supplies its `outputSha256` from actual output bytes for each role.
 The repeat's independently frozen input digest must match that role's preceding output digest.
 A completed adverse measurement can supply its actual output bytes when they are available.
+Independent assertions on the same execution share its output identity.
+Report missing and unavailable observations with their reasons even when a repeat cannot be linked.
 The strict report records the scope digest, the same subject identities, the producer exit result, and each measured key with its status.
 Use the pinned Prettier role for layout obligations and the locally verifiable signed first parent when comparing checkpoint progress.
 The scope and report readers each admit up to 64 MiB for the combined inventory.

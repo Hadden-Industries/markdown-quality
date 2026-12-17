@@ -2,6 +2,7 @@
 """Windows-runnable tests of qualification receipts as data."""
 
 import base64
+from contextlib import chdir
 import copy
 from datetime import datetime
 import hashlib
@@ -477,13 +478,17 @@ class QualificationAdmissionTests(unittest.TestCase):
         }}
         (package / "assets/tool-manifest.json").write_bytes(encoded(tool))
         spec = self.root / "spec.json"
+        workload = self.root / "workload"
+        workload.mkdir()
         document = b"# Clean\n\nOne sentence.\n"
-        (self.root / "README.md").write_bytes(document)
-        spec.write_bytes(encoded({"root": str(self.root), "method": "cli", "mode": "check", "dryRun": False,
+        (workload / "README.md").write_bytes(document)
+        spec.write_bytes(encoded({"root": str(workload), "method": "cli", "mode": "check", "dryRun": False,
                                   "exitCode": 0, "qualityStatus": "clean", "files": ["README.md"],
                                   "inputSha256": {"README.md": digest(document)}}))
 
-        def run(_command, _root, _env, stdout, stderr):
+        def run(command, root, _env, stdout, stderr):
+            self.assertEqual(root, workload)
+            self.assertEqual(Path(command[1]), package.resolve() / "cli.js")
             stdout.write_bytes(encoded(raw))
             stderr.write_bytes(b"")
             return 0, 5, {"timedOut": False, "activeDescendants": 0}
@@ -514,9 +519,10 @@ class QualificationAdmissionTests(unittest.TestCase):
                    }]}
             output = self.root / str(index)
             output.mkdir()
-            argv = ["qualify-performance-pairs.py", "--observe", "node", str(package), "wasm", "4.1.0",
+            argv = ["qualify-performance-pairs.py", "--observe", "node", package.name, "wasm", "4.1.0",
                     str(spec), str(output)]
-            with self.subTest(observed_version=observed_version), patch.object(sys, "argv", argv), \
+            with self.subTest(installed_name=installed_name, installed_version=installed_version,
+                              observed_version=observed_version), chdir(self.root), patch.object(sys, "argv", argv), \
                     patch.object(runpy, "run_path", return_value=observer), patch("subprocess.run") as validate_schema:
                 if failure is None:
                     self.assertEqual(main(), 0)
@@ -547,14 +553,16 @@ class QualificationAdmissionTests(unittest.TestCase):
             output = self.root / str(status)
             output.mkdir()
 
-            def run(_command, _root, _env, stdout, stderr):
+            def run(command, _root, _env, stdout, stderr):
+                self.assertEqual(Path(command[3]), self.root.resolve())
                 stdout.write_bytes(b"partial output")
                 stderr.write_bytes(b"observed error")
                 return status, 5, resource
 
             observer = {"observe_process": run, "isolated_environment": lambda: {}}
-            with self.subTest(status=status), self.assertRaisesRegex(ValueError, "Unexpected benchmark exit|deadline"):
-                observe("node", str(self.root), "wasm", "4.1.0", spec, output, observer)
+            with self.subTest(status=status), chdir(self.root.parent), \
+                    self.assertRaisesRegex(ValueError, "Unexpected benchmark exit|deadline"):
+                observe("node", self.root.name, "wasm", "4.1.0", spec, output, observer)
             self.assertEqual(PAIRS["read"](output / "process-observation.json"), {
                 **resource, "processWallMs": 5, "exitCode": status,
                 "stdoutSha256": digest(b"partial output"), "stderrSha256": digest(b"observed error"),

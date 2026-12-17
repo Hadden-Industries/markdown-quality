@@ -216,15 +216,15 @@ class FirstPartyPairedGateTests(unittest.TestCase):
             self.assertEqual(verify("owlapi", expected, previous), digest)
             self.assertEqual(verify("owlapi", expected, result), current_digest)
             self.assertEqual(result["diagnostics"][1]["source"], "sentence")
+            for changed in ([current, kept], [kept, added], [kept], [current], [kept, {**current, "line": 9}]):
+                with self.assertRaises(ValueError):
+                    verify("owlapi", expected, {**result, "diagnostics": changed})
         with patch.dict(verify.__globals__["ORACLES"],
                         reviewedDiagnosticAdditions={"4.0.1": {**pins["4.0.1"], "corpora": {"owlapi": current_digest}}},
                         firstPartyDiagnosticAdditions={"owlapi": digest}):
             for report in (previous, result):
                 with self.assertRaisesRegex(ValueError, "approved ordered diagnostic additions"):
                     verify("owlapi", expected, report)
-            for changed in ([current, kept], [kept, added], [kept], [current], [kept, {**current, "line": 8}]):
-                with self.assertRaises(ValueError):
-                    verify("owlapi", expected, {**result, "diagnostics": changed})
 
     def test_candidate_orientation_and_existing_absolute_envelope(self):
         series = synthetic([0.9] * 15)
