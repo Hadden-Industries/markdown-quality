@@ -273,6 +273,24 @@ test("formatter oracle resources and CLI seeds reach their actual consumers", as
   }
 });
 
+test("dollar review selection reaches the approved production repairs", async () => {
+  const graph = captureGraph(repositoryRoot);
+  const { relations } = JSON.parse(
+    readFileSync(join(repositoryRoot, ".test-impact.json")),
+  );
+  const suite = "test/formatter-oracle-dollar-repairs.test.js";
+  const report = await selectFromGraphs(
+    [graph],
+    ["test/fixtures/formatter-oracle/review-a56e2df.json"],
+    [suite],
+    relations,
+  );
+  assert.deepEqual(report.selected, [suite]);
+  assert(
+    report.appliedRules.includes("formatter-oracle-dollar-repair-fixture"),
+  );
+});
+
 test("Q1 corpus selection reaches the approved quotation replay", async () => {
   const graph = captureGraph(repositoryRoot);
   const { relations } = JSON.parse(

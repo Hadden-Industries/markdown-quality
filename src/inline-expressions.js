@@ -26,7 +26,7 @@ const unary = new Set(["+", "-", "−", "±", "¬", "∃", "∀", "∄"]);
 const post = new Set(["!", "′", "'", "°"]);
 const stops = new Set([".", "!", "?", "...", "…"]);
 const equations =
-  /^(?:=+|<=>|=>|[≡≔≕\u2190-\u21ff\u27f0-\u27ff\u2900-\u297f])$/u;
+  /^(?:=+|<=>|=>|[≡≔≕∈∉⊂⊆⊃⊇\u2190-\u21ff\u27f0-\u27ff\u2900-\u297f])$/u;
 function read(re, text, i) {
   re.lastIndex = i;
   return re.test(text) ? re.lastIndex : i;
@@ -562,8 +562,17 @@ function expression(tokens, start = 0, limit = tokens.length) {
       const rhs = base(tokens, at + 1);
       // A word between a completed factorial and an operand must
       // itself have an infix role. An imperative can also take a number.
-      const arithmetic = /^(?:mod|div|rem)$/iu.test(tokens.get(at).value);
-      if (rhs && isNumber(tokens.get(rhs.atom)) && arithmetic) {
+      const arithmetic = /^(?:mod(?:ulo)?|div|rem)$/iu.test(
+        tokens.get(at).value,
+      );
+      const continuingEquation =
+        rhs &&
+        isNumber(tokens.get(rhs.atom)) &&
+        isEquation(tokens.get(rhs.end));
+      if (
+        (rhs && isNumber(tokens.get(rhs.atom)) && arithmetic) ||
+        continuingEquation
+      ) {
         formal = true;
         algebraic = true;
       } else break;
@@ -864,6 +873,77 @@ function rightEdge(tokens, math) {
   );
 }
 
+// Price descriptions contain ordinary words and qualifiers. A word
+// immediately applied to a variable or coefficient can be a function.
+function monetaryProsePrefix(tokens, end) {
+  let words = 0;
+  for (let at = 0; at < end; at++) {
+    const token = tokens.get(at);
+    if (
+      !isName(token) ||
+      (variable(token) && !/\p{Script=Han}/u.test(token.value))
+    )
+      continue;
+    const argument = tokens.get(at + 1);
+    const coefficient = tokens.get(at + 2);
+    if (
+      variable(argument) ||
+      (isNumber(argument) && variable(coefficient) && !coefficient.space)
+    )
+      continue;
+    if (++words === 2) return true;
+  }
+  const qualifier = tokens.get(1);
+  return (
+    words === 1 &&
+    qualifier?.kind === "group" &&
+    !qualifier.mathematical &&
+    qualifier.next === end
+  );
+}
+
+// An attached stop in a later prose clause cannot be consumed by an
+// earlier price. Read top-level tokens only, preserving grouped operands.
+function laterProseStop(tokens, end) {
+  let afterStop = false;
+  for (let at = end; at < tokens.length;) {
+    const token = tokens.get(at);
+    if (token.kind === "group") {
+      at = token.next;
+      continue;
+    }
+    const next = tokens.get(at + 1);
+    if (stops.has(token.value) && next?.space) afterStop = true;
+    if (afterStop && /^[!?]$/u.test(next?.value ?? "") && !next.space) {
+      const following = tokens.get(at + 2);
+      if (
+        /^\p{Lu}[\p{Ll}\p{M}]+$/u.test(token.value) &&
+        !following?.space &&
+        /^\p{Lu}[\p{Ll}\p{M}]+$/u.test(following?.value ?? "")
+      )
+        return true;
+    }
+    at++;
+  }
+  return false;
+}
+
+function formulaAnnotation(tokens, math) {
+  const end = math.end;
+  const label = tokens.get(end + 1);
+  const number = tokens.get(end + 2);
+  return (
+    math.kind === "expression" &&
+    math.explicit &&
+    tokens.length === end + 3 &&
+    tokens.get(end)?.value === "." &&
+    label?.space &&
+    /^\p{Lu}[\p{L}\p{M}]*$/u.test(label.value) &&
+    number?.space &&
+    isNumber(number)
+  );
+}
+
 // Give an explicit mathematical construction priority over an apparent
 // price. An operator or a column separator alone does not qualify.
 function classify(tokens, math, money, opens) {
@@ -871,6 +951,16 @@ function classify(tokens, math, money, opens) {
   if (!t) return;
   const signed = signs.has(t.value) ? 1 : 0;
   const numeric = isNumber(tokens.get(signed));
+  const monetaryPrefix = numeric && monetaryProsePrefix(tokens, math.end);
+  if (
+    monetaryPrefix &&
+    (laterProseStop(tokens, math.end) ||
+      (stops.has(tokens.get(math.end)?.value) &&
+        lastAmount(tokens) > math.end + 1))
+  )
+    return;
+  if (numeric && !monetaryPrefix && !opens && formulaAnnotation(tokens, math))
+    return "certain";
   // The remaining order is significant. Independent mathematical
   // relations win over a field prefix. Verified prices with two
   // endpoints are excluded. Incomplete alternatives cannot preempt

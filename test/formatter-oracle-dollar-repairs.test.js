@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { sourceObservation } from "../scripts/formatter-oracle/consumer-observation.mjs";
+import { gradePublicObservation } from "../scripts/formatter-oracle-contract.mjs";
+import { gradeRawMeasurement } from "../scripts/formatter-oracle/historical-sensitivity.mjs";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const review = JSON.parse(
+  readFileSync(
+    new URL("./fixtures/formatter-oracle/review-a56e2df.json", import.meta.url),
+    "utf8",
+  ),
+);
+
+async function assertOutcome(observer, item) {
+  const raw = gradeRawMeasurement(item, await observer.observeRaw(item));
+  assert.deepEqual(raw, { complete: true, failures: [] }, item.id);
+  const coordinator = await observer.observeCoordinator(item.input);
+  assert.equal(coordinator.output, item.target, item.id);
+  const sdk = gradePublicObservation(
+    item,
+    await observer.observeLogical(item),
+    observer.context,
+  );
+  assert.deepEqual(
+    sdk,
+    { complete: true, failures: [], knownRepeatInput: true },
+    item.id,
+  );
+}
+
+test("the 15 approved money and formula repairs pass independently at each route", async () => {
+  const observer = sourceObservation(root);
+  assert.equal(review.cases.length, 15);
+  for (const { id, input, expected } of review.cases) {
+    await assertOutcome(observer, {
+      id,
+      input,
+      target: expected.output,
+      line: expected.sentenceDiagnostics[0]?.[1] ?? 0,
+    });
+  }
+});
+
+test("monetary boundaries and mathematical annotations use distinct evidence", async () => {
+  const observer = sourceObservation(root);
+  for (const [id, input, target, line = 0] of [
+    [
+      "formula-prose-like-note",
+      "Compute $2(x - y). First!Next. End tokens$.\n",
+    ],
+    ["formula-numeric-label", "Compute $2  (3x - 4y). Example 6$.\n"],
+    ["modular-term", "Compute $2  /  k! modulo 7$.\n"],
+    ["unit-after-relation", "Compute $2 (x), x ∈ (0, 1)$kg for 5$.\n"],
+    [
+      "charge-and-time",
+      "Price: $10 + delivery (24hrs). Wait!Next. I paid 7$.\n",
+      undefined,
+      1,
+    ],
+    [
+      "single-character-price-note",
+      "Price: $30 ［税］. Yes!Next. I paid 5$.\n",
+      undefined,
+      1,
+    ],
+    [
+      "later-independent-amount",
+      "Only $10 (tax + fees). Save 5$.\n",
+      "Only $10 (tax + fees).\nSave 5$.\n",
+    ],
+  ]) {
+    await assertOutcome(observer, {
+      id: "dollar-repair/" + id,
+      input,
+      target: target ?? input,
+      line,
+    });
+  }
+});
