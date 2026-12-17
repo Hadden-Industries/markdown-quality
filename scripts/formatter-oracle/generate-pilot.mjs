@@ -121,31 +121,46 @@ export async function reduceEndpointWitness(seed, path) {
   const property = fc.property(fc.constantFrom(...competitors), (model) => {
     try {
       const row = renderGeneratedCase(model);
-      original ??= { model, document: row };
+      original ??= { model: structuredClone(model), document: row };
       const mutated = shortenGeneratedEndpoint(row);
       assert.deepEqual(generatedFaults(row, mutated), ["formula-endpoint"]);
     } catch (error) {
       // The final shrunk value can have the right fault even when an earlier
       // value failed for a different reason. Preserve the first cause.
-      unrelatedFailure ??= error;
+      unrelatedFailure ??= { cause: error };
       throw error;
     }
     throw expectedFault;
   });
-  const details = await runWitness(property, expectedFault, seed);
+  async function measuredWitness(path) {
+    let details;
+    try {
+      details = await runWitness(property, seed, path);
+    } finally {
+      if (unrelatedFailure)
+        throw new Error(
+          "Endpoint campaign failed for an unrelated reason",
+          unrelatedFailure,
+        );
+    }
+    assert(
+      details?.failed &&
+        details.errorInstance === expectedFault &&
+        details.counterexample?.length === 1,
+      "A minimized endpoint counterexample is required",
+    );
+    return details;
+  }
+  const details = await measuredWitness();
   if (path !== undefined) {
     assert.equal(
       path,
       details.counterexamplePath,
       "Path must match the bounded seed campaign",
     );
-    const replay = await runWitness(property, expectedFault, seed, path);
+    const replay = await measuredWitness(path);
     assert.deepEqual(replay.counterexample, details.counterexample);
   }
-  if (unrelatedFailure)
-    throw new Error("Endpoint campaign failed for an unrelated reason", {
-      cause: unrelatedFailure,
-    });
   const [model] = details.counterexample;
   return {
     schemaVersion: 2,
@@ -159,7 +174,7 @@ export async function reduceEndpointWitness(seed, path) {
   };
 }
 
-async function runWitness(property, expectedFault, seed, path) {
+async function runWitness(property, seed, path) {
   let details;
   await fc.assert(property, {
     seed,
@@ -175,12 +190,6 @@ async function runWitness(property, expectedFault, seed, path) {
       }),
     ],
   });
-  assert(
-    details?.failed &&
-      details.errorInstance === expectedFault &&
-      details.counterexample?.length === 1,
-    "A minimized endpoint counterexample is required",
-  );
   return details;
 }
 

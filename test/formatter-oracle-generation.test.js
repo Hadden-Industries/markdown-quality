@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { fromMarkdown } from "mdast-util-from-markdown";
+import { __version as loadedSupplierVersion } from "fast-check";
 import {
   generatePilot,
   reduceEndpointWitness,
@@ -53,6 +54,7 @@ const challengeFamilies = ["radical-balance", "bar-relation"];
 
 test("fixed seeds preserve distinct derivations and the promoted cohort", async () => {
   assert.equal(supplierVersion, "5.0.0");
+  assert.equal(loadedSupplierVersion, supplierVersion);
   assert.equal(training.seed, 0x5e17c0de);
   assert.equal(challenge.seed, training.seed + 2);
   assert.equal(witness.seed, training.seed);
@@ -148,6 +150,11 @@ test("editing a generated model cannot affect any other cohort or witness", asyn
   assert.deepEqual(first.models.slice(2), expected.models.slice(2));
   assert.deepEqual(await generatePilot(training.seed), expected);
   assert.deepEqual(await reduceEndpointWitness(witness.seed), witness);
+  const noShrink = await reduceEndpointWitness(159);
+  assert.equal(noShrink.shrinks, 0);
+  const original = structuredClone(noShrink.original);
+  noShrink.model.frame[0] = "Different ";
+  assert.deepEqual(noShrink.original, original);
 });
 
 test("the generator CLI admits the recorded replay and rejects invalid arguments", () => {
@@ -163,33 +170,64 @@ test("the generator CLI admits the recorded replay and rejects invalid arguments
   }
 });
 
-test("the expected shrunk fault cannot mask a different original error", () => {
+test("the witness reports the first unrelated error during reduction or replay", () => {
   const original = new URL(
     "../scripts/formatter-oracle/generated-case.mjs",
     import.meta.url,
   );
   const actual = JSON.stringify(original.href + "?unmodified");
-  const alternate = `
-    export * from ${actual};
-    import { generatedFaults as score } from ${actual};
-    export function generatedFaults(document, observation) {
-      if (document.input === ${JSON.stringify(witness.original.document.input)})
-        throw new Error("Unrelated original scorer failure");
-      return score(document, observation);
-    }
+  const start =
+    "document.input === " + JSON.stringify(witness.original.document.input);
+  const end = "document.input === " + JSON.stringify(witness.document.input);
+  const script = `
+    import("./scripts/formatter-oracle/generate-pilot.mjs").then(async ({ reduceEndpointWitness }) => {
+      try {
+        await reduceEndpointWitness(${witness.seed}, ${JSON.stringify(witness.path)});
+      } catch (error) {
+        console.log(JSON.stringify({message: error.message, cause: error.cause?.message ?? error.cause}));
+        process.exitCode = 2;
+      }
+    });
   `;
-  const loader = dataUrl(`export function load(url, context, next) {
-    if (url === ${JSON.stringify(original.href)})
-      return {format: "module", source: ${JSON.stringify(alternate)}, shortCircuit: true};
-    return next(url, context);
-  }`);
-  const register = dataUrl(
-    `import { register } from "node:module"; register(${JSON.stringify(loader)});`,
-  );
-  const result = runGenerator(["--import", register], String(witness.seed));
-  assert.equal(result.status, 2, result.stdout + result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout), {
-    complete: false,
-    error: "Endpoint campaign failed for an unrelated reason",
-  });
+  for (const [failure, cause] of [
+    [`if (${start}) throw null;`, null],
+    [`if (${end}) throw new Error("final failure");`, "final failure"],
+    [
+      `if (${start}) throw new Error("first failure"); if (${end}) throw new Error("final failure");`,
+      "first failure",
+    ],
+    [
+      `if (${end} && ++visits > 1) throw new Error("replay failure");`,
+      "replay failure",
+    ],
+  ]) {
+    const alternate = `
+      export * from ${actual};
+      import { generatedFaults as score } from ${actual};
+      let visits = 0;
+      export function generatedFaults(document, observation) {
+        ${failure}
+        return score(document, observation);
+      }
+    `;
+    const loader = dataUrl(`export function load(url, context, next) {
+      if (url === ${JSON.stringify(original.href)})
+        return {format: "module", source: ${JSON.stringify(alternate)}, shortCircuit: true};
+      return next(url, context);
+    }`);
+    const register = dataUrl(
+      `import { register } from "node:module"; register(${JSON.stringify(loader)});`,
+    );
+    const result = spawnSync(
+      process.execPath,
+      ["--import", register, "-e", script],
+      { cwd: root, env: cleanEnvironment, encoding: "utf8", timeout: 15_000 },
+    );
+    assert.ifError(result.error);
+    assert.equal(result.status, 2, result.stdout + result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), {
+      message: "Endpoint campaign failed for an unrelated reason",
+      cause,
+    });
+  }
 });

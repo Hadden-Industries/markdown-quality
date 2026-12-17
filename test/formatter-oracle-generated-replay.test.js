@@ -1,9 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import {
+  gradePublicObservation,
+  oracleLogicalPath,
+  oracleRequestId,
+  oracleRunContext,
+  projectLogicalObservation,
+} from "../scripts/formatter-oracle-contract.mjs";
 import {
   generatedDiagnostic,
   generatedFaults,
@@ -12,6 +20,7 @@ import {
   replayGeneratedWitness,
 } from "../scripts/formatter-oracle/generated-case.mjs";
 import { processLogicalDocument } from "../src/quality.js";
+import { loadConfiguration } from "../src/configuration.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const readFixture = (name) =>
@@ -155,16 +164,28 @@ for (const [label, { document }] of [
   test(
     label + " witness preserves the mandatory public finding and refused bytes",
     async () => {
-      const { input } = document;
-      const path = "docs/sentence-example.md";
+      const {
+        input,
+        target,
+        mandatory: { line },
+      } = document;
+      const item = {
+        id: "generated-witness:" + label.replace(" ", "-"),
+        input,
+        target,
+        line,
+      };
+      const path = oracleLogicalPath;
+      const context = oracleRunContext(loadConfiguration({ root }));
+      const observations = {};
+      const mutated = {};
       for (const [pass, mode] of [
         ["check", "check"],
         ["format", "format"],
         ["repeat", "format"],
         ["recheck", "check"],
       ]) {
-        const requestId =
-          "generated-witness:" + label.replace(" ", "-") + ":" + pass;
+        const requestId = oracleRequestId(item, pass);
         const report = await processLogicalDocument({
           root,
           path,
@@ -172,20 +193,42 @@ for (const [label, { document }] of [
           requestId,
           content: Buffer.from(input),
         });
-        assert.equal(report.exitCode, 1);
+        const expected = { ...context, path, input, mode, requestId };
+        observations[pass] = projectLogicalObservation(report, expected);
+        assert.equal(observations[pass].exitCode, 1);
         assert.equal(
-          report.operationStatus,
+          observations[pass].operationStatus,
           mode === "format" ? "refused" : "completed",
         );
-        assert.equal(report.document.requestId, requestId);
-        assert.equal(
-          Buffer.from(report.document.contentBase64, "base64").toString("utf8"),
-          input,
-        );
-        assert.deepEqual(report.writtenPaths, []);
-        assert.deepEqual(report.diagnostics, [
-          generatedDiagnostic(document, path),
-        ]);
+        if (mode === "format") {
+          const altered = structuredClone(report);
+          const proposal = Buffer.from(target.replace("  ", " "));
+          assert.notEqual(proposal.length, Buffer.byteLength(target));
+          Object.assign(altered.documentResults[0].candidate, {
+            outputSha256: createHash("sha256").update(proposal).digest("hex"),
+            outputBytes: proposal.length,
+            changed: true,
+          });
+          mutated[pass] = projectLogicalObservation(altered, expected);
+        }
       }
+      assert.deepEqual(gradePublicObservation(item, observations, context), {
+        complete: true,
+        failures: [],
+        knownRepeatInput: true,
+      });
+      for (const pass of ["format", "repeat"])
+        assert.deepEqual(
+          gradePublicObservation(
+            item,
+            { ...observations, [pass]: mutated[pass] },
+            context,
+          ),
+          {
+            complete: true,
+            failures: [pass + "-proposal"],
+            knownRepeatInput: true,
+          },
+        );
     },
   );
