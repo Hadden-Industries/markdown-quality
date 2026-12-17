@@ -8,8 +8,11 @@ import { fileURLToPath } from "node:url";
 import {
   assessObservation,
   assessPublicObservation,
+  foundationCases,
+  gradePublicObservation,
   hasApprovedCheck,
   oracleRequestId,
+  oracleLogicalPath,
   projectLogicalObservation,
   quotationCases,
   replayCases,
@@ -17,7 +20,7 @@ import {
 } from "../scripts/formatter-oracle-contract.mjs";
 import { processLogicalDocument } from "../src/quality.js";
 
-const logicalPath = "docs/sentence-example.md";
+const logicalPath = oracleLogicalPath;
 const root = fileURLToPath(new URL("../", import.meta.url));
 
 test("the source quotation CLI reports a complete result and a separate admission failure", () => {
@@ -73,6 +76,35 @@ test("the inventory reconciliation CLI rejects a different fixture source", () =
   assert.match(observed.stderr, /Historical stream identity/u);
 });
 
+test("the four foundation controls exercise live raw reference, candidate and public SDK stages", () => {
+  const observed = spawnSync(
+    process.execPath,
+    ["scripts/observe-formatter-quotation.mjs", "--foundation"],
+    { cwd: root, encoding: "utf8", timeout: 30_000 },
+  );
+  assert.ifError(observed.error);
+  assert.equal(observed.status, 0, observed.stderr);
+  const report = JSON.parse(observed.stdout);
+  assert.equal(report.complete, true);
+  assert.equal(report.passes, true);
+  assert.deepEqual(
+    report.cases.map(({ id }) => id),
+    foundationCases.map(({ id }) => id),
+  );
+  for (const [index, measured] of report.cases.entries()) {
+    const item = foundationCases[index];
+    assert.equal(measured.reference.status, "completed", item.id);
+    assert.equal(measured.reference.observation.input, item.input, item.id);
+    assert.equal(measured.observation.output, item.target, item.id);
+    assert.equal(measured.observation.repeat, item.target, item.id);
+    assert.equal(measured.logical.format.output, item.target, item.id);
+    assert.equal(measured.logical.repeat.output, item.target, item.id);
+    assert.deepEqual(measured.failures, [], item.id);
+  }
+  assert.ok(report.cases[1].reference.failures.includes("check-diagnostics"));
+  assert.ok(report.cases[2].reference.failures.includes("exact-output"));
+});
+
 function finding(rule, line = 1) {
   const layout = rule === "layout";
   return {
@@ -94,6 +126,11 @@ function bindPasses(item, observations) {
       pass,
       {
         ...observation,
+        path: logicalPath,
+        diagnostics: observation.diagnostics.map((record) => ({
+          ...record,
+          path: logicalPath,
+        })),
         operation: pass === "check" || pass === "recheck" ? "check" : "format",
         input: pass === "check" || pass === "format" ? item.input : firstOutput,
         requestId: oracleRequestId(item, pass),
@@ -141,6 +178,12 @@ test("SDK admission binds live reports to the requested document, operation and 
   const wrongOutput = structuredClone(format);
   wrongOutput.documentResults[0].candidate.outputBytes += 1;
   assert.equal(admit(wrongOutput, "format", input), "incomplete");
+  const stalePolicy = structuredClone(format);
+  stalePolicy.configuration.analyzerLimits.maxDocumentBytes -= 1;
+  assert.equal(admit(stalePolicy, "format", input), "incomplete");
+  const malformed = structuredClone(check);
+  malformed.documentResults = [null];
+  assert.equal(admit(malformed, "check", input), "incomplete");
   for (const [field, value] of [
     ["qualityStatus", "incomplete"],
     ["qualityBasis", "input"],
@@ -399,6 +442,15 @@ test("SDK format evidence grades the two independently observable quotation boun
     [item.input, ["format-exterior-break"]],
     [item.target.trimEnd(), []],
     [item.target.replace("left.", "arrived."), []],
+    [item.target.replace("\n", "\n\n"), ["format-exterior-break"]],
+    [
+      item.target.replace(String.fromCharCode(96), ""),
+      ["format-literal-bytes"],
+    ],
+    [
+      item.target.replace("world. How", "world.\nHow") + item.literal + "\n",
+      ["format-literal-bytes"],
+    ],
     [
       item.input.replace("world. How", "world.\nHow"),
       ["format-literal-bytes", "format-exterior-break"],
@@ -417,7 +469,13 @@ test("SDK format evidence grades the two independently observable quotation boun
               : observation(actual),
         }),
       ),
-      actual !== item.target ? ["format-bytes", ...failures] : [],
+      actual !== item.target
+        ? [
+            "format-bytes",
+            ...(actual === item.input ? ["repeat-target"] : []),
+            ...failures,
+          ]
+        : [],
     );
   }
 });
@@ -476,7 +534,28 @@ test("diagnostic identity is part of the raw and SDK contracts", async () => {
       repeat: check,
       recheck: check,
     }),
-    ["format-identity", "repeat-identity", "recheck-identity"],
+    ["format-identity", "repeat-unavailable", "recheck-unavailable"],
+  );
+  const anotherPath = "docs/another.md";
+  const requestId = oracleRequestId(item, "format");
+  const alternate = projectLogicalObservation(
+    await processLogicalDocument({
+      root,
+      path: anotherPath,
+      mode: "format",
+      content: Buffer.from(item.input),
+      requestId,
+    }),
+    { path: anotherPath, input: item.input, mode: "format", requestId },
+  );
+  assert.equal(alternate.status, "completed");
+  assert.equal(
+    gradePublicObservation(item, { ...operations, format: alternate }).complete,
+    false,
+  );
+  assert.deepEqual(
+    assessPublicObservation(item, { ...operations, format: alternate }),
+    ["format-identity", "repeat-unavailable", "recheck-unavailable"],
   );
   const corrupted = await run("format", "format", (result) => {
     const wrong = Buffer.from(item.input.replace("Alpha!", "Alpha?"));
@@ -510,6 +589,7 @@ test("second-pass checks retain the known editable input contract after a missed
     assert.deepEqual(assessObservation(item, raw), [
       "exact-output",
       "check-format-agreement",
+      "repeat-target",
       "repeat-format-agreement",
       "exterior-break",
     ]);
@@ -522,6 +602,7 @@ test("second-pass checks retain the known editable input contract after a missed
       [
         "exact-output",
         "check-format-agreement",
+        "repeat-target",
         "repeat-would-reformat",
         "repeat-diagnostics",
         "exterior-break",
@@ -546,6 +627,7 @@ test("second-pass checks retain the known editable input contract after a missed
   });
   assert.deepEqual(assessPublicObservation(authored, observed), [
     "format-bytes",
+    "repeat-target",
     "format-exterior-break",
   ]);
   assert.deepEqual(
@@ -555,6 +637,7 @@ test("second-pass checks retain the known editable input contract after a missed
     }),
     [
       "format-bytes",
+      "repeat-target",
       "recheck-diagnostics",
       "recheck-exit",
       "format-exterior-break",
@@ -570,22 +653,67 @@ test("second-pass checks retain the known editable input contract after a missed
   assert.equal(hasApprovedCheck(authored, fused.input.trimEnd()), false);
 });
 
+test("SDK repeat independently grades a blocked first output from a known sibling", () => {
+  const item = replayCases.find(({ id }) => id === "A/01");
+  const blocked = replayCases.find(({ id }) => id === "A/03");
+  const clean = {
+    status: "completed",
+    output: blocked.input,
+    exitCode: 0,
+    diagnostics: [],
+    errors: [],
+    writes: [],
+  };
+  const diagnosed = {
+    ...clean,
+    exitCode: 1,
+    diagnostics: [finding("fused", blocked.line)],
+  };
+  const candidate = {
+    outputSha256: createHash("sha256").update(blocked.input).digest("hex"),
+    outputBytes: Buffer.byteLength(blocked.input),
+    changed: false,
+  };
+  const observed = bindPasses(item, {
+    check: { ...clean, output: item.input },
+    format: clean,
+    repeat: {
+      ...diagnosed,
+      operationStatus: "refused",
+      documentResults: [{ candidate }],
+    },
+    recheck: diagnosed,
+  });
+  assert.deepEqual(assessPublicObservation(item, observed), ["format-bytes"]);
+  assert.deepEqual(
+    assessPublicObservation(item, {
+      ...observed,
+      repeat: { ...observed.repeat, diagnostics: [], exitCode: 0 },
+    }),
+    ["format-bytes", "repeat-diagnostics", "repeat-exit"],
+  );
+});
+
 test("the complete Q1 run requires a single observed effective configuration", () => {
   const configuration = "a".repeat(64);
-  const cases = quotationCases.map(({ id }) => ({
+  const cases = quotationCases.map(({ id, target }) => ({
     id,
     status: "completed",
     failures: [],
+    observation: { output: target, repeat: target },
     logical: Object.fromEntries(
       ["check", "format", "repeat", "recheck"].map((pass) => [
         pass,
-        { status: "completed", configuration },
+        { status: "completed", configuration, output: target },
       ]),
     ),
   }));
   assert.equal(summarizeQuotationRun(cases, configuration).passes, true);
   assert.equal(summarizeQuotationRun(cases, "c".repeat(64)).complete, false);
-  cases[3].logical.check.configuration = "b".repeat(64);
+  cases[3].logical.check = {
+    status: "incomplete",
+    configuration: "b".repeat(64),
+  };
   assert.deepEqual(summarizeQuotationRun(cases, configuration), {
     complete: false,
     passes: false,
@@ -594,7 +722,7 @@ test("the complete Q1 run requires a single observed effective configuration", (
   });
   cases[3].logical.check.configuration = undefined;
   assert.equal(summarizeQuotationRun(cases, configuration).complete, false);
-  cases[3].logical.check.configuration = configuration;
+  cases[3].logical.check = cases[0].logical.check;
   assert.equal(
     summarizeQuotationRun([...cases.slice(0, 3), cases[0]], configuration)
       .complete,
