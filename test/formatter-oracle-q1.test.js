@@ -143,4 +143,16 @@ test("nested TeX quotations resolve curly word marks and measurements before the
     assert.equal(raw(target), target);
     assert.deepEqual(auditSentenceLayout(target, parse(target)), []);
   }
+  const prefix = "Type “" + backticks + "2” to begin.";
+  const target = prefix + "\nEnd with ''.\nOr enter “''” to cancel.\n";
+  assert.equal(
+    raw(prefix + " End with ''. Or enter “''” to cancel.\n"),
+    target,
+  );
+  assert.equal(raw(target), target);
+  const separate = "Use “" + backticks + "v2” and “''”.";
+  assert.equal(
+    raw(separate + " Then continue.\n"),
+    separate + "\nThen continue.\n",
+  );
 });

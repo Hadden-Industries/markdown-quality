@@ -11,6 +11,7 @@ import {
   hostFragment,
 } from "./literal-protection.js";
 import { diagnosticPosition } from "./markdown-inlines.js";
+import { numberedReferenceAbbreviations } from "./sentence-policy.js";
 import { maximumLength as maximumReferenceLength } from "./named-references.js";
 import {
   decodeMarkdown,
@@ -90,6 +91,7 @@ const wrapExemptWords = new Set([
   "as",
 ]);
 const abbreviations = new Set([
+  ...numberedReferenceAbbreviations,
   "Mr",
   "Mrs",
   "Ms",
@@ -112,18 +114,8 @@ const abbreviations = new Set([
   "Rd",
   "Blvd",
   "Dept",
-  "vol",
   "pp",
   "p",
-  "Ch",
-  "Fig",
-  "Figs",
-  "Ref",
-  "Refs",
-  "Eq",
-  "Eqs",
-  "sec",
-  "Sec",
   "cf",
   "viz",
   "etc",
@@ -154,13 +146,6 @@ const abbreviations = new Set([
   "Sun",
   "nos",
   "dept",
-  "ch",
-  "fig",
-  "figs",
-  "ref",
-  "refs",
-  "eq",
-  "eqs",
   "inc",
   "ltd",
   "corp",
@@ -171,7 +156,6 @@ const abbreviations = new Set([
   "al",
   "ca",
   "pg",
-  "Vol",
   "pt",
   "pts",
   "Jun",
@@ -650,17 +634,23 @@ function texPairStart(text, first, token) {
 // enclosing close from the consecutive eligible TeX and curly marks.
 function texMeasurementMarks(text, prose) {
   const measurements = new Set();
-  let first, previous, possible;
+  let previous, possible, trailingQuote;
   for (const token of prose) {
-    if (token.kind === "hardBreak") possible = undefined;
+    if (
+      token.kind === "hardBreak" ||
+      (token.kind === "text" && token.raw === "“" && !token.escaped)
+    )
+      possible = trailingQuote = undefined;
+    if (possible !== undefined && texPairStart(text, previous, token)) {
+      // Only the first eligible TeX pair after the numeric mark
+      // can supply its enclosing close.
+      trailingQuote = token.raw === "'" ? token.end : undefined;
+      if (text[trailingQuote] !== "”") possible = undefined;
+    }
     if (token.kind === "text" && token.raw === "”" && !token.escaped) {
-      if (
-        possible !== undefined &&
-        previous?.raw === "'" &&
-        previous.end === token.start &&
-        texPairStart(text, first, previous)
-      )
+      if (possible !== undefined && trailingQuote === token.start)
         measurements.add(possible);
+      trailingQuote = undefined;
       possible =
         previous?.kind === "text" &&
         previous.end === token.start &&
@@ -668,7 +658,6 @@ function texMeasurementMarks(text, prose) {
           ? token.start
           : undefined;
     }
-    first = previous;
     previous = token;
   }
   return measurements;

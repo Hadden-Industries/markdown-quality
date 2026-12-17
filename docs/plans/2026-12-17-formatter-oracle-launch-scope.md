@@ -120,3 +120,10 @@ Preserve the earlier requirements and review dispositions.
 
 Require joint public and raw results on those controls, the earlier quotation and dollar sets, the retained historical panel, the frozen corpus, and resource tests.
 Keep the package freeze and the reserved challenge pending until foreground findings have a disposition.
+
+The review of `67a5c877` showed that a general caption can still borrow the evidence of a complete price or rate.
+When both readings are available, a recognized numbered reference or a complete mathematical call supplies evidence that a suffix belongs to the formula.
+Match reference abbreviations through the same list as the sentence scanner.
+Corroborate the local adjective, quantity, or symbolic role before classifying a parenthesized word.
+In TeX speech, an inch mark can use the next eligible TeX close and its adjacent curly close.
+A separate curly opener or another TeX endpoint ends that evidence.

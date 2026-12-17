@@ -8,3 +8,25 @@ export const sentenceDefaults = Object.freeze({
 });
 
 export const sentencePolicySha256 = digest(JSON.stringify(sentenceDefaults));
+
+// These numbered references keep the abbreviation's period within its phrase.
+export const numberedReferenceAbbreviations = Object.freeze([
+  "Ch",
+  "ch",
+  "Fig",
+  "fig",
+  "Figs",
+  "figs",
+  "Ref",
+  "ref",
+  "Refs",
+  "refs",
+  "Eq",
+  "eq",
+  "Eqs",
+  "eqs",
+  "Sec",
+  "sec",
+  "Vol",
+  "vol",
+]);

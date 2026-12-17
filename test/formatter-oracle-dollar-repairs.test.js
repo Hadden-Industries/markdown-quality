@@ -164,6 +164,38 @@ test("monetary boundaries and mathematical annotations use distinct evidence", a
       "Only $10 (1h - 2h). Save 5$.\n",
       "Only $10 (1h - 2h).\nSave 5$.\n",
     ],
+    [
+      "scoped-membership-reference-with-unit",
+      "Use $2  | n: n ∈ S. See f(n)$m/s^2. Alpha!Beta. I paid 5$.\n",
+      undefined,
+      1,
+    ],
+    [
+      "scoped-membership-reference-phrase-with-unit",
+      "Use $2  | n: n ∈ S. See also f(n)$m/s^2. Alpha!Beta. I paid 5$.\n",
+      undefined,
+      1,
+    ],
+    [
+      "price-plural-before-independent-formula",
+      "Price: $10 + log file(s). Wait!Next. Use (1)$x  +  y$.\n",
+      undefined,
+      1,
+    ],
+    [
+      "price-size-before-independent-formula",
+      "Price: $10 + extra size L shirt(s). Wait!Next. Use (1)$x  +  y$.\n",
+      undefined,
+      1,
+    ],
+    ["factorial-unnamed-function", "Compute $2x! erf 2x  =  y$.\n"],
+    ["symbolic-angle-multiplier", "Compute $2π  (90° - 45°). Case 2$.\n"],
+    ["indexed-angle-coefficient", "Compute $2  (3θ₁ - 45°). Case 2$.\n"],
+    [
+      "rate-before-short-sentence",
+      "Rate: $10/h (cash). Book Now. 5$ deposit.\n",
+      "Rate: $10/h (cash).\nBook Now.\n5$ deposit.\n",
+    ],
   ]) {
     await assertOutcome(observer, {
       id: "dollar-repair/" + id,
