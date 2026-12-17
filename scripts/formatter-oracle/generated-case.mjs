@@ -14,6 +14,7 @@ import {
   auditSentenceLayout,
   formatSentences,
 } from "../../src/sentence-layout.js";
+import { expectedOracleDiagnostic } from "./diagnostic.mjs";
 
 export function renderGeneratedCase({
   amount,
@@ -39,10 +40,7 @@ export function observeGeneratedCase({ input }) {
   const output = formatSentences(input, tree);
   return {
     spans: [...inlineExpressions(input)].map(({ start, end }) => [start, end]),
-    diagnostics: auditSentenceLayout(input, tree).map(({ rule, line }) => ({
-      rule,
-      line,
-    })),
+    diagnostics: auditSentenceLayout(input, tree),
     output,
     repeat: formatSentences(output, parse(output)),
   };
@@ -61,6 +59,10 @@ export function hasCompetingEndpoints(document) {
     if (edge.start === start && edge.end === end) return priceEdge;
   }
   return false;
+}
+
+export function generatedDiagnostic({ mandatory: { rule, line } }, path) {
+  return expectedOracleDiagnostic(rule, line, "sentence", path);
 }
 
 export function generatedFaults(document, observation) {
@@ -83,7 +85,9 @@ export function generatedFaults(document, observation) {
     )
   )
     failures.push("missing-finding");
-  if (!isDeepStrictEqual(observation.diagnostics, [document.mandatory]))
+  if (
+    !isDeepStrictEqual(observation.diagnostics, [generatedDiagnostic(document)])
+  )
     failures.push("diagnostic-list");
   if (observation.output !== document.target) failures.push("target");
   if (observation.repeat !== observation.output) failures.push("convergence");
@@ -94,7 +98,7 @@ export function shortenGeneratedEndpoint(document) {
   const [start, end] = document.expression;
   return {
     spans: [[start, end - 1]],
-    diagnostics: [document.mandatory],
+    diagnostics: [generatedDiagnostic(document)],
     output: document.target,
     repeat: document.target,
   };
@@ -120,22 +124,42 @@ export function replayGeneratedWitness(witness) {
     approvedWitnesses[witness.schemaVersion],
     "Unrecognized promoted witness identity",
   );
-  const expected = renderGeneratedCase(witness.model);
-  assert.deepEqual(
-    expected,
-    witness.document,
-    "Stored witness belongs to this model",
-  );
+  const minimized = replayWitnessCase(witness, witness.injectedFault);
+  if (!witness.original) return minimized;
+  return {
+    ...minimized,
+    original: replayWitnessCase(witness.original, witness.injectedFault),
+  };
+}
+
+function replayWitnessCase({ model, document }, injectedFault) {
+  const expected = renderGeneratedCase(model);
+  assert.deepEqual(expected, document, "Stored witness belongs to this model");
   const observation = observeGeneratedCase(expected);
   const failures = generatedFaults(expected, observation);
+  if (model.competing && !hasCompetingEndpoints(expected))
+    failures.push("candidate-overlap");
   const mutation = shortenGeneratedEndpoint(expected);
   const injected = generatedFaults(expected, mutation);
-  assert.deepEqual(
-    injected,
-    [witness.injectedFault],
-    "Stored injected failure",
-  );
+  assert.deepEqual(injected, [injectedFault], "Stored injected failure");
   return { observation, failures, injected, injectedSpans: mutation.spans };
+}
+
+function renderedCohortIdentity(rows, schemaVersion) {
+  return generatedIdentity(
+    schemaVersion === 1
+      ? rows.map(
+          ({ document: { input, target, expression, amount, mandatory } }) => [
+            input,
+            target,
+            expression,
+            amount,
+            mandatory.rule,
+            mandatory.line,
+          ],
+        )
+      : rows,
+  );
 }
 
 export function replayGeneratedCorpus(fixture) {
@@ -145,12 +169,18 @@ export function replayGeneratedCorpus(fixture) {
     "Unrecognized promoted corpus identity",
   );
   const cases = [];
-  for (const { models } of [fixture.training, fixture.challenge]) {
-    for (const stored of models) {
+  const cohortDigests = [];
+  for (const { models, sha256 } of [fixture.training, fixture.challenge]) {
+    const rendered = models.map((stored) => {
       const model = Array.isArray(stored)
         ? { amount: stored[0], expression: stored[1], frame: stored[2] }
         : stored;
-      const document = renderGeneratedCase(model);
+      return { model, document: renderGeneratedCase(model) };
+    });
+    const digest = renderedCohortIdentity(rendered, fixture.schemaVersion);
+    assert.equal(digest, sha256, "Rendered corpus identity changed");
+    cohortDigests.push(digest);
+    for (const { model, document } of rendered) {
       const failures = generatedFaults(
         document,
         observeGeneratedCase(document),
@@ -165,6 +195,7 @@ export function replayGeneratedCorpus(fixture) {
   const failures = cases.filter((row) => row.failures.length);
   return {
     cases: cases.length,
+    cohortDigests,
     competing: cases.filter((row) => row.competing).length,
     failures,
     witness,
@@ -181,7 +212,9 @@ if (
     const result = replayGeneratedCorpus(fixture);
     console.log(JSON.stringify({ complete: true, ...result }));
     process.exitCode = Number(
-      result.failures.length > 0 || result.witness.failures.length > 0,
+      result.failures.length > 0 ||
+        result.witness.failures.length > 0 ||
+        (result.witness.original?.failures.length ?? 0) > 0,
     );
   } catch (error) {
     console.log(JSON.stringify({ complete: false, error: error.message }));

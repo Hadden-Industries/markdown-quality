@@ -206,6 +206,14 @@
       "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
     },
     {
+      "id": "formatter-oracle-generate-replay-cli",
+      "dependency": "scripts/formatter-oracle/generate-pilot.mjs",
+      "consumer": "test/formatter-oracle-generation.test.js",
+      "kind": "spawn",
+      "evidence": "Generation tests invoke witness dispatch for the recorded path and rejected arguments",
+      "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
+    },
+    {
       "id": "formatter-oracle-generated-replay-cli",
       "dependency": "scripts/formatter-oracle/generated-case.mjs",
       "consumer": "test/formatter-oracle-generated-replay.test.js",

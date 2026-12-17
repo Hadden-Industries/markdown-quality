@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+  generatedDiagnostic,
   generatedFaults,
   observeGeneratedCase,
   replayGeneratedCorpus,
@@ -68,11 +69,30 @@ test("both promoted corpora replay in a process with the supplier blocked", () =
     assert.equal(report.complete, true);
     assert.equal(report.cases, cases);
     assert.equal(report.competing, competing);
+    const fixture = readFixture(name);
+    assert.deepEqual(report.cohortDigests, [
+      fixture.training.sha256,
+      fixture.challenge.sha256,
+    ]);
     assert.deepEqual(report.failures, []);
     assert.deepEqual(report.witness.failures, []);
     assert.deepEqual(report.witness.observation.spans, [span]);
     assert.deepEqual(report.witness.injected, ["formula-endpoint"]);
     assert.deepEqual(report.witness.injectedSpans, [[span[0], span[1] - 1]]);
+    if (fixture.witness.original) {
+      const { document } = fixture.witness.original;
+      const [start, end] = document.expression;
+      const { original } = report.witness;
+      assert.deepEqual(original.observation.spans, [[start, end]]);
+      assert.equal(original.observation.output, document.target);
+      assert.equal(original.observation.repeat, document.target);
+      assert.deepEqual(original.observation.diagnostics, [
+        generatedDiagnostic(document),
+      ]);
+      assert.deepEqual(original.failures, []);
+      assert.deepEqual(original.injected, ["formula-endpoint"]);
+      assert.deepEqual(original.injectedSpans, [[start, end - 1]]);
+    }
   }
 });
 
@@ -97,7 +117,8 @@ test("a correct mandatory finding does not excuse a duplicate or an unexpected f
   const { document } = witness;
   const observed = observeGeneratedCase(document);
   assert.deepEqual(generatedFaults(document, observed), []);
-  for (const finding of [document.mandatory, { rule: "fused", line: 1 }]) {
+  const expected = generatedDiagnostic(document);
+  for (const finding of [expected, { ...expected, line: 1 }]) {
     assert.deepEqual(
       generatedFaults(document, {
         ...observed,
@@ -110,39 +131,61 @@ test("a correct mandatory finding does not excuse a duplicate or an unexpected f
     generatedFaults(document, { ...observed, diagnostics: [] }),
     ["missing-finding", "diagnostic-list"],
   );
-});
-
-test("the minimized witness preserves the mandatory public finding and refused bytes", async () => {
-  const { input, mandatory } = witness.document;
-  const path = "docs/sentence-example.md";
-  for (const [pass, mode] of [
-    ["check", "check"],
-    ["format", "format"],
-    ["repeat", "format"],
-    ["recheck", "check"],
+  for (const changed of [
+    { column: 2 },
+    { message: "Wrong" },
+    { severity: "warning" },
+    { source: "formatter" },
   ]) {
-    const requestId = "generated-witness:" + pass;
-    const report = await processLogicalDocument({
-      root,
-      path,
-      mode,
-      requestId,
-      content: Buffer.from(input),
-    });
-    assert.equal(report.exitCode, 1);
-    assert.equal(
-      report.operationStatus,
-      mode === "format" ? "refused" : "completed",
-    );
-    assert.equal(report.document.requestId, requestId);
-    assert.equal(
-      Buffer.from(report.document.contentBase64, "base64").toString("utf8"),
-      input,
-    );
-    assert.deepEqual(report.writtenPaths, []);
     assert.deepEqual(
-      report.diagnostics.map(({ rule, line }) => ({ rule, line })),
-      [mandatory],
+      generatedFaults(document, {
+        ...observed,
+        diagnostics: [{ ...expected, ...changed }],
+      }),
+      ["diagnostic-list"],
     );
   }
 });
+
+for (const [label, { document }] of [
+  ["legacy", legacy.witness],
+  ["original adjacent", witness.original],
+  ["minimized adjacent", witness],
+])
+  test(
+    label + " witness preserves the mandatory public finding and refused bytes",
+    async () => {
+      const { input } = document;
+      const path = "docs/sentence-example.md";
+      for (const [pass, mode] of [
+        ["check", "check"],
+        ["format", "format"],
+        ["repeat", "format"],
+        ["recheck", "check"],
+      ]) {
+        const requestId =
+          "generated-witness:" + label.replace(" ", "-") + ":" + pass;
+        const report = await processLogicalDocument({
+          root,
+          path,
+          mode,
+          requestId,
+          content: Buffer.from(input),
+        });
+        assert.equal(report.exitCode, 1);
+        assert.equal(
+          report.operationStatus,
+          mode === "format" ? "refused" : "completed",
+        );
+        assert.equal(report.document.requestId, requestId);
+        assert.equal(
+          Buffer.from(report.document.contentBase64, "base64").toString("utf8"),
+          input,
+        );
+        assert.deepEqual(report.writtenPaths, []);
+        assert.deepEqual(report.diagnostics, [
+          generatedDiagnostic(document, path),
+        ]);
+      }
+    },
+  );
