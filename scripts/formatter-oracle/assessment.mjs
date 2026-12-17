@@ -19,6 +19,9 @@ export function assessOracleRun({
   for (const { id, references } of obligations) {
     if (!id || declared.has(id)) problems.push("invalid-obligation:" + id);
     declared.add(id);
+    for (const role of references)
+      if (role === "parent" || role === "candidate")
+        problems.push("reserved-reference-role:" + role);
     for (const role of [
       "candidate",
       ...references,
