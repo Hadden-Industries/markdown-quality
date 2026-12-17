@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
+import { native } from "../commands.js";
+import {
+  gradePublicObservation,
+  projectLogicalObservation,
+} from "../formatter-oracle-contract.mjs";
+import { assessOracleRun } from "./assessment.mjs";
+import { sourceObservation } from "./consumer-observation.mjs";
+import { foundationIdentity } from "./foundation-subject.mjs";
+import { gradeRawMeasurement } from "./historical-sensitivity.mjs";
+import {
+  admitObservationBatch,
+  decodeObservationLine,
+} from "./observation-batch.mjs";
+import { measureOracleRanges } from "./ranges.mjs";
+
+const sourceWorker = fileURLToPath(
+  new URL("./foundation-observation-worker.mjs", import.meta.url),
+);
+const rawObligations = [
+  "exact-output",
+  "convergence",
+  "check-would-reformat",
+  "check-format-agreement",
+  "meaning",
+  "check-diagnostics",
+  "repeat-target",
+  "repeat-would-reformat",
+  "repeat-format-agreement",
+  "repeat-diagnostics",
+];
+const sdkObligations = ["check", "format", "repeat", "recheck"]
+  .flatMap((pass) =>
+    ["bytes", "diagnostics", "exit", "errors", "writes"].map(
+      (kind) => pass + "-" + kind,
+    ),
+  )
+  .concat(["format-proposal", "repeat-proposal", "repeat-target"]);
+
+export function readFoundationSource(root, mode, item) {
+  const { context } = sourceObservation(root);
+  const expected = {
+    identity: foundationIdentity(mode, item, context.configuration),
+    keys: ["raw", "coordinator", "sdk", "cli"],
+  };
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([name]) => !/^(?:NODE_OPTIONS|NODE_TEST_CONTEXT)$/iu.test(name),
+    ),
+  );
+  let response;
+  try {
+    response = decodeObservationLine(
+      native(process.execPath, [sourceWorker, mode, item.id], {
+        cwd: root,
+        env,
+        timeout: 30_000,
+        maxBuffer: 8_388_608,
+      }),
+    );
+  } catch (error) {
+    return {
+      status: "incomplete",
+      reason: "worker-output",
+      exitCode: error.status ?? null,
+    };
+  }
+  const batch = admitObservationBatch(response?.batch, expected, 0);
+  if (batch.status !== "complete") return batch;
+  return {
+    status: "complete",
+    context,
+    identity: expected.identity,
+    measures: Object.fromEntries(
+      batch.records.map(({ key, observation }) => [key, observation]),
+    ),
+  };
+}
+
+function measuredStatus(complete, correct) {
+  if (!complete) return "unavailable";
+  return correct ? "pass" : "fail";
+}
+
+function foundationRanges(item, measures) {
+  const dollar = item.input.indexOf("$");
+  if (item.id !== "E/01" || dollar < 0) return [];
+  const end = item.input.lastIndexOf("$") + 1;
+  const approved = item.target.slice(dollar, end);
+  return [
+    ["raw", measures.raw.first?.output],
+    ["coordinator", measures.coordinator.output],
+    ["sdk", measures.sdk.format?.output],
+  ].map(([stage, output]) => {
+    const ranges =
+      typeof output === "string"
+        ? measureOracleRanges(item.input, output, [
+            { id: "expression", kind: "literal", start: dollar, end },
+          ])
+        : { aligned: false };
+    return {
+      stage,
+      aligns: ranges.aligned,
+      preservesLiteral: ranges.ranges?.[0]?.bytes === approved,
+    };
+  });
+}
+
+/** Separate the SDK-only historical error from the passing raw observation. */
+export function assessFoundationCase(mode, item, historical, source) {
+  if (source.status !== "complete")
+    return { status: "incomplete", exitCode: 2, source };
+  const { context, measures } = source;
+  const liveRaw = gradeRawMeasurement(item, measures.raw);
+  const liveSdk = gradePublicObservation(item, measures.sdk, context);
+  const { report, path, requestId } = measures.cli;
+  const liveCli = projectLogicalObservation(report, {
+    ...context,
+    path,
+    requestId,
+    input: item.input,
+    mode: "format",
+  });
+  const checks = [
+    {
+      stage: "raw",
+      properties: rawObligations,
+      parent: historical.raw,
+      candidate: liveRaw,
+      references: { "checkout-snapper": historical.reference },
+    },
+    {
+      stage: "sdk",
+      properties: sdkObligations,
+      parent: historical.sdk,
+      candidate: liveSdk,
+      references: {},
+    },
+  ];
+  const obligations = [];
+  const records = [];
+  for (const { stage, properties, parent, candidate, references } of checks) {
+    for (const property of properties) {
+      const id = item.id + "/" + stage + "/" + property;
+      obligations.push({
+        id,
+        mandatory: true,
+        references: Object.keys(references),
+      });
+      for (const [role, grade] of Object.entries({
+        parent,
+        candidate,
+        ...references,
+      })) {
+        records.push({
+          id,
+          role,
+          status: measuredStatus(
+            grade.complete,
+            !grade.failures.includes(property),
+          ),
+        });
+      }
+    }
+  }
+  const stageEvidence = {
+    raw: liveRaw,
+    sdk: liveSdk,
+    coordinator: {
+      matches: measures.coordinator.output === item.target,
+      restored: measures.coordinator.observed.map(({ prepared, restored }) => ({
+        prepared,
+        restored,
+      })),
+    },
+    cli: {
+      complete: liveCli.status === "completed",
+      agreesWithSdk:
+        liveCli.status === "completed" &&
+        isDeepStrictEqual(liveCli, measures.sdk.format),
+    },
+    ranges: foundationRanges(item, measures),
+  };
+  const assessed = assessOracleRun({ mode, obligations, records });
+  const missing = assessed.exitCode === 2 || !stageEvidence.cli.complete;
+  const preserved =
+    stageEvidence.coordinator.matches &&
+    stageEvidence.cli.agreesWithSdk &&
+    stageEvidence.ranges.every(({ preservesLiteral }) => preservesLiteral);
+  const passing = assessed.exitCode === 0 && preserved;
+  return {
+    status: missing ? "incomplete" : passing ? "pass" : "adverse",
+    exitCode: missing ? 2 : Number(!passing),
+    assessment: assessed,
+    stageEvidence,
+  };
+}

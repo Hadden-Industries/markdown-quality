@@ -309,6 +309,15 @@ async function measureEngine(observe, fixture, original) {
   return result;
 }
 
+/** Observe both passes with the same independent meaning comparison. */
+export function observeFormatterStage(fixture, observe) {
+  return measureEngine(
+    observe,
+    fixture,
+    meaning(fixture.input, fixture.options),
+  );
+}
+
 export async function compareCase(fixture, reference, candidate) {
   const { id, stage, input, options } = fixture;
   const original = meaning(input, fixture.options);
