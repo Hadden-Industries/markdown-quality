@@ -27,3 +27,24 @@ Expanding support for combinations of those options delayed verification of the 
 
 The launch controls preserve the 155 legacy and 135 promoted inputs, the supplier-free replay, approved refusal and diagnostic outcomes, and the original and minimized witness bytes.
 Product acceptance still depends on the real consumer comparison, the historical sensitivity panel, the open formatter regressions, and all required review and release gates.
+
+## Review milestones
+
+The maintainer approved a prospective cadence change at checkpoint `afe0069` after the launch-scope review series.
+Keep small signed checkpoints and focused checks.
+Run broader verification at integration and shared-contract changes.
+Keep earlier transcripts and reconcile each verdict against its original target.
+
+- Review the integrated consumer comparison and historical sensitivity work after SLICE-004 and SLICE-005.
+  Include outstanding SLICE-003 repairs, all 72 historical cases, the four failure categories, and the negative controls.
+- Review the production repairs after SLICE-006.
+  Include the quotation matrix, the 15 open review inputs, earlier gains, and the applicable Snapper and issued 4.0.1 comparisons.
+- Review the frozen integrated package after SLICE-007.
+  Include the reserved challenge, the required verification, and the full cumulative ordinary acceptance record.
+
+At each milestone, run the signed full-SHA review and verify cumulative coverage of the scoped base-to-candidate range.
+Require an explicit verdict and the exact diff read.
+Use scoped earlier reviews for material safety, write, compatibility, or evidence-trust risks.
+Group corrective findings before the next applicable review.
+Keep any binding managed review in force and record any unmet intake requirement.
+Start the final Codex Security review after ordinary issues are resolved.

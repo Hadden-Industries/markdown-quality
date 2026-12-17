@@ -16,6 +16,7 @@ import {
   generatedDiagnostic,
   generatedFaults,
   observeGeneratedCase,
+  renderGeneratedCase,
   replayGeneratedCorpus,
   replayGeneratedWitness,
 } from "../scripts/formatter-oracle/generated-corpus.mjs";
@@ -56,14 +57,57 @@ const replayCommand = {
 
 function assertReplayOutcome(report, fixture, expectedExit) {
   const { training, challenge } = fixture;
+  const models = [...training.models, ...challenge.models].map((stored) =>
+    Array.isArray(stored)
+      ? { amount: stored[0], expression: stored[1], frame: stored[2] }
+      : stored,
+  );
+  const approved = new Map(
+    models.map((model) => {
+      const document = renderGeneratedCase(model);
+      return [
+        document.input,
+        { document, competing: model.competing === true },
+      ];
+    }),
+  );
+  const faultTypes = new Set([
+    "formula-endpoint",
+    "amount-contained",
+    "missing-finding",
+    "diagnostic-list",
+    "target",
+    "convergence",
+    "candidate-overlap",
+  ]);
+  let observedCompetition = models.filter(
+    (model) => model.competing === true,
+  ).length;
   assert.equal(report.complete, true);
   assert.equal(report.cases, training.models.length + challenge.models.length);
   assert.deepEqual(report.cohortDigests, [training.sha256, challenge.sha256]);
   assert(Array.isArray(report.failures));
-  assert(
-    report.failures.every(
-      ({ failures }) => Array.isArray(failures) && failures.length > 0,
-    ),
+  for (const { failures, competing, ...document } of report.failures) {
+    const expected = approved.get(document.input);
+    assert(expected, "Unknown or repeated failed case");
+    approved.delete(document.input);
+    assert.deepEqual(document, expected.document);
+    assert(
+      Array.isArray(failures) &&
+        failures.length > 0 &&
+        failures.every((fault) => faultTypes.has(fault)),
+    );
+    assert.equal(typeof competing, "boolean");
+    assert.equal(
+      failures.includes("candidate-overlap"),
+      competing !== expected.competing,
+    );
+    observedCompetition += Number(competing) - Number(expected.competing);
+  }
+  assert.equal(
+    report.competing,
+    observedCompetition,
+    "Unexpected competition count",
   );
   assert.equal(
     Object.hasOwn(report.witness, "original"),
@@ -74,6 +118,16 @@ function assertReplayOutcome(report, fixture, expectedExit) {
   if (reduced.original)
     witnesses.push([report.witness.original, reduced.original]);
   for (const [result, { document }] of witnesses) {
+    assert.equal(
+      typeof result.observation?.output,
+      "string",
+      "Missing first witness output",
+    );
+    assert.equal(
+      typeof result.observation?.repeat,
+      "string",
+      "Missing repeated witness output",
+    );
     assert.deepEqual(
       result.failures,
       generatedFaults(document, result.observation),
@@ -122,17 +176,20 @@ test("the parent denies absent, repeated, malformed and exit-inconsistent output
   assertReplayOutcome(report, current, 0);
   assert.throws(() => assertReplayOutcome({ complete: true }, current, 0));
   assert.throws(() => assertReplayOutcome(report, legacy, 0));
+  assert.throws(() =>
+    assertReplayOutcome({ ...report, competing: 0 }, current, 0),
+  );
   const forged = structuredClone(report);
   forged.witness.original.failures = ["target"];
   assert.throws(() => assertReplayOutcome(forged, current, 0));
   assert.throws(
     () =>
       assertReplayOutcome(
-        { ...report, failures: [{ failures: ["target"] }] },
+        { ...report, failures: [{ failures: [null] }] },
         current,
-        0,
+        1,
       ),
-    /reported exit disagree/u,
+    /Unknown or repeated failed case/u,
   );
 });
 
@@ -348,7 +405,24 @@ test("a finished replay with a lost approved literal reports an adverse status",
   const report = readOracleCommandResult(result, 1);
   assertReplayOutcome(report, current, 1);
   assert.equal(report.complete, true);
+  assert.deepEqual(report.failures, []);
+  assert.deepEqual(report.witness.failures, []);
   assert.deepEqual(report.witness.original.failures, ["target"]);
+  const expected = witness.original.document.target.replace("  ", " ");
+  assert.equal(report.witness.original.observation.output, expected);
+  assert.equal(report.witness.original.observation.repeat, expected);
+  const absent = structuredClone(report);
+  delete absent.witness.original.observation.output;
+  assert.throws(
+    () => assertReplayOutcome(absent, current, 1),
+    /Missing first witness output/u,
+  );
+  const repeatAbsent = structuredClone(report);
+  delete repeatAbsent.witness.original.observation.repeat;
+  assert.throws(
+    () => assertReplayOutcome(repeatAbsent, current, 1),
+    /Missing repeated witness output/u,
+  );
 });
 
 test("offline admission rejects substituted corpus and witness provenance", () => {

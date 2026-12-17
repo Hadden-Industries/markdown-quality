@@ -20,6 +20,7 @@ import {
 import {
   assertClosedOraclePipe,
   assertOraclePaths,
+  readOracleCommandResult,
 } from "./formatter-oracle-cli-support.js";
 
 const { supplierVersion, training, challenge, witness } = JSON.parse(
@@ -235,13 +236,13 @@ test("the generator CLI admits the recorded replay and rejects invalid arguments
     witness.path,
   );
   assert.equal(parsed.status, 0, parsed.stderr);
-  assertReportedWitness(JSON.parse(parsed.stdout), witness.path);
+  assertReportedWitness(readOracleCommandResult(parsed, 0), witness.path);
   for (const bad of [
     runGenerator([], "witness", "invalid"),
     runGenerator([], "witness", String(witness.seed), "80"),
   ]) {
     assert.equal(bad.status, 2, bad.stderr);
-    assert.equal(JSON.parse(bad.stdout).complete, false);
+    assert.equal(readOracleCommandResult(bad, 2).complete, false);
   }
 });
 
@@ -262,7 +263,7 @@ test("frozen campaigns ignore caller fast-check parameters and plugins", () => {
   ]) {
     const result = runGenerator(flags, mode, String(cohort.seed));
     assert.equal(result.status, 0, result.stdout + result.stderr);
-    const report = JSON.parse(result.stdout);
+    const report = readOracleCommandResult(result, 0);
     assert.equal(report.sampled, cohort.sampled);
     assert.equal(generatedIdentity(report.models), cohort.sha256);
     const provenance = report.provenance;
@@ -290,7 +291,7 @@ test("frozen campaigns ignore caller fast-check parameters and plugins", () => {
     witness.path,
   );
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assertReportedWitness(JSON.parse(result.stdout), witness.path);
+  assertReportedWitness(readOracleCommandResult(result, 0), witness.path);
 });
 
 test("the fresh campaign CLI refuses a changed on-disk recipe during generation", () => {
@@ -317,7 +318,7 @@ test("the fresh campaign CLI refuses a changed on-disk recipe during generation"
     String(training.seed),
   );
   assert.equal(result.status, 2, result.stdout.slice(0, 1000) + result.stderr);
-  const report = JSON.parse(result.stdout);
+  const report = readOracleCommandResult(result, 2);
   assert.equal(report.complete, false);
   assert.match(
     report.error,
@@ -356,7 +357,7 @@ test("the diagnostic fingerprint follows the resolved renderer's directory", () 
     String(witness.seed),
   );
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  const report = JSON.parse(result.stdout);
+  const report = readOracleCommandResult(result, 0);
   assert.deepEqual(report.witness, witness);
   assert.equal(
     report.provenance.diagnosticsSha256,
@@ -422,7 +423,7 @@ test("the witness reports the first unrelated error during reduction or replay",
       witness.path,
     );
     assert.equal(result.status, 2, result.stdout + result.stderr);
-    const report = JSON.parse(result.stdout);
+    const report = readOracleCommandResult(result, 2);
     assert.equal(report.complete, false);
     if (cause === null) {
       assert.deepEqual(report, {
