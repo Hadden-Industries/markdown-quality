@@ -158,6 +158,14 @@
       "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
     },
     {
+      "id": "formatter-oracle-snapper-pilot-worker",
+      "dependency": "test/formatter-oracle-pilot-worker.mjs",
+      "consumer": "test/formatter-oracle-import.test.js",
+      "kind": "worker-url",
+      "evidence": "The pilot comparison runs the historical WASM glue in an independent module realm",
+      "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
+    },
+    {
       "id": "document-worker",
       "dependency": "src/document-worker.js",
       "consumer": "src/document-analysis.js",

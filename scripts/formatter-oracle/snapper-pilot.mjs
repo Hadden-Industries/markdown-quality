@@ -82,6 +82,29 @@ function verifyOrigins(data) {
 
 export function expandSnapperPilot(data) {
   assert.equal(data.schemaVersion, 1);
+  assert.deepEqual(
+    data.verification?.payloads,
+    Object.fromEntries(
+      Object.entries(payloads).map(([name, [count, sha256]]) => [
+        name,
+        { count, sha256 },
+      ]),
+    ),
+    "Declared pilot fingerprints",
+  );
+  assert.equal(
+    identity([
+      data.upstream.repository,
+      data.later.profile,
+      data.nativeExtraction.pinnedMarkdownFiles,
+      data.nativeExtraction.textualTestDeclarations,
+      data.nativeExtraction.limits,
+      data.matrix.quotation.edit,
+      data.verification.encoding,
+    ]),
+    "3532e4d184027938ecdbc95636a4d6947d48d7a6c76b9c2954431e97a2335139",
+    "Pinned upstream execution scope",
+  );
   assert.equal(data.upstream.revisions.pinned, data.matrix.source.revision);
   assert.equal(data.upstream.revisions.pinned, data.direct.revision);
   assert.equal(data.upstream.revisions.later, data.later.source.revision);
