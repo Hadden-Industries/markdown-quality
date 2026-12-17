@@ -5,6 +5,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { sourceObservation } from "../scripts/formatter-oracle/consumer-observation.mjs";
 import { gradePublicObservation } from "../scripts/formatter-oracle-contract.mjs";
+import { expectedOracleDiagnostic } from "../scripts/formatter-oracle/diagnostic.mjs";
 import { gradeRawMeasurement } from "../scripts/formatter-oracle/historical-sensitivity.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -16,7 +17,17 @@ const review = JSON.parse(
 );
 
 async function assertOutcome(observer, item) {
-  const raw = gradeRawMeasurement(item, await observer.observeRaw(item));
+  let measured = await observer.observeRaw(item);
+  if (item.rawWrapLine) {
+    const fused = expectedOracleDiagnostic("fused", 1, "sentence");
+    const wrap = expectedOracleDiagnostic("wrap", item.rawWrapLine, "sentence");
+    assert.deepEqual(measured.first.diagnostics, [fused, wrap], item.id);
+    measured = {
+      ...measured,
+      first: { ...measured.first, diagnostics: [fused] },
+    };
+  }
+  const raw = gradeRawMeasurement(item, measured);
   assert.deepEqual(raw, { complete: true, failures: [] }, item.id);
   const coordinator = await observer.observeCoordinator(item.input);
   assert.equal(coordinator.output, item.target, item.id);
@@ -47,7 +58,7 @@ test("the 15 approved money and formula repairs pass independently at each route
 
 test("monetary boundaries and mathematical annotations use distinct evidence", async () => {
   const observer = sourceObservation(root);
-  for (const [id, input, target, line = 0] of [
+  for (const [id, input, target, line = 0, rawWrapLine] of [
     [
       "formula-prose-like-note",
       "Compute $2(x - y). First!Next. End tokens$.\n",
@@ -265,12 +276,81 @@ test("monetary boundaries and mathematical annotations use distinct evidence", a
       "Price: $10 | Size: s ∈ {S, M}. 5$ discount.\n",
       "Price: $10 | Size: s ∈ {S, M}.\n5$ discount.\n",
     ],
+    ["indexed-power", "Compute $2  x₁^2 = 8. Extra terms$.\n"],
+    ["indexed-implicit-product", "Compute $2 x₁  +  3 x₂$.\n"],
+    ["factorial-tex-relation", "Compute $2x! sin 2x  \\leq  1$.\n"],
+    ["factorial-congruence", "Compute $2x! sin 2x  ≡  0$.\n"],
+    ["factorial-uppercase-name", "Compute $2x! SIN 2x  =  0$.\n"],
+    ["factorial-symbolic-function", "Compute $2x! F 2x  =  0$.\n"],
+    ["factorial-with-dual-use-variable", "Compute $2n! f 2m  =  y$.\n"],
+    ["grouped-uppercase-functions", "Compute $2  (Log x - Log y). Case 2$.\n"],
+    ["grouped-unlisted-functions", "Compute $2  (erf x + erfc x). Case 2$.\n"],
+    [
+      "abbreviated-reference-phrase",
+      "Compute $2  (3x - 4y). Refer to Eq. 2$.\n",
+    ],
+    [
+      "dimensional-annotation",
+      "Compute $2  (30° - 45°). Case 2$ is the answer.\n",
+    ],
+    ["bound-denominator", "Compute $2/n^2  | n: n ∈ {1, 2, 3}. See Eq. 3$.\n"],
+    [
+      "quotient-call-before-unit",
+      "Use $2/n,  n ∈ S. See f(n)$m/s^2. Alpha!Beta. I paid 5$.\n",
+      undefined,
+      1,
+    ],
+    [
+      "quotient-equality-before-unit",
+      "Use $2/x,  x = 1. See f(x)$cm. I paid 5$.\n",
+      "Use $2/x,  x = 1. See f(x)$cm.\nI paid 5$.\n",
+    ],
+    [
+      "superscript-unit",
+      "Use $2  | n: n ∈ S. See f(n)$m². I paid 5$.\n",
+      "Use $2  | n: n ∈ S. See f(n)$m².\nI paid 5$.\n",
+    ],
+    ["attached-unit-with-prose", "Use $2  | n: n ∈ S. See f(n)$min for 5$.\n"],
+    [
+      "complete-formula-after-competing-unit-prefix",
+      "Price: $10 | n: n ∈ {1, 2, 3}. Use f(n)$m/n  =  2$.\n",
+      "Price: $10 | n: n ∈ {1, 2, 3}.\nUse f(n)$m/n  =  2$.\n",
+    ],
+    [
+      "rate-before-formula-close-and-period",
+      "Rate: $5/h. Use (1)$-2  (3x - 4y). See f(x)$.\n",
+      "Rate: $5/h.\nUse (1)$-2  (3x - 4y). See f(x)$.\n",
+    ],
+    ["escaped-amount-operand", "Use $2  +  x + \\$5. See f(x)$cm for 5$.\n"],
+    [
+      "itemized-price-equality",
+      "Phone: $10 + \\$2 sales tax = \\$12. Case 5$ extra.\n",
+      "Phone: $10 + \\$2 sales tax = \\$12.\nCase 5$ extra.\n",
+    ],
+    [
+      "fee-with-local-symbol",
+      "Shipping: $10 + \\$5 (zone A). Save 5$ today.\n",
+      "Shipping: $10 + \\$5 (zone A).\nSave 5$ today.\n",
+    ],
+    [
+      "mixed-unit-price-range",
+      "Price: $10 (30m - 1hr). Save 5$ today.\n",
+      "Price: $10 (30m - 1hr).\nSave 5$ today.\n",
+    ],
+    [
+      "price-caption-soft-continuation",
+      "Adjustable stand: $10 (0°-90°). Case 5$\nextra.\n",
+      "Adjustable stand: $10 (0°-90°).\nCase 5$ extra.\n",
+      0,
+      2,
+    ],
   ]) {
     await assertOutcome(observer, {
       id: "dollar-repair/" + id,
       input,
       target: target ?? input,
       line,
+      rawWrapLine,
     });
   }
 });

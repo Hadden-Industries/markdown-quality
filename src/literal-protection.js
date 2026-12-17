@@ -27,6 +27,7 @@ export function* expressionCandidates(text, start, end, softGap) {
   if (!text.slice(start, end).includes("$")) return;
   let left = -1,
     labelStart = false,
+    amountField = false,
     joins;
   for (let i = start; i < end; i++) {
     const ch = text[i];
@@ -54,7 +55,11 @@ export function* expressionCandidates(text, start, end, softGap) {
     // Include the full first digit even after a sign and a decimal
     // separator, without crossing this text node.
     const before = text.slice(Math.max(start, i - 2), i);
-    const after = text.slice(i + 1, Math.min(end, i + 5));
+    const gap =
+      /[\r\n]/u.test(text[i + 1] ?? "") && softGap?.(text, i + 1, end);
+    const after = gap
+      ? " " + text.slice(gap.end, Math.min(end, gap.end + 31))
+      : text.slice(i + 1, Math.min(end, i + 33));
     const opens =
       after && !/^\s/u.test(after) && !/[\p{L}\p{N}]$/u.test(before);
     // A field marker is a rendered singleton even when the opening
@@ -69,17 +74,24 @@ export function* expressionCandidates(text, start, end, softGap) {
       // The gap map has already excluded hard breaks and explicit
       // continuations. Classify the spelling that the editor will see.
       const body = joins ? raw.replace(/[ \t\r\n]+/gu, " ") : raw;
+      const nextMark =
+        opens && /^[.!?。！？]/u.test(after) ? text.indexOf("$", i + 1) : i;
+      const competes = opens && nextMark >= 0 && nextMark < end;
       const evidence = expressionEvidence(
         body,
         before,
         after,
-        opens,
+        competes,
         labelStart || currencyLabel,
+        amountField,
       );
       if (evidence) yield { start: left, end: i + 1, joins, ...evidence };
     }
     labelStart = currencyLabel;
     left = opens ? i : -1;
+    let fieldEnd = i;
+    while (fieldEnd > start && /[ \t]/u.test(text[fieldEnd - 1])) fieldEnd--;
+    amountField = fieldEnd > start && /[:：]/u.test(text[fieldEnd - 1]);
     joins = undefined;
   }
 }

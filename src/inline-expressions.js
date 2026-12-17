@@ -28,9 +28,9 @@ const unary = new Set(["+", "-", "−", "±", "¬", "∃", "∀", "∄"]);
 const post = new Set(["!", "′", "'", "°"]);
 const stops = new Set([".", "!", "?", "...", "…"]);
 const measurementUnit =
-  /^(?:[µμmckMG]?(?:m|s|g|L|l|ℓ|Hz|W|Pa)|h|min|d|ft|in|mi|yd|lb|oz)$/u;
+  /^(?:[µμmckMG]?(?:m|s|g|L|l|ℓ|Hz|W|Pa)|h|hr|hrs|min|d|ft|in|mi|yd|lb|oz|k|M|B)$/u;
 const namedApplication =
-  /^(?:(?:a|arc)?(?:sin|cos|tan|cot|sec|csc)h?|ln|log|exp|sqrt)$/u;
+  /^(?:(?:a|arc)?(?:sin|cos|tan|cot|sec|csc)h?|ln|log|exp|sqrt)$/iu;
 const numberedReferenceLabels = new Set([
   "Case",
   "Chapter",
@@ -238,6 +238,9 @@ function proseHyphen(tokens, at) {
 function variable(t) {
   return isName(t) && /^\p{L}\p{M}*$/u.test(t.value);
 }
+function variableFactor(t) {
+  return isName(t) && /^\p{L}\p{M}*[₀-₉]*$/u.test(t.value);
+}
 function plainAtom(t) {
   return t && (t.kind === "group" ? t.valid : t.kind !== "mark" || isSymbol(t));
 }
@@ -278,7 +281,7 @@ function groupInfo(tokens, open, end) {
     valid: true,
     math: result.explicit,
     arithmetic: result.operators > 0 || result.compound,
-    symbolic: result.symbolic,
+    symbolic: result.symbolic || result.symbolicGroup,
   };
 }
 
@@ -314,7 +317,7 @@ function base(tokens, start) {
     coefficient = false,
     postfixed = false,
     compound = t.arithmetic,
-    symbolic = variable(t),
+    symbolic = variableFactor(t),
     symbolicGroup = t.symbolicGroup,
     explicit = t.mathematical || t.kind === "command";
   let formal =
@@ -628,7 +631,7 @@ function expression(tokens, start = 0, limit = tokens.length) {
     if (term.formal || algebraic) formal = true;
     if (term.explicit || factorial) explicit = true;
     compound ||= term.compound;
-    symbolic ||= term.symbolic || term.symbolicGroup;
+    symbolic ||= term.symbolic;
     symbolicGroup ||= term.symbolicGroup;
     terms++;
     at = term.end;
@@ -648,17 +651,21 @@ function expression(tokens, start = 0, limit = tokens.length) {
       );
       const continuingEquation =
         rhs &&
-        /^=+$/u.test(tokens.get(rhs.end)?.value ?? "") &&
+        isEquation(tokens.get(rhs.end)) &&
         ((operators > 0 &&
-          variable(atom) &&
-          (variable(tokens.get(at)) ||
-            namedApplication.test(tokens.get(at).value))) ||
+          variableFactor(atom) &&
+          (variableFactor(tokens.get(at)) ||
+            namedApplication.test(tokens.get(at).value)) &&
+          (/^(?:=+|[≡≈≠])$/u.test(tokens.get(rhs.end).value) ||
+            rhs.coefficient)) ||
           (term.coefficient &&
             rhs.coefficient &&
-            (namedApplication.test(tokens.get(at).value) ||
+            (variableFactor(tokens.get(at)) ||
+              namedApplication.test(tokens.get(at).value) ||
               (term.symbolic &&
                 rhs.symbolic &&
-                /^\p{Ll}/u.test(tokens.get(at).value))))) &&
+                /^\p{Ll}/u.test(tokens.get(at).value) &&
+                /^(?:=+|[≡≈≠])$/u.test(tokens.get(rhs.end).value))))) &&
         isNumber(tokens.get(rhs.atom));
       if (
         (rhs && isNumber(tokens.get(rhs.atom)) && arithmetic) ||
@@ -727,6 +734,7 @@ function lastAmount(tokens, column = false) {
   if (close.has(label.value) && label.space) return at;
   if (!tokens.get(at).space) return;
   if (stops.has(label.value)) {
+    if (column) return at;
     if (column) return at;
     // A number following a reference inside an equation can be its
     // annotation. A separate amount starts a new clause.
@@ -855,7 +863,8 @@ function price(tokens) {
   let end = first + 1;
   if (isName(tokens.get(end)) && !tokens.get(end).space)
     end = unitEnd(tokens, end) ?? end + 1;
-  let rate = false;
+  let rate = false,
+    rateUnit = false;
   if (tokens.get(end)?.value === "/") {
     const spaced = tokens.get(end).space || tokens.get(end + 1)?.space;
     const denominator =
@@ -863,6 +872,7 @@ function price(tokens) {
         ? undefined
         : unitEnd(tokens, end + 1);
     if (denominator) {
+      rateUnit = measurementUnit.test(tokens.get(end + 1).value);
       end = denominator;
       rate = true;
     }
@@ -877,7 +887,7 @@ function price(tokens) {
   while (at < tokens.length) {
     const t = tokens.get(at);
     if (qualified && !charge && [",", ";"].includes(t.value))
-      return { kind: "rate-break", end, right };
+      return { kind: "rate-break", end, right, rateUnit };
     if (t.value === "|") {
       const role = barRole(tokens, at);
       if (role?.kind === "column" || role?.scopedBinder)
@@ -887,6 +897,7 @@ function price(tokens) {
           right: lastAmount(tokens, true),
           scopedBinder: role.scopedBinder,
           rateHost: rate,
+          rateUnit,
         };
       break;
     }
@@ -954,7 +965,7 @@ function price(tokens) {
       break;
     at++;
   }
-  return { kind: "none", end };
+  return { kind: "none", end, escapedCharge };
 }
 
 // A competing opener can be consumed only after a completed term or a
@@ -1084,39 +1095,73 @@ function formulaAnnotation(tokens, math) {
     if (!label.space || !isName(label)) return;
   }
   const marker = tokens.get(stop - 1).value;
-  if (abbreviation) {
-    const first = tokens.get(end + 1).value;
-    if (
-      numberedReferenceAbbreviations.includes(marker) &&
-      (stop === end + 2 ||
-        numberedReferenceLabels.has(first) ||
-        /^(?:See|Compare)$/u.test(first))
-    )
-      return "reference";
-    return;
-  }
+  if (abbreviation)
+    return numberedReferenceAbbreviations.includes(marker)
+      ? "abbreviated"
+      : undefined;
   if (numberedReferenceLabels.has(marker)) return "reference";
   if (/^\p{Lu}/u.test(marker)) return "caption";
 }
 
 function attachedUnit(after) {
-  const name = /^[\p{L}\p{M}]+/u.exec(after)?.[0];
-  if (!name || !measurementUnit.test(name)) return false;
-  return /^(?:[\/^.,;:)\]}!?]|[^\S\r\n]+\p{L})/u.test(after.slice(name.length));
+  if (!/^\p{L}/u.test(after)) return false;
+  const tokens = dollarTokens(after);
+  const measure = (from) => {
+    const name = tokens.get(from)?.value.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+$/u, "");
+    if (!measurementUnit.test(name ?? "")) return;
+    const end = unitEnd(tokens, from);
+    if (end === undefined) return;
+    return /^[⁰¹²³⁴⁵⁶⁷⁸⁹]$/u.test(tokens.get(end)?.value ?? "") ? end + 1 : end;
+  };
+  let end = measure(0);
+  if (end === undefined) return false;
+  if (tokens.get(end)?.value === "/" && !tokens.get(end).space) {
+    end = measure(end + 1);
+    if (end === undefined) return false;
+  }
+  const next = tokens.get(end);
+  return (
+    !next || (next.space && isName(next)) || /^[.,;:)\]}!?]$/u.test(next.value)
+  );
 }
 
 // Give an explicit mathematical construction priority over an apparent
 // price. An operator or a column separator alone does not qualify.
-function classify(tokens, math, money, opens, after) {
+function classify(tokens, math, money, opens, after, amountField) {
   const t = tokens.get(0);
   if (!t) return;
   const signed = signs.has(t.value) ? 1 : 0;
   const numeric = isNumber(tokens.get(signed));
   const annotation = numeric && formulaAnnotation(tokens, math);
+  const fieldPrice =
+    amountField && (money.kind !== "none" || money.escapedCharge);
+  const establishedRate =
+    (money.kind === "rate-break" || money.rateHost) &&
+    (amountField || money.rateUnit);
+  if (
+    annotation &&
+    annotation !== "caption" &&
+    !fieldPrice &&
+    !establishedRate
+  ) {
+    const mathematicalHost =
+      math.equated ||
+      math.symbolicGroup ||
+      (math.compound && math.symbolicMultiplier) ||
+      (math.symbolic && math.operators > Number(math.firstOperator === "/"));
+    if (annotation === "call") {
+      if (mathematicalHost && (!opens || attachedUnit(after))) return "certain";
+    } else if (
+      (!opens || attachedUnit(after)) &&
+      (mathematicalHost ||
+        (annotation === "reference" &&
+          math.compound &&
+          money.kind !== "column"))
+    )
+      return "certain";
+  }
   if (money.kind === "rate-break" && opens && math.end < tokens.length)
     return money.right ? undefined : "tentative";
-  if (annotation === "reference" && math.equated && money.kind === "none")
-    return "certain";
   const monetaryPrefix = numeric && monetaryProsePrefix(tokens, math.end);
   if (
     monetaryPrefix &&
@@ -1125,41 +1170,16 @@ function classify(tokens, math, money, opens, after) {
         lastAmount(tokens) > math.end + 1))
   )
     return;
-  if (annotation && !monetaryPrefix) {
-    const mathematicalHost =
-      !money.rateHost &&
-      (math.equated ||
-        (math.compound && (math.symbolicGroup || math.symbolicMultiplier)) ||
-        (math.symbolic && math.operators > Number(math.firstOperator === "/")));
-    const noteBeforePrice =
-      money.qualified && money.right && /^[^\S\r\n]+\p{L}/u.test(after);
-    if (annotation === "call") {
-      if (
-        mathematicalHost &&
-        !money.escapedCharge &&
-        (!opens || attachedUnit(after))
-      )
-        return "certain";
-    } else {
-      // A paired reference can complete otherwise ambiguous arithmetic.
-      // A known range before a separately supported amount stays monetary.
-      if (
-        annotation === "reference" &&
-        (mathematicalHost ||
-          (math.compound &&
-            !opens &&
-            !noteBeforePrice &&
-            money.kind !== "column"))
-      )
-        return "certain";
-      if (
-        !opens &&
-        money.kind !== "column" &&
-        (!(money.qualified && money.right) || mathematicalHost)
-      )
-        return "certain";
-    }
-  }
+  if (
+    annotation &&
+    !monetaryPrefix &&
+    !opens &&
+    !fieldPrice &&
+    money.kind !== "column" &&
+    !(money.qualified && money.right)
+  )
+    return "certain";
+  if (annotation && fieldPrice && money.escapedCharge) return;
   // The remaining order is significant. Independent mathematical
   // relations win over a field prefix. Verified prices with two
   // endpoints are excluded. Incomplete alternatives cannot preempt
@@ -1181,7 +1201,7 @@ function classify(tokens, math, money, opens, after) {
     // Later operators in ordinary prose cannot establish this cue.
     let next = signed + 1;
     if (isName(cue) && !cue.space) next++;
-    while (variable(tokens.get(next))) next++;
+    while (variableFactor(tokens.get(next))) next++;
     const op = tokens.get(next);
     const looks =
       isMark(op) ||
@@ -1269,22 +1289,40 @@ function classify(tokens, math, money, opens, after) {
   return "certain";
 }
 
-export function readDollarPair(body, opens, bracketed, after = "") {
+export function readDollarPair(
+  body,
+  opens,
+  bracketed,
+  after = "",
+  amountField = false,
+) {
   const reversed =
     interval(body) ||
     (body.startsWith("|") && body.endsWith("|") && interval(body.slice(1, -1)));
   if (bracketed && !reversed) return { kind: undefined };
-  return readDollarTokens(dollarTokens(body), opens, reversed, after);
+  return readDollarTokens(
+    dollarTokens(body),
+    opens,
+    reversed,
+    after,
+    amountField,
+  );
 }
 
-export function readDollarTokens(tokens, opens, reversed = false, after = "") {
+export function readDollarTokens(
+  tokens,
+  opens,
+  reversed = false,
+  after = "",
+  amountField = false,
+) {
   const math = reversed
     ? { kind: "interval", end: tokens.length }
     : expression(tokens);
   const money = price(tokens);
   const kind = reversed
     ? "certain"
-    : classify(tokens, math, money, opens, after);
+    : classify(tokens, math, money, opens, after, amountField);
   // Both walks return exclusive token ends. Convert to source offsets
   // only after arbitration. An unfinished term never points past EOF.
   const position = (at) =>
@@ -1301,8 +1339,15 @@ export function readDollarTokens(tokens, opens, reversed = false, after = "") {
   };
 }
 
-export function expressionEvidence(body, _before, after, opens, bracketed) {
-  const { kind } = readDollarPair(body, opens, bracketed, after);
+export function expressionEvidence(
+  body,
+  _before,
+  after,
+  opens,
+  bracketed,
+  amountField,
+) {
+  const { kind } = readDollarPair(body, opens, bracketed, after, amountField);
   if (
     !kind ||
     (kind === "tentative" && opens && /^[+−-][.,]?\p{Nd}/u.test(after))

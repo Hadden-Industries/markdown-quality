@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import * as admission from "../scripts/formatter-oracle/qualification-admission.mjs";
 import { assessStrictReport } from "../scripts/formatter-oracle/qualification-assessment.mjs";
 import { hash } from "../scripts/release-bytes.js";
 import { qualificationTestPartitions } from "../scripts/verification-suites.js";
@@ -183,9 +184,7 @@ test("package verification rejects an otherwise green report for the previous si
   assert.match(JSON.parse(completed.stdout).error, /targets another commit/u);
 });
 
-test("qualification rejects a substituted tree for a real comparison commit", async () => {
-  const { verifyQualificationParent } =
-    await import("../scripts/formatter-oracle/qualification-admission.mjs");
+test("qualification rejects a real commit substituted for the first parent", () => {
   const root = fileURLToPath(new URL("../", import.meta.url));
   const head = execFileSync("git", ["rev-parse", "HEAD"], {
     cwd: root,
@@ -193,8 +192,116 @@ test("qualification rejects a substituted tree for a real comparison commit", as
     windowsHide: true,
   }).trim();
   assert.throws(
-    () => verifyQualificationParent(root, { head, tree: "0".repeat(40) }),
-    /another parent tree/u,
+    () =>
+      admission.verifyQualificationParent(root, { head, tree: "0".repeat(40) }),
+    /first parent|HEAD\^/u,
+  );
+});
+
+test("qualification binds challenge obligations to the full approved inventory", () => {
+  const cases = [
+    { id: "revealed-a", inputSha256: hash("first example") },
+    { id: "revealed-b", inputSha256: hash("second example") },
+  ];
+  const bytes = Buffer.from(JSON.stringify({ cases }) + "\n");
+  const obligations = cases.map(({ id, inputSha256 }) => ({
+    caseId: id,
+    cohort: "challenge",
+    mandatory: true,
+    measurements: { candidate: { pass: 1, inputSha256 } },
+  }));
+  const repeat = {
+    ...obligations[0],
+    measurements: { candidate: { pass: 2, inputSha256: hash("formatted") } },
+  };
+  assert.doesNotThrow(() =>
+    admission.verifyChallengeInventory(bytes, [...obligations, repeat]),
+  );
+  assert.throws(
+    () => admission.verifyChallengeInventory(bytes, [obligations[0], repeat]),
+    /missing.*revealed-b/iu,
+  );
+  const wrongDigest = {
+    ...obligations[1],
+    measurements: { candidate: { pass: 1, inputSha256: cases[0].inputSha256 } },
+  };
+  assert.throws(
+    () =>
+      admission.verifyChallengeInventory(bytes, [...obligations, wrongDigest]),
+    /input digest.*revealed-b/iu,
+  );
+  for (const caseId of [undefined, "not-revealed"]) {
+    assert.throws(
+      () =>
+        admission.verifyChallengeInventory(bytes, [
+          ...obligations,
+          { ...repeat, caseId },
+        ]),
+      /unknown.*case/iu,
+    );
+  }
+});
+
+test("qualification rejects malformed UTF-8 in an otherwise canonical report", () => {
+  const prefix = Buffer.from('{"reason":"');
+  const suffix = Buffer.from('"}\n');
+  assert.deepEqual(
+    admission.parseQualificationReport(
+      Buffer.concat([prefix, Buffer.from("�"), suffix]),
+    ),
+    { reason: "�" },
+  );
+  assert.throws(
+    () =>
+      admission.parseQualificationReport(
+        Buffer.concat([prefix, Buffer.of(0xff), suffix]),
+      ),
+    /one canonical JSON frame/u,
+  );
+});
+
+test("a full-sized strict scope reaches the stale-candidate refusal", async (t) => {
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  const directory = mkdtempSync(join(tmpdir(), "mq-large-oracle-scope-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const scopeFile = join(directory, "scope.json");
+  const references = ["checkout-snapper", "issued-snapper", "issued-sdk"];
+  const large = {
+    ...scope,
+    subjects: { ...scope.subjects, candidate: { head: "0".repeat(40) } },
+    obligations: Array.from({ length: 839 * 33 }, (_, index) => {
+      const caseId = "census-" + Math.floor(index / 33);
+      return {
+        id: caseId + "-measurement-" + (index % 33),
+        caseId,
+        cohort: index < 33 ? "challenge" : "census",
+        mandatory: true,
+        references,
+        measurements: Object.fromEntries(
+          ["candidate", ...references].map((role) => [
+            role,
+            {
+              stage: "sdk",
+              operation: "format",
+              pass: 1,
+              inputSha256: hash(caseId),
+            },
+          ]),
+        ),
+      };
+    }),
+  };
+  const bytes = Buffer.from(JSON.stringify(large));
+  assert(bytes.length > 8 * 1024 * 1024);
+  writeFileSync(scopeFile, bytes);
+  await assert.rejects(
+    admission.qualifyComparison(
+      root,
+      scopeFile,
+      hash(bytes),
+      join(directory, "absent.json"),
+    ),
+    /targets another commit/u,
   );
 });
 

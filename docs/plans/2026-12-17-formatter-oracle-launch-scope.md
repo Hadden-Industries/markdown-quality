@@ -86,9 +86,13 @@ Resolve its input paths relative to the scope file.
 | `issuedConsumer`    | Directory containing the admitted issued consumer lock    |
 
 Supply the profile and challenge digests in the approved scope.
+The challenge input is the normalized inventory projected from the separately verified revealed manifest.
+Its compact UTF-8 JSON frame contains the ordered `cases` with `id` and `inputSha256`, followed by LF.
+Every revealed case needs a matching mandatory first-pass obligation.
 For each applicable role, freeze the stage, operation, one-based pass, and input digest in the obligation's measurement key.
 The strict report records the scope digest, the same subject identities, the producer exit result, and each measured key with its status.
-Use the pinned Prettier role for layout obligations and a locally verifiable signed parent when comparing progress against an earlier tree.
+Use the pinned Prettier role for layout obligations and the locally verifiable signed first parent when comparing checkpoint progress.
+The scope and report readers each admit up to 64 MiB for the combined inventory.
 The verifier checks the clean signed checkout and producer lock, reopens both archives and consumer locks, and checks the profile and challenge digests.
 It requires one strict JSON result with the approved scope and subjects, then recomputes gaps from the complete observations.
 An earlier signed tree, an omitted cohort, a changed issued identity, or an inconsistent exit cannot establish strict acceptance.
@@ -136,3 +140,18 @@ Use the bounded text after the dollar to distinguish an attached unit from a fol
 Resolve balanced parentheses and straight quotation scopes before looking for the next eligible TeX pair.
 Outside a clearly attached formula, the frozen `n ∈ S.` control keeps the authored gap.
 The paired braced-set control requires its independent sentence break.
+
+The reviews of `a6c7f8c` distinguished indexed mathematical factors from identically spelled price labels and exposed an editable line ending in a price continuation.
+Keep the field and suffix evidence local to their source intervals, using the existing soft-gap interpretation in both passes.
+Use the parsed extent of a unit and the following token before granting it precedence.
+Recognize the established mathematical relation after an independently supported application, with the amount interpretation kept separate.
+Both TeX endpoints belong to the same eligible scope.
+An editable continuation may touch one endpoint without turning the other into a standalone delimiter example.
+
+The `a6c7f8c` follow-up makes the opening and closing contexts part of the interval decision.
+An opening field cue and a completed amount stay monetary unless the surrounding construction establishes an independent formula.
+The same editable-gap interpretation applies before and after the dollar.
+Measure soft continuations against separate raw diagnostics and the finalized SDK layout.
+
+Project the approved blind manifest to a complete list of case IDs and input digests before constructing the strict scope.
+A prepared role or a matching manifest digest without every revealed case cannot establish strict acceptance.
