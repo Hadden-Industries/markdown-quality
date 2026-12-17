@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Development entry for the approved TeX quotation witnesses.
+// Development entry for the approved quotation and foundation witnesses.
 import { lstatSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,38 +8,48 @@ import { loadConfiguration } from "../src/configuration.js";
 import { resolveEngineTool } from "../src/engine-identity.js";
 import { processLogicalDocument } from "../src/quality.js";
 import { createSentenceRuntime } from "../src/sentence-runtime.js";
+import { resolveSnapperTool } from "../src/snapper-tool.js";
+import { createSnapperRuntime } from "../src/wasm-tool.js";
 import { compareCase } from "./compare-formatters.mjs";
 import {
   assessObservation,
-  assessPublicObservation,
+  gradePublicObservation,
+  foundationCases,
   hasApprovedCheck,
+  oracleLogicalPath,
   oracleRequestId,
   projectLogicalObservation,
   quotationCases,
   summarizeQuotationRun,
 } from "./formatter-oracle-contract.mjs";
 
-const path = "docs/sentence-example.md";
-const root = process.argv[2] ?? fileURLToPath(new URL("../", import.meta.url));
+const runFoundation = process.argv[2] === "--foundation";
+const cohort = runFoundation ? foundationCases : quotationCases;
+const path = oracleLogicalPath;
+const root =
+  process.argv[runFoundation ? 3 : 2] ??
+  fileURLToPath(new URL("../", import.meta.url));
 let runtime;
+let referenceRuntime;
+let admittedRoot;
 let configuration;
 let configurationError;
 try {
-  configuration = loadConfiguration({ root }).provenance
-    .effectiveConfigurationSha256;
+  const resolved = loadConfiguration({ root });
+  admittedRoot = resolved.root;
+  configuration = resolved.provenance.effectiveConfigurationSha256;
 } catch (error) {
   configurationError = { code: error.code, message: error.message };
 }
 
-async function observe(input) {
-  runtime ??= createSentenceRuntime(resolveEngineTool());
-  const { report } = runtime.check(
+function observe(engine, input) {
+  const { report } = engine.check(
     input,
     limits,
     limits.maxSentenceFormatterOutputBytes,
   );
   return {
-    output: runtime.format(input, limits),
+    output: engine.format(input, limits),
     wouldReformat: report.wouldReformat,
     diagnostics: report.diagnostics,
   };
@@ -72,32 +82,70 @@ async function observeSdk(item, pass, mode, input) {
     mode,
     requestId,
     configuration,
+    root: admittedRoot,
   });
 }
 
+function observedRaw(item, measurement) {
+  return {
+    input: item.input,
+    output: measurement.first.output,
+    repeat: measurement.repeat.output,
+    diagnostics: measurement.first.diagnostics,
+    repeatedDiagnostics: measurement.repeat.diagnostics,
+    wouldReformat: measurement.first.wouldReformat,
+    repeatWouldReformat: measurement.repeat.wouldReformat,
+    preserved: measurement.preserved,
+  };
+}
+
+function classify(status, failures, reference) {
+  if (status !== "completed") return "incomplete";
+  if (!reference) return failures.length ? "adverse" : "pass";
+  if (reference.failures.length)
+    return failures.length ? "neither" : "candidate-only";
+  return failures.length ? "reference-only" : "both";
+}
+
 const cases = [];
-for (const item of quotationCases) {
-  // Use the existing independent Markdown meaning comparison.
+for (const item of cohort) {
   const measurement = await compareCase(
     { ...item, stage: "sentence", expected: { output: item.target } },
-    async () => ({ output: item.target }),
-    observe,
+    runFoundation
+      ? async (input) => {
+          referenceRuntime ??= await createSnapperRuntime(resolveSnapperTool());
+          return observe(referenceRuntime, input);
+        }
+      : async () => ({ output: item.target }),
+    async (input) => {
+      runtime ??= createSentenceRuntime(resolveEngineTool());
+      return observe(runtime, input);
+    },
   );
   const { candidate } = measurement;
   if (candidate.status !== "completed") {
-    cases.push({ ...item, status: candidate.status, error: candidate.error });
+    cases.push({
+      ...item,
+      status: candidate.status,
+      error: candidate.error,
+      classification: "incomplete",
+    });
     continue;
   }
-  const observation = {
-    input: item.input,
-    output: candidate.first.output,
-    repeat: candidate.repeat.output,
-    diagnostics: candidate.first.diagnostics,
-    repeatedDiagnostics: candidate.repeat.diagnostics,
-    wouldReformat: candidate.first.wouldReformat,
-    repeatWouldReformat: candidate.repeat.wouldReformat,
-    preserved: candidate.preserved,
-  };
+  const observation = observedRaw(item, candidate);
+  const historical = measurement.reference;
+  let reference;
+  if (runFoundation) {
+    reference = { status: historical.status, error: historical.error };
+    if (historical.status === "completed") {
+      reference.observation = observedRaw(item, historical);
+      reference.failures = assessObservation(
+        item,
+        reference.observation,
+        "snapper",
+      );
+    }
+  }
   const check = await observeSdk(item, "check", "check", item.input);
   const format =
     check.status === "completed"
@@ -112,27 +160,33 @@ for (const item of quotationCases) {
       ? await observeSdk(item, "recheck", "check", format.output)
       : null;
   const logical = { check, format, repeat, recheck };
+  const sdk = gradePublicObservation(item, logical, {
+    root: admittedRoot,
+    configuration,
+  });
+  const status =
+    (runFoundation && reference.status !== "completed") || !sdk.complete
+      ? "incomplete"
+      : "completed";
+  const failures = [
+    ...assessObservation(item, observation).map((fault) => "raw/" + fault),
+    ...sdk.failures.map((fault) => "sdk/" + fault),
+  ];
   cases.push({
     ...item,
-    status: Object.values(logical).some(
-      (operation) => operation?.status !== "completed",
-    )
-      ? "incomplete"
-      : candidate.status,
+    status,
+    classification: classify(status, failures, reference),
     observation,
     logical,
+    ...(runFoundation ? { reference } : {}),
     knownChecks: {
       rawRepeat: hasApprovedCheck(item, observation.output),
-      sdkRecheck:
-        format?.status === "completed" && hasApprovedCheck(item, format.output),
+      sdkRecheck: sdk.knownRepeatInput,
     },
-    failures: [
-      ...assessObservation(item, observation).map((fault) => "raw/" + fault),
-      ...assessPublicObservation(item, logical).map((fault) => "sdk/" + fault),
-    ],
+    failures,
   });
 }
-const run = summarizeQuotationRun(cases, configuration);
+const run = summarizeQuotationRun(cases, configuration, cohort);
 console.log(JSON.stringify({ ...run, configurationError, cases }, null, 2));
 const { complete, passes } = run;
 process.exitCode = !complete ? 2 : passes ? 0 : 1;

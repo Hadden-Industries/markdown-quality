@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
+import { effectiveConfigurationSha256 } from "../src/configuration.js";
 import { deepFreeze } from "../src/contracts.js";
 import { validateQualityResult } from "../src/result-validation.js";
 
@@ -46,13 +47,41 @@ export const quotationCases = [
   ];
 });
 
+export const oracleLogicalPath = "docs/sentence-example.md";
+export const foundationCases = [
+  ...["E/01", "E/12"].map((id) => replayCases.find((item) => item.id === id)),
+  {
+    id: "foundation/slash",
+    input: "A/B works. C/D works.\n",
+    target: "A/B works.\nC/D works.\n",
+    line: 0,
+  },
+  {
+    id: "foundation/opaque-link",
+    input: "Done. [](../README.md) Next step.\n",
+    target: "Done. [](../README.md) Next step.\n",
+    line: 0,
+  },
+  {
+    id: "foundation/opaque-link-alternate",
+    input: "Done. [](./) Next step.\n",
+    target: "Done. [](./) Next step.\n",
+    line: 0,
+  },
+];
+
 function quotationFailures(item, output) {
   const failures = [];
   if (!item.literal) return failures;
-  if (!output?.includes(item.literal)) failures.push("literal-bytes");
+  const closer = output?.indexOf("''") ?? -1;
   const opener = output?.indexOf(backticks) ?? -1;
-  const closer = opener < 0 ? -1 : output.indexOf("''", opener + 2);
-  if (closer < 0 || output[closer + 2] !== "\n")
+  if (
+    opener < 0 ||
+    closer <= opener ||
+    output.slice(opener, closer + 2) !== item.literal
+  )
+    failures.push("literal-bytes");
+  if (closer < 0 || !/^\n(?!\s)/u.test(output.slice(closer + 2)))
     failures.push("exterior-break");
   return failures;
 }
@@ -74,14 +103,18 @@ function diagnosticsMatch(actual, expected, source, path) {
 }
 
 function inputFacts(item) {
-  return { editable: item.input !== item.target, line: item.line };
+  return {
+    editable: item.input !== item.target,
+    line: item.line,
+    target: item.target,
+  };
 }
 
 const approvedChecks = new Map();
-for (const item of [...replayCases, ...quotationCases]) {
+for (const item of [...replayCases, ...quotationCases, ...foundationCases]) {
   for (const [source, facts] of [
     [item.input, inputFacts(item)],
-    [item.target, { editable: false, line: item.line }],
+    [item.target, { editable: false, line: item.line, target: item.target }],
   ]) {
     const prior = approvedChecks.get(source);
     if (prior && !isDeepStrictEqual(prior, facts))
@@ -92,7 +125,8 @@ for (const item of [...replayCases, ...quotationCases]) {
 
 function factsFor(item, input) {
   if (input === item.input) return inputFacts(item);
-  if (input === item.target) return { editable: false, line: item.line };
+  if (input === item.target)
+    return { editable: false, line: item.line, target: item.target };
   return approvedChecks.get(input);
 }
 
@@ -120,6 +154,8 @@ export function assessObservation(item, observed, source = "sentence") {
   if (!diagnosticsMatch(observed.diagnostics, initial, source))
     failures.push("check-diagnostics");
   const repeat = factsFor(item, observed.output);
+  if (repeat?.editable && observed.repeat !== repeat.target)
+    failures.push("repeat-target");
   if (repeat && observed.repeatWouldReformat !== repeat.editable)
     failures.push("repeat-would-reformat");
   if (observed.repeatWouldReformat !== (observed.repeat !== observed.output))
@@ -140,39 +176,62 @@ export function oracleRequestId(item, pass) {
   return item.id + ":" + pass;
 }
 
+function admitsSlot(item, pass, result, operation, input, context) {
+  return (
+    result?.status === "completed" &&
+    result.operation === operation &&
+    result.input === input &&
+    result.requestId === oracleRequestId(item, pass) &&
+    result.path === oracleLogicalPath &&
+    (context.root === undefined || result.requestedRoot === context.root) &&
+    (context.configuration === undefined ||
+      result.configuration === context.configuration)
+  );
+}
+
 /** Grade actual logical SDK operations against the declared sentence contract. */
-export function assessPublicObservation(item, observed) {
+export function gradePublicObservation(item, observed, context = {}) {
   const { check, format, repeat, recheck } = observed;
   const failed = [];
-  const firstOutput = format?.output;
+  let complete = true;
+  const formatAdmitted = admitsSlot(
+    item,
+    "format",
+    format,
+    "format",
+    item.input,
+    context,
+  );
+  const firstOutput = formatAdmitted ? format.output : undefined;
+  const next = factsFor(item, firstOutput);
   const source = inputFacts(item);
   const residual = { editable: false, line: item.line };
   for (const [label, result, mode, input, output, facts] of [
     ["check", check, "check", item.input, item.input, source],
     ["format", format, "format", item.input, item.target, residual],
-    ["repeat", repeat, "format", firstOutput, firstOutput, residual],
     [
-      "recheck",
-      recheck,
-      "check",
+      "repeat",
+      repeat,
+      "format",
       firstOutput,
       firstOutput,
-      factsFor(item, firstOutput),
+      next && { line: next.line, editable: false },
     ],
+    ["recheck", recheck, "check", firstOutput, firstOutput, next],
   ]) {
-    if (!result || result.status !== "completed") {
+    if (input === undefined || !result || result.status !== "completed") {
+      complete = false;
       failed.push(label + "-unavailable");
       continue;
     }
-    if (
-      result.operation !== mode ||
-      result.input !== input ||
-      result.requestId !== oracleRequestId(item, label)
-    ) {
+    if (!admitsSlot(item, label, result, mode, input, context)) {
+      complete = false;
       failed.push(label + "-identity");
       continue;
     }
     if (result.output !== output) failed.push(label + "-bytes");
+    if (label === "repeat" && next?.editable && result.output !== next.target)
+      failed.push("repeat-target");
     if (facts) {
       const diagnostics = findingsFor(facts, "layout");
       if (
@@ -180,7 +239,7 @@ export function assessPublicObservation(item, observed) {
           result.diagnostics,
           diagnostics,
           "sentence",
-          result.path,
+          oracleLogicalPath,
         )
       )
         failed.push(label + "-diagnostics");
@@ -205,13 +264,17 @@ export function assessPublicObservation(item, observed) {
     if (!isDeepStrictEqual(result.errors, [])) failed.push(label + "-errors");
     if (!isDeepStrictEqual(result.writes, [])) failed.push(label + "-writes");
   }
-  if (format?.status === "completed")
+  if (formatAdmitted)
     failed.push(
       ...quotationFailures(item, format.output).map(
         (fault) => "format-" + fault,
       ),
     );
-  return failed;
+  return { complete, failures: failed, knownRepeatInput: next !== undefined };
+}
+
+export function assessPublicObservation(item, observed, context) {
+  return gradePublicObservation(item, observed, context).failures;
 }
 
 function byteIdentity(bytes) {
@@ -221,8 +284,28 @@ function byteIdentity(bytes) {
 /** Project the SDK result only after establishing that its analysis ran. */
 export function projectLogicalObservation(
   result,
-  { path, input, mode, requestId = null, configuration },
+  { path, input, mode, requestId = null, configuration, root },
 ) {
+  const reportedConfiguration = result?.effectiveConfigurationSha256;
+  try {
+    validateQualityResult(result, {
+      operation: mode,
+      dryRun: false,
+      updateLinks: false,
+      ...(result?.document
+        ? { documentPath: path, requestId, selectionMode: "explicit" }
+        : {}),
+    });
+  } catch {
+    return deepFreeze(
+      structuredClone({
+        status: "incomplete",
+        issues: ["sdk-result"],
+        configuration: reportedConfiguration,
+        errors: Array.isArray(result?.errors) ? result.errors : [],
+      }),
+    );
+  }
   const { selection, document, documentResults, exitCode } = result;
   const delivered =
     typeof document?.contentBase64 === "string"
@@ -234,21 +317,10 @@ export function projectLogicalObservation(
   const candidate = record?.candidate;
   const refused = mode === "format" && result.operationStatus === "refused";
   const issues = [];
-  try {
-    validateQualityResult(result, {
-      operation: mode,
-      dryRun: false,
-      ...(configuration ? { effectiveConfigurationSha256: configuration } : {}),
-      ...(document
-        ? { documentPath: path, requestId, selectionMode: "explicit" }
-        : {}),
-    });
-  } catch {
-    issues.push("sdk-result");
-  }
   if (!(
     result.operation === mode &&
     result.dryRun === false &&
+    result.strict === false &&
     (mode === "check"
       ? result.operationStatus === "completed" &&
         (exitCode === 0 || exitCode === 1)
@@ -264,7 +336,7 @@ export function projectLogicalObservation(
     isDeepStrictEqual(selection?.files, [path]) &&
     isDeepStrictEqual(selection?.omissions, []) &&
     documentResults?.length === 1 &&
-    record.path === path &&
+    record?.path === path &&
     record.analysisStatus === "completed" &&
     record.writeStatus === "not-requested"
   ))
@@ -273,7 +345,9 @@ export function projectLogicalObservation(
     result.configuration?.layout?.endOfLine !== "lf" ||
     result.configuration?.syntax?.frontmatter !== "yaml" ||
     result.configuration?.preset !== "authored-gfm@2" ||
-    !/^[a-f0-9]{64}$/u.test(result.effectiveConfigurationSha256)
+    !/^[a-f0-9]{64}$/u.test(reportedConfiguration) ||
+    (configuration !== undefined && configuration !== reportedConfiguration) ||
+    effectiveConfigurationSha256(result.configuration) !== reportedConfiguration
   )
     issues.push("policy");
   if (
@@ -301,11 +375,12 @@ export function projectLogicalObservation(
       status: issues.length ? "incomplete" : "completed",
       issues,
       path,
+      requestedRoot: root,
       input,
       requestId: document?.requestId,
       operation: result.operation,
       operationStatus: result.operationStatus,
-      configuration: result.effectiveConfigurationSha256,
+      configuration: reportedConfiguration,
       output,
       selection,
       documentResults,
@@ -317,11 +392,15 @@ export function projectLogicalObservation(
   );
 }
 
-export function summarizeQuotationRun(cases, expectedConfiguration) {
+export function summarizeQuotationRun(
+  cases,
+  expectedConfiguration,
+  cohort = quotationCases,
+) {
   const policies = new Set(
     cases.flatMap(({ logical }) =>
       Object.values(logical ?? {})
-        .filter((result) => result?.status === "completed")
+        .filter((result) => /^[a-f0-9]{64}$/u.test(result?.configuration))
         .map((result) => result.configuration),
     ),
   );
@@ -334,19 +413,27 @@ export function summarizeQuotationRun(cases, expectedConfiguration) {
     stablePolicy &&
     isDeepStrictEqual(
       cases.map(({ id }) => id),
-      quotationCases.map(({ id }) => id),
+      cohort.map(({ id }) => id),
     ) &&
     cases.every(
-      ({ status, logical }) =>
+      ({ status, observation, logical }) =>
         status === "completed" &&
+        typeof observation?.output === "string" &&
+        typeof observation.repeat === "string" &&
         ["check", "format", "repeat", "recheck"].every(
-          (pass) => logical?.[pass]?.status === "completed",
+          (pass) =>
+            logical?.[pass]?.status === "completed" &&
+            logical[pass].configuration === expectedConfiguration &&
+            typeof logical[pass].output === "string",
         ),
     );
   return {
     complete,
     passes: complete && cases.every(({ failures }) => failures.length === 0),
     configuration: stablePolicy ? configuration : null,
-    configurationConflict: policies.size > 1,
+    configurationConflict:
+      policies.size > 1 ||
+      (typeof expectedConfiguration === "string" &&
+        [...policies].some((identity) => identity !== expectedConfiguration)),
   };
 }
