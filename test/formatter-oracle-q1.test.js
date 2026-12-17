@@ -2,7 +2,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parse } from "../src/analysis.js";
-import { formatSentences } from "../src/sentence-layout.js";
+import {
+  auditSentenceLayout,
+  formatSentences,
+} from "../src/sentence-layout.js";
 import { readSnapperPilot } from "../scripts/formatter-oracle/snapper-pilot.mjs";
 
 const { quotationPairs, authoredQuotationInputs } = readSnapperPilot();
@@ -93,9 +96,36 @@ test("only balanced prose delimiters protect speech under Q1", () => {
       "He said (" + backticks + ordinary + "''). Then he left.\n",
       "He said (" + backticks + ordinary + "'').\nThen he left.\n",
     ],
+    [
+      "Use “" + backticks + "” and “''”. Then continue.\n",
+      "Use “" + backticks + "” and “''”.\nThen continue.\n",
+    ],
+    [
+      "He said " + backticks + "Use a “【” sign. Stop!''\nThen he left.\n",
+      "He said " + backticks + "Use a “【” sign. Stop!''\nThen he left.\n",
+    ],
+    [
+      "He said " +
+        backticks +
+        "Use “''” for the empty string. Then run it!''" +
+        outside,
+      "He said " +
+        backticks +
+        "Use “''” for the empty string. Then run it!''\nThen he left.\n",
+    ],
   ];
   for (const [input, target] of cases) {
     assert.equal(raw(input), target, input);
     assert.equal(raw(target), target, target);
+  }
+});
+
+test("accepted TeX delimiters participate in ordinary wrap and fused guards", () => {
+  for (const input of [
+    "He said " + backticks + "[Use *this* one.]''\nthen went home.\n",
+    "Wait!" + backticks + "Stop!''\n",
+  ]) {
+    assert.equal(raw(input), input);
+    assert.deepEqual(auditSentenceLayout(input, parse(input)), [], input);
   }
 });

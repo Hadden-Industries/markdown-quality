@@ -109,6 +109,29 @@ test("monetary boundaries and mathematical annotations use distinct evidence", a
       "Price: $10 | Quantity: n ∈ {1, 2, 3}. Use (1)$x  +  y$.\n",
       "Price: $10 | Quantity: n ∈ {1, 2, 3}.\nUse (1)$x  +  y$.\n",
     ],
+    ["factorial-product", "Compute $2x! sin 2x  =  y$.\n"],
+    ["factorial-numeric-argument", "Compute $2  /  n! log 10 = y. Case 2$.\n"],
+    ["membership-bar-power", "Compute $2  |n: n ∈ S|^2  =  8. Case 2$.\n"],
+    ["membership-bar-definition", "Compute $2  |  n: n ∈ {2,4,6}. Case 2$.\n"],
+    ["annotated-polynomial", "Compute $2  (3x - 4y - 5z). Case 2$.\n"],
+    ["annotated-grouped-ratio", "Compute $2  (3x / 4y). Case 2$.\n"],
+    ["annotated-repeated-variable", "Compute $2  (3x - 4x). Case 2$.\n"],
+    [
+      "mixed-unit-price-note",
+      "Price: $10 (30m - 1h). Use (1)$x  +  y$.\n",
+      "Price: $10 (30m - 1h).\nUse (1)$x  +  y$.\n",
+    ],
+    [
+      "parenthesized-plural",
+      "Price: $10 + service fee(s). Save 5$.\n",
+      "Price: $10 + service fee(s).\nSave 5$.\n",
+    ],
+    [
+      "parenthesized-plural-with-diagnostic",
+      "Price: $10 + service fee(s). Wait!Next. I paid 5$.\n",
+      undefined,
+      1,
+    ],
   ]) {
     await assertOutcome(observer, {
       id: "dollar-repair/" + id,
