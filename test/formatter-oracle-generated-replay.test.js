@@ -24,6 +24,7 @@ import { loadConfiguration } from "../src/configuration.js";
 import {
   assertClosedOraclePipe,
   assertOraclePaths,
+  readOracleCommandResult,
 } from "./formatter-oracle-cli-support.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -56,6 +57,24 @@ const replayCommand = {
 test("the offline CLI works through native paths without the product CLI", () => {
   for (const report of assertOraclePaths(replayCommand))
     assert.equal(report.complete, true);
+});
+
+test("the parent denies absent, repeated, malformed and exit-inconsistent output", () => {
+  const valid = '{"complete":true}\n';
+  for (const stdout of [
+    "",
+    valid + valid,
+    valid + "\n",
+    valid.trimEnd(),
+    "{malformed}\n",
+    '{"complete":false}\n',
+  ])
+    assert.throws(() =>
+      readOracleCommandResult({ status: 0, stdout, stderr: "" }, 0),
+    );
+  assert.throws(() =>
+    readOracleCommandResult({ status: 1, stdout: valid, stderr: "" }, 0),
+  );
 });
 
 test(
@@ -214,7 +233,9 @@ test("the CLI modules import without running either implementation", () => {
   );
   for (const name of ["generate-pilot.mjs", "generated-case.mjs"]) {
     const url = moduleUrl(name);
-    for (const args of [[], [fileURLToPath(url)]]) {
+    const argumentsToTry =
+      typeof import.meta.main === "boolean" ? [[], [fileURLToPath(url)]] : [[]];
+    for (const args of argumentsToTry) {
       const result = spawnSync(
         process.execPath,
         [

@@ -59,51 +59,22 @@ function deliverResult(line) {
   });
 }
 
-const entryClaims = Symbol.for(
-  "markdown-quality.formatter-oracle.entry-claims",
-);
-
-/** Claim a physical CLI once, even when Node preloads it under another URL. */
-function claimEntrypoint({ main, url }) {
-  if (
-    !process.argv[1] ||
-    process.execArgv.some((flag) => flag === "-c" || flag === "--check") ||
-    hasEvaluatedSource(process.execArgv)
-  )
-    return false;
+/** The compatibility fallback serves ordinary direct-file launches. */
+function isEntrypoint({ main, url }) {
+  if (typeof main === "boolean") return main;
+  if (!process.argv[1]) return false;
   try {
-    const moduleUrl = new URL(url);
-    if (moduleUrl.search || moduleUrl.hash) return false;
-    // The native resolver removes Windows extended-path aliases.
-    const executable = realpathSync.native(process.argv[1]);
-    // Node can load a separate helper instance under another path spelling.
-    const claimedEntries = (globalThis[entryClaims] ??= new Set());
-    if (
-      (!main && executable !== realpathSync.native(fileURLToPath(moduleUrl))) ||
-      claimedEntries.has(executable)
-    )
-      return false;
-    claimedEntries.add(executable);
-    return true;
+    return (
+      realpathSync.native(process.argv[1]) ===
+      realpathSync.native(fileURLToPath(url))
+    );
   } catch {
     return false;
   }
 }
 
-function hasEvaluatedSource(args) {
-  return args.some((flag, index) => {
-    if (/^(?:-[pe]*e[pe]*|--eval)(?:=|$)/u.test(flag)) return true;
-    const operand = args[index + 1];
-    return (
-      (flag === "-p" || flag === "--print") &&
-      operand !== undefined &&
-      !operand.startsWith("-")
-    );
-  });
-}
-
 export async function runOracleCli(meta, observe) {
-  if (!claimEntrypoint(meta)) return;
+  if (!isEntrypoint(meta)) return;
   process.exitCode = 2;
   let line, resultCode;
   try {
