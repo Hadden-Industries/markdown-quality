@@ -13,6 +13,9 @@ import { checkoutSnapperRuntime } from "./pinned-snapper.mjs";
 
 const digest = /^[a-f0-9]{64}$/u;
 const commitId = /^[a-f0-9]{40}$/u;
+// Full-corpus evidence expands each input into multiple per-role measurements.
+// The scope and report each have their own bounded, unsharded file allowance.
+const qualificationEvidenceLimit = 64 * 1024 * 1024;
 const issuedManifest =
   "70d1c37c85862d6049d8bbaf9bfb886f2157a73c999af9bdaa6eaa01635b045d";
 const issuedHead = "bc1039fc0bba3de115980c62551dd8ae9cb04a33";
@@ -25,6 +28,50 @@ function readExpected(path, expected, limit) {
   const bytes = releaseBytes(path, limit);
   assert.equal(hash(bytes), expected, "Unexpected bytes in " + path);
   return bytes;
+}
+
+function canonicalFrame(bytes, message) {
+  const value = JSON.parse(bytes);
+  assert(bytes.equals(Buffer.from(JSON.stringify(value) + "\n")), message);
+  return value;
+}
+
+export function parseQualificationReport(bytes) {
+  return canonicalFrame(bytes, "Report requires one canonical JSON frame");
+}
+
+export function verifyChallengeInventory(bytes, obligations) {
+  const inventory = canonicalFrame(
+    bytes,
+    "Challenge inventory requires one canonical JSON frame",
+  );
+  assert.deepEqual(Object.keys(inventory), ["cases"]);
+  assert(Array.isArray(inventory.cases) && inventory.cases.length > 0);
+
+  const caseDigests = new Map();
+  for (const item of inventory.cases) {
+    assert.deepEqual(Object.keys(item).sort(), ["id", "inputSha256"]);
+    assert(typeof item.id === "string" && item.id.length > 0);
+    assert.match(item.inputSha256, digest);
+    assert(!caseDigests.has(item.id), "Duplicate challenge case: " + item.id);
+    caseDigests.set(item.id, item.inputSha256);
+  }
+  const covered = new Set();
+  for (const { caseId, cohort, mandatory, measurements } of obligations) {
+    if (cohort !== "challenge") continue;
+    assert(caseDigests.has(caseId), "Unknown challenge case: " + caseId);
+    assert.equal(mandatory, true, "Challenge obligation must be mandatory");
+    const key = measurements?.candidate;
+    if (key?.pass !== 1) continue;
+    assert.equal(
+      key.inputSha256,
+      caseDigests.get(caseId),
+      "Wrong challenge input digest for " + caseId,
+    );
+    covered.add(caseId);
+  }
+  for (const id of caseDigests.keys())
+    assert(covered.has(id), "Missing pass-1 challenge obligation for " + id);
 }
 
 function qualificationGit(root, args, options) {
@@ -60,7 +107,11 @@ export function verifyQualificationParent(root, source) {
     "Qualification requires an exact parent commit",
   );
   const git = (...args) => qualificationGit(root, args).trim();
-  assert.equal(git("rev-parse", source.head + "^{commit}"), source.head);
+  assert.equal(
+    source.head,
+    git("rev-parse", "--verify", "HEAD^"),
+    "Strict report scope targets another first parent",
+  );
   assert.equal(
     git("rev-parse", source.head + "^{tree}"),
     source.tree,
@@ -146,13 +197,6 @@ function checkScope(scope) {
     );
   assert(Array.isArray(scope.targeted));
   assert(Array.isArray(scope.conflicts));
-  const challenge = scope.obligations.filter(
-    ({ cohort }) => cohort === "challenge",
-  );
-  assert(
-    challenge.length > 0 &&
-      challenge.every(({ mandatory }) => mandatory === true),
-  );
 }
 
 export async function qualifyComparison(
@@ -162,7 +206,7 @@ export async function qualifyComparison(
   reportFile,
 ) {
   const scope = JSON.parse(
-    readExpected(scopeFile, expectedScopeSha256, 8_388_608),
+    readExpected(scopeFile, expectedScopeSha256, qualificationEvidenceLimit),
   );
   checkScope(scope);
   checkoutSource(root, scope.subjects.candidate);
@@ -182,7 +226,10 @@ export async function qualifyComparison(
 
   const local = (key) => resolve(dirname(scopeFile), scope.inputs[key]);
   readExpected(local("profile"), scope.profileSha256, 1_048_576);
-  readExpected(local("challenge"), scope.challengeSha256, 8_388_608);
+  verifyChallengeInventory(
+    readExpected(local("challenge"), scope.challengeSha256, 8_388_608),
+    scope.obligations,
+  );
 
   const current = readFrozenCoreInputs(
     local("candidateArchives"),
@@ -216,13 +263,8 @@ export async function qualifyComparison(
     scope.subjects["issued-snapper"],
   );
 
-  const bytes = releaseBytes(reportFile, 32 * 1024 * 1024);
-  const report = JSON.parse(bytes);
-  assert.equal(
-    bytes.toString("utf8"),
-    // eslint-disable-next-line json-quality/no-json-stringify-identity -- The single-frame contract checks exact producer bytes and rejects duplicate object keys.
-    JSON.stringify(report) + "\n",
-    "Report requires one canonical JSON frame",
+  const report = parseQualificationReport(
+    releaseBytes(reportFile, qualificationEvidenceLimit),
   );
   return assessStrictReport({ ...scope, sha256: expectedScopeSha256 }, report);
 }
