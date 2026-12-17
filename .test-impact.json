@@ -176,25 +176,41 @@
     {
       "id": "formatter-oracle-generated-fixture",
       "dependency": "test/fixtures/formatter-oracle/generated-pilot.json",
+      "consumer": "test/formatter-oracle-generated-replay.test.js",
+      "kind": "resource",
+      "evidence": "Offline replay retains the first campaign and its minimized witness",
+      "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
+    },
+    {
+      "id": "formatter-oracle-interactions-generation-fixture",
+      "dependency": "test/fixtures/formatter-oracle/generated-interactions.json",
       "consumer": "test/formatter-oracle-generation.test.js",
       "kind": "resource",
-      "evidence": "The generation suite reads the frozen training, challenge and minimized witness records",
+      "evidence": "Generation tests reproduce the pinned covered corpus and the overlap witness",
+      "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
+    },
+    {
+      "id": "formatter-oracle-interactions-replay-fixture",
+      "dependency": "test/fixtures/formatter-oracle/generated-interactions.json",
+      "consumer": "test/formatter-oracle-generated-replay.test.js",
+      "kind": "resource",
+      "evidence": "Offline replay reads the pinned interaction corpus with fast-check blocked",
       "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
     },
     {
       "id": "formatter-oracle-generate-cli",
       "dependency": "scripts/formatter-oracle/generate-pilot.mjs",
-      "consumer": "test/formatter-oracle-generation.test.js",
+      "consumer": "test/formatter-oracle-generated-replay.test.js",
       "kind": "spawn",
-      "evidence": "The generation suite invokes the nested generator and exercises seed admission failures",
+      "evidence": "The offline suite verifies the nested generator is unavailable under the test loader",
       "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
     },
     {
       "id": "formatter-oracle-generated-replay-cli",
       "dependency": "scripts/formatter-oracle/generated-case.mjs",
-      "consumer": "test/formatter-oracle-generation.test.js",
+      "consumer": "test/formatter-oracle-generated-replay.test.js",
       "kind": "spawn",
-      "evidence": "The generation suite runs the standalone replay without loading the generator",
+      "evidence": "The offline suite runs the standalone replay without loading the generator",
       "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
     },
     {

@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The document model and replay have no generator dependency.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { parse } from "../../src/analysis.js";
-import { inlineExpressions } from "../../src/literal-protection.js";
+import {
+  expressionCandidates,
+  inlineExpressions,
+} from "../../src/literal-protection.js";
 import {
   auditSentenceLayout,
   formatSentences,
@@ -14,9 +19,10 @@ export function renderGeneratedCase({
   amount,
   expression,
   frame: [prefix, suffix],
+  separator = ".\n",
 }) {
   const pricePrefix = "Price: ";
-  const before = pricePrefix + amount + ".\n" + prefix;
+  const before = pricePrefix + amount + separator + prefix;
   const beforeFinding = before + expression + suffix + "\n\n";
   const input = beforeFinding + "Alpha!Beta.\n";
   return {
@@ -42,6 +48,21 @@ export function observeGeneratedCase({ input }) {
   };
 }
 
+export function hasCompetingEndpoints(document) {
+  const [amountStart] = document.amount;
+  const [start, end] = document.expression;
+  let priceEdge = false;
+  for (const edge of expressionCandidates(
+    document.input,
+    0,
+    document.input.length,
+  )) {
+    if (edge.start === amountStart && edge.end === start + 1) priceEdge = true;
+    if (edge.start === start && edge.end === end) return priceEdge;
+  }
+  return false;
+}
+
 export function generatedFaults(document, observation) {
   const failures = [];
   const [start, end] = document.expression;
@@ -62,17 +83,42 @@ export function generatedFaults(document, observation) {
     )
   )
     failures.push("missing-finding");
+  if (!isDeepStrictEqual(observation.diagnostics, [document.mandatory]))
+    failures.push("diagnostic-list");
   if (observation.output !== document.target) failures.push("target");
   if (observation.repeat !== observation.output) failures.push("convergence");
   return failures;
 }
 
+export function shortenGeneratedEndpoint(document) {
+  const [start, end] = document.expression;
+  return {
+    spans: [[start, end - 1]],
+    diagnostics: [document.mandatory],
+    output: document.target,
+    repeat: document.target,
+  };
+}
+
+export function generatedIdentity(value) {
+  // json-identity-contract: digest; owner: formatter oracle; reason: Ordered JSON model, provenance and expected facts form the promoted identity.
+  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
+
+const approvedWitnesses = {
+  1: "3689b68db0a87d8e2b2f69014ec22b77cc19848f537acad87a454fc57f459f29",
+  2: "8c6b56aaeda52b1a39c831c1093457a4d67abd259ffb87da11ce281824ea46fe",
+};
+const approvedCorpora = {
+  1: "deebb76788454a8f1ac2c54069580a7f37da203232e580ac214de9d39451377a",
+  2: "49fcf5fcb3aff6466f719ff73eb313fcbed92cb37838b0ee5c037c7cb8489233",
+};
+
 export function replayGeneratedWitness(witness) {
-  assert.equal(witness.schemaVersion, 1, "Generated witness schema");
   assert.equal(
-    witness.injectedFault,
-    "formula-endpoint",
-    "Approved witness obligation",
+    generatedIdentity(witness),
+    approvedWitnesses[witness.schemaVersion],
+    "Unrecognized promoted witness identity",
   );
   const expected = renderGeneratedCase(witness.model);
   assert.deepEqual(
@@ -81,7 +127,48 @@ export function replayGeneratedWitness(witness) {
     "Stored witness belongs to this model",
   );
   const observation = observeGeneratedCase(expected);
-  return { observation, failures: generatedFaults(expected, observation) };
+  const failures = generatedFaults(expected, observation);
+  const mutation = shortenGeneratedEndpoint(expected);
+  const injected = generatedFaults(expected, mutation);
+  assert.deepEqual(
+    injected,
+    [witness.injectedFault],
+    "Stored injected failure",
+  );
+  return { observation, failures, injected, injectedSpans: mutation.spans };
+}
+
+export function replayGeneratedCorpus(fixture) {
+  assert.equal(
+    generatedIdentity(fixture),
+    approvedCorpora[fixture.schemaVersion],
+    "Unrecognized promoted corpus identity",
+  );
+  const cases = [];
+  for (const { models } of [fixture.training, fixture.challenge]) {
+    for (const stored of models) {
+      const model = Array.isArray(stored)
+        ? { amount: stored[0], expression: stored[1], frame: stored[2] }
+        : stored;
+      const document = renderGeneratedCase(model);
+      const failures = generatedFaults(
+        document,
+        observeGeneratedCase(document),
+      );
+      const competing = hasCompetingEndpoints(document);
+      if (model.competing !== undefined && model.competing !== competing)
+        failures.push("candidate-overlap");
+      cases.push({ ...document, competing, failures });
+    }
+  }
+  const witness = replayGeneratedWitness(fixture.witness);
+  const failures = cases.filter((row) => row.failures.length);
+  return {
+    cases: cases.length,
+    competing: cases.filter((row) => row.competing).length,
+    failures,
+    witness,
+  };
 }
 
 if (
@@ -89,12 +176,13 @@ if (
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
   try {
-    assert.equal(process.argv.length, 3, "Supply the recorded witness file");
+    assert.equal(process.argv.length, 3, "Supply a promoted corpus file");
     const fixture = JSON.parse(readFileSync(process.argv[2], "utf8"));
-    assert.equal(fixture.schemaVersion, 1, "Generated pilot schema");
-    const result = replayGeneratedWitness(fixture.witness);
+    const result = replayGeneratedCorpus(fixture);
     console.log(JSON.stringify({ complete: true, ...result }));
-    process.exitCode = Number(result.failures.length > 0);
+    process.exitCode = Number(
+      result.failures.length > 0 || result.witness.failures.length > 0,
+    );
   } catch (error) {
     console.log(JSON.stringify({ complete: false, error: error.message }));
     process.exitCode = 2;
