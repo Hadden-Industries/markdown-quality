@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Development entry for the approved quotation and foundation witnesses.
-import { lstatSync } from "node:fs";
+import { lstatSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defaultAnalyzerLimits as limits } from "../src/analyzer-limits.js";
@@ -18,6 +18,7 @@ import {
   hasApprovedCheck,
   oracleLogicalPath,
   oracleRequestId,
+  oracleRunContext,
   projectLogicalObservation,
   quotationCases,
   summarizeQuotationRun,
@@ -31,13 +32,10 @@ const root =
   fileURLToPath(new URL("../", import.meta.url));
 let runtime;
 let referenceRuntime;
-let admittedRoot;
-let configuration;
+let runContext = {};
 let configurationError;
 try {
-  const resolved = loadConfiguration({ root });
-  admittedRoot = resolved.root;
-  configuration = resolved.provenance.effectiveConfigurationSha256;
+  runContext = oracleRunContext(loadConfiguration({ root }));
 } catch (error) {
   configurationError = { code: error.code, message: error.message };
 }
@@ -63,7 +61,9 @@ async function observeSdk(item, pass, mode, input) {
       const entry = lstatSync(resolve(root, target.path), {
         throwIfNoEntry: false,
       });
-      present = target.kind === "file" ? entry?.isFile() : entry?.isDirectory();
+      const expectedKind =
+        target.kind === "file" ? entry?.isFile() : entry?.isDirectory();
+      present = expectedKind && readdirSync(root).includes(target.path);
     } catch {
       // The control requires a verified local destination.
     }
@@ -98,8 +98,7 @@ async function observeSdk(item, pass, mode, input) {
     input,
     mode,
     requestId,
-    configuration,
-    root: admittedRoot,
+    ...runContext,
   });
 }
 
@@ -177,10 +176,7 @@ for (const item of cohort) {
       ? await observeSdk(item, "recheck", "check", format.output)
       : null;
   const logical = { check, format, repeat, recheck };
-  const sdk = gradePublicObservation(item, logical, {
-    root: admittedRoot,
-    configuration,
-  });
+  const sdk = gradePublicObservation(item, logical, runContext);
   const status =
     (runFoundation && reference.status !== "completed") || !sdk.complete
       ? "incomplete"
@@ -203,7 +199,11 @@ for (const item of cohort) {
     failures,
   });
 }
-const run = summarizeQuotationRun(cases, configuration, cohort);
+const run = summarizeQuotationRun(
+  cases,
+  { ...runContext, requireReference: runFoundation },
+  cohort,
+);
 console.log(JSON.stringify({ ...run, configurationError, cases }, null, 2));
 const { complete, passes } = run;
 process.exitCode = !complete ? 2 : passes ? 0 : 1;
