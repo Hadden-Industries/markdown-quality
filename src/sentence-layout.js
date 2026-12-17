@@ -629,29 +629,95 @@ function escapedTexMark(text, start) {
   return (start - left) % 2 !== 0;
 }
 
+function texPairStart(text, first, token) {
+  return (
+    first?.kind === "text" &&
+    token?.kind === "text" &&
+    !first.escaped &&
+    !token.escaped &&
+    first.end === token.start &&
+    first.textEnd === token.textEnd &&
+    token.end === first.start + 2 &&
+    first.raw === token.raw &&
+    (token.raw === "`" || token.raw === "'") &&
+    text[first.start - 1] !== token.raw &&
+    text[token.end] !== token.raw &&
+    !escapedTexMark(text, first.start)
+  );
+}
+
+// A numeric double mark can be an inch sign. Establish the separate
+// enclosing close from the consecutive eligible TeX and curly marks.
+function texMeasurementMarks(text, prose) {
+  const measurements = new Set();
+  let first, previous, possible;
+  for (const token of prose) {
+    if (token.kind === "hardBreak") possible = undefined;
+    if (token.kind === "text" && token.raw === "”" && !token.escaped) {
+      if (
+        possible !== undefined &&
+        previous?.raw === "'" &&
+        previous.end === token.start &&
+        texPairStart(text, first, previous)
+      )
+        measurements.add(possible);
+      possible =
+        previous?.kind === "text" &&
+        previous.end === token.start &&
+        /\p{Nd}$/u.test(previous.raw)
+          ? token.start
+          : undefined;
+    }
+    first = previous;
+    previous = token;
+  }
+  return measurements;
+}
+
 // Only a confirmed group isolates its own TeX marks. A mismatched
 // opener is retired when an enclosing, independently matched group ends.
-function texScopeEnds(prose, start, ends, stack) {
+function texScopeEnds(text, prose, start, ends, stack, pending, measurements) {
   const left = "([{（【“‘«‹「『";
   const right = ")]}）】”’»›」』";
   const types = new Uint8Array(stack.length);
   const live = new Uint32Array(right.length);
-  let depth = 0;
+  let depth = 0,
+    previous;
   for (const token of prose) {
     if (token.kind === "hardBreak") {
       depth = 0;
       live.fill(0);
     }
+    const prior = previous;
+    previous = token;
     if (token.kind !== "text" || token.escaped) continue;
+    if (depth && texPairStart(text, prior, token))
+      pending[depth - 1] = Number(token.raw === "`");
     const opens = left.indexOf(token.raw);
     if (opens !== -1) {
       stack[depth] = token.start - start;
+      pending[depth] = 0;
       types[depth++] = opens;
       live[opens]++;
       continue;
     }
     const closes = right.indexOf(token.raw);
     if (closes === -1 || !live[closes]) continue;
+    if (
+      token.raw === "’" &&
+      prior &&
+      prior.kind !== "gap" &&
+      prior.end === token.start &&
+      internalCurlyMark(text, token, prior)
+    )
+      continue;
+    if (
+      depth &&
+      types[depth - 1] === closes &&
+      pending[depth - 1] &&
+      measurements.has(token.start)
+    )
+      continue;
     while (types[depth - 1] !== closes) live[types[--depth]]--;
     live[closes]--;
     ends[stack[--depth]] = token.start - start + 1;
@@ -667,7 +733,17 @@ function texQuotationMarks(text, paragraph, quoteDepth, diagnostic, hints) {
   const pending = new Uint32Array(stack.length);
   const prose = () =>
     proseTokens(text, paragraph, quoteDepth, diagnostic, hints);
-  texScopeEnds(prose(), start.offset, groupEnds, stack);
+  const measurements = texMeasurementMarks(text, prose());
+  texScopeEnds(
+    text,
+    prose(),
+    start.offset,
+    groupEnds,
+    stack,
+    pending,
+    measurements,
+  );
+  pending[0] = 0;
   let first,
     marks,
     depth = 0;
@@ -682,20 +758,7 @@ function texQuotationMarks(text, paragraph, quoteDepth, diagnostic, hints) {
       stack[++depth] = groupEnds[at];
       pending[depth] = 0;
     }
-    if (
-      first?.kind === "text" &&
-      token.kind === "text" &&
-      !first.escaped &&
-      !token.escaped &&
-      first.end === token.start &&
-      first.textEnd === token.textEnd &&
-      token.end === first.start + 2 &&
-      first.raw === token.raw &&
-      (token.raw === "`" || token.raw === "'") &&
-      text[first.start - 1] !== token.raw &&
-      text[token.end] !== token.raw &&
-      !escapedTexMark(text, first.start)
-    ) {
+    if (texPairStart(text, first, token)) {
       if (token.raw === "`") pending[depth] = first.start - start.offset + 1;
       else if (pending[depth]) {
         marks ??= new Uint8Array(end.offset - start.offset);

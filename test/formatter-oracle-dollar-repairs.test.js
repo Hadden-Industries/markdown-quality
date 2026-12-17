@@ -132,6 +132,38 @@ test("monetary boundaries and mathematical annotations use distinct evidence", a
       undefined,
       1,
     ],
+    [
+      "implicit-function-product",
+      "Compute $2  +  x sin(t) = y cos(t). Case 2$.\n",
+    ],
+    ["composed-function-call", "Compute $2  +  sin cos(x) = y. Case 2$.\n"],
+    ["grouped-equation-reference", "Compute $2  (3x - 4y). See Eq. 3$.\n"],
+    [
+      "rate-membership-field",
+      "Rate: $10/month | n: n ∈ {1, 2, 3}. Use (1)$x  +  y$.\n",
+      "Rate: $10/month | n: n ∈ {1, 2, 3}.\nUse (1)$x  +  y$.\n",
+    ],
+    [
+      "rate-membership-diagnostic",
+      "Rate: $10/month | n: n ∈ {1, 2, 3}. Wait!Next. I paid 5$.\n",
+      undefined,
+      1,
+    ],
+    [
+      "rate-ending-exclamation",
+      "Only $10/h! Book 2 → save another 5$.\n",
+      "Only $10/h!\nBook 2 → save another 5$.\n",
+    ],
+    [
+      "scalar-range-price-note",
+      "Adjustable stand: $10 (0°-90°). Save 5$.\n",
+      "Adjustable stand: $10 (0°-90°).\nSave 5$.\n",
+    ],
+    [
+      "time-range-price-note",
+      "Only $10 (1h - 2h). Save 5$.\n",
+      "Only $10 (1h - 2h).\nSave 5$.\n",
+    ],
   ]) {
     await assertOutcome(observer, {
       id: "dollar-repair/" + id,

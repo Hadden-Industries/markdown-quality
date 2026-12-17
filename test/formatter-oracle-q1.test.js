@@ -129,3 +129,18 @@ test("accepted TeX delimiters participate in ordinary wrap and fused guards", ()
     assert.deepEqual(auditSentenceLayout(input, parse(input)), [], input);
   }
 });
+
+test("nested TeX quotations resolve curly word marks and measurements before their exterior gap", () => {
+  for (const [prefix, close, body] of [
+    ["‘", "’", "Don’t do this. Stay!"],
+    ["‘", "’", "It is done. Move on!"],
+    ["“", "”", "I am 6′2” tall. More news!"],
+    ["“", "”", "The sign read 12” wide. Keep out!"],
+  ]) {
+    const speech = "He said " + prefix + backticks + body + "''" + close;
+    const target = speech + "\nThen he left.\n";
+    assert.equal(raw(speech + outside), target);
+    assert.equal(raw(target), target);
+    assert.deepEqual(auditSentenceLayout(target, parse(target)), []);
+  }
+});
