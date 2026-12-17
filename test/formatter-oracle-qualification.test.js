@@ -31,7 +31,20 @@ const scope = {
       references: ["issued-snapper"],
       mandatory: true,
     },
-  ],
+  ].map((obligation) => ({
+    ...obligation,
+    measurements: Object.fromEntries(
+      ["candidate", ...obligation.references].map((role) => [
+        role,
+        {
+          stage: "sdk",
+          operation: "format",
+          pass: 1,
+          inputSha256: hash(obligation.id),
+        },
+      ]),
+    ),
+  })),
 };
 
 function greenReport() {
@@ -40,11 +53,12 @@ function greenReport() {
     scopeSha256: scope.sha256,
     subjects: structuredClone(scope.subjects),
     exitCode: 0,
-    records: scope.obligations.flatMap(({ id, references }) =>
+    records: scope.obligations.flatMap(({ id, references, measurements }) =>
       ["candidate", ...references].map((role) => ({
         id,
         role,
         status: "pass",
+        key: { ...measurements[role] },
       })),
     ),
   };
@@ -65,6 +79,35 @@ test("strict admission recomputes overlapping losses from the full required inve
   assert.deepEqual(result.referenceGaps, [
     { id: "literal", provedBy: ["checkout-snapper"] },
   ]);
+});
+
+test("strict admission binds each observation to the independently frozen execution key", () => {
+  for (const [field, replacement] of Object.entries({
+    stage: "raw",
+    operation: "check",
+    pass: 2,
+    inputSha256: hash("another input"),
+  })) {
+    const report = greenReport();
+    report.records[0].key[field] = replacement;
+    assert.equal(assessStrictReport(scope, report).status, "incomplete", field);
+  }
+  const missing = greenReport();
+  delete missing.records[0].key;
+  assert.equal(assessStrictReport(scope, missing).status, "incomplete");
+  for (const edit of [
+    (measurements) => delete measurements.candidate,
+    (measurements) => {
+      measurements.parent = measurements.candidate;
+    },
+  ]) {
+    const invalid = structuredClone(scope);
+    edit(invalid.obligations[0].measurements);
+    assert.equal(
+      assessStrictReport(invalid, greenReport()).status,
+      "incomplete",
+    );
+  }
 });
 
 test("strict admission rejects an omitted cohort, additional row, or substituted issued source", () => {
@@ -95,15 +138,11 @@ test("strict admission rejects an omitted cohort, additional row, or substituted
 
 test("package verification rejects an otherwise green report for the previous signed tree", (t) => {
   const root = fileURLToPath(new URL("../", import.meta.url));
-  const previous = execFileSync("git", ["rev-parse", "HEAD^", "HEAD^^{tree}"], {
-    cwd: root,
-    encoding: "utf8",
-    windowsHide: true,
-  })
-    .trim()
-    .split(/\r?\n/u);
   const old = structuredClone(scope);
-  old.subjects.candidate = { head: previous[0], tree: previous[1] };
+  old.subjects.candidate = {
+    head: "744dca864b7daab466ab11c0c8f3ed2a73fed0b1",
+    tree: "6af20bd9104bd0a83027b27844c1f61dca87f497",
+  };
   const directory = mkdtempSync(join(tmpdir(), "mq-oracle-admission-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const admissionPath = join(directory, "scope.json");
@@ -142,6 +181,21 @@ test("package verification rejects an otherwise green report for the previous si
   assert.ifError(completed.error);
   assert.equal(completed.status, 2, completed.stdout + completed.stderr);
   assert.match(JSON.parse(completed.stdout).error, /targets another commit/u);
+});
+
+test("qualification rejects a substituted tree for a real comparison commit", async () => {
+  const { verifyQualificationParent } =
+    await import("../scripts/formatter-oracle/qualification-admission.mjs");
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  const head = execFileSync("git", ["rev-parse", "HEAD"], {
+    cwd: root,
+    encoding: "utf8",
+    windowsHide: true,
+  }).trim();
+  assert.throws(
+    () => verifyQualificationParent(root, { head, tree: "0".repeat(40) }),
+    /another parent tree/u,
+  );
 });
 
 test("strict admission is classified as producer-only", () => {

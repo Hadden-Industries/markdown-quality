@@ -136,6 +136,8 @@ test("nested TeX quotations resolve curly word marks and measurements before the
     ["‘", "’", "It is done. Move on!"],
     ["“", "”", "I am 6′2” tall. More news!"],
     ["“", "”", "The sign read 12” wide. Keep out!"],
+    ["“", "”", "Use 12” boards. Type ('') here!"],
+    ["“", "”", "Use 12” boards. Type \"''\" here!"],
   ]) {
     const speech = "He said " + prefix + backticks + body + "''" + close;
     const target = speech + "\nThen he left.\n";
@@ -154,5 +156,15 @@ test("nested TeX quotations resolve curly word marks and measurements before the
   assert.equal(
     raw(separate + " Then continue.\n"),
     separate + "\nThen continue.\n",
+  );
+  const opening = 'Use "' + backticks + '" to open.';
+  assert.equal(
+    raw(opening + " Use \"''\" to close.\n"),
+    opening + "\nUse \"''\" to close.\n",
+  );
+  const bare = "Use two backticks " + backticks + " to open.";
+  assert.equal(
+    raw(bare + " Use two apostrophes '' to close.\n"),
+    bare + "\nUse two apostrophes '' to close.\n",
   );
 });

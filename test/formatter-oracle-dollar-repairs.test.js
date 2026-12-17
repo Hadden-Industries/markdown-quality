@@ -196,6 +196,75 @@ test("monetary boundaries and mathematical annotations use distinct evidence", a
       "Rate: $10/h (cash). Book Now. 5$ deposit.\n",
       "Rate: $10/h (cash).\nBook Now.\n5$ deposit.\n",
     ],
+    ["reference-after-quotient", "Compute $2/n^2  +  x. See Eq. 3$.\n"],
+    ["compound-factorial-product", "Compute $2x! sin 2πx  =  0$.\n"],
+    ["paired-unknown-functions", "Compute $2  +  erf x  =  erfc y. Case 2$.\n"],
+    ["unit-equation", "Compute $2kg  +  3kg = 5kg. Case 2$.\n"],
+    [
+      "numeric-function-equation",
+      "Compute $2  +  log 10 = log 1000. Example 2$.\n",
+    ],
+    [
+      "rate-before-attached-call",
+      "Rate: $10/month | n: n ∈ S. Use f(n)$x  +  y$.\n",
+    ],
+    [
+      "rate-before-exterior-call",
+      "Rate: $10/month | n: n ∈ {S, M}. Use f(n)$x  +  y$.\n",
+      "Rate: $10/month | n: n ∈ {S, M}.\nUse f(n)$x  +  y$.\n",
+    ],
+    [
+      "coefficient-like-price",
+      "Only $10k! Buy 2x → save another 5$.\n",
+      "Only $10k!\nBuy 2x → save another 5$.\n",
+    ],
+    [
+      "rate-before-imperative",
+      "Only $10/h! Log 2 → save another 5$.\n",
+      "Only $10/h!\nLog 2 → save another 5$.\n",
+    ],
+    [
+      "subscripted-price-note",
+      "Vitamin packs: $10 (B₆/B₁₂). Wait!Next. I paid 5$.\n",
+      undefined,
+      1,
+    ],
+    [
+      "angle-note-before-price-caption",
+      "Adjustable stand: $10 (0°-90°). Case 5$ extra.\n",
+      "Adjustable stand: $10 (0°-90°).\nCase 5$ extra.\n",
+    ],
+    [
+      "numbered-equation-reference",
+      "Compute $2  (3x - 4y). Equation No. 2$.\n",
+    ],
+    ["numbered-step-reference", "Compute $2  (3x - 4y). Step 2$.\n"],
+    [
+      "ordinary-time-abbreviation",
+      "Price: $10 + tax (1). Wait a sec. 5$ deposit.\n",
+      "Price: $10 + tax (1).\nWait a sec. 5$ deposit.\n",
+    ],
+    [
+      "rate-comma-membership-fused",
+      "Rate: $10/month, n ∈ {1, 2, 3}. Wait!Next. Use (1)$x  +  y$.\n",
+      undefined,
+      1,
+    ],
+    [
+      "price-range-before-attached-call",
+      "Price: $10 (1h - 2h). Use f(x)$x  +  y$.\n",
+      "Price: $10 (1h - 2h).\nUse f(x)$x  +  y$.\n",
+    ],
+    [
+      "price-column-before-caption",
+      "Rate: $10/month | n: n ∈ {1, 2, 3}. Save 5$.\n",
+      "Rate: $10/month | n: n ∈ {1, 2, 3}.\nSave 5$.\n",
+    ],
+    [
+      "standalone-amount-after-membership-field",
+      "Price: $10 | Size: s ∈ {S, M}. 5$ discount.\n",
+      "Price: $10 | Size: s ∈ {S, M}.\n5$ discount.\n",
+    ],
   ]) {
     await assertOutcome(observer, {
       id: "dollar-repair/" + id,

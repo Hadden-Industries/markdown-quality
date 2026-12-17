@@ -86,7 +86,9 @@ Resolve its input paths relative to the scope file.
 | `issuedConsumer`    | Directory containing the admitted issued consumer lock    |
 
 Supply the profile and challenge digests in the approved scope.
-The strict report records the scope digest, the same subject identities, the producer exit result, and one status for each applicable obligation and role.
+For each applicable role, freeze the stage, operation, one-based pass, and input digest in the obligation's measurement key.
+The strict report records the scope digest, the same subject identities, the producer exit result, and each measured key with its status.
+Use the pinned Prettier role for layout obligations and a locally verifiable signed parent when comparing progress against an earlier tree.
 The verifier checks the clean signed checkout and producer lock, reopens both archives and consumer locks, and checks the profile and challenge digests.
 It requires one strict JSON result with the approved scope and subjects, then recomputes gaps from the complete observations.
 An earlier signed tree, an omitted cohort, a changed issued identity, or an inconsistent exit cannot establish strict acceptance.
@@ -127,3 +129,10 @@ Match reference abbreviations through the same list as the sentence scanner.
 Corroborate the local adjective, quantity, or symbolic role before classifying a parenthesized word.
 In TeX speech, an inch mark can use the next eligible TeX close and its adjacent curly close.
 A separate curly opener or another TeX endpoint ends that evidence.
+
+The reviews of `0a0dfb2` also exposed ownership across price-field boundaries and missing qualification evidence checks.
+Only arithmetic in the established host can justify a reference next to a competing price.
+Use the bounded text after the dollar to distinguish an attached unit from a following expression.
+Resolve balanced parentheses and straight quotation scopes before looking for the next eligible TeX pair.
+Outside a clearly attached formula, the frozen `n ∈ S.` control keeps the authored gap.
+The paired braced-set control requires its independent sentence break.

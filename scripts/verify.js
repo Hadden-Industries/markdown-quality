@@ -233,10 +233,17 @@ function runPackageTests() {
 
 async function verify() {
   if (oracleQualification) {
-    node([
-      "scripts/formatter-oracle/qualify-comparison.mjs",
-      ...process.argv.slice(3),
-    ]);
+    node(
+      [
+        "scripts/formatter-oracle/qualify-comparison.mjs",
+        ...process.argv.slice(3),
+      ],
+      Object.fromEntries(
+        Object.entries(process.env).filter(
+          ([name]) => !/^(?:NODE_OPTIONS|NODE_TEST_CONTEXT)$/iu.test(name),
+        ),
+      ),
+    );
     return;
   }
   // The source stage needs only the locked Node toolchain. Qualification retains
