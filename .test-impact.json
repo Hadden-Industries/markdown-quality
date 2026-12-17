@@ -222,6 +222,46 @@
       "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
     },
     {
+      "id": "formatter-oracle-assessment-cli",
+      "dependency": "scripts/formatter-oracle/assess-comparison.mjs",
+      "consumer": "test/formatter-oracle-assessment.test.js",
+      "kind": "spawn",
+      "evidence": "The assessment test invokes the comparison command and verifies its progress and strict results",
+      "fixture": "test/affected-tests.test.js comparison worker and evidence seeds"
+    },
+    {
+      "id": "formatter-oracle-foundation-worker",
+      "dependency": "scripts/formatter-oracle/foundation-observation-worker.mjs",
+      "consumer": "scripts/formatter-oracle/foundation-assessment.mjs",
+      "kind": "spawn",
+      "evidence": "The comparison parent invokes this worker before admitting its framed measurements",
+      "fixture": "test/affected-tests.test.js comparison worker and evidence seeds"
+    },
+    {
+      "id": "formatter-oracle-foundation-consumer-cli",
+      "dependency": "src/cli.js",
+      "consumer": "scripts/formatter-oracle/foundation-observation-worker.mjs",
+      "kind": "spawn",
+      "evidence": "The foundation worker passes this command entry to the independent logical CLI observer",
+      "fixture": "test/affected-tests.test.js comparison worker and evidence seeds"
+    },
+    {
+      "id": "formatter-oracle-probe-policy",
+      "dependency": "test/fixtures/formatter-oracle/probe-configuration.json",
+      "consumer": "scripts/formatter-oracle/consumer-observation.mjs",
+      "kind": "resource",
+      "evidence": "The source observer supplies this configuration to the SDK and CLI operations",
+      "fixture": "test/affected-tests.test.js comparison worker and evidence seeds"
+    },
+    {
+      "id": "formatter-oracle-assessment-answer-key",
+      "dependency": "docs/plans/2026-12-17-formatter-oracle-implementation-plan.md",
+      "consumer": "test/formatter-oracle-assessment.test.js",
+      "kind": "resource",
+      "evidence": "The sensitivity test reads the approved category table independently of the runner",
+      "fixture": "test/affected-tests.test.js comparison worker and evidence seeds"
+    },
+    {
       "id": "document-worker",
       "dependency": "src/document-worker.js",
       "consumer": "src/document-analysis.js",

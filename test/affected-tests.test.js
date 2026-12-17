@@ -273,6 +273,37 @@ test("formatter oracle resources and CLI seeds reach their actual consumers", as
   }
 });
 
+test("comparison worker and evidence seeds select the integrated assessment", async () => {
+  const graph = captureGraph(repositoryRoot);
+  const { relations } = JSON.parse(
+    readFileSync(join(repositoryRoot, ".test-impact.json")),
+  );
+  const suite = "test/formatter-oracle-assessment.test.js";
+  for (const [seed, rule] of [
+    [
+      "scripts/formatter-oracle/assess-comparison.mjs",
+      "formatter-oracle-assessment-cli",
+    ],
+    [
+      "scripts/formatter-oracle/foundation-observation-worker.mjs",
+      "formatter-oracle-foundation-worker",
+    ],
+    ["src/cli.js", "formatter-oracle-foundation-consumer-cli"],
+    [
+      "test/fixtures/formatter-oracle/probe-configuration.json",
+      "formatter-oracle-probe-policy",
+    ],
+    [
+      "docs/plans/2026-12-17-formatter-oracle-implementation-plan.md",
+      "formatter-oracle-assessment-answer-key",
+    ],
+  ]) {
+    const report = await selectFromGraphs([graph], [seed], [suite], relations);
+    assert.deepEqual(report.selected, [suite], seed);
+    assert(report.appliedRules.includes(rule), seed);
+  }
+});
+
 test("real worker, spawned CLI and generated-program seeds retain each failing consumer", async (t) => {
   const relation = (id, dependency, consumer, kind) => ({
     id,

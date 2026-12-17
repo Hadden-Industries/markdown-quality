@@ -48,3 +48,17 @@ Use scoped earlier reviews for material safety, write, compatibility, or evidenc
 Group corrective findings before the next applicable review.
 Keep any binding managed review in force and record any unmet intake requirement.
 Start the final Codex Security review after ordinary issues are resolved.
+
+## Integrated source assessment
+
+Run the historical panel by supplying the retained archive observations to the assessment command.
+
+```shell
+node scripts/formatter-oracle/assess-comparison.mjs --mode progress --historical-evidence <admitted-observations.bin> --panel
+```
+
+The command checks the historical recording against its admitted digest and all 72 approved identities.
+It recomputes the historical classifications, runs the current source observer, and reports the disposition for each case.
+The E/01 result exposes the raw sentence, protected and restored coordinator, source SDK, and logical CLI stages.
+Progress reports the measured results alongside outstanding routes.
+Strict exits 2 while a fresh candidate install, an issued 4.0.1 SDK install, or isolated physical operations remain unavailable.
