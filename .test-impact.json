@@ -118,6 +118,14 @@
       "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
     },
     {
+      "id": "formatter-oracle-dollar-repair-fixture",
+      "dependency": "test/fixtures/formatter-oracle/review-a56e2df.json",
+      "consumer": "test/formatter-oracle-dollar-repairs.test.js",
+      "kind": "resource",
+      "evidence": "The dollar repair suite reads the approved bytes and line-specific finding for every original review input",
+      "fixture": "test/affected-tests.test.js dollar review selection"
+    },
+    {
       "id": "formatter-oracle-quotation-cli",
       "dependency": "scripts/observe-formatter-quotation.mjs",
       "consumer": "test/formatter-oracle-contract.test.js",
