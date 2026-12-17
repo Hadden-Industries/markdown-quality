@@ -78,12 +78,12 @@ Resolve its input paths relative to the scope file.
 
 | Scope input         | File or directory                                          |
 | ------------------- | ---------------------------------------------------------- |
-| `profile`           | Frozen qualification profile bytes                        |
-| `challenge`         | Revealed challenge manifest bytes                         |
+| `profile`           | Frozen qualification profile bytes                         |
+| `challenge`         | Revealed challenge manifest bytes                          |
 | `candidateArchives` | Candidate archive directory with its producer manifest     |
-| `candidateConsumer` | Candidate consumer fixture prepared from that archive     |
+| `candidateConsumer` | Candidate consumer fixture prepared from that archive      |
 | `issuedArchives`    | Issued 4.0.1 archive directory with its published manifest |
-| `issuedConsumer`    | Directory containing the admitted issued consumer lock    |
+| `issuedConsumer`    | Directory containing the admitted issued consumer lock     |
 
 Supply the profile and challenge digests in the approved scope.
 The challenge input is the normalized inventory projected from the separately verified revealed manifest.
@@ -184,3 +184,15 @@ Keep the exact product findings and their nearest opposing controls in the publi
 The earlier repaired quantity ranges, equations, isolated factorials, and indexed price labels remain mandatory.
 Qualification requires the initial measurement for each declared challenge observer and checks the applicable Prettier layout measurement before admitting a report.
 The correction is eligible for a signed checkpoint only after the combined replay passes.
+
+The `d25ae10` verdict retained real losses outside the first corrective replay.
+The next source experiment retains the role of each numeric endpoint through the existing walks.
+An equation reference binds its number to a complete expression.
+A measured note or a completed itemized charge can establish a separate monetary endpoint.
+A field delimiter supplies context when two expressions compete for a dollar, while an independently identified rate supplies monetary evidence.
+Keep explicit blockquote prefixes as barriers during the first printer pass, and treat a dot attached to an identifier after apostrophes as part of that identifier's access syntax.
+Verify initial challenge evidence at the comparison's operation, stage and pass.
+
+Freeze the reviewed reproductions and their opposing controls together with the prior repairs before measuring the experiment.
+If the experiment gives back an established result, retain the conflicting observations and withhold a signed product checkpoint.
+Reveal the independent challenge only after freezing a candidate that satisfies the ordinary findings.

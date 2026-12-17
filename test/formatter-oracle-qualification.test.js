@@ -211,31 +211,64 @@ test("qualification binds challenge obligations to the full approved inventory",
     mandatory: true,
     references: ["issued-sdk"],
     measurements: {
-      candidate: { pass: 1, inputSha256 },
-      "issued-sdk": { pass: 1, inputSha256 },
-      parent: { pass: 1, inputSha256 },
+      candidate: { stage: "sdk", operation: "format", pass: 1, inputSha256 },
+      "issued-sdk": { stage: "sdk", operation: "format", pass: 1, inputSha256 },
+      parent: { stage: "sdk", operation: "format", pass: 1, inputSha256 },
     },
   }));
   const repeat = {
     ...obligations[0],
     measurements: {
-      candidate: { pass: 2, inputSha256: hash("formatted") },
-      "issued-sdk": { pass: 2, inputSha256: hash("issued formatted") },
-      parent: { pass: 2, inputSha256: hash("parent formatted") },
+      candidate: {
+        ...obligations[0].measurements.candidate,
+        pass: 2,
+        inputSha256: hash("formatted"),
+      },
+      "issued-sdk": {
+        ...obligations[0].measurements["issued-sdk"],
+        pass: 2,
+        inputSha256: hash("issued formatted"),
+      },
+      parent: {
+        ...obligations[0].measurements.parent,
+        pass: 2,
+        inputSha256: hash("parent formatted"),
+      },
     },
   };
   assert.doesNotThrow(() =>
-    admission.verifyChallengeInventory(bytes, [...obligations, repeat]),
+    admission.verifyChallengeInventory(bytes, [...obligations, repeat], true),
   );
   for (const role of ["issued-sdk", "parent"]) {
-    const laterOnly = structuredClone(obligations);
-    laterOnly[0].measurements[role] = repeat.measurements[role];
-    assert.throws(
-      () =>
-        admission.verifyChallengeInventory(bytes, [...laterOnly, repeat], true),
-      new RegExp("Missing pass-1.*revealed-a.*" + role, "u"),
-    );
+    for (const change of [
+      { operation: "check" },
+      { stage: "raw" },
+      { pass: 2 },
+    ]) {
+      const mismatched = structuredClone(obligations);
+      Object.assign(mismatched[0].measurements[role], change);
+      assert.throws(
+        () =>
+          admission.verifyChallengeInventory(
+            bytes,
+            [...mismatched, repeat],
+            true,
+          ),
+        new RegExp(
+          "Mismatched challenge measurement.*revealed-a.*" + role,
+          "u",
+        ),
+      );
+    }
   }
+  const checkFirst = structuredClone(obligations);
+  for (const key of Object.values(checkFirst[0].measurements))
+    key.operation = "check";
+  assert.throws(
+    () =>
+      admission.verifyChallengeInventory(bytes, [...checkFirst, repeat], true),
+    /Missing pass-1.*revealed-a.*format/u,
+  );
   assert.throws(
     () => admission.verifyChallengeInventory(bytes, [obligations[0], repeat]),
     /missing.*revealed-b/iu,

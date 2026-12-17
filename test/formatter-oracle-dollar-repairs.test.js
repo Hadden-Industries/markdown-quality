@@ -649,6 +649,41 @@ test("local formula ownership survives independent price and prose boundaries", 
       "Rate: $10/night, n = 3. Use f(n)$x  +  y$.\n",
       "Rate: $10/night, n = 3.\nUse f(n)$x  +  y$.\n",
     ],
+    ["explicit-quote-prefix", "> Price: $10/month\n> Use (1)$x  +  y$.\n"],
+    [
+      "signed-price-after-blocking-diagnostic",
+      "Rate: $5/h. Alpha!Beta. Discount ($-5).\n",
+      undefined,
+      1,
+    ],
+    [
+      "dimensional-reference-phrase",
+      "Compute $2  (30° - 45°). See Equation 2$.\n",
+    ],
+    [
+      "quotient-in-labeled-formula",
+      "Compute: $2/n,  n = 3. Case 2$ each time.\n",
+    ],
+    [
+      "unlabeled-rate-before-independent-amount",
+      "Tiles cost $10/m^2 + tax. Save 5$ today.\n",
+      "Tiles cost $10/m^2 + tax.\nSave 5$ today.\n",
+    ],
+    [
+      "itemized-charge-with-unit-total",
+      "Phone: $10 + \\$2 tax = \\$12. Save 5$ today.\n",
+      "Phone: $10 + \\$2 tax = \\$12.\nSave 5$ today.\n",
+    ],
+    [
+      "quantity-alternatives-in-price",
+      "Adapter: $10 (110V/220V). Save 5$ today.\n",
+      "Adapter: $10 (110V/220V).\nSave 5$ today.\n",
+    ],
+    [
+      "compound-temperature-units-in-price",
+      "Heater: $10 (30°C-60°C). Save 5$ today.\n",
+      "Heater: $10 (30°C-60°C).\nSave 5$ today.\n",
+    ],
   ]) {
     await t.test(id, () =>
       assertOutcome(observer, { id, input, target, line }),
