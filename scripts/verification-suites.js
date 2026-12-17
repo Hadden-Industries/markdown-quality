@@ -17,6 +17,7 @@ const producerOnly = new Set([
   "dry-impact",
   "dry-tooling",
   "first-party-release",
+  "formatter-oracle-qualification",
   "generated-contracts",
   "generated-windows-job",
   "github-release",

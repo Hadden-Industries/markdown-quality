@@ -46,6 +46,22 @@
   ],
   "relations": [
     {
+      "id": "formatter-oracle-qualification-command",
+      "dependency": "scripts/formatter-oracle/qualify-comparison.mjs",
+      "consumer": "scripts/verify.js",
+      "kind": "spawn",
+      "evidence": "Selected oracle qualification runs the exact strict report consumer",
+      "fixture": "test/formatter-oracle-qualification.test.js stale signed tree"
+    },
+    {
+      "id": "formatter-oracle-qualification-test",
+      "dependency": "scripts/verify.js",
+      "consumer": "test/formatter-oracle-qualification.test.js",
+      "kind": "spawn",
+      "evidence": "Strict report regression invokes the top-level verification entry",
+      "fixture": "test/formatter-oracle-qualification.test.js stale signed tree"
+    },
+    {
       "id": "codeql-production-workflow-fixture",
       "dependency": ".github/workflows/markdown-quality.yml",
       "consumer": "scripts/codeql-model-fixtures.js",
