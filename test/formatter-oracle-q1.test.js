@@ -138,6 +138,10 @@ test("padded TeX closers can finish at punctuation outside the quotation", () =>
     assert.equal(raw(speech + outside), target);
     assert.equal(raw(target), target);
   }
+  const speech = "He said " + backticks + "Check ''.length. Then try again!''";
+  const target = speech + "\nThen he left.\n";
+  assert.equal(raw(speech + outside), target);
+  assert.equal(raw(target), target);
 });
 
 test("nested TeX quotations resolve curly word marks and measurements before their exterior gap", () => {

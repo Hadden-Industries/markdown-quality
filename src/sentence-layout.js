@@ -590,7 +590,15 @@ function texClosingEdge(text, first, token) {
   let at = first.start - 1;
   if (at >= 0 && !whitespace.test(text[at])) return true;
   const after = text[token.end] ?? "";
-  if (quoteCloser.test(after) || terminalMarks.test(after)) return true;
+  if (quoteCloser.test(after)) return true;
+  if (
+    terminalMarks.test(after) &&
+    (after !== "." ||
+      !/^[\p{L}\p{M}\p{N}\p{Pc}]/u.test(
+        text.slice(token.end + 1, token.end + 3),
+      ))
+  )
+    return true;
   while (at >= 0 && whitespace.test(text[at])) at--;
   return at >= 0 && terminalMarks.test(text[at]);
 }

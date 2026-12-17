@@ -40,6 +40,10 @@ export function parseQualificationReport(bytes) {
   return canonicalFrame(bytes, "Report requires one canonical JSON frame");
 }
 
+function challengeMeasurementKey(...parts) {
+  return JSON.stringify(parts);
+}
+
 export function verifyChallengeInventory(
   bytes,
   obligations,
@@ -61,7 +65,9 @@ export function verifyChallengeInventory(
     cases.set(item.id, {
       inputSha256: item.inputSha256,
       required: new Set(
-        parentObserved ? ["candidate", "parent"] : ["candidate"],
+        (parentObserved ? ["candidate", "parent"] : ["candidate"]).map((role) =>
+          challengeMeasurementKey(role),
+        ),
       ),
       covered: new Set(),
     });
@@ -77,7 +83,6 @@ export function verifyChallengeInventory(
     const item = cases.get(caseId);
     assert(item, "Unknown challenge case: " + caseId);
     assert.equal(mandatory, true, "Challenge obligation must be mandatory");
-    for (const role of references) item.required.add(role);
     for (const [role, key] of Object.entries(measurements ?? {})) {
       if (key?.pass !== 1) continue;
       assert.equal(
@@ -85,7 +90,28 @@ export function verifyChallengeInventory(
         item.inputSha256,
         "Wrong challenge input digest for " + caseId + " (" + role + ")",
       );
-      item.covered.add(role);
+      item.covered.add(challengeMeasurementKey(role));
+      item.covered.add(challengeMeasurementKey(role, key.stage, key.operation));
+    }
+
+    const candidate = measurements?.candidate;
+    for (const role of [
+      "candidate",
+      ...references,
+      ...(parentObserved ? ["parent"] : []),
+    ]) {
+      const peer = measurements?.[role];
+      assert(
+        candidate &&
+          peer &&
+          peer.stage === candidate.stage &&
+          peer.operation === candidate.operation &&
+          peer.pass === candidate.pass,
+        "Mismatched challenge measurement for " + caseId + " (" + role + ")",
+      );
+      item.required.add(
+        challengeMeasurementKey(role, candidate.stage, candidate.operation),
+      );
     }
   }
   for (const [id, { required, covered }] of cases)

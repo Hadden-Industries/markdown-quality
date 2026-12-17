@@ -826,18 +826,36 @@ function unit(tokens) {
 // endpoint must be a word phrase or a quantity with its own unit.
 function noteItems(tokens, at, end) {
   let hasItem = false,
-    substantive = false;
+    substantive = false,
+    measured = true,
+    measurements = 0;
   while (at < end) {
     const t = tokens.get(at);
     if (isNumber(t)) {
       const unit = tokens.get(at + 1);
-      if (!isName(unit) && !["°", "%"].includes(unit?.value)) return false;
+      const notation = ["°", "%"].includes(unit?.value);
+      if (!isName(unit) && !notation) return;
+      measured &&=
+        !hasItem &&
+        (notation ||
+          measurementUnit.test(unit.value) ||
+          electricalUnit.test(unit.value));
+      if (measured) measurements++;
       substantive = true;
       hasItem = true;
       at += 2;
+      const scale = tokens.get(at);
+      if (
+        at < end &&
+        unit.value === "°" &&
+        !scale.space &&
+        /^[CF]$/u.test(scale.value)
+      )
+        at++;
       continue;
     }
-    if (isName(t)) {
+    if (isName(t) && !(t.value === "or" && hasItem && substantive)) {
+      measured = false;
       if (!variable(t)) substantive = true;
       hasItem = true;
       at++;
@@ -846,59 +864,41 @@ function noteItems(tokens, at, end) {
     if (
       !hasItem ||
       !substantive ||
-      !["|", "/", ",", "-", "−", "–"].includes(t.value)
+      !["|", "/", ",", "-", "−", "–", "or"].includes(t.value)
     )
-      return false;
+      return;
     hasItem = false;
     substantive = false;
     at++;
   }
-  return hasItem && substantive;
+  if (hasItem && substantive)
+    return measured && measurements > 1 ? "measured" : "text";
 }
 
 function priceNote(tokens, at, afterAmount, afterCharge) {
   const opening = tokens.get(at);
-  if (!["(", "（"].includes(opening.value)) return false;
-  if (!opening.space && !(afterAmount && opening.value === "（")) return false;
+  if (!["(", "（"].includes(opening.value)) return;
+  if (!opening.space && !(afterAmount && opening.value === "（")) return;
   // A group immediately after a binary operator is the operand.
-  if (afterCharge && signs.has(tokens.get(at - 1)?.value)) return false;
-  if (!opening.mathematical) return true;
-  if (afterAmount && noteItems(tokens, at + 1, opening.next - 1)) return true;
+  if (afterCharge && signs.has(tokens.get(at - 1)?.value)) return;
+  if (afterAmount) {
+    const note = noteItems(tokens, at + 1, opening.next - 1);
+    if (note) return note;
+  }
+  if (!opening.mathematical) return "text";
   // A unit in a textual note can precede a second explicit fee.
   // A call argument has no intervening unit description.
   const first = tokens.get(at + 1),
     second = tokens.get(at + 2);
-  return (
+  if (
     isName(first) &&
     !variable(first) &&
     isName(second) &&
     second.space &&
     signs.has(tokens.get(opening.next)?.value) &&
     tokens.get(opening.next + 1)?.value === "\\$"
-  );
-}
-
-function quantityRange(tokens, start, end) {
-  for (let count = 0, index = start; index < end;) {
-    const value = tokens.get(index);
-    const unit = tokens.get(index + 1);
-    if (
-      !isNumber(value) ||
-      !unit ||
-      !(
-        measurementUnit.test(unit.value) ||
-        electricalUnit.test(unit.value) ||
-        ["°", "%"].includes(unit.value)
-      )
-    )
-      return false;
-    count++;
-    index += 2;
-    if (index === end) return count > 1;
-    if (!/^[-−–]$/u.test(tokens.get(index).value)) return false;
-    index++;
-  }
-  return false;
+  )
+    return "text";
 }
 
 function price(tokens) {
@@ -930,7 +930,9 @@ function price(tokens) {
   let at = end,
     qualified = rate,
     measuredNote = false,
-    escapedCharge = false;
+    escapedCharge = false,
+    chargeLabel = false,
+    monetaryTotal = false;
   if (tokens.get(at)?.value === "!" && signs.has(tokens.get(at + 1)?.value))
     at++;
   const charge = signs.has(tokens.get(at)?.value);
@@ -953,9 +955,9 @@ function price(tokens) {
       break;
     }
     if (t.kind === "group") {
-      if (!priceNote(tokens, at, at === end, charge))
-        return { kind: "none", end, escapedCharge };
-      if (at === end) measuredNote = quantityRange(tokens, at + 1, t.next - 1);
+      const note = priceNote(tokens, at, at === end, charge);
+      if (!note) return { kind: "none", end, escapedCharge };
+      if (at === end) measuredNote = note === "measured";
       qualified = true;
       at = t.next;
       continue;
@@ -967,6 +969,18 @@ function price(tokens) {
     ) {
       qualified = true;
       escapedCharge = true;
+      chargeLabel = false;
+      at += 3;
+      continue;
+    }
+    if (
+      t.value === "=" &&
+      chargeLabel &&
+      tokens.get(at + 1)?.value === "\\$" &&
+      isNumber(tokens.get(at + 2)) &&
+      stops.has(tokens.get(at + 3)?.value)
+    ) {
+      monetaryTotal = true;
       at += 3;
       continue;
     }
@@ -994,10 +1008,17 @@ function price(tokens) {
         qualified,
         measuredNote,
         rateHost: rate,
+        rateUnit,
         escapedCharge,
+        monetaryTotal,
       };
     }
-    if (t.value === "\\$" && isNumber(tokens.get(at + 1))) escapedCharge = true;
+    if (t.value === "\\$" && isNumber(tokens.get(at + 1))) {
+      escapedCharge = true;
+      chargeLabel = false;
+    }
+    if (charge && escapedCharge && isName(t) && t.space && !variableFactor(t))
+      chargeLabel = true;
     if (
       t.value === "%" ||
       t.value === "\\$" ||
@@ -1154,6 +1175,7 @@ function formulaAnnotation(tokens, math) {
     return numberedReferenceAbbreviations.includes(marker)
       ? "abbreviated"
       : undefined;
+  if (marker === "Equation") return "reference";
   if (numberedReferenceLabels.has(marker))
     return stop === end + 2 ? "reference" : "reference-phrase";
   if (stop === end + 2 && /^\p{Lu}/u.test(marker)) return "caption";
@@ -1171,13 +1193,15 @@ function classify(tokens, math, money, opens, after, amountField) {
   const numeric = isNumber(tokens.get(signed));
   const annotation = numeric && formulaAnnotation(tokens, math);
   const monetaryPrefix = numeric && monetaryProsePrefix(tokens, math.end);
-  const establishedRate = money.rateHost && (money.rateUnit || amountField);
+  const establishedRate = money.rateHost && money.rateUnit;
+  const labeledRate = amountField && money.rateHost;
   const measuredPrice =
     money.measuredNote &&
     !math.symbolicMultiplier &&
     (!["reference", "abbreviated"].includes(annotation) ||
       amountContinuation.test(after));
   const completedPrice =
+    (money.monetaryTotal && money.right) ||
     (money.escapedCharge &&
       (monetaryPrefix || (money.kind !== "none" && amountField))) ||
     (money.right &&
@@ -1202,7 +1226,10 @@ function classify(tokens, math, money, opens, after, amountField) {
       // An independently parsed right-hand formula outranks a possible
       // reference on a rate or a labeled field. A unit need not be named
       // in a vocabulary to leave the completed left interval eligible.
-      if (opens && (establishedRate || (amountField && money.scopedBinder)))
+      if (
+        opens &&
+        (establishedRate || labeledRate || (amountField && money.scopedBinder))
+      )
         return "possible";
       return "certain";
     }
@@ -1442,6 +1469,10 @@ export function expressionAlternatives(
   if (bracketed && !reversed) return {};
   const tokens = dollarTokens(body);
   const { math, money } = pairTerms(tokens, reversed);
+  // An incomplete left span cannot claim a signed amount's opening
+  // dollar, even if the amount does not belong to another expression.
+  if (opens && /^[+−-][.,]?\p{Nd}/u.test(after) && !rightEdge(tokens, math))
+    return {};
   const evidence = (competes) =>
     protectionEvidence(
       reversed
