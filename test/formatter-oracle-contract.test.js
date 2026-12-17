@@ -13,13 +13,16 @@ import {
   gradePublicObservation,
   hasApprovedCheck,
   oracleRequestId,
+  oracleRunContext,
   oracleLogicalPath,
   projectLogicalObservation,
   quotationCases,
   replayCases,
   summarizeQuotationRun,
 } from "../scripts/formatter-oracle-contract.mjs";
+import { loadConfiguration } from "../src/configuration.js";
 import { processLogicalDocument } from "../src/quality.js";
+import { consumer } from "./helpers.js";
 
 const logicalPath = oracleLogicalPath;
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -77,7 +80,7 @@ test("the inventory reconciliation CLI rejects a different fixture source", () =
   assert.match(observed.stderr, /Historical stream identity/u);
 });
 
-test("the four foundation controls exercise live raw reference, candidate and public SDK stages", () => {
+test("the four foundation controls exercise live raw reference, candidate and public SDK stages", (t) => {
   const observed = spawnSync(
     process.execPath,
     ["scripts/observe-formatter-quotation.mjs", "--foundation"],
@@ -104,6 +107,23 @@ test("the four foundation controls exercise live raw reference, candidate and pu
   }
   assert.ok(report.cases[1].reference.failures.includes("check-diagnostics"));
   assert.ok(report.cases[2].reference.failures.includes("exact-output"));
+  const resolved = oracleRunContext(loadConfiguration({ root }));
+  const raced = structuredClone(report.cases);
+  raced[0].logical.recheck = raced[0].logical.check;
+  assert.equal(
+    summarizeQuotationRun(raced, resolved, foundationCases).complete,
+    false,
+  );
+  const missingReference = structuredClone(report.cases);
+  delete missingReference[0].reference;
+  assert.equal(
+    summarizeQuotationRun(
+      missingReference,
+      { ...resolved, requireReference: true },
+      foundationCases,
+    ).complete,
+    false,
+  );
   const unprepared = spawnSync(
     process.execPath,
     ["scripts/observe-formatter-quotation.mjs", "--foundation", "test"],
@@ -123,6 +143,32 @@ test("the four foundation controls exercise live raw reference, candidate and pu
       { code: "ORACLE_FIXTURE_DEPENDENCY", path },
     ]);
   }
+  const caseMismatch = consumer(t, {
+    "readme.md": "# Fixture\n",
+    "docs/.keep": "",
+  });
+  const mismatched = spawnSync(
+    process.execPath,
+    ["scripts/observe-formatter-quotation.mjs", "--foundation", caseMismatch],
+    { cwd: root, encoding: "utf8", timeout: 30_000 },
+  );
+  assert.ifError(mismatched.error);
+  assert.equal(mismatched.status, 2);
+  const mismatchedReport = JSON.parse(mismatched.stdout);
+  const opaque = mismatchedReport.cases.find(
+    ({ id }) => id === "foundation/opaque-link",
+  );
+  assert.equal(opaque.classification, "incomplete");
+  assert.equal(
+    opaque.logical.check.errors[0].code,
+    "ORACLE_FIXTURE_DEPENDENCY",
+  );
+  assert.equal(
+    mismatchedReport.cases.find(
+      ({ id }) => id === "foundation/opaque-link-alternate",
+    ).status,
+    "completed",
+  );
 });
 
 function finding(rule, line = 1) {
@@ -162,20 +208,23 @@ function bindPasses(item, observations) {
 test("SDK admission binds live reports to the requested document, operation and input", async () => {
   const { input, target } = replayCases.find(({ id }) => id === "B/01");
   const path = logicalPath;
-  const run = (mode, bytes, dryRun = false) =>
+  const run = (mode, bytes, dryRun = false, settings = {}) =>
     processLogicalDocument({
       root,
       path,
       mode,
       dryRun,
       content: Buffer.from(bytes),
+      ...settings,
     });
   const check = await run("check", input);
   const format = await run("format", input);
   const repeat = await run("format", target);
   const preview = await run("format", input, true);
+  const context = oracleRunContext(loadConfiguration({ root }));
   const admit = (result, mode, source) =>
-    projectLogicalObservation(result, { path, mode, input: source }).status;
+    projectLogicalObservation(result, { ...context, path, mode, input: source })
+      .status;
   assert.equal(admit(check, "check", input), "completed");
   assert.equal(admit(format, "format", input), "completed");
   assert.equal(admit(repeat, "format", target), "completed");
@@ -204,6 +253,19 @@ test("SDK admission binds live reports to the requested document, operation and 
   const contradicted = structuredClone(format);
   contradicted.policy.formatter.endOfLine = "crlf";
   assert.equal(admit(contradicted, "format", input), "incomplete");
+  assert.equal(
+    admit(
+      { ...format, policyResolverInputsSha256: "0".repeat(64) },
+      "format",
+      input,
+    ),
+    "incomplete",
+  );
+  const shorter = await run("format", input, false, {
+    executionLimits: { executionTimeoutMs: 90_000 },
+  });
+  assert.equal(shorter.operationStatus, "completed");
+  assert.equal(admit(shorter, "format", input), "incomplete");
   const crossRealm = runInNewContext("JSON.parse")(JSON.stringify(format));
   assert.equal(admit(crossRealm, "format", input), "completed");
   const malformed = structuredClone(check);
@@ -218,6 +280,7 @@ test("SDK admission binds live reports to the requested document, operation and 
       "incomplete",
     );
   const admitted = projectLogicalObservation(format, {
+    ...context,
     path,
     input,
     mode: "format",
@@ -467,6 +530,8 @@ test("SDK format evidence grades the two independently observable quotation boun
     [item.input, ["format-exterior-break"]],
     [item.target.trimEnd(), []],
     [item.target.replace("left.", "arrived."), []],
+    [item.target.replace("said ", "said  "), []],
+    [item.target.replace(item.after, ""), ["format-exterior-break"]],
     [item.target.replace("\n", "\n\n"), ["format-exterior-break"]],
     [
       item.target.replace(String.fromCharCode(96), ""),
@@ -524,6 +589,7 @@ test("diagnostic identity is part of the raw and SDK contracts", async () => {
     preserved: true,
   };
   assert.deepEqual(assessObservation(item, raw), ["check-diagnostics"]);
+  const context = oracleRunContext(loadConfiguration({ root }));
   const run = async (mode, pass, change) => {
     const requestId = oracleRequestId(item, pass);
     const result = await processLogicalDocument({
@@ -535,6 +601,7 @@ test("diagnostic identity is part of the raw and SDK contracts", async () => {
     });
     change?.(result);
     return projectLogicalObservation(result, {
+      ...context,
       input: item.input,
       path: logicalPath,
       mode,
@@ -583,7 +650,13 @@ test("diagnostic identity is part of the raw and SDK contracts", async () => {
       content: Buffer.from(item.input),
       requestId,
     }),
-    { path: anotherPath, input: item.input, mode: "format", requestId },
+    {
+      ...context,
+      path: anotherPath,
+      input: item.input,
+      mode: "format",
+      requestId,
+    },
   );
   assert.equal(alternate.status, "completed");
   assert.equal(
@@ -733,42 +806,72 @@ test("SDK repeat independently grades a blocked first output from a known siblin
 
 test("the complete Q1 run requires a single observed effective configuration", () => {
   const configuration = "a".repeat(64);
-  const cases = quotationCases.map(({ id, target }) => ({
-    id,
-    status: "completed",
-    failures: [],
-    observation: { output: target, repeat: target },
-    logical: Object.fromEntries(
-      ["check", "format", "repeat", "recheck"].map((pass) => [
-        pass,
-        { status: "completed", configuration, output: target },
-      ]),
-    ),
-  }));
-  assert.equal(summarizeQuotationRun(cases, configuration).passes, true);
-  assert.equal(summarizeQuotationRun(cases, "c".repeat(64)).complete, false);
+  const context = { configuration };
+  const cases = quotationCases.map((item) => {
+    const formatted = {
+      status: "completed",
+      configuration,
+      output: item.target,
+      diagnostics: [],
+      exitCode: 0,
+      errors: [],
+      writes: [],
+    };
+    const check = {
+      ...formatted,
+      output: item.input,
+      diagnostics: item.input === item.target ? [] : [finding("layout")],
+      exitCode: Number(item.input !== item.target),
+    };
+    return {
+      id: item.id,
+      status: "completed",
+      failures: [],
+      observation: {
+        input: item.input,
+        output: item.target,
+        repeat: item.target,
+        preserved: true,
+        wouldReformat: item.input !== item.target,
+        repeatWouldReformat: false,
+        diagnostics: item.input === item.target ? [] : [finding("fused")],
+        repeatedDiagnostics: [],
+      },
+      logical: bindPasses(item, {
+        check,
+        format: formatted,
+        repeat: formatted,
+        recheck: formatted,
+      }),
+    };
+  });
+  assert.equal(summarizeQuotationRun(cases, context).passes, true);
+  assert.equal(
+    summarizeQuotationRun(cases, { configuration: "c".repeat(64) }).complete,
+    false,
+  );
+  const lastCheck = cases[3].logical.check;
   cases[3].logical.check = {
     status: "incomplete",
     configuration: "b".repeat(64),
   };
-  assert.deepEqual(summarizeQuotationRun(cases, configuration), {
+  assert.deepEqual(summarizeQuotationRun(cases, context), {
     complete: false,
     passes: false,
     configuration: null,
     configurationConflict: true,
   });
   cases[3].logical.check.configuration = undefined;
-  assert.equal(summarizeQuotationRun(cases, configuration).complete, false);
-  cases[3].logical.check = cases[0].logical.check;
+  assert.equal(summarizeQuotationRun(cases, context).complete, false);
+  cases[3].logical.check = lastCheck;
   cases[3].logical.retry = cases[3].logical.format;
-  assert.equal(summarizeQuotationRun(cases, configuration).complete, false);
+  assert.equal(summarizeQuotationRun(cases, context).complete, false);
   delete cases[3].logical.retry;
   assert.equal(
-    summarizeQuotationRun([...cases.slice(0, 3), cases[0]], configuration)
-      .complete,
+    summarizeQuotationRun([...cases.slice(0, 3), cases[0]], context).complete,
     false,
   );
-  assert.equal(summarizeQuotationRun([], configuration).complete, false);
+  assert.equal(summarizeQuotationRun([], context).complete, false);
 });
 
 test("the open review cohort retains all case identities and expectations", () => {

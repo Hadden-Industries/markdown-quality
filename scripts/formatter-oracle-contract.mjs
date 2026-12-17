@@ -82,11 +82,13 @@ function quotationFailures(item, output) {
   const lead = output?.indexOf(item.lead) ?? -1;
   if (lead < 0 || output.includes(item.lead, lead + item.lead.length))
     return ["quotation-occurrence"];
-  const start = lead + item.lead.length;
+  const afterLead = lead + item.lead.length;
+  const padding = /^[ \t\r\n]*/u.exec(output.slice(afterLead))[0];
+  const start = afterLead + padding.length;
   const closer = output.indexOf("''", start);
   if (closer < 0 || output.slice(start, closer + 2) !== item.literal)
     failures.push("literal-bytes");
-  if (closer < 0 || !/^\n(?!\s)/u.test(output.slice(closer + 2)))
+  if (closer < 0 || !/^\n\S/u.test(output.slice(closer + 2)))
     failures.push("exterior-break");
   return failures;
 }
@@ -181,7 +183,33 @@ export function oracleRequestId(item, pass) {
   return item.id + ":" + pass;
 }
 
+export function oracleRunContext({ root, provenance, resources }) {
+  const resourcePolicy = Object.fromEntries(
+    [
+      "resourceLimitMode",
+      "resourceLimitModeOrigin",
+      "executionProfile",
+      "executionLimits",
+      "origins",
+      "externalConstraints",
+    ].map((key) => [key, resources[key]]),
+  );
+  return {
+    root,
+    configuration: provenance.effectiveConfigurationSha256,
+    policyEvidence: { ...provenance, resourcePolicy },
+  };
+}
+
 const passes = ["check", "format", "repeat", "recheck"];
+const policyFields = [
+  "configurationOrigin",
+  "configurationBytesSha256",
+  "defaultConfigurationSha256",
+  "policyResolverInputsSha256",
+  "effectiveConfigurationSha256",
+  "resourcePolicy",
+];
 const exactPassKeys = (logical) =>
   isDeepStrictEqual(Object.keys(logical ?? {}).sort(), [
     "check",
@@ -199,7 +227,9 @@ function admitsSlot(item, pass, result, operation, input, context) {
     result.path === oracleLogicalPath &&
     (context.root === undefined || result.requestedRoot === context.root) &&
     (context.configuration === undefined ||
-      result.configuration === context.configuration)
+      result.configuration === context.configuration) &&
+    (context.policyEvidence === undefined ||
+      isDeepStrictEqual(result.policyEvidence, context.policyEvidence))
   );
 }
 
@@ -304,7 +334,7 @@ function byteIdentity(bytes) {
 /** Project the SDK result only after establishing that its analysis ran. */
 export function projectLogicalObservation(
   result,
-  { path, input, mode, requestId = null, configuration, root },
+  { path, input, mode, requestId = null, configuration, root, policyEvidence },
 ) {
   const reportedConfiguration = result?.effectiveConfigurationSha256;
   try {
@@ -336,6 +366,9 @@ export function projectLogicalObservation(
   const original = Buffer.from(input);
   const record = documentResults?.[0];
   const candidate = record?.candidate;
+  const observedPolicy = Object.fromEntries(
+    policyFields.map((field) => [field, result[field]]),
+  );
   const refused = mode === "format" && result.operationStatus === "refused";
   const issues = [];
   if (!(
@@ -368,6 +401,8 @@ export function projectLogicalObservation(
     result.configuration?.preset !== "authored-gfm@2" ||
     !/^[a-f0-9]{64}$/u.test(reportedConfiguration) ||
     (configuration !== undefined && configuration !== reportedConfiguration) ||
+    policyEvidence === undefined ||
+    !isDeepStrictEqual(policyEvidence, observedPolicy) ||
     effectiveConfigurationSha256(result.configuration) !==
       reportedConfiguration ||
     !isDeepStrictEqual(result.policy, effectivePolicy(result.configuration))
@@ -403,6 +438,7 @@ export function projectLogicalObservation(
     operation: result.operation,
     operationStatus: result.operationStatus,
     configuration: reportedConfiguration,
+    policyEvidence: observedPolicy,
     output,
     selection,
     documentResults,
@@ -413,11 +449,8 @@ export function projectLogicalObservation(
   });
 }
 
-export function summarizeQuotationRun(
-  cases,
-  expectedConfiguration,
-  cohort = quotationCases,
-) {
+export function summarizeQuotationRun(cases, context, cohort = quotationCases) {
+  const expectedConfiguration = context.configuration;
   const policies = new Set(
     cases.flatMap(({ logical }) =>
       Object.values(logical ?? {})
@@ -430,18 +463,32 @@ export function summarizeQuotationRun(
     policies.size === 1 &&
     /^[a-f0-9]{64}$/u.test(configuration) &&
     configuration === expectedConfiguration;
-  const complete =
-    stablePolicy &&
+  const aligned =
+    cohort.length > 0 &&
     isDeepStrictEqual(
       cases.map(({ id }) => id),
       cohort.map(({ id }) => id),
-    ) &&
+    );
+  const publicGrades =
+    stablePolicy && aligned
+      ? cases.map(({ logical }, index) =>
+          gradePublicObservation(cohort[index], logical ?? {}, context),
+        )
+      : [];
+  const complete =
+    stablePolicy &&
+    aligned &&
     cases.every(
-      ({ status, observation, logical }) =>
+      ({ status, observation, logical, reference }, index) =>
         status === "completed" &&
         typeof observation?.output === "string" &&
         typeof observation.repeat === "string" &&
+        (!context.requireReference ||
+          (reference?.status === "completed" &&
+            typeof reference.observation?.output === "string" &&
+            typeof reference.observation.repeat === "string")) &&
         exactPassKeys(logical) &&
+        publicGrades[index].complete &&
         passes.every(
           (pass) =>
             logical?.[pass]?.status === "completed" &&
@@ -451,7 +498,14 @@ export function summarizeQuotationRun(
     );
   return {
     complete,
-    passes: complete && cases.every(({ failures }) => failures.length === 0),
+    passes:
+      complete &&
+      cases.every(
+        ({ failures, observation }, index) =>
+          failures.length === 0 &&
+          publicGrades[index].failures.length === 0 &&
+          assessObservation(cohort[index], observation).length === 0,
+      ),
     configuration: stablePolicy ? configuration : null,
     configurationConflict:
       policies.size > 1 ||
