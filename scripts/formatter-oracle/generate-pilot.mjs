@@ -193,6 +193,17 @@ async function runWitness(property, seed, path) {
   return details;
 }
 
+function reportCause(cause) {
+  if (cause instanceof Error)
+    return { type: cause.name, message: cause.message };
+  if (cause === null) return { type: "null", value: null };
+  const type = typeof cause;
+  if (type === "string" || type === "boolean") return { type, value: cause };
+  if (type === "number" || type === "bigint" || type === "symbol")
+    return { type, value: String(cause) };
+  return { type };
+}
+
 if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
@@ -218,7 +229,17 @@ if (
         : await generatePilot(seed, { challenge: mode === "challenge" });
     console.log(JSON.stringify(result));
   } catch (error) {
-    console.log(JSON.stringify({ complete: false, error: error.message }));
+    const failure = reportCause(error);
+    let cause = failure.message === undefined ? failure : undefined;
+    if (error instanceof Error && Object.hasOwn(error, "cause"))
+      cause = reportCause(error.cause);
+    console.log(
+      JSON.stringify({
+        complete: false,
+        error: failure.message ?? "Generator failed",
+        cause,
+      }),
+    );
     process.exitCode = 2;
   }
 }
