@@ -2,10 +2,10 @@
 
 # JSON development checks
 
-Markdown Quality declares `@hadden-industries/json-quality` as an ordinary `>=1.0.2` devDependency in the root [package.json](../package.json).
-Root `npm ci --ignore-scripts` installs it and its matching optional platform package using the root npm lockfile.
+Markdown Quality declares `@hadden-industries/json-quality` as an ordinary `>=2.0.0` devDependency in the root [package.json](../package.json).
+Root `npm ci --ignore-scripts` installs the single package (including its bundled native binaries) using the root npm lockfile.
 Npm owns dependency resolution and package integrity, as it does for the other development dependencies.
-The 5.0.0 source lockfile resolves JSON Quality to 1.0.2.
+The 5.0.0 source lockfile resolves JSON Quality to 2.0.0.
 
 It is development tooling, outside product dependencies, exports and npm contents.
 The package's public API owns discovery, parsing, quality rules, formatting, normalization, budgets, guarded writes and streamed completion.
@@ -31,7 +31,7 @@ npm run check:json
 The retired `inventory`, `lint`, `check-format`, `format-check` and `producers` operations fail without aliases.
 The adapter fixes the repository root.
 
-The engine uses cohort 6, configuration schema 4, event schema 5 and native protocol 5, with newline-delimited events selected by `--ndjson`.
+The engine uses cohort 10, configuration schema 4, event schema 7 and native protocol 5, with newline-delimited events selected by `--ndjson`.
 The adapter's `openRepositoryJsonSession()` streams `check()`; consume the final `execution-terminal` and close the session in `finally`.
 Whole-document aggregate results and request/response envelopes are retired.
 For supplied bytes, follow the installed package's `openJsonSourceSession()` contract.
@@ -40,8 +40,8 @@ Policy admission uses `resolveJsonQualityPolicy()` and path contracts use `resol
 The repository policy migrates `allowFormatWrites`, `preserveNfcValues` and `exclude` to `allowSourceRewrites`, `nfcExemptStringValues` and `excludeUntrackedSources`.
 Exact value pins, protected presentation, tracked-source visibility and native authority checks retain their existing meaning.
 
-Filesystem repairs require `--write` or `--dry-run`; the `format:json` and `normalize:json` scripts select `--write` explicitly.
-Literal writer selection follows `--`; an explicitly empty selection is refused, and normalization requires a nonempty writable selection.
+Filesystem repairs require `--write` or `--dry-run` with either `--all` or literal files after `--`; the `format:json` and `normalize:json` scripts select `--write --all` explicitly.
+Named repairs through the repository adapter require `--preflight=repository` to preserve repository obligations, and an explicitly empty `--` selection is refused.
 Checking always covers complete owned physical/native scope and cannot be filtered through the retired `--files` option.
 These JSON-tool spellings do not change Markdown Quality's own CLI.
 

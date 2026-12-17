@@ -159,27 +159,33 @@ test("archive owner streams the complete current JSON inventory in bounded fragm
   }
 });
 
+function readPackedCoreArchive(manifestFile, summaryLines) {
+  return JSON.parse(
+    python(
+      [
+        "import hashlib, json, runpy, sys",
+        "from pathlib import Path",
+        "manifest = json.loads(Path(sys.argv[1]).read_bytes())",
+        "core, = manifest['archives']",
+        "reader = runpy.run_path('scripts/package-archive.py')['read_archive_members']",
+        "_, _, _, bodies = reader(Path(sys.argv[1]).parent / core['filename'],",
+        "    expected_sha256=core['sha256'], package_only=True, core_inventory=core['files'])",
+        ...summaryLines,
+      ].join("\n"),
+      manifestFile,
+    ),
+  );
+}
+
 test(
   "the first-party core binds all packaged source bytes and contains no third-party runtime",
   { skip: !release },
   () => {
-    const observed = JSON.parse(
-      python(
-        [
-          "import hashlib, json, runpy, sys",
-          "from pathlib import Path",
-          "manifest = json.loads(Path(sys.argv[1]).read_bytes())",
-          "core, = manifest['archives']",
-          "reader = runpy.run_path('scripts/package-archive.py')['read_archive_members']",
-          "_, _, _, bodies = reader(Path(sys.argv[1]).parent / core['filename'],",
-          "    expected_sha256=core['sha256'], package_only=True, core_inventory=core['files'])",
-          "sources = {path[8:]: hashlib.sha256(data).hexdigest() for path,data in sorted(bodies.items())",
-          "           if path.startswith('package/src/') and path.endswith('.js')}",
-          "print(json.dumps({'sources':sources,'members':list(bodies),'package':json.loads(bodies['package/package.json'])}))",
-        ].join("\n"),
-        manifestPath,
-      ),
-    );
+    const observed = readPackedCoreArchive(manifestPath, [
+      "sources = {path[8:]: hashlib.sha256(data).hexdigest() for path,data in sorted(bodies.items())",
+      "           if path.startswith('package/src/') and path.endswith('.js')}",
+      "print(json.dumps({'sources':sources,'members':list(bodies),'package':json.loads(bodies['package/package.json'])}))",
+    ]);
     assert.equal(release.schemaVersion, 3);
     assert.deepEqual(observed.sources, release.engineSources);
     assert.equal(
@@ -223,25 +229,13 @@ test(
     const manifestPath = join(root, packed, "release-manifest.json");
     const release = read(manifestPath);
     assert.equal(release.schemaVersion, 2);
-    const observed = JSON.parse(
-      python(
-        [
-          "import hashlib, json, runpy, sys",
-          "from pathlib import Path",
-          "manifest = json.loads(Path(sys.argv[1]).read_bytes())",
-          "core, = manifest['archives']",
-          "reader = runpy.run_path('scripts/package-archive.py')['read_archive_members']",
-          "_, _, _, bodies = reader(Path(sys.argv[1]).parent / core['filename'],",
-          "    expected_sha256=core['sha256'], package_only=True, core_inventory=core['files'])",
-          "tool = bodies['package/assets/tool-manifest.json']",
-          "print(json.dumps({'tool': json.loads(tool), 'toolSha256': hashlib.sha256(tool).hexdigest(),",
-          "    'assets': {name.removeprefix('package/assets/wasm/'):",
-          "         {'bytes': len(body), 'sha256': hashlib.sha256(body).hexdigest()}",
-          "         for name, body in bodies.items() if name.startswith('package/assets/wasm/')}}))",
-        ].join("\n"),
-        manifestPath,
-      ),
-    );
+    const observed = readPackedCoreArchive(manifestPath, [
+      "tool = bodies['package/assets/tool-manifest.json']",
+      "print(json.dumps({'tool': json.loads(tool), 'toolSha256': hashlib.sha256(tool).hexdigest(),",
+      "    'assets': {name.removeprefix('package/assets/wasm/'):",
+      "         {'bytes': len(body), 'sha256': hashlib.sha256(body).hexdigest()}",
+      "         for name, body in bodies.items() if name.startswith('package/assets/wasm/')}}))",
+    ]);
     assert.equal(observed.toolSha256, release.toolManifestSha256);
     assert.deepEqual(observed.tool, release.wasm);
     const { engine } = observed.tool;
