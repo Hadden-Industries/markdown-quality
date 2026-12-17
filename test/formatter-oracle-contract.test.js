@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
 import {
   assessObservation,
   assessPublicObservation,
@@ -103,6 +104,25 @@ test("the four foundation controls exercise live raw reference, candidate and pu
   }
   assert.ok(report.cases[1].reference.failures.includes("check-diagnostics"));
   assert.ok(report.cases[2].reference.failures.includes("exact-output"));
+  const unprepared = spawnSync(
+    process.execPath,
+    ["scripts/observe-formatter-quotation.mjs", "--foundation", "test"],
+    { cwd: root, encoding: "utf8", timeout: 30_000 },
+  );
+  assert.ifError(unprepared.error);
+  assert.equal(unprepared.status, 2);
+  const incomplete = JSON.parse(unprepared.stdout);
+  assert.equal(incomplete.complete, false);
+  for (const [id, path] of [
+    ["foundation/opaque-link", "README.md"],
+    ["foundation/opaque-link-alternate", "docs"],
+  ]) {
+    const row = incomplete.cases.find((entry) => entry.id === id);
+    assert.equal(row.classification, "incomplete");
+    assert.deepEqual(row.logical.check.errors, [
+      { code: "ORACLE_FIXTURE_DEPENDENCY", path },
+    ]);
+  }
 });
 
 function finding(rule, line = 1) {
@@ -181,6 +201,11 @@ test("SDK admission binds live reports to the requested document, operation and 
   const stalePolicy = structuredClone(format);
   stalePolicy.configuration.analyzerLimits.maxDocumentBytes -= 1;
   assert.equal(admit(stalePolicy, "format", input), "incomplete");
+  const contradicted = structuredClone(format);
+  contradicted.policy.formatter.endOfLine = "crlf";
+  assert.equal(admit(contradicted, "format", input), "incomplete");
+  const crossRealm = runInNewContext("JSON.parse")(JSON.stringify(format));
+  assert.equal(admit(crossRealm, "format", input), "completed");
   const malformed = structuredClone(check);
   malformed.documentResults = [null];
   assert.equal(admit(malformed, "check", input), "incomplete");
@@ -452,6 +477,10 @@ test("SDK format evidence grades the two independently observable quotation boun
       ["format-literal-bytes"],
     ],
     [
+      item.literal + "\n\n" + item.target.replace("world. How", "world.\nHow"),
+      ["format-literal-bytes"],
+    ],
+    [
       item.input.replace("world. How", "world.\nHow"),
       ["format-literal-bytes", "format-exterior-break"],
     ],
@@ -520,6 +549,14 @@ test("diagnostic identity is part of the raw and SDK contracts", async () => {
   ]);
   const operations = { check, format, repeat, recheck };
   assert.deepEqual(assessPublicObservation(item, operations), []);
+  assert.deepEqual(
+    gradePublicObservation(item, { ...operations, retry: format }),
+    {
+      complete: false,
+      failures: ["unexpected-pass"],
+      knownRepeatInput: false,
+    },
+  );
   assert.deepEqual(
     assessPublicObservation(item, {
       ...operations,
@@ -723,6 +760,9 @@ test("the complete Q1 run requires a single observed effective configuration", (
   cases[3].logical.check.configuration = undefined;
   assert.equal(summarizeQuotationRun(cases, configuration).complete, false);
   cases[3].logical.check = cases[0].logical.check;
+  cases[3].logical.retry = cases[3].logical.format;
+  assert.equal(summarizeQuotationRun(cases, configuration).complete, false);
+  delete cases[3].logical.retry;
   assert.equal(
     summarizeQuotationRun([...cases.slice(0, 3), cases[0]], configuration)
       .complete,

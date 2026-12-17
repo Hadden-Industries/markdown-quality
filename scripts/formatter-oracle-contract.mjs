@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { effectiveConfigurationSha256 } from "../src/configuration.js";
 import { deepFreeze } from "../src/contracts.js";
+import { effectivePolicy } from "../src/preset.js";
 import { validateQualityResult } from "../src/result-validation.js";
 
 export const replayCases = readFileSync(
@@ -24,7 +25,8 @@ export const quotationCases = [
   ["interior", "Hello world. How are you?"],
 ].flatMap(([name, speech]) => {
   const literal = backticks + speech + "''";
-  const before = "He said " + literal;
+  const lead = "He said ";
+  const before = lead + literal;
   const after = "Then he left.\n";
   const target = before + "\n" + after;
   return [
@@ -33,6 +35,7 @@ export const quotationCases = [
       input: before + " " + after,
       target,
       literal,
+      lead,
       after,
       line: 0,
     },
@@ -41,6 +44,7 @@ export const quotationCases = [
       input: target,
       target,
       literal,
+      lead,
       after,
       line: 0,
     },
@@ -61,25 +65,26 @@ export const foundationCases = [
     input: "Done. [](../README.md) Next step.\n",
     target: "Done. [](../README.md) Next step.\n",
     line: 0,
+    localTarget: { path: "README.md", kind: "file" },
   },
   {
     id: "foundation/opaque-link-alternate",
     input: "Done. [](./) Next step.\n",
     target: "Done. [](./) Next step.\n",
     line: 0,
+    localTarget: { path: "docs", kind: "directory" },
   },
 ];
 
 function quotationFailures(item, output) {
   const failures = [];
   if (!item.literal) return failures;
-  const closer = output?.indexOf("''") ?? -1;
-  const opener = output?.indexOf(backticks) ?? -1;
-  if (
-    opener < 0 ||
-    closer <= opener ||
-    output.slice(opener, closer + 2) !== item.literal
-  )
+  const lead = output?.indexOf(item.lead) ?? -1;
+  if (lead < 0 || output.includes(item.lead, lead + item.lead.length))
+    return ["quotation-occurrence"];
+  const start = lead + item.lead.length;
+  const closer = output.indexOf("''", start);
+  if (closer < 0 || output.slice(start, closer + 2) !== item.literal)
     failures.push("literal-bytes");
   if (closer < 0 || !/^\n(?!\s)/u.test(output.slice(closer + 2)))
     failures.push("exterior-break");
@@ -176,6 +181,15 @@ export function oracleRequestId(item, pass) {
   return item.id + ":" + pass;
 }
 
+const passes = ["check", "format", "repeat", "recheck"];
+const exactPassKeys = (logical) =>
+  isDeepStrictEqual(Object.keys(logical ?? {}).sort(), [
+    "check",
+    "format",
+    "recheck",
+    "repeat",
+  ]);
+
 function admitsSlot(item, pass, result, operation, input, context) {
   return (
     result?.status === "completed" &&
@@ -191,6 +205,12 @@ function admitsSlot(item, pass, result, operation, input, context) {
 
 /** Grade actual logical SDK operations against the declared sentence contract. */
 export function gradePublicObservation(item, observed, context = {}) {
+  if (Object.keys(observed).some((pass) => !passes.includes(pass)))
+    return {
+      complete: false,
+      failures: ["unexpected-pass"],
+      knownRepeatInput: false,
+    };
   const { check, format, repeat, recheck } = observed;
   const failed = [];
   let complete = true;
@@ -306,6 +326,7 @@ export function projectLogicalObservation(
       }),
     );
   }
+  result = structuredClone(result);
   const { selection, document, documentResults, exitCode } = result;
   const delivered =
     typeof document?.contentBase64 === "string"
@@ -347,7 +368,9 @@ export function projectLogicalObservation(
     result.configuration?.preset !== "authored-gfm@2" ||
     !/^[a-f0-9]{64}$/u.test(reportedConfiguration) ||
     (configuration !== undefined && configuration !== reportedConfiguration) ||
-    effectiveConfigurationSha256(result.configuration) !== reportedConfiguration
+    effectiveConfigurationSha256(result.configuration) !==
+      reportedConfiguration ||
+    !isDeepStrictEqual(result.policy, effectivePolicy(result.configuration))
   )
     issues.push("policy");
   if (
@@ -370,26 +393,24 @@ export function projectLogicalObservation(
     ((mode === "check" || refused) && !original.equals(delivered))
   )
     issues.push("bytes");
-  return deepFreeze(
-    structuredClone({
-      status: issues.length ? "incomplete" : "completed",
-      issues,
-      path,
-      requestedRoot: root,
-      input,
-      requestId: document?.requestId,
-      operation: result.operation,
-      operationStatus: result.operationStatus,
-      configuration: reportedConfiguration,
-      output,
-      selection,
-      documentResults,
-      diagnostics: result.diagnostics,
-      exitCode,
-      errors: result.errors,
-      writes: result.writtenPaths,
-    }),
-  );
+  return deepFreeze({
+    status: issues.length ? "incomplete" : "completed",
+    issues,
+    path,
+    requestedRoot: root,
+    input,
+    requestId: document?.requestId,
+    operation: result.operation,
+    operationStatus: result.operationStatus,
+    configuration: reportedConfiguration,
+    output,
+    selection,
+    documentResults,
+    diagnostics: result.diagnostics,
+    exitCode,
+    errors: result.errors,
+    writes: result.writtenPaths,
+  });
 }
 
 export function summarizeQuotationRun(
@@ -420,7 +441,8 @@ export function summarizeQuotationRun(
         status === "completed" &&
         typeof observation?.output === "string" &&
         typeof observation.repeat === "string" &&
-        ["check", "format", "repeat", "recheck"].every(
+        exactPassKeys(logical) &&
+        passes.every(
           (pass) =>
             logical?.[pass]?.status === "completed" &&
             logical[pass].configuration === expectedConfiguration &&
