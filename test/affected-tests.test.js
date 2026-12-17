@@ -253,6 +253,16 @@ test("formatter oracle resources and CLI seeds reach their actual consumers", as
     [
       "scripts/formatter-oracle/generated-case.mjs",
       "formatter-oracle-generated-replay-cli",
+      [suites[3]],
+    ],
+    [
+      "scripts/formatter-oracle/generated-corpus.mjs",
+      null,
+      [suites[3], suites[4]],
+    ],
+    [
+      "scripts/formatter-oracle/pilot-generation.mjs",
+      null,
       [suites[3], suites[4]],
     ],
   ]) {

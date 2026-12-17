@@ -18,7 +18,7 @@ import {
   observeGeneratedCase,
   replayGeneratedCorpus,
   replayGeneratedWitness,
-} from "../scripts/formatter-oracle/generated-case.mjs";
+} from "../scripts/formatter-oracle/generated-corpus.mjs";
 import { processLogicalDocument } from "../src/quality.js";
 import { loadConfiguration } from "../src/configuration.js";
 
@@ -62,8 +62,11 @@ test("both promoted corpora replay in a process with the supplier blocked", () =
     );
   const blocked = run("generate-pilot.mjs", "training", String(witness.seed));
   assert.ifError(blocked.error);
-  assert.notEqual(blocked.status, 0);
-  assert.match(blocked.stderr, /fast-check disabled/u);
+  assert.equal(blocked.status, 2, blocked.stdout + blocked.stderr);
+  assert.deepEqual(JSON.parse(blocked.stdout), {
+    complete: false,
+    error: "fast-check disabled",
+  });
   for (const [name, cases, competing, span] of [
     ["generated-pilot.json", 155, 0, [22, 44]],
     ["generated-interactions.json", 135, 45, [27, 41]],
@@ -105,6 +108,33 @@ test("both promoted corpora replay in a process with the supplier blocked", () =
   }
 });
 
+test("the offline CLI reports an unavailable layout module as incomplete", () => {
+  const subject = new URL("../src/sentence-layout.js", import.meta.url).href;
+  const loader = dataUrl(`export function load(url, context, next) {
+    if (url === ${JSON.stringify(subject)}) throw new Error("Layout engine unavailable");
+    return next(url, context);
+  }`);
+  const register = dataUrl(
+    `import { register } from "node:module"; register(${JSON.stringify(loader)});`,
+  );
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      register,
+      "scripts/formatter-oracle/generated-case.mjs",
+      "test/fixtures/formatter-oracle/generated-interactions.json",
+    ],
+    { cwd: root, env: childEnvironment, encoding: "utf8", timeout: 15_000 },
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 2, result.stdout + result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    complete: false,
+    error: "Layout engine unavailable",
+  });
+});
+
 test("the offline CLI delivers a structured incomplete result after a non-Error throw", () => {
   const subject = new URL("../src/sentence-layout.js", import.meta.url).href;
   for (const [expression, cause] of [
@@ -139,6 +169,72 @@ test("the offline CLI delivers a structured incomplete result after a non-Error 
       cause,
     });
   }
+});
+
+test("the CLI modules import without running either implementation", () => {
+  const moduleUrl = (name) =>
+    new URL("../scripts/formatter-oracle/" + name, import.meta.url).href;
+  const absent = ["pilot-generation.mjs", "generated-corpus.mjs"].map(
+    moduleUrl,
+  );
+  const loader = dataUrl(`export function load(url, context, next) {
+    if (${JSON.stringify(absent)}.includes(url)) throw new Error("Operational module loaded");
+    return next(url, context);
+  }`);
+  const register = dataUrl(
+    `import { register } from "node:module"; register(${JSON.stringify(loader)});`,
+  );
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      register,
+      "-e",
+      `
+    Promise.all(${JSON.stringify(["generate-pilot.mjs", "generated-case.mjs"].map(moduleUrl))}.map(url => import(url))).then(() => console.log("imported"));
+  `,
+    ],
+    { cwd: root, env: childEnvironment, encoding: "utf8", timeout: 15_000 },
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(result.stdout.trim(), "imported");
+});
+
+test("a finished replay with a lost approved literal reports an adverse status", () => {
+  const subject = new URL("../src/sentence-layout.js", import.meta.url).href;
+  const original = JSON.stringify(subject + "?unmodified");
+  const source = `
+    export * from ${original};
+    import { formatSentences as format } from ${original};
+    export function formatSentences(input, tree, options) {
+      if (input === ${JSON.stringify(witness.original.document.input)}) return input.replace("  ", " ");
+      return format(input, tree, options);
+    }
+  `;
+  const loader = dataUrl(`export function load(url, context, next) {
+    if (url === ${JSON.stringify(subject)})
+      return {format: "module", source: ${JSON.stringify(source)}, shortCircuit: true};
+    return next(url, context);
+  }`);
+  const register = dataUrl(
+    `import { register } from "node:module"; register(${JSON.stringify(loader)});`,
+  );
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      register,
+      "scripts/formatter-oracle/generated-case.mjs",
+      "test/fixtures/formatter-oracle/generated-interactions.json",
+    ],
+    { cwd: root, env: childEnvironment, encoding: "utf8", timeout: 15_000 },
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.complete, true);
+  assert.deepEqual(report.witness.original.failures, ["target"]);
 });
 
 test("offline admission rejects substituted corpus and witness provenance", () => {

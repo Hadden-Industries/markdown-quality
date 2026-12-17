@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { isEntrypoint } from "../../src/cli-admission.js";
 
 const incomplete = '{"complete":false,"error":"Generator or replay failed"}';
 
@@ -23,7 +24,7 @@ function describeCause(value) {
 }
 
 /** Build the complete failure line before writing any stdout bytes. */
-export function oracleCommandFailure(error) {
+function oracleCommandFailure(error) {
   try {
     const failure = describeCause(error);
     let cause = failure.message === undefined ? failure : undefined;
@@ -37,5 +38,18 @@ export function oracleCommandFailure(error) {
   } catch {
     // Error fields can have getters. This fallback does not read the error.
     return incomplete;
+  }
+}
+
+/** Enter through the same physical file even when invoked via a link. */
+export async function runOracleCli(url, observe) {
+  if (!isEntrypoint(url)) return;
+  try {
+    const { report, exitCode } = await observe();
+    console.log(JSON.stringify(report));
+    process.exitCode = exitCode;
+  } catch (error) {
+    process.exitCode = 2;
+    console.log(oracleCommandFailure(error));
   }
 }
