@@ -691,6 +691,143 @@ test("local formula ownership survives independent price and prose boundaries", 
   }
 });
 
+test("quotation, price and formula ownership preserve the six reviewed outcomes", async (t) => {
+  const observer = sourceObservation(root);
+  const cases = [
+    {
+      id: "textual-size-note-retains-fused",
+      input: "Shirts: $10 (2T-4T or S). Hurry!Sale ends today. Save 5$.\n",
+      line: 1,
+    },
+    {
+      id: "rate-and-itemized-total",
+      input: "Rate: $10/night, 2 × \\$10 = \\$20. Save 5$ today.\n",
+      target: "Rate: $10/night, 2 × \\$10 = \\$20.\nSave 5$ today.\n",
+      line: 0,
+    },
+    {
+      id: "symbolic-denominator-with-reference",
+      input: "Compute $2/m^2  +  x. See Equation 2$ each time.\n",
+      line: 0,
+    },
+    {
+      id: "dimensional-division-with-result",
+      input: "Compute $2  (3V / 4A). Result 2$.\n",
+      line: 0,
+    },
+    {
+      id: "symbolic-host-with-escaped-total",
+      input: "Compute $2x  +  \\$5 tax = \\$7. See Equation 2$.\n",
+      line: 0,
+    },
+    {
+      id: "padded-tex-close-before-citation",
+      input: "He wrote ``Come here. Bring the book ''.¹\n",
+      line: 0,
+    },
+  ];
+  for (const item of cases) {
+    await t.test(item.id, () =>
+      assertOutcome(observer, { ...item, target: item.target ?? item.input }),
+    );
+  }
+});
+
+test("a complete price note can establish a separate labelled amount", async (t) => {
+  const observer = sourceObservation(root);
+  const cases = [
+    ["The stand costs", "0°-90°", "Case", " extra", true],
+    ["A chair costs", "cash/credit", "Table", " extra", true],
+  ];
+  for (const label of ["Case", "Table"]) {
+    for (const suffix of ["", " extra"]) {
+      cases.push(
+        ["It costs", "0°-90°", label, suffix, suffix !== ""],
+        ["It costs", "cash/credit", label, suffix, true],
+      );
+    }
+  }
+  for (const [prefix, detail, label, suffix, split] of cases) {
+    const head = prefix + " $10 (" + detail + ").";
+    const tail = label + " 5$" + suffix + ".\n";
+    const input = head + " " + tail;
+    await t.test(input.trimEnd(), () =>
+      assertOutcome(observer, {
+        id: "scoped-price-note",
+        input,
+        target: head + (split ? "\n" : " ") + tail,
+        line: 0,
+      }),
+    );
+  }
+  for (const input of [
+    "It costs $10 (0°-90°).\nCase 5$.\n",
+    "Compute $10 (0°-90°). Case 5$ extra.\n",
+    "Compute $10 (cash/credit). Table 5$ extra.\n",
+    "Compute: $2/n,  n = 3. Case 2$ each time.\n",
+    "It costs $10 (3x - 4y). Table 5$.\n",
+  ]) {
+    await t.test(input.trimEnd(), () =>
+      assertOutcome(observer, {
+        id: "opposing-note-reading",
+        input,
+        target: input,
+        line: 0,
+      }),
+    );
+  }
+});
+
+test("authored-gap holds keep independent diagnostics and sentence edits visible", async () => {
+  const observer = sourceObservation(root);
+  const unresolved = "Compute $2  (3V / 4A).  Save 7$. Next.\n";
+  assert.equal(
+    formatSentences(unresolved, parse(unresolved)),
+    "Compute $2  (3V / 4A).  Save 7$.\nNext.\n",
+  );
+  assert.equal(
+    (await observer.observeCoordinator(unresolved)).output,
+    "Compute $2 (3V / 4A).  Save 7$.\nNext.\n",
+  );
+  for (const suffix of ["", " extra"]) {
+    const input =
+      "It costs $10 (0°-90°). Case 5$" + suffix + ".\n\nHurry!Sale.\n";
+    const lines = suffix ? [1, 3] : [3];
+    assert.equal(formatSentences(input, parse(input)), input);
+    assert.deepEqual(
+      auditSentenceLayout(input, parse(input)),
+      lines.map((line) => expectedOracleDiagnostic("fused", line, "sentence")),
+    );
+    const passes = await observer.observeLogical({
+      id: "independent-fused",
+      input,
+    });
+    assert.deepEqual(Object.keys(passes), [
+      "check",
+      "format",
+      "repeat",
+      "recheck",
+    ]);
+    for (const result of Object.values(passes)) {
+      assert.equal(result.status, "completed");
+      assert.equal(result.output, input);
+      assert.equal(result.exitCode, 1);
+      assert.deepEqual(result.writes, []);
+      assert.deepEqual(
+        result.diagnostics,
+        lines.map((line) =>
+          expectedOracleDiagnostic(
+            "fused",
+            line,
+            "sentence",
+            "docs/sentence-example.md",
+          ),
+        ),
+      );
+    }
+  }
+});
+
 test("first printing and sentence editing agree on opening field gaps", async (t) => {
   const observer = sourceObservation(root);
   async function assertRawField(id, input, target) {

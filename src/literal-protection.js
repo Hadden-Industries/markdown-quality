@@ -48,12 +48,14 @@ export function expressionGap(text, start, end, quotes = 0) {
 
 // Discover each interval between consecutive eligible dollar signs once.
 // Two intervals may propose the same sign. Neither receives ownership yet.
-export function* expressionCandidates(text, start, end, softGap) {
+function* dollarProposals(text, start, end, softGap) {
   if (!text.slice(start, end).includes("$")) return;
   let left = -1,
     labelStart = false,
     amountField = false,
     fieldContinuation = -1,
+    scopeStart = start,
+    prefix = "",
     pending,
     joins;
   for (let i = start; i < end; i++) {
@@ -61,8 +63,10 @@ export function* expressionCandidates(text, start, end, softGap) {
     if (ch === "\r" || ch === "\n") {
       const gap = softGap?.(text, i, end);
       fieldContinuation = gap && fieldBoundary(text, start, i) ? gap.end : -1;
-      if (!gap) left = -1;
-      else {
+      if (!gap) {
+        left = -1;
+        scopeStart = i + 1;
+      } else {
         if (left >= 0) (joins ??= []).push(gap);
         i = gap.end - 1;
       }
@@ -106,6 +110,7 @@ export function* expressionCandidates(text, start, end, softGap) {
         opens,
         labelStart || currencyLabel,
         amountField,
+        { raw, prefix, start: left, end: i + 1 },
       );
       if (pending) {
         const evidence =
@@ -124,6 +129,7 @@ export function* expressionCandidates(text, start, end, softGap) {
     }
     labelStart = currencyLabel;
     left = opens ? i : -1;
+    if (opens) prefix = text.slice(Math.max(scopeStart, i - 96), i);
     amountField = fieldContinuation === i || fieldBoundary(text, start, i);
     joins = undefined;
   }
@@ -134,6 +140,12 @@ export function* expressionCandidates(text, start, end, softGap) {
       joins: pending.joins,
       ...pending.isolated,
     };
+}
+
+export function* expressionCandidates(text, start, end, softGap) {
+  for (const candidate of dollarProposals(text, start, end, softGap)) {
+    if (!candidate.authoredGap) yield candidate;
+  }
 }
 
 // Adjacent candidates conflict only at their shared dollar. Maximize
@@ -184,6 +196,13 @@ function* selectChain(chain) {
 export function* disjointExpressions(candidates) {
   const chain = [];
   for (const candidate of candidates) {
+    if (candidate.authoredGap) {
+      // The disputed whitespace owns neither shared dollar endpoint.
+      yield* selectChain(chain);
+      chain.length = 0;
+      yield candidate;
+      continue;
+    }
     if (chain.length && chain.at(-1).end !== candidate.start + 1) {
       yield* selectChain(chain);
       chain.length = 0;
@@ -193,8 +212,20 @@ export function* disjointExpressions(candidates) {
   if (chain.length) yield* selectChain(chain);
 }
 
-export function inlineExpressions(text, start = 0, end = text.length, softGap) {
-  return disjointExpressions(expressionCandidates(text, start, end, softGap));
+/** Formula ranges and authored whitespace holds from the same source scope. */
+export function dollarLayout(text, start, end, softGap) {
+  return disjointExpressions(dollarProposals(text, start, end, softGap));
+}
+
+export function* inlineExpressions(
+  text,
+  start = 0,
+  end = text.length,
+  softGap,
+) {
+  for (const range of dollarLayout(text, start, end, softGap)) {
+    if (!range.authoredGap) yield range;
+  }
 }
 
 // Read the element name of an already parsed inline HTML token.

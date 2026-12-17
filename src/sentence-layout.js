@@ -4,6 +4,7 @@ import {
   phrasingTag,
   adjacentWordLimit,
   displayLiteral,
+  dollarLayout,
   expressionGap,
   inlineExpressions,
   isLineBreak,
@@ -591,12 +592,12 @@ function texClosingEdge(text, first, token) {
   if (at >= 0 && !whitespace.test(text[at])) return true;
   const after = text[token.end] ?? "";
   if (quoteCloser.test(after)) return true;
+  // A property name can follow an internal dot. An exterior superscript
+  // citation does not start an identifier.
   if (
     terminalMarks.test(after) &&
     (after !== "." ||
-      !/^[\p{L}\p{M}\p{N}\p{Pc}]/u.test(
-        text.slice(token.end + 1, token.end + 3),
-      ))
+      !/^[\p{ID_Start}$_]/u.test(text.slice(token.end + 1, token.end + 3)))
   )
     return true;
   while (at >= 0 && whitespace.test(text[at])) at--;
@@ -1075,7 +1076,7 @@ function* proseTokens(
       (openingAtomTypes.has(following.type) || following.type === "html")
         ? boundary(following, following.position)
         : undefined;
-    const literals = inlineExpressions(text, start, end, (source, at, limit) =>
+    const literals = dollarLayout(text, start, end, (source, at, limit) =>
       expressionGap(source, at, limit, quoteDepth),
     );
     let literal = literals.next().value;
@@ -1083,16 +1084,25 @@ function* proseTokens(
       const offset = cursor;
       if (literal?.start === offset) {
         cursor = literal.end;
-        yield {
-          kind: "text",
-          start: offset,
-          end: cursor,
-          raw: "$",
-          formula: true,
-          joins: literal.joins,
-          textEnd: end,
-          nextInline,
-        };
+        if (literal.authoredGap)
+          yield {
+            kind: "gap",
+            start: offset,
+            end: cursor,
+            raw: text.slice(offset, cursor),
+            authoredGap: true,
+          };
+        else
+          yield {
+            kind: "text",
+            start: offset,
+            end: cursor,
+            raw: "$",
+            formula: true,
+            joins: literal.joins,
+            textEnd: end,
+            nextInline,
+          };
         literal = literals.next().value;
         continue;
       }
@@ -4002,6 +4012,7 @@ function scanParagraph(
             start: gap.start,
             end: token.end,
             lineBreak: gap.lineBreak || token.lineBreak,
+            authoredGap: gap.authoredGap || token.authoredGap,
           }
         : token;
       continue;
@@ -4043,7 +4054,12 @@ function scanParagraph(
     // content. The Markdown preservation check folds only ASCII gaps.
     const editable =
       !gap || !/[^ \t\r\n>]/u.test(text.slice(gap.start, gap.end));
-    if (previous && !previous.opaque && (editable || diagnostic)) {
+    if (
+      previous &&
+      !previous.opaque &&
+      !gap?.authoredGap &&
+      (editable || diagnostic)
+    ) {
       if (gap?.lineBreak) {
         const intervening = quotes ? text.slice(gap.start, token.start) : "";
         const lineStart =
