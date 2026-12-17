@@ -132,7 +132,7 @@ When both readings are available, a recognized numbered reference or a complete 
 Match reference abbreviations through the same list as the sentence scanner.
 Corroborate the local adjective, quantity, or symbolic role before classifying a parenthesized word.
 In TeX speech, an inch mark can use the next eligible TeX close and its adjacent curly close.
-A separate curly opener or another TeX endpoint ends that evidence.
+A separate curly opener or another TeX endpoint in that scope ends the evidence.
 
 The reviews of `dd49da8` also exposed ownership across price-field boundaries and missing qualification evidence checks.
 Only arithmetic in the established host can justify a reference next to a competing price.
@@ -155,3 +155,20 @@ Measure soft continuations against separate raw diagnostics and the finalized SD
 
 Project the approved blind manifest to a complete list of case IDs and input digests before constructing the strict scope.
 A prepared role or a matching manifest digest without every revealed case cannot establish strict acceptance.
+
+The `ebafda1` reviews showed that a price-field cue has to survive a soft continuation at the opening dollar.
+The formatter now applies the editable-gap decision at that boundary, and distinguishes a complete symbolic host from a qualified or labeled amount.
+An attached reference on a rate or labeled binder leaves an independently complete following expression eligible.
+Editable whitespace can touch an otherwise supported TeX delimiter pair.
+A standalone apostrophe example cannot supply the enclosing close merely because an earlier opener was attached.
+
+The grouped replay includes the earlier approved inputs and the actual new formula, price, TeX, and evidence-gate reproductions.
+The scope records each first-pass observer's revealed input identity.
+Layout obligations require the installed pinned Prettier observer.
+
+The two-round reassessment trigger applies to this M3 correction.
+The field replay crosses the same heads and suffixes with space, LF, and CRLF, and measures 27 distinct inputs across 36 labeled variants.
+It checks the public operations, repeat bytes, actual writes, and required findings for both editable and author-preserving outcomes.
+The grouped public replay retains finding aliases and executes identical input and expectation pairs once.
+The corrective review reads the new signed patch and uses the verified cumulative coverage for the unchanged range.
+If the same ownership failure recurs, retain the smallest conflicting pair and require new causal evidence before another correction.

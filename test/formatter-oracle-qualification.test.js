@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { fixtures } from "../scripts/formatter-oracle-cases.mjs";
 import * as admission from "../scripts/formatter-oracle/qualification-admission.mjs";
 import { assessStrictReport } from "../scripts/formatter-oracle/qualification-assessment.mjs";
 import { hash } from "../scripts/release-bytes.js";
@@ -208,11 +209,20 @@ test("qualification binds challenge obligations to the full approved inventory",
     caseId: id,
     cohort: "challenge",
     mandatory: true,
-    measurements: { candidate: { pass: 1, inputSha256 } },
+    references: ["issued-sdk"],
+    measurements: {
+      candidate: { pass: 1, inputSha256 },
+      "issued-sdk": { pass: 1, inputSha256 },
+      parent: { pass: 1, inputSha256 },
+    },
   }));
   const repeat = {
     ...obligations[0],
-    measurements: { candidate: { pass: 2, inputSha256: hash("formatted") } },
+    measurements: {
+      candidate: { pass: 2, inputSha256: hash("formatted") },
+      "issued-sdk": { pass: 2, inputSha256: hash("issued formatted") },
+      parent: { pass: 2, inputSha256: hash("parent formatted") },
+    },
   };
   assert.doesNotThrow(() =>
     admission.verifyChallengeInventory(bytes, [...obligations, repeat]),
@@ -230,6 +240,15 @@ test("qualification binds challenge obligations to the full approved inventory",
       admission.verifyChallengeInventory(bytes, [...obligations, wrongDigest]),
     /input digest.*revealed-b/iu,
   );
+  for (const role of ["issued-sdk", "parent"]) {
+    const substituted = structuredClone(obligations);
+    substituted[1].measurements[role].inputSha256 = cases[0].inputSha256;
+    assert.throws(
+      () => admission.verifyChallengeInventory(bytes, substituted),
+      /input digest.*revealed-b/iu,
+      role,
+    );
+  }
   for (const caseId of [undefined, "not-revealed"]) {
     assert.throws(
       () =>
@@ -240,6 +259,41 @@ test("qualification binds challenge obligations to the full approved inventory",
       /unknown.*case/iu,
     );
   }
+});
+
+test("strict scope requires the Prettier observer for each frozen layout case", async (t) => {
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  const directory = mkdtempSync(join(tmpdir(), "mq-layout-oracle-scope-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const scopeFile = join(directory, "scope.json");
+  const layout = fixtures.find(({ id }) => id === "heading-spacing");
+  const frozen = structuredClone(scope);
+  frozen.subjects.candidate = { head: "0".repeat(40) };
+  const obligation = frozen.obligations[0];
+  obligation.id = layout.id;
+  obligation.measurements.candidate.stage = layout.stage;
+  obligation.measurements.candidate.inputSha256 = hash(layout.input);
+  const qualify = async () => {
+    const bytes = Buffer.from(JSON.stringify(frozen));
+    writeFileSync(scopeFile, bytes);
+    return admission.qualifyComparison(
+      root,
+      scopeFile,
+      hash(bytes),
+      join(directory, "absent.json"),
+    );
+  };
+  await assert.rejects(qualify, /requires prettier-layout.*heading-spacing/u);
+
+  obligation.references.push("prettier-layout");
+  obligation.measurements["prettier-layout"] = {
+    ...obligation.measurements.candidate,
+  };
+  frozen.subjects["prettier-layout"] = {
+    version: "3.10.2",
+    lockSha256: hash("example lock"),
+  };
+  await assert.rejects(qualify, /targets another commit/u);
 });
 
 test("qualification rejects malformed UTF-8 in an otherwise canonical report", () => {

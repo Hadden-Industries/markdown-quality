@@ -21,6 +21,11 @@ export function isLineBreak(value) {
   return /^<br(?=[ \t\r\n/>])/iu.test(value);
 }
 
+function fieldBoundary(text, start, end) {
+  while (end > start && /[^\S\r\n]/u.test(text[end - 1])) end--;
+  return end > start && /[:：]/u.test(text[end - 1]);
+}
+
 // Discover each interval between consecutive eligible dollar signs once.
 // Two intervals may propose the same sign. Neither receives ownership yet.
 export function* expressionCandidates(text, start, end, softGap) {
@@ -28,12 +33,14 @@ export function* expressionCandidates(text, start, end, softGap) {
   let left = -1,
     labelStart = false,
     amountField = false,
+    fieldContinuation = -1,
     joins;
   for (let i = start; i < end; i++) {
     const ch = text[i];
     if (ch === "\r" || ch === "\n") {
+      const gap = softGap?.(text, i, end);
+      fieldContinuation = gap && fieldBoundary(text, start, i) ? gap.end : -1;
       if (left >= 0) {
-        const gap = softGap?.(text, i, end);
         if (!gap) left = -1;
         else {
           (joins ??= []).push(gap);
@@ -74,14 +81,11 @@ export function* expressionCandidates(text, start, end, softGap) {
       // The gap map has already excluded hard breaks and explicit
       // continuations. Classify the spelling that the editor will see.
       const body = joins ? raw.replace(/[ \t\r\n]+/gu, " ") : raw;
-      const nextMark =
-        opens && /^[.!?。！？]/u.test(after) ? text.indexOf("$", i + 1) : i;
-      const competes = opens && nextMark >= 0 && nextMark < end;
       const evidence = expressionEvidence(
         body,
         before,
         after,
-        competes,
+        opens,
         labelStart || currencyLabel,
         amountField,
       );
@@ -89,9 +93,7 @@ export function* expressionCandidates(text, start, end, softGap) {
     }
     labelStart = currencyLabel;
     left = opens ? i : -1;
-    let fieldEnd = i;
-    while (fieldEnd > start && /[ \t]/u.test(text[fieldEnd - 1])) fieldEnd--;
-    amountField = fieldEnd > start && /[:：]/u.test(text[fieldEnd - 1]);
+    amountField = fieldContinuation === i || fieldBoundary(text, start, i);
     joins = undefined;
   }
 }

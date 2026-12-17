@@ -140,6 +140,7 @@ test("nested TeX quotations resolve curly word marks and measurements before the
     ["“", "”", "Use 12” boards. Type \"''\" here!"],
     ["“", "”", "Use 12” boards. Type «''» here!"],
     ["“", "”", "The sign (12” wide) is here. Keep out!"],
+    ["“", "”", 'Use 12” boards. Label them "large" for me!'],
     ['"', '"', 'The sign is 12" wide. Keep out!'],
   ]) {
     const speech = "He said " + prefix + backticks + body + "''" + close;
@@ -175,4 +176,7 @@ test("nested TeX quotations resolve curly word marks and measurements before the
     raw(wrapped + outside),
     wrapped.replace("\n", " ") + "\nThen he left.\n",
   );
+  const example =
+    "He said " + backticks + "Use '' for the empty string. Then run it!''";
+  assert.equal(raw(example + outside), example + "\nThen he left.\n");
 });

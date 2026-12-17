@@ -61,14 +61,15 @@ export function verifyChallengeInventory(bytes, obligations) {
     if (cohort !== "challenge") continue;
     assert(caseDigests.has(caseId), "Unknown challenge case: " + caseId);
     assert.equal(mandatory, true, "Challenge obligation must be mandatory");
-    const key = measurements?.candidate;
-    if (key?.pass !== 1) continue;
-    assert.equal(
-      key.inputSha256,
-      caseDigests.get(caseId),
-      "Wrong challenge input digest for " + caseId,
-    );
-    covered.add(caseId);
+    for (const [role, key] of Object.entries(measurements ?? {})) {
+      if (key?.pass !== 1) continue;
+      assert.equal(
+        key.inputSha256,
+        caseDigests.get(caseId),
+        "Wrong challenge input digest for " + caseId + " (" + role + ")",
+      );
+      if (role === "candidate") covered.add(caseId);
+    }
   }
   for (const id of caseDigests.keys())
     assert(covered.has(id), "Missing pass-1 challenge obligation for " + id);
@@ -178,6 +179,13 @@ function admitIssued(archives, consumer) {
 function checkScope(scope) {
   assert.equal(scope.version, 1);
   assert.equal(typeof scope.parentObserved, "boolean");
+  for (const { id, references, measurements } of scope.obligations) {
+    if (measurements?.candidate?.stage === "layout")
+      assert(
+        references.includes("prettier-layout"),
+        "Layout obligation requires prettier-layout: " + id,
+      );
+  }
   const layoutObserved = scope.obligations.some(({ references }) =>
     references.includes("prettier-layout"),
   );

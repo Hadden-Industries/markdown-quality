@@ -610,6 +610,14 @@ function escapedTexMark(text, start) {
   return (start - left) % 2 !== 0;
 }
 
+function texClosingEdge(text, first, token) {
+  let at = first.start - 1;
+  if (at >= 0 && !whitespace.test(text[at])) return true;
+  if (quoteCloser.test(text[token.end] ?? "")) return true;
+  while (at >= 0 && whitespace.test(text[at])) at--;
+  return at >= 0 && terminalMarks.test(text[at]);
+}
+
 function texPairStart(text, first, token) {
   return (
     first?.kind === "text" &&
@@ -620,7 +628,8 @@ function texPairStart(text, first, token) {
     first.textEnd === token.textEnd &&
     token.end === first.start + 2 &&
     first.raw === token.raw &&
-    (token.raw === "`" || token.raw === "'") &&
+    (token.raw === "`" ||
+      (token.raw === "'" && texClosingEdge(text, first, token))) &&
     text[first.start - 1] !== token.raw &&
     text[token.end] !== token.raw &&
     !escapedTexMark(text, first.start)
@@ -654,6 +663,8 @@ function texMeasurementMarks(text, prose, start, groupEnds, stack, pending) {
     }
     const at = token.start - start;
     if (depth && stack[depth] === at + 1) {
+      if (pending[depth] && trailing[depth] === at + 1)
+        measurements.add(start + pending[depth] - 1);
       depth--;
       previous = token;
       continue;
@@ -710,8 +721,8 @@ function texScopeEnds(
   measurements,
   structuralEnds,
 ) {
-  const left = measurements ? '([{（【“‘«‹「『"' : "([{（【";
-  const right = measurements ? ')]}）】”’»›」』"' : ")]}）】";
+  const left = measurements ? '([{（【“‘«‹「『"' : '([{（【"';
+  const right = measurements ? ')]}）】”’»›」』"' : ')]}）】"';
   const types = new Uint8Array(stack.length);
   const live = new Uint32Array(right.length);
   let depth = 0,
@@ -724,7 +735,7 @@ function texScopeEnds(
     const prior = previous;
     previous = token;
     if (token.kind !== "text" || token.escaped) continue;
-    if (measurements && depth && texPairStart(text, prior, token))
+    if (depth && texPairStart(text, prior, token))
       pending[depth - 1] = Number(token.raw === "`");
     const opens = left.indexOf(token.raw);
     if (
@@ -759,7 +770,11 @@ function texScopeEnds(
       depth &&
       types[depth - 1] === closes &&
       pending[depth - 1] &&
-      measurements?.has(token.start)
+      (measurements?.has(token.start) ||
+        (!measurements &&
+          token.raw === '"' &&
+          prior?.end === token.start &&
+          /\p{Nd}$/u.test(prior.raw)))
     )
       continue;
     while (types[depth - 1] !== closes) live[types[--depth]]--;
