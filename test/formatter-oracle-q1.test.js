@@ -68,6 +68,31 @@ test("only balanced prose delimiters protect speech under Q1", () => {
         backticks +
         "Hello world. “Come in!” How are you?''\nThen he left.\n",
     ],
+    [
+      "Use two backticks (" +
+        backticks +
+        ") to open. Use two apostrophes ('') to close. Then continue.\n",
+      "Use two backticks (" +
+        backticks +
+        ") to open.\nUse two apostrophes ('') to close.\nThen continue.\n",
+    ],
+    [
+      "He said " +
+        backticks +
+        "Use ('') for the empty string. Then run it!''" +
+        outside,
+      "He said " +
+        backticks +
+        "Use ('') for the empty string. Then run it!''\nThen he left.\n",
+    ],
+    [
+      "He said " + backticks + "I am 6′2” tall. More news!''" + outside,
+      "He said " + backticks + "I am 6′2” tall. More news!''\nThen he left.\n",
+    ],
+    [
+      "He said (" + backticks + ordinary + "''). Then he left.\n",
+      "He said (" + backticks + ordinary + "'').\nThen he left.\n",
+    ],
   ];
   for (const [input, target] of cases) {
     assert.equal(raw(input), target, input);

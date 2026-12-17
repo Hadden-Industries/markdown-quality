@@ -53,6 +53,12 @@ test("monetary boundaries and mathematical annotations use distinct evidence", a
       "Compute $2(x - y). First!Next. End tokens$.\n",
     ],
     ["formula-numeric-label", "Compute $2  (3x - 4y). Example 6$.\n"],
+    ["formula-nested-calls", "Compute $2  (sin(x) + cos(y)). Case 2$.\n"],
+    ["formula-related-calls", "Compute $2  +  sin(x) = cos(y). Case 2$.\n"],
+    [
+      "formula-text-argument",
+      "Compute $2  +  \\text{net income} = x. Case 2$.\n",
+    ],
     ["modular-term", "Compute $2  /  k! modulo 7$.\n"],
     ["unit-after-relation", "Compute $2 (x), x ∈ (0, 1)$kg for 5$.\n"],
     [
@@ -71,6 +77,37 @@ test("monetary boundaries and mathematical annotations use distinct evidence", a
       "later-independent-amount",
       "Only $10 (tax + fees). Save 5$.\n",
       "Only $10 (tax + fees).\nSave 5$.\n",
+    ],
+    [
+      "qualified-amount",
+      "Only $10 (12oz). Save 5$.\n",
+      "Only $10 (12oz).\nSave 5$.\n",
+    ],
+    [
+      "qualified-amount-with-tail",
+      "Try it for $10 (24h). Save 5$ today.\n",
+      "Try it for $10 (24h).\nSave 5$ today.\n",
+    ],
+    [
+      "imperative-equality",
+      "Only $10! Buy 2 = 18$.\n",
+      "Only $10!\nBuy 2 = 18$.\n",
+    ],
+    [
+      "imperative-relation",
+      "Only $10! Buy 2 → save another 5$.\n",
+      "Only $10!\nBuy 2 → save another 5$.\n",
+    ],
+    [
+      "price-column-diagnostic",
+      "Price: $10 | Size: s ∈ {S, M}. Wait!Next. I paid 5$.\n",
+      undefined,
+      1,
+    ],
+    [
+      "price-column-before-formula",
+      "Price: $10 | Quantity: n ∈ {1, 2, 3}. Use (1)$x  +  y$.\n",
+      "Price: $10 | Quantity: n ∈ {1, 2, 3}.\nUse (1)$x  +  y$.\n",
     ],
   ]) {
     await assertOutcome(observer, {

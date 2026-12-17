@@ -394,6 +394,14 @@ function barRole(tokens, at) {
   )
     return { kind: "definition", right: start + 1 };
   const value = base(tokens, start);
+  // A membership-valued field still belongs to the preceding amount.
+  // It cannot establish an equation for the complete dollar interval.
+  if (
+    value &&
+    isNumber(tokens.get(signs.has(tokens.get(0)?.value) ? 1 : 0)) &&
+    /^[∈∉⊂⊆⊃⊇]$/u.test(tokens.get(value.end)?.value ?? "")
+  )
+    return { kind: "column" };
   if (value && definition(tokens, value.end))
     return { kind: "definition", right: value.end + 1 };
   if (
@@ -566,8 +574,11 @@ function expression(tokens, start = 0, limit = tokens.length) {
         tokens.get(at).value,
       );
       const continuingEquation =
+        operators > 0 &&
+        variable(atom) &&
         rhs &&
         isNumber(tokens.get(rhs.atom)) &&
+        rhs.coefficient &&
         isEquation(tokens.get(rhs.end));
       if (
         (rhs && isNumber(tokens.get(rhs.atom)) && arithmetic) ||
@@ -734,7 +745,22 @@ function priceNote(tokens, at, afterAmount, afterCharge) {
   // A group immediately after a binary operator is the operand.
   if (afterCharge && signs.has(tokens.get(at - 1)?.value)) return false;
   if (!opening.mathematical) return true;
-  if (afterAmount && noteItems(tokens, at + 1, opening.next - 1)) return true;
+  if (afterAmount && noteItems(tokens, at + 1, opening.next - 1)) {
+    // Two different variable coefficients around subtraction are a
+    // complete mathematical operand. A lone quantity or a range in
+    // the same unit can still qualify the price.
+    const left = tokens.get(at + 2);
+    const right = tokens.get(at + 5);
+    return !(
+      isNumber(tokens.get(at + 1)) &&
+      variable(left) &&
+      signs.has(tokens.get(at + 3)?.value) &&
+      isNumber(tokens.get(at + 4)) &&
+      variable(right) &&
+      right.next === opening.next - 1 &&
+      left.value !== right.value
+    );
+  }
   // A unit in a textual note can precede a second explicit fee.
   // A call argument has no intervening unit description.
   const first = tokens.get(at + 1),
@@ -880,6 +906,14 @@ function monetaryProsePrefix(tokens, end) {
   for (let at = 0; at < end; at++) {
     const token = tokens.get(at);
     if (
+      token.kind === "command" &&
+      tokens.get(at + 1)?.kind === "group" &&
+      !tokens.get(at + 1).space
+    ) {
+      at = tokens.get(at + 1).next - 1;
+      continue;
+    }
+    if (
       !isName(token) ||
       (variable(token) && !/\p{Script=Han}/u.test(token.value))
     )
@@ -887,6 +921,7 @@ function monetaryProsePrefix(tokens, end) {
     const argument = tokens.get(at + 1);
     const coefficient = tokens.get(at + 2);
     if (
+      (argument?.kind === "group" && argument.valid && !argument.space) ||
       variable(argument) ||
       (isNumber(argument) && variable(coefficient) && !coefficient.space)
     )
@@ -959,7 +994,14 @@ function classify(tokens, math, money, opens) {
         lastAmount(tokens) > math.end + 1))
   )
     return;
-  if (numeric && !monetaryPrefix && !opens && formulaAnnotation(tokens, math))
+  if (
+    numeric &&
+    !monetaryPrefix &&
+    !opens &&
+    // A unit in a price note alone does not establish a formula.
+    (!money.qualified || !money.right || math.operators > 0) &&
+    formulaAnnotation(tokens, math)
+  )
     return "certain";
   // The remaining order is significant. Independent mathematical
   // relations win over a field prefix. Verified prices with two
