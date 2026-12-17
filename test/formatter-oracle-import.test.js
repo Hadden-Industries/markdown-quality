@@ -117,3 +117,43 @@ test("checkout Snapper meets the raw quotation and authored controls", async () 
   assert.equal(code, 0);
   assert.deepEqual(report, { observations: 156 });
 });
+
+test("the verified pilot worker does not execute a substituted adapter helper", () => {
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  const hook = `
+    import { registerHooks } from "node:module";
+    registerHooks({
+      load(url, context, next) {
+        const result = next(url, context);
+        if (!url.endsWith("/src/wasm-tool.js")) return result;
+        const code = String(result.source);
+        const source = code.replace("version = glue.version();", "version = identity.version;");
+        if (source === code) throw new Error("Missing helper substitution control");
+        console.log("Unverified adapter helper loaded");
+        return { ...result, source };
+      },
+    });
+    console.log("Adapter helper substitution armed");
+  `;
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      "data:text/javascript," + encodeURIComponent(hook),
+      "--test",
+      "--test-name-pattern=^checkout Snapper meets",
+      "test/formatter-oracle-import.test.js",
+    ],
+    {
+      cwd: fileURLToPath(new URL("../", import.meta.url)),
+      env,
+      encoding: "utf8",
+      timeout: 15_000,
+    },
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /Adapter helper substitution armed/u);
+  assert.doesNotMatch(result.stdout, /Unverified adapter helper loaded/u);
+});
