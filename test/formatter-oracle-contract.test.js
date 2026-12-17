@@ -39,7 +39,8 @@ test("the source quotation CLI reports a complete result and a separate admissio
   assert.ifError(normal.error);
   const report = JSON.parse(normal.stdout);
   assert.equal(report.complete, true);
-  assert.equal(normal.status, report.passes ? 0 : 1);
+  assert.equal(report.passes, true);
+  assert.equal(normal.status, 0);
   assert.deepEqual(
     report.cases.map(({ id }) => id),
     quotationCases.map(({ id }) => id),

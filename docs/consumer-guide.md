@@ -233,6 +233,10 @@ Punctuation at a Markdown boundary can produce a different result from 4.0.1.
   For example, the `s` in the code expression `s.trim()` is a variable.
   A contraction can end just before its closing quote.
   For ambiguous speech starting with an isolated ending, use curly quotation marks or a space before the opening quote.
+- A TeX-style quotation opens with two backticks and closes with two straight apostrophes.
+  The formatter keeps the speech together and can break before a separate sentence after the closing marks.
+  Both unescaped pairs must occur in the same prose scope.
+  Matching backtick delimiters remain Markdown code spans.
 - A shortcut reference uses the visible label.
   A leading code span or emphasized phrase can begin a sentence in its own right.
   Inline code is kept literal.
