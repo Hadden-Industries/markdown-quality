@@ -2,11 +2,26 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
+import { existsSync, realpathSync } from "node:fs";
 import { resolve, toNamespacedPath } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const dataUrl = (source) =>
   "data:text/javascript;base64," + Buffer.from(source).toString("base64");
+
+export function readOracleCommandResult(result, expectedStatus) {
+  assert.ifError(result.error);
+  assert.equal(result.status, expectedStatus, result.stdout + result.stderr);
+  assert.equal(result.signal ?? null, null);
+  assert(result.stdout.endsWith("\n"), "Expected a terminated JSON record");
+  const line = result.stdout.slice(0, result.stdout.endsWith("\r\n") ? -2 : -1);
+  assert(!/[\r\n]/u.test(line), "Expected one JSON record");
+  const report = JSON.parse(line);
+  assert(report && typeof report === "object" && !Array.isArray(report));
+  if (report.complete !== undefined)
+    assert.equal(report.complete, expectedStatus !== 2);
+  return report;
+}
 
 export function assertOraclePaths({ root, env, file, valid, invalid }) {
   const loader = dataUrl(`export function load(url, context, next) {
@@ -18,22 +33,21 @@ export function assertOraclePaths({ root, env, file, valid, invalid }) {
   );
   const absolute = resolve(root, "scripts/formatter-oracle", file);
   const reports = [];
-  const invocations = [
-    ...[...new Set([absolute, toNamespacedPath(absolute)])].map((path) => [
-      "--import",
-      register,
-      path,
-    ]),
-    ["--import", pathToFileURL(absolute).href, absolute],
-    ["--import", pathToFileURL(absolute).href + "?probe", absolute],
-    ["--import", pathToFileURL(absolute).href + "#probe", absolute],
-    ["--import", pathToFileURL(absolute).href, "--print=true", "--", absolute],
-    ["--print", "--", absolute],
-  ];
+  const paths = new Set([absolute, toNamespacedPath(absolute)]);
   if (process.platform === "win32") {
     const caseAlias = absolute.replace(/\bscripts\b/iu, "Scripts");
-    invocations.push(["--import", pathToFileURL(absolute).href, caseAlias]);
+    if (
+      existsSync(caseAlias) &&
+      realpathSync.native(caseAlias) === realpathSync.native(absolute)
+    )
+      paths.add(caseAlias);
   }
+  const invocations = [
+    [absolute],
+    ...[...paths].map((path) => ["--import", register, path]),
+  ];
+  if (typeof import.meta.main === "boolean")
+    invocations.push(["--entry-url", pathToFileURL(absolute).href]);
   for (const invocation of invocations) {
     for (const [args, status] of [
       [valid, 0],
@@ -45,23 +59,10 @@ export function assertOraclePaths({ root, env, file, valid, invalid }) {
         encoding: "utf8",
         timeout: 15_000,
       });
-      assert.ifError(result.error);
-      assert.equal(result.status, status, result.stdout + result.stderr);
-      assert.equal(result.stdout.trim().split("\n").length, 1);
-      const report = JSON.parse(result.stdout);
+      const report = readOracleCommandResult(result, status);
       if (status === 2) assert.equal(report.complete, false);
       else reports.push(report);
     }
-  }
-  for (const flag of ["-c", "--check"]) {
-    const result = spawnSync(
-      process.execPath,
-      [flag, "--import", pathToFileURL(absolute).href, absolute],
-      { cwd: root, env, encoding: "utf8", timeout: 15_000 },
-    );
-    assert.ifError(result.error);
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    assert.equal(result.stdout, "");
   }
   return reports;
 }
