@@ -108,8 +108,6 @@ const abbreviations = new Set([
   "Jr",
   "Sr",
   "St",
-  "No",
-  "Nos",
   "Ave",
   "Rd",
   "Blvd",
@@ -144,7 +142,6 @@ const abbreviations = new Set([
   "Fri",
   "Sat",
   "Sun",
-  "nos",
   "dept",
   "inc",
   "ltd",
@@ -624,6 +621,9 @@ function texPairStart(text, first, token) {
     token.end === first.start + 2 &&
     first.raw === token.raw &&
     (token.raw === "`" || token.raw === "'") &&
+    (token.raw === "`"
+      ? text[token.end] && !whitespace.test(text[token.end])
+      : first.start > 0 && !whitespace.test(text[first.start - 1])) &&
     text[first.start - 1] !== token.raw &&
     text[token.end] !== token.raw &&
     !escapedTexMark(text, first.start)
@@ -632,31 +632,42 @@ function texPairStart(text, first, token) {
 
 // A numeric double mark can be an inch sign. Establish the separate
 // enclosing close from the consecutive eligible TeX and curly marks.
-function texMeasurementMarks(text, prose) {
+function texMeasurementMarks(text, prose, start, groupEnds, stack, pending) {
   const measurements = new Set();
-  let previous, possible, trailingQuote;
+  const trailing = new Uint32Array(stack.length);
+  let previous,
+    depth = 0;
+  pending[0] = 0;
   for (const token of prose) {
-    if (
-      token.kind === "hardBreak" ||
-      (token.kind === "text" && token.raw === "“" && !token.escaped)
-    )
-      possible = trailingQuote = undefined;
-    if (possible !== undefined && texPairStart(text, previous, token)) {
+    if (token.kind === "hardBreak") {
+      depth = 0;
+      pending[0] = trailing[0] = 0;
+    }
+    const at = token.start - start;
+    if (depth && stack[depth] === at + 1) depth--;
+    if (groupEnds[at]) {
+      stack[++depth] = groupEnds[at];
+      pending[depth] = trailing[depth] = 0;
+    }
+    if (token.kind === "text" && token.raw === "“" && !token.escaped)
+      pending[depth] = trailing[depth] = 0;
+    if (pending[depth] && texPairStart(text, previous, token)) {
       // Only the first eligible TeX pair after the numeric mark
       // can supply its enclosing close.
-      trailingQuote = token.raw === "'" ? token.end : undefined;
-      if (text[trailingQuote] !== "”") possible = undefined;
+      if (token.raw === "'" && text[token.end] === "”")
+        trailing[depth] = token.end - start + 1;
+      else pending[depth] = trailing[depth] = 0;
     }
     if (token.kind === "text" && token.raw === "”" && !token.escaped) {
-      if (possible !== undefined && trailingQuote === token.start)
-        measurements.add(possible);
-      trailingQuote = undefined;
-      possible =
+      if (pending[depth] && trailing[depth] === at + 1)
+        measurements.add(start + pending[depth] - 1);
+      trailing[depth] = 0;
+      pending[depth] =
         previous?.kind === "text" &&
         previous.end === token.start &&
         /\p{Nd}$/u.test(previous.raw)
-          ? token.start
-          : undefined;
+          ? at + 1
+          : 0;
     }
     previous = token;
   }
@@ -666,8 +677,8 @@ function texMeasurementMarks(text, prose) {
 // Only a confirmed group isolates its own TeX marks. A mismatched
 // opener is retired when an enclosing, independently matched group ends.
 function texScopeEnds(text, prose, start, ends, stack, pending, measurements) {
-  const left = "([{（【“‘«‹「『";
-  const right = ")]}）】”’»›」』";
+  const left = measurements ? '([{（【“‘«‹「『"' : '([{（【"';
+  const right = measurements ? ')]}）】”’»›」』"' : ')]}）】"';
   const types = new Uint8Array(stack.length);
   const live = new Uint32Array(right.length);
   let depth = 0,
@@ -680,10 +691,16 @@ function texScopeEnds(text, prose, start, ends, stack, pending, measurements) {
     const prior = previous;
     previous = token;
     if (token.kind !== "text" || token.escaped) continue;
-    if (depth && texPairStart(text, prior, token))
+    if (measurements && depth && texPairStart(text, prior, token))
       pending[depth - 1] = Number(token.raw === "`");
     const opens = left.indexOf(token.raw);
-    if (opens !== -1) {
+    if (
+      opens !== -1 &&
+      (token.raw !== '"' ||
+        (!live[opens] &&
+          delimiterRole(text, token, [], !prior || prior.kind === "gap") ===
+            "open"))
+    ) {
       stack[depth] = token.start - start;
       pending[depth] = 0;
       types[depth++] = opens;
@@ -704,7 +721,7 @@ function texScopeEnds(text, prose, start, ends, stack, pending, measurements) {
       depth &&
       types[depth - 1] === closes &&
       pending[depth - 1] &&
-      measurements.has(token.start)
+      measurements?.has(token.start)
     )
       continue;
     while (types[depth - 1] !== closes) live[types[--depth]]--;
@@ -722,7 +739,19 @@ function texQuotationMarks(text, paragraph, quoteDepth, diagnostic, hints) {
   const pending = new Uint32Array(stack.length);
   const prose = () =>
     proseTokens(text, paragraph, quoteDepth, diagnostic, hints);
-  const measurements = texMeasurementMarks(text, prose());
+  let measurements = new Set();
+  if (source.includes("''”")) {
+    texScopeEnds(text, prose(), start.offset, groupEnds, stack, pending);
+    measurements = texMeasurementMarks(
+      text,
+      prose(),
+      start.offset,
+      groupEnds,
+      stack,
+      pending,
+    );
+    groupEnds.fill(0);
+  }
   texScopeEnds(
     text,
     prose(),
