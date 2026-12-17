@@ -134,6 +134,30 @@
       "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
     },
     {
+      "id": "formatter-oracle-snapper-pilot-fixture",
+      "dependency": "test/fixtures/formatter-oracle/snapper-pilot.json",
+      "consumer": "scripts/formatter-oracle/snapper-pilot.mjs",
+      "kind": "resource",
+      "evidence": "The portable pilot loader expands the pinned dataset and checks the ordered source fingerprints",
+      "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
+    },
+    {
+      "id": "formatter-oracle-snapper-pilot-cli",
+      "dependency": "scripts/formatter-oracle/snapper-pilot.mjs",
+      "consumer": "test/formatter-oracle-import.test.js",
+      "kind": "spawn",
+      "evidence": "The import tests run the nested command with its own fixture and an unrelated fixture",
+      "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
+    },
+    {
+      "id": "formatter-oracle-snapper-pilot-sources-cli",
+      "dependency": "scripts/formatter-oracle/snapper-pilot-sources.mjs",
+      "consumer": "test/formatter-oracle-import.test.js",
+      "kind": "spawn",
+      "evidence": "The import tests run the nested source verifier against missing upstream sources and require refusal",
+      "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
+    },
+    {
       "id": "document-worker",
       "dependency": "src/document-worker.js",
       "consumer": "src/document-analysis.js",
