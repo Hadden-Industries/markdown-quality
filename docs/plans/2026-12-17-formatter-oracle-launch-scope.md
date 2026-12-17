@@ -172,3 +172,15 @@ It checks the public operations, repeat bytes, actual writes, and required findi
 The grouped public replay retains finding aliases and executes identical input and expectation pairs once.
 The corrective review reads the new signed patch and uses the verified cumulative coverage for the unchanged range.
 If the same ownership failure recurs, retain the smallest conflicting pair and require new causal evidence before another correction.
+
+The complete review of `432e84f` exposes a distinction the first correction missed.
+A dollar that can lexically open a span does not by itself compete for the preceding close.
+The scanner evaluates local terminal evidence and applies shared-endpoint precedence only when the following interval has independent evidence at that exact endpoint.
+Both formatter stages use the same gap recognition, including atomic CRLF and explicit hard boundaries.
+Local quantities, itemized charges, attached mathematical decoration, and the typed reference or operation they belong to supply distinct evidence.
+An established TeX opener can pair with a padded closer before exterior punctuation.
+
+Keep the exact product findings and their nearest opposing controls in the public replay.
+The earlier repaired quantity ranges, equations, isolated factorials, and indexed price labels remain mandatory.
+Qualification requires the initial measurement for each declared challenge observer and checks the applicable Prettier layout measurement before admitting a report.
+The correction is eligible for a signed checkpoint only after the combined replay passes.

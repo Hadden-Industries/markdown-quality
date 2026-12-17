@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { inlineExpressions } from "./literal-protection.js";
+import { expressionGap, inlineExpressions } from "./literal-protection.js";
 import { digest, fail } from "./contracts.js";
 
 const eol = /\r\n|\r|\n/gu;
@@ -136,7 +136,12 @@ function imageLabel(raw) {
 function normalizeText(raw, heading) {
   let offset = 0;
   const pieces = [];
-  for (const range of inlineExpressions(raw)) {
+  for (const range of inlineExpressions(
+    raw,
+    0,
+    raw.length,
+    heading ? undefined : expressionGap,
+  )) {
     pieces.push(
       normalizeProse(raw.slice(offset, range.start), heading),
       raw.slice(range.start, range.end),

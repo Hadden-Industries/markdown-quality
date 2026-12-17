@@ -1,0 +1,4 @@
+{
+  "include": ["docs/**/*.md"],
+  "layout": { "endOfLine": "crlf" }
+}

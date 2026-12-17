@@ -29,6 +29,7 @@ const post = new Set(["!", "′", "'", "°"]);
 const stops = new Set([".", "!", "?", "...", "…"]);
 const measurementUnit =
   /^(?:[µμmckMG]?(?:m|s|g|L|l|ℓ|Hz|W|Pa)|h|hr|hrs|min|d|ft|in|mi|yd|lb|oz)$/u;
+const electricalUnit = /^(?:[µμmckMG]?(?:A|V|Ω|F|H|S))$/u;
 const textualRateUnit = /^(?:day|week|month|year|hour)s?$/iu;
 const amountScale = /^[kMB]$/u;
 const namedApplication =
@@ -648,6 +649,17 @@ function expression(tokens, start = 0, limit = tokens.length) {
       isName(tokens.get(at)) &&
       tokens.get(at).space
     ) {
+      // Two complete postfix factors have a mathematical reading even
+      // with no intervening operator. A bare word after a bang does not.
+      if (
+        variableFactor(tokens.get(at)) &&
+        tokens.get(at + 1)?.value === "!" &&
+        at + 2 === limit
+      ) {
+        formal = true;
+        algebraic = true;
+        continue;
+      }
       const rhs = base(tokens, at + 1);
       // A word between a completed factorial and an operand must
       // itself have an infix role. An imperative can also take a number.
@@ -657,13 +669,16 @@ function expression(tokens, start = 0, limit = tokens.length) {
       const relation = tokens.get(rhs?.end);
       const conclusion = relation && base(tokens, rhs.end + 1);
       const value = tokens.get(conclusion?.atom);
+      const callArgument = tokens.get((conclusion?.atom ?? -2) + 1);
       const continuingEquation =
         rhs &&
         (isEquation(relation) || /^[≈≠]$/u.test(relation?.value ?? "")) &&
         (isNumber(value) ||
           variableFactor(value) ||
           value?.kind === "group" ||
-          value?.kind === "command") &&
+          value?.kind === "command" ||
+          (namedApplication.test(value?.value ?? "") &&
+            (variableFactor(callArgument) || isNumber(callArgument)))) &&
         ((operators > 0 &&
           variableFactor(atom) &&
           (variableFactor(tokens.get(at)) ||
@@ -863,6 +878,29 @@ function priceNote(tokens, at, afterAmount, afterCharge) {
   );
 }
 
+function quantityRange(tokens, start, end) {
+  for (let count = 0, index = start; index < end;) {
+    const value = tokens.get(index);
+    const unit = tokens.get(index + 1);
+    if (
+      !isNumber(value) ||
+      !unit ||
+      !(
+        measurementUnit.test(unit.value) ||
+        electricalUnit.test(unit.value) ||
+        ["°", "%"].includes(unit.value)
+      )
+    )
+      return false;
+    count++;
+    index += 2;
+    if (index === end) return count > 1;
+    if (!/^[-−–]$/u.test(tokens.get(index).value)) return false;
+    index++;
+  }
+  return false;
+}
+
 function price(tokens) {
   const right = lastAmount(tokens);
   const first = signs.has(tokens.get(0)?.value) ? 1 : 0;
@@ -891,6 +929,7 @@ function price(tokens) {
   }
   let at = end,
     qualified = rate,
+    measuredNote = false,
     escapedCharge = false;
   if (tokens.get(at)?.value === "!" && signs.has(tokens.get(at + 1)?.value))
     at++;
@@ -899,7 +938,7 @@ function price(tokens) {
   while (at < tokens.length) {
     const t = tokens.get(at);
     if (qualified && !charge && [",", ";"].includes(t.value))
-      return { kind: "rate-break", end, right, rateUnit };
+      return { kind: "rate-break", end, right, rateUnit, rateHost: rate };
     if (t.value === "|") {
       const role = barRole(tokens, at);
       if (role?.kind === "column" || role?.scopedBinder)
@@ -916,6 +955,7 @@ function price(tokens) {
     if (t.kind === "group") {
       if (!priceNote(tokens, at, at === end, charge))
         return { kind: "none", end, escapedCharge };
+      if (at === end) measuredNote = quantityRange(tokens, at + 1, t.next - 1);
       qualified = true;
       at = t.next;
       continue;
@@ -952,6 +992,8 @@ function price(tokens) {
         right: right > at && !reference ? right : undefined,
         stop: at,
         qualified,
+        measuredNote,
+        rateHost: rate,
         escapedCharge,
       };
     }
@@ -1112,7 +1154,8 @@ function formulaAnnotation(tokens, math) {
     return numberedReferenceAbbreviations.includes(marker)
       ? "abbreviated"
       : undefined;
-  if (numberedReferenceLabels.has(marker)) return "reference";
+  if (numberedReferenceLabels.has(marker))
+    return stop === end + 2 ? "reference" : "reference-phrase";
   if (stop === end + 2 && /^\p{Lu}/u.test(marker)) return "caption";
 }
 
@@ -1128,11 +1171,18 @@ function classify(tokens, math, money, opens, after, amountField) {
   const numeric = isNumber(tokens.get(signed));
   const annotation = numeric && formulaAnnotation(tokens, math);
   const monetaryPrefix = numeric && monetaryProsePrefix(tokens, math.end);
-  const establishedRate =
-    (money.kind === "rate-break" || money.rateHost) && money.rateUnit;
+  const establishedRate = money.rateHost && (money.rateUnit || amountField);
+  const measuredPrice =
+    money.measuredNote &&
+    !math.symbolicMultiplier &&
+    (!["reference", "abbreviated"].includes(annotation) ||
+      amountContinuation.test(after));
   const completedPrice =
-    (money.escapedCharge && (amountField || monetaryPrefix)) ||
-    (money.right && money.qualified && amountContinuation.test(after)) ||
+    (money.escapedCharge &&
+      (monetaryPrefix || (money.kind !== "none" && amountField))) ||
+    (money.right &&
+      (establishedRate || monetaryPrefix || measuredPrice) &&
+      (measuredPrice || amountContinuation.test(after))) ||
     (money.kind === "column" &&
       money.right &&
       (amountField || establishedRate));
@@ -1199,7 +1249,11 @@ function classify(tokens, math, money, opens, after, amountField) {
     if (isName(cue) && !cue.space) next++;
     while (
       variable(tokens.get(next)) ||
-      (variableFactor(tokens.get(next)) && math.operators > 0)
+      (variableFactor(tokens.get(next)) &&
+        (math.operators > 0 ||
+          decoratedEnd(tokens, next + 1).power ||
+          (math.end === tokens.length &&
+            post.has(tokens.get(next + 1)?.value))))
     )
       next++;
     const op = tokens.get(next);
@@ -1296,9 +1350,7 @@ export function readDollarPair(
   after = "",
   amountField = false,
 ) {
-  const reversed =
-    interval(body) ||
-    (body.startsWith("|") && body.endsWith("|") && interval(body.slice(1, -1)));
+  const reversed = reversedInterval(body);
   if (bracketed && !reversed) return { kind: undefined };
   return readDollarTokens(
     dollarTokens(body),
@@ -1309,6 +1361,13 @@ export function readDollarPair(
   );
 }
 
+function reversedInterval(body) {
+  return (
+    interval(body) ||
+    (body.startsWith("|") && body.endsWith("|") && interval(body.slice(1, -1)))
+  );
+}
+
 export function readDollarTokens(
   tokens,
   opens,
@@ -1316,10 +1375,7 @@ export function readDollarTokens(
   after = "",
   amountField = false,
 ) {
-  const math = reversed
-    ? { kind: "interval", end: tokens.length }
-    : expression(tokens);
-  const money = price(tokens);
+  const { math, money } = pairTerms(tokens, reversed);
   const kind = reversed
     ? "certain"
     : classify(tokens, math, money, opens, after, amountField);
@@ -1339,6 +1395,15 @@ export function readDollarTokens(
   };
 }
 
+function pairTerms(tokens, reversed) {
+  return {
+    math: reversed
+      ? { kind: "interval", end: tokens.length }
+      : expression(tokens),
+    money: price(tokens),
+  };
+}
+
 export function expressionEvidence(
   body,
   _before,
@@ -1348,6 +1413,10 @@ export function expressionEvidence(
   amountField,
 ) {
   const { kind } = readDollarPair(body, opens, bracketed, after, amountField);
+  return protectionEvidence(kind, opens, after);
+}
+
+function protectionEvidence(kind, opens, after) {
   if (
     !kind ||
     (kind === "tentative" && opens && /^[+−-][.,]?\p{Nd}/u.test(after))
@@ -1358,4 +1427,29 @@ export function expressionEvidence(
     credible: kind === "certain" || kind === "possible",
     independent: kind !== "tentative",
   };
+}
+
+// Keep terminal evidence separate from the rank when the next interval
+// actually claims the shared endpoint. Both use the same local term walk.
+export function expressionAlternatives(
+  body,
+  after,
+  opens,
+  bracketed,
+  amountField,
+) {
+  const reversed = reversedInterval(body);
+  if (bracketed && !reversed) return {};
+  const tokens = dollarTokens(body);
+  const { math, money } = pairTerms(tokens, reversed);
+  const evidence = (competes) =>
+    protectionEvidence(
+      reversed
+        ? "certain"
+        : classify(tokens, math, money, competes, after, amountField),
+      competes,
+      after,
+    );
+  const isolated = evidence(false);
+  return { isolated, competing: opens ? evidence(true) : isolated };
 }

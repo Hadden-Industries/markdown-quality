@@ -40,7 +40,11 @@ export function parseQualificationReport(bytes) {
   return canonicalFrame(bytes, "Report requires one canonical JSON frame");
 }
 
-export function verifyChallengeInventory(bytes, obligations) {
+export function verifyChallengeInventory(
+  bytes,
+  obligations,
+  parentObserved = false,
+) {
   const inventory = canonicalFrame(
     bytes,
     "Challenge inventory requires one canonical JSON frame",
@@ -48,31 +52,48 @@ export function verifyChallengeInventory(bytes, obligations) {
   assert.deepEqual(Object.keys(inventory), ["cases"]);
   assert(Array.isArray(inventory.cases) && inventory.cases.length > 0);
 
-  const caseDigests = new Map();
+  const cases = new Map();
   for (const item of inventory.cases) {
     assert.deepEqual(Object.keys(item).sort(), ["id", "inputSha256"]);
     assert(typeof item.id === "string" && item.id.length > 0);
     assert.match(item.inputSha256, digest);
-    assert(!caseDigests.has(item.id), "Duplicate challenge case: " + item.id);
-    caseDigests.set(item.id, item.inputSha256);
+    assert(!cases.has(item.id), "Duplicate challenge case: " + item.id);
+    cases.set(item.id, {
+      inputSha256: item.inputSha256,
+      required: new Set(
+        parentObserved ? ["candidate", "parent"] : ["candidate"],
+      ),
+      covered: new Set(),
+    });
   }
-  const covered = new Set();
-  for (const { caseId, cohort, mandatory, measurements } of obligations) {
+  for (const {
+    caseId,
+    cohort,
+    mandatory,
+    references,
+    measurements,
+  } of obligations) {
     if (cohort !== "challenge") continue;
-    assert(caseDigests.has(caseId), "Unknown challenge case: " + caseId);
+    const item = cases.get(caseId);
+    assert(item, "Unknown challenge case: " + caseId);
     assert.equal(mandatory, true, "Challenge obligation must be mandatory");
+    for (const role of references) item.required.add(role);
     for (const [role, key] of Object.entries(measurements ?? {})) {
       if (key?.pass !== 1) continue;
       assert.equal(
         key.inputSha256,
-        caseDigests.get(caseId),
+        item.inputSha256,
         "Wrong challenge input digest for " + caseId + " (" + role + ")",
       );
-      if (role === "candidate") covered.add(caseId);
+      item.covered.add(role);
     }
   }
-  for (const id of caseDigests.keys())
-    assert(covered.has(id), "Missing pass-1 challenge obligation for " + id);
+  for (const [id, { required, covered }] of cases)
+    for (const role of required)
+      assert(
+        covered.has(role),
+        "Missing pass-1 challenge obligation for " + id + " (" + role + ")",
+      );
 }
 
 function qualificationGit(root, args, options) {
@@ -180,11 +201,25 @@ function checkScope(scope) {
   assert.equal(scope.version, 1);
   assert.equal(typeof scope.parentObserved, "boolean");
   for (const { id, references, measurements } of scope.obligations) {
-    if (measurements?.candidate?.stage === "layout")
+    const candidate = measurements?.candidate;
+    const observesLayout = references.includes("prettier-layout");
+    if (candidate?.stage === "layout")
       assert(
-        references.includes("prettier-layout"),
+        observesLayout,
         "Layout obligation requires prettier-layout: " + id,
       );
+    if (observesLayout) {
+      const prettier = measurements?.["prettier-layout"];
+      assert(
+        candidate?.stage === "layout" &&
+          prettier?.stage === "layout" &&
+          prettier.operation === candidate.operation &&
+          prettier.pass === candidate.pass &&
+          (candidate.pass !== 1 ||
+            prettier.inputSha256 === candidate.inputSha256),
+        "Mismatched Prettier layout measurement: " + id,
+      );
+    }
   }
   const layoutObserved = scope.obligations.some(({ references }) =>
     references.includes("prettier-layout"),
@@ -237,6 +272,7 @@ export async function qualifyComparison(
   verifyChallengeInventory(
     readExpected(local("challenge"), scope.challengeSha256, 8_388_608),
     scope.obligations,
+    scope.parentObserved,
   );
 
   const current = readFrozenCoreInputs(
