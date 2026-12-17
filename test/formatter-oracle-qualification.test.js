@@ -227,6 +227,15 @@ test("qualification binds challenge obligations to the full approved inventory",
   assert.doesNotThrow(() =>
     admission.verifyChallengeInventory(bytes, [...obligations, repeat]),
   );
+  for (const role of ["issued-sdk", "parent"]) {
+    const laterOnly = structuredClone(obligations);
+    laterOnly[0].measurements[role] = repeat.measurements[role];
+    assert.throws(
+      () =>
+        admission.verifyChallengeInventory(bytes, [...laterOnly, repeat], true),
+      new RegExp("Missing pass-1.*revealed-a.*" + role, "u"),
+    );
+  }
   assert.throws(
     () => admission.verifyChallengeInventory(bytes, [obligations[0], repeat]),
     /missing.*revealed-b/iu,
@@ -293,6 +302,32 @@ test("strict scope requires the Prettier observer for each frozen layout case", 
     version: "3.10.2",
     lockSha256: hash("example lock"),
   };
+  for (const [field, value] of Object.entries({
+    stage: "sentence",
+    operation: "check",
+    pass: 2,
+    inputSha256: hash("another layout input"),
+  })) {
+    obligation.measurements["prettier-layout"][field] = value;
+    await assert.rejects(
+      qualify,
+      /Prettier layout measurement.*heading-spacing/u,
+    );
+    obligation.measurements["prettier-layout"][field] =
+      obligation.measurements.candidate[field];
+  }
+  obligation.measurements.candidate.stage = "sentence";
+  await assert.rejects(
+    qualify,
+    /Prettier layout measurement.*heading-spacing/u,
+  );
+  obligation.measurements.candidate.stage = "layout";
+  await assert.rejects(qualify, /targets another commit/u);
+  obligation.measurements.candidate.pass = 2;
+  obligation.measurements["prettier-layout"].pass = 2;
+  obligation.measurements["prettier-layout"].inputSha256 = hash(
+    "Prettier first output",
+  );
   await assert.rejects(qualify, /targets another commit/u);
 });
 

@@ -2,8 +2,9 @@
 import { createHash } from "node:crypto";
 import { parse } from "./analysis.js";
 import { canContinueWithHtml } from "./markdown-parser.js";
-import { expressionEvidence } from "./inline-expressions.js";
+import { expressionAlternatives } from "./inline-expressions.js";
 import { fail } from "./contracts.js";
+import { continuingEllipsis, terminalMarks } from "./sentence-policy.js";
 
 /** Keep a standalone dollar-delimited display literal outside line layout.
  * This only recognizes its source boundary. No math renderer is involved.
@@ -26,6 +27,25 @@ function fieldBoundary(text, start, end) {
   return end > start && /[:：]/u.test(text[end - 1]);
 }
 
+// Both stages assign ownership over the same editable gap. Explicit quote
+// prefixes, hard breaks and sentence stops cannot join dollar operands.
+export function expressionGap(text, start, end, quotes = 0) {
+  let next = start + (text.startsWith("\r\n", start) ? 2 : 1);
+  while (next < end && /[ \t]/u.test(text[next])) next++;
+  if (next >= end || /\s/u.test(text[next]) || (quotes && text[next] === ">"))
+    return;
+  let left = start;
+  while (left > 0 && /[ \t]/u.test(text[left - 1])) left--;
+  let first = left;
+  while (first > 0 && terminalMarks.test(text[first - 1])) first--;
+  if (
+    first < left &&
+    !continuingEllipsis(text.slice(first, left), text.slice(next, next + 2))
+  )
+    return;
+  return { start: left, end: next };
+}
+
 // Discover each interval between consecutive eligible dollar signs once.
 // Two intervals may propose the same sign. Neither receives ownership yet.
 export function* expressionCandidates(text, start, end, softGap) {
@@ -34,18 +54,17 @@ export function* expressionCandidates(text, start, end, softGap) {
     labelStart = false,
     amountField = false,
     fieldContinuation = -1,
+    pending,
     joins;
   for (let i = start; i < end; i++) {
     const ch = text[i];
     if (ch === "\r" || ch === "\n") {
       const gap = softGap?.(text, i, end);
       fieldContinuation = gap && fieldBoundary(text, start, i) ? gap.end : -1;
-      if (left >= 0) {
-        if (!gap) left = -1;
-        else {
-          (joins ??= []).push(gap);
-          i = gap.end - 1;
-        }
+      if (!gap) left = -1;
+      else {
+        if (left >= 0) (joins ??= []).push(gap);
+        i = gap.end - 1;
       }
       continue;
     }
@@ -81,21 +100,40 @@ export function* expressionCandidates(text, start, end, softGap) {
       // The gap map has already excluded hard breaks and explicit
       // continuations. Classify the spelling that the editor will see.
       const body = joins ? raw.replace(/[ \t\r\n]+/gu, " ") : raw;
-      const evidence = expressionEvidence(
+      const { isolated, competing } = expressionAlternatives(
         body,
-        before,
         after,
         opens,
         labelStart || currencyLabel,
         amountField,
       );
-      if (evidence) yield { start: left, end: i + 1, joins, ...evidence };
+      if (pending) {
+        const evidence =
+          pending.end === left + 1 && isolated?.credible
+            ? pending.competing
+            : pending.isolated;
+        if (evidence)
+          yield {
+            start: pending.start,
+            end: pending.end,
+            joins: pending.joins,
+            ...evidence,
+          };
+      }
+      pending = { start: left, end: i + 1, joins, isolated, competing };
     }
     labelStart = currencyLabel;
     left = opens ? i : -1;
     amountField = fieldContinuation === i || fieldBoundary(text, start, i);
     joins = undefined;
   }
+  if (pending?.isolated)
+    yield {
+      start: pending.start,
+      end: pending.end,
+      joins: pending.joins,
+      ...pending.isolated,
+    };
 }
 
 // Adjacent candidates conflict only at their shared dollar. Maximize

@@ -286,6 +286,14 @@
       "fixture": "test/affected-tests.test.js comparison worker and evidence seeds"
     },
     {
+      "id": "formatter-oracle-probe-crlf-policy",
+      "dependency": "test/fixtures/formatter-oracle/probe-crlf-configuration.json",
+      "consumer": "test/formatter-oracle-dollar-repairs.test.js",
+      "kind": "resource",
+      "evidence": "The field continuation replay observes the public logical operations with explicit CRLF output",
+      "fixture": "test/formatter-oracle-dollar-repairs.test.js first printing and sentence editing agree on opening field gaps"
+    },
+    {
       "id": "formatter-oracle-assessment-answer-key",
       "dependency": "docs/plans/2026-12-17-formatter-oracle-implementation-plan.md",
       "consumer": "test/formatter-oracle-assessment.test.js",

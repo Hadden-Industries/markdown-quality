@@ -4,6 +4,7 @@ import {
   phrasingTag,
   adjacentWordLimit,
   displayLiteral,
+  expressionGap,
   inlineExpressions,
   isLineBreak,
   finalWordCharacter,
@@ -11,7 +12,14 @@ import {
   hostFragment,
 } from "./literal-protection.js";
 import { diagnosticPosition } from "./markdown-inlines.js";
-import { numberedReferenceAbbreviations } from "./sentence-policy.js";
+import {
+  continuingEllipsis,
+  georgianInitial,
+  lowering,
+  numberedReferenceAbbreviations,
+  sentenceLower,
+  terminalMarks,
+} from "./sentence-policy.js";
 import { maximumLength as maximumReferenceLength } from "./named-references.js";
 import {
   decodeMarkdown,
@@ -28,16 +36,10 @@ import {
 // Observed sentence policy, independent of the installed ICU segmentation data.
 // A period-like mark is weaker than an emphatic or ideographic terminator.
 const periods = new Set(".．․﹒");
-const terminalMarks = /^[.!?．․﹒。！？｡؟։።।॥‼⁇⁈⁉﹗﹖]+$/u;
-const lowering = /^\p{Lowercase}/u;
 const letterOrDigit = /^[\p{L}\p{N}]/u;
 const letter = /^\p{L}/u;
 const casedInitial = /^\p{Cased}/u;
 const casedEnding = /\p{Cased}\p{M}*$/u;
-// Only Mkhedruli and Mtavruli act as caseless prose in the published
-// sentence policy. Asomtavruli and Nuskhuri retain case distinctions.
-const georgianInitial =
-  /^[\u10d0-\u10fa\u10fd-\u10ff\u1c90-\u1cba\u1cbd-\u1cbf]/u;
 const georgianEnding =
   /[\u10d0-\u10fa\u10fd-\u10ff\u1c90-\u1cba\u1cbd-\u1cbf]\p{M}*$/u;
 const wideOpening = /^[（【「『]$/u;
@@ -238,32 +240,6 @@ function consumeLinePrefix(text, cursor, end, quoteDepth) {
   horizontal.lastIndex = cursor;
   const spaces = horizontal.exec(text);
   return spaces ? Math.min(end, horizontal.lastIndex) : cursor;
-}
-
-function continuingEllipsis(mark, next) {
-  return mark === "..." && sentenceLower(next);
-}
-
-// Validate a soft continuation before assigning any dollar signs to
-// this expression. The exact accepted range is also the only editable gap.
-function expressionGap(text, start, end, quotes) {
-  const next = consumeLinePrefix(
-    text,
-    start + (text.startsWith("\r\n", start) ? 2 : 1),
-    end,
-    quotes,
-  );
-  if (next >= end || !/^[ \t\r\n]+$/u.test(text.slice(start, next))) return;
-  let left = start;
-  while (left > 0 && /[ \t]/u.test(text[left - 1])) left--;
-  let first = left;
-  while (first > 0 && terminalMarks.test(text[first - 1])) first--;
-  if (
-    first < left &&
-    !continuingEllipsis(text.slice(first, left), text.slice(next, next + 2))
-  )
-    return;
-  return { start: left, end: next };
 }
 
 function lastAtomMark(text, node, inlineEndings) {
@@ -613,7 +589,8 @@ function escapedTexMark(text, start) {
 function texClosingEdge(text, first, token) {
   let at = first.start - 1;
   if (at >= 0 && !whitespace.test(text[at])) return true;
-  if (quoteCloser.test(text[token.end] ?? "")) return true;
+  const after = text[token.end] ?? "";
+  if (quoteCloser.test(after) || terminalMarks.test(after)) return true;
   while (at >= 0 && whitespace.test(text[at])) at--;
   return at >= 0 && terminalMarks.test(text[at]);
 }
@@ -3705,10 +3682,6 @@ function followingWord(text, token, diagnostic, quotes) {
     token,
   );
   return cue === undefined ? "" : cue;
-}
-
-function sentenceLower(value) {
-  return lowering.test(value) && !georgianInitial.test(value);
 }
 
 function inlineStarter(next, afterSymbol = false) {

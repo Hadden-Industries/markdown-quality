@@ -130,6 +130,16 @@ test("accepted TeX delimiters participate in ordinary wrap and fused guards", ()
   }
 });
 
+test("padded TeX closers can finish at punctuation outside the quotation", () => {
+  for (const gap of [" ", "\n"]) {
+    const speech =
+      "He said " + backticks + "Come here. Bring the book" + gap + "''.";
+    const target = speech.replace("\n", " ") + "\nThen he left.\n";
+    assert.equal(raw(speech + outside), target);
+    assert.equal(raw(target), target);
+  }
+});
+
 test("nested TeX quotations resolve curly word marks and measurements before their exterior gap", () => {
   for (const [prefix, close, body] of [
     ["‘", "’", "Don’t do this. Stay!"],

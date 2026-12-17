@@ -7,6 +7,16 @@ import { sourceObservation } from "../scripts/formatter-oracle/consumer-observat
 import { gradePublicObservation } from "../scripts/formatter-oracle-contract.mjs";
 import { expectedOracleDiagnostic } from "../scripts/formatter-oracle/diagnostic.mjs";
 import { gradeRawMeasurement } from "../scripts/formatter-oracle/historical-sensitivity.mjs";
+import { parse } from "../src/analysis.js";
+import { loadConfiguration } from "../src/configuration.js";
+import {
+  processLogicalDocument,
+  validateQualityResult,
+} from "../src/quality.js";
+import {
+  auditSentenceLayout,
+  formatSentences,
+} from "../src/sentence-layout.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const review = JSON.parse(
@@ -56,8 +66,9 @@ test("the 15 approved money and formula repairs pass independently at each route
   }
 });
 
-test("monetary boundaries and mathematical annotations use distinct evidence", async () => {
+test("monetary boundaries and mathematical annotations use distinct evidence", async (t) => {
   const observer = sourceObservation(root);
+  const cases = new Map();
   for (const [id, input, target, line = 0, rawWrapLine] of [
     [
       "formula-prose-like-note",
@@ -470,13 +481,18 @@ test("monetary boundaries and mathematical annotations use distinct evidence", a
       1,
     ],
   ]) {
-    await assertOutcome(observer, {
-      id: "dollar-repair/" + id,
-      input,
-      target: target ?? input,
-      line,
-      rawWrapLine,
-    });
+    const expected = { target: target ?? input, line, rawWrapLine };
+    const prior = cases.get(input);
+    if (prior) {
+      assert.deepEqual(prior.expected, expected, id);
+      prior.aliases.push(id);
+    } else {
+      cases.set(input, { expected, aliases: [id] });
+    }
+  }
+  for (const [input, { expected, aliases }] of cases) {
+    const id = "dollar-repair/" + aliases.join(",");
+    await t.test(id, () => assertOutcome(observer, { id, input, ...expected }));
   }
 });
 
@@ -600,4 +616,156 @@ test("price field and mathematical evidence survive editable continuations", asy
       item.id,
     );
   }
+});
+
+test("local formula ownership survives independent price and prose boundaries", async (t) => {
+  const observer = sourceObservation(root);
+  for (const [id, input, target = input, line = 0] of [
+    [
+      "terminal-formula-after-rate",
+      "Rate: $5/h. Alpha!Beta. Use (1)$-2  +  3. See f(x)$.\n",
+      undefined,
+      1,
+    ],
+    ["indexed-power-before-note", "Compute $2  x₁^2. Extra terms$.\n"],
+    ["factorial-application-on-both-sides", "Compute $2x! sin 2x = cos x$.\n"],
+    [
+      "escaped-operand-in-equation",
+      "Compute: $2  +  \\$5(1+r) = y. Case 2$.\n",
+    ],
+    ["formula-before-each", "Compute $2  (3x - 4y). Case 2$ each time.\n"],
+    [
+      "voltage-range-in-amount",
+      "Only $10 (110V-220V). Save 5$ now.\n",
+      "Only $10 (110V-220V).\nSave 5$ now.\n",
+    ],
+    [
+      "degree-range-in-amount",
+      "Price: $10 (0°-90°). Protective Case 5$ more.\n",
+      "Price: $10 (0°-90°).\nProtective Case 5$ more.\n",
+    ],
+    [
+      "nonstandard-rate-unit",
+      "Rate: $10/night, n = 3. Use f(n)$x  +  y$.\n",
+      "Rate: $10/night, n = 3.\nUse f(n)$x  +  y$.\n",
+    ],
+  ]) {
+    await t.test(id, () =>
+      assertOutcome(observer, { id, input, target, line }),
+    );
+  }
+});
+
+test("first printing and sentence editing agree on opening field gaps", async (t) => {
+  const observer = sourceObservation(root);
+  async function assertRawField(id, input, target) {
+    assert.deepEqual(await observer.observeRaw({ id, input, target }), {
+      status: "completed",
+      preserved: true,
+      stable: true,
+      exact: true,
+      first: {
+        wouldReformat: true,
+        diagnostics: [expectedOracleDiagnostic("fused", 2, "sentence")],
+        output: target,
+      },
+      repeat: { wouldReformat: false, diagnostics: [], output: target },
+    });
+  }
+  const prefix = "Price:";
+  const body = "$10 | n: n ∈ {1, 2, 3}. Use f(n)$m/n  =  2$.";
+  const target = prefix + " " + body.replace(". Use ", ".\nUse ") + "\n";
+  for (const [id, gap] of [
+    ["space", " "],
+    ["lf", "\n"],
+    ["crlf", "\r\n"],
+  ]) {
+    await t.test(id, async () => {
+      const input = prefix + gap + body + gap.replace(" ", "\n");
+      const item = { id, input, target, line: 0 };
+      assert.equal((await observer.observeCoordinator(input)).output, target);
+      assert.deepEqual(
+        gradePublicObservation(
+          item,
+          await observer.observeLogical(item),
+          observer.context,
+        ),
+        { complete: true, failures: [], knownRepeatInput: true },
+      );
+    });
+  }
+  await t.test("explicit-crlf-output", async () => {
+    const body = "$10 | n: n ∈ {1, 2, 3}. Use f(n)$m/n = 2$.";
+    const input = prefix + "\r\n" + body + "\r\n";
+    const target = prefix + " " + body.replace(". Use ", ".\r\nUse ") + "\r\n";
+    const raw = (text) =>
+      formatSentences(text, parse(text), { endOfLine: "crlf" });
+    assert.equal(raw(input), target);
+    assert.equal(raw(target), target);
+    assert.deepEqual(auditSentenceLayout(input, parse(input)), [
+      expectedOracleDiagnostic("fused", 2, "sentence"),
+    ]);
+    assert.deepEqual(auditSentenceLayout(target, parse(target)), []);
+    const config =
+      "test/fixtures/formatter-oracle/probe-crlf-configuration.json";
+    const { provenance } = loadConfiguration({ root, config });
+    const path = "docs/sentence-example.md";
+    for (const [mode, source, output, exit] of [
+      ["check", input, input, 1],
+      ["format", input, target, 0],
+      ["format", target, target, 0],
+      ["check", target, target, 0],
+    ]) {
+      const requestId = "field-explicit-crlf";
+      const result = validateQualityResult(
+        await processLogicalDocument({
+          root,
+          config,
+          path,
+          mode,
+          requestId,
+          content: Buffer.from(source),
+        }),
+        {
+          operation: mode,
+          documentPath: path,
+          requestId,
+          selectionMode: "explicit",
+        },
+      );
+      assert.equal(result.operationStatus, "completed");
+      assert.equal(result.exitCode, exit);
+      assert.equal(
+        result.effectiveConfigurationSha256,
+        provenance.effectiveConfigurationSha256,
+      );
+      assert.deepEqual(result.selection.files, [path]);
+      assert.deepEqual(result.writtenPaths, []);
+      assert.deepEqual(
+        result.diagnostics,
+        exit ? [expectedOracleDiagnostic("layout", 1, "formatter", path)] : [],
+      );
+      assert.deepEqual(
+        Buffer.from(result.document.contentBase64, "base64"),
+        Buffer.from(output),
+      );
+    }
+  });
+  await t.test("price-field-printer-preserves-formula", async () => {
+    const input = "Price:\n$10 | n: n ∈ {1,2}. Use f(n)$x  =  1$.\n";
+    const target = "Price: $10 | n: n ∈ {1,2}.\nUse f(n)$x  =  1$.\n";
+    await assertRawField("field-printer-lf", input, target);
+    const item = { id: "field-printer-lf", input, target, line: 0 };
+    const coordinator = await observer.observeCoordinator(input);
+    assert.equal(coordinator.observed[0].prepared, input);
+    assert.equal(coordinator.output, target);
+    assert.deepEqual(
+      gradePublicObservation(
+        item,
+        await observer.observeLogical(item),
+        observer.context,
+      ),
+      { complete: true, failures: [], knownRepeatInput: true },
+    );
+  });
 });
