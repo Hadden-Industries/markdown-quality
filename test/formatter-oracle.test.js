@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { inspect } from "node:util";
 import { OperationError } from "../src/contracts.js";
 import { literalInputs } from "../scripts/formatter-oracle-literals.mjs";
@@ -31,6 +32,30 @@ test("the pinned formatting stages match the reviewed fixture inventory", async 
     );
   }
   const { comparison } = report;
+  const incumbent = JSON.parse(
+    readFileSync(
+      new URL(
+        "./fixtures/formatter-oracle/incumbent-wins.json",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
+  for (const [ids, field, stage] of [
+    [incumbent.sentence, "exact", "sentence"],
+    [incumbent.preservation, "preserved", undefined],
+  ]) {
+    const observed = comparison.cases.filter(
+      (row) =>
+        (!stage || row.stage === stage) &&
+        row.candidate[field] === true &&
+        row.reference[field] === false,
+    );
+    assert.deepEqual(
+      observed.map(({ id }) => id),
+      ids,
+    );
+  }
   assert.deepEqual(comparison.inventory, { layout: 60, sentence: 634 });
   assert.equal(comparison.cases.length, 694);
   assert.deepEqual(comparison.referenceOnly, []);
