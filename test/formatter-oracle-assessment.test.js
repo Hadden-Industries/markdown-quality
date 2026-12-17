@@ -17,10 +17,17 @@ import {
 } from "../scripts/formatter-oracle/foundation-assessment.mjs";
 import { foundationItems } from "../scripts/formatter-oracle/foundation-subject.mjs";
 import { historicalCategory } from "../scripts/formatter-oracle/historical-sensitivity.mjs";
+import { readHistoricalPanelEvidence } from "../scripts/formatter-oracle/historical-panel.mjs";
+import { readOracleCommandResult } from "./formatter-oracle-cli-support.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const assessmentCommand = "scripts/formatter-oracle/assess-comparison.mjs";
 const historicalEvidence = process.env.MARKDOWN_QUALITY_ORACLE_PANEL;
+const env = Object.fromEntries(
+  Object.entries(process.env).filter(
+    ([name]) => !/^(?:NODE_OPTIONS|NODE_TEST_CONTEXT)$/iu.test(name),
+  ),
+);
 
 function expectedHistoricalCategories() {
   const plan = readFileSync(
@@ -44,8 +51,11 @@ function expectedHistoricalCategories() {
       .map((text) => text.trim());
     columns.forEach((column, index) => {
       if (column === "None") return;
-      for (const id of column.split(", "))
-        expected.set(group + "/" + id, labels[index]);
+      for (const id of column.split(", ")) {
+        const key = group + "/" + id;
+        assert(!expected.has(key), "Duplicate historical expectation: " + key);
+        expected.set(key, labels[index]);
+      }
     });
   }
   assert.equal(expected.size, 72);
@@ -53,16 +63,59 @@ function expectedHistoricalCategories() {
 }
 
 test("the assessment requires an explicit mode and the admitted historical evidence", () => {
-  for (const args of [[], ["--mode", "invalid"], ["--mode", "strict"]]) {
+  for (const [args, reason] of [
+    [[], "Select exactly one explicit assessment mode"],
+    [["--mode", "invalid"], "Select exactly one explicit assessment mode"],
+    [
+      ["--mode", "strict", "--mode", "progress"],
+      "Select exactly one explicit assessment mode",
+    ],
+    [["--mode", "strict"], "Supply the admitted installed historical panel"],
+  ]) {
     const result = spawnSync(process.execPath, [assessmentCommand, ...args], {
       cwd: root,
+      env,
       encoding: "utf8",
       timeout: 15_000,
     });
-    assert.ifError(result.error);
-    assert.equal(result.status, 2, result.stdout + result.stderr);
-    assert.equal(JSON.parse(result.stdout).complete, false);
+    assert.deepEqual(readOracleCommandResult(result, 2), {
+      complete: false,
+      error: reason,
+    });
   }
+});
+
+test("the assessment reports an unavailable observer as incomplete", () => {
+  const data = (source) =>
+    "data:text/javascript;base64," + Buffer.from(source).toString("base64");
+  const analysis = new URL(
+    "../scripts/formatter-oracle/comparison-analysis.mjs",
+    import.meta.url,
+  ).href;
+  const loader = data(`export function load(url, context, next) {
+    if (url === ${JSON.stringify(analysis)}) throw new Error("Oracle observer unavailable");
+    return next(url, context);
+  }`);
+  const preload = data(
+    `import { register } from "node:module"; register(${JSON.stringify(loader)});`,
+  );
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      preload,
+      assessmentCommand,
+      "--mode",
+      "progress",
+      "--historical-evidence",
+      "unread-evidence.bin",
+    ],
+    { cwd: root, env, encoding: "utf8", timeout: 15_000 },
+  );
+  assert.deepEqual(readOracleCommandResult(result, 2), {
+    complete: false,
+    error: "Oracle observer unavailable",
+  });
 });
 
 test(
@@ -75,6 +128,7 @@ test(
   },
   () => {
     const expected = expectedHistoricalCategories();
+    const admitted = readHistoricalPanelEvidence(historicalEvidence);
     const child = spawnSync(
       process.execPath,
       [
@@ -87,6 +141,7 @@ test(
       ],
       {
         cwd: root,
+        env,
         encoding: "utf8",
         timeout: 72_000,
         maxBuffer: 8_388_608,
@@ -94,19 +149,36 @@ test(
     );
     assert.ifError(child.error);
     assert.equal(child.status, 0, child.stderr);
-    const report = JSON.parse(child.stdout);
+    const report = readOracleCommandResult(child, 0);
     assert(report.complete);
-    assert.equal(report.foundation.baseline.historical.category, "sdk-only");
-    assert(report.historicalPanel.complete && report.historicalPanel.correct);
-    assert.deepEqual(
-      new Map(
-        report.historicalPanel.rows.map(({ id, category }) => [id, category]),
-      ),
-      expected,
+    assert.equal(
+      report.foundation.historicalSubject.historical.category,
+      "sdk-only",
     );
+    assert.deepEqual(report.foundation.assessment.parentMissing, []);
+    assert.deepEqual(report.foundation.historicalControl.ungradedRepeat, [
+      "repeat-diagnostics",
+      "repeat-exit",
+      "repeat-target",
+      "recheck-diagnostics",
+      "recheck-exit",
+    ]);
+    assert(report.historicalPanel.complete && report.historicalPanel.correct);
+    const rows = report.historicalPanel.rows;
+    assert.equal(rows.length, expected.size);
+    const actual = new Map(rows.map(({ id, category }) => [id, category]));
+    assert.equal(actual.size, rows.length);
+    assert.deepEqual(actual, expected);
     for (const row of report.historicalPanel.rows) {
       assert(
         row.historical.sdk.complete && row.historical.sdk.failures.length > 0,
+        row.id,
+      );
+      // Check the independently retained historical grading after the
+      // new detector has evaluated the original observations.
+      assert.deepEqual(
+        row.historical.sdk.failures,
+        admitted.get(row.id).sdk,
         row.id,
       );
       assert(row.source.raw.complete && row.source.sdk.complete, row.id);
@@ -123,11 +195,15 @@ test(
         "--historical-evidence",
         historicalEvidence,
       ],
-      { cwd: root, encoding: "utf8", timeout: 15_000 },
+      { cwd: root, env, encoding: "utf8", timeout: 15_000 },
     );
     assert.ifError(strict.error);
     assert.equal(strict.status, 2, strict.stderr);
-    assert.deepEqual(JSON.parse(strict.stdout).unavailable, [
+    const qualification = readOracleCommandResult(strict, 2);
+    assert.equal(qualification.complete, false);
+    assert.equal(qualification.mode, "strict");
+    assert.equal(qualification.foundation.status, "pass");
+    assert.deepEqual(qualification.unavailable, [
       "fresh-candidate-install",
       "issued-4.0.1-install",
       "isolated-physical-operations",
@@ -165,18 +241,18 @@ test("the real worker preserves E/01 and independently ranks its stages", () => 
   };
   const result = assessFoundationCase("strict", item, historical, source);
   assert.equal(result.exitCode, 0);
-  assert.deepEqual(result.assessment.parentMissing, [
-    "E/01/sdk/check-diagnostics",
-    "E/01/sdk/check-exit",
-    "E/01/sdk/format-bytes",
-  ]);
+  assert.deepEqual(result.assessment.parentMissing, []);
+  assert.deepEqual(
+    result.historicalControl.sdkFailures,
+    historical.sdk.failures,
+  );
   assert.deepEqual(result.stageEvidence.coordinator.restored, [
     { prepared: item.input, restored: item.target },
   ]);
   assert.equal(result.stageEvidence.cli.agreesWithSdk, true);
   assert.deepEqual(
     result.stageEvidence.ranges,
-    ["raw", "coordinator", "sdk"].map((stage) => ({
+    ["raw", "coordinator", "prepared-0", "restored-0", "sdk"].map((stage) => ({
       stage,
       aligns: true,
       preservesLiteral: true,
@@ -192,13 +268,41 @@ test("the real worker preserves E/01 and independently ranks its stages", () => 
       output: changed,
     });
   const adverse = assessFoundationCase("strict", item, historical, altered);
-  assert.equal(adverse.exitCode, 1);
-  assert.ok(adverse.assessment.totalMissing.includes("E/01/sdk/format-bytes"));
+  assert.equal(adverse.exitCode, 2);
+  assert.ok(adverse.stageEvidence.sdk.failures.includes("format-bytes"));
+  assert.ok(
+    adverse.assessment.unavailable.some(
+      ({ id, role }) => role === "candidate" && id === "E/01/sdk/recheck-exit",
+    ),
+  );
   assert.equal(adverse.stageEvidence.raw.failures.length, 0);
   assert.equal(
     adverse.stageEvidence.ranges.find(({ stage }) => stage === "sdk")
       .preservesLiteral,
     false,
+  );
+  const missing = structuredClone(source);
+  missing.measures.coordinator.observed = [];
+  assert.equal(
+    assessFoundationCase("strict", item, historical, missing).reason,
+    "coordinator-observations",
+  );
+  assert.equal(
+    assessFoundationCase("progress", item, historical, source).reason,
+    "source-identity",
+  );
+  const concealed = structuredClone(source);
+  concealed.measures.coordinator.observed[0].restored = changed;
+  assert.equal(
+    assessFoundationCase("strict", item, historical, concealed).exitCode,
+    1,
+  );
+  const falseProgress = structuredClone(source);
+  falseProgress.identity.mode = "progress";
+  falseProgress.measures.sdk.check.exitCode = 1;
+  assert.equal(
+    assessFoundationCase("progress", item, historical, falseProgress).exitCode,
+    1,
   );
 });
 
@@ -359,7 +463,7 @@ test("observation transport admits status zero only after exact result finalizat
         text,
         String(status),
       ],
-      { encoding: "utf8", timeout: 5000, windowsHide: true },
+      { env, encoding: "utf8", timeout: 5000, windowsHide: true },
     );
     assert.ifError(child.error);
     const observed = admitObservationBatch(
@@ -394,4 +498,17 @@ test("per-occurrence alignment distinguishes a second equal literal and the exte
       .aligned,
     false,
   );
+  const astral = "A𝑛.";
+  for (const [start, end] of [
+    [1, 2],
+    [3, 0],
+    [1, 7],
+  ]) {
+    assert.deepEqual(
+      measureOracleRanges(astral, astral, [
+        { id: "literal", kind: "literal", start, end },
+      ]),
+      { aligned: false, reason: "invalid-source-range" },
+    );
+  }
 });

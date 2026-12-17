@@ -2,7 +2,6 @@
 import { spawnSync } from "node:child_process";
 import { lstatSync } from "node:fs";
 import { resolve } from "node:path";
-import { observeFormatterStage } from "../compare-formatters.mjs";
 import {
   oracleLogicalPath,
   oracleRequestId,
@@ -38,7 +37,8 @@ export function sourceObservation(root) {
   const limits = configuration.config.analyzerLimits;
   const path = oracleLogicalPath;
 
-  function observeRaw(item) {
+  async function observeRaw(item) {
+    const { observeFormatterStage } = await import("../compare-formatters.mjs");
     return observeFormatterStage(
       { ...item, stage: "sentence", expected: { output: item.target } },
       (input) => ({

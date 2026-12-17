@@ -1,16 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import {
-  formatterReferencePins,
-  observeFormatterStage,
-} from "../compare-formatters.mjs";
-import {
   assessObservation,
   gradePublicObservation,
 } from "../formatter-oracle-contract.mjs";
 import { defaultAnalyzerLimits } from "../../src/analyzer-limits.js";
-import { resolveSnapperTool } from "../../src/snapper-tool.js";
-import { createSnapperRuntime } from "../../src/wasm-tool.js";
+import { checkoutSnapperRuntime } from "./pinned-snapper.mjs";
 
 function formatterCase(item) {
   return { ...item, stage: "sentence", expected: { output: item.target } };
@@ -40,17 +35,8 @@ export function gradeRawMeasurement(item, measured, source = "sentence") {
 }
 
 export async function checkoutReference() {
-  const tool = resolveSnapperTool();
-  assert.deepEqual(
-    [tool.version, tool.wasmSha256, tool.glueSha256, tool.sentencePolicySha256],
-    [
-      formatterReferencePins.snapper,
-      formatterReferencePins.wasmSha256,
-      formatterReferencePins.glueSha256,
-      formatterReferencePins.sentencePolicySha256,
-    ],
-  );
-  const runtime = await createSnapperRuntime(tool);
+  const runtime = await checkoutSnapperRuntime();
+  const { observeFormatterStage } = await import("../compare-formatters.mjs");
   return (item) =>
     observeFormatterStage(formatterCase(item), (input) => ({
       ...runtime.check(
@@ -90,6 +76,7 @@ export async function gradeHistoricalCase(
     );
   }
   const measured = [recorded.raw.first, recorded.raw.repeat];
+  const { observeFormatterStage } = await import("../compare-formatters.mjs");
   const archived = await observeFormatterStage(formatterCase(item), () =>
     measured.shift(),
   );
