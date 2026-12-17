@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import assert from "node:assert/strict";
+import test from "node:test";
+import { parse } from "../src/analysis.js";
+import { formatSentences } from "../src/sentence-layout.js";
+import { readSnapperPilot } from "../scripts/formatter-oracle/snapper-pilot.mjs";
+
+const { quotationPairs, authoredQuotationInputs } = readSnapperPilot();
+const backticks = String.fromCharCode(96).repeat(2);
+const three = backticks + backticks[0];
+const ordinary = "Hello world. How are you?";
+const outside = " Then he left.\n";
+
+function raw(input) {
+  return formatSentences(input, parse(input));
+}
+
+test("all approved TeX speech targets and authored gaps remain stable", () => {
+  for (const [input, target] of [
+    ...quotationPairs,
+    ...authoredQuotationInputs.map((input) => [input, input]),
+  ]) {
+    assert.equal(raw(input), target, input);
+    assert.equal(raw(target), target, target);
+  }
+});
+
+test("only balanced prose delimiters protect speech under Q1", () => {
+  const cases = [
+    [
+      "He said " + backticks + ordinary + backticks + outside,
+      "He said " + backticks + ordinary + backticks + "\nThen he left.\n",
+    ],
+    [
+      "He said \\" + backticks + ordinary + "''" + outside,
+      "He said \\" + backticks + "Hello world.\nHow are you?''" + outside,
+    ],
+    [
+      "He said " + backticks + ordinary + "\\''" + outside,
+      "He said " + backticks + "Hello world.\nHow are you?\\''" + outside,
+    ],
+    [
+      "He said " + three + ordinary + "''" + outside,
+      "He said " + three + "Hello world.\nHow are you?''" + outside,
+    ],
+    [
+      "He said " + backticks + ordinary + "'''" + outside,
+      "He said " + backticks + "Hello world.\nHow are you?'''" + outside,
+    ],
+    [
+      "He said " + backticks + ordinary + outside,
+      "He said " + backticks + "Hello world.\nHow are you?\nThen he left.\n",
+    ],
+    [
+      "He said " + backticks + "Hello world.\\\nHow are you?''" + outside,
+      "He said " + backticks + "Hello world.\\\nHow are you?''" + outside,
+    ],
+    [
+      "He said " + backticks + ordinary + "'' he added.\n",
+      "He said " + backticks + ordinary + "'' he added.\n",
+    ],
+    [
+      "He said " +
+        backticks +
+        "Hello world. “Come in!” How are you?''" +
+        outside,
+      "He said " +
+        backticks +
+        "Hello world. “Come in!” How are you?''\nThen he left.\n",
+    ],
+  ];
+  for (const [input, target] of cases) {
+    assert.equal(raw(input), target, input);
+    assert.equal(raw(target), target, target);
+  }
+});

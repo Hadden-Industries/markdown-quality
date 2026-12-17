@@ -601,7 +601,72 @@ function clausePronoun(text, token, earlier, inlineEndings) {
   }
 }
 
-function* tokens(
+function tokens(text, paragraph, quoteDepth, diagnostic, hints) {
+  const prose = proseTokens(text, paragraph, quoteDepth, diagnostic, hints);
+  return hints.texMarks ? withTexDelimiters(prose, hints.texMarks) : prose;
+}
+
+function* withTexDelimiters(prose, { start, marks }) {
+  let next;
+  for (const token of prose) {
+    if (next !== undefined && token.start < next) continue;
+    const role = marks[token.start - start];
+    if (!role) yield token;
+    else {
+      // Reuse the double-quote roles with the original source offsets.
+      next = token.start + 2;
+      yield { ...token, raw: role === 1 ? "“" : "”", end: next };
+    }
+  }
+}
+
+function escapedTexMark(text, start) {
+  let left = start;
+  while (left && text[left - 1] === "\\") left--;
+  return (start - left) % 2 !== 0;
+}
+
+function texQuotationMarks(text, paragraph, quoteDepth, diagnostic, hints) {
+  const { start, end } = paragraph.position;
+  const source = text.slice(start.offset, end.offset);
+  if (!source.includes("``") || !source.includes("''")) return;
+  let first, pending, marks;
+  for (const token of proseTokens(
+    text,
+    paragraph,
+    quoteDepth,
+    diagnostic,
+    hints,
+  )) {
+    if (token.kind === "hardBreak") pending = undefined;
+    if (
+      first?.kind === "text" &&
+      token.kind === "text" &&
+      !first.escaped &&
+      !token.escaped &&
+      first.end === token.start &&
+      first.textEnd === token.textEnd &&
+      token.end === first.start + 2 &&
+      first.raw === token.raw &&
+      (token.raw === "`" || token.raw === "'") &&
+      text[first.start - 1] !== token.raw &&
+      text[token.end] !== token.raw &&
+      !escapedTexMark(text, first.start)
+    ) {
+      if (token.raw === "`") pending = first.start;
+      else if (pending !== undefined) {
+        marks ??= new Uint8Array(end.offset - start.offset);
+        marks[pending - start.offset] = 1;
+        marks[first.start - start.offset] = 2;
+        pending = undefined;
+      }
+    }
+    first = token;
+  }
+  if (marks) return { start: start.offset, marks };
+}
+
+function* proseTokens(
   text,
   paragraph,
   quoteDepth,
@@ -3723,6 +3788,15 @@ function scanParagraph(
   // Reuse the same source-offset decisions in the preliminary join pass.
   // Leave the original tokens visible to each phase, including any
   // protected escapes and structural groups inside a claimed pair.
+  if (!Object.hasOwn(decision, "texMarks"))
+    decision.texMarks = texQuotationMarks(
+      text,
+      paragraph,
+      quotes,
+      diagnostic,
+      hints,
+    );
+  if (decision.texMarks) hints = { ...hints, texMarks: decision.texMarks };
   const intervals = () =>
     (decision.spans ??= localIntervals(
       text,

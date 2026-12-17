@@ -142,6 +142,14 @@
       "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
     },
     {
+      "id": "formatter-oracle-q1-fixture",
+      "dependency": "test/fixtures/formatter-oracle/snapper-pilot.json",
+      "consumer": "test/formatter-oracle-q1.test.js",
+      "kind": "resource",
+      "evidence": "The Q1 regression reads the approved quotation inputs, targets and authored controls",
+      "fixture": "test/affected-tests.test.js Q1 corpus selection"
+    },
+    {
       "id": "formatter-oracle-snapper-pilot-cli",
       "dependency": "scripts/formatter-oracle/snapper-pilot.mjs",
       "consumer": "test/formatter-oracle-import.test.js",
