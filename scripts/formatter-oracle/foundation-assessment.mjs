@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { native } from "../commands.js";
 import {
+  foundationCases,
   gradePublicObservation,
   projectLogicalObservation,
 } from "../formatter-oracle-contract.mjs";
@@ -38,6 +39,13 @@ const sdkObligations = ["check", "format", "repeat", "recheck"]
     ),
   )
   .concat(["format-proposal", "repeat-proposal", "repeat-target"]);
+const repeatFacts = new Set([
+  "repeat-diagnostics",
+  "repeat-exit",
+  "repeat-target",
+  "recheck-diagnostics",
+  "recheck-exit",
+]);
 
 export function readFoundationSource(root, mode, item) {
   const { context } = sourceObservation(root);
@@ -92,6 +100,12 @@ function foundationRanges(item, measures) {
   return [
     ["raw", measures.raw.first?.output],
     ["coordinator", measures.coordinator.output],
+    ...measures.coordinator.observed.flatMap(
+      ({ prepared, restored }, index) => [
+        ["prepared-" + index, prepared],
+        ["restored-" + index, restored],
+      ],
+    ),
     ["sdk", measures.sdk.format?.output],
   ].map(([stage, output]) => {
     const ranges =
@@ -113,6 +127,23 @@ export function assessFoundationCase(mode, item, historical, source) {
   if (source.status !== "complete")
     return { status: "incomplete", exitCode: 2, source };
   const { context, measures } = source;
+  const expected = foundationIdentity(mode, item, context.configuration);
+  if (!isDeepStrictEqual(source.identity, expected))
+    return { status: "incomplete", exitCode: 2, reason: "source-identity" };
+  const observations = measures.coordinator?.observed;
+  if (
+    !observations?.length ||
+    observations.some(({ prepared, masked, proposed, restored }) =>
+      [prepared, masked, proposed, restored].some(
+        (text) => typeof text !== "string",
+      ),
+    )
+  )
+    return {
+      status: "incomplete",
+      exitCode: 2,
+      reason: "coordinator-observations",
+    };
   const liveRaw = gradeRawMeasurement(item, measures.raw);
   const liveSdk = gradePublicObservation(item, measures.sdk, context);
   const { report, path, requestId } = measures.cli;
@@ -127,30 +158,41 @@ export function assessFoundationCase(mode, item, historical, source) {
     {
       stage: "raw",
       properties: rawObligations,
-      parent: historical.raw,
       candidate: liveRaw,
       references: { "checkout-snapper": historical.reference },
     },
     {
       stage: "sdk",
       properties: sdkObligations,
-      parent: historical.sdk,
       candidate: liveSdk,
       references: {},
     },
   ];
   const obligations = [];
   const records = [];
-  for (const { stage, properties, parent, candidate, references } of checks) {
+  const prior = foundationCases.some(
+    (approved) =>
+      approved.id === item.id &&
+      approved.input === item.input &&
+      approved.target === item.target,
+  );
+  // The archived failing SDK calibrates the sensitivity detector. The
+  // approved current foundation cases protect the already achieved gains.
+  for (const { stage, properties, candidate, references } of checks) {
     for (const property of properties) {
       const id = item.id + "/" + stage + "/" + property;
       obligations.push({
         id,
+        prior,
         mandatory: true,
         references: Object.keys(references),
       });
+      records.push({
+        id,
+        role: "parent",
+        status: prior ? "pass" : "unavailable",
+      });
       for (const [role, grade] of Object.entries({
-        parent,
         candidate,
         ...references,
       })) {
@@ -158,7 +200,10 @@ export function assessFoundationCase(mode, item, historical, source) {
           id,
           role,
           status: measuredStatus(
-            grade.complete,
+            grade.complete &&
+              (stage !== "sdk" ||
+                grade.knownRepeatInput ||
+                !repeatFacts.has(property)),
             !grade.failures.includes(property),
           ),
         });
@@ -194,6 +239,12 @@ export function assessFoundationCase(mode, item, historical, source) {
     status: missing ? "incomplete" : passing ? "pass" : "adverse",
     exitCode: missing ? 2 : Number(!passing),
     assessment: assessed,
+    historicalControl: {
+      rawFailures: historical.raw.failures,
+      sdkFailures: historical.sdk.failures,
+      ungradedRepeat:
+        historical.sdk.knownRepeatInput === false ? [...repeatFacts] : [],
+    },
     stageEvidence,
   };
 }

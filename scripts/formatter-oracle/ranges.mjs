@@ -8,12 +8,38 @@ function skipGaps(source, cursor) {
   return cursor;
 }
 
+function scalarBoundary(text, offset) {
+  const before = text.charCodeAt(offset - 1);
+  const after = text.charCodeAt(offset);
+  return !(
+    before >= 0xd800 &&
+    before <= 0xdbff &&
+    after >= 0xdc00 &&
+    after <= 0xdfff
+  );
+}
+
 /**
  * Measure only approved ranges, preserving ordinal identity for repeated
  * text. Literal endpoints are oriented inward; a gap retains both sides
  * even if its length on either side is zero.
  */
 export function measureOracleRanges(input, output, ranges) {
+  if (
+    ranges.some(
+      ({ kind, start, end }) =>
+        (kind !== "literal" && kind !== "gap") ||
+        !Number.isInteger(start) ||
+        !Number.isInteger(end) ||
+        start < 0 ||
+        end < start ||
+        end > input.length ||
+        (kind === "literal" && start === end) ||
+        !scalarBoundary(input, start) ||
+        !scalarBoundary(input, end),
+    )
+  )
+    return { aligned: false, reason: "invalid-source-range" };
   const starts = new Map(),
     ends = new Map(),
     gaps = new Map();
