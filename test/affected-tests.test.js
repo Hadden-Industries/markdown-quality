@@ -204,6 +204,11 @@ test("formatter oracle resources and CLI seeds reach their actual consumers", as
       "formatter-oracle-snapper-pilot-worker",
       [suites[2]],
     ],
+    [
+      "scripts/formatter-oracle/snapper-pilot-run.mjs",
+      "formatter-oracle-snapper-pilot-run-cli",
+      [suites[2]],
+    ],
   ]) {
     const report = await selectFromGraphs([graph], [seed], suites, relations);
     assert.deepEqual(report.selected, consumers, seed);

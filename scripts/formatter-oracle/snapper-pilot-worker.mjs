@@ -2,7 +2,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { registerHooks } from "node:module";
 import { parentPort } from "node:worker_threads";
 import { assessObservation } from "../formatter-oracle-contract.mjs";
 import { readSnapperPilot } from "./snapper-pilot.mjs";
@@ -19,12 +18,12 @@ function pinnedSource(path, expected) {
   return bytes.toString("utf8");
 }
 
+assert(parentPort, "The Snapper pilot requires a dedicated worker");
 const adapterPath = "../../src/wasm-tool.js";
 const adapterUrl = new URL(adapterPath, import.meta.url).href;
-const adapterSource = pinnedSource(
-  adapterPath,
-  "b96943aed925449fc976aec7636d165280eef197c86a1e2e8d3b14376527ce98",
-);
+const adapterSha256 =
+  "b96943aed925449fc976aec7636d165280eef197c86a1e2e8d3b14376527ce98";
+pinnedSource(adapterPath, adapterSha256);
 assert.deepEqual(
   manifest,
   JSON.parse(
@@ -36,24 +35,8 @@ assert.deepEqual(
   "Loaded Snapper build manifest",
 );
 
-let admittedAdapter = false;
-const verifier = registerHooks({
-  load(url, context, next) {
-    if (url !== adapterUrl) return next(url, context);
-    admittedAdapter = true;
-    return { format: "module", source: adapterSource, shortCircuit: true };
-  },
-});
-let createSnapperRuntime;
-try {
-  ({ createSnapperRuntime } = await import(adapterUrl));
-  assert.ok(
-    admittedAdapter,
-    "The worker must load the complete verified Snapper adapter",
-  );
-} finally {
-  verifier.deregister();
-}
+const { createSnapperRuntime } = await import(adapterUrl);
+pinnedSource(adapterPath, adapterSha256);
 const { compareCase, formatterReferencePins } =
   await import("../compare-formatters.mjs");
 

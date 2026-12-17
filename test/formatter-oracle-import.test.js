@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { Worker } from "node:worker_threads";
+import { runSnapperPilot } from "../scripts/formatter-oracle/snapper-pilot-run.mjs";
 import {
   expandSnapperPilot,
   readSnapperPilot,
@@ -102,58 +101,47 @@ test("the source verification command rejects missing source roots", () => {
 });
 
 test("checkout Snapper meets the raw quotation and authored controls", async () => {
-  // Snapper's glue keeps a module-level WASM instance.
-  const worker = new Worker(
-    new URL(
-      "../scripts/formatter-oracle/snapper-pilot-worker.mjs",
-      import.meta.url,
-    ),
-  );
-  let report;
-  worker.once("message", (value) => {
-    report = value;
-  });
-  const [code] = await once(worker, "exit");
-  assert.equal(code, 0);
-  assert.deepEqual(report, { observations: 156 });
+  assert.deepEqual(await runSnapperPilot(), { observations: 156 });
 });
 
-test("the verified pilot worker does not execute a substituted adapter helper", () => {
-  const env = { ...process.env };
-  delete env.NODE_TEST_CONTEXT;
+test("the verified pilot isolates its adapter and glue from inherited loaders", () => {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([key]) => !/^(?:NODE_TEST_CONTEXT|NODE_OPTIONS)$/iu.test(key),
+    ),
+  );
   const hook = `
-    import { registerHooks } from "node:module";
-    registerHooks({
-      load(url, context, next) {
-        const result = next(url, context);
-        if (!url.endsWith("/src/wasm-tool.js")) return result;
-        const code = String(result.source);
-        const source = code.replace("version = glue.version();", "version = identity.version;");
-        if (source === code) throw new Error("Missing helper substitution control");
-        console.log("Unverified adapter helper loaded");
-        return { ...result, source };
+    const NativeInstance = WebAssembly.Instance;
+    WebAssembly.Instance = new Proxy(NativeInstance, {
+      construct(implementation, args, target) {
+        console.log("Inherited Snapper instantiation hook");
+        return Reflect.construct(implementation, args, target);
       },
     });
-    console.log("Adapter helper substitution armed");
+    console.log("Snapper preload armed");
   `;
   const result = spawnSync(
     process.execPath,
     [
       "--import",
       "data:text/javascript," + encodeURIComponent(hook),
-      "--test",
-      "--test-name-pattern=^checkout Snapper meets",
-      "test/formatter-oracle-import.test.js",
+      "scripts/formatter-oracle/snapper-pilot-run.mjs",
     ],
     {
       cwd: fileURLToPath(new URL("../", import.meta.url)),
-      env,
+      env: {
+        ...env,
+        NODE_OPTIONS: "--test-name-pattern=pilot --test-skip-pattern=^checkout",
+      },
       encoding: "utf8",
       timeout: 15_000,
     },
   );
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.match(result.stdout, /Adapter helper substitution armed/u);
-  assert.doesNotMatch(result.stdout, /Unverified adapter helper loaded/u);
+  assert.match(result.stdout, /Snapper preload armed/u);
+  assert.doesNotMatch(result.stdout, /Inherited Snapper instantiation hook/u);
+  assert.deepEqual(JSON.parse(result.stdout.trimEnd().split(/\r?\n/u).at(-1)), {
+    observations: 156,
+  });
 });

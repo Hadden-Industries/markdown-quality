@@ -160,9 +160,17 @@
     {
       "id": "formatter-oracle-snapper-pilot-worker",
       "dependency": "scripts/formatter-oracle/snapper-pilot-worker.mjs",
-      "consumer": "test/formatter-oracle-import.test.js",
+      "consumer": "scripts/formatter-oracle/snapper-pilot-run.mjs",
       "kind": "worker-url",
       "evidence": "The pilot comparison runs the historical WASM glue in an independent module realm",
+      "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
+    },
+    {
+      "id": "formatter-oracle-snapper-pilot-run-cli",
+      "dependency": "scripts/formatter-oracle/snapper-pilot-run.mjs",
+      "consumer": "test/formatter-oracle-import.test.js",
+      "kind": "spawn",
+      "evidence": "The import tests run the dedicated pilot entry point with a controlled inherited preload",
       "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
     },
     {
