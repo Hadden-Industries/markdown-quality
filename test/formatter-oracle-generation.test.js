@@ -9,12 +9,12 @@ import { __version as loadedSupplierVersion } from "fast-check";
 import {
   generatePilot,
   reduceEndpointWitness,
-} from "../scripts/formatter-oracle/generate-pilot.mjs";
+} from "../scripts/formatter-oracle/pilot-generation.mjs";
 import {
   generatedIdentity,
   hasCompetingEndpoints,
   renderGeneratedCase,
-} from "../scripts/formatter-oracle/generated-case.mjs";
+} from "../scripts/formatter-oracle/generated-corpus.mjs";
 
 const { supplierVersion, training, challenge, witness } = JSON.parse(
   readFileSync(
@@ -203,7 +203,7 @@ test("frozen campaigns ignore caller fast-check parameters and plugins", () => {
 
 test("the witness reports the first unrelated error during reduction or replay", () => {
   const original = new URL(
-    "../scripts/formatter-oracle/generated-case.mjs",
+    "../scripts/formatter-oracle/generated-corpus.mjs",
     import.meta.url,
   );
   const actual = JSON.stringify(original.href + "?unmodified");
