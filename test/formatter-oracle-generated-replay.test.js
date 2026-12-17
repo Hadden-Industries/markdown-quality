@@ -105,6 +105,42 @@ test("both promoted corpora replay in a process with the supplier blocked", () =
   }
 });
 
+test("the offline CLI delivers a structured incomplete result after a non-Error throw", () => {
+  const subject = new URL("../src/sentence-layout.js", import.meta.url).href;
+  for (const [expression, cause] of [
+    ["null", { type: "null", value: null }],
+    ['"unavailable"', { type: "string", value: "unavailable" }],
+  ]) {
+    const source = `export * from ${JSON.stringify(subject + "?unmodified")};
+      export function formatSentences() { throw ${expression}; }`;
+    const loader = dataUrl(`export function load(url, context, next) {
+      if (url === ${JSON.stringify(subject)})
+        return {format: "module", source: ${JSON.stringify(source)}, shortCircuit: true};
+      return next(url, context);
+    }`);
+    const register = dataUrl(
+      `import { register } from "node:module"; register(${JSON.stringify(loader)});`,
+    );
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        register,
+        "scripts/formatter-oracle/generated-case.mjs",
+        "test/fixtures/formatter-oracle/generated-interactions.json",
+      ],
+      { cwd: root, env: childEnvironment, encoding: "utf8", timeout: 15_000 },
+    );
+    assert.ifError(result.error);
+    assert.equal(result.status, 2, result.stdout + result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), {
+      complete: false,
+      error: "Generator or replay failed",
+      cause,
+    });
+  }
+});
+
 test("offline admission rejects substituted corpus and witness provenance", () => {
   const missing = structuredClone(current);
   missing.training.models.pop();

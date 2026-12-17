@@ -171,6 +171,11 @@ test("formatter oracle resources and CLI seeds reach their actual consumers", as
       [suites[0], suites[3], suites[4], suites[2]],
     ],
     [
+      "scripts/formatter-oracle/command-failure.mjs",
+      null,
+      [suites[3], suites[4]],
+    ],
+    [
       "scripts/observe-formatter-quotation.mjs",
       "formatter-oracle-quotation-cli",
       [suites[0]],
