@@ -14,6 +14,11 @@ const fixtureUrl = new URL(
   "./fixtures/formatter-oracle/snapper-pilot.json",
   import.meta.url,
 );
+const childEnvironment = Object.fromEntries(
+  Object.entries(process.env).filter(
+    ([key]) => !/^(?:NODE_TEST_CONTEXT|NODE_OPTIONS)$/iu.test(key),
+  ),
+);
 
 test("the portable pilot retains the six ordered input and expectation fingerprints", () => {
   const pilot = readSnapperPilot();
@@ -74,6 +79,7 @@ test("the nested pilot command propagates fixture admission failures", () => {
       ["scripts/formatter-oracle/snapper-pilot.mjs", ...args],
       {
         cwd: fileURLToPath(new URL("../", import.meta.url)),
+        env: childEnvironment,
         encoding: "utf8",
         timeout: 10_000,
       },
@@ -93,7 +99,7 @@ test("the source verification command rejects missing source roots", () => {
   const result = spawnSync(
     process.execPath,
     ["scripts/formatter-oracle/snapper-pilot-sources.mjs", "test", "test"],
-    { cwd: root, encoding: "utf8", timeout: 10_000 },
+    { cwd: root, env: childEnvironment, encoding: "utf8", timeout: 10_000 },
   );
   assert.ifError(result.error);
   assert.equal(result.status, 2);
@@ -105,11 +111,6 @@ test("checkout Snapper meets the raw quotation and authored controls", async () 
 });
 
 test("the verified pilot isolates its adapter and glue from inherited loaders", () => {
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(
-      ([key]) => !/^(?:NODE_TEST_CONTEXT|NODE_OPTIONS)$/iu.test(key),
-    ),
-  );
   const hook = `
     const NativeInstance = WebAssembly.Instance;
     WebAssembly.Instance = new Proxy(NativeInstance, {
@@ -130,7 +131,7 @@ test("the verified pilot isolates its adapter and glue from inherited loaders", 
     {
       cwd: fileURLToPath(new URL("../", import.meta.url)),
       env: {
-        ...env,
+        ...childEnvironment,
         NODE_OPTIONS: "--test-name-pattern=pilot --test-skip-pattern=^checkout",
       },
       encoding: "utf8",
