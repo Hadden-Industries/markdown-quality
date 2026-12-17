@@ -60,18 +60,28 @@ function deliverResult(line) {
 }
 
 /** Enter through the same physical file even when invoked via a link. */
-export async function runOracleCli(url, observe) {
-  if (!process.argv[1]) return;
+function isEntrypoint({ main, url }) {
+  if (typeof main === "boolean") return main;
+  if (
+    !process.argv[1] ||
+    process.execArgv.some((flag) =>
+      /^(?:-[pe]+|--(?:eval|print))(?:=|$)/u.test(flag),
+    )
+  )
+    return false;
   try {
     // The native resolver removes Windows extended-path aliases.
-    if (
-      realpathSync.native(process.argv[1]) !==
+    return (
+      realpathSync.native(process.argv[1]) ===
       realpathSync.native(fileURLToPath(url))
-    )
-      return;
+    );
   } catch {
-    return;
+    return false;
   }
+}
+
+export async function runOracleCli(meta, observe) {
+  if (!isEntrypoint(meta)) return;
   process.exitCode = 2;
   let line, resultCode;
   try {

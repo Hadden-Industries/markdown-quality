@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runOracleCli } from "./command-failure.mjs";
 
-await runOracleCli(import.meta.url, async () => {
+await runOracleCli(import.meta, async () => {
   assert.equal(process.argv.length, 3, "Supply a promoted corpus file");
   const fixture = JSON.parse(readFileSync(process.argv[2], "utf8"));
   const { replayGeneratedCorpus } = await import("./generated-corpus.mjs");

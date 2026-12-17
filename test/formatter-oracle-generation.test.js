@@ -16,6 +16,10 @@ import {
   hasCompetingEndpoints,
   renderGeneratedCase,
 } from "../scripts/formatter-oracle/generated-corpus.mjs";
+import {
+  assertClosedOraclePipe,
+  assertOraclePaths,
+} from "./formatter-oracle-cli-support.js";
 
 const { supplierVersion, training, challenge, witness } = JSON.parse(
   readFileSync(
@@ -44,6 +48,62 @@ function runGenerator(nodeArgs, mode, ...args) {
   assert.ifError(result.error);
   return result;
 }
+function assertCampaignFiles(provenance) {
+  assert.equal(
+    provenance.sourceScope,
+    "filesystem-snapshot-before-import-and-after-generation",
+  );
+  for (const [field, path] of [
+    ["generatorSha256", "../scripts/formatter-oracle/pilot-generation.mjs"],
+    ["rendererSha256", "../scripts/formatter-oracle/generated-corpus.mjs"],
+    ["termsSha256", "./dollar-grammar-cases.js"],
+    ["lockSha256", "../package-lock.json"],
+  ]) {
+    assert.equal(
+      provenance[field],
+      createHash("sha256")
+        .update(readFileSync(new URL(path, import.meta.url)))
+        .digest("hex"),
+    );
+  }
+}
+
+function assertReportedWitness(report, path = "") {
+  const { provenance, ...measured } = report;
+  assert.deepEqual(measured, witness);
+  assertCampaignFiles(provenance);
+  assert.equal(provenance.mode, "witness");
+  assert.equal(provenance.seed, witness.seed);
+  assert.equal(provenance.supplierVersion, supplierVersion);
+  assert.equal(provenance.witnessSha256, generatedIdentity(witness));
+  assert.equal(provenance.parameters.path, path);
+  assert.equal(provenance.parameters.endOnFailure, path !== "");
+}
+
+const generationCommand = {
+  root,
+  env: cleanEnvironment,
+  file: "generate-pilot.mjs",
+  valid: ["witness", String(witness.seed)],
+  invalid: ["witness", "invalid"],
+};
+
+test("the generator works through native paths without the product CLI", () => {
+  for (const report of assertOraclePaths(generationCommand))
+    assertReportedWitness(report);
+});
+
+test(
+  "the generator cannot report success through a closed stdout pipe",
+  { timeout: 15_000 },
+  async () => {
+    await assertClosedOraclePipe({
+      ...generationCommand,
+      args: generationCommand.valid,
+    });
+  },
+);
+
 const amounts = ["$10/month", "$.50/day", "$10k/year"];
 const trainingFamilies = ["sine", "ratio", "limit", "conditional", "addition"];
 const challengeFamilies = ["radical-balance", "bar-relation"];
@@ -56,7 +116,11 @@ test("fixed seeds preserve distinct derivations and the promoted cohort", async 
   assert.equal(witness.seed, training.seed);
   const a = await generatePilot(training.seed);
   assert.deepEqual(await generatePilot(training.seed), a);
-  assert.notDeepEqual(await generatePilot(training.seed + 1), a);
+  assert.notDeepEqual(
+    (await generatePilot(training.seed + 1)).models,
+    a.models,
+  );
+  assert.equal(Object.hasOwn(a, "provenance"), false);
   const b = await generatePilot(challenge.seed, { challenge: true });
   const seenInputs = new Set();
   const trainedEquations = new Set(
@@ -161,7 +225,7 @@ test("the generator CLI admits the recorded replay and rejects invalid arguments
     witness.path,
   );
   assert.equal(parsed.status, 0, parsed.stderr);
-  assert.deepEqual(JSON.parse(parsed.stdout), witness);
+  assertReportedWitness(JSON.parse(parsed.stdout), witness.path);
   for (const bad of [
     runGenerator([], "witness", "invalid"),
     runGenerator([], "witness", String(witness.seed), "80"),
@@ -207,19 +271,7 @@ test("frozen campaigns ignore caller fast-check parameters and plugins", () => {
       noGlobalPlugins: true,
       randomType: "supplier-default",
     });
-    for (const [field, path] of [
-      ["generatorSha256", "../scripts/formatter-oracle/pilot-generation.mjs"],
-      ["rendererSha256", "../scripts/formatter-oracle/generated-corpus.mjs"],
-      ["termsSha256", "./dollar-grammar-cases.js"],
-      ["lockSha256", "../package-lock.json"],
-    ]) {
-      assert.equal(
-        provenance[field],
-        createHash("sha256")
-          .update(readFileSync(new URL(path, import.meta.url)))
-          .digest("hex"),
-      );
-    }
+    assertCampaignFiles(provenance);
   }
   const result = runGenerator(
     flags,
@@ -228,7 +280,39 @@ test("frozen campaigns ignore caller fast-check parameters and plugins", () => {
     witness.path,
   );
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout), witness);
+  assertReportedWitness(JSON.parse(result.stdout), witness.path);
+});
+
+test("the fresh campaign CLI refuses a changed on-disk recipe during generation", () => {
+  const subject = new URL(
+    "../scripts/formatter-oracle/generated-corpus.mjs",
+    import.meta.url,
+  ).href;
+  const preload = dataUrl(`
+    import fs from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    const original = fs.readFileSync;
+    let sightings = 0;
+    fs.readFileSync = (file, ...options) => {
+      const bytes = original(file, ...options);
+      if (file?.href === ${JSON.stringify(subject)} && ++sightings >= 2)
+        return Buffer.concat([bytes, Buffer.from("\\n// Changed recipe")]);
+      return bytes;
+    };
+    syncBuiltinESMExports();
+  `);
+  const result = runGenerator(
+    ["--import", preload],
+    "training",
+    String(training.seed),
+  );
+  assert.equal(result.status, 2, result.stdout.slice(0, 1000) + result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.complete, false);
+  assert.match(
+    report.error,
+    /Campaign source or lock changed during generation/u,
+  );
 });
 
 test("the witness reports the first unrelated error during reduction or replay", () => {

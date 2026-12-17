@@ -175,6 +175,7 @@ test("formatter oracle resources and CLI seeds reach their actual consumers", as
       null,
       [suites[3], suites[4]],
     ],
+    ["test/formatter-oracle-cli-support.js", null, [suites[3], suites[4]]],
     [
       "scripts/observe-formatter-quotation.mjs",
       "formatter-oracle-quotation-cli",
