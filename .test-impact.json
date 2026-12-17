@@ -159,7 +159,7 @@
     },
     {
       "id": "formatter-oracle-snapper-pilot-worker",
-      "dependency": "test/formatter-oracle-pilot-worker.mjs",
+      "dependency": "scripts/formatter-oracle/snapper-pilot-worker.mjs",
       "consumer": "test/formatter-oracle-import.test.js",
       "kind": "worker-url",
       "evidence": "The pilot comparison runs the historical WASM glue in an independent module realm",

@@ -114,6 +114,28 @@ export function expandSnapperPilot(data) {
   });
   verifyOrigins(data);
   const { wrappers, interiors, prefixes, suffixes, quotation } = data.matrix;
+  assert(
+    Array.isArray(wrappers) &&
+      wrappers.length === 9 &&
+      wrappers.every(
+        (pair) =>
+          Array.isArray(pair) &&
+          pair.length === 2 &&
+          pair.every((mark) => typeof mark === "string"),
+      ),
+    "Expected nine two-string delimiter pairs",
+  );
+  for (const [axis, count] of [
+    [interiors, 6],
+    [prefixes, 4],
+    [suffixes, 4],
+  ])
+    assert(
+      Array.isArray(axis) &&
+        axis.length === count &&
+        axis.every((entry) => typeof entry === "string"),
+      "Expected a complete string-valued matrix axis",
+    );
   assert.deepEqual(data.matrix.order, [
     "wrapper",
     "interior",

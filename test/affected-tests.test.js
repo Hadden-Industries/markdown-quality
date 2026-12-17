@@ -200,7 +200,7 @@ test("formatter oracle resources and CLI seeds reach their actual consumers", as
       [suites[2]],
     ],
     [
-      "test/formatter-oracle-pilot-worker.mjs",
+      "scripts/formatter-oracle/snapper-pilot-worker.mjs",
       "formatter-oracle-snapper-pilot-worker",
       [suites[2]],
     ],

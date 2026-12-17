@@ -54,6 +54,18 @@ test("the portable pilot retains the six ordered input and expectation fingerpri
     () => expandSnapperPilot(missingFingerprints),
     /Declared pilot fingerprints/u,
   );
+  const truncatedWrapper = invalid();
+  truncatedWrapper.matrix.wrappers[2] = "“”ignored";
+  assert.throws(
+    () => expandSnapperPilot(truncatedWrapper),
+    /two-string delimiter pairs/u,
+  );
+  const invalidAxis = invalid();
+  invalidAxis.matrix.prefixes[0] = [];
+  assert.throws(
+    () => expandSnapperPilot(invalidAxis),
+    /string-valued matrix axis/u,
+  );
 });
 
 test("the nested pilot command propagates fixture admission failures", () => {
@@ -92,7 +104,10 @@ test("the source verification command rejects missing source roots", () => {
 test("checkout Snapper meets the raw quotation and authored controls", async () => {
   // Snapper's glue keeps a module-level WASM instance.
   const worker = new Worker(
-    new URL("./formatter-oracle-pilot-worker.mjs", import.meta.url),
+    new URL(
+      "../scripts/formatter-oracle/snapper-pilot-worker.mjs",
+      import.meta.url,
+    ),
   );
   let report;
   worker.once("message", (value) => {

@@ -109,6 +109,12 @@ export async function verifySnapperPilotSources(data, readSource) {
       i % 2 === 0 ? [[input, values[i + 1]]] : [],
     ),
   };
+  for (const axis of ["wrappers", "interiors", "prefixes", "suffixes"])
+    assert.deepEqual(
+      reconstructed.matrix[axis],
+      data.matrix[axis],
+      "Decoded matrix " + axis,
+    );
   assert.deepEqual(expandSnapperPilot(reconstructed), expected);
   return {
     files: files.size,
