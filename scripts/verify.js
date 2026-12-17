@@ -26,18 +26,20 @@ import {
   releaseQualificationDirectory,
 } from "./release-coordinates.js";
 const root = fileURLToPath(new URL("../", import.meta.url));
+const oracleQualification = process.argv[2] === "--oracle-qualification";
 if (
-  process.argv.length > 3 ||
-  (process.argv[2] &&
-    ![
-      "--product",
-      "--runtime",
-      "--source",
-      "--qualification",
-      "--ci-producer-qualification",
-      "--ci-installed-qualification",
-      "--test",
-    ].includes(process.argv[2]))
+  !oracleQualification &&
+  (process.argv.length > 3 ||
+    (process.argv[2] &&
+      ![
+        "--product",
+        "--runtime",
+        "--source",
+        "--qualification",
+        "--ci-producer-qualification",
+        "--ci-installed-qualification",
+        "--test",
+      ].includes(process.argv[2])))
 )
   throw new Error(
     "Use npm test, check:full, check:product, check:runtime, check:source or check:qualification.",
@@ -218,6 +220,13 @@ function runPackageTests() {
 }
 
 async function verify() {
+  if (oracleQualification) {
+    node([
+      "scripts/formatter-oracle/qualify-comparison.mjs",
+      ...process.argv.slice(3),
+    ]);
+    return;
+  }
   // The source stage needs only the locked Node toolchain. Qualification retains
   // its Python admission and every native/producer check.
   if (process.argv[2] === "--source") {

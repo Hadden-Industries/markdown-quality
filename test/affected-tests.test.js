@@ -338,6 +338,24 @@ test("comparison worker and evidence seeds select the integrated assessment", as
   }
 });
 
+test("strict report admission and its verification launcher select the producer suite", async () => {
+  const graph = captureGraph(repositoryRoot);
+  const { relations } = JSON.parse(
+    readFileSync(join(repositoryRoot, ".test-impact.json")),
+  );
+  const suite = "test/formatter-oracle-qualification.test.js";
+  for (const seed of [
+    "scripts/formatter-oracle/qualification-admission.mjs",
+    "scripts/formatter-oracle/qualification-assessment.mjs",
+    "scripts/formatter-oracle/qualify-comparison.mjs",
+    "scripts/verify.js",
+    "scripts/verification-suites.js",
+  ]) {
+    const report = await selectFromGraphs([graph], [seed], [suite], relations);
+    assert.deepEqual(report.selected, [suite], seed);
+  }
+});
+
 test("real worker, spawned CLI and generated-program seeds retain each failing consumer", async (t) => {
   const relation = (id, dependency, consumer, kind) => ({
     id,

@@ -62,3 +62,61 @@ It recomputes the historical classifications, runs the current source observer, 
 The E/01 result exposes the raw sentence, protected and restored coordinator, source SDK, and logical CLI stages.
 Progress reports the measured results alongside outstanding routes.
 Strict exits 2 while a fresh candidate install, an issued 4.0.1 SDK install, or isolated physical operations remain unavailable.
+
+## Strict package admission
+
+Use the verification entry point with the independently approved scope digest and the completed comparison report.
+Use a Node version admitted by both frozen package matrices.
+Keep the scope, profile, revealed challenge, and report alongside the evidence, outside both archives.
+
+```shell
+node scripts/verify.js --oracle-qualification <scope.json> <approved-scope-sha256> <report.json>
+```
+
+The scope records the approved obligations, role identities, repairs, and unresolved conflicts.
+Resolve its input paths relative to the scope file.
+
+| Scope input         | File or directory                                          |
+| ------------------- | ---------------------------------------------------------- |
+| `profile`           | Frozen qualification profile bytes                        |
+| `challenge`         | Revealed challenge manifest bytes                         |
+| `candidateArchives` | Candidate archive directory with its producer manifest     |
+| `candidateConsumer` | Candidate consumer fixture prepared from that archive     |
+| `issuedArchives`    | Issued 4.0.1 archive directory with its published manifest |
+| `issuedConsumer`    | Directory containing the admitted issued consumer lock    |
+
+Supply the profile and challenge digests in the approved scope.
+The strict report records the scope digest, the same subject identities, the producer exit result, and one status for each applicable obligation and role.
+The verifier checks the clean signed checkout and producer lock, reopens both archives and consumer locks, and checks the profile and challenge digests.
+It requires one strict JSON result with the approved scope and subjects, then recomputes gaps from the complete observations.
+An earlier signed tree, an omitted cohort, a changed issued identity, or an inconsistent exit cannot establish strict acceptance.
+The command is one release check alongside the installed test matrix and required reviews.
+
+## Direct verification after administrative closure
+
+The maintainer directed administrative closure of the managed execution on December 17, 2026.
+The closure receipt records the preserved evidence and ends the managed execution without verification credit.
+Continue the accepted HISEW methodology, signed checkpoints, native Codex reviews, and artifact verification directly.
+Retain the historical managed review and matrix results under their original dispositions.
+Keep new package work separate from the retained managed Work.
+
+## M2 ownership correction
+
+The review of `ec98e248` found six regressions despite the passing frozen comparison and existing generated controls.
+Keep the six reproductions, authored variants, and neighboring mathematical and monetary controls together.
+Preserve the earlier requirements and review dispositions.
+
+- Establish ownership from the complete local term or field.
+  A symbolic operand can support an attached call.
+  A confirmed quantity range can qualify a price.
+  A membership binder owns its field and needs separate evidence before it can claim a dollar interval that extends beyond that field.
+- At the completed mathematical extent, read a bounded numeric annotation as a unit.
+  An abbreviated reference can belong to a formula.
+  A price note cannot lend its group operators to the dollar interval.
+  An ordinary word and a later equality cannot turn a rate-ending exclamation into a factorial.
+- Resolve contextual curly word marks and numeric marks before closing a TeX scope.
+  A distinct eligible TeX closer and adjacent curly closer can confirm the enclosure.
+  Both layout passes use the same source offsets.
+
+Require joint public and raw results on those controls, the earlier quotation and dollar sets, the retained historical panel, the frozen corpus, and resource tests.
+Keep the package freeze and the reserved challenge pending until foreground findings have a disposition.
