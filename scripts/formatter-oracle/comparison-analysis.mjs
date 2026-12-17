@@ -96,7 +96,6 @@ export async function assessComparison(mode, evidence, panel) {
       : undefined;
   const unavailable = [
     "fresh-candidate-install",
-    "issued-4.0.1-install",
     "isolated-physical-operations",
   ];
   const observedIncomplete =

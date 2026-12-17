@@ -167,7 +167,12 @@ function review() {
   return record;
 }
 
-const admit = (record, selected = release, phase = "review") => {
+const admit = (
+  record,
+  selected = release,
+  phase = "review",
+  historical = true,
+) => {
   const bytes = Buffer.from(JSON.stringify(record));
   return verifyReleaseAcceptance(
     bytes,
@@ -175,6 +180,7 @@ const admit = (record, selected = release, phase = "review") => {
     selected,
     manifestSha,
     phase,
+    { historical },
   );
 };
 
@@ -226,6 +232,10 @@ test("a later patch can compare with the published baseline while restoring its 
 test("v5 requires exact measured core restore and paired major-release evidence", () => {
   const record = review();
   assert.deepEqual(admit(record), record);
+  assert.throws(
+    () => admit(record, release, "review", false),
+    /4\.0\.1 performance comparison is retired/u,
+  );
   const acceptance = {
     ...record,
     phase: "acceptance",

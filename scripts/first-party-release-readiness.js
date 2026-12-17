@@ -140,6 +140,7 @@ export function verifyFirstPartyReleaseReadiness(
   { readiness, acceptedAt, guards },
   release,
   manifestSha256,
+  { historical = false } = {},
 ) {
   assert.equal(releaseContract(release.version).backend, "first-party");
   const [core] = release.archives;
@@ -162,8 +163,13 @@ export function verifyFirstPartyReleaseReadiness(
     performance,
     Object.hasOwn(readiness, "performanceAdmissionSha256"),
   );
-  if (performance) verifyPerformance(readiness, release, previous);
-  else
+  if (performance) {
+    assert.ok(
+      historical,
+      "The 4.0.1 performance comparison is retired for new promotion. Successor qualification is pending.",
+    );
+    verifyPerformance(readiness, release, previous);
+  } else
     assert.ok(
       !requiresReleasePerformance(release.version),
       "Performance admission is required for this release",

@@ -351,10 +351,17 @@ def trusted_host_git(corpus):
     return str(host_git)
 
 
+def measurement_package_version(cli):
+    package_manifest = Path(cli).resolve().parent.parent / "package.json"
+    version = json.loads(package_manifest.read_text(encoding="utf-8"))["version"]
+    ensure(version != "4.0.1", "Live 4.0.1 corpus measurements are retired.")
+    return version
+
+
 def performance_command(node, cli, corpus, config=None, backend=None, worker_path=None):
+    version = measurement_package_version(cli)
     if backend is None:
-        package = json.loads((Path(cli).resolve().parent.parent / "package.json").read_text(encoding="utf-8"))
-        major = int(package["version"].split(".", 1)[0])
+        major = int(version.split(".", 1)[0])
         if major not in (3, 4, 5):
             raise ValueError("Unsupported corpus package generation")
         backend = {3: "native", 4: "wasm", 5: "first-party"}[major]
@@ -461,17 +468,20 @@ def describe_mismatch(wanted, actual):
 
 
 def verify_corpus_diagnostics(name, incumbent, result):
-    """Preserve the frozen sequence and require exactly the reviewed 4.0.1 additions."""
+    """Preserve the frozen sequence and the approved diagnostic additions."""
     version = result["package"]["version"]
     engine = result.get("engine") or {}
     current = version.startswith("5.")
-    review = ORACLES["reviewedDiagnosticAdditions"]["4.0.1"]
     if current:
         ensure(result["schemaVersion"] == 7 and engine.get("backend") == "first-party",
                "V5 observations require a first-party schema-7 report.")
-    elif version != "4.0.1" or engine.get("wasmSha256") != review["wasmSha256"]:
-        verify_corpus_sequence(name, "diagnostics", incumbent["diagnostics"], result["diagnostics"])
-        return None
+        expected_pin = ORACLES["firstPartyDiagnosticAdditions"][name]
+    else:
+        review = ORACLES["reviewedDiagnosticAdditions"]["4.0.1"]
+        if version != "4.0.1" or engine.get("wasmSha256") != review["wasmSha256"]:
+            verify_corpus_sequence(name, "diagnostics", incumbent["diagnostics"], result["diagnostics"])
+            return None
+        expected_pin = review["corpora"][name]
 
     # Compare in the original diagnostic vocabulary only for the digest.
     # The observed v5 report must carry the new labels and is never mutated.
@@ -492,8 +502,8 @@ def verify_corpus_diagnostics(name, incumbent, result):
             extra.append([index, record])
     ensure(cursor == len(expected), f"{name} lost or reordered a retained finding at item {cursor + 1}.")
     observed_pin = digest(json.dumps(extra, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode())
-    ensure(observed_pin == review["corpora"][name],
-           f"{name} findings differ from the ordered additions verified for 4.0.1.")
+    ensure(observed_pin == expected_pin,
+           f"{name} findings differ from the approved ordered diagnostic additions.")
     return observed_pin
 
 
@@ -506,12 +516,12 @@ def verify_corpus_sequence(name, label, expected, observed):
 
 
 def qualify(node, cli, corpus_parent, output, git_sources=None, *, correctness_only=False):
+    version = measurement_package_version(cli)
     git_sources = git_sources or {}
     inventory = runpy.run_path(str(CORPUS_INVENTORY_PATH))
     policy_path = inventory["CORPUS_POLICY"]
     incumbents = {name: load_incumbent(name) for name in CORPORA}
     output.mkdir(parents=True, exist_ok=False)
-    version = json.loads((Path(cli).resolve().parent.parent / "package.json").read_text(encoding="utf-8"))["version"]
     observer, count = ("--observe-correctness", 1) if correctness_only else ("--observe", 6)
     report = {"schemaVersion": 1, "platform": sys.platform, "node": subprocess.check_output([node, "--version"]).decode().strip(),
               "method": ("One untimed fresh-process full check per complete public corpus."

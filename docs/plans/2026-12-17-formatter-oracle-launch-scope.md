@@ -38,7 +38,7 @@ Keep earlier transcripts and reconcile each verdict against its original target.
 - Review the integrated consumer comparison and historical sensitivity work after SLICE-004 and SLICE-005.
   Include outstanding SLICE-003 repairs, all 72 historical cases, the four failure categories, and the negative controls.
 - Review the production repairs after SLICE-006.
-  Include the quotation matrix, the 15 open review inputs, earlier gains, and the applicable Snapper and issued 4.0.1 comparisons.
+  Include the quotation matrix, the confirmed review inputs, earlier gains, and the applicable checkout Snapper comparisons.
 - Review the frozen integrated package after SLICE-007.
   Include the reserved challenge, the required verification, and the full cumulative ordinary acceptance record.
 
@@ -61,13 +61,21 @@ The command checks the historical recording against its admitted digest and all 
 It recomputes the historical classifications, runs the current source observer, and reports the disposition for each case.
 The E/01 result exposes the raw sentence, protected and restored coordinator, source SDK, and logical CLI stages.
 Progress reports the measured results alongside outstanding routes.
-Strict exits 2 while a fresh candidate install, an issued 4.0.1 SDK install, or isolated physical operations remain unavailable.
+Strict exits 2 while the fresh candidate install or isolated physical operations remain unavailable.
 
 ## Strict package admission
 
 Use the verification entry point with the independently approved scope digest and the completed comparison report.
-Use a Node version admitted by both frozen package matrices.
-Keep the scope, profile, revealed challenge, and report alongside the evidence, outside both archives.
+Use a Node version admitted by the frozen candidate matrix.
+Keep the scope, profile, revealed challenge, and report alongside the evidence, outside the package archive.
+
+The scope and independent profile use version 2.
+The profile lists the complete active roles in sorted order and declares the required stages `layout`, `physical`, `sdk` and `sentence`.
+Require the candidate, pinned checkout Snapper for raw sentence measurements, and pinned Prettier for layout.
+Include the signed first parent when claiming repair progress.
+Every required stage has a mandatory candidate observation.
+Use signed v5 gains and approved expectations for SDK and physical behavior.
+Reject evidence carrying a retired role or stale profile before measuring any subject.
 
 ```shell
 node scripts/verify.js --oracle-qualification <scope.json> <approved-scope-sha256> <report.json>
@@ -76,27 +84,41 @@ node scripts/verify.js --oracle-qualification <scope.json> <approved-scope-sha25
 The scope records the approved obligations, role identities, repairs, and unresolved conflicts.
 Resolve its input paths relative to the scope file.
 
-| Scope input         | File or directory                                          |
-| ------------------- | ---------------------------------------------------------- |
-| `profile`           | Frozen qualification profile bytes                         |
-| `challenge`         | Revealed challenge manifest bytes                          |
-| `candidateArchives` | Candidate archive directory with its producer manifest     |
-| `candidateConsumer` | Candidate consumer fixture prepared from that archive      |
-| `issuedArchives`    | Issued 4.0.1 archive directory with its published manifest |
-| `issuedConsumer`    | Directory containing the admitted issued consumer lock     |
+| Scope input         | File or directory                                      |
+| ------------------- | ------------------------------------------------------ |
+| `profile`           | Frozen qualification profile bytes                     |
+| `challenge`         | Revealed challenge manifest bytes                      |
+| `candidateArchives` | Candidate archive directory with its producer manifest |
+| `candidateConsumer` | Candidate consumer fixture prepared from that archive  |
 
 Supply the profile and challenge digests in the approved scope.
 The challenge input is the normalized inventory projected from the separately verified revealed manifest.
 Its compact UTF-8 JSON frame contains the ordered `cases` with `id` and `inputSha256`, followed by LF.
 Every revealed case needs a matching mandatory first-pass obligation.
 For each applicable role, freeze the stage, operation, one-based pass, and input digest in the obligation's measurement key.
+Each peer measures the same stage, operation and pass as the candidate within that obligation.
+First-pass input digests match across roles.
+Each subject supplies its own independently frozen repeat input digest.
 The strict report records the scope digest, the same subject identities, the producer exit result, and each measured key with its status.
 Use the pinned Prettier role for layout obligations and the locally verifiable signed first parent when comparing checkpoint progress.
 The scope and report readers each admit up to 64 MiB for the combined inventory.
-The verifier checks the clean signed checkout and producer lock, reopens both archives and consumer locks, and checks the profile and challenge digests.
+The verifier checks the clean signed checkout and producer lock, reopens the candidate archive and consumer lock, and checks the profile and challenge digests.
 It requires one strict JSON result with the approved scope and subjects, then recomputes gaps from the complete observations.
-An earlier signed tree, an omitted cohort, a changed issued identity, or an inconsistent exit cannot establish strict acceptance.
+An earlier signed tree, an omitted cohort, a changed reference identity, or an inconsistent exit cannot establish strict acceptance.
 The command is one release check alongside the installed test matrix and required reviews.
+
+## Coordinated repair checkpoints
+
+Freeze the twelve exact product examples and eleven cumulative product examples from `cb2c502` before editing the formatter.
+Record both convergence witnesses and preserve replay aliases.
+Confirm the shallow Git gate with a known-parent fixture and a separate missing-parent refusal.
+Pair every compared measurement against the same obligation.
+
+Ask the side thread for its best-practice answer immediately when two mandatory outcomes conflict, the revised profile cannot enforce a gate, or a proposed repair trades a prior win.
+Send the smallest pair and the first divergent stage before trying a second repair.
+Report the case-level losses and unresolved rows before broader review, with the evidence preserving the prior wins.
+After the grouped exact and cumulative verdicts, obtain a disposition before another corrective cycle or challenge reveal.
+Combine coincident requests and continue independent work while awaiting advice.
 
 ## Direct verification after administrative closure
 

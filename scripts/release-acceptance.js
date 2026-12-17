@@ -65,6 +65,7 @@ export function verifyReleaseAcceptance(
   release,
   manifestSha,
   phase,
+  options,
 ) {
   assert.match(digest, /^[a-f0-9]{64}$/u);
   assert.equal(
@@ -171,7 +172,7 @@ export function verifyReleaseAcceptance(
     if (backend === "wasm")
       verifyWasmReleaseReadiness(record, release, manifestSha);
     if (backend === "first-party")
-      verifyFirstPartyReleaseReadiness(record, release, manifestSha);
+      verifyFirstPartyReleaseReadiness(record, release, manifestSha, options);
   } else {
     assert.match(record.reviewSha256, /^[a-f0-9]{64}$/u);
     assert.match(String(record.publicQualificationRun), /^[1-9]\d{0,15}$/u);

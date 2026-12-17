@@ -207,7 +207,6 @@ test(
     assert.equal(qualification.foundation.status, "pass");
     assert.deepEqual(qualification.unavailable, [
       "fresh-candidate-install",
-      "issued-4.0.1-install",
       "isolated-physical-operations",
     ]);
   },
