@@ -62,6 +62,7 @@ const openings = new Map([
   ["『", "』"],
   ['"', '"'],
   ["'", "'"],
+  ["``", "''"],
 ]);
 const closingOnly = new Set(
   [...openings.values()].filter((value) => !openings.has(value)),
@@ -613,9 +614,9 @@ function* withTexDelimiters(prose, { start, marks }) {
     const role = marks[token.start - start];
     if (!role) yield token;
     else {
-      // Reuse the double-quote roles with the original source offsets.
+      // Keep paired TeX marks distinct from literal Unicode quotes.
       next = token.start + 2;
-      yield { ...token, raw: role === 1 ? "“" : "”", end: next };
+      yield { ...token, raw: role === 1 ? "``" : "''", end: next };
     }
   }
 }
@@ -630,7 +631,8 @@ function texQuotationMarks(text, paragraph, quoteDepth, diagnostic, hints) {
   const { start, end } = paragraph.position;
   const source = text.slice(start.offset, end.offset);
   if (!source.includes("``") || !source.includes("''")) return;
-  let first, pending, marks;
+  const scopes = [{ pending: undefined }];
+  let first, marks;
   for (const token of proseTokens(
     text,
     paragraph,
@@ -638,7 +640,15 @@ function texQuotationMarks(text, paragraph, quoteDepth, diagnostic, hints) {
     diagnostic,
     hints,
   )) {
-    if (token.kind === "hardBreak") pending = undefined;
+    if (token.kind === "hardBreak") {
+      scopes.length = 1;
+      scopes[0].pending = undefined;
+    }
+    if (token.kind === "text" && !token.escaped) {
+      if (token.raw === scopes.at(-1).close) scopes.pop();
+      else if (/^[([{（【]$/u.test(token.raw))
+        scopes.push({ close: openings.get(token.raw), pending: undefined });
+    }
     if (
       first?.kind === "text" &&
       token.kind === "text" &&
@@ -653,12 +663,13 @@ function texQuotationMarks(text, paragraph, quoteDepth, diagnostic, hints) {
       text[token.end] !== token.raw &&
       !escapedTexMark(text, first.start)
     ) {
-      if (token.raw === "`") pending = first.start;
-      else if (pending !== undefined) {
+      const scope = scopes.at(-1);
+      if (token.raw === "`") scope.pending = first.start;
+      else if (scope.pending !== undefined) {
         marks ??= new Uint8Array(end.offset - start.offset);
-        marks[pending - start.offset] = 1;
+        marks[scope.pending - start.offset] = 1;
         marks[first.start - start.offset] = 2;
-        pending = undefined;
+        scope.pending = undefined;
       }
     }
     first = token;
@@ -4023,7 +4034,7 @@ function scanParagraph(
     const ends = delimiter === "close" && !gap && Boolean(previous?.mark);
     const possibleStop =
       token.kind === "text" &&
-      /^[’"'”]$/u.test(token.raw) &&
+      /^(?:[’"'”]|'')$/u.test(token.raw) &&
       stopBeforeQuote(previous, gap);
     // Inside a literal label, a terminator protects the following line
     // break but does not request a new one. Unmatched closers are prose.
@@ -4036,7 +4047,7 @@ function scanParagraph(
     const annotation =
       !gap &&
       previous?.closedMark &&
-      /^[’”'"]$/u.test(previous.raw) &&
+      /^(?:[’”'"]|'')$/u.test(previous.raw) &&
       token.kind === "atom" &&
       !token.mark &&
       annotationLink(token.node);
