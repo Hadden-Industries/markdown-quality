@@ -162,6 +162,11 @@ test("formatter oracle resources and CLI seeds reach their actual consumers", as
   for (const [seed, rule, consumers] of [
     ["scripts/formatter-oracle-contract.mjs", null, [suites[0], suites[2]]],
     [
+      "scripts/formatter-oracle/diagnostic.mjs",
+      null,
+      [suites[0], suites[3], suites[4], suites[2]],
+    ],
+    [
       "scripts/observe-formatter-quotation.mjs",
       "formatter-oracle-quotation-cli",
       [suites[0]],
@@ -229,6 +234,11 @@ test("formatter oracle resources and CLI seeds reach their actual consumers", as
     [
       "scripts/formatter-oracle/generate-pilot.mjs",
       "formatter-oracle-generate-cli",
+      [suites[3], suites[4]],
+    ],
+    [
+      "scripts/formatter-oracle/generate-pilot.mjs",
+      "formatter-oracle-generate-replay-cli",
       [suites[3], suites[4]],
     ],
     [

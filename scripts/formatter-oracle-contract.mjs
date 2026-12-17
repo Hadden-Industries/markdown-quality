@@ -7,6 +7,7 @@ import { effectiveConfigurationSha256 } from "../src/configuration.js";
 import { deepFreeze } from "../src/contracts.js";
 import { effectivePolicy } from "../src/preset.js";
 import { validateQualityResult } from "../src/result-validation.js";
+import { expectedOracleDiagnostic } from "./formatter-oracle/diagnostic.mjs";
 
 export const replayCases = deepFreeze(
   readFileSync(
@@ -96,18 +97,9 @@ function quotationFailures(item, output) {
 }
 
 function diagnosticsMatch(actual, expected, source, path) {
-  const diagnosticRecords = expected.map(([rule, line]) => ({
-    ...(path === undefined ? {} : { path }),
-    rule,
-    line,
-    column: 1,
-    source: rule === "layout" ? "formatter" : source,
-    severity: "error",
-    message:
-      rule === "layout"
-        ? "Document requires formatting."
-        : "Sentence layout: " + rule + ".",
-  }));
+  const diagnosticRecords = expected.map(([rule, line]) =>
+    expectedOracleDiagnostic(rule, line, source, path),
+  );
   return isDeepStrictEqual(actual, diagnosticRecords);
 }
 

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import {
   generatePilot,
@@ -22,6 +24,29 @@ const { supplierVersion, training, challenge, witness } = JSON.parse(
     "utf8",
   ),
 );
+const root = fileURLToPath(new URL("../", import.meta.url));
+const cleanEnvironment = Object.fromEntries(
+  Object.entries(process.env).filter(
+    ([key]) => !/^(?:NODE_OPTIONS|NODE_TEST_CONTEXT)$/iu.test(key),
+  ),
+);
+const dataUrl = (source) =>
+  "data:text/javascript;base64," + Buffer.from(source).toString("base64");
+
+function runGenerator(nodeArgs, ...args) {
+  const result = spawnSync(
+    process.execPath,
+    [
+      ...nodeArgs,
+      "scripts/formatter-oracle/generate-pilot.mjs",
+      "witness",
+      ...args,
+    ],
+    { cwd: root, env: cleanEnvironment, encoding: "utf8", timeout: 15_000 },
+  );
+  assert.ifError(result.error);
+  return result;
+}
 const amounts = ["$10/month", "$.50/day", "$10k/year"];
 const trainingFamilies = ["sine", "ratio", "limit", "conditional", "addition"];
 const challengeFamilies = ["radical-balance", "bar-relation"];
@@ -114,4 +139,57 @@ test("endpoint reduction keeps an actual overlap, seed and canonical replay path
     assert.deepEqual(renderGeneratedCase(row.model), row.document);
     assert(hasCompetingEndpoints(row.document));
   }
+});
+
+test("editing a generated model cannot affect any other cohort or witness", async () => {
+  const first = await generatePilot(training.seed);
+  const expected = structuredClone(first);
+  first.models[1].model.frame[0] = "Different ";
+  assert.deepEqual(first.models.slice(2), expected.models.slice(2));
+  assert.deepEqual(await generatePilot(training.seed), expected);
+  assert.deepEqual(await reduceEndpointWitness(witness.seed), witness);
+});
+
+test("the generator CLI admits the recorded replay and rejects invalid arguments", () => {
+  const parsed = runGenerator([], String(witness.seed), witness.path);
+  assert.equal(parsed.status, 0, parsed.stderr);
+  assert.deepEqual(JSON.parse(parsed.stdout), witness);
+  for (const bad of [
+    runGenerator([], "invalid"),
+    runGenerator([], String(witness.seed), "80"),
+  ]) {
+    assert.equal(bad.status, 2, bad.stderr);
+    assert.equal(JSON.parse(bad.stdout).complete, false);
+  }
+});
+
+test("the expected shrunk fault cannot mask a different original error", () => {
+  const original = new URL(
+    "../scripts/formatter-oracle/generated-case.mjs",
+    import.meta.url,
+  );
+  const actual = JSON.stringify(original.href + "?unmodified");
+  const alternate = `
+    export * from ${actual};
+    import { generatedFaults as score } from ${actual};
+    export function generatedFaults(document, observation) {
+      if (document.input === ${JSON.stringify(witness.original.document.input)})
+        throw new Error("Unrelated original scorer failure");
+      return score(document, observation);
+    }
+  `;
+  const loader = dataUrl(`export function load(url, context, next) {
+    if (url === ${JSON.stringify(original.href)})
+      return {format: "module", source: ${JSON.stringify(alternate)}, shortCircuit: true};
+    return next(url, context);
+  }`);
+  const register = dataUrl(
+    `import { register } from "node:module"; register(${JSON.stringify(loader)});`,
+  );
+  const result = runGenerator(["--import", register], String(witness.seed));
+  assert.equal(result.status, 2, result.stdout + result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    complete: false,
+    error: "Endpoint campaign failed for an unrelated reason",
+  });
 });
