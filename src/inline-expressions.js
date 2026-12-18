@@ -5,9 +5,13 @@ import { numberedReferenceAbbreviations } from "./sentence-policy.js";
 import {
   amountScale,
   deriveDollarRoles,
+  handoffAt,
+  isChargeFrame,
+  terminalAmount,
   resultCaption,
   signs,
 } from "./dollar-ownership.js";
+import { amountAtom, completeMathCore } from "./expression-islands.js";
 
 const simpleNumber = /(?:\p{Nd}+(?:[.,]\p{Nd}+)?|[.,]\p{Nd}+)/uy;
 const decimal =
@@ -32,6 +36,7 @@ const close = new Map([
 const unary = new Set(["+", "-", "−", "±", "¬", "∃", "∀", "∄"]);
 const post = new Set(["!", "′", "'", "°"]);
 const stops = new Set([".", "!", "?", "...", "…"]);
+const periodOrEmphaticStop = /^[.!?。！？]+$/u;
 const measurementUnit =
   /^(?:[µμmckMG]?(?:m|s|g|L|l|ℓ|Hz|W|Pa)|h|hr|hrs|min|d|ft|in|mi|yd|lb|oz)$/u;
 const electricalUnit = /^(?:[µμmckMG]?(?:A|V|Ω|F|H|S))$/u;
@@ -966,7 +971,7 @@ function itemizedRateEnd(tokens, start) {
     equality?.value === "=" &&
     totalCurrency?.value === "\\$" &&
     isNumber(total) &&
-    stops.has(tokens.get(start + 8)?.value)
+    periodOrEmphaticStop.test(tokens.get(start + 8)?.value ?? "")
   )
     return start + 8;
 }
@@ -1000,6 +1005,7 @@ function price(tokens) {
   let at = end,
     qualified = rate,
     measuredNote = false,
+    amountNote,
     escapedCharge = false,
     chargeLabel = false,
     monetaryTotal = false;
@@ -1033,7 +1039,10 @@ function price(tokens) {
     if (t.kind === "group") {
       const note = priceNote(tokens, at, at === end, charge);
       if (!note) return { kind: "none", end, escapedCharge };
-      if (at === end) measuredNote = note === "measured";
+      if (at === end) {
+        amountNote = note;
+        measuredNote = note === "measured";
+      }
       qualified = true;
       at = t.next;
       continue;
@@ -1060,15 +1069,32 @@ function price(tokens) {
       at += 3;
       continue;
     }
-    if (stops.has(t.value)) {
+    if (
+      stops.has(t.value) ||
+      (monetaryTotal && periodOrEmphaticStop.test(t.value))
+    ) {
+      const chargeStop = at;
       while (stops.has(tokens.get(at + 1)?.value)) at++;
       while (/^[\p{Pe}\p{Pf}"']$/u.test(tokens.get(at + 1)?.value ?? "")) at++;
       if (/^\p{Pd}$/u.test(tokens.get(at + 1)?.value ?? "")) at++;
       if (
         !tokens.get(at + 1)?.space &&
         !/^\p{Pd}$/u.test(tokens.get(at)?.value ?? "")
-      )
+      ) {
+        if (monetaryTotal)
+          return {
+            kind: "none",
+            end,
+            right,
+            charge,
+            escapedCharge,
+            monetaryTotal,
+            rateHost: rate,
+            rateUnit,
+            attachedChargeStop: chargeStop,
+          };
         break;
+      }
       // A reference number in a mathematical annotation is not an
       // independent amount. A standalone amount after a rate is valid.
       const reference =
@@ -1081,8 +1107,10 @@ function price(tokens) {
         end,
         right: right > at && !reference ? right : undefined,
         stop: at,
+        charge,
         qualified,
         measuredNote,
+        amountNote,
         rateHost: rate,
         rateUnit,
         escapedCharge,
@@ -1575,6 +1603,264 @@ function protectionEvidence(kind, opens, after) {
   };
 }
 
+// An unbound symbol at the end of a charge may be an operand. A short
+// label inside a complete description belongs to that description.
+function chargeDescription(tokens, start, end) {
+  let descriptive = false;
+  for (let at = start; at < end; at++) {
+    const token = tokens.get(at);
+    if (!isName(token)) return false;
+    if (variableFactor(token)) {
+      if (
+        !descriptive ||
+        at + 1 === end ||
+        !isName(tokens.get(at + 1)) ||
+        variableFactor(tokens.get(at + 1))
+      )
+        return false;
+    } else descriptive = true;
+  }
+  return descriptive;
+}
+
+function numericalDetail(tokens, group) {
+  const start = group.index + 1;
+  const end = group.next - 1;
+  return (
+    isNumber(tokens.get(start)) &&
+    tokens.get(start + 1)?.value === "/" &&
+    isNumber(tokens.get(start + 2)) &&
+    tokens.get(start + 3)?.space &&
+    chargeDescription(tokens, start + 3, end)
+  );
+}
+
+// An independent transaction owns a completed charge or rate before the
+// stop. Its receipt can identify a second amount without owning the
+// intervening sentence content.
+function monetaryClause(tokens, price, amount, prefix, field) {
+  if (!amount || price.end < amount) return;
+  const chargeFrame = isChargeFrame(prefix);
+  const itemized = price.rateHost && price.monetaryTotal;
+  const knownRate = price.rateHost && price.rateUnit;
+  const grouped = tokens.get(amount);
+  const directCharge =
+    tokens.get(amount + 1)?.value === "\\$" && isNumber(tokens.get(amount + 2));
+  const completeCharge =
+    price.end === amount && price.charge && (chargeFrame || directCharge);
+  const detailEnd =
+    grouped?.kind === "group" &&
+    grouped.valid &&
+    grouped.space &&
+    periodOrEmphaticStop.test(tokens.get(grouped.next)?.value ?? "")
+      ? grouped.next
+      : undefined;
+  const measuredNote =
+    detailEnd !== undefined && (price.stop === detailEnd || chargeFrame);
+  const describedCharge =
+    price.kind === "price" &&
+    price.end === amount &&
+    price.charge &&
+    price.stop !== undefined &&
+    chargeDescription(tokens, amount + 1, price.stop);
+  const describedNote =
+    detailEnd !== undefined &&
+    (price.amountNote === "measured" || numericalDetail(tokens, grouped));
+  const describedDetail = describedCharge || describedNote;
+  if (
+    !completeCharge &&
+    !knownRate &&
+    !measuredNote &&
+    !itemized &&
+    !describedDetail
+  )
+    return;
+  let stop =
+    measuredNote || describedNote
+      ? detailEnd
+      : (price.stop ?? price.attachedChargeStop);
+  if (stop === undefined && knownRate && (field || chargeFrame)) {
+    stop = price.end;
+    while (
+      stop < tokens.length &&
+      !periodOrEmphaticStop.test(tokens.get(stop).value)
+    )
+      stop = tokens.get(stop).next;
+    if (stop === tokens.length) return;
+  }
+  if (stop === undefined) return;
+  return {
+    stop,
+    completeCharge,
+    measuredNote,
+    describedDetail,
+    knownRate,
+    itemized,
+    rateEndsClause: knownRate && stop === price.end,
+  };
+}
+
+function independentTerminalAmount(tokens, text, { stop }, following) {
+  let terminal = stop;
+  for (let at = stop + 1; at < tokens.length;) {
+    const token = tokens.get(at);
+    if (periodOrEmphaticStop.test(token.value) && tokens.get(token.next)?.space)
+      terminal = at;
+    at = token.next;
+  }
+  const action = terminalAmount(tokens, text, terminal);
+  if (action !== undefined) return action;
+  const label = tokens.get(terminal + 1);
+  const number = tokens.get(terminal + 2);
+  if (
+    number?.next === tokens.length &&
+    isNumber(number) &&
+    number.space &&
+    capitalizedProse.test(label.value) &&
+    amountContinuation.test(following)
+  )
+    return number.start;
+}
+
+function admittedAnnotation(tokens, core, following) {
+  if (core.end === tokens.length) return true;
+  const annotation = formulaAnnotation(tokens, {
+    end: core.end,
+    kind: "expression",
+    explicit: true,
+  });
+  if (annotation === "call") return /^[-\p{Pd}][\p{L}\p{M}]+/u.test(following);
+  if (annotation === "caption")
+    return resultCaption.test(tokens.get(core.end + 1)?.value ?? "");
+  if (annotation === "abbreviated") {
+    const label = tokens.get(tokens.length - 3);
+    return (
+      label.index === core.end + 1 ||
+      equationReference(tokens, annotation) ||
+      core.related
+    );
+  }
+  if (annotation) return true;
+  const label = tokens.get(core.end + 1);
+  return (
+    (core.powered || core.related) &&
+    tokens.get(core.end)?.value === "." &&
+    label?.kind === "name" &&
+    label.space &&
+    tokens.get(core.end + 2)?.value === ":" &&
+    isNumber(tokens.get(core.end + 3)) &&
+    tokens.get(core.end + 3).space &&
+    core.end + 4 === tokens.length
+  );
+}
+
+function ownsMeasuredDetail(tokens, scope, head, core, money, roles) {
+  const group = tokens.get(head);
+  if (
+    money.amountNote !== "measured" ||
+    group?.kind !== "group" ||
+    !group.space ||
+    group.next !== core?.end ||
+    core.end !== money.stop ||
+    core.outerOperators > 0
+  )
+    return false;
+  if (roles?.kind === "formula")
+    return roles.start === scope.start && roles.end === scope.end;
+  if (roles?.kind !== "unresolved") return false;
+  const before = tokens.get(core.end);
+  const after = tokens.get(core.end + 1);
+  // A generic promotion borrows the same child operation as the price
+  // reading. Retain the exact pre-existing decision at the shared gap.
+  return (
+    roles.start === scope.start + 1 + before.end &&
+    roles.end === scope.start + 1 + after.start
+  );
+}
+
+function resolveSourceIsland(
+  tokens,
+  scope,
+  { after, opens, money, amountField, roles },
+) {
+  const core = completeMathCore(tokens, (name) => namedApplication.test(name));
+  const complete = core?.symbols > 0 && admittedAnnotation(tokens, core, after);
+  if (
+    roles?.kind === "amounts" &&
+    roles.detailEnd !== undefined &&
+    core?.end === roles.detailEnd &&
+    core.outerOperators === 0
+  ) {
+    // The complete price owns the whole child detail. Its inner operation
+    // is unavailable as proof of a competing outer formula.
+    return {
+      kind: "amounts",
+      amounts: [roles.leading, roles.terminal].map(([start, end]) => ({
+        start,
+        end,
+        kind: "amount",
+      })),
+    };
+  }
+  const head = amountAtom(tokens);
+  if (ownsMeasuredDetail(tokens, scope, head, core, money, roles)) return;
+  const price = monetaryClause(tokens, money, head, scope.prefix, amountField);
+  if (price) {
+    const first = {
+      start: scope.start,
+      end: scope.start + 1 + tokens.get(head - 1).end,
+      kind: "amount",
+    };
+    const followingAmount = independentTerminalAmount(
+      tokens,
+      scope.raw,
+      price,
+      after,
+    );
+    const outerOperand =
+      core && (core.end !== price.stop || core.outerOperators > 0);
+    const ownsCharge =
+      price.completeCharge ||
+      price.itemized ||
+      price.knownRate ||
+      price.describedDetail ||
+      (price.measuredNote && isChargeFrame(scope.prefix));
+    if (ownsCharge && !complete && followingAmount !== undefined)
+      return {
+        kind: "amounts",
+        amounts: [
+          first,
+          {
+            start: scope.start + 1 + followingAmount,
+            end: scope.end,
+            kind: "amount",
+          },
+        ],
+      };
+    if (
+      price.completeCharge &&
+      !complete &&
+      opens &&
+      /^[+−-][.,]?\p{Nd}/u.test(after) &&
+      /^['"\u2018\u201c]$/u.test(tokens.get(tokens.length - 1)?.value ?? "")
+    )
+      return { kind: "amounts", amounts: [first] };
+    if (
+      opens &&
+      handoffAt(tokens, price.stop) &&
+      (!outerOperand || !complete) &&
+      (price.measuredNote || price.completeCharge || price.describedDetail)
+    )
+      return { kind: "handoff", amounts: [first] };
+  }
+  if (
+    complete &&
+    (!price ||
+      !(price.itemized || price.rateEndsClause || price.completeCharge))
+  )
+    return { kind: "formula" };
+}
+
 // Keep terminal evidence separate from the rank when the next interval
 // actually claims the shared endpoint. Both use the same local term walk.
 export function expressionAlternatives(
@@ -1615,6 +1901,24 @@ export function expressionAlternatives(
       isProse: (extent) => monetaryProsePrefix(tokens, extent, math.ownership),
       fusedNoteProse: (extent) => fusedNoteProse(tokens, extent),
     });
+  const island =
+    scope?.islands &&
+    resolveSourceIsland(tokens, scope, {
+      after,
+      opens,
+      money,
+      amountField,
+      roles,
+    });
+  if (island?.kind === "amounts") return { amounts: island.amounts };
+  if (island?.kind === "formula") {
+    const strong = {
+      ...protectionEvidence("certain", false, after),
+      complete: true,
+    };
+    return { isolated: strong, competing: strong };
+  }
+  const amountLead = island?.kind === "handoff" ? island.amounts[0] : undefined;
   if (roles?.kind === "amounts") return {};
   if (roles?.kind === "formula") {
     const rank = {
@@ -1622,11 +1926,11 @@ export function expressionAlternatives(
       end: roles.end,
       ...protectionEvidence("certain", false, after),
     };
-    return { isolated: rank, competing: rank };
+    return { isolated: rank, competing: rank, amountLead };
   }
   if (roles?.kind === "unresolved") {
     const hold = { hold: roles };
-    return { isolated: hold, competing: hold };
+    return { isolated: hold, competing: hold, amountLead };
   }
   const evidence = (competes) =>
     protectionEvidence(
@@ -1641,5 +1945,6 @@ export function expressionAlternatives(
     isolated,
     competing:
       roles?.kind === "handoff" ? undefined : opens ? evidence(true) : isolated,
+    amountLead,
   };
 }

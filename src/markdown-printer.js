@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { dollarLayout, expressionGap } from "./literal-protection.js";
 import { digest, fail } from "./contracts.js";
+import { sourceOwnership } from "./source-ownership.js";
+import { printableText } from "./source-positions.js";
 
 const eol = /\r\n|\r|\n/gu;
 const horizontalEdges = /^[ \t]+|[ \t]+$/gu;
@@ -8,17 +10,7 @@ const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 function sourceOf(text, node, quotes) {
   const { start, end } = node.position;
-  const rows = text.slice(start.offset, end.offset).split(eol);
-  for (let index = 1; index < rows.length; index++) {
-    let line = rows[index];
-    for (let depth = 0; depth < quotes; depth++) {
-      const match = /^[ \t]*>[ \t]?/u.exec(line);
-      if (!match) break;
-      line = line.slice(match[0].length);
-    }
-    rows[index] = line.replace(/^[ \t]+/u, "");
-  }
-  return rows.join("\n");
+  return printableText(text, start.offset, end.offset, quotes).value;
 }
 
 function lines(value) {
@@ -133,11 +125,11 @@ function imageLabel(raw) {
   fail("PRESERVATION", "Image label has no final authored bracket.");
 }
 
-function normalizeText(raw, heading, quotes) {
+function normalizeText(raw, heading, quotes, planned) {
   let offset = 0;
   const pieces = [];
   const softGap = heading || quotes ? undefined : expressionGap;
-  for (const range of dollarLayout(raw, 0, raw.length, softGap)) {
+  for (const range of planned ?? dollarLayout(raw, 0, raw.length, softGap)) {
     pieces.push(
       normalizeProse(raw.slice(offset, range.start), heading),
       raw.slice(range.start, range.end),
@@ -175,7 +167,11 @@ function renderInlines(text, children, context) {
       : (node.value ?? "");
     switch (node.type) {
       case "text": {
-        let plain = normalizeText(raw, heading, quotes);
+        const leaf = context.ownership?.forText(
+          node.position?.start.offset,
+          node.position?.end.offset,
+        );
+        let plain = normalizeText(raw, heading, quotes, leaf?.printedRanges());
         // A numeric marker at the edge of a label is still followed by
         // inline syntax. Limit standalone number escapes to paragraph text.
         if (siblings === children && !heading && !table)
@@ -349,6 +345,7 @@ export function printMarkdown(
   text,
   tree,
   { endOfLine = "lf", tabWidth = 2 } = {},
+  ownership,
 ) {
   const eolBytes =
     endOfLine === "crlf" || (endOfLine === "preserve" && text.includes("\r\n"))
@@ -559,7 +556,11 @@ export function printMarkdown(
     fail("PRESERVATION", "Inline code delimiter collision.");
   const output = blocks(
     tree.children,
-    { quotes: 0, literalBreak },
+    {
+      quotes: 0,
+      literalBreak,
+      ownership: ownership ?? sourceOwnership(text, tree),
+    },
     false,
     true,
   );

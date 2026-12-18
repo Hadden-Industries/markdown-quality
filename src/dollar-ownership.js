@@ -14,7 +14,7 @@ export const resultCaption = /^(?:result|answer)$/iu;
 const handoffAction = /^(?:use|evaluate|compute|solve)$/iu;
 const stop = /^(?:[.!?。！？]+|…)$/u;
 
-function handoffAt(tokens, clause) {
+export function handoffAt(tokens, clause) {
   const action = tokens.get(clause + 1);
   const operand = tokens.get(clause + 2);
   const argument =
@@ -24,6 +24,10 @@ function handoffAt(tokens, clause) {
     argument?.kind === "group" &&
     argument.next === tokens.length
   );
+}
+
+export function isChargeFrame(prefix) {
+  return charged.test(prefix);
 }
 
 function openingAmount(tokens, price, readUnit, ambiguousNoteEvidence) {
@@ -63,7 +67,7 @@ function openingAmount(tokens, price, readUnit, ambiguousNoteEvidence) {
   if (stop.test(tokens.get(end)?.value ?? "")) return { amountEnd, end, rate };
 }
 
-function terminalAmount(tokens, body, clause) {
+export function terminalAmount(tokens, body, clause) {
   const last = tokens.length - 1;
   const amount = last - Number(signs.has(tokens.get(last - 1)?.value));
   if (tokens.get(last)?.kind !== "number" || amount <= clause + 1) return;
@@ -103,7 +107,7 @@ function labelledPriceAmount(
   const number = tokens.get(price.right);
   if (number?.kind !== "number" || !number.space) return;
   if (exteriorAmountQualifier && (price.rateUnit || price.monetaryTotal))
-    return number.start;
+    return { start: number.start };
   const group = tokens.get(head.amountEnd);
   if (
     price.end !== head.amountEnd ||
@@ -119,7 +123,7 @@ function labelledPriceAmount(
     (note === "measured" && exteriorAmountQualifier) ||
     (note === "text" && monetaryNote(group.next))
   )
-    return number.start;
+    return { start: number.start, detailEnd: group.next };
 }
 
 /** Grant one scope its actual terminal. Keep the affected gap on a tie. */
@@ -177,7 +181,7 @@ export function deriveDollarRoles(tokens, evidence) {
       ? labelledPriceAmount(tokens, head, evidence)
       : undefined;
   const trailing =
-    labelledAmount ??
+    labelledAmount?.start ??
     (clause < 0 ? undefined : terminalAmount(tokens, body, clause));
   const reference =
     annotation &&
@@ -213,6 +217,7 @@ export function deriveDollarRoles(tokens, evidence) {
       kind: "amounts",
       leading: [start, start + 1 + tokens.get(head.amountEnd - 1).end],
       terminal: [start + 1 + trailing, end],
+      detailEnd: labelledAmount?.detailEnd,
     };
   if (
     sameClause &&

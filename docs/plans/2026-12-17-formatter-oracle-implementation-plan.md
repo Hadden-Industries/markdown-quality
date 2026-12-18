@@ -42,7 +42,86 @@ The launch-scope amendment defines the active strict profile, the independent CI
 Retain the signed checkpoint cadence and whole-diff ordinary review.
 An unresolved prerequisite keeps the reserved challenge sealed and specialist review pending.
 
-### Selective recovery from the signed qualification checkpoint
+### Source-mapped formatter recovery from the signed hold
+
+Start from signed `86b97d748c015e659755b34e7457e7b052a356d8` with HISEW methodology and the engine disabled.
+The selective recovery passed the frozen cases and the installed and physical checks.
+The exact and cumulative reviews then demonstrated additional losses of formula bytes, authored quotation boundaries and required diagnostics.
+Preserve the three signed recovery checkpoints, their review ranges, and the earlier evidence.
+Release remains held.
+
+The current scope changes how the formatter preserves embedded expressions, handles monetary boundaries and assigns speech markers.
+Pinned checkout Snapper remains the sole sentence reference.
+Keep the independent Prettier layout checks and the union of established signed v5 behavior.
+Score exact bytes, diagnostics, write admission and repeats independently.
+A partial comparator win or an earlier signed success remains an obligation when it follows the accepted behavior.
+Issued 4.0.1 comparisons remain retired.
+
+#### SLICE-008 source ownership and mapped-edit proof
+
+Freeze the reviewed inputs and their aliases by exact bytes and per-stage obligation before tuning.
+Include the distinct Formula and Compute variants from the indexed-operand findings, opposing indexed-price controls, and the earlier preservation and refusal groups.
+Record independently justified expectations for expression bytes, editable monetary prose and exterior speech breaks.
+Identify a genuine ambiguity and its permitted authored-gap outcome without suppressing an independent diagnostic.
+Generate the supplied 640 visible development examples and keep them separate from a holdout of unrelated grammar derivations reserved before tuning.
+Carry the 13 P1 research probes and 16 further probes, including every identified missed Snapper win, the CJK stop and the first-printer loss.
+Record any missing original identity or expectation as a direct evidence hold.
+
+First prove the actual formatter path in a disposable copy using small Markdown scopes whose offsets can be verified directly.
+Include an earlier success and a demonstrated loss for each of the expression, price and quotation families.
+Use original source slices with typed roles.
+Recognize complete expressions independently of price phrases, and keep independently established amount openings reserved across the entire competing dollar chain.
+Resolve paired speech, measurement signs and independently balanced child quotations within their actual scopes.
+The initial proof uses the existing parser and sentence decisions for surroundings.
+It must carry one source-derived plan across first printing, sentence editing and diagnostics.
+The approved ownership and gaps must survive re-anchoring to the next view without text stand-ins.
+
+Collect the proposed sentence edits before applying them.
+Check the edit order, source ranges, eligible gaps and exclusion of protected spans independently of the recognition decision.
+Verify untouched reconstruction, the exact expression payload, the delivered structure and diagnostics, and an observed second pass with zero edits.
+Reconcile line and byte expectations with the independent Markdown line-ending policy on each selected case.
+Report the proof and known limits to the side chat before expanding production scope.
+
+#### SLICE-009 bounded grammar and projection integration
+
+Expand from the verified mapping mechanism to the supported expression and speech forms.
+An expression must consume a complete structural core and its admitted annotation within one Markdown text scope.
+Retain escaped currency operands as part of a complete expression.
+Establish prices by amount and clause evidence, leaving the prose between independently accepted amounts available to layout and audit.
+Use the existing endpoint selector only after candidate eligibility is decided.
+Reuse ordinary Markdown normalization, preserved authored ranges, document budgets and safe refusal.
+Keep previously proven behavior for unclassified scopes when the contract permits it.
+
+Compare every retained group and the newly frozen witnesses with the prior signed outcomes and the applicable reference properties.
+Keep the 38, 367, 839, 23, six, 36, 54, 19, shared-endpoint, exhaustive path, sensitivity and 130-document checks.
+Exercise raw, first-printer, protected and restored, installed public and physical operations with actual diagnostics, refusal and write outcomes.
+Verify the runtime matrix and standalone budgets on the applicable signed bytes.
+Promotion requires zero approved losses and zero applicable Snapper-only wins.
+Keep unproved results and authentic historical inputs separate from passing synthetic or source checks.
+
+#### Independent qualification and review
+
+Keep the remaining qualification work in its own SLICE-007 increment.
+Carry the outer observer's admitted identity to its children and retain the verified inner validator transport.
+Report missing and unavailable evidence alongside malformed rows.
+Use the shared affected-manifest authorization and bind the archived publication history, staging provider and original candidate run before historical admission.
+Keep genuine immutable historical readback and the paired performance successor separately held.
+
+The qualification follow-up is held at signed `b66469604e0118541f3e88993f2aa36477682ae3` after adverse exact and cumulative reviews.
+The next qualification scope needs one shared publication history contract for admission snapshots, completed retained staging, prewrite recovery links and the original core writer.
+Both history collection routes need the retained writer's actual run even across controller changes.
+Bind the acquired writer artifact's map and journal to its execution, and verify serialized producer evidence through the archive reader.
+Keep missing immutable evidence explicit and retain both reviewed ranges.
+Continue formatter verification independently.
+
+Use the agreed signed per-file checkpoints, whole exact-diff native Astra Max reviews and original-base cumulative coverage.
+Send the frozen scope and representative mapped proof before expanding the formatter.
+Send any smallest conflicting pair and its first divergent stage before a second change to the same mechanism.
+Send the integrated case results before broad review, and send explicit grouped verdicts before considering another correction or reveal.
+A mechanism that keeps trading established outcomes stays held pending a documented decision.
+Keep the existing challenge, final Security sequencing and recoverable scratch cleanup.
+
+### Previous selective recovery from the signed qualification checkpoint
 
 Resume from clean signed `3c3b438ee567738d46844275324e0f2c52df74da` using HISEW methodology with the engine disabled.
 Its formatter source is identical to `e1a79840a8d2bf33d8518a66828140f02bb95215`.
