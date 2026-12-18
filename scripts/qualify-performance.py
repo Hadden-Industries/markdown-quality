@@ -399,8 +399,13 @@ def result_telemetry(result):
             "resourcePolicy": result.get("resourcePolicy")}
 
 
-def observe(node, cli, corpus, output, configuration=None, *, measure=True):
+def observe(node, cli, corpus, output, configuration=None, package_root=None, package_version=None, *, measure=True):
+    if package_root is not None or package_version is not None:
+        ensure(package_root and package_version, "Observer admission requires both package root and version.")
     entry, admitted_package = measurement_cli(cli)
+    if package_root is not None:
+        ensure(admitted_package == (Path(package_root), package_version),
+               "Observer CLI differs from the admitted package.")
     return observe_in_owned_scope(
         observe_owned, node, entry, corpus, Path(output), configuration, measure, admitted_package,
     )
@@ -543,7 +548,7 @@ def verify_corpus_sequence(name, label, expected, observed):
 
 
 def qualify(node, cli, corpus_parent, output, git_sources=None, *, correctness_only=False):
-    cli, (_, version) = measurement_cli(cli)
+    cli, (package_root, version) = measurement_cli(cli)
     git_sources = git_sources or {}
     inventory = runpy.run_path(str(CORPUS_INVENTORY_PATH))
     policy_path = inventory["CORPUS_POLICY"]
@@ -581,7 +586,7 @@ def qualify(node, cli, corpus_parent, output, git_sources=None, *, correctness_o
         observations = []
         for index in range(1, count + 1):
             command = [sys.executable, str(Path(__file__).resolve()), observer, node, cli,
-                       str(staged), str(output / f"{name}-{index}"), policy_path]
+                       str(staged), str(output / f"{name}-{index}"), policy_path, str(package_root), version]
             child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                      start_new_session=sys.platform == "linux")
             try:

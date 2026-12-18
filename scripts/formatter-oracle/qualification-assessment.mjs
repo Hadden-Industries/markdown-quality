@@ -229,29 +229,44 @@ export function assessStrictReport(scope, report) {
     scope.obligations.map((obligation) => [obligation.id, obligation]),
   );
   if (!Array.isArray(report.records)) return incomplete("missing-observations");
-  if (
-    report.records.some(
-      (row) =>
-        !row ||
-        typeof row.id !== "string" ||
-        typeof row.role !== "string" ||
-        !["pass", "fail", "unavailable"].includes(row.status) ||
-        (row.status === "unavailable" && !row.reason) ||
-        (row.outputSha256 !== undefined &&
-          (typeof row.outputSha256 !== "string" ||
-            !digest.test(row.outputSha256))),
-    )
-  )
-    return incomplete("invalid-observation");
+  const validRecords = [];
   const observations = new Map();
   const observedOutputs = new Map();
-  const linkageProblems = [];
+  const problems = new Set();
   for (const record of report.records) {
+    if (
+      !record ||
+      typeof record.id !== "string" ||
+      typeof record.role !== "string"
+    ) {
+      problems.add("invalid-observation");
+      continue;
+    }
     const { id, role, key } = record;
+    const roles = observations.get(id) ?? new Map();
+    const duplicate = roles.has(role);
+    if (duplicate)
+      // eslint-disable-next-line json-quality/no-json-stringify-identity -- Match the inventory scorer's ordered role and obligation ID.
+      problems.add("duplicate-observation:" + JSON.stringify([role, id]));
+    // Neither invalid nor duplicated observations can establish a predecessor.
+    roles.set(role, null);
+    observations.set(id, roles);
+    if (
+      !["pass", "fail", "unavailable"].includes(record.status) ||
+      (record.status === "unavailable" && !record.reason) ||
+      (record.outputSha256 !== undefined &&
+        (typeof record.outputSha256 !== "string" ||
+          !digest.test(record.outputSha256)))
+    ) {
+      problems.add("invalid-observation");
+      continue;
+    }
     const obligation = expected.get(id);
     if (obligation && Object.hasOwn(obligation.measurements, role)) {
-      if (!same(key, obligation.measurements[role]))
-        return incomplete("wrong-observation-key");
+      if (!same(key, obligation.measurements[role])) {
+        problems.add("wrong-observation-key");
+        continue;
+      }
       if (
         record.status !== "unavailable" &&
         record.outputSha256 !== undefined
@@ -259,7 +274,7 @@ export function assessStrictReport(scope, report) {
         const identity = executionIdentity(obligation, role, key);
         const original = observedOutputs.get(identity);
         if (original && original.outputSha256 !== record.outputSha256)
-          linkageProblems.push(
+          problems.add(
             "Conflicting outputs for " +
               original.id +
               " and " +
@@ -271,11 +286,8 @@ export function assessStrictReport(scope, report) {
         else observedOutputs.set(identity, record);
       }
     }
-    const roles = observations.get(id) ?? new Map();
-    // The base inventory reports every duplicate and unavailable record. A
-    // duplicated measurement cannot establish which bytes another pass read.
-    roles.set(role, roles.has(role) ? null : record);
-    observations.set(id, roles);
+    validRecords.push(record);
+    if (!duplicate) roles.set(role, record);
   }
   for (const { id, previousMeasurement, measurements } of scope.obligations) {
     if (previousMeasurement === undefined) continue;
@@ -288,24 +300,22 @@ export function assessStrictReport(scope, report) {
         earlier.status === "unavailable" ||
         earlier.outputSha256 !== key.inputSha256
       )
-        linkageProblems.push(
-          "Unbound repeat observation: " + id + " (" + role + ")",
-        );
+        problems.add("Unbound repeat observation: " + id + " (" + role + ")");
     }
   }
   const result = assessOracleRun({
     mode: "strict",
     obligations: scope.obligations,
-    records: report.records,
+    records: validRecords,
     targeted: scope.targeted,
     conflicts: scope.conflicts,
     parentObserved: scope.parentObserved,
   });
-  if (linkageProblems.length)
+  if (problems.size)
     return {
       status: "incomplete",
       exitCode: 2,
-      problems: [...(result.problems ?? []), ...linkageProblems],
+      problems: [...new Set([...(result.problems ?? []), ...problems])],
       unavailable: result.unavailable ?? [],
     };
   if (result.exitCode !== 2 && report.exitCode !== result.exitCode)

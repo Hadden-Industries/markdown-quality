@@ -238,6 +238,51 @@ test("duplicate predecessors retain conflicts and the full unavailable inventory
   ]);
 });
 
+test("malformed rows and wrong keys retain independent inventory and do not bind repeats", () => {
+  for (const [invalid, problem] of [
+    [{ outputSha256: null }, "invalid-observation"],
+    [{ key: { pass: 2 } }, "wrong-observation-key"],
+  ]) {
+    const { frozen, report, format, repeat } = sdkSeries();
+    const prettifier = report.records.find(
+      ({ role }) => role === "prettier-layout",
+    );
+    prettifier.status = "unavailable";
+    prettifier.reason = "independent renderer did not complete";
+    report.records = report.records.filter(
+      ({ id }) => id !== "physical-format",
+    );
+    const predecessor = report.records.find(({ id }) => id === format.id);
+    report.records.push({ ...predecessor, ...invalid });
+    const result = assessStrictReport(frozen, report);
+    assert.equal(result.exitCode, 2);
+    assert(result.problems.includes(problem));
+    assert(
+      result.problems.some((item) => item.includes("duplicate-observation")),
+    );
+    assert(
+      result.problems.includes(
+        "Unbound repeat observation: " + repeat.id + " (candidate)",
+      ),
+    );
+    assert.deepEqual(result.unavailable, [
+      { role: "prettier-layout", id: prettifier.id, reason: prettifier.reason },
+      { role: "candidate", id: "physical-format", reason: "missing" },
+    ]);
+    Object.assign(predecessor, invalid);
+    report.records.pop();
+    report.records.push(null);
+    const absent = assessStrictReport(frozen, report);
+    assert.equal(absent.exitCode, 2);
+    assert(absent.problems.includes(problem));
+    assert(absent.problems.includes("invalid-observation"));
+    assert.deepEqual(absent.unavailable, [
+      ...result.unavailable,
+      { role: "candidate", id: format.id, reason: "missing" },
+    ]);
+  }
+});
+
 test("strict admission recomputes overlapping losses from the full required inventory", () => {
   const report = greenReport();
   assert.equal(assessStrictReport(scope, report).status, "pass");

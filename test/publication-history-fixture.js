@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { stagingSteps } from "../scripts/publication-origins.js";
+import { coreOnlyStagingSteps } from "../scripts/publication-steps.js";
 
 export function stagedUpload(job, artifact, conclusion = "success") {
   const step = {
@@ -75,4 +76,108 @@ export function publicationHistoryFixture(attempt = 2) {
     },
   ]);
   return { run, attempts, job, set };
+}
+
+export function retainedCoreHistoryFixture(
+  origins,
+  originsSha256,
+  priorOriginsSha256,
+) {
+  const current = publicationHistoryFixture(Number(origins.attempt));
+  const currentRun = {
+    ...current.run,
+    id: Number(origins.run),
+    head_sha: origins.controlSource,
+  };
+  const currentJobs = (status, conclusion) => ({
+    total_count: 1,
+    jobs: [
+      {
+        ...current.job(currentRun.run_attempt),
+        run_id: currentRun.id,
+        head_sha: currentRun.head_sha,
+        status,
+        conclusion,
+        steps: coreOnlyStagingSteps.map((name) => ({
+          name,
+          status: "completed",
+          conclusion: "skipped",
+        })),
+      },
+    ],
+  });
+  const currentAttempts = (run, jobs) =>
+    current.attempts.map(({ run: observed }, index) => {
+      const last = index + 1 === run.run_attempt;
+      return {
+        run: {
+          ...run,
+          run_attempt: observed.run_attempt,
+          status: last ? run.status : "completed",
+        },
+        jobs: last ? jobs : { total_count: 0, jobs: [] },
+      };
+    });
+  const completed = {
+    ...currentRun,
+    status: "completed",
+    conclusion: "success",
+  };
+  const completedJobs = currentJobs("completed", "success");
+  const stagingProvider = {
+    run: completed,
+    jobs: completedJobs,
+    attempts: currentAttempts(completed, completedJobs),
+  };
+  const effectAttempt = Number(origins.recovery.attempt);
+  const prior = publicationHistoryFixture(effectAttempt + 1);
+  const priorRun = {
+    ...prior.run,
+    id: Number(origins.recovery.run),
+    status: "completed",
+    conclusion: "success",
+  };
+  const effect = {
+    ...prior.job(effectAttempt, "failure"),
+    run_id: priorRun.id,
+    steps: coreOnlyStagingSteps.map((name) => ({
+      name,
+      status: "completed",
+      conclusion: "failure",
+    })),
+  };
+  const priorJobs = { total_count: 1, jobs: [effect] };
+  const inProgressJobs = currentJobs("in_progress", null);
+  return {
+    stagingProvider,
+    publicationHistory: {
+      schemaVersion: 1,
+      run: origins.run,
+      attempt: origins.attempt,
+      manifestSha256: origins.manifestSha,
+      originsSha256,
+      history: [
+        {
+          run: currentRun,
+          jobs: inProgressJobs,
+          attempts: currentAttempts(currentRun, inProgressJobs),
+          manifestSha256: null,
+          originsSha256: null,
+        },
+        {
+          run: priorRun,
+          jobs: priorJobs,
+          attempts: prior.attempts.map(({ run }) => ({
+            run: { ...priorRun, run_attempt: run.run_attempt },
+            jobs:
+              run.run_attempt === effectAttempt
+                ? priorJobs
+                : { total_count: 0, jobs: [] },
+          })),
+          manifestSha256: origins.manifestSha,
+          originsSha256: priorOriginsSha256,
+        },
+      ],
+    },
+  };
 }

@@ -337,7 +337,8 @@ export function primaryRecoveryArchiveOptions(
     return { historical: false };
 
   const affected =
-    qualified.manifestSha256 === operation.affectedManifestSha256;
+    qualified.manifestSha256 ===
+    (operation.affectedManifestSha256 ?? operation.manifestSha256);
   const target = operation.scope.npm.some((name) =>
     matchesRecoveryTarget(operation, name, { qualified, qualificationSha256 }),
   );
