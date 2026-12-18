@@ -184,6 +184,34 @@ export function assertPublicationRequestsCompleted(
   );
 }
 
+/** Read the completed core request from an already authenticated job. */
+export function coreStagingRequest(job, version) {
+  assert.equal(job.name, "stage");
+  assert.equal(job.status, "completed");
+  const core = stagingStepNames(job, version).at(-1);
+  const steps = job.steps.filter(({ name }) => name === core);
+  assert.equal(steps.length, 1, "Missing or ambiguous core staging request");
+  assert.equal(steps[0].status, "completed");
+  return steps[0];
+}
+
+/** Core-only admission has exactly one prerequisite and one staging job. */
+export function verifyCompletedCoreStage(run, jobs, version, retained) {
+  assertPublicationRequestsCompleted(run, jobs);
+  assert.deepEqual(jobs.jobs.map(({ name }) => name).sort(), [
+    "admit",
+    "stage",
+  ]);
+  const admit = jobs.jobs.find(({ name }) => name === "admit");
+  const stage = jobs.jobs.find(({ name }) => name === "stage");
+  assert.equal(
+    coreStagingRequest(stage, version).conclusion,
+    retained ? "skipped" : "success",
+    "Core stage must succeed once or be retained after public reconciliation",
+  );
+  return { admit, stage };
+}
+
 /** Select the latest observed prerequisites without relabelling retained jobs. */
 export function authenticatePublicationAttempts(run, attempts) {
   assert.ok(

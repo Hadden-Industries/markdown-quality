@@ -404,7 +404,8 @@ def observe(node, cli, corpus, output, configuration=None, package_root=None, pa
         ensure(package_root and package_version, "Observer admission requires both package root and version.")
     entry, admitted_package = measurement_cli(cli)
     if package_root is not None:
-        ensure(admitted_package == (Path(package_root), package_version),
+        canonical_root, version = admitted_package
+        ensure((str(canonical_root), version) == (package_root, package_version),
                "Observer CLI differs from the admitted package.")
     return observe_in_owned_scope(
         observe_owned, node, entry, corpus, Path(output), configuration, measure, admitted_package,

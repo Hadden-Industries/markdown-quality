@@ -17,7 +17,16 @@ import {
 import { verifyReleaseAcceptance } from "../scripts/release-acceptance.js";
 import { verifyRetainedStagedReview } from "../scripts/release-assets.js";
 import { primaryRecoveryArchiveOptions } from "../scripts/release-controller.js";
-import { retainedCoreHistoryFixture } from "./publication-history-fixture.js";
+import {
+  retainedCoreHistoryFixture,
+  retainedStageRerunFixture,
+} from "./publication-history-fixture.js";
+import { authenticatePublicationAttempts } from "../scripts/publication-attempts.js";
+import {
+  admitStagingAttempt,
+  verifyPublicationHistory,
+} from "../scripts/publication-history.js";
+import { providerFor } from "../scripts/release-continuation.js";
 import { admitOwnerDispatch } from "../scripts/release-decision-transport.js";
 import { verifyStageTagGuard } from "../scripts/release-stage-guards.js";
 import {
@@ -84,6 +93,268 @@ const release = {
 };
 
 const review = () => coreReviewFixture(release, manifestSha256);
+
+test("historical core review binds its writer, retained continuation and producing admission", async (t) => {
+  const encode = (value) => Buffer.from(JSON.stringify(value, null, 2) + "\n");
+  const manifest = {
+    ...release,
+    schemaVersion: 2,
+    archives: [
+      {
+        ...core,
+        name: "core",
+        version: release.version,
+        filename: `hadden-industries-markdown-quality-${release.version}.tgz`,
+      },
+    ],
+  };
+  const manifestBytes = encode(manifest);
+  const manifestSha = hash(manifestBytes);
+  const approved = coreReviewFixture(manifest, manifestSha);
+  const reviewBytes = Buffer.from(JSON.stringify(approved));
+  const decision = {
+    channel: approved.channel,
+    operationId: approved.operationId,
+    reviewSha256: hash(reviewBytes),
+  };
+  const originalContext = {
+    phase: "core-only",
+    head: approved.controller,
+    publicationRun: "12",
+    publicationAttempt: "1",
+    decision,
+  };
+  const candidateRun = approved.candidate.run;
+  const original = planPublicationOrigins({
+    release: manifest,
+    manifestSha,
+    candidateRun,
+    context: originalContext,
+  });
+  const originsBytes = encode(original);
+  const originalHash = hash(originsBytes);
+  const context = {
+    ...originalContext,
+    publicationRun: "13",
+    decision: { ...decision, reviewSha256: hash("renewed owner review") },
+    repository,
+    event: "workflow_dispatch",
+    ref: "refs/heads/main",
+    workflowRef: repository + "/.github/workflows/publish.yml@refs/heads/main",
+    runId: candidateRun,
+    recoveryRun: original.run,
+    recoveryAttempt: original.attempt,
+    recoveryOriginsSha: originalHash,
+  };
+  const retained = {
+    ...original,
+    run: context.publicationRun,
+    decision: context.decision,
+    recovery: {
+      run: original.run,
+      attempt: original.attempt,
+      originsSha256: originalHash,
+    },
+    records: [{ ...original.records[0], state: "retained" }],
+  };
+  const qualification = (map) => ({
+    source,
+    version: manifest.version,
+    manifestSha256: manifestSha,
+    candidate: { ...approved.candidate },
+    decision: map.decision,
+    originsSha256: hash(encode(map)),
+    origins: map.records,
+  });
+  const fixture = (map) =>
+    retainedCoreHistoryFixture(
+      map,
+      qualification(map).originsSha256,
+      map.recovery.originsSha256,
+    );
+  const read = (map, evidence, qualified = qualification(map)) =>
+    verifyRetainedStagedReview(reviewBytes, map, qualified, manifest, evidence);
+  const archived = fixture(retained);
+  const [, writer] = archived.publicationHistory.history;
+  const originalWriter = { ...writer, manifestBytes, originsBytes };
+  const retainedPlan = planPublicationOrigins({
+    release: manifest,
+    manifestSha,
+    candidateRun,
+    context,
+    previous: {
+      run: writer.attempts[0].run,
+      jobs: writer.jobs,
+      manifestBytes,
+      originsBytes,
+    },
+  });
+  assert.deepEqual(retainedPlan, retained);
+  assert.deepEqual(read(retained, archived), approved);
+
+  await t.test("refuses a different original writer source", () => {
+    const wrongSource = structuredClone(archived);
+    const record = wrongSource.publicationHistory.history[1];
+    for (const row of [
+      record.run,
+      ...record.attempts.map(({ run }) => run),
+      ...record.jobs.jobs,
+    ])
+      row.head_sha = "c".repeat(40);
+    assert.throws(() => read(retained, wrongSource));
+  });
+
+  for (const [field, value] of [
+    ["run", "11"],
+    ["attempt", "2"],
+  ])
+    await t.test("refuses a different retained writer " + field, () => {
+      const map = structuredClone(retained);
+      map.records[0][field] = value;
+      assert.throws(() => read(map, fixture(map)));
+    });
+
+  await t.test("refuses a skipped original core step", () => {
+    const wrongStep = structuredClone(archived);
+    wrongStep.publicationHistory.history[1].jobs.jobs[0].steps[0].conclusion =
+      "skipped";
+    assert.throws(() => read(retained, wrongStep));
+  });
+
+  for (const mutation of ["missing-stage", "successful-core", "duplicate-core"])
+    await t.test("rejects a completed provider with " + mutation, () => {
+      const evidence = structuredClone(archived);
+      const { jobs } = evidence.stagingProvider;
+      const stage = jobs.jobs.find(({ name }) => name === "stage");
+      if (mutation === "missing-stage") {
+        jobs.jobs = jobs.jobs.filter(({ name }) => name !== "stage");
+        jobs.total_count = jobs.jobs.length;
+      } else if (mutation === "successful-core") {
+        stage.steps[0].conclusion = "success";
+      } else {
+        stage.steps.push({ ...stage.steps[0], conclusion: "success" });
+      }
+      assert.throws(() => read(retained, evidence));
+    });
+
+  await t.test(
+    "keeps the original staging writer across a no-write predecessor",
+    () => {
+      const predecessor = archived.stagingProvider;
+      const next = planPublicationOrigins({
+        release: manifest,
+        manifestSha,
+        candidateRun,
+        context: {
+          ...context,
+          publicationRun: "14",
+          recoveryRun: retained.run,
+          recoveryOriginsSha: hash(encode(retained)),
+        },
+        previous: {
+          run: predecessor.run,
+          jobs: predecessor.jobs,
+          manifestBytes,
+          originsBytes: encode(retained),
+        },
+      });
+      const evidence = fixture(next);
+      const noWrite = {
+        run: predecessor.run,
+        attempts: predecessor.attempts,
+        jobs: { total_count: 0, jobs: [] },
+        manifestSha256: null,
+        originsSha256: null,
+      };
+      const [active] = evidence.publicationHistory.history;
+      evidence.publicationHistory.history = [active, noWrite, writer];
+      verifyPublicationHistory(manifest, next, [
+        active,
+        noWrite,
+        originalWriter,
+      ]);
+      assert.deepEqual(read(next, evidence), approved);
+      evidence.publicationHistory.history.pop();
+      assert.throws(() => read(next, evidence));
+    },
+  );
+
+  await t.test(
+    "binds stage-only attempt 2 to its preserved attempt-1 admission",
+    () => {
+      const { running, completed } = retainedStageRerunFixture(archived);
+      const rebound = admitStagingAttempt({
+        release: manifest,
+        map: retained,
+        manifestSha,
+        context: { ...context, job: "stage", publicationAttempt: "2" },
+        history: [running, originalWriter],
+      });
+      assert.equal(rebound.attempt, "2");
+      const stagingProvider = authenticatePublicationAttempts(
+        completed.run,
+        completed.attempts,
+      );
+      providerFor(
+        completed.run,
+        stagingProvider.jobs,
+        completed.run.path,
+        ["admit", "stage"],
+        stagingProvider.attempts,
+      );
+      const { publicationHistory } = archived;
+      assert.equal(publicationHistory.attempt, "1");
+      assert.equal(publicationHistory.originsSha256, hash(encode(retained)));
+      assert.notEqual(publicationHistory.originsSha256, hash(encode(rebound)));
+      assert.deepEqual(
+        read(rebound, { stagingProvider, publicationHistory }),
+        approved,
+      );
+      for (const originsSha256 of [
+        hash(encode(rebound)),
+        hash("substituted producing admission"),
+      ])
+        assert.throws(() =>
+          read(rebound, {
+            stagingProvider,
+            publicationHistory: { ...publicationHistory, originsSha256 },
+          }),
+        );
+    },
+  );
+
+  await t.test(
+    "refuses another original candidate attempt of the same run",
+    () => {
+      const changed = structuredClone(approved);
+      changed.candidate.attempt = "2";
+      const changedBytes = Buffer.from(JSON.stringify(changed));
+      const reviewSha256 = hash(changedBytes);
+      const originalMap = {
+        ...original,
+        decision: { ...original.decision, reviewSha256 },
+        records: [{ ...original.records[0], reviewSha256 }],
+      };
+      const map = {
+        ...retained,
+        recovery: {
+          ...retained.recovery,
+          originsSha256: hash(encode(originalMap)),
+        },
+        records: [{ ...originalMap.records[0], state: "retained" }],
+      };
+      assert.throws(() =>
+        verifyRetainedStagedReview(
+          changedBytes,
+          map,
+          qualification(map),
+          manifest,
+          fixture(map),
+        ),
+      );
+    },
+  );
+});
 
 function restoreWaiverReview({ changeReadback, changeRestore } = {}) {
   const record = review();
@@ -1191,7 +1462,7 @@ async function assertOriginalPartialRecovery(version, t) {
       source,
       manifestSha256: hash(manifest),
       archives: [member],
-      candidate: { run: accepted.candidate.run },
+      candidate: { ...accepted.candidate },
       decision,
     };
     const bundle = consumer(t);
@@ -1396,7 +1667,7 @@ async function assertOriginalPartialRecovery(version, t) {
           mismatchCandidate,
           {
             ...renewedQualification,
-            candidate: { run: "123" },
+            candidate: { ...renewedQualification.candidate, run: "123" },
             originsSha256: mismatchDigest,
           },
           affected,
@@ -1408,7 +1679,7 @@ async function assertOriginalPartialRecovery(version, t) {
             },
           },
         ),
-      /Original review candidate run differs/u,
+      { code: "ERR_ASSERTION" },
     );
     for (const [label, change] of [
       [

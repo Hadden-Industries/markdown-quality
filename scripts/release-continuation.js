@@ -70,6 +70,7 @@ import {
   authenticatePublicationAttempts,
   readPublicationAttempts,
   publicationWorkflow,
+  verifyCompletedCoreStage,
 } from "./publication-attempts.js";
 
 export function requireManualControl(env, workflow) {
@@ -214,16 +215,25 @@ export function verifyStagingContinuation({
     );
   } else if (map.recovery)
     assert.match(map.recovery.originsSha256, /^[a-f0-9]{64}$/u);
-  const effect = stage.jobs.jobs.find(({ name }) => name === "stage");
-  const core = effect.steps.filter(
-    ({ name }) => name === stagingStepNames(effect, release.version).at(-1),
-  );
-  assert.equal(core.length, 1);
-  assert.equal(
-    core[0].conclusion,
-    map.records.at(-1).state === "retained" ? "skipped" : "success",
-    "Core stage must succeed once or be retained after public reconciliation",
-  );
+  const retainedCore = map.records.at(-1).state === "retained";
+  if (coreOnly)
+    verifyCompletedCoreStage(
+      stage.run,
+      stage.jobs,
+      release.version,
+      retainedCore,
+    );
+  else {
+    const effect = stage.jobs.jobs.find(({ name }) => name === "stage");
+    const name = stagingStepNames(effect, release.version).at(-1);
+    const core = effect.steps.filter((step) => step.name === name);
+    assert.equal(core.length, 1);
+    assert.equal(
+      core[0].conclusion,
+      retainedCore ? "skipped" : "success",
+      "Core stage must succeed once or be retained after public reconciliation",
+    );
+  }
   return {
     schemaVersion: 2,
     qualification,
