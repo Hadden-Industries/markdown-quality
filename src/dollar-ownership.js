@@ -14,7 +14,19 @@ export const resultCaption = /^(?:result|answer)$/iu;
 const handoffAction = /^(?:use|evaluate|compute|solve)$/iu;
 const stop = /^(?:[.!?。！？]+|…)$/u;
 
-function openingAmount(tokens, price, readUnit) {
+function handoffAt(tokens, clause) {
+  const action = tokens.get(clause + 1);
+  const operand = tokens.get(clause + 2);
+  const argument =
+    operand?.kind === "name" ? tokens.get(operand.next) : operand;
+  return (
+    handoffAction.test(action?.value ?? "") &&
+    argument?.kind === "group" &&
+    argument.next === tokens.length
+  );
+}
+
+function openingAmount(tokens, price, readUnit, ambiguousNoteEvidence) {
   const first = Number(signs.has(tokens.get(0)?.value));
   if (tokens.get(first)?.kind !== "number") return;
   let amountEnd = first + 1;
@@ -32,29 +44,16 @@ function openingAmount(tokens, price, readUnit) {
   }
   const qualifier = tokens.get(end);
   if (qualifier?.kind === "group" && qualifier.space) {
-    if (!price.qualified || price.stop !== qualifier.next) return;
-    end = qualifier.next;
-  }
-  if (rate && /^[,;]$/u.test(tokens.get(end)?.value ?? "")) {
-    const count = tokens.get(end + 1);
-    const operator = tokens.get(end + 2);
-    const currency = tokens.get(end + 3);
-    const charge = tokens.get(end + 4);
-    const equality = tokens.get(end + 5);
-    const totalCurrency = tokens.get(end + 6);
-    const total = tokens.get(end + 7);
-    // A rate's independently marked itemized total belongs to the price
-    // clause, even when the denominator itself is an unlisted word.
     if (
-      count?.kind === "number" &&
-      /^[×*]$/u.test(operator?.value ?? "") &&
-      currency?.value === "\\$" &&
-      charge?.kind === "number" &&
-      equality?.value === "=" &&
-      totalCurrency?.value === "\\$" &&
-      total?.kind === "number"
+      (!price.qualified || price.stop !== qualifier.next) &&
+      !(
+        qualifier.valid &&
+        stop.test(tokens.get(qualifier.next)?.value ?? "") &&
+        ambiguousNoteEvidence(qualifier.next)
+      )
     )
-      end += 8;
+      return;
+    end = qualifier.next;
   }
   if (
     price.stop >= end &&
@@ -80,10 +79,19 @@ function terminalAmount(tokens, body, clause) {
 function labelledPriceAmount(
   tokens,
   head,
-  { math, price, annotation, exteriorAmountQualifier, readNote, monetaryNote },
+  {
+    math,
+    price,
+    annotation,
+    equationNote,
+    exteriorAmountQualifier,
+    readNote,
+    monetaryNote,
+  },
 ) {
   if (
     !head ||
+    (equationNote && math.poweredOperand && !price.monetaryTotal) ||
     (price.kind !== "price" && price.kind !== "rate") ||
     !price.qualified ||
     !["reference", "reference-phrase"].includes(annotation) ||
@@ -128,18 +136,37 @@ export function deriveDollarRoles(tokens, evidence) {
     end,
     opens,
     isProse,
+    fusedNoteProse,
   } = evidence;
   const mathFrame = calculation.test(prefix);
   const chargeFrame = charged.test(prefix);
   if (!mathFrame && !chargeFrame && !field) return;
-  const head = openingAmount(tokens, price, readUnit);
-  if (!head && !mathFrame) return;
+  const amountHost = (chargeFrame || field) && !mathFrame;
+  // An unresolved group does not make the following gap editable.
+  // Expose an independently fused clause, or yield to a real competing formula.
+  const head = openingAmount(
+    tokens,
+    price,
+    readUnit,
+    (end) =>
+      amountHost && (fusedNoteProse(end) || (opens && handoffAt(tokens, end))),
+  );
+  const surcharge =
+    amountHost &&
+    price.kind === "price" &&
+    price.stop === math.end &&
+    price.right &&
+    !math.symbolic &&
+    !math.qualifiedOperand &&
+    !math.equated &&
+    math.operators > 0;
+  if (!head && !mathFrame && !surcharge) return;
 
   // Only top-level stops delimit this clause. Both interpretations retain
   // the source extent of a quantity note or grouped operand.
   let clause = -1;
-  if (head) {
-    for (let i = head.end; i < tokens.length;) {
+  if (head || surcharge) {
+    for (let i = head?.end ?? price.stop; i < tokens.length;) {
       const current = tokens.get(i);
       if (stop.test(current.value) && tokens.get(i + 1)?.space) clause = i;
       i = current.next;
@@ -156,26 +183,25 @@ export function deriveDollarRoles(tokens, evidence) {
     annotation &&
     (annotation !== "caption" ||
       resultCaption.test(tokens.get(math.end + 1)?.value ?? ""));
-  const core =
-    math.explicit &&
-    math.kind !== "partial" &&
-    !isProse(math.end, mathFrame && math.operators > 1);
+  const core = math.explicit && math.kind !== "partial" && !isProse(math.end);
   const formula = core && reference && labelledAmount === undefined;
+  if (surcharge && trailing !== undefined)
+    return {
+      kind: "amounts",
+      leading: [start, start + 1 + tokens.get(price.end - 1).end],
+      terminal: [start + 1 + trailing, end],
+    };
 
   // The next candidate may claim a dollar after a price and a complete
   // calculation prompt. Its admissibility belongs to the interval scanner.
-  if (head && opens && trailing === undefined && clause === head.end) {
-    const action = tokens.get(clause + 1);
-    const operand = tokens.get(clause + 2);
-    const argument =
-      operand?.kind === "name" ? tokens.get(operand.next) : operand;
-    if (
-      handoffAction.test(action?.value ?? "") &&
-      argument?.kind === "group" &&
-      argument.next === tokens.length
-    )
-      return { kind: "handoff" };
-  }
+  if (
+    head &&
+    opens &&
+    trailing === undefined &&
+    clause === head.end &&
+    handoffAt(tokens, clause)
+  )
+    return { kind: "handoff" };
 
   if (mathFrame && formula && trailing === undefined)
     return { kind: "formula", start, end };
@@ -191,7 +217,11 @@ export function deriveDollarRoles(tokens, evidence) {
   if (
     sameClause &&
     ((mathFrame && core && head && trailing !== undefined) ||
-      (chargeFrame && head && formula && (!head.rate || price.rateUnit)))
+      (chargeFrame &&
+        head &&
+        formula &&
+        !(evidence.equationNote && math.poweredOperand) &&
+        (!head.rate || price.rateUnit)))
   ) {
     const boundary = mathFrame ? clause : math.end;
     const before = tokens.get(boundary);

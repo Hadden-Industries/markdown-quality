@@ -589,12 +589,20 @@ function escapedTexMark(text, start) {
 
 const texNumericCitation = /\$\^(?:\{\p{Nd}+\}|\p{Nd}+)\$/uy;
 
+function paddedTexClauseEdge(text, first, token) {
+  return (
+    whitespace.test(text[first.start - 1] ?? "") &&
+    /[,;:\u2013\u2014-]/u.test(text[token.end] ?? "") &&
+    whitespace.test(text[token.end + 1] ?? " ")
+  );
+}
+
 function texClosingEdge(text, first, token) {
   let at = first.start - 1;
   if (at >= 0 && !whitespace.test(text[at])) return true;
   const after = text[token.end] ?? "";
   if (quoteCloser.test(after)) return true;
-  if (after === "," && whitespace.test(text[token.end + 1] ?? " ")) return true;
+  if (paddedTexClauseEdge(text, first, token)) return true;
   if (terminalMarks.test(after)) {
     const next = token.end + 1;
     if (after !== "." || !/^[\p{ID_Start}$_]/u.test(text.slice(next, next + 2)))
@@ -681,7 +689,11 @@ function texMeasurementMarks(text, prose, start, groupEnds, stack, pending) {
     }
     if (token.kind === "text" && token.raw === "“" && !token.escaped)
       clear(depth);
-    if (pending[depth] && texPairStart(text, previous, token)) {
+    if (
+      pending[depth] &&
+      texPairStart(text, previous, token) &&
+      !paddedTexClauseEdge(text, previous, token)
+    ) {
       // Only the first eligible TeX pair after the numeric mark
       // can supply its enclosing close.
       if (
@@ -727,22 +739,36 @@ function texScopeEnds(
   measurements,
   structuralEnds,
 ) {
-  const left = measurements ? '([{（【“‘«‹「『"' : '([{（【"';
-  const right = measurements ? ')]}）】”’»›」』"' : ')]}）】"';
+  const left = '([{（【“‘«‹「『"';
+  const right = ')]}）】”’»›」』"';
   const types = new Uint8Array(stack.length);
   const live = new Uint32Array(right.length);
   let depth = 0,
+    straightFrame = 0,
     previous;
   for (const token of prose) {
     if (token.kind === "hardBreak") {
-      depth = 0;
+      depth = straightFrame = 0;
       live.fill(0);
     }
     const prior = previous;
     previous = token;
     if (token.kind !== "text" || token.escaped) continue;
-    if (depth && texPairStart(text, prior, token))
+    if (
+      depth &&
+      texPairStart(text, prior, token) &&
+      !paddedTexClauseEdge(text, prior, token)
+    )
       pending[depth - 1] = Number(token.raw === "`");
+    // The preliminary pass shields a confirmed curly child of a
+    // straight quote. Outer curly evidence still belongs to the scan
+    // that checks numeric marks against its separate closing pair.
+    if (
+      !measurements &&
+      /^[“‘«‹「『”’»›」』]$/u.test(token.raw) &&
+      !(straightFrame && (token.raw === "“" || token.raw === "”"))
+    )
+      continue;
     const opens = left.indexOf(token.raw);
     if (
       opens !== -1 &&
@@ -755,6 +781,7 @@ function texScopeEnds(
       pending[depth] = 0;
       types[depth++] = opens;
       live[opens]++;
+      if (token.raw === '"') straightFrame = depth;
       continue;
     }
     const closes = right.indexOf(token.raw);
@@ -773,17 +800,22 @@ function texScopeEnds(
     )
       continue;
     if (
-      depth &&
-      types[depth - 1] === closes &&
-      pending[depth - 1] &&
-      (measurements?.has(token.start) ||
-        (!measurements &&
-          token.raw === '"' &&
-          prior?.end === token.start &&
-          /\p{Nd}$/u.test(prior.raw)))
+      (types[depth - 1] === closes &&
+        pending[depth - 1] &&
+        measurements?.has(token.start)) ||
+      (!measurements &&
+        token.raw === '"' &&
+        straightFrame &&
+        pending[straightFrame - 1] &&
+        prior?.end === token.start &&
+        /\p{Nd}$/u.test(prior.raw))
     )
       continue;
-    while (types[depth - 1] !== closes) live[types[--depth]]--;
+    while (types[depth - 1] !== closes) {
+      if (depth === straightFrame) straightFrame = 0;
+      live[types[--depth]]--;
+    }
+    if (depth === straightFrame) straightFrame = 0;
     live[closes]--;
     ends[stack[--depth]] = token.start - start + 1;
   }
@@ -823,37 +855,52 @@ function texQuotationMarks(text, paragraph, quoteDepth, diagnostic, hints) {
     structuralEnds,
   );
   pending[0] = 0;
+  let provisional;
   let first,
     marks,
     depth = 0;
+  function confirm(frame, closer = provisional?.[frame]) {
+    if (closer) {
+      marks ??= new Uint8Array(source.length);
+      marks[pending[frame] - 1] = 1;
+      marks[closer - 1] = 2;
+    }
+    pending[frame] = 0;
+    if (provisional) provisional[frame] = 0;
+  }
   for (const token of prose()) {
     if (token.kind === "hardBreak") {
-      depth = 0;
-      pending[0] = 0;
+      while (depth) confirm(depth--);
+      confirm(0);
     }
     const at = token.start - start.offset;
-    if (depth && stack[depth] === at + 1) depth--;
+    if (depth && stack[depth] === at + 1) confirm(depth--);
     if (groupEnds[at]) {
       stack[++depth] = groupEnds[at];
       pending[depth] = 0;
     }
     if (texPairStart(text, first, token)) {
-      if (token.raw === "`") pending[depth] = first.start - start.offset + 1;
-      else if (pending[depth]) {
+      if (token.raw === "`") {
+        confirm(depth);
+        pending[depth] = first.start - start.offset + 1;
+      } else if (pending[depth]) {
         const opening = start.offset + pending[depth] - 1;
+        const closer = first.start - start.offset + 1;
         if (
           !whitespace.test(text[opening + 2] ?? " ") ||
           !whitespace.test(text[first.start - 1] ?? " ")
         ) {
-          marks ??= new Uint8Array(end.offset - start.offset);
-          marks[pending[depth] - 1] = 1;
-          marks[first.start - start.offset] = 2;
-        }
-        pending[depth] = 0;
+          if (paddedTexClauseEdge(text, first, token)) {
+            provisional ??= new Uint32Array(stack.length);
+            provisional[depth] ||= closer;
+          } else confirm(depth, closer);
+        } else confirm(depth);
       }
     }
     first = token;
   }
+  while (depth) confirm(depth--);
+  confirm(0);
   if (marks) return { start: start.offset, marks };
 }
 
