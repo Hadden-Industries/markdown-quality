@@ -23,18 +23,24 @@ class QualificationTests(unittest.TestCase):
     def test_outer_observer_rejects_changed_or_incomplete_admission(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            admitted, selected = root / "admitted", root / "selected"
+            admitted, selected = root / "admitted", root / "Kelvin"
             for package in (admitted, selected):
                 package.mkdir()
                 (package / "package.json").write_text(json.dumps({"name": PACKAGE_NAME, "version": "5.0.0"}))
                 (package / "cli.js").write_text("throw new Error('unexpected CLI execution');\n")
-            output = root / "output"
+            refused = [
+                ((str(admitted), "5.0.0"), "differs from the admitted package"),
+                ((str(selected), "5.0.1"), "differs from the admitted package"),
+                ((str(selected),), "requires both package root and version"),
+            ]
+            if sys.platform == "win32":
+                distinct = root / "\N{KELVIN SIGN}elvin"
+                self.assertEqual(distinct, selected)
+                self.assertFalse(distinct.exists())
+                refused.append(((str(distinct), "5.0.0"), "differs from the admitted package"))
             for action in ("--observe", "--observe-correctness"):
-                for identity, message in (
-                    ((str(admitted), "5.0.0"), "differs from the admitted package"),
-                    ((str(selected), "5.0.1"), "differs from the admitted package"),
-                    ((str(selected),), "requires both package root and version"),
-                ):
+                for index, (identity, message) in enumerate(refused):
+                    output = root / f"output-{action[2:]}-{index}"
                     with self.subTest(action=action, identity=identity):
                         result = subprocess.run(
                             [sys.executable, "-B", qualifier.__file__, action, "unused-node", str(selected / "cli.js"),
@@ -44,7 +50,7 @@ class QualificationTests(unittest.TestCase):
                         self.assertNotEqual(result.returncode, 0)
                         self.assertIn(message, result.stderr)
                         self.assertEqual(result.stdout, "")
-            self.assertFalse(any(root.glob("output.*")))
+            self.assertFalse(any(root.glob("output-*")))
 
     def test_retired_candidate_stops_before_reading_or_launching_comparison(self):
         with tempfile.TemporaryDirectory() as directory:
