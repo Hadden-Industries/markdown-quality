@@ -50,6 +50,37 @@ class QualificationTests(unittest.TestCase):
                 own.assert_called_once_with(qualifier.observe_owned, "node", str(cli), root, output, None, True,
                                             (root, "5.0.0"))
 
+    def test_validator_keeps_the_timed_corpus_package_admission(self):
+        with tempfile.TemporaryDirectory() as directory:
+            package = Path(directory).resolve()
+            cli = package / "cli.js"
+            cli.write_text("export {};\n")
+            (package / "package.json").write_text(json.dumps({"name": PACKAGE_NAME, "version": "5.0.0"}))
+            entry, admitted = qualifier.measurement_cli(cli)
+            measured = []
+            def observe(command, _cwd, _environment, stdout, stderr, *, measure):
+                self.assertTrue(measure)
+                measured.append(command)
+                stdout.write_text(json.dumps({
+                    "schemaVersion": 7, "package": {"version": "5.0.0"}, "tools": {},
+                    "configuration": None, "outcome": "clean", "exitCode": 0,
+                    "selection": {"files": []}, "diagnostics": [], "errors": [],
+                }))
+                stderr.write_bytes(b"")
+                Path(command[8]).write_text('{"workers":0}')
+                return 0, 1, {"timedOut": False, "activeDescendants": 0}
+            with (patch.object(qualifier, "trusted_host_git", return_value="host-git"),
+                  patch.object(qualifier, "observe_process", side_effect=observe),
+                  patch.object(qualifier.subprocess, "run") as validate):
+                qualifier.observe_owned("node", entry, package, package / "output", None, True, admitted)
+            self.assertEqual(len(measured), 1)
+            self.assertEqual(validate.call_count, 1)
+            validator = validate.call_args.args[0]
+            self.assertEqual(validator[:3], measured[0][:3])
+            self.assertEqual(validator[3:5], ["--validate-result", str(package / "output.stdout.json")])
+            self.assertEqual(validator[9:11], measured[0][9:11])
+            self.assertEqual(validator[9:11], [str(package), "5.0.0"])
+
     def test_complete_reports_match_preexisting_oracles(self):
         for name in qualifier.CORPORA:
             result = qualifier.load_incumbent(name)
