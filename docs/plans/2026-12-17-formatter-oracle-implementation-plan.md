@@ -42,7 +42,54 @@ The launch-scope amendment defines the active strict profile, the independent CI
 Retain the signed checkpoint cadence and whole-diff ordinary review.
 An unresolved prerequisite keeps the reserved challenge sealed and specialist review pending.
 
-### Disposition after the next grouped review
+### Selective recovery from the signed qualification checkpoint
+
+Resume from clean signed `8b4fa9673ffe0bd0a3307d7fae257b143fb375d2` using HISEW methodology with the engine disabled.
+Its formatter source is identical to `c421549c2d20a52efcd4c603d423f44ab1264cb3`.
+This amendment supersedes the earlier stop for the bounded recovery below.
+The earlier results, adverse verdicts and release hold remain in force.
+
+Freeze one permanent product inventory before implementation.
+Include the 22 required reviewed inputs and all 16 scored controls, including the empty-string control.
+Reuse identical earlier fixture rows under their existing expectations and retain their review aliases.
+Keep the seven exploratory probes outside mandatory scoring and retain the eight earlier outer-curly failures as required controls.
+Use the approved per-stage expectations and the union of established wins from the signed baselines, including `4e71ec4` and `67a5c877`.
+Score bytes, diagnostic positions, exits, refusals, observed writes and repeats as separate properties.
+Keep partial applicable wins from pinned checkout Snapper and preserve the independent product requirements that it misses.
+
+For SLICE-006, compare an isolated dollar repair and an isolated quotation repair with the signed source in disposable copies.
+The dollar-only proof keeps the signed sentence-layout file byte-identical.
+Retain the term reader's actual operand extents, the monetary clause boundary and the eligible delimiter interval through arbitration, where each survives the opposite controls.
+Prove the true neighbor and losing bridge and retain the 97,656 short-path selection check.
+Distinguish a required fused diagnostic from permission to edit an uncertain gap.
+The attached exclamation price case requires exact original bytes, one fused diagnostic on line 1, exit 1 and zero writes.
+The spaced opposite requires the original clean bytes.
+
+Evaluate quotation ownership against the signed enclosing-scope walk before widening its delimiter set.
+Pair the straight-quote and nested-curly cases with the eight protected outer-curly cases.
+Check padded punctuation and internal empty strings separately.
+Join the proven pieces only after each isolated result preserves the signed source's successful obligations.
+The integrated proof includes the newly frozen inventory, earlier groups of 23, 367, 839, six, 36, 54 and 19, the shared endpoint, and the 130 pinned documents.
+
+For SLICE-007, repair qualification in a separate signed increment.
+Require authored-input SDK check and format observations for the same case, cohort, variant and role.
+Bind the second check and the format repeat to that role's delivered format output, and retain every unavailable reason even when another observation invalidates the run.
+Establish the canonical package owner of the actual CLI, SDK and validator entry before dispatch or import in both observer paths.
+Verify immutable qualification bytes and the separately authenticated affected and restoration archive roles during partial recovery.
+Admit the original staged review as historical only after binding its retained origin.
+Use positive and negative controls at the protected entry, including a genuine core-only recovery fixture whose retired receipt is eligible only in the historical role.
+The available local source and retained tarball do not supply one complete original core archive, recipient and immutable release record.
+Exercise the controller and reconciliation logic with explicitly synthetic core-only decisions, journals and asset identities.
+Keep authentic immutable archive readback on hold.
+
+Send the first divergent stage and smallest opposing inputs to the side chat immediately if an isolation trades a prior win or required evidence is missing.
+Obtain its disposition before a second change to that mechanism and continue the independent work.
+Send exact case results and qualification dispositions before integrated promotion to review.
+Follow the agreed whole-diff native Astra Max cadence after the signed checkpoints and send the grouped verdicts before considering another correction or challenge reveal.
+Retain the scoped source, installed and physical evidence, prior sensitivity and resource controls, and recoverable scratch cleanup.
+Keep the paired performance successor, sealed challenge and Security sequencing on hold under their existing requirements.
+
+### Earlier grouped review and trial
 
 Qualification checkpoint `4e71ec4be2d75db1d09934fe91d4a45987ce04dd` and formatter checkpoint `c421549c2d20a52efcd4c603d423f44ab1264cb3` received adverse exact verdicts.
 The cumulative verdict from `67a5c877cccbe3fd9371419a2b3b1cbfcd12aae6` is also adverse.

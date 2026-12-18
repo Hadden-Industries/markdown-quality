@@ -477,6 +477,7 @@ class QualificationAdmissionTests(unittest.TestCase):
             "glue": {"sha256": engine["glueSha256"]},
         }}
         (package / "assets/tool-manifest.json").write_bytes(encoded(tool))
+        (package / "cli.js").write_text("export {};\n", encoding="utf-8")
         spec = self.root / "spec.json"
         workload = self.root / "workload"
         workload.mkdir()
@@ -536,6 +537,36 @@ class QualificationAdmissionTests(unittest.TestCase):
                 dispatched = installed_name == name and installed_version == "4.1.0"
                 self.assertEqual((output / "stdout.json").is_file(), dispatched)
                 self.assertEqual((output / "process-observation.json").is_file(), dispatched)
+
+    def test_paired_cli_and_corpus_refuse_entries_owned_by_a_nested_package(self):
+        package = self.root / "package"
+        nested = package / "plugins" / "other"
+        nested.mkdir(parents=True)
+        name = "@hadden-industries/markdown-quality"
+        metadata = {"name": name, "version": "4.1.0"}
+        (package / "package.json").write_bytes(encoded({
+            **metadata, "bin": {"markdown-quality": "plugins/other/cli.js"},
+        }))
+        (nested / "package.json").write_bytes(encoded(metadata))
+        (nested / "cli.js").write_text("process.stdout.write('wrong CLI reached');", encoding="utf-8")
+        spec = self.root / "spec.json"
+        output = self.root / "output"
+        output.mkdir()
+
+        def unexpected(*_args):
+            self.fail("Nested CLI reached operational dispatch")
+
+        observer = {"observe_in_owned_scope": lambda operation, *args: operation(*args),
+                    "observe_process": unexpected, "performance_command": unexpected, "isolated_environment": dict}
+        for action, method in (("--observe", "cli"), ("--observe-workers", "cli"), ("--observe", "corpus")):
+            spec.write_bytes(encoded({"root": str(self.root), "method": method, "mode": "check",
+                                      "files": [], "config": "", "inputSha256": {}}))
+            argv = ["pairs", action, "node", str(package), "wasm", "4.1.0", str(spec), str(output)]
+            with self.subTest(action=action, method=method), patch.object(sys, "argv", argv), \
+                    patch.object(runpy, "run_path", return_value=observer), \
+                    self.assertRaisesRegex(ValueError, "CLI entry does not belong to the admitted package"):
+                PAIRS["main"]()
+        self.assertEqual(list(output.iterdir()), [])
 
     def test_unexpected_exit_and_timeout_preserve_process_resources(self):
         observe = PAIRS["observe"]

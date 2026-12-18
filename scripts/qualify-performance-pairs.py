@@ -390,10 +390,19 @@ def verify_inputs(spec):
 
 def cli_path(package, metadata=None):
     if metadata is None:
-        metadata = read(Path(package) / "package.json")
+        package = Path(package).resolve(strict=True)
+        metadata = read(package / "package.json")
     cli = Path(metadata["bin"]["markdown-quality"])
     ensure(not cli.is_absolute() and not cli.drive and ".." not in cli.parts, "Unsafe installed CLI path.")
-    return str(Path(package) / cli)
+    entry = (package / cli).resolve(strict=True)
+    ensure(entry.is_file() and entry.is_relative_to(package),
+           "CLI entry does not belong to the admitted package.")
+    for directory in entry.parents:
+        if directory == package:
+            break
+        ensure(directory.name.lower() != "node_modules" and not (directory / "package.json").exists(),
+               "CLI entry does not belong to the admitted package.")
+    return str(entry)
 
 
 def observe_package_metadata(package, expected_version):
@@ -441,9 +450,12 @@ def observe_admitted(node, package, backend, spec_path, output, observer, instru
         command = [node, *preload, cli, spec["mode"],
                    "--root", str(root), "--json", "--", *spec["files"]]
     elif method == "corpus":
-        command = observer["performance_command"](node, cli_path(package, metadata), root, spec["config"], backend, worker_path)
+        command = observer["performance_command"](
+            node, cli_path(package, metadata), root, spec["config"], backend, worker_path,
+            admitted_package=(package, metadata["version"]),
+        )
     else:
-        command = [node, str(DRIVER), method, package, backend, spec_path, worker_path]
+        command = [node, str(DRIVER), method, package, backend, spec_path, worker_path, "", metadata["version"]]
     ensure(not instrument_cli or method == "cli", "Thread probes only support the actual CLI.")
     code, wall_ms, resource = observer["observe_process"](command, root, env, stdout_path, stderr_path)
     process = {**resource, "processWallMs": wall_ms, "exitCode": code,
@@ -464,7 +476,7 @@ def observe_admitted(node, package, backend, spec_path, output, observer, instru
         if method == "corpus":
             verify_corpus_outcome(raw, read(Path(spec["oracle"])), observer)
         subprocess.run(
-            [node, str(DRIVER), "validate-result", package, backend, spec_path, str(stdout_path)],
+            [node, str(DRIVER), "validate-result", package, backend, spec_path, str(stdout_path), "", metadata["version"]],
             cwd=root, env=env, timeout=30, check=True, capture_output=True,
         )
     worker_data = read(Path(worker_path)) if method in ("sdk", "corpus") else None

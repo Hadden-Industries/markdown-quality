@@ -4,8 +4,12 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
+import {
+  performanceEntry,
+  performancePackage,
+  performanceSdk,
+} from "./performance-package-identity.mjs";
 import {
   isMainThread,
   parentPort,
@@ -14,17 +18,27 @@ import {
 } from "node:worker_threads";
 
 const read = (file) => JSON.parse(readFileSync(file, "utf8"));
-const fromPackage = (root, path) =>
-  import(pathToFileURL(join(root, "src", path)));
+const packageSource = (owner, path) => {
+  const { entry } = performanceEntry(
+    join(owner.directory, "src", path),
+    owner,
+    "Resolved package source",
+  );
+  return pathToFileURL(entry);
+};
 
-async function direct({ packageRoot, backend, spec }) {
+const sourceModules = (owner, paths) =>
+  Promise.all(
+    paths.map((path) => packageSource(owner, path)).map((url) => import(url)),
+  );
+
+async function direct({ owner, backend, spec }) {
   const text = readFileSync(join(spec.root, spec.files[0]), "utf8");
   let operation;
   if (backend === "native") {
-    const { resolveTool, runNative } = await fromPackage(
-      packageRoot,
+    const [{ resolveTool, runNative }] = await sourceModules(owner, [
       "native-tool.js",
-    );
+    ]);
     const tool = resolveTool();
     operation = () => runNative(tool, text, spec.mode === "check");
   } else if (backend === "first-party") {
@@ -32,11 +46,11 @@ async function direct({ packageRoot, backend, spec }) {
       { resolveEngineTool },
       { createSentenceRuntime },
       { defaultAnalyzerLimits },
-    ] = await Promise.all(
-      ["engine-identity.js", "sentence-runtime.js", "analyzer-limits.js"].map(
-        (path) => fromPackage(packageRoot, path),
-      ),
-    );
+    ] = await sourceModules(owner, [
+      "engine-identity.js",
+      "sentence-runtime.js",
+      "analyzer-limits.js",
+    ]);
     const runtime = createSentenceRuntime(resolveEngineTool());
     const limit = defaultAnalyzerLimits.maxSentenceFormatterOutputBytes;
     operation =
@@ -49,11 +63,11 @@ async function direct({ packageRoot, backend, spec }) {
       { resolveSnapperTool },
       { createSnapperRuntime },
       { defaultAnalyzerLimits },
-    ] = await Promise.all(
-      ["snapper-tool.js", "wasm-tool.js", "analyzer-limits.js"].map((path) =>
-        fromPackage(packageRoot, path),
-      ),
-    );
+    ] = await sourceModules(owner, [
+      "snapper-tool.js",
+      "wasm-tool.js",
+      "analyzer-limits.js",
+    ]);
     const runtime = await createSnapperRuntime(resolveSnapperTool());
     const limit = defaultAnalyzerLimits.maxSentenceFormatterOutputBytes;
     operation =
@@ -78,12 +92,9 @@ async function direct({ packageRoot, backend, spec }) {
   };
 }
 
-async function checkPublic(sdk, packageRoot, result, spec, exactOracle) {
-  if (spec.mode === "check") {
-    const { admitCheckEvidence } = await fromPackage(
-      packageRoot,
-      "result-validation.js",
-    );
+async function checkPublic(sdk, validator, result, spec, exactOracle) {
+  if (validator) {
+    const { admitCheckEvidence } = await import(validator);
     admitCheckEvidence(result, { files: [...spec.files].sort() });
   } else sdk.validateQualityResult(result);
   assert.equal(result.operation, spec.mode);
@@ -110,13 +121,15 @@ if (!isMainThread) {
     specPath,
     argument,
     reviewedResultSha256,
+    expectedVersion,
   ] = process.argv.slice(2);
   assert.ok(["native", "wasm", "first-party"].includes(backend));
+  const owner = performancePackage(packageRoot, expectedVersion);
   const spec = read(specPath);
   if (action === "direct") {
     const result = await new Promise((resolve, reject) => {
       const worker = new Worker(new URL(import.meta.url), {
-        workerData: { packageRoot, backend, spec },
+        workerData: { owner, backend, spec },
         env: {},
       });
       let result;
@@ -132,14 +145,16 @@ if (!isMainThread) {
     });
     console.log(JSON.stringify(result));
   } else {
-    const require = createRequire(
-      pathToFileURL(join(packageRoot, "package.json")),
-    );
-    const sdk = await import(
-      pathToFileURL(require.resolve("@hadden-industries/markdown-quality"))
+    const validator =
+      action !== "sdk" && spec.mode === "check"
+        ? packageSource(owner, "result-validation.js")
+        : undefined;
+    const sdk = await performanceSdk(
+      join(owner.directory, "package.json"),
+      owner,
     );
     if (action === "validate-result") {
-      await checkPublic(sdk, packageRoot, read(argument), spec, true);
+      await checkPublic(sdk, validator, read(argument), spec, true);
     } else if (action === "validate-reviewed-corpus-result") {
       assert.ok(spec.method === "corpus" && backend !== "native");
       // The paired controller has already verified the full engine identity
@@ -149,7 +164,7 @@ if (!isMainThread) {
         createHash("sha256").update(bytes).digest("hex"),
         reviewedResultSha256,
       );
-      await checkPublic(sdk, packageRoot, JSON.parse(bytes), spec, false);
+      await checkPublic(sdk, validator, JSON.parse(bytes), spec, false);
     } else {
       assert.equal(action, "sdk");
       let workers = 0;

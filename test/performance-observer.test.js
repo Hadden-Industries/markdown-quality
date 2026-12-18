@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -148,6 +149,152 @@ test("corpus driver rejects a different installed SDK before imports or validati
       assert.match(observed.stderr, expected);
     }
   }
+  rmSync(join(packageRoot, "package.json"));
+  writeFileSync(
+    join(packageRoot, "index.js"),
+    "process.stdout.write('manifestless SDK reached');",
+  );
+  for (const args of [
+    [root, "{}"],
+    ["--validate-result", input],
+  ]) {
+    const observed = spawnSync(process.execPath, [driver, cli, ...args], {
+      encoding: "utf8",
+      timeout: 5000,
+      windowsHide: true,
+    });
+    assert.equal(observed.stdout, "", observed.stderr);
+    assert.equal(observed.status, 1, observed.stderr);
+    assert.match(observed.stderr, /No package manifest owns/u);
+  }
+});
+
+test("paired driver rejects a retired nested SDK before operations and validators", (t) => {
+  const root = consumer(t);
+  const name = "@hadden-industries/markdown-quality";
+  const install = join(root, "node_modules", name);
+  const driver = fileURLToPath(
+    new URL("../scripts/paired-performance-driver.mjs", import.meta.url),
+  );
+  const spec = join(root, "spec.json");
+  const artifact = join(root, "output.json");
+  mkdirSync(install, { recursive: true });
+  writeFileSync(
+    join(root, "package.json"),
+    JSON.stringify({ name, version: "4.1.0" }),
+  );
+  writeFileSync(
+    join(install, "package.json"),
+    JSON.stringify({ name, version: "4.0.1", exports: "./index.mjs" }),
+  );
+  writeFileSync(
+    join(install, "index.mjs"),
+    "process.stdout.write('wrong paired SDK reached');",
+  );
+  writeFileSync(spec, "{}");
+  writeFileSync(artifact, "{}");
+  for (const action of [
+    "sdk",
+    "validate-result",
+    "validate-reviewed-corpus-result",
+  ]) {
+    const observed = spawnSync(
+      process.execPath,
+      [driver, action, root, "wasm", spec, artifact],
+      {
+        encoding: "utf8",
+        timeout: 5000,
+        windowsHide: true,
+      },
+    );
+    assert.equal(observed.stdout, "", observed.stderr);
+    assert.equal(observed.status, 1, observed.stderr);
+    assert.match(observed.stderr, /4\.0\.1.*retired/u);
+  }
+});
+
+test("paired driver selects the admitted SDK and rejects a different direct source owner", (t) => {
+  const root = consumer(t);
+  const name = "@hadden-industries/markdown-quality";
+  const driver = fileURLToPath(
+    new URL("../scripts/paired-performance-driver.mjs", import.meta.url),
+  );
+  const spec = join(root, "spec.json");
+  const output = join(root, "workers.json");
+  const metadata = {
+    name,
+    version: "4.1.0",
+    type: "module",
+    exports: "./sdk.mjs",
+  };
+  writeFileSync(join(root, "package.json"), JSON.stringify(metadata));
+  writeFileSync(
+    join(root, "sdk.mjs"),
+    "export const runQuality=()=>({exitCode:0,result:'same-package SDK'});",
+  );
+  writeFileSync(join(root, "document.md"), "Source.\n");
+  writeFileSync(
+    spec,
+    JSON.stringify({ root, files: ["document.md"], mode: "check" }),
+  );
+  const run = (action) =>
+    spawnSync(
+      process.execPath,
+      [driver, action, root, "native", spec, output, "", metadata.version],
+      {
+        encoding: "utf8",
+        timeout: 5000,
+        windowsHide: true,
+      },
+    );
+  const sdk = run("sdk");
+  assert.equal(sdk.status, 0, sdk.stderr);
+  assert.equal(JSON.parse(sdk.stdout).result, "same-package SDK");
+  mkdirSync(join(root, "src"));
+  writeFileSync(join(root, "src", "package.json"), JSON.stringify(metadata));
+  writeFileSync(
+    join(root, "src", "native-tool.js"),
+    "process.stdout.write('wrong direct source reached'); export const resolveTool=()=>null; export const runNative=()=>[];",
+  );
+  const direct = run("direct");
+  assert.equal(direct.stdout, "", direct.stderr);
+  assert.equal(direct.status, 1, direct.stderr);
+  assert.match(direct.stderr, /Resolved package source does not belong/u);
+
+  const corpusDriver = fileURLToPath(
+    new URL("../scripts/performance-check.mjs", import.meta.url),
+  );
+  const nested = join(root, "src");
+  writeFileSync(
+    join(nested, "sdk.mjs"),
+    "process.stdout.write('linked SDK reached'); export const runQuality=()=>({exitCode:0});",
+  );
+  const link = join(root, "linked-cli");
+  symlinkSync(nested, link, process.platform === "win32" ? "junction" : "dir");
+  const corpus = (cli) =>
+    spawnSync(
+      process.execPath,
+      [
+        corpusDriver,
+        cli,
+        root,
+        "{}",
+        "unused",
+        "",
+        "wasm",
+        "",
+        root,
+        metadata.version,
+      ],
+      { encoding: "utf8", timeout: 5000, windowsHide: true },
+    );
+  const legitimate = corpus(join(root, "sdk.mjs"));
+  assert.equal(legitimate.status, 0, legitimate.stderr);
+  assert.equal(JSON.parse(legitimate.stdout).result, "same-package SDK");
+  const linked = corpus(join(link, "native-tool.js"));
+  assert.equal(linked.stdout, "", linked.stderr);
+  assert.equal(linked.status, 1, linked.stderr);
+  assert.match(linked.stderr, /Resolved CLI does not belong/u);
 });
 
 test("maintainer observer measures owned processes and retains genuine findings without modifying inputs", (t) => {

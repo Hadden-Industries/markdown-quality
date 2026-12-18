@@ -15,15 +15,17 @@ spec = importlib.util.spec_from_file_location("qualifier", ROOT / "scripts/quali
 qualifier = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(qualifier)
 POLICY_PATH = ".markdown-quality-trusted-inputs/policy.json"
+PACKAGE_NAME = "@hadden-industries/markdown-quality"
 
 
 class QualificationTests(unittest.TestCase):
     def test_retired_candidate_stops_before_reading_or_launching_comparison(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "package.json").write_text('{"version":"4.0.1"}')
+            (root / "package.json").write_text(json.dumps({"name": PACKAGE_NAME, "version": "4.0.1"}))
             cli = root / "src/cli.js"
             cli.parent.mkdir()
+            cli.write_text("export {};\n")
             output = root / "observations"
             with (patch.object(qualifier.sys, "platform", "linux"),
                   patch.object(qualifier, "observe_in_owned_scope") as own,
@@ -42,10 +44,11 @@ class QualificationTests(unittest.TestCase):
                 own.assert_not_called()
                 self.assertFalse(output.exists())
 
-            (root / "package.json").write_text('{"version":"5.0.0"}')
+            (root / "package.json").write_text(json.dumps({"name": PACKAGE_NAME, "version": "5.0.0"}))
             with patch.object(qualifier, "observe_in_owned_scope", return_value="owned") as own:
                 self.assertEqual(qualifier.observe("node", str(cli), root, output), "owned")
-                own.assert_called_once_with(qualifier.observe_owned, "node", str(cli), root, output, None, True)
+                own.assert_called_once_with(qualifier.observe_owned, "node", str(cli), root, output, None, True,
+                                            (root, "5.0.0"))
 
     def test_complete_reports_match_preexisting_oracles(self):
         for name in qualifier.CORPORA:
@@ -74,9 +77,10 @@ class QualificationTests(unittest.TestCase):
     def exercise(self, *, elapsed=29999, peak=536870912, mutate=None, change_stage=None, correctness_only=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "package.json").write_text('{"version":"1.0.3"}')
+            (root / "package.json").write_text(json.dumps({"name": PACKAGE_NAME, "version": "1.0.3"}))
             cli = root / "src/cli.js"
             cli.parent.mkdir()
+            cli.write_text("export {};\n")
             corpora = root / "corpora"
             manifests, pins = {}, {}
             for name, revision in qualifier.CORPORA.items():

@@ -351,16 +351,27 @@ def trusted_host_git(corpus):
     return str(host_git)
 
 
-def measurement_package_version(cli):
-    package_manifest = Path(cli).resolve().parent.parent / "package.json"
-    version = json.loads(package_manifest.read_text(encoding="utf-8"))["version"]
-    ensure(version != "4.0.1", "Live 4.0.1 corpus measurements are retired.")
-    return version
+def measurement_cli(cli):
+    entry = Path(cli).resolve(strict=True)
+    ensure(entry.is_file(), "Expected an ordinary performance CLI file.")
+    for package in entry.parents:
+        if package.name.lower() == "node_modules":
+            break
+        manifest = package / "package.json"
+        if manifest.is_file():
+            metadata = json.loads(manifest.read_text(encoding="utf-8"))
+            version = metadata["version"]
+            ensure(version != "4.0.1", "Live 4.0.1 corpus measurements are retired.")
+            ensure(metadata.get("name") == "@hadden-industries/markdown-quality"
+                   and isinstance(version, str) and version, "Unexpected performance package identity.")
+            return str(entry), (package, version)
+    raise ValueError("No package manifest owns the performance CLI.")
 
 
-def performance_command(node, cli, corpus, config=None, backend=None, worker_path=None):
-    cli = str(Path(cli).resolve())
-    version = measurement_package_version(cli)
+def performance_command(node, cli, corpus, config=None, backend=None, worker_path=None, *, admitted_package=None):
+    if admitted_package is None:
+        cli, admitted_package = measurement_cli(cli)
+    package, version = admitted_package
     if backend is None:
         major = int(version.split(".", 1)[0])
         if major not in (3, 4, 5):
@@ -368,7 +379,7 @@ def performance_command(node, cli, corpus, config=None, backend=None, worker_pat
         backend = {3: "native", 4: "wasm", 5: "first-party"}[major]
     return [node, str(Path(__file__).with_name("performance-check.mjs")), cli, str(corpus),
             json.dumps(ORACLES["invocationLimits"]), trusted_host_git(corpus),
-            config or "", backend, *([str(worker_path)] if worker_path else [])]
+            config or "", backend, str(worker_path) if worker_path else "", str(package), version]
 
 
 def result_telemetry(result):
@@ -379,17 +390,20 @@ def result_telemetry(result):
 
 
 def observe(node, cli, corpus, output, configuration=None, *, measure=True):
-    measurement_package_version(cli)
-    return observe_in_owned_scope(observe_owned, node, cli, corpus, Path(output), configuration, measure)
+    entry, admitted_package = measurement_cli(cli)
+    return observe_in_owned_scope(
+        observe_owned, node, entry, corpus, Path(output), configuration, measure, admitted_package,
+    )
 
 
-def observe_owned(node, cli, corpus, output, configuration, measure):
+def observe_owned(node, cli, corpus, output, configuration, measure, admitted_package):
     result_path = output.with_suffix(".stdout.json")
     environment = isolated_environment()
     worker_path = output.with_suffix(".workers.json") if measure else None
     stderr_path = output.with_suffix(".stderr.txt")
     code, elapsed, resources = observe_process(
-        performance_command(node, cli, corpus, configuration, worker_path=worker_path),
+        performance_command(node, cli, corpus, configuration, worker_path=worker_path,
+                            admitted_package=admitted_package),
         str(Path(cli).parent), environment, result_path, stderr_path, measure=measure)
     raw = result_path.read_bytes()
     process = {**resources, "exitCode": code,
@@ -518,7 +532,7 @@ def verify_corpus_sequence(name, label, expected, observed):
 
 
 def qualify(node, cli, corpus_parent, output, git_sources=None, *, correctness_only=False):
-    version = measurement_package_version(cli)
+    cli, (_, version) = measurement_cli(cli)
     git_sources = git_sources or {}
     inventory = runpy.run_path(str(CORPUS_INVENTORY_PATH))
     policy_path = inventory["CORPUS_POLICY"]

@@ -316,6 +316,55 @@ async function latestRelease(provider, expectedAbsence, deadline) {
 }
 
 /** Admission is the only phase that parses/audits the full logical archive. Writers recheck its immutable identity. */
+/** Use historical readback only for a core archive named by the partial recovery. */
+export function primaryRecoveryArchiveOptions(
+  operation,
+  qualified,
+  qualificationSha256,
+  release,
+  bundle,
+) {
+  assert.equal(release.tag_name, `v${qualified.version}`);
+  assert.equal(release.immutable, true);
+  assert.equal(release.draft, false);
+  if (operation.operation !== "partial") return { historical: false };
+  assert.equal(
+    release.id,
+    operation.releaseId,
+    "Primary recovery archive ID differs from owner approval",
+  );
+  if (releaseContract(qualified.version).kind !== "core-only")
+    return { historical: false };
+
+  const affected =
+    qualified.manifestSha256 === operation.affectedManifestSha256;
+  const target = operation.scope.npm.some((name) =>
+    matchesRecoveryTarget(operation, name, { qualified, qualificationSha256 }),
+  );
+  if (!affected && !target) return { historical: false };
+
+  assert.equal(qualificationSha256, operation.qualificationSha256);
+  const bytes = regularBytes(join(bundle, "qualification.json"));
+  const assets = release.assets.filter(
+    ({ name }) => name === "qualification.json",
+  );
+  assert.equal(
+    assets.length,
+    1,
+    "Missing or duplicate immutable qualification asset",
+  );
+  const [asset] = assets;
+  assert.equal(asset.state, "uploaded");
+  assert.equal(asset.size, bytes.length);
+  assert.equal(
+    hash(bytes),
+    qualificationSha256,
+    "Archived qualification differs from owner approval",
+  );
+  assert.equal(asset.digest, `sha256:${qualificationSha256}`);
+  return { historical: true };
+}
+
 export async function runReleaseController({
   phase,
   input,
@@ -393,31 +442,22 @@ export async function runReleaseController({
         `releases/${operation.releaseId}`,
         deadline,
       );
-      assert.equal(release.tag_name, `v${qualified.version}`);
-      assert.equal(release.immutable, true);
-      assert.equal(release.draft, false);
-      const historical =
-        operation.operation === "partial" &&
-        operation.scope.npm.some((name) =>
-          matchesRecoveryTarget(operation, name, {
-            qualified,
-            qualificationSha256: env.QUALIFICATION_SHA,
-          }),
-        );
-      if (historical)
-        assert.equal(
-          release.id,
-          operation.releaseId,
-          "Primary recovery archive ID differs from owner approval",
-        );
+      const bundle = join(input, "bundle");
+      const reviewOptions = primaryRecoveryArchiveOptions(
+        operation,
+        qualified,
+        env.QUALIFICATION_SHA,
+        release,
+        bundle,
+      );
       const assets = rollback
         ? rollbackArchiveAssets(release, qualified)
         : materializeReleaseBundle(
             qualified,
-            join(input, "bundle"),
+            bundle,
             logical,
             gitSource(qualified, process.cwd()),
-            { historical },
+            reviewOptions,
           );
       if (!rollback) verifyInventory(release, assets);
       provider.gh([

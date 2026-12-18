@@ -74,7 +74,7 @@ export function verifyChallengeInventory(
     ({ cohort }) => cohort === "challenge",
   );
   for (const obligation of challengeObligations) {
-    const { caseId, mandatory, references, measurements } = obligation;
+    const { caseId, mandatory, references, measurements, variant } = obligation;
     const item = cases.get(caseId);
     assert(item, "Unknown challenge case: " + caseId);
     assert.equal(mandatory, true, "Challenge obligation must be mandatory");
@@ -92,7 +92,9 @@ export function verifyChallengeInventory(
         "Wrong challenge input digest for " + caseId + " (" + role + ")",
       );
       item.covered.add(challengeMeasurementKey(role));
-      item.covered.add(challengeMeasurementKey(role, key.stage, key.operation));
+      item.covered.add(
+        challengeMeasurementKey(role, key.stage, key.operation, variant),
+      );
     }
 
     const candidate = measurements?.candidate;
@@ -107,7 +109,12 @@ export function verifyChallengeInventory(
         "Mismatched challenge measurement for " + caseId + " (" + role + ")",
       );
       item.required.add(
-        challengeMeasurementKey(role, candidate.stage, candidate.operation),
+        challengeMeasurementKey(
+          role,
+          candidate.stage,
+          candidate.operation,
+          variant,
+        ),
       );
     }
   }
