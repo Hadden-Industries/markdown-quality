@@ -12,6 +12,7 @@ import {
 } from "./policy-formatting.js";
 import { protectOpaqueLiterals } from "./literal-protection.js";
 import { createDocumentMemo } from "./document-memo.js";
+import { sourceOwnership } from "./source-ownership.js";
 function semantic(node) {
   const value = {};
   for (const [key, item] of Object.entries(node)) {
@@ -65,16 +66,19 @@ export async function prepareFormattedDocument(
     plugins: [],
   };
   const protect = (source) => protectOpaqueLiterals(source, memo, endOfLine);
-  async function layoutPolicy(protectedLiterals) {
+  const ownershipFor = (source) => sourceOwnership(source, tree(source));
+  async function layoutPolicy(protectedLiterals, ownership) {
     return canonicalizePolicy(
       protectedLiterals.restore(
-        await formatLayout(protectedLiterals.text, options, memo),
+        await formatLayout(protectedLiterals.text, options, memo, ownership),
       ),
       memo,
     );
   }
-  async function sentencePolicy(layoutView) {
+  async function sentencePolicy(layoutView, ownership) {
     const protectedLiterals = layoutView.sentenceView?.() ?? layoutView;
+    const source = protectedLiterals.text;
+    const plan = ownership?.project(source, tree(source));
     const output = protectedLiterals.restore(
       await engine.format(
         protectedLiterals.text,
@@ -83,9 +87,11 @@ export async function prepareFormattedDocument(
         protectedLiterals.inlineHtml,
         protectedLiterals.restore,
         protectedLiterals.inlineEndings,
+        plan,
       ),
     );
-    return layoutPolicy(protect(normalizeTrailingWhitespace(output, memo)));
+    const next = protect(normalizeTrailingWhitespace(output, memo));
+    return layoutPolicy(next, plan?.project(next.text, tree(next.text)));
   }
   // Equal-width emphasis repairs can avoid a second full printer pass. Admit
   // them only when parsed meaning agrees; list/fence/heading edits stay after
@@ -97,7 +103,11 @@ export async function prepareFormattedDocument(
   )
     layoutInput = normalized;
   const protectedLayout = protect(layoutInput);
-  const layout = await layoutPolicy(protectedLayout);
+  const sourcePlan = ownershipFor(text)?.project(
+    protectedLayout.text,
+    tree(protectedLayout.text),
+  );
+  const layout = await layoutPolicy(protectedLayout, sourcePlan);
   const sentenceInput =
     layout === layoutInput ? protectedLayout : protect(layout);
   if (
@@ -109,7 +119,7 @@ export async function prepareFormattedDocument(
     // Both layout and the actual sentence input have exact byte identity. The
     // admitted raw check still supplies prose findings and list rechecks.
     return { output: text, prechecked: true };
-  const result = await sentencePolicy(sentenceInput);
+  const result = await sentencePolicy(sentenceInput, sourcePlan);
   // Byte identity proves preservation and an observed fixed point of the entire
   // deterministic formatter pipeline. The independent prose check still runs.
   if (result === text) return { output: result };
@@ -117,7 +127,8 @@ export async function prepareFormattedDocument(
     fail("PRESERVATION", "Formatting changed parsed meaning or a literal.");
   if (endOfLine === "lf" && result.includes("\r"))
     fail("PRESERVATION", "LF output contains a physical carriage return.");
-  const second = await sentencePolicy(protect(result));
+  const repeat = protect(result);
+  const second = await sentencePolicy(repeat, ownershipFor(result));
   if (result !== second)
     fail("CONVERGENCE", "Formatter pipeline did not converge.");
   return { output: result };

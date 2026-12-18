@@ -278,17 +278,22 @@ test("dollar review selection reaches the approved production repairs", async ()
   const { relations } = JSON.parse(
     readFileSync(join(repositoryRoot, ".test-impact.json")),
   );
-  const suite = "test/formatter-oracle-dollar-repairs.test.js";
-  const report = await selectFromGraphs(
-    [graph],
-    ["test/fixtures/formatter-oracle/review-a56e2df.json"],
-    [suite],
-    relations,
-  );
-  assert.deepEqual(report.selected, [suite]);
-  assert(
-    report.appliedRules.includes("formatter-oracle-dollar-repair-fixture"),
-  );
+  for (const [seed, suite, rule] of [
+    [
+      "test/fixtures/formatter-oracle/review-a56e2df.json",
+      "test/formatter-oracle-dollar-repairs.test.js",
+      "formatter-oracle-dollar-repair-fixture",
+    ],
+    [
+      "test/fixtures/formatter-oracle/source-mapped-witnesses.json",
+      "test/formatter-source-mapped.test.js",
+      "formatter-source-mapped-fixture",
+    ],
+  ]) {
+    const report = await selectFromGraphs([graph], [seed], [suite], relations);
+    assert.deepEqual(report.selected, [suite], seed);
+    assert(report.appliedRules.includes(rule), seed);
+  }
 });
 
 test("Q1 corpus selection reaches the approved quotation replay", async () => {

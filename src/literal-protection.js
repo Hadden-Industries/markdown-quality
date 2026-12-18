@@ -50,7 +50,7 @@ export function expressionGap(text, start, end, quotes = 0) {
 
 // Discover each interval between consecutive eligible dollar signs once.
 // Two intervals may propose the same sign. Neither receives ownership yet.
-function* dollarProposals(text, start, end, softGap) {
+function* dollarProposals(text, start, end, softGap, ownership) {
   if (!text.slice(start, end).includes("$")) return;
   let left = -1,
     labelStart = false,
@@ -106,16 +106,25 @@ function* dollarProposals(text, start, end, softGap) {
       // The gap map has already excluded hard breaks and explicit
       // continuations. Classify the spelling that the editor will see.
       const body = joins ? raw.replace(/[ \t\r\n]+/gu, " ") : raw;
-      const { isolated, competing } = expressionAlternatives(
-        body,
-        after,
-        opens,
-        labelStart || currencyLabel,
-        amountField,
-        { raw, prefix, start: left, end: i + 1 },
-      );
+      const { isolated, competing, amounts, amountLead } =
+        expressionAlternatives(
+          body,
+          after,
+          opens,
+          labelStart || currencyLabel,
+          amountField,
+          { raw, prefix, start: left, end: i + 1, islands: Boolean(ownership) },
+        );
       if (pending && (pending.isolated || pending.competing)) yield pending;
-      pending = { start: left, end: i + 1, joins, isolated, competing };
+      if (amounts) ownership?.amounts.push(...amounts);
+      pending = {
+        start: left,
+        end: i + 1,
+        joins,
+        isolated,
+        competing,
+        amountLead,
+      };
     }
     labelStart = currencyLabel;
     left = opens ? i : -1;
@@ -148,17 +157,23 @@ export function* expressionCandidates(text, start, end, softGap) {
 // A candidate faces the competing rank only when the independently chosen
 // suffix actually uses its credible right neighbor. Keep the two best suffix
 // scores and reconstruct in source order without copying any prefixes.
-function* selectChain(chain) {
+function* selectChain(chain, ownership) {
   const keep = new Uint8Array(chain.length);
   const usesCompetition = new Uint8Array(chain.length);
   let suffix = [0, 0, 0, 0],
     nonadjacent = suffix,
-    nextCredible = false;
+    nextCredible = false,
+    nextComplete = false;
   const hold = (proposal) => Boolean(proposal && leave(proposal)?.hold);
   for (let i = chain.length - 1; i >= 0; i--) {
     const proposal = chain[i];
     const competitive = nextCredible && Object.hasOwn(proposal, "competing");
-    const candidate = competitive ? proposal.competing : leave(proposal);
+    const candidate =
+      proposal.amountLead && nextComplete
+        ? undefined
+        : competitive
+          ? proposal.competing
+          : leave(proposal);
     const credible = Boolean(candidate?.credible);
     const after = suffix;
     if (
@@ -186,6 +201,7 @@ function* selectChain(chain) {
     }
     nonadjacent = after;
     nextCredible = Boolean(keep[i] && credible);
+    nextComplete = nextCredible && candidate.complete === true;
   }
   for (let i = 0; i + 1 < chain.length; i++) if (keep[i]) keep[++i] = 0;
   for (let i = 0; i < chain.length; i++) {
@@ -199,6 +215,14 @@ function* selectChain(chain) {
         ? withPosition(proposal, evidence)
         : proposal;
     } else {
+      const next = chain[i + 1];
+      if (
+        keep[i + 1] &&
+        next &&
+        (usesCompetition[i + 1] ? next.competing : leave(next))?.complete &&
+        proposal.amountLead
+      )
+        ownership?.amounts.push(proposal.amountLead);
       const gap = leave(proposal)?.hold;
       if (gap && !keep[i - 1] && !keep[i + 1])
         yield { start: gap.start, end: gap.end, authoredGap: true };
@@ -206,21 +230,24 @@ function* selectChain(chain) {
   }
 }
 
-export function* disjointExpressions(candidates) {
+export function* disjointExpressions(candidates, ownership) {
   const chain = [];
   for (const candidate of candidates) {
     if (chain.length && chain.at(-1).end !== candidate.start + 1) {
-      yield* selectChain(chain);
+      yield* selectChain(chain, ownership);
       chain.length = 0;
     }
     chain.push(candidate);
   }
-  if (chain.length) yield* selectChain(chain);
+  if (chain.length) yield* selectChain(chain, ownership);
 }
 
 /** Formula ranges and authored whitespace holds from the same source scope. */
-export function dollarLayout(text, start, end, softGap) {
-  return disjointExpressions(dollarProposals(text, start, end, softGap));
+export function dollarLayout(text, start, end, softGap, ownership) {
+  return disjointExpressions(
+    dollarProposals(text, start, end, softGap, ownership),
+    ownership,
+  );
 }
 
 export function* inlineExpressions(
