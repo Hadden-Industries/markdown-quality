@@ -35,9 +35,13 @@ import {
 } from "./release-qualification.js";
 import { registryJobNames, registryWorkflow } from "./release-qualification.js";
 import {
+  attemptedPublicationJobs,
+  authenticatePublicationAttempts,
   assertPublicationRequestsCompleted,
   publicationWorkflow,
+  verifyFirstStagingAttempt,
 } from "./publication-attempts.js";
+import { stagingStepNames } from "./publication-steps.js";
 import {
   verifyReleaseAcceptance,
   verifyReviewedCandidate,
@@ -462,27 +466,107 @@ export function verifyRetainedStagedReview(
   origins,
   qualified,
   manifest,
+  { stagingProvider, publicationHistory } = {},
 ) {
-  validatePublicationOrigins(
-    origins,
-    {
-      ...origins,
-      version: qualified.version,
-      artifactSource: qualified.source,
-      manifestSha: qualified.manifestSha256,
-      candidateRun: qualified.candidate.run,
-      decision: qualified.decision,
-    },
-    manifest.archives,
-  );
   const [origin] = origins.records;
   assert.equal(
     origin.state,
     "retained",
     "Original review requires a retained staging origin",
   );
-  assert.match(origins.recovery.originsSha256, /^[a-f0-9]{64}$/u);
-  return verifyReleaseAcceptance(
+  assert.ok(
+    origins.recovery,
+    "Ordinary publication cannot admit mixed origins",
+  );
+  const { run, attempt, originsSha256 } = origins.recovery;
+  assert.match(originsSha256, /^[a-f0-9]{64}$/u);
+  assert.ok(stagingProvider, "Missing archived staging provider");
+  assert.ok(publicationHistory, "Missing archived publication history");
+  const staging = authenticatePublicationAttempts(
+    stagingProvider.run,
+    stagingProvider.attempts,
+  );
+  assert.deepEqual(staging.jobs, stagingProvider.jobs);
+  assert.equal(staging.run.status, "completed");
+  const currentRun = String(staging.run.id);
+  const currentAttempt = String(staging.run.run_attempt);
+  const currentSource = staging.run.head_sha;
+  assert.equal(publicationHistory.schemaVersion, 1);
+  assert.equal(publicationHistory.run, currentRun);
+  assert.equal(publicationHistory.attempt, currentAttempt);
+  assert.equal(publicationHistory.manifestSha256, qualified.manifestSha256);
+  assert.equal(publicationHistory.originsSha256, qualified.originsSha256);
+  assert.ok(Array.isArray(publicationHistory.history));
+  const current = publicationHistory.history.filter(
+    (entry) => String(entry.run.id) === currentRun,
+  );
+  assert.equal(
+    current.length,
+    1,
+    "Missing or ambiguous current publication history",
+  );
+  verifyFirstStagingAttempt(current[0], {
+    publicationRun: currentRun,
+    publicationAttempt: currentAttempt,
+    head: currentSource,
+  });
+  const prior = publicationHistory.history.filter(
+    (entry) => String(entry.run.id) === run,
+  );
+  assert.equal(
+    prior.length,
+    1,
+    "Missing or ambiguous recovery publication history",
+  );
+  const [previous] = prior;
+  assert.equal(previous.run.status, "completed");
+  assert.equal(previous.run.head_branch, "main");
+  assert.equal(previous.run.event, "workflow_dispatch");
+  const observed = authenticatePublicationAttempts(
+    previous.run,
+    previous.attempts,
+  );
+  const effects = attemptedPublicationJobs({
+    total_count: observed.executions.length,
+    jobs: observed.executions,
+  });
+  assert.deepEqual(previous.jobs.jobs, effects);
+  assert.equal(previous.jobs.total_count, effects.length);
+  assert.equal(
+    effects.length,
+    1,
+    "Recovery requires its exact prior staging effect",
+  );
+  const [effect] = effects;
+  assert.equal(effect.name, "stage");
+  assert.equal(String(effect.run_attempt), attempt);
+  stagingStepNames(effect, manifest.version);
+  assert.equal(previous.manifestSha256, qualified.manifestSha256);
+  assert.equal(
+    previous.originsSha256,
+    originsSha256,
+    "Recovery origin-map digest differs from archived history",
+  );
+  validatePublicationOrigins(
+    origins,
+    {
+      version: qualified.version,
+      artifactSource: qualified.source,
+      manifestSha: qualified.manifestSha256,
+      candidateRun: qualified.candidate.run,
+      run: currentRun,
+      attempt: currentAttempt,
+      controlSource: currentSource,
+      recovery: {
+        run: String(previous.run.id),
+        attempt: String(effect.run_attempt),
+        originsSha256: previous.originsSha256,
+      },
+      decision: qualified.decision,
+    },
+    manifest.archives,
+  );
+  const review = verifyReleaseAcceptance(
     Buffer.from(original),
     origin.reviewSha256,
     manifest,
@@ -490,6 +574,12 @@ export function verifyRetainedStagedReview(
     "review",
     { historical: true },
   );
+  assert.equal(
+    String(review.candidate.run),
+    String(qualified.candidate.run),
+    "Original review candidate run differs from archived qualification",
+  );
+  return review;
 }
 
 export function verifyPayloads(
@@ -780,6 +870,14 @@ export function verifyPayloads(
               origins,
               qualified,
               manifest,
+              {
+                stagingProvider: readJson(
+                  join(directory, "staging-provider.json"),
+                ),
+                publicationHistory: readJson(
+                  join(directory, "publication-history.json"),
+                ),
+              },
             );
       assert.equal(stagedReview.controller, origin.source);
       assert.equal(stagedReview.operationId, qualified.decision.operationId);

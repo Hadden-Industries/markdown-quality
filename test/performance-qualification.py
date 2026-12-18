@@ -6,6 +6,7 @@ import inspect
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -19,6 +20,32 @@ PACKAGE_NAME = "@hadden-industries/markdown-quality"
 
 
 class QualificationTests(unittest.TestCase):
+    def test_outer_observer_rejects_changed_or_incomplete_admission(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            admitted, selected = root / "admitted", root / "selected"
+            for package in (admitted, selected):
+                package.mkdir()
+                (package / "package.json").write_text(json.dumps({"name": PACKAGE_NAME, "version": "5.0.0"}))
+                (package / "cli.js").write_text("throw new Error('unexpected CLI execution');\n")
+            output = root / "output"
+            for action in ("--observe", "--observe-correctness"):
+                for identity, message in (
+                    ((str(admitted), "5.0.0"), "differs from the admitted package"),
+                    ((str(selected), "5.0.1"), "differs from the admitted package"),
+                    ((str(selected),), "requires both package root and version"),
+                ):
+                    with self.subTest(action=action, identity=identity):
+                        result = subprocess.run(
+                            [sys.executable, "-B", qualifier.__file__, action, "unused-node", str(selected / "cli.js"),
+                             str(root), str(output), "", *identity],
+                            capture_output=True, text=True, timeout=10,
+                        )
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn(message, result.stderr)
+                        self.assertEqual(result.stdout, "")
+            self.assertFalse(any(root.glob("output.*")))
+
     def test_retired_candidate_stops_before_reading_or_launching_comparison(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -48,6 +75,11 @@ class QualificationTests(unittest.TestCase):
             with patch.object(qualifier, "observe_in_owned_scope", return_value="owned") as own:
                 self.assertEqual(qualifier.observe("node", str(cli), root, output), "owned")
                 own.assert_called_once_with(qualifier.observe_owned, "node", str(cli), root, output, None, True,
+                                            (root, "5.0.0"))
+                own.reset_mock()
+                self.assertEqual(qualifier.observe("node", str(cli), root, output, None, str(root), "5.0.0",
+                                                   measure=False), "owned")
+                own.assert_called_once_with(qualifier.observe_owned, "node", str(cli), root, output, None, False,
                                             (root, "5.0.0"))
 
     def test_validator_keeps_the_timed_corpus_package_admission(self):
@@ -179,7 +211,7 @@ class QualificationTests(unittest.TestCase):
             for command in calls:
                 self.assertEqual(command[2], "--observe-correctness" if correctness_only else "--observe")
                 self.assertEqual(command[4], str(cli))
-                self.assertEqual(command[-1], POLICY_PATH)
+                self.assertEqual(command[7:], [POLICY_PATH, str(root.resolve()), "1.0.3"])
             report = json.loads((root / "observations/qualification.json").read_text())
             for corpus in report["corpora"].values():
                 self.assertTrue(corpus["retainedIncumbentFullResultOracleVerified"])

@@ -17,6 +17,7 @@ import {
 import { verifyReleaseAcceptance } from "../scripts/release-acceptance.js";
 import { verifyRetainedStagedReview } from "../scripts/release-assets.js";
 import { primaryRecoveryArchiveOptions } from "../scripts/release-controller.js";
+import { retainedCoreHistoryFixture } from "./publication-history-fixture.js";
 import { admitOwnerDispatch } from "../scripts/release-decision-transport.js";
 import { verifyStageTagGuard } from "../scripts/release-stage-guards.js";
 import {
@@ -1227,6 +1228,33 @@ async function assertOriginalPartialRecovery(version, t) {
         bundle,
       );
       assert.deepEqual(options, { historical: true });
+      if (qualified === qualification) {
+        const implicit = {
+          ...recovery,
+          manifestSha256: qualified.manifestSha256,
+        };
+        delete implicit.affectedManifestSha256;
+        assert.deepEqual(
+          primaryRecoveryArchiveOptions(
+            implicit,
+            qualified,
+            digest,
+            immutable,
+            bundle,
+          ),
+          { historical: true },
+        );
+        assert.deepEqual(
+          primaryRecoveryArchiveOptions(
+            { ...implicit, affectedManifestSha256: targetManifestSha256 },
+            qualified,
+            digest,
+            immutable,
+            bundle,
+          ),
+          { historical: false },
+        );
+      }
       if (qualified === qualification)
         assert.deepEqual(
           verifyReleaseAcceptance(
@@ -1302,6 +1330,12 @@ async function assertOriginalPartialRecovery(version, t) {
       },
       records: [{ ...origins.records[0], state: "retained" }],
     };
+    renewedQualification.originsSha256 = hash(JSON.stringify(retainedOrigins));
+    const archived = retainedCoreHistoryFixture(
+      retainedOrigins,
+      renewedQualification.originsSha256,
+      hash(JSON.stringify(origins)),
+    );
     assert.deepEqual(
       verifyReleaseAcceptance(
         currentBytes,
@@ -1318,6 +1352,7 @@ async function assertOriginalPartialRecovery(version, t) {
         retainedOrigins,
         renewedQualification,
         affected,
+        archived,
       ),
       accepted,
     );
@@ -1348,9 +1383,82 @@ async function assertOriginalPartialRecovery(version, t) {
           retainedOrigins,
           renewedQualification,
           affected,
+          archived,
         ),
       /Owner decision digest differs/u,
     );
+    const mismatchCandidate = { ...retainedOrigins, candidateRun: "123" };
+    const mismatchDigest = hash(JSON.stringify(mismatchCandidate));
+    assert.throws(
+      () =>
+        verifyRetainedStagedReview(
+          decisionBytes,
+          mismatchCandidate,
+          {
+            ...renewedQualification,
+            candidate: { run: "123" },
+            originsSha256: mismatchDigest,
+          },
+          affected,
+          {
+            ...archived,
+            publicationHistory: {
+              ...archived.publicationHistory,
+              originsSha256: mismatchDigest,
+            },
+          },
+        ),
+      /Original review candidate run differs/u,
+    );
+    for (const [label, change] of [
+      [
+        "provider source",
+        ({ stagingProvider }) => {
+          stagingProvider.run.head_sha = "c".repeat(40);
+        },
+      ],
+      [
+        "prior origin digest",
+        ({ publicationHistory }) => {
+          publicationHistory.history[1].originsSha256 = hash("wrong prior map");
+        },
+      ],
+      [
+        "absent prior digest",
+        ({ publicationHistory }) => {
+          publicationHistory.history[1].originsSha256 = null;
+        },
+      ],
+      [
+        "prior attempt",
+        ({ publicationHistory }) => {
+          publicationHistory.history[1].jobs.jobs[0].run_attempt = 2;
+        },
+      ],
+      [
+        "no prior effect",
+        ({ publicationHistory }) => {
+          const prior = publicationHistory.history[1];
+          prior.jobs = { total_count: 0, jobs: [] };
+          prior.attempts[0].jobs = prior.jobs;
+        },
+      ],
+    ]) {
+      const damaged = structuredClone(archived);
+      change(damaged);
+      assert.throws(
+        () =>
+          verifyRetainedStagedReview(
+            decisionBytes,
+            retainedOrigins,
+            renewedQualification,
+            affected,
+            damaged,
+          ),
+        { code: "ERR_ASSERTION" },
+        label,
+      );
+    }
     assert(matchesRecoveryTarget(operation, corePackage, target));
     assert.equal(
       matchesRecoveryTarget(operation, corePackage, {
