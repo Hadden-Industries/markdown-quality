@@ -368,18 +368,28 @@ def measurement_cli(cli):
     raise ValueError("No package manifest owns the performance CLI.")
 
 
+def performance_driver_command(node, cli, action_input, data, admitted_package, *,
+                               git_executable="", config="", backend="first-party", worker_path=None):
+    package, version = admitted_package
+    return [node, str(Path(__file__).with_name("performance-check.mjs")), cli, str(action_input),
+            str(data), git_executable, config, backend, str(worker_path) if worker_path else "",
+            str(package), version]
+
+
 def performance_command(node, cli, corpus, config=None, backend=None, worker_path=None, *, admitted_package=None):
     if admitted_package is None:
         cli, admitted_package = measurement_cli(cli)
-    package, version = admitted_package
+    _, version = admitted_package
     if backend is None:
         major = int(version.split(".", 1)[0])
         if major not in (3, 4, 5):
             raise ValueError("Unsupported corpus package generation")
         backend = {3: "native", 4: "wasm", 5: "first-party"}[major]
-    return [node, str(Path(__file__).with_name("performance-check.mjs")), cli, str(corpus),
-            json.dumps(ORACLES["invocationLimits"]), trusted_host_git(corpus),
-            config or "", backend, str(worker_path) if worker_path else "", str(package), version]
+    return performance_driver_command(
+        node, cli, corpus, json.dumps(ORACLES["invocationLimits"]), admitted_package,
+        git_executable=trusted_host_git(corpus), config=config or "", backend=backend,
+        worker_path=worker_path,
+    )
 
 
 def result_telemetry(result):
@@ -427,9 +437,10 @@ def observe_owned(node, cli, corpus, output, configuration, measure, admitted_pa
         raise ValueError("Observed operation failed or left active descendants")
     # The installed SDK loads its own result.schema.json and checks package
     # identity. Compile/validation overhead is outside the measurement.
-    subprocess.run([node, str(Path(__file__).with_name("performance-check.mjs")), cli,
-                    "--validate-result", str(result_path)],
-                   env=environment, check=True, timeout=30)
+    subprocess.run(
+        performance_driver_command(node, cli, "--validate-result", result_path, admitted_package),
+        env=environment, check=True, timeout=30,
+    )
     print(json.dumps(report))
 
 
