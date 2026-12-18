@@ -114,19 +114,7 @@ function* dollarProposals(text, start, end, softGap) {
         amountField,
         { raw, prefix, start: left, end: i + 1 },
       );
-      if (pending) {
-        const evidence =
-          pending.end === left + 1 && isolated?.credible
-            ? pending.competing
-            : pending.isolated;
-        if (evidence)
-          yield {
-            start: pending.start,
-            end: pending.end,
-            joins: pending.joins,
-            ...evidence,
-          };
-      }
+      if (pending && (pending.isolated || pending.competing)) yield pending;
       pending = { start: left, end: i + 1, joins, isolated, competing };
     }
     labelStart = currencyLabel;
@@ -135,81 +123,86 @@ function* dollarProposals(text, start, end, softGap) {
     amountField = fieldContinuation === i || fieldBoundary(text, start, i);
     joins = undefined;
   }
-  if (pending?.isolated)
-    yield {
-      start: pending.start,
-      end: pending.end,
-      joins: pending.joins,
-      ...pending.isolated,
-    };
+  if (pending && (pending.isolated || pending.competing)) yield pending;
+}
+
+const leave = (proposal) =>
+  proposal.isolated ??
+  (Object.hasOwn(proposal, "isolated") ? undefined : proposal);
+function withPosition(proposal, evidence) {
+  return {
+    start: proposal.start,
+    end: proposal.end,
+    joins: proposal.joins,
+    ...evidence,
+  };
 }
 
 export function* expressionCandidates(text, start, end, softGap) {
-  for (const candidate of dollarProposals(text, start, end, softGap)) {
-    if (!candidate.hold) yield candidate;
+  for (const proposal of dollarProposals(text, start, end, softGap)) {
+    const candidate = leave(proposal);
+    if (candidate && !candidate.hold) yield withPosition(proposal, candidate);
   }
 }
 
-// Adjacent candidates conflict only at their shared dollar. Maximize
-// strong, credible and independently supported spans in that order, then the
-// total. Two provisional charges cannot displace an intact formula.
-// Keep the earlier solution on a tie. Never copy a growing prefix.
+// A candidate faces the competing rank only when the independently chosen
+// suffix actually uses its credible right neighbor. Keep the two best suffix
+// scores and reconstruct in source order without copying any prefixes.
 function* selectChain(chain) {
   const keep = new Uint8Array(chain.length);
-  let strong = 0,
-    formulas = 0,
-    priorFormulas = 0,
-    independent = 0,
-    priorIndependent = 0,
-    total = 0,
-    priorStrong = 0,
-    priorTotal = 0;
-  for (let i = 0; i < chain.length; i++) {
-    const candidate = chain[i];
-    const credible = candidate.credible;
-    const withStrong = priorStrong + Number(candidate.strong);
-    const withTotal = priorTotal + 1;
-    const withFormulas = priorFormulas + Number(credible);
-    const withIndependent =
-      priorIndependent + Number(candidate.independent === true);
-    priorIndependent = independent;
-    priorFormulas = formulas;
-    priorStrong = strong;
-    priorTotal = total;
-    // Keep the hold's original endpoints in the chain. An unconfirmed
-    // neighbor cannot claim one and conceal prose while the gap is disputed.
+  const usesCompetition = new Uint8Array(chain.length);
+  let suffix = [0, 0, 0, 0],
+    nonadjacent = suffix,
+    nextCredible = false;
+  const hold = (proposal) => Boolean(proposal && leave(proposal)?.hold);
+  for (let i = chain.length - 1; i >= 0; i--) {
+    const proposal = chain[i];
+    const competitive = nextCredible && Object.hasOwn(proposal, "competing");
+    const candidate = competitive ? proposal.competing : leave(proposal);
+    const credible = Boolean(candidate?.credible);
+    const after = suffix;
     if (
-      candidate.hold ||
-      (!credible && (chain[i - 1]?.hold || chain[i + 1]?.hold))
-    )
-      continue;
-    if (
-      withStrong > strong ||
-      (withStrong === strong &&
-        (withFormulas > formulas ||
-          (withFormulas === formulas &&
-            (withIndependent > independent ||
-              (withIndependent === independent && withTotal > total)))))
+      candidate &&
+      !candidate.hold &&
+      (credible || (!hold(chain[i - 1]) && !hold(chain[i + 1])))
     ) {
-      keep[i] = 1;
-      strong = withStrong;
-      formulas = withFormulas;
-      independent = withIndependent;
-      total = withTotal;
+      const proposed = [
+        nonadjacent[0] + Number(candidate.strong),
+        nonadjacent[1] + Number(credible),
+        nonadjacent[2] + Number(candidate.independent === true),
+        nonadjacent[3] + 1,
+      ];
+      const firstDifference = proposed.findIndex(
+        (value, j) => value !== suffix[j],
+      );
+      if (
+        firstDifference < 0 ||
+        proposed[firstDifference] > suffix[firstDifference]
+      ) {
+        keep[i] = 1;
+        usesCompetition[i] = Number(competitive);
+        suffix = proposed;
+      }
     }
+    nonadjacent = after;
+    nextCredible = Boolean(keep[i] && credible);
   }
-  // Recover the chosen intervals without recursion, then emit them in
-  // source order. A retained pair retires its immediate predecessor.
-  for (let i = chain.length - 1; i > 0; i--) if (keep[i]) keep[--i] = 0;
+  for (let i = 0; i + 1 < chain.length; i++) if (keep[i]) keep[++i] = 0;
   for (let i = 0; i < chain.length; i++) {
-    const candidate = chain[i];
-    if (keep[i]) yield candidate;
-    else if (candidate.hold && !keep[i - 1] && !keep[i + 1])
-      yield {
-        start: candidate.hold.start,
-        end: candidate.hold.end,
-        authoredGap: true,
-      };
+    const proposal = chain[i];
+    if (keep[i]) {
+      const evidence = usesCompetition[i]
+        ? proposal.competing
+        : leave(proposal);
+      // The public test seam also accepts already ranked plain candidates.
+      yield Object.hasOwn(proposal, "isolated")
+        ? withPosition(proposal, evidence)
+        : proposal;
+    } else {
+      const gap = leave(proposal)?.hold;
+      if (gap && !keep[i - 1] && !keep[i + 1])
+        yield { start: gap.start, end: gap.end, authoredGap: true };
+    }
   }
 }
 

@@ -507,6 +507,11 @@ function expression(tokens, start = 0, limit = tokens.length) {
     formal = false,
     implicit = false,
     needed = true;
+  // Only the top-level walk records which factors it can independently explain.
+  const ownership =
+    start === 0 && limit === tokens.length ? new Uint8Array(limit) : null;
+  let qualifiedOperand = false;
+  let poweredOperand = false;
   let last = start,
     relationSeen = false,
     equated = false;
@@ -621,6 +626,32 @@ function expression(tokens, start = 0, limit = tokens.length) {
     if (!terms && term.coefficient) symbolicMultiplier = term.symbolic;
     const atom = tokens.get(term.atom);
     const factor = term.coefficient || isNumber(atom) || variable(atom);
+    if (ownership) {
+      poweredOperand ||= term.powered;
+      const predecessor = tokens.get(at - 1);
+      const argument = tokens.get(term.end);
+      const application =
+        isName(atom) &&
+        term.end === term.atom + 1 &&
+        argument?.space &&
+        isMark(predecessor) &&
+        (variableFactor(argument) ||
+          (namedApplication.test(atom.value) &&
+            (isNumber(argument) || argument.kind === "quantity")));
+      if (
+        application ||
+        (isName(atom) && term.powered && variableFactor(atom))
+      ) {
+        ownership[term.atom] = 1;
+        qualifiedOperand = true;
+      }
+      for (let owned = term.atom; owned < term.end;) {
+        const part = tokens.get(owned);
+        if (part.kind === "group" && part.valid && part.mathematical)
+          ownership[owned] = 2;
+        owned = part.next;
+      }
+    }
     const factorial =
       term.postfixed &&
       factor &&
@@ -658,7 +689,9 @@ function expression(tokens, start = 0, limit = tokens.length) {
       if (
         variableFactor(tokens.get(at)) &&
         tokens.get(at + 1)?.value === "!" &&
-        at + 2 === limit
+        (at + 2 === limit ||
+          isMark(tokens.get(at + 2)) ||
+          isEquation(tokens.get(at + 2)))
       ) {
         formal = true;
         algebraic = true;
@@ -751,6 +784,9 @@ function expression(tokens, start = 0, limit = tokens.length) {
     symbolicGroup,
     symbolicMultiplier,
     firstOperator,
+    ownership,
+    qualifiedOperand,
+    poweredOperand,
   };
 }
 
@@ -913,6 +949,28 @@ function priceNote(tokens, at, afterAmount, afterCharge) {
     return "text";
 }
 
+function itemizedRateEnd(tokens, start) {
+  if (!/^[,;]$/u.test(tokens.get(start)?.value ?? "")) return;
+  const count = tokens.get(start + 1);
+  const multiplication = tokens.get(start + 2);
+  const costCurrency = tokens.get(start + 3);
+  const cost = tokens.get(start + 4);
+  const equality = tokens.get(start + 5);
+  const totalCurrency = tokens.get(start + 6);
+  const total = tokens.get(start + 7);
+  if (
+    isNumber(count) &&
+    /^[×*]$/u.test(multiplication?.value ?? "") &&
+    costCurrency?.value === "\\$" &&
+    isNumber(cost) &&
+    equality?.value === "=" &&
+    totalCurrency?.value === "\\$" &&
+    isNumber(total) &&
+    stops.has(tokens.get(start + 8)?.value)
+  )
+    return start + 8;
+}
+
 function price(tokens) {
   const right = lastAmount(tokens);
   const first = signs.has(tokens.get(0)?.value) ? 1 : 0;
@@ -945,6 +1003,12 @@ function price(tokens) {
     escapedCharge = false,
     chargeLabel = false,
     monetaryTotal = false;
+  const itemized = rate ? itemizedRateEnd(tokens, at) : undefined;
+  if (itemized !== undefined) {
+    at = itemized;
+    monetaryTotal = true;
+    escapedCharge = true;
+  }
   if (tokens.get(at)?.value === "!" && signs.has(tokens.get(at + 1)?.value))
     at++;
   const charge = signs.has(tokens.get(at)?.value);
@@ -1077,29 +1141,15 @@ function rightEdge(tokens, math) {
 
 // Price descriptions contain ordinary words and qualifiers. A word
 // immediately applied to a variable or coefficient can be a function.
-function monetaryProsePrefix(
-  tokens,
-  end,
-  { mathematical = false, arithmeticApplications = false } = {},
-) {
+function monetaryProsePrefix(tokens, end, ownership) {
   let words = 0;
-  let noteEnd = 0;
   for (let at = 0; at < end; at++) {
     const token = tokens.get(at);
-    if (
-      mathematical &&
-      at >= noteEnd &&
-      token.kind === "group" &&
-      token.next <= end
-    ) {
-      noteEnd = token.next;
-      // The completed math walk took this operand. Its internal names
-      // cannot supply outer prose evidence; a price-note walk reads them.
-      if (token.valid && token.mathematical) {
-        at = noteEnd - 1;
-        continue;
-      }
+    if (ownership?.[at] === 2) {
+      at = token.next - 1;
+      continue;
     }
+    if (ownership?.[at] === 1) continue;
     if (
       token.kind === "command" &&
       tokens.get(at + 1)?.kind === "group" &&
@@ -1117,9 +1167,7 @@ function monetaryProsePrefix(
     const coefficient = tokens.get(at + 2);
     const previous = tokens.get(at - 1);
     const knownCall = namedApplication.test(token.value);
-    const application =
-      knownCall ||
-      (arithmeticApplications && isMark(previous) && variableFactor(argument));
+    const application = knownCall;
     if (
       (argument?.kind === "group" &&
         argument.valid &&
@@ -1145,6 +1193,21 @@ function monetaryProsePrefix(
 
 // An attached stop in a later prose clause cannot be consumed by an
 // earlier price. Read top-level tokens only, preserving grouped operands.
+const capitalizedProse = /^\p{Lu}[\p{Ll}\p{M}]+$/u;
+
+function fusedNoteProse(tokens, end) {
+  const punctuation = tokens.get(end);
+  const next = tokens.get(end + 1);
+  return (
+    (/^[!?]$/u.test(punctuation?.value ?? "") &&
+      !punctuation.space &&
+      next &&
+      !next.space &&
+      capitalizedProse.test(next.value)) ||
+    laterProseStop(tokens, end)
+  );
+}
+
 function laterProseStop(tokens, end) {
   let afterStop = false;
   for (let at = end; at < tokens.length;) {
@@ -1158,9 +1221,9 @@ function laterProseStop(tokens, end) {
     if (afterStop && /^[!?]$/u.test(next?.value ?? "") && !next.space) {
       const following = tokens.get(at + 2);
       if (
-        /^\p{Lu}[\p{Ll}\p{M}]+$/u.test(token.value) &&
+        capitalizedProse.test(token.value) &&
         !following?.space &&
-        /^\p{Lu}[\p{Ll}\p{M}]+$/u.test(following?.value ?? "")
+        capitalizedProse.test(following?.value ?? "")
       )
         return true;
     }
@@ -1220,6 +1283,14 @@ const amountContinuation =
 
 // Give an explicit mathematical construction priority over an apparent
 // price. An operator or a column separator alone does not qualify.
+function equationReference(tokens, annotation) {
+  if (!["reference", "abbreviated"].includes(annotation)) return false;
+  const marker = tokens.get(
+    tokens.length - (annotation === "abbreviated" ? 3 : 2),
+  );
+  return marker?.value === "Eq" || marker?.value === "Equation";
+}
+
 function classify(tokens, math, money, opens, after, amountField) {
   const t = tokens.get(0);
   if (!t) return;
@@ -1227,6 +1298,10 @@ function classify(tokens, math, money, opens, after, amountField) {
   const numeric = isNumber(tokens.get(signed));
   const annotation = numeric && formulaAnnotation(tokens, math);
   const monetaryPrefix = numeric && monetaryProsePrefix(tokens, math.end);
+  const outerProse =
+    numeric && monetaryProsePrefix(tokens, math.end, math.ownership);
+  const equationNote = equationReference(tokens, annotation);
+  const quotientFormula = equationNote && math.poweredOperand && math.symbolic;
   const establishedRate = money.rateHost && money.rateUnit;
   const labeledRate = amountField && money.rateHost;
   const resultReference =
@@ -1244,32 +1319,35 @@ function classify(tokens, math, money, opens, after, amountField) {
     (!numberedRelation || monetaryPrefix || money.escapedCharge) &&
     ((money.monetaryTotal && money.right) ||
       (money.escapedCharge &&
+        !math.symbolicMultiplier &&
         (monetaryPrefix || (money.kind !== "none" && amountField))) ||
       (money.right &&
         (establishedRate || monetaryPrefix || measuredPrice) &&
-        (measuredPrice || amountContinuation.test(after))) ||
+        (measuredPrice ||
+          (!quotientFormula && amountContinuation.test(after)))) ||
       (money.kind === "column" &&
         money.right &&
         (amountField || establishedRate)));
   const mathematicalHost =
     math.equated ||
+    quotientFormula ||
+    (math.qualifiedOperand && math.operators > 1) ||
     (math.compound && math.symbolicMultiplier) ||
     (math.symbolicGroup && (math.compound || math.operators > 0)) ||
     (math.symbolic && math.operators > Number(math.firstOperator === "/"));
   if (annotation && !completedPrice) {
     const numbered = annotation === "reference" || annotation === "abbreviated";
-    const completeHost =
-      mathematicalHost &&
-      (!monetaryPrefix ||
-        math.equated ||
-        (math.compound && math.symbolicGroup && money.kind === "none"));
+    const completeHost = mathematicalHost && (!outerProse || math.equated);
     if (completeHost || (numbered && math.compound && !monetaryPrefix)) {
       // An independently parsed right-hand formula outranks a possible
       // reference on a rate or a labeled field. A unit need not be named
       // in a vocabulary to leave the completed left interval eligible.
       if (
         opens &&
-        (establishedRate || labeledRate || (amountField && money.scopedBinder))
+        (establishedRate ||
+          labeledRate ||
+          money.measuredNote ||
+          (amountField && money.scopedBinder))
       )
         return "possible";
       return "certain";
@@ -1515,13 +1593,15 @@ export function expressionAlternatives(
   // dollar, even if the amount does not belong to another expression.
   if (opens && /^[+−-][.,]?\p{Nd}/u.test(after) && !rightEdge(tokens, math))
     return {};
+  const annotation = formulaAnnotation(tokens, math);
   const roles =
     scope &&
     !reversed &&
     deriveDollarRoles(tokens, {
       math,
       price: money,
-      annotation: formulaAnnotation(tokens, math),
+      annotation,
+      equationNote: equationReference(tokens, annotation),
       body: scope.raw,
       prefix: scope.prefix,
       field: amountField,
@@ -1532,11 +1612,8 @@ export function expressionAlternatives(
       exteriorAmountQualifier: amountContinuation.test(after),
       readNote: (group) => noteItems(tokens, group.index + 1, group.next - 1),
       monetaryNote: (extent) => monetaryProsePrefix(tokens, extent),
-      isProse: (extent, applications) =>
-        monetaryProsePrefix(tokens, extent, {
-          mathematical: true,
-          arithmeticApplications: applications,
-        }),
+      isProse: (extent) => monetaryProsePrefix(tokens, extent, math.ownership),
+      fusedNoteProse: (extent) => fusedNoteProse(tokens, extent),
     });
   if (roles?.kind === "amounts") return {};
   if (roles?.kind === "formula") {

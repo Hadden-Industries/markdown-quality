@@ -25,6 +25,15 @@ const review = JSON.parse(
     "utf8",
   ),
 );
+const clauseOwnershipReplay = JSON.parse(
+  readFileSync(
+    new URL(
+      "./fixtures/formatter-oracle/clause-ownership-replay.json",
+      import.meta.url,
+    ),
+    "utf8",
+  ),
+).cases;
 
 async function assertOutcome(observer, item) {
   const rawItem = item.rawTarget ? { ...item, target: item.rawTarget } : item;
@@ -77,19 +86,63 @@ async function assertOutcome(observer, item) {
 
 test("the 23 reviewed clause ownership witnesses stay exact at each route", async (t) => {
   const observer = sourceObservation(root);
-  const { cases } = JSON.parse(
+  assert.equal(clauseOwnershipReplay.length, 23);
+  assert.equal(new Set(clauseOwnershipReplay.map(({ id }) => id)).size, 23);
+  for (const item of clauseOwnershipReplay)
+    await t.test(item.id, () => assertOutcome(observer, item));
+});
+
+test("the selective recovery inventory preserves the frozen product outcomes", async (t) => {
+  const { cases, existingControls, excludedExploratory } = JSON.parse(
     readFileSync(
       new URL(
-        "./fixtures/formatter-oracle/clause-ownership-replay.json",
+        "./fixtures/formatter-oracle/selective-recovery.json",
         import.meta.url,
       ),
       "utf8",
     ),
   );
-  assert.equal(cases.length, 23);
-  assert.equal(new Set(cases.map(({ id }) => id)).size, 23);
-  for (const item of cases)
-    await t.test(item.id, () => assertOutcome(observer, item));
+  assert.equal(
+    cases.filter(({ admission }) => admission === "required").length,
+    22,
+  );
+  assert.equal(
+    cases.filter(({ admission }) => admission === "control").length,
+    7,
+  );
+  assert.equal(
+    cases.filter(({ admission }) => admission === "outer-curly").length,
+    8,
+  );
+  assert.equal(cases.length, 37);
+  assert.equal(cases.filter(({ group }) => group === "dollar").length, 22);
+  assert.equal(cases.filter(({ group }) => group === "quotation").length, 15);
+  assert.equal(existingControls.length, 9);
+  assert.equal(excludedExploratory.length, 7);
+  const allIds = [
+    ...cases.map(({ id }) => id),
+    ...existingControls.map(({ id }) => id),
+    ...excludedExploratory,
+  ];
+  assert.equal(new Set(allIds).size, allIds.length);
+  const replayIds = new Set(clauseOwnershipReplay.map(({ id }) => id));
+  const replayInputs = new Set(clauseOwnershipReplay.map(({ input }) => input));
+  for (const { fixtureId } of existingControls)
+    assert.ok(replayIds.has(fixtureId), fixtureId);
+  assert.equal(
+    new Set(existingControls.map(({ fixtureId }) => fixtureId)).size,
+    9,
+  );
+  assert.equal(new Set(cases.map(({ input }) => input)).size, cases.length);
+  for (const { id, input } of cases) assert.ok(!replayInputs.has(input), id);
+
+  const observer = sourceObservation(root);
+  for (const group of ["dollar", "quotation"]) {
+    await t.test(group, async (groupTest) => {
+      for (const item of cases.filter((entry) => entry.group === group))
+        await groupTest.test(item.id, () => assertOutcome(observer, item));
+    });
+  }
 });
 
 test("the 15 approved money and formula repairs pass independently at each route", async () => {
