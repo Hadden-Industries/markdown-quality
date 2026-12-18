@@ -140,6 +140,26 @@ test("SDK check and format start from authored bytes, then both reruns consume f
   assert.equal(assessStrictReport(frozen, report).status, "incomplete");
 });
 
+test("SDK recheck requires a scoped first check of the authored input", () => {
+  const { frozen, report, format, check, recheck } = sdkSeries();
+  for (const obligation of frozen.obligations.filter(
+    ({ caseId }) => caseId === format.caseId,
+  ))
+    obligation.variant = "authored";
+  check.variant = "alternate";
+  const problem = assessStrictReport(frozen, report);
+  assert.equal(problem.status, "incomplete");
+  assert.match(problem.problems[0], /missing.*first.*check.*sdk-recheck/iu);
+
+  frozen.obligations = frozen.obligations.filter(
+    ({ id }) => id !== check.id && id !== recheck.id,
+  );
+  const formatOnly = greenReport(frozen);
+  formatOnly.records.find(({ id }) => id === format.id).outputSha256 =
+    recheck.measurements.candidate.inputSha256;
+  assert.equal(assessStrictReport(frozen, formatOnly).status, "pass");
+});
+
 test("independent assertions cannot report conflicting bytes from one measured execution", () => {
   const { frozen, report, format, repeat } = sdkSeries();
   const other = structuredClone(format);
@@ -174,6 +194,47 @@ test("unbound repeats retain every independent missing or unavailable observatio
   assert.deepEqual(result.unavailable, [
     { role: "candidate", id: format.id, reason: predecessor.reason },
     { role: "candidate", id: check.id, reason: "missing" },
+  ]);
+});
+
+test("duplicate predecessors retain conflicts and the full unavailable inventory", () => {
+  const { frozen, report, format, check, repeat, recheck } = sdkSeries();
+  const initialCheck = report.records.find(({ id }) => id === check.id);
+  initialCheck.status = "unavailable";
+  initialCheck.reason = "authored check did not produce evidence";
+  const predecessor = report.records.find(({ id }) => id === format.id);
+  report.records.push({
+    ...predecessor,
+    outputSha256: hash("conflicting duplicate output"),
+  });
+  report.records.push({
+    ...predecessor,
+    status: "unavailable",
+    reason: "the duplicate producer was unavailable",
+  });
+  report.records = report.records.filter(({ id }) => id !== "layout-format");
+  const result = assessStrictReport(frozen, report);
+  assert.equal(result.status, "incomplete");
+  assert.equal(result.exitCode, 2);
+  for (const pattern of [
+    /duplicate-observation/u,
+    /Conflicting outputs for sdk-format/u,
+    new RegExp("Unbound repeat observation: " + repeat.id, "u"),
+    new RegExp("Unbound repeat observation: " + recheck.id, "u"),
+  ])
+    assert(
+      result.problems.some((problem) => pattern.test(problem)),
+      String(pattern),
+    );
+  assert.deepEqual(result.unavailable, [
+    { role: "candidate", id: check.id, reason: initialCheck.reason },
+    {
+      role: "candidate",
+      id: format.id,
+      reason: "the duplicate producer was unavailable",
+    },
+    { role: "candidate", id: "layout-format", reason: "missing" },
+    { role: "prettier-layout", id: "layout-format", reason: "missing" },
   ]);
 });
 
@@ -611,6 +672,46 @@ test("qualification binds challenge obligations to the full approved inventory",
     () =>
       admission.verifyChallengeInventory(bytes, [...checkFirst, repeat], true),
     /Missing pass-1.*revealed-a.*format/u,
+  );
+  const otherVariant = { ...repeat, variant: "alternate" };
+  assert.throws(
+    () =>
+      admission.verifyChallengeInventory(
+        bytes,
+        [...obligations, otherVariant],
+        true,
+      ),
+    /Missing pass-1.*revealed-a.*format.*alternate/u,
+  );
+  const sdkFormat = {
+    ...obligations[0],
+    id: "revealed-a-sdk-format",
+    variant: "authored",
+    references: [],
+    measurements: {
+      candidate: { ...obligations[0].measurements.candidate, stage: "sdk" },
+      parent: { ...obligations[0].measurements.parent, stage: "sdk" },
+    },
+  };
+  const sdkCheck = structuredClone(sdkFormat);
+  sdkCheck.id = "revealed-a-sdk-check";
+  for (const key of Object.values(sdkCheck.measurements))
+    key.operation = "check";
+  const sdkRecheck = structuredClone(sdkCheck);
+  sdkRecheck.id = "revealed-a-sdk-recheck";
+  sdkRecheck.previousMeasurement = sdkFormat.id;
+  for (const [role, key] of Object.entries(sdkRecheck.measurements)) {
+    key.pass = 2;
+    key.inputSha256 = hash(role + " formatted");
+  }
+  const sdkInventory = [...obligations, sdkFormat, sdkCheck, sdkRecheck];
+  assert.doesNotThrow(() =>
+    admission.verifyChallengeInventory(bytes, sdkInventory, true),
+  );
+  sdkCheck.variant = "alternate";
+  assert.throws(
+    () => admission.verifyChallengeInventory(bytes, sdkInventory, true),
+    /Missing pass-1.*revealed-a.*check.*authored/u,
   );
   assert.throws(
     () => admission.verifyChallengeInventory(bytes, [obligations[0], repeat]),

@@ -15,9 +15,14 @@ import {
   rollbackRelease,
 } from "../scripts/release-identity.js";
 import { verifyReleaseAcceptance } from "../scripts/release-acceptance.js";
+import { verifyRetainedStagedReview } from "../scripts/release-assets.js";
+import { primaryRecoveryArchiveOptions } from "../scripts/release-controller.js";
 import { admitOwnerDispatch } from "../scripts/release-decision-transport.js";
 import { verifyStageTagGuard } from "../scripts/release-stage-guards.js";
-import { readReleaseOperation } from "../scripts/release-operation.js";
+import {
+  matchesRecoveryTarget,
+  readReleaseOperation,
+} from "../scripts/release-operation.js";
 import { executeFamilyLabels } from "../scripts/family-labels.js";
 import { stagingStepNames } from "../scripts/publication-steps.js";
 import {
@@ -29,6 +34,7 @@ import { bindStagingReconciliation } from "../scripts/release-staging-evidence.j
 import {
   admitPriorReleaseEffects,
   completedStagingRecovery,
+  verifyRecoveryAttribution,
 } from "../scripts/release-history.js";
 import {
   coreReviewFixture,
@@ -1009,7 +1015,7 @@ test("an admitted Windows inventory cannot stand in for both offline recipient l
     );
 });
 
-async function assertOriginalPartialRecovery(version) {
+async function assertOriginalPartialRecovery(version, t) {
   const member = {
     ...core,
     name: "core",
@@ -1024,7 +1030,21 @@ async function assertOriginalPartialRecovery(version) {
   };
   const manifest = JSON.stringify(affected);
   const accepted = coreReviewFixture(affected, hash(manifest));
+  const restored = version === "4.0.1" ? release.version : null;
+  accepted.guards.selectedLabels[corePackage] = restored;
   const decisionBytes = JSON.stringify(accepted);
+  if (restored)
+    assert.throws(
+      () =>
+        verifyReleaseAcceptance(
+          Buffer.from(decisionBytes),
+          hash(decisionBytes),
+          affected,
+          hash(manifest),
+          "review",
+        ),
+      /performance comparison is retired for new promotion/u,
+    );
   const decision = {
     channel: accepted.channel,
     operationId: accepted.operationId,
@@ -1060,25 +1080,28 @@ async function assertOriginalPartialRecovery(version) {
     decision,
     origin: origins.records[0],
   };
-  const journal =
+  const journalFor = (subject) =>
     ["attempted", "outcome-unknown"]
-      .map((state) => JSON.stringify({ ...intent, state }))
+      .map((state) => JSON.stringify({ ...subject, state }))
       .join("\n") + "\n";
+  const journal = journalFor(intent);
+  const retained = (text) => ({
+    sha256: hash(text),
+    base64: Buffer.from(text).toString("base64"),
+  });
   const files = Object.fromEntries(
     Object.entries({
       "frozen-release/release-manifest.json": manifest,
       "provider/release-review.json": decisionBytes,
       "frozen-release/publication-origins.json": JSON.stringify(origins),
       "staging-journal/core.jsonl": journal,
-    }).map(([name, text]) => [
-      name,
-      { sha256: hash(text), base64: Buffer.from(text).toString("base64") },
-    ]),
+    }).map(([name, text]) => [name, retained(text)]),
   );
   const entry = {
     run,
     attempt: 1,
     job: {
+      id: 901,
       name: "stage",
       run_id: 12,
       run_attempt: 1,
@@ -1088,15 +1111,40 @@ async function assertOriginalPartialRecovery(version) {
     },
     files,
   };
+  const targetArchive = {
+    package: corePackage,
+    ...archiveDigests(Buffer.from("independent restoration core")),
+  };
+  const targetManifestSha256 = hash(
+    JSON.stringify({ ...release, archives: [targetArchive] }),
+  );
+  const targetQualification = {
+    ...release,
+    schemaVersion: 3,
+    source,
+    archives: [targetArchive],
+    manifestSha256: targetManifestSha256,
+  };
+  const target = {
+    qualificationSha256: hash(JSON.stringify(targetQualification)),
+    qualified: targetQualification,
+  };
   const operation = {
+    operation: "partial",
+    manifestSha256: targetManifestSha256,
     affectedManifestSha256: hash(manifest),
+    originalWriter: { run: "12", attempt: "1", job: "901" },
     originalDecisionSha256: hash(decisionBytes),
     originalOperationId: accepted.operationId,
     label: "pilot",
     originalJournals: { [corePackage]: hash(journal) },
     scope: { npm: [corePackage] },
     priors: { [corePackage]: version },
-    targets: { [corePackage]: null },
+    targets: { [corePackage]: restored },
+    targetIntegrities: {
+      [corePackage]: target.qualified.archives[0].integrity,
+    },
+    targetQualifications: { [corePackage]: target.qualificationSha256 },
     originalJournalSha256: hash(journal),
   };
   let successfulReadbacks = 0;
@@ -1134,6 +1182,225 @@ async function assertOriginalPartialRecovery(version) {
     [corePackage],
   );
   assert.equal(verified.observation.integrity, member.integrity);
+  verifyRecoveryAttribution(operation, [verified]);
+  if (restored) {
+    const qualification = {
+      schemaVersion: 3,
+      version,
+      source,
+      manifestSha256: hash(manifest),
+      archives: [member],
+      candidate: { run: accepted.candidate.run },
+      decision,
+    };
+    const bundle = consumer(t);
+    const qualificationPath = join(bundle, "qualification.json");
+    for (const qualified of [qualification, target.qualified]) {
+      const qualificationBytes = Buffer.from(JSON.stringify(qualified));
+      const digest = hash(qualificationBytes);
+      writeFileSync(qualificationPath, qualificationBytes);
+      const immutable = {
+        id: 20,
+        tag_name: `v${qualified.version}`,
+        immutable: true,
+        draft: false,
+        assets: [
+          {
+            name: "qualification.json",
+            state: "uploaded",
+            size: qualificationBytes.length,
+            digest: `sha256:${digest}`,
+          },
+        ],
+      };
+      const recovery = {
+        ...operation,
+        releaseId: immutable.id,
+        manifestSha256: qualified.manifestSha256,
+        qualificationSha256: digest,
+      };
+      const options = primaryRecoveryArchiveOptions(
+        recovery,
+        qualified,
+        digest,
+        immutable,
+        bundle,
+      );
+      assert.deepEqual(options, { historical: true });
+      if (qualified === qualification)
+        assert.deepEqual(
+          verifyReleaseAcceptance(
+            Buffer.from(decisionBytes),
+            decision.reviewSha256,
+            affected,
+            qualified.manifestSha256,
+            "review",
+            options,
+          ),
+          accepted,
+        );
+      assert.deepEqual(
+        primaryRecoveryArchiveOptions(
+          { ...recovery, operation: "promote" },
+          qualified,
+          digest,
+          immutable,
+          bundle,
+        ),
+        { historical: false },
+      );
+      assert.throws(() =>
+        primaryRecoveryArchiveOptions(
+          recovery,
+          qualified,
+          digest,
+          {
+            ...immutable,
+            assets: [
+              {
+                ...immutable.assets[0],
+                digest: `sha256:${hash("wrong archive qualification")}`,
+              },
+            ],
+          },
+          bundle,
+        ),
+      );
+      const substituted = Buffer.from(qualificationBytes);
+      substituted[0] = 0x5b;
+      writeFileSync(qualificationPath, substituted);
+      assert.throws(
+        () =>
+          primaryRecoveryArchiveOptions(
+            recovery,
+            qualified,
+            digest,
+            immutable,
+            bundle,
+          ),
+        /Archived qualification differs from owner approval/u,
+      );
+    }
+
+    const currentReview = structuredClone(accepted);
+    delete currentReview.readiness.performanceAdmission;
+    delete currentReview.readiness.performanceAdmissionSha256;
+    const currentBytes = Buffer.from(JSON.stringify(currentReview));
+    const currentDecision = { ...decision, reviewSha256: hash(currentBytes) };
+    const renewedQualification = {
+      ...qualification,
+      decision: currentDecision,
+    };
+    const retainedOrigins = {
+      ...origins,
+      run: "13",
+      decision: currentDecision,
+      recovery: {
+        run: "12",
+        attempt: "1",
+        originsSha256: hash(JSON.stringify(origins)),
+      },
+      records: [{ ...origins.records[0], state: "retained" }],
+    };
+    assert.deepEqual(
+      verifyReleaseAcceptance(
+        currentBytes,
+        currentDecision.reviewSha256,
+        affected,
+        qualification.manifestSha256,
+        "review",
+      ),
+      currentReview,
+    );
+    assert.deepEqual(
+      verifyRetainedStagedReview(
+        decisionBytes,
+        retainedOrigins,
+        renewedQualification,
+        affected,
+      ),
+      accepted,
+    );
+    assert.throws(
+      () =>
+        verifyRetainedStagedReview(
+          decisionBytes,
+          origins,
+          qualification,
+          affected,
+        ),
+      /requires a retained staging origin/u,
+    );
+    assert.throws(
+      () =>
+        verifyRetainedStagedReview(
+          decisionBytes,
+          { ...retainedOrigins, recovery: null },
+          renewedQualification,
+          affected,
+        ),
+      /Ordinary publication cannot admit mixed origins/u,
+    );
+    assert.throws(
+      () =>
+        verifyRetainedStagedReview(
+          currentBytes,
+          retainedOrigins,
+          renewedQualification,
+          affected,
+        ),
+      /Owner decision digest differs/u,
+    );
+    assert(matchesRecoveryTarget(operation, corePackage, target));
+    assert.equal(
+      matchesRecoveryTarget(operation, corePackage, {
+        ...target,
+        qualified: affected,
+      }),
+      false,
+    );
+    assert.equal(
+      matchesRecoveryTarget(operation, corePackage, {
+        ...target,
+        qualificationSha256: hash("another restoration qualification"),
+      }),
+      false,
+    );
+    await assert.rejects(
+      authenticateStagingRecovery(
+        entry,
+        { ...operation, affectedManifestSha256: targetManifestSha256 },
+        provider,
+      ),
+      /Bind the affected candidate separately/u,
+    );
+    await assert.rejects(
+      authenticateStagingRecovery(
+        entry,
+        { ...operation, originalDecisionSha256: target.qualificationSha256 },
+        provider,
+      ),
+      /Owner decision digest differs/u,
+    );
+    const wrongOrigin = retained(
+      journalFor({ ...intent, origin: { ...intent.origin, run: "13" } }),
+    );
+    await assert.rejects(
+      authenticateStagingRecovery(
+        {
+          ...entry,
+          files: { ...files, "staging-journal/core.jsonl": wrongOrigin },
+        },
+        {
+          ...operation,
+          originalJournals: { [corePackage]: wrongOrigin.sha256 },
+          originalJournalSha256: wrongOrigin.sha256,
+        },
+        provider,
+      ),
+      { code: "ERR_ASSERTION", actual: "13", expected: "12" },
+    );
+  }
   const companion = nativeReleasePackages["win32-x64"];
   await assert.rejects(
     authenticateStagingRecovery(
@@ -1154,7 +1421,9 @@ async function assertOriginalPartialRecovery(version) {
 
 test("partial recovery attributes the original interrupted core-only request to its schema-3 decision", async (t) => {
   for (const version of ["4.0.0", "4.0.1"])
-    await t.test(version, () => assertOriginalPartialRecovery(version));
+    await t.test(version, (subtest) =>
+      assertOriginalPartialRecovery(version, subtest),
+    );
 });
 
 test("one core pilot request needs its authenticated origin and an uncertain response cannot be replayed", (t) => {

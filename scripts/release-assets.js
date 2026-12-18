@@ -52,6 +52,7 @@ import {
   bindStagingReconciliation,
   readStagingJournal,
 } from "./release-staging-evidence.js";
+import { validatePublicationOrigins } from "./publication-origins.js";
 import {
   consumerReleaseIdentity,
   validateConsumer,
@@ -455,6 +456,42 @@ export function verifyProvider(provider, expected) {
   }
 }
 
+/** Read the original review bound by the archived staging reconciliation. */
+export function verifyRetainedStagedReview(
+  original,
+  origins,
+  qualified,
+  manifest,
+) {
+  validatePublicationOrigins(
+    origins,
+    {
+      ...origins,
+      version: qualified.version,
+      artifactSource: qualified.source,
+      manifestSha: qualified.manifestSha256,
+      candidateRun: qualified.candidate.run,
+      decision: qualified.decision,
+    },
+    manifest.archives,
+  );
+  const [origin] = origins.records;
+  assert.equal(
+    origin.state,
+    "retained",
+    "Original review requires a retained staging origin",
+  );
+  assert.match(origins.recovery.originsSha256, /^[a-f0-9]{64}$/u);
+  return verifyReleaseAcceptance(
+    Buffer.from(original),
+    origin.reviewSha256,
+    manifest,
+    qualified.manifestSha256,
+    "review",
+    { historical: true },
+  );
+}
+
 export function verifyPayloads(
   qualified,
   directory,
@@ -734,13 +771,11 @@ export function verifyPayloads(
       const stagedReview =
         originalReview === undefined
           ? review
-          : verifyReleaseAcceptance(
-              Buffer.from(originalReview),
-              origin.reviewSha256,
+          : verifyRetainedStagedReview(
+              originalReview,
+              origins,
+              qualified,
               manifest,
-              qualified.manifestSha256,
-              "review",
-              { historical: true },
             );
       assert.equal(stagedReview.controller, origin.source);
       assert.equal(stagedReview.operationId, qualified.decision.operationId);

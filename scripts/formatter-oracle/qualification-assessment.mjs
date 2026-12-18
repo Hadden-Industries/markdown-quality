@@ -87,6 +87,7 @@ function precedingOperation(stage, operation, pass) {
 export function measurementSeriesProblem(obligations) {
   const byId = new Map();
   const initialSdkInputs = new Map();
+  const initialSdkChecks = new Set();
   for (const obligation of obligations) {
     const { id, caseId, cohort, variant } = obligation;
     if (typeof id !== "string" || id.length === 0 || byId.has(id))
@@ -100,6 +101,9 @@ export function measurementSeriesProblem(obligations) {
     )
       return "Invalid qualification case identity: " + id;
     byId.set(id, obligation);
+    for (const [role, key] of Object.entries(obligation.measurements))
+      if (key.stage === "sdk" && key.operation === "check" && key.pass === 1)
+        initialSdkChecks.add(executionIdentity(obligation, role, key));
   }
   for (const obligation of obligations) {
     const { id, caseId, measurements, previousMeasurement } = obligation;
@@ -136,6 +140,12 @@ export function measurementSeriesProblem(obligations) {
       })
     )
       return "Missing matching predecessor for repeat: " + id;
+    for (const [role, key] of Object.entries(measurements)) {
+      if (key.stage !== "sdk" || key.operation !== "check") continue;
+      const authored = { ...previous.measurements[role], operation: "check" };
+      if (!initialSdkChecks.has(executionIdentity(obligation, role, authored)))
+        return "Missing matching first SDK check for " + id + " (" + role + ")";
+    }
   }
 }
 
@@ -262,8 +272,9 @@ export function assessStrictReport(scope, report) {
       }
     }
     const roles = observations.get(id) ?? new Map();
-    if (roles.has(role)) return incomplete("duplicate-observation");
-    roles.set(role, record);
+    // The base inventory reports every duplicate and unavailable record. A
+    // duplicated measurement cannot establish which bytes another pass read.
+    roles.set(role, roles.has(role) ? null : record);
     observations.set(id, roles);
   }
   for (const { id, previousMeasurement, measurements } of scope.obligations) {
