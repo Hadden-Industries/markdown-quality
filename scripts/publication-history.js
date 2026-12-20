@@ -559,6 +559,9 @@ export async function readPublicationHistory(
         entry.originsBytes = readFileSync(
           join(destination, "frozen-release/publication-origins.json"),
         );
+        const journal = join(destination, "staging-journal/core.jsonl");
+        if (JSON.parse(entry.manifestBytes).version.startsWith("5."))
+          entry.journalBytes = readFileSync(journal);
         if (
           acquired?.artifact &&
           JSON.parse(entry.manifestBytes).version.startsWith("5.")

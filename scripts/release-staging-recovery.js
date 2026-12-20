@@ -304,21 +304,28 @@ export function verifyRecoveryPreflight(entry, continuation, observed) {
       "Prior same-run stage attempted publication",
     );
   }
-  const completed = before
-    .find(({ run }) => String(run.run_attempt) === producing)
-    ?.inventory.jobs.find((job) => job.name === "admit");
-  if (producing !== map.attempt)
+  const attemptsBefore = before.map(({ run, inventory }) => ({
+    run,
+    jobs: inventory,
+  }));
+  const prefix =
+    before.length &&
+    authenticatePublicationAttempts(before.at(-1).run, attemptsBefore);
+  let completed;
+  if (producing !== map.attempt) {
+    completed = prefix.jobs.jobs.find((job) => job.name === "admit");
+    assert.equal(
+      String(completed?.run_attempt),
+      producing,
+      "Superseded admission snapshot",
+    );
     assert.equal(
       completed?.conclusion,
       "success",
       "Missing producing admission attempt",
     );
-  verifyActiveAdmission(
-    active,
-    admitted,
-    completed,
-    before.map(({ run, inventory }) => ({ run, jobs: inventory })),
-  );
+  }
+  verifyActiveAdmission(active, admitted, completed, attemptsBefore);
   const admittedMap = admissionMap(map, producing);
   assert.equal(
     hash(Buffer.from(JSON.stringify(admittedMap, null, 2) + "\n")),
@@ -401,6 +408,9 @@ export function verifyRecoveryPreflight(entry, continuation, observed) {
         publicationSummary({
           ...row,
           manifestBytes: bytes,
+          journalBytes:
+            producer.files["staging-journal/core.jsonl"] &&
+            retainedFileBytes(producer.files["staging-journal/core.jsonl"]),
           originsBytes,
           uploadReceipt: receipt,
         }),

@@ -28,10 +28,13 @@ import {
 const encode = (value) => Buffer.from(JSON.stringify(value, null, 2) + "\n");
 const inventory = (...jobs) => ({ total_count: jobs.length, jobs });
 const release = {
+  schemaVersion: 3,
   version: "5.0.0",
   source: { head: "a".repeat(40) },
   archives: [
     {
+      name: "core",
+      version: "5.0.0",
       package: corePackage,
       sha256: hash("core"),
       integrity: "sha512-" + Buffer.alloc(64, 4).toString("base64"),
@@ -95,7 +98,8 @@ function attachStageReceipt(row, job) {
   const artifact = {
     name: "publication-source-and-manifest-" + job.run_attempt,
     id: job.run_id * 100 + 50 + job.run_attempt,
-    digest: "sha256:" + hash(Buffer.concat([manifestBytes, row.originsBytes])),
+    digest:
+      "sha256:" + hash(Buffer.concat([row.manifestBytes, row.originsBytes])),
   };
   job.steps.push(stagedUpload(job, artifact).step);
   row.uploadReceipt = {
@@ -104,7 +108,7 @@ function attachStageReceipt(row, job) {
     run: String(job.run_id),
     attempt: String(job.run_attempt),
     source: job.head_sha,
-    manifestSha256: manifestSha,
+    manifestSha256: hash(row.manifestBytes),
     originsSha256: hash(row.originsBytes),
   };
 }
@@ -398,6 +402,7 @@ function graph({
         version,
         schemaVersion: version === "3.0.4" ? 1 : 3,
         archives: Object.entries(members).map(([name, packageName]) => ({
+          ...release.archives[0],
           name,
           package: packageName,
           version,
@@ -411,13 +416,38 @@ function graph({
       manifestSha: hash(bytes),
       records: [{ ...original.records[0], run: "15" }],
     };
+    const requestOrigin = { ...otherMap.records[0] };
+    if (fault === "wrong schema") otherMap.schemaVersion = 1;
+    if (fault === "retained request") {
+      otherMap.records[0] = { ...requestOrigin, state: "retained", run: "16" };
+      otherMap.recovery = {
+        run: "16",
+        attempt: "1",
+        originsSha256: hash("another origin"),
+      };
+    }
+    if (fault === "wrong request run") otherMap.records[0].run = "16";
+    if (fault === "wrong request source")
+      otherMap.records[0].source = "d".repeat(40);
+    if (fault === "wrong request attempt") otherMap.records[0].attempt = "2";
     const unrelated = {
       ...other,
       manifestBytes: bytes,
       originsBytes: encode(otherMap),
     };
     attachStageReceipt(unrelated, other.jobs.jobs[0]);
-    unrelated.uploadReceipt.manifestSha256 = hash(bytes);
+    if (version.startsWith("5.")) {
+      const request = {
+        schemaVersion: 2,
+        state: "attempted",
+        ...release.archives[0],
+        version,
+        tag: decision.channel,
+        origin: requestOrigin,
+        decision,
+      };
+      unrelated.journalBytes = Buffer.from(JSON.stringify(request) + "\n");
+    }
     earlier.push(unrelated);
   }
   if (fault === "duplicate unrelated") earlier.push(earlier.at(-1));
@@ -540,6 +570,65 @@ function graph({
   };
 }
 
+test("manifest-only legacy evidence cannot change during stage refresh", () => {
+  const { snapshot, entries, archived, live } = graph({
+    otherVersion: "3.0.4",
+    rerun: true,
+  });
+  const old = snapshot.history.find((row) => row.run.id === 15);
+  const fresh = entries.find((row) => row.run.id === 15);
+  delete fresh.originsBytes;
+  delete fresh.uploadReceipt;
+  delete old.uploadReceipt;
+  delete old.originsBase64;
+  old.originsSha256 = null;
+  old.uploadAttempt = null;
+  old.uploadRecovery = null;
+  archived();
+  live();
+  fresh.manifestBytes = encode(JSON.parse(fresh.manifestBytes));
+  assert.notEqual(hash(fresh.manifestBytes), old.manifestSha256);
+  assert.throws(live, assert.AssertionError);
+});
+
+for (const [link, options, run] of [
+  ["planned predecessor", { planned: true }, 12],
+  ["retained writer", { rerun: true }, 12],
+  ["retained no-write predecessor", { rerun: true, middle: "prewrite" }, 13],
+]) {
+  test("selected manifest bytes on " + link, async (t) => {
+    const { snapshot, live, archived } = graph(options);
+    const selected = snapshot.history.find((row) => row.run.id === run);
+    assert.equal(selected.manifestBase64, manifestBytes.toString("base64"));
+    delete selected.manifestBase64;
+    live();
+    archived();
+    selected.manifestBase64 = encode({ ...release, version: "5.0.1" }).toString(
+      "base64",
+    );
+    for (const verify of [live, archived])
+      await t.test(verify.name, () =>
+        assert.throws(verify, assert.AssertionError),
+      );
+  });
+}
+
+for (const fault of [
+  "wrong schema",
+  "retained request",
+  "wrong request run",
+  "wrong request source",
+  "wrong request attempt",
+]) {
+  test("unrelated v5 publisher with " + fault, async (t) => {
+    const { live, archived } = graph({ otherVersion: "5.0.1", fault });
+    for (const verify of [live, archived])
+      await t.test(verify.name, () =>
+        assert.throws(verify, assert.AssertionError),
+      );
+  });
+}
+
 test("a legacy effect needs independent version evidence even outside the recovery chain", () => {
   const { snapshot, archived, live } = graph({ otherVersion: "3.0.4" });
   const other = snapshot.history.find((row) => row.run.id === 15);
@@ -558,12 +647,44 @@ test("the archived version of an unrelated effect is bound to the uploaded map",
   snapshot.history.find((row) => row.run.id === 15).version = "5.0.2";
   assert.throws(archived, /version/u);
   const other = snapshot.history.find((row) => row.run.id === 15);
+  const manifest = other.manifestBase64;
   delete other.manifestBase64;
   assert.throws(archived, /map version/u);
   other.version = "5.0.1";
+  // The map still identifies a different version, but cannot independently
+  // bind the requested archive's integrity and digest without the manifest.
+  assert.throws(archived, /Unavailable original publication manifest/u);
+  other.manifestBase64 = manifest;
   archived();
   delete other.originsBase64;
   assert.throws(archived, /Missing original publication map/u);
+});
+
+test("the actual request belongs to the archive, not just its upload", () => {
+  const { snapshot, archived, live, entries } = graph({
+    otherVersion: "5.0.1",
+  });
+  const prior = snapshot.history.find((row) => row.run.id === 15);
+  const observed = entries.find((row) => row.run.id === 15);
+  live();
+  archived();
+  const wrong = Buffer.from(
+    JSON.stringify({
+      ...JSON.parse(observed.journalBytes),
+      version: release.version,
+    }) + "\n",
+  );
+  observed.journalBytes = wrong;
+  prior.journalBase64 = wrong.toString("base64");
+  assert.throws(archived, /Journal digest/u);
+  prior.journalSha256 = hash(wrong);
+  for (const verify of [live, archived])
+    assert.throws(verify, /journal version/u);
+  delete prior.journalBase64;
+  delete prior.journalSha256;
+  delete observed.journalBytes;
+  for (const verify of [live, archived])
+    assert.throws(verify, /Unavailable original request journal/u);
 });
 
 test("archive and carried admission reject a duplicate off-chain run", async (t) => {
@@ -968,6 +1089,15 @@ function handoff(t, mode) {
     retry: mode ? "fresh" : undefined,
   });
   const [current, prior, writer] = entries;
+  const intent = {
+    ...release.archives[0],
+    schemaVersion: 2,
+    state: "attempted",
+    origin: original.records[0],
+    tag: decision.channel,
+    decision,
+  };
+  writer.journalBytes = Buffer.from(JSON.stringify(intent) + "\n");
   const previous = JSON.parse(prior.originsBytes);
   const stageReceipt = mode === "stage" || mode === "stale stage";
   const admitted =
@@ -1066,6 +1196,11 @@ function handoff(t, mode) {
     const selected = writer.attempts[attempt - 1];
     put(destination, "frozen-release/release-manifest.json", release);
     put(destination, "frozen-release/publication-origins.json", original);
+    mkdirSync(join(destination, "staging-journal"));
+    writeFileSync(
+      join(destination, "staging-journal/core.jsonl"),
+      writer.journalBytes,
+    );
     return {
       artifact: writer.uploadReceipt,
       run: selected.run,
@@ -1108,7 +1243,11 @@ function handoff(t, mode) {
         map,
         { manifestSha256: manifestSha, originsSha256: hash(encode(map)) },
         release.version,
-        { stagingProvider: completedProvider, publicationHistory },
+        {
+          stagingProvider: completedProvider,
+          publicationHistory,
+          journalSha256: hash(writer.journalBytes),
+        },
       ),
     carried,
     stageStart,

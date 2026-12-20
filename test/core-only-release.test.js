@@ -2558,6 +2558,7 @@ test("protected core recovery retains an attributable public stage without repea
         return {
           ...priorRow(writer, originsBytes, jobs),
           manifestBytes,
+          journalBytes: writer.files[journalKey] && member(journalKey),
           uploadReceipt: await uploadReceipt(
             writer,
             manifestBytes,
@@ -2664,12 +2665,36 @@ test("protected core recovery retains an attributable public stage without repea
           );
           const latest = await stageRow(writer);
           assert.equal(latest.uploadReceipt.attempt, "2");
-          const result = await follow(
-            [predecessor, empty, inventoryFor(writer)],
-            [writer],
-            admitted,
-          );
+          const replay = (observed) =>
+            follow(
+              [predecessor, empty, inventoryFor(observed)],
+              [observed],
+              admitted,
+            );
+          const result = await replay(writer);
           assert.deepEqual(result.stagingReconciliations, []);
+          // Keep the entire 5.0.1 upload and execution fixed. Only the two
+          // matching request records claim the release being recovered.
+          const changed = structuredClone(writer);
+          const records = latest.journalBytes
+            .toString()
+            .trim()
+            .split("\n")
+            .map((line) => JSON.parse(line));
+          assert.deepEqual(
+            records.map((record) => record.state),
+            ["attempted", "staged-awaiting-owner"],
+          );
+          for (const record of records) {
+            assert.equal(record.version, unrelated.version);
+            record.version = subject.version;
+          }
+          changed.files[journalKey] = file(
+            Buffer.from(
+              records.map((record) => JSON.stringify(record)).join("\n") + "\n",
+            ),
+          );
+          await assert.rejects(replay(changed), /journal.*version/iu);
         },
       );
       await t.test("the admitted predecessor cannot disappear", async () => {
@@ -2826,6 +2851,7 @@ test("protected core recovery retains an attributable public stage without repea
         publicationHistory,
         writer,
         observed = writer,
+        later = [],
       ) =>
         preflightStageHistory(
           candidate,
@@ -2845,7 +2871,7 @@ test("protected core recovery retains an attributable public stage without repea
               missing: [],
               writers: writer ? [acknowledged, writer] : [acknowledged],
               writerAttempts: observed
-                ? [inventoryFor(acknowledged), inventoryFor(observed)]
+                ? [inventoryFor(acknowledged), inventoryFor(observed), ...later]
                 : [inventoryFor(acknowledged)],
             }),
           },
@@ -2872,6 +2898,72 @@ test("protected core recovery retains an attributable public stage without repea
         });
 
       const rerun = { ...admitted, attempt: "2" };
+      await t.test(
+        "stage-only attempt three authenticates its full prefix and effective admission",
+        async (t) => {
+          const third = { ...admitted, attempt: "3" };
+          const copied = {
+            ...skipped.inventory.jobs.find((job) => job.name === "admit"),
+            id: 1302,
+            run_attempt: 2,
+          };
+          const replay = (...jobs) =>
+            follow(third, snapshot, skipped, skipped, [
+              {
+                run: { ...skipped.run, run_attempt: 2 },
+                inventory: { total_count: jobs.length, jobs },
+              },
+            ]);
+          const inherited = await replay(copied);
+          assert.deepEqual(inherited.stagingReconciliations, []);
+          await t.test(
+            "completed attempt two cannot contain a running admission",
+            async () => {
+              await assert.rejects(
+                replay({
+                  ...copied,
+                  status: "in_progress",
+                  conclusion: null,
+                  completed_at: null,
+                }),
+                /Previous job is unresolved/u,
+              );
+            },
+          );
+          await t.test(
+            "completed attempt two cannot contain a queued stage",
+            async () => {
+              const pending = {
+                ...skipped.job,
+                id: 1303,
+                run_attempt: 2,
+                status: "queued",
+                runner_id: 0,
+                started_at: null,
+                completed_at: null,
+                conclusion: null,
+                steps: [],
+              };
+              await assert.rejects(
+                replay(copied, pending),
+                /Previous job is unresolved/u,
+              );
+            },
+          );
+          await t.test(
+            "a distinct successful admission supersedes the first snapshot",
+            async () => {
+              const fresh = {
+                ...copied,
+                runner_id: copied.runner_id + 1,
+                started_at: "2026-11-01T00:02:00.000Z",
+                completed_at: "2026-11-01T00:02:30.000Z",
+              };
+              await assert.rejects(replay(fresh), /admission/iu);
+            },
+          );
+        },
+      );
       await t.test(
         "stage-only rerun retains the earlier skipped stage in its own run",
         async () => {
