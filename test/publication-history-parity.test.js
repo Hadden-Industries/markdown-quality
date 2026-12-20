@@ -102,7 +102,7 @@ function predecessor(map, kind) {
   return { run, attempts, jobs: inventory() };
 }
 
-function graph({ middle, changedController, rerun, fault }) {
+function graph({ middle, changedController, rerun, fault, otherVersion }) {
   const source = changedController ? "c".repeat(40) : controller;
   const second = continuation("13", original, source);
   let map = middle ? continuation("14", second, source) : second;
@@ -118,6 +118,11 @@ function graph({ middle, changedController, rerun, fault }) {
     originsBytes: encode(original),
   };
   if (fault === "null origin") writer.originsBytes = encode(null);
+  if (fault === "channel" || fault === "operationId") {
+    const changed = structuredClone(original);
+    changed.decision[fault] = fault === "channel" ? "latest" : "different";
+    writer.originsBytes = encode(changed);
+  }
   if (fault === "wrong review") {
     const changed = structuredClone(original);
     changed.decision.reviewSha256 = changed.records[0].reviewSha256 =
@@ -158,13 +163,33 @@ function graph({ middle, changedController, rerun, fault }) {
     Object.assign(pending, { run_attempt: 2, status: "in_progress", id: 401 });
     writer.attempts[1].jobs = inventory(pending);
   }
-  if (fault === "active" || fault === "other manifest") {
+  if (fault === "active" || fault === "other manifest" || otherVersion) {
     const other = fixture(continuation("16", { ...original, run: "15" }))
       .publicationHistory.history[1];
     if (fault === "active") other.run.status = "in_progress";
+    if (fault === "branch") {
+      other.run.head_branch = "topic";
+      for (const row of other.attempts) row.run.head_branch = "topic";
+    }
+    if (fault === "multiple") {
+      const [first] = other.jobs.jobs;
+      const secondEffect = {
+        ...first,
+        run_attempt: 2,
+        id: first.id + 100,
+        runner_id: first.runner_id + 1,
+      };
+      other.attempts[1].jobs = inventory(secondEffect);
+      other.jobs = inventory(first, secondEffect);
+    }
     earlier.push({
       ...other,
-      manifestBytes: Buffer.from(JSON.stringify(release)),
+      manifestBytes: Buffer.from(
+        JSON.stringify({
+          ...release,
+          version: otherVersion ?? release.version,
+        }),
+      ),
       originsBytes: encode({ ...original, run: "15" }),
     });
   }
@@ -211,6 +236,15 @@ function graph({ middle, changedController, rerun, fault }) {
 }
 
 for (const [label, options, accepted] of [
+  ["canonical unrelated version", { otherVersion: "5.0.1" }, true],
+  ["non-main writer", { otherVersion: "5.0.1", fault: "branch" }, false],
+  [
+    "multiple unrelated writes",
+    { otherVersion: "5.0.1", fault: "multiple" },
+    false,
+  ],
+  ["version alias", { otherVersion: "v5.0.0" }, false],
+  ["build alias", { otherVersion: "5.0.0+build" }, false],
   [
     "later no-write rerun",
     { middle: "prewrite", fault: "later prewrite" },
@@ -273,7 +307,7 @@ for (const [label, options, accepted] of [
 }
 
 test("the producer validates the transitive writer map before recording its digest", () => {
-  for (const fault of ["null origin", "wrong review"])
+  for (const fault of ["null origin", "wrong review", "channel", "operationId"])
     assert.throws(
       graph({ middle: "prewrite", fault }).live,
       assert.AssertionError,

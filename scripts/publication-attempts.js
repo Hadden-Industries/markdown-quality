@@ -34,6 +34,27 @@ export function verifyNoPublicationEffects(history, { run, attempt, source }) {
   return observed;
 }
 
+/** Bind the selected upload while ruling out writes through the latest attempt. */
+export function verifyPrewriteAttempt(history, { run, attempt, source }) {
+  const observed = verifyNoPublicationEffects(history, {
+    run,
+    source,
+    attempt: history.run.run_attempt,
+  });
+  const selected = observed.attempts.find(
+    (entry) => String(entry.run.run_attempt) === String(attempt),
+  );
+  assert.ok(selected, "Recovery attempt absent");
+  for (const entry of observed.attempts)
+    for (const job of entry.jobs.jobs)
+      if (job.name === "stage" || job.name === "publish") {
+        assert.equal(job.status, "completed", "Unresolved publisher job");
+        if (entry === selected)
+          assert.equal(job.name, "stage", "Cannot recover a legacy publisher");
+      }
+  return selected;
+}
+
 function authenticateRun(run, expected, attempt) {
   assert.ok(positive(run.id));
   assert.equal(run.id, expected.id);

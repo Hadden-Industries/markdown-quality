@@ -2,6 +2,7 @@
 /** Shared staging evidence checks for producer and archived observations. */
 import assert from "node:assert/strict";
 import { hash } from "./release-bytes.js";
+import { releaseVersion } from "./release-coordinates.js";
 
 import {
   attemptedPublicationJobs,
@@ -9,7 +10,7 @@ import {
   coreStagingRequest,
   verifyCompletedCoreStage,
   verifyFirstStagingAttempt,
-  verifyNoPublicationEffects,
+  verifyPrewriteAttempt,
 } from "./publication-attempts.js";
 
 export function collectRetainedRunIds(map, recoveryRun) {
@@ -176,13 +177,20 @@ export function verifyRetainedHistoryChain({
       continue;
     const competing = completedPublicationEffects(entry);
     if (!competing.length) continue;
+    assert.equal(
+      competing.length,
+      1,
+      "Multiple publication executions require reconciliation",
+    );
+    assert.equal(entry.run.head_branch, "main");
     assert.match(entry.manifestSha256, /^[a-f0-9]{64}$/u);
     assert.ok(
       typeof entry.version === "string" && entry.version.length,
       "Unavailable version for another publication effect",
     );
     assert.ok(
-      entry.version !== version && entry.manifestSha256 !== manifestSha256,
+      releaseVersion(entry.version) !== version &&
+        entry.manifestSha256 !== manifestSha256,
       "Competing publication effect",
     );
   }
@@ -200,19 +208,9 @@ export function verifyRetainedHistoryChain({
     recovery.run,
     "Missing or ambiguous recovery publication history",
   );
-  const selected = entry.attempts.find(
-    ({ run }) => String(run.run_attempt) === String(recovery.attempt),
-  );
-  assert.ok(selected, "Recovery attempt absent");
-  for (const job of selected.jobs.jobs)
-    assert.notEqual(
-      job.name,
-      "publish",
-      "Core-only recovery cannot borrow a legacy publisher",
-    );
-  verifyNoPublicationEffects(entry, {
+  verifyPrewriteAttempt(entry, {
     run: recovery.run,
-    attempt: entry.run.run_attempt,
+    attempt: recovery.attempt,
     source: entry.run.head_sha,
   });
   if (entry.manifestSha256 != null)

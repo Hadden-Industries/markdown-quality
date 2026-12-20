@@ -9,7 +9,7 @@ import {
   stagingSteps,
   stagingStepNames,
 } from "./publication-steps.js";
-import { verifyNoPublicationEffects } from "./publication-attempts.js";
+import { verifyPrewriteAttempt } from "./publication-attempts.js";
 import {
   releaseChannel,
   recordedReleaseChannel,
@@ -171,12 +171,12 @@ export function planPublicationOrigins({
       );
     const prewrite = previous.prewrite;
     if (prewrite) {
-      verifyNoPublicationEffects(prewrite, {
+      const selected = verifyPrewriteAttempt(prewrite, {
         run: recovery.run,
         attempt: recovery.attempt,
         source: run.head_sha,
       });
-      assert.deepEqual(jobs, prewrite.attempts.at(-1).jobs);
+      assert.deepEqual(jobs, selected.jobs);
     }
     assert.equal(String(run.id), recovery.run);
     assert.equal(String(run.run_attempt), recovery.attempt);
