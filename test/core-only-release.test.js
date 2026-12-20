@@ -20,7 +20,9 @@ import { primaryRecoveryArchiveOptions } from "../scripts/release-controller.js"
 import {
   retainedCoreHistoryFixture,
   retainedStageRerunFixture,
+  stagedUpload,
 } from "./publication-history-fixture.js";
+import { uploadReceipt } from "../scripts/publication-artifact.js";
 import { authenticatePublicationAttempts } from "../scripts/publication-attempts.js";
 import {
   admitStagingAttempt,
@@ -69,6 +71,7 @@ import {
   authenticatePinnedRollbackStage,
   authenticatePublishedCoreStage,
   authenticateStagingRecovery,
+  verifyObservedUpload,
 } from "../scripts/release-staging-recovery.js";
 import { verifyDistributionRecipientCoverage } from "../scripts/release-reuse-evidence.js";
 import { nodeSupport } from "../scripts/node-matrix.js";
@@ -2468,6 +2471,67 @@ test("protected core recovery retains an attributable public stage without repea
           ),
         },
       };
+      await t.test(
+        "preflight binds a skipped stage's upload to its selected job, artifact and extracted bytes",
+        async () => {
+          const writer = structuredClone(skipped);
+          writer.artifact = {
+            id: 713,
+            name: "publication-source-and-manifest-1",
+            digest: "sha256:" + hash("skipped stage artifact"),
+          };
+          writer.job.steps.push(stagedUpload(writer.job, writer.artifact).step);
+          const bytes = encode(admitted);
+          const row = {
+            ...priorRow(writer, bytes, { total_count: 0, jobs: [] }),
+            uploadAttempt: admitted.attempt,
+            uploadReceipt: await uploadReceipt(
+              writer,
+              manifest,
+              bytes,
+              assert.fail,
+            ),
+            manifestSha256: hash(manifest),
+            originsSha256: hash(bytes),
+          };
+          assert.doesNotThrow(() =>
+            verifyObservedUpload(row, [acknowledged, writer]),
+          );
+          assert.throws(
+            () => verifyObservedUpload(row, [acknowledged]),
+            /Missing or ambiguous predecessor stage upload/u,
+          );
+          assert.throws(
+            () =>
+              verifyObservedUpload(row, [{ ...writer, artifact: undefined }]),
+            /Missing original stage artifact/u,
+          );
+          for (const change of [
+            (other) => other.job.id++,
+            (other) => (other.run.head_sha = "f".repeat(40)),
+            (other) => other.artifact.id++,
+            (other) =>
+              (other.artifact.digest = "sha256:" + hash("substituted")),
+            (other) =>
+              (other.artifact.name = "publication-source-and-manifest-2"),
+            (other) =>
+              (other.files["frozen-release/publication-origins.json"] = file(
+                encode({ ...admitted, attempt: "2" }),
+              )),
+            (other) =>
+              (other.files["frozen-release/release-manifest.json"] = file(
+                encode(candidate),
+              )),
+          ]) {
+            const altered = structuredClone(writer);
+            change(altered);
+            assert.throws(
+              () => verifyObservedUpload(row, [acknowledged, altered]),
+              assert.AssertionError,
+            );
+          }
+        },
+      );
       const follow = (
         selected,
         publicationHistory,
@@ -2534,6 +2598,18 @@ test("protected core recovery retains an attributable public stage without repea
           /writer inventory/iu,
         );
       });
+      await t.test(
+        "stage-only rerun rejects a changed producing admission runner",
+        async () => {
+          const changed = structuredClone(skipped);
+          changed.inventory.jobs.find((job) => job.name === "admit")
+            .runner_id++;
+          await assert.rejects(
+            follow(rerun, snapshot, changed),
+            /Admission runner changed/u,
+          );
+        },
+      );
       await t.test("stage-only rerun rejects a possible write", async () => {
         const changed = structuredClone(skipped);
         changed.job.steps[0].conclusion = "failure";
@@ -3169,6 +3245,21 @@ test("protected core recovery retains an attributable public stage without repea
     qualified,
     earlierReview.toString("utf8"),
   );
+  for (const state of [undefined, "unknown"]) {
+    const changed = { ...qualified.origins[0], state };
+    if (state === undefined) delete changed.state;
+    assert.throws(
+      () =>
+        bindStagingReconciliation(
+          journal,
+          artifact,
+          changed,
+          qualified,
+          earlierReview.toString("utf8"),
+        ),
+      /Invalid staging origin state/u,
+    );
+  }
   qualified.evidence["stage-core-reconciliation.json"] = hash(
     Buffer.from(JSON.stringify(settled, null, 2) + "\n"),
   );

@@ -276,7 +276,12 @@ export function verifyRetainedPreflight(
       "success",
       "Missing producing admission attempt",
     );
-  verifyActiveAdmission(active, admitted, completed);
+  verifyActiveAdmission(
+    active,
+    admitted,
+    completed,
+    before.map(({ run, inventory }) => ({ run, jobs: inventory })),
+  );
   const admittedMap = { ...map, attempt: producing };
   assert.equal(
     hash(Buffer.from(JSON.stringify(admittedMap, null, 2) + "\n")),
@@ -336,6 +341,8 @@ export function verifyRetainedPreflight(
     manifestSha256: map.manifestSha,
   });
   const writer = path.at(-1);
+  for (const row of path.slice(0, -1))
+    verifyObservedUpload(row, observed.writers);
   const selected = writer.attempts[entry.attempt - 1];
   if (review.retainedStage !== undefined)
     assert.deepEqual(
@@ -411,6 +418,45 @@ export function verifyRetainedPreflight(
         0,
         "Predecessor subsequently attempted publication",
       );
+  }
+}
+
+export function verifyObservedUpload(row, writers) {
+  const receipt = row.uploadReceipt;
+  if (!receipt || receipt.name === "publication-admission-" + receipt.attempt)
+    return;
+  const selected = writers.filter(
+    (other) =>
+      other.job.name === "stage" &&
+      String(other.run.id) === receipt.run &&
+      String(other.attempt) === receipt.attempt,
+  );
+  assert.equal(
+    selected.length,
+    1,
+    "Missing or ambiguous predecessor stage upload",
+  );
+  const [other] = selected;
+  assert.equal(other.job.id, receipt.job);
+  assert.equal(other.run.head_sha, receipt.source);
+  assert.ok(other.artifact, "Missing original stage artifact");
+  for (const key of ["name", "id", "digest"])
+    assert.equal(
+      other.artifact[key],
+      receipt[key],
+      "Stage artifact differs from selected upload",
+    );
+  for (const [file, digest] of [
+    ["publication-origins.json", row.originsSha256],
+    ["release-manifest.json", row.manifestSha256],
+  ]) {
+    const retained = other.files["frozen-release/" + file];
+    assert.ok(retained, "Missing predecessor upload bytes");
+    assert.equal(
+      hash(retainedFileBytes(retained)),
+      digest,
+      "Predecessor upload changed",
+    );
   }
 }
 

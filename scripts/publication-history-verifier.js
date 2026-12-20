@@ -131,6 +131,8 @@ export function recoveryPath(
   continuing,
 ) {
   const seen = new Set([String(currentRun)]);
+  const artifacts = new Set();
+  const memberDigests = new Map();
   const path = [];
   let link = recovery;
   for (;;) {
@@ -216,12 +218,31 @@ export function recoveryPath(
         "Missing original upload receipt",
       );
       assert.match(receipt.digest, /^sha256:[a-f0-9]{64}$/u);
+      assert.ok(
+        !artifacts.has(receipt.id),
+        "Upload artifact reused across publication runs",
+      );
+      artifacts.add(receipt.id);
+      if (memberDigests.has(receipt.digest))
+        assert.equal(
+          memberDigests.get(receipt.digest),
+          row.originsSha256,
+          "Inconsistent members for the same upload",
+        );
+      memberDigests.set(receipt.digest, row.originsSha256);
       const job = selected.jobs.jobs.find((item) => item.id === receipt.job);
       assert.ok(
         job && ["admit", "stage"].includes(job.name),
         "Missing original upload execution for selected attempt",
       );
       const step = publicationUploadStep(job);
+      assert.ok(
+        ["success", "failure", "cancelled", "timed_out"].includes(
+          job.conclusion,
+        ),
+        "Uploader did not execute",
+      );
+      assert.ok(sameJobExecution(job, job));
       assert.ok(
         job.status === "completed" &&
           step?.status === "completed" &&
@@ -245,7 +266,17 @@ export function recoveryPath(
       });
       for (const prior of row.attempts.slice(0, Number(link.attempt) - 1))
         for (const other of prior.jobs.jobs)
-          if (other.name === job.name && other.conclusion !== "skipped")
+          if (
+            other.name === job.name &&
+            other.conclusion !== "skipped" &&
+            !(
+              other.runner_id === 0 &&
+              !other.runner_name &&
+              other.started_at === null &&
+              other.completed_at === null &&
+              other.steps?.length === 0
+            )
+          )
             assert.ok(
               !sameJobExecution(other, job),
               "Inherited job cannot prove a new upload",
@@ -276,6 +307,11 @@ export function verifyHistoryRefresh(snapshot, history, map) {
       id,
       "Previously observed publisher missing or ambiguous",
     );
+    assert.deepEqual(
+      row.uploadReceipt,
+      previous.uploadReceipt,
+      "Admitted upload receipt changed",
+    );
     assert.equal(row.run.head_sha, previous.run.head_sha);
     assert.ok(
       row.attempts.length >= previous.attempts.length,
@@ -305,7 +341,20 @@ export function collectRetainedRunIds(map, recoveryRun) {
   return [...new Set([recoveryRun, ...runs].filter(Boolean).map(String))];
 }
 
-export function verifyActiveAdmission(entry, observed, completed) {
+export function verifyActiveAdmission(entry, observed, completed, refreshed) {
+  if (refreshed) {
+    for (const [index, attempt] of entry.attempts.slice(0, -1).entries()) {
+      const current = refreshed[index];
+      assert.ok(current, "Missing prior admission attempt");
+      assert.equal(current.run.run_attempt, attempt.run.run_attempt);
+      assert.equal(current.run.head_sha, attempt.run.head_sha);
+      assert.deepEqual(
+        inventoryIdentity(current.jobs),
+        inventoryIdentity(attempt.jobs),
+        "Prior admission inventory changed",
+      );
+    }
+  }
   assert.deepEqual(
     entry.jobs,
     observed.jobs,
@@ -385,7 +434,7 @@ export function verifyAdmissionSnapshot({
     publicationAttempt: admissionAttempt,
     head: current.controlSource,
   });
-  verifyActiveAdmission(admission, observed, admit);
+  verifyActiveAdmission(admission, observed, admit, attempts);
   for (const prior of attempts.slice(0, -1))
     assert.equal(
       attemptedPublicationJobs(prior.jobs).length,

@@ -106,6 +106,7 @@ export function verifyPublicationHistory(
   snapshot,
 ) {
   assert.match(String(map.attempt), /^[1-9]\d{0,15}$/u);
+  uniqueSnapshot({ history });
   const current = history.filter(
     ({ run }) => String(run.id) === String(map.run),
   );
@@ -143,7 +144,7 @@ export function verifyPublicationHistory(
       assert.equal(admit?.status, "completed");
       assert.equal(admit.conclusion, "success");
       assert.equal(String(admit.run_attempt), snapshot.attempt);
-      verifyActiveAdmission(admission, original, admit);
+      verifyActiveAdmission(admission, original, admit, observed.attempts);
     }
     verifyRetainedHistoryChain({
       continuing: map,
