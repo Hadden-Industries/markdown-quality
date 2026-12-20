@@ -58,6 +58,12 @@ export function verifyPrewriteAttempt(history, { run, attempt, source }) {
 function authenticateRun(run, expected, attempt) {
   assert.ok(positive(run.id));
   assert.equal(run.id, expected.id);
+  for (const key of ["run_number", "workflow_id"])
+    assert.equal(
+      run[key],
+      expected[key],
+      "Original workflow run identity changed",
+    );
   assert.equal(run.repository?.full_name, publicationRepository);
   assert.equal(run.head_repository?.full_name, publicationRepository);
   assert.equal(run.path, publicationWorkflow);
@@ -73,7 +79,7 @@ function authenticateRun(run, expected, attempt) {
 export function unallocatedJob(job) {
   return (
     job.status === "completed" &&
-    job.conclusion === "failure" &&
+    ["failure", "cancelled"].includes(job.conclusion) &&
     job.runner_id === 0 &&
     !job.runner_name &&
     job.started_at === null &&
@@ -281,7 +287,15 @@ export function authenticatePublicationAttempts(run, attempts) {
         "completed",
         "Previous attempt is unresolved",
       );
-    else assert.equal(observed.status, run.status);
+    else {
+      assert.equal(observed.status, run.status);
+      if (run.status === "completed")
+        assert.equal(
+          observed.conclusion,
+          run.conclusion,
+          "Completed publication outcome changed",
+        );
+    }
     assert.ok(
       Array.isArray(jobs.jobs) && jobs.jobs.length < 100,
       "Publication inventory exceeds its bound",

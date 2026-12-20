@@ -331,7 +331,9 @@ Read the authenticated original job artifact or its signed retained copy before 
 Preserve its request journal and completed attempt identity when the public effect is already attributable.
 
 The v5 publication history uses schema 2 to retain the selected origin maps and their upload attempts.
-Each recovery link must reach the original writer through independently authenticated uploads.
+Each recovery link must identify an independently authenticated upload.
+A planned retry must trace back to the original plan with no prior publication request.
+A retained recovery must trace back to the sole original writer.
 Admission and stage retries compare the selected job inventory with refreshed provider observations.
 Preflight also checks other publication runs for competing effects before settling an acknowledged or uncertain journal.
 If an older history lacks the evidence needed to authenticate a link, retain the original files and recover the exact signed or provider originals before continuing.

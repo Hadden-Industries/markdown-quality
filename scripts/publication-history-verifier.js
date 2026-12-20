@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Shared staging evidence checks for producer and archived observations. */
 import assert from "node:assert/strict";
+import { sameWriterRun } from "./release-writer-inventory.js";
 import { hash } from "./release-bytes.js";
 import {
   releaseVersion,
@@ -302,6 +303,52 @@ export function uniqueSnapshot(snapshot) {
   );
 }
 
+// Completed executions are immutable. Later attempts can extend the inventory.
+export function matchCompletedAttempt(
+  prior,
+  latest,
+  reason = "Publication execution changed",
+) {
+  assert.ok(latest, "Incomplete refreshed history");
+  sameWriterRun(prior.run, latest.run);
+  assert.equal(prior.run.status, "completed");
+  assert.equal(latest.run.status, prior.run.status);
+  assert.equal(
+    latest.run.conclusion,
+    prior.run.conclusion,
+    "Completed publication outcome changed",
+  );
+  assert.equal(latest.run.run_attempt, prior.run.run_attempt);
+  assert.deepEqual(
+    inventoryIdentity(latest.jobs),
+    inventoryIdentity(prior.jobs),
+    reason,
+  );
+}
+
+export function matchCompletedPrefix(previous, row) {
+  authenticatePublicationAttempts(previous.run, previous.attempts);
+  sameWriterRun(previous.run, row.run);
+  assert.equal(previous.run.status, "completed");
+  assert.ok(
+    row.attempts.length >= previous.attempts.length,
+    "Incomplete refreshed history",
+  );
+  for (const [index, attempt] of previous.attempts.entries())
+    matchCompletedAttempt(attempt, row.attempts[index]);
+}
+
+// Only planned records move when a stage-only rerun reuses admission.
+export function admissionMap(origins, attempt) {
+  return {
+    ...origins,
+    attempt,
+    records: origins.records.map((record) =>
+      record.state === "planned" ? { ...record, attempt } : record,
+    ),
+  };
+}
+
 export function verifyHistoryRefresh(snapshot, history, map) {
   uniqueSnapshot(snapshot);
   assert.equal(snapshot.schemaVersion, historySchema(map.version));
@@ -320,21 +367,7 @@ export function verifyHistoryRefresh(snapshot, history, map) {
       previous.uploadReceipt,
       "Admitted upload receipt changed",
     );
-    assert.equal(row.run.head_sha, previous.run.head_sha);
-    assert.ok(
-      row.attempts.length >= previous.attempts.length,
-      "Incomplete refreshed history",
-    );
-    for (const [index, attempt] of previous.attempts.entries()) {
-      const latest = row.attempts[index];
-      assert.equal(latest.run.run_attempt, attempt.run.run_attempt);
-      assert.equal(latest.run.head_sha, attempt.run.head_sha);
-      assert.deepEqual(
-        inventoryIdentity(latest.jobs),
-        inventoryIdentity(attempt.jobs),
-        "Publication execution changed",
-      );
-    }
+    matchCompletedPrefix(previous, row);
     if (previous.originsSha256 != null) {
       assert.equal(row.originsSha256, previous.originsSha256);
       assert.equal(row.manifestSha256, previous.manifestSha256);
@@ -354,11 +387,9 @@ export function verifyActiveAdmission(entry, observed, completed, refreshed) {
     for (const [index, attempt] of entry.attempts.slice(0, -1).entries()) {
       const current = refreshed[index];
       assert.ok(current, "Missing prior admission attempt");
-      assert.equal(current.run.run_attempt, attempt.run.run_attempt);
-      assert.equal(current.run.head_sha, attempt.run.head_sha);
-      assert.deepEqual(
-        inventoryIdentity(current.jobs),
-        inventoryIdentity(attempt.jobs),
+      matchCompletedAttempt(
+        attempt,
+        current,
         "Prior admission inventory changed",
       );
     }
@@ -460,15 +491,7 @@ export function verifyAdmissionSnapshot({
     // Both producer paths serialize the origin map with the same indentation
     // and final LF. Only planned stages change their execution attempt.
     const bytes = (map) => Buffer.from(JSON.stringify(map, null, 2) + "\n");
-    const admitted = {
-      ...origins,
-      attempt: admissionAttempt,
-      records: origins.records.map((record) =>
-        record.state === "planned"
-          ? { ...record, attempt: admissionAttempt }
-          : record,
-      ),
-    };
+    const admitted = admissionMap(origins, admissionAttempt);
     assert.equal(hash(bytes(origins)), qualified.originsSha256);
     assert.equal(
       hash(bytes(admitted)),
