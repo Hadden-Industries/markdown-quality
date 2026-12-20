@@ -12,6 +12,12 @@ import {
   verifyReleaseManifestMembership,
 } from "./release-coordinates.js";
 import assert from "node:assert/strict";
+import { inventoryIdentity, jobIdentity } from "./github-job-execution.js";
+import { verifyRetainedHistoryChain } from "./publication-history-verifier.js";
+import {
+  authenticatePublicationAttempts,
+  attemptedPublicationJobs,
+} from "./publication-attempts.js";
 import {
   mkdtempSync,
   mkdirSync,
@@ -189,6 +195,115 @@ function readUncertainCoreStage(entry) {
   };
 }
 
+/** Check the selected writer before either an acknowledged or uncertain journal can settle it. */
+export function verifyRetainedPreflight(
+  entry,
+  { map, review, release, publicationHistory },
+  observed,
+) {
+  const [origin] = map.records;
+  assert.equal(String(entry.run.id), origin.run);
+  assert.equal(String(entry.attempt), origin.attempt);
+  assert.equal(entry.run.head_sha, origin.source);
+  const manifest = retainedFileBytes(
+    entry.files["frozen-release/release-manifest.json"],
+  );
+  assert.equal(hash(manifest), map.manifestSha);
+  const original = verifyReleaseAcceptance(
+    retainedFileBytes(entry.files["provider/release-review.json"]),
+    origin.reviewSha256,
+    release,
+    map.manifestSha,
+    "review",
+    { historical: true },
+  );
+  assert.equal(original.operationId, review.operationId);
+  assert.equal(original.controller, origin.source);
+  verifyRecordedReleaseChannel(original.channel, review.channel);
+  assert.equal(String(original.candidate.run), String(map.candidateRun));
+  assert.equal(String(original.candidate.run), String(review.candidate.run));
+  assert.equal(
+    String(original.candidate.attempt),
+    String(review.candidate.attempt),
+    "Candidate qualification attempt changed",
+  );
+  const history = publicationHistory.history;
+  const refreshed = [];
+  for (const id of new Set([origin.run, map.recovery.run])) {
+    const snapshots = history.filter((row) => String(row.run.id) === id);
+    assert.equal(snapshots.length, 1, "Missing or ambiguous recovery run");
+    const [snapshot] = snapshots;
+    const attempts = observed.writerAttempts
+      .filter(({ run }) => String(run.id) === id)
+      .map(({ run, inventory }) => ({ run, jobs: inventory }))
+      .sort((a, b) => a.run.run_attempt - b.run.run_attempt);
+    assert.ok(
+      attempts.length >= snapshot.attempts.length && attempts.length > 0,
+      "Incomplete refreshed history",
+    );
+    for (const [index, prior] of snapshot.attempts.entries()) {
+      const latest = attempts[index];
+      assert.equal(latest.run.run_attempt, prior.run.run_attempt);
+      assert.equal(latest.run.head_sha, prior.run.head_sha);
+      assert.deepEqual(
+        inventoryIdentity(latest.jobs),
+        inventoryIdentity(prior.jobs),
+        "Publication execution changed",
+      );
+    }
+    const run = attempts.at(-1).run;
+    const { executions } = authenticatePublicationAttempts(run, attempts);
+    const effects = attemptedPublicationJobs({
+      total_count: executions.length,
+      jobs: executions,
+    });
+    refreshed.push({
+      ...snapshot,
+      run,
+      attempts,
+      jobs: { total_count: effects.length, jobs: effects },
+    });
+  }
+  verifyRetainedHistoryChain({
+    history: refreshed,
+    currentRun: map.run,
+    origin,
+    recovery: map.recovery,
+    version: release.version,
+    manifestSha256: map.manifestSha,
+  });
+  const writer = refreshed[0];
+  const selected = writer.attempts[entry.attempt - 1];
+  assert.deepEqual(
+    inventoryIdentity(selected.jobs),
+    inventoryIdentity(entry.inventory),
+  );
+  assert.deepEqual(jobIdentity(writer.jobs.jobs[0]), jobIdentity(entry.job));
+  readStagingJournal(
+    retainedFileBytes(entry.files["staging-journal/core.jsonl"]),
+    release.archives[0],
+    origin,
+    { decision: map.decision, channel: review.channel },
+  );
+  assert.equal(
+    writer.originsSha256,
+    hash(
+      retainedFileBytes(entry.files["frozen-release/publication-origins.json"]),
+    ),
+  );
+  for (const other of observed.writers) {
+    if (
+      String(other.run.id) === map.recovery.run &&
+      map.recovery.run !== origin.run
+    )
+      assert.equal(
+        attemptedPublicationJobs({ total_count: 1, jobs: [other.job] }).length,
+        0,
+        "Predecessor subsequently attempted publication",
+      );
+  }
+}
+
 /** An already public one-core stage can be retained without issuing another npm request. */
 export async function authenticatePublishedCoreStage(
   entry,
@@ -206,6 +321,11 @@ export async function authenticatePublishedCoreStage(
   assert.deepEqual(original.release, release);
   assert.equal(original.manifestSha, map.manifestSha);
   assert.equal(original.originals.candidateRun, map.candidateRun);
+  assert.equal(
+    String(priorReview.candidate.attempt),
+    String(review.candidate.attempt),
+    "Candidate qualification attempt changed",
+  );
   if (map.recovery?.run === journalIdentity.run) {
     assert.equal(map.recovery.attempt, journalIdentity.attempt);
     assert.equal(map.recovery.originsSha256, original.originsSha256);

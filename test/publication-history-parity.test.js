@@ -4,6 +4,7 @@ import test from "node:test";
 import { authenticatePublicationAttempts } from "../scripts/publication-attempts.js";
 import {
   publicationSummary,
+  verifyAcquiredInventory,
   verifyPublicationHistory,
 } from "../scripts/publication-history.js";
 import { collectRetainedRunIds } from "../scripts/publication-history-verifier.js";
@@ -99,14 +100,28 @@ function predecessor(map, kind) {
   };
 }
 
+test("refreshed history preserves the acquired upload execution", () => {
+  const map = continuation("13", original, controller);
+  const prior = predecessor(map, "prewrite");
+  const acquired = structuredClone(prior.attempts[0].jobs);
+  const selected = { run: map.run, attempt: map.attempt };
+  acquired.jobs[0].html_url = "https://example.test/updated";
+  verifyAcquiredInventory(prior, selected, acquired);
+  acquired.jobs[0].id++;
+  assert.throws(
+    () => verifyAcquiredInventory(prior, selected, acquired),
+    /execution changed/u,
+  );
+  assert.throws(
+    () => verifyAcquiredInventory(prior, selected, inventory()),
+    /execution changed/u,
+  );
+});
+
 function graph({ middle, changedController, rerun, fault, otherVersion }) {
   const source = changedController ? "c".repeat(40) : controller;
   const second = continuation("13", original, source);
-  let map = middle ? continuation("14", second, source) : second;
-  if (fault === "empty upload attempt") map.recovery.attempt = "2";
-  const evidence = fixture(map);
-  const { publicationHistory } = evidence;
-  const [admission] = publicationHistory.history;
+  // Keep the authenticated 12/1 execution independent of the upload claims.
   const [, prior] = fixture(second).publicationHistory.history;
   const writer = {
     run: prior.run,
@@ -115,6 +130,8 @@ function graph({ middle, changedController, rerun, fault, otherVersion }) {
     manifestBytes,
     originsBytes: encode(original),
   };
+  if (fault === "writer upload attempt")
+    writer.originsBytes = encode({ ...original, attempt: "2" });
   if (fault === "null origin") writer.originsBytes = encode(null);
   if (fault === "channel" || fault === "operationId") {
     const changed = structuredClone(original);
@@ -127,6 +144,16 @@ function graph({ middle, changedController, rerun, fault, otherVersion }) {
       hash("wrong review");
     writer.originsBytes = encode(changed);
   }
+  second.recovery.originsSha256 = hash(writer.originsBytes);
+  if (fault === "linked attempt") second.recovery.attempt = "2";
+  if (fault === "linked digest")
+    second.recovery.originsSha256 = hash("different writer map");
+  // Pin the actual predecessor bytes, even when its own link is wrong.
+  let map = middle ? continuation("14", second, source) : second;
+  if (fault === "empty upload attempt") map.recovery.attempt = "2";
+  const evidence = fixture(map);
+  const { publicationHistory } = evidence;
+  const [admission] = publicationHistory.history;
   if (fault === "missing map") delete writer.originsBytes;
   if (fault === "two attempts") {
     const [first] = writer.jobs.jobs;
@@ -285,6 +312,26 @@ for (const [label, options, accepted] of [
     false,
   ],
   ["direct writer recovery", {}, true],
+  [
+    "writer upload attempt contradicts the direct effect",
+    { fault: "writer upload attempt" },
+    false,
+  ],
+  [
+    "writer upload attempt contradicts the retained effect",
+    { middle: "prewrite", fault: "writer upload attempt" },
+    false,
+  ],
+  [
+    "uploaded predecessor cites the wrong writer attempt",
+    { middle: "prewrite", fault: "linked attempt" },
+    false,
+  ],
+  [
+    "uploaded predecessor cites the wrong writer digest",
+    { middle: "prewrite", fault: "linked digest" },
+    false,
+  ],
   ["skipped stage without steps", { middle: "skipped" }, true],
   ["admission without a stage job", { middle: "prewrite" }, true],
   [
