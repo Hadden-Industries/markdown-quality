@@ -786,6 +786,36 @@ export function verifyPayloads(
         );
       const [archive] = manifest.archives;
       const [origin] = origins.records;
+      if (
+        origin.state === "planned" &&
+        origins.recovery &&
+        contract.backend === "first-party"
+      ) {
+        const identity = verifyRetainedStageHistory(
+          origins,
+          qualified,
+          manifest.version,
+          {
+            stagingProvider: readJson(join(directory, "staging-provider.json")),
+            publicationHistory: readJson(
+              join(directory, "publication-history.json"),
+            ),
+          },
+        );
+        validatePublicationOrigins(
+          origins,
+          {
+            ...identity,
+            version: qualified.version,
+            artifactSource: qualified.source,
+            manifestSha: qualified.manifestSha256,
+            candidateRun: qualified.candidate.run,
+            recovery: origins.recovery,
+            decision: qualified.decision,
+          },
+          manifest.archives,
+        );
+      }
       const stagedReview =
         origin.state !== "retained"
           ? review

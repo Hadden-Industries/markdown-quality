@@ -38,7 +38,10 @@ import {
   readPublicationAttempts,
   verifyFirstStagingAttempt,
 } from "./publication-attempts.js";
-import { acquirePublicationArtifact } from "./publication-artifact.js";
+import {
+  acquirePublicationArtifact,
+  uploadReceipt,
+} from "./publication-artifact.js";
 import {
   mergeWriterAttempts,
   readSignedHistoryRefs,
@@ -124,12 +127,24 @@ export function verifyPublicationHistory(
   if (
     map.schemaVersion === 2 &&
     map.records.length === 1 &&
-    map.records[0].state === "retained"
+    (map.records[0].state === "retained" ||
+      (map.recovery && historySchema(release.version) === 2))
   ) {
     if (phase === "admit") verifyActiveAdmission(current[0], observed);
     const [origin] = map.records;
     const summaries = history.map(publicationSummary);
+    const verifyGraph = (rows) =>
+      verifyRetainedHistoryChain({
+        continuing: map,
+        history: rows,
+        currentRun: map.run,
+        origin,
+        recovery: map.recovery,
+        version: release.version,
+        manifestSha256: map.manifestSha,
+      });
     if (phase === "stage") {
+      verifyGraph(snapshot.history);
       verifyHistoryRefresh(snapshot, summaries, map);
       const admission = snapshot.history.find(
         (row) => String(row.run.id) === map.run,
@@ -146,36 +161,30 @@ export function verifyPublicationHistory(
       assert.equal(String(admit.run_attempt), snapshot.attempt);
       verifyActiveAdmission(admission, original, admit, observed.attempts);
     }
-    verifyRetainedHistoryChain({
-      continuing: map,
-      history: summaries,
-      currentRun: map.run,
-      origin,
-      recovery: map.recovery,
-      version: release.version,
-      manifestSha256: map.manifestSha,
-    });
-    const writer = history.find(
-      (entry) => String(entry.run.id) === String(origin.run),
-    );
-    const original = JSON.parse(writer.originsBytes);
-    assert.equal(original?.schemaVersion, 2);
-    validatePublicationOrigins(
-      original,
-      {
-        version: release.version,
-        artifactSource: release.source.head,
-        manifestSha: map.manifestSha,
-        candidateRun: map.candidateRun,
-        controlSource: origin.source,
-        run: origin.run,
-        attempt: origin.attempt,
-        recovery: original.recovery,
-        decision: { ...map.decision, reviewSha256: origin.reviewSha256 },
-      },
-      release.archives,
-    );
-    assert.deepEqual(original.records[0], { ...origin, state: "planned" });
+    verifyGraph(summaries);
+    if (origin.state === "retained") {
+      const writer = history.find(
+        (entry) => String(entry.run.id) === String(origin.run),
+      );
+      const original = JSON.parse(writer.originsBytes);
+      assert.equal(original?.schemaVersion, 2);
+      validatePublicationOrigins(
+        original,
+        {
+          version: release.version,
+          artifactSource: release.source.head,
+          manifestSha: map.manifestSha,
+          candidateRun: map.candidateRun,
+          controlSource: origin.source,
+          run: origin.run,
+          attempt: origin.attempt,
+          recovery: original.recovery,
+          decision: { ...map.decision, reviewSha256: origin.reviewSha256 },
+        },
+        release.archives,
+      );
+      assert.deepEqual(original.records[0], { ...origin, state: "planned" });
+    }
   }
   for (const entry of history) {
     const { run, jobs, manifestBytes, originsBytes } = entry;
@@ -272,9 +281,8 @@ export function retainedUploads(map, carried, previous) {
   if (carried) uniqueSnapshot(carried);
   const uploads = new Map();
   const origin = map.records[0];
-  if (origin.state !== "retained") return uploads;
   let link = map.recovery;
-  while (link.run !== origin.run) {
+  while (link && (origin.state === "planned" || link.run !== origin.run)) {
     assert.ok(
       link.run !== map.run && !uploads.has(link.run),
       "Cyclic recovery chain",
@@ -293,8 +301,12 @@ export function retainedUploads(map, carried, previous) {
     assert.equal(uploaded.run, link.run);
     assert.equal(uploaded.attempt, link.attempt);
     assert.equal(uploaded.manifestSha, map.manifestSha);
-    assert.deepEqual(uploaded.records, [origin]);
-    assert.ok(uploaded.recovery, "Missing predecessor recovery link");
+    if (origin.state === "planned")
+      assert.equal(uploaded.records[0].state, "planned");
+    else {
+      assert.deepEqual(uploaded.records, [origin]);
+      assert.ok(uploaded.recovery, "Missing predecessor recovery link");
+    }
     uploads.set(link.run, { bytes, uploaded, row });
     link = uploaded.recovery;
   }
@@ -309,7 +321,11 @@ function collectionInputs(map, snapshot) {
   }
   const recovery = map.recovery;
   const [origin] = map.records;
-  if (!recovery || origin.state !== "retained" || recovery.run === origin.run)
+  if (
+    !recovery ||
+    (origin.state !== "retained" && historySchema(map.version) !== 2) ||
+    recovery.run === origin.run
+  )
     return { retainedRuns, recovery };
   const previous = readFileSync(
     "previous-publication/frozen-release/publication-origins.json",
@@ -318,6 +334,17 @@ function collectionInputs(map, snapshot) {
   const carried =
     snapshot ?? (existsSync(file) ? JSON.parse(readFileSync(file)) : undefined);
   const uploads = retainedUploads(map, carried, previous);
+  if (!snapshot && uploads.size > 1 && historySchema(map.version) === 2) {
+    const priorReceipt = JSON.parse(
+      readFileSync("previous-publication/provider/previous-upload.json"),
+    );
+    const [, parent] = uploads.values();
+    assert.deepEqual(
+      parent.row.uploadReceipt,
+      priorReceipt,
+      "Carried receipt conflicts with original acquisition",
+    );
+  }
   return {
     retainedRuns: [...new Set([...retainedRuns, ...uploads.keys()])],
     recovery,
@@ -451,21 +478,37 @@ export async function readPublicationHistory(
         const attempt = effects[0].run_attempt;
         const original = entry.attempts[attempt - 1];
         const destination = join(scratch, String(run.id));
-        if (download) await download({ run, attempt, destination });
-        else
-          await acquirePublicationArtifact({
-            runId: run.id,
-            attempt,
-            destination,
-            observed: { run: original.run, inventory: original.jobs },
-            checkpoints: originalCheckpoints,
-          });
+        const acquired = download
+          ? await download({ run, attempt, destination })
+          : await acquirePublicationArtifact({
+              runId: run.id,
+              attempt,
+              destination,
+              observed: { run: original.run, inventory: original.jobs },
+              checkpoints: originalCheckpoints,
+            });
         entry.manifestBytes = readFileSync(
           join(destination, "frozen-release/release-manifest.json"),
         );
         entry.originsBytes = readFileSync(
           join(destination, "frozen-release/publication-origins.json"),
         );
+        if (
+          acquired?.artifact &&
+          JSON.parse(entry.manifestBytes).version.startsWith("5.")
+        ) {
+          entry.uploadReceipt = await uploadReceipt(
+            acquired,
+            entry.manifestBytes,
+            entry.originsBytes,
+          );
+          if (recovery?.run === String(run.id))
+            assert.deepEqual(
+              entry.uploadReceipt,
+              JSON.parse(readFileSync("provider/previous-upload.json")),
+              "Direct writer upload changed",
+            );
+        }
       } else if (uploads?.has(String(run.id))) {
         const { bytes, uploaded, row } = uploads.get(String(run.id));
         if (historySchema(uploaded.version) === 2)
@@ -474,11 +517,12 @@ export async function readPublicationHistory(
             : JSON.parse(readFileSync("provider/previous-upload.json"));
         assert.equal(uploaded.controlSource, run.head_sha);
         if (row)
-          verifyAcquiredInventory(
-            entry,
-            uploaded,
-            row.attempts[Number(uploaded.attempt) - 1].jobs,
-          );
+          for (const prior of row.attempts)
+            verifyAcquiredInventory(
+              entry,
+              { attempt: String(prior.run.run_attempt) },
+              prior.jobs,
+            );
         entry.originsBytes = bytes;
         entry.manifestBytes = readFileSync(
           "previous-publication/frozen-release/release-manifest.json",

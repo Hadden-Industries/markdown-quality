@@ -85,9 +85,29 @@ function fixture(map) {
   );
 }
 
+function attachStageReceipt(row, job) {
+  const artifact = {
+    name: "publication-source-and-manifest-" + job.run_attempt,
+    id: job.run_id * 100 + 50 + job.run_attempt,
+    digest: "sha256:" + hash(Buffer.concat([manifestBytes, row.originsBytes])),
+  };
+  job.steps.push(stagedUpload(job, artifact).step);
+  row.uploadReceipt = {
+    ...artifact,
+    job: job.id,
+    run: String(job.run_id),
+    attempt: String(job.run_attempt),
+    source: job.head_sha,
+    manifestSha256: manifestSha,
+    originsSha256: hash(row.originsBytes),
+  };
+}
+
 function predecessor(map, kind, retry) {
   const { run, attempts, jobs } = fixture({
     ...map,
+    // The fixture's unused prior row requires a placeholder for a root run.
+    recovery: map.recovery ?? { run: "11", attempt: "1", originsSha256: null },
     attempt: "1",
   }).stagingProvider;
   const [admit, stage] = jobs.jobs;
@@ -102,12 +122,13 @@ function predecessor(map, kind, retry) {
   if (retry) {
     const later = { ...run, run_attempt: 2 };
     const repeated = { ...admit, id: admit.id + 100, run_attempt: 2 };
-    if (retry === "fresh" || retry === "unstarted") {
+    if (retry === "fresh" || retry === "unstarted" || retry === "poisoned") {
       repeated.runner_id++;
       repeated.started_at = "2026-11-01T00:02:00.000Z";
       repeated.completed_at = "2026-11-01T00:02:30.000Z";
       repeated.steps = [upload(repeated)];
     }
+    if (retry === "poisoned") admit.conclusion = "skipped";
     if (retry === "unstarted") {
       attempts[0].run.conclusion = "failure";
       Object.assign(admit, {
@@ -197,11 +218,17 @@ function graph({
   changedController,
   rerun,
   secondAdmission,
+  planned,
   fault,
   otherVersion,
 }) {
   const source = changedController ? "c".repeat(40) : controller;
   const second = continuation("13", original, source);
+  const freshStage = fault === "fresh stage";
+  if (freshStage) {
+    second.records[0].attempt = "2";
+    second.recovery.attempt = "2";
+  }
   // Keep the authenticated 12/1 execution independent of the upload claims.
   const [, prior] = fixture(second).publicationHistory.history;
   const writer = {
@@ -211,6 +238,25 @@ function graph({
     manifestBytes,
     originsBytes: encode(original),
   };
+  if (freshStage) {
+    writer.originsBytes = encode({
+      ...original,
+      attempt: "2",
+      records: [{ ...original.records[0], attempt: "2" }],
+    });
+    const first = writer.attempts[0];
+    first.run.conclusion = "failure";
+    first.jobs = inventory({
+      ...writer.jobs.jobs[0],
+      id: 100,
+      run_attempt: 1,
+      runner_id: 0,
+      started_at: null,
+      completed_at: null,
+      conclusion: "failure",
+      steps: [],
+    });
+  }
   if (fault === "writer upload attempt")
     writer.originsBytes = encode({ ...original, attempt: "2" });
   if (fault === "null origin") writer.originsBytes = encode(null);
@@ -225,6 +271,7 @@ function graph({
       hash("wrong review");
     writer.originsBytes = encode(changed);
   }
+  attachStageReceipt(writer, writer.jobs.jobs[0]);
   second.recovery.originsSha256 = hash(writer.originsBytes);
   if (fault === "linked attempt") second.recovery.attempt = "2";
   if (fault === "linked digest")
@@ -233,11 +280,14 @@ function graph({
   if (retry) second.attempt = "2";
   // Pin the actual predecessor bytes, even when its own link is wrong.
   let map = middle ? continuation("14", second, source) : second;
+  if (planned) map.records = [{ ...original.records[0], run: map.run }];
   const third = twoHops ? map : null;
   if (third) map = continuation("15", third, source);
   if (fault === "empty upload attempt") map.recovery.attempt = "2";
   if (secondAdmission) map.attempt = "2";
   const evidence = fixture(map);
+  if (planned)
+    evidence.stagingProvider.jobs.jobs[1].steps[0].conclusion = "success";
   const { publicationHistory } = evidence;
   const [admission] = publicationHistory.history;
   if (secondAdmission) {
@@ -281,11 +331,19 @@ function graph({
       stage,
     );
   }
-  const earlier = middle
-    ? [predecessor(second, middle, retry), writer]
-    : [writer];
+  const earlier = planned
+    ? [predecessor(original, "prewrite")]
+    : middle
+      ? [predecessor(second, middle, retry), writer]
+      : [writer];
+  if (fault === "missing prior receipt") delete earlier[0].uploadReceipt;
+  if (fault === "wrong prior receipt")
+    earlier[0].uploadReceipt.originsSha256 = hash("another map");
+  if (fault === "wrong active admission") admission.jobs.jobs[0].runner_id++;
   if (fault === "missing link") earlier.shift();
   if (third) earlier.unshift(predecessor(third, "skipped"));
+  if (fault === "duplicate writer receipt")
+    earlier[0].uploadReceipt.id = writer.uploadReceipt.id;
   if (fault === "duplicate receipt")
     earlier[0].uploadReceipt.id = earlier[1].uploadReceipt.id;
   if (fault === "skipped uploader" || fault === "unallocated uploader") {
@@ -362,12 +420,12 @@ function graph({
   );
   assert.equal(evidence.publicationHistory.schemaVersion, 2);
   let active = admission;
-  if (secondAdmission) {
+  if (secondAdmission || planned) {
     const running = structuredClone(evidence.stagingProvider);
     running.run.status = "in_progress";
     running.run.conclusion = null;
-    running.attempts[1].run = running.run;
-    Object.assign(running.attempts[1].jobs.jobs[1], {
+    running.attempts.at(-1).run = running.run;
+    Object.assign(running.attempts.at(-1).jobs.jobs[1], {
       status: "in_progress",
       conclusion: null,
       completed_at: null,
@@ -391,6 +449,9 @@ function graph({
   };
   const archived = JSON.parse(encode(evidence));
   const snapshot = archived.publicationHistory;
+  if (fault === "omitted predecessor") snapshot.history.splice(1, 1);
+  if (fault === "earlier execution")
+    snapshot.history[1].attempts[0].jobs.jobs[0].runner_id++;
   if (fault === "changed prior")
     snapshot.history[0].attempts[0].jobs.jobs[0].runner_id++;
   if (fault === "missing receipt") delete snapshot.history[1].uploadReceipt;
@@ -417,13 +478,15 @@ function graph({
     writer.jobs.jobs[0].runner_id++;
   }
   return {
+    admit: () =>
+      verifyPublicationHistory(release, map, [admission, ...earlier]),
     live: () =>
       verifyPublicationHistory(
         release,
         map,
         [active, ...earlier],
-        rerun || secondAdmission ? "stage" : "admit",
-        rerun || secondAdmission ? snapshot : undefined,
+        rerun || secondAdmission || planned ? "stage" : "admit",
+        rerun || secondAdmission || planned ? snapshot : undefined,
       ),
     archived: () =>
       verifyRetainedStageHistory(map, qualified, release.version, archived),
@@ -483,6 +546,43 @@ test("the next producer reopens both no-write maps from an admission artifact", 
   );
 });
 
+test("refresh checks earlier attempts of a carried predecessor", () => {
+  const { live, archived } = graph({
+    middle: "prewrite",
+    retry: "fresh",
+    rerun: true,
+    fault: "earlier execution",
+  });
+  archived();
+  assert.throws(live, assert.AssertionError);
+});
+
+for (const fault of [
+  undefined,
+  "missing prior receipt",
+  "wrong prior receipt",
+  "omitted predecessor",
+  "wrong active admission",
+]) {
+  test(
+    "planned recovery: " + (fault ?? "first upload after a prewrite"),
+    async (t) => {
+      const { admit, live, archived } = graph({ planned: true, fault });
+      for (const verify of [admit, live, archived]) {
+        await t.test(verify.name, () => {
+          if (
+            !fault ||
+            (verify === admit &&
+              ["omitted predecessor", "wrong active admission"].includes(fault))
+          )
+            verify();
+          else assert.throws(verify, assert.AssertionError);
+        });
+      }
+    },
+  );
+}
+
 test("stage refresh cannot replace a receipt from admission", () => {
   const { live, archived } = graph({
     middle: "prewrite",
@@ -495,6 +595,26 @@ test("stage refresh cannot replace a receipt from admission", () => {
 });
 
 for (const [label, options, accepted] of [
+  [
+    "missing admitted writer during stage refresh",
+    { rerun: true, fault: "omitted predecessor" },
+    false,
+  ],
+  [
+    "writer and predecessor reuse one artifact ID",
+    { middle: "prewrite", fault: "duplicate writer receipt" },
+    false,
+  ],
+  [
+    "skipped admission with a completed upload before a fresh retry",
+    { middle: "prewrite", retry: "poisoned" },
+    false,
+  ],
+  [
+    "fresh writer after an unallocated failed stage",
+    { fault: "fresh stage" },
+    true,
+  ],
   [
     "one artifact ID reused for two uploads",
     { middle: "prewrite", twoHops: true, fault: "duplicate receipt" },
@@ -742,6 +862,9 @@ test("planned publication admits only a genuinely different prior version", asyn
       { ...prior, manifestBytes: bytes, originsBytes: encode(previous) },
     ]);
   }
+  await t.test("first publication without recovery", () =>
+    verifyPublicationHistory(release, planned, [active]),
+  );
   await t.test("different version", () => admit("5.0.1"));
   await t.test("same version", () =>
     assert.throws(() => admit("5.0.0"), /Prior stage attempt/),

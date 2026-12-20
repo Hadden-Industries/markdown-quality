@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { join, dirname } from "node:path";
 import { releaseFixture } from "./release-fixture.js";
+import { stagedUpload } from "./publication-history-fixture.js";
 import { native } from "../scripts/commands.js";
 import { archiveDigests, hash } from "../scripts/release-bytes.js";
 import { rollbackRelease } from "../scripts/release-identity.js";
@@ -680,6 +681,52 @@ function originalStage(t, run, version, candidateRun = "1") {
     },
   };
 }
+
+test("a skipped stage with a known receipt survives a lagging artifact listing", async (t) => {
+  const f = currentHistoryFixture();
+  const run = f.makeRun("publish", 109, 26, currentSource);
+  const { entry, download } = originalStage(t, run, "4.1.0");
+  entry.job.steps[0].conclusion = "skipped";
+  const { step, log } = stagedUpload(entry.job, entry.artifact);
+  entry.job.steps.push(step);
+  f.runs.push(run);
+  f.routes.set("actions/runs/109/attempts/1", run);
+  f.routes.set(
+    "actions/runs/109/attempts/1/jobs?per_page=100",
+    entry.inventory,
+  );
+  f.routes.set("actions/runs/109/artifacts?per_page=100", [{ artifacts: [] }]);
+  const receipt = {
+    ...entry.artifact,
+    run: "109",
+    attempt: "1",
+    job: entry.job.id,
+  };
+  const collect = () =>
+    collectWriterHistory({
+      ...f.options,
+      selectedUploads: [receipt],
+      download,
+      readEvidence: async (endpoint) => {
+        if (endpoint.endsWith("/logs")) return log;
+        assert.equal(endpoint, "/actions/artifacts/29");
+        return {
+          ...entry.artifact,
+          workflow_run: {
+            id: run.id,
+            repository_id: run.repository.id,
+            head_repository_id: run.head_repository.id,
+            head_sha: run.head_sha,
+          },
+        };
+      },
+    });
+  const observed = await collect();
+  assert.equal(observed.writers.length, 1);
+  assert.equal(observed.writers[0].artifact.id, 29);
+  receipt.digest = "sha256:" + hash("substituted");
+  await assert.rejects(collect(), /Selected artifact identity changed/u);
+});
 
 test("an absent current reserved stage with a signed original request still blocks replay", async (t) => {
   const f = currentHistoryFixture();
