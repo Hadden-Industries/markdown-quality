@@ -15,12 +15,14 @@ import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
 import { inventoryIdentity, jobIdentity } from "./github-job-execution.js";
 import {
+  admissionMap,
   verifyHistoryRefresh,
   verifyActiveAdmission,
   uniqueSnapshot,
   verifyRetainedHistoryChain,
 } from "./publication-history-verifier.js";
 import {
+  publicationWorkflow,
   authenticatePublicationAttempts,
   attemptedPublicationJobs,
   verifyFirstStagingAttempt,
@@ -202,12 +204,7 @@ function readUncertainCoreStage(entry) {
   };
 }
 
-/** Check the selected writer before either an acknowledged or uncertain journal can settle it. */
-export function verifyRetainedPreflight(
-  entry,
-  { map, review, release, publicationHistory },
-  observed,
-) {
+function verifyOriginalWriter(entry, writer, { map, review, release }) {
   const [origin] = map.records;
   assert.equal(String(entry.run.id), origin.run);
   assert.equal(String(entry.attempt), origin.attempt);
@@ -234,6 +231,44 @@ export function verifyRetainedPreflight(
     String(review.candidate.attempt),
     "Candidate qualification attempt changed",
   );
+  const selected = writer.attempts[entry.attempt - 1];
+  if (review.retainedStage !== undefined)
+    assert.deepEqual(
+      review.retainedStage,
+      {
+        run: origin.run,
+        attempt: origin.attempt,
+        job: String(entry.job.id),
+        journalSha256: hash(
+          retainedFileBytes(entry.files["staging-journal/core.jsonl"]),
+        ),
+      },
+      "Retaining a stage requires the exact original journal approval",
+    );
+  assert.deepEqual(
+    inventoryIdentity(selected.jobs),
+    inventoryIdentity(entry.inventory),
+  );
+  assert.deepEqual(jobIdentity(writer.jobs.jobs[0]), jobIdentity(entry.job));
+  readStagingJournal(
+    retainedFileBytes(entry.files["staging-journal/core.jsonl"]),
+    release.archives[0],
+    origin,
+    { decision: map.decision, channel: review.channel },
+  );
+  assert.equal(
+    writer.originsSha256,
+    hash(
+      retainedFileBytes(entry.files["frozen-release/publication-origins.json"]),
+    ),
+  );
+}
+
+/** Recheck the admitted graph before first writes and retained settlements alike. */
+export function verifyRecoveryPreflight(entry, continuation, observed) {
+  const { map, release, publicationHistory } = continuation;
+  const [origin] = map.records;
+  assert.ok(publicationHistory, "Missing recovery admission history");
   const history = publicationHistory.history;
   uniqueSnapshot(publicationHistory);
   const active = history.find((row) => String(row.run.id) === map.run);
@@ -282,16 +317,28 @@ export function verifyRetainedPreflight(
     completed,
     before.map(({ run, inventory }) => ({ run, jobs: inventory })),
   );
-  const admittedMap = { ...map, attempt: producing };
+  const admittedMap = admissionMap(map, producing);
   assert.equal(
     hash(Buffer.from(JSON.stringify(admittedMap, null, 2) + "\n")),
     publicationHistory.originsSha256,
     "Admission map digest differs",
   );
+  const graph = (continuing, rows) =>
+    verifyRetainedHistoryChain({
+      continuing,
+      history: rows,
+      currentRun: map.run,
+      origin: continuing.records[0],
+      recovery: map.recovery,
+      version: release.version,
+      manifestSha256: map.manifestSha,
+    });
+  graph(admittedMap, history);
   const refreshed = [];
   const grouped = new Map();
   for (const { run, inventory } of observed.writerAttempts) {
-    if (run.path !== entry.run.path || String(run.id) === map.run) continue;
+    if (run.path !== publicationWorkflow || String(run.id) === map.run)
+      continue;
     const id = String(run.id);
     if (!grouped.has(id)) grouped.set(id, []);
     grouped.get(id).push({ run, jobs: inventory });
@@ -330,49 +377,11 @@ export function verifyRetainedPreflight(
     }
     refreshed.push(row);
   }
+  const path = graph(map, refreshed);
   verifyHistoryRefresh(publicationHistory, refreshed, map);
-  const path = verifyRetainedHistoryChain({
-    continuing: map,
-    history: refreshed,
-    currentRun: map.run,
-    origin,
-    recovery: map.recovery,
-    version: release.version,
-    manifestSha256: map.manifestSha,
-  });
-  const writer = path.at(-1);
+  const writer = origin.state === "retained" ? path.at(-1) : undefined;
   for (const row of path) verifyObservedUpload(row, observed.writers);
-  const selected = writer.attempts[entry.attempt - 1];
-  if (review.retainedStage !== undefined)
-    assert.deepEqual(
-      review.retainedStage,
-      {
-        run: origin.run,
-        attempt: origin.attempt,
-        job: String(entry.job.id),
-        journalSha256: hash(
-          retainedFileBytes(entry.files["staging-journal/core.jsonl"]),
-        ),
-      },
-      "Retaining a stage requires the exact original journal approval",
-    );
-  assert.deepEqual(
-    inventoryIdentity(selected.jobs),
-    inventoryIdentity(entry.inventory),
-  );
-  assert.deepEqual(jobIdentity(writer.jobs.jobs[0]), jobIdentity(entry.job));
-  readStagingJournal(
-    retainedFileBytes(entry.files["staging-journal/core.jsonl"]),
-    release.archives[0],
-    origin,
-    { decision: map.decision, channel: review.channel },
-  );
-  assert.equal(
-    writer.originsSha256,
-    hash(
-      retainedFileBytes(entry.files["frozen-release/publication-origins.json"]),
-    ),
-  );
+  if (writer) verifyOriginalWriter(entry, writer, continuation);
   for (const other of observed.writers) {
     if (other.job.name !== "stage") continue;
     const sameRun = String(other.run.id) === map.run;
@@ -394,7 +403,13 @@ export function verifyRetainedPreflight(
         row.run.id === other.run.id &&
         String(other.attempt) === row.uploadAttempt,
     );
-    if (upload && upload !== writer && !upload.uploadReceipt) {
+    if (
+      upload &&
+      upload !== writer &&
+      (!upload.uploadReceipt ||
+        upload.uploadReceipt.name ===
+          "publication-admission-" + upload.uploadAttempt)
+    ) {
       for (const [file, digest] of [
         ["publication-origins.json", upload.originsSha256],
         ["release-manifest.json", upload.manifestSha256],

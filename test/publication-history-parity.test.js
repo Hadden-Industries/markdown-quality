@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import { authenticatePublicationAttempts } from "../scripts/publication-attempts.js";
 import { uploadReceipt } from "../scripts/publication-artifact.js";
 import {
+  collectionInputs,
+  readPublicationHistory,
   publicationSnapshot,
   retainedUploads,
   verifyAcquiredInventory,
@@ -12,6 +17,7 @@ import {
 import { collectRetainedRunIds } from "../scripts/publication-history-verifier.js";
 import { hash } from "../scripts/release-bytes.js";
 import { corePackage } from "../scripts/release-identity.js";
+import { writerWorkflowIds } from "../scripts/release-writer-inventory.js";
 import { verifyRetainedStageHistory } from "../scripts/release-staging-evidence.js";
 import {
   retainedCoreHistoryFixture,
@@ -122,20 +128,21 @@ function predecessor(map, kind, retry) {
   if (retry) {
     const later = { ...run, run_attempt: 2 };
     const repeated = { ...admit, id: admit.id + 100, run_attempt: 2 };
-    if (retry === "fresh" || retry === "unstarted" || retry === "poisoned") {
+    if (["fresh", "unstarted", "cancelled", "poisoned"].includes(retry)) {
       repeated.runner_id++;
       repeated.started_at = "2026-11-01T00:02:00.000Z";
       repeated.completed_at = "2026-11-01T00:02:30.000Z";
       repeated.steps = [upload(repeated)];
     }
     if (retry === "poisoned") admit.conclusion = "skipped";
-    if (retry === "unstarted") {
-      attempts[0].run.conclusion = "failure";
+    if (retry === "unstarted" || retry === "cancelled") {
+      const conclusion = retry === "cancelled" ? "cancelled" : "failure";
+      attempts[0].run.conclusion = conclusion;
       Object.assign(admit, {
         runner_id: 0,
         started_at: null,
         completed_at: null,
-        conclusion: "failure",
+        conclusion,
         steps: [],
       });
     }
@@ -492,6 +499,7 @@ function graph({
       verifyRetainedStageHistory(map, qualified, release.version, archived),
     map,
     snapshot,
+    entries: [active, ...earlier],
   };
 }
 
@@ -595,6 +603,11 @@ test("stage refresh cannot replace a receipt from admission", () => {
 });
 
 for (const [label, options, accepted] of [
+  [
+    "fresh upload after cancellation before allocation",
+    { middle: "prewrite", retry: "cancelled" },
+    true,
+  ],
   [
     "missing admitted writer during stage refresh",
     { rerun: true, fault: "omitted predecessor" },
@@ -874,3 +887,195 @@ test("planned publication admits only a genuinely different prior version", asyn
       assert.throws(() => admit(version), /Noncanonical npm release version/),
     );
 });
+
+// Keep the two publish.yml workspaces separate. Stage receives the admission
+// bundle, without admission's previous-publication/provider files.
+function handoff(t) {
+  const root = mkdtempSync(join(tmpdir(), "parity-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const admission = join(root, "admission");
+  const stage = join(root, "stage");
+  const { map, entries } = graph({ middle: "prewrite" });
+  const [current, prior, writer] = entries;
+  const previous = JSON.parse(prior.originsBytes);
+  const oldCurrent = fixture(previous).publicationHistory.history[0];
+  for (const entry of [...entries, oldCurrent]) {
+    for (const { run } of [entry, ...entry.attempts])
+      Object.assign(run, {
+        workflow_id: writerWorkflowIds.publish,
+        run_number: run.id,
+      });
+  }
+  const carried = publicationSnapshot(
+    previous,
+    [oldCurrent, writer],
+    prior.originsBytes,
+  );
+  const proof = authenticatePublicationAttempts(prior.run, prior.attempts);
+  const put = (directory, name, data) => {
+    const file = join(directory, name);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, encode(data));
+  };
+  const acquired = {
+    "provider/previous-run.json": prior.attempts[0].run,
+    "provider/previous-jobs.json": prior.attempts[0].jobs,
+    "provider/previous-upload.json": prior.uploadReceipt,
+    "previous-publication/frozen-release/release-manifest.json": release,
+    "previous-publication/frozen-release/publication-origins.json": previous,
+  };
+  for (const directory of [admission, stage])
+    for (const [name, value] of Object.entries(acquired))
+      put(directory, name, value);
+  put(admission, "previous-publication/prewrite-provider.json", proof);
+  put(
+    admission,
+    "previous-publication/provider/publication-history.json",
+    carried,
+  );
+  put(
+    admission,
+    "previous-publication/provider/previous-upload.json",
+    writer.uploadReceipt,
+  );
+  const gh = ([, url]) => {
+    const route = url.split("/actions/runs")[1];
+    if (route.startsWith("?")) {
+      const filter = new URLSearchParams(route);
+      const runs = entries
+        .map(({ run }) => run)
+        .filter(
+          (run) => !filter.has("status") || filter.get("status") === run.status,
+        );
+      return JSON.stringify([
+        { total_count: runs.length, workflow_runs: runs },
+      ]);
+    }
+    const [, id, , attempt, jobs] = route.split("/");
+    const entry = entries.find(({ run }) => String(run.id) === id);
+    const selected = attempt ? entry.attempts[Number(attempt) - 1] : entry;
+    return JSON.stringify(jobs ? selected.jobs : selected.run);
+  };
+  const download = ({ run, attempt, destination }) => {
+    assert.equal(run.id, 12);
+    const selected = writer.attempts[attempt - 1];
+    put(destination, "frozen-release/release-manifest.json", release);
+    put(destination, "frozen-release/publication-origins.json", original);
+    return {
+      artifact: writer.uploadReceipt,
+      run: selected.run,
+      inventory: selected.jobs,
+    };
+  };
+  async function collect(snapshot) {
+    const directory = snapshot ? stage : admission;
+    const history = await readPublicationHistory(map.run, gh, download, {
+      ...collectionInputs(map, snapshot, directory),
+      env: { GITHUB_SHA: controller },
+      approvedControllers: new Set([controller]),
+      intents: [],
+      command: () => JSON.stringify({ version: release.version }),
+    });
+    verifyPublicationHistory(
+      release,
+      map,
+      history,
+      snapshot ? "stage" : "admit",
+      snapshot,
+    );
+    return JSON.parse(encode(publicationSnapshot(map, history, encode(map))));
+  }
+  function stageStart() {
+    const provider = fixture(map).stagingProvider;
+    const [admit, request] = provider.jobs.jobs;
+    Object.assign(request, {
+      status: "in_progress",
+      conclusion: null,
+      completed_at: null,
+      steps: [],
+    });
+    current.attempts[0].jobs = inventory(admit, request);
+  }
+  return {
+    collect,
+    archive: (publicationHistory) =>
+      verifyRetainedStageHistory(
+        map,
+        { manifestSha256: manifestSha, originsSha256: hash(encode(map)) },
+        release.version,
+        { ...fixture(map), publicationHistory },
+      ),
+    carried,
+    stageStart,
+    proof,
+    writer,
+    put: (name, value) => put(admission, name, value),
+  };
+}
+
+test("14 reopens 13 and reacquires 12 with only stage-delivered files", async (t) => {
+  const { collect, stageStart, writer, archive } = handoff(t);
+  const snapshot = await collect();
+  assert.deepEqual(
+    snapshot.history.find((row) => row.run.id === 12).uploadReceipt,
+    writer.uploadReceipt,
+  );
+  stageStart();
+  await collect(snapshot);
+  archive(snapshot);
+});
+
+for (const field of ["id", "digest"]) {
+  test(
+    "13's acquired writer receipt differs from its snapshot by " + field,
+    async (t) => {
+      const { collect, put, writer } = handoff(t);
+      const changed = { ...writer.uploadReceipt };
+      if (field === "id") changed.id++;
+      else changed.digest = "sha256:" + hash("different writer archive");
+      put("previous-publication/provider/previous-upload.json", changed);
+      await assert.rejects(collect(), assert.AssertionError);
+    },
+  );
+  test(
+    "12's reacquired writer receipt differs from 13's by " + field,
+    async (t) => {
+      const { collect, writer } = handoff(t);
+      if (field === "id") writer.uploadReceipt.id++;
+      else writer.uploadReceipt.digest = "sha256:" + hash("changed archive");
+      await assert.rejects(collect(), assert.AssertionError);
+    },
+  );
+}
+
+test("13 must carry the complete attempt inventory for writer 12", async (t) => {
+  const { collect, put, carried } = handoff(t);
+  carried.history.find((row) => row.run.id === 12).attempts = [];
+  put("previous-publication/provider/publication-history.json", carried);
+  await assert.rejects(collect(), assert.AssertionError);
+});
+
+test("initial collection cannot drop a later attempt from the prewrite provider", async (t) => {
+  const { collect, put, proof } = handoff(t);
+  const run = { ...proof.run, run_attempt: 2 };
+  const attempts = [...proof.attempts, { run, jobs: inventory() }];
+  put(
+    "previous-publication/prewrite-provider.json",
+    authenticatePublicationAttempts(run, attempts),
+  );
+  await assert.rejects(collect(), assert.AssertionError);
+});
+
+for (const field of ["attempts", "run_number", "conclusion"]) {
+  test("stage rejects changed carried " + field, async (t) => {
+    const { collect, stageStart } = handoff(t);
+    const snapshot = await collect();
+    const row = snapshot.history.find((item) => item.run.id === 13);
+    if (field === "attempts") row.attempts = [];
+    else
+      for (const { run } of [row, ...row.attempts])
+        run[field] = field === "run_number" ? 999 : "failure";
+    stageStart();
+    await assert.rejects(collect(snapshot), assert.AssertionError);
+  });
+}

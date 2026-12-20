@@ -18,6 +18,7 @@ import { verifyReleaseAcceptance } from "../scripts/release-acceptance.js";
 import { verifyRetainedStagedReview } from "../scripts/release-assets.js";
 import { primaryRecoveryArchiveOptions } from "../scripts/release-controller.js";
 import {
+  publicationHistoryFixture,
   retainedCoreHistoryFixture,
   retainedStageRerunFixture,
   stagedUpload,
@@ -2261,27 +2262,34 @@ test("protected core recovery retains an attributable public stage without repea
     "original-core-stage-published",
   );
   assert.deepEqual([requests, archives, proofs], [1, 1, 1]);
-  function acknowledgedWriter(id) {
+  function acknowledgedWriter(
+    id,
+    subject = candidate,
+    decision = first.decision,
+    reviewBytes = earlierReview,
+  ) {
+    const [archive] = subject.archives;
+    const subjectBytes = Buffer.from(JSON.stringify(subject));
     const upload = planPublicationOrigins({
-      release: candidate,
-      manifestSha,
+      release: subject,
+      manifestSha: hash(subjectBytes),
       candidateRun: "1",
-      context: { ...first, publicationRun: String(id) },
+      context: { ...first, decision, publicationRun: String(id) },
     });
-    const directory = join(root, "acknowledged-" + id);
+    const directory = join(root, "acknowledged-" + subject.version + "-" + id);
     stageReleaseArchive({
-      archive: artifact,
+      archive,
       path,
       journalDirectory: directory,
       origin: upload.records[0],
       channel: prior.channel,
-      decision: first.decision,
+      decision,
       command: () =>
         JSON.stringify({
           [corePackage]: {
             name: corePackage,
-            version: artifact.version,
-            integrity: artifact.integrity,
+            version: archive.version,
+            integrity: archive.integrity,
             stageId: "fixture-stage-" + id,
           },
         }),
@@ -2299,7 +2307,8 @@ test("protected core recovery retains an attributable public stage without repea
       job,
       inventory: { total_count: 1, jobs: [job] },
       files: {
-        ...entry.files,
+        "frozen-release/release-manifest.json": file(subjectBytes),
+        "provider/release-review.json": file(reviewBytes),
         "frozen-release/publication-origins.json": file(
           Buffer.from(JSON.stringify(upload)),
         ),
@@ -2406,6 +2415,140 @@ test("protected core recovery retains an attributable public stage without repea
     },
   );
   const secondWriter = acknowledgedWriter(15);
+  async function admissionReceipt(observed, manifestBytes, mapBytes) {
+    const job = observed.inventory.jobs.find((job) => job.name === "admit");
+    const artifact = {
+      id: observed.run.id * 100 + 1,
+      name: "publication-admission-1",
+      admissionOnly: true,
+      digest: "sha256:" + hash(mapBytes),
+    };
+    const { step, log } = stagedUpload(job, artifact);
+    job.steps.push(step);
+    return uploadReceipt(
+      { ...observed, artifact },
+      manifestBytes,
+      mapBytes,
+      async () => log,
+    );
+  }
+  await t.test(
+    "planned v5 recovery rechecks the admitted no-write history at preflight",
+    async (t) => {
+      const version = "5.0.0";
+      const subject = {
+        ...candidate,
+        schemaVersion: 3,
+        version,
+        archives: [
+          {
+            ...artifact,
+            version,
+            filename: "hadden-industries-markdown-quality-5.0.0.tgz",
+          },
+        ],
+      };
+      const manifestBytes = Buffer.from(JSON.stringify(subject));
+      const digest = hash(manifestBytes);
+      const review = { operationId: prior.operationId, channel: prior.channel };
+      const reviewBytes = encode(review);
+      const decision = { ...first.decision, reviewSha256: hash(reviewBytes) };
+      const params = {
+        release: subject,
+        manifestSha: digest,
+        candidateRun: "1",
+      };
+      const initial = planPublicationOrigins({
+        ...params,
+        context: { ...first, decision },
+      });
+      const initialBytes = encode(initial);
+      const admit = {
+        ...publicationHistoryFixture(1).job(1, "success", "admit"),
+        id: 1201,
+        run_id: run.id,
+        head_sha: run.head_sha,
+        steps: [],
+      };
+      const predecessor = {
+        run: { ...run, conclusion: "success" },
+        inventory: { total_count: 1, jobs: [admit] },
+      };
+      const prewrite = {
+        run: predecessor.run,
+        attempts: [{ run: predecessor.run, jobs: predecessor.inventory }],
+        jobs: { total_count: 0, jobs: [] },
+        originsBytes: initialBytes,
+        manifestBytes,
+        uploadReceipt: await admissionReceipt(
+          predecessor,
+          manifestBytes,
+          initialBytes,
+        ),
+      };
+      const planned = planPublicationOrigins({
+        ...params,
+        context: { ...next, decision, recoveryOriginsSha: hash(initialBytes) },
+        previous: { ...prewrite, jobs: predecessor.inventory, prewrite },
+      });
+      assert.equal(planned.records[0].state, "planned");
+      const bytes = encode(planned);
+      const { publicationHistory } = retainedCoreHistoryFixture(
+        planned,
+        hash(bytes),
+        hash(initialBytes),
+      );
+      const history = [prewrite, publicationHistory.history[0]];
+      verifyPublicationHistory(subject, planned, history);
+      const snapshot = JSON.parse(
+        JSON.stringify(publicationSnapshot(planned, history, bytes)),
+      );
+      const follow = (writerAttempts, writers = []) =>
+        preflightStageHistory(
+          subject,
+          digest,
+          planned,
+          review,
+          {
+            ...env,
+            REVIEW_SHA: decision.reviewSha256,
+            GITHUB_RUN_ID: planned.run,
+            GITHUB_RUN_ATTEMPT: planned.attempt,
+          },
+          {
+            ...provider,
+            publicationHistory: snapshot,
+            collectHistory: async ({ selectedUploads }) => {
+              assert.deepEqual(selectedUploads, [prewrite.uploadReceipt]);
+              return { missing: [], writerAttempts, writers };
+            },
+          },
+        );
+      const accepted = await follow([predecessor]);
+      assert.deepEqual(accepted.stagingReconciliations, []);
+      await t.test("the admitted predecessor cannot disappear", async () => {
+        await assert.rejects(
+          follow([]),
+          /Previously observed publisher missing|Missing or ambiguous recovery/u,
+        );
+      });
+      await t.test(
+        "a new off-chain acknowledgement blocks the first request",
+        async () => {
+          const competing = acknowledgedWriter(
+            15,
+            subject,
+            decision,
+            reviewBytes,
+          );
+          await assert.rejects(
+            follow([predecessor, inventoryFor(competing)], [competing]),
+            /Competing publication effect/u,
+          );
+        },
+      );
+    },
+  );
   await t.test(
     "a retained writer cannot disappear from the refreshed inventory",
     async () => {
@@ -2619,6 +2762,56 @@ test("protected core recovery retains an attributable public stage without repea
         );
       });
 
+      await t.test(
+        "admission and skipped-stage uploads have distinct identities but share the same frozen files",
+        async (t) => {
+          const writer = structuredClone(skipped);
+          const bytes = encode(admitted);
+          const receipt = await admissionReceipt(writer, manifest, bytes);
+          writer.artifact = {
+            id: 713,
+            name: "publication-source-and-manifest-1",
+            digest: "sha256:" + hash("distinct skipped-stage upload"),
+          };
+          writer.job.steps.push(stagedUpload(writer.job, writer.artifact).step);
+          const chained = {
+            ...admitted,
+            run: "14",
+            recovery: {
+              run: admitted.run,
+              attempt: admitted.attempt,
+              originsSha256: snapshot.originsSha256,
+            },
+          };
+          const selected = snapshotFor(chained, acknowledged, {
+            ...priorRow(writer, bytes, { total_count: 0, jobs: [] }),
+            uploadReceipt: receipt,
+          });
+          const retained = await follow(chained, selected, writer);
+          assert.deepEqual(retained.stagingReconciliations, []);
+          for (const [member, replacement] of [
+            [
+              "publication-origins.json",
+              encode({
+                ...admitted,
+                decision: {
+                  ...admitted.decision,
+                  reviewSha256: hash("substituted"),
+                },
+              }),
+            ],
+            ["release-manifest.json", encode(candidate)],
+          ])
+            await t.test("substituted " + member, async () => {
+              const changed = structuredClone(writer);
+              changed.files["frozen-release/" + member] = file(replacement);
+              await assert.rejects(
+                follow(chained, selected, changed),
+                /Predecessor upload changed/u,
+              );
+            });
+        },
+      );
       await t.test(
         "selected prewrite artifact must contain the admitted predecessor map",
         async () => {

@@ -354,7 +354,7 @@ export async function uploadReceipt(
   original,
   manifestBytes,
   originsBytes,
-  read = publicationReader(),
+  read,
 ) {
   const { artifact, run, inventory } = original;
   const admission = artifact.admissionOnly === true;
@@ -371,11 +371,18 @@ export async function uploadReceipt(
   // Stage acquisition already checked the upload acknowledgement or signed
   // original. Admission-only acquisition uses the exact finalized artifact.
   if (admission)
-    assert.deepEqual(await publicationUploadAcknowledgment(job, name, read), {
-      id,
-      name,
-      digest,
-    });
+    assert.deepEqual(
+      await publicationUploadAcknowledgment(
+        job,
+        name,
+        read ?? publicationReader(),
+      ),
+      {
+        id,
+        name,
+        digest,
+      },
+    );
   return {
     id,
     digest,

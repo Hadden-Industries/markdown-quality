@@ -20,6 +20,9 @@ import { releaseVersion } from "./release-coordinates.js";
 import { validatePublicationOrigins } from "./publication-origins.js";
 import {
   collectRetainedRunIds,
+  admissionMap,
+  matchCompletedAttempt,
+  matchCompletedPrefix,
   historySchema,
   uniqueSnapshot,
   verifyHistoryRefresh,
@@ -36,6 +39,7 @@ import {
   attemptedPublicationJobs,
   authenticatePublicationAttempts,
   readPublicationAttempts,
+  verifyPrewriteAttempt,
   verifyFirstStagingAttempt,
 } from "./publication-attempts.js";
 import {
@@ -313,8 +317,30 @@ export function retainedUploads(map, carried, previous) {
   return uploads;
 }
 
-function collectionInputs(map, snapshot) {
-  const retainedRuns = collectRetainedRunIds(map, process.env.RECOVERY_RUN);
+export function collectionInputs(map, snapshot, directory = process.cwd()) {
+  const retainedRuns = collectRetainedRunIds(
+    map,
+    map.recovery?.run ?? process.env.RECOVERY_RUN,
+  );
+  const json = (name) => JSON.parse(readFileSync(join(directory, name)));
+  const options = { directory, recovery: map.recovery };
+  if (map.recovery && historySchema(map.version) === 2) {
+    const receipt = json("provider/previous-upload.json");
+    options.acquisition = {
+      receipt,
+      run: json("provider/previous-run.json"),
+      jobs: json("provider/previous-jobs.json"),
+    };
+    // The full acquisition observation exists only in admission's workspace.
+    if (
+      !snapshot &&
+      receipt.name === "publication-admission-" + map.recovery.attempt
+    ) {
+      const proof = json("previous-publication/prewrite-provider.json");
+      verifyPrewriteAttempt(proof, { ...map.recovery, source: receipt.source });
+      options.acquisition.proof = proof;
+    }
+  }
   for (const row of snapshot?.history ?? []) {
     const id = String(row.run.id);
     if (id !== map.run && !retainedRuns.includes(id)) retainedRuns.push(id);
@@ -326,28 +352,69 @@ function collectionInputs(map, snapshot) {
     (origin.state !== "retained" && historySchema(map.version) !== 2) ||
     recovery.run === origin.run
   )
-    return { retainedRuns, recovery };
+    return { retainedRuns, ...options };
   const previous = readFileSync(
-    "previous-publication/frozen-release/publication-origins.json",
+    join(
+      directory,
+      "previous-publication/frozen-release/publication-origins.json",
+    ),
   );
-  const file = "previous-publication/provider/publication-history.json";
+  const file = join(
+    directory,
+    "previous-publication/provider/publication-history.json",
+  );
   const carried =
     snapshot ?? (existsSync(file) ? JSON.parse(readFileSync(file)) : undefined);
   const uploads = retainedUploads(map, carried, previous);
-  if (!snapshot && uploads.size > 1 && historySchema(map.version) === 2) {
-    const priorReceipt = JSON.parse(
-      readFileSync("previous-publication/provider/previous-upload.json"),
+  const prior = JSON.parse(previous);
+  if (
+    !snapshot &&
+    historySchema(map.version) === 2 &&
+    (prior.recovery || carried)
+  ) {
+    assert.ok(carried, "Unavailable carried acquisition history");
+    if (prior.recovery) {
+      const priorReceipt = JSON.parse(
+        readFileSync(
+          join(directory, "previous-publication/provider/previous-upload.json"),
+        ),
+      );
+      const parent = carried?.history.find(
+        (item) => String(item.run.id) === prior.recovery.run,
+      );
+      assert.ok(parent, "Unavailable carried acquisition history");
+      assert.deepEqual(
+        parent.uploadReceipt,
+        priorReceipt,
+        "Carried receipt conflicts with original acquisition",
+      );
+    }
+    assert.ok(
+      Number(carried.attempt) <= Number(prior.attempt),
+      "Admission postdates the selected upload",
     );
-    const [, parent] = uploads.values();
-    assert.deepEqual(
-      parent.row.uploadReceipt,
-      priorReceipt,
-      "Carried receipt conflicts with original acquisition",
+    const admitted = admissionMap(prior, carried.attempt);
+    assert.equal(
+      hash(Buffer.from(JSON.stringify(admitted, null, 2) + "\n")),
+      carried.originsSha256,
+      "Carried admission map changed",
     );
+    if (prior.recovery)
+      verifyRetainedHistoryChain({
+        history: carried.history,
+        continuing: admitted,
+        currentRun: prior.run,
+        origin: admitted.records[0],
+        recovery: prior.recovery,
+        version: prior.version,
+        manifestSha256: prior.manifestSha,
+      });
+    options.predecessor = { map: admitted, snapshot: carried };
+    for (const row of carried.history) retainedRuns.push(String(row.run.id));
   }
   return {
+    ...options,
     retainedRuns: [...new Set([...retainedRuns, ...uploads.keys()])],
-    recovery,
     uploads,
   };
 }
@@ -358,6 +425,9 @@ export async function readPublicationHistory(
   gh = (args) => native("gh", args),
   download,
   {
+    directory = process.cwd(),
+    acquisition,
+    predecessor,
     env = process.env,
     retainedRuns = [],
     recovery,
@@ -469,10 +539,19 @@ export async function readPublicationHistory(
         jobs: { total_count: effects.length, jobs: effects },
       };
       if (recovery && String(run.id) === recovery.run) {
-        const acquired = JSON.parse(
-          readFileSync(join("provider", "previous-jobs.json")),
-        );
+        const acquired =
+          acquisition?.jobs ??
+          JSON.parse(
+            readFileSync(join(directory, "provider", "previous-jobs.json")),
+          );
         verifyAcquiredInventory(entry, recovery, acquired);
+        if (acquisition) {
+          matchCompletedAttempt(
+            acquisition,
+            entry.attempts[Number(recovery.attempt) - 1],
+          );
+          if (acquisition.proof) matchCompletedPrefix(acquisition.proof, entry);
+        }
       }
       if (effects.length) {
         const attempt = effects[0].run_attempt;
@@ -502,41 +581,34 @@ export async function readPublicationHistory(
             entry.manifestBytes,
             entry.originsBytes,
           );
-          if (recovery?.run === String(run.id))
-            assert.deepEqual(
-              entry.uploadReceipt,
-              JSON.parse(readFileSync("provider/previous-upload.json")),
-              "Direct writer upload changed",
-            );
         }
       } else if (uploads?.has(String(run.id))) {
         const { bytes, uploaded, row } = uploads.get(String(run.id));
         if (historySchema(uploaded.version) === 2)
-          entry.uploadReceipt = row
-            ? row.uploadReceipt
-            : JSON.parse(readFileSync("provider/previous-upload.json"));
+          entry.uploadReceipt = row ? row.uploadReceipt : acquisition.receipt;
         assert.equal(uploaded.controlSource, run.head_sha);
-        if (row)
-          for (const prior of row.attempts)
-            verifyAcquiredInventory(
-              entry,
-              { attempt: String(prior.run.run_attempt) },
-              prior.jobs,
-            );
+        if (row) matchCompletedPrefix(row, entry);
         entry.originsBytes = bytes;
         entry.manifestBytes = readFileSync(
-          "previous-publication/frozen-release/release-manifest.json",
+          join(
+            directory,
+            "previous-publication/frozen-release/release-manifest.json",
+          ),
         );
         assert.equal(hash(entry.manifestBytes), uploaded.manifestSha);
       } else if (recovery && String(run.id) === recovery.run) {
         // Both admission and staging receive these exact files from the
         // independently selected upload. Bind its own attempt before reduction.
-        const directory = join("previous-publication", "frozen-release");
+        const folder = join(
+          directory,
+          "previous-publication",
+          "frozen-release",
+        );
         entry.manifestBytes = readFileSync(
-          join(directory, "release-manifest.json"),
+          join(folder, "release-manifest.json"),
         );
         entry.originsBytes = readFileSync(
-          join(directory, "publication-origins.json"),
+          join(folder, "publication-origins.json"),
         );
         const uploaded = JSON.parse(entry.originsBytes);
         assert.equal(uploaded.run, recovery.run);
@@ -545,7 +617,39 @@ export async function readPublicationHistory(
         assert.equal(uploaded.manifestSha, hash(entry.manifestBytes));
         assert.equal(hash(entry.originsBytes), recovery.originsSha256);
       }
+      if (acquisition && recovery.run === String(run.id))
+        assert.deepEqual(
+          entry.uploadReceipt,
+          acquisition.receipt,
+          "Selected recovery receipt changed",
+        );
       history.push(entry);
+    }
+    if (predecessor) {
+      // The old publisher's admission was still running when it took its
+      // snapshot. Bind that execution, not the later stage retry.
+      const { map, snapshot } = predecessor;
+      const self = snapshot.history.find(
+        (row) => String(row.run.id) === map.run,
+      );
+      const completed = history.find((row) => String(row.run.id) === map.run);
+      assert.ok(self && completed, "Missing carried admission");
+      sameWriterRun(self.run, completed.run);
+      const active = verifyFirstStagingAttempt(self, {
+        publicationRun: map.run,
+        publicationAttempt: map.attempt,
+        head: map.controlSource,
+      });
+      const admit = completed.attempts[Number(map.attempt) - 1]?.jobs.jobs.find(
+        (job) => job.name === "admit",
+      );
+      assert.equal(admit?.status, "completed", "Missing completed admission");
+      verifyActiveAdmission(self, active, admit, completed.attempts);
+      verifyHistoryRefresh(
+        predecessor.snapshot,
+        history.map(publicationSummary),
+        predecessor.map,
+      );
     }
     return history;
   } finally {
