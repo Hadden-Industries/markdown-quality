@@ -786,11 +786,7 @@ export function verifyPayloads(
         );
       const [archive] = manifest.archives;
       const [origin] = origins.records;
-      if (
-        origin.state === "planned" &&
-        origins.recovery &&
-        contract.backend === "first-party"
-      ) {
+      if (origin.state === "planned" && contract.backend === "first-party") {
         const identity = verifyRetainedStageHistory(
           origins,
           qualified,

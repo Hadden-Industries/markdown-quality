@@ -466,7 +466,7 @@ export function verifyRecoveryPreflight(entry, continuation, observed) {
       }
     }
     if (
-      String(other.run.id) === map.recovery.run &&
+      String(other.run.id) === map.recovery?.run &&
       map.recovery.run !== origin.run
     )
       assert.equal(

@@ -24,11 +24,14 @@ export function verifyRetainedStageHistory(
         releaseContract(version).backend === "first-party"),
     "Original review requires a retained staging origin",
   );
-  assert.ok(
-    origins.recovery,
-    "Ordinary publication cannot admit mixed origins",
-  );
-  assert.match(origins.recovery.originsSha256, /^[a-f0-9]{64}$/u);
+  if (origins.recovery)
+    assert.match(origins.recovery.originsSha256, /^[a-f0-9]{64}$/u);
+  else
+    assert.equal(
+      origin.state,
+      "planned",
+      "Ordinary publication cannot admit mixed origins",
+    );
   assert.ok(stagingProvider, "Missing archived staging provider");
   assert.ok(publicationHistory, "Missing archived publication history");
   const current = verifyAdmissionSnapshot({

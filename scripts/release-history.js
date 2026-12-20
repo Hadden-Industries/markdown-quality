@@ -2120,9 +2120,7 @@ export async function admitPriorReleaseEffects(
   for (const entry of observed.writers) checkRequestJournal(entry);
   if (
     stageContinuation?.review &&
-    (retained ||
-      (stageContinuation.map.recovery &&
-        releaseContract(operation.version).backend === "first-party"))
+    (retained || releaseContract(operation.version).backend === "first-party")
   ) {
     const writers =
       retained &&

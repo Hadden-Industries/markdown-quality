@@ -443,8 +443,16 @@ function verifyUpload(row, selected, writer, artifacts, memberDigests) {
 function verifyRequest(entry, effect, manifest, bytes) {
   const subject = JSON.parse(manifest),
     map = JSON.parse(bytes);
-  assert.equal(map.schemaVersion, 2);
-  verifyReleaseManifestMembership(subject, entry.version);
+  const contract = verifyReleaseManifestMembership(subject, entry.version, {
+    allowUnversionedNative: true,
+  });
+  const core = coreStagingRequest(effect, entry.version);
+  assert.notEqual(
+    core.conclusion,
+    "skipped",
+    "Request journal without a core request",
+  );
+  if (contract.kind === "core-only") assert.equal(map.schemaVersion, 2);
   validatePublicationOrigins(
     map,
     {
@@ -459,7 +467,12 @@ function verifyRequest(entry, effect, manifest, bytes) {
     },
     subject.archives,
   );
-  const [request] = map.records;
+  const request = map.records.find(
+    (record) => record.package === contract.members.core,
+  );
+  const archive = subject.archives.find((item) => item.name === "core");
+  assert.match(archive.sha256, /^[a-f0-9]{64}$/u);
+  assert.match(archive.integrity, /^sha512-[A-Za-z0-9+/]{86}==$/u);
   assert.equal(
     request.state,
     "planned",
@@ -468,8 +481,8 @@ function verifyRequest(entry, effect, manifest, bytes) {
   assert.ok(entry.journalBase64, "Unavailable original request journal");
   const journal = Buffer.from(entry.journalBase64, "base64");
   assert.equal(hash(journal), entry.journalSha256, "Journal digest mismatch");
-  readStagingJournal(journal, subject.archives[0], request, {
-    channel: map.decision.channel,
+  readStagingJournal(journal, archive, request, {
+    channel: map.decision?.channel,
     decision: map.decision,
   });
 }
@@ -516,13 +529,20 @@ function verifyUnrelatedEffect(
     assert.equal(map.controlSource, entry.run.head_sha);
     assert.ok(map.records.some((item) => item.package === origin.package));
   }
-  if (historySchema(entry.version) === 2) {
+  const current = historySchema(entry.version) === 2;
+  if (
+    current ||
+    entry.journalBase64 !== undefined ||
+    entry.journalSha256 !== undefined
+  ) {
     assert.ok(bytes, "Missing original publication map for competing effect");
     assert.ok(
       manifest,
       "Unavailable original publication manifest for competing effect",
     );
     verifyRequest(entry, effect, manifest, bytes);
+  }
+  if (current) {
     verifyUpload(
       entry,
       entry.attempts[effect.run_attempt - 1],
@@ -828,10 +848,22 @@ export function verifyRetainedHistoryChain({
     assert.match(writer.originsSha256, /^[a-f0-9]{64}$/u);
   }
   for (const entry of history) {
-    if (entry === writer || String(entry.run.id) === String(currentRun))
+    if (String(entry.run.id) === String(currentRun)) {
+      assert.ok(
+        entry.journalBase64 === undefined && entry.journalSha256 === undefined,
+        "Admission cannot carry a request journal",
+      );
       continue;
+    }
+    if (entry === writer) continue;
     const competing = completedPublicationEffects(entry);
-    if (!competing.length) continue;
+    if (!competing.length) {
+      assert.ok(
+        entry.journalBase64 === undefined && entry.journalSha256 === undefined,
+        "No-write run cannot carry a request journal",
+      );
+      continue;
+    }
     assert.equal(
       competing.length,
       1,
@@ -846,7 +878,7 @@ export function verifyRetainedHistoryChain({
     assert.ok(
       releaseVersion(entry.version) !== version &&
         entry.manifestSha256 !== manifestSha256,
-      "Competing publication effect",
+      "Competing publication effect: Prior stage attempt must be retained",
     );
     if (historySchema(version) === 2)
       verifyUnrelatedEffect(
@@ -856,6 +888,10 @@ export function verifyRetainedHistoryChain({
         artifacts,
         memberDigests,
       );
+  }
+  if (recovery === null) {
+    assert.equal(origin.state, "planned");
+    return [];
   }
   return recoveryPath(
     history,

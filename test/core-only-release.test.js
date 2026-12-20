@@ -2514,17 +2514,22 @@ test("protected core recovery retains an attributable public stage without repea
         );
       };
       const snapshot = admission(prewrite);
-      const follow = (writerAttempts, writers = [], admitted = snapshot) =>
+      const follow = (
+        writerAttempts,
+        writers = [],
+        admitted = snapshot,
+        selected = planned,
+      ) =>
         preflightStageHistory(
           subject,
           digest,
-          planned,
+          selected,
           review,
           {
             ...env,
             REVIEW_SHA: decision.reviewSha256,
-            GITHUB_RUN_ID: planned.run,
-            GITHUB_RUN_ATTEMPT: planned.attempt,
+            GITHUB_RUN_ID: selected.run,
+            GITHUB_RUN_ATTEMPT: selected.attempt,
           },
           {
             ...provider,
@@ -2602,6 +2607,112 @@ test("protected core recovery retains an attributable public stage without repea
           },
         ],
       };
+      function conflictingRequest(writer, expectedVersion) {
+        const changed = structuredClone(writer);
+        const records = Buffer.from(writer.files[journalKey].base64, "base64")
+          .toString()
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line));
+        assert.deepEqual(
+          records.map((record) => record.state),
+          ["attempted", "staged-awaiting-owner"],
+        );
+        for (const record of records) {
+          assert.equal(record.version, expectedVersion);
+          record.version = subject.version;
+        }
+        changed.files[journalKey] = file(
+          Buffer.from(
+            records.map((record) => JSON.stringify(record)).join("\n") + "\n",
+          ),
+        );
+        return changed;
+      }
+      await t.test(
+        "ordinary v5 preflight verifies other requests even without a recovery link",
+        async (t) => {
+          assert.equal(initial.recovery, null);
+          const activeRun = { ...run, status: "in_progress", conclusion: null };
+          const activeJobs = {
+            total_count: 1,
+            jobs: [
+              {
+                ...admit,
+                status: "in_progress",
+                conclusion: null,
+                completed_at: null,
+                steps: [],
+              },
+            ],
+          };
+          const history = [
+            {
+              run: activeRun,
+              jobs: activeJobs,
+              attempts: [{ run: activeRun, jobs: activeJobs }],
+            },
+          ];
+          verifyPublicationHistory(subject, initial, history);
+          const admitted = JSON.parse(
+            JSON.stringify(publicationSnapshot(initial, history, initialBytes)),
+          );
+          const writer = acknowledgedWriter(
+            18,
+            unrelated,
+            decision,
+            reviewBytes,
+          );
+          await stageRow(writer);
+          const changed = conflictingRequest(writer, unrelated.version);
+          for (const attempt of ["1", "2"])
+            await t.test("attempt " + attempt, async () => {
+              const selected = {
+                ...initial,
+                attempt,
+                records: [{ ...initial.records[0], attempt }],
+              };
+              const prefix = attempt === "1" ? [] : [predecessor];
+              const replay = (observed) =>
+                follow(
+                  [...prefix, inventoryFor(observed)],
+                  [observed],
+                  admitted,
+                  selected,
+                );
+              assert.deepEqual(
+                (await replay(writer)).stagingReconciliations,
+                [],
+              );
+              await assert.rejects(replay(changed), /journal.*version/iu);
+            });
+        },
+      );
+      await t.test(
+        "supplied legacy core journals must agree with their own release",
+        async () => {
+          const legacy = {
+            ...candidate,
+            version: "4.1.0",
+            archives: [
+              {
+                ...artifact,
+                version: "4.1.0",
+                filename: "hadden-industries-markdown-quality-4.1.0.tgz",
+              },
+            ],
+          };
+          const writer = acknowledgedWriter(19, legacy, decision, reviewBytes);
+          await stageRow(writer);
+          const replay = (observed) =>
+            follow([predecessor, inventoryFor(observed)], [observed]);
+          assert.deepEqual((await replay(writer)).stagingReconciliations, []);
+          await assert.rejects(
+            replay(conflictingRequest(writer, legacy.version)),
+            /journal.*version/iu,
+          );
+        },
+      );
       await t.test(
         "independent refresh verifies an off-chain stage upload",
         async (t) => {
@@ -2675,26 +2786,10 @@ test("protected core recovery retains an attributable public stage without repea
           assert.deepEqual(result.stagingReconciliations, []);
           // Keep the entire 5.0.1 upload and execution fixed. Only the two
           // matching request records claim the release being recovered.
-          const changed = structuredClone(writer);
-          const records = latest.journalBytes
-            .toString()
-            .trim()
-            .split("\n")
-            .map((line) => JSON.parse(line));
-          assert.deepEqual(
-            records.map((record) => record.state),
-            ["attempted", "staged-awaiting-owner"],
+          await assert.rejects(
+            replay(conflictingRequest(writer, unrelated.version)),
+            /journal.*version/iu,
           );
-          for (const record of records) {
-            assert.equal(record.version, unrelated.version);
-            record.version = subject.version;
-          }
-          changed.files[journalKey] = file(
-            Buffer.from(
-              records.map((record) => JSON.stringify(record)).join("\n") + "\n",
-            ),
-          );
-          await assert.rejects(replay(changed), /journal.*version/iu);
         },
       );
       await t.test("the admitted predecessor cannot disappear", async () => {
@@ -2916,6 +3011,40 @@ test("protected core recovery retains an attributable public stage without repea
             ]);
           const inherited = await replay(copied);
           assert.deepEqual(inherited.stagingReconciliations, []);
+          const fourth = { ...admitted, attempt: "4" };
+          const copiedAgain = { ...copied, id: 1303, run_attempt: 3 };
+          const fourthAttempt = (second) =>
+            follow(
+              fourth,
+              snapshot,
+              skipped,
+              skipped,
+              [second, copiedAgain].map((job) => ({
+                run: { ...skipped.run, run_attempt: job.run_attempt },
+                inventory: { total_count: 1, jobs: [job] },
+              })),
+            );
+          assert.deepEqual(
+            (await fourthAttempt(copied)).stagingReconciliations,
+            [],
+          );
+          const fresh = {
+            ...copied,
+            runner_id: copied.runner_id + 1,
+            started_at: "2026-11-01T00:02:00.000Z",
+            completed_at: "2026-11-01T00:02:30.000Z",
+          };
+          for (const conclusion of ["success", "failure"])
+            await t.test(
+              "copying the first admission cannot undo an intervening " +
+                conclusion,
+              async () => {
+                await assert.rejects(
+                  fourthAttempt({ ...fresh, conclusion }),
+                  /supersed|admission/iu,
+                );
+              },
+            );
           await t.test(
             "completed attempt two cannot contain a running admission",
             async () => {
@@ -2953,12 +3082,6 @@ test("protected core recovery retains an attributable public stage without repea
           await t.test(
             "a distinct successful admission supersedes the first snapshot",
             async () => {
-              const fresh = {
-                ...copied,
-                runner_id: copied.runner_id + 1,
-                started_at: "2026-11-01T00:02:00.000Z",
-                completed_at: "2026-11-01T00:02:30.000Z",
-              };
               await assert.rejects(replay(fresh), /admission/iu);
             },
           );
