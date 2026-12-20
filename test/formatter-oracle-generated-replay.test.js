@@ -15,11 +15,13 @@ import {
 import {
   generatedDiagnostic,
   generatedFaults,
+  hasCompetingEndpoints,
   observeGeneratedCase,
   renderGeneratedCase,
   replayGeneratedCorpus,
   replayGeneratedWitness,
 } from "../scripts/formatter-oracle/generated-corpus.mjs";
+import { parse } from "../src/analysis.js";
 import { processLogicalDocument } from "../src/quality.js";
 import { loadConfiguration } from "../src/configuration.js";
 import {
@@ -440,6 +442,45 @@ test("offline admission rejects substituted corpus and witness provenance", () =
   changed.model.amount = "";
   changed.document.amount[1] = changed.document.amount[0];
   assert.throws(() => replayGeneratedWitness(changed), /witness identity/u);
+});
+
+test("recovered GFM label and decoded text have no authored oracle spans", () => {
+  for (const input of [
+    "[person@example.test]",
+    "See foo&#64;example.com and $x$.\n",
+  ]) {
+    const children = parse(input).children[0].children;
+    assert(children.some((node) => node.type === "link" && !node.position));
+    assert(children.some((node) => node.type === "text" && !node.position));
+    assert.deepEqual(observeGeneratedCase({ input }), {
+      spans: [],
+      diagnostics: [],
+      output: input,
+      repeat: input,
+    });
+  }
+});
+
+test("a recovered GFM label preserves both positioned siblings and their candidate competition", () => {
+  const prefix = "$a$ **[person@example.test]** Price: ";
+  const amount = "$5/h";
+  const before = prefix + amount + ". Use x=";
+  const expression = "$a  +  b$";
+  const input = before + expression + ".\n";
+  const output = prefix + amount + ".\nUse x=" + expression + ".\n";
+  const document = {
+    input,
+    expression: [before.length, before.length + expression.length],
+    amount: [prefix.length, prefix.length + amount.length],
+    mandatory: { rule: "fused", line: 1 },
+  };
+  assert.equal(hasCompetingEndpoints(document), true);
+  assert.deepEqual(observeGeneratedCase(document), {
+    spans: [[0, 3], document.expression],
+    diagnostics: [generatedDiagnostic(document)],
+    output,
+    repeat: output,
+  });
 });
 
 test("a correct mandatory finding does not excuse a duplicate or an unexpected finding", () => {

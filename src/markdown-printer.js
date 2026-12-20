@@ -7,9 +7,10 @@ const eol = /\r\n|\r|\n/gu;
 const horizontalEdges = /^[ \t]+|[ \t]+$/gu;
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-function sourceOf(text, node, quotes) {
+function sourceOf(text, node, quotes, deepPrefix) {
   const { start, end } = node.position;
-  return printableText(text, start.offset, end.offset, quotes).value;
+  return printableText(text, start.offset, end.offset, quotes, deepPrefix)
+    .value;
 }
 
 function lines(value) {
@@ -162,11 +163,19 @@ function renderInlines(text, children, context) {
   }
   const render = (node, index, siblings, identifier = false) => {
     const raw = node.position
-      ? sourceOf(text, node, quotes)
+      ? sourceOf(
+          text,
+          node,
+          quotes,
+          node.type !== "text" || Boolean(context.nestedQuote),
+        )
       : (node.value ?? "");
     switch (node.type) {
       case "text": {
         let plain = normalizeText(raw, heading, quotes);
+        // A lazy continuation can start with a literal greater-than sign.
+        // It must not become a new quote after canonical indentation.
+        if (quotes) plain = plain.replaceAll("\n>", "\n\\>");
         // A numeric marker at the edge of a label is still followed by
         // inline syntax. Limit standalone number escapes to paragraph text.
         if (siblings === children && !heading && !table)
@@ -443,7 +452,14 @@ export function printMarkdown(
         return opening ? "***" : "---";
       case "blockquote":
         return lines(
-          blocks(node.children, { ...context, quotes: context.quotes + 1 }),
+          blocks(node.children, {
+            ...context,
+            quotes: context.quotes + 1,
+            nestedQuote:
+              context.nestedQuote ||
+              Boolean(context.listMarker) ||
+              context.footnote,
+          }),
         )
           .map((row) => (row ? "> " + row : ">"))
           .join("\n");
@@ -525,7 +541,7 @@ export function printMarkdown(
       case "footnoteDefinition": {
         const raw = sourceOf(text, node, context.quotes);
         const label = definitionLabel(raw);
-        const value = blocks(node.children, context);
+        const value = blocks(node.children, { ...context, footnote: true });
         if (!value) return label;
         if (
           node.children.length === 1 &&

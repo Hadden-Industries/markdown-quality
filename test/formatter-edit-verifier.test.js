@@ -212,6 +212,91 @@ test("only complete ASCII gaps and physical endings are editable", () => {
   refused(hard, [join], apply(hard, join));
 });
 
+test("a continuation consumes the complete physical gap in its actual container", () => {
+  for (const eol of ["\n", "\r\n", "\r"]) {
+    for (const [prefix, continuation] of [
+      ["> ", "> "],
+      ["> > ", "> >   "],
+      ["> - ", ">   "],
+      ["- Outer" + eol + "  - ", "    "],
+      ["> - Outer" + eol + ">   - ", ">     "],
+      ["- Outer" + eol + "  - > ", "    > "],
+      ["", "\t  "],
+    ]) {
+      const gap = eol + continuation;
+      const text = prefix + "Alpha" + gap + "beta." + eol;
+      const start = prefix.length + "Alpha".length;
+      const end = start + gap.length;
+      const edit = { kind: "join", start, end, replacement: " " };
+      const expected = apply(text, edit);
+      assert.deepEqual(
+        verifySentenceEdits(text, parse(text), [edit], expected, "\n", true)
+          .edits,
+        [edit],
+      );
+      for (let stop = start + 1; stop < end; stop++) {
+        const partial = { ...edit, end: stop };
+        refused(text, [partial], apply(text, partial));
+      }
+      if (prefix.includes(">")) {
+        // The sentence planner independently holds explicit quote continuations.
+        assert.equal(formatSentences(text, parse(text)), text);
+      } else {
+        assert.equal(formatSentences(text, parse(text)), expected);
+      }
+    }
+  }
+});
+
+test("no edit may omit the leading or trailing part of its whitespace", () => {
+  for (const [text, kind, gap, replacement] of [
+    ["Alpha. \t  Next.\n", "split", " \t  ", "\n"],
+    ["Alpha \r\n\t  beta.\n", "join", " \r\n\t  ", " "],
+  ]) {
+    const edit = { ...split(text, gap, replacement), kind };
+    assert.equal(formatSentences(text, parse(text)), apply(text, edit));
+    for (const partial of [
+      { ...edit, start: edit.start + 1 },
+      { ...edit, end: edit.end - 1 },
+    ]) {
+      refused(text, [partial], apply(text, partial));
+    }
+  }
+  const text = "> Alpha\n> beta.\n";
+  const partial = { kind: "join", start: 7, end: 8, replacement: " " };
+  refused(text, [partial], "> Alpha > beta.\n");
+  const cut = { kind: "split", start: 9, end: 10, replacement: "\n> " };
+  refused(text, [cut], apply(text, cut));
+});
+
+test("lazy joins preserve adjacent inline atoms and independent visible punctuation", () => {
+  const nested = "- Outer\n  - > Alpha\n        > beta.\n";
+  assert.equal(formatSentences(nested, parse(nested)), nested);
+  const visible = { ...split(nested, "\n        > ", " "), kind: "join" };
+  refused(nested, [visible], apply(nested, visible));
+  for (const [input, expected] of [
+    ["> Alpha\nbeta.\n", "> Alpha beta.\n"],
+    ["> Alpha\n    > beta.\n", "> Alpha > beta.\n"],
+    ["- Alpha\r\n  beta.\r\n", "- Alpha beta.\r\n"],
+    ["- Alpha\n  **beta**. Next.\n", "- Alpha\n  **beta**.\n  Next.\n"],
+    ["**Alpha**\ncontinues.\n", "**Alpha** continues.\n"],
+    ["Alpha\n**continues**.\n", "Alpha **continues**.\n"],
+    ["Alpha.   **Next**.\n", "Alpha.\n**Next**.\n"],
+  ]) {
+    assert.equal(formatSentences(input, parse(input)), expected);
+  }
+  for (const [text, gap] of [
+    ["- Alpha\n  **beta**.\n", "\n  "],
+    ["> Alpha\n> **beta**.\n", "\n> "],
+    ["> Alpha\n    > beta.\n", "\n    > "],
+  ]) {
+    for (const part of ["\n", gap]) {
+      const bad = { ...split(text, part, " "), kind: "join" };
+      refused(text, [bad], apply(text, bad));
+    }
+  }
+});
+
 test("only declared soft joins may cross a protected expression, preserving the next literal", () => {
   for (const eol of ["\n", "\r\n"]) {
     const first = "$x +" + eol + "y$";

@@ -64,7 +64,11 @@ export function* selectChain(chain) {
       nonadjacent[3] + 1,
     ];
     const differing = score.findIndex((value, j) => value !== suffix[j]);
-    const handoff = item.number && keep[i + 1] && chain.at(i + 1).credible;
+    const handoff =
+      item.number &&
+      keep[i + 1] &&
+      chain.at(i + 1).opener &&
+      chain.at(i + 1).credible;
     if (!handoff && (differing < 0 || score[differing] > suffix[differing])) {
       keep[i] = 1;
       suffix = score;
@@ -91,6 +95,7 @@ export function* selectExpressions(candidates) {
         credible: !!(bits & 2),
         independent: !!(bits & 2),
         number: !!(bits & 4),
+        opener: !!(bits & 8),
       };
       if (emit) item.joins = joins?.get(i);
       return item;
@@ -118,7 +123,8 @@ export function* selectExpressions(candidates) {
       data[i * 2 + 1] =
         Number(item.strong) +
         2 * Number(item.credible) +
-        4 * Number(item.number);
+        4 * Number(item.number) +
+        8 * Number(item.opener);
       if (item.joins) (joins ??= new Map()).set(i, item.joins);
     }
     last = item.end;
