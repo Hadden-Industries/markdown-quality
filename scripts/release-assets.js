@@ -87,6 +87,13 @@ export const regularBytes = (path, maximum = 64 * 1024 * 1024) =>
 export const readJson = (path) =>
   JSON.parse(regularBytes(path, 16 * 1024 * 1024).toString("utf8"));
 
+// Publication history is a full evidence member, including original uploads.
+export function readPublicationEvidence(directory, digest) {
+  const bytes = regularBytes(join(directory, "publication-history.json"));
+  assert.equal(hash(bytes), digest, "Publication history digest mismatch");
+  return JSON.parse(bytes);
+}
+
 const sharedMaterialPaths = Object.freeze({
   LICENSE: "LICENSE",
   "THIRD-PARTY-NOTICES.md": "THIRD-PARTY-NOTICES.md",
@@ -721,8 +728,17 @@ export function verifyPayloads(
   );
   for (const [name, sha256] of Object.entries(qualified.materials))
     assert.equal(hash(regularBytes(join(directory, name))), sha256);
-  for (const [name, sha256] of Object.entries(qualified.evidence ?? {}))
+  let publicationHistory;
+  for (const [name, sha256] of Object.entries(qualified.evidence ?? {})) {
+    if (
+      name === "publication-history.json" &&
+      (firstParty || (coreOnly && origins.records[0].state === "retained"))
+    ) {
+      publicationHistory = readPublicationEvidence(directory, sha256);
+      continue;
+    }
     assert.equal(hash(regularBytes(join(directory, name))), sha256);
+  }
   if (qualified.schemaVersion !== 1) {
     let originalReview;
     for (const archive of manifest.archives) {
@@ -793,9 +809,7 @@ export function verifyPayloads(
           manifest.version,
           {
             stagingProvider: readJson(join(directory, "staging-provider.json")),
-            publicationHistory: readJson(
-              join(directory, "publication-history.json"),
-            ),
+            publicationHistory,
           },
         );
         validatePublicationOrigins(
@@ -831,9 +845,7 @@ export function verifyPayloads(
                 stagingProvider: readJson(
                   join(directory, "staging-provider.json"),
                 ),
-                publicationHistory: readJson(
-                  join(directory, "publication-history.json"),
-                ),
+                publicationHistory,
               },
             );
       assert.equal(stagedReview.controller, origin.source);

@@ -10,6 +10,7 @@ import {
   collectionInputs,
   readPublicationHistory,
   publicationSnapshot,
+  publicationSummary,
   retainedUploads,
   verifyAcquiredInventory,
   verifyPublicationHistory,
@@ -654,6 +655,187 @@ function graph({
     snapshot,
     entries: [active, ...earlier],
   };
+}
+
+function acknowledgedJournal(archive, origin) {
+  const intent = {
+    ...archive,
+    schemaVersion: 2,
+    state: "attempted",
+    tag: decision.channel,
+    origin,
+    decision,
+  };
+  return Buffer.from(
+    [
+      intent,
+      {
+        ...intent,
+        state: "staged-awaiting-owner",
+        stageId: "historical-stage",
+      },
+    ]
+      .map((record) => JSON.stringify(record) + "\n")
+      .join(""),
+  );
+}
+
+function historicalRecovery(fault) {
+  const version = "4.1.0";
+  const archive = { ...release.archives[0], version };
+  const subject = {
+    ...release,
+    schemaVersion: 2,
+    version,
+    archives: [archive],
+  };
+  const manifest = encode(subject);
+  const owner = { ...original, version, manifestSha: hash(manifest) };
+  const map = {
+    ...continuation("13", owner),
+    version,
+    manifestSha: owner.manifestSha,
+  };
+  const provider = fixture(map);
+  const [admission, writer] = provider.publicationHistory.history;
+  writer.manifestBytes = manifest;
+  writer.originsBytes = encode(owner);
+  writer.jobs.jobs[0].conclusion = writer.jobs.jobs[0].steps[0].conclusion =
+    "success";
+  attachStageReceipt(writer, writer.jobs.jobs[0]);
+  if (fault !== "absent")
+    writer.journalBytes = acknowledgedJournal(archive, owner.records[0]);
+  const other = graph({
+    otherVersion: "5.1.1",
+    ordinary: true,
+    planned: true,
+  }).entries.find((row) => row.run.id === 15);
+  const otherArchive = JSON.parse(other.manifestBytes).archives[0];
+  if (fault === "version") otherArchive.version = version;
+  if (fault === "sha256") otherArchive.sha256 = hash("different archive");
+  other.journalBytes = acknowledgedJournal(
+    otherArchive,
+    JSON.parse(other.originsBytes).records[0],
+  );
+  const history = [admission, writer, other];
+  const snapshot = JSON.parse(
+    encode(publicationSnapshot(map, history, encode(map))),
+  );
+  if (fault === "writer digest")
+    snapshot.history[1].journalBase64 = other.journalBytes.toString("base64");
+  if (fault === "writer request") {
+    writer.journalBytes = other.journalBytes;
+    snapshot.history[1].journalBase64 = writer.journalBytes.toString("base64");
+    snapshot.history[1].journalSha256 = hash(writer.journalBytes);
+  }
+  const { running, completed } = retainedStageRerunFixture(provider);
+  const staged = { ...map, attempt: "2" };
+  const active = authenticatePublicationAttempts(running.run, running.attempts);
+  const stagingProvider = authenticatePublicationAttempts(
+    completed.run,
+    completed.attempts,
+  );
+  return {
+    admit: () => verifyPublicationHistory(subject, map, history),
+    stage: () =>
+      verifyPublicationHistory(
+        subject,
+        staged,
+        [active, writer, other],
+        "stage",
+        snapshot,
+      ),
+    archive: () =>
+      verifyRetainedStageHistory(
+        staged,
+        {
+          manifestSha256: owner.manifestSha,
+          originsSha256: hash(encode(staged)),
+        },
+        version,
+        {
+          stagingProvider,
+          publicationHistory: snapshot,
+          journalSha256: writer.journalBytes && hash(writer.journalBytes),
+        },
+      ),
+  };
+}
+
+for (const fault of [
+  undefined,
+  "absent",
+  "version",
+  "sha256",
+  "writer digest",
+  "writer request",
+]) {
+  test(
+    "4.1.0 recovery with historical journal evidence: " + (fault ?? "matching"),
+    async (t) => {
+      const { admit, stage, archive } = historicalRecovery(fault);
+      for (const verify of [admit, stage, archive])
+        await t.test(verify.name, () => {
+          if (
+            !fault ||
+            fault === "absent" ||
+            (fault === "writer digest" && verify === admit)
+          )
+            verify();
+          else assert.throws(verify, assert.AssertionError);
+        });
+    },
+  );
+}
+
+for (const field of [
+  "matching",
+  "omitted",
+  "package",
+  "state",
+  "reviewSha256",
+]) {
+  test("native 3.0.4 core journal origin: " + field, async (t) => {
+    const { entries, live, admit, archived, snapshot } = graph({
+      otherVersion: "3.0.4",
+      rerun: true,
+    });
+    const row = entries.find((item) => item.run.id === 15);
+    const map = JSON.parse(row.originsBytes);
+    map.records = Object.values(releaseMembers).map((name) => ({
+      ...map.records[0],
+      package: name,
+    }));
+    row.originsBytes = encode(map);
+    const job = row.jobs.jobs[0];
+    job.conclusion = "success";
+    job.steps = stagingSteps.map((name) => ({
+      name,
+      status: "completed",
+      conclusion: "success",
+    }));
+    const origin = { ...map.records.at(-1) };
+    if (field === "omitted") {
+      delete origin.package;
+      delete origin.state;
+      delete origin.reviewSha256;
+    }
+    if (field === "package") origin.package = releaseMembers["win32-x64"];
+    if (field === "state") origin.state = "retained";
+    if (field === "reviewSha256") origin.reviewSha256 = hash("another review");
+    row.journalBytes = acknowledgedJournal(
+      JSON.parse(row.manifestBytes).archives.at(-1),
+      origin,
+    );
+    attachStageReceipt(row, job);
+    snapshot.history[snapshot.history.findIndex((item) => item.run.id === 15)] =
+      JSON.parse(encode(publicationSummary(row)));
+    for (const verify of [admit, live, archived])
+      await t.test(verify.name, () => {
+        if (["matching", "omitted"].includes(field)) verify();
+        else assert.throws(verify, assert.AssertionError);
+      });
+  });
 }
 
 test("manifest-only legacy evidence cannot change during stage refresh", () => {

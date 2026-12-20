@@ -3,12 +3,16 @@ import assert from "node:assert/strict";
 import {
   copyFileSync,
   mkdirSync,
+  mkdtempSync,
+  rmdirSync,
+  truncateSync,
   readFileSync,
   readdirSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { nodeSupport } from "../scripts/node-matrix.js";
@@ -24,6 +28,8 @@ import {
 import {
   hash,
   materializeReleaseBundle,
+  readJson,
+  readPublicationEvidence,
   releaseNames,
   verifyBundle,
   verifyPayloads,
@@ -49,6 +55,32 @@ import {
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const json = (value) => Buffer.from(JSON.stringify(value, null, 2) + "\n");
+
+test("archive history keeps the evidence budget without increasing the JSON budget", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "mq-history-"));
+  const file = join(directory, "publication-history.json");
+  const bytes = Buffer.from('{"history":[]}'.padEnd(18328665));
+  writeFileSync(file, bytes);
+  t.after(() => {
+    unlinkSync(file);
+    rmdirSync(directory);
+  });
+  assert.throws(() => readJson(file), assert.AssertionError);
+  assert.deepEqual(readPublicationEvidence(directory, hash(bytes)), {
+    history: [],
+  });
+  assert.throws(
+    () => readPublicationEvidence(directory, hash("other")),
+    /digest mismatch/u,
+  );
+  truncateSync(file, 64 * 1024 * 1024 + 1);
+  assert.throws(
+    () => readPublicationEvidence(directory, hash(bytes)),
+    (error) =>
+      error instanceof assert.AssertionError &&
+      !error.message.includes("digest mismatch"),
+  );
+});
 
 test("the retained native payload still contains the original three members and source materials", (t) => {
   const { qualified } = releaseFixture(t, true, undefined, "3.0.4");

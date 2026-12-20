@@ -11,6 +11,7 @@ import {
 import { join, dirname } from "node:path";
 import { releaseFixture } from "./release-fixture.js";
 import { stagedUpload } from "./publication-history-fixture.js";
+import { reviewedChannelStagingSteps } from "../scripts/publication-steps.js";
 import { native } from "../scripts/commands.js";
 import { archiveDigests, hash } from "../scripts/release-bytes.js";
 import { rollbackRelease } from "../scripts/release-identity.js";
@@ -61,7 +62,10 @@ import {
 import { coreReviewFixture, stageInventory } from "./release-fixture.js";
 import { consumer } from "./helpers.js";
 import { verifyRecoveryAttribution } from "../scripts/release-history.js";
-import { releasePackages } from "../scripts/release-coordinates.js";
+import {
+  releaseContract,
+  releasePackages,
+} from "../scripts/release-coordinates.js";
 import {
   readPublicationHistory,
   verifyPublicationHistory,
@@ -565,23 +569,57 @@ function originalStage(t, run, version, candidateRun = "1") {
     ...archiveDigests(archiveBytes),
   };
   const manifest = {
-    schemaVersion: 2,
+    schemaVersion: releaseContract(version).manifestSchemaVersion,
     version,
     source: { head: run.head_sha, clean: true },
     archives: [archive],
   };
   const manifestBytes = Buffer.from(JSON.stringify(manifest));
   const manifestSha = hash(manifestBytes);
-  const review = Buffer.from(
-    JSON.stringify(
-      coreReviewFixture(manifest, manifestSha, {
-        controller: run.head_sha,
-        candidate: { run: candidateRun, attempt: "1" },
-        channel: "latest",
-        operationId: "prior-stage",
-      }),
-    ),
-  );
+  const approval = coreReviewFixture(manifest, manifestSha, {
+    controller: run.head_sha,
+    candidate: { run: candidateRun, attempt: "1" },
+    channel: "latest",
+    operationId: "prior-stage",
+  });
+  if (releaseContract(version).backend === "first-party") {
+    const restore = {
+      version: "5.0.0",
+      source: priorSource,
+      manifestSha256: hash("prior manifest"),
+      ...archiveDigests(Buffer.from("prior core")),
+    };
+    const artifact = {
+      version: restore.version,
+      source: restore.source,
+      manifestSha256: restore.manifestSha256,
+      coreSha256: restore.sha256,
+      coreIntegrity: restore.integrity,
+    };
+    const observedAssignments = JSON.stringify({
+      schemaVersion: 2,
+      kind: "pre-stage-core-restore-readback",
+      observedAt: approval.acceptedAt,
+      candidate: approval.readiness.artifact,
+      restore: artifact,
+      assignments: { [archive.package]: artifact.version },
+    });
+    approval.schemaVersion = 4;
+    approval.decisions.firstPartyRights = approval.decisions.wasmRights;
+    delete approval.decisions.wasmRights;
+    approval.guards.defaults[archive.package] = artifact.version;
+    approval.readiness = {
+      artifact: approval.readiness.artifact,
+      restore: {
+        kind: "measured-core-restore",
+        artifact,
+        observedAssignments,
+        observedAssignmentsSha256: hash(observedAssignments),
+        platforms: approval.readiness.restore.platforms,
+      },
+    };
+  }
+  const review = Buffer.from(JSON.stringify(approval));
   const decision = {
     channel: "latest",
     reviewSha256: hash(review),
@@ -681,6 +719,77 @@ function originalStage(t, run, version, candidateRun = "1") {
     },
   };
 }
+
+test("a v5 writer export requires the actual core request even when Windows staging succeeded", async (t) => {
+  const f = currentHistoryFixture();
+  const version = "5.1.0";
+  const run = f.makeRun("publish", 109, 26, currentSource);
+  const { entry, download, origin } = originalStage(t, run, version);
+  const { step, log } = stagedUpload(entry.job, entry.artifact);
+  const [core] = entry.job.steps;
+  const nativeSteps = reviewedChannelStagingSteps.map((name) => ({
+    name,
+    status: "completed",
+    conclusion: "skipped",
+  }));
+  entry.job.steps.push(...nativeSteps, step);
+  f.runs.push(run);
+  f.routes.set("actions/runs/109", run);
+  f.routes.set("actions/runs/109/attempts/1", run);
+  f.routes.set(
+    "actions/runs/109/attempts/1/jobs?per_page=100",
+    entry.inventory,
+  );
+  f.routes.set("actions/runs/109/artifacts?per_page=100", [
+    {
+      artifacts: [
+        {
+          ...entry.artifact,
+          workflow_run: {
+            id: run.id,
+            repository_id: run.repository.id,
+            head_repository_id: run.head_repository.id,
+            head_sha: run.head_sha,
+          },
+        },
+      ],
+    },
+  ]);
+  const collect = () =>
+    collectWriterHistory({
+      ...f.options,
+      env: {
+        ...f.env,
+        GITHUB_WORKFLOW_REF:
+          run.repository.full_name +
+          "/.github/workflows/release-history.yml@refs/heads/main",
+      },
+      only: { run: "109", attempt: "1" },
+      command: () => JSON.stringify({ version }),
+      approvedControllers: new Set([currentSource]),
+      intents: [
+        {
+          workflow: "publish",
+          number: run.run_number,
+          attempt: 1,
+          controller: currentSource,
+          decision: origin.reviewSha256,
+        },
+      ],
+      download,
+      readEvidence: async (endpoint) => {
+        assert.ok(endpoint.endsWith("/logs"));
+        return log;
+      },
+    });
+  const result = await collect();
+  assert.deepEqual(result.missing, []);
+  assert.deepEqual(result.currentWriter.decisions, { 1: origin.reviewSha256 });
+  core.conclusion = "skipped";
+  await assert.rejects(collect(), /skipped stage|core.*request/iu);
+  nativeSteps[0].conclusion = "success";
+  await assert.rejects(collect(), /core-only|core.*request/iu);
+});
 
 test("a skipped stage with a known receipt survives a lagging artifact listing", async (t) => {
   const f = currentHistoryFixture();
