@@ -2,6 +2,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parse } from "../src/analysis.js";
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { gfm } from "micromark-extension-gfm";
+import { gfmFromMarkdown } from "mdast-util-gfm";
+import { continuationStart } from "../src/markdown-parser.js";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { printMarkdown } from "../src/markdown-printer.js";
@@ -35,6 +39,143 @@ function refused(text, edits, output, eol = "\n") {
     { code: "PRESERVATION" },
   );
 }
+
+test("a task marker cannot lend the LF half of CRLF to the first leaf", async (t) => {
+  for (const [text, start, end] of [
+    ["> - [ ]\r\n>   Alpha.\r\n", 8, 9],
+    ["- [x]\r\n  Alpha.\r\n", 6, 9],
+  ])
+    await t.test(JSON.stringify(text), () => {
+      const change = { kind: "join", start, end, replacement: " " };
+      refused(text, [change], apply(text, change));
+    });
+});
+
+test("task-only separators use full source boundaries without changing public positions", () => {
+  for (const marker of ["[ ]", "[x]"])
+    for (const [prefix, continuation] of [
+      ["- ", "  "],
+      ["> - ", ">   "],
+      ["> > - ", "> >   "],
+    ])
+      for (const eol of ["\n", "\r", "\r\n"]) {
+        const first = prefix + marker;
+        const input = first + eol + continuation + "Alpha." + eol;
+        const tree = parse(input);
+        assert.deepEqual(
+          tree,
+          fromMarkdown(input, {
+            extensions: [gfm()],
+            mdastExtensions: [gfmFromMarkdown()],
+          }),
+        );
+        const [{ node, quotes }] = paragraphs(tree);
+        const start = first.length;
+        const lineStart = start + eol.length;
+        const end = lineStart + continuation.length;
+        assert.equal(continuationStart(node, lineStart), end);
+        assert.equal(formatSentences(input, tree), input);
+        const join = { kind: "join", start, end, replacement: " " };
+        refused(input, [join], apply(input, join));
+        if (eol === "\r\n") {
+          assert.equal(
+            eligibleSourceGap(
+              input,
+              start + 1,
+              end,
+              quotes,
+              start + 1,
+              input.length,
+              node,
+            ),
+            false,
+          );
+          assert.equal(
+            eligibleSourceGap(
+              input,
+              start,
+              start + 1,
+              quotes,
+              start,
+              start + 1,
+              node,
+            ),
+            false,
+          );
+        }
+        const padding = {
+          kind: "split",
+          start:
+            lineStart +
+            continuation.indexOf(" ", continuation.lastIndexOf(">") + 1),
+          end,
+          replacement: "\n" + prefix.replace("-", " ") + "    ",
+        };
+        refused(input, [padding], apply(input, padding));
+        const body = first + " Alpha";
+        const ordinary = body + eol + continuation + "beta." + eol;
+        const full = {
+          ...join,
+          start: body.length,
+          end: body.length + eol.length + continuation.length,
+        };
+        assert.deepEqual(
+          verifySentenceEdits(
+            ordinary,
+            parse(ordinary),
+            [full],
+            apply(ordinary, full),
+            "\n",
+            true,
+          ).edits,
+          [full],
+        );
+      }
+});
+
+test("a task-only line uses the established inline form through public check, format and repeat", async (t) => {
+  for (const [first, continuation] of [
+    ["> - [ ]", ">   "],
+    ["- [x]", "  "],
+  ])
+    for (const eol of ["\n", "\r", "\r\n"])
+      await t.test(JSON.stringify(first + eol), async () => {
+        const input = first + eol + continuation + "Alpha." + eol;
+        const expected = first + " Alpha.\n";
+        let content = Buffer.from(input);
+        for (const mode of ["check", "format", "format", "check"]) {
+          const result = await processLogicalDocument({
+            root: fileURLToPath(new URL("../", import.meta.url)),
+            path: "docs/continuation.md",
+            mode,
+            content,
+          });
+          assert.deepEqual(result.errors, []);
+          assert.deepEqual(result.writtenPaths, []);
+          assert.equal(result.operationStatus, "completed");
+          const layout = mode === "check" && content.toString() !== expected;
+          assert.equal(result.exitCode, layout ? 1 : 0);
+          assert.deepEqual(
+            result.diagnostics.map(({ rule, line, column }) => [
+              rule,
+              line,
+              column,
+            ]),
+            layout ? [["layout", 1, 1]] : [],
+          );
+          const output = Buffer.from(result.document.contentBase64, "base64");
+          assert.deepEqual(
+            output,
+            mode === "check" ? content : Buffer.from(expected),
+          );
+          content = output;
+        }
+        assert.equal(
+          printMarkdown(input, parse(input), { endOfLine: "crlf" }),
+          expected.replaceAll("\n", "\r\n"),
+        );
+      });
+});
 
 const prefixes = [
   [

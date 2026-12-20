@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import * as fc from "fast-check";
 import { gradePublicObservation } from "../scripts/formatter-oracle-contract.mjs";
 import { sourceObservation } from "../scripts/formatter-oracle/consumer-observation.mjs";
 import { expectedOracleDiagnostic } from "../scripts/formatter-oracle/diagnostic.mjs";
@@ -38,8 +39,15 @@ function adjacent(id, price, literal) {
   };
 }
 
-function connected(id, left, right) {
-  const input = "Compute " + left + "+" + right + ".\n";
+function connected(
+  id,
+  left,
+  right,
+  connector = "+",
+  prefix = "Compute ",
+  suffix = ".",
+) {
+  const input = prefix + left + connector + right + suffix + "\n";
   return { id, input, target: input, literals: [left, right], line: 0 };
 }
 
@@ -55,9 +63,70 @@ const reviewed = [
   unchanged("range-5", "$2x  +  \\$5 y. Equation 2$"),
   unchanged("range-6a", "$2  *  -  3$", "", ""),
   unchanged("range-6b", "$1  +  …  +  n$", "", ""),
+  unchanged("E01", "$2  +  (ab + 3). Case 2$"),
+  connected("E02", "$2  +  f(x)$", "$y  =  3. Case 2$", "+ x +"),
+  {
+    ...unchanged("E03", "$∇f = 0$", "Price: $10/month. Hurry!Next. Use f(x)"),
+    line: 1,
+  },
+  unchanged("E06", "$2  =  10/xy  -  \\$5. Case 2$"),
+  adjacent("E07", "Price: $5/h.", "$x  :=  .5$"),
+  adjacent("E07-prime", "Price: $5/h.", "$x'  =  .5$"),
+  unchanged("E08-C07", "$2  +  x\u0304. Equation 2$"),
+  unchanged("E09", "$2  f(∞). Case 2$"),
+  unchanged("E10", "$2x  =  4. n!  =  2$"),
+  unchanged("E11", "$2x  =  4. x\\! y = 2$"),
+  unchanged("E11-dot", "$2x  =  4. Eq\\. 2$"),
+  connected("C01", "$2  +  f(x)$", "$t  +  u$", "m/", "Use ", "s."),
+  unchanged("C02", "$2/xy  =  \\$5. Case 2$"),
+  unchanged("C03", "$2  +  log(2+3). Case 2$"),
+  adjacent("C05", "Rate: $5/h.", "$x+y. See Equation 2$"),
+  adjacent("annotated-quotient", "Rate: $5/h.", "$x/y. See Equation 2$"),
+  adjacent("C06", "Rate: $5/h.", "$x  \\le  .5$"),
+  unchanged("C08", "$2  (0,  ∞)$"),
+  unchanged("C09", "$2x  =  4. See Eq. 2-1$"),
+  unchanged("C10", "$2\u2009+\u2009x. Equation 2$"),
 ];
 
+// Each bridge is incomplete by construction. The price frames instead
+// have one independently authored formula and an exterior sentence gap.
+function endpointCases() {
+  const bridges = [],
+    rates = [];
+  for (const right of ["$y  =  3. Case 2$", "$t  +  u$", "$∇f  =  0$"]) {
+    for (const left of [
+      "$2  +  f(x)$",
+      "$x  +  f(y)$",
+      "$2  =  g(t)$",
+      "$(a  +  b)$",
+    ])
+      for (const connector of ["+", "/", "+ x +", "m/"])
+        bridges.push(
+          connected("bridge-" + bridges.length, left, right, connector, "Use "),
+        );
+    for (const price of ["Rate: $5/h.", "Rate: $10/month."])
+      rates.push(adjacent("rate-" + rates.length, price, right));
+  }
+  assert.equal(bridges.length, 48);
+  assert.equal(rates.length, 6);
+  const rows = [...bridges, ...rates];
+  assert.equal(new Set(rows.map(({ input }) => input)).size, rows.length);
+  return rows;
+}
+
 const contrasts = [
+  ...["", "$x  +  y$", "$\\boxed{2 | x  :⇔  x \\bmod 2 = 0}$"].map(
+    (literal, i) => {
+      const input = "Only $10 + \\$5! Use (1)" + literal + ".\n";
+      return {
+        id: "escaped-charge-" + i,
+        input,
+        target: input.replace("! Use", "!\nUse"),
+        literals: literal ? [literal] : [],
+        line: 0,
+      };
+    },
+  ),
   connected("symbolic", "$2  +  f(x)$", "$y  =  3. Case 2$"),
   unchanged("operator-alone", "$+$"),
   unchanged("escaped-operand", "$2x  +  \\$5. See Eq. 2$"),
@@ -90,71 +159,95 @@ const contrasts = [
   },
 ];
 
-test("reviewed arithmetic and price contrasts keep the same owners through delivery", async (t) => {
-  const observer = sourceObservation(
-    fileURLToPath(new URL("../", import.meta.url)),
-  );
-  for (const item of [...reviewed, ...contrasts]) {
-    const { id, input, literals, target, line } = item;
-    await t.test(id, async (row) => {
-      await row.test("intervals and first print", () => {
-        const printed = printMarkdown(input, parse(input));
-        for (const source of [input, printed, target]) {
-          const expected = literals.map((literal) => {
-            const start = source.indexOf(literal);
-            assert(start >= 0);
-            return [start, start + literal.length];
-          });
-          assert.deepEqual(
-            observeGeneratedCase({ input: source }).spans,
-            expected,
-          );
-          assert.deepEqual(spans(source), literals);
-        }
-        assert.equal(printed, input);
+// Named cases report each stage independently. A generated failure instead
+// propagates directly to fast-check so the generator can shrink its inputs.
+async function assertDelivery(observer, item, stage) {
+  const { input, literals, target, line } = item;
+  await stage("intervals and first print", () => {
+    const printed = printMarkdown(input, parse(input));
+    for (const source of [input, printed, target]) {
+      const expected = literals.map((literal) => {
+        const start = source.indexOf(literal);
+        assert(start >= 0);
+        return [start, start + literal.length];
       });
-      await row.test("raw check, format and repeat", async () => {
-        const finding = expectedOracleDiagnostic("fused", 1, "sentence");
-        const result = await observer.observeRaw(item);
-        assert.deepEqual(result.first, {
-          output: target,
-          wouldReformat: input !== target,
-          diagnostics: line || input !== target ? [finding] : [],
-        });
-        assert.deepEqual(result.repeat, {
-          output: target,
-          wouldReformat: false,
-          diagnostics: line ? [finding] : [],
-        });
-      });
-      await row.test("coordinator and restored bytes", async () => {
-        const { output, observed } = await observer.observeCoordinator(input);
-        assert.equal(output, target);
-        assert.equal(observed[0].prepared, input);
-        assert.equal(observed[0].restored, target);
-      });
-      await row.test("SDK check, format, repeat and recheck", async () => {
-        const report = await observer.observeLogical(item);
-        assert.deepEqual(
-          gradePublicObservation(item, report, observer.context),
-          {
-            complete: true,
-            failures: [],
-            knownRepeatInput: true,
-          },
-        );
-        for (const [pass, record] of Object.entries(report)) {
-          const refused = line && ["format", "repeat"].includes(pass);
-          assert.equal(
-            record.operationStatus,
-            refused ? "refused" : "completed",
-          );
-          assert.deepEqual(record.writes, []);
-          assert.deepEqual(record.errors, []);
-        }
-      });
+      assert.deepEqual(observeGeneratedCase({ input: source }).spans, expected);
+      assert.deepEqual(spans(source), literals);
+    }
+    assert.equal(printed, input);
+  });
+  await stage("raw check, format and repeat", async () => {
+    const finding = expectedOracleDiagnostic("fused", 1, "sentence");
+    const result = await observer.observeRaw(item);
+    assert.deepEqual(result.first, {
+      output: target,
+      wouldReformat: input !== target,
+      diagnostics: line || input !== target ? [finding] : [],
     });
-  }
+    assert.deepEqual(result.repeat, {
+      output: target,
+      wouldReformat: false,
+      diagnostics: line ? [finding] : [],
+    });
+  });
+  await stage("coordinator and restored bytes", async () => {
+    const { output, observed } = await observer.observeCoordinator(input);
+    assert.equal(output, target);
+    assert.equal(observed[0].prepared, input);
+    assert.equal(observed[0].restored, target);
+  });
+  await stage("SDK check, format, repeat and recheck", async () => {
+    const report = await observer.observeLogical(item);
+    assert.deepEqual(gradePublicObservation(item, report, observer.context), {
+      complete: true,
+      failures: [],
+      knownRepeatInput: true,
+    });
+    for (const [pass, record] of Object.entries(report)) {
+      const refused = line && ["format", "repeat"].includes(pass);
+      assert.equal(record.operationStatus, refused ? "refused" : "completed");
+      assert.deepEqual(record.writes, []);
+      assert.deepEqual(record.errors, []);
+    }
+  });
+}
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+
+test("reviewed arithmetic and price contrasts keep the same owners through delivery", async (t) => {
+  const observer = sourceObservation(root);
+  for (const item of [...reviewed, ...contrasts, ...endpointCases()])
+    await t.test(item.id, (row) =>
+      assertDelivery(observer, item, (name, run) => row.test(name, run)),
+    );
+});
+
+test("operand, connector and annotation choices preserve both outside formulas", async () => {
+  const observer = sourceObservation(root);
+  const model = fc.record({
+    operand: fc.constantFrom("x", "x\u0304", "(ab + 3)", "log(2+3)", "f(∞)"),
+    padding: fc.constantFrom("", " ", "  ", "\u2009"),
+    connector: fc.constantFrom("+", "/", "+ x +", "m/"),
+    relation: fc.constantFrom("=", "≤", ":=", "\\le"),
+    annotation: fc.constantFrom(
+      "",
+      ". Case 2",
+      ". Equation 2",
+      ". See Eq. 2-1",
+    ),
+  });
+  await fc.assert(
+    fc.asyncProperty(
+      model,
+      async ({ operand, padding, connector, relation, annotation }) => {
+        const left = "$2" + padding + "+" + padding + operand + "$";
+        const right = "$y  " + relation + "  .5" + annotation + "$";
+        const item = connected("generated", left, right, connector, "Use ");
+        await assertDelivery(observer, item, (_name, run) => run());
+      },
+    ),
+    { seed: 84195, numRuns: 32 },
+  );
 });
 
 test("a spaced expression does not allocate a normalized candidate on the JS heap", () => {

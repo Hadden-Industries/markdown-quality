@@ -506,6 +506,31 @@ Verify the existing suites, the physical corpus, pinned comparisons and memory c
 Run exact and cumulative ordinary review once and hold on any remaining in-spec defect.
 The eleven Milestone 1 findings still block Milestone 3, freeze and release.
 
+#### Milestone 2 source replan after `4d08806`
+
+Both adverse reviews remain evidence, with 13 exact and 12 cumulative records.
+The maintainer authorized a new bounded implementation through the research handoff.
+Freeze expectations before runtime edits and reproduce the failures locally.
+The initial investigation found 17 raw checkout-only successes among 22 primary formatter inputs, two additional first-print losses and two separate incomplete task-gap admissions.
+An unconditional numeric handoff sacrificed the optimum on 134 of 510 abstract equal-weight paths.
+Removing the numeric flag alone lost all six rate controls.
+
+1. Compare compact and direct selection to exhaustive independent subsets.
+   Rank complete expressions ahead of connectors and use a viable right reading only against a weak price reading.
+   Require both outer intervals across all 48 bridge contrasts and the right interval plus exterior split on six rates.
+2. Keep core operands and relations independent of annotations and charge labels.
+   Preserve Unicode, escaped punctuation and authored spacing in bounded streaming storage.
+3. Resolve structural quotation pairs before assigning measurement marks or transferring elided speech endings.
+   Verify full physical task continuations before clipping to a leaf.
+   Keep parser fields stable.
+4. Generate crossed controls independently with shrinking.
+   Require exact intervals, first print, raw and coordinator results, SDK diagnostics, exits, repeat and no writes.
+   Preserve prior source, 694 comparisons, 72 dual labels, 640 visible outcomes, 192 explicit prices, 130 documents and resource gates.
+5. Sign only on combined success.
+   Review the exact signed change and full cumulative range from `3127580` once.
+   Hold on any surviving Bucket 1 issue.
+   No change to Milestone 1, sealed sets, freeze, Security or release.
+
 ---
 
 ### Milestone 3: Candidate Freeze, Holdout Reveal, Multi-Node Qualification, and Final Security Review

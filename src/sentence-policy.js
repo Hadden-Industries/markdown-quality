@@ -64,7 +64,12 @@ export function* selectChain(chain) {
       nonadjacent[3] + 1,
     ];
     const differing = score.findIndex((value, j) => value !== suffix[j]);
+    // Break only an equal-score tie, and only for a weak numeric reading
+    // next to an eligible right expression. A later choice cannot remove
+    // the better disjoint path through the current interval.
     const handoff =
+      differing < 0 &&
+      !item.strong &&
       item.number &&
       keep[i + 1] &&
       chain.at(i + 1).opener &&
@@ -93,7 +98,7 @@ export function* selectExpressions(candidates) {
         end: data[2 * i],
         strong: !!(bits & 1),
         credible: !!(bits & 2),
-        independent: !!(bits & 2),
+        independent: !!(bits & 16),
         number: !!(bits & 4),
         opener: !!(bits & 8),
       };
@@ -123,8 +128,9 @@ export function* selectExpressions(candidates) {
       data[i * 2 + 1] =
         Number(item.strong) +
         2 * Number(item.credible) +
-        4 * Number(item.number) +
-        8 * Number(item.opener);
+        4 * Number(item.number === true) +
+        8 * Number(item.opener === true) +
+        16 * Number(item.independent === true);
       if (item.joins) (joins ??= new Map()).set(i, item.joins);
     }
     last = item.end;

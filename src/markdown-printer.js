@@ -2,6 +2,7 @@
 import { dollarLayout, expressionGap } from "./literal-protection.js";
 import { digest, fail } from "./contracts.js";
 import { printableText } from "./source-positions.js";
+import { taskSeparator } from "./markdown-parser.js";
 
 const eol = /\r\n|\r|\n/gu;
 const horizontalEdges = /^[ \t]+|[ \t]+$/gu;
@@ -9,7 +10,8 @@ const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 function sourceOf(text, node, quotes, block) {
   const { start, end } = node.position;
-  return printableText(text, start.offset, end.offset, quotes, block).value;
+  const content = taskSeparator(node)?.end ?? start.offset;
+  return printableText(text, content, end.offset, quotes, block).value;
 }
 
 function lines(value) {

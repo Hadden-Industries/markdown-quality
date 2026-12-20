@@ -2,6 +2,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { formatLayout } from "./literal-layout.js";
 import { parse } from "./analysis.js";
+import { taskSeparator } from "./markdown-parser.js";
 import { checkProse } from "./prose-diagnostics.js";
 import { normalizeTrailingWhitespace } from "./whitespace.js";
 import { fail } from "./contracts.js";
@@ -17,8 +18,15 @@ function semantic(node) {
   for (const [key, item] of Object.entries(node)) {
     if (key === "position") continue;
     if (key === "children") value.children = item.map(semantic);
-    else if (key === "value" && node.type === "text")
-      value.value = item.replace(/[ \t\r\n]+/gu, " ");
+    else if (key === "value" && node.type === "text") {
+      // The public task text includes only the LF half of a CRLF separator.
+      // Exclude precisely that parser-owned fragment from the prose value.
+      const separator = taskSeparator(node);
+      const padding = separator
+        ? separator.lineStart - node.position.start.offset
+        : 0;
+      value.value = item.slice(padding).replace(/[ \t\r\n]+/gu, " ");
+    }
     // CommonMark code spans turn each line ending into one space. The parser
     // already strips delimiter padding; preserve all other literal characters.
     else if (key === "value" && node.type === "inlineCode")
