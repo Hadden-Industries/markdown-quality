@@ -91,22 +91,32 @@ function predecessor(map, kind, retry) {
     attempt: "1",
   }).stagingProvider;
   const [admit, stage] = jobs.jobs;
-  const upload = (job) =>
-    stagedUpload(job, {
-      name: "publication",
-      id: 700 + job.run_attempt,
-      digest: "sha256:" + hash(encode(map)),
-    }).step;
+  const artifact = (attempt) => ({
+    name: "publication-admission-" + attempt,
+    id: Number(map.run) * 100 + Number(attempt),
+    digest: "sha256:" + hash(encode({ ...map, attempt: String(attempt) })),
+  });
+  const upload = (job) => stagedUpload(job, artifact(job.run_attempt)).step;
   admit.steps.push(upload(admit));
   if (kind === "prewrite") attempts[0].jobs = inventory(admit);
   if (retry) {
     const later = { ...run, run_attempt: 2 };
     const repeated = { ...admit, id: admit.id + 100, run_attempt: 2 };
-    if (retry === "fresh") {
+    if (retry === "fresh" || retry === "unstarted") {
       repeated.runner_id++;
       repeated.started_at = "2026-11-01T00:02:00.000Z";
       repeated.completed_at = "2026-11-01T00:02:30.000Z";
       repeated.steps = [upload(repeated)];
+    }
+    if (retry === "unstarted") {
+      attempts[0].run.conclusion = "failure";
+      Object.assign(admit, {
+        runner_id: 0,
+        started_at: null,
+        completed_at: null,
+        conclusion: "failure",
+        steps: [],
+      });
     }
     attempts.push({
       run: later,
@@ -123,9 +133,7 @@ function predecessor(map, kind, retry) {
   );
   return {
     uploadReceipt: {
-      id: 701,
-      name: "publication-admission-" + map.attempt,
-      digest: "sha256:" + hash("fixture upload"),
+      ...artifact(map.attempt),
       job: selected?.id,
       run: map.run,
       attempt: map.attempt,
@@ -188,6 +196,7 @@ function graph({
   twoHops,
   changedController,
   rerun,
+  secondAdmission,
   fault,
   otherVersion,
 }) {
@@ -227,9 +236,24 @@ function graph({
   const third = twoHops ? map : null;
   if (third) map = continuation("15", third, source);
   if (fault === "empty upload attempt") map.recovery.attempt = "2";
+  if (secondAdmission) map.attempt = "2";
   const evidence = fixture(map);
   const { publicationHistory } = evidence;
   const [admission] = publicationHistory.history;
+  if (secondAdmission) {
+    const failed = {
+      ...evidence.stagingProvider.jobs.jobs[0],
+      id: 100,
+      run_attempt: 1,
+      conclusion: "failure",
+      started_at: "2026-11-01T00:01:00.000Z",
+      completed_at: "2026-11-01T00:01:30.000Z",
+    };
+    for (const entry of [admission, evidence.stagingProvider]) {
+      entry.attempts[0].run.conclusion = "failure";
+      entry.attempts[0].jobs = inventory(structuredClone(failed));
+    }
+  }
   if (fault === "missing map") delete writer.originsBytes;
   if (fault === "two attempts") {
     const [first] = writer.jobs.jobs;
@@ -262,6 +286,19 @@ function graph({
     : [writer];
   if (fault === "missing link") earlier.shift();
   if (third) earlier.unshift(predecessor(third, "skipped"));
+  if (fault === "duplicate receipt")
+    earlier[0].uploadReceipt.id = earlier[1].uploadReceipt.id;
+  if (fault === "skipped uploader" || fault === "unallocated uploader") {
+    const job = earlier[0].attempts[0].jobs.jobs[0];
+    if (fault === "skipped uploader") job.conclusion = "skipped";
+    else
+      Object.assign(job, {
+        runner_id: 0,
+        started_at: null,
+        completed_at: null,
+        conclusion: "failure",
+      });
+  }
   if (fault === "summary") admission.jobs = inventory();
   if (fault === "unresolved") {
     const pending = structuredClone(writer.jobs.jobs[0]);
@@ -298,6 +335,7 @@ function graph({
       originsBytes: encode({ ...original, run: "15" }),
     });
   }
+  if (fault === "duplicate unrelated") earlier.push(earlier.at(-1));
   if (
     middle &&
     ["later prewrite", "empty upload attempt", "later write"].includes(fault)
@@ -324,6 +362,19 @@ function graph({
   );
   assert.equal(evidence.publicationHistory.schemaVersion, 2);
   let active = admission;
+  if (secondAdmission) {
+    const running = structuredClone(evidence.stagingProvider);
+    running.run.status = "in_progress";
+    running.run.conclusion = null;
+    running.attempts[1].run = running.run;
+    Object.assign(running.attempts[1].jobs.jobs[1], {
+      status: "in_progress",
+      conclusion: null,
+      completed_at: null,
+      steps: [],
+    });
+    active = authenticatePublicationAttempts(running.run, running.attempts);
+  }
   if (rerun) {
     // Live staging sees attempt 2. The archive retains attempt 1's admission.
     const { running, completed } = retainedStageRerunFixture(evidence);
@@ -340,6 +391,10 @@ function graph({
   };
   const archived = JSON.parse(encode(evidence));
   const snapshot = archived.publicationHistory;
+  if (fault === "changed prior")
+    snapshot.history[0].attempts[0].jobs.jobs[0].runner_id++;
+  if (fault === "missing receipt") delete snapshot.history[1].uploadReceipt;
+  if (fault === "changed receipt") snapshot.history[1].uploadReceipt.id++;
   if (fault === "runner_id" || fault === "started_at") {
     const current = snapshot.history.find(
       (row) => row.run.id === Number(map.run),
@@ -367,8 +422,8 @@ function graph({
         release,
         map,
         [active, ...earlier],
-        rerun ? "stage" : "admit",
-        rerun ? snapshot : undefined,
+        rerun || secondAdmission ? "stage" : "admit",
+        rerun || secondAdmission ? snapshot : undefined,
       ),
     archived: () =>
       verifyRetainedStageHistory(map, qualified, release.version, archived),
@@ -428,7 +483,50 @@ test("the next producer reopens both no-write maps from an admission artifact", 
   );
 });
 
+test("stage refresh cannot replace a receipt from admission", () => {
+  const { live, archived } = graph({
+    middle: "prewrite",
+    rerun: true,
+    fault: "changed receipt",
+  });
+  // Only live refresh has an independent second observation of the artifact ID.
+  archived();
+  assert.throws(live, assert.AssertionError);
+});
+
 for (const [label, options, accepted] of [
+  [
+    "one artifact ID reused for two uploads",
+    { middle: "prewrite", twoHops: true, fault: "duplicate receipt" },
+    false,
+  ],
+  [
+    "fresh upload after an unstarted failed admission",
+    { middle: "prewrite", retry: "unstarted" },
+    true,
+  ],
+  [
+    "skipped admission claiming an upload",
+    { middle: "prewrite", fault: "skipped uploader" },
+    false,
+  ],
+  [
+    "unallocated admission claiming an upload",
+    { middle: "prewrite", fault: "unallocated uploader" },
+    false,
+  ],
+  ["matching refreshed receipt", { middle: "prewrite", rerun: true }, true],
+  [
+    "admission without the refreshed receipt",
+    { middle: "prewrite", rerun: true, fault: "missing receipt" },
+    false,
+  ],
+  ["matching completed prior attempt", { secondAdmission: true }, true],
+  [
+    "changed completed prior attempt",
+    { secondAdmission: true, fault: "changed prior" },
+    false,
+  ],
   ["changed admission runner", { rerun: true, fault: "runner_id" }, false],
   ["changed admission start", { rerun: true, fault: "started_at" }, false],
   [
@@ -458,6 +556,11 @@ for (const [label, options, accepted] of [
     false,
   ],
   ["canonical unrelated version", { otherVersion: "5.0.1" }, true],
+  [
+    "duplicate unrelated run",
+    { otherVersion: "5.0.1", fault: "duplicate unrelated" },
+    false,
+  ],
   ["non-main writer", { otherVersion: "5.0.1", fault: "branch" }, false],
   [
     "multiple unrelated writes",
@@ -572,6 +675,11 @@ for (const [label, options, accepted] of [
     for (const verify of [live, archived]) {
       await t.test(verify.name, () => {
         if (accepted) verify();
+        else if (options.fault === "unallocated uploader")
+          assert.throws(
+            verify,
+            /Native job execution identity is unavailable/u,
+          );
         else assert.throws(verify, assert.AssertionError);
       });
     }

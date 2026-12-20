@@ -281,6 +281,10 @@ export function bindStagingReconciliation(
   qualified,
   originalReview,
 ) {
+  assert.ok(
+    ["planned", "retained"].includes(origin.state),
+    "Invalid staging origin state",
+  );
   const records = readStagingJournal(journal, archive, origin, qualified);
   if (
     releaseContract(archive.version).kind === "core-only" &&
