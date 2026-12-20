@@ -17,6 +17,7 @@ import {
   verifyCompletedCoreStage,
   verifyFirstStagingAttempt,
   verifyPrewriteAttempt,
+  unallocatedJob,
 } from "./publication-attempts.js";
 
 const keys = (value, expected) => {
@@ -141,7 +142,8 @@ export function recoveryPath(
       "Missing or cyclic publication recovery link",
     );
     seen.add(String(link.run));
-    const writer = String(link.run) === String(origin.run);
+    const writer =
+      origin.state === "retained" && String(link.run) === String(origin.run);
     const row = uniquePublication(
       history,
       link.run,
@@ -197,20 +199,21 @@ export function recoveryPath(
       assert.equal(map.version, version);
       assert.equal(map.manifestSha, manifestSha256);
       assert.deepEqual(map.recovery, row.uploadRecovery);
-      assert.deepEqual(map.records, [
-        { ...origin, state: writer ? "planned" : "retained" },
-      ]);
+      if (origin.state === "planned")
+        assert.equal(map.records[0].state, "planned");
+      else
+        assert.deepEqual(map.records, [
+          { ...origin, state: writer ? "planned" : "retained" },
+        ]);
     }
     path.push(row);
-    if (writer) {
-      assert.equal(link.attempt, origin.attempt);
-      return path;
-    }
-    const selected = verifyPrewriteAttempt(row, {
-      run: link.run,
-      attempt: link.attempt,
-      source: row.run.head_sha,
-    });
+    const selected = writer
+      ? row.attempts[Number(link.attempt) - 1]
+      : verifyPrewriteAttempt(row, {
+          run: link.run,
+          attempt: link.attempt,
+          source: row.run.head_sha,
+        });
     if (historySchema(version) === 2) {
       const receipt = row.uploadReceipt;
       assert.ok(
@@ -231,6 +234,12 @@ export function recoveryPath(
         );
       memberDigests.set(receipt.digest, row.originsSha256);
       const job = selected.jobs.jobs.find((item) => item.id === receipt.job);
+      if (writer)
+        assert.equal(
+          job?.id,
+          row.jobs.jobs[0].id,
+          "Writer receipt must identify the original stage",
+        );
       assert.ok(
         job && ["admit", "stage"].includes(job.name),
         "Missing original upload execution for selected attempt",
@@ -269,20 +278,19 @@ export function recoveryPath(
           if (
             other.name === job.name &&
             other.conclusion !== "skipped" &&
-            !(
-              other.runner_id === 0 &&
-              !other.runner_name &&
-              other.started_at === null &&
-              other.completed_at === null &&
-              other.steps?.length === 0
-            )
+            !unallocatedJob(other)
           )
             assert.ok(
               !sameJobExecution(other, job),
               "Inherited job cannot prove a new upload",
             );
     }
+    if (writer) {
+      assert.equal(link.attempt, origin.attempt);
+      return path;
+    }
     link = row.uploadRecovery;
+    if (origin.state === "planned" && link === null) return path;
   }
 }
 
@@ -410,7 +418,12 @@ export function verifyAdmissionSnapshot({
   assert.deepEqual(jobs, provider.jobs);
   assert.equal(run.head_branch, "main");
   assert.equal(run.event, "workflow_dispatch");
-  const { admit, stage } = verifyCompletedCoreStage(run, jobs, version, true);
+  const { admit, stage } = verifyCompletedCoreStage(
+    run,
+    jobs,
+    version,
+    origins.records[0].state === "retained",
+  );
   const current = {
     run: String(run.id),
     attempt: String(run.run_attempt),
@@ -495,36 +508,40 @@ export function verifyRetainedHistoryChain({
   version,
   manifestSha256,
 }) {
-  const writer = uniquePublication(
-    history,
-    origin.run,
-    "Missing or ambiguous original staging history",
-  );
-  const effects = completedPublicationEffects(writer);
-  assert.equal(writer.run.head_branch, "main");
-  assert.equal(writer.run.event, "workflow_dispatch");
-  if (writer.version !== undefined) assert.equal(writer.version, version);
-  assert.equal(
-    effects.length,
-    1,
-    "Missing or ambiguous original core staging effect",
-  );
-  const [effect] = effects;
-  assert.equal(String(effect.run_attempt), String(origin.attempt));
-  if (Object.hasOwn(writer, "uploadAttempt"))
-    assert.equal(
-      writer.uploadAttempt,
-      String(effect.run_attempt),
-      "Writer upload attempt differs from its effect",
+  const writer =
+    origin.state === "retained" &&
+    uniquePublication(
+      history,
+      origin.run,
+      "Missing or ambiguous original staging history",
     );
-  assert.equal(
-    effect.head_sha,
-    origin.source,
-    "Original staging source differs from retained origin",
-  );
-  assert.notEqual(coreStagingRequest(effect, version).conclusion, "skipped");
-  assert.equal(writer.manifestSha256, manifestSha256);
-  assert.match(writer.originsSha256, /^[a-f0-9]{64}$/u);
+  if (writer) {
+    const effects = completedPublicationEffects(writer);
+    assert.equal(writer.run.head_branch, "main");
+    assert.equal(writer.run.event, "workflow_dispatch");
+    if (writer.version !== undefined) assert.equal(writer.version, version);
+    assert.equal(
+      effects.length,
+      1,
+      "Missing or ambiguous original core staging effect",
+    );
+    const [effect] = effects;
+    assert.equal(String(effect.run_attempt), String(origin.attempt));
+    if (Object.hasOwn(writer, "uploadAttempt"))
+      assert.equal(
+        writer.uploadAttempt,
+        String(effect.run_attempt),
+        "Writer upload attempt differs from its effect",
+      );
+    assert.equal(
+      effect.head_sha,
+      origin.source,
+      "Original staging source differs from retained origin",
+    );
+    assert.notEqual(coreStagingRequest(effect, version).conclusion, "skipped");
+    assert.equal(writer.manifestSha256, manifestSha256);
+    assert.match(writer.originsSha256, /^[a-f0-9]{64}$/u);
+  }
   for (const entry of history) {
     if (entry === writer || String(entry.run.id) === String(currentRun))
       continue;

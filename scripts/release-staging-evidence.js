@@ -21,9 +21,10 @@ export function verifyRetainedStageHistory(
   { stagingProvider, publicationHistory, retainedStage, journalSha256 },
 ) {
   const [origin] = origins.records;
-  assert.equal(
-    origin.state,
-    "retained",
+  assert.ok(
+    origin.state === "retained" ||
+      (origin.state === "planned" &&
+        releaseContract(version).backend === "first-party"),
     "Original review requires a retained staging origin",
   );
   assert.ok(

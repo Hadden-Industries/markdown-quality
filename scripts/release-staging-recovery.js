@@ -341,8 +341,7 @@ export function verifyRetainedPreflight(
     manifestSha256: map.manifestSha,
   });
   const writer = path.at(-1);
-  for (const row of path.slice(0, -1))
-    verifyObservedUpload(row, observed.writers);
+  for (const row of path) verifyObservedUpload(row, observed.writers);
   const selected = writer.attempts[entry.attempt - 1];
   if (review.retainedStage !== undefined)
     assert.deepEqual(
@@ -395,7 +394,7 @@ export function verifyRetainedPreflight(
         row.run.id === other.run.id &&
         String(other.attempt) === row.uploadAttempt,
     );
-    if (upload && upload !== writer) {
+    if (upload && upload !== writer && !upload.uploadReceipt) {
       for (const [file, digest] of [
         ["publication-origins.json", upload.originsSha256],
         ["release-manifest.json", upload.manifestSha256],
@@ -423,6 +422,17 @@ export function verifyRetainedPreflight(
 
 export function verifyObservedUpload(row, writers) {
   const receipt = row.uploadReceipt;
+  if (receipt)
+    for (const other of writers)
+      if (other.artifact?.id === receipt.id)
+        assert.ok(
+          String(other.run.id) === receipt.run &&
+            String(other.attempt) === receipt.attempt &&
+            other.job.id === receipt.job &&
+            other.artifact.name === receipt.name &&
+            other.artifact.digest === receipt.digest,
+          "Upload artifact conflicts with an observed writer",
+        );
   if (!receipt || receipt.name === "publication-admission-" + receipt.attempt)
     return;
   const selected = writers.filter(

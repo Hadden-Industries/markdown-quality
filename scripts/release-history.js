@@ -1083,6 +1083,7 @@ export async function collectWriterHistory({
   admitSubject,
   only,
   capturePromotionGuard = false,
+  selectedUploads = [],
 } = {}) {
   const {
     runs: observedRuns,
@@ -1320,6 +1321,34 @@ export async function collectWriterHistory({
             );
             assert.ok(matches.length <= 1, "Ambiguous writer artifact");
             const old = retained.find((entry) => key(entry) === key(base));
+            if (!matches.length && !old && job.name === "stage") {
+              const known = selectedUploads.find(
+                (receipt) =>
+                  receipt.run === String(run.id) &&
+                  receipt.attempt === String(attempt) &&
+                  receipt.job === job.id &&
+                  names.includes(receipt.name),
+              );
+              if (known) {
+                const lookup =
+                  readEvidence ??
+                  createRepositoryReader({
+                    repository,
+                    token: env.GH_TOKEN ?? env.GITHUB_TOKEN,
+                    budgetMs: budgets.collection,
+                  });
+                const exact = await lookup("/actions/artifacts/" + known.id, {
+                  pendingArtifact: true,
+                });
+                for (const field of ["id", "name", "digest"])
+                  assert.equal(
+                    exact[field],
+                    known[field],
+                    "Selected artifact identity changed",
+                  );
+                matches.push(exact);
+              }
+            }
             if (!matches.length && !old && writerNeverRequested(job)) continue;
             if (
               optionalReader(job.name) &&
@@ -2064,6 +2093,10 @@ export async function admitPriorReleaseEffects(
       priorArchive,
     ],
     capturePromotionGuard: workflow === "promote-release",
+    selectedUploads:
+      stageContinuation?.publicationHistory?.history.flatMap((row) =>
+        row.uploadReceipt ? [row.uploadReceipt] : [],
+      ) ?? [],
   });
   assert.equal(
     observed.missing.length,
