@@ -24,6 +24,7 @@ import {
 import { authenticatePublicationAttempts } from "../scripts/publication-attempts.js";
 import {
   admitStagingAttempt,
+  publicationSummary,
   verifyPublicationHistory,
 } from "../scripts/publication-history.js";
 import { providerFor } from "../scripts/release-continuation.js";
@@ -291,6 +292,7 @@ test("historical core review binds its writer, retained continuation and produci
         manifestSha,
         context: { ...context, job: "stage", publicationAttempt: "2" },
         history: [running, originalWriter],
+        snapshot: archived.publicationHistory,
       });
       assert.equal(rebound.attempt, "2");
       const stagingProvider = authenticatePublicationAttempts(
@@ -2161,23 +2163,38 @@ test("protected core recovery retains an attributable public stage without repea
   let tags = { latest: "3.0.4", pilot: "4.0.0" };
   let archives = 0,
     proofs = 0;
+  const inventoryFor = ({ run, inventory }) => ({ run, inventory });
+  const summary = ({ run, inventory }, bytes) =>
+    publicationSummary({
+      run,
+      jobs: inventory,
+      attempts: [{ run, jobs: inventory }],
+      manifestBytes: manifest,
+      originsBytes: bytes,
+    });
+  const snapshotFor = (selected, writer, ...priorRows) => {
+    const { publicationHistory } = retainedCoreHistoryFixture(
+      selected,
+      hash(JSON.stringify(selected)),
+      selected.recovery.originsSha256,
+    );
+    return structuredClone({
+      ...publicationHistory,
+      history: [
+        summary(writer, originsBytes),
+        ...priorRows,
+        publicationHistory.history[0],
+      ],
+    });
+  };
   const provider = {
     gh: () => JSON.stringify({ id: 99 }),
     authenticatedCheckpoints: [],
-    publicationHistory: {
-      history: [
-        {
-          run,
-          attempts: [{ run, jobs: entry.inventory }],
-          originsSha256: hash(originsBytes),
-          manifestSha256: manifestSha,
-        },
-      ],
-    },
+    publicationHistory: snapshotFor(map, entry),
     collectHistory: async () => ({
       missing: [],
       writers: [entry],
-      writerAttempts: [{ run, inventory: entry.inventory }],
+      writerAttempts: [inventoryFor(entry)],
     }),
     verifyPublishedStage: (entry, context, options) =>
       authenticatePublishedCoreStage(entry, context, {
@@ -2210,6 +2227,158 @@ test("protected core recovery retains an attributable public stage without repea
     "original-core-stage-published",
   );
   assert.deepEqual([requests, archives, proofs], [1, 1, 1]);
+  function acknowledgedWriter(id) {
+    const upload = planPublicationOrigins({
+      release: candidate,
+      manifestSha,
+      candidateRun: "1",
+      context: { ...first, publicationRun: String(id) },
+    });
+    const directory = join(root, "acknowledged-" + id);
+    stageReleaseArchive({
+      archive: artifact,
+      path,
+      journalDirectory: directory,
+      origin: upload.records[0],
+      channel: prior.channel,
+      decision: first.decision,
+      command: () =>
+        JSON.stringify({
+          [corePackage]: {
+            name: corePackage,
+            version: artifact.version,
+            integrity: artifact.integrity,
+            stageId: "fixture-stage-" + id,
+          },
+        }),
+    });
+    const job = {
+      ...stage,
+      id: id === 12 ? stage.id : 50,
+      run_id: id,
+      conclusion: "success",
+      steps: [{ ...stage.steps[0], conclusion: "success" }],
+    };
+    return {
+      ...entry,
+      run: { ...run, id, conclusion: "success" },
+      job,
+      inventory: { total_count: 1, jobs: [job] },
+      files: {
+        ...entry.files,
+        "frozen-release/publication-origins.json": file(
+          Buffer.from(JSON.stringify(upload)),
+        ),
+        "staging-journal/core.jsonl": file(
+          readFileSync(join(directory, "core.jsonl")),
+        ),
+      },
+    };
+  }
+  const acknowledged = acknowledgedWriter(12);
+  const journalKey = "staging-journal/core.jsonl";
+  const approval = {
+    ...current.retainedStage,
+    journalSha256: acknowledged.files[journalKey].sha256,
+  };
+  const admitAcknowledged = (retainedStage, writers = [acknowledged]) => {
+    const review = { ...current, retainedStage };
+    if (retainedStage === undefined) delete review.retainedStage;
+    const reviewSha256 = hash(JSON.stringify(review));
+    const selected = { ...map, decision: { ...map.decision, reviewSha256 } };
+    return preflightStageHistory(
+      candidate,
+      manifestSha,
+      selected,
+      review,
+      { ...env, REVIEW_SHA: reviewSha256 },
+      {
+        ...provider,
+        publicationHistory: snapshotFor(selected, acknowledged),
+        collectHistory: async () => ({
+          missing: [],
+          writers,
+          writerAttempts: writers.map(inventoryFor),
+        }),
+      },
+    );
+  };
+  await t.test(
+    "an acknowledged request retains its exact approval without public reconciliation",
+    async () => {
+      for (const supplied of [approval, undefined]) {
+        const retained = await admitAcknowledged(supplied);
+        assert.deepEqual(retained.stagingReconciliations, []);
+      }
+      assert.deepEqual([requests, archives, proofs], [1, 1, 1]);
+    },
+  );
+  for (const [field, value] of Object.entries({
+    journalSha256: hash(journal),
+    job: "46",
+  }))
+    await t.test(
+      "acknowledgement cannot bypass retained " + field,
+      async () => {
+        await assert.rejects(
+          admitAcknowledged({ ...approval, [field]: value }),
+          /exact original journal approval/u,
+        );
+      },
+    );
+  await t.test(
+    "acknowledged outcome must match the original staging journal subject",
+    async () => {
+      const records = Buffer.from(
+        acknowledged.files[journalKey].base64,
+        "base64",
+      )
+        .toString()
+        .trim()
+        .split("\n");
+      records[1] = JSON.stringify({
+        ...JSON.parse(records[1]),
+        sha256: hash("other"),
+      });
+      const altered = file(Buffer.from(records.join("\n") + "\n"));
+      await assert.rejects(
+        admitAcknowledged({ ...approval, journalSha256: altered.sha256 }, [
+          {
+            ...acknowledged,
+            files: { ...acknowledged.files, [journalKey]: altered },
+          },
+        ]),
+        /Staging journal sha256 mismatch/u,
+      );
+    },
+  );
+  const secondWriter = acknowledgedWriter(15);
+  for (const outcome of ["acknowledged", "pending"])
+    await t.test(
+      "a refreshed off-chain " +
+        outcome +
+        " writer conflicts with the retained version",
+      async () => {
+        const other = structuredClone(secondWriter);
+        if (outcome === "pending") {
+          const attempted = Buffer.from(
+            other.files[journalKey].base64,
+            "base64",
+          )
+            .toString()
+            .split("\n")[0];
+          other.files[journalKey] = file(Buffer.from(attempted + "\n"));
+          other.run.conclusion =
+            other.job.conclusion =
+            other.job.steps[0].conclusion =
+              "failure";
+        }
+        await assert.rejects(
+          admitAcknowledged(approval, [acknowledged, other]),
+          /Competing publication effect/u,
+        );
+      },
+    );
   await t.test(
     "preflight reconciles the original writer beyond the selected prewrite upload",
     async () => {
@@ -2222,33 +2391,19 @@ test("protected core recovery retains an attributable public stage without repea
           originsSha256: hash(JSON.stringify(map)),
         },
       };
-      const snapshot = {
-        history: [
-          {
-            run: { id: 12 },
-            attempts: [{ run, jobs: structuredClone(entry.inventory) }],
-            originsSha256: hash(originsBytes),
-            manifestSha256: manifestSha,
-          },
-          {
-            run: { id: 13 },
-            attempts: [
-              { run: { ...run, id: 13 }, jobs: { total_count: 0, jobs: [] } },
-            ],
-            uploadAttempt: map.attempt,
-            uploadRecovery: map.recovery,
-            originsSha256: chained.recovery.originsSha256,
-            manifestSha256: manifestSha,
-          },
-        ],
+      const prewrite = {
+        run: { ...run, id: 13 },
+        inventory: { total_count: 0, jobs: [] },
       };
+      const snapshot = snapshotFor(
+        chained,
+        entry,
+        summary(prewrite, Buffer.from(JSON.stringify(map))),
+      );
       const observed = {
         missing: [],
         writers: [entry],
-        writerAttempts: [
-          { run, inventory: entry.inventory },
-          { run: { ...run, id: 13 }, inventory: { total_count: 0, jobs: [] } },
-        ],
+        writerAttempts: [inventoryFor(entry), prewrite],
       };
       const follow = (review = current) =>
         preflightStageHistory(candidate, manifestSha, chained, review, env, {
@@ -2277,15 +2432,12 @@ test("protected core recovery retains an attributable public stage without repea
         follow(otherReview),
         /qualification attempt changed/u,
       );
-      const acknowledged = Buffer.from(
-        journal.toString().replace("outcome-unknown", "staged-awaiting-owner"),
-      );
       observed.writers = [
         {
           ...entry,
           files: {
             ...entry.files,
-            "staging-journal/core.jsonl": file(acknowledged),
+            [journalKey]: acknowledged.files[journalKey],
           },
         },
       ];
@@ -2343,18 +2495,25 @@ test("protected core recovery retains an attributable public stage without repea
         collectHistory: async () => ({
           missing: [],
           writers: [crashEntry],
-          writerAttempts: [{ run, inventory: entry.inventory }],
+          writerAttempts: [inventoryFor(crashEntry)],
         }),
       };
       const approve = (review) => {
         const reviewSha256 = hash(Buffer.from(JSON.stringify(review)));
+        const selected = {
+          ...map,
+          decision: { ...map.decision, reviewSha256 },
+        };
         return preflightStageHistory(
           candidate,
           manifestSha,
-          { ...map, decision: { ...map.decision, reviewSha256 } },
+          selected,
           review,
           { ...env, REVIEW_SHA: reviewSha256 },
-          crashProvider,
+          {
+            ...crashProvider,
+            publicationHistory: snapshotFor(selected, crashEntry),
+          },
         );
       };
       const withoutApproval = { ...current };

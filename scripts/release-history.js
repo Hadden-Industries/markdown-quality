@@ -2058,6 +2058,9 @@ export async function admitPriorReleaseEffects(
       ...recoveryRuns,
       String(stageContinuation?.map.recovery?.run ?? ""),
       ...(retained ? [String(retained.run)] : []),
+      ...(stageContinuation?.publicationHistory?.history ?? [])
+        .filter((row) => String(row.run.id) !== String(env.GITHUB_RUN_ID))
+        .map((row) => String(row.run.id)),
       priorArchive,
     ],
     capturePromotionGuard: workflow === "promote-release",

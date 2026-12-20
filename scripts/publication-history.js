@@ -4,6 +4,7 @@ import { repository } from "./release-identity.js";
 import assert from "node:assert/strict";
 import {
   appendFileSync,
+  existsSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -19,6 +20,8 @@ import { releaseVersion } from "./release-coordinates.js";
 import { validatePublicationOrigins } from "./publication-origins.js";
 import {
   collectRetainedRunIds,
+  historySchema,
+  verifyHistoryRefresh,
   verifyActiveAdmission,
   verifyRetainedHistoryChain,
 } from "./publication-history-verifier.js";
@@ -72,10 +75,23 @@ export function publicationSummary({
     jobs,
     attempts,
     version: manifestBytes ? JSON.parse(manifestBytes).version : null,
+    originsBase64: originsBytes?.toString("base64"),
     uploadAttempt: uploaded?.attempt ?? null,
     uploadRecovery: uploaded?.recovery ?? null,
     manifestSha256: manifestBytes ? hash(manifestBytes) : null,
     originsSha256: originsBytes ? hash(originsBytes) : null,
+  };
+}
+
+export function publicationSnapshot(map, history, originsBytes) {
+  assert.deepEqual(JSON.parse(originsBytes), map);
+  return {
+    schemaVersion: historySchema(map.version),
+    run: map.run,
+    attempt: map.attempt,
+    manifestSha256: map.manifestSha,
+    originsSha256: hash(originsBytes),
+    history: history.map(publicationSummary),
   };
 }
 
@@ -84,6 +100,7 @@ export function verifyPublicationHistory(
   map,
   history,
   phase = "admit",
+  snapshot,
 ) {
   assert.match(String(map.attempt), /^[1-9]\d{0,15}$/u);
   const current = history.filter(
@@ -107,8 +124,10 @@ export function verifyPublicationHistory(
   ) {
     if (phase === "admit") verifyActiveAdmission(current[0], observed);
     const [origin] = map.records;
+    const summaries = history.map(publicationSummary);
+    if (phase === "stage") verifyHistoryRefresh(snapshot, summaries, map);
     verifyRetainedHistoryChain({
-      history: history.map(publicationSummary),
+      history: summaries,
       currentRun: map.run,
       origin,
       recovery: map.recovery,
@@ -226,6 +245,60 @@ export function verifyPublicationHistory(
   }
 }
 
+// Resolve the exact no-write uploads before selecting runs across controller
+// versions. The writer itself is always acquired from its actual staging job.
+export function retainedUploads(map, carried, previous) {
+  const uploads = new Map();
+  const origin = map.records[0];
+  if (origin.state !== "retained") return uploads;
+  let link = map.recovery;
+  while (link.run !== origin.run) {
+    assert.ok(
+      link.run !== map.run && !uploads.has(link.run),
+      "Cyclic recovery chain",
+    );
+    const prior = uploads.size === 0 ? previous : undefined;
+    const row = carried?.history.find(
+      (entry) => String(entry.run.id) === link.run,
+    );
+    assert.ok(
+      prior || row?.originsBase64,
+      "Unavailable authenticated predecessor map",
+    );
+    const bytes = prior ?? Buffer.from(row.originsBase64, "base64");
+    assert.equal(hash(bytes), link.originsSha256);
+    const uploaded = JSON.parse(bytes);
+    assert.equal(uploaded.run, link.run);
+    assert.equal(uploaded.attempt, link.attempt);
+    assert.equal(uploaded.manifestSha, map.manifestSha);
+    assert.deepEqual(uploaded.records, [origin]);
+    assert.ok(uploaded.recovery, "Missing predecessor recovery link");
+    uploads.set(link.run, { bytes, uploaded, row });
+    link = uploaded.recovery;
+  }
+  return uploads;
+}
+
+function collectionInputs(map, snapshot) {
+  const retainedRuns = collectRetainedRunIds(map, process.env.RECOVERY_RUN);
+  const recovery = map.recovery;
+  const [origin] = map.records;
+  if (!recovery || origin.state !== "retained" || recovery.run === origin.run)
+    return { retainedRuns, recovery };
+  const previous = readFileSync(
+    "previous-publication/frozen-release/publication-origins.json",
+  );
+  const file = "previous-publication/provider/publication-history.json";
+  const carried =
+    snapshot ?? (existsSync(file) ? JSON.parse(readFileSync(file)) : undefined);
+  const uploads = retainedUploads(map, carried, previous);
+  return {
+    retainedRuns: [...new Set([...retainedRuns, ...uploads.keys()])],
+    recovery,
+    uploads,
+  };
+}
+
 /** Preserve exact same-subject stage attempts before any first or continued request. */
 export async function readPublicationHistory(
   currentRun,
@@ -235,6 +308,7 @@ export async function readPublicationHistory(
     env = process.env,
     retainedRuns = [],
     recovery,
+    uploads,
     approvedControllers,
     command,
     checkpoints,
@@ -341,6 +415,12 @@ export async function readPublicationHistory(
         ...observed,
         jobs: { total_count: effects.length, jobs: effects },
       };
+      if (recovery && String(run.id) === recovery.run) {
+        const acquired = JSON.parse(
+          readFileSync(join("provider", "previous-jobs.json")),
+        );
+        verifyAcquiredInventory(entry, recovery, acquired);
+      }
       if (effects.length) {
         const attempt = effects[0].run_attempt;
         const original = entry.attempts[attempt - 1];
@@ -360,14 +440,24 @@ export async function readPublicationHistory(
         entry.originsBytes = readFileSync(
           join(destination, "frozen-release/publication-origins.json"),
         );
+      } else if (uploads?.has(String(run.id))) {
+        const { bytes, uploaded, row } = uploads.get(String(run.id));
+        assert.equal(uploaded.controlSource, run.head_sha);
+        if (row)
+          verifyAcquiredInventory(
+            entry,
+            uploaded,
+            row.attempts[Number(uploaded.attempt) - 1].jobs,
+          );
+        entry.originsBytes = bytes;
+        entry.manifestBytes = readFileSync(
+          "previous-publication/frozen-release/release-manifest.json",
+        );
+        assert.equal(hash(entry.manifestBytes), uploaded.manifestSha);
       } else if (recovery && String(run.id) === recovery.run) {
         // Both admission and staging receive these exact files from the
         // independently selected upload. Bind its own attempt before reduction.
         const directory = join("previous-publication", "frozen-release");
-        const acquired = JSON.parse(
-          readFileSync(join("provider", "previous-jobs.json")),
-        );
-        verifyAcquiredInventory(entry, recovery, acquired);
         entry.manifestBytes = readFileSync(
           join(directory, "release-manifest.json"),
         );
@@ -401,6 +491,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     );
     assert.equal(process.env.GITHUB_JOB, "stage");
     const priorMap = JSON.parse(originalBytes);
+    const snapshot = JSON.parse(
+      readFileSync("provider/publication-history.json"),
+    );
+    assert.equal(snapshot.originsSha256, hash(originalBytes));
     const context = {
       ...publicationContext(process.env),
       job: process.env.GITHUB_JOB,
@@ -409,14 +503,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       context.publicationRun,
       undefined,
       undefined,
-      {
-        retainedRuns: collectRetainedRunIds(priorMap, process.env.RECOVERY_RUN),
-        recovery: priorMap.recovery,
-      },
+      collectionInputs(priorMap, snapshot),
     );
     const map = admitStagingAttempt({
       release,
       map: priorMap,
+      snapshot,
       manifestSha: hash(bytes),
       context,
       history,
@@ -447,27 +539,21 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       map.run,
       undefined,
       undefined,
-      {
-        retainedRuns: collectRetainedRunIds(map, process.env.RECOVERY_RUN),
-        recovery: map.recovery,
-      },
+      collectionInputs(map),
+    );
+    assert.equal(
+      map.manifestSha,
+      hash(readFileSync(join(directory, "release-manifest.json"))),
     );
     verifyPublicationHistory(release, map, history);
     writeFileSync(
       output,
       JSON.stringify(
-        {
-          schemaVersion: 1,
-          run: map.run,
-          attempt: map.attempt,
-          manifestSha256: hash(
-            readFileSync(join(directory, "release-manifest.json")),
-          ),
-          originsSha256: hash(
-            readFileSync(join(directory, "publication-origins.json")),
-          ),
-          history: history.map(publicationSummary),
-        },
+        publicationSnapshot(
+          map,
+          history,
+          readFileSync(join(directory, "publication-origins.json")),
+        ),
         null,
         2,
       ) + "\n",
@@ -483,6 +569,7 @@ export function admitStagingAttempt({
   manifestSha,
   context,
   history,
+  snapshot,
 }) {
   validatePublicationContext(context);
   const current = history.filter(
@@ -505,6 +592,6 @@ export function admitStagingAttempt({
     if (record.state === "planned") record.attempt = admitted.attempt;
   preparePublicationEnvironment(release, manifestSha, admitted, context);
   // A retained admission can predate another dispatch: refresh cross-run history too.
-  verifyPublicationHistory(release, admitted, history, "stage");
+  verifyPublicationHistory(release, admitted, history, "stage", snapshot);
   return admitted;
 }
