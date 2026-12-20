@@ -71,6 +71,25 @@ test("prewrite continuation admits only complete native proof and an authenticat
     ],
   };
   const selected = { ...input, prewrite: history, download: async () => {} };
+  await assert.rejects(
+    downloadPublicationArtifact({
+      ...selected,
+      run: { ...later, run_attempt: 3 },
+    }),
+    /observed attempt/u,
+  );
+  const updated = structuredClone(selected.inventory);
+  updated.jobs[0].html_url = "https://example.test/updated";
+  assert.equal(
+    (await downloadPublicationArtifact({ ...selected, inventory: updated }))
+      .admissionOnly,
+    true,
+  );
+  updated.jobs[0].id++;
+  await assert.rejects(
+    downloadPublicationArtifact({ ...selected, inventory: updated }),
+    assert.AssertionError,
+  );
   assert.equal(
     (await downloadPublicationArtifact(selected)).admissionOnly,
     true,

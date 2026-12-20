@@ -10,6 +10,7 @@ import {
   stagingStepNames,
 } from "./publication-steps.js";
 import { verifyPrewriteAttempt } from "./publication-attempts.js";
+import { inventoryIdentity } from "./github-job-execution.js";
 import {
   releaseChannel,
   recordedReleaseChannel,
@@ -176,7 +177,10 @@ export function planPublicationOrigins({
         attempt: recovery.attempt,
         source: run.head_sha,
       });
-      assert.deepEqual(jobs, selected.jobs);
+      assert.deepEqual(
+        inventoryIdentity(jobs),
+        inventoryIdentity(selected.jobs),
+      );
     }
     assert.equal(String(run.id), recovery.run);
     assert.equal(String(run.run_attempt), recovery.attempt);

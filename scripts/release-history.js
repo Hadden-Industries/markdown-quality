@@ -2026,6 +2026,8 @@ export async function admitPriorReleaseEffects(
     `${repository}/.github/workflows/${workflow}.yml@refs/heads/main`,
   );
   const recoveryRuns = retainedRecoveryRuns(operation, checkpoints);
+  const stageOrigin = stageContinuation?.map.records[0];
+  const retained = stageOrigin?.state === "retained" ? stageOrigin : undefined;
   const observed = await collectHistory({
     env,
     checkpoints,
@@ -2054,6 +2056,7 @@ export async function admitPriorReleaseEffects(
     retainedRuns: [
       ...recoveryRuns,
       String(stageContinuation?.map.recovery?.run ?? ""),
+      ...(retained ? [String(retained.run)] : []),
       priorArchive,
     ],
     capturePromotionGuard: workflow === "promote-release",
@@ -2144,7 +2147,6 @@ export async function admitPriorReleaseEffects(
       assert.equal(records[0].state, "attempted");
       if (records[1]?.state === "staged-awaiting-owner") continue;
       if (records[1]) assert.equal(records[1].state, "outcome-unknown");
-      const retained = stageContinuation?.map.recovery;
       const settled =
         completedStagingRecovery(entry, file.sha256, observed.writers) ||
         qualifiedCoreStage(
@@ -2158,7 +2160,6 @@ export async function admitPriorReleaseEffects(
       if (
         !settled &&
         operation.operation === "stage" &&
-        stageContinuation?.map.records[0]?.state === "retained" &&
         retained?.run === String(entry.run.id) &&
         retained.attempt === String(entry.attempt)
       ) {

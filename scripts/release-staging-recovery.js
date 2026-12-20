@@ -192,7 +192,7 @@ function readUncertainCoreStage(entry) {
 /** An already public one-core stage can be retained without issuing another npm request. */
 export async function authenticatePublishedCoreStage(
   entry,
-  { release, map, review },
+  { release, map, review, publicationHistory },
   {
     gh,
     publicBytes,
@@ -206,11 +206,30 @@ export async function authenticatePublishedCoreStage(
   assert.deepEqual(original.release, release);
   assert.equal(original.manifestSha, map.manifestSha);
   assert.equal(original.originals.candidateRun, map.candidateRun);
-  assert.deepEqual(map.recovery, {
-    run: journalIdentity.run,
-    attempt: journalIdentity.attempt,
-    originsSha256: original.originsSha256,
-  });
+  if (map.recovery?.run === journalIdentity.run) {
+    assert.equal(map.recovery.attempt, journalIdentity.attempt);
+    assert.equal(map.recovery.originsSha256, original.originsSha256);
+  } else {
+    assert.ok(
+      map.recovery && publicationHistory,
+      "Missing transitive publication history",
+    );
+    const lookup = (run) => {
+      const entries = publicationHistory.history.filter(
+        (row) => String(row.run.id) === run,
+      );
+      assert.equal(entries.length, 1);
+      assert.equal(entries[0].manifestSha256, map.manifestSha);
+      return entries[0];
+    };
+    const predecessor = lookup(map.recovery.run);
+    assert.equal(predecessor.uploadAttempt, map.recovery.attempt);
+    assert.equal(predecessor.originsSha256, map.recovery.originsSha256);
+    assert.equal(
+      lookup(journalIdentity.run).originsSha256,
+      original.originsSha256,
+    );
+  }
   assert.deepEqual(map.records, [{ ...origin, state: "retained" }]);
   assert.equal(priorReview.operationId, review.operationId);
   assert.equal(channel, review.channel);

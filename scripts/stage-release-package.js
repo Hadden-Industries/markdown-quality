@@ -152,6 +152,7 @@ export function preflightStageHistory(
       stageContinuation: {
         release,
         map,
+        publicationHistory: options.publicationHistory,
         review: {
           ...review,
           channel: map.decision
@@ -221,6 +222,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     map,
     review,
     process.env,
+    map.records[0].state === "retained" &&
+      map.recovery?.run !== map.records[0].run
+      ? {
+          publicationHistory: JSON.parse(
+            readFileSync("provider/publication-history.json"),
+          ),
+        }
+      : {},
   );
   if (!preflight) {
     const archive = release.archives.find(

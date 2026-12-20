@@ -118,12 +118,16 @@ export async function downloadPublicationArtifact({
       `Missing original publication artifact for run ${run.id} attempt ${attempt}`,
     );
   const proof = typeof prewrite === "function" ? prewrite() : prewrite;
+  assert.ok(
+    proof.run.run_attempt >= run.run_attempt,
+    "Prewrite proof omits an observed attempt",
+  );
   const selected = verifyPrewriteAttempt(proof, {
     run: run.id,
     attempt,
     source: run.head_sha,
   });
-  assert.deepEqual(jobs, selected.jobs);
+  assert.deepEqual(inventoryIdentity(jobs), inventoryIdentity(selected.jobs));
   const artifacts = [];
   let total;
   for (let page = 1; page <= 5; page++) {

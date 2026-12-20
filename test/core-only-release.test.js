@@ -263,14 +263,15 @@ test("historical core review binds its writer, retained continuation and produci
         run: predecessor.run,
         attempts: predecessor.attempts,
         jobs: { total_count: 0, jobs: [] },
-        manifestSha256: null,
-        originsSha256: null,
+        manifestSha256: manifestSha,
+        originsSha256: hash(encode(retained)),
+        uploadAttempt: retained.attempt,
       };
       const [active] = evidence.publicationHistory.history;
       evidence.publicationHistory.history = [active, noWrite, writer];
       verifyPublicationHistory(manifest, next, [
         active,
-        noWrite,
+        { ...noWrite, manifestBytes, originsBytes: encode(retained) },
         originalWriter,
       ]);
       assert.deepEqual(read(next, evidence), approved);
@@ -2189,6 +2190,54 @@ test("protected core recovery retains an attributable public stage without repea
     "original-core-stage-published",
   );
   assert.deepEqual([requests, archives, proofs], [1, 1, 1]);
+  await t.test(
+    "preflight reconciles the original writer beyond the selected prewrite upload",
+    async () => {
+      const chained = {
+        ...map,
+        run: "14",
+        recovery: {
+          run: map.run,
+          attempt: map.attempt,
+          originsSha256: hash(JSON.stringify(map)),
+        },
+      };
+      const snapshot = {
+        history: [
+          {
+            run: { id: 12 },
+            originsSha256: hash(originsBytes),
+            manifestSha256: manifestSha,
+          },
+          {
+            run: { id: 13 },
+            uploadAttempt: map.attempt,
+            originsSha256: chained.recovery.originsSha256,
+            manifestSha256: manifestSha,
+          },
+        ],
+      };
+      const follow = () =>
+        preflightStageHistory(candidate, manifestSha, chained, current, env, {
+          ...provider,
+          publicationHistory: snapshot,
+          collectHistory: async ({ retainedRuns }) => {
+            assert.ok(
+              retainedRuns.includes("12") && retainedRuns.includes("13"),
+            );
+            return { missing: [], writers: [entry] };
+          },
+        });
+      const continued = await follow();
+      assert.equal(
+        continued.stagingReconciliations[0].journalSha256,
+        hash(journal),
+      );
+      snapshot.history[0].originsSha256 = hash("substituted");
+      await assert.rejects(follow(), assert.AssertionError);
+      assert.deepEqual([requests, archives, proofs], [1, 2, 2]);
+    },
+  );
   await assert.rejects(
     preflightStageHistory(
       candidate,
@@ -2211,7 +2260,7 @@ test("protected core recovery retains an attributable public stage without repea
     preflightStageHistory(candidate, manifestSha, map, current, env, provider),
     /not publicly visible/u,
   );
-  assert.deepEqual([requests, archives, proofs], [1, 1, 1]);
+  assert.deepEqual([requests, archives, proofs], [1, 2, 2]);
 
   await t.test(
     "a flushed intent without an outcome needs the same protected retention proof",
@@ -2250,14 +2299,14 @@ test("protected core recovery retains an attributable public stage without repea
         },
       };
       await assert.rejects(approve(approved), /not publicly visible/u);
-      assert.deepEqual([requests, archives, proofs], [1, 1, 1]);
+      assert.deepEqual([requests, archives, proofs], [1, 2, 2]);
       tags = { latest: "3.0.4", pilot: "4.0.0" };
       const recovered = await approve(approved);
       assert.equal(
         recovered.stagingReconciliations[0].journalSha256,
         hash(intent),
       );
-      assert.deepEqual([requests, archives, proofs], [1, 2, 2]);
+      assert.deepEqual([requests, archives, proofs], [1, 3, 3]);
     },
   );
 
