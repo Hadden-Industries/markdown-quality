@@ -42,6 +42,7 @@ export function verifyRetainedStageHistory(
   });
   verifyRetainedHistoryChain({
     history: publicationHistory.history,
+    currentRun: current.run,
     origin,
     recovery: origins.recovery,
     version,

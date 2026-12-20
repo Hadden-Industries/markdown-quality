@@ -19,7 +19,12 @@ export function collectRetainedRunIds(map, recoveryRun) {
   return [...new Set([recoveryRun, ...runs].filter(Boolean).map(String))];
 }
 
-export function verifyActiveAdmission(entry, completed) {
+export function verifyActiveAdmission(entry, observed, completed) {
+  assert.deepEqual(
+    entry.jobs,
+    observed.jobs,
+    "Contradictory admission inventory",
+  );
   const { jobs } = entry.attempts.at(-1);
   const admit = jobs.jobs.find((job) => job.name === "admit");
   assert.equal(admit?.status, "in_progress", "Expected an executing admission");
@@ -77,12 +82,12 @@ export function verifyAdmissionSnapshot({
     current.run,
     "Missing or ambiguous current publication history",
   );
-  verifyFirstStagingAttempt(admission, {
+  const observed = verifyFirstStagingAttempt(admission, {
     publicationRun: current.run,
     publicationAttempt: admissionAttempt,
     head: current.controlSource,
   });
-  verifyActiveAdmission(admission, admit);
+  verifyActiveAdmission(admission, observed, admit);
   for (const prior of attempts.slice(0, -1))
     assert.equal(
       attemptedPublicationJobs(prior.jobs).length,
@@ -116,8 +121,12 @@ export function verifyAdmissionSnapshot({
 
 function completedPublicationEffects(entry) {
   assert.equal(entry.run.status, "completed");
-  assert.equal(entry.run.head_branch, "main");
-  assert.equal(entry.run.event, "workflow_dispatch");
+  for (const { jobs } of entry.attempts) {
+    for (const job of jobs.jobs)
+      if (["stage", "publish"].includes(job.name))
+        assert.equal(job.status, "completed", "Unresolved publisher job");
+    attemptedPublicationJobs(jobs);
+  }
   const { executions } = authenticatePublicationAttempts(
     entry.run,
     entry.attempts,
@@ -132,6 +141,7 @@ function completedPublicationEffects(entry) {
 
 export function verifyRetainedHistoryChain({
   history,
+  currentRun,
   origin,
   recovery,
   version,
@@ -143,6 +153,9 @@ export function verifyRetainedHistoryChain({
     "Missing or ambiguous original staging history",
   );
   const effects = completedPublicationEffects(writer);
+  assert.equal(writer.run.head_branch, "main");
+  assert.equal(writer.run.event, "workflow_dispatch");
+  if (writer.version !== undefined) assert.equal(writer.version, version);
   assert.equal(
     effects.length,
     1,
@@ -159,16 +172,19 @@ export function verifyRetainedHistoryChain({
   assert.equal(writer.manifestSha256, manifestSha256);
   assert.match(writer.originsSha256, /^[a-f0-9]{64}$/u);
   for (const entry of history) {
-    if (
-      entry !== writer &&
-      entry.run.status === "completed" &&
-      entry.manifestSha256 === manifestSha256
-    )
-      assert.equal(
-        completedPublicationEffects(entry).length,
-        0,
-        "Competing publication effect",
-      );
+    if (entry === writer || String(entry.run.id) === String(currentRun))
+      continue;
+    const competing = completedPublicationEffects(entry);
+    if (!competing.length) continue;
+    assert.match(entry.manifestSha256, /^[a-f0-9]{64}$/u);
+    assert.ok(
+      typeof entry.version === "string" && entry.version.length,
+      "Unavailable version for another publication effect",
+    );
+    assert.ok(
+      entry.version !== version && entry.manifestSha256 !== manifestSha256,
+      "Competing publication effect",
+    );
   }
   if (String(recovery.run) === String(origin.run)) {
     assert.equal(String(recovery.attempt), String(origin.attempt));
@@ -184,12 +200,21 @@ export function verifyRetainedHistoryChain({
     recovery.run,
     "Missing or ambiguous recovery publication history",
   );
+  const selected = entry.attempts.find(
+    ({ run }) => String(run.run_attempt) === String(recovery.attempt),
+  );
+  assert.ok(selected, "Recovery attempt absent");
+  for (const job of selected.jobs.jobs)
+    assert.notEqual(
+      job.name,
+      "publish",
+      "Core-only recovery cannot borrow a legacy publisher",
+    );
   verifyNoPublicationEffects(entry, {
     run: recovery.run,
-    attempt: recovery.attempt,
+    attempt: entry.run.run_attempt,
     source: entry.run.head_sha,
   });
-  assert.equal(completedPublicationEffects(entry).length, 0);
   if (entry.manifestSha256 != null)
     assert.equal(entry.manifestSha256, manifestSha256);
   if (entry.originsSha256 != null)
