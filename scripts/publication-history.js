@@ -14,6 +14,11 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { native } from "./commands.js";
 import { hash } from "./release-bytes.js";
+import {
+  collectRetainedRunIds,
+  verifyActiveAdmission,
+  verifyRetainedHistoryChain,
+} from "./publication-history-verifier.js";
 import { stagingStepNames } from "./publication-steps.js";
 import {
   publicationContext,
@@ -39,7 +44,12 @@ import {
 
 export { attemptedPublicationJobs } from "./publication-attempts.js";
 
-export function verifyPublicationHistory(release, map, history) {
+export function verifyPublicationHistory(
+  release,
+  map,
+  history,
+  phase = "admit",
+) {
   assert.match(String(map.attempt), /^[1-9]\d{0,15}$/u);
   const current = history.filter(
     ({ run }) => String(run.id) === String(map.run),
@@ -53,7 +63,26 @@ export function verifyPublicationHistory(release, map, history) {
     publicationRun: map.run,
     publicationAttempt: map.attempt,
     head: map.controlSource,
+    job: phase,
   });
+  if (
+    map.schemaVersion === 2 &&
+    map.records.length === 1 &&
+    map.records[0].state === "retained"
+  ) {
+    if (phase === "admit") verifyActiveAdmission(current[0]);
+    verifyRetainedHistoryChain({
+      history: history.map((entry) => ({
+        ...entry,
+        manifestSha256: entry.manifestBytes ? hash(entry.manifestBytes) : null,
+        originsSha256: entry.originsBytes ? hash(entry.originsBytes) : null,
+      })),
+      origin: map.records[0],
+      recovery: map.recovery,
+      version: release.version,
+      manifestSha256: map.manifestSha,
+    });
+  }
   for (const entry of history) {
     const { run, jobs, manifestBytes, originsBytes } = entry;
     if (String(run.id) === String(map.run)) continue;
@@ -296,6 +325,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       join(directory, "publication-origins.json"),
     );
     assert.equal(process.env.GITHUB_JOB, "stage");
+    const priorMap = JSON.parse(originalBytes);
     const context = {
       ...publicationContext(process.env),
       job: process.env.GITHUB_JOB,
@@ -305,12 +335,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       undefined,
       undefined,
       {
-        retainedRuns: [process.env.RECOVERY_RUN],
+        retainedRuns: collectRetainedRunIds(priorMap, process.env.RECOVERY_RUN),
       },
     );
     const map = admitStagingAttempt({
       release,
-      map: JSON.parse(originalBytes),
+      map: priorMap,
       manifestSha: hash(bytes),
       context,
       history,
@@ -342,7 +372,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       undefined,
       undefined,
       {
-        retainedRuns: [process.env.RECOVERY_RUN],
+        retainedRuns: collectRetainedRunIds(map, process.env.RECOVERY_RUN),
       },
     );
     verifyPublicationHistory(release, map, history);
@@ -406,6 +436,6 @@ export function admitStagingAttempt({
     if (record.state === "planned") record.attempt = admitted.attempt;
   preparePublicationEnvironment(release, manifestSha, admitted, context);
   // A retained admission can predate another dispatch: refresh cross-run history too.
-  verifyPublicationHistory(release, admitted, history);
+  verifyPublicationHistory(release, admitted, history, "stage");
   return admitted;
 }
