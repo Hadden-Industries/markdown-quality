@@ -70,6 +70,10 @@ function horizontal(char) {
   return char === " " || char === "\t";
 }
 
+function bisectsCRLF(text, offset) {
+  return text[offset - 1] === "\r" && text[offset] === "\n";
+}
+
 // The parser determines which physical continuations belong to the same
 // paragraph. A renderer may peel an entire admitted container indentation.
 export function consumeLinePrefix(text, cursor, end, quoteDepth, block) {
@@ -134,6 +138,8 @@ export function eligibleSourceGap(
     end <= start ||
     start < left ||
     end > right ||
+    bisectsCRLF(text, start) ||
+    bisectsCRLF(text, end) ||
     (start > left && /[ \t\r\n]/u.test(text[start - 1])) ||
     /[ \t\r\n]/u.test(text[end] ?? "")
   )

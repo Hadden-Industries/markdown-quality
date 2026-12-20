@@ -2,9 +2,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import * as fc from "fast-check";
 import { sourceObservation } from "../scripts/formatter-oracle/consumer-observation.mjs";
 import { gradePublicObservation } from "../scripts/formatter-oracle-contract.mjs";
 import { parse } from "../src/analysis.js";
+import { printMarkdown } from "../src/markdown-printer.js";
 import {
   auditSentenceLayout,
   formatSentences,
@@ -26,6 +28,99 @@ function check(input, target, findings = []) {
 const coordinator = sourceObservation(
   fileURLToPath(new URL("../", import.meta.url)),
 );
+
+async function checkAuthored(id, input, line = 0) {
+  const tree = parse(input);
+  const printed = printMarkdown(input, tree);
+  const raw = formatSentences(input, tree);
+  const combined = (await coordinator.observeCoordinator(input)).output;
+  const item = { id, input, target: input, line };
+  const passes = await coordinator.observeLogical(item);
+  const findings = line ? [["fused", line, 1]] : [];
+  assert.deepEqual(
+    {
+      printed,
+      raw,
+      repeat: formatSentences(raw, parse(raw)),
+      combined,
+      second: (await coordinator.observeCoordinator(combined)).output,
+      diagnostics: auditSentenceLayout(input, tree).map(
+        ({ rule, line, column }) => [rule, line, column],
+      ),
+      sdk: gradePublicObservation(item, passes, coordinator.context),
+    },
+    {
+      printed: input,
+      raw: input,
+      repeat: input,
+      combined: input,
+      second: input,
+      diagnostics: findings,
+      sdk: { complete: true, failures: [], knownRepeatInput: true },
+    },
+    id,
+  );
+}
+
+for (const [id, input, line] of [
+  ["E04", "He wrote ``Wait! Read “Chapter 2” and tell 'em.''\nNext.\n"],
+  ["E04-title", "He wrote ``Wait! Read “Chapter Two” and tell 'em.''\nNext.\n"],
+  [
+    "E04-pronoun",
+    "He wrote ``Wait! Read “Chapter 2” and tell them.''\nNext.\n",
+  ],
+  ["E05", "“Read “Chapter 2” now.”\nWait!Next.\nHe said ``Go.''\n", 2],
+  ["E05-title", "“Read “Chapter Two” now.”\nWait!Next.\nHe said ``Go.''\n", 2],
+  [
+    "E05-measure",
+    "“Read “Cut a 12” board.” now.”\nWait!Next.\nHe said ``Go.''\n",
+    2,
+  ],
+  ["E12", "He said ``Tell 'em to stop!''\nThe board is 12'' × 24''.\n"],
+  [
+    "E12-pronoun",
+    "He said ``Tell them to stop!''\nThe board is 12'' × 24''.\n",
+  ],
+  ["C04", "He said ``Read “Chapter 2”. Tell 'em to stop!''\nNext.\n"],
+  ["C04-title", "He said ``Read “Chapter Two”. Tell 'em to stop!''\nNext.\n"],
+  ["C11", "He said ``Wait! Type \\( to continue.''\nNext.\n"],
+  ["C11-balanced", "He said ``Wait! Type (x) to continue.''\nNext.\n"],
+])
+  test("authored quote boundaries " + id, () => checkAuthored(id, input, line));
+
+test("title delimiters, numbers and elisions compose independently", async () => {
+  const delimiters = ["“”", '""', "«»"];
+  const numbers = ["2", "𝟚"];
+  const elisions = ["them", "'em", "'80s and '90s"];
+  const title = fc.record({
+    pair: fc.constantFrom(...delimiters),
+    number: fc.oneof(
+      fc.constantFrom(...numbers),
+      fc.integer({ min: 1, max: 999 }).map(String),
+    ),
+    object: fc.constantFrom(...elisions),
+  });
+  const examples = delimiters.flatMap((pair) =>
+    numbers.flatMap((number) =>
+      elisions.map((object) => [{ pair, number, object }]),
+    ),
+  );
+  await fc.assert(
+    fc.asyncProperty(title, async ({ pair, number, object }) => {
+      const text =
+        "He wrote ``Wait! Read " +
+        pair[0] +
+        "Chapter " +
+        number +
+        pair[1] +
+        " and compare " +
+        object +
+        ".''\nNext.\n";
+      await checkAuthored("title-contrast", text);
+    }),
+    { seed: 845843, numRuns: examples.length + 12, examples },
+  );
+});
 
 // Each contrast keeps the enclosing delimiters and the exterior stop fixed.
 // The inner number or apostrophe alone must not decide the speech boundary.

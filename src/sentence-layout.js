@@ -700,11 +700,13 @@ function texQuotationMarks(text, paragraph, quoteDepth, diagnostic, hints) {
         0;
   }
   function chooseEnd(earlier, later) {
-    // Padded empty values cannot displace an earlier padded speech end.
-    // An attached close can confirm that the earlier pair was literal.
-    return earlier && whitespace.test(text[start + later - 2] ?? "")
-      ? earlier
-      : later;
+    // Only a padded candidate remains provisional. An attached speech
+    // end stays in its own clause even if an inch mark follows later.
+    if (!earlier) return later;
+    return whitespace.test(text[start + earlier - 2] ?? "") &&
+      !whitespace.test(text[start + later - 2] ?? "")
+      ? later
+      : earlier;
   }
   function markLiteral(offset) {
     marks ??= new Uint8Array(source.length);
@@ -715,13 +717,13 @@ function texQuotationMarks(text, paragraph, quoteDepth, diagnostic, hints) {
     top[stack[frame]] = stack[frame + parentOfKind];
     frame -= frameWidth;
   }
-  function retireUnmatched() {
+  function retireUnmatched(floor = 0) {
     if (!stack[frame + singleStart] || stack[frame + opener]) {
       pop();
       return;
     }
-    // The host ended without matching these single quotes. Transfer their
-    // candidate end only through this contiguous run of unpaired frames.
+    // Resolve numeric titles and unmatched apostrophes together. An
+    // enclosing matched frame is a hard floor for this retirement.
     // Each retired frame is visited at most twice, even for long elision runs.
     const last = frame;
     let pending = 0;
@@ -729,11 +731,15 @@ function texQuotationMarks(text, paragraph, quoteDepth, diagnostic, hints) {
       const local = stack[frame + possibleEnd];
       if (local) pending = pending ? chooseEnd(local, pending) : local;
       pop();
-    } while (stack[frame + singleStart] && !stack[frame + opener]);
+    } while (
+      frame > floor &&
+      !stack[frame + opener] &&
+      (stack[frame + singleStart] || stack[frame + numericEnd])
+    );
     if (pending && stack[frame + opener]) {
       finish(chooseEnd(stack[frame + clauseCloser], pending));
       for (let child = frame + frameWidth; child <= last; child += frameWidth)
-        markLiteral(stack[child + singleStart]);
+        if (stack[child + singleStart]) markLiteral(stack[child + singleStart]);
     }
   }
   function reset() {
@@ -809,6 +815,10 @@ function texQuotationMarks(text, paragraph, quoteDepth, diagnostic, hints) {
     const opens = leftMarks.indexOf(raw);
     const closes = rightMarks.indexOf(raw);
     if (opens < 0 && closes < 0) continue;
+    if (/^[()[\]{}]$/u.test(raw) && escapedTexMark(text, token.start)) {
+      markLiteral(token.start - start + 1);
+      continue;
+    }
     const adjacent = prior?.end === token.start && prior.kind !== "gap";
     if (
       adjacent &&
@@ -840,9 +850,17 @@ function texQuotationMarks(text, paragraph, quoteDepth, diagnostic, hints) {
     ) {
       push(opens, token.start - start + 1);
     } else if (closes >= 0 && top[closes]) {
-      while (stack[frame] !== closes) retireUnmatched();
-      if (stack[frame + numericEnd]) markLiteral(stack[frame + numericEnd]);
+      while (stack[frame] !== closes) retireUnmatched(top[closes]);
+      const numeric = stack[frame + numericEnd];
       pop();
+      if (numeric) {
+        // A second close can belong to an enclosing title of the same
+        // kind. Reserve that structural pair before assigning an inch mark.
+        // A TeX opener in the parent still needs its separate speech end.
+        if (frame && frame === top[closes] && !stack[frame + opener])
+          stack[frame + numericEnd] = numeric;
+        else markLiteral(numeric);
+      }
     }
   }
   reset();

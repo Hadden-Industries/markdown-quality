@@ -11,11 +11,14 @@ const atom = /[\p{Nl}\p{No}∞]/uy;
 const stop = /[.?!…。！？]/u;
 const decimalStart = /[.,]\p{Nd}/uy;
 const name = /(?:(?!\p{Lm})\p{L}\p{M}*)+/uy;
-const decoration = /[\p{Lm}^_′″⁰¹²³⁴-⁹₀-₉]/uy;
+const letter = /\p{L}\p{M}*/uy;
+const decoration = /[\p{Lm}^_'′″⁰¹²³⁴-⁹₀-₉]/uy;
 const operator = /[\p{Sm}*/·⋅-]/uy;
-const gap = /[ \t\r\n]+/y;
+// Token separators include mathematical spaces. This never grants an edit.
+const gap = /[\p{Zs}\t\r\n]+/uy;
 const control = /\\[A-Za-z]+/y;
-const opener = /(?:[+\-−][ \t\r\n]*)?[\p{L}\p{N}\\({[|⌊⌈∞√∑∫∏]/uy;
+const opener = /(?:[+\-−][\p{Zs}\t\r\n]*)?[\p{L}\p{N}\\({[|⌊⌈\p{Sm}]/uy;
+const referenceNumber = /\p{Nd}+(?:[.,−-]\p{Nd}+)*/uy;
 // An attached capital after a bang can be the start of fused prose.
 // Only symbolic continuations can follow the factorial without a gap.
 const factorialArgument =
@@ -44,12 +47,20 @@ function rank(text, start, end) {
     multiple = false,
     wordGap = false,
     relation = false,
-    spacedOperation = false,
+    outerOperation = false,
+    division = false,
+    numericArgument = false,
     terminalDecimal = false,
     charge = false,
     rate = false,
+    itemized = false,
     escapedAmount = false,
+    addingAmount = false,
+    sumEnd = -1,
+    amountStop = false,
     lastNumber = false,
+    unboundName = false,
+    phrase = false,
     lastWord = false,
     lastOperator = false;
   for (let i = start; i < end;) {
@@ -61,6 +72,15 @@ function rank(text, start, end) {
     if (!depth && !decimal && stop.test(c)) {
       const after = i + (text.startsWith("...", i) ? 3 : 1);
       const next = read(gap, text, after);
+      // Only a bang attached to the actual second amount can end this
+      // sum. A currency token elsewhere in an equation has no such role.
+      if (
+        c === "!" &&
+        i === sumEnd &&
+        next > after &&
+        read(name, text, next) > next
+      )
+        amountStop = true;
       if (
         pending &&
         (c === "…" || after === i + 3) &&
@@ -71,19 +91,19 @@ function rank(text, start, end) {
       }
       if (
         c === "!" &&
-        !crossed &&
+        !amountStop &&
         (i === start ||
           (read(factorialArgument, text, after) > after &&
             read(caption, text, next) === next))
       ) {
-        if (lastNumber) structural = true;
+        if (!crossed && lastNumber) structural = true;
         i++;
         continue;
       }
       if (next !== after || /\p{Lu}/u.test(text[after])) {
         if (
           crossed &&
-          !(c === "." && lastWord && read(digits, text, next) === end)
+          !(c === "." && lastWord && read(referenceNumber, text, next) === end)
         )
           multiple = true;
         crossed = true;
@@ -94,13 +114,20 @@ function rank(text, start, end) {
     }
     const wordEnd = read(name, text, i);
     const word = wordEnd > i;
-    const long = word && wordEnd - i > (text.codePointAt(i) > 0xffff ? 2 : 1);
+    const long = word && wordEnd > read(letter, text, i);
     wordGap ||= long && spaced && read(gap, text, wordEnd) > wordEnd;
     // An annotation can disqualify an overlapping prose reading. Its
     // operands and operators cannot supply evidence to the previous clause.
     if (crossed) {
       lastWord = word;
-      i = word ? wordEnd : i + 1;
+      if (c === "\\") i = Math.max(i + 2, read(control, text, i));
+      else if ("([{".includes(c)) {
+        depth++;
+        i++;
+      } else if (depth && ")]}".includes(c)) {
+        depth--;
+        i++;
+      } else i = word ? wordEnd : i + 1;
       continue;
     }
     const mark = read(decoration, text, i);
@@ -113,13 +140,31 @@ function rank(text, start, end) {
     const escaped = amountEnd > i + 2;
     if (word || n > i || escaped) {
       if (word) {
+        phrase ||= lastWord && spaced && long && !depth;
+        unboundName = long && !depth && text[wordEnd] !== "(";
         if (!long || (lastNumber && !spaced)) symbol = true;
-        if (long && lastOperator && text[at - 1] === "/" && !symbol)
+        if (
+          long &&
+          lastOperator &&
+          text[at - 1] === "/" &&
+          !symbol &&
+          !relation &&
+          !depth
+        )
           rate = true;
-        charge = long && (escapedAmount || (pending && !symbol));
+        // A label must be free at the outer level. A name bound to a
+        // call or inside a grouped operand cannot label a currency atom.
+        charge =
+          !depth &&
+          long &&
+          text[wordEnd] !== "(" &&
+          (escapedAmount || (pending && !symbol));
       } else {
+        if (escaped && addingAmount && lastOperator) sumEnd = amountEnd;
+        if (c === "∞") structural = true;
         terminalDecimal = decimal && spaced && !pending && n === end;
         if (lastWord && spaced) symbol = true;
+        if (depth || pending) numericArgument = true;
         escapedAmount ||= escaped;
         if (!depth || escaped) charge = false;
       }
@@ -132,10 +177,11 @@ function rank(text, start, end) {
       i = word ? wordEnd : escaped ? amountEnd : n;
       continue;
     }
-    lastWord = lastNumber = lastOperator = false;
+    lastWord = lastNumber = lastOperator = unboundName = false;
     const op = read(operator, text, i);
     if (c === "\\") {
       structural = true;
+      if (read(control, text, i) > i && operand) pending = true;
       operand = true;
       i = Math.max(i + 2, read(control, text, i));
       continue;
@@ -156,14 +202,26 @@ function rank(text, start, end) {
     } else if (c === "!") {
       structural ||= operand;
     } else if (op > i) {
+      addingAmount =
+        number &&
+        c === "+" &&
+        !depth &&
+        operand &&
+        !structural &&
+        !symbol &&
+        !binary;
       if (!"+−*/-".includes(c)) structural = relation = true;
-      if (operand) pending = true;
-      spacedOperation ||= spaced && read(gap, text, op) > op;
+      if (!depth && operand) {
+        if (c === "/") division = true;
+        else outerOperation = true;
+      }
+      if (operand || relation) pending = true;
       lastOperator = true;
       operand = false;
       i = op;
       continue;
     } else if (c !== "°" && c !== "%") {
+      if (!depth && c === "," && rate) itemized = true;
       operand = false;
       pending = false;
     }
@@ -179,7 +237,8 @@ function rank(text, start, end) {
     endsNumber &&
     (multiple ||
       (charge && !structural) ||
-      (rate && escapedAmount && !symbol) ||
+      (!structural && !symbol && !numericArgument && !outerOperation) ||
+      (itemized && escapedAmount && !symbol) ||
       (!structural && !symbol && !operand))
   )
     return;
@@ -188,20 +247,39 @@ function rank(text, start, end) {
     text[start] !== "]" &&
     (/[({[=:]/u.test(text[end - 1]) ||
       (number && crossed && /[\p{Sm}^*/—-]/u.test(text[end - 1])));
+  const trailingAmount =
+    endsNumber && !number && wordGap && !outerOperation && !relation;
   const suffix =
     endsNumber &&
     !number &&
-    (multiple || terminalDecimal || (wordGap && !spacedOperation && !relation));
+    (multiple || terminalDecimal || (trailingAmount && !division));
   // Keep a standalone operator literal, but it cannot request a handoff
   // or displace complete expressions on both sides of the shared signs.
-  const connector = !operand && !symbol && !depth && !crossed && !binary;
+  const connector =
+    (!operand && !symbol && !depth && !crossed && !binary) || lastOperator;
   const credible = !prose && !suffix && !incomplete && !connector;
+  // A rate followed by a prompt can be protected in isolation, but
+  // supplies no independent right endpoint against a complete formula.
+  // An isolated quotient plus a caption can also be the suffix of a
+  // preceding expression followed by prose and a price. Keep it eligible
+  // against a bare rate, without giving it priority over that expression.
+  const prompt = number && crossed && !endsNumber;
+  const weak =
+    amountStop ||
+    (number && text[end - 1] === ",") ||
+    (prompt && (multiple || rate || bar >= 0 || !outerOperation || phrase));
+  const ambiguous = prompt && unboundName && !relation;
   return {
-    strong: credible && (!crossed || expression),
+    strong:
+      credible &&
+      !weak &&
+      !ambiguous &&
+      !trailingAmount &&
+      (!crossed || expression),
     credible,
-    independent: credible,
+    independent: credible && !weak && !trailingAmount,
     number,
-    opener: read(opener, text, start) > start,
+    opener: read(opener, text, start) > start && (!trailingAmount || crossed),
   };
 }
 

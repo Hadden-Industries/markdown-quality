@@ -102,7 +102,17 @@ function joinLines(lines) {
 // Store only the prefix extents actually removed by the container parser.
 // Public tree fields and decoded inline values carry no hidden coordinates.
 const prefixes = new WeakMap();
+const taskSeparators = new WeakMap();
+
+// A task-only marker owns its whole line ending and the container prefix
+// on the next line, even when the public GFM position starts inside CRLF.
+export function taskSeparator(node) {
+  return taskSeparators.get(node);
+}
+
 export function continuationStart(block, lineStart) {
+  const task = taskSeparator(block);
+  if (task?.lineStart === lineStart) return task.end;
   return prefixes.get(block)?.get(lineStart) ?? lineStart;
 }
 
@@ -861,6 +871,7 @@ function paragraph(lines, index, parent, ctx) {
   const body = lines.slice(index, next);
   if (depth) next++;
   const first = body[0];
+  let separator;
   if (!depth && parent.type === "listItem" && !parent.children.length) {
     const task = /^\[([ \txX])\](?:[ \t]|$)/u.exec(first.content);
     if (task && (first.content.slice(3).trim() || body.length > 1)) {
@@ -868,8 +879,14 @@ function paragraph(lines, index, parent, ctx) {
       if (/^ {2,}$/u.test(first.content.slice(3))) {
         const rest = after(first, 3);
         body[0] = { ...rest, head: rest.start };
-      } else if (/^[ \t]*$/u.test(first.content.slice(3))) body.shift();
-      else {
+      } else if (/^[ \t]*$/u.test(first.content.slice(3))) {
+        separator = Object.freeze({
+          start: first.end,
+          lineStart: first.end + first.eol.length,
+          end: body[1].head,
+        });
+        body.shift();
+      } else {
         const rest = after(first, 4);
         body[0] = { ...rest, head: rest.start };
       }
@@ -893,6 +910,7 @@ function paragraph(lines, index, parent, ctx) {
       node.position.start = prior.position.start;
     }
   }
+  if (separator) taskSeparators.set(node, separator);
   inlines(node, body, ctx);
   if (body[0] !== first)
     ctx.pending.push(() => {
@@ -901,13 +919,14 @@ function paragraph(lines, index, parent, ctx) {
       const child = node.children[0];
       if (child?.type !== "text")
         node.position.start = ctx.position(first.head, first.head).start;
-      else if (body[0].start > first.end && child.position) {
+      else if (separator && child.position) {
         // A task ending its physical line consumes one separator character.
         const start = ctx.position(first.end, first.end).start;
         start.offset++;
         start.column++;
         child.position.start = node.position.start = start;
         child.value = first.eol.slice(1) + child.value;
+        taskSeparators.set(child, separator);
       }
     });
   return { node, next };

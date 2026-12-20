@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { sentenceExamples } from "../scripts/formatter-oracle-sentences.mjs";
 import { parse } from "../src/analysis.js";
+import { selectChain, selectExpressions } from "../src/sentence-policy.js";
 import {
   disjointExpressions,
   inlineExpressions,
@@ -2055,6 +2056,84 @@ test("competing expression candidates never share a dollar or rescan an earlier 
   }
 });
 
+test("numeric starts never override a better disjoint path in either representation", () => {
+  let tested = 0,
+    directLoss = 0,
+    packedLoss = 0;
+  for (let n = 1; n <= 8; n++) {
+    const subsets = [];
+    for (let bits = 1; bits < 2 ** n; bits++) {
+      if (bits & (bits << 1)) continue;
+      subsets.push(
+        Array.from({ length: n }, (_, i) => i).filter((i) => bits & (1 << i)),
+      );
+    }
+    const optimum = Math.max(...subsets.map((set) => set.length));
+    for (let flags = 0; flags < 2 ** n; flags++) {
+      const path = Array.from({ length: n }, (_, i) => ({
+        start: 2 * i,
+        end: 2 * i + 3,
+        strong: true,
+        credible: true,
+        independent: true,
+        number: Boolean(flags & (1 << i)),
+        opener: true,
+      }));
+      const direct = [...selectChain(path)],
+        compact = [...selectExpressions(path)];
+      directLoss += Number(direct.length !== optimum);
+      packedLoss += Number(compact.length !== optimum);
+      assert.deepEqual(
+        compact.map((p) => p.start),
+        direct.map((p) => p.start),
+      );
+      tested++;
+    }
+  }
+  assert.deepEqual(
+    { tested, directLoss, packedLoss },
+    { tested: 510, directLoss: 0, packedLoss: 0 },
+  );
+});
+
+test("compact selection respects weak-price ties and the full independent score", () => {
+  for (let n = 2; n <= 6; n++) {
+    const subsets = [];
+    for (let mask = 1; mask < 2 ** n; mask++) {
+      if (mask & (mask << 1)) continue;
+      subsets.push(
+        Array.from({ length: n }, (_, i) => i).filter((i) => mask & (1 << i)),
+      );
+    }
+    for (let flags = 0; flags < 4 ** n; flags++) {
+      const path = Array.from({ length: n }, (_, i) => ({
+        start: i * 2,
+        end: i * 2 + 3,
+        number: Boolean(flags & (1 << (i * 2))),
+        opener: Boolean(flags & (2 << (i * 2))),
+        strong: false,
+        credible: true,
+        independent: true,
+      }));
+      // All candidates have the same weight. Handoff may resolve ties
+      // only within the independently enumerated maximum subsets.
+      for (const select of [selectChain, selectExpressions]) {
+        const chosen = [...select(path)].map((p) => p.start / 2);
+        assert(
+          subsets.some(
+            (set) =>
+              set.length === Math.ceil(n / 2) &&
+              set.length === chosen.length &&
+              set.every((v, i) => chosen[i] === v),
+          ),
+        );
+        if (n === 2)
+          assert.equal(chosen[0], Number(path[0].number && path[1].opener));
+      }
+    }
+  }
+});
+
 test("disjoint formula selection equals exhaustive matching on short paths", () => {
   // Independent enumeration is deliberately limited to tiny paths.
   for (let n = 1; n <= 8; n++) {
@@ -2092,6 +2171,10 @@ test("disjoint formula selection equals exhaustive matching on short paths", () 
         }
       }
       assert.deepEqual([...disjointExpressions(chain)], best);
+      assert.deepEqual(
+        [...selectExpressions(chain)].map((x) => x.start),
+        best.map((x) => x.start),
+      );
     }
   }
   for (const count of [64, 512, 4096]) {
