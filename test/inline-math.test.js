@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { gradePublicObservation } from "../scripts/formatter-oracle-contract.mjs";
+import { sourceObservation } from "../scripts/formatter-oracle/consumer-observation.mjs";
+import { expectedOracleDiagnostic } from "../scripts/formatter-oracle/diagnostic.mjs";
 import { observeGeneratedCase } from "../scripts/formatter-oracle/generated-corpus.mjs";
 import { parse } from "../src/analysis.js";
 import { inlineExpressions, expressionGap } from "../src/literal-protection.js";
@@ -14,6 +19,194 @@ const spans = (input) =>
   [...inlineExpressions(input, 0, input.length, expressionGap)].map(
     ({ start, end }) => input.slice(start, end),
   );
+
+// Keep the original annotations and spelling variants separate. Each
+// constructor supplies the expected literal independently of the scanner.
+function unchanged(id, literal, prefix = "Compute ", suffix = ".") {
+  const input = prefix + literal + suffix + "\n";
+  return { id, input, target: input, literals: [literal], line: 0 };
+}
+
+function adjacent(id, price, literal) {
+  const prompt = "Use f(x)" + literal + ".\n";
+  return {
+    id,
+    input: price + " " + prompt,
+    target: price + "\n" + prompt,
+    literals: [literal],
+    line: 0,
+  };
+}
+
+function connected(id, left, right) {
+  const input = "Compute " + left + "+" + right + ".\n";
+  return { id, input, target: input, literals: [left, right], line: 0 };
+}
+
+const reviewed = [
+  connected("exact-1", "$(2  +  3). Eq. (1)$", "$(4  +  5). Eq. (2)$"),
+  unchanged("exact-3", "$2x  +  \\$5 y. See Eq. 2$"),
+  adjacent("exact-4a", "Rate: $5/h.", "$-(x  +  y)$"),
+  adjacent("exact-4b", "Rate: $5/h.", "$-∞  <  x  <  +∞$"),
+  adjacent("range-2a", "Price: $5/h.", "$x  ≤  .5$"),
+  adjacent("range-2b", "Price: $5/h.", "$x  ≈  0. Case 2$"),
+  unchanged("range-3", "$2  \\text{sq. ft. per sec.}  =  4$"),
+  unchanged("range-4", "$2  +  xⁿ. Equation 2$"),
+  unchanged("range-5", "$2x  +  \\$5 y. Equation 2$"),
+  unchanged("range-6a", "$2  *  -  3$", "", ""),
+  unchanged("range-6b", "$1  +  …  +  n$", "", ""),
+];
+
+const contrasts = [
+  connected("symbolic", "$2  +  f(x)$", "$y  =  3. Case 2$"),
+  unchanged("operator-alone", "$+$"),
+  unchanged("escaped-operand", "$2x  +  \\$5. See Eq. 2$"),
+  adjacent("signed-variable", "Rate: $5/h.", "$-x  +  2$"),
+  adjacent("equality", "Price: $5/h.", "$x  =  .5$"),
+  unchanged("tex-argument", "$2  \\text{length}  =  4$"),
+  unchanged("digit-power", "$2  +  x². Equation 2$"),
+  unchanged("negative-group", "$2  *  (-3)$", "", ""),
+  unchanged("series-equality", "$1  +  …  +  n  =  n(n+1)/2$", "", ""),
+  {
+    id: "two-prices",
+    input: "Price: $5/h. Save $2.\n",
+    target: "Price: $5/h.\nSave $2.\n",
+    literals: [],
+    line: 0,
+  },
+  {
+    id: "escaped-fee",
+    input: "Price: $10 + \\$5 fee. Save $2.\n",
+    target: "Price: $10 + \\$5 fee.\nSave $2.\n",
+    literals: [],
+    line: 0,
+  },
+  {
+    id: "price-refusal",
+    input: "Price: $5/h. Hurry!Next. Save $5.\n",
+    target: "Price: $5/h. Hurry!Next. Save $5.\n",
+    literals: [],
+    line: 1,
+  },
+];
+
+test("reviewed arithmetic and price contrasts keep the same owners through delivery", async (t) => {
+  const observer = sourceObservation(
+    fileURLToPath(new URL("../", import.meta.url)),
+  );
+  for (const item of [...reviewed, ...contrasts]) {
+    const { id, input, literals, target, line } = item;
+    await t.test(id, async (row) => {
+      await row.test("intervals and first print", () => {
+        const printed = printMarkdown(input, parse(input));
+        for (const source of [input, printed, target]) {
+          const expected = literals.map((literal) => {
+            const start = source.indexOf(literal);
+            assert(start >= 0);
+            return [start, start + literal.length];
+          });
+          assert.deepEqual(
+            observeGeneratedCase({ input: source }).spans,
+            expected,
+          );
+          assert.deepEqual(spans(source), literals);
+        }
+        assert.equal(printed, input);
+      });
+      await row.test("raw check, format and repeat", async () => {
+        const finding = expectedOracleDiagnostic("fused", 1, "sentence");
+        const result = await observer.observeRaw(item);
+        assert.deepEqual(result.first, {
+          output: target,
+          wouldReformat: input !== target,
+          diagnostics: line || input !== target ? [finding] : [],
+        });
+        assert.deepEqual(result.repeat, {
+          output: target,
+          wouldReformat: false,
+          diagnostics: line ? [finding] : [],
+        });
+      });
+      await row.test("coordinator and restored bytes", async () => {
+        const { output, observed } = await observer.observeCoordinator(input);
+        assert.equal(output, target);
+        assert.equal(observed[0].prepared, input);
+        assert.equal(observed[0].restored, target);
+      });
+      await row.test("SDK check, format, repeat and recheck", async () => {
+        const report = await observer.observeLogical(item);
+        assert.deepEqual(
+          gradePublicObservation(item, report, observer.context),
+          {
+            complete: true,
+            failures: [],
+            knownRepeatInput: true,
+          },
+        );
+        for (const [pass, record] of Object.entries(report)) {
+          const refused = line && ["format", "repeat"].includes(pass);
+          assert.equal(
+            record.operationStatus,
+            refused ? "refused" : "completed",
+          );
+          assert.deepEqual(record.writes, []);
+          assert.deepEqual(record.errors, []);
+        }
+      });
+    });
+  }
+});
+
+test("a spaced expression does not allocate a normalized candidate on the JS heap", () => {
+  // Flatten each ASCII input before collection. Measure immediately after
+  // the first yield, before another collection can hide a temporary copy.
+  const program = `
+    import { inlineExpressions } from "${import.meta.resolve("../src/literal-protection.js")}";
+    function measure(n) {
+      const source = Buffer.from("$" + "x ".repeat(n) + "x$").toString();
+      global.gc();
+      const before = process.memoryUsage().heapUsed;
+      const span = inlineExpressions(source).next().value;
+      const delta = process.memoryUsage().heapUsed - before;
+      return [source.length, span.start, span.end, delta];
+    }
+    measure(10000);
+    console.log(JSON.stringify([measure(95000), measure(950000)]));
+  `;
+  const result = spawnSync(
+    process.execPath,
+    ["--expose-gc", "--input-type=module", "-e", program],
+    {
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 30000,
+      env: Object.fromEntries(
+        Object.entries(process.env).filter(
+          ([key]) => !/^(?:NODE_OPTIONS|NODE_TEST_CONTEXT)$/iu.test(key),
+        ),
+      ),
+    },
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  const measurements = JSON.parse(result.stdout);
+  assert.deepEqual(
+    measurements.map(([length, start, end]) => [length, start, end]),
+    [
+      [190003, 0, 190003],
+      [1900003, 0, 1900003],
+    ],
+  );
+  // A fixed allowance for scanner bookkeeping, smaller than a single
+  // one-byte copy of the large expression. This is not a process RSS cap.
+  assert.deepEqual(
+    measurements.filter(
+      ([, , , delta]) => !Number.isSafeInteger(delta) || delta >= 1024 ** 2,
+    ),
+    [],
+    "The scanner exceeded its fixed JS heap allowance",
+  );
+});
 
 test("the printer protects lexical formulas in every inline container", () => {
   const formula = "$2h^2  +  3. Total: 11$";

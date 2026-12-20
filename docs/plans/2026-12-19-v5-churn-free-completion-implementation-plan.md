@@ -495,6 +495,17 @@ Keep both holdouts sealed and defer Security until ordinary review issues are re
    - Fix all Bucket 1 (in-spec) findings in **at most one** consolidated repair commit and re-run review to confirm clean Bucket 1 status.
    - Record any Bucket 2 (out-of-spec natural-language ambiguity) findings in the review disposition without adding wordlists.
 
+#### Approved bounded Milestone 2 source replan after `19620c9`
+
+The maintainer authorized one additional signed review checkpoint for the fifteen exact and cumulative findings at `19620c9`.
+Freeze the reported inputs and their nearest passing contrasts before replacing the affected mechanisms.
+Use one streaming structural reading for operand, operator, annotation and shared-delimiter decisions without allocating a normalized formula body.
+Use the parser's per-line source extents for rendering and complete-gap checks, keeping its public tree unchanged.
+Resolve nested measurements and consecutive elisions against confirmed enclosing quotes.
+Verify the existing suites, the physical corpus, pinned comparisons and memory controls on the combined change.
+Run exact and cumulative ordinary review once and hold on any remaining in-spec defect.
+The eleven Milestone 1 findings still block Milestone 3, freeze and release.
+
 ---
 
 ### Milestone 3: Candidate Freeze, Holdout Reveal, Multi-Node Qualification, and Final Security Review

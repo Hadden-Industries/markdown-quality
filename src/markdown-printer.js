@@ -7,10 +7,9 @@ const eol = /\r\n|\r|\n/gu;
 const horizontalEdges = /^[ \t]+|[ \t]+$/gu;
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-function sourceOf(text, node, quotes, deepPrefix) {
+function sourceOf(text, node, quotes, block) {
   const { start, end } = node.position;
-  return printableText(text, start.offset, end.offset, quotes, deepPrefix)
-    .value;
+  return printableText(text, start.offset, end.offset, quotes, block).value;
 }
 
 function lines(value) {
@@ -152,7 +151,8 @@ function normalizeProse(raw, heading) {
   );
 }
 
-function renderInlines(text, children, context) {
+function renderInlines(text, block, context) {
+  const { children } = block;
   const { quotes, heading, table } = context;
   function renderChildren(node, identifier) {
     return node.children
@@ -163,12 +163,7 @@ function renderInlines(text, children, context) {
   }
   const render = (node, index, siblings, identifier = false) => {
     const raw = node.position
-      ? sourceOf(
-          text,
-          node,
-          quotes,
-          node.type !== "text" || Boolean(context.nestedQuote),
-        )
+      ? sourceOf(text, node, quotes, block)
       : (node.value ?? "");
     switch (node.type) {
       case "text": {
@@ -297,7 +292,7 @@ function renderTable(text, table, context) {
   const widths = [];
   const rows = table.children.map((row) =>
     row.children.map((cell, index) => {
-      const value = renderInlines(text, cell.children, {
+      const value = renderInlines(text, cell, {
         ...context,
         table: true,
       }).replace(horizontalEdges, "");
@@ -430,15 +425,12 @@ export function printMarkdown(
     switch (node.type) {
       case "paragraph":
         if (node.children.some((child) => !child.position))
-          return sourceOf(text, node, context.quotes);
-        return renderInlines(text, node.children, context).replace(
-          horizontalEdges,
-          "",
-        );
+          return sourceOf(text, node, context.quotes, node);
+        return renderInlines(text, node, context).replace(horizontalEdges, "");
       case "heading": {
         const value = node.children.some((child) => !child.position)
-          ? recoveredHeading(sourceOf(text, node, context.quotes))
-          : renderInlines(text, node.children, { ...context, heading: true });
+          ? recoveredHeading(sourceOf(text, node, context.quotes, node))
+          : renderInlines(text, node, { ...context, heading: true });
         // A trailing, space-delimited hash run would be parsed as the
         // optional ATX closing sequence. Protect its first literal hash.
         const title = value
@@ -455,10 +447,6 @@ export function printMarkdown(
           blocks(node.children, {
             ...context,
             quotes: context.quotes + 1,
-            nestedQuote:
-              context.nestedQuote ||
-              Boolean(context.listMarker) ||
-              context.footnote,
           }),
         )
           .map((row) => (row ? "> " + row : ">"))

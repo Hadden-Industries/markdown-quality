@@ -4,115 +4,204 @@ import { selectExpressions } from "./sentence-policy.js";
 // Only lexical structure counts. Neither a currency label nor the meaning
 // of the surrounding prose is available to this scanner.
 const numeric = /^[+−-]?[.,]?\p{Nd}/u;
-const structure = /\\[A-Za-z]+|(?![+−|])[\p{Sm}\p{Lm}^_·⋅′″⁰¹²³⁴-⁹₀-₉ₐ-ₜᵃ-ᶿ]/u;
-const binary =
-  /[\p{L}\p{N})\]}!|°%][ \t\r\n]*[+−*/-][ \t\r\n]*[+\-−]?(?:[.,]?\p{N}|[\p{L}\\({[|⌊⌈])/u;
-const variable = /(?:^|[^\p{L}])\p{L}(?!\p{L})/u;
-// Exclude decimal punctuation and postfix factorials with a continuing
-// operator or argument. Only the first clause can supply numerical evidence.
-const stop = /[.?!…。！？](?=[ \t\r\n]|\p{Lu})/gu;
-function boundaryOf(body) {
-  stop.lastIndex = 0;
-  for (let hit; (hit = stop.exec(body));) {
-    if (body[hit.index - 1] === "\\") continue;
-    // An ellipsis between operators continues the arithmetic series.
-    if (
-      hit[0] === "…" ||
-      body.slice(Math.max(0, hit.index - 2), hit.index + 1) === "..."
-    ) {
-      let at = hit.index - (hit[0] === "…" ? 0 : 2);
-      while (at > 0 && body[at - 1] === " ") at--;
-      if (
-        /[+−*/-]/u.test(body[at - 1] ?? "") &&
-        /^ *[+−*/-]/u.test(body.slice(hit.index + 1))
-      )
-        continue;
-    }
-    if (hit.index === 0 && hit[0] === "!") continue;
-    if (
-      hit[0] === "!" &&
-      !/^[ \t]*\p{Lu}\p{L}+\s+\p{Nd}+$/u.test(body.slice(hit.index + 1)) &&
-      /^(?:\s*[\p{Sm}*/\\({[-]|\s+\p{L}+\s*(?:\p{N}|!|\())/u.test(
-        body.slice(hit.index + 1),
-      )
-    )
-      continue;
-    return hit.index;
-  }
-  return -1;
+// Sticky token readers never copy the body. The caller has already
+// established the flanking signs and admitted any physical line breaks.
+const digits = /[.,]?\p{Nd}+(?:[.,]\p{Nd}+)*/uy;
+const atom = /[\p{Nl}\p{No}∞]/uy;
+const stop = /[.?!…。！？]/u;
+const decimalStart = /[.,]\p{Nd}/uy;
+const name = /(?:(?!\p{Lm})\p{L}\p{M}*)+/uy;
+const decoration = /[\p{Lm}^_′″⁰¹²³⁴-⁹₀-₉]/uy;
+const operator = /[\p{Sm}*/·⋅-]/uy;
+const gap = /[ \t\r\n]+/y;
+const control = /\\[A-Za-z]+/y;
+const opener = /(?:[+\-−][ \t\r\n]*)?[\p{L}\p{N}\\({[|⌊⌈∞√∑∫∏]/uy;
+// An attached capital after a bang can be the start of fused prose.
+// Only symbolic continuations can follow the factorial without a gap.
+const factorialArgument =
+  /(?:[ \t\r\n]*[\p{Sm}*/\\({[-]|[ \t\r\n]+\p{L}+[ \t\r\n]*(?:\p{N}|!|\())/uy;
+const caption = /\p{Lu}\p{L}+\s+\p{Nd}+(?=\$)/uy;
+
+function read(pattern, text, i) {
+  pattern.lastIndex = i;
+  return pattern.test(text) ? pattern.lastIndex : i;
 }
 
-function rank(body) {
-  // Match exactly the same lexical view before and after soft joins.
-  body = body.replace(/[ \t\r\n]+/gu, " ");
-  const number = numeric.test(body);
-  const boundary = boundaryOf(body);
-  const core = boundary < 0 ? body : body.slice(0, boundary);
-  const explicit = structure.test(core);
-  const opening = core.search(/[|⌊⌈]/u);
-  const operation =
-    binary.test(core) ||
-    /\p{N}!/u.test(core) ||
-    (opening >= 0 && /[|⌋⌉]/u.test(core.slice(opening + 2)));
-  const symbol =
-    /\p{L}\s+\p{N}/u.test(core) ||
-    variable.test(core) ||
-    /\p{N}\p{L}|\\[^\p{L}\s$]/u.test(core);
-  const expression = explicit || operation || /\\[^\p{L}\s$]/u.test(core);
-  if (number && !expression) return;
-  const tail = boundary < 0 ? "" : body.slice(boundary + 1);
-  const endsNumber = /\p{Nd}$/u.test(body);
-  const multiple =
-    boundaryOf(tail.replace(/\p{L}\.(?= *\p{Nd}+(?:[.,]\p{Nd}+)*$)/u, "")) >= 0;
-  if (number && boundary >= 0 && endsNumber) {
-    if (multiple) return;
-    if (
-      /^[+−-]?[.,]?\p{Nd}+(?:[.,]\p{Nd}+)*\p{L}? *[+−-] *\\\$\p{Nd}+ +\p{L}+$/u.test(
-        core,
-      )
-    )
-      return;
-    if (
-      /^[+−-]?[.,]?\p{Nd}+(?:[.,]\p{Nd}+)*[ \t]*[+−*/-][ \t]*(?:\\\$\p{Nd}+\s+)?\p{L}{2,}$/u.test(
-        core,
-      )
-    )
-      return;
-    if (
-      /^[+−-]?[.,]?\p{Nd}+\/\p{L}{2,},/u.test(core) &&
-      /\\\$\p{Nd}/u.test(core) &&
-      !variable.test(core)
-    )
-      return;
-    // A bare divisor or surcharge word does not complete an arithmetic
-    // expression across a sentence boundary.
-    if (
-      !explicit &&
-      !symbol &&
-      !/[\p{N}°%] *[+−*/-] *[+−-]?(?:[.,]?\p{N}|[([{])/u.test(core)
-    )
-      return;
+// A pending binary operator becomes evidence only at its right operand.
+// Unary signs, grouping and an intermediate ellipsis keep it pending.
+// A stop ends the evidence-bearing core, even if an annotation follows.
+function rank(text, start, end) {
+  const number = numeric.test(text.slice(start, Math.min(start + 5, end)));
+  const endsNumber = /\p{Nd}$/u.test(text.slice(Math.max(start, end - 2), end));
+  let depth = 0,
+    bar = -1,
+    operand = false,
+    pending = false,
+    binary = false,
+    structural = false,
+    symbol = false,
+    crossed = false,
+    multiple = false,
+    wordGap = false,
+    relation = false,
+    spacedOperation = false,
+    terminalDecimal = false,
+    charge = false,
+    rate = false,
+    escapedAmount = false,
+    lastNumber = false,
+    lastWord = false,
+    lastOperator = false;
+  for (let i = start; i < end;) {
+    const at = i;
+    i = read(gap, text, i);
+    const spaced = i !== at;
+    const c = text[i];
+    const decimal = (c === "." || c === ",") && read(decimalStart, text, i) > i;
+    if (!depth && !decimal && stop.test(c)) {
+      const after = i + (text.startsWith("...", i) ? 3 : 1);
+      const next = read(gap, text, after);
+      if (
+        pending &&
+        (c === "…" || after === i + 3) &&
+        read(operator, text, next) > next
+      ) {
+        i = next;
+        continue;
+      }
+      if (
+        c === "!" &&
+        !crossed &&
+        (i === start ||
+          (read(factorialArgument, text, after) > after &&
+            read(caption, text, next) === next))
+      ) {
+        if (lastNumber) structural = true;
+        i++;
+        continue;
+      }
+      if (next !== after || /\p{Lu}/u.test(text[after])) {
+        if (
+          crossed &&
+          !(c === "." && lastWord && read(digits, text, next) === end)
+        )
+          multiple = true;
+        crossed = true;
+        lastWord = false;
+        i = next;
+        continue;
+      }
+    }
+    const wordEnd = read(name, text, i);
+    const word = wordEnd > i;
+    const long = word && wordEnd - i > (text.codePointAt(i) > 0xffff ? 2 : 1);
+    wordGap ||= long && spaced && read(gap, text, wordEnd) > wordEnd;
+    // An annotation can disqualify an overlapping prose reading. Its
+    // operands and operators cannot supply evidence to the previous clause.
+    if (crossed) {
+      lastWord = word;
+      i = word ? wordEnd : i + 1;
+      continue;
+    }
+    const mark = read(decoration, text, i);
+    const n =
+      word || mark > i
+        ? i
+        : Math.max(read(digits, text, i), read(atom, text, i));
+    const amountEnd =
+      c === "\\" && text[i + 1] === "$" ? read(digits, text, i + 2) : i;
+    const escaped = amountEnd > i + 2;
+    if (word || n > i || escaped) {
+      if (word) {
+        if (!long || (lastNumber && !spaced)) symbol = true;
+        if (long && lastOperator && text[at - 1] === "/" && !symbol)
+          rate = true;
+        charge = long && (escapedAmount || (pending && !symbol));
+      } else {
+        terminalDecimal = decimal && spaced && !pending && n === end;
+        if (lastWord && spaced) symbol = true;
+        escapedAmount ||= escaped;
+        if (!depth || escaped) charge = false;
+      }
+      binary ||= pending;
+      pending = false;
+      operand = true;
+      lastNumber = !word;
+      lastWord = word;
+      lastOperator = false;
+      i = word ? wordEnd : escaped ? amountEnd : n;
+      continue;
+    }
+    lastWord = lastNumber = lastOperator = false;
+    const op = read(operator, text, i);
+    if (c === "\\") {
+      structural = true;
+      operand = true;
+      i = Math.max(i + 2, read(control, text, i));
+      continue;
+    } else if (mark > i) {
+      structural = true;
+      i = mark;
+      continue;
+    } else if (c === "|") {
+      if (bar >= 0 && i > bar + 1) structural = true;
+      bar = i;
+    } else if ("([{⌊⌈".includes(c)) {
+      depth++;
+      operand = false;
+      if (c === "⌊" || c === "⌈") structural = true;
+    } else if (")]}⌋⌉".includes(c)) {
+      if (depth) depth--;
+      operand = true;
+    } else if (c === "!") {
+      structural ||= operand;
+    } else if (op > i) {
+      if (!"+−*/-".includes(c)) structural = relation = true;
+      if (operand) pending = true;
+      spacedOperation ||= spaced && read(gap, text, op) > op;
+      lastOperator = true;
+      operand = false;
+      i = op;
+      continue;
+    } else if (c !== "°" && c !== "%") {
+      operand = false;
+      pending = false;
+    }
+    i++;
   }
-  const prose = /^[.?!…。！？),;:]/u.test(body) && !number && !explicit;
-  const words = /\s\p{L}{2,}\s/u.test(body);
+  const expression = structural || binary;
+  if (number && !expression) return;
+  // Distinguish an unbound charge label and a rate with an itemized
+  // total from a symbolic operand beside an escaped amount.
+  if (
+    number &&
+    crossed &&
+    endsNumber &&
+    (multiple ||
+      (charge && !structural) ||
+      (rate && escapedAmount && !symbol) ||
+      (!structural && !symbol && !operand))
+  )
+    return;
+  const prose = /[.?!…。！？),;:]/u.test(text[start]) && !number && !structural;
   const incomplete =
-    !/^\]/u.test(body) &&
-    (/[({[=:]\s*$/u.test(body) ||
-      (number && boundary >= 0 && /[\p{Sm}^*/—-]$/u.test(body)));
+    text[start] !== "]" &&
+    (/[({[=:]/u.test(text[end - 1]) ||
+      (number && crossed && /[\p{Sm}^*/—-]/u.test(text[end - 1])));
   const suffix =
     endsNumber &&
     !number &&
-    (multiple ||
-      (words && !/[=≡<>→]|\s[+−*/-]\s/u.test(core)) ||
-      (!/[=≡<>→+−*/-] *[.,]\p{Nd}+$/u.test(body) &&
-        /\s[.,]\p{Nd}+$/u.test(body)));
-  const credible = !prose && !suffix && !incomplete;
+    (multiple || terminalDecimal || (wordGap && !spacedOperation && !relation));
+  // Keep a standalone operator literal, but it cannot request a handoff
+  // or displace complete expressions on both sides of the shared signs.
+  const connector = !operand && !symbol && !depth && !crossed && !binary;
+  const credible = !prose && !suffix && !incomplete && !connector;
   return {
-    strong: credible && (boundary < 0 || (expression && (symbol || explicit))),
+    strong: credible && (!crossed || expression),
     credible,
     independent: credible,
     number,
-    opener: /^(?:[\p{L}\\]|[+−-][\p{L}\p{N}\\])/u.test(body),
+    opener: read(opener, text, start) > start,
   };
 }
 
@@ -173,7 +262,7 @@ export function* expressionCandidates(
       !/^[.,]?\p{Nd}/u.test(after) &&
       !(opens && numeric.test(after))
     ) {
-      const evidence = rank(text.slice(left + 1, i));
+      const evidence = rank(text, left + 1, i);
       if (evidence) yield { start: left, end: i + 1, joins, ...evidence };
     }
     left = opens ? i : -1;
