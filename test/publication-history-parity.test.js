@@ -18,6 +18,7 @@ import { collectRetainedRunIds } from "../scripts/publication-history-verifier.j
 import { hash } from "../scripts/release-bytes.js";
 import { corePackage, releaseMembers } from "../scripts/release-identity.js";
 import { writerWorkflowIds } from "../scripts/release-writer-inventory.js";
+import { stagingSteps } from "../scripts/publication-steps.js";
 import { verifyRetainedStageHistory } from "../scripts/release-staging-evidence.js";
 import {
   retainedCoreHistoryFixture,
@@ -230,6 +231,8 @@ function graph({
   rerun,
   secondAdmission,
   planned,
+  ordinary,
+  intervening,
   fault,
   otherVersion,
 }) {
@@ -297,7 +300,9 @@ function graph({
   if (fault === "empty upload attempt") map.recovery.attempt = "2";
   if (secondAdmission) map.attempt = "2";
   const evidence = fixture(map);
-  if (planned)
+  if (ordinary) map.recovery = null;
+  const admissionMap = map;
+  if (planned && !rerun)
     evidence.stagingProvider.jobs.jobs[1].steps[0].conclusion = "success";
   const { publicationHistory } = evidence;
   const [admission] = publicationHistory.history;
@@ -347,6 +352,7 @@ function graph({
     : middle
       ? [predecessor(second, middle, retry), writer]
       : [writer];
+  if (ordinary) earlier.length = 0;
   if (fault === "missing prior receipt") delete earlier[0].uploadReceipt;
   if (fault === "wrong prior receipt")
     earlier[0].uploadReceipt.originsSha256 = hash("another map");
@@ -394,6 +400,12 @@ function graph({
       other.jobs = inventory(first, secondEffect);
     }
     const version = otherVersion ?? release.version;
+    const archive = { ...release.archives[0], version };
+    if (fault === "missing integrity") delete archive.integrity;
+    if (fault === "missing digest") delete archive.sha256;
+    if (fault === "empty digest") archive.sha256 = "";
+    if (fault === "wrong SRI")
+      archive.integrity = "sha256-" + Buffer.alloc(32).toString("base64");
     const members =
       version === "3.0.4" ? releaseMembers : { core: corePackage };
     const bytes = Buffer.from(
@@ -402,7 +414,7 @@ function graph({
         version,
         schemaVersion: version === "3.0.4" ? 1 : 3,
         archives: Object.entries(members).map(([name, packageName]) => ({
-          ...release.archives[0],
+          ...archive,
           name,
           package: packageName,
           version,
@@ -435,18 +447,41 @@ function graph({
       manifestBytes: bytes,
       originsBytes: encode(otherMap),
     };
-    attachStageReceipt(unrelated, other.jobs.jobs[0]);
+    const stage = other.jobs.jobs[0];
+    if (ordinary) stage.conclusion = stage.steps[0].conclusion = "success";
+    if (fault === "no request" || fault === "native request") {
+      stage.steps[0].conclusion = "skipped";
+      if (fault === "no request") unrelated.jobs = inventory();
+      else
+        stage.steps.push(
+          ...stagingSteps.map((name, i) => ({
+            name,
+            status: "completed",
+            conclusion: i === 0 ? "success" : "skipped",
+          })),
+        );
+    }
+    attachStageReceipt(unrelated, stage);
     if (version.startsWith("5.")) {
       const request = {
         schemaVersion: 2,
         state: "attempted",
-        ...release.archives[0],
-        version,
+        ...archive,
+        version: fault === "different journal" ? release.version : version,
         tag: decision.channel,
         origin: requestOrigin,
         decision,
       };
-      unrelated.journalBytes = Buffer.from(JSON.stringify(request) + "\n");
+      const records = [request];
+      if (ordinary)
+        records.push({
+          ...request,
+          state: "staged-awaiting-owner",
+          stageId: "other-stage",
+        });
+      unrelated.journalBytes = Buffer.from(
+        records.map((record) => JSON.stringify(record) + "\n").join(""),
+      );
     }
     earlier.push(unrelated);
   }
@@ -494,7 +529,7 @@ function graph({
   );
   assert.equal(evidence.publicationHistory.schemaVersion, 2);
   let active = admission;
-  if (secondAdmission || planned) {
+  if (secondAdmission || (planned && !rerun)) {
     const running = structuredClone(evidence.stagingProvider);
     running.run.status = "in_progress";
     running.run.conclusion = null;
@@ -510,12 +545,63 @@ function graph({
   if (rerun) {
     // Live staging sees attempt 2. The archive retains attempt 1's admission.
     const { running, completed } = retainedStageRerunFixture(evidence);
-    active = authenticatePublicationAttempts(running.run, running.attempts);
-    evidence.stagingProvider = authenticatePublicationAttempts(
-      completed.run,
-      completed.attempts,
-    );
-    map = { ...map, attempt: "2" };
+    if (planned)
+      completed.attempts[1].jobs.jobs[1].steps = [
+        {
+          ...completed.attempts[1].jobs.jobs[1].steps[0],
+          conclusion: "success",
+        },
+      ];
+    if (intervening) {
+      for (const observed of [running, completed]) {
+        const [first, last] = observed.attempts;
+        const [admit] = first.jobs.jobs;
+        const extra = [2, 3].map((n) => {
+          const copy = { ...admit, run_attempt: n, id: 100 * n + 1 };
+          if (n === 2 && intervening !== "copy")
+            Object.assign(copy, {
+              runner_id: 901,
+              started_at: "2026-11-01T00:02:00.000Z",
+              completed_at: "2026-11-01T00:02:30.000Z",
+              conclusion: intervening,
+            });
+          return {
+            run: { ...first.run, run_attempt: n },
+            jobs: inventory(copy),
+          };
+        });
+        observed.run.run_attempt = 4;
+        observed.attempts = [
+          first,
+          ...extra,
+          {
+            run: observed.run,
+            jobs: inventory(
+              ...last.jobs.jobs.map((job) => ({
+                ...job,
+                id: job.id + 200,
+                run_attempt: 4,
+              })),
+            ),
+          },
+        ];
+      }
+    }
+    // Let each verifier authenticate the A-B-A sequence independently.
+    const observedProvider = (provider) =>
+      intervening
+        ? {
+            ...provider,
+            jobs: inventory(
+              provider.attempts[0].jobs.jobs[0],
+              provider.attempts.at(-1).jobs.jobs[1],
+            ),
+          }
+        : authenticatePublicationAttempts(provider.run, provider.attempts);
+    active = observedProvider(running);
+    evidence.stagingProvider = observedProvider(completed);
+    map = { ...map, attempt: String(completed.run.run_attempt) };
+    if (planned) map.records = [{ ...map.records[0], attempt: map.attempt }];
   }
   const qualified = {
     manifestSha256: manifestSha,
@@ -553,7 +639,7 @@ function graph({
   }
   return {
     admit: () =>
-      verifyPublicationHistory(release, map, [admission, ...earlier]),
+      verifyPublicationHistory(release, admissionMap, [admission, ...earlier]),
     live: () =>
       verifyPublicationHistory(
         release,
@@ -1048,24 +1134,83 @@ test("the producer validates the transitive writer map before recording its dige
     );
 });
 
+test("ordinary stage-only retry checks requests first observed after admission", () => {
+  for (const fault of [undefined, "different journal"]) {
+    const { snapshot, live, archived } = graph({
+      planned: true,
+      ordinary: true,
+      rerun: true,
+      otherVersion: "5.0.1",
+      fault,
+    });
+    snapshot.history = snapshot.history.filter(({ run }) => run.id !== 15);
+    archived();
+    if (fault) assert.throws(live, /journal version/u);
+    else live();
+  }
+});
+
+for (const rerun of [false, true]) {
+  for (const fault of [undefined, "different journal"]) {
+    test(
+      "ordinary planned " +
+        (rerun ? "retry" : "dispatch") +
+        " with " +
+        (fault ?? "matching journal"),
+      async (t) => {
+        const { admit, live, archived } = graph({
+          planned: true,
+          ordinary: true,
+          rerun,
+          otherVersion: "5.0.1",
+          fault,
+        });
+        for (const check of [admit, live, archived])
+          await t.test(check.name, () => {
+            if (fault) assert.throws(check, /journal version/u);
+            else check();
+          });
+      },
+    );
+  }
+}
+
+for (const fault of [
+  "no request",
+  "native request",
+  "missing integrity",
+  "missing digest",
+  "empty digest",
+  "wrong SRI",
+]) {
+  test("off-chain core journal with " + fault, async (t) => {
+    const { admit, live, archived } = graph({
+      rerun: true,
+      otherVersion: "5.0.1",
+      fault,
+    });
+    for (const check of [admit, live, archived])
+      await t.test(check.name, () => assert.throws(check));
+  });
+}
+
+for (const intervening of ["copy", "success", "failure"]) {
+  test("reuse first admission after intervening " + intervening, async (t) => {
+    const { live, archived } = graph({ rerun: true, intervening });
+    for (const check of [live, archived])
+      await t.test(check.name, () => {
+        if (intervening === "copy") check();
+        else assert.throws(check, /superseded admission/u);
+      });
+  });
+}
+
 test("planned publication admits only a genuinely different prior version", async (t) => {
-  const [active, prior] = fixture(continuation("13", original))
-    .publicationHistory.history;
-  const planned = {
-    ...original,
-    run: "13",
-    records: [{ ...original.records[0], run: "13" }],
-  };
   function admit(version) {
-    const bytes = encode({ ...release, version });
-    const previous = { ...original, version, manifestSha: hash(bytes) };
-    verifyPublicationHistory(release, planned, [
-      active,
-      { ...prior, manifestBytes: bytes, originsBytes: encode(previous) },
-    ]);
+    graph({ planned: true, ordinary: true, otherVersion: version }).admit();
   }
   await t.test("first publication without recovery", () =>
-    verifyPublicationHistory(release, planned, [active]),
+    graph({ planned: true, ordinary: true }).admit(),
   );
   await t.test("different version", () => admit("5.0.1"));
   await t.test("same version", () =>

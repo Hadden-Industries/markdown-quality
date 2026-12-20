@@ -223,8 +223,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     review,
     process.env,
     map.records[0].state === "retained" ||
-      (map.recovery &&
-        releaseContract(release.version).backend === "first-party")
+      releaseContract(release.version).backend === "first-party"
       ? {
           publicationHistory: JSON.parse(
             readFileSync("provider/publication-history.json"),

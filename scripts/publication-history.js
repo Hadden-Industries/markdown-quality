@@ -112,7 +112,7 @@ export function verifyPublicationHistory(
     map.schemaVersion === 2 &&
     map.records.length === 1 &&
     (map.records[0].state === "retained" ||
-      (map.recovery && historySchema(release.version) === 2))
+      historySchema(release.version) === 2)
   ) {
     if (phase === "admit") verifyActiveAdmission(current[0], observed);
     const [origin] = map.records;
@@ -386,16 +386,15 @@ export function collectionInputs(map, snapshot, directory = process.cwd()) {
       carried.originsSha256,
       "Carried admission map changed",
     );
-    if (prior.recovery)
-      verifyRetainedHistoryChain({
-        history: carried.history,
-        continuing: admitted,
-        currentRun: prior.run,
-        origin: admitted.records[0],
-        recovery: prior.recovery,
-        version: prior.version,
-        manifestSha256: prior.manifestSha,
-      });
+    verifyRetainedHistoryChain({
+      history: carried.history,
+      continuing: admitted,
+      currentRun: prior.run,
+      origin: admitted.records[0],
+      recovery: prior.recovery,
+      version: prior.version,
+      manifestSha256: prior.manifestSha,
+    });
     options.predecessor = { map: admitted, snapshot: carried };
     for (const row of carried.history) retainedRuns.push(String(row.run.id));
   }
@@ -560,7 +559,10 @@ export async function readPublicationHistory(
           join(destination, "frozen-release/publication-origins.json"),
         );
         const journal = join(destination, "staging-journal/core.jsonl");
-        if (JSON.parse(entry.manifestBytes).version.startsWith("5."))
+        if (
+          existsSync(journal) ||
+          JSON.parse(entry.manifestBytes).version.startsWith("5.")
+        )
           entry.journalBytes = readFileSync(journal);
         if (
           acquired?.artifact &&

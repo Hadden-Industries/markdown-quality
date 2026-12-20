@@ -340,6 +340,12 @@ export function authenticatePublicationAttempts(run, attempts) {
           sameJobExecution(prior, job),
         );
         if (retained) {
+          if (job.name === "admit")
+            assert.equal(
+              latest.get(job.name),
+              retained,
+              "A copied job cannot revive a superseded admission",
+            );
           assert.ok(
             retained.conclusion === job.conclusion &&
               isDeepStrictEqual(
