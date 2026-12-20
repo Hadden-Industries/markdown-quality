@@ -222,8 +222,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     map,
     review,
     process.env,
-    map.records[0].state === "retained" &&
-      map.recovery?.run !== map.records[0].run
+    map.records[0].state === "retained"
       ? {
           publicationHistory: JSON.parse(
             readFileSync("provider/publication-history.json"),

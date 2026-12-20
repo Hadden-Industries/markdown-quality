@@ -266,6 +266,7 @@ test("historical core review binds its writer, retained continuation and produci
         manifestSha256: manifestSha,
         originsSha256: hash(encode(retained)),
         uploadAttempt: retained.attempt,
+        uploadRecovery: retained.recovery,
       };
       const [active] = evidence.publicationHistory.history;
       evidence.publicationHistory.history = [active, noWrite, writer];
@@ -2062,6 +2063,9 @@ test("protected core recovery retains an attributable public stage without repea
   });
   const stage = {
     id: 45,
+    runner_id: 7,
+    started_at: "2026-10-01T00:00:00Z",
+    completed_at: "2026-10-01T00:01:00Z",
     name: "stage",
     run_id: 12,
     run_attempt: 1,
@@ -2083,6 +2087,7 @@ test("protected core recovery retains an attributable public stage without repea
   };
   const run = {
     id: 12,
+    head_repository: { full_name: repository },
     run_attempt: 1,
     status: "completed",
     conclusion: "failure",
@@ -2141,6 +2146,7 @@ test("protected core recovery retains an attributable public stage without repea
     run,
     attempt: 1,
     job: stage,
+    inventory: { total_count: 1, jobs: [stage] },
     files: {
       "frozen-release/release-manifest.json": file(manifest),
       "frozen-release/publication-origins.json": file(originsBytes),
@@ -2158,7 +2164,21 @@ test("protected core recovery retains an attributable public stage without repea
   const provider = {
     gh: () => JSON.stringify({ id: 99 }),
     authenticatedCheckpoints: [],
-    collectHistory: async () => ({ missing: [], writers: [entry] }),
+    publicationHistory: {
+      history: [
+        {
+          run,
+          attempts: [{ run, jobs: entry.inventory }],
+          originsSha256: hash(originsBytes),
+          manifestSha256: manifestSha,
+        },
+      ],
+    },
+    collectHistory: async () => ({
+      missing: [],
+      writers: [entry],
+      writerAttempts: [{ run, inventory: entry.inventory }],
+    }),
     verifyPublishedStage: (entry, context, options) =>
       authenticatePublishedCoreStage(entry, context, {
         ...options,
@@ -2206,26 +2226,39 @@ test("protected core recovery retains an attributable public stage without repea
         history: [
           {
             run: { id: 12 },
+            attempts: [{ run, jobs: structuredClone(entry.inventory) }],
             originsSha256: hash(originsBytes),
             manifestSha256: manifestSha,
           },
           {
             run: { id: 13 },
+            attempts: [
+              { run: { ...run, id: 13 }, jobs: { total_count: 0, jobs: [] } },
+            ],
             uploadAttempt: map.attempt,
+            uploadRecovery: map.recovery,
             originsSha256: chained.recovery.originsSha256,
             manifestSha256: manifestSha,
           },
         ],
       };
-      const follow = () =>
-        preflightStageHistory(candidate, manifestSha, chained, current, env, {
+      const observed = {
+        missing: [],
+        writers: [entry],
+        writerAttempts: [
+          { run, inventory: entry.inventory },
+          { run: { ...run, id: 13 }, inventory: { total_count: 0, jobs: [] } },
+        ],
+      };
+      const follow = (review = current) =>
+        preflightStageHistory(candidate, manifestSha, chained, review, env, {
           ...provider,
           publicationHistory: snapshot,
           collectHistory: async ({ retainedRuns }) => {
             assert.ok(
               retainedRuns.includes("12") && retainedRuns.includes("13"),
             );
-            return { missing: [], writers: [entry] };
+            return observed;
           },
         });
       const continued = await follow();
@@ -2233,6 +2266,41 @@ test("protected core recovery retains an attributable public stage without repea
         continued.stagingReconciliations[0].journalSha256,
         hash(journal),
       );
+      snapshot.history[0].attempts[0].jobs.jobs[0].id++;
+      await assert.rejects(follow(), assert.AssertionError);
+      snapshot.history[0].attempts[0].jobs.jobs[0].id--;
+      const otherReview = {
+        ...current,
+        candidate: { ...current.candidate, attempt: "2" },
+      };
+      await assert.rejects(
+        follow(otherReview),
+        /qualification attempt changed/u,
+      );
+      const acknowledged = Buffer.from(
+        journal.toString().replace("outcome-unknown", "staged-awaiting-owner"),
+      );
+      observed.writers = [
+        {
+          ...entry,
+          files: {
+            ...entry.files,
+            "staging-journal/core.jsonl": file(acknowledged),
+          },
+        },
+      ];
+      await assert.rejects(
+        follow(otherReview),
+        /qualification attempt changed/u,
+      );
+      observed.writers = [entry];
+      const later = { ...stage, run_id: 13, run_attempt: 2 };
+      observed.writerAttempts.push({
+        run: { ...run, id: 13, run_attempt: 2 },
+        inventory: { total_count: 1, jobs: [later] },
+      });
+      await assert.rejects(follow(), assert.AssertionError);
+      observed.writerAttempts.pop();
       snapshot.history[0].originsSha256 = hash("substituted");
       await assert.rejects(follow(), assert.AssertionError);
       assert.deepEqual([requests, archives, proofs], [1, 2, 2]);
@@ -2272,7 +2340,11 @@ test("protected core recovery retains an attributable public stage without repea
       };
       const crashProvider = {
         ...provider,
-        collectHistory: async () => ({ missing: [], writers: [crashEntry] }),
+        collectHistory: async () => ({
+          missing: [],
+          writers: [crashEntry],
+          writerAttempts: [{ run, inventory: entry.inventory }],
+        }),
       };
       const approve = (review) => {
         const reviewSha256 = hash(Buffer.from(JSON.stringify(review)));

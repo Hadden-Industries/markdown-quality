@@ -14,6 +14,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { native } from "./commands.js";
 import { hash } from "./release-bytes.js";
+import { inventoryIdentity } from "./github-job-execution.js";
 import { releaseVersion } from "./release-coordinates.js";
 import { validatePublicationOrigins } from "./publication-origins.js";
 import {
@@ -46,6 +47,18 @@ import {
 
 export { attemptedPublicationJobs } from "./publication-attempts.js";
 
+export function verifyAcquiredInventory(entry, recovery, acquired) {
+  const selected = entry.attempts.find(
+    ({ run }) => String(run.run_attempt) === recovery.attempt,
+  );
+  assert.ok(selected, "Missing selected predecessor jobs");
+  assert.deepEqual(
+    inventoryIdentity(selected.jobs),
+    inventoryIdentity(acquired),
+    "Selected predecessor execution changed after acquisition",
+  );
+}
+
 export function publicationSummary({
   run,
   jobs,
@@ -53,12 +66,14 @@ export function publicationSummary({
   manifestBytes,
   originsBytes,
 }) {
+  const uploaded = originsBytes ? JSON.parse(originsBytes) : null;
   return {
     run,
     jobs,
     attempts,
     version: manifestBytes ? JSON.parse(manifestBytes).version : null,
-    uploadAttempt: originsBytes ? JSON.parse(originsBytes)?.attempt : null,
+    uploadAttempt: uploaded?.attempt ?? null,
+    uploadRecovery: uploaded?.recovery ?? null,
     manifestSha256: manifestBytes ? hash(manifestBytes) : null,
     originsSha256: originsBytes ? hash(originsBytes) : null,
   };
@@ -349,6 +364,10 @@ export async function readPublicationHistory(
         // Both admission and staging receive these exact files from the
         // independently selected upload. Bind its own attempt before reduction.
         const directory = join("previous-publication", "frozen-release");
+        const acquired = JSON.parse(
+          readFileSync(join("provider", "previous-jobs.json")),
+        );
+        verifyAcquiredInventory(entry, recovery, acquired);
         entry.manifestBytes = readFileSync(
           join(directory, "release-manifest.json"),
         );

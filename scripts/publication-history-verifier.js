@@ -164,6 +164,12 @@ export function verifyRetainedHistoryChain({
   );
   const [effect] = effects;
   assert.equal(String(effect.run_attempt), String(origin.attempt));
+  if (Object.hasOwn(writer, "uploadAttempt"))
+    assert.equal(
+      writer.uploadAttempt,
+      String(effect.run_attempt),
+      "Writer upload attempt differs from its effect",
+    );
   assert.equal(
     effect.head_sha,
     origin.source,
@@ -220,4 +226,15 @@ export function verifyRetainedHistoryChain({
   );
   assert.equal(entry.manifestSha256, manifestSha256);
   assert.equal(entry.originsSha256, recovery.originsSha256);
+  assert.ok(entry.uploadRecovery, "Missing predecessor recovery link");
+  if (String(entry.uploadRecovery.run) === String(origin.run))
+    assert.deepEqual(
+      entry.uploadRecovery,
+      {
+        run: origin.run,
+        attempt: origin.attempt,
+        originsSha256: writer.originsSha256,
+      },
+      "Predecessor recovery link differs from original writer",
+    );
 }

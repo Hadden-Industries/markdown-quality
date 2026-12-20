@@ -54,6 +54,7 @@ import { verifyReleaseTag } from "./verify-release-tag.js";
 import {
   authenticatePinnedRollbackStage,
   authenticatePublishedCoreStage,
+  verifyRetainedPreflight,
   authenticateStagingRecovery,
 } from "./release-staging-recovery.js";
 import { createRepositoryReader } from "./github-evidence.js";
@@ -2070,6 +2071,16 @@ export async function admitPriorReleaseEffects(
     settledGithub = [];
   const authenticated = [];
   const stagingReconciliations = [];
+  if (retained && stageContinuation.review) {
+    const writers = observed.writers.filter(
+      (entry) =>
+        entry.job.name === "stage" &&
+        String(entry.run.id) === retained.run &&
+        String(entry.attempt) === retained.attempt,
+    );
+    assert.equal(writers.length, 1, "Missing or ambiguous retained writer");
+    verifyRetainedPreflight(writers[0], stageContinuation, observed);
+  }
   const pinnedNpmRollback = isPinnedNpmRollback(operation);
   let rollbackStageReconciled = false;
   const settlements = [...(operation.settlements ?? [])];
