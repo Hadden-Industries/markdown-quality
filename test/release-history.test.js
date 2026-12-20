@@ -31,6 +31,7 @@ import {
   mergeWriterHistory,
   verifyActiveOperations,
   collectWriterHistory,
+  verifyStageArtifact,
   admitPriorReleaseEffects,
   authorizePromotionRetry,
   recoveryLineage,
@@ -698,6 +699,257 @@ function originalStage(t, run, version, candidateRun = "1") {
     },
   };
 }
+
+test("native staging binds each executed companion to its own planned origin", async (t) => {
+  const fixture = releaseFixture(t, true, "latest", "3.0.3");
+  const read = (name) => readFileSync(join(fixture.input, name));
+  const manifest = read("release-manifest.json");
+  const review = read("release-review.json");
+  const origin = {
+    ...JSON.parse(read("publication-origins.json")),
+    schemaVersion: 2,
+    run: "11",
+    attempt: "1",
+    controlSource: fixture.qualified.source,
+    recovery: null,
+  };
+  const job = {
+    name: "stage",
+    run_id: 11,
+    run_attempt: 1,
+    head_sha: origin.controlSource,
+    status: "completed",
+    conclusion: "success",
+    steps: reviewedChannelStagingSteps.map((name, index) => ({
+      name,
+      status: "completed",
+      conclusion: index === 2 ? "skipped" : "success",
+    })),
+  };
+  const journals = Object.fromEntries(
+    ["win32-x64", "linux-x64"].map((name) => [
+      name,
+      read("stage-" + name + ".jsonl"),
+    ]),
+  );
+  const { run, jobs } = structuredClone(fixture.candidate.data);
+  run.repository.id = 21;
+  run.head_repository = { ...run.repository };
+  jobs.jobs.forEach((job, index) => {
+    job.id = 1000 + index;
+  });
+  const asBytes = (value) =>
+    value === undefined ? undefined : Buffer.from(JSON.stringify(value));
+  const verify = (map, approval = review, provider = run, inventory = jobs) =>
+    verifyStageArtifact(
+      job,
+      manifest,
+      asBytes(map),
+      undefined,
+      approval,
+      asBytes(provider),
+      asBytes(inventory),
+      journals,
+    );
+  const recovery = {
+    ...origin,
+    recovery: { run: "9", attempt: "1", originsSha256: hash("prior map") },
+  };
+  for (const map of [origin, recovery]) {
+    const result = verify(map);
+    assert.equal(result.effect, "companion");
+    assert.equal(result.decision, undefined);
+    assert.deepEqual(
+      result.members.map(({ name, attempted }) => [name, attempted]),
+      [
+        ["win32-x64", true],
+        ["linux-x64", true],
+        ["core", false],
+      ],
+    );
+  }
+  for (const [index, name] of ["win32-x64", "linux-x64"].entries())
+    await t.test(
+      name + " cannot borrow its producer from the prior operation",
+      () => {
+        const changed = structuredClone(recovery);
+        Object.assign(changed.records[index], {
+          state: "retained",
+          run: "9",
+          reviewSha256: hash("prior decision"),
+        });
+        assert.throws(() => verify(changed), /staging producer/u);
+      },
+    );
+  await t.test("the candidate must come from the expected repository", () => {
+    assert.throws(
+      () =>
+        verify(origin, review, {
+          ...run,
+          head_repository: { ...run.head_repository, id: 22 },
+        }),
+      /head repository/iu,
+    );
+  });
+  await t.test(
+    "each qualification job must have an independent provider ID",
+    () => {
+      const changed = structuredClone(jobs);
+      changed.jobs[1].id = changed.jobs[0].id;
+      assert.throws(
+        () => verify(origin, review, run, changed),
+        /duplicate qualification job ID/iu,
+      );
+    },
+  );
+  await t.test(
+    "consistent jobs alone permit historical inspection without owner approval",
+    () => {
+      const inspect = (inventory) =>
+        verifyStageArtifact(
+          job,
+          manifest,
+          asBytes(origin),
+          undefined,
+          undefined,
+          undefined,
+          asBytes(inventory),
+          journals,
+        );
+      const result = inspect(jobs);
+      assert.equal(result.effect, "companion");
+      assert.equal(result.decision, undefined);
+      const changed = structuredClone(jobs);
+      changed.jobs.at(-1).run_attempt = 2;
+      assert.throws(() => inspect(changed), /job attempt/iu);
+    },
+  );
+});
+
+test("only attempted stages advance the owner inventory freshness boundary", async (t) => {
+  const f = currentHistoryFixture();
+  const at = Date.now();
+  const timestamp = (seconds) => new Date(at + seconds * 1000).toISOString();
+  const old = originalStage(
+    t,
+    {
+      ...f.makeRun("publish", 109, 26, currentSource),
+      updated_at: timestamp(-60),
+    },
+    "4.1.0",
+  );
+  const [archive] = old.manifest.archives;
+  const captured = stageInventory();
+  captured.checkedAt = timestamp(-30);
+  captured.packages = { [archive.package]: captured.packages[archive.package] };
+  const review = {
+    stageInventory: captured,
+    channel: "latest",
+    guards: {
+      githubLatest: 99,
+      defaults: { [archive.package]: "4.0.0" },
+      selectedLabels: { [archive.package]: "4.0.0" },
+    },
+  };
+  const journals = consumer(t);
+  const admit = (...writers) =>
+    admitPriorReleaseEffects(
+      { operation: "stage", version: "4.1.0", operationId: "next-stage" },
+      {
+        env: f.env,
+        checkpoints: [],
+        collectHistory: async () => ({
+          writers,
+          missing: [],
+          writerAttempts: writers.map(({ run, inventory }) => ({
+            run,
+            inventory,
+          })),
+        }),
+      },
+    );
+  const guard = ({ latestStageWriteAt }) =>
+    verifyStageGuards(
+      review,
+      old.manifest,
+      archive,
+      { run: "108", records: [{ package: archive.package, state: "planned" }] },
+      journals,
+      {
+        latestStageWriteAt,
+        tags: () => ({ latest: "4.0.0" }),
+        gh: () => JSON.stringify({ id: 99 }),
+        command: assert.fail,
+      },
+    );
+  const real = await admit(old.entry);
+  assert.equal(real.latestStageWriteAt, old.entry.run.updated_at);
+  guard(real);
+  const newer = structuredClone(old.entry);
+  newer.run.updated_at = timestamp(-10);
+  const recent = await admit(newer);
+  assert.equal(recent.latestStageWriteAt, newer.run.updated_at);
+  assert.throws(() => guard(recent), /after the last publication/u);
+  const nativeStage = releaseFixture(t, true, "latest", "3.0.3");
+  for (const conclusion of ["skipped", "cancelled"]) {
+    const run = f.makeRun("publish", 11, 25, nativeStage.qualified.source);
+    run.updated_at = timestamp(-10);
+    if (conclusion === "cancelled") run.conclusion = conclusion;
+    const job = {
+      ...old.entry.job,
+      id: 210,
+      run_id: run.id,
+      head_sha: run.head_sha,
+      runner_id: 0,
+      started_at: null,
+      completed_at: null,
+      steps: [],
+      conclusion,
+    };
+    const none = {
+      run,
+      attempt: 1,
+      job,
+      inventory: { total_count: 1, jobs: [job] },
+      files: {},
+    };
+    for (const seconds of [-45, -10])
+      await t.test(
+        conclusion + " at inventory offset " + (seconds + 30) + " seconds",
+        async () => {
+          const result = await admit(old.entry, {
+            ...none,
+            run: { ...run, updated_at: timestamp(seconds) },
+          });
+          assert.deepEqual(
+            result.writers.map((writer) => writer.job),
+            [old.entry.job.id, job.id],
+          );
+          assert.deepEqual(result.stagingReconciliations, []);
+          guard(result);
+          assert.equal(result.latestStageWriteAt, real.latestStageWriteAt);
+        },
+      );
+    for (const name of ["win32-x64", "linux-x64", "core"])
+      await t.test(
+        conclusion + " contradicts a " + name + " request journal",
+        async () => {
+          const journal = readFileSync(
+            join(nativeStage.input, "stage-" + name + ".jsonl"),
+          );
+          const request = journal.subarray(0, journal.indexOf(10) + 1);
+          assert.equal(JSON.parse(request).state, "attempted");
+          const files = {
+            ["staging-journal/" + name + ".jsonl"]: {
+              sha256: hash(request),
+              base64: request.toString("base64"),
+            },
+          };
+          await assert.rejects(admit({ ...none, files }), /journal/iu);
+        },
+      );
+  }
+});
 
 test("a v5 writer export requires the actual core request even when Windows staging succeeded", async (t) => {
   const f = currentHistoryFixture();

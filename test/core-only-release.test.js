@@ -2713,6 +2713,18 @@ test("protected core recovery retains an attributable public stage without repea
           };
           const writer = acknowledgedWriter(19, legacy);
           const historical = await stageRow(writer);
+          const currentWriter = acknowledgedWriter(18, {
+            ...subject,
+            version: "5.1.0",
+            archives: [
+              {
+                ...artifact,
+                version: "5.1.0",
+                filename: "hadden-industries-markdown-quality-5.1.0.tgz",
+              },
+            ],
+          });
+          const currentRow = await stageRow(currentWriter);
           const replay = (observed) =>
             follow([predecessor, inventoryFor(observed)], [observed]);
           assert.deepEqual((await replay(writer)).stagingReconciliations, []);
@@ -2726,6 +2738,31 @@ test("protected core recovery retains an attributable public stage without repea
             const variant = supplied
               ? "with its verified receipt"
               : "without a historical receipt";
+            await t.test("ZIP reuse " + variant, async () => {
+              const prior = admission(prewrite, currentRow, row);
+              const check = (observed) =>
+                follow(
+                  [
+                    predecessor,
+                    inventoryFor(currentWriter),
+                    inventoryFor(observed),
+                  ],
+                  [currentWriter, observed],
+                  prior,
+                );
+              assert.notEqual(currentWriter.artifact.id, writer.artifact.id);
+              assert.notEqual(
+                currentWriter.artifact.digest,
+                writer.artifact.digest,
+              );
+              assert.deepEqual(
+                (await check(writer)).stagingReconciliations,
+                [],
+              );
+              const changed = structuredClone(writer);
+              changed.artifact.digest = currentWriter.artifact.digest;
+              await assert.rejects(check(changed), /artifact|ZIP|digest/iu);
+            });
             await t.test("unrelated 4.1.0 writer " + variant, async () => {
               const prior = admission(prewrite, row);
               const result = await follow(
