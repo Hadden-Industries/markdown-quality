@@ -12,6 +12,7 @@ import {
   verifyReleaseManifestMembership,
 } from "./release-coordinates.js";
 import assert from "node:assert/strict";
+import { isDeepStrictEqual } from "node:util";
 import { inventoryIdentity, jobIdentity } from "./github-job-execution.js";
 import {
   verifyHistoryRefresh,
@@ -275,6 +276,7 @@ export function verifyRetainedPreflight(
   }
   verifyHistoryRefresh(publicationHistory, refreshed, map);
   const path = verifyRetainedHistoryChain({
+    continuing: map,
     history: refreshed,
     currentRun: map.run,
     origin,
@@ -315,6 +317,8 @@ export function verifyRetainedPreflight(
     ),
   );
   for (const other of observed.writers) {
+    if (other.job.name === "stage" && !writerJobInInventory(other, refreshed))
+      assert.fail("Missing or contradictory writer inventory");
     if (
       String(other.run.id) === map.recovery.run &&
       map.recovery.run !== origin.run
@@ -325,6 +329,24 @@ export function verifyRetainedPreflight(
         "Predecessor subsequently attempted publication",
       );
   }
+}
+
+function writerJobInInventory(entry, history) {
+  const row = history.find((item) => item.run.id === entry.run.id);
+  const inventory = row?.attempts[entry.attempt - 1]?.jobs;
+  return (
+    inventory &&
+    inventory.jobs.some(
+      (job) =>
+        job.id === entry.job.id &&
+        job.name === "stage" &&
+        isDeepStrictEqual(jobIdentity(job), jobIdentity(entry.job)),
+    ) &&
+    isDeepStrictEqual(
+      inventoryIdentity(inventory),
+      inventoryIdentity(entry.inventory),
+    )
+  );
 }
 
 /** An already public one-core stage can be retained without issuing another npm request. */

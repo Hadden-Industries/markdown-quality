@@ -787,14 +787,21 @@ export function verifyPayloads(
       const [archive] = manifest.archives;
       const [origin] = origins.records;
       const stagedReview =
-        originalReview === undefined
+        origin.state !== "retained"
           ? review
           : verifyRetainedStagedReview(
-              originalReview,
+              originalReview ??
+                regularBytes(join(directory, "release-review.json")).toString(
+                  "utf8",
+                ),
               origins,
               qualified,
               manifest,
               {
+                retainedStage: review.retainedStage,
+                journalSha256: hash(
+                  regularBytes(join(directory, "stage-core.jsonl")),
+                ),
                 stagingProvider: readJson(
                   join(directory, "staging-provider.json"),
                 ),
