@@ -16,6 +16,7 @@ import { isDeepStrictEqual } from "node:util";
 import { inventoryIdentity, jobIdentity } from "./github-job-execution.js";
 import {
   admissionMap,
+  bindUploadDigest,
   publicationSummary,
   historySchema,
   verifyHistoryRefresh,
@@ -343,9 +344,32 @@ export function verifyRecoveryPreflight(entry, continuation, observed) {
       manifestSha256: map.manifestSha,
     });
   graph(admittedMap, history);
+  const digests = new Map();
   for (const previous of history) {
-    if (previous.uploadReceipt)
+    if (previous.uploadReceipt) {
       verifyObservedUpload(previous, observed.writers);
+      const { digest, run, attempt, manifestSha256, originsSha256 } =
+        previous.uploadReceipt;
+      bindUploadDigest(
+        digests,
+        digest,
+        run,
+        attempt,
+        manifestSha256,
+        originsSha256,
+      );
+    }
+  }
+  for (const writer of observed.writers) {
+    if (writer.job.name !== "stage" || !writer.artifact) continue;
+    bindUploadDigest(
+      digests,
+      writer.artifact.digest,
+      writer.run.id,
+      writer.attempt,
+      writer.files["frozen-release/release-manifest.json"]?.sha256,
+      writer.files["frozen-release/publication-origins.json"]?.sha256,
+    );
   }
   const refreshed = [];
   const grouped = new Map();

@@ -50,6 +50,7 @@ import {
 import {
   mergeWriterAttempts,
   verifyStageArtifact,
+  requestJournals,
   readSignedHistoryRefs,
 } from "./release-history.js";
 import {
@@ -334,6 +335,7 @@ export function collectionInputs(map, snapshot, directory = process.cwd()) {
     recovery.run === origin.run
   )
     return { retainedRuns, ...options };
+  verifyNoWriteMembers(join(directory, "previous-publication"));
   const previous = readFileSync(
     join(
       directory,
@@ -560,12 +562,8 @@ export async function readPublicationHistory(
         entry.originsBytes = readFileSync(
           join(destination, "frozen-release/publication-origins.json"),
         );
-        const journal = join(destination, "staging-journal/core.jsonl");
-        if (
-          existsSync(journal) ||
-          JSON.parse(entry.manifestBytes).version.startsWith("5.")
-        )
-          entry.journalBytes = readFileSync(journal);
+        const journals = downloadedJournals(destination);
+        entry.journalBytes = journals.core;
         const provider = (name) => {
           const path = join(destination, "provider", name);
           return existsSync(path) ? readFileSync(path) : undefined;
@@ -578,6 +576,7 @@ export async function readPublicationHistory(
           provider("release-review.json"),
           provider("run.json"),
           provider("jobs.json"),
+          journals,
         );
         if (
           acquired?.artifact &&
@@ -633,6 +632,7 @@ export async function readPublicationHistory(
               });
           const member = (name) =>
             readFileSync(join(destination, "frozen-release", name));
+          verifyNoWriteMembers(destination);
           const manifest = member("release-manifest.json"),
             origins = member("publication-origins.json");
           assert.ok(
@@ -732,6 +732,21 @@ export async function readPublicationHistory(
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
+}
+
+function verifyNoWriteMembers(directory) {
+  assert.equal(
+    Object.keys(downloadedJournals(directory)).length,
+    0,
+    "Reacquired no-write upload contains a request journal",
+  );
+}
+
+function downloadedJournals(directory) {
+  return requestJournals((name) => {
+    const path = join(directory, name);
+    return existsSync(path) ? readFileSync(path) : undefined;
+  });
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

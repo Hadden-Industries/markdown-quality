@@ -64,6 +64,57 @@ test("a retained admission receipt selects the acknowledged upload even with a s
     },
   };
   assert.equal((await downloadPublicationArtifact(input)).admissionOnly, true);
+  const later = { ...f.run, run_attempt: 2 };
+  const complete = {
+    run: later,
+    attempts: [
+      ...f.attempts,
+      { run: later, jobs: { total_count: 0, jobs: [] } },
+    ],
+  };
+  for (const lazy of [false, true])
+    for (const covered of [false, true]) {
+      let reads = 0;
+      const calls = [];
+      const proof = covered ? complete : f;
+      const selected = downloadPublicationArtifact({
+        ...input,
+        run: later,
+        prewrite: lazy
+          ? () => {
+              reads++;
+              return proof;
+            }
+          : proof,
+        download: async ({ id }) => {
+          calls.push(id);
+          return receipt;
+        },
+      });
+      if (covered) assert.equal((await selected).id, 81);
+      else await assert.rejects(selected, /omits an observed attempt/u);
+      assert.deepEqual(calls, covered ? [81] : []);
+      assert.equal(reads, lazy ? 1 : 0);
+    }
+  const expired = Object.assign(new Error("Expired"), {
+    code: "EVIDENCE_ARTIFACT_EXPIRED",
+  });
+  const calls = [];
+  await assert.rejects(
+    acquirePublicationArtifact({
+      ...input,
+      runId: f.run.id,
+      observed: { run: f.run, inventory: input.inventory },
+      download: async ({ id }) => {
+        calls.push(id);
+        throw expired;
+      },
+      checkpoints: () =>
+        assert.fail("A retained stage cannot replace an admission"),
+    }),
+    (error) => error === expired,
+  );
+  assert.deepEqual(calls, [81]);
   await assert.rejects(
     downloadPublicationArtifact({
       ...input,

@@ -12,6 +12,7 @@ import {
 } from "./release-coordinates.js";
 import { inventoryIdentity, sameJobExecution } from "./github-job-execution.js";
 import { publicationUploadStep } from "./publication-upload.js";
+import { stagingStepNames } from "./publication-steps.js";
 
 import {
   attemptedPublicationJobs,
@@ -391,14 +392,14 @@ function verifyUpload(row, selected, writer, artifacts, memberDigests) {
     "Upload artifact reused across publication runs",
   );
   artifacts.add(receipt.id);
-  const members = [link.run, link.attempt, manifestSha256, link.originsSha256];
-  if (memberDigests.has(receipt.digest))
-    assert.deepEqual(
-      memberDigests.get(receipt.digest),
-      members,
-      "Inconsistent members for the same upload",
-    );
-  memberDigests.set(receipt.digest, members);
+  bindUploadDigest(
+    memberDigests,
+    receipt.digest,
+    link.run,
+    link.attempt,
+    manifestSha256,
+    link.originsSha256,
+  );
   const job = selected.jobs.jobs.find((item) => item.id === receipt.job);
   if (writer)
     assert.equal(
@@ -450,6 +451,55 @@ function verifyUpload(row, selected, writer, artifacts, memberDigests) {
         );
 }
 
+export function bindUploadDigest(
+  inventory,
+  digest,
+  run,
+  attempt,
+  manifest,
+  origins,
+) {
+  const identity = [String(run), String(attempt), manifest, origins];
+  if (inventory.has(digest))
+    assert.deepEqual(
+      inventory.get(digest),
+      identity,
+      "Inconsistent members for the same upload ZIP digest",
+    );
+  inventory.set(digest, identity);
+}
+
+// A job can attempt a native member without ever starting the core request.
+export function assessMembers(job, release, map, journals = {}) {
+  const steps = stagingStepNames(job, release.version);
+  const members = release.archives.map((archive, index) => {
+    const [step] = job.steps.filter((item) => item.name === steps[index]);
+    assert.ok(step && step.status === "completed", "Unresolved member request");
+    const origin = map.records[index];
+    const attempted = step.conclusion !== "skipped";
+    if (attempted) {
+      assert.equal(origin.package, archive.package);
+      assert.equal(
+        origin.state,
+        "planned",
+        "The original request must belong to this staging producer",
+      );
+      assert.equal(String(origin.run), String(job.run_id));
+      assert.equal(String(origin.attempt), String(job.run_attempt));
+      assert.equal(origin.source, job.head_sha);
+      if (map.decision)
+        assert.equal(origin.reviewSha256, map.decision.reviewSha256);
+    }
+    return { name: archive.name, attempted, archive, origin };
+  });
+  for (const name of Object.keys(journals))
+    assert.ok(
+      members.some((m) => m.name === name && m.attempted),
+      "A skipped stage cannot contain a request journal",
+    );
+  return members;
+}
+
 export function verifyRequest(entry, effect, manifest, bytes, authorization) {
   const subject = JSON.parse(manifest),
     map = JSON.parse(bytes);
@@ -487,6 +537,7 @@ export function verifyRequest(entry, effect, manifest, bytes, authorization) {
   const request = map.records.find(
     (record) => record.package === contract.members.core,
   );
+  assessMembers(effect, subject, map);
   const archive = subject.archives.find((item) => item.name === "core");
   assert.match(archive.sha256, /^[a-f0-9]{64}$/u);
   assert.match(archive.integrity, /^sha512-[A-Za-z0-9+/]{86}==$/u);

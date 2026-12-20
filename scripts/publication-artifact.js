@@ -97,23 +97,7 @@ export async function downloadPublicationArtifact({
       maximum: 64 * 1024 * 1024,
       expectedArtifact: artifact,
     });
-  if (selectedAdmission) {
-    const selected = verifyPrewriteAttempt(prewrite, {
-      run: run.id,
-      attempt,
-      source: run.head_sha,
-    });
-    assert.deepEqual(inventoryIdentity(jobs), inventoryIdentity(selected.jobs));
-    const admit = jobs.jobs.find((job) => job.name === "admit");
-    assert.equal(admit?.id, selectedAdmission.job);
-    const label = "publication-admission-" + attempt;
-    const original = await publicationUploadAcknowledgment(admit, label, read);
-    assert.ok(original, "Unavailable original admission upload");
-    for (const key of ["name", "id", "digest"])
-      assert.equal(original[key], selectedAdmission[key]);
-    return { ...(await readArtifact(original)), admissionOnly: true };
-  }
-  if (writer) {
+  if (writer && !selectedAdmission) {
     assert.equal(run.event, "workflow_dispatch");
     const acknowledgment = await publicationUploadAcknowledgment(
       writer,
@@ -135,7 +119,7 @@ export async function downloadPublicationArtifact({
     throw unavailable(
       `Missing original publication artifact for run ${run.id} attempt ${attempt}`,
     );
-  const proof = typeof prewrite === "function" ? prewrite() : prewrite;
+  const proof = typeof prewrite === "function" ? await prewrite() : prewrite;
   assert.ok(
     proof.run.run_attempt >= run.run_attempt,
     "Prewrite proof omits an observed attempt",
@@ -146,6 +130,16 @@ export async function downloadPublicationArtifact({
     source: run.head_sha,
   });
   assert.deepEqual(inventoryIdentity(jobs), inventoryIdentity(selected.jobs));
+  if (selectedAdmission) {
+    const admit = jobs.jobs.find((job) => job.name === "admit");
+    assert.equal(admit?.id, selectedAdmission.job);
+    const label = "publication-admission-" + attempt;
+    const original = await publicationUploadAcknowledgment(admit, label, read);
+    assert.ok(original, "Unavailable original admission upload");
+    for (const key of ["name", "id", "digest"])
+      assert.equal(original[key], selectedAdmission[key]);
+    return { ...(await readArtifact(original)), admissionOnly: true };
+  }
   const artifacts = [];
   let total;
   for (let page = 1; page <= 5; page++) {
@@ -260,6 +254,8 @@ export async function acquirePublicationArtifact({
   );
 
   async function restoreOriginal(cause) {
+    // Signed writer checkpoints contain stage uploads, never admission ZIPs.
+    if (selectedAdmission) throw cause;
     const signed = checkpoints();
     const candidates = signed
       .flatMap(({ writers }) => writers)

@@ -1649,7 +1649,7 @@ function offlineRuns(entries) {
   };
 }
 
-function historicalStage(t, carried, withReceipt) {
+function historicalStage(t, carried, withReceipt, attempted = false) {
   const root = mkdtempSync(join(tmpdir(), "historical-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const version = "4.1.0";
@@ -1756,6 +1756,21 @@ function historicalStage(t, carried, withReceipt) {
     );
     if (row.journalBytes)
       write(destination, "staging-journal/core.jsonl", row.journalBytes);
+    if (row === selected && attempted) {
+      const request = {
+        ...archive,
+        schemaVersion: 2,
+        state: "attempted",
+        origin: second.records[0],
+        tag: decision.channel,
+        decision,
+      };
+      write(
+        destination,
+        "staging-journal/core.jsonl",
+        Buffer.from(JSON.stringify(request) + "\n"),
+      );
+    }
     const origin = row.attempts[attempt - 1];
     return {
       artifact: row === selected ? artifact : row.uploadReceipt,
@@ -1787,6 +1802,14 @@ function historicalStage(t, carried, withReceipt) {
 
 for (const carried of [false, true]) {
   const label = carried ? "carried" : "direct";
+  test(
+    label + " no-write stage cannot carry an attempted core journal",
+    async (t) => {
+      const { refresh, requests } = historicalStage(t, carried, true, true);
+      await assert.rejects(refresh(), /journal/iu);
+      assert.ok(requests.includes(13));
+    },
+  );
   test(
     label + " historical no-write stage without an admitted receipt",
     async (t) => {

@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Retain native writer observations and original target qualification under owner-signed history refs. */
-import { repository, rollbackRelease } from "./release-identity.js";
+import {
+  repository,
+  rollbackRelease,
+  releaseMemberNames,
+} from "./release-identity.js";
 import {
   releaseContract,
   verifyRecordedReleaseChannel,
@@ -9,6 +13,8 @@ import {
 import { bindStagingReconciliation } from "./release-staging-evidence.js";
 
 import {
+  assessMembers,
+  readStagingJournal,
   validatePublicationOrigins,
   verifyRequest,
 } from "./publication-history-verifier.js";
@@ -251,6 +257,20 @@ function verifyCandidateEvidence(release, map, review, runBytes, jobsBytes) {
       "Candidate qualification run differs from publication map",
     );
     assert.equal(run.repository.full_name, repository);
+    assert.ok(
+      Number.isSafeInteger(run.repository.id) && run.repository.id > 0,
+      "Invalid qualification repository ID",
+    );
+    assert.equal(
+      run.head_repository?.id,
+      run.repository.id,
+      "Qualification head repository differs",
+    );
+    assert.equal(
+      run.head_repository.full_name,
+      repository,
+      "Qualification head repository differs",
+    );
     assert.equal(run.path, releaseQualificationWorkflow);
     assert.equal(run.event, "workflow_dispatch");
     assert.equal(run.head_branch, "main");
@@ -263,7 +283,9 @@ function verifyCandidateEvidence(release, map, review, runBytes, jobsBytes) {
   // With jobs alone we can check their identities, not claim run success.
   const identity = run ?? {
     id,
-    run_attempt: Number(review?.candidate?.attempt),
+    run_attempt: Number(
+      review?.candidate?.attempt ?? jobs?.jobs?.[0]?.run_attempt,
+    ),
     head_sha: source,
   };
   if (jobsBytes !== undefined) {
@@ -271,6 +293,21 @@ function verifyCandidateEvidence(release, map, review, runBytes, jobsBytes) {
       Number.isSafeInteger(identity.run_attempt) && identity.run_attempt > 0,
       "Unavailable qualification attempt",
     );
+    const seen = new Set();
+    for (const job of jobs.jobs) {
+      assert.ok(
+        Number.isSafeInteger(job.id) && job.id > 0 && !seen.has(job.id),
+        "Invalid or duplicate qualification job ID",
+      );
+      seen.add(job.id);
+      assert.equal(
+        job.run_attempt,
+        identity.run_attempt,
+        "Qualification job attempt differs",
+      );
+      assert.equal(job.run_id, identity.id, "Qualification job run differs");
+      assert.equal(job.head_sha, source, "Qualification job source differs");
+    }
     verifyReleaseQualificationJobs(identity, jobs, release);
   }
   if (review?.candidate && (run || jobs))
@@ -285,10 +322,16 @@ export function verifyStageArtifact(
   approval,
   providerRun,
   providerJobs,
+  journals = {},
 ) {
+  const supplied = { ...journals };
+  if (journal !== undefined) supplied.core = journal;
   if (!attemptedPublicationJobs({ total_count: 1, jobs: [job] }).length) {
-    assert.ok(!journal, "A skipped stage cannot contain a request journal");
-    return { effect: "none" };
+    assert.ok(
+      Object.keys(supplied).length === 0,
+      "A skipped stage cannot contain a request journal",
+    );
+    return { effect: "none", members: [] };
   }
   assert.ok(
     manifestBytes,
@@ -301,6 +344,8 @@ export function verifyStageArtifact(
     allowUnversionedNative: true,
   });
   const core = coreStagingRequest(job, version);
+  if (core.conclusion !== "skipped" && contract.kind === "core-only")
+    assert.ok(journal, "Missing original core request journal");
   const current = contract.backend === "first-party";
   assert.ok(
     originsBytes,
@@ -343,6 +388,15 @@ export function verifyStageArtifact(
     }
   }
   verifyCandidateEvidence(release, map, review, providerRun, providerJobs);
+  const members = assessMembers(job, release, map, supplied);
+  for (const member of members) {
+    if (member.name !== "core" && supplied[member.name]) {
+      readStagingJournal(supplied[member.name], member.archive, member.origin, {
+        channel: map.decision?.channel,
+        decision: map.decision,
+      });
+    }
+  }
   if (
     core.conclusion === "skipped" ||
     (!journal && contract.kind === "native")
@@ -367,11 +421,11 @@ export function verifyStageArtifact(
       release.archives,
     );
     return {
+      members,
       effect: core.conclusion === "skipped" ? "companion" : "historical",
       release,
     };
   }
-  assert.ok(journal, "Missing original core request journal");
   const records = verifyRequest(
     {
       version,
@@ -387,10 +441,20 @@ export function verifyStageArtifact(
   );
   return {
     effect: "core",
+    members,
     release,
     records,
     decision: authorization?.decision,
   };
+}
+
+export function requestJournals(read) {
+  const files = {};
+  for (const name of releaseMemberNames) {
+    const value = read("staging-journal/" + name + ".jsonl");
+    if (value !== undefined) files[name] = value;
+  }
+  return files;
 }
 
 function checkRequestJournal(entry) {
@@ -407,6 +471,7 @@ function checkRequestJournal(entry) {
     file("provider/release-review.json"),
     file("provider/run.json"),
     file("provider/jobs.json"),
+    requestJournals(file),
   );
 }
 
@@ -2267,6 +2332,9 @@ export async function admitPriorReleaseEffects(
       .filter((entry) => entry.job.name === "stage")
       .map((entry) => [entry, checkRequestJournal(entry)]),
   );
+  const latestStageWriteAt = latestPublicationWriteAt(
+    observed.writers.filter((entry) => stages.get(entry)?.effect !== "none"),
+  );
   if (
     stageContinuation?.review &&
     (retained || releaseContract(operation.version).backend === "first-party")
@@ -2385,7 +2453,7 @@ export async function admitPriorReleaseEffects(
           await verifyPublishedStage(entry, stageContinuation, {
             gh,
             publicBytes: verifyPublicRegistryArchives,
-            latestStageWriteAt: latestPublicationWriteAt(observed.writers),
+            latestStageWriteAt,
           }),
         );
       } else if (!settled && pinnedNpmRollback) {
@@ -2568,7 +2636,7 @@ export async function admitPriorReleaseEffects(
     settled,
     settledGithub,
     stagingReconciliations,
-    latestStageWriteAt: latestPublicationWriteAt(observed.writers),
+    latestStageWriteAt,
     ...(observed.promotionGuard
       ? {
           promotionGuard: observed.promotionGuard,
