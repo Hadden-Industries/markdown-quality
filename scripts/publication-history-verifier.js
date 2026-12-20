@@ -2,7 +2,8 @@
 /** Shared staging evidence checks for producer and archived observations. */
 import assert from "node:assert/strict";
 import { hash } from "./release-bytes.js";
-import { releaseVersion } from "./release-coordinates.js";
+import { releaseVersion, releaseContract } from "./release-coordinates.js";
+import { inventoryIdentity } from "./github-job-execution.js";
 
 import {
   attemptedPublicationJobs,
@@ -12,6 +13,116 @@ import {
   verifyFirstStagingAttempt,
   verifyPrewriteAttempt,
 } from "./publication-attempts.js";
+
+export function historySchema(version) {
+  return releaseContract(version).backend === "first-party" ? 2 : 1;
+}
+
+// Follow only links authenticated by the preceding upload. Independently
+// observed attempts outside this chain are checked for competing writes.
+export function recoveryPath(
+  history,
+  currentRun,
+  origin,
+  recovery,
+  manifestSha256,
+  version,
+) {
+  const seen = new Set([String(currentRun)]);
+  const path = [];
+  let link = recovery;
+  for (;;) {
+    assert.ok(
+      link && !seen.has(String(link.run)),
+      "Missing or cyclic publication recovery link",
+    );
+    seen.add(String(link.run));
+    const writer = String(link.run) === String(origin.run);
+    const row = uniquePublication(
+      history,
+      link.run,
+      writer
+        ? "Missing or ambiguous original staging history"
+        : "Missing or ambiguous recovery publication history",
+    );
+    assert.equal(row.manifestSha256, manifestSha256);
+    assert.equal(
+      row.originsSha256,
+      link.originsSha256,
+      "Recovery origin-map digest differs from archived history",
+    );
+    if (
+      !writer ||
+      historySchema(version) === 2 ||
+      Object.hasOwn(row, "uploadAttempt")
+    )
+      assert.equal(
+        row.uploadAttempt,
+        link.attempt,
+        "Missing or inconsistent upload attempt",
+      );
+    if (historySchema(version) === 2) {
+      assert.ok(row.originsBase64, "Unavailable original publication map");
+      const bytes = Buffer.from(row.originsBase64, "base64");
+      assert.equal(hash(bytes), link.originsSha256);
+      const map = JSON.parse(bytes);
+      assert.equal(map?.run, link.run);
+      assert.equal(map.attempt, link.attempt);
+      assert.equal(map.controlSource, row.run.head_sha);
+      assert.equal(map.version, version);
+      assert.equal(map.manifestSha, manifestSha256);
+      assert.deepEqual(map.recovery, row.uploadRecovery);
+      assert.deepEqual(map.records, [
+        { ...origin, state: writer ? "planned" : "retained" },
+      ]);
+    }
+    path.push(row);
+    if (writer) {
+      assert.equal(link.attempt, origin.attempt);
+      return path;
+    }
+    verifyPrewriteAttempt(row, {
+      run: link.run,
+      attempt: link.attempt,
+      source: row.run.head_sha,
+    });
+    link = row.uploadRecovery;
+  }
+}
+
+export function verifyHistoryRefresh(snapshot, history, map) {
+  assert.equal(snapshot.schemaVersion, historySchema(map.version));
+  assert.equal(snapshot.run, map.run);
+  assert.equal(snapshot.manifestSha256, map.manifestSha);
+  for (const previous of snapshot.history) {
+    const id = String(previous.run.id);
+    if (id === map.run) continue;
+    const row = uniquePublication(
+      history,
+      id,
+      "Previously observed publisher missing or ambiguous",
+    );
+    assert.equal(row.run.head_sha, previous.run.head_sha);
+    assert.ok(
+      row.attempts.length >= previous.attempts.length,
+      "Incomplete refreshed history",
+    );
+    for (const [index, attempt] of previous.attempts.entries()) {
+      const latest = row.attempts[index];
+      assert.equal(latest.run.run_attempt, attempt.run.run_attempt);
+      assert.equal(latest.run.head_sha, attempt.run.head_sha);
+      assert.deepEqual(
+        inventoryIdentity(latest.jobs),
+        inventoryIdentity(attempt.jobs),
+        "Publication execution changed",
+      );
+    }
+    if (previous.originsSha256 != null) {
+      assert.equal(row.originsSha256, previous.originsSha256);
+      assert.equal(row.manifestSha256, previous.manifestSha256);
+    }
+  }
+}
 
 export function collectRetainedRunIds(map, recoveryRun) {
   const runs = map.records
@@ -73,7 +184,7 @@ export function verifyAdmissionSnapshot({
   };
   const admissionAttempt = String(admit.run_attempt);
   assert.equal(String(stage.run_attempt), current.attempt);
-  assert.equal(snapshot.schemaVersion, 1);
+  assert.equal(snapshot.schemaVersion, historySchema(version));
   assert.equal(snapshot.run, current.run);
   assert.equal(snapshot.attempt, admissionAttempt);
   assert.equal(snapshot.manifestSha256, qualified.manifestSha256);
@@ -200,41 +311,12 @@ export function verifyRetainedHistoryChain({
       "Competing publication effect",
     );
   }
-  if (String(recovery.run) === String(origin.run)) {
-    assert.equal(String(recovery.attempt), String(origin.attempt));
-    assert.equal(
-      writer.originsSha256,
-      recovery.originsSha256,
-      "Recovery origin-map digest differs from archived history",
-    );
-    return;
-  }
-  const entry = uniquePublication(
+  return recoveryPath(
     history,
-    recovery.run,
-    "Missing or ambiguous recovery publication history",
+    currentRun,
+    origin,
+    recovery,
+    manifestSha256,
+    version,
   );
-  verifyPrewriteAttempt(entry, {
-    run: recovery.run,
-    attempt: recovery.attempt,
-    source: entry.run.head_sha,
-  });
-  assert.equal(
-    entry.uploadAttempt,
-    recovery.attempt,
-    "Missing or inconsistent predecessor upload attempt",
-  );
-  assert.equal(entry.manifestSha256, manifestSha256);
-  assert.equal(entry.originsSha256, recovery.originsSha256);
-  assert.ok(entry.uploadRecovery, "Missing predecessor recovery link");
-  if (String(entry.uploadRecovery.run) === String(origin.run))
-    assert.deepEqual(
-      entry.uploadRecovery,
-      {
-        run: origin.run,
-        attempt: origin.attempt,
-        originsSha256: writer.originsSha256,
-      },
-      "Predecessor recovery link differs from original writer",
-    );
 }

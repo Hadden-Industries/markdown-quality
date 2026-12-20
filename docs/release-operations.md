@@ -332,6 +332,12 @@ The retained origin skips the staging request while normal registry qualificatio
 Read the authenticated original job artifact or its signed retained copy before continuing.
 Preserve its request journal and completed attempt identity when the public effect is already attributable.
 
+The v5 publication history uses schema 2 to retain the selected origin maps and their upload attempts.
+Each recovery link must reach the original writer through independently authenticated uploads.
+Admission and stage retries compare the selected job inventory with refreshed provider observations.
+Preflight also checks other publication runs for competing effects before settling an acknowledged or uncertain journal.
+If an older history lacks the evidence needed to authenticate a link, retain the original files and recover the exact signed or provider originals before continuing.
+
 Known artifact metadata IDs may briefly return 404 while GitHub indexes them.
 The reader retries that exact ID within its existing read budget.
 If the budget expires, use the original run, attempt and known artifact ID for a read-only retry.

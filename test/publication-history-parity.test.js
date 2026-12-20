@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { authenticatePublicationAttempts } from "../scripts/publication-attempts.js";
 import {
-  publicationSummary,
+  publicationSnapshot,
+  retainedUploads,
   verifyAcquiredInventory,
   verifyPublicationHistory,
 } from "../scripts/publication-history.js";
@@ -118,7 +119,14 @@ test("refreshed history preserves the acquired upload execution", () => {
   );
 });
 
-function graph({ middle, changedController, rerun, fault, otherVersion }) {
+function graph({
+  middle,
+  twoHops,
+  changedController,
+  rerun,
+  fault,
+  otherVersion,
+}) {
   const source = changedController ? "c".repeat(40) : controller;
   const second = continuation("13", original, source);
   // Keep the authenticated 12/1 execution independent of the upload claims.
@@ -148,8 +156,11 @@ function graph({ middle, changedController, rerun, fault, otherVersion }) {
   if (fault === "linked attempt") second.recovery.attempt = "2";
   if (fault === "linked digest")
     second.recovery.originsSha256 = hash("different writer map");
+  if (fault === "cycle") second.recovery.run = "14";
   // Pin the actual predecessor bytes, even when its own link is wrong.
   let map = middle ? continuation("14", second, source) : second;
+  const third = twoHops ? map : null;
+  if (third) map = continuation("15", third, source);
   if (fault === "empty upload attempt") map.recovery.attempt = "2";
   const evidence = fixture(map);
   const { publicationHistory } = evidence;
@@ -182,6 +193,8 @@ function graph({ middle, changedController, rerun, fault, otherVersion }) {
     );
   }
   const earlier = middle ? [predecessor(second, middle), writer] : [writer];
+  if (fault === "missing link") earlier.shift();
+  if (third) earlier.unshift(predecessor(third, "skipped"));
   if (fault === "summary") admission.jobs = inventory();
   if (fault === "unresolved") {
     const pending = structuredClone(writer.jobs.jobs[0]);
@@ -237,7 +250,12 @@ function graph({ middle, changedController, rerun, fault, otherVersion }) {
       Object.assign(job, { status: "queued", conclusion: null });
     else job.name = "publish";
   }
-  publicationHistory.history = [admission, ...earlier].map(publicationSummary);
+  evidence.publicationHistory = publicationSnapshot(
+    map,
+    [admission, ...earlier],
+    encode(map),
+  );
+  assert.equal(evidence.publicationHistory.schemaVersion, 2);
   let active = admission;
   if (rerun) {
     // Live staging sees attempt 2. The archive retains attempt 1's admission.
@@ -254,6 +272,12 @@ function graph({ middle, changedController, rerun, fault, otherVersion }) {
     originsSha256: hash(encode(map)),
   };
   const archived = JSON.parse(encode(evidence));
+  const snapshot = archived.publicationHistory;
+  if (fault === "changed execution") {
+    // Both live views still describe the same effect, but no longer the
+    // execution that admission authenticated before the stage-only rerun.
+    writer.jobs.jobs[0].runner_id++;
+  }
   return {
     live: () =>
       verifyPublicationHistory(
@@ -261,12 +285,38 @@ function graph({ middle, changedController, rerun, fault, otherVersion }) {
         map,
         [active, ...earlier],
         rerun ? "stage" : "admit",
+        rerun ? snapshot : undefined,
       ),
     archived: () =>
       verifyRetainedStageHistory(map, qualified, release.version, archived),
     map,
+    snapshot,
   };
 }
+
+test("the next producer reopens both no-write maps from an admission artifact", () => {
+  const second = continuation("13", original, controller);
+  const third = continuation("14", second, controller);
+  const final = continuation("15", third, controller);
+  const snapshot = JSON.parse(
+    encode(
+      publicationSnapshot(
+        third,
+        [predecessor(second, "prewrite")],
+        encode(third),
+      ),
+    ),
+  );
+  const uploads = retainedUploads(final, snapshot, encode(third));
+  assert.deepEqual([...uploads.keys()], ["14", "13"]);
+  assert.deepEqual(uploads.get("13").bytes, encode(second));
+  snapshot.history[0].originsBase64 = encode(original).toString("base64");
+  assert.throws(() => retainedUploads(final, snapshot, encode(third)));
+  assert.throws(
+    () => retainedUploads(final, undefined, encode(third)),
+    /Unavailable authenticated predecessor map/u,
+  );
+});
 
 for (const [label, options, accepted] of [
   ["canonical unrelated version", { otherVersion: "5.0.1" }, true],
@@ -312,6 +362,27 @@ for (const [label, options, accepted] of [
     false,
   ],
   ["direct writer recovery", {}, true],
+  ["two no-write predecessors", { middle: "prewrite", twoHops: true }, true],
+  [
+    "cyclic recovery through two predecessors",
+    { middle: "prewrite", twoHops: true, fault: "cycle" },
+    false,
+  ],
+  [
+    "missing intermediate predecessor",
+    { middle: "prewrite", twoHops: true, fault: "missing link" },
+    false,
+  ],
+  [
+    "wrong writer digest behind two predecessors",
+    { middle: "prewrite", twoHops: true, fault: "linked digest" },
+    false,
+  ],
+  [
+    "wrong writer attempt behind two predecessors",
+    { middle: "prewrite", twoHops: true, fault: "linked attempt" },
+    false,
+  ],
   [
     "writer upload attempt contradicts the direct effect",
     { fault: "writer upload attempt" },
@@ -358,7 +429,7 @@ for (const [label, options, accepted] of [
     const { live, archived, map } = graph(options);
     assert.deepEqual(
       collectRetainedRunIds(map, map.recovery.run),
-      options.middle ? ["13", "12"] : ["12"],
+      options.middle ? [map.recovery.run, "12"] : ["12"],
     );
     for (const verify of [live, archived]) {
       await t.test(verify.name, () => {
@@ -368,6 +439,38 @@ for (const [label, options, accepted] of [
     }
   });
 }
+
+test("v5 requires the recorded writer attempt and versioned admission evidence", () => {
+  const { snapshot, archived } = graph({ middle: "prewrite", twoHops: true });
+  archived();
+  const writer = snapshot.history.find(({ run }) => run.id === 12);
+  assert.equal(writer.originsBase64, encode(original).toString("base64"));
+  const prior = snapshot.history.find(({ run }) => run.id === 13);
+  const originalBytes = prior.originsBase64;
+  assert.equal(
+    originalBytes,
+    encode(continuation("13", original)).toString("base64"),
+  );
+  prior.originsBase64 = writer.originsBase64;
+  assert.throws(archived, assert.AssertionError);
+  prior.originsBase64 = originalBytes;
+  assert.equal(writer.uploadAttempt, "1");
+  delete writer.uploadAttempt;
+  assert.throws(archived, assert.AssertionError);
+  writer.uploadAttempt = "1";
+  snapshot.schemaVersion = 1;
+  assert.throws(archived, assert.AssertionError);
+});
+
+test("stage refresh cannot replace the admitted writer execution", () => {
+  const { live, archived, snapshot } = graph({
+    rerun: true,
+    fault: "changed execution",
+  });
+  assert.equal(snapshot.attempt, "1");
+  archived();
+  assert.throws(live, /Publication execution changed/);
+});
 
 test("the producer validates the transitive writer map before recording its digest", () => {
   for (const fault of ["null origin", "wrong review", "channel", "operationId"])

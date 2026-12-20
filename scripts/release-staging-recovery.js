@@ -13,7 +13,10 @@ import {
 } from "./release-coordinates.js";
 import assert from "node:assert/strict";
 import { inventoryIdentity, jobIdentity } from "./github-job-execution.js";
-import { verifyRetainedHistoryChain } from "./publication-history-verifier.js";
+import {
+  verifyHistoryRefresh,
+  verifyRetainedHistoryChain,
+} from "./publication-history-verifier.js";
 import {
   authenticatePublicationAttempts,
   attemptedPublicationJobs,
@@ -229,42 +232,49 @@ export function verifyRetainedPreflight(
   );
   const history = publicationHistory.history;
   const refreshed = [];
-  for (const id of new Set([origin.run, map.recovery.run])) {
-    const snapshots = history.filter((row) => String(row.run.id) === id);
-    assert.equal(snapshots.length, 1, "Missing or ambiguous recovery run");
-    const [snapshot] = snapshots;
-    const attempts = observed.writerAttempts
-      .filter(({ run }) => String(run.id) === id)
-      .map(({ run, inventory }) => ({ run, jobs: inventory }))
-      .sort((a, b) => a.run.run_attempt - b.run.run_attempt);
-    assert.ok(
-      attempts.length >= snapshot.attempts.length && attempts.length > 0,
-      "Incomplete refreshed history",
-    );
-    for (const [index, prior] of snapshot.attempts.entries()) {
-      const latest = attempts[index];
-      assert.equal(latest.run.run_attempt, prior.run.run_attempt);
-      assert.equal(latest.run.head_sha, prior.run.head_sha);
-      assert.deepEqual(
-        inventoryIdentity(latest.jobs),
-        inventoryIdentity(prior.jobs),
-        "Publication execution changed",
-      );
-    }
+  const grouped = new Map();
+  for (const { run, inventory } of observed.writerAttempts) {
+    if (run.path !== entry.run.path || String(run.id) === map.run) continue;
+    const id = String(run.id);
+    if (!grouped.has(id)) grouped.set(id, []);
+    grouped.get(id).push({ run, jobs: inventory });
+  }
+  for (const [id, attempts] of grouped) {
+    attempts.sort((a, b) => a.run.run_attempt - b.run.run_attempt);
     const run = attempts.at(-1).run;
     const { executions } = authenticatePublicationAttempts(run, attempts);
     const effects = attemptedPublicationJobs({
       total_count: executions.length,
       jobs: executions,
     });
-    refreshed.push({
+    const snapshot = history.find((row) => String(row.run.id) === id);
+    const row = {
       ...snapshot,
       run,
       attempts,
       jobs: { total_count: effects.length, jobs: effects },
-    });
+    };
+    if (effects.length) {
+      assert.equal(effects.length, 1, "Competing publication effect");
+      const [effect] = effects;
+      const producer = observed.writers.find(
+        (other) =>
+          String(other.run.id) === id &&
+          other.job.id === effect.id &&
+          other.attempt === effect.run_attempt,
+      );
+      assert.ok(producer, "Missing authenticated publication effect");
+      assert.deepEqual(jobIdentity(producer.job), jobIdentity(effect));
+      const bytes = retainedFileBytes(
+        producer.files["frozen-release/release-manifest.json"],
+      );
+      row.version = JSON.parse(bytes).version;
+      row.manifestSha256 = hash(bytes);
+    }
+    refreshed.push(row);
   }
-  verifyRetainedHistoryChain({
+  verifyHistoryRefresh(publicationHistory, refreshed, map);
+  const path = verifyRetainedHistoryChain({
     history: refreshed,
     currentRun: map.run,
     origin,
@@ -272,8 +282,21 @@ export function verifyRetainedPreflight(
     version: release.version,
     manifestSha256: map.manifestSha,
   });
-  const writer = refreshed[0];
+  const writer = path.at(-1);
   const selected = writer.attempts[entry.attempt - 1];
+  if (review.retainedStage !== undefined)
+    assert.deepEqual(
+      review.retainedStage,
+      {
+        run: origin.run,
+        attempt: origin.attempt,
+        job: String(entry.job.id),
+        journalSha256: hash(
+          retainedFileBytes(entry.files["staging-journal/core.jsonl"]),
+        ),
+      },
+      "Retaining a stage requires the exact original journal approval",
+    );
   assert.deepEqual(
     inventoryIdentity(selected.jobs),
     inventoryIdentity(entry.inventory),
