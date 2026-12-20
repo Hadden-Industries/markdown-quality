@@ -365,6 +365,14 @@ To end review churn permanently, divide verification into two explicit tiers and
    Verify 100% verbatim diff coverage in the review transcript.
    Fix any Bucket 1 (in-spec) findings in at most one consolidated follow-up commit and re-verify before advancing to Milestone 2.
 
+**Sequencing amendment approved on 20 December 2026.**
+The maintainer authorized independent Milestone 2 source work, testing and ordinary review while Milestone 1 remains held at signed `3127580ce39708611537c6805f31a1704407a510`.
+All six exact findings and seven cumulative findings remain open, with two overlaps giving eleven distinct blockers.
+They cover npm responses and step inventories on purported nonexecutions, native ownership, older predecessor journals, setup retry ZIPs, companion digests, repository identity, restore-waiver authority, acquired ZIP identity, receipt-free artifact IDs and duplicate stage IDs.
+Resolve all eleven and complete Milestone 1 verification before Milestone 3, candidate freeze or release.
+The amendment changes sequencing only.
+Keep both holdouts sealed and defer Security until ordinary review issues are resolved.
+
 ---
 
 ### Milestone 2: Formal Specification, Pure Lexical Inline-Math Scanner, Closed Quotation Stack, and Direct AST-Bound Edit Verifier
