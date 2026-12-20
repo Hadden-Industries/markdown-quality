@@ -12,6 +12,7 @@ import { join, dirname } from "node:path";
 import { releaseFixture } from "./release-fixture.js";
 import { stagedUpload } from "./publication-history-fixture.js";
 import { reviewedChannelStagingSteps } from "../scripts/publication-steps.js";
+import { releaseQualificationWorkflow } from "../scripts/release-qualification.js";
 import { native } from "../scripts/commands.js";
 import { archiveDigests, hash } from "../scripts/release-bytes.js";
 import { rollbackRelease } from "../scripts/release-identity.js";
@@ -652,6 +653,11 @@ function originalStage(t, run, version, candidateRun = "1") {
       JSON.stringify({
         id: Number(candidateRun),
         run_attempt: 1,
+        repository: run.repository,
+        head_repository: run.head_repository,
+        head_branch: "main",
+        path: releaseQualificationWorkflow,
+        event: "workflow_dispatch",
         head_sha: manifest.source.head,
         status: "completed",
         conclusion: "success",
@@ -734,6 +740,7 @@ test("a v5 writer export requires the actual core request even when Windows stag
     members,
     checkpoints = [],
     decision = origin.reviewSha256,
+    controllerVersion = version,
   ) =>
     collectWriterHistory({
       ...f.options,
@@ -745,7 +752,7 @@ test("a v5 writer export requires the actual core request even when Windows stag
           "/.github/workflows/release-history.yml@refs/heads/main",
       },
       only: writerOnly ? { run: "109", attempt: "1" } : undefined,
-      command: () => JSON.stringify({ version }),
+      command: () => JSON.stringify({ version: controllerVersion }),
       approvedControllers: new Set([currentSource]),
       intents: [
         {
@@ -788,18 +795,19 @@ test("a v5 writer export requires the actual core request even when Windows stag
   const mapName = "frozen-release/publication-origins.json";
   const missingJournal = structuredClone(completed);
   delete missingJournal.writers[0].files[journalName];
-  const changedProvider = structuredClone(completed);
   const providerName = "provider/run.json";
   const provider = JSON.parse(
-    retainedFileBytes(changedProvider.writers[0].files[providerName]),
+    retainedFileBytes(completed.writers[0].files[providerName]),
   );
   assert.equal(provider.run_attempt, 1);
-  const providerBytes = Buffer.from(
-    JSON.stringify({ ...provider, run_attempt: 2 }),
-  );
-  changedProvider.writers[0].files[providerName] = {
-    sha256: hash(providerBytes),
-    base64: providerBytes.toString("base64"),
+  const changedProvider = (fields) => {
+    const changed = structuredClone(completed);
+    const bytes = Buffer.from(JSON.stringify({ ...provider, ...fields }));
+    changed.writers[0].files[providerName] = {
+      sha256: hash(bytes),
+      base64: bytes.toString("base64"),
+    };
+    return changed;
   };
   const changedCandidate = structuredClone(completed);
   const files = changedCandidate.writers[0].files;
@@ -826,8 +834,18 @@ test("a v5 writer export requires the actual core request even when Windows stag
     ["missing executed-stage journal", missingJournal, /journal/iu],
     [
       "candidate provider attempt different from the review",
-      changedProvider,
+      changedProvider({ run_attempt: 2 }),
       /candidate.*attempt/iu,
+    ],
+    [
+      "failed candidate qualification",
+      changedProvider({ conclusion: "failure" }),
+      assert.AssertionError,
+    ],
+    [
+      "candidate qualification for a different source",
+      changedProvider({ head_sha: priorSource }),
+      assert.AssertionError,
     ],
     [
       "candidate different from the retained review",
@@ -835,6 +853,48 @@ test("a v5 writer export requires the actual core request even when Windows stag
       /candidate/iu,
     ],
   ];
+  await t.test(
+    "a historical 4.1.0 request without an approval is inspectable but cannot authorize a current writer",
+    async (t) => {
+      const legacy = originalStage(t, run, "4.1.0");
+      delete legacy.entry.files["provider/release-review.json"];
+      const members = membersFor({ writers: [legacy.entry] });
+      const inspected = await collect(false, members);
+      assert.deepEqual(inspected.missing, []);
+      assert.equal(reread(inspected).writers.length, 1);
+      for (const controller of ["4.1.0", version]) {
+        await t.test("writer-only export on " + controller, async () => {
+          await assert.rejects(
+            collect(true, members, [], legacy.origin.reviewSha256, controller),
+            /approval|review|decision|version/iu,
+          );
+        });
+        await t.test("current signed checkpoint on " + controller, () => {
+          assert.throws(
+            () =>
+              h.verify(
+                {
+                  schemaVersion: 2,
+                  repository: run.repository.full_name,
+                  complete: true,
+                  writers: inspected.writers,
+                  writerAttempts: inspected.writerAttempts,
+                  targetQualifications: [],
+                  currentWriter: {
+                    ...result.currentWriter,
+                    version: controller,
+                    decisions: {},
+                  },
+                },
+                encodeHistoryCheckpoint,
+                () => JSON.stringify({ version: controller }),
+              ),
+            /approval|review|decision|version/iu,
+          );
+        });
+      }
+    },
+  );
   for (const [reason, observed, rejection] of faults) {
     for (const writerOnly of [true, false]) {
       const mode = writerOnly ? "writer-only" : "completed";
@@ -983,6 +1043,42 @@ test("a v5 writer export requires the actual core request even when Windows stag
       () => {
         assert.throws(() => check({ 1: digest }), assert.AssertionError);
         assert.deepEqual(check({}).currentWriter.decisions, {});
+      },
+    );
+    await t.test(
+      conclusion + " checkpoint remains usable without settling any request",
+      async () => {
+        const verified = check({});
+        const admitted = await admitPriorReleaseEffects(
+          { operation: "archive", version, operationId: "fixture-archive" },
+          {
+            env: {
+              ...f.env,
+              GITHUB_WORKFLOW_REF:
+                run.repository.full_name +
+                "/.github/workflows/github-release.yml@refs/heads/main",
+            },
+            checkpoints: [verified],
+            collectHistory: async ({ checkpoints }) => {
+              const observed = await collect(
+                true,
+                undefined,
+                checkpoints,
+                digest,
+              );
+              assert.deepEqual(observed.writers, verified.writers);
+              assert.deepEqual(observed.currentWriter.decisions, {});
+              return observed;
+            },
+          },
+        );
+        assert.deepEqual(verified.currentWriter.decisions, {});
+        assert.deepEqual(
+          admitted.writers.map((writer) => writer.job),
+          [empty.job.id],
+        );
+        assert.deepEqual(admitted.settled, {});
+        assert.deepEqual(admitted.stagingReconciliations, []);
       },
     );
   }

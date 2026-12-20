@@ -391,7 +391,7 @@ function verifyUpload(row, selected, writer, artifacts, memberDigests) {
     "Upload artifact reused across publication runs",
   );
   artifacts.add(receipt.id);
-  const members = [manifestSha256, link.originsSha256];
+  const members = [link.run, link.attempt, manifestSha256, link.originsSha256];
   if (memberDigests.has(receipt.digest))
     assert.deepEqual(
       memberDigests.get(receipt.digest),

@@ -937,6 +937,26 @@ for (const field of ["originsSha256", "manifestSha256"]) {
   }
 }
 
+test("the same ZIP and member digests cannot identify distinct publication runs", () => {
+  const { snapshot, archive } = historicalRecovery("absent", {
+    receipt: { field: "matching" },
+  });
+  const peer = snapshot.history[2];
+  delete peer.originsBase64;
+  const another = structuredClone(peer);
+  for (const { run, jobs } of [another, ...another.attempts]) {
+    run.id = 16;
+    for (const job of jobs.jobs) job.run_id = 16;
+  }
+  another.uploadReceipt.run = "16";
+  another.uploadReceipt.id++;
+  another.uploadReceipt.digest = "sha256:" + hash("different ZIP");
+  snapshot.history.push(another);
+  archive();
+  another.uploadReceipt.digest = peer.uploadReceipt.digest;
+  assert.throws(archive, assert.AssertionError);
+});
+
 test("the same archive digest cannot authenticate two different manifests", () => {
   const { snapshot, archive } = historicalRecovery("absent", {
     receipt: { field: "matching" },
@@ -1608,6 +1628,192 @@ test("planned publication admits only a genuinely different prior version", asyn
     );
 });
 
+function offlineRuns(entries) {
+  return ([, url]) => {
+    const route = url.split("/actions/runs")[1];
+    if (route.startsWith("?")) {
+      const filter = new URLSearchParams(route);
+      const runs = entries
+        .map(({ run }) => run)
+        .filter(
+          (run) => !filter.has("status") || filter.get("status") === run.status,
+        );
+      return JSON.stringify([
+        { total_count: runs.length, workflow_runs: runs },
+      ]);
+    }
+    const [, id, , attempt, jobs] = route.split("/");
+    const entry = entries.find(({ run }) => String(run.id) === id);
+    const selected = attempt ? entry.attempts[Number(attempt) - 1] : entry;
+    return JSON.stringify(jobs ? selected.jobs : selected.run);
+  };
+}
+
+function historicalStage(t, carried, withReceipt) {
+  const root = mkdtempSync(join(tmpdir(), "historical-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const version = "4.1.0";
+  const archive = { ...release.archives[0], version };
+  const subject = {
+    ...release,
+    version,
+    schemaVersion: 2,
+    archives: [archive],
+  };
+  const bytes = encode(subject);
+  const owner = { ...original, version, manifestSha: hash(bytes) };
+  const next = (run, previous) => ({
+    ...continuation(run, previous),
+    version,
+    manifestSha: owner.manifestSha,
+  });
+  const second = next("13", owner);
+  const third = next("14", second);
+  const map = carried ? next("15", third) : third;
+  const [, writer] = fixture(second).publicationHistory.history;
+  writer.manifestBytes = bytes;
+  writer.originsBytes = encode(owner);
+  writer.journalBytes = acknowledgedJournal(archive, owner.records[0]);
+  writer.jobs.jobs[0].conclusion = writer.jobs.jobs[0].steps[0].conclusion =
+    "success";
+  attachStageReceipt(writer, writer.jobs.jobs[0]);
+  const prior = (origins) => {
+    const row = predecessor(origins, "stage");
+    row.manifestBytes = bytes;
+    attachStageReceipt(row, row.attempts[0].jobs.jobs[1]);
+    return row;
+  };
+  const selected = prior(second);
+  const immediate = carried ? prior(third) : selected;
+  const previous = carried ? [immediate, selected, writer] : [selected, writer];
+  const evidence = fixture(map);
+  const [active] = evidence.publicationHistory.history;
+  const { stagingProvider } = evidence;
+  for (const entry of [active, stagingProvider, ...previous])
+    for (const { run } of [entry, ...entry.attempts])
+      Object.assign(run, {
+        workflow_id: writerWorkflowIds.publish,
+        run_number: run.id,
+      });
+  const artifact = { ...selected.uploadReceipt };
+  if (carried) delete immediate.uploadReceipt;
+  if (!withReceipt) delete selected.uploadReceipt;
+  const snapshot = JSON.parse(
+    encode(publicationSnapshot(map, [active, ...previous], encode(map))),
+  );
+  verifyPublicationHistory(subject, map, [active, ...previous]);
+  verifyRetainedStageHistory(
+    map,
+    { manifestSha256: owner.manifestSha, originsSha256: hash(encode(map)) },
+    version,
+    {
+      stagingProvider,
+      publicationHistory: snapshot,
+      journalSha256: hash(writer.journalBytes),
+    },
+  );
+  const running = structuredClone(stagingProvider);
+  running.run.status = "in_progress";
+  running.run.conclusion = null;
+  running.attempts[0].run = running.run;
+  Object.assign(running.jobs.jobs[1], {
+    status: "in_progress",
+    conclusion: null,
+    completed_at: null,
+    steps: [],
+  });
+  const entries = [running, ...previous];
+  const write = (folder, name, value) => {
+    const file = join(folder, name);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, value);
+  };
+  write(
+    root,
+    "previous-publication/frozen-release/release-manifest.json",
+    bytes,
+  );
+  write(
+    root,
+    "previous-publication/frozen-release/publication-origins.json",
+    immediate.originsBytes,
+  );
+  write(root, "provider/previous-run.json", encode(immediate.run));
+  write(
+    root,
+    "provider/previous-jobs.json",
+    encode(immediate.attempts[0].jobs),
+  );
+  const requests = [];
+  const download = ({ run, attempt, destination }) => {
+    const row = previous.find((item) => item.run.id === run.id);
+    requests.push(run.id);
+    write(destination, "frozen-release/release-manifest.json", bytes);
+    write(
+      destination,
+      "frozen-release/publication-origins.json",
+      row.originsBytes,
+    );
+    if (row.journalBytes)
+      write(destination, "staging-journal/core.jsonl", row.journalBytes);
+    const origin = row.attempts[attempt - 1];
+    return {
+      artifact: row === selected ? artifact : row.uploadReceipt,
+      run: origin.run,
+      inventory: origin.jobs,
+    };
+  };
+  return {
+    artifact,
+    requests,
+    async refresh() {
+      const history = await readPublicationHistory(
+        map.run,
+        offlineRuns(entries),
+        download,
+        {
+          ...collectionInputs(map, snapshot, root),
+          env: { GITHUB_SHA: controller },
+          approvedControllers: new Set([controller]),
+          intents: [],
+          command: () => JSON.stringify({ version: release.version }),
+        },
+      );
+      verifyPublicationHistory(subject, map, history, "stage", snapshot);
+      return history.find((entry) => entry.run.id === 13).uploadReceipt;
+    },
+  };
+}
+
+for (const carried of [false, true]) {
+  const label = carried ? "carried" : "direct";
+  test(
+    label + " historical no-write stage without an admitted receipt",
+    async (t) => {
+      const { refresh, requests } = historicalStage(t, carried, false);
+      assert.equal(await refresh(), undefined);
+      assert.ok(!requests.includes(13));
+    },
+  );
+  test(
+    label + " historical no-write stage reopens the selected receipt",
+    async (t) => {
+      const { refresh, requests, artifact } = historicalStage(t, carried, true);
+      assert.deepEqual(await refresh(), artifact);
+      assert.ok(requests.includes(13));
+    },
+  );
+  test(
+    label + " historical no-write stage rejects a different acquired artifact",
+    async (t) => {
+      const { refresh, requests, artifact } = historicalStage(t, carried, true);
+      artifact.id++;
+      await assert.rejects(refresh(), assert.AssertionError);
+      assert.ok(requests.includes(13));
+    },
+  );
+}
+
 // Keep the two publish.yml workspaces separate. Stage receives the admission
 // bundle, without admission's previous-publication/provider files.
 function handoff(t, mode, { providerAttempt, historicalPeer } = {}) {
@@ -1705,24 +1911,7 @@ function handoff(t, mode, { providerAttempt, historicalPeer } = {}) {
     "previous-publication/provider/previous-upload.json",
     writer.uploadReceipt,
   );
-  const gh = ([, url]) => {
-    const route = url.split("/actions/runs")[1];
-    if (route.startsWith("?")) {
-      const filter = new URLSearchParams(route);
-      const runs = entries
-        .map(({ run }) => run)
-        .filter(
-          (run) => !filter.has("status") || filter.get("status") === run.status,
-        );
-      return JSON.stringify([
-        { total_count: runs.length, workflow_runs: runs },
-      ]);
-    }
-    const [, id, , attempt, jobs] = route.split("/");
-    const entry = entries.find(({ run }) => String(run.id) === id);
-    const selected = attempt ? entry.attempts[Number(attempt) - 1] : entry;
-    return JSON.stringify(jobs ? selected.jobs : selected.run);
-  };
+  const gh = offlineRuns(entries);
   const download = ({ run, attempt, destination }) => {
     if (historicalPeer && run.id === historicalPeer.run.id) {
       const selected = historicalPeer.attempts[attempt - 1];
@@ -1756,6 +1945,14 @@ function handoff(t, mode, { providerAttempt, historicalPeer } = {}) {
       put(destination, "provider/run.json", {
         id: Number(ownerReview.candidate.run),
         run_attempt: providerAttempt,
+        repository: writer.run.repository,
+        head_repository: writer.run.head_repository,
+        event: "workflow_dispatch",
+        path: ".github/workflows/release-qualification.yml",
+        head_branch: "main",
+        head_sha: release.source.head,
+        status: "completed",
+        conclusion: "success",
       });
     mkdirSync(join(destination, "staging-journal"));
     writeFileSync(

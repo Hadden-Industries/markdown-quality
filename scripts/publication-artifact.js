@@ -67,6 +67,7 @@ export async function downloadPublicationArtifact({
   read = publicationReader(),
   download = downloadEvidence,
   prewrite,
+  selectedAdmission,
   inventory,
 }) {
   assert.ok(Number.isSafeInteger(run.id) && run.id > 0);
@@ -96,6 +97,22 @@ export async function downloadPublicationArtifact({
       maximum: 64 * 1024 * 1024,
       expectedArtifact: artifact,
     });
+  if (selectedAdmission) {
+    const selected = verifyPrewriteAttempt(prewrite, {
+      run: run.id,
+      attempt,
+      source: run.head_sha,
+    });
+    assert.deepEqual(inventoryIdentity(jobs), inventoryIdentity(selected.jobs));
+    const admit = jobs.jobs.find((job) => job.name === "admit");
+    assert.equal(admit?.id, selectedAdmission.job);
+    const label = "publication-admission-" + attempt;
+    const original = await publicationUploadAcknowledgment(admit, label, read);
+    assert.ok(original, "Unavailable original admission upload");
+    for (const key of ["name", "id", "digest"])
+      assert.equal(original[key], selectedAdmission[key]);
+    return { ...(await readArtifact(original)), admissionOnly: true };
+  }
   if (writer) {
     assert.equal(run.event, "workflow_dispatch");
     const acknowledgment = await publicationUploadAcknowledgment(
@@ -190,6 +207,7 @@ export async function acquirePublicationArtifact({
   download = downloadEvidence,
   checkpoints = () => [],
   prewrite,
+  selectedAdmission,
   observed,
 }) {
   assert.match(String(runId), /^[1-9]\d{0,15}$/u);
@@ -220,6 +238,7 @@ export async function acquirePublicationArtifact({
         download,
         inventory,
         prewrite,
+        selectedAdmission,
       });
       return { artifact, run, inventory };
     } catch (error) {

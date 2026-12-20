@@ -37,6 +37,42 @@ import { tmpdir } from "node:os";
 import { hash } from "../scripts/release-bytes.js";
 import { parse, stringify } from "yaml";
 
+test("a retained admission receipt selects the acknowledged upload even with a separate stage", async () => {
+  const f = publicationHistoryFixture(1);
+  Object.assign(f.run, { status: "completed", conclusion: "success" });
+  f.attempts[0].run = { ...f.run };
+  const admit = { ...f.job(1, "success", "admit"), id: 55 };
+  const receipt = {
+    job: 55,
+    name: "publication-admission-1",
+    id: 81,
+    digest: "sha256:" + hash("fixture approval"),
+  };
+  const { log, step } = stagedUpload(admit, receipt);
+  admit.steps = [step];
+  f.set(1, [admit, { ...f.job(1, "skipped"), steps: [] }]);
+  const input = {
+    run: f.run,
+    attempt: 1,
+    inventory: f.attempts[0].jobs,
+    prewrite: f,
+    selectedAdmission: receipt,
+    read: async () => log,
+    download: async ({ id }) => {
+      assert.equal(id, 81);
+      return receipt;
+    },
+  };
+  assert.equal((await downloadPublicationArtifact(input)).admissionOnly, true);
+  await assert.rejects(
+    downloadPublicationArtifact({
+      ...input,
+      selectedAdmission: { ...receipt, id: 82 },
+    }),
+    assert.AssertionError,
+  );
+});
+
 test("prewrite continuation admits only complete native proof and an authenticated admission artifact", async () => {
   const f = publicationHistoryFixture(1);
   Object.assign(f.run, { status: "completed", conclusion: "failure" });
