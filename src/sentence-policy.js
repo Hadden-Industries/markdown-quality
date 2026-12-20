@@ -47,3 +47,82 @@ export const numberedReferenceAbbreviations = Object.freeze([
   "Vol",
   "vol",
 ]);
+
+// Only adjacent candidates share a delimiter. Maximize the number of
+// independent, strong spans over the entire path, then reconstruct once.
+export function* selectChain(chain) {
+  const keep = new Uint8Array(chain.length);
+  let suffix = [0, 0, 0, 0],
+    nonadjacent = suffix;
+  for (let i = chain.length - 1; i >= 0; i--) {
+    const item = chain.at(i);
+    const previous = suffix;
+    const score = [
+      nonadjacent[0] + Number(item.strong),
+      nonadjacent[1] + Number(item.credible),
+      nonadjacent[2] + Number(item.independent === true),
+      nonadjacent[3] + 1,
+    ];
+    const differing = score.findIndex((value, j) => value !== suffix[j]);
+    const handoff = item.number && keep[i + 1] && chain.at(i + 1).credible;
+    if (!handoff && (differing < 0 || score[differing] > suffix[differing])) {
+      keep[i] = 1;
+      suffix = score;
+    }
+    nonadjacent = previous;
+  }
+  for (let i = 0; i < chain.length; i++) if (keep[i]) yield chain.at(i++, true);
+}
+
+// Store only the ends and lexical flags of a shared-delimiter path.
+// The next span starts at the preceding closing sign. Singletons need
+// no buffer and dense runs do not retain an object per dollar.
+export function* selectExpressions(candidates) {
+  let first, last, data, joins;
+  const path = {
+    length: 0,
+    at(i, emit) {
+      if (i === 0) return first;
+      const bits = data[i * 2 + 1];
+      const item = {
+        start: data[2 * i - 2] - 1,
+        end: data[2 * i],
+        strong: !!(bits & 1),
+        credible: !!(bits & 2),
+        independent: !!(bits & 2),
+        number: !!(bits & 4),
+      };
+      if (emit) item.joins = joins?.get(i);
+      return item;
+    },
+  };
+  for (const item of candidates) {
+    if (first && last !== item.start + 1) {
+      if (path.length === 1) yield first;
+      else yield* selectChain(path);
+      first = joins = undefined;
+    }
+    if (!first) {
+      first = item;
+      path.length = 1;
+    } else {
+      const i = path.length++;
+      data ??= new Uint32Array(16);
+      if (i === 1) data[0] = first.end;
+      if (i * 2 === data.length) {
+        const grown = new Uint32Array(data.length * 2);
+        grown.set(data);
+        data = grown;
+      }
+      data[i * 2] = item.end;
+      data[i * 2 + 1] =
+        Number(item.strong) +
+        2 * Number(item.credible) +
+        4 * Number(item.number);
+      if (item.joins) (joins ??= new Map()).set(i, item.joins);
+    }
+    last = item.end;
+  }
+  if (path.length === 1) yield first;
+  else if (first) yield* selectChain(path);
+}

@@ -6,7 +6,9 @@ import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { parse } from "../../src/analysis.js";
 import {
+  displayLiteral,
   expressionCandidates,
+  expressionGap,
   inlineExpressions,
 } from "../../src/literal-protection.js";
 import {
@@ -34,11 +36,37 @@ export function renderGeneratedCase({
   };
 }
 
+// Preserve the production text-node boundary even when a promoted document
+// includes multiple paragraphs, inline wrappers, hard breaks or displays.
+function* formulaRanges(input, tree, scan) {
+  const pending = [{ node: tree, quoted: false, heading: false }];
+  while (pending.length) {
+    const { node, quoted, heading } = pending.pop();
+    if (displayLiteral(input, node)) continue;
+    if (node.type === "text") {
+      yield* scan(
+        input,
+        node.position.start.offset,
+        node.position.end.offset,
+        quoted || heading ? undefined : expressionGap,
+      );
+    }
+    for (let i = (node.children?.length ?? 0) - 1; i >= 0; i--)
+      pending.push({
+        node: node.children[i],
+        quoted: quoted || node.type === "blockquote",
+        heading: heading || node.type === "heading",
+      });
+  }
+}
+
 export function observeGeneratedCase({ input }) {
   const tree = parse(input);
   const output = formatSentences(input, tree);
   return {
-    spans: [...inlineExpressions(input)].map(({ start, end }) => [start, end]),
+    spans: [...formulaRanges(input, tree, inlineExpressions)].map(
+      ({ start, end }) => [start, end],
+    ),
     diagnostics: auditSentenceLayout(input, tree),
     output,
     repeat: formatSentences(output, parse(output)),
@@ -49,10 +77,10 @@ export function hasCompetingEndpoints(document) {
   const [amountStart] = document.amount;
   const [start, end] = document.expression;
   let priceEdge = false;
-  for (const edge of expressionCandidates(
+  for (const edge of formulaRanges(
     document.input,
-    0,
-    document.input.length,
+    parse(document.input),
+    expressionCandidates,
   )) {
     if (edge.start === amountStart && edge.end === start + 1) priceEdge = true;
     if (edge.start === start && edge.end === end) return priceEdge;

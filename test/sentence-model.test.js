@@ -233,21 +233,31 @@ function checkDocuments(examples, total) {
   assert.equal(seen.size, count);
 }
 
+// Preserve the authored mixed-dollar spelling as a lexical check. Also
+// require the same refusal and line for an explicitly literal second sign.
+function assertPriceRefusal(input, line) {
+  const marker = input.lastIndexOf("$");
+  assert(marker > 0);
+  const escaped = input.slice(0, marker) + "\\" + input.slice(marker);
+  for (const source of [input, escaped]) {
+    const tree = parse(source);
+    assert.deepEqual([...inlineExpressions(source)], [], source);
+    assert.deepEqual(
+      auditSentenceLayout(source, tree).map((t) => [t.rule, t.line]),
+      [["fused", line]],
+      source,
+    );
+    assert.equal(formatSentences(source, tree), source, source);
+  }
+}
+
 test("ordinary prices cannot claim the independent sentence between two amounts", () => {
   let count = 0;
   for (const price of prices)
     for (const clause of ["Alpha!Beta.", "*Alpha*!Beta.", "Alph&#97;!Beta."])
       for (const amount of ["5$", "5.50$", "5,50$", "𝟝$"]) {
         const input = price + " " + clause + " I paid " + amount + ".\n";
-        const tree = parse(input);
-        assert.deepEqual([...inlineExpressions(input)], [], input);
-        assert.ok(
-          auditSentenceLayout(input, tree).some(
-            (t) => t.rule === "fused" && t.line === 1,
-          ),
-          input,
-        );
-        assert.equal(formatSentences(input, tree), input);
+        assertPriceRefusal(input, 1);
         count++;
       }
   assert.equal(count, 276);
@@ -267,12 +277,7 @@ test("independent price and equation clauses cannot borrow one another's delimit
   ]) {
     for (const amount of ["Total: 5$", "Total:𝟝$", "I paid 5.50$"]) {
       const prose = price + " Alpha!Beta. " + amount + ".\n";
-      assert.deepEqual([...inlineExpressions(prose)], [], prose);
-      assert.deepEqual(
-        auditSentenceLayout(prose, parse(prose)).map((d) => [d.rule, d.line]),
-        [["fused", 1]],
-        prose,
-      );
+      assertPriceRefusal(prose, 1);
       for (const prefix of ["Use ", "Calculate 2^", "Use f(", "Use x="])
         for (const coefficient of ["2", "3.5"])
           for (const pad of ["", "  "])
@@ -311,11 +316,16 @@ test("independent price and equation clauses cannot borrow one another's delimit
 test("symbolic starts and attached units exercise both shared endpoints", () => {
   const sources = new Set();
   const reached = { neither: 0, left: 0, right: 0, both: 0 };
-  for (const price of [
-    "",
-    "It costs $10 (tax included). ",
-    "Rate: $5/h. ",
-    "Offer $-10.00 (per ticket). ",
+  // Only an actual quotient supplies a left mathematical contender under
+  // DEC-01. Retain the original four frames and replace the lost overlap
+  // coverage with two additional frames containing a symbolic divisor.
+  for (const [price, quotient] of [
+    ["", false],
+    ["It costs $10 (tax included). ", false],
+    ["Rate: $5/h. ", true],
+    ["Offer $-10.00 (per ticket). ", false],
+    ["Rate: $3/n. ", true],
+    ["Rate: $8/x. ", true],
   ])
     for (const prefix of ["Use (", "Use x=", "Calculate 2^"])
       for (const formula of [
@@ -347,6 +357,16 @@ test("symbolic starts and attached units exercise both shared endpoints", () => 
           const candidates = [...expressionCandidates(input, 0, input.length)];
           const left = candidates.some((c) => c.end - 1 === start);
           const right = candidates.some((c) => c.start === end - 1);
+          assert(
+            candidates.some((c) => c.start === start && c.end === end),
+            input,
+          );
+          assert.equal(left, quotient && !formula.startsWith("$2"), input);
+          assert.equal(
+            right,
+            Boolean(suffix) && /[)}]\$$/u.test(formula),
+            input,
+          );
           reached[
             left ? (right ? "both" : "left") : right ? "right" : "neither"
           ]++;
@@ -356,8 +376,11 @@ test("symbolic starts and attached units exercise both shared endpoints", () => 
             input,
           );
         }
-  assert.equal(sources.size, 336);
-  assert.deepEqual(reached, { neither: 66, left: 162, right: 54, both: 54 });
+  assert.equal(sources.size, 336 + 168);
+  // Left: 3 quotients × 3 prefixes × 6 symbolic starts × 4 tails.
+  // Right: 6 frames × 3 prefixes × 3 closing groups × 3 unit tails.
+  // Both: 3 quotients × 3 prefixes × 2 symbolic groups × 3 unit tails.
+  assert.deepEqual(reached, { neither: 180, left: 162, right: 108, both: 54 });
 });
 
 test("currency amounts and note scopes preserve the original diagnostic line", () => {
@@ -379,16 +402,7 @@ test("currency amounts and note scopes preserve the original diagnostic line", (
           intro +
           amount +
           ".\n";
-        assert.deepEqual([...inlineExpressions(source)], [], source);
-        assert.deepEqual(
-          auditSentenceLayout(source, parse(source)).map((t) => [
-            t.rule,
-            t.line,
-          ]),
-          [["fused", 3]],
-          source,
-        );
-        assert.equal(formatSentences(source, parse(source)), source);
+        assertPriceRefusal(source, 3);
       }
 });
 

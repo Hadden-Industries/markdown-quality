@@ -2772,7 +2772,7 @@ test("sentence boundaries preserve attached notes, issue references and ordered 
   );
 });
 
-test("task code continuations retain the literal value", () => {
+test("task code operators retain their authored spaces and line endings", async () => {
   const examples = [
     [
       "- [ ] Verify \x60status != OK\x60.\n",
@@ -2783,9 +2783,45 @@ test("task code continuations retain the literal value", () => {
       "> - [ ] Verify \x60status !=\n> OK\x60.\n",
     ],
   ];
-  for (const [source, expected] of examples) {
-    assert.equal(formatSentences(source, parse(source)), expected);
-    assert.deepEqual(kinds(source), [[1, "fused"]]);
+  for (const [single, multiline] of examples) {
+    for (const source of [single, multiline]) {
+      assert.equal(formatSentences(source, parse(source)), source);
+      assert.deepEqual(kinds(source), []);
+      // The printer removes container indentation inside the span and
+      // retains the authored LF as a lazy continuation.
+      const printed = source.replace(/!=\n(?:  |> )/u, "!=\n");
+      let content = Buffer.from(source);
+      for (const mode of ["check", "format", "format", "check"]) {
+        const result = await processLogicalDocument({
+          root: fileURLToPath(new URL("../", import.meta.url)),
+          path: "docs/sentence-example.md",
+          content,
+          mode,
+        });
+        assert.deepEqual(result.errors, [], source);
+        const layout = mode === "check" && content.toString() !== printed;
+        assert.deepEqual(
+          result.diagnostics.map(({ rule }) => rule),
+          layout ? ["layout"] : [],
+          source,
+        );
+        assert.deepEqual(result.writtenPaths, [], source);
+        assert.equal(result.exitCode, layout ? 1 : 0, source);
+        const output = Buffer.from(result.document.contentBase64, "base64");
+        assert.deepEqual(
+          output,
+          mode === "check" ? content : Buffer.from(printed),
+        );
+        content = output;
+      }
+    }
+    const exterior = single.trimEnd() + " Next.\n";
+    const expected =
+      single + (single.startsWith(">") ? ">       " : "      ") + "Next.\n";
+    assert.deepEqual(kinds(exterior), [[1, "fused"]]);
+    assert.equal(formatSentences(exterior, parse(exterior)), expected);
+    assert.equal(formatSentences(expected, parse(expected)), expected);
+    assert.deepEqual(kinds(expected), []);
   }
 });
 

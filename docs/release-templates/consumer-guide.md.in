@@ -235,16 +235,35 @@ Punctuation at a Markdown boundary can produce a different result from 4.0.1.
   The formatter keeps the speech together and can break before a separate sentence after the closing marks.
   Both unescaped pairs must occur in the same prose scope.
   Matching backtick delimiters remain Markdown code spans.
+  Speech may have spaces inside either delimiter, but it must contain more than whitespace.
+  A closing pair can precede punctuation, a citation such as `[^1]`, or the end of the paragraph.
+  An empty assignment such as `name = ''` and property access such as `''.length` do not close speech.
+  Matched quotes nest in order, including straight quotes, curly quotes, guillemets and Japanese corner brackets.
+  Apostrophes within words do not open new speech.
+  A numeric inch mark cannot close a different kind of quote, and `12'' long` inside TeX speech is a measurement.
+  When nested straight quotes, measurements and assignments are ambiguous, use distinct curly quotes for speech and inline code for assignments.
+  The formatter preserves authored breaks when it cannot resolve the quotation safely.
 - A shortcut reference uses the visible label.
   A leading code span or emphasized phrase can begin a sentence in its own right.
   Inline code is kept literal.
   In a footnote label, an encoded period such as `&#46;` does not make an attached note a new sentence.
 - A single-line expression such as `$E = mc^2. Extra terms$` keeps its punctuation and spacing.
-  Both unescaped single dollar signs must touch the expression in the same Markdown text node.
-  The opening sign starts outside a word, and the closing sign cannot introduce another amount.
-  A number at the start needs a mathematical cue, such as an operator, a power or a TeX command.
-  Ordinary prices such as `$5. Next item costs $10.` still allow a sentence break.
-  Standalone double-dollar display blocks keep their existing treatment.
+  Both single dollar signs must touch the expression in one Markdown text node.
+  A dollar escaped by an odd number of backslashes is literal, even inside math.
+  Runs of two or more dollar signs end an inline candidate, and standalone double-dollar display blocks remain opaque.
+  An opening sign cannot follow a letter or number or be the single marker in `($)`, `[$]` or `{$}`.
+  A closing sign cannot introduce a decimal digit, including one after a period or comma.
+  A possible opening sign before a signed amount such as `$-5` stays available for that amount.
+  Where two expressions share a possible delimiter after punctuation or a group, a following expression starting with a letter, TeX command or signed operand takes precedence over a bare numeric prefix.
+  For example, `Price: $10. Use f(x)$x + y$.` preserves the formula.
+  An ordinary soft line break can join within math in a prose paragraph.
+  A hard break, a quote continuation, a heading boundary or a sentence stop before the break ends the candidate.
+  A number at the start needs a TeX command, mathematical symbol, relation, power, index or arithmetic between operands.
+  A plain number followed by a sentence stop and prose ending in another number needs a complete mathematical expression before that stop.
+  These rules use spelling and punctuation without interpreting the surrounding English.
+  Consistent prefix prices such as `$5. Next item costs $10.` and `$10k and $20k` remain prose.
+  Mixing a prefix price and a trailing dollar sign, as in `Tickets cost $10 + tax. Save 5$ today.`, can look like math.
+  Use prefix prices consistently or escape literal dollars as `\$10` or `5\$`.
 - A symbol or citation without a word can take its cue from following prose.
   For example, `Ready! [^†] .env contains settings.` can break before the footnote when its definition exists.
   The leading period in `\.env` is still part of the filename.
