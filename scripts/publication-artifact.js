@@ -21,7 +21,7 @@ import {
   authenticatePublicationAttempts,
   publicationWorkflow,
   readPublicationAttempts,
-  verifyNoPublicationEffects,
+  verifyPrewriteAttempt,
 } from "./publication-attempts.js";
 
 export const publicationArtifactName = (attempt) => {
@@ -118,11 +118,12 @@ export async function downloadPublicationArtifact({
       `Missing original publication artifact for run ${run.id} attempt ${attempt}`,
     );
   const proof = typeof prewrite === "function" ? prewrite() : prewrite;
-  verifyNoPublicationEffects(proof, {
+  const selected = verifyPrewriteAttempt(proof, {
     run: run.id,
     attempt,
     source: run.head_sha,
   });
+  assert.deepEqual(jobs, selected.jobs);
   const artifacts = [];
   let total;
   for (let page = 1; page <= 5; page++) {

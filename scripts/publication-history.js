@@ -114,7 +114,7 @@ export function verifyPublicationHistory(
         run: origin.run,
         attempt: origin.attempt,
         recovery: original.recovery,
-        decision: original.decision,
+        decision: { ...map.decision, reviewSha256: origin.reviewSha256 },
       },
       release.archives,
     );

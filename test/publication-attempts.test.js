@@ -62,6 +62,24 @@ test("prewrite continuation admits only complete native proof and an authenticat
   };
   assert.equal((await downloadPublicationArtifact(input)).admissionOnly, true);
   assert.equal(downloaded, 1);
+  const later = { ...f.run, run_attempt: 2 };
+  const history = {
+    run: later,
+    attempts: [
+      ...f.attempts,
+      { run: later, jobs: { total_count: 0, jobs: [] } },
+    ],
+  };
+  const selected = { ...input, prewrite: history, download: async () => {} };
+  assert.equal(
+    (await downloadPublicationArtifact(selected)).admissionOnly,
+    true,
+  );
+  history.attempts[1].jobs = { total_count: 1, jobs: [f.job(2, "failure")] };
+  await assert.rejects(
+    downloadPublicationArtifact(selected),
+    /possible prior request/u,
+  );
   f.set(1, [f.job(1, "failure")]);
   input.inventory = f.attempts[0].jobs;
   await assert.rejects(
