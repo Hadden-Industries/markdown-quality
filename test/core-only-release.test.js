@@ -54,6 +54,7 @@ import {
   coreReviewFixture,
   coreReviewRestoreIntegrities as originalIntegrities,
   stageInventory,
+  writerReviewFixture,
 } from "./release-fixture.js";
 import { checkStagedTarball } from "../scripts/verify-staged-tarball.js";
 import { planPublicationOrigins } from "../scripts/publication-origins.js";
@@ -2262,15 +2263,20 @@ test("protected core recovery retains an attributable public stage without repea
     "original-core-stage-published",
   );
   assert.deepEqual([requests, archives, proofs], [1, 1, 1]);
-  function acknowledgedWriter(
-    id,
-    subject = candidate,
-    decision = first.decision,
-    reviewBytes = earlierReview,
-    attempt = 1,
-  ) {
+  function acknowledgedWriter(id, subject = candidate, attempt = 1) {
     const [archive] = subject.archives;
     const subjectBytes = Buffer.from(JSON.stringify(subject));
+    const reviewBytes =
+      subject === candidate ? earlierReview : encode(ownerReview(subject));
+    const decision = { ...first.decision, reviewSha256: hash(reviewBytes) };
+    verifyReleaseAcceptance(
+      reviewBytes,
+      decision.reviewSha256,
+      subject,
+      hash(subjectBytes),
+      "review",
+      { historical: true },
+    );
     const upload = planPublicationOrigins({
       release: subject,
       manifestSha: hash(subjectBytes),
@@ -2325,6 +2331,14 @@ test("protected core recovery retains an attributable public stage without repea
         ),
       },
     };
+  }
+  function ownerReview(subject) {
+    return writerReviewFixture(subject, hash(JSON.stringify(subject)), {
+      controller: first.head,
+      candidate: { run: first.runId, attempt: "1" },
+      channel: first.decision.channel,
+      operationId: first.decision.operationId,
+    });
   }
   const acknowledged = acknowledgedWriter(12);
   await t.test(
@@ -2458,7 +2472,7 @@ test("protected core recovery retains an attributable public stage without repea
       };
       const manifestBytes = Buffer.from(JSON.stringify(subject));
       const digest = hash(manifestBytes);
-      const review = { operationId: prior.operationId, channel: prior.channel };
+      const review = ownerReview(subject);
       const reviewBytes = encode(review);
       const decision = { ...first.decision, reviewSha256: hash(reviewBytes) };
       const params = {
@@ -2575,7 +2589,7 @@ test("protected core recovery retains an attributable public stage without repea
       await t.test(
         "a skipped stage cannot also contain an attempted request",
         async () => {
-          const writer = acknowledgedWriter(12, subject, decision, reviewBytes);
+          const writer = acknowledgedWriter(12, subject);
           const intent = Buffer.from(writer.files[journalKey].base64, "base64")
             .toString()
             .split("\n")[0];
@@ -2657,12 +2671,7 @@ test("protected core recovery retains an attributable public stage without repea
           const admitted = JSON.parse(
             JSON.stringify(publicationSnapshot(initial, history, initialBytes)),
           );
-          const writer = acknowledgedWriter(
-            18,
-            unrelated,
-            decision,
-            reviewBytes,
-          );
+          const writer = acknowledgedWriter(18, unrelated);
           await stageRow(writer);
           const changed = conflictingRequest(writer, unrelated.version);
           for (const attempt of ["1", "2"])
@@ -2702,7 +2711,7 @@ test("protected core recovery retains an attributable public stage without repea
               },
             ],
           };
-          const writer = acknowledgedWriter(19, legacy, decision, reviewBytes);
+          const writer = acknowledgedWriter(19, legacy);
           await stageRow(writer);
           const replay = (observed) =>
             follow([predecessor, inventoryFor(observed)], [observed]);
@@ -2716,12 +2725,7 @@ test("protected core recovery retains an attributable public stage without repea
       await t.test(
         "independent refresh verifies an off-chain stage upload",
         async (t) => {
-          const writer = acknowledgedWriter(
-            16,
-            unrelated,
-            decision,
-            reviewBytes,
-          );
+          const writer = acknowledgedWriter(16, unrelated);
           const admitted = admission(prewrite, await stageRow(writer));
           const replay = (observed) =>
             follow([predecessor, inventoryFor(observed)], [observed], admitted);
@@ -2767,13 +2771,7 @@ test("protected core recovery retains an attributable public stage without repea
             jobs: empty.inventory,
             attempts: [{ run: empty.run, jobs: empty.inventory }],
           });
-          const writer = acknowledgedWriter(
-            17,
-            unrelated,
-            decision,
-            reviewBytes,
-            2,
-          );
+          const writer = acknowledgedWriter(17, unrelated, 2);
           const latest = await stageRow(writer);
           assert.equal(latest.uploadReceipt.attempt, "2");
           const replay = (observed) =>
@@ -2801,12 +2799,7 @@ test("protected core recovery retains an attributable public stage without repea
       await t.test(
         "a new off-chain acknowledgement blocks the first request",
         async () => {
-          const competing = acknowledgedWriter(
-            15,
-            subject,
-            decision,
-            reviewBytes,
-          );
+          const competing = acknowledgedWriter(15, subject);
           await assert.rejects(
             follow([predecessor, inventoryFor(competing)], [competing]),
             /Competing publication effect/u,
@@ -3119,6 +3112,11 @@ test("protected core recovery retains an attributable public stage without repea
         changed.job.steps[0].conclusion = "failure";
         await assert.rejects(
           follow(rerun, snapshot, changed),
+          /Missing original core request journal/u,
+        );
+        // A missing artifact cannot erase the request in the job inventory.
+        await assert.rejects(
+          follow(rerun, snapshot, undefined, changed),
           /Prior same-run stage attempted publication/u,
         );
       });

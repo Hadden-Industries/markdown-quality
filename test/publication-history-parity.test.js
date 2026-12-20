@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { writerReviewFixture } from "./release-fixture.js";
 import { authenticatePublicationAttempts } from "../scripts/publication-attempts.js";
 import { uploadReceipt } from "../scripts/publication-artifact.js";
 import {
@@ -32,7 +33,7 @@ const inventory = (...jobs) => ({ total_count: jobs.length, jobs });
 const release = {
   schemaVersion: 3,
   version: "5.0.0",
-  source: { head: "a".repeat(40) },
+  source: { head: "a".repeat(40), clean: true },
   archives: [
     {
       name: "core",
@@ -46,10 +47,16 @@ const release = {
 const manifestBytes = encode(release);
 const manifestSha = hash(manifestBytes);
 const controller = "b".repeat(40);
+const ownerReview = writerReviewFixture(release, manifestSha, {
+  controller,
+  candidate: { run: "11", attempt: "1" },
+  operationId: "parity",
+  channel: "pilot",
+});
 const decision = {
   channel: "pilot",
   operationId: "parity",
-  reviewSha256: hash("review"),
+  reviewSha256: hash(encode(ownerReview)),
 };
 const original = {
   schemaVersion: 2,
@@ -680,7 +687,10 @@ function acknowledgedJournal(archive, origin) {
   );
 }
 
-function historicalRecovery(fault, { writerMap, producerVersion } = {}) {
+function historicalRecovery(
+  fault,
+  { writerMap, producerVersion, receipt } = {},
+) {
   const version = "4.1.0";
   const archive = { ...release.archives[0], version };
   const subject = {
@@ -720,6 +730,39 @@ function historicalRecovery(fault, { writerMap, producerVersion } = {}) {
     otherArchive,
     JSON.parse(other.originsBytes).records[0],
   );
+  if (receipt) {
+    // Both producers predate mandatory receipts. Preserve the actual jobs
+    // and bind the optional evidence before changing just one claim.
+    const competing = JSON.parse(other.manifestBytes);
+    competing.schemaVersion = 2;
+    competing.version = competing.archives[0].version = "4.1.1";
+    other.manifestBytes = encode(competing);
+    const competingMap = JSON.parse(other.originsBytes);
+    competingMap.version = competing.version;
+    competingMap.manifestSha = hash(other.manifestBytes);
+    other.originsBytes = encode(competingMap);
+    delete other.journalBytes;
+    other.jobs.jobs[0].steps.pop();
+    attachStageReceipt(other, other.jobs.jobs[0]);
+    const row = receipt.selected ? writer : other;
+    const opposite = receipt.selected ? other : writer;
+    switch (receipt.field) {
+      case "absent":
+        delete row.uploadReceipt;
+        break;
+      case "id":
+        row.uploadReceipt.id = opposite.uploadReceipt.id;
+        break;
+      case "job":
+        row.uploadReceipt.job++;
+        break;
+      case "manifestSha256":
+      case "originsSha256":
+        row.uploadReceipt[receipt.field] =
+          opposite.uploadReceipt[receipt.field];
+        break;
+    }
+  }
   const history = [admission, writer, other];
   const snapshot = JSON.parse(
     encode(publicationSnapshot(map, history, encode(map))),
@@ -739,6 +782,19 @@ function historicalRecovery(fault, { writerMap, producerVersion } = {}) {
     delete competing.journalBase64;
     delete competing.journalSha256;
     competing.version = producerVersion;
+    if (fault === "relabelled map") {
+      delete competing.manifestBase64;
+      const changed = encode({
+        ...JSON.parse(other.originsBytes),
+        version: producerVersion,
+      });
+      competing.originsBase64 = changed.toString("base64");
+      competing.originsSha256 = hash(changed);
+      assert.notEqual(
+        competing.originsSha256,
+        competing.uploadReceipt.originsSha256,
+      );
+    }
   }
   if (fault === "writer digest")
     snapshot.history[1].journalBase64 = other.journalBytes.toString("base64");
@@ -805,6 +861,40 @@ for (const fault of [
         });
     },
   );
+}
+
+test("relabelled 5.1.1 map still contradicts its original receipt", async (t) => {
+  const { admit, stage, archive } = historicalRecovery("relabelled map", {
+    producerVersion: "4.1.1",
+  });
+  admit();
+  for (const verify of [stage, archive])
+    await t.test(verify.name, () =>
+      assert.throws(verify, assert.AssertionError),
+    );
+});
+
+for (const selected of [true, false]) {
+  for (const field of [
+    "matching",
+    "absent",
+    "id",
+    "job",
+    "manifestSha256",
+    "originsSha256",
+  ]) {
+    const role = selected ? "selected" : "competing";
+    test(role + " historical receipt: " + field, async (t) => {
+      const { admit, stage, archive } = historicalRecovery("absent", {
+        receipt: { selected, field },
+      });
+      for (const verify of [admit, stage, archive])
+        await t.test(verify.name, () => {
+          if (field === "matching" || field === "absent") verify();
+          else assert.throws(verify, assert.AssertionError);
+        });
+    });
+  }
 }
 
 for (const writerMap of ["candidate", "digest", "omitted"]) {
@@ -1583,6 +1673,7 @@ function handoff(t, mode) {
     const selected = writer.attempts[attempt - 1];
     put(destination, "frozen-release/release-manifest.json", release);
     put(destination, "frozen-release/publication-origins.json", original);
+    put(destination, "provider/release-review.json", ownerReview);
     mkdirSync(join(destination, "staging-journal"));
     writeFileSync(
       join(destination, "staging-journal/core.jsonl"),

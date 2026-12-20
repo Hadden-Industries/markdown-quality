@@ -6,13 +6,13 @@ import {
   verifyRecordedReleaseChannel,
   verifyReleaseManifestMembership,
 } from "./release-coordinates.js";
-import {
-  bindStagingReconciliation,
-  readStagingJournal,
-} from "./release-staging-evidence.js";
-import { validatePublicationOrigins } from "./publication-origins.js";
+import { bindStagingReconciliation } from "./release-staging-evidence.js";
+
 import { verifyRequest } from "./publication-history-verifier.js";
-import { attemptedPublicationJobs } from "./publication-attempts.js";
+import {
+  attemptedPublicationJobs,
+  coreStagingRequest,
+} from "./publication-attempts.js";
 import {
   ownerDecisionSchemaVersions,
   verifyReleaseAcceptance,
@@ -229,37 +229,101 @@ function readArchiveWriterIdentity(entry, context) {
   return identity.releaseId;
 }
 
-function checkRequestJournal(entry) {
-  if (entry.job.name !== "stage" || !entry.files["staging-journal/core.jsonl"])
+// A full writer artifact has an independent owner decision. Reduced history
+// records can identify an effect, but cannot grant that authority.
+export function verifyStageArtifact(
+  job,
+  manifestBytes,
+  originsBytes,
+  journal,
+  approval,
+) {
+  const release = JSON.parse(manifestBytes);
+  const { version } = release;
+  assert.equal(typeof version, "string", "Missing producer version");
+  const contract = verifyReleaseManifestMembership(release, version, {
+    allowUnversionedNative: true,
+  });
+  const core = coreStagingRequest(job, version);
+  if (core.conclusion === "skipped") {
+    assert.ok(
+      !journal,
+      "A skipped stage cannot contain a core request journal",
+    );
     return;
+  }
+  if (!journal && contract.kind === "native") return;
+  assert.ok(journal, "Missing original core request journal");
   assert.ok(
-    attemptedPublicationJobs({ total_count: 1, jobs: [entry.job] }).length,
-    "A skipped stage cannot contain a request journal",
-  );
-  const manifest = entry.files["frozen-release/release-manifest.json"];
-  const origins = entry.files["frozen-release/publication-origins.json"];
-  const journal = entry.files["staging-journal/core.jsonl"];
-  assert.ok(
-    manifest,
-    "Missing original stage evidence for frozen-release/release-manifest.json",
-  );
-  assert.ok(
-    origins,
+    originsBytes,
     "Missing original stage evidence for frozen-release/publication-origins.json",
   );
-  const bytes = retainedFileBytes(manifest);
-  const { version } = JSON.parse(bytes);
+  const manifestSha256 = hash(manifestBytes);
+  let authorization;
+  if (
+    contract.kind === "core-only" &&
+    (approval || contract.backend === "first-party")
+  ) {
+    assert.ok(approval, "Missing original stage review");
+    const digest = hash(approval);
+    const review = verifyReleaseAcceptance(
+      approval,
+      digest,
+      release,
+      manifestSha256,
+      "review",
+      { historical: true },
+    );
+    assert.equal(review.controller, job.head_sha);
+    const channel = verifyRecordedReleaseChannel(
+      review.channel,
+      JSON.parse(originsBytes).decision.channel,
+    );
+    authorization = {
+      candidateRun: review.candidate.run,
+      decision: {
+        channel,
+        operationId: review.operationId,
+        reviewSha256: digest,
+      },
+    };
+  }
   verifyRequest(
     {
       version,
-      manifestSha256: manifest.sha256,
-      originsSha256: origins.sha256,
-      journalBase64: retainedFileBytes(journal).toString("base64"),
-      journalSha256: journal.sha256,
+      manifestSha256,
+      originsSha256: hash(originsBytes),
+      journalBase64: journal.toString("base64"),
+      journalSha256: hash(journal),
     },
+    job,
+    manifestBytes,
+    originsBytes,
+    authorization,
+  );
+  return authorization?.decision.reviewSha256;
+}
+
+function checkRequestJournal(entry) {
+  if (entry.job.name !== "stage") return;
+  const file = (name) =>
+    entry.files[name] && retainedFileBytes(entry.files[name]);
+  const journal = file("staging-journal/core.jsonl");
+  if (!attemptedPublicationJobs({ total_count: 1, jobs: [entry.job] }).length) {
+    assert.ok(!journal, "A skipped stage cannot contain a request journal");
+    return;
+  }
+  const bytes = file("frozen-release/release-manifest.json");
+  assert.ok(
+    bytes,
+    "Missing original stage evidence for frozen-release/release-manifest.json",
+  );
+  return verifyStageArtifact(
     entry.job,
     bytes,
-    retainedFileBytes(origins),
+    file("frozen-release/publication-origins.json"),
+    journal,
+    file("provider/release-review.json"),
   );
 }
 
@@ -284,61 +348,12 @@ function verifyCurrentWriterFiles(entry, version, reservedDecisions) {
   const digest = hash(approval);
 
   if (job === "stage") {
-    const manifestBytes = file("frozen-release/release-manifest.json");
-    const release = JSON.parse(manifestBytes);
-    verifyReleaseManifestMembership(release, version);
+    const release = JSON.parse(file("frozen-release/release-manifest.json"));
+    assert.equal(release.version, version);
     assert.equal(release.source.clean, true);
-    const manifestSha = hash(manifestBytes);
     assert.ok(
       reservedDecisions.includes(digest),
       "Original stage review differs from the protected reservation",
-    );
-    const review = verifyReleaseAcceptance(
-      approval,
-      digest,
-      release,
-      manifestSha,
-      "review",
-      { historical: true },
-    );
-    assert.equal(review.controller, entry.run.head_sha);
-    const map = JSON.parse(file("frozen-release/publication-origins.json"));
-    assert.equal(map.schemaVersion, 2);
-    const channel = verifyRecordedReleaseChannel(
-      review.channel,
-      map.decision.channel,
-    );
-    const decision = {
-      channel,
-      operationId: review.operationId,
-      reviewSha256: digest,
-    };
-    validatePublicationOrigins(
-      map,
-      {
-        version,
-        artifactSource: release.source.head,
-        manifestSha,
-        candidateRun: review.candidate.run,
-        controlSource: entry.run.head_sha,
-        run: entry.run.id,
-        attempt: entry.attempt,
-        recovery: map.recovery,
-        decision,
-      },
-      release.archives,
-    );
-    const [origin] = map.records;
-    assert.equal(
-      origin.state,
-      "planned",
-      "The original request must belong to this staging producer",
-    );
-    readStagingJournal(
-      file("staging-journal/core.jsonl"),
-      release.archives[0],
-      origin,
-      { channel, decision },
     );
     return digest;
   }

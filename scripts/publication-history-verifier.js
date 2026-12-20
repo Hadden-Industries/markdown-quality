@@ -359,7 +359,7 @@ export function recoveryPath(
         optionalMember(row.originsBase64),
       );
     }
-    if (historySchema(version) === 2) {
+    if (historySchema(version) === 2 || row.uploadReceipt !== undefined) {
       verifyUpload(row, selected, writer, artifacts, memberDigests);
     }
     if (writer) {
@@ -447,7 +447,7 @@ function verifyUpload(row, selected, writer, artifacts, memberDigests) {
         );
 }
 
-export function verifyRequest(entry, effect, manifest, bytes) {
+export function verifyRequest(entry, effect, manifest, bytes, authorization) {
   const subject = JSON.parse(manifest),
     map = JSON.parse(bytes);
   assert.equal(typeof subject.version, "string", "Missing producer version");
@@ -472,7 +472,8 @@ export function verifyRequest(entry, effect, manifest, bytes) {
       version: entry.version,
       manifestSha: entry.manifestSha256,
       artifactSource: subject.source.head,
-      candidateRun: map.candidateRun,
+      candidateRun: authorization?.candidateRun ?? map.candidateRun,
+      decision: authorization?.decision,
       controlSource: effect.head_sha,
       run: String(effect.run_id),
       attempt: String(effect.run_attempt),
@@ -564,7 +565,7 @@ function verifyUnrelatedEffect(
     );
     verifyRequest(entry, effect, manifest, bytes);
   }
-  if (current) {
+  if (current || entry.uploadReceipt !== undefined) {
     verifyUpload(
       entry,
       entry.attempts[effect.run_attempt - 1],
@@ -572,7 +573,8 @@ function verifyUnrelatedEffect(
       artifacts,
       memberDigests,
     );
-  } else
+  }
+  if (!current)
     assert.ok(
       manifest || (bytes && JSON.parse(bytes).version === entry.version),
       "Unavailable historical version evidence",
