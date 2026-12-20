@@ -2267,6 +2267,7 @@ test("protected core recovery retains an attributable public stage without repea
     subject = candidate,
     decision = first.decision,
     reviewBytes = earlierReview,
+    attempt = 1,
   ) {
     const [archive] = subject.archives;
     const subjectBytes = Buffer.from(JSON.stringify(subject));
@@ -2274,7 +2275,12 @@ test("protected core recovery retains an attributable public stage without repea
       release: subject,
       manifestSha: hash(subjectBytes),
       candidateRun: "1",
-      context: { ...first, decision, publicationRun: String(id) },
+      context: {
+        ...first,
+        decision,
+        publicationRun: String(id),
+        publicationAttempt: String(attempt),
+      },
     });
     const directory = join(root, "acknowledged-" + subject.version + "-" + id);
     stageReleaseArchive({
@@ -2298,12 +2304,14 @@ test("protected core recovery retains an attributable public stage without repea
       ...stage,
       id: id === 12 ? stage.id : 50,
       run_id: id,
+      run_attempt: attempt,
       conclusion: "success",
       steps: [{ ...stage.steps[0], conclusion: "success" }],
     };
     return {
       ...entry,
-      run: { ...run, id, conclusion: "success" },
+      run: { ...run, id, run_attempt: attempt, conclusion: "success" },
+      attempt,
       job,
       inventory: { total_count: 1, jobs: [job] },
       files: {
@@ -2498,12 +2506,15 @@ test("protected core recovery retains an attributable public stage without repea
         hash(bytes),
         hash(initialBytes),
       );
-      const history = [prewrite, publicationHistory.history[0]];
-      verifyPublicationHistory(subject, planned, history);
-      const snapshot = JSON.parse(
-        JSON.stringify(publicationSnapshot(planned, history, bytes)),
-      );
-      const follow = (writerAttempts, writers = []) =>
+      const admission = (...rows) => {
+        const history = [...rows, publicationHistory.history[0]];
+        verifyPublicationHistory(subject, planned, history);
+        return JSON.parse(
+          JSON.stringify(publicationSnapshot(planned, history, bytes)),
+        );
+      };
+      const snapshot = admission(prewrite);
+      const follow = (writerAttempts, writers = [], admitted = snapshot) =>
         preflightStageHistory(
           subject,
           digest,
@@ -2517,15 +2528,150 @@ test("protected core recovery retains an attributable public stage without repea
           },
           {
             ...provider,
-            publicationHistory: snapshot,
+            publicationHistory: admitted,
             collectHistory: async ({ selectedUploads }) => {
-              assert.deepEqual(selectedUploads, [prewrite.uploadReceipt]);
+              assert.deepEqual(
+                selectedUploads,
+                admitted.history.flatMap((row) =>
+                  row.uploadReceipt ? [row.uploadReceipt] : [],
+                ),
+              );
               return { missing: [], writerAttempts, writers };
             },
           },
         );
       const accepted = await follow([predecessor]);
       assert.deepEqual(accepted.stagingReconciliations, []);
+      const mapName = "frozen-release/publication-origins.json";
+      async function stageRow(writer, jobs = writer.inventory) {
+        const member = (name) =>
+          Buffer.from(writer.files[name].base64, "base64");
+        const manifestBytes = member("frozen-release/release-manifest.json");
+        const originsBytes = member(mapName);
+        writer.artifact = {
+          id: writer.run.id * 100 + 50 + writer.attempt,
+          name: "publication-source-and-manifest-" + writer.attempt,
+          digest:
+            "sha256:" + hash(Buffer.concat([manifestBytes, originsBytes])),
+        };
+        writer.job.steps.push(stagedUpload(writer.job, writer.artifact).step);
+        return {
+          ...priorRow(writer, originsBytes, jobs),
+          manifestBytes,
+          uploadReceipt: await uploadReceipt(
+            writer,
+            manifestBytes,
+            originsBytes,
+            assert.fail,
+          ),
+        };
+      }
+      await t.test(
+        "a skipped stage cannot also contain an attempted request",
+        async () => {
+          const writer = acknowledgedWriter(12, subject, decision, reviewBytes);
+          const intent = Buffer.from(writer.files[journalKey].base64, "base64")
+            .toString()
+            .split("\n")[0];
+          assert.equal(JSON.parse(intent).state, "attempted");
+          assert.deepEqual(JSON.parse(intent).origin, initial.records[0]);
+          delete writer.files[journalKey];
+          writer.files[mapName] = file(initialBytes);
+          writer.job.steps[0].conclusion = "skipped";
+          writer.inventory = { total_count: 2, jobs: [admit, writer.job] };
+          const admitted = admission(
+            await stageRow(writer, { total_count: 0, jobs: [] }),
+          );
+          const replay = (observed) =>
+            follow([inventoryFor(observed)], [observed], admitted);
+          assert.deepEqual((await replay(writer)).stagingReconciliations, []);
+          const changed = structuredClone(writer);
+          changed.files[journalKey] = file(Buffer.from(intent + "\n"));
+          await assert.rejects(replay(changed), /journal/iu);
+        },
+      );
+      const unrelated = {
+        ...subject,
+        version: "5.0.1",
+        archives: [
+          {
+            ...subject.archives[0],
+            version: "5.0.1",
+            filename: "hadden-industries-markdown-quality-5.0.1.tgz",
+          },
+        ],
+      };
+      await t.test(
+        "independent refresh verifies an off-chain stage upload",
+        async (t) => {
+          const writer = acknowledgedWriter(
+            16,
+            unrelated,
+            decision,
+            reviewBytes,
+          );
+          const admitted = admission(prewrite, await stageRow(writer));
+          const replay = (observed) =>
+            follow([predecessor, inventoryFor(observed)], [observed], admitted);
+          assert.deepEqual((await replay(writer)).stagingReconciliations, []);
+          for (const [field, change, rejection] of [
+            [
+              "artifact ID",
+              (other) => other.artifact.id++,
+              /Stage artifact differs/u,
+            ],
+            [
+              "artifact digest",
+              (other) => (other.artifact.digest = "sha256:" + hash("other")),
+              /Upload artifact conflicts|Stage artifact differs/u,
+            ],
+            [
+              "origin-map bytes",
+              (other) => {
+                const map = JSON.parse(
+                  Buffer.from(other.files[mapName].base64, "base64"),
+                );
+                other.files[mapName] = file(encode(map));
+              },
+              /Predecessor upload changed/u,
+            ],
+          ])
+            await t.test(field, async () => {
+              const changed = structuredClone(writer);
+              change(changed);
+              await assert.rejects(replay(changed), rejection);
+            });
+        },
+      );
+      await t.test(
+        "a different version can acquire its first receipt on an appended attempt",
+        async () => {
+          const empty = {
+            run: { ...run, id: 17 },
+            inventory: { total_count: 0, jobs: [] },
+          };
+          const admitted = admission(prewrite, {
+            run: empty.run,
+            jobs: empty.inventory,
+            attempts: [{ run: empty.run, jobs: empty.inventory }],
+          });
+          const writer = acknowledgedWriter(
+            17,
+            unrelated,
+            decision,
+            reviewBytes,
+            2,
+          );
+          const latest = await stageRow(writer);
+          assert.equal(latest.uploadReceipt.attempt, "2");
+          const result = await follow(
+            [predecessor, empty, inventoryFor(writer)],
+            [writer],
+            admitted,
+          );
+          assert.deepEqual(result.stagingReconciliations, []);
+        },
+      );
       await t.test("the admitted predecessor cannot disappear", async () => {
         await assert.rejects(
           follow([]),
