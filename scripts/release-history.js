@@ -8,7 +8,10 @@ import {
 } from "./release-coordinates.js";
 import { bindStagingReconciliation } from "./release-staging-evidence.js";
 
-import { verifyRequest } from "./publication-history-verifier.js";
+import {
+  validatePublicationOrigins,
+  verifyRequest,
+} from "./publication-history-verifier.js";
 import {
   attemptedPublicationJobs,
   coreStagingRequest,
@@ -23,7 +26,12 @@ import {
   decodeHistoryCheckpoint,
   historyTransportLimit,
 } from "./release-history-format.js";
-import { releaseCommit } from "./release-qualification.js";
+import {
+  releaseCommit,
+  releaseQualificationWorkflow,
+  verifyReleaseQualificationJobs,
+  verifyPromotion,
+} from "./release-qualification.js";
 import {
   inventoryIdentity,
   jobIdentity,
@@ -78,7 +86,6 @@ import {
   writerJobs,
   writerWorkflow,
 } from "./release-writer-inventory.js";
-import { stagingStepNames } from "./publication-steps.js";
 import {
   githubWriterRequired,
   matchesRecoveryTarget,
@@ -230,8 +237,46 @@ function readArchiveWriterIdentity(entry, context) {
   return identity.releaseId;
 }
 
-// A full writer artifact has an independent owner decision. Reduced history
-// records can identify an effect, but cannot grant that authority.
+// The same assessment drives current authorization and historical settlement.
+// A prior effect may be inspectable even when it cannot earn a reservation.
+function verifyCandidateEvidence(release, map, review, runBytes, jobsBytes) {
+  const run = runBytes === undefined ? undefined : JSON.parse(runBytes);
+  const jobs = jobsBytes === undefined ? undefined : JSON.parse(jobsBytes);
+  const source = releaseCommit(release);
+  const id = Number(map.candidateRun);
+  if (runBytes !== undefined) {
+    assert.equal(
+      run.id,
+      id,
+      "Candidate qualification run differs from publication map",
+    );
+    assert.equal(run.repository.full_name, repository);
+    assert.equal(run.path, releaseQualificationWorkflow);
+    assert.equal(run.event, "workflow_dispatch");
+    assert.equal(run.head_branch, "main");
+    assert.equal(run.head_sha, source);
+    assert.equal(run.status, "completed");
+    assert.equal(run.conclusion, "success");
+    assert.ok(Number.isSafeInteger(run.run_attempt) && run.run_attempt > 0);
+    if (release.promotion) verifyPromotion(release, source);
+  }
+  // With jobs alone we can check their identities, not claim run success.
+  const identity = run ?? {
+    id,
+    run_attempt: Number(review?.candidate?.attempt),
+    head_sha: source,
+  };
+  if (jobsBytes !== undefined) {
+    assert.ok(
+      Number.isSafeInteger(identity.run_attempt) && identity.run_attempt > 0,
+      "Unavailable qualification attempt",
+    );
+    verifyReleaseQualificationJobs(identity, jobs, release);
+  }
+  if (review?.candidate && (run || jobs))
+    verifyReviewedCandidate(review, identity, jobs);
+}
+
 export function verifyStageArtifact(
   job,
   manifestBytes,
@@ -241,6 +286,14 @@ export function verifyStageArtifact(
   providerRun,
   providerJobs,
 ) {
+  if (!attemptedPublicationJobs({ total_count: 1, jobs: [job] }).length) {
+    assert.ok(!journal, "A skipped stage cannot contain a request journal");
+    return { effect: "none" };
+  }
+  assert.ok(
+    manifestBytes,
+    "Missing original stage evidence for frozen-release/release-manifest.json",
+  );
   const release = JSON.parse(manifestBytes);
   const { version } = release;
   assert.equal(typeof version, "string", "Missing producer version");
@@ -248,62 +301,81 @@ export function verifyStageArtifact(
     allowUnversionedNative: true,
   });
   const core = coreStagingRequest(job, version);
-  if (core.conclusion === "skipped") {
-    assert.ok(
-      !journal,
-      "A skipped stage cannot contain a core request journal",
-    );
-    return;
-  }
-  if (!journal && contract.kind === "native") return;
-  assert.ok(journal, "Missing original core request journal");
+  const current = contract.backend === "first-party";
   assert.ok(
     originsBytes,
     "Missing original stage evidence for frozen-release/publication-origins.json",
   );
-  const manifestSha256 = hash(manifestBytes);
-  let authorization;
-  if (
-    contract.backend === "first-party" ||
-    (approval &&
-      (contract.kind === "core-only" ||
-        JSON.parse(originsBytes).schemaVersion === 2 ||
-        JSON.parse(approval).schemaVersion === 2))
-  ) {
+  const map = JSON.parse(originsBytes);
+  const manifestSha = hash(manifestBytes);
+  let review, authorization;
+  if (current || approval !== undefined) {
     assert.ok(approval, "Missing original stage review");
     const digest = hash(approval);
-    const review = verifyReleaseAcceptance(
+    review = verifyReleaseAcceptance(
       approval,
       digest,
       release,
-      manifestSha256,
+      manifestSha,
       "review",
       { historical: true },
     );
-    assert.equal(review.controller, job.head_sha);
-    if (providerRun !== undefined)
-      verifyReviewedCandidate(
-        review,
-        JSON.parse(providerRun),
-        providerJobs === undefined ? undefined : JSON.parse(providerJobs),
+    if (contract.kind === "native")
+      assert.equal(
+        review.schemaVersion,
+        map.schemaVersion,
+        "Native review schema must match its origin map",
       );
-    const channel = verifyRecordedReleaseChannel(
-      review.channel,
-      JSON.parse(originsBytes).decision.channel,
+    if (review.schemaVersion !== 1) {
+      assert.equal(review.controller, job.head_sha);
+      const channel = verifyRecordedReleaseChannel(
+        review.channel,
+        map.decision.channel,
+      );
+      authorization = {
+        candidateRun: review.candidate.run,
+        decision: {
+          channel,
+          operationId: review.operationId,
+          reviewSha256: digest,
+        },
+      };
+    }
+  }
+  verifyCandidateEvidence(release, map, review, providerRun, providerJobs);
+  if (
+    core.conclusion === "skipped" ||
+    (!journal && contract.kind === "native")
+  ) {
+    assert.ok(
+      !journal,
+      "A skipped stage cannot contain a core request journal",
     );
-    authorization = {
-      candidateRun: review.candidate.run,
-      decision: {
-        channel,
-        operationId: review.operationId,
-        reviewSha256: digest,
+    validatePublicationOrigins(
+      map,
+      {
+        version,
+        artifactSource: release.source.head,
+        manifestSha,
+        candidateRun: authorization?.candidateRun ?? map.candidateRun,
+        controlSource: job.head_sha,
+        run: String(job.run_id),
+        attempt: String(job.run_attempt),
+        recovery: map.recovery,
+        decision: authorization?.decision,
       },
+      release.archives,
+    );
+    return {
+      effect: core.conclusion === "skipped" ? "companion" : "historical",
+      release,
     };
   }
+  assert.ok(journal, "Missing original core request journal");
   const records = verifyRequest(
     {
       version,
-      manifestSha256,
+      manifestSha256: manifestSha,
       originsSha256: hash(originsBytes),
       journalBase64: journal.toString("base64"),
       journalSha256: hash(journal),
@@ -313,28 +385,25 @@ export function verifyStageArtifact(
     originsBytes,
     authorization,
   );
-  return { release, records, decision: authorization?.decision };
+  return {
+    effect: "core",
+    release,
+    records,
+    decision: authorization?.decision,
+  };
 }
 
 function checkRequestJournal(entry) {
   if (entry.job.name !== "stage") return;
   const file = (name) =>
-    entry.files[name] && retainedFileBytes(entry.files[name]);
-  const journal = file("staging-journal/core.jsonl");
-  if (!attemptedPublicationJobs({ total_count: 1, jobs: [entry.job] }).length) {
-    assert.ok(!journal, "A skipped stage cannot contain a request journal");
-    return;
-  }
-  const bytes = file("frozen-release/release-manifest.json");
-  assert.ok(
-    bytes,
-    "Missing original stage evidence for frozen-release/release-manifest.json",
-  );
+    Object.hasOwn(entry.files, name)
+      ? retainedFileBytes(entry.files[name])
+      : undefined;
   return verifyStageArtifact(
     entry.job,
-    bytes,
+    file("frozen-release/release-manifest.json"),
     file("frozen-release/publication-origins.json"),
-    journal,
+    file("staging-journal/core.jsonl"),
     file("provider/release-review.json"),
     file("provider/run.json"),
     file("provider/jobs.json"),
@@ -348,7 +417,11 @@ function verifyCurrentWriterFiles(
   verifiedStage,
 ) {
   if (entry.job.name === "stage") {
-    if (!verifiedStage?.decision) return;
+    if (verifiedStage.effect === "none") return;
+    assert.ok(
+      verifiedStage.decision,
+      "Attempted current stage requires verified approval",
+    );
     const { release, decision } = verifiedStage;
     assert.equal(release.version, version);
     assert.equal(release.source.clean, true);
@@ -885,7 +958,10 @@ export function writerNeverRequested(job) {
   let names;
   if (job.name === "stage") {
     try {
-      names = stagingStepNames(job);
+      return (
+        job.status === "completed" &&
+        attemptedPublicationJobs({ total_count: 1, jobs: [job] }).length === 0
+      );
     } catch {
       return false;
     }
@@ -2186,7 +2262,11 @@ export async function admitPriorReleaseEffects(
     settledGithub = [];
   const authenticated = [];
   const stagingReconciliations = [];
-  for (const entry of observed.writers) checkRequestJournal(entry);
+  const stages = new Map(
+    observed.writers
+      .filter((entry) => entry.job.name === "stage")
+      .map((entry) => [entry, checkRequestJournal(entry)]),
+  );
   if (
     stageContinuation?.review &&
     (retained || releaseContract(operation.version).backend === "first-party")
@@ -2260,7 +2340,12 @@ export async function admitPriorReleaseEffects(
     }
     const journal = entry.files["effects.jsonl"];
     if (!journal) {
-      if (writerNeverRequested(entry.job)) continue;
+      if (
+        stages.has(entry)
+          ? stages.get(entry).effect === "none"
+          : writerNeverRequested(entry.job)
+      )
+        continue;
       assert.equal(
         entry.job.name,
         "stage",

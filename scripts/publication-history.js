@@ -606,6 +606,50 @@ export async function readPublicationHistory(
           ),
         );
         assert.equal(hash(entry.manifestBytes), uploaded.manifestSha);
+        const receipt = (
+          row ?? snapshot?.history.find((item) => item.run.id === run.id)
+        )?.uploadReceipt;
+        if (historySchema(uploaded.version) === 1 && receipt !== undefined) {
+          const attempt = Number(uploaded.attempt);
+          const original = verifyPrewriteAttempt(entry, {
+            run: run.id,
+            attempt,
+            source: run.head_sha,
+          });
+          const destination = join(scratch, String(run.id));
+          const acquired = download
+            ? await download({ run, attempt, destination })
+            : await acquirePublicationArtifact({
+                runId: run.id,
+                attempt,
+                destination,
+                observed: { run: original.run, inventory: original.jobs },
+                checkpoints: originalCheckpoints,
+                prewrite: entry,
+                selectedAdmission:
+                  receipt.name === "publication-admission-" + attempt
+                    ? receipt
+                    : undefined,
+              });
+          const member = (name) =>
+            readFileSync(join(destination, "frozen-release", name));
+          const manifest = member("release-manifest.json"),
+            origins = member("publication-origins.json");
+          assert.ok(
+            manifest.equals(entry.manifestBytes) && origins.equals(bytes),
+            "Reacquired historical upload members changed",
+          );
+          entry.uploadReceipt = await uploadReceipt(
+            acquired,
+            manifest,
+            origins,
+          );
+          assert.deepEqual(
+            entry.uploadReceipt,
+            receipt,
+            "Reacquired historical receipt changed",
+          );
+        }
       } else if (recovery && String(run.id) === recovery.run) {
         // Both admission and staging receive these exact files from the
         // independently selected upload. Bind its own attempt before reduction.
