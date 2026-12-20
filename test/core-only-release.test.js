@@ -177,6 +177,33 @@ test("historical core review binds its writer, retained continuation and produci
     verifyRetainedStagedReview(reviewBytes, map, qualified, manifest, evidence);
   const archived = fixture(retained);
   const [, writer] = archived.publicationHistory.history;
+  await t.test(
+    "the current retained approval names the actual archived writer job and journal",
+    () => {
+      const journalSha256 = hash("original journal");
+      const retainedStage = {
+        run: original.run,
+        attempt: original.attempt,
+        job: String(writer.jobs.jobs[0].id),
+        journalSha256,
+      };
+      assert.deepEqual(
+        read(retained, { ...archived, retainedStage, journalSha256 }),
+        approved,
+      );
+      for (const change of [{ job: "999" }, { journalSha256: hash("other") }]) {
+        assert.throws(
+          () =>
+            read(retained, {
+              ...archived,
+              retainedStage: { ...retainedStage, ...change },
+              journalSha256,
+            }),
+          /approval differs/u,
+        );
+      }
+    },
+  );
   const originalWriter = { ...writer, manifestBytes, originsBytes };
   const retainedPlan = planPublicationOrigins({
     release: manifest,
@@ -2353,6 +2380,17 @@ test("protected core recovery retains an attributable public stage without repea
     },
   );
   const secondWriter = acknowledgedWriter(15);
+  await t.test(
+    "a retained writer cannot disappear from the refreshed inventory",
+    async () => {
+      const lost = structuredClone(secondWriter);
+      lost.inventory = { total_count: 0, jobs: [] };
+      await assert.rejects(
+        admitAcknowledged(approval, [acknowledged, lost]),
+        /writer inventory/u,
+      );
+    },
+  );
   for (const outcome of ["acknowledged", "pending"])
     await t.test(
       "a refreshed off-chain " +
@@ -2417,6 +2455,9 @@ test("protected core recovery retains an attributable public stage without repea
           },
         });
       const continued = await follow();
+      snapshot.history.push(structuredClone(snapshot.history[0]));
+      await assert.rejects(follow(), /Duplicate publication snapshot/u);
+      snapshot.history.pop();
       assert.equal(
         continued.stagingReconciliations[0].journalSha256,
         hash(journal),

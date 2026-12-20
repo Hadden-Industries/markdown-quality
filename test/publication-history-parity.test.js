@@ -273,6 +273,13 @@ function graph({
   };
   const archived = JSON.parse(encode(evidence));
   const snapshot = archived.publicationHistory;
+  if (fault === "admit-job") {
+    active.attempts[0].jobs.jobs.find((job) => job.name === "admit").id++;
+    archived.stagingProvider.attempts[0].jobs.jobs.find(
+      (job) => job.name === "admit",
+    ).id++;
+    archived.stagingProvider.jobs.jobs.find((job) => job.name === "admit").id++;
+  }
   if (fault === "changed execution") {
     // Both live views still describe the same effect, but no longer the
     // execution that admission authenticated before the stage-only rerun.
@@ -302,12 +309,17 @@ test("the next producer reopens both no-write maps from an admission artifact", 
     encode(
       publicationSnapshot(
         third,
-        [predecessor(second, "prewrite")],
+        [
+          predecessor(second, "prewrite"),
+          fixture(third).publicationHistory.history[0],
+        ],
         encode(third),
       ),
     ),
   );
   const uploads = retainedUploads(final, snapshot, encode(third));
+  assert.equal(uploads.get("14").row, undefined);
+  assert.equal(uploads.get("13").row.run.status, "completed");
   assert.deepEqual([...uploads.keys()], ["14", "13"]);
   assert.deepEqual(uploads.get("13").bytes, encode(second));
   snapshot.history[0].originsBase64 = encode(original).toString("base64");
@@ -319,6 +331,17 @@ test("the next producer reopens both no-write maps from an admission artifact", 
 });
 
 for (const [label, options, accepted] of [
+  [
+    "wrong original operation",
+    { middle: "prewrite", fault: "operationId" },
+    false,
+  ],
+  ["wrong original channel", { middle: "prewrite", fault: "channel" }, false],
+  [
+    "substituted stage retry admission",
+    { rerun: true, fault: "admit-job" },
+    false,
+  ],
   ["canonical unrelated version", { otherVersion: "5.0.1" }, true],
   ["non-main writer", { otherVersion: "5.0.1", fault: "branch" }, false],
   [

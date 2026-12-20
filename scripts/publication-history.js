@@ -125,8 +125,25 @@ export function verifyPublicationHistory(
     if (phase === "admit") verifyActiveAdmission(current[0], observed);
     const [origin] = map.records;
     const summaries = history.map(publicationSummary);
-    if (phase === "stage") verifyHistoryRefresh(snapshot, summaries, map);
+    if (phase === "stage") {
+      verifyHistoryRefresh(snapshot, summaries, map);
+      const admission = snapshot.history.find(
+        (row) => String(row.run.id) === map.run,
+      );
+      assert.ok(admission, "Missing admission snapshot");
+      const original = verifyFirstStagingAttempt(admission, {
+        publicationRun: map.run,
+        publicationAttempt: snapshot.attempt,
+        head: map.controlSource,
+      });
+      const admit = observed.jobs.jobs.find((job) => job.name === "admit");
+      assert.equal(admit?.status, "completed");
+      assert.equal(admit.conclusion, "success");
+      assert.equal(String(admit.run_attempt), snapshot.attempt);
+      verifyActiveAdmission(admission, original, admit);
+    }
     verifyRetainedHistoryChain({
+      continuing: map,
       history: summaries,
       currentRun: map.run,
       origin,
@@ -258,9 +275,9 @@ export function retainedUploads(map, carried, previous) {
       "Cyclic recovery chain",
     );
     const prior = uploads.size === 0 ? previous : undefined;
-    const row = carried?.history.find(
-      (entry) => String(entry.run.id) === link.run,
-    );
+    const row = prior
+      ? undefined
+      : carried?.history.find((entry) => String(entry.run.id) === link.run);
     assert.ok(
       prior || row?.originsBase64,
       "Unavailable authenticated predecessor map",
@@ -281,6 +298,10 @@ export function retainedUploads(map, carried, previous) {
 
 function collectionInputs(map, snapshot) {
   const retainedRuns = collectRetainedRunIds(map, process.env.RECOVERY_RUN);
+  for (const row of snapshot?.history ?? []) {
+    const id = String(row.run.id);
+    if (id !== map.run && !retainedRuns.includes(id)) retainedRuns.push(id);
+  }
   const recovery = map.recovery;
   const [origin] = map.records;
   if (!recovery || origin.state !== "retained" || recovery.run === origin.run)

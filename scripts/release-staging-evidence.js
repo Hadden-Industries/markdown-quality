@@ -18,7 +18,7 @@ export function verifyRetainedStageHistory(
   origins,
   qualified,
   version,
-  { stagingProvider, publicationHistory },
+  { stagingProvider, publicationHistory, retainedStage, journalSha256 },
 ) {
   const [origin] = origins.records;
   assert.equal(
@@ -40,7 +40,8 @@ export function verifyRetainedStageHistory(
     provider: stagingProvider,
     snapshot: publicationHistory,
   });
-  verifyRetainedHistoryChain({
+  const path = verifyRetainedHistoryChain({
+    continuing: origins,
     history: publicationHistory.history,
     currentRun: current.run,
     origin,
@@ -48,6 +49,17 @@ export function verifyRetainedStageHistory(
     version,
     manifestSha256: qualified.manifestSha256,
   });
+  if (retainedStage !== undefined)
+    assert.deepEqual(
+      retainedStage,
+      {
+        run: origin.run,
+        attempt: origin.attempt,
+        job: String(path.at(-1).jobs.jobs[0].id),
+        journalSha256,
+      },
+      "Retained stage approval differs from archived writer",
+    );
   return current;
 }
 
