@@ -6,6 +6,7 @@ import { hash } from "./release-bytes.js";
 import {
   releaseVersion,
   releaseContract,
+  verifyReleaseManifestMembership,
   releaseChannel,
 } from "./release-coordinates.js";
 import { inventoryIdentity, sameJobExecution } from "./github-job-execution.js";
@@ -117,6 +118,30 @@ export function validatePublicationOrigins(map, expected, archives) {
   return map;
 }
 
+export function publicationSummary({
+  run,
+  jobs,
+  attempts,
+  manifestBytes,
+  originsBytes,
+  uploadReceipt,
+}) {
+  const uploaded = originsBytes ? JSON.parse(originsBytes) : null;
+  return {
+    run,
+    jobs,
+    attempts,
+    version: manifestBytes ? JSON.parse(manifestBytes).version : null,
+    manifestBase64: manifestBytes?.toString("base64"),
+    originsBase64: originsBytes?.toString("base64"),
+    uploadReceipt,
+    uploadAttempt: uploaded?.attempt ?? null,
+    uploadRecovery: uploaded?.recovery ?? null,
+    manifestSha256: manifestBytes ? hash(manifestBytes) : null,
+    originsSha256: originsBytes ? hash(originsBytes) : null,
+  };
+}
+
 export function historySchema(version) {
   return releaseContract(version).backend === "first-party" ? 2 : 1;
 }
@@ -131,10 +156,11 @@ export function recoveryPath(
   manifestSha256,
   version,
   continuing,
+  artifacts = new Set(),
+  memberDigests = new Map(),
 ) {
   const seen = new Set([String(currentRun)]);
-  const artifacts = new Set();
-  const memberDigests = new Map();
+
   const path = [];
   let link = recovery;
   for (;;) {
@@ -216,75 +242,7 @@ export function recoveryPath(
           source: row.run.head_sha,
         });
     if (historySchema(version) === 2) {
-      const receipt = row.uploadReceipt;
-      assert.ok(
-        receipt && Number.isSafeInteger(receipt.id) && receipt.id > 0,
-        "Missing original upload receipt",
-      );
-      assert.match(receipt.digest, /^sha256:[a-f0-9]{64}$/u);
-      assert.ok(
-        !artifacts.has(receipt.id),
-        "Upload artifact reused across publication runs",
-      );
-      artifacts.add(receipt.id);
-      if (memberDigests.has(receipt.digest))
-        assert.equal(
-          memberDigests.get(receipt.digest),
-          row.originsSha256,
-          "Inconsistent members for the same upload",
-        );
-      memberDigests.set(receipt.digest, row.originsSha256);
-      const job = selected.jobs.jobs.find((item) => item.id === receipt.job);
-      if (writer)
-        assert.equal(
-          job?.id,
-          row.jobs.jobs[0].id,
-          "Writer receipt must identify the original stage",
-        );
-      assert.ok(
-        job && ["admit", "stage"].includes(job.name),
-        "Missing original upload execution for selected attempt",
-      );
-      const step = publicationUploadStep(job);
-      assert.ok(
-        ["success", "failure", "cancelled", "timed_out"].includes(
-          job.conclusion,
-        ),
-        "Uploader did not execute",
-      );
-      assert.ok(sameJobExecution(job, job));
-      assert.ok(
-        job.status === "completed" &&
-          step?.status === "completed" &&
-          ["success", "failure"].includes(step.conclusion),
-        "Unconfirmed upload",
-      );
-      const prefix =
-        job.name === "admit"
-          ? "publication-admission-"
-          : "publication-source-and-manifest-";
-      assert.deepEqual(receipt, {
-        id: receipt.id,
-        digest: receipt.digest,
-        name: prefix + link.attempt,
-        job: job.id,
-        run: link.run,
-        attempt: link.attempt,
-        source: row.run.head_sha,
-        manifestSha256,
-        originsSha256: link.originsSha256,
-      });
-      for (const prior of row.attempts.slice(0, Number(link.attempt) - 1))
-        for (const other of prior.jobs.jobs)
-          if (
-            other.name === job.name &&
-            other.conclusion !== "skipped" &&
-            !unallocatedJob(other)
-          )
-            assert.ok(
-              !sameJobExecution(other, job),
-              "Inherited job cannot prove a new upload",
-            );
+      verifyUpload(row, selected, writer, artifacts, memberDigests);
     }
     if (writer) {
       assert.equal(link.attempt, origin.attempt);
@@ -293,6 +251,140 @@ export function recoveryPath(
     link = row.uploadRecovery;
     if (origin.state === "planned" && link === null) return path;
   }
+}
+
+function verifyUpload(row, selected, writer, artifacts, memberDigests) {
+  const link = {
+    run: String(row.run.id),
+    attempt: String(selected.run.run_attempt),
+    originsSha256: row.originsSha256,
+  };
+  const { manifestSha256 } = row;
+  const receipt = row.uploadReceipt;
+  assert.ok(
+    receipt && Number.isSafeInteger(receipt.id) && receipt.id > 0,
+    "Missing original upload receipt",
+  );
+  assert.match(receipt.digest, /^sha256:[a-f0-9]{64}$/u);
+  assert.ok(
+    !artifacts.has(receipt.id),
+    "Upload artifact reused across publication runs",
+  );
+  artifacts.add(receipt.id);
+  if (memberDigests.has(receipt.digest))
+    assert.equal(
+      memberDigests.get(receipt.digest),
+      row.originsSha256,
+      "Inconsistent members for the same upload",
+    );
+  memberDigests.set(receipt.digest, row.originsSha256);
+  const job = selected.jobs.jobs.find((item) => item.id === receipt.job);
+  if (writer)
+    assert.equal(
+      job?.id,
+      row.jobs.jobs[0].id,
+      "Writer receipt must identify the original stage",
+    );
+  assert.ok(
+    job && ["admit", "stage"].includes(job.name),
+    "Missing original upload execution for selected attempt",
+  );
+  const step = publicationUploadStep(job);
+  assert.ok(
+    ["success", "failure", "cancelled", "timed_out"].includes(job.conclusion),
+    "Uploader did not execute",
+  );
+  assert.ok(sameJobExecution(job, job));
+  assert.ok(
+    job.status === "completed" &&
+      step?.status === "completed" &&
+      ["success", "failure"].includes(step.conclusion),
+    "Unconfirmed upload",
+  );
+  const prefix =
+    job.name === "admit"
+      ? "publication-admission-"
+      : "publication-source-and-manifest-";
+  assert.deepEqual(receipt, {
+    id: receipt.id,
+    digest: receipt.digest,
+    name: prefix + link.attempt,
+    job: job.id,
+    run: link.run,
+    attempt: link.attempt,
+    source: row.run.head_sha,
+    manifestSha256,
+    originsSha256: link.originsSha256,
+  });
+  for (const prior of row.attempts.slice(0, Number(link.attempt) - 1))
+    for (const other of prior.jobs.jobs)
+      if (
+        other.name === job.name &&
+        other.conclusion !== "skipped" &&
+        !unallocatedJob(other)
+      )
+        assert.ok(
+          !sameJobExecution(other, job),
+          "Inherited job cannot prove a new upload",
+        );
+}
+
+function verifyUnrelatedEffect(
+  entry,
+  effect,
+  origin,
+  artifacts,
+  memberDigests,
+) {
+  const manifest =
+    entry.manifestBase64 && Buffer.from(entry.manifestBase64, "base64");
+  if (manifest) {
+    assert.equal(hash(manifest), entry.manifestSha256);
+    const subject = JSON.parse(manifest);
+    assert.equal(
+      subject.version,
+      entry.version,
+      "Publication manifest version changed",
+    );
+    verifyReleaseManifestMembership(subject, entry.version, {
+      allowUnversionedNative: true,
+    });
+  }
+  const bytes =
+    entry.originsBase64 && Buffer.from(entry.originsBase64, "base64");
+  if (bytes) {
+    assert.equal(hash(bytes), entry.originsSha256);
+    const map = JSON.parse(bytes);
+    if (map.version !== undefined || historySchema(entry.version) === 2)
+      assert.equal(
+        map.version,
+        entry.version,
+        "Publication map version changed",
+      );
+    assert.equal(
+      map.manifestSha,
+      entry.manifestSha256,
+      "Publication manifest differs from map",
+    );
+    assert.equal(String(map.run), String(entry.run.id));
+    assert.equal(String(map.attempt), String(effect.run_attempt));
+    assert.equal(map.controlSource, entry.run.head_sha);
+    assert.ok(map.records.some((item) => item.package === origin.package));
+  }
+  if (historySchema(entry.version) === 2) {
+    assert.ok(bytes, "Missing original publication map for competing effect");
+    verifyUpload(
+      entry,
+      entry.attempts[effect.run_attempt - 1],
+      true,
+      artifacts,
+      memberDigests,
+    );
+  } else
+    assert.ok(
+      manifest || (bytes && JSON.parse(bytes).version === entry.version),
+      "Unavailable historical version evidence",
+    );
 }
 
 export function uniqueSnapshot(snapshot) {
@@ -362,12 +454,22 @@ export function verifyHistoryRefresh(snapshot, history, map) {
       id,
       "Previously observed publisher missing or ambiguous",
     );
-    assert.deepEqual(
-      row.uploadReceipt,
-      previous.uploadReceipt,
-      "Admitted upload receipt changed",
-    );
     matchCompletedPrefix(previous, row);
+    if (!previous.uploadReceipt && row.uploadReceipt) {
+      const effect = row.jobs.jobs[0];
+      assert.ok(
+        effect &&
+          effect.run_attempt > previous.attempts.length &&
+          row.uploadReceipt.job === effect.id &&
+          row.uploadReceipt.attempt === String(effect.run_attempt),
+        "Receipt does not belong to an appended publication",
+      );
+    } else
+      assert.deepEqual(
+        row.uploadReceipt,
+        previous.uploadReceipt,
+        "Admitted upload receipt changed",
+      );
     if (previous.originsSha256 != null) {
       assert.equal(row.originsSha256, previous.originsSha256);
       assert.equal(row.manifestSha256, previous.manifestSha256);
@@ -384,6 +486,8 @@ export function collectRetainedRunIds(map, recoveryRun) {
 
 export function verifyActiveAdmission(entry, observed, completed, refreshed) {
   if (refreshed) {
+    const producing = refreshed[entry.attempts.length - 1];
+    if (producing) sameWriterRun(entry.run, producing.run);
     for (const [index, attempt] of entry.attempts.slice(0, -1).entries()) {
       const current = refreshed[index];
       assert.ok(current, "Missing prior admission attempt");
@@ -531,6 +635,8 @@ export function verifyRetainedHistoryChain({
   version,
   manifestSha256,
 }) {
+  const artifacts = new Set(),
+    memberDigests = new Map();
   const writer =
     origin.state === "retained" &&
     uniquePublication(
@@ -586,6 +692,14 @@ export function verifyRetainedHistoryChain({
         entry.manifestSha256 !== manifestSha256,
       "Competing publication effect",
     );
+    if (historySchema(version) === 2)
+      verifyUnrelatedEffect(
+        entry,
+        competing[0],
+        origin,
+        artifacts,
+        memberDigests,
+      );
   }
   return recoveryPath(
     history,
@@ -595,5 +709,7 @@ export function verifyRetainedHistoryChain({
     manifestSha256,
     version,
     continuing,
+    artifacts,
+    memberDigests,
   );
 }

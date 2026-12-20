@@ -16,6 +16,8 @@ import { isDeepStrictEqual } from "node:util";
 import { inventoryIdentity, jobIdentity } from "./github-job-execution.js";
 import {
   admissionMap,
+  publicationSummary,
+  historySchema,
   verifyHistoryRefresh,
   verifyActiveAdmission,
   uniqueSnapshot,
@@ -334,6 +336,10 @@ export function verifyRecoveryPreflight(entry, continuation, observed) {
       manifestSha256: map.manifestSha,
     });
   graph(admittedMap, history);
+  for (const previous of history) {
+    if (previous.uploadReceipt)
+      verifyObservedUpload(previous, observed.writers);
+  }
   const refreshed = [];
   const grouped = new Map();
   for (const { run, inventory } of observed.writerAttempts) {
@@ -353,7 +359,7 @@ export function verifyRecoveryPreflight(entry, continuation, observed) {
     });
     const snapshot = history.find((row) => String(row.run.id) === id);
     const row = {
-      ...snapshot,
+      ...(effects.length ? undefined : snapshot),
       run,
       attempts,
       jobs: { total_count: effects.length, jobs: effects },
@@ -372,15 +378,41 @@ export function verifyRecoveryPreflight(entry, continuation, observed) {
       const bytes = retainedFileBytes(
         producer.files["frozen-release/release-manifest.json"],
       );
-      row.version = JSON.parse(bytes).version;
-      row.manifestSha256 = hash(bytes);
+      const file = producer.files["frozen-release/publication-origins.json"];
+      const originsBytes = file && retainedFileBytes(file);
+      const receipt =
+        historySchema(JSON.parse(bytes).version) === 2 &&
+        producer.artifact &&
+        originsBytes
+          ? {
+              id: producer.artifact.id,
+              name: producer.artifact.name,
+              digest: producer.artifact.digest,
+              job: effect.id,
+              run: id,
+              attempt: String(effect.run_attempt),
+              source: producer.run.head_sha,
+              manifestSha256: hash(bytes),
+              originsSha256: hash(originsBytes),
+            }
+          : undefined;
+      Object.assign(
+        row,
+        publicationSummary({
+          ...row,
+          manifestBytes: bytes,
+          originsBytes,
+          uploadReceipt: receipt,
+        }),
+      );
     }
     refreshed.push(row);
   }
   const path = graph(map, refreshed);
   verifyHistoryRefresh(publicationHistory, refreshed, map);
   const writer = origin.state === "retained" ? path.at(-1) : undefined;
-  for (const row of path) verifyObservedUpload(row, observed.writers);
+  for (const row of refreshed)
+    if (row.uploadReceipt) verifyObservedUpload(row, observed.writers);
   if (writer) verifyOriginalWriter(entry, writer, continuation);
   for (const other of observed.writers) {
     if (other.job.name !== "stage") continue;

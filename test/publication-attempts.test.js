@@ -611,6 +611,22 @@ test("attempt collection uses bounded attempt-specific inventories and detects a
       return gh(args);
     }),
   );
+  Object.assign(f.run, { status: "completed", conclusion: "failure" });
+  f.set(2, []);
+  assert.equal(
+    readPublicationAttempts(11, undefined, gh).run.conclusion,
+    "failure",
+  );
+  calls = 0;
+  assert.throws(
+    () =>
+      readPublicationAttempts(11, undefined, (args) => {
+        if (args[1].endsWith("runs/11") && ++calls === 2)
+          return JSON.stringify({ ...f.run, conclusion: "success" });
+        return gh(args);
+      }),
+    /outcome changed/u,
+  );
 });
 
 test("historical publishers never reach current artifact or name lookups", async () => {

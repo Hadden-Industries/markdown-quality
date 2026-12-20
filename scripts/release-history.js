@@ -11,6 +11,7 @@ import {
   readStagingJournal,
 } from "./release-staging-evidence.js";
 import { validatePublicationOrigins } from "./publication-origins.js";
+import { attemptedPublicationJobs } from "./publication-attempts.js";
 import {
   ownerDecisionSchemaVersions,
   verifyReleaseAcceptance,
@@ -227,7 +228,16 @@ function readArchiveWriterIdentity(entry, context) {
   return identity.releaseId;
 }
 
+function checkRequestJournal(entry) {
+  if (entry.job.name === "stage" && entry.files["staging-journal/core.jsonl"])
+    assert.ok(
+      attemptedPublicationJobs({ total_count: 1, jobs: [entry.job] }).length,
+      "A skipped stage cannot contain a request journal",
+    );
+}
+
 function verifyCurrentWriterFiles(entry, version, reservedDecisions) {
+  checkRequestJournal(entry);
   if (writerNeverRequested(entry.job)) return;
   const job = entry.job.name;
   const decisionFile = {
@@ -2107,6 +2117,7 @@ export async function admitPriorReleaseEffects(
     settledGithub = [];
   const authenticated = [];
   const stagingReconciliations = [];
+  for (const entry of observed.writers) checkRequestJournal(entry);
   if (
     stageContinuation?.review &&
     (retained ||

@@ -20,6 +20,7 @@ import { releaseVersion } from "./release-coordinates.js";
 import { validatePublicationOrigins } from "./publication-origins.js";
 import {
   collectRetainedRunIds,
+  publicationSummary,
   admissionMap,
   matchCompletedAttempt,
   matchCompletedPrefix,
@@ -70,28 +71,7 @@ export function verifyAcquiredInventory(entry, recovery, acquired) {
   );
 }
 
-export function publicationSummary({
-  run,
-  jobs,
-  attempts,
-  manifestBytes,
-  originsBytes,
-  uploadReceipt,
-}) {
-  const uploaded = originsBytes ? JSON.parse(originsBytes) : null;
-  return {
-    run,
-    jobs,
-    attempts,
-    version: manifestBytes ? JSON.parse(manifestBytes).version : null,
-    originsBase64: originsBytes?.toString("base64"),
-    uploadReceipt,
-    uploadAttempt: uploaded?.attempt ?? null,
-    uploadRecovery: uploaded?.recovery ?? null,
-    manifestSha256: manifestBytes ? hash(manifestBytes) : null,
-    originsSha256: originsBytes ? hash(originsBytes) : null,
-  };
-}
+export { publicationSummary };
 
 export function publicationSnapshot(map, history, originsBytes) {
   assert.deepEqual(JSON.parse(originsBytes), map);
@@ -383,6 +363,13 @@ export function collectionInputs(map, snapshot, directory = process.cwd()) {
         (item) => String(item.run.id) === prior.recovery.run,
       );
       assert.ok(parent, "Unavailable carried acquisition history");
+      matchCompletedAttempt(
+        {
+          run: json("previous-publication/provider/previous-run.json"),
+          jobs: json("previous-publication/provider/previous-jobs.json"),
+        },
+        parent.attempts[Number(prior.recovery.attempt) - 1],
+      );
       assert.deepEqual(
         parent.uploadReceipt,
         priorReceipt,
@@ -644,6 +631,29 @@ export async function readPublicationHistory(
         (job) => job.name === "admit",
       );
       assert.equal(admit?.status, "completed", "Missing completed admission");
+      const { receipt } = acquisition;
+      if (receipt.name === "publication-admission-" + receipt.attempt) {
+        assert.equal(receipt.attempt, map.attempt, "Stale admission snapshot");
+        assert.equal(receipt.job, admit.id);
+      } else {
+        // Resolve copied jobs only through the selected stage, never a later retry.
+        const selected = completed.attempts.slice(0, Number(receipt.attempt));
+        const producer = authenticatePublicationAttempts(
+          selected.at(-1).run,
+          selected,
+        ).jobs.jobs.find((job) => job.name === "admit");
+        assert.equal(
+          producer?.conclusion,
+          "success",
+          "Missing successful admission",
+        );
+        assert.equal(
+          producer.run_attempt,
+          Number(map.attempt),
+          "Stage used a different admission",
+        );
+        assert.equal(producer.id, admit.id);
+      }
       verifyActiveAdmission(self, active, admit, completed.attempts);
       verifyHistoryRefresh(
         predecessor.snapshot,

@@ -324,7 +324,7 @@ export function authenticatePublicationAttempts(run, attempts) {
       assert.equal(job.run_id, run.id);
       assert.equal(job.head_sha, run.head_sha);
       assert.equal(job.run_attempt, attempt);
-      if (attempt < run.run_attempt)
+      if (attempt < run.run_attempt || observed.status === "completed")
         assert.equal(job.status, "completed", "Previous job is unresolved");
       let original = job;
       const possibleWrite =
@@ -392,6 +392,12 @@ export function readPublicationAttempts(
   const result = authenticatePublicationAttempts(run, attempts);
   const final = JSON.parse(gh(["api", target]));
   authenticateRun(final, run, run.run_attempt);
+  if (run.status === "completed")
+    assert.equal(
+      final.conclusion,
+      run.conclusion,
+      "Completed publication outcome changed",
+    );
   assert.equal(
     final.status,
     run.status,

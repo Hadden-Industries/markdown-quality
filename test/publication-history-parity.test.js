@@ -16,7 +16,7 @@ import {
 } from "../scripts/publication-history.js";
 import { collectRetainedRunIds } from "../scripts/publication-history-verifier.js";
 import { hash } from "../scripts/release-bytes.js";
-import { corePackage } from "../scripts/release-identity.js";
+import { corePackage, releaseMembers } from "../scripts/release-identity.js";
 import { writerWorkflowIds } from "../scripts/release-writer-inventory.js";
 import { verifyRetainedStageHistory } from "../scripts/release-staging-evidence.js";
 import {
@@ -389,21 +389,46 @@ function graph({
       other.attempts[1].jobs = inventory(secondEffect);
       other.jobs = inventory(first, secondEffect);
     }
-    earlier.push({
+    const version = otherVersion ?? release.version;
+    const members =
+      version === "3.0.4" ? releaseMembers : { core: corePackage };
+    const bytes = Buffer.from(
+      JSON.stringify({
+        ...release,
+        version,
+        schemaVersion: version === "3.0.4" ? 1 : 3,
+        archives: Object.entries(members).map(([name, packageName]) => ({
+          name,
+          package: packageName,
+          version,
+        })),
+      }),
+    );
+    const otherMap = {
+      ...original,
+      run: "15",
+      version,
+      manifestSha: hash(bytes),
+      records: [{ ...original.records[0], run: "15" }],
+    };
+    const unrelated = {
       ...other,
-      manifestBytes: Buffer.from(
-        JSON.stringify({
-          ...release,
-          version: otherVersion ?? release.version,
-        }),
-      ),
-      originsBytes: encode({ ...original, run: "15" }),
-    });
+      manifestBytes: bytes,
+      originsBytes: encode(otherMap),
+    };
+    attachStageReceipt(unrelated, other.jobs.jobs[0]);
+    unrelated.uploadReceipt.manifestSha256 = hash(bytes);
+    earlier.push(unrelated);
   }
   if (fault === "duplicate unrelated") earlier.push(earlier.at(-1));
   if (
     middle &&
-    ["later prewrite", "empty upload attempt", "later write"].includes(fault)
+    [
+      "later prewrite",
+      "empty upload attempt",
+      "later write",
+      "unfinished admit",
+    ].includes(fault)
   ) {
     const prior = earlier[0];
     prior.run = { ...prior.run, run_attempt: 2 };
@@ -412,7 +437,19 @@ function graph({
       Object.assign(request, { run_id: prior.run.id, run_attempt: 2, id: 501 });
       prior.jobs = inventory(request);
     }
-    prior.attempts.push({ run: prior.run, jobs: prior.jobs });
+    const laterJobs =
+      fault === "unfinished admit"
+        ? inventory({
+            ...prior.attempts[0].jobs.jobs[0],
+            id: 201,
+            run_attempt: 2,
+            status: "in_progress",
+            conclusion: null,
+            completed_at: null,
+            steps: [],
+          })
+        : prior.jobs;
+    prior.attempts.push({ run: prior.run, jobs: laterJobs });
   }
   if (middle && ["queued", "legacy"].includes(fault)) {
     const job = earlier[0].attempts[0].jobs.jobs.at(-1);
@@ -502,6 +539,32 @@ function graph({
     entries: [active, ...earlier],
   };
 }
+
+test("a legacy effect needs independent version evidence even outside the recovery chain", () => {
+  const { snapshot, archived, live } = graph({ otherVersion: "3.0.4" });
+  const other = snapshot.history.find((row) => row.run.id === 15);
+  delete other.uploadReceipt;
+  delete other.originsBase64;
+  delete other.originsSha256;
+  live();
+  archived();
+  delete other.manifestBase64;
+  assert.throws(archived, /Unavailable historical version evidence/u);
+});
+
+test("the archived version of an unrelated effect is bound to the uploaded map", () => {
+  const { snapshot, archived } = graph({ otherVersion: "5.0.1" });
+  archived();
+  snapshot.history.find((row) => row.run.id === 15).version = "5.0.2";
+  assert.throws(archived, /version/u);
+  const other = snapshot.history.find((row) => row.run.id === 15);
+  delete other.manifestBase64;
+  assert.throws(archived, /map version/u);
+  other.version = "5.0.1";
+  archived();
+  delete other.originsBase64;
+  assert.throws(archived, /Missing original publication map/u);
+});
 
 test("archive and carried admission reject a duplicate off-chain run", async (t) => {
   const { archived, map, snapshot } = graph({
@@ -603,6 +666,11 @@ test("stage refresh cannot replace a receipt from admission", () => {
 });
 
 for (const [label, options, accepted] of [
+  [
+    "unfinished admission in a completed later attempt",
+    { middle: "prewrite", fault: "unfinished admit" },
+    false,
+  ],
   [
     "fresh upload after cancellation before allocation",
     { middle: "prewrite", retry: "cancelled" },
@@ -890,16 +958,42 @@ test("planned publication admits only a genuinely different prior version", asyn
 
 // Keep the two publish.yml workspaces separate. Stage receives the admission
 // bundle, without admission's previous-publication/provider files.
-function handoff(t) {
+function handoff(t, mode) {
   const root = mkdtempSync(join(tmpdir(), "parity-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const admission = join(root, "admission");
   const stage = join(root, "stage");
-  const { map, entries } = graph({ middle: "prewrite" });
+  const { map, entries } = graph({
+    middle: "prewrite",
+    retry: mode ? "fresh" : undefined,
+  });
   const [current, prior, writer] = entries;
   const previous = JSON.parse(prior.originsBytes);
-  const oldCurrent = fixture(previous).publicationHistory.history[0];
-  for (const entry of [...entries, oldCurrent]) {
+  const stageReceipt = mode === "stage" || mode === "stale stage";
+  const admitted =
+    stageReceipt || mode === "stale" ? { ...previous, attempt: "1" } : previous;
+  const oldCurrent = fixture(admitted).publicationHistory.history[0];
+  if (stageReceipt) {
+    const { completed } = retainedStageRerunFixture(fixture(admitted));
+    if (mode === "stale stage")
+      completed.attempts[1].jobs.jobs[0] = prior.attempts[1].jobs.jobs[0];
+    prior.attempts = completed.attempts;
+    prior.run = completed.run;
+    attachStageReceipt(prior, prior.attempts[1].jobs.jobs[1]);
+  }
+  if (mode === "fresh") {
+    const latest = prior.attempts[1].jobs.jobs[0];
+    oldCurrent.attempts[0] = structuredClone(prior.attempts[0]);
+    oldCurrent.jobs = oldCurrent.attempts[1].jobs = inventory({
+      ...latest,
+      status: "in_progress",
+      conclusion: null,
+      completed_at: null,
+      steps: [],
+    });
+  }
+  const completedProvider = fixture(map).stagingProvider;
+  for (const entry of [...entries, oldCurrent, completedProvider]) {
     for (const { run } of [entry, ...entry.attempts])
       Object.assign(run, {
         workflow_id: writerWorkflowIds.publish,
@@ -907,9 +1001,9 @@ function handoff(t) {
       });
   }
   const carried = publicationSnapshot(
-    previous,
+    admitted,
     [oldCurrent, writer],
-    prior.originsBytes,
+    encode(admitted),
   );
   const proof = authenticatePublicationAttempts(prior.run, prior.attempts);
   const put = (directory, name, data) => {
@@ -918,8 +1012,8 @@ function handoff(t) {
     writeFileSync(file, encode(data));
   };
   const acquired = {
-    "provider/previous-run.json": prior.attempts[0].run,
-    "provider/previous-jobs.json": prior.attempts[0].jobs,
+    "provider/previous-run.json": prior.attempts.at(-1).run,
+    "provider/previous-jobs.json": prior.attempts.at(-1).jobs,
     "provider/previous-upload.json": prior.uploadReceipt,
     "previous-publication/frozen-release/release-manifest.json": release,
     "previous-publication/frozen-release/publication-origins.json": previous,
@@ -927,7 +1021,18 @@ function handoff(t) {
   for (const directory of [admission, stage])
     for (const [name, value] of Object.entries(acquired))
       put(directory, name, value);
-  put(admission, "previous-publication/prewrite-provider.json", proof);
+  if (!stageReceipt)
+    put(admission, "previous-publication/prewrite-provider.json", proof);
+  put(
+    admission,
+    "previous-publication/provider/previous-run.json",
+    writer.attempts[0].run,
+  );
+  put(
+    admission,
+    "previous-publication/provider/previous-jobs.json",
+    writer.attempts[0].jobs,
+  );
   put(
     admission,
     "previous-publication/provider/publication-history.json",
@@ -1003,7 +1108,7 @@ function handoff(t) {
         map,
         { manifestSha256: manifestSha, originsSha256: hash(encode(map)) },
         release.version,
-        { ...fixture(map), publicationHistory },
+        { stagingProvider: completedProvider, publicationHistory },
       ),
     carried,
     stageStart,
@@ -1013,17 +1118,65 @@ function handoff(t) {
   };
 }
 
-test("14 reopens 13 and reacquires 12 with only stage-delivered files", async (t) => {
-  const { collect, stageStart, writer, archive } = handoff(t);
-  const snapshot = await collect();
-  assert.deepEqual(
-    snapshot.history.find((row) => row.run.id === 12).uploadReceipt,
-    writer.uploadReceipt,
+for (const mode of [undefined, "stage", "fresh"])
+  test(
+    "14 reopens 13 and reacquires 12 with only stage-delivered files: " +
+      (mode ?? "admission"),
+    async (t) => {
+      const { collect, stageStart, writer, archive } = handoff(t, mode);
+      const snapshot = await collect();
+      assert.deepEqual(
+        snapshot.history.find((row) => row.run.id === 12).uploadReceipt,
+        writer.uploadReceipt,
+      );
+      stageStart();
+      await collect(snapshot);
+      archive(snapshot);
+    },
   );
-  stageStart();
-  await collect(snapshot);
-  archive(snapshot);
-});
+
+for (const mode of ["stale", "stale stage"]) {
+  test(
+    "fresh admission 13/2 cannot carry 13/1 through " + mode + " evidence",
+    async (t) => {
+      const { collect } = handoff(t, mode);
+      await assert.rejects(collect(), assert.AssertionError);
+    },
+  );
+}
+
+for (const field of ["workflow_id", "run_number"]) {
+  test("current admission changed its " + field, async (t) => {
+    const { collect, stageStart, archive } = handoff(t);
+    const snapshot = await collect();
+    const self = snapshot.history.find((row) => row.run.id === 14);
+    for (const { run } of [self, ...self.attempts]) run[field]++;
+    stageStart();
+    await t.test("stage", async () =>
+      assert.rejects(collect(snapshot), assert.AssertionError),
+    );
+    await t.test("archive", () =>
+      assert.throws(() => archive(snapshot), assert.AssertionError),
+    );
+  });
+}
+
+for (const field of ["run", "jobs"]) {
+  test(
+    "13's carried writer " + field + " differs despite matching receipt",
+    async (t) => {
+      const { collect, put, writer } = handoff(t);
+      const selected = structuredClone(writer.attempts[0]);
+      if (field === "run") selected.run.conclusion = "cancelled";
+      else selected.jobs.jobs[0].runner_id++;
+      put(
+        "previous-publication/provider/previous-" + field + ".json",
+        selected[field],
+      );
+      await assert.rejects(collect(), assert.AssertionError);
+    },
+  );
+}
 
 for (const field of ["id", "digest"]) {
   test(
