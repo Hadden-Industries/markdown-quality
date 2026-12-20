@@ -11,10 +11,8 @@ import {
   readStagingJournal,
 } from "./release-staging-evidence.js";
 import { validatePublicationOrigins } from "./publication-origins.js";
-import {
-  attemptedPublicationJobs,
-  coreStagingRequest,
-} from "./publication-attempts.js";
+import { verifyRequest } from "./publication-history-verifier.js";
+import { attemptedPublicationJobs } from "./publication-attempts.js";
 import {
   ownerDecisionSchemaVersions,
   verifyReleaseAcceptance,
@@ -238,18 +236,34 @@ function checkRequestJournal(entry) {
     attemptedPublicationJobs({ total_count: 1, jobs: [entry.job] }).length,
     "A skipped stage cannot contain a request journal",
   );
-  const { version } = JSON.parse(
-    retainedFileBytes(entry.files["frozen-release/release-manifest.json"]),
+  const manifest = entry.files["frozen-release/release-manifest.json"];
+  const origins = entry.files["frozen-release/publication-origins.json"];
+  const journal = entry.files["staging-journal/core.jsonl"];
+  assert.ok(
+    manifest,
+    "Missing original stage evidence for frozen-release/release-manifest.json",
   );
-  assert.notEqual(
-    coreStagingRequest(entry.job, version).conclusion,
-    "skipped",
-    "A skipped stage cannot contain a core request journal",
+  assert.ok(
+    origins,
+    "Missing original stage evidence for frozen-release/publication-origins.json",
+  );
+  const bytes = retainedFileBytes(manifest);
+  const { version } = JSON.parse(bytes);
+  verifyRequest(
+    {
+      version,
+      manifestSha256: manifest.sha256,
+      originsSha256: origins.sha256,
+      journalBase64: retainedFileBytes(journal).toString("base64"),
+      journalSha256: journal.sha256,
+    },
+    entry.job,
+    bytes,
+    retainedFileBytes(origins),
   );
 }
 
 function verifyCurrentWriterFiles(entry, version, reservedDecisions) {
-  checkRequestJournal(entry);
   if (writerNeverRequested(entry.job)) return;
   const job = entry.job.name;
   const decisionFile = {
@@ -563,6 +577,7 @@ export function verifySignedCheckpoint(
     assert.equal(entry.job.run_attempt, entry.attempt);
     assert.equal(entry.job.status, "completed");
     assert.ok(entry.files && entry.artifact?.digest);
+    checkRequestJournal(entry);
     if (currentWriter) {
       const digest = verifyCurrentWriterFiles(entry, currentWriter.version, [
         currentWriter.decisions[entry.attempt],
@@ -1477,6 +1492,7 @@ export async function collectWriterHistory({
       }
     }
     const writers = mergeWriterHistory(retained, live);
+    for (const entry of writers) checkRequestJournal(entry);
     if (currentWriter)
       for (const entry of writers) {
         const reserved = intents

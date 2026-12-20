@@ -680,7 +680,7 @@ function acknowledgedJournal(archive, origin) {
   );
 }
 
-function historicalRecovery(fault) {
+function historicalRecovery(fault, { writerMap, producerVersion } = {}) {
   const version = "4.1.0";
   const archive = { ...release.archives[0], version };
   const subject = {
@@ -691,6 +691,9 @@ function historicalRecovery(fault) {
   };
   const manifest = encode(subject);
   const owner = { ...original, version, manifestSha: hash(manifest) };
+  // The acquired digest really identifies this map, but the continuing
+  // qualification still names the original candidate.
+  if (writerMap === "candidate") owner.candidateRun = "99";
   const map = {
     ...continuation("13", owner),
     version,
@@ -721,6 +724,22 @@ function historicalRecovery(fault) {
   const snapshot = JSON.parse(
     encode(publicationSnapshot(map, history, encode(map))),
   );
+  if (writerMap === "digest") {
+    // Keep every parsed field identical while changing the retained bytes.
+    snapshot.history[1].originsBase64 = Buffer.from(
+      JSON.stringify(owner),
+    ).toString("base64");
+  }
+  if (writerMap === "omitted") {
+    delete snapshot.history[1].originsBase64;
+    delete snapshot.history[1].manifestBase64;
+  }
+  if (producerVersion) {
+    const competing = snapshot.history[2];
+    delete competing.journalBase64;
+    delete competing.journalSha256;
+    competing.version = producerVersion;
+  }
   if (fault === "writer digest")
     snapshot.history[1].journalBase64 = other.journalBytes.toString("base64");
   if (fault === "writer request") {
@@ -784,6 +803,47 @@ for (const fault of [
             verify();
           else assert.throws(verify, assert.AssertionError);
         });
+    },
+  );
+}
+
+for (const writerMap of ["candidate", "digest", "omitted"]) {
+  for (const journal of [true, false]) {
+    if (journal && writerMap === "omitted") continue;
+    test(
+      "historical writer map " + writerMap + " with journal " + journal,
+      async (t) => {
+        const { admit, stage, archive } = historicalRecovery(
+          journal ? undefined : "absent",
+          { writerMap },
+        );
+        for (const verify of [admit, stage, archive])
+          await t.test(verify.name, () => {
+            if (
+              writerMap === "omitted" ||
+              (writerMap === "digest" && verify === admit)
+            )
+              verify();
+            else assert.throws(verify, assert.AssertionError);
+          });
+      },
+    );
+  }
+}
+
+for (const producerVersion of ["5.1.1", "4.1.1", "4.2.0"]) {
+  test(
+    "5.1.1 originals require a journal despite summary version " +
+      producerVersion,
+    async (t) => {
+      const { admit, stage, archive } = historicalRecovery(undefined, {
+        producerVersion,
+      });
+      admit();
+      for (const verify of [stage, archive])
+        await t.test(verify.name, () =>
+          assert.throws(verify, assert.AssertionError),
+        );
     },
   );
 }

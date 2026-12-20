@@ -272,7 +272,7 @@ export function recoveryPath(
     );
     assert.equal(row.manifestSha256, manifestSha256);
     if (row.manifestBase64 !== undefined) {
-      const bytes = Buffer.from(row.manifestBase64, "base64");
+      const bytes = optionalMember(row.manifestBase64);
       assert.equal(
         hash(bytes),
         manifestSha256,
@@ -299,9 +299,9 @@ export function recoveryPath(
         link.attempt,
         "Missing or inconsistent upload attempt",
       );
-    if (historySchema(version) === 2) {
+    if (historySchema(version) === 2 || row.originsBase64 !== undefined) {
       assert.ok(row.originsBase64, "Unavailable original publication map");
-      const bytes = Buffer.from(row.originsBase64, "base64");
+      const bytes = optionalMember(row.originsBase64);
       assert.equal(hash(bytes), link.originsSha256);
       const map = JSON.parse(bytes);
       assert.equal(map?.schemaVersion, 2);
@@ -355,8 +355,8 @@ export function recoveryPath(
       verifyRequest(
         row,
         row.jobs.jobs[0],
-        Buffer.from(row.manifestBase64, "base64"),
-        Buffer.from(row.originsBase64, "base64"),
+        optionalMember(row.manifestBase64),
+        optionalMember(row.originsBase64),
       );
     }
     if (historySchema(version) === 2) {
@@ -447,12 +447,15 @@ function verifyUpload(row, selected, writer, artifacts, memberDigests) {
         );
 }
 
-function verifyRequest(entry, effect, manifest, bytes) {
+export function verifyRequest(entry, effect, manifest, bytes) {
   const subject = JSON.parse(manifest),
     map = JSON.parse(bytes);
+  assert.equal(typeof subject.version, "string", "Missing producer version");
+  releaseVersion(subject.version);
   assert.equal(hash(manifest), entry.manifestSha256);
   assert.equal(hash(bytes), entry.originsSha256);
   assert.equal(subject.version, entry.version);
+  assert.equal(map.version, subject.version, "Publication map version changed");
   const contract = verifyReleaseManifestMembership(subject, entry.version, {
     allowUnversionedNative: true,
   });
@@ -489,12 +492,23 @@ function verifyRequest(entry, effect, manifest, bytes) {
     "The original request must belong to this staging producer",
   );
   assert.ok(entry.journalBase64, "Unavailable original request journal");
-  const journal = Buffer.from(entry.journalBase64, "base64");
+  const journal = optionalMember(entry.journalBase64);
   assert.equal(hash(journal), entry.journalSha256, "Journal digest mismatch");
   readStagingJournal(journal, archive, request, {
     channel: map.decision?.channel,
     decision: map.decision,
   });
+}
+
+function optionalMember(encoded) {
+  if (encoded === undefined) return undefined;
+  assert.ok(
+    typeof encoded === "string" && encoded.length > 0,
+    "Invalid publication member",
+  );
+  const bytes = Buffer.from(encoded, "base64");
+  assert.equal(bytes.toString("base64"), encoded);
+  return bytes;
 }
 
 function verifyUnrelatedEffect(
@@ -504,8 +518,7 @@ function verifyUnrelatedEffect(
   artifacts,
   memberDigests,
 ) {
-  const manifest =
-    entry.manifestBase64 && Buffer.from(entry.manifestBase64, "base64");
+  const manifest = optionalMember(entry.manifestBase64);
   if (manifest) {
     assert.equal(hash(manifest), entry.manifestSha256);
     const subject = JSON.parse(manifest);
@@ -518,8 +531,7 @@ function verifyUnrelatedEffect(
       allowUnversionedNative: true,
     });
   }
-  const bytes =
-    entry.originsBase64 && Buffer.from(entry.originsBase64, "base64");
+  const bytes = optionalMember(entry.originsBase64);
   if (bytes) {
     assert.equal(hash(bytes), entry.originsSha256);
     const map = JSON.parse(bytes);
@@ -890,19 +902,13 @@ export function verifyRetainedHistoryChain({
         entry.manifestSha256 !== manifestSha256,
       "Competing publication effect: Prior stage attempt must be retained",
     );
-    if (
-      historySchema(version) === 2 ||
-      entry.journalBase64 !== undefined ||
-      entry.journalSha256 !== undefined ||
-      historySchema(entry.version) === 2
-    )
-      verifyUnrelatedEffect(
-        entry,
-        competing[0],
-        origin,
-        artifacts,
-        memberDigests,
-      );
+    verifyUnrelatedEffect(
+      entry,
+      competing[0],
+      origin,
+      artifacts,
+      memberDigests,
+    );
   }
   if (recovery === null) {
     assert.equal(origin.state, "planned");
