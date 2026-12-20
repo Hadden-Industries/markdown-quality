@@ -1014,7 +1014,7 @@ test("a fresh stage binds its target version and an exact retained stage may cro
       map: {
         version: "4.0.0",
         recovery: { run: "105", attempt: "1" },
-        records: [{ state }],
+        records: [{ state, run: "105", attempt: "1" }],
       },
     },
   });

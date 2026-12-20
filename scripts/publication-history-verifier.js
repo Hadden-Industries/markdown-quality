@@ -213,8 +213,11 @@ export function verifyRetainedHistoryChain({
     attempt: recovery.attempt,
     source: entry.run.head_sha,
   });
-  if (entry.manifestSha256 != null)
-    assert.equal(entry.manifestSha256, manifestSha256);
-  if (entry.originsSha256 != null)
-    assert.equal(entry.originsSha256, recovery.originsSha256);
+  assert.equal(
+    entry.uploadAttempt,
+    recovery.attempt,
+    "Missing or inconsistent predecessor upload attempt",
+  );
+  assert.equal(entry.manifestSha256, manifestSha256);
+  assert.equal(entry.originsSha256, recovery.originsSha256);
 }

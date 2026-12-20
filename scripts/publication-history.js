@@ -14,6 +14,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { native } from "./commands.js";
 import { hash } from "./release-bytes.js";
+import { releaseVersion } from "./release-coordinates.js";
 import { validatePublicationOrigins } from "./publication-origins.js";
 import {
   collectRetainedRunIds,
@@ -57,6 +58,7 @@ export function publicationSummary({
     jobs,
     attempts,
     version: manifestBytes ? JSON.parse(manifestBytes).version : null,
+    uploadAttempt: originsBytes ? JSON.parse(originsBytes)?.attempt : null,
     manifestSha256: manifestBytes ? hash(manifestBytes) : null,
     originsSha256: originsBytes ? hash(originsBytes) : null,
   };
@@ -146,7 +148,7 @@ export function verifyPublicationHistory(
       "Missing prior manifest; restore evidence before staging",
     );
     const previous = JSON.parse(manifestBytes);
-    if (previous.version !== release.version) continue;
+    if (releaseVersion(previous.version) !== release.version) continue;
     const priorMap = originsBytes ? JSON.parse(originsBytes) : null;
     if (priorMap) {
       assert.equal(priorMap.manifestSha, hash(manifestBytes));
@@ -217,6 +219,7 @@ export async function readPublicationHistory(
   {
     env = process.env,
     retainedRuns = [],
+    recovery,
     approvedControllers,
     command,
     checkpoints,
@@ -342,6 +345,22 @@ export async function readPublicationHistory(
         entry.originsBytes = readFileSync(
           join(destination, "frozen-release/publication-origins.json"),
         );
+      } else if (recovery && String(run.id) === recovery.run) {
+        // Both admission and staging receive these exact files from the
+        // independently selected upload. Bind its own attempt before reduction.
+        const directory = join("previous-publication", "frozen-release");
+        entry.manifestBytes = readFileSync(
+          join(directory, "release-manifest.json"),
+        );
+        entry.originsBytes = readFileSync(
+          join(directory, "publication-origins.json"),
+        );
+        const uploaded = JSON.parse(entry.originsBytes);
+        assert.equal(uploaded.run, recovery.run);
+        assert.equal(uploaded.attempt, recovery.attempt);
+        assert.equal(uploaded.controlSource, run.head_sha);
+        assert.equal(uploaded.manifestSha, hash(entry.manifestBytes));
+        assert.equal(hash(entry.originsBytes), recovery.originsSha256);
       }
       history.push(entry);
     }
@@ -373,6 +392,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       undefined,
       {
         retainedRuns: collectRetainedRunIds(priorMap, process.env.RECOVERY_RUN),
+        recovery: priorMap.recovery,
       },
     );
     const map = admitStagingAttempt({
@@ -410,6 +430,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       undefined,
       {
         retainedRuns: collectRetainedRunIds(map, process.env.RECOVERY_RUN),
+        recovery: map.recovery,
       },
     );
     verifyPublicationHistory(release, map, history);

@@ -89,23 +89,21 @@ function predecessor(map, kind) {
     stage.conclusion = "skipped";
     stage.steps = [];
   }
-  if (kind === "writing") {
-    stage.steps[0].conclusion = "success";
-    return {
-      run,
-      attempts,
-      jobs: inventory(stage),
-      manifestBytes,
-      originsBytes: encode(map),
-    };
-  }
-  return { run, attempts, jobs: inventory() };
+  if (kind === "writing") stage.steps[0].conclusion = "success";
+  return {
+    run,
+    attempts,
+    jobs: kind === "writing" ? inventory(stage) : inventory(),
+    manifestBytes,
+    originsBytes: encode(map),
+  };
 }
 
 function graph({ middle, changedController, rerun, fault, otherVersion }) {
   const source = changedController ? "c".repeat(40) : controller;
   const second = continuation("13", original, source);
   let map = middle ? continuation("14", second, source) : second;
+  if (fault === "empty upload attempt") map.recovery.attempt = "2";
   const evidence = fixture(map);
   const { publicationHistory } = evidence;
   const [admission] = publicationHistory.history;
@@ -193,10 +191,18 @@ function graph({ middle, changedController, rerun, fault, otherVersion }) {
       originsBytes: encode({ ...original, run: "15" }),
     });
   }
-  if (middle && fault === "later prewrite") {
+  if (
+    middle &&
+    ["later prewrite", "empty upload attempt", "later write"].includes(fault)
+  ) {
     const prior = earlier[0];
     prior.run = { ...prior.run, run_attempt: 2 };
-    prior.attempts.push({ run: prior.run, jobs: inventory() });
+    if (fault === "later write") {
+      const request = structuredClone(writer.jobs.jobs[0]);
+      Object.assign(request, { run_id: prior.run.id, run_attempt: 2, id: 501 });
+      prior.jobs = inventory(request);
+    }
+    prior.attempts.push({ run: prior.run, jobs: prior.jobs });
   }
   if (middle && ["queued", "legacy"].includes(fault)) {
     const job = earlier[0].attempts[0].jobs.jobs.at(-1);
@@ -246,9 +252,19 @@ for (const [label, options, accepted] of [
   ["version alias", { otherVersion: "v5.0.0" }, false],
   ["build alias", { otherVersion: "5.0.0+build" }, false],
   [
-    "later no-write rerun",
+    "map uploaded by 13/1 before a no-write 13/2",
     { middle: "prewrite", fault: "later prewrite" },
     true,
+  ],
+  [
+    "empty 13/2 cannot claim the upload by 13/1",
+    { middle: "prewrite", fault: "empty upload attempt" },
+    false,
+  ],
+  [
+    "later 13/2 write after the 13/1 prewrite",
+    { middle: "prewrite", fault: "later write" },
+    false,
   ],
   [
     "queued publisher in a completed attempt",
@@ -311,5 +327,31 @@ test("the producer validates the transitive writer map before recording its dige
     assert.throws(
       graph({ middle: "prewrite", fault }).live,
       assert.AssertionError,
+    );
+});
+
+test("planned publication admits only a genuinely different prior version", async (t) => {
+  const [active, prior] = fixture(continuation("13", original))
+    .publicationHistory.history;
+  const planned = {
+    ...original,
+    run: "13",
+    records: [{ ...original.records[0], run: "13" }],
+  };
+  function admit(version) {
+    const bytes = encode({ ...release, version });
+    const previous = { ...original, version, manifestSha: hash(bytes) };
+    verifyPublicationHistory(release, planned, [
+      active,
+      { ...prior, manifestBytes: bytes, originsBytes: encode(previous) },
+    ]);
+  }
+  await t.test("different version", () => admit("5.0.1"));
+  await t.test("same version", () =>
+    assert.throws(() => admit("5.0.0"), /Prior stage attempt/),
+  );
+  for (const version of ["v5.0.0", "5.0.0+build"])
+    await t.test(version, () =>
+      assert.throws(() => admit(version), /Noncanonical npm release version/),
     );
 });

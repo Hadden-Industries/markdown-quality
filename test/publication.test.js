@@ -536,6 +536,12 @@ test("prewrite controller continuation preserves the qualified tuple and plans o
     ],
   };
   assert.deepEqual(verifyPublication(input).publicationOrigins, map);
+  input.previous.jobs = structuredClone(input.previous.jobs);
+  input.previous.jobs.jobs[0].html_url = "https://example.test/updated";
+  assert.deepEqual(verifyPublication(input).publicationOrigins, map);
+  input.previous.jobs.jobs[0].id++;
+  assert.throws(() => verifyPublication(input), assert.AssertionError);
+  input.previous.jobs = prior.attempts[0].jobs;
   input.previous.prewrite.attempts[1].jobs = {
     total_count: 1,
     jobs: [prior.job(2, "failure")],
