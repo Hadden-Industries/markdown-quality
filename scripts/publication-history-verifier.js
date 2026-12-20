@@ -7,7 +7,8 @@ import {
   releaseContract,
   releaseChannel,
 } from "./release-coordinates.js";
-import { inventoryIdentity } from "./github-job-execution.js";
+import { inventoryIdentity, sameJobExecution } from "./github-job-execution.js";
+import { publicationUploadStep } from "./publication-upload.js";
 
 import {
   attemptedPublicationJobs,
@@ -203,21 +204,67 @@ export function recoveryPath(
       assert.equal(link.attempt, origin.attempt);
       return path;
     }
-    verifyPrewriteAttempt(row, {
+    const selected = verifyPrewriteAttempt(row, {
       run: link.run,
       attempt: link.attempt,
       source: row.run.head_sha,
     });
+    if (historySchema(version) === 2) {
+      const receipt = row.uploadReceipt;
+      assert.ok(
+        receipt && Number.isSafeInteger(receipt.id) && receipt.id > 0,
+        "Missing original upload receipt",
+      );
+      assert.match(receipt.digest, /^sha256:[a-f0-9]{64}$/u);
+      const job = selected.jobs.jobs.find((item) => item.id === receipt.job);
+      assert.ok(
+        job && ["admit", "stage"].includes(job.name),
+        "Missing original upload execution for selected attempt",
+      );
+      const step = publicationUploadStep(job);
+      assert.ok(
+        job.status === "completed" &&
+          step?.status === "completed" &&
+          ["success", "failure"].includes(step.conclusion),
+        "Unconfirmed upload",
+      );
+      const prefix =
+        job.name === "admit"
+          ? "publication-admission-"
+          : "publication-source-and-manifest-";
+      assert.deepEqual(receipt, {
+        id: receipt.id,
+        digest: receipt.digest,
+        name: prefix + link.attempt,
+        job: job.id,
+        run: link.run,
+        attempt: link.attempt,
+        source: row.run.head_sha,
+        manifestSha256,
+        originsSha256: link.originsSha256,
+      });
+      for (const prior of row.attempts.slice(0, Number(link.attempt) - 1))
+        for (const other of prior.jobs.jobs)
+          if (other.name === job.name && other.conclusion !== "skipped")
+            assert.ok(
+              !sameJobExecution(other, job),
+              "Inherited job cannot prove a new upload",
+            );
+    }
     link = row.uploadRecovery;
   }
 }
 
-export function verifyHistoryRefresh(snapshot, history, map) {
+export function uniqueSnapshot(snapshot) {
   assert.equal(
     new Set(snapshot.history.map((row) => String(row.run.id))).size,
     snapshot.history.length,
     "Duplicate publication snapshot",
   );
+}
+
+export function verifyHistoryRefresh(snapshot, history, map) {
+  uniqueSnapshot(snapshot);
   assert.equal(snapshot.schemaVersion, historySchema(map.version));
   assert.equal(snapshot.run, map.run);
   assert.equal(snapshot.manifestSha256, map.manifestSha);
@@ -268,12 +315,23 @@ export function verifyActiveAdmission(entry, observed, completed) {
   const admit = jobs.jobs.find((job) => job.name === "admit");
   assert.equal(admit?.status, "in_progress", "Expected an executing admission");
   assert.equal(admit.conclusion, null);
-  if (completed)
+  if (completed) {
     assert.equal(
       admit.id,
       completed.id,
       "Admission snapshot must belong to the completed admission job",
     );
+    assert.equal(
+      admit.runner_id,
+      completed.runner_id,
+      "Admission runner changed",
+    );
+    assert.equal(
+      admit.started_at,
+      completed.started_at,
+      "Admission start changed",
+    );
+  }
   assert.equal(
     attemptedPublicationJobs(jobs).length,
     0,
@@ -316,6 +374,7 @@ export function verifyAdmissionSnapshot({
   assert.equal(snapshot.attempt, admissionAttempt);
   assert.equal(snapshot.manifestSha256, qualified.manifestSha256);
   assert.ok(Array.isArray(snapshot.history));
+  uniqueSnapshot(snapshot);
   const admission = uniquePublication(
     snapshot.history,
     current.run,

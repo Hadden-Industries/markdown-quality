@@ -2,7 +2,8 @@
 /** Resolve the immutable archive from its actual staging attempt, using its native upload binding. */
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { hash } from "./release-bytes.js";
 import { join, resolve } from "node:path";
 import { createRepositoryReader } from "./github-evidence.js";
 import { downloadEvidence } from "./download-evidence.js";
@@ -349,6 +350,45 @@ export async function acquirePublicationArtifact({
   }
 }
 
+export async function uploadReceipt(
+  original,
+  manifestBytes,
+  originsBytes,
+  read = publicationReader(),
+) {
+  const { artifact, run, inventory } = original;
+  const admission = artifact.admissionOnly === true;
+  const name = admission
+    ? "publication-admission-" + run.run_attempt
+    : publicationArtifactName(run.run_attempt);
+  const job = inventory.jobs.find(
+    (item) => item.name === (admission ? "admit" : "stage"),
+  );
+  assert.ok(job, "Missing original upload job");
+  assert.equal(artifact.name, name);
+  assert.match(artifact.digest, /^sha256:[a-f0-9]{64}$/u);
+  const { id, digest } = artifact;
+  // Stage acquisition already checked the upload acknowledgement or signed
+  // original. Admission-only acquisition uses the exact finalized artifact.
+  if (admission)
+    assert.deepEqual(await publicationUploadAcknowledgment(job, name, read), {
+      id,
+      name,
+      digest,
+    });
+  return {
+    id,
+    digest,
+    name,
+    job: job.id,
+    run: String(run.id),
+    attempt: String(run.run_attempt),
+    source: run.head_sha,
+    manifestSha256: hash(manifestBytes),
+    originsSha256: hash(originsBytes),
+  };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   assert.equal(
     process.argv.length === 6 ||
@@ -379,6 +419,22 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     );
   });
   mkdirSync(provider, { recursive: true });
+  if (process.argv[6]) {
+    const root = join(destination, "frozen-release");
+    const manifest = readFileSync(join(root, "release-manifest.json"));
+    if (JSON.parse(manifest).version.startsWith("5.")) {
+      const receipt = await uploadReceipt(
+        original,
+        manifest,
+        readFileSync(join(root, "publication-origins.json")),
+      );
+      writeFileSync(
+        join(provider, "previous-upload.json"),
+        JSON.stringify(receipt) + "\n",
+        { flag: "wx" },
+      );
+    }
+  }
   for (const [name, value] of Object.entries({
     "previous-run.json": original.run,
     "previous-jobs.json": original.inventory,

@@ -16,11 +16,14 @@ import { isDeepStrictEqual } from "node:util";
 import { inventoryIdentity, jobIdentity } from "./github-job-execution.js";
 import {
   verifyHistoryRefresh,
+  verifyActiveAdmission,
+  uniqueSnapshot,
   verifyRetainedHistoryChain,
 } from "./publication-history-verifier.js";
 import {
   authenticatePublicationAttempts,
   attemptedPublicationJobs,
+  verifyFirstStagingAttempt,
 } from "./publication-attempts.js";
 import {
   mkdtempSync,
@@ -232,6 +235,54 @@ export function verifyRetainedPreflight(
     "Candidate qualification attempt changed",
   );
   const history = publicationHistory.history;
+  uniqueSnapshot(publicationHistory);
+  const active = history.find((row) => String(row.run.id) === map.run);
+  assert.ok(active, "Missing current admission snapshot");
+  const producing = publicationHistory.attempt;
+  assert.ok(
+    Number(producing) <= Number(map.attempt) &&
+      producing === String(active.run.run_attempt),
+    "Invalid admission attempt",
+  );
+  const admitted = verifyFirstStagingAttempt(active, {
+    publicationRun: map.run,
+    publicationAttempt: producing,
+    head: map.controlSource,
+  });
+  const before = observed.writerAttempts
+    .filter(({ run }) => String(run.id) === map.run)
+    .sort((a, b) => a.run.run_attempt - b.run.run_attempt);
+  assert.equal(
+    before.length,
+    Number(map.attempt) - 1,
+    "Incomplete prior same-run writer inventory",
+  );
+  for (const [index, { run, inventory }] of before.entries()) {
+    assert.equal(run.run_attempt, index + 1);
+    assert.equal(run.head_sha, map.controlSource);
+    assert.equal(run.status, "completed");
+    assert.equal(
+      attemptedPublicationJobs(inventory).length,
+      0,
+      "Prior same-run stage attempted publication",
+    );
+  }
+  const completed = before
+    .find(({ run }) => String(run.run_attempt) === producing)
+    ?.inventory.jobs.find((job) => job.name === "admit");
+  if (producing !== map.attempt)
+    assert.equal(
+      completed?.conclusion,
+      "success",
+      "Missing producing admission attempt",
+    );
+  verifyActiveAdmission(active, admitted, completed);
+  const admittedMap = { ...map, attempt: producing };
+  assert.equal(
+    hash(Buffer.from(JSON.stringify(admittedMap, null, 2) + "\n")),
+    publicationHistory.originsSha256,
+    "Admission map digest differs",
+  );
   const refreshed = [];
   const grouped = new Map();
   for (const { run, inventory } of observed.writerAttempts) {
@@ -317,8 +368,40 @@ export function verifyRetainedPreflight(
     ),
   );
   for (const other of observed.writers) {
-    if (other.job.name === "stage" && !writerJobInInventory(other, refreshed))
+    if (other.job.name !== "stage") continue;
+    const sameRun = String(other.run.id) === map.run;
+    const inventories = sameRun
+      ? [
+          {
+            run: other.run,
+            attempts: before.map(({ inventory, run }) => ({
+              jobs: inventory,
+              run,
+            })),
+          },
+        ]
+      : refreshed;
+    if (!writerJobInInventory(other, inventories))
       assert.fail("Missing or contradictory writer inventory");
+    const upload = path.find(
+      (row) =>
+        row.run.id === other.run.id &&
+        String(other.attempt) === row.uploadAttempt,
+    );
+    if (upload && upload !== writer) {
+      for (const [file, digest] of [
+        ["publication-origins.json", upload.originsSha256],
+        ["release-manifest.json", upload.manifestSha256],
+      ]) {
+        const retained = other.files["frozen-release/" + file];
+        assert.ok(retained, "Missing predecessor upload bytes");
+        assert.equal(
+          hash(retainedFileBytes(retained)),
+          digest,
+          "Predecessor upload changed",
+        );
+      }
+    }
     if (
       String(other.run.id) === map.recovery.run &&
       map.recovery.run !== origin.run

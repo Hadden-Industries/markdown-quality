@@ -24,7 +24,7 @@ import {
 import { authenticatePublicationAttempts } from "../scripts/publication-attempts.js";
 import {
   admitStagingAttempt,
-  publicationSummary,
+  publicationSnapshot,
   verifyPublicationHistory,
 } from "../scripts/publication-history.js";
 import { providerFor } from "../scripts/release-continuation.js";
@@ -2191,28 +2191,32 @@ test("protected core recovery retains an attributable public stage without repea
   let archives = 0,
     proofs = 0;
   const inventoryFor = ({ run, inventory }) => ({ run, inventory });
-  const summary = ({ run, inventory }, bytes) =>
-    publicationSummary({
-      run,
-      jobs: inventory,
-      attempts: [{ run, jobs: inventory }],
-      manifestBytes: manifest,
-      originsBytes: bytes,
-    });
+  const encode = (value) => Buffer.from(JSON.stringify(value, null, 2) + "\n");
+  const priorRow = ({ run, inventory }, bytes, jobs = inventory) => ({
+    run,
+    jobs,
+    attempts: [{ run, jobs: inventory }],
+    manifestBytes: manifest,
+    originsBytes: bytes,
+  });
   const snapshotFor = (selected, writer, ...priorRows) => {
+    const bytes = encode(selected);
     const { publicationHistory } = retainedCoreHistoryFixture(
       selected,
-      hash(JSON.stringify(selected)),
+      hash(bytes),
       selected.recovery.originsSha256,
     );
-    return structuredClone({
-      ...publicationHistory,
-      history: [
-        summary(writer, originsBytes),
-        ...priorRows,
-        publicationHistory.history[0],
-      ],
-    });
+    return structuredClone(
+      publicationSnapshot(
+        selected,
+        [
+          priorRow(writer, originsBytes),
+          ...priorRows,
+          publicationHistory.history[0],
+        ],
+        bytes,
+      ),
+    );
   };
   const provider = {
     gh: () => JSON.stringify({ id: 99 }),
@@ -2303,6 +2307,25 @@ test("protected core recovery retains an attributable public stage without repea
     };
   }
   const acknowledged = acknowledgedWriter(12);
+  await t.test(
+    "planned core records cannot borrow a different original review",
+    () => {
+      assert.throws(
+        () =>
+          bindStagingReconciliation(
+            Buffer.from(
+              acknowledged.files["staging-journal/core.jsonl"].base64,
+              "base64",
+            ),
+            artifact,
+            original.records[0],
+            { decision: map.decision, channel: map.decision.channel },
+            earlierReview.toString("utf8"),
+          ),
+        /Planned stage must use the current review/u,
+      );
+    },
+  );
   const journalKey = "staging-journal/core.jsonl";
   const approval = {
     ...current.retainedStage,
@@ -2418,6 +2441,146 @@ test("protected core recovery retains an attributable public stage without repea
       },
     );
   await t.test(
+    "preflight binds admission and skipped stages to their producing attempts",
+    async (t) => {
+      const review = { ...current, retainedStage: approval };
+      const reviewSha256 = hash(JSON.stringify(review));
+      const admitted = { ...map, decision: { ...map.decision, reviewSha256 } };
+      const snapshot = snapshotFor(admitted, acknowledged);
+      const { running } = retainedStageRerunFixture(
+        retainedCoreHistoryFixture(
+          admitted,
+          snapshot.originsSha256,
+          hash(originsBytes),
+        ),
+      );
+      const [prior] = running.attempts;
+      const skipped = {
+        run: { ...prior.run, updated_at: run.updated_at },
+        attempt: prior.run.run_attempt,
+        inventory: prior.jobs,
+        job: prior.jobs.jobs.find((job) => job.name === "stage"),
+        files: {
+          "frozen-release/release-manifest.json": file(manifest),
+          "frozen-release/publication-origins.json": file(encode(admitted)),
+          "provider/release-review.json": file(
+            Buffer.from(JSON.stringify(review)),
+          ),
+        },
+      };
+      const follow = (
+        selected,
+        publicationHistory,
+        writer,
+        observed = writer,
+      ) =>
+        preflightStageHistory(
+          candidate,
+          manifestSha,
+          selected,
+          review,
+          {
+            ...env,
+            REVIEW_SHA: reviewSha256,
+            GITHUB_RUN_ID: selected.run,
+            GITHUB_RUN_ATTEMPT: selected.attempt,
+          },
+          {
+            ...provider,
+            publicationHistory,
+            collectHistory: async () => ({
+              missing: [],
+              writers: writer ? [acknowledged, writer] : [acknowledged],
+              writerAttempts: observed
+                ? [inventoryFor(acknowledged), inventoryFor(observed)]
+                : [inventoryFor(acknowledged)],
+            }),
+          },
+        );
+      const initial = await follow(admitted, snapshot);
+      assert.deepEqual(initial.stagingReconciliations, []);
+      for (const [description, alter, rejection] of [
+        ["omitted admission", (value) => value.history.pop(), /admission/iu],
+        [
+          "different admission attempt",
+          (value) => (value.attempt = "2"),
+          /admission attempt/iu,
+        ],
+        [
+          "different admission map",
+          (value) => (value.originsSha256 = hash("wrong")),
+          /admission map/iu,
+        ],
+      ])
+        await t.test(description, async () => {
+          const changed = structuredClone(snapshot);
+          alter(changed);
+          await assert.rejects(follow(admitted, changed), rejection);
+        });
+
+      const rerun = { ...admitted, attempt: "2" };
+      await t.test(
+        "stage-only rerun retains the earlier skipped stage in its own run",
+        async () => {
+          const retained = await follow(rerun, snapshot, skipped);
+          assert.deepEqual(retained.stagingReconciliations, []);
+        },
+      );
+      await t.test("stage-only rerun rejects a substituted job", async () => {
+        const changed = structuredClone(skipped);
+        changed.job.id++;
+        await assert.rejects(
+          follow(rerun, snapshot, changed, skipped),
+          /writer inventory/iu,
+        );
+      });
+      await t.test("stage-only rerun rejects a possible write", async () => {
+        const changed = structuredClone(skipped);
+        changed.job.steps[0].conclusion = "failure";
+        await assert.rejects(
+          follow(rerun, snapshot, changed),
+          /Prior same-run stage attempted publication/u,
+        );
+      });
+
+      await t.test(
+        "selected prewrite artifact must contain the admitted predecessor map",
+        async () => {
+          const chained = {
+            ...admitted,
+            run: "14",
+            recovery: {
+              run: admitted.run,
+              attempt: admitted.attempt,
+              originsSha256: snapshot.originsSha256,
+            },
+          };
+          const nextSnapshot = snapshotFor(
+            chained,
+            acknowledged,
+            priorRow(skipped, encode(admitted), { total_count: 0, jobs: [] }),
+          );
+          const retained = await follow(chained, nextSnapshot, skipped);
+          assert.deepEqual(retained.stagingReconciliations, []);
+          const changed = structuredClone(skipped);
+          changed.files["frozen-release/publication-origins.json"] = file(
+            encode({
+              ...admitted,
+              decision: {
+                ...admitted.decision,
+                reviewSha256: hash("substituted"),
+              },
+            }),
+          );
+          await assert.rejects(
+            follow(chained, nextSnapshot, changed),
+            /Predecessor upload changed/u,
+          );
+        },
+      );
+    },
+  );
+  await t.test(
     "preflight reconciles the original writer beyond the selected prewrite upload",
     async () => {
       const chained = {
@@ -2426,7 +2589,7 @@ test("protected core recovery retains an attributable public stage without repea
         recovery: {
           run: map.run,
           attempt: map.attempt,
-          originsSha256: hash(JSON.stringify(map)),
+          originsSha256: hash(encode(map)),
         },
       };
       const prewrite = {
@@ -2436,7 +2599,7 @@ test("protected core recovery retains an attributable public stage without repea
       const snapshot = snapshotFor(
         chained,
         entry,
-        summary(prewrite, Buffer.from(JSON.stringify(map))),
+        priorRow(prewrite, encode(map)),
       );
       const observed = {
         missing: [],
