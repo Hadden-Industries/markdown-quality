@@ -581,7 +581,11 @@ function texMeasurement(text, first, token) {
   return (
     next > token.end &&
     next < token.textEnd &&
-    /^\p{Ll}/u.test(text.slice(next, Math.min(next + 2, token.textEnd)))
+    (/^\p{Ll}/u.test(text.slice(next, Math.min(next + 2, token.textEnd))) ||
+      (text[next] === "×" &&
+        /^\p{Nd}/u.test(
+          text.slice(texGapEnd(text, next + 1, token.textEnd), token.textEnd),
+        )))
   );
 }
 
@@ -646,6 +650,72 @@ function texPairStart(text, first, token) {
     text[token.end] !== token.raw &&
     !escapedTexMark(text, first.start)
   );
+}
+
+// An unmatched bracket cannot own a speech closer. Mark it before the
+// speech pass, when later closers and sibling titles are still visible.
+// A digit-adjacent directional close may be an inch mark only if a real
+// surplus closer remains after reserving one per open title.
+function markLiteralDelimiters(
+  text,
+  paragraph,
+  quoteDepth,
+  diagnostic,
+  hints,
+  markLiteral,
+) {
+  let brackets = new Uint32Array(8),
+    depth = 0;
+  let numeric = new Uint32Array(8),
+    count = 0,
+    open = 0;
+  function grow(offsets) {
+    const larger = new Uint32Array(offsets.length * 2);
+    larger.set(offsets);
+    return larger;
+  }
+  const start = paragraph.position.start.offset;
+  function finish() {
+    while (depth) markLiteral(brackets[--depth]);
+    count = open = 0;
+  }
+  for (const token of proseTokens(
+    text,
+    paragraph,
+    quoteDepth,
+    diagnostic,
+    hints,
+  )) {
+    if (token.kind === "hardBreak") finish();
+    if (token.kind !== "text" || token.escaped) continue;
+    const raw = token.raw;
+    if (raw.length !== 1) continue;
+    const offset = token.start - start + 1;
+    if (/^[()[\]{}"]$/u.test(raw) && escapedTexMark(text, token.start)) {
+      markLiteral(offset);
+      continue;
+    }
+    if ("([{".includes(raw)) {
+      if (depth === brackets.length) brackets = grow(brackets);
+      brackets[depth++] = offset;
+    } else if (depth && ")]}".includes(raw)) {
+      if (openings.get(text[start + brackets[depth - 1] - 1]) === raw) depth--;
+    } else if (raw === "“") open++;
+    else if (raw === "”") {
+      const digit = /\p{Nd}$/u.test(
+        text.slice(Math.max(start, token.start - 2), token.start),
+      );
+      if (open) {
+        open--;
+        if (digit) {
+          if (count === numeric.length) numeric = grow(numeric);
+          numeric[count++] = offset;
+        }
+      } else if (digit) markLiteral(offset);
+      else if (count) markLiteral(numeric[--count]);
+    }
+  }
+  finish();
 }
 
 // Each frame owns both its confirmed delimiters and its provisional ends.
@@ -746,6 +816,14 @@ function texQuotationMarks(text, paragraph, quoteDepth, diagnostic, hints) {
     while (frame) retireUnmatched();
     finish();
   }
+  markLiteralDelimiters(
+    text,
+    paragraph,
+    quoteDepth,
+    diagnostic,
+    hints,
+    markLiteral,
+  );
   for (const token of proseTokens(
     text,
     paragraph,
@@ -762,7 +840,12 @@ function texQuotationMarks(text, paragraph, quoteDepth, diagnostic, hints) {
     )
       contentEnd = prior.end;
     if (token.kind === "hardBreak") reset();
-    if (token.kind !== "text" || token.escaped) continue;
+    if (
+      token.kind !== "text" ||
+      token.escaped ||
+      marks?.[token.start - start] === literalMark
+    )
+      continue;
     const raw = token.raw;
     if (texPairStart(text, prior, token)) {
       const offset = prior.start - start + 1;
@@ -815,14 +898,11 @@ function texQuotationMarks(text, paragraph, quoteDepth, diagnostic, hints) {
     const opens = leftMarks.indexOf(raw);
     const closes = rightMarks.indexOf(raw);
     if (opens < 0 && closes < 0) continue;
-    if (/^[()[\]{}]$/u.test(raw) && escapedTexMark(text, token.start)) {
-      markLiteral(token.start - start + 1);
-      continue;
-    }
+
     const adjacent = prior?.end === token.start && prior.kind !== "gap";
     if (
       adjacent &&
-      (raw === '"' || raw === "”") &&
+      (raw === '"' || (raw === "”" && stack[top[closes] + opener])) &&
       /\p{Nd}$/u.test(prior.raw)
     ) {
       // Only a later close on this frame can prove that a numeric mark

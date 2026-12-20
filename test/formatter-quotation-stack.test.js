@@ -63,6 +63,24 @@ async function checkAuthored(id, input, line = 0) {
 }
 
 for (const [id, input, line] of [
+  ["escaped-double", "He said ``Wait! Type \\\" to continue.''\nNext.\n"],
+  [
+    "siblings",
+    "He said ``Wait! Read “Compare “Part 1” and “Part 2” now.”''\nNext.\n",
+  ],
+  ["literal-open", "He said ``Wait! Press ( now.''\nNext.\n"],
+  ["pair-open", "He said ``Wait! Press (now).''\nNext.\n"],
+  [
+    "measure-times",
+    "He said ``Tell 'em to cut a 12'' × 24'' board. Be careful!''\nNext.\n",
+  ],
+  ["escaped-close", "He said ``Go.''\nRead (this\\).\nWait!Next.\n", 3],
+  ["escaped-after-code", "Set ``a`b=''``.\nRead (this\\).\nWait!Next.\n", 3],
+  ["escaped-before", "Read (this\\).\nWait!Next.\nHe said ``Go.''\n", 2],
+  [
+    "nested-measure",
+    "“He said “Cut a 12” board.” Then he repeated ``Stop!''”\nNext.\n",
+  ],
   ["E04", "He wrote ``Wait! Read “Chapter 2” and tell 'em.''\nNext.\n"],
   ["E04-title", "He wrote ``Wait! Read “Chapter Two” and tell 'em.''\nNext.\n"],
   [
@@ -87,6 +105,23 @@ for (const [id, input, line] of [
   ["C11-balanced", "He said ``Wait! Type (x) to continue.''\nNext.\n"],
 ])
   test("authored quote boundaries " + id, () => checkAuthored(id, input, line));
+
+test("sibling titles reserve distinct closers before outer speech ends", () => {
+  for (const first of ["one", "1", "𝟙"])
+    for (const second of ["two", "2", "𝟚"])
+      for (const eol of ["\n", "\r\n"]) {
+        const text =
+          "He said ``Wait! Read “Compare “Part " +
+          first +
+          "” and “Part " +
+          second +
+          "” now.”''" +
+          eol +
+          "Next." +
+          eol;
+        check(text, text);
+      }
+});
 
 test("title delimiters, numbers and elisions compose independently", async () => {
   const delimiters = ["“”", '""', "«»"];

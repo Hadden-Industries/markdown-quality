@@ -13,6 +13,7 @@ import { processLogicalDocument } from "../src/quality.js";
 import { protectOpaqueLiterals } from "../src/literal-protection.js";
 import { formatSentences } from "../src/sentence-layout.js";
 import {
+  continuationPrefix,
   mappedEdits,
   verifySentenceEdits,
 } from "../src/sentence-edit-verifier.js";
@@ -21,6 +22,7 @@ import {
   eligibleSourceGap,
   OffsetTable,
   paragraphs,
+  sourceLines,
 } from "../src/source-positions.js";
 
 function split(text, gap, replacement = "\n") {
@@ -175,6 +177,73 @@ test("a task-only line uses the established inline form through public check, fo
           expected.replaceAll("\n", "\r\n"),
         );
       });
+});
+
+test("task content boundaries protect actual display bytes and refuse edits inside them", async () => {
+  const display = "$$a  =  b. Next$$";
+  for (const box of ["[x]", "[ ]"])
+    for (const quote of ["", "> ", "> > "])
+      for (const eol of ["\n", "\r", "\r\n"])
+        for (const separator of [" ", eol + quote + "  "]) {
+          const marker = quote + "- " + box;
+          const input = marker + separator + display + eol;
+          const expected = marker + " " + display + "\n";
+          const start = marker.length + separator.length;
+          // The literal is owned by the constructor, independently of
+          // displayLiteral and the parser's public position on the task.
+          const protectedView = protectOpaqueLiterals(input);
+          assert(!protectedView.text.includes(display), input);
+          assert.equal(protectedView.restore(protectedView.text), input);
+          assert.equal(formatSentences(input, parse(input)), input);
+          assert.equal(printMarkdown(input, parse(input)), expected);
+          const [{ node }] = paragraphs(parse(input));
+          const change = {
+            kind: "split",
+            start: start + 3,
+            end: start + 5,
+            replacement:
+              "\n" + continuationPrefix(input, node, sourceLines(input)),
+          };
+          refused(input, [change], apply(input, change));
+          if (eol !== "\r\n" || separator === " " || quote === "> > ") continue;
+          let content = Buffer.from(input);
+          for (const mode of ["check", "format", "format", "check"]) {
+            const result = await processLogicalDocument({
+              root: fileURLToPath(new URL("../", import.meta.url)),
+              path: "docs/continuation.md",
+              mode,
+              content,
+            });
+            assert.deepEqual(result.errors, []);
+            assert.deepEqual(result.writtenPaths, []);
+            const check = mode === "check" && content.toString() !== expected;
+            assert.equal(result.exitCode, check ? 1 : 0);
+            assert.deepEqual(
+              result.diagnostics.map(({ rule, line }) => [rule, line]),
+              check ? [["layout", 1]] : [],
+            );
+            const output = Buffer.from(result.document.contentBase64, "base64");
+            assert.equal(
+              output.toString(),
+              mode === "check" ? content.toString() : expected,
+            );
+            content = output;
+          }
+        }
+});
+
+test("a missing or shifted scanner range cannot excuse a proposed change to a known formula", () => {
+  for (const literal of [
+    "$2  /  log(AB). Case 2$",
+    "$2  +  log (2+3). Case 2$",
+    "$2x  =  4. See Eqs. 2 and 3$",
+    "$2/xy  =  \\$5,  xy  >  0. Case 2$",
+  ]) {
+    const source = "Compute " + literal + ".\n";
+    const start = "Compute ".length + literal.indexOf("  ");
+    const change = { kind: "split", start, end: start + 2, replacement: "\n" };
+    refused(source, [change], apply(source, change));
+  }
 });
 
 const prefixes = [

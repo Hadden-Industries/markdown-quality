@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash } from "node:crypto";
 import { parse } from "./analysis.js";
-import { canContinueWithHtml } from "./markdown-parser.js";
+import { canContinueWithHtml, contentStart } from "./markdown-parser.js";
 export {
   scanInlineMath as dollarLayout,
   scanInlineMath as inlineExpressions,
@@ -19,9 +19,11 @@ import {
  */
 export function displayLiteral(source, node) {
   if (node.type !== "paragraph") return false;
-  const { start, end } = node.position;
-  if (!source.startsWith("$$", start.offset)) return false;
-  const raw = source.slice(start.offset, end.offset).replace(/[ \t]+$/u, "");
+  const start = contentStart(node);
+  if (!source.startsWith("$$", start)) return false;
+  const raw = source
+    .slice(start, node.position.end.offset)
+    .replace(/[ \t]+$/u, "");
   if (raw.length < 4 || !raw.endsWith("$$")) return false;
   return !raw.slice(2, -2).includes("$$");
 }
@@ -168,7 +170,7 @@ export function protectOpaqueLiterals(
     if (link && sentencePass) return;
     const inlineContext =
       inline || ["paragraph", "heading", "tableCell"].includes(node.type);
-    const start = node.position.start.offset,
+    const start = contentStart(node),
       end = node.position.end.offset;
     const raw = text.slice(start, end);
     if (

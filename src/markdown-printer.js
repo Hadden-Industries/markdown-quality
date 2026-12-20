@@ -1,17 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { dollarLayout, expressionGap } from "./literal-protection.js";
+import {
+  displayLiteral,
+  dollarLayout,
+  expressionGap,
+} from "./literal-protection.js";
 import { digest, fail } from "./contracts.js";
 import { printableText } from "./source-positions.js";
-import { taskSeparator } from "./markdown-parser.js";
+import { contentStart } from "./markdown-parser.js";
 
 const eol = /\r\n|\r|\n/gu;
 const horizontalEdges = /^[ \t]+|[ \t]+$/gu;
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 function sourceOf(text, node, quotes, block) {
-  const { start, end } = node.position;
-  const content = taskSeparator(node)?.end ?? start.offset;
-  return printableText(text, content, end.offset, quotes, block).value;
+  return printableText(
+    text,
+    contentStart(node),
+    node.position.end.offset,
+    quotes,
+    block,
+  ).value;
 }
 
 function lines(value) {
@@ -426,7 +434,10 @@ export function printMarkdown(
   function block(node, context, bullet, opening) {
     switch (node.type) {
       case "paragraph":
-        if (node.children.some((child) => !child.position))
+        if (
+          displayLiteral(text, node) ||
+          node.children.some((child) => !child.position)
+        )
           return sourceOf(text, node, context.quotes, node);
         return renderInlines(text, node, context).replace(horizontalEdges, "");
       case "heading": {

@@ -533,6 +533,21 @@ Removing the numeric flag alone lost all six rate controls.
 
 ---
 
+### Authorized source integration after `7244c73`
+
+The maintainer authorized integration of the nine-file formatter patch with SHA-256 `c375c9efbe026c92e9e4ba7155dda3eb762d34c97bd6a61cf6f5883936065dbf`.
+Verify all nine proposed hashes and retain the prior eleven grouped reports and the incomplete standalone observations.
+The two added contexts each expose 96 wrong selections among 4,209 inputs on the signed parent.
+Require zero wrong selections with actual competing endpoints, independent display and quotation controls, the full source checks and physical corpus replay before signing.
+
+Use one read-only GPT-6.3 Astra Max reviewer session per checkpoint.
+Require distinct substantive verdicts for the exact signed commits and cumulative range from the approved slice base.
+Map byte-identical patch reuse and confirm full verbatim coverage.
+Hold on any surviving in-scope defect without a review rerun.
+The eleven separate Milestone 1 blockers remain in force before Milestone 3, either sealed set, Security or release.
+
+---
+
 ### Milestone 3: Candidate Freeze, Holdout Reveal, Multi-Node Qualification, and Final Security Review
 
 **Goal:** Prove installed-package behavior across all supported Node runtimes, evaluate the sealed holdout once, pass final code review and Codex Security review, and reach release readiness.
