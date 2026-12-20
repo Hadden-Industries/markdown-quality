@@ -40,6 +40,7 @@ import {
 import {
   canContinueWithHtml,
   completesDefinition,
+  continuationStart,
   opensFootnoteDefinition,
   parse,
 } from "./markdown-parser.js";
@@ -528,14 +529,14 @@ function tokens(text, paragraph, quoteDepth, diagnostic, hints) {
 const texOpen = 1,
   texClose = 2,
   measurement = 3,
-  elision = 4;
+  literalMark = 4;
 function* withTexDelimiters(prose, { start, marks }) {
   let next;
   for (const token of prose) {
     if (next !== undefined && token.start < next) continue;
     const role = marks[token.start - start];
     if (!role) yield token;
-    else if (role === elision) yield { ...token, kind: "literal" };
+    else if (role === literalMark) yield { ...token, kind: "literal" };
     else {
       // Keep paired TeX marks distinct from literal Unicode quotes.
       next = token.start + 2;
@@ -647,8 +648,7 @@ function texPairStart(text, first, token) {
   );
 }
 
-// A frame records its kind, previous same-kind frame, TeX opener, possible
-// clause-edge closer, and whether a numeric mark needs a separate host close.
+// Each frame owns both its confirmed delimiters and its provisional ends.
 // Root is frame zero. Stack indices survive geometric growth; popping restores
 // the previous owner in constant time even for mismatched delimiters.
 const parentOfKind = 1,
@@ -657,7 +657,8 @@ const parentOfKind = 1,
   numericMark = 4,
   singleStart = 5,
   possibleEnd = 6,
-  frameWidth = 7;
+  numericEnd = 7,
+  frameWidth = 8;
 const leftMarks = "([{（【“‘«‹「『\"'";
 const rightMarks = ")]}）】”’»›」』\"'";
 
@@ -683,6 +684,7 @@ function texQuotationMarks(text, paragraph, quoteDepth, diagnostic, hints) {
     stack[frame + parentOfKind] = top[kind];
     stack[frame + singleStart] = leftMarks[kind] === "'" ? offset : 0;
     stack[frame + possibleEnd] = 0;
+    stack[frame + numericEnd] = 0;
     top[kind] = frame;
   }
   function finish(close = stack[frame + clauseCloser]) {
@@ -697,21 +699,45 @@ function texQuotationMarks(text, paragraph, quoteDepth, diagnostic, hints) {
       stack[frame + numericMark] =
         0;
   }
-  function pop(matched = false) {
-    const pending = stack[frame + possibleEnd];
-    const single = stack[frame + singleStart];
+  function chooseEnd(earlier, later) {
+    // Padded empty values cannot displace an earlier padded speech end.
+    // An attached close can confirm that the earlier pair was literal.
+    return earlier && whitespace.test(text[start + later - 2] ?? "")
+      ? earlier
+      : later;
+  }
+  function markLiteral(offset) {
+    marks ??= new Uint8Array(source.length);
+    marks[offset - 1] = literalMark;
+  }
+  function pop() {
     finish();
     top[stack[frame]] = stack[frame + parentOfKind];
     frame -= frameWidth;
-    // A confirmed child consumes its own marks. An unmatched apostrophe
-    // cannot reserve an enclosing speech end merely because it followed a gap.
-    if (!matched && pending && stack[frame + opener]) {
-      finish(pending);
-      marks[single - 1] = elision;
+  }
+  function retireUnmatched() {
+    if (!stack[frame + singleStart] || stack[frame + opener]) {
+      pop();
+      return;
+    }
+    // The host ended without matching these single quotes. Transfer their
+    // candidate end only through this contiguous run of unpaired frames.
+    // Each retired frame is visited at most twice, even for long elision runs.
+    const last = frame;
+    let pending = 0;
+    do {
+      const local = stack[frame + possibleEnd];
+      if (local) pending = pending ? chooseEnd(local, pending) : local;
+      pop();
+    } while (stack[frame + singleStart] && !stack[frame + opener]);
+    if (pending && stack[frame + opener]) {
+      finish(chooseEnd(stack[frame + clauseCloser], pending));
+      for (let child = frame + frameWidth; child <= last; child += frameWidth)
+        markLiteral(stack[child + singleStart]);
     }
   }
   function reset() {
-    while (frame) pop();
+    while (frame) retireUnmatched();
     finish();
   }
   for (const token of proseTokens(
@@ -735,13 +761,25 @@ function texQuotationMarks(text, paragraph, quoteDepth, diagnostic, hints) {
     if (texPairStart(text, prior, token)) {
       const offset = prior.start - start + 1;
       if (raw === "`") {
+        while (frame && stack[frame + numericEnd]) pop();
         finish();
         stack[frame + opener] = offset;
       } else if (texMeasurement(text, prior, token)) {
         marks ??= new Uint8Array(source.length);
         marks[offset - 1] = measurement;
       } else if (!texClosingEdge(text, prior, token, end, contentEnd)) continue;
-      else if (stack[frame + opener]) {
+      else {
+        // A still-pending numeric close owns the end of its title when the
+        // enclosing speech ends before any other matching close arrives.
+        while (frame && stack[frame + numericEnd]) pop();
+        if (!stack[frame + opener]) {
+          if (stack[frame + singleStart])
+            stack[frame + possibleEnd] = chooseEnd(
+              stack[frame + possibleEnd],
+              offset,
+            );
+          continue;
+        }
         const opening = start + stack[frame + opener] - 1;
         if (contentEnd <= opening + 2) {
           finish();
@@ -759,17 +797,8 @@ function texQuotationMarks(text, paragraph, quoteDepth, diagnostic, hints) {
           // A clause-ending pair can also be the literal empty string in
           // speech. Only a later attached pair can settle that ambiguity.
           stack[frame + clauseCloser] ||= offset;
-        } else
-          finish(
-            padded && stack[frame + clauseCloser]
-              ? stack[frame + clauseCloser]
-              : offset,
-          );
-      } else if (
-        stack[frame + singleStart] &&
-        stack[frame - frameWidth + opener]
-      )
-        stack[frame + possibleEnd] ||= offset;
+        } else finish(chooseEnd(stack[frame + clauseCloser], offset));
+      }
       continue;
     }
     if (
@@ -786,8 +815,12 @@ function texQuotationMarks(text, paragraph, quoteDepth, diagnostic, hints) {
       (raw === '"' || raw === "”") &&
       /\p{Nd}$/u.test(prior.raw)
     ) {
-      if (frame && top[closes] === frame && !stack[frame + opener]) pop(true);
-      else if (top[closes] && stack[top[closes] + opener])
+      // Only a later close on this frame can prove that a numeric mark
+      // was a measurement. Until then retain the latest possible close.
+      if (frame && top[closes] === frame && !stack[frame + opener]) {
+        if (stack[frame + numericEnd]) markLiteral(stack[frame + numericEnd]);
+        stack[frame + numericEnd] = token.start - start + 1;
+      } else if (top[closes] && stack[top[closes] + opener])
         stack[top[closes] + numericMark] = 1;
       continue;
     }
@@ -807,8 +840,9 @@ function texQuotationMarks(text, paragraph, quoteDepth, diagnostic, hints) {
     ) {
       push(opens, token.start - start + 1);
     } else if (closes >= 0 && top[closes]) {
-      while (stack[frame] !== closes) pop();
-      pop(true);
+      while (stack[frame] !== closes) retireUnmatched();
+      if (stack[frame + numericEnd]) markLiteral(stack[frame + numericEnd]);
+      pop();
     }
   }
   reset();
@@ -820,7 +854,7 @@ function* proseTokens(
   paragraph,
   quoteDepth,
   diagnostic,
-  { inlineHtml, inlineEndings, nestedQuote },
+  { inlineHtml, inlineEndings },
 ) {
   let visibleWords, curlyPairs;
   // A later source closer can confirm an apostrophe in a linked word.
@@ -840,7 +874,6 @@ function* proseTokens(
       for (const part of tokens(text, paragraph, quoteDepth, diagnostic, {
         inlineHtml,
         inlineEndings,
-        nestedQuote,
       })) {
         // A possessive inside another quotation cannot close the
         // earlier title. Restore its evidence on leaving the nested scope.
@@ -1141,7 +1174,7 @@ function* proseTokens(
       const raw = escaped ? "'" : text.slice(offset, cursor);
       const lineBreak = raw === "\n" || raw === "\r" || raw === "\r\n";
       if (lineBreak)
-        cursor = consumeLinePrefix(text, cursor, end, quoteDepth, nestedQuote);
+        cursor = consumeLinePrefix(text, cursor, end, quoteDepth, paragraph);
       yield {
         start: offset,
         end: cursor,
@@ -4041,10 +4074,13 @@ function scanParagraph(
             intervening.lastIndexOf("\r"),
             intervening.lastIndexOf("\n"),
           );
+        const physicalStart = gap.start + lineStart;
         const explicitQuote =
           quotes > 0 &&
           lineStart > 0 &&
-          /^[ \t]*>/u.test(intervening.slice(lineStart));
+          (/^[ \t]*>/u.test(intervening.slice(lineStart)) ||
+            (text[token.start] === ">" &&
+              continuationStart(paragraph, physicalStart) > physicalStart));
         // A tentative quote role cannot by itself justify a join. Use
         // the same evidence in the preliminary pass and the edit pass.
         const ellipsis =
@@ -4332,7 +4368,7 @@ export function formatSentences(
     if (!exceeds(bytes, maximumBytes)) pieces.push(piece);
   }
   let position = 0;
-  for (const { node, quotes, task, nestedQuote } of paragraphs(tree)) {
+  for (const { node, quotes, task } of paragraphs(tree)) {
     const prefix = continuationPrefix(text, node, starts);
     const editable = scanParagraph(
       text,
@@ -4351,7 +4387,6 @@ export function formatSentences(
         inlineHtml,
         inlineEndings,
         quoteStorage,
-        nestedQuote,
       },
       task,
     );
@@ -4404,7 +4439,7 @@ export function auditSentenceLayout(text, tree, budgets) {
   const collector = diagnosticCollector(budgets);
   let starts;
   const seen = new Set();
-  for (const { node, quotes, nestedQuote } of paragraphs(tree)) {
+  for (const { node, quotes } of paragraphs(tree)) {
     scanParagraph(
       text,
       node,
@@ -4425,7 +4460,7 @@ export function auditSentenceLayout(text, tree, budgets) {
         });
       },
       true,
-      { nestedQuote },
+      {},
     );
   }
   return collector.diagnostics.sort(

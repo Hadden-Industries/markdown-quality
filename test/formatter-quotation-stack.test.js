@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { sourceObservation } from "../scripts/formatter-oracle/consumer-observation.mjs";
+import { gradePublicObservation } from "../scripts/formatter-oracle-contract.mjs";
 import { parse } from "../src/analysis.js";
 import {
   auditSentenceLayout,
@@ -25,6 +26,69 @@ function check(input, target, findings = []) {
 const coordinator = sourceObservation(
   fileURLToPath(new URL("../", import.meta.url)),
 );
+
+// Each contrast keeps the enclosing delimiters and the exterior stop fixed.
+// The inner number or apostrophe alone must not decide the speech boundary.
+for (const [id, first, next, authored] of [
+  [
+    "exact-5",
+    "He said ``Stop '', then left.",
+    "Tell 'em to enter '', then press Enter.",
+  ],
+  [
+    "exact-5-pronoun",
+    "He said ``Stop '', then left.",
+    "Tell them to enter '', then press Enter.",
+  ],
+  [
+    "exact-5-attached",
+    "He said ``Use '', not NULL. Tell 'em to continue!''",
+    "Then go.",
+  ],
+  [
+    "exact-6",
+    "He said “``Read “Cut a 12” board.” Now stop!''”",
+    "Then go.",
+    true,
+  ],
+  [
+    "exact-6-title",
+    "He said “``Read “Chapter 2”. Now stop!''”",
+    "Then go.",
+    true,
+  ],
+  [
+    "exact-6-plain",
+    "He said “``Read “Cut a board.” Now stop!''”",
+    "Then go.",
+    true,
+  ],
+  ["range-7", "He wrote ``Wait! Compare the '80s and '90s.''", "Next.", true],
+  ["range-7-single", "He wrote ``Wait! Compare the '80s.''", "Next.", true],
+  ["range-7-child", "He wrote ``Wait! Compare 'a' and 'b'.''", "Next.", true],
+]) {
+  test("confirmed quotation endpoints: " + id, async () => {
+    const target = first + "\n" + next + "\n";
+    const input = authored ? target : first + " " + next + "\n";
+    const item = { id, input, target, line: 0 };
+    check(input, target, authored ? [] : [["fused", 1, 1]]);
+    check(target, target);
+    assert.equal((await coordinator.observeCoordinator(input)).output, target);
+    assert.equal((await coordinator.observeCoordinator(target)).output, target);
+    assert.deepEqual(
+      gradePublicObservation(
+        item,
+        await coordinator.observeLogical(item),
+        coordinator.context,
+      ),
+      {
+        complete: true,
+        failures: [],
+        knownRepeatInput: true,
+      },
+    );
+  });
+}
 const pairedCases = [
   [
     "empty assignment",
@@ -155,6 +219,19 @@ test("numeric double apostrophes cannot replace a speech closer", () => {
   check(target, target, [["fused", 2, 1]]);
   const editable = target.replace("Hurry!Sale.", "Hurry.");
   check(editable, editable.replace("Hurry. ", "Hurry.\n"), [["fused", 2, 1]]);
+});
+
+test("provisional marks survive stack growth and retire at their own speech end", () => {
+  for (const count of [8, 128, 2048]) {
+    const speech = "He wrote ``Wait! Compare" + " '80s".repeat(count) + ".''";
+    const title =
+      "He said “``Read “Cut" + " 12”".repeat(count) + " boards.” Now stop!''”";
+    for (const first of [speech, title]) {
+      const target = first + "\nNext.\n";
+      check(first + " Next.\n", target, [["fused", 1, 1]]);
+      check(target, target);
+    }
+  }
 });
 
 test("deep child scopes retire without losing the enclosing speech", () => {

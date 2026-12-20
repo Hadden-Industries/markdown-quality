@@ -99,14 +99,27 @@ function joinLines(lines) {
     .join("");
 }
 
+// Store only the prefix extents actually removed by the container parser.
+// Public tree fields and decoded inline values carry no hidden coordinates.
+const prefixes = new WeakMap();
+export function continuationStart(block, lineStart) {
+  return prefixes.get(block)?.get(lineStart) ?? lineStart;
+}
+
 function inlines(node, lines, ctx, table = false) {
   const offsets = [],
     starts = [],
     slices = [];
-  let length = 0;
+  let length = 0,
+    removed;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const start = i ? line.start : line.head;
+    if (i) {
+      const previous = lines[i - 1];
+      const lineStart = previous.end + previous.eol.length;
+      if (start > lineStart) (removed ??= new Map()).set(lineStart, start);
+    }
     // A tab crossing a container boundary contributes its remaining
     // columns to a literal even though it occupies just one source unit.
     let part =
@@ -118,6 +131,7 @@ function inlines(node, lines, ctx, table = false) {
     slices.push(part);
     length += part.length;
   }
+  if (removed) prefixes.set(node, removed);
   function authored(at, end) {
     const index = segment(starts, end ? at - 1 : at);
     return (

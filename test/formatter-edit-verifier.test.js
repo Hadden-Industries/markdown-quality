@@ -2,6 +2,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parse } from "../src/analysis.js";
+import { fileURLToPath } from "node:url";
+import { createHash } from "node:crypto";
+import { printMarkdown } from "../src/markdown-printer.js";
+import { processLogicalDocument } from "../src/quality.js";
 import { protectOpaqueLiterals } from "../src/literal-protection.js";
 import { formatSentences } from "../src/sentence-layout.js";
 import {
@@ -31,6 +35,123 @@ function refused(text, edits, output, eol = "\n") {
     { code: "PRESERVATION" },
   );
 }
+
+const prefixes = [
+  [
+    "tab-expanded inner quote",
+    "> > Alpha\n> \t> beta.\n",
+    "> > Alpha\n> > beta.\n",
+    true,
+  ],
+  [
+    "deep lazy marker",
+    "- Outer\n  - > Alpha\n        > beta.\n",
+    "- Outer\n  - > Alpha\n    > \\> beta.\n",
+    false,
+  ],
+  [
+    "distinct structural marker and entity",
+    "- > Alpha\n  > beta\n  > &gt; gamma.\n",
+    "- > Alpha\n  > beta\n  > &gt; gamma.\n",
+    true,
+  ],
+  [
+    "joined line before an entity",
+    "- > Alpha beta\n  > &gt; gamma.\n",
+    "- > Alpha beta\n  > &gt; gamma.\n",
+    false,
+  ],
+];
+
+test("container prefixes are local to the physical continuation", async (t) => {
+  for (const [label, source, printed, wrap] of prefixes) {
+    await t.test(label, () => {
+      for (const eol of ["\n", "\r\n", "\r"]) {
+        const input = source.replaceAll("\n", eol);
+        const tree = parse(input);
+        assert.equal(formatSentences(input, tree), input);
+        assert.equal(printMarkdown(input, tree), printed);
+        assert.equal(printMarkdown(printed, parse(printed)), printed);
+      }
+    });
+    await t.test(label + " SDK round trip", async () => {
+      let content = Buffer.from(source);
+      for (const mode of ["check", "format", "format", "check"]) {
+        const result = await processLogicalDocument({
+          root: fileURLToPath(new URL("../", import.meta.url)),
+          path: "docs/continuation.md",
+          mode,
+          content,
+        });
+        assert.deepEqual(result.errors, []);
+        assert.deepEqual(result.writtenPaths, []);
+        // The sentence policy holds explicit quotes and reports soft wraps
+        // before lowercase words. Even a refused candidate must preserve its
+        // parsed quote levels and literal content.
+        const diagnostics = [];
+        if (mode === "check" && content.toString() !== printed)
+          diagnostics.push(["layout", 1, 1]);
+        if (wrap) diagnostics.push(["wrap", 2, 1]);
+        assert.equal(result.exitCode, diagnostics.length ? 1 : 0);
+        assert.deepEqual(
+          result.diagnostics.map(({ rule, line, column }) => [
+            rule,
+            line,
+            column,
+          ]),
+          diagnostics,
+        );
+        assert.equal(
+          result.operationStatus,
+          wrap && mode === "format" ? "refused" : "completed",
+        );
+        if (mode === "format") {
+          const { candidate } = result.documentResults[0];
+          assert.equal(
+            candidate.outputSha256,
+            createHash("sha256").update(printed).digest("hex"),
+          );
+          assert.equal(candidate.outputBytes, Buffer.byteLength(printed));
+        }
+        const output = Buffer.from(result.document.contentBase64, "base64");
+        assert.deepEqual(
+          output,
+          mode === "check" || wrap ? content : Buffer.from(printed),
+        );
+        content = output;
+      }
+    });
+  }
+});
+
+test("a later visible marker cannot veto an earlier structural join", () => {
+  const text = "- > Alpha\n  > beta\n  > &gt; gamma.\n";
+  const candidate = "- > Alpha beta\n  > &gt; gamma.\n";
+  const full = { kind: "join", start: 9, end: 14, replacement: " " };
+  assert.deepEqual(
+    verifySentenceEdits(text, parse(text), [full], candidate, "\n", true).edits,
+    [full],
+  );
+  for (let end = 10; end < 14; end++) {
+    const partial = { ...full, end };
+    refused(text, [partial], apply(text, partial));
+  }
+  const tab = "> > Alpha\n> \t> beta.\n";
+  const edit = { ...split(tab, "\n> \t> ", " "), kind: "join" };
+  assert.deepEqual(
+    verifySentenceEdits(
+      tab,
+      parse(tab),
+      [edit],
+      "> > Alpha beta.\n",
+      "\n",
+      true,
+    ).edits,
+    [edit],
+  );
+  const cut = { ...edit, end: tab.lastIndexOf(">") };
+  refused(tab, [cut], apply(tab, cut));
+});
 
 test("the callback reports only the final disposition after restoring opaque blocks", () => {
   const text = "$x$ | B | Ready! Next <!-- | --> C.\n--- | ---\n";
