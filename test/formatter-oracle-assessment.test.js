@@ -16,7 +16,11 @@ import {
   readFoundationSource,
 } from "../scripts/formatter-oracle/foundation-assessment.mjs";
 import { foundationItems } from "../scripts/formatter-oracle/foundation-subject.mjs";
-import { historicalCategory } from "../scripts/formatter-oracle/historical-sensitivity.mjs";
+import {
+  historicalCategory,
+  gradeRawMeasurement,
+} from "../scripts/formatter-oracle/historical-sensitivity.mjs";
+import { currentSentenceExpectation } from "../scripts/formatter-oracle/comparison-analysis.mjs";
 import { readHistoricalPanelEvidence } from "../scripts/formatter-oracle/historical-panel.mjs";
 import { readOracleCommandResult } from "./formatter-oracle-cli-support.js";
 
@@ -171,6 +175,25 @@ test(
     const actual = new Map(rows.map(({ id, category }) => [id, category]));
     assert.equal(actual.size, rows.length);
     assert.deepEqual(actual, expected);
+    const changed = rows.filter((row) => row.originalSource);
+    assert.deepEqual(
+      changed.map((row) => row.id),
+      ["E/02a"],
+    );
+    assert.equal(changed[0].originalSource.coordinatorOutputMatches, false);
+    assert(changed[0].originalSource.raw.failures.includes("exact-output"));
+    assert(changed[0].originalSource.sdk.failures.includes("format-bytes"));
+    assert.deepEqual(changed[0].currentReference, {
+      complete: true,
+      failures: [],
+    });
+    assert.deepEqual(changed[0].expectation, {
+      policy: "DEC-01/DEC-06",
+      input: "Only $10 / h! Save 5$.\n",
+      target: "Only $10 / h! Save 5$.\n",
+      line: 0,
+      id: "E/02a",
+    });
     for (const row of report.historicalPanel.rows) {
       assert(
         row.historical.sdk.complete && row.historical.sdk.failures.length > 0,
@@ -227,6 +250,44 @@ test("the historical detector follows observations independently of case IDs", (
     for (const id of ["E/01", "opaque-control"])
       assert.equal(historicalCategory({ id, raw, sdk, reference }), category);
   }
+});
+
+test("the current currency expectation is bound to the exact historical pair", () => {
+  const original = {
+    id: "E/02a",
+    input: "Only $10 / h! Save 5$.\n",
+    target: "Only $10 / h!\nSave 5$.\n",
+    line: 0,
+  };
+  for (const field of ["input", "target", "line", "id"]) {
+    const other = { ...original, [field]: field === "line" ? 1 : "changed" };
+    assert.equal(currentSentenceExpectation(other), other);
+  }
+  const current = currentSentenceExpectation(original);
+  assert.notEqual(current, original);
+  const clean = {
+    output: original.input,
+    wouldReformat: false,
+    diagnostics: [],
+  };
+  const grade = (first) =>
+    gradeRawMeasurement(current, {
+      status: "completed",
+      first,
+      repeat: clean,
+      preserved: true,
+    }).failures;
+  assert.deepEqual(grade(clean), []);
+  assert(
+    grade({ ...clean, output: original.target, wouldReformat: true }).includes(
+      "exact-output",
+    ),
+  );
+  assert(
+    grade({ ...clean, diagnostics: [{ rule: "fused" }] }).includes(
+      "check-diagnostics",
+    ),
+  );
 });
 
 test("the real worker preserves E/01 and independently ranks its stages", () => {

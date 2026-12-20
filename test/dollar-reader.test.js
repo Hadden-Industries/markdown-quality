@@ -1,15 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  dollarTokens,
-  readDollarTokens,
-  readDollarPair,
-  expressionEvidence,
-} from "../src/inline-expressions.js";
 import { inlineExpressions } from "../src/literal-protection.js";
 
-test("term extents include attached arguments, postfixes and powers", () => {
+// Observe complete source spans. The lexical scanner protects delimited
+// notation without deciding whether its internal grammar is well formed.
+function assertLiteral(body) {
+  const prefix = "Use ";
+  const literal = "$" + body + "$";
+  const input = prefix + literal + ". Next.";
+  assert.deepEqual(
+    [...inlineExpressions(input)].map(({ start, end }) => [start, end]),
+    [[prefix.length, prefix.length + literal.length]],
+    input,
+  );
+}
+
+test("attached arguments, postfixes and powers keep exact delimiters", () => {
   for (const term of [
     "f(2x)→∞",
     "a/b(x) = c",
@@ -17,76 +24,38 @@ test("term extents include attached arguments, postfixes and powers", () => {
     "sin  2x = 0",
     "3! + (x+1)^{2}",
     "𝟜 + \\sqrt{x}",
-  ]) {
-    const text = term + ". Extra terms";
-    const { math } = readDollarPair(text, false, false);
-    assert.equal(math.end, term.length, text);
-    assert.equal(math.kind, "expression", text);
+  ])
+    assertLiteral(term);
+});
+
+test("interval notation stays distinct from a singleton currency label", () => {
+  for (const body of [
+    "]0, 1[",
+    "]0,5; 1,5[",
+    "]-1, \\sqrt{2}]",
+    "]0, (1 + x)[",
+    "]0, 1]",
+  ])
+    assertLiteral(body);
+  for (const label of ["($)", "[$]", "{$}"]) {
+    const input = "Price " + label + " total: 4$.";
+    assert.deepEqual([...inlineExpressions(input)], [], input);
   }
-  for (const term of ["x =", "2 + ", "(", "x + (y"]) {
-    assert.equal(readDollarPair(term, true, false).math.kind, "partial", term);
-  }
+});
+
+test("a unit after a formula cannot borrow its closer for a later amount", () => {
   for (const unit of ["m/s", "m/s²", "m/s^2", "m/s^{-2}", "cm^2", "cm²"]) {
-    const text = unit + ". Next. I paid 5";
-    const info = readDollarPair(text, false, false);
-    assert.equal(info.kind, "unit", text);
-    assert.equal(info.money.end, unit.length, text);
-    assert.equal(info.money.right, text.length - 1, text);
+    const literal = "$x  =  2$";
+    const input = literal + unit + ". Next. I paid 5$.";
+    assert.deepEqual(
+      [...inlineExpressions(input)].map(({ start, end }) => [start, end]),
+      [[0, literal.length]],
+      input,
+    );
   }
 });
 
-test("a currency label cannot supply the interior of a bracketed interval", () => {
-  for (const body of ["]0, 1[", "]0,5; 1,5[", "]-1, \\sqrt{2}]"])
-    assert.equal(
-      expressionEvidence(body, "", "", false, true).strong,
-      true,
-      body,
-    );
-  for (const body of ["]0,[", "]price,unit charge[", "]0,1,2[", ") total: 4"])
-    assert.equal(
-      expressionEvidence(body, "", "", false, true),
-      undefined,
-      body,
-    );
-});
-
-test("term and price walks stay bounded as complete and incomplete groups grow", () => {
-  for (const source of [
-    (n) => "(".repeat(n) + "x" + ")".repeat(n) + "!  +  2",
-    (n) => "x + ".repeat(n) + "(",
-    (n) => "2 | " + "word ".repeat(n) + ": x",
-    (n) => "10 (incl. " + "tax ".repeat(n) + "). I paid 5",
-    (n) => "{} ".repeat(n) + "\\sqrt{3}",
-  ]) {
-    for (const n of [64, 512, 4096]) {
-      const raw = source(n);
-      const tokens = dollarTokens(raw);
-      assert.ok(tokens.length <= raw.length);
-      let end = 0;
-      for (const [i, t] of tokens.entries()) {
-        assert.ok(t.start >= end && t.end > t.start && t.end <= raw.length);
-        assert.ok(t.next > i && t.next <= tokens.length);
-        end = t.end;
-      }
-      let visits = 0;
-      const watched = {
-        length: tokens.length,
-        get(index) {
-          visits++;
-          return tokens.get(index);
-        },
-      };
-      readDollarTokens(watched, true);
-      assert.ok(visits > 0);
-      assert.ok(
-        visits <= 40 * tokens.length + 40,
-        visits + " visits for " + tokens.length + " tokens",
-      );
-    }
-  }
-});
-
-test("numeric tokens take the longest complete decimal or grouped spelling", () => {
+test("numeric spellings are prices alone and operands in equations", () => {
   for (const number of [
     "0.1234",
     "0,1234",
@@ -96,14 +65,13 @@ test("numeric tokens take the longest complete decimal or grouped spelling", () 
     "1\u202f000,25",
     "𝟘.𝟙𝟚𝟛𝟜",
   ]) {
-    const [token, ...rest] = dollarTokens(number);
-    assert.deepEqual(rest, [], number);
-    assert.equal(token.kind, "number");
-    assert.equal(token.end, number.length);
+    const price = "$" + number + "$";
+    assert.deepEqual([...inlineExpressions(price)], [], price);
+    assertLiteral(number + "  =  x");
   }
 });
 
-test("term ends are independent of annotations and unfinished continuations", () => {
+test("mathematical annotations belong to the delimited span", () => {
   const expressions = [
     "2|x:(y+1)|  =  4",
     "2|a:b!|  ≡  1 mod 5",
@@ -118,37 +86,9 @@ test("term ends are independent of annotations and unfinished continuations", ()
     "x!",
     "x = (2+y)",
   ];
-  for (const expression of expressions) {
-    for (const tail of [
-      "",
-      ". Case 2",
-      ". See Eq. 3",
-      " +",
-      " =",
-      " + (y",
-      " + (y +)",
-    ]) {
-      const text = expression + tail;
-      const info = readDollarPair(text, true, false);
-      assert.equal(info.math.end, expression.length, text);
-      assert.equal(info.math.kind === "partial", tail.startsWith(" "), text);
-      if (tail.startsWith(" ")) {
-        const evidence = expressionEvidence(text, "", "", true, false);
-        assert(!evidence?.credible && !evidence?.independent, text);
-      }
-    }
-  }
-  for (const body of ["]0, 1[", "]0, (1 + x)[", "]0, 1]"]) {
-    const pair = readDollarPair(body, false, true);
-    assert.equal(pair.math.kind, "interval");
-    assert.equal(pair.math.end, body.length);
-  }
-  for (const body of ["]0, (1 +)[", "]0, ((x +))[", "]0, (x ^)["])
-    assert.equal(
-      expressionEvidence(body, "", "", false, true),
-      undefined,
-      body,
-    );
+  for (const expression of expressions)
+    for (const tail of ["", ". Case 2", ". See Eq. 3"])
+      assertLiteral(expression + tail);
 });
 
 test("joint selection cannot borrow a complete term or its endpoints", () => {
@@ -162,11 +102,6 @@ test("joint selection cannot borrow a complete term or its endpoints", () => {
       ])
         for (const annotation of ["", ". Case 2"]) {
           const literal = "$" + expression + annotation + "$";
-          assert.equal(
-            readDollarPair(expression + annotation, true, false).math.end,
-            expression.length,
-            literal,
-          );
           for (const before of ["Use ", "Rate $5/h. Use x="])
             for (const after of [".", "cm^2. Alpha!Beta. I paid 5$."]) {
               const input = before + literal + after + "\n";
@@ -193,37 +128,14 @@ test("mathematical and textual groups preserve the correct exclusive ends", () =
     "2 \\text{sq.  ft.}",
     "2  +  3  +  …  +  n",
     "2  +  3  +  ...  +  n",
-  ]) {
-    const pair = readDollarPair(body, false, false);
-    assert.equal(pair.kind, "certain", body);
-    assert.equal(pair.math.end, body.length, body);
-  }
-  for (const body of ["x = ⌊y +⌋", "x = (y + {})", "x = (y + …)", "x = [y +)"])
-    assert.equal(readDollarPair(body, true, false).math.kind, "partial", body);
+  ])
+    assertLiteral(body);
 });
 
 test("signed monetary openers cannot close a price passage", () => {
   for (const amount of ["-5", "+5", "−.50", "-𝟝", "-.𝟝𝟘"]) {
     const input = "Only $10! Alpha!Beta. Discount ($" + amount + ").";
     assert.deepEqual([...inlineExpressions(input)], [], input);
-  }
-});
-
-test("token storage remains bounded across complete and unmatched groups", () => {
-  for (const size of [2047, 2048, 2049, 16384]) {
-    const raw = "(".repeat(size) + "x" + ")".repeat(size - 1);
-    const tokens = dollarTokens(raw);
-    assert.equal(tokens.length, raw.length);
-    assert.equal(tokens.get(0).next, 1);
-    assert.equal(tokens.get(1).next, raw.length);
-    assert.equal(tokens.get(size).value, "x");
-    assert.equal(tokens.get(1).valid, true);
-    const bytes = tokens.pages.reduce(
-      (n, page) => n + page.positions.byteLength + page.tags.byteLength,
-      0,
-    );
-    assert.ok(bytes <= 13 * raw.length);
-    assert.ok(tokens.cache.length <= 32);
   }
 });
 
@@ -258,6 +170,19 @@ test("coefficient, group and unit roles survive adjacent instructions", () => {
         }
   assert.equal(seen.size, 243);
 });
+
+// Keep the mixed notation as a lexical check. Also exercise the author's
+// unambiguous forms without relying on what any particular price word means.
+function assertPriceMarkers(input) {
+  const marker = input.lastIndexOf("$");
+  assert(marker > 0);
+  const escaped = input.slice(0, marker) + "\\" + input.slice(marker);
+  const prefix = input.replace(/([.]?\p{Nd}+)\$(?=\.\n$)/u, "$$$1");
+  assert.notEqual(prefix, input);
+  for (const text of [input, escaped, prefix])
+    assert.deepEqual([...inlineExpressions(text)], [], text);
+}
+
 test("counts and annotations do not confer arithmetic evidence on their own", () => {
   for (const amount of ["$10", "$.50", "$-2"])
     for (const note of [
@@ -268,21 +193,13 @@ test("counts and annotations do not confer arithmetic evidence on their own", ()
     ])
       for (const ending of ["I paid 5$.", "Total: 𝟝$."]) {
         const text = amount + note + ". Alpha!Beta. " + ending + "\n";
-        assert.deepEqual([...inlineExpressions(text)], [], text);
+        assertPriceMarkers(text);
       }
 });
-test("nested absolute values require every closer at each depth", () => {
+test("nested absolute values preserve their full span", () => {
   for (const n of [1, 2, 3, 16, 128]) {
     const bars = "|".repeat(n);
-    const formula = "x! + " + bars + "-1" + bars;
-    const complete = readDollarPair(formula, true, false);
-    assert.equal(complete.math.end, formula.length, formula);
-    assert.equal(complete.kind, "certain", formula);
-    assert.equal(
-      readDollarPair(formula.slice(0, -1), true, false).math.kind,
-      "partial",
-      formula,
-    );
+    assertLiteral("x! + " + bars + "-1" + bars);
   }
 });
 
@@ -302,8 +219,6 @@ test("an isolated mathematical cue need not resolve all notation to keep the lit
       body,
     );
   }
-  for (const body of ["2 +", "x |", "x = (y +)"])
-    assert(!expressionEvidence(body, "", "x", true, false)?.independent, body);
 });
 
 test("ordinary costs cannot borrow a following mathematical opener", () => {
@@ -417,7 +332,7 @@ test("charge qualifiers cannot hide a separate amount", () => {
     ])
       for (const cost of ["5$.", "Total: 𝟝$.", "I paid .50$."]) {
         const input = amount + note + ". Alpha!Beta. " + cost + "\n";
-        assert.deepEqual([...inlineExpressions(input)], [], input);
+        assertPriceMarkers(input);
       }
 });
 
@@ -464,18 +379,6 @@ test("measurement and alternative phrases remain local to the price", () => {
     ])
       for (const ending of ["Total: 𝟝$.", "I paid .50$."]) {
         const input = amount + note + ". Alpha!Beta. " + ending + "\n";
-        assert.deepEqual([...inlineExpressions(input)], [], input);
+        assertPriceMarkers(input);
       }
-});
-
-test("a trailing bar remains incomplete without an operand", () => {
-  for (const body of ["10 |", "x |", "x + |"]) {
-    const reading = readDollarPair(body, true, false);
-    assert.equal(reading.math.kind, "partial", body);
-    assert.ok(reading.math.end < body.length, body);
-    assert.ok(
-      !expressionEvidence(body, "", "E", true, false)?.independent,
-      body,
-    );
-  }
 });

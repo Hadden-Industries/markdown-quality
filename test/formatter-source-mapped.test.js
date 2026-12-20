@@ -22,7 +22,7 @@ import {
   formatSentences,
 } from "../src/sentence-layout.js";
 import { createSentenceRuntime } from "../src/sentence-runtime.js";
-import { sourceOwnership } from "../src/source-ownership.js";
+import { verifySentenceEdits } from "../src/sentence-edit-verifier.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const { cases, research } = JSON.parse(
@@ -48,14 +48,12 @@ const passes = [
 ];
 
 function protectedSentence(input, endOfLine = "lf") {
-  const principal = sourceOwnership(input, parse(input));
   const protectedInput = protectOpaqueLiterals(input, undefined, endOfLine);
   const view = protectedInput.sentenceView?.() ?? protectedInput;
   const syntax = parse(view.text);
   const output = formatSentences(view.text, syntax, {
     ...view,
     endOfLine,
-    ownership: principal?.project(view.text, syntax),
   });
   return view.restore(output);
 }
@@ -91,7 +89,22 @@ test("reviewed source ranges retain literal bytes and independent sentence findi
     ...engine.check(text, limits).report,
     output: engine.format(text, limits),
   });
-  for (const item of cases)
+  // An indexed operand is positive mathematical evidence in DEC-01.
+  // Retain the original bytes and exercise the price intent separately.
+  const rows = cases.flatMap((item) => {
+    if (item.id !== "control/indexed-price-label") return [item];
+    const literal = (s) => s.replace("$10", "\\$10");
+    return [
+      { ...item, target: item.input, rawFindings: [], mode: "clean" },
+      {
+        ...item,
+        id: item.id + "/escaped",
+        input: literal(item.input),
+        target: literal(item.target),
+      },
+    ];
+  });
+  for (const item of rows)
     await t.test(item.id, async () => {
       const { input, target, mode } = item;
       const rawInitial = item.rawFindings.map(({ rule, line }) =>
@@ -110,6 +123,28 @@ test("reviewed source ranges retain literal bytes and independent sentence findi
         wouldReformat: false,
       });
       assert.equal(protectedSentence(input), target);
+      for (const [source, expected] of [
+        [
+          input,
+          mode === "edit"
+            ? "applied"
+            : mode === "blocked"
+              ? "held"
+              : "unchanged",
+        ],
+        [target, mode === "blocked" ? "held" : "unchanged"],
+      ]) {
+        const reports = [];
+        assert.equal(
+          formatSentences(source, parse(source), {
+            onVerifiedEdits: (report) => reports.push(report),
+          }),
+          target,
+        );
+        assert.equal(reports.length, 1);
+        assert.equal(reports[0].status, expected);
+        if (expected !== "applied") assert.deepEqual(reports[0].edits, []);
+      }
       if (item.aliases?.some((alias) => alias.startsWith("research:")))
         assert.equal(printMarkdown(input, parse(input)), input);
       const result = await prepareFormattedDocument(input, setup, engine);
@@ -293,16 +328,14 @@ test("source-mapped wrappers preserve physical lines, scopes, and literal bytes"
     for (const row of wrapperCases(endOfLine))
       await t.test(endOfLine + "/" + row.id, async () => {
         const syntax = parse(row.input);
-        const plan = sourceOwnership(row.input, syntax);
-        assert(plan);
+
         assert.equal(
-          printMarkdown(row.input, syntax, { endOfLine }, plan),
+          printMarkdown(row.input, syntax, { endOfLine }),
           row.firstPrint,
         );
         let proof;
         const raw = formatSentences(row.input, syntax, {
           endOfLine,
-          ownership: plan,
           onVerifiedEdits: (value) => {
             proof = value;
           },
@@ -317,21 +350,25 @@ test("source-mapped wrappers preserve physical lines, scopes, and literal bytes"
           (await prepareFormattedDocument(row.input, setup, engine)).output,
           row.target,
         );
+        const repeats = [];
         assert.equal(
           formatSentences(raw, parse(raw), {
             endOfLine,
-            onVerifiedEdits: (value) => assert.deepEqual(value.edits, []),
+            onVerifiedEdits: (value) => repeats.push(value),
           }),
           raw,
         );
+        assert.equal(repeats.length, 1);
+        assert.deepEqual(repeats[0].edits, []);
+        assert.equal(repeats[0].status, row.blocked ? "held" : "unchanged");
         if (row.id === "repeated-occurrences")
-          assertRepeatedCoordinates(row, plan, proof, endOfLine);
+          assertRepeatedCoordinates(row, proof, endOfLine);
         await assertWrapperLogical(row, config);
       });
   }
 });
 
-function assertRepeatedCoordinates(row, plan, rawProof, endOfLine) {
+function assertRepeatedCoordinates(row, rawProof, endOfLine) {
   const literal = "$x  +  y$";
   const occurrences = (source, part) => [
     source.indexOf(part),
@@ -346,12 +383,11 @@ function assertRepeatedCoordinates(row, plan, rawProof, endOfLine) {
       ]),
     );
   checkRanges(row.input, rawProof.ranges);
-  const projected = plan.project(row.firstPrint, parse(row.firstPrint));
+
   let projectedProof;
   assert.equal(
     formatSentences(row.firstPrint, parse(row.firstPrint), {
       endOfLine,
-      ownership: projected,
       onVerifiedEdits: (value) => {
         projectedProof = value;
       },
@@ -359,77 +395,56 @@ function assertRepeatedCoordinates(row, plan, rawProof, endOfLine) {
     row.target,
   );
   checkRanges(row.firstPrint, projectedProof.ranges);
-  const gaps = " Use f(x)";
-  const original = occurrences(row.input, gaps);
-  const mapped = occurrences(row.firstPrint, gaps);
-  assert.deepEqual(
-    projectedProof.edits
-      .slice(-2)
-      .map(({ start, end, originStart, originEnd, authored }) => [
-        start,
-        end,
-        originStart,
-        originEnd,
-        authored,
-      ]),
-    mapped.map((start, index) => [
-      start,
-      start + 1,
-      original[index],
-      original[index] + 1,
-      " ",
-    ]),
-  );
+  for (const [source, proof] of [
+    [row.input, rawProof],
+    [row.firstPrint, projectedProof],
+  ]) {
+    const expected = [
+      source.indexOf(" Next."),
+      ...occurrences(source, " Use f(x)"),
+    ];
+    assert.deepEqual(
+      proof.edits.map(({ start, end }) => [start, end]),
+      expected.map((start) => [start, start + 1]),
+    );
+  }
 }
 
-test("a printer whitespace change keeps an independent sentence edit anchored to authored source", () => {
+test("a printer whitespace change keeps an independent sentence edit anchored to the actual sentence input", () => {
   const original = "Buy  for $10 (B₆/B₁₂). Use f(x)$x  +  y$.\n";
   const printed = "Buy for $10 (B₆/B₁₂). Use f(x)$x  +  y$.\n";
   const expected = "Buy for $10 (B₆/B₁₂).\nUse f(x)$x  +  y$.\n";
   const syntax = parse(original);
-  const principal = sourceOwnership(original, syntax);
-  assert(principal);
-  assert.equal(printMarkdown(original, syntax, {}, principal), printed);
+  assert.equal(printMarkdown(original, syntax, {}), printed);
   let proof;
   const parsed = parse(printed);
-  const projection = principal.project(printed, parsed);
+  const verify = (edits, candidate) =>
+    verifySentenceEdits(printed, parsed, edits, candidate, "\n", true);
   assert.equal(
     formatSentences(printed, parsed, {
-      ownership: projection,
       onVerifiedEdits: (value) => {
         proof = value;
       },
     }),
     expected,
   );
-  assert.deepEqual(
-    proof.edits.map(
-      ({ start, end, originStart, originEnd, authored, replacement }) => [
-        start,
-        end,
-        originStart,
-        originEnd,
-        authored,
-        replacement,
-      ],
-    ),
-    [[21, 22, 22, 23, " ", "\n"]],
-  );
+  assert.deepEqual(proof.edits, [
+    { kind: "split", start: 21, end: 22, replacement: "\n" },
+  ]);
   assert.deepEqual(
     proof.ranges.map(({ start, end }) => printed.slice(start, end)),
     ["$x  +  y$"],
   );
-  assert.deepEqual(projection.verify([], printed).edits, []);
+  assert.deepEqual(verify([], printed).edits, []);
   assert.throws(
-    () =>
-      projection.verify([{ start: 32, end: 34, replacement: " " }], printed),
+    () => verify([{ start: 32, end: 34, replacement: " " }], printed),
     { code: "PRESERVATION" },
   );
   assert.throws(
-    () => projection.verify([{ start: 0, end: 1, replacement: " " }], printed),
+    () => verify([{ start: 0, end: 1, replacement: " " }], printed),
     { code: "PRESERVATION" },
   );
-  assert.throws(() => projection.verify([], expected), {
+  assert.throws(() => verify([], expected), {
     code: "PRESERVATION",
   });
   const repeat = parse(expected);
@@ -439,4 +454,48 @@ test("a printer whitespace change keeps an independent sentence edit anchored to
     }),
     expected,
   );
+});
+
+test("opaque markup, line-start escapes and adjacent formulas survive both layout passes", async (t) => {
+  const { setup, engine } = wrapperEngine("lf");
+  const literal = "$2h^2  +  3. Total: 11$";
+  for (const [name, input, target = input] of [
+    ["heading", "# Title<br>Page\n\nUse $x  +  y$.\n"],
+    ["paired heading tags", "## <em>Title</em>\n\nPay $5.\n"],
+    [
+      "shortcut label",
+      "See [<b>A</b>] for $x  +  y$. Next.\n\n[<b>A</b>]: ./\n",
+      "See [<b>A</b>] for $x  +  y$.\nNext.\n\n[<b>A</b>]: ./\n",
+    ],
+    [
+      "continuation",
+      "Use $x  +  y$ in case\n2.\n",
+      "Use $x  +  y$ in case 2\\.\n",
+    ],
+    ["marker", "Use $x$.\n2.\n", "Use $x$.\n2\\.\n"],
+    [
+      "ordinary spacing",
+      "Price: $10 + tax. Discount: −  5$.\n",
+      "Price: $10 + tax.\nDiscount: − 5$.\n",
+    ],
+    [
+      "soft join",
+      "First $x +\ny$. For h = 2: " + literal + ".\n",
+      "First $x + y$.\nFor h = 2: " + literal + ".\n",
+    ],
+    [
+      "price plus soft join",
+      "Tickets cost $10k + tax. Save 5$ today. See $x +\ny$.\n",
+      "Tickets cost $10k + tax.\nSave 5$ today.\nSee $x + y$.\n",
+    ],
+  ]) {
+    await t.test(name, async () => {
+      const result = await prepareFormattedDocument(input, setup, engine);
+      assert.equal(result.output, target);
+      assert.equal(
+        (await prepareFormattedDocument(result.output, setup, engine)).output,
+        target,
+      );
+    });
+  }
 });

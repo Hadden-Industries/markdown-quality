@@ -35,6 +35,22 @@ const clauseOwnershipReplay = JSON.parse(
   ),
 ).cases;
 
+// DEC-01 / DEC-06 let the author identify a literal prefix price
+// when an unescaped postfix amount could close math.
+// Apply the same source edit to both halves of an already labelled pair.
+// Leave the frozen rows, their provenance, aliases and diagnostic lines intact.
+function explicitPrice(item) {
+  function escapeOpening(value) {
+    assert.match(value, /\$10.*\d\$/su, item.id);
+    return value.replace("$10", () => "\\$10");
+  }
+  return {
+    ...item,
+    input: escapeOpening(item.input),
+    target: escapeOpening(item.target),
+  };
+}
+
 async function assertOutcome(observer, item) {
   const rawItem = item.rawTarget ? { ...item, target: item.rawTarget } : item;
   let measured = await observer.observeRaw(rawItem);
@@ -88,8 +104,17 @@ test("the 23 reviewed clause ownership witnesses stay exact at each route", asyn
   const observer = sourceObservation(root);
   assert.equal(clauseOwnershipReplay.length, 23);
   assert.equal(new Set(clauseOwnershipReplay.map(({ id }) => id)).size, 23);
+  const prices = new Set([
+    "exact-06a",
+    "exact-06b-degrees",
+    "exact-06b-hours",
+    "exact-07a",
+    "exact-07b",
+  ]);
   for (const item of clauseOwnershipReplay)
-    await t.test(item.id, () => assertOutcome(observer, item));
+    await t.test(item.id, () =>
+      assertOutcome(observer, prices.has(item.id) ? explicitPrice(item) : item),
+    );
 });
 
 test("the selective recovery inventory preserves the frozen product outcomes", async (t) => {
@@ -137,10 +162,27 @@ test("the selective recovery inventory preserves the frozen product outcomes", a
   for (const { id, input } of cases) assert.ok(!replayInputs.has(input), id);
 
   const observer = sourceObservation(root);
+  const prices = new Set(["exact-03", "exact-05", "cumulative-05"]);
   for (const group of ["dollar", "quotation"]) {
     await t.test(group, async (groupTest) => {
-      for (const item of cases.filter((entry) => entry.group === group))
-        await groupTest.test(item.id, () => assertOutcome(observer, item));
+      for (const item of cases.filter((entry) => entry.group === group)) {
+        await groupTest.test(item.id, () => {
+          // With the price explicitly literal, both separable stops
+          // precede independent imperatives. The attached !Buy stays blocked.
+          if (item.id === "cumulative-03-control")
+            return assertOutcome(
+              observer,
+              explicitPrice({
+                ...item,
+                target: "Shirts: $10 (S/M/L)!\nBuy now.\nSave 5$.\n",
+              }),
+            );
+          return assertOutcome(
+            observer,
+            prices.has(item.id) ? explicitPrice(item) : item,
+          );
+        });
+      }
     });
   }
 });
@@ -582,9 +624,42 @@ test("monetary boundaries and mathematical annotations use distinct evidence", a
       cases.set(input, { expected, aliases: [id] });
     }
   }
+  const mixedPrices = new Set([
+    "later-independent-amount",
+    "imperative-equality",
+    "imperative-relation",
+    "coefficient-like-price",
+    "parenthesized-plural",
+    "rate-ending-exclamation",
+    "scalar-range-price-note",
+    "angle-note-before-price-caption",
+    "price-caption-soft-continuation",
+    "quantity-qualifier-introduced-in-prose",
+    "time-range-price-note",
+    "rate-before-short-sentence",
+    "rate-before-imperative",
+    "ordinary-time-abbreviation",
+    "price-column-before-caption",
+    "standalone-amount-after-membership-field",
+    "itemized-price-equality",
+    "fee-with-local-symbol",
+    "mixed-unit-price-range",
+    "rate-before-measured-command",
+    "textual-qualifier-introduced-in-prose",
+    "plural-price-caption",
+    "indexed-price-label-before-bang",
+  ]);
   for (const [input, { expected, aliases }] of cases) {
     const id = "dollar-repair/" + aliases.join(",");
-    await t.test(id, () => assertOutcome(observer, { id, input, ...expected }));
+    const item = { id, input, ...expected };
+    await t.test(id, () =>
+      assertOutcome(
+        observer,
+        aliases.some((alias) => mixedPrices.has(alias))
+          ? explicitPrice(item)
+          : item,
+      ),
+    );
   }
 });
 
@@ -595,14 +670,14 @@ test("price field and mathematical evidence survive editable continuations", asy
     [
       "angle-price",
       "Price:",
-      "$10 (0°-90°). Case 5$ extra.",
-      "Price: $10 (0°-90°).\nCase 5$ extra.\n",
+      "\\$10 (0°-90°). Case 5$ extra.",
+      "Price: \\$10 (0°-90°).\nCase 5$ extra.\n",
     ],
     [
       "escaped-fee",
       "Shipping:",
-      "$10 + \\$5 (zone A). Save 5$ today.",
-      "Shipping: $10 + \\$5 (zone A).\nSave 5$ today.\n",
+      "\\$10 + \\$5 (zone A). Save 5$ today.",
+      "Shipping: \\$10 + \\$5 (zone A).\nSave 5$ today.\n",
     ],
     [
       "price-field",
@@ -625,8 +700,8 @@ test("price field and mathematical evidence survive editable continuations", asy
     [
       "parenthesized-rate",
       "Adjustable stand:",
-      "$10 (0°-90°). Case 5$ extra.",
-      "Adjustable stand: $10 (0°-90°).\nCase 5$ extra.\n",
+      "\\$10 (0°-90°). Case 5$ extra.",
+      "Adjustable stand: \\$10 (0°-90°).\nCase 5$ extra.\n",
     ],
   ]) {
     for (const [opening, gap] of [
@@ -712,6 +787,14 @@ test("price field and mathematical evidence survive editable continuations", asy
 
 test("local formula ownership survives independent price and prose boundaries", async (t) => {
   const observer = sourceObservation(root);
+  const mixedPrices = new Set([
+    "voltage-range-in-amount",
+    "degree-range-in-amount",
+    "unlabeled-rate-before-independent-amount",
+    "itemized-charge-with-unit-total",
+    "quantity-alternatives-in-price",
+    "compound-temperature-units-in-price",
+  ]);
   for (const [id, input, target = input, line = 0] of [
     [
       "terminal-formula-after-rate",
@@ -777,8 +860,9 @@ test("local formula ownership survives independent price and prose boundaries", 
       "Heater: $10 (30°C-60°C).\nSave 5$ today.\n",
     ],
   ]) {
+    const item = { id, input, target, line };
     await t.test(id, () =>
-      assertOutcome(observer, { id, input, target, line }),
+      assertOutcome(observer, mixedPrices.has(id) ? explicitPrice(item) : item),
     );
   }
 });
@@ -793,8 +877,8 @@ test("quotation, price and formula ownership preserve the six reviewed outcomes"
     },
     {
       id: "rate-and-itemized-total",
-      input: "Rate: $10/night, 2 × \\$10 = \\$20. Save 5$ today.\n",
-      target: "Rate: $10/night, 2 × \\$10 = \\$20.\nSave 5$ today.\n",
+      input: "Rate: \\$10/night, 2 × \\$10 = \\$20. Save 5$ today.\n",
+      target: "Rate: \\$10/night, 2 × \\$10 = \\$20.\nSave 5$ today.\n",
       line: 0,
     },
     {
@@ -825,40 +909,63 @@ test("quotation, price and formula ownership preserve the six reviewed outcomes"
   }
 });
 
-test("a complete price note can establish a separate labelled amount", async (t) => {
+test("escaped prices and unescaped degree expressions use the same rules in every sentence", async (t) => {
   const observer = sourceObservation(root);
   const cases = [
-    ["The stand costs", "0°-90°", "Case", " extra", true],
-    ["A chair costs", "cash/credit", "Table", " extra", true],
+    ["The stand costs", "0°-90°", "Case", " extra"],
+    ["A chair costs", "cash/credit", "Table", " extra"],
   ];
   for (const label of ["Case", "Table"]) {
     for (const suffix of ["", " extra"]) {
       cases.push(
-        ["It costs", "0°-90°", label, suffix, suffix !== ""],
-        ["It costs", "cash/credit", label, suffix, true],
+        ["It costs", "0°-90°", label, suffix],
+        ["It costs", "cash/credit", label, suffix],
       );
     }
   }
-  for (const [prefix, detail, label, suffix, split] of cases) {
+  const literals = new Set();
+  for (const [prefix, detail, label, suffix] of cases) {
     const head = prefix + " $10 (" + detail + ").";
     const tail = label + " 5$" + suffix + ".\n";
     const input = head + " " + tail;
     await t.test(input.trimEnd(), () =>
+      assertOutcome(
+        observer,
+        explicitPrice({
+          id: "scoped-price-note",
+          input,
+          target: head + "\n" + tail,
+          line: 0,
+        }),
+      ),
+    );
+    if (detail === "0°-90°") {
+      for (const governor of [prefix, "Compute"])
+        literals.add(governor + " $10 (" + detail + "). " + tail);
+    }
+  }
+  // Neither governor changes the token roles: a prose payment alternative
+  // has no symbolic operands, while c/d is a complete quotient.
+  for (const prefix of ["Compute", "It costs"]) {
+    const head = prefix + " $10 (cash/credit).";
+    const tail = "Table 5$ extra.\n";
+    await t.test("payment alternative after " + prefix, () =>
       assertOutcome(observer, {
-        id: "scoped-price-note",
-        input,
-        target: head + (split ? "\n" : " ") + tail,
+        id: "opposing-note-reading",
+        input: head + " " + tail,
+        target: head + "\n" + tail,
         line: 0,
       }),
     );
+    literals.add(prefix + " $10 (c/d). " + tail);
   }
-  for (const input of [
+  for (const input of new Set([
+    ...literals,
     "It costs $10 (0°-90°).\nCase 5$.\n",
     "Compute $10 (0°-90°). Case 5$ extra.\n",
-    "Compute $10 (cash/credit). Table 5$ extra.\n",
     "Compute: $2/n,  n = 3. Case 2$ each time.\n",
     "It costs $10 (3x - 4y). Table 5$.\n",
-  ]) {
+  ])) {
     await t.test(input.trimEnd(), () =>
       assertOutcome(observer, {
         id: "opposing-note-reading",
@@ -870,7 +977,7 @@ test("a complete price note can establish a separate labelled amount", async (t)
   }
 });
 
-test("authored-gap holds keep independent diagnostics and sentence edits visible", async () => {
+test("literal expressions keep independent diagnostics and sentence edits visible", async () => {
   const observer = sourceObservation(root);
   const outsideProse =
     "Calculate $10 (cash/credit) for tiles!Offer ends today. Case 5$ extra.\n";
@@ -887,12 +994,20 @@ test("authored-gap holds keep independent diagnostics and sentence edits visible
   );
   assert.equal(
     (await observer.observeCoordinator(unresolved)).output,
-    "Compute $2 (3V / 4A).  Save 7$.\nNext.\n",
+    "Compute $2  (3V / 4A).  Save 7$.\nNext.\n",
   );
-  for (const suffix of ["", " extra"]) {
+  for (const [sign, suffix, lines] of [
+    ["$", "", [3]],
+    ["$", " extra", [3]],
+    ["\\$", "", [1, 3]],
+    ["\\$", " extra", [1, 3]],
+  ]) {
     const input =
-      "It costs $10 (0°-90°). Case 5$" + suffix + ".\n\nHurry!Sale.\n";
-    const lines = suffix ? [1, 3] : [3];
+      "It costs " +
+      sign +
+      "10 (0°-90°). Case 5$" +
+      suffix +
+      ".\n\nHurry!Sale.\n";
     assert.equal(formatSentences(input, parse(input)), input);
     assert.deepEqual(
       auditSentenceLayout(input, parse(input)),

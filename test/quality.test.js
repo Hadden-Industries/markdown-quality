@@ -77,19 +77,33 @@ test("concurrent validation still blocks all writes on a real missing local targ
   for (const [file, bytes] of Object.entries(files))
     assert.equal(readFileSync(join(root, file), "utf8"), bytes);
 });
-test("real native wrapping preserves inline-code meaning and reaches a fixed point", async (t) => {
+test("inline-code operators stay unchanged while exterior prose remains editable", async (t) => {
   const input =
     "> While `GameplayActivationState != Active`, every provisional or residual Temperature Limit gameplay patch is behaviorally neutral.\n";
-  const expected =
+  const multiline =
     "> While `GameplayActivationState !=\nActive`, every provisional or residual Temperature Limit gameplay patch is behaviorally neutral.\n";
-  const root = consumer(t, { "a.md": input });
+  const files = { "a.md": input, "b.md": multiline };
+  const root = consumer(t, files);
+  for (const mode of ["check", "format", "format", "check"]) {
+    const result = await runQuality({ root, mode });
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(result.diagnostics, []);
+    assert.equal(result.exitCode, 0);
+    assert.deepEqual(result.writtenPaths, []);
+    for (const [name, source] of Object.entries(files))
+      assert.equal(readFileSync(join(root, name), "utf8"), source);
+  }
+  const path = join(root, "a.md");
+  const exterior = input.trimEnd() + " Next.\n";
+  writeFileSync(path, exterior);
   const checked = await runQuality({ root });
-  assert.equal(checked.exitCode, 1, JSON.stringify(checked));
-  assert.deepEqual(checked.errors, []);
-  assert.equal(readFileSync(join(root, "a.md"), "utf8"), input);
+  assert.equal(checked.exitCode, 1);
+  assert.deepEqual(checked.writtenPaths, []);
+  assert.equal(readFileSync(path, "utf8"), exterior);
   const formatted = await runQuality({ root, mode: "format" });
-  assert.equal(formatted.exitCode, 0, JSON.stringify(formatted));
-  assert.equal(readFileSync(join(root, "a.md"), "utf8"), expected);
+  assert.equal(formatted.exitCode, 0);
+  assert.deepEqual(formatted.writtenPaths, ["a.md"]);
+  assert.equal(readFileSync(path, "utf8"), input + "> Next.\n");
   assert.equal((await runQuality({ root })).exitCode, 0);
   assert.deepEqual(
     (await runQuality({ root, mode: "format" })).writtenPaths,

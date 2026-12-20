@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 export const opaqueBlocks = new Set([
+  "heading",
   "table",
   "code",
   "html",
@@ -40,8 +41,14 @@ export class OffsetTable {
   add(first, second, tag = 0) {
     const index = this.length++,
       slot = index % 2048;
-    if (slot === 0) this.pages.push(new Uint32Array(6144));
-    const page = this.pages[Math.floor(index / 2048)];
+    if (slot === 0) this.pages.push(new Uint32Array(index === 0 ? 12 : 6144));
+    const number = Math.floor(index / 2048);
+    let page = this.pages[number];
+    if (3 * slot === page.length) {
+      const grown = new Uint32Array(page.length * 2);
+      grown.set(page);
+      page = this.pages[number] = grown;
+    }
     page[3 * slot] = first;
     page[3 * slot + 1] = second;
     page[3 * slot + 2] = tag;
@@ -81,32 +88,19 @@ export function consumeLinePrefix(
     cursor = marker + 1;
     if (horizontal(text[cursor])) cursor++;
   }
-  while (
-    cursor < end &&
-    (printer ? horizontal(text[cursor]) : /[^\S\r\n]/u.test(text[cursor]))
-  )
-    cursor++;
+  while (cursor < end && horizontal(text[cursor])) cursor++;
   return cursor;
 }
 
-// Record copied content runs in original UTF-16 offsets. The single LF
-// between adjacent runs is the view of one physical line ending and its
-// parsed continuation prefix.
+// The printer sees one LF for each physical ending and its parsed
+// continuation prefix. Sentence edits are verified on their own source.
 export function printableText(source, start, end, quotes) {
   const raw = source.slice(start, end);
   if (!raw.includes("\r") && !(quotes ? /\n[ \t>]/u : /\n[ \t]/u).test(raw)) {
-    return {
-      value: raw,
-      fromSource: (offset) =>
-        offset >= start && offset <= end ? offset - start : undefined,
-      toSource: (offset) =>
-        offset >= 0 && offset <= end - start ? start + offset : undefined,
-    };
+    return { value: raw };
   }
-  const breaks = /\r\n|\r|\n/gu,
-    runs = new OffsetTable();
-  let at = 0,
-    local = 0;
+  const breaks = /\r\n|\r|\n/gu;
+  let at = 0;
   const pieces = [];
   let fragment = [];
   for (;;) {
@@ -116,8 +110,6 @@ export function printableText(source, start, end, quotes) {
       at === 0
         ? start
         : consumeLinePrefix(source, start + at, start + stop, quotes, true);
-    const length = start + stop - sc;
-    runs.add(sc, local, length);
     fragment.push(source.slice(sc, start + stop));
     if (!match) break;
     fragment.push("\n");
@@ -125,35 +117,24 @@ export function printableText(source, start, end, quotes) {
       pieces.push(fragment.join(""));
       fragment = [];
     }
-    local += length + 1;
     at = breaks.lastIndex;
   }
   if (fragment.length) pieces.push(fragment.join(""));
-  function map(offset, from, to) {
-    let low = 0,
-      high = runs.length;
-    while (low + 1 < high) {
-      const mid = Math.floor((low + high) / 2);
-      if (runs.at(mid, from) <= offset) low = mid;
-      else high = mid;
-    }
-    const distance = offset - runs.at(low, from);
-    if (distance >= 0 && distance <= runs.at(low, 2))
-      return runs.at(low, to) + distance;
-  }
-  return {
-    value: pieces.join(""),
-    fromSource: (offset) => map(offset, 0, 1),
-    toSource: (offset) => map(offset, 1, 0),
-  };
+  return { value: pieces.join("") };
 }
 
 export function eligibleSourceGap(text, start, end, quotes) {
-  if (end <= start) return false;
+  if (
+    end <= start ||
+    start < 0 ||
+    end > text.length ||
+    (text[start] === "\n" && text[start - 1] === "\r")
+  )
+    return false;
   let at = start;
   while (at < end) {
     const char = text[at++];
-    if (/[^\S\r\n]/u.test(char)) continue;
+    if (horizontal(char)) continue;
     if (char !== "\n" && char !== "\r") return false;
     if (char === "\r" && text[at] === "\n") {
       if (at === end) return false;

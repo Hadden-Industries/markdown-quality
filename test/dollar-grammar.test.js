@@ -257,10 +257,63 @@ test("established products and closed prices keep independent sentence outcomes"
     await verifyDollarCase({ id, input, target: input, blocked });
 });
 
+test("symbolic division and postfix notation protect mixed dollars until currency is disambiguated", async () => {
+  // Keep the historical bytes and price targets. A single-symbol divisor
+  // and a factorial followed by an infix name and operand (as in 10! mod 5)
+  // are both mathematical readings without interpreting an English verb.
+  const ambiguous = [
+    {
+      id: "02a",
+      input: "Only $10 / h! Save 5$.\n",
+      target: "Only $10 / h!\nSave 5$.\n",
+    },
+    {
+      id: "10a",
+      input: "Only $10! save 5$.\n",
+      target: "Only $10!\nsave 5$.\n",
+    },
+  ];
+  for (const { id, input } of ambiguous) {
+    assert.deepEqual(
+      [...inlineExpressions(input)].map(({ start, end }) => [start, end]),
+      [["Only ".length, input.length - ".\n".length]],
+    );
+    assert.equal(formatSentences(input, parse(input)), input);
+    assert.deepEqual(auditSentenceLayout(input, parse(input)), []);
+    await verifyDollarCase({ id, input, target: input, blocked: false });
+  }
+
+  // Unlike the symbolic divisor, a bare multi-letter price label does
+  // not establish a mathematical operand before the stop and final amount.
+  for (const row of [
+    ...ambiguous,
+    dollarCases.find(({ id }) => id === "11a"),
+    mixedCases.find(({ id }) => id === "dollar-mixed/imperative"),
+  ]) {
+    for (const ending of ["\\$", "prefix"]) {
+      const disambiguate = (text) =>
+        text.replace(/(\d+)\$(?=\.\n$)/u, (_, number) =>
+          ending === "prefix" ? "$" + number : number + ending,
+        );
+      const source = disambiguate(row.input);
+      const expected = disambiguate(row.target);
+      assert.notEqual(source, row.input);
+      assert.notEqual(expected, row.target);
+      assert.deepEqual([...inlineExpressions(source)], [], source);
+      assert.equal(formatSentences(source, parse(source)), expected);
+      await verifyDollarCase({
+        id: row.id + "/" + ending,
+        input: source,
+        target: expected,
+        blocked: false,
+      });
+    }
+  }
+});
+
 test("complete annotations and monetary endpoints produce correct diagnostics and exact bytes", async () => {
   const observations = [
     ["01", "Compute $2/x,  x  ≡  1 mod 5$.\n", false],
-    ["02a", "Only $10 / h! Save 5$.\n", false, "Only $10 / h!\nSave 5$.\n"],
     [
       "02b",
       "Only $10 (tax included)! Save 5% today. Alpha!Beta. I paid 5$.\n",
@@ -388,7 +441,6 @@ test("the reviewed reader keeps exact mathematical spellings and price refusals"
       "Price: $10 (non-refundable). Alpha!Beta. Use x=$a  +  b$.\n",
       true,
     ],
-    ["10a", "Only $10! save 5$.\n", "Only $10!\nsave 5$.\n", false],
     [
       "10b",
       "Compute $2  +  3! mod 5. See Eq. 3$.\n",
