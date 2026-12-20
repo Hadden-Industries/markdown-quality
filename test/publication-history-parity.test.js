@@ -764,6 +764,12 @@ function historicalRecovery(
     }
   }
   const history = [admission, writer, other];
+  if (fault === "empty peer" || fault === "phantom upload") {
+    other.jobs = inventory();
+    for (const attempt of other.attempts) attempt.jobs = inventory();
+    if (fault === "empty peer") delete other.uploadReceipt;
+    else other.uploadReceipt.name = "publication-admission-1";
+  }
   const snapshot = JSON.parse(
     encode(publicationSnapshot(map, history, encode(map))),
   );
@@ -811,6 +817,8 @@ function historicalRecovery(
     completed.attempts,
   );
   return {
+    snapshot,
+    other,
     admit: () => verifyPublicationHistory(subject, map, history),
     stage: () =>
       verifyPublicationHistory(
@@ -896,6 +904,52 @@ for (const selected of [true, false]) {
     });
   }
 }
+
+for (const fault of ["empty peer", "phantom upload"]) {
+  test("historical off-chain observation: " + fault, async (t) => {
+    const { admit, stage, archive } = historicalRecovery(fault, {
+      receipt: { field: "matching" },
+    });
+    for (const verify of [admit, stage, archive])
+      await t.test(verify.name, () => {
+        if (fault === "empty peer") verify();
+        else assert.throws(verify, assert.AssertionError);
+      });
+  });
+}
+
+for (const field of ["originsSha256", "manifestSha256"]) {
+  for (const value of [null, "not-a-digest", "A".repeat(64)]) {
+    test(
+      "historical receipt requires canonical " + field + " for " + value,
+      () => {
+        const { snapshot, archive } = historicalRecovery("absent", {
+          receipt: { field: "matching" },
+        });
+        const peer = snapshot.history[2];
+        if (field === "originsSha256") delete peer.originsBase64;
+        else delete peer.manifestBase64;
+        archive();
+        peer[field] = peer.uploadReceipt[field] = value;
+        assert.throws(archive, assert.AssertionError);
+      },
+    );
+  }
+}
+
+test("the same archive digest cannot authenticate two different manifests", () => {
+  const { snapshot, archive } = historicalRecovery("absent", {
+    receipt: { field: "matching" },
+  });
+  const [, writer, peer] = snapshot.history;
+  delete peer.originsBase64;
+  peer.originsSha256 = peer.uploadReceipt.originsSha256 = writer.originsSha256;
+  assert.notEqual(writer.manifestSha256, peer.manifestSha256);
+  assert.notEqual(writer.uploadReceipt.id, peer.uploadReceipt.id);
+  archive();
+  peer.uploadReceipt.digest = writer.uploadReceipt.digest;
+  assert.throws(archive, assert.AssertionError);
+});
 
 for (const writerMap of ["candidate", "digest", "omitted"]) {
   for (const journal of [true, false]) {
@@ -1556,7 +1610,7 @@ test("planned publication admits only a genuinely different prior version", asyn
 
 // Keep the two publish.yml workspaces separate. Stage receives the admission
 // bundle, without admission's previous-publication/provider files.
-function handoff(t, mode) {
+function handoff(t, mode, { providerAttempt, historicalPeer } = {}) {
   const root = mkdtempSync(join(tmpdir(), "parity-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const admission = join(root, "admission");
@@ -1566,6 +1620,7 @@ function handoff(t, mode) {
     retry: mode ? "fresh" : undefined,
   });
   const [current, prior, writer] = entries;
+  if (historicalPeer) entries.push(historicalPeer);
   const intent = {
     ...release.archives[0],
     schemaVersion: 2,
@@ -1609,7 +1664,7 @@ function handoff(t, mode) {
   }
   const carried = publicationSnapshot(
     admitted,
-    [oldCurrent, writer],
+    [oldCurrent, writer, ...(historicalPeer ? [historicalPeer] : [])],
     encode(admitted),
   );
   const proof = authenticatePublicationAttempts(prior.run, prior.attempts);
@@ -1669,11 +1724,39 @@ function handoff(t, mode) {
     return JSON.stringify(jobs ? selected.jobs : selected.run);
   };
   const download = ({ run, attempt, destination }) => {
+    if (historicalPeer && run.id === historicalPeer.run.id) {
+      const selected = historicalPeer.attempts[attempt - 1];
+      put(
+        destination,
+        "frozen-release/release-manifest.json",
+        JSON.parse(historicalPeer.manifestBytes),
+      );
+      put(
+        destination,
+        "frozen-release/publication-origins.json",
+        JSON.parse(historicalPeer.originsBytes),
+      );
+      mkdirSync(join(destination, "staging-journal"));
+      writeFileSync(
+        join(destination, "staging-journal/core.jsonl"),
+        historicalPeer.journalBytes,
+      );
+      return {
+        artifact: historicalPeer.uploadReceipt,
+        run: selected.run,
+        inventory: selected.jobs,
+      };
+    }
     assert.equal(run.id, 12);
     const selected = writer.attempts[attempt - 1];
     put(destination, "frozen-release/release-manifest.json", release);
     put(destination, "frozen-release/publication-origins.json", original);
     put(destination, "provider/release-review.json", ownerReview);
+    if (providerAttempt)
+      put(destination, "provider/run.json", {
+        id: Number(ownerReview.candidate.run),
+        run_attempt: providerAttempt,
+      });
     mkdirSync(join(destination, "staging-journal"));
     writeFileSync(
       join(destination, "staging-journal/core.jsonl"),
@@ -1734,6 +1817,37 @@ function handoff(t, mode) {
     put: (name, value) => put(admission, name, value),
   };
 }
+
+test("live collection preserves an independently reacquired historical receipt", async (t) => {
+  const { other } = historicalRecovery("absent", {
+    receipt: { field: "matching" },
+  });
+  other.journalBytes = acknowledgedJournal(
+    JSON.parse(other.manifestBytes).archives[0],
+    JSON.parse(other.originsBytes).records[0],
+  );
+  const { collect, stageStart, archive } = handoff(t, undefined, {
+    historicalPeer: other,
+  });
+  const snapshot = await collect();
+  assert.deepEqual(
+    snapshot.history.find((row) => row.run.id === other.run.id).uploadReceipt,
+    other.uploadReceipt,
+  );
+  stageStart();
+  await collect(snapshot);
+  archive(snapshot);
+  other.uploadReceipt.id++;
+  await assert.rejects(collect(snapshot), assert.AssertionError);
+});
+
+test("supplied candidate provider attempt must match the acquired writer review", async (t) => {
+  await handoff(t, undefined, { providerAttempt: 1 }).collect();
+  await assert.rejects(
+    handoff(t, undefined, { providerAttempt: 2 }).collect(),
+    assert.AssertionError,
+  );
+});
 
 for (const mode of [undefined, "stage", "fresh"])
   test(

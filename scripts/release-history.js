@@ -16,6 +16,7 @@ import {
 import {
   ownerDecisionSchemaVersions,
   verifyReleaseAcceptance,
+  verifyReviewedCandidate,
 } from "./release-acceptance.js";
 import assert from "node:assert/strict";
 import {
@@ -237,6 +238,8 @@ export function verifyStageArtifact(
   originsBytes,
   journal,
   approval,
+  providerRun,
+  providerJobs,
 ) {
   const release = JSON.parse(manifestBytes);
   const { version } = release;
@@ -261,8 +264,11 @@ export function verifyStageArtifact(
   const manifestSha256 = hash(manifestBytes);
   let authorization;
   if (
-    contract.kind === "core-only" &&
-    (approval || contract.backend === "first-party")
+    contract.backend === "first-party" ||
+    (approval &&
+      (contract.kind === "core-only" ||
+        JSON.parse(originsBytes).schemaVersion === 2 ||
+        JSON.parse(approval).schemaVersion === 2))
   ) {
     assert.ok(approval, "Missing original stage review");
     const digest = hash(approval);
@@ -275,6 +281,12 @@ export function verifyStageArtifact(
       { historical: true },
     );
     assert.equal(review.controller, job.head_sha);
+    if (providerRun !== undefined)
+      verifyReviewedCandidate(
+        review,
+        JSON.parse(providerRun),
+        providerJobs === undefined ? undefined : JSON.parse(providerJobs),
+      );
     const channel = verifyRecordedReleaseChannel(
       review.channel,
       JSON.parse(originsBytes).decision.channel,
@@ -288,7 +300,7 @@ export function verifyStageArtifact(
       },
     };
   }
-  verifyRequest(
+  const records = verifyRequest(
     {
       version,
       manifestSha256,
@@ -301,7 +313,7 @@ export function verifyStageArtifact(
     originsBytes,
     authorization,
   );
-  return authorization?.decision.reviewSha256;
+  return { release, records, decision: authorization?.decision };
 }
 
 function checkRequestJournal(entry) {
@@ -324,14 +336,31 @@ function checkRequestJournal(entry) {
     file("frozen-release/publication-origins.json"),
     journal,
     file("provider/release-review.json"),
+    file("provider/run.json"),
+    file("provider/jobs.json"),
   );
 }
 
-function verifyCurrentWriterFiles(entry, version, reservedDecisions) {
+function verifyCurrentWriterFiles(
+  entry,
+  version,
+  reservedDecisions,
+  verifiedStage,
+) {
+  if (entry.job.name === "stage") {
+    if (!verifiedStage?.decision) return;
+    const { release, decision } = verifiedStage;
+    assert.equal(release.version, version);
+    assert.equal(release.source.clean, true);
+    assert.ok(
+      reservedDecisions.includes(decision.reviewSha256),
+      "Original stage review differs from the protected reservation",
+    );
+    return decision.reviewSha256;
+  }
   if (writerNeverRequested(entry.job)) return;
   const job = entry.job.name;
   const decisionFile = {
-    stage: "provider/release-review.json",
     archive: "release-acceptance.json",
     npm: "operation.json",
     github: "operation.json",
@@ -346,17 +375,6 @@ function verifyCurrentWriterFiles(entry, version, reservedDecisions) {
   };
   const approval = file(decisionFile);
   const digest = hash(approval);
-
-  if (job === "stage") {
-    const release = JSON.parse(file("frozen-release/release-manifest.json"));
-    assert.equal(release.version, version);
-    assert.equal(release.source.clean, true);
-    assert.ok(
-      reservedDecisions.includes(digest),
-      "Original stage review differs from the protected reservation",
-    );
-    return digest;
-  }
 
   const journal = file("effects.jsonl");
   const { context } = JSON.parse(journal.toString("utf8").split("\n", 1)[0]);
@@ -592,11 +610,14 @@ export function verifySignedCheckpoint(
     assert.equal(entry.job.run_attempt, entry.attempt);
     assert.equal(entry.job.status, "completed");
     assert.ok(entry.files && entry.artifact?.digest);
-    checkRequestJournal(entry);
+    const verifiedStage = checkRequestJournal(entry);
     if (currentWriter) {
-      const digest = verifyCurrentWriterFiles(entry, currentWriter.version, [
-        currentWriter.decisions[entry.attempt],
-      ]);
+      const digest = verifyCurrentWriterFiles(
+        entry,
+        currentWriter.version,
+        [currentWriter.decisions[entry.attempt]],
+        verifiedStage,
+      );
       if (digest) validatedDecisions[entry.attempt] = digest;
     }
     for (const [name, file] of Object.entries(entry.files)) {
@@ -1507,27 +1528,32 @@ export async function collectWriterHistory({
       }
     }
     const writers = mergeWriterHistory(retained, live);
-    for (const entry of writers) checkRequestJournal(entry);
-    if (currentWriter)
-      for (const entry of writers) {
-        const reserved = intents
-          .filter(
-            (intent) =>
-              intent.workflow === writerWorkflow(entry.run) &&
-              intent.number === entry.run.run_number &&
-              intent.attempt === entry.attempt &&
-              intent.controller === entry.run.head_sha,
-          )
-          .map(({ decision }) => decision);
-        const digest = verifyCurrentWriterFiles(entry, version, reserved);
-        if (!digest) continue;
-        const previous = currentWriter.decisions[entry.attempt];
-        assert.ok(
-          previous === undefined || previous === digest,
-          "Conflicting decisions for the retained attempt",
-        );
-        currentWriter.decisions[entry.attempt] = digest;
-      }
+    for (const entry of writers) {
+      const verifiedStage = checkRequestJournal(entry);
+      if (!currentWriter) continue;
+      const reserved = intents
+        .filter(
+          (intent) =>
+            intent.workflow === writerWorkflow(entry.run) &&
+            intent.number === entry.run.run_number &&
+            intent.attempt === entry.attempt &&
+            intent.controller === entry.run.head_sha,
+        )
+        .map(({ decision }) => decision);
+      const digest = verifyCurrentWriterFiles(
+        entry,
+        version,
+        reserved,
+        verifiedStage,
+      );
+      if (!digest) continue;
+      const previous = currentWriter.decisions[entry.attempt];
+      assert.ok(
+        previous === undefined || previous === digest,
+        "Conflicting decisions for the retained attempt",
+      );
+      currentWriter.decisions[entry.attempt] = digest;
+    }
     return {
       writers,
       missing,
