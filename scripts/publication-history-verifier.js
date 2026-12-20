@@ -8,6 +8,7 @@ import {
   releaseContract,
   verifyReleaseManifestMembership,
   releaseChannel,
+  recordedReleaseChannel,
 } from "./release-coordinates.js";
 import { inventoryIdentity, sameJobExecution } from "./github-job-execution.js";
 import { publicationUploadStep } from "./publication-upload.js";
@@ -118,11 +119,91 @@ export function validatePublicationOrigins(map, expected, archives) {
   return map;
 }
 
+/** Validate the original request independently of later public reconciliation. */
+export function readStagingJournal(journal, archive, origin, qualified) {
+  const current = releaseContract(archive.version).kind === "core-only";
+  const channel = current
+    ? releaseChannel(qualified.channel)
+    : recordedReleaseChannel(qualified.channel);
+  let originalOrigin, originalDecision;
+  if (current) {
+    assert.equal(
+      journal.at(-1),
+      10,
+      "Incomplete original core staging journal",
+    );
+    assert.ok(qualified.decision, "Core staging decision is required");
+    originalOrigin =
+      origin.state === "retained" ? { ...origin, state: "planned" } : origin;
+    originalDecision = {
+      channel,
+      reviewSha256: origin.reviewSha256,
+      operationId: qualified.decision.operationId,
+    };
+  }
+  const records = journal
+    .toString("utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  assert.ok(
+    records.length === 1 || records.length === 2,
+    "Invalid staging journal length",
+  );
+  assert.equal(records[0].state, "attempted");
+  if (records.length === 2)
+    assert.ok(
+      ["outcome-unknown", "staged-awaiting-owner"].includes(records[1].state),
+    );
+  for (const record of records) {
+    for (const key of ["package", "version", "sha256", "integrity"])
+      assert.equal(
+        record[key],
+        archive[key],
+        `Staging journal ${key} mismatch`,
+      );
+    assert.equal(record.tag, channel);
+    if (current) {
+      assert.equal(record.schemaVersion, 2);
+      assert.deepEqual(
+        record.origin,
+        originalOrigin,
+        "Original staging origin differs",
+      );
+      assert.deepEqual(
+        record.decision,
+        originalDecision,
+        "Original staging decision differs",
+      );
+    } else {
+      if (qualified.decision) {
+        assert.equal(record.decision.reviewSha256, origin.reviewSha256);
+        assert.equal(
+          record.decision.operationId,
+          qualified.decision.operationId,
+        );
+        assert.equal(record.decision.channel, qualified.channel);
+      }
+      for (const key of ["source", "run", "attempt"])
+        assert.equal(String(record.origin[key]), String(origin[key]));
+    }
+    if (record.state === "staged-awaiting-owner")
+      assert.ok(
+        typeof record.stageId === "string" &&
+          record.stageId.length > 0 &&
+          record.stageId.length <= 256 &&
+          !/[\r\n]/u.test(record.stageId),
+      );
+  }
+  return records;
+}
+
 export function publicationSummary({
   run,
   jobs,
   attempts,
   manifestBytes,
+  journalBytes,
   originsBytes,
   uploadReceipt,
 }) {
@@ -133,6 +214,8 @@ export function publicationSummary({
     attempts,
     version: manifestBytes ? JSON.parse(manifestBytes).version : null,
     manifestBase64: manifestBytes?.toString("base64"),
+    journalBase64: journalBytes?.toString("base64"),
+    journalSha256: journalBytes ? hash(journalBytes) : undefined,
     originsBase64: originsBytes?.toString("base64"),
     uploadReceipt,
     uploadAttempt: uploaded?.attempt ?? null,
@@ -179,6 +262,19 @@ export function recoveryPath(
         : "Missing or ambiguous recovery publication history",
     );
     assert.equal(row.manifestSha256, manifestSha256);
+    if (row.manifestBase64 !== undefined) {
+      const bytes = Buffer.from(row.manifestBase64, "base64");
+      assert.equal(
+        hash(bytes),
+        manifestSha256,
+        "Selected publication manifest changed",
+      );
+      assert.equal(
+        JSON.parse(bytes).version,
+        version,
+        "Selected publication version changed",
+      );
+    }
     assert.equal(
       row.originsSha256,
       link.originsSha256,
@@ -241,6 +337,21 @@ export function recoveryPath(
           attempt: link.attempt,
           source: row.run.head_sha,
         });
+    if (row.journalBase64 !== undefined || row.journalSha256 !== undefined) {
+      assert.ok(writer, "No-write predecessor has a request journal");
+      if (historySchema(version) === 2) {
+        assert.ok(
+          row.manifestBase64,
+          "Unavailable manifest for supplied request journal",
+        );
+        verifyRequest(
+          row,
+          row.jobs.jobs[0],
+          Buffer.from(row.manifestBase64, "base64"),
+          Buffer.from(row.originsBase64, "base64"),
+        );
+      }
+    }
     if (historySchema(version) === 2) {
       verifyUpload(row, selected, writer, artifacts, memberDigests);
     }
@@ -329,6 +440,40 @@ function verifyUpload(row, selected, writer, artifacts, memberDigests) {
         );
 }
 
+function verifyRequest(entry, effect, manifest, bytes) {
+  const subject = JSON.parse(manifest),
+    map = JSON.parse(bytes);
+  assert.equal(map.schemaVersion, 2);
+  verifyReleaseManifestMembership(subject, entry.version);
+  validatePublicationOrigins(
+    map,
+    {
+      version: entry.version,
+      manifestSha: entry.manifestSha256,
+      artifactSource: subject.source.head,
+      candidateRun: map.candidateRun,
+      controlSource: effect.head_sha,
+      run: String(effect.run_id),
+      attempt: String(effect.run_attempt),
+      recovery: map.recovery,
+    },
+    subject.archives,
+  );
+  const [request] = map.records;
+  assert.equal(
+    request.state,
+    "planned",
+    "The original request must belong to this staging producer",
+  );
+  assert.ok(entry.journalBase64, "Unavailable original request journal");
+  const journal = Buffer.from(entry.journalBase64, "base64");
+  assert.equal(hash(journal), entry.journalSha256, "Journal digest mismatch");
+  readStagingJournal(journal, subject.archives[0], request, {
+    channel: map.decision.channel,
+    decision: map.decision,
+  });
+}
+
 function verifyUnrelatedEffect(
   entry,
   effect,
@@ -373,6 +518,11 @@ function verifyUnrelatedEffect(
   }
   if (historySchema(entry.version) === 2) {
     assert.ok(bytes, "Missing original publication map for competing effect");
+    assert.ok(
+      manifest,
+      "Unavailable original publication manifest for competing effect",
+    );
+    verifyRequest(entry, effect, manifest, bytes);
     verifyUpload(
       entry,
       entry.attempts[effect.run_attempt - 1],
@@ -470,10 +620,16 @@ export function verifyHistoryRefresh(snapshot, history, map) {
         previous.uploadReceipt,
         "Admitted upload receipt changed",
       );
-    if (previous.originsSha256 != null) {
+    if (previous.journalSha256 !== undefined)
+      assert.equal(
+        row.journalSha256,
+        previous.journalSha256,
+        "Original request journal changed",
+      );
+    if (previous.originsSha256 != null)
       assert.equal(row.originsSha256, previous.originsSha256);
+    if (previous.manifestSha256 != null)
       assert.equal(row.manifestSha256, previous.manifestSha256);
-    }
   }
 }
 

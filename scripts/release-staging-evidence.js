@@ -2,14 +2,11 @@
 /** Bind an unchanged request journal to the independently verified public tuple. */
 import assert from "node:assert/strict";
 import { hash } from "./release-bytes.js";
-import {
-  recordedReleaseChannel,
-  releaseChannel,
-  releaseContract,
-} from "./release-coordinates.js";
+import { releaseContract } from "./release-coordinates.js";
 import { stagingStepNames } from "./publication-steps.js";
 import { publicationUploadStep } from "./publication-upload.js";
 import {
+  readStagingJournal,
   verifyAdmissionSnapshot,
   verifyRetainedHistoryChain,
 } from "./publication-history-verifier.js";
@@ -50,6 +47,12 @@ export function verifyRetainedStageHistory(
     version,
     manifestSha256: qualified.manifestSha256,
   });
+  if (origin.state === "retained" && path.at(-1).journalSha256 !== undefined)
+    assert.equal(
+      path.at(-1).journalSha256,
+      journalSha256,
+      "Archived original journal differs from publication history",
+    );
   if (retainedStage !== undefined)
     assert.deepEqual(
       retainedStage,
@@ -64,84 +67,7 @@ export function verifyRetainedStageHistory(
   return current;
 }
 
-/** Validate the original request independently of later public reconciliation. */
-export function readStagingJournal(journal, archive, origin, qualified) {
-  const current = releaseContract(archive.version).kind === "core-only";
-  const channel = current
-    ? releaseChannel(qualified.channel)
-    : recordedReleaseChannel(qualified.channel);
-  let originalOrigin, originalDecision;
-  if (current) {
-    assert.equal(
-      journal.at(-1),
-      10,
-      "Incomplete original core staging journal",
-    );
-    assert.ok(qualified.decision, "Core staging decision is required");
-    originalOrigin =
-      origin.state === "retained" ? { ...origin, state: "planned" } : origin;
-    originalDecision = {
-      channel,
-      reviewSha256: origin.reviewSha256,
-      operationId: qualified.decision.operationId,
-    };
-  }
-  const records = journal
-    .toString("utf8")
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line));
-  assert.ok(
-    records.length === 1 || records.length === 2,
-    "Invalid staging journal length",
-  );
-  assert.equal(records[0].state, "attempted");
-  if (records.length === 2)
-    assert.ok(
-      ["outcome-unknown", "staged-awaiting-owner"].includes(records[1].state),
-    );
-  for (const record of records) {
-    for (const key of ["package", "version", "sha256", "integrity"])
-      assert.equal(
-        record[key],
-        archive[key],
-        `Staging journal ${key} mismatch`,
-      );
-    assert.equal(record.tag, channel);
-    if (current) {
-      assert.equal(record.schemaVersion, 2);
-      assert.deepEqual(
-        record.origin,
-        originalOrigin,
-        "Original staging origin differs",
-      );
-      assert.deepEqual(
-        record.decision,
-        originalDecision,
-        "Original staging decision differs",
-      );
-    } else {
-      if (qualified.decision) {
-        assert.equal(record.decision.reviewSha256, origin.reviewSha256);
-        assert.equal(
-          record.decision.operationId,
-          qualified.decision.operationId,
-        );
-        assert.equal(record.decision.channel, qualified.channel);
-      }
-      for (const key of ["source", "run", "attempt"])
-        assert.equal(String(record.origin[key]), String(origin[key]));
-    }
-    if (record.state === "staged-awaiting-owner")
-      assert.ok(
-        typeof record.stageId === "string" &&
-          record.stageId.length > 0 &&
-          record.stageId.length <= 256 &&
-          !/[\r\n]/u.test(record.stageId),
-      );
-  }
-  return records;
-}
+export { readStagingJournal };
 
 /** A failed native-only stage may carry completed effects solely after the upload boundary. */
 export function verifyFailedNativeStage({
