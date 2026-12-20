@@ -109,3 +109,79 @@ test("the oracle uses the same text-node scopes as the printer", () => {
   ]);
   assert.ok(printMarkdown(input, parse(input)).includes(formula));
 });
+
+test("each completed operand or annotation preserves its original spacing", () => {
+  for (const literal of [
+    "$2! (n - 2)! = 4$",
+    "$2 \\cdot 10^{3}. See Eq. 2.1$",
+    "$2/ab,  b = 1. Case 2$",
+    "$2x  =  y. Eq. 1.1$",
+    "$2/xy,  xy = 4. Case 2$",
+    "$2  *  (-3). Case 2$",
+    "$2  +  .5. Case 2$",
+    "$1 + ... + n  =  n(n+1)/2$",
+    "$1 + … + n  =  n(n+1)/2$",
+    "$2ⁿ  (x)$",
+    "$2ⁱ  (x)$",
+    "$2ᵀ  (x)$",
+  ]) {
+    const input = "Compute " + literal + ".\n";
+    assert.deepEqual(spans(input), [literal], input);
+    assert.equal(printMarkdown(input, parse(input)), input);
+    assert.equal(formatSentences(input, parse(input)), input);
+    assert.deepEqual(auditSentenceLayout(input, parse(input)), []);
+  }
+});
+test("a connecting operator cannot displace two nonoverlapping expressions", () => {
+  for (const op of ["+", "/", "-", "="]) {
+    const left = "$2  +  f(x)$",
+      right = "$y  =  3. Case 2$";
+    const input = "Compute " + left + op + right + ".\n";
+    assert.deepEqual(spans(input), [left, right], input);
+    assert.equal(formatSentences(input, parse(input)), input);
+    assert.equal(printMarkdown(input, parse(input)), input);
+  }
+});
+test("a decimal operand cannot transfer a closing mark to a price", () => {
+  for (const amount of ["$10/month", "$5/h"])
+    for (const operand of [".5", "0.5", "-.5", "−.5"]) {
+      const formula = "$x  =  " + operand + "$";
+      const input = "Price: " + amount + ". Use f(x)" + formula + ".\n";
+      assert.deepEqual(spans(input), [formula]);
+      assert.equal(printMarkdown(input, parse(input)), input);
+      assert.equal(
+        formatSentences(input, parse(input)),
+        input.replace(". Use", ".\nUse"),
+      );
+    }
+});
+test("soft joins have one lexical reading and terminal ellipses stay boundaries", () => {
+  for (const eol of ["\n", "\r\n"]) {
+    const format = (text) =>
+      formatSentences(text, parse(text), { endOfLine: "preserve" });
+    for (const name of ["xy", "yz"]) {
+      const literal = "$2x +" + eol + name + ". Case 2$";
+      const source = "Compute " + literal + "." + eol;
+      const target = source.replace(eol, " ");
+      assert.deepEqual(spans(source), [literal]);
+      assert.deepEqual(spans(target), [literal.replace(eol, " ")]);
+      assert.equal(format(source), target);
+      assert.equal(format(target), target);
+    }
+    const input = "Use $x+y…" + eol + "Then f(x)$x  =  2. Case 3$." + eol;
+    assert.equal(format(input), input);
+    assert.deepEqual(spans(input), ["$x  =  2. Case 3$"]);
+  }
+});
+test("Unicode whitespace cannot flank an inline expression", () => {
+  for (const space of ["\u00a0", "\u2009", "\u202f"]) {
+    const source =
+      "Tickets cost $" + space + "10. Parking ($" + space + "5) is extra.\n";
+    assert.deepEqual(spans(source), []);
+    assert.deepEqual(spans("$x" + space + "$"), []);
+    assert.equal(
+      formatSentences(source, parse(source)),
+      source.replace(". Parking", ".\nParking"),
+    );
+  }
+});

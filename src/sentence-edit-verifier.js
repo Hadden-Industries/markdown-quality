@@ -79,7 +79,7 @@ export function verifySentenceEdits(
   let previous = 0,
     cursor = 0,
     lines;
-  for (const { node, quotes } of paragraphs(tree)) {
+  for (const { node, quotes, nestedQuote } of paragraphs(tree)) {
     if (next.done && !record) break;
     if (displayLiteral(text, node)) continue;
     let prefix;
@@ -88,6 +88,10 @@ export function verifySentenceEdits(
       const left = child.position.start.offset,
         right = child.position.end.offset;
       if (!record && (next.done || next.value.start >= right)) continue;
+      // List indentation can hide a quote marker beyond column three.
+      // If the parsed leaf retains a line-leading '>', the wider prefix
+      // alone is insufficient authority to remove such a mark.
+      const visibleMarker = nestedQuote && /[\r\n][ \t]*>/u.test(child.value);
       const literals = dollarLayout(text, left, right, (source, at, limit) =>
         expressionGap(source, at, limit, quotes),
       );
@@ -97,10 +101,16 @@ export function verifySentenceEdits(
         const { kind, start, end } = next.value;
         requireEdit(
           validEdit(kind, start, end) &&
-            start >= previous &&
-            start >= left &&
-            end <= right &&
-            eligibleSourceGap(text, start, end, quotes),
+            // Never scan back through a previously verified complete gap.
+            eligibleSourceGap(
+              text,
+              start,
+              end,
+              quotes,
+              Math.max(left, previous),
+              right,
+              nestedQuote,
+            ),
         );
         while (literal && literal.end <= start) {
           trace?.ranges.push({ start: literal.start, end: literal.end });
@@ -116,6 +126,7 @@ export function verifySentenceEdits(
           requireEdit(joins[join]?.start === start && joins[join].end === end);
         }
         const gap = text.slice(start, end);
+        requireEdit(!visibleMarker || !gap.includes(">"));
         requireEdit(
           kind === "join" ? /[\r\n]/u.test(gap) : !/[\r\n]/u.test(gap),
         );

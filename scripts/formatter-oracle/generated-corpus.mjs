@@ -43,7 +43,9 @@ function* formulaRanges(input, tree, scan) {
   while (pending.length) {
     const { node, quoted, heading } = pending.pop();
     if (displayLiteral(input, node)) continue;
-    if (node.type === "text") {
+    // GFM autolink recovery can split decoded text into synthetic leaves.
+    // Only scan authored ranges, including siblings of a recovered link.
+    if (node.type === "text" && node.position) {
       yield* scan(
         input,
         node.position.start.offset,

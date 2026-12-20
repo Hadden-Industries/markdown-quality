@@ -89,10 +89,11 @@ test("reviewed source ranges retain literal bytes and independent sentence findi
     ...engine.check(text, limits).report,
     output: engine.format(text, limits),
   });
-  // An indexed operand is positive mathematical evidence in DEC-01.
+  // An index or a coefficient followed by a sum supplies math evidence.
   // Retain the original bytes and exercise the price intent separately.
+  const mixed = new Set(["control/indexed-price-label", "cumulative/09a"]);
   const rows = cases.flatMap((item) => {
-    if (item.id !== "control/indexed-price-label") return [item];
+    if (!mixed.has(item.id)) return [item];
     const literal = (s) => s.replace("$10", "\\$10");
     return [
       { ...item, target: item.input, rawFindings: [], mode: "clean" },
@@ -188,8 +189,8 @@ function wrapperCases(eol) {
     ],
     [
       "amounts",
-      "Tickets cost $10k + tax. Save 5$ today.",
-      "Tickets cost $10k + tax.\nSave 5$ today.",
+      "Tickets cost $10k + tax. Save 5\\$ today.",
+      "Tickets cost $10k + tax.\nSave 5\\$ today.",
     ],
     [
       "shared",
@@ -461,6 +462,12 @@ test("opaque markup, line-start escapes and adjacent formulas survive both layou
   const literal = "$2h^2  +  3. Total: 11$";
   for (const [name, input, target = input] of [
     ["heading", "# Title<br>Page\n\nUse $x  +  y$.\n"],
+    [
+      "literal continuation marker",
+      "> Alpha\n    > $x  +  y$.\n",
+      "> Alpha\n> \\> $x  +  y$.\n",
+    ],
+    ["nested continuation marker", "- Outer\n  - > Alpha\n    > $x  +  y$.\n"],
     ["paired heading tags", "## <em>Title</em>\n\nPay $5.\n"],
     [
       "shortcut label",
@@ -486,7 +493,12 @@ test("opaque markup, line-start escapes and adjacent formulas survive both layou
     [
       "price plus soft join",
       "Tickets cost $10k + tax. Save 5$ today. See $x +\ny$.\n",
-      "Tickets cost $10k + tax.\nSave 5$ today.\nSee $x + y$.\n",
+      "Tickets cost $10k + tax. Save 5$ today.\nSee $x + y$.\n",
+    ],
+    [
+      "explicit price plus soft join",
+      "Tickets cost $10k + tax. Save 5\\$ today. See $x +\ny$.\n",
+      "Tickets cost $10k + tax.\nSave 5\\$ today.\nSee $x + y$.\n",
     ],
   ]) {
     await t.test(name, async () => {

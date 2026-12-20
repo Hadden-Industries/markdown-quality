@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { sourceObservation } from "../scripts/formatter-oracle/consumer-observation.mjs";
 import { parse } from "../src/analysis.js";
 import {
   auditSentenceLayout,
@@ -18,6 +20,106 @@ function check(input, target, findings = []) {
     ]),
     findings,
   );
+}
+
+const coordinator = sourceObservation(
+  fileURLToPath(new URL("../", import.meta.url)),
+);
+const pairedCases = [
+  [
+    "empty assignment",
+    "He said ``Set name =\n''. Check again!'' Then go.",
+    "He said ``Set name = ''. Check again!''\nThen go.",
+    [["fused", 2, 1]],
+  ],
+  [
+    "measurement continuation",
+    "He wrote ``Wait '', then left. The board is 12''\nlong.",
+    "He wrote ``Wait '', then left.\nThe board is 12'' long.",
+    [
+      ["fused", 1, 1],
+      ["wrap", 2, 1],
+    ],
+  ],
+  [
+    "nested numeric title",
+    "He said ``Read “Chapter 2”. Now stop!''\nThen he left.",
+  ],
+  [
+    "directional numeric title",
+    "He wrote ``Select “Version 2”. Try again!''\nNext.",
+  ],
+  [
+    "straight numeric title",
+    "He wrote ``Select \"Version 2\". Try again!''\nNext.",
+  ],
+  [
+    "numeric measurement",
+    "He said ``Cut it 12'' long ''. Next. Last.",
+    "He said ``Cut it 12'' long ''.\nNext.\nLast.",
+  ],
+  [
+    "exterior measurement",
+    "He said ``Wait '', then left.\nThe board is 12'' long. Next.",
+    "He said ``Wait '', then left.\nThe board is 12'' long.\nNext.",
+    [["fused", 2, 1]],
+  ],
+  ["elision", "He said ``Stop! Get 'em!''\nThen he left."],
+  ["confirmed child", "He said ``Stop! Get 'it' now!''\nThen he left."],
+  [
+    "measurement inside speech",
+    "He said “``Use 12” boards. Do it!''”\nThen he left.",
+  ],
+  [
+    "numeric ending",
+    "He said ``Chapter 12'' followed by more prose ''. Next.",
+    "He said ``Chapter 12'' followed by more prose ''.\nNext.",
+  ],
+  [
+    "matched digit before punctuation",
+    "He said ``Read 12''. Next.",
+    "He said ``Read 12''.\nNext.",
+  ],
+  [
+    "hard break",
+    "He said ``Set name =\\\n''. Check again!''",
+    "He said ``Set name =\\\n''.\nCheck again!''",
+    [["fused", 2, 1]],
+  ],
+];
+for (const [
+  id,
+  input,
+  target = input,
+  findings = input === target ? [] : [["fused", 1, 1]],
+] of pairedCases) {
+  test("quote scope and repeat: " + id, async () => {
+    const expected = target + "\n";
+    for (const eol of ["\n", "\r\n"]) {
+      const source = (input + "\n").replaceAll("\n", eol);
+      const raw = expected.replaceAll("\n", eol);
+      assert.deepEqual(
+        auditSentenceLayout(source, parse(source)).map(
+          ({ rule, line, column }) => [rule, line, column],
+        ),
+        findings,
+      );
+      assert.equal(
+        formatSentences(source, parse(source), { endOfLine: "preserve" }),
+        raw,
+      );
+      assert.deepEqual(auditSentenceLayout(raw, parse(raw)), []);
+      assert.equal(
+        (await coordinator.observeCoordinator(source)).output,
+        expected,
+      );
+    }
+    check(expected, expected);
+    assert.equal(
+      (await coordinator.observeCoordinator(expected)).output,
+      expected,
+    );
+  });
 }
 
 for (const [outer, inner, mark] of [

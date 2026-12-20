@@ -14,9 +14,10 @@ export function* paragraphs(tree) {
   const pending = [{ node: tree, quotes: 0 }];
   let occurrence = 0;
   while (pending.length) {
-    const { node, quotes, task } = pending.pop();
+    const { node, quotes, task, indented, nestedQuote } = pending.pop();
     const slot = occurrence++;
-    if (node.type === "paragraph") yield { node, quotes, task, slot };
+    if (node.type === "paragraph")
+      yield { node, quotes, task, slot, nestedQuote };
     else if (!opaqueBlocks.has(node.type)) {
       for (let index = (node.children?.length ?? 0) - 1; index >= 0; index--)
         pending.push({
@@ -26,6 +27,11 @@ export function* paragraphs(tree) {
             node.type === "listItem" &&
             typeof node.checked === "boolean",
           quotes: quotes + Number(node.type === "blockquote"),
+          indented:
+            indented ||
+            node.type === "listItem" ||
+            node.type === "footnoteDefinition",
+          nestedQuote: nestedQuote || (indented && node.type === "blockquote"),
         });
     }
   }
@@ -76,11 +82,11 @@ export function consumeLinePrefix(
   cursor,
   end,
   quoteDepth,
-  printer = false,
+  deepPrefix = false,
 ) {
   for (let quote = 0; quote < quoteDepth && cursor < end; quote++) {
     let marker = cursor;
-    if (printer) while (marker < end && horizontal(text[marker])) marker++;
+    if (deepPrefix) while (marker < end && horizontal(text[marker])) marker++;
     else
       while (marker < end && text[marker] === " " && marker - cursor < 3)
         marker++;
@@ -94,7 +100,7 @@ export function consumeLinePrefix(
 
 // The printer sees one LF for each physical ending and its parsed
 // continuation prefix. Sentence edits are verified on their own source.
-export function printableText(source, start, end, quotes) {
+export function printableText(source, start, end, quotes, deepPrefix = true) {
   const raw = source.slice(start, end);
   if (!raw.includes("\r") && !(quotes ? /\n[ \t>]/u : /\n[ \t]/u).test(raw)) {
     return { value: raw };
@@ -109,7 +115,13 @@ export function printableText(source, start, end, quotes) {
     const sc =
       at === 0
         ? start
-        : consumeLinePrefix(source, start + at, start + stop, quotes, true);
+        : consumeLinePrefix(
+            source,
+            start + at,
+            start + stop,
+            quotes,
+            deepPrefix,
+          );
     fragment.push(source.slice(sc, start + stop));
     if (!match) break;
     fragment.push("\n");
@@ -123,14 +135,42 @@ export function printableText(source, start, end, quotes) {
   return { value: pieces.join("") };
 }
 
-export function eligibleSourceGap(text, start, end, quotes) {
+// A caller supplies the proposed gap, not its parsing limit. Determine
+// the whole continuation against the containing text leaf, including all
+// quote markers and indentation before the next inline token.
+export function eligibleSourceGap(
+  text,
+  start,
+  end,
+  quotes,
+  left = 0,
+  right = text.length,
+  nestedQuote = false,
+) {
   if (
     end <= start ||
-    start < 0 ||
-    end > text.length ||
-    (text[start] === "\n" && text[start - 1] === "\r")
+    start < left ||
+    end > right ||
+    (start > left && /[ \t\r\n]/u.test(text[start - 1])) ||
+    /[ \t\r\n]/u.test(text[end] ?? "")
   )
     return false;
+  // A space immediately after a continuation marker is part of the
+  // preceding line break. A literal '>' in prose does not own it.
+  if (quotes && start > left && text[start - 1] === ">") {
+    let line = start - 1;
+    while (
+      line > left &&
+      (horizontal(text[line - 1]) || text[line - 1] === ">")
+    )
+      line--;
+    if (
+      line > left &&
+      /[\r\n]/u.test(text[line - 1]) &&
+      consumeLinePrefix(text, line, right, quotes, nestedQuote) > start
+    )
+      return false;
+  }
   let at = start;
   while (at < end) {
     const char = text[at++];
@@ -140,9 +180,9 @@ export function eligibleSourceGap(text, start, end, quotes) {
       if (at === end) return false;
       at++;
     }
-    at = consumeLinePrefix(text, at, end, quotes);
+    at = consumeLinePrefix(text, at, text.length, quotes, nestedQuote);
   }
-  return true;
+  return at === end;
 }
 
 export function sourceLines(text) {

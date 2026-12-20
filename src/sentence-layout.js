@@ -525,16 +525,26 @@ function tokens(text, paragraph, quoteDepth, diagnostic, hints) {
   return hints.texMarks ? withTexDelimiters(prose, hints.texMarks) : prose;
 }
 
+const texOpen = 1,
+  texClose = 2,
+  measurement = 3,
+  elision = 4;
 function* withTexDelimiters(prose, { start, marks }) {
   let next;
   for (const token of prose) {
     if (next !== undefined && token.start < next) continue;
     const role = marks[token.start - start];
     if (!role) yield token;
+    else if (role === elision) yield { ...token, kind: "literal" };
     else {
       // Keep paired TeX marks distinct from literal Unicode quotes.
       next = token.start + 2;
-      yield { ...token, raw: role === 1 ? "``" : "''", end: next };
+      yield {
+        ...token,
+        kind: role === measurement ? "literal" : "text",
+        raw: role === texOpen ? "``" : "''",
+        end: next,
+      };
     }
   }
 }
@@ -548,12 +558,39 @@ function escapedTexMark(text, start) {
 const texNumericCitation = /\$\^(?:\{\p{Nd}+\}|\p{Nd}+)\$/uy;
 
 const texBracketCitation = /\[\^?\p{Nd}+\]/uy;
-const texUnit = /[ \t]+\p{Ll}/uy;
+// Match only a gap in the current text leaf. Parsed hard breaks, inline
+// atoms, and explicit quote prefixes cannot participate in a soft join.
+const texSpacing = /[ \t]*(?:\r\n?|\n)[ \t]*|[ \t]+/uy;
 
-function texClosingEdge(text, first, token, scopeEnd) {
-  let at = first.start - 1;
-  while (at >= token.adjacent.start && /[ \t]/u.test(text[at])) at--;
-  if (at >= token.adjacent.start && text[at] === "=") return false;
+function texGapEnd(text, start, end) {
+  texSpacing.lastIndex = start;
+  return texSpacing.test(text) && texSpacing.lastIndex <= end
+    ? texSpacing.lastIndex
+    : start;
+}
+
+function texMeasurement(text, first, token) {
+  if (
+    !/\p{Nd}$/u.test(
+      text.slice(Math.max(token.adjacent.start, first.start - 2), first.start),
+    )
+  )
+    return false;
+  const next = texGapEnd(text, token.end, token.textEnd);
+  return (
+    next > token.end &&
+    next < token.textEnd &&
+    /^\p{Ll}/u.test(text.slice(next, Math.min(next + 2, token.textEnd)))
+  );
+}
+
+function texClosingEdge(text, first, token, scopeEnd, contentEnd) {
+  if (
+    contentEnd > token.adjacent.start &&
+    text[contentEnd - 1] === "=" &&
+    texGapEnd(text, contentEnd, first.start) === first.start
+  )
+    return false;
   const after = text[token.end] ?? "";
   if (
     after === "." &&
@@ -565,10 +602,6 @@ function texClosingEdge(text, first, token, scopeEnd) {
       texNumericCitation.test(text) &&
       texNumericCitation.lastIndex <= token.textEnd
     );
-  }
-  if (/\p{Nd}$/u.test(text.slice(Math.max(0, first.start - 2), first.start))) {
-    texUnit.lastIndex = token.end;
-    if (texUnit.test(text) && texUnit.lastIndex <= scopeEnd) return false;
   }
   if (
     !whitespace.test(text[first.start - 1] ?? "") ||
@@ -591,11 +624,13 @@ function texClosingEdge(text, first, token, scopeEnd) {
     )
       return true;
   }
-  while (at >= 0 && whitespace.test(text[at])) at--;
-  return at >= 0 && terminalMarks.test(text[at]);
+  return (
+    contentEnd > token.adjacent.start &&
+    terminalMarks.test(text[contentEnd - 1])
+  );
 }
 
-function texPairStart(text, first, token, scopeEnd) {
+function texPairStart(text, first, token) {
   return (
     first?.kind === "text" &&
     token?.kind === "text" &&
@@ -605,8 +640,7 @@ function texPairStart(text, first, token, scopeEnd) {
     first.textEnd === token.textEnd &&
     token.end === first.start + 2 &&
     first.raw === token.raw &&
-    (token.raw === "`" ||
-      (token.raw === "'" && texClosingEdge(text, first, token, scopeEnd))) &&
+    (token.raw === "`" || token.raw === "'") &&
     text[first.start - 1] !== token.raw &&
     text[token.end] !== token.raw &&
     !escapedTexMark(text, first.start)
@@ -621,7 +655,9 @@ const parentOfKind = 1,
   opener = 2,
   clauseCloser = 3,
   numericMark = 4,
-  frameWidth = 5;
+  singleStart = 5,
+  possibleEnd = 6,
+  frameWidth = 7;
 const leftMarks = "([{（【“‘«‹「『\"'";
 const rightMarks = ")]}）】”’»›」』\"'";
 
@@ -636,7 +672,7 @@ function texQuotationMarks(text, paragraph, quoteDepth, diagnostic, hints) {
     marks,
     previous,
     contentEnd = start;
-  function push(kind) {
+  function push(kind, offset) {
     frame += frameWidth;
     if (frame === stack.length) {
       const grown = new Uint32Array(stack.length * 2);
@@ -645,24 +681,34 @@ function texQuotationMarks(text, paragraph, quoteDepth, diagnostic, hints) {
     }
     stack[frame] = kind;
     stack[frame + parentOfKind] = top[kind];
+    stack[frame + singleStart] = leftMarks[kind] === "'" ? offset : 0;
+    stack[frame + possibleEnd] = 0;
     top[kind] = frame;
   }
   function finish(close = stack[frame + clauseCloser]) {
     const open = stack[frame + opener];
     if (open && close) {
       marks ??= new Uint8Array(source.length);
-      marks[open - 1] = 1;
-      marks[close - 1] = 2;
+      marks[open - 1] = texOpen;
+      marks[close - 1] = texClose;
     }
     stack[frame + opener] =
       stack[frame + clauseCloser] =
       stack[frame + numericMark] =
         0;
   }
-  function pop() {
+  function pop(matched = false) {
+    const pending = stack[frame + possibleEnd];
+    const single = stack[frame + singleStart];
     finish();
     top[stack[frame]] = stack[frame + parentOfKind];
     frame -= frameWidth;
+    // A confirmed child consumes its own marks. An unmatched apostrophe
+    // cannot reserve an enclosing speech end merely because it followed a gap.
+    if (!matched && pending && stack[frame + opener]) {
+      finish(pending);
+      marks[single - 1] = elision;
+    }
   }
   function reset() {
     while (frame) pop();
@@ -686,12 +732,16 @@ function texQuotationMarks(text, paragraph, quoteDepth, diagnostic, hints) {
     if (token.kind === "hardBreak") reset();
     if (token.kind !== "text" || token.escaped) continue;
     const raw = token.raw;
-    if (texPairStart(text, prior, token, end)) {
+    if (texPairStart(text, prior, token)) {
       const offset = prior.start - start + 1;
       if (raw === "`") {
         finish();
         stack[frame + opener] = offset;
-      } else if (stack[frame + opener]) {
+      } else if (texMeasurement(text, prior, token)) {
+        marks ??= new Uint8Array(source.length);
+        marks[offset - 1] = measurement;
+      } else if (!texClosingEdge(text, prior, token, end, contentEnd)) continue;
+      else if (stack[frame + opener]) {
         const opening = start + stack[frame + opener] - 1;
         if (contentEnd <= opening + 2) {
           finish();
@@ -715,7 +765,11 @@ function texQuotationMarks(text, paragraph, quoteDepth, diagnostic, hints) {
               ? stack[frame + clauseCloser]
               : offset,
           );
-      }
+      } else if (
+        stack[frame + singleStart] &&
+        stack[frame - frameWidth + opener]
+      )
+        stack[frame + possibleEnd] ||= offset;
       continue;
     }
     if (
@@ -732,7 +786,8 @@ function texQuotationMarks(text, paragraph, quoteDepth, diagnostic, hints) {
       (raw === '"' || raw === "”") &&
       /\p{Nd}$/u.test(prior.raw)
     ) {
-      if (top[closes] && stack[top[closes] + opener])
+      if (frame && top[closes] === frame && !stack[frame + opener]) pop(true);
+      else if (top[closes] && stack[top[closes] + opener])
         stack[top[closes] + numericMark] = 1;
       continue;
     }
@@ -750,10 +805,10 @@ function texQuotationMarks(text, paragraph, quoteDepth, diagnostic, hints) {
         ((!top[opens] || !adjacent) &&
           delimiterRole(text, token, [], !adjacent) === "open"))
     ) {
-      push(opens);
+      push(opens, token.start - start + 1);
     } else if (closes >= 0 && top[closes]) {
       while (stack[frame] !== closes) pop();
-      pop();
+      pop(true);
     }
   }
   reset();
@@ -765,7 +820,7 @@ function* proseTokens(
   paragraph,
   quoteDepth,
   diagnostic,
-  { inlineHtml, inlineEndings },
+  { inlineHtml, inlineEndings, nestedQuote },
 ) {
   let visibleWords, curlyPairs;
   // A later source closer can confirm an apostrophe in a linked word.
@@ -785,6 +840,7 @@ function* proseTokens(
       for (const part of tokens(text, paragraph, quoteDepth, diagnostic, {
         inlineHtml,
         inlineEndings,
+        nestedQuote,
       })) {
         // A possessive inside another quotation cannot close the
         // earlier title. Restore its evidence on leaving the nested scope.
@@ -1084,7 +1140,8 @@ function* proseTokens(
         cursor = offset + 3;
       const raw = escaped ? "'" : text.slice(offset, cursor);
       const lineBreak = raw === "\n" || raw === "\r" || raw === "\r\n";
-      if (lineBreak) cursor = consumeLinePrefix(text, cursor, end, quoteDepth);
+      if (lineBreak)
+        cursor = consumeLinePrefix(text, cursor, end, quoteDepth, nestedQuote);
       yield {
         start: offset,
         end: cursor,
@@ -3041,7 +3098,7 @@ function delimiterEvidence(
     // by a closing mark. Retain its own track until the suffix is bound.
     if (token.raw === "'''" && operator === "=" && scope.plain?.last)
       events.set(token.start, { before: scope.plain.last });
-    if (token.raw === "'") {
+    if (token.kind === "text" && token.raw === "'") {
       const key = token.escaped ? "escaped" : "plain";
       let track = scope[key];
       if (!track) {
@@ -3286,7 +3343,7 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
           : undefined
         : endAfterSiblings(next);
       if (!independentEnd(after)) values.set(token.start, "emptyTail");
-    } else if (token.raw === "'") {
+    } else if (token.kind === "text" && token.raw === "'") {
       token.events = events;
       const evidence = events.get(token.start);
       const link = speech.value && adjacentLink(token);
@@ -3994,10 +4051,18 @@ function scanParagraph(
           token.kind === "text" && continuingEllipsis(previous.raw, token.raw);
         const continuation =
           (!previous.mark || ellipsis) &&
+          !previous.raw?.endsWith("…") &&
           !previous.possibleStop &&
           !previous.attachedBreak;
-        if (continuation && !previous.bracketEnd && !explicitQuote)
-          visit("join", { ...gap, end: token.start }, token);
+        // A structural prefix before an atom can extend outside the
+        // preceding text leaf. Hold only that join.
+        if (
+          continuation &&
+          !previous.bracketEnd &&
+          !explicitQuote &&
+          gap.end === token.start
+        )
+          visit("join", gap, token);
         if (
           continuation &&
           !(previous.bracketEnd && quoteCloser.test(previous.raw)) &&
@@ -4267,7 +4332,7 @@ export function formatSentences(
     if (!exceeds(bytes, maximumBytes)) pieces.push(piece);
   }
   let position = 0;
-  for (const { node, quotes, task } of paragraphs(tree)) {
+  for (const { node, quotes, task, nestedQuote } of paragraphs(tree)) {
     const prefix = continuationPrefix(text, node, starts);
     const editable = scanParagraph(
       text,
@@ -4286,6 +4351,7 @@ export function formatSentences(
         inlineHtml,
         inlineEndings,
         quoteStorage,
+        nestedQuote,
       },
       task,
     );
@@ -4338,7 +4404,7 @@ export function auditSentenceLayout(text, tree, budgets) {
   const collector = diagnosticCollector(budgets);
   let starts;
   const seen = new Set();
-  for (const { node, quotes } of paragraphs(tree)) {
+  for (const { node, quotes, nestedQuote } of paragraphs(tree)) {
     scanParagraph(
       text,
       node,
@@ -4359,7 +4425,7 @@ export function auditSentenceLayout(text, tree, budgets) {
         });
       },
       true,
-      {},
+      { nestedQuote },
     );
   }
   return collector.diagnostics.sort(
