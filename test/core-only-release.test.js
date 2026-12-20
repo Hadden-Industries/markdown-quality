@@ -2699,7 +2699,7 @@ test("protected core recovery retains an attributable public stage without repea
       );
       await t.test(
         "supplied legacy core journals must agree with their own release",
-        async () => {
+        async (t) => {
           const legacy = {
             ...candidate,
             version: "4.1.0",
@@ -2712,7 +2712,7 @@ test("protected core recovery retains an attributable public stage without repea
             ],
           };
           const writer = acknowledgedWriter(19, legacy);
-          await stageRow(writer);
+          const historical = await stageRow(writer);
           const replay = (observed) =>
             follow([predecessor, inventoryFor(observed)], [observed]);
           assert.deepEqual((await replay(writer)).stagingReconciliations, []);
@@ -2720,6 +2720,77 @@ test("protected core recovery retains an attributable public stage without repea
             replay(conflictingRequest(writer, legacy.version)),
             /journal.*version/iu,
           );
+          for (const supplied of [false, true]) {
+            const row = { ...historical };
+            if (!supplied) delete row.uploadReceipt;
+            const variant = supplied
+              ? "with its verified receipt"
+              : "without a historical receipt";
+            await t.test("unrelated 4.1.0 writer " + variant, async () => {
+              const prior = admission(prewrite, row);
+              const result = await follow(
+                [predecessor, inventoryFor(writer)],
+                [writer],
+                prior,
+              );
+              assert.deepEqual(result.stagingReconciliations, []);
+            });
+            await t.test("retained 4.1.0 writer " + variant, async () => {
+              const approved = ownerReview(legacy);
+              const context = {
+                ...next,
+                publicationRun: "20",
+                recoveryRun: String(writer.run.id),
+                recoveryOriginsSha: hash(row.originsBytes),
+                decision: {
+                  ...first.decision,
+                  reviewSha256: hash(encode(approved)),
+                },
+              };
+              const selected = planPublicationOrigins({
+                release: legacy,
+                manifestSha: hash(row.manifestBytes),
+                candidateRun: approved.candidate.run,
+                context,
+                previous: row,
+              });
+              assert.equal(selected.records[0].state, "retained");
+              const active = retainedCoreHistoryFixture(
+                selected,
+                hash(encode(selected)),
+                hash(row.originsBytes),
+              ).publicationHistory.history[0];
+              const history = [row, active];
+              verifyPublicationHistory(legacy, selected, history);
+              const admitted = JSON.parse(
+                JSON.stringify(
+                  publicationSnapshot(selected, history, encode(selected)),
+                ),
+              );
+              const result = await preflightStageHistory(
+                legacy,
+                selected.manifestSha,
+                selected,
+                approved,
+                {
+                  ...env,
+                  REVIEW_SHA: context.decision.reviewSha256,
+                  GITHUB_RUN_ID: selected.run,
+                  GITHUB_RUN_ATTEMPT: selected.attempt,
+                },
+                {
+                  ...provider,
+                  publicationHistory: admitted,
+                  collectHistory: async () => ({
+                    missing: [],
+                    writers: [writer],
+                    writerAttempts: [inventoryFor(writer)],
+                  }),
+                },
+              );
+              assert.deepEqual(result.stagingReconciliations, []);
+            });
+          }
         },
       );
       await t.test(

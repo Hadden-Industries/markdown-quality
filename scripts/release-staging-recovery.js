@@ -388,7 +388,8 @@ export function verifyRecoveryPreflight(entry, continuation, observed) {
       const file = producer.files["frozen-release/publication-origins.json"];
       const originsBytes = file && retainedFileBytes(file);
       const receipt =
-        historySchema(JSON.parse(bytes).version) === 2 &&
+        (historySchema(JSON.parse(bytes).version) === 2 ||
+          snapshot?.uploadReceipt) &&
         producer.artifact &&
         originsBytes
           ? {

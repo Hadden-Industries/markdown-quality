@@ -304,7 +304,7 @@ export function collectionInputs(map, snapshot, directory = process.cwd()) {
     map.recovery?.run ?? process.env.RECOVERY_RUN,
   );
   const json = (name) => JSON.parse(readFileSync(join(directory, name)));
-  const options = { directory, recovery: map.recovery };
+  const options = { directory, recovery: map.recovery, snapshot };
   if (map.recovery && historySchema(map.version) === 2) {
     const receipt = json("provider/previous-upload.json");
     options.acquisition = {
@@ -414,6 +414,7 @@ export async function readPublicationHistory(
   {
     directory = process.cwd(),
     acquisition,
+    snapshot,
     predecessor,
     env = process.env,
     retainedRuns = [],
@@ -565,17 +566,25 @@ export async function readPublicationHistory(
           JSON.parse(entry.manifestBytes).version.startsWith("5.")
         )
           entry.journalBytes = readFileSync(journal);
-        const approval = join(destination, "provider/release-review.json");
+        const provider = (name) => {
+          const path = join(destination, "provider", name);
+          return existsSync(path) ? readFileSync(path) : undefined;
+        };
         verifyStageArtifact(
           effects[0],
           entry.manifestBytes,
           entry.originsBytes,
           entry.journalBytes,
-          existsSync(approval) ? readFileSync(approval) : undefined,
+          provider("release-review.json"),
+          provider("run.json"),
+          provider("jobs.json"),
         );
         if (
           acquired?.artifact &&
-          JSON.parse(entry.manifestBytes).version.startsWith("5.")
+          (JSON.parse(entry.manifestBytes).version.startsWith("5.") ||
+            (snapshot ?? predecessor?.snapshot)?.history.some(
+              (row) => row.run.id === run.id && row.uploadReceipt,
+            ))
         ) {
           entry.uploadReceipt = await uploadReceipt(
             acquired,

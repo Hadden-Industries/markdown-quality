@@ -648,6 +648,15 @@ function originalStage(t, run, version, candidateRun = "1") {
     "frozen-release/release-manifest.json": manifestBytes,
     "frozen-release/publication-origins.json": origins,
     "provider/release-review.json": review,
+    "provider/run.json": Buffer.from(
+      JSON.stringify({
+        id: Number(candidateRun),
+        run_attempt: 1,
+        head_sha: manifest.source.head,
+        status: "completed",
+        conclusion: "success",
+      }),
+    ),
     "staging-journal/core.jsonl": readFileSync(
       join(root, "journal", "core.jsonl"),
     ),
@@ -720,9 +729,15 @@ test("a v5 writer export requires the actual core request even when Windows stag
       ],
     },
   ]);
-  const collect = (writerOnly = true, members) =>
+  const collect = (
+    writerOnly = true,
+    members,
+    checkpoints = [],
+    decision = origin.reviewSha256,
+  ) =>
     collectWriterHistory({
       ...f.options,
+      checkpoints,
       env: {
         ...f.env,
         GITHUB_WORKFLOW_REF:
@@ -738,7 +753,7 @@ test("a v5 writer export requires the actual core request even when Windows stag
           number: run.run_number,
           attempt: 1,
           controller: currentSource,
-          decision: origin.reviewSha256,
+          decision,
         },
       ],
       download: (options) => download(options, { members }),
@@ -773,6 +788,19 @@ test("a v5 writer export requires the actual core request even when Windows stag
   const mapName = "frozen-release/publication-origins.json";
   const missingJournal = structuredClone(completed);
   delete missingJournal.writers[0].files[journalName];
+  const changedProvider = structuredClone(completed);
+  const providerName = "provider/run.json";
+  const provider = JSON.parse(
+    retainedFileBytes(changedProvider.writers[0].files[providerName]),
+  );
+  assert.equal(provider.run_attempt, 1);
+  const providerBytes = Buffer.from(
+    JSON.stringify({ ...provider, run_attempt: 2 }),
+  );
+  changedProvider.writers[0].files[providerName] = {
+    sha256: hash(providerBytes),
+    base64: providerBytes.toString("base64"),
+  };
   const changedCandidate = structuredClone(completed);
   const files = changedCandidate.writers[0].files;
   const approved = JSON.parse(
@@ -796,6 +824,11 @@ test("a v5 writer export requires the actual core request even when Windows stag
     );
   const faults = [
     ["missing executed-stage journal", missingJournal, /journal/iu],
+    [
+      "candidate provider attempt different from the review",
+      changedProvider,
+      /candidate.*attempt/iu,
+    ],
     [
       "candidate different from the retained review",
       changedCandidate,
@@ -904,6 +937,55 @@ test("a v5 writer export requires the actual core request even when Windows stag
       await assert.rejects(collect(false), /core-only|core.*request/iu);
     },
   );
+  for (const conclusion of ["skipped", "cancelled"]) {
+    const empty = structuredClone(missingJournal.writers[0]);
+    Object.assign(empty.job, {
+      conclusion,
+      steps: [],
+      runner_id: 0,
+      started_at: null,
+      completed_at: null,
+    });
+    empty.inventory = { total_count: 1, jobs: [empty.job] };
+    const blank = Buffer.from("{}");
+    const digest = hash(blank);
+    empty.files["provider/release-review.json"] = {
+      sha256: digest,
+      base64: blank.toString("base64"),
+    };
+    const retained = {
+      schemaVersion: 2,
+      repository: run.repository.full_name,
+      complete: true,
+      writers: [empty],
+      writerAttempts: [{ run, inventory: empty.inventory }],
+      targetQualifications: [],
+    };
+    const check = (decisions) =>
+      h.verify(
+        { ...retained, currentWriter: { ...result.currentWriter, decisions } },
+        encodeHistoryCheckpoint,
+        () => JSON.stringify({ version }),
+      );
+    await t.test(
+      conclusion + " stage without steps cannot earn an exported decision",
+      async () => {
+        f.routes.set(
+          "actions/runs/109/attempts/1/jobs?per_page=100",
+          empty.inventory,
+        );
+        const observed = await collect(true, undefined, [retained], digest);
+        assert.deepEqual(observed.currentWriter.decisions, {});
+      },
+    );
+    await t.test(
+      conclusion + " stage without steps cannot authenticate a signed decision",
+      () => {
+        assert.throws(() => check({ 1: digest }), assert.AssertionError);
+        assert.deepEqual(check({}).currentWriter.decisions, {});
+      },
+    );
+  }
 });
 
 test("a skipped stage with a known receipt survives a lagging artifact listing", async (t) => {

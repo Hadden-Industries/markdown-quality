@@ -384,18 +384,21 @@ function verifyUpload(row, selected, writer, artifacts, memberDigests) {
     "Missing original upload receipt",
   );
   assert.match(receipt.digest, /^sha256:[a-f0-9]{64}$/u);
+  assert.match(manifestSha256, /^[a-f0-9]{64}$/u);
+  assert.match(link.originsSha256, /^[a-f0-9]{64}$/u);
   assert.ok(
     !artifacts.has(receipt.id),
     "Upload artifact reused across publication runs",
   );
   artifacts.add(receipt.id);
+  const members = [manifestSha256, link.originsSha256];
   if (memberDigests.has(receipt.digest))
-    assert.equal(
+    assert.deepEqual(
       memberDigests.get(receipt.digest),
-      row.originsSha256,
+      members,
       "Inconsistent members for the same upload",
     );
-  memberDigests.set(receipt.digest, row.originsSha256);
+  memberDigests.set(receipt.digest, members);
   const job = selected.jobs.jobs.find((item) => item.id === receipt.job);
   if (writer)
     assert.equal(
@@ -495,7 +498,7 @@ export function verifyRequest(entry, effect, manifest, bytes, authorization) {
   assert.ok(entry.journalBase64, "Unavailable original request journal");
   const journal = optionalMember(entry.journalBase64);
   assert.equal(hash(journal), entry.journalSha256, "Journal digest mismatch");
-  readStagingJournal(journal, archive, request, {
+  return readStagingJournal(journal, archive, request, {
     channel: map.decision?.channel,
     decision: map.decision,
   });
@@ -837,6 +840,7 @@ export function verifyRetainedHistoryChain({
 }) {
   const artifacts = new Set(),
     memberDigests = new Map();
+  const noWriteReceipts = [];
   const writer =
     origin.state === "retained" &&
     uniquePublication(
@@ -873,6 +877,11 @@ export function verifyRetainedHistoryChain({
   }
   for (const entry of history) {
     if (String(entry.run.id) === String(currentRun)) {
+      assert.equal(
+        entry.uploadReceipt,
+        undefined,
+        "Admission cannot have its own eventual upload receipt",
+      );
       assert.ok(
         entry.journalBase64 === undefined && entry.journalSha256 === undefined,
         "Admission cannot carry a request journal",
@@ -882,6 +891,7 @@ export function verifyRetainedHistoryChain({
     if (entry === writer) continue;
     const competing = completedPublicationEffects(entry);
     if (!competing.length) {
+      if (entry.uploadReceipt !== undefined) noWriteReceipts.push(entry);
       assert.ok(
         entry.journalBase64 === undefined && entry.journalSha256 === undefined,
         "No-write run cannot carry a request journal",
@@ -912,19 +922,26 @@ export function verifyRetainedHistoryChain({
       memberDigests,
     );
   }
-  if (recovery === null) {
-    assert.equal(origin.state, "planned");
-    return [];
-  }
-  return recoveryPath(
-    history,
-    currentRun,
-    origin,
-    recovery,
-    manifestSha256,
-    version,
-    continuing,
-    artifacts,
-    memberDigests,
-  );
+  if (recovery === null) assert.equal(origin.state, "planned");
+  const path =
+    recovery === null
+      ? []
+      : recoveryPath(
+          history,
+          currentRun,
+          origin,
+          recovery,
+          manifestSha256,
+          version,
+          continuing,
+          artifacts,
+          memberDigests,
+        );
+  const selected = new Set(path);
+  for (const entry of noWriteReceipts)
+    assert.ok(
+      selected.has(entry),
+      "Unbound no-write upload outside the selected history",
+    );
+  return path;
 }
