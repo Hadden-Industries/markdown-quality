@@ -13,10 +13,65 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { spawnSync, spawn } from "node:child_process";
+import childProcess from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
+import { PassThrough } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import * as api from "../src/quality.js";
 import { consumer, moduleMockExportOption } from "./helpers.js";
+
+test(
+  "Windows timeout survives a failed taskkill only for a vanished PID",
+  {
+    skip: process.platform !== "win32",
+  },
+  async (t) => {
+    const root = consumer(t, { "target.md": "Target.\n" });
+    let child, probeError;
+    t.mock.method(childProcess, "spawn", () => {
+      child = new childProcess.ChildProcess();
+      Object.assign(child, {
+        pid: 12345,
+        stdin: new PassThrough(),
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+      });
+      return child;
+    });
+    t.mock.method(childProcess, "execFile", (file, args, options, done) => {
+      assert.match(file, /taskkill\.exe$/iu);
+      done(new Error("taskkill failed"));
+      setImmediate(() => child.emit("close", 1));
+    });
+    const probe = t.mock.method(process, "kill", (pid, signal) => {
+      assert.equal(pid, child.pid);
+      assert.equal(signal, 0);
+      if (probeError)
+        throw Object.assign(new Error("probe failed"), { code: probeError });
+      return true;
+    });
+    syncBuiltinESMExports();
+    try {
+      for (probeError of ["ESRCH", undefined, "EPERM"]) {
+        await assert.rejects(
+          api.executeQualityRequest(
+            { root, mode: "check" },
+            { executionTimeoutMs: 1 },
+          ),
+          {
+            code:
+              probeError === "ESRCH" ? "EXECUTION_TIMEOUT" : "CLEANUP_FAILED",
+          },
+        );
+      }
+      assert.equal(probe.mock.callCount(), 3);
+    } finally {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    }
+  },
+);
 
 test("schema 4 execution profiles bind the installed first-party engine", () => {
   const root = fileURLToPath(new URL("../", import.meta.url));
