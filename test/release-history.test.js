@@ -710,8 +710,9 @@ function originalStage(t, run, version, candidateRun = "1") {
     manifest,
     origin,
     requests: () => requests,
-    download: ({ destination }) => {
+    download: ({ destination }, skipCore = false) => {
       for (const [name, bytes] of Object.entries(raw)) {
+        if (skipCore && name === "staging-journal/core.jsonl") continue;
         const path = join(destination, name);
         mkdirSync(dirname(path), { recursive: true });
         writeFileSync(path, bytes);
@@ -724,6 +725,7 @@ test("a v5 writer export requires the actual core request even when Windows stag
   const f = currentHistoryFixture();
   const version = "5.1.0";
   const run = f.makeRun("publish", 109, 26, currentSource);
+  run.updated_at = run.created_at;
   const { entry, download, origin } = originalStage(t, run, version);
   const { step, log } = stagedUpload(entry.job, entry.artifact);
   const [core] = entry.job.steps;
@@ -755,7 +757,7 @@ test("a v5 writer export requires the actual core request even when Windows stag
       ],
     },
   ]);
-  const collect = () =>
+  const collect = (writerOnly = true) =>
     collectWriterHistory({
       ...f.options,
       env: {
@@ -764,7 +766,7 @@ test("a v5 writer export requires the actual core request even when Windows stag
           run.repository.full_name +
           "/.github/workflows/release-history.yml@refs/heads/main",
       },
-      only: { run: "109", attempt: "1" },
+      only: writerOnly ? { run: "109", attempt: "1" } : undefined,
       command: () => JSON.stringify({ version }),
       approvedControllers: new Set([currentSource]),
       intents: [
@@ -785,10 +787,102 @@ test("a v5 writer export requires the actual core request even when Windows stag
   const result = await collect();
   assert.deepEqual(result.missing, []);
   assert.deepEqual(result.currentWriter.decisions, { 1: origin.reviewSha256 });
+  const completed = await collect(false);
+  const h = signedCheckpointHarness(t);
+  const reread = (history) =>
+    h.verify(
+      {
+        ...h.checkpoint,
+        writers: history.writers,
+        writerAttempts: history.writerAttempts,
+      },
+      encodeHistoryCheckpoint,
+    );
+  assert.equal(reread(completed).writers.length, 1);
+  assert.deepEqual(completed.missing, []);
+  assert.equal(completed.currentWriter, undefined);
+  assert.deepEqual(
+    completed.writers.map((writer) => writer.job.id),
+    [entry.job.id],
+  );
+  const manifestName = "frozen-release/release-manifest.json";
+  for (const [operation, workflow] of [
+    ["archive", "github-release"],
+    ["promote", "promote-release"],
+  ]) {
+    const admit = (observed) =>
+      admitPriorReleaseEffects(
+        { operation, version, operationId: "fixture-" + operation },
+        {
+          env: {
+            ...f.env,
+            GITHUB_WORKFLOW_REF:
+              run.repository.full_name +
+              "/.github/workflows/" +
+              workflow +
+              ".yml@refs/heads/main",
+          },
+          authenticatedCheckpoints: [],
+          collectHistory: async () => observed,
+        },
+      );
+    const accepted = await admit(completed);
+    assert.equal(accepted.writers[0].job, entry.job.id);
+    for (const [name, claimedVersion, nativeOnly] of [
+      ["missing", undefined],
+      ["missing (native-only request)", undefined, true],
+      ["noncanonical", "v5.1.0"],
+      ["contradictory", "5.1.1"],
+    ])
+      await t.test(
+        operation + " rejects a " + name + " producer version",
+        async () => {
+          const observed = structuredClone(completed);
+          const [writer] = observed.writers;
+          if (nativeOnly) {
+            for (const job of [
+              writer.job,
+              writer.inventory.jobs[0],
+              observed.writerAttempts[0].inventory.jobs[0],
+            ]) {
+              for (const step of job.steps) {
+                if (step.name === core.name) step.conclusion = "skipped";
+                if (reviewedChannelStagingSteps.includes(step.name))
+                  step.conclusion = "success";
+              }
+            }
+          }
+          const manifest = JSON.parse(
+            retainedFileBytes(writer.files[manifestName]),
+          );
+          manifest.version = claimedVersion;
+          const bytes = Buffer.from(JSON.stringify(manifest));
+          writer.files[manifestName] = {
+            sha256: hash(bytes),
+            base64: bytes.toString("base64"),
+          };
+          await assert.rejects(admit(observed), /version/iu);
+        },
+      );
+  }
   core.conclusion = "skipped";
   await assert.rejects(collect(), /skipped stage|core.*request/iu);
   nativeSteps[0].conclusion = "success";
+  assert.throws(
+    () =>
+      reread({
+        writers: [entry],
+        writerAttempts: [{ run, inventory: entry.inventory }],
+      }),
+    /core-only|core.*request/iu,
+  );
   await assert.rejects(collect(), /core-only|core.*request/iu);
+  await t.test(
+    "completed-release export rejects a Windows-only request with a core journal",
+    async () => {
+      await assert.rejects(collect(false), /core-only|core.*request/iu);
+    },
+  );
 });
 
 test("a skipped stage with a known receipt survives a lagging artifact listing", async (t) => {
@@ -815,7 +909,7 @@ test("a skipped stage with a known receipt survives a lagging artifact listing",
     collectWriterHistory({
       ...f.options,
       selectedUploads: [receipt],
-      download,
+      download: (input) => download(input, true),
       readEvidence: async (endpoint) => {
         if (endpoint.endsWith("/logs")) return log;
         assert.equal(endpoint, "/actions/artifacts/29");
