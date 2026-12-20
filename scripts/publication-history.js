@@ -21,6 +21,7 @@ import { validatePublicationOrigins } from "./publication-origins.js";
 import {
   collectRetainedRunIds,
   historySchema,
+  uniqueSnapshot,
   verifyHistoryRefresh,
   verifyActiveAdmission,
   verifyRetainedHistoryChain,
@@ -68,6 +69,7 @@ export function publicationSummary({
   attempts,
   manifestBytes,
   originsBytes,
+  uploadReceipt,
 }) {
   const uploaded = originsBytes ? JSON.parse(originsBytes) : null;
   return {
@@ -76,6 +78,7 @@ export function publicationSummary({
     attempts,
     version: manifestBytes ? JSON.parse(manifestBytes).version : null,
     originsBase64: originsBytes?.toString("base64"),
+    uploadReceipt,
     uploadAttempt: uploaded?.attempt ?? null,
     uploadRecovery: uploaded?.recovery ?? null,
     manifestSha256: manifestBytes ? hash(manifestBytes) : null,
@@ -265,6 +268,7 @@ export function verifyPublicationHistory(
 // Resolve the exact no-write uploads before selecting runs across controller
 // versions. The writer itself is always acquired from its actual staging job.
 export function retainedUploads(map, carried, previous) {
+  if (carried) uniqueSnapshot(carried);
   const uploads = new Map();
   const origin = map.records[0];
   if (origin.state !== "retained") return uploads;
@@ -463,6 +467,10 @@ export async function readPublicationHistory(
         );
       } else if (uploads?.has(String(run.id))) {
         const { bytes, uploaded, row } = uploads.get(String(run.id));
+        if (historySchema(uploaded.version) === 2)
+          entry.uploadReceipt = row
+            ? row.uploadReceipt
+            : JSON.parse(readFileSync("provider/previous-upload.json"));
         assert.equal(uploaded.controlSource, run.head_sha);
         if (row)
           verifyAcquiredInventory(

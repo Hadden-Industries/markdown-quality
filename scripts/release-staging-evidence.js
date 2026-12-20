@@ -284,6 +284,15 @@ export function bindStagingReconciliation(
   const records = readStagingJournal(journal, archive, origin, qualified);
   if (
     releaseContract(archive.version).kind === "core-only" &&
+    origin.state === "planned"
+  )
+    assert.equal(
+      origin.reviewSha256,
+      qualified.decision.reviewSha256,
+      "Planned stage must use the current review",
+    );
+  if (
+    releaseContract(archive.version).kind === "core-only" &&
     origin.reviewSha256 !== qualified.decision.reviewSha256
   ) {
     assert.ok(
