@@ -186,6 +186,15 @@ export function readStagingJournal(journal, archive, origin, qualified) {
       }
       for (const key of ["source", "run", "attempt"])
         assert.equal(String(record.origin[key]), String(origin[key]));
+      // Older native journals may omit these fields. A retained request was
+      // originally issued as planned, under its original owner's review.
+      for (const key of ["package", "state", "reviewSha256"])
+        if (Object.hasOwn(record.origin, key))
+          assert.equal(
+            record.origin[key],
+            key === "state" ? "planned" : origin[key],
+            "Original staging origin differs",
+          );
     }
     if (record.state === "staged-awaiting-owner")
       assert.ok(
@@ -339,18 +348,16 @@ export function recoveryPath(
         });
     if (row.journalBase64 !== undefined || row.journalSha256 !== undefined) {
       assert.ok(writer, "No-write predecessor has a request journal");
-      if (historySchema(version) === 2) {
-        assert.ok(
-          row.manifestBase64,
-          "Unavailable manifest for supplied request journal",
-        );
-        verifyRequest(
-          row,
-          row.jobs.jobs[0],
-          Buffer.from(row.manifestBase64, "base64"),
-          Buffer.from(row.originsBase64, "base64"),
-        );
-      }
+      assert.ok(
+        row.manifestBase64 && row.originsBase64,
+        "Unavailable originals for supplied request journal",
+      );
+      verifyRequest(
+        row,
+        row.jobs.jobs[0],
+        Buffer.from(row.manifestBase64, "base64"),
+        Buffer.from(row.originsBase64, "base64"),
+      );
     }
     if (historySchema(version) === 2) {
       verifyUpload(row, selected, writer, artifacts, memberDigests);
@@ -443,6 +450,9 @@ function verifyUpload(row, selected, writer, artifacts, memberDigests) {
 function verifyRequest(entry, effect, manifest, bytes) {
   const subject = JSON.parse(manifest),
     map = JSON.parse(bytes);
+  assert.equal(hash(manifest), entry.manifestSha256);
+  assert.equal(hash(bytes), entry.originsSha256);
+  assert.equal(subject.version, entry.version);
   const contract = verifyReleaseManifestMembership(subject, entry.version, {
     allowUnversionedNative: true,
   });
@@ -880,7 +890,12 @@ export function verifyRetainedHistoryChain({
         entry.manifestSha256 !== manifestSha256,
       "Competing publication effect: Prior stage attempt must be retained",
     );
-    if (historySchema(version) === 2)
+    if (
+      historySchema(version) === 2 ||
+      entry.journalBase64 !== undefined ||
+      entry.journalSha256 !== undefined ||
+      historySchema(entry.version) === 2
+    )
       verifyUnrelatedEffect(
         entry,
         competing[0],

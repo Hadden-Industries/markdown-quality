@@ -11,7 +11,10 @@ import {
   readStagingJournal,
 } from "./release-staging-evidence.js";
 import { validatePublicationOrigins } from "./publication-origins.js";
-import { attemptedPublicationJobs } from "./publication-attempts.js";
+import {
+  attemptedPublicationJobs,
+  coreStagingRequest,
+} from "./publication-attempts.js";
 import {
   ownerDecisionSchemaVersions,
   verifyReleaseAcceptance,
@@ -229,11 +232,20 @@ function readArchiveWriterIdentity(entry, context) {
 }
 
 function checkRequestJournal(entry) {
-  if (entry.job.name === "stage" && entry.files["staging-journal/core.jsonl"])
-    assert.ok(
-      attemptedPublicationJobs({ total_count: 1, jobs: [entry.job] }).length,
-      "A skipped stage cannot contain a request journal",
-    );
+  if (entry.job.name !== "stage" || !entry.files["staging-journal/core.jsonl"])
+    return;
+  assert.ok(
+    attemptedPublicationJobs({ total_count: 1, jobs: [entry.job] }).length,
+    "A skipped stage cannot contain a request journal",
+  );
+  const { version } = JSON.parse(
+    retainedFileBytes(entry.files["frozen-release/release-manifest.json"]),
+  );
+  assert.notEqual(
+    coreStagingRequest(entry.job, version).conclusion,
+    "skipped",
+    "A skipped stage cannot contain a core request journal",
+  );
 }
 
 function verifyCurrentWriterFiles(entry, version, reservedDecisions) {
