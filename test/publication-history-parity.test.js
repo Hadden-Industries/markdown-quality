@@ -2,7 +2,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { authenticatePublicationAttempts } from "../scripts/publication-attempts.js";
-import { verifyPublicationHistory } from "../scripts/publication-history.js";
+import {
+  publicationSummary,
+  verifyPublicationHistory,
+} from "../scripts/publication-history.js";
 import { collectRetainedRunIds } from "../scripts/publication-history-verifier.js";
 import { hash } from "../scripts/release-bytes.js";
 import { corePackage } from "../scripts/release-identity.js";
@@ -29,7 +32,7 @@ const manifestBytes = encode(release);
 const manifestSha = hash(manifestBytes);
 const controller = "b".repeat(40);
 const decision = {
-  channel: "next",
+  channel: "pilot",
   operationId: "parity",
   reviewSha256: hash("review"),
 };
@@ -99,17 +102,6 @@ function predecessor(map, kind) {
   return { run, attempts, jobs: inventory() };
 }
 
-// The archive keeps digest summaries of prior effects, not their payloads.
-function archivedEntry({ run, attempts, jobs, manifestBytes, originsBytes }) {
-  return {
-    run,
-    attempts,
-    jobs,
-    manifestSha256: manifestBytes ? hash(manifestBytes) : null,
-    originsSha256: originsBytes ? hash(originsBytes) : null,
-  };
-}
-
 function graph({ middle, changedController, rerun, fault }) {
   const source = changedController ? "c".repeat(40) : controller;
   const second = continuation("13", original, source);
@@ -125,6 +117,13 @@ function graph({ middle, changedController, rerun, fault }) {
     manifestBytes,
     originsBytes: encode(original),
   };
+  if (fault === "null origin") writer.originsBytes = encode(null);
+  if (fault === "wrong review") {
+    const changed = structuredClone(original);
+    changed.decision.reviewSha256 = changed.records[0].reviewSha256 =
+      hash("wrong review");
+    writer.originsBytes = encode(changed);
+  }
   if (fault === "missing map") delete writer.originsBytes;
   if (fault === "two attempts") {
     const [first] = writer.jobs.jobs;
@@ -153,7 +152,34 @@ function graph({ middle, changedController, rerun, fault }) {
     );
   }
   const earlier = middle ? [predecessor(second, middle), writer] : [writer];
-  publicationHistory.history = [admission, ...earlier].map(archivedEntry);
+  if (fault === "summary") admission.jobs = inventory();
+  if (fault === "unresolved") {
+    const pending = structuredClone(writer.jobs.jobs[0]);
+    Object.assign(pending, { run_attempt: 2, status: "in_progress", id: 401 });
+    writer.attempts[1].jobs = inventory(pending);
+  }
+  if (fault === "active" || fault === "other manifest") {
+    const other = fixture(continuation("16", { ...original, run: "15" }))
+      .publicationHistory.history[1];
+    if (fault === "active") other.run.status = "in_progress";
+    earlier.push({
+      ...other,
+      manifestBytes: Buffer.from(JSON.stringify(release)),
+      originsBytes: encode({ ...original, run: "15" }),
+    });
+  }
+  if (middle && fault === "later prewrite") {
+    const prior = earlier[0];
+    prior.run = { ...prior.run, run_attempt: 2 };
+    prior.attempts.push({ run: prior.run, jobs: inventory() });
+  }
+  if (middle && ["queued", "legacy"].includes(fault)) {
+    const job = earlier[0].attempts[0].jobs.jobs.at(-1);
+    if (fault === "queued")
+      Object.assign(job, { status: "queued", conclusion: null });
+    else job.name = "publish";
+  }
+  publicationHistory.history = [admission, ...earlier].map(publicationSummary);
   let active = admission;
   if (rerun) {
     // Live staging sees attempt 2. The archive retains attempt 1's admission.
@@ -185,6 +211,29 @@ function graph({ middle, changedController, rerun, fault }) {
 }
 
 for (const [label, options, accepted] of [
+  [
+    "later no-write rerun",
+    { middle: "prewrite", fault: "later prewrite" },
+    true,
+  ],
+  [
+    "queued publisher in a completed attempt",
+    { middle: "skipped", fault: "queued" },
+    false,
+  ],
+  [
+    "legacy publisher in core recovery",
+    { middle: "skipped", fault: "legacy" },
+    false,
+  ],
+  ["contradictory admission summary", { fault: "summary" }, false],
+  ["unresolved writer job", { fault: "unresolved" }, false],
+  ["another active run", { fault: "active" }, false],
+  [
+    "same version with different manifest bytes",
+    { fault: "other manifest" },
+    false,
+  ],
   ["direct writer recovery", {}, true],
   ["skipped stage without steps", { middle: "skipped" }, true],
   ["admission without a stage job", { middle: "prewrite" }, true],
@@ -222,3 +271,11 @@ for (const [label, options, accepted] of [
     }
   });
 }
+
+test("the producer validates the transitive writer map before recording its digest", () => {
+  for (const fault of ["null origin", "wrong review"])
+    assert.throws(
+      graph({ middle: "prewrite", fault }).live,
+      assert.AssertionError,
+    );
+});

@@ -14,6 +14,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { native } from "./commands.js";
 import { hash } from "./release-bytes.js";
+import { validatePublicationOrigins } from "./publication-origins.js";
 import {
   collectRetainedRunIds,
   verifyActiveAdmission,
@@ -44,6 +45,23 @@ import {
 
 export { attemptedPublicationJobs } from "./publication-attempts.js";
 
+export function publicationSummary({
+  run,
+  jobs,
+  attempts,
+  manifestBytes,
+  originsBytes,
+}) {
+  return {
+    run,
+    jobs,
+    attempts,
+    version: manifestBytes ? JSON.parse(manifestBytes).version : null,
+    manifestSha256: manifestBytes ? hash(manifestBytes) : null,
+    originsSha256: originsBytes ? hash(originsBytes) : null,
+  };
+}
+
 export function verifyPublicationHistory(
   release,
   map,
@@ -59,7 +77,7 @@ export function verifyPublicationHistory(
     1,
     "Missing current publication attempt history",
   );
-  verifyFirstStagingAttempt(current[0], {
+  const observed = verifyFirstStagingAttempt(current[0], {
     publicationRun: map.run,
     publicationAttempt: map.attempt,
     head: map.controlSource,
@@ -70,18 +88,37 @@ export function verifyPublicationHistory(
     map.records.length === 1 &&
     map.records[0].state === "retained"
   ) {
-    if (phase === "admit") verifyActiveAdmission(current[0]);
+    if (phase === "admit") verifyActiveAdmission(current[0], observed);
+    const [origin] = map.records;
     verifyRetainedHistoryChain({
-      history: history.map((entry) => ({
-        ...entry,
-        manifestSha256: entry.manifestBytes ? hash(entry.manifestBytes) : null,
-        originsSha256: entry.originsBytes ? hash(entry.originsBytes) : null,
-      })),
-      origin: map.records[0],
+      history: history.map(publicationSummary),
+      currentRun: map.run,
+      origin,
       recovery: map.recovery,
       version: release.version,
       manifestSha256: map.manifestSha,
     });
+    const writer = history.find(
+      (entry) => String(entry.run.id) === String(origin.run),
+    );
+    const original = JSON.parse(writer.originsBytes);
+    assert.equal(original?.schemaVersion, 2);
+    validatePublicationOrigins(
+      original,
+      {
+        version: release.version,
+        artifactSource: release.source.head,
+        manifestSha: map.manifestSha,
+        candidateRun: map.candidateRun,
+        controlSource: origin.source,
+        run: origin.run,
+        attempt: origin.attempt,
+        recovery: original.recovery,
+        decision: original.decision,
+      },
+      release.archives,
+    );
+    assert.deepEqual(original.records[0], { ...origin, state: "planned" });
   }
   for (const entry of history) {
     const { run, jobs, manifestBytes, originsBytes } = entry;
@@ -389,15 +426,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
           originsSha256: hash(
             readFileSync(join(directory, "publication-origins.json")),
           ),
-          history: history.map(
-            ({ run, jobs, attempts, manifestBytes, originsBytes }) => ({
-              run,
-              jobs,
-              attempts,
-              manifestSha256: manifestBytes ? hash(manifestBytes) : null,
-              originsSha256: originsBytes ? hash(originsBytes) : null,
-            }),
-          ),
+          history: history.map(publicationSummary),
         },
         null,
         2,
