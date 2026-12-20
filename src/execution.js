@@ -249,11 +249,19 @@ export async function runQualityRequest(request, options = {}, internal = {}) {
               timeout: limits.cleanupTimeoutMs ?? 0,
             },
             (error) => {
-              if (error && child.exitCode === null)
+              if (error && child.exitCode === null) {
+                // Exit can precede Node's exit notification. Only a
+                // confirmed missing process preserves the original error.
+                try {
+                  process.kill(child.pid, 0);
+                } catch (probe) {
+                  if (probe.code === "ESRCH") return done();
+                }
                 failure = new OperationError(
                   "CLEANUP_FAILED",
                   "Owned process-tree termination failed.",
                 );
+              }
               done();
             },
           ),
