@@ -110,6 +110,12 @@ export function taskSeparator(node) {
   return taskSeparators.get(node);
 }
 
+// GFM positions describe the parsed tree. An edit or mask must start at
+// the authored content after the entire task separator, even across CRLF.
+export function contentStart(node) {
+  return taskSeparator(node)?.end ?? node.position.start.offset;
+}
+
 export function continuationStart(block, lineStart) {
   const task = taskSeparator(block);
   if (task?.lineStart === lineStart) return task.end;

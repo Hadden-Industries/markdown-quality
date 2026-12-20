@@ -5,7 +5,7 @@ import {
   dollarLayout,
   expressionGap,
 } from "./literal-protection.js";
-import { footnoteContinuation, taskSeparator } from "./markdown-parser.js";
+import { contentStart, footnoteContinuation } from "./markdown-parser.js";
 import {
   eligibleSourceGap,
   OffsetTable,
@@ -85,7 +85,7 @@ export function verifySentenceEdits(
     let prefix;
     for (const child of node.children) {
       if (child.type !== "text" || !child.position) continue;
-      const left = taskSeparator(child)?.end ?? child.position.start.offset,
+      const left = contentStart(child),
         right = child.position.end.offset;
       if (!record && (next.done || next.value.start >= right)) continue;
       const literals = dollarLayout(text, left, right, (source, at, limit) =>
