@@ -59,7 +59,7 @@ import {
   verifyNoPendingStages,
   verifyStageGuards,
 } from "../scripts/release-stage-guards.js";
-import { coreReviewFixture, stageInventory } from "./release-fixture.js";
+import { writerReviewFixture, stageInventory } from "./release-fixture.js";
 import { consumer } from "./helpers.js";
 import { verifyRecoveryAttribution } from "../scripts/release-history.js";
 import {
@@ -576,49 +576,12 @@ function originalStage(t, run, version, candidateRun = "1") {
   };
   const manifestBytes = Buffer.from(JSON.stringify(manifest));
   const manifestSha = hash(manifestBytes);
-  const approval = coreReviewFixture(manifest, manifestSha, {
+  const approval = writerReviewFixture(manifest, manifestSha, {
     controller: run.head_sha,
     candidate: { run: candidateRun, attempt: "1" },
     channel: "latest",
     operationId: "prior-stage",
   });
-  if (releaseContract(version).backend === "first-party") {
-    const restore = {
-      version: "5.0.0",
-      source: priorSource,
-      manifestSha256: hash("prior manifest"),
-      ...archiveDigests(Buffer.from("prior core")),
-    };
-    const artifact = {
-      version: restore.version,
-      source: restore.source,
-      manifestSha256: restore.manifestSha256,
-      coreSha256: restore.sha256,
-      coreIntegrity: restore.integrity,
-    };
-    const observedAssignments = JSON.stringify({
-      schemaVersion: 2,
-      kind: "pre-stage-core-restore-readback",
-      observedAt: approval.acceptedAt,
-      candidate: approval.readiness.artifact,
-      restore: artifact,
-      assignments: { [archive.package]: artifact.version },
-    });
-    approval.schemaVersion = 4;
-    approval.decisions.firstPartyRights = approval.decisions.wasmRights;
-    delete approval.decisions.wasmRights;
-    approval.guards.defaults[archive.package] = artifact.version;
-    approval.readiness = {
-      artifact: approval.readiness.artifact,
-      restore: {
-        kind: "measured-core-restore",
-        artifact,
-        observedAssignments,
-        observedAssignmentsSha256: hash(observedAssignments),
-        platforms: approval.readiness.restore.platforms,
-      },
-    };
-  }
   const review = Buffer.from(JSON.stringify(approval));
   const decision = {
     channel: "latest",
@@ -710,8 +673,8 @@ function originalStage(t, run, version, candidateRun = "1") {
     manifest,
     origin,
     requests: () => requests,
-    download: ({ destination }, skipCore = false) => {
-      for (const [name, bytes] of Object.entries(raw)) {
+    download: ({ destination }, { skipCore = false, members = raw } = {}) => {
+      for (const [name, bytes] of Object.entries(members)) {
         if (skipCore && name === "staging-journal/core.jsonl") continue;
         const path = join(destination, name);
         mkdirSync(dirname(path), { recursive: true });
@@ -757,7 +720,7 @@ test("a v5 writer export requires the actual core request even when Windows stag
       ],
     },
   ]);
-  const collect = (writerOnly = true) =>
+  const collect = (writerOnly = true, members) =>
     collectWriterHistory({
       ...f.options,
       env: {
@@ -778,7 +741,7 @@ test("a v5 writer export requires the actual core request even when Windows stag
           decision: origin.reviewSha256,
         },
       ],
-      download,
+      download: (options) => download(options, { members }),
       readEvidence: async (endpoint) => {
         assert.ok(endpoint.endsWith("/logs"));
         return log;
@@ -806,6 +769,53 @@ test("a v5 writer export requires the actual core request even when Windows stag
     [entry.job.id],
   );
   const manifestName = "frozen-release/release-manifest.json";
+  const journalName = "staging-journal/core.jsonl";
+  const mapName = "frozen-release/publication-origins.json";
+  const missingJournal = structuredClone(completed);
+  delete missingJournal.writers[0].files[journalName];
+  const changedCandidate = structuredClone(completed);
+  const files = changedCandidate.writers[0].files;
+  const approved = JSON.parse(
+    retainedFileBytes(files["provider/release-review.json"]),
+  );
+  const map = JSON.parse(retainedFileBytes(files[mapName]));
+  assert.equal(approved.candidate.run, "1");
+  assert.equal(map.candidateRun, approved.candidate.run);
+  map.candidateRun = "99";
+  const changedBytes = Buffer.from(JSON.stringify(map));
+  files[mapName] = {
+    sha256: hash(changedBytes),
+    base64: changedBytes.toString("base64"),
+  };
+  const membersFor = (history) =>
+    Object.fromEntries(
+      Object.entries(history.writers[0].files).map(([name, value]) => [
+        name,
+        retainedFileBytes(value),
+      ]),
+    );
+  const faults = [
+    ["missing executed-stage journal", missingJournal, /journal/iu],
+    [
+      "candidate different from the retained review",
+      changedCandidate,
+      /candidate/iu,
+    ],
+  ];
+  for (const [reason, observed, rejection] of faults) {
+    for (const writerOnly of [true, false]) {
+      const mode = writerOnly ? "writer-only" : "completed";
+      await t.test(mode + " export rejects " + reason, async () => {
+        await assert.rejects(
+          collect(writerOnly, membersFor(observed)),
+          rejection,
+        );
+      });
+    }
+    await t.test("completed checkpoint rejects " + reason, () => {
+      assert.throws(() => reread(observed), rejection);
+    });
+  }
   for (const [operation, workflow] of [
     ["archive", "github-release"],
     ["promote", "promote-release"],
@@ -828,6 +838,10 @@ test("a v5 writer export requires the actual core request even when Windows stag
       );
     const accepted = await admit(completed);
     assert.equal(accepted.writers[0].job, entry.job.id);
+    for (const [reason, observed, rejection] of faults)
+      await t.test(operation + " rejects " + reason, async () => {
+        await assert.rejects(admit(observed), rejection);
+      });
     for (const [name, claimedVersion, nativeOnly] of [
       ["missing", undefined],
       ["missing (native-only request)", undefined, true],
@@ -866,6 +880,13 @@ test("a v5 writer export requires the actual core request even when Windows stag
       );
   }
   core.conclusion = "skipped";
+  const skipped = await collect(false, membersFor(missingJournal));
+  assert.deepEqual(skipped.missing, []);
+  assert.equal(reread(skipped).writers.length, 1);
+  assert.deepEqual(
+    (await collect(true, membersFor(missingJournal))).currentWriter.decisions,
+    {},
+  );
   await assert.rejects(collect(), /skipped stage|core.*request/iu);
   nativeSteps[0].conclusion = "success";
   assert.throws(
@@ -909,7 +930,7 @@ test("a skipped stage with a known receipt survives a lagging artifact listing",
     collectWriterHistory({
       ...f.options,
       selectedUploads: [receipt],
-      download: (input) => download(input, true),
+      download: (input) => download(input, { skipCore: true }),
       readEvidence: async (endpoint) => {
         if (endpoint.endsWith("/logs")) return log;
         assert.equal(endpoint, "/actions/artifacts/29");

@@ -49,6 +49,7 @@ import {
 } from "./publication-artifact.js";
 import {
   mergeWriterAttempts,
+  verifyStageArtifact,
   readSignedHistoryRefs,
 } from "./release-history.js";
 import {
@@ -564,6 +565,14 @@ export async function readPublicationHistory(
           JSON.parse(entry.manifestBytes).version.startsWith("5.")
         )
           entry.journalBytes = readFileSync(journal);
+        const approval = join(destination, "provider/release-review.json");
+        verifyStageArtifact(
+          effects[0],
+          entry.manifestBytes,
+          entry.originsBytes,
+          entry.journalBytes,
+          existsSync(approval) ? readFileSync(approval) : undefined,
+        );
         if (
           acquired?.artifact &&
           JSON.parse(entry.manifestBytes).version.startsWith("5.")
