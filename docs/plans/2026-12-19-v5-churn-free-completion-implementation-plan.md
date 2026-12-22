@@ -7,10 +7,699 @@
 **Release State at Plan Authorship:** Held.
 Security review has not started.
 The 24-case reserved holdout panel remains sealed.
-No commits have been pushed.
+No commits had been pushed when this plan was written.
+The [controlling revision of 22 December 2026](#controlling-revision-of-22-december-2026) is the current plan.
 
 This document is completely self-contained.
 It records the verified state of the repository, the exact open defects, the root causes behind 203 commits of review churn, the formal architectural and specification decisions that resolve those causes, the exact files and symbols to change across three bounded milestones, all repository guardrails, and the verification and review exit criteria.
+
+---
+
+## Controlling Revision of 22 December 2026
+
+**This section is the current plan.**
+It replaces the open parts of sections 1 to 7 and wins wherever they disagree.
+The older sections remain as the record of earlier decisions and finished work.
+Some decisions here change earlier approvals, so they need the maintainer's yes before the steps that depend on them.
+They are listed under [What the Maintainer Decides](#what-the-maintainer-decides).
+
+### The Way Forward
+
+1. Keep the first-party formatter and finish it.
+2. Judge it on real documents, and use generated strings as regression tests of written rules.
+3. Limit how far one doubtful spot can spread.
+   A block or paragraph that cannot be edited safely stays as written, and the rest of the document is still formatted.
+4. Replace the ranking of prices and formulas with a short, published rule.
+5. Join the wrapped lines that Snapper joins and v5 leaves.
+   They are the most common way in which v5 is behind, and no review has reported them.
+6. Return the publication scripts to the form they had when v5 was packaged.
+   All eleven open publication findings are in code added after that.
+7. Review each part against written rules, with at most two repair rounds.
+8. Rebase once onto `main`, freeze, qualify and release.
+
+### Where Things Stand
+
+| Area                 | State at signed `f20ce413d30fba99e2b323409098688ea5fff36e`                                                                                                          |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Formatter            | Slices 2A to 2F are built. Eleven review findings are open, covering 16 inputs.                                                                                     |
+| Publication          | Slice 1A is done. Eleven findings are open at `c4829f5`. None can occur on an ordinary first attempt.                                                               |
+| Release gate         | 5.0.0 cannot be staged. The gate asks for performance evidence and refuses the only kind that exists, because the 4.0.1 comparison is retired.                      |
+| Review               | Every checkpoint review so far found new defects. Security review has not started. Both holdout panels are sealed.                                                  |
+| Last full source run | 3,569 tests passed, 0 failed and 26 were skipped. All 130 pinned documents were unchanged. None of 694 pinned comparisons had a success that only Snapper achieved. |
+
+The next table compares v5 with a trial build of the formatter changes in this revision.
+It covers 6,236 distinct Markdown files (86 MB) from installed npm packages and local repositories.
+The set is not public, and few of its documents contain much math.
+The rules below were also shaped on it, so it supports the choices here but cannot serve as the release gate.
+
+| Measured on 22 December 2026                                          | v5 at `f20ce41`         | Trial build            |
+| --------------------------------------------------------------------- | ----------------------- | ---------------------- |
+| Documents refused                                                     | 48                      | 0                      |
+| Documents whose rendered page changes                                 | 0                       | 0                      |
+| Documents that change again on a second format                        | 0                       | 0                      |
+| Documents where one paragraph stops all sentence edits                | 204                     | 0                      |
+| Documents with a block left as written because it cannot be formatted | none, they are refused  | 3                      |
+| Sentence findings that `format` leaves behind                         | 13,035 in 327 documents | 2,451 in 256 documents |
+| Lines wrapped inside a sentence that only Snapper joins               | 1,570 in 333 documents  | 28 in 27 documents     |
+| Sentence breaks that only Snapper makes, without its clear mistakes   | 290 in 29 documents     | 10 in 8 documents      |
+| Correct authored sentence breaks that v5 removes                      | 8                       | 0                      |
+
+The count of wrapped lines leaves out two kinds that v5 keeps on purpose: badges that each have their own line, and line endings inside code.
+Pinned Snapper, run in the same pipeline, refuses 56 of these documents and leaves 35,055 findings in 908.
+None of the 16 inputs from the open formatter findings changes a rendered page.
+
+### Why Earlier Rounds Did Not Converge
+
+1. **No test on real documents said which findings matter.**
+   The generated suites grew to 50,508 checks, and none of them held a believable price competing with a formula.
+   The shapes in the open formatter findings occur in none of the 6,236 documents, while the wrapped lines occur in 333.
+2. **The ranking of prices and formulas has no written rule.**
+   `src/inline-math.js` weighs annotations, units, operands and charges.
+   Nobody can say in advance which answer is right, so no finding can be ruled out and each repair invites the next one.
+3. **One doubtful spot affects the whole document.**
+   A rare defect in one paragraph therefore looks like a serious one.
+4. **The publication scripts were hardened against histories that a first attempt cannot produce.**
+   They grew by 2,778 added lines in 24 commits after packaging, and nine review rounds in a row found defects in the added code.
+5. **An empty review was the finish line.**
+   A strong reviewer can always construct another unusual sentence.
+   Acceptance needs written rules and a fixed test set instead.
+
+### Decisions
+
+#### RD-01: Judge the formatter on real documents
+
+v5 must not be behind pinned Snapper on the frozen set of real documents from Step 1.
+Each sentence break that only Snapper makes there, and each wrapped line that only Snapper joins, is fixed, shown to be a Snapper mistake, or accepted by the maintainer by name.
+A generated string blocks a release only if it shows changed content, a refusal, a crash, unstable output or a broken written rule.
+This replaces the words "on any case" in DEC-06, Tier 1, item 3.
+
+Established formatter replacements work this way.
+The [oxc formatter policy](https://github.com/oxc-project/oxc/blob/main/crates/oxc_formatter_core/FORMATTER_POLICY.md) puts safety first, its own rules second and the pinned older formatter third, and it records every intended difference.
+
+#### RD-02: Keep a failure inside its block
+
+`format` never refuses a whole document because of one block.
+A block that cannot be formatted keeps its authored bytes, and a paragraph that cannot be edited keeps its authored line breaks.
+If even the remaining change cannot be verified, the whole document stays as written and the result says so.
+The preservation and convergence checks stay as strict as they are now.
+
+#### RD-03: Make `format` satisfy `check`
+
+A finding is an `error` only when `format` would change that place.
+Any other finding of the same rule is reported as `info`, which the result schema already allows and which never blocks a write.
+After `format` succeeds, `check` on its output reports no `sentence` or `formatter` error.
+
+Today an ordinary block quote wrapped by hand makes `format` exit with status 1 and write nothing.
+Japanese or Chinese text with two sentences on a line does the same, because no line break can be added there without a visible space.
+
+#### RD-04: Use one closed, published math rule
+
+This replaces the last bullet of DEC-01 rule 5, all of DEC-01 rule 6 and the interval selector.
+[Pandoc's `tex_math_dollars`](https://pandoc.org/MANUAL.html) is the closest published model: it looks only at neighboring characters and offers an escape.
+Such a rule is sometimes wrong.
+It is still better than a ranking, because anyone can check a result against it.
+
+The rule, as the guide should state it:
+
+- A single dollar sign can open math when the next character is not a space and the previous one is not a letter or digit.
+- It can close math when the previous character is not a space and no digit follows, not even after a period or comma.
+- A dollar sign that could open before a number, as in `$-5`, never closes.
+- `\$` and runs of two or more dollar signs never delimit inline math, and `($)`, `[$]` and `{$}` stay text.
+  An escaped bracket is different: the signs in `\[$]0, 1[$\]` delimit an interval.
+- Math can continue over an ordinary soft line break.
+  A hard break, a quote continuation, a heading boundary or a sentence end before the line break stops it.
+- Each opening sign pairs with the next single dollar sign if that one can close.
+  Everything between the two stays as written.
+- Two pairs can share a dollar sign.
+  The formatter then takes pairs with no sentence end inside first, next those with a math operator before their first sentence end, and then the rest.
+  Within each of these groups it takes as many pairs as fit, then as few as possible that start with a number, then the earliest.
+- A sentence end is a stop, any closing marks, a space and a capital letter, or an ideographic stop.
+  Math operators are signs such as `=`, `+` or `^`, TeX commands, raised or lowered digits, and `-`, `*` or `/` between spaces.
+- The rule does not read words.
+  In a paragraph that contains both `$10` and `5$`, the text between them counts as math and stays as written.
+  Write prices as `$5`, or escape the sign as `\$10`.
+
+Replace the 502 lines of `src/inline-math.js` with this code.
+It keeps the present tests for opening and closing signs and replaces only the ranking.
+The figures in this section were measured with exactly this logic.
+
+```js
+// SPDX-License-Identifier: AGPL-3.0-only
+const number = /^[+−-]?[.,]?\p{Nd}/u;
+
+/** Visit each adjacent single-dollar pair in one positioned Markdown text leaf.
+ * The callback owns CRLF and the full indentation of editable continuations.
+ */
+export function* expressionCandidates(
+  text,
+  start = 0,
+  end = text.length,
+  softGap,
+) {
+  let left = -1,
+    joins;
+  for (let i = start; i < end; i++) {
+    const c = text[i];
+    if (c === "\\" && i + 1 < end && !/[\r\n]/u.test(text[i + 1])) {
+      i++;
+      continue;
+    }
+    if (c === "\n" || c === "\r") {
+      const gap = softGap?.(text, i, end);
+      if (gap) {
+        if (left >= 0) (joins ??= []).push(gap);
+        i = gap.end - 1;
+      } else {
+        left = -1;
+        if (c === "\r" && i + 1 < end && text[i + 1] === "\n") i++;
+      }
+      continue;
+    }
+    if (c !== "$") continue;
+    if (i + 1 < end && text[i + 1] === "$") {
+      while (i + 1 < end && text[i + 1] === "$") i++;
+      left = -1;
+      continue;
+    }
+    const before = text.slice(Math.max(start, i - 2), i);
+    const after = text.slice(i + 1, Math.min(end, i + 6));
+    const singleton =
+      (before.endsWith("(") && after.startsWith(")")) ||
+      (before.endsWith("[") &&
+        after.startsWith("]") &&
+        !(before === "\\[" && /^\][\p{N}\\+−-]/u.test(after))) ||
+      (before.endsWith("{") && after.startsWith("}"));
+    const opens =
+      after.length > 0 &&
+      !/^\s/u.test(after) &&
+      !/^[\p{L}\p{N}]$/u.test(
+        before.slice(/[\uDC00-\uDFFF]/u.test(before.at(-1)) ? -2 : -1),
+      ) &&
+      !singleton;
+    if (
+      left >= 0 &&
+      !singleton &&
+      i > left + 1 &&
+      !/\s$/u.test(before) &&
+      !/^[.,]?\p{Nd}/u.test(after) &&
+      !(opens && number.test(after))
+    )
+      yield { start: left, end: i + 1, joins };
+    left = opens ? i : -1;
+    joins = undefined;
+  }
+}
+
+// A stop, optional closing marks, a gap and a capital: prose, not math.
+const boundary = /[.!?…][)\]}"'”’»]*\s+["'“‘«([{]*\p{Lu}|[。！？]/u;
+
+const operator =
+  /[=<>^_+−×÷±∓√∑∏∫∂∇∞≤≥≠≈≡∈∉⊂⊆⊃⊇→←↔⇒⇔∀∃¬·⋅⁰¹²³⁴-⁹₀-₉]|\\[A-Za-z]|\s[-*/]\s/u;
+
+/** 0: no sentence end inside. 1: one after a math operator. 2: any other. */
+function level(text, { start, end }) {
+  const body = text.slice(start + 1, end - 1);
+  const stop = body.search(boundary);
+  if (stop < 0) return 0;
+  return operator.test(body.slice(0, stop)) ? 1 : 2;
+}
+
+/** Neighbors share a dollar. Prefer a better level, then more pairs, then
+ * fewer that start with a number, then the earliest. */
+function* choose(chain, text) {
+  const n = chain.length;
+  if (n === 1) return yield chain[0];
+  const levels = Uint8Array.from(chain, (pair) => level(text, pair));
+  const taken = new Uint8Array(n + 2);
+  const take = new Uint8Array(n);
+  for (let at = 0; at < 3; at++) {
+    let next = [0, 0],
+      later = next;
+    for (let k = n - 1; k >= 0; k--) {
+      take[k] = 0;
+      const best = next;
+      if (levels[k] === at && !taken[k] && !taken[k + 2]) {
+        const { start } = chain[k];
+        const digit = number.test(text.slice(start + 1, start + 5)) ? 1 : 0;
+        const gain = [later[0] + 1, later[1] + digit];
+        if (gain[0] > next[0] || (gain[0] === next[0] && gain[1] <= next[1])) {
+          take[k] = 1;
+          next = gain;
+        }
+      }
+      later = best;
+    }
+    for (let k = 0; k < n; k++) if (take[k]) taken[++k] = 1;
+  }
+  for (let k = 0; k < n; k++) if (taken[k + 1]) yield chain[k];
+}
+
+/** Protect every pair that could be math. Two pairs cannot share a dollar. */
+export function* scanInlineMath(text, start = 0, end = text.length, softGap) {
+  let chain = [];
+  for (const pair of expressionCandidates(text, start, end, softGap)) {
+    if (chain.length && chain.at(-1).end !== pair.start + 1) {
+      yield* choose(chain, text);
+      chain = [];
+    }
+    chain.push(pair);
+  }
+  if (chain.length) yield* choose(chain, text);
+}
+```
+
+What changes, compared with the ranking.
+In this and the later tables, `·` marks a space inside a formula:
+
+| Text                                             | v5 at `f20ce41`                          | Closed rule                             |
+| ------------------------------------------------ | ---------------------------------------- | --------------------------------------- |
+| `It costs $5. The next one costs $10.`           | breaks after `$5.`                       | same                                    |
+| `It costs $10/month. Use x=$a + b$.`             | breaks after `month.`                    | same                                    |
+| `Use $E = mc^2. Extra terms$ here. Then stop.`   | breaks after `here.`                     | same                                    |
+| `Rate: $5/h. Use f(x)$x··^··2. See Equation 2$.` | removes formula spaces and splits inside | breaks after `$5/h.`, keeps the formula |
+| `It costs $10/month. I paid 5$.`                 | breaks after `month.`                    | leaves the line as written              |
+
+The last row is the price of the rule.
+Snapper leaves that line unsplit too.
+
+- None of 563 real documents with a dollar sign changes.
+- The five formulas that DEC-06 keeps as mandatory tests give the same result as before.
+- The project's tests format 221,115 distinct strings with a dollar sign.
+  The result changes for 1,117 of them (0.5%), and 1,109 of those mix the `$10` and `5$` styles.
+- Snapper finds a break that the rule misses in 171 strings, all in the mixed style.
+- Two shapes without mixed prices are worse than Snapper.
+  In `Compute $2··/··n^2. Use f(n)$cm and ($a··+··b$)kg.` both split the first formula, but the rule also removes the double spaces from the second.
+  In `Rate $5/h,$E··=··mc^2. Extra terms$.` the rule splits the formula and Snapper keeps it.
+  Record both as known limits and add no case for them.
+
+#### RD-05: Leave unresolved quotations as written
+
+DEC-02 stays, with three small rules.
+All approved tests for TeX-style quotations pass unchanged with them.
+
+1. A paragraph with a TeX-style quotation keeps its line breaks when its other directional quotes or full-width parentheses do not pair up.
+   A curly `”` straight after a digit or prime may be an inch mark, so also accept a paragraph that pairs up without those marks.
+2. The formatter never joins an authored line break that follows a sentence stop and a closing mark when the next word starts with a capital letter or digit.
+3. A single capital joined to a word by `&` or `-` is not an initial.
+   `Q&A.` and `PROV-O.` can end a sentence, while `J.` and `J.-P.` cannot.
+
+```js
+const directional = ["“”", "«»", "‹›", "「」", "『』", "（）"];
+
+/** `prose` is the paragraph's raw text nodes, joined by spaces. */
+function unresolvedSpeech(prose) {
+  const open = prose.indexOf("``");
+  if (open < 0 || prose.indexOf("''", open + 2) < 0) return false;
+  const balanced = (value) =>
+    directional.every(
+      ([left, right]) =>
+        value.split(left).length === value.split(right).length,
+    );
+  return (
+    !balanced(prose) &&
+    !balanced(prose.replace(/(?<=[\p{Nd}′″])”/gu, ""))
+  );
+}
+
+/** `before` and `after` are the few characters around an authored line break. */
+function authoredBoundary(before, after) {
+  return (
+    /[.!?…。！？][ \t]?[)\]}"'”’»*_~]+$/u.test(before) &&
+    /^["'“‘«([{*_]*[\p{Lu}\p{N}]/u.test(after)
+  );
+}
+
+/** `preceding` ends with the capital before the period. */
+const joinedCapital = (preceding) =>
+  /[\p{L}\p{N}][&-][A-Z]$/u.test(preceding);
+```
+
+#### RD-06: Remove the common causes of refusal
+
+Three small fixes prevent 45 of the 48 refusals.
+Containment under RD-02 covers the rest.
+
+| Input                               | Documents | Cause                                                                                            | Fix                                                                                                                                                                                                                  |
+| ----------------------------------- | --------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `- One\n\n  More text.\n- Two\n`    | 28        | The printer adds a blank line between items of an already loose list. The page is the same.      | In `semantic` in `src/formatting.js`, treat a list as loose when the list or any item is spread, and give every item that value. [CommonMark](https://spec.commonmark.org/0.31.2/#lists) defines looseness this way. |
+| `Some text\n        - more text\n`  | 12        | A continuation line indented by four or more columns starts a new block once its indent is gone. | In `normalizeProse` in `src/markdown-printer.js`, join the line to the words before it. Do this for list markers, heading markers, setext underlines and code fences, as already done for numbers.                   |
+| `Choose one **_or_** the other.\n`  | 5         | Writing the emphasis with `*` gives `***or***`, which swaps the nesting.                         | Keep underscores for emphasis that is the only child of strong text, in both `src/markdown-printer.js` and `src/policy-formatting.js`.                                                                               |
+| `- item\n</example>\n` and `* --\n` | 3         | Rare parser corner cases.                                                                        | None. Leave them to RD-02.                                                                                                                                                                                           |
+
+#### RD-07: Join wrapped lines in lists and in styled text
+
+The guide promises one sentence per line, but v5 leaves two kinds of wrapped line:
+
+- In a list item, a line stays separate when the next one starts with code, a link or emphasis.
+  This accounts for 1,274 of the 1,570 lines.
+- A line that wraps inside bold, italic or link text is never joined.
+  This accounts for the other 296.
+
+Both come from DEC-03, item 2, which accepts an edit only inside one text node directly under the paragraph.
+Widen that rule by these two cases and keep every other check in `verifySentenceEdits`.
+Add two helpers to `src/source-positions.js`:
+
+```js
+const styledText = new Set(["strong", "emphasis", "delete", "link"]);
+
+/** Text leaves in source order, including those inside styled or linked text. */
+export function* textLeaves(parent, nested = false) {
+  for (let i = 0; i < parent.children.length; i++) {
+    const child = parent.children[i];
+    if (child.type === "text" && child.position)
+      yield { child, nested, sibling: parent.children[i + 1] };
+    else if (styledText.has(child.type)) yield* textLeaves(child, true);
+  }
+}
+
+/** A list item's indentation before an inline sibling belongs to the gap. */
+export function leafEnd(text, child, sibling) {
+  const right = child.position.end.offset;
+  const start = sibling?.position?.start.offset ?? right;
+  return start > right &&
+    /[\r\n]/u.test(text.slice(right - 1, start)) &&
+    /^[ \t\r\n]*$/u.test(text.slice(right, start))
+    ? start
+    : right;
+}
+```
+
+- **Verifier:** in `src/sentence-edit-verifier.js`, walk `textLeaves` instead of the paragraph's direct children, and use `leafEnd` as the right limit of a text node.
+  In nested text accept only joins.
+- **Lists:** in `scanParagraph` in `src/sentence-layout.js`, outside block quotes, accept a join when only indentation lies between the gap and the next token.
+  Extend the gap to that token.
+- **Styled text:** in `formatSentences`, also join each line break in nested text that `expressionGap` accepts and that rule 2 of RD-05 does not keep.
+  Inside math, take only the breaks that the math rule returns in `joins`.
+  Sort the paragraph's edits by position before applying them.
+
+Line breaks in block quotes and inside code stay as written, and so does one badge per line.
+
+#### RD-08: Return the publication scripts to their packaged form
+
+This replaces DEC-04, Slices 1B to 1D and DEC-06, Tier 1, item 6.
+Restore the publication scripts and their tests from signed `309cabefcc9c2d7db65d609b726fe2262bba0f1a`, the last commit before the hardening.
+That removes 8,074 lines, adds 388 and removes the code that contains all eleven open findings.
+
+- The scripts on `main` published 4.0.0 and 4.0.1.
+  Packaging v5 changed seven of them, with 161 added and 39 removed lines.
+- A registry version is written once.
+  [npm never accepts the same name and version again](https://docs.npmjs.com/cli/v11/commands/npm-publish), so the registry itself shows what happened.
+- [Staged publishing](https://docs.npmjs.com/staged-publishing) keeps a version private until the maintainer approves it with two-factor authentication.
+  A mistake before that approval reaches nobody.
+- The restored staging script already compares npm's returned digest with the archive.
+  After any error it records the outcome as unknown and tells the maintainer to inspect npm by hand, not to repeat the request.
+
+If a release stops halfway, use this table instead of code that reconstructs past attempts:
+
+| What npm and GitHub show                           | Action                                                               |
+| -------------------------------------------------- | -------------------------------------------------------------------- |
+| The version is absent and nothing is staged        | Stage the same archive again.                                        |
+| The version or stage exists and its digest matches | Do not upload. Continue with the next step.                          |
+| The version or stage exists and its digest differs | Stop and ask the maintainer.                                         |
+| An upload was refused but no version is visible    | Treat it as pending. Wait, then inspect the staged versions by hand. |
+| npm is complete and the GitHub release is missing  | Run only the GitHub release step.                                    |
+
+#### RD-09: Let 5.0.0 set the performance baseline
+
+5.0.0 needs no paired comparison with an older version.
+It qualifies on the existing [packed-corpus checks](../performance-qualification.md#packed-and-hosted-qualification): 30 seconds and 512 MiB, six runs per corpus, on Windows x64 and Linux x64.
+Its measurements become the baseline for later releases.
+
+#### RD-10: Review against written rules, at most twice
+
+The [review contract](#review-contract) replaces the triage rubric in DEC-06 and item 5 of section 7.
+
+#### RD-11: Rebase once, at the freeze
+
+`main` accepts only pull requests that are up to date with it, and only merge commits.
+One rebase just before the pull request keeps merge commits out of the branch and gives `main` a single merge commit for the release.
+Do not merge `main` into the branch.
+
+#### RD-12: Keep the first-party engine
+
+Do not port Snapper or ship its WebAssembly build.
+A port means about 10,700 lines of Rust with defects of their own.
+The WebAssembly build would bring back a third-party binary and refuses more documents than v5.
+Snapper stays a pinned development benchmark.
+
+### What the Maintainer Decides
+
+| Decision                                                                                            | Recommended                             | If declined                                                                       |
+| --------------------------------------------------------------------------------------------------- | --------------------------------------- | --------------------------------------------------------------------------------- |
+| RD-01: "not behind Snapper" is measured on real documents                                           | Accept                                  | Any generated string can still block the release.                                 |
+| RD-02 and RD-03: hold only the failing block, and report what `format` cannot fix as `info`         | Accept                                  | One wrapped block quote still stops `format` from writing anything.               |
+| RD-04: the closed math rule with its known costs, and new expected results for about 124 math tests | Accept                                  | The ranking stays, and the eight open math inputs each need another ranking case. |
+| RD-08: the publication rollback                                                                     | Accept                                  | The eleven findings are repaired in the added code and reviewed again.            |
+| RD-09: 5.0.0 sets the performance baseline                                                          | Accept                                  | 5.0.0 cannot be staged.                                                           |
+| RD-10: a finding blocks only under the review contract, with at most two repair rounds              | Accept                                  | Reviews keep the older rubric with one repair round and no fixed list of harms.   |
+| RD-11: one rebase and a forced push of `three-oh-five`                                              | Accept in principle, confirm at Step 10 | `main` is merged into the branch, which adds a merge commit.                      |
+
+RD-05 to RD-07 need no decision.
+They repair defects, and section 1, item 5 already requires v5 to match Snapper where Snapper is right.
+Steps 1 and 3 can start now.
+
+### Order of Work
+
+| Step | Result                                                         | Needs           | Can run beside |
+| ---- | -------------------------------------------------------------- | --------------- | -------------- |
+| 1    | Real-document gate                                             | nothing         | 3, 8           |
+| 2    | Failures stay in their block, and `check` agrees with `format` | 1, RD-02, RD-03 | 8              |
+| 3    | Common refusals fixed                                          | nothing         | 1, 8           |
+| 4    | Closed math rule                                               | 1, RD-01, RD-04 | 8              |
+| 5    | Quotation and initial rules                                    | 1               | 8              |
+| 6    | Wrapped lines joined                                           | 1               | 8              |
+| 7    | Shorter guide                                                  | 2, 4, 5, 6      | 8              |
+| 8    | Publication rollback and performance policy                    | RD-08, RD-09    | 1 to 7         |
+| 9    | One review of the formatter, one of publication                | 7, 8            | nothing        |
+| 10   | Rebase, freeze, qualify, release                               | 9, RD-11        | nothing        |
+
+Steps 2 to 6 edit the same few files, so do them one after another.
+Commit each step separately.
+The guardrails in section 6 apply to every step.
+
+#### Step 1: Freeze a set of real documents
+
+- **Files:** create `test/fixtures/real-documents/manifest.json`, `test/fixtures/real-documents/accepted-differences.json`, `scripts/real-documents.mjs` and `test/real-documents.test.js`.
+- **Set:** list public npm packages and public Git repositories by exact version or commit and digest, with the path and SHA-256 of each Markdown file.
+  Store no document text, because each document has its own license.
+  Choose sources without looking at how v5 formats them.
+  Aim for at least 5,000 distinct documents, including several hundred each with math, with prices, with Chinese or Japanese text, and with many quotations.
+  Record the real counts.
+- **Held-back part:** set aside each document whose path has a SHA-256 that starts with `0`, `1` or `2`, about one fifth.
+  Until Step 10 the script reports only totals for them, and nobody designs a fix from them.
+- **Checks per document:**
+  1. `format` does not refuse the document.
+  2. The rendered page is the same before and after.
+     Ask a second, independent renderer before calling a difference real, because `micromark` splits an indented code block that directly follows a list item.
+  3. A second `format` changes nothing.
+  4. `check` on the output reports no `sentence` or `formatter` error.
+  5. Each of these has an entry with a reason in `accepted-differences.json`: a sentence break that only Snapper makes, a line wrapped inside a sentence that only Snapper joins, and an authored break after a finished sentence that only v5 removes.
+     One entry can cover a whole kind, such as one badge per line.
+- **Check on a sample:** draw 300 breaks that only v5 adds, one per document, with a fixed seed.
+  Mark each as right, wrong or a matter of taste, and fix or record every wrong kind.
+  In a first sample of 120, one was wrong: v5 breaks before the bracket in ``Support `import defer ...` (#1682)``.
+- **Running it:** the script downloads into a cache outside the repository and verifies every digest.
+  It is not part of `npm test`.
+  Run it at every checkpoint and on the final archive.
+- **Done when:** a run on unchanged `f20ce41` reports refusals, whole-document holds and wrapped lines.
+  If it reports none, the set does not measure the problem and needs other sources.
+
+#### Step 2: Keep failures local and make `check` agree with `format`
+
+- **Files:** `src/formatting.js`, `src/sentence-layout.js`, `src/operation.js`, `docs/consumer-guide.md` and the tests named below.
+- **Layout stage,** in `prepareFormattedDocument`:
+  1. Format the whole document as now.
+  2. After `PRESERVATION` or `CONVERGENCE`, and no other error, format each top-level block alone and mark the ones that fail.
+  3. Replace each marked block with a one-line HTML comment that does not occur in the text, format the rest, and put the authored bytes back with LF line endings.
+  4. Run the preservation and convergence checks on the complete result.
+  5. If they fail, return the document unchanged and marked as held.
+- **Sentence stage,** in `formatSentences`:
+  1. Remove the whole-document holds for `preservesListStructure(tree)` and for `editable === false`.
+     Skip only the affected paragraph.
+  2. When the block structure differs after the edits, skip every top-level block that differs and try again.
+     Allow a small fixed number of tries, then return the text unchanged, so that a hostile document cannot cause quadratic work.
+- **Findings:** report each held block once as `formatter/held` with severity `info` and its line range.
+  In `auditSentenceLayout`, use the same edit decision as `formatSentences`, and give a finding severity `error` only when that decision is an edit.
+- **Tests:** about 15 tests expect the old whole-document behavior.
+  They are in `test/sentence-layout.test.js` (8), `test/formatting.test.js` (2), `test/serialization-identity.test.js` (2), `test/opinionated-defaults.test.js` (1), `test/formatter-edit-verifier.test.js` (1) and `test/formatter-source-mapped.test.js` (1).
+  Tests that inject a wrong printer result must still prove that the guard fires.
+  Let them assert that the block is held, its bytes are unchanged and the finding is reported.
+- **Done when** these examples and checks 1 to 4 of Step 1 pass, and a document of 1,000 failing blocks finishes in time proportional to its length:
+
+| Input                                                     | Result                                                                        |
+| --------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `Alpha!Beta.\n\nFirst one. Second one.\n`                 | The second paragraph is split. The first is unchanged with an `info` finding. |
+| `- item\n</example>\n\nFirst one. Second one.\n`          | The second paragraph is split. The list is unchanged with an `info` finding.  |
+| `> A long sentence that the author\n> wrapped by hand.\n` | Unchanged, `info` finding, exit status 0 for both `format` and `check`.       |
+| `これは文です。次の文です。\n`                            | Unchanged, `info` finding, exit status 0 for both `format` and `check`.       |
+
+#### Step 3: Fix the common refusals
+
+- **Files:** `src/formatting.js`, `src/markdown-printer.js`, `src/policy-formatting.js` and their tests.
+- **Changes:** the three fixes in RD-06.
+- **Done when:** the first three inputs in RD-06 format without a held block, their pages are unchanged and a second format changes nothing.
+  The expected results are `- One\n\n  More text.\n\n- Two\n`, `Some text - more text\n` and the unchanged `Choose one **_or_** the other.\n`.
+
+#### Step 4: Install the closed math rule
+
+- **Files:** `src/inline-math.js` and its tests.
+  Afterwards remove `selectChain` and `selectExpressions` from `src/sentence-policy.js` and `disjointExpressions` from `src/literal-protection.js`, with their tests in `test/sentence-visible-text.test.js`, if nothing else uses them.
+- **Reference check:** add a second, slow implementation to `test/inline-math.test.js`.
+  Let it list every set of pairs that share no dollar sign and choose by the order in RD-04.
+  Compare it with the scanner on short random strings over `$`, `\`, `a`, `2`, `.`, `!`, `=`, `+`, brackets, spaces and line breaks.
+- **Existing tests:** about 124 expect a choice of the old ranking.
+  They are in `test/inline-math.test.js` (52), `test/formatter-oracle-dollar-repairs.test.js` (29), `test/formatter-source-mapped.test.js` (12), `test/dollar-grammar.test.js` (9), `test/sentence-model.test.js` (7), `test/sentence-visible-text.test.js` (7), `test/dollar-reader.test.js` (5) and `test/formatter-oracle-contract.test.js` (3).
+  For each one, record the old result, the new result and the clause that decides it.
+  Never add a clause to save a test.
+- **Done when:** the math inputs in the [findings table](#open-findings-and-what-closes-them) give the listed results, the memory and time tests pass, and Step 1 shows no Snapper-only break caused by a dollar sign.
+
+#### Step 5: Add the quotation and initial rules
+
+- **Files:** `src/sentence-layout.js` and its tests.
+- **Changes:** the three rules in RD-05.
+  Apply rules 1 and 2 in both `formatSentences` and `auditSentenceLayout`, and rule 3 in `followsAbbreviation`.
+- **Done when:** every approved quotation test passes unchanged and these examples hold:
+
+| Input                                                                      | Result                            |
+| -------------------------------------------------------------------------- | --------------------------------- |
+| `The owner chose **“Accept the limit.”**\nThe note records that choice.\n` | unchanged, v5 now joins the lines |
+| `He asked “Why?”\nand left.\n`                                             | unchanged                         |
+| `The run ends with a Q&A. A later step sends the notes.\n`                 | breaks after `Q&A.`               |
+| `The export uses PROV-O. Each record has a source.\n`                      | breaks after `PROV-O.`            |
+| `The essay is by J.-P. Martin. It is long.\n`                              | breaks only after `Martin.`       |
+
+Two known differences remain after this step.
+Snapper breaks after the bracket in `A key for each tag (e.g. !!null, !!int ...). Yaml output is shown.` and v5 does not.
+v5 breaks before the bracket in ``Support `import defer ...` (#1682)`` and Snapper does not.
+Fix each with one rule about an ellipsis before a bracket, or record it.
+Of the nine other breaks that only Snapper makes, one is a Snapper mistake.
+Eight format like Snapper once their sentence stands alone, so reduce them from the whole paragraph.
+
+#### Step 6: Join wrapped lines
+
+- **Files:** `src/source-positions.js`, `src/sentence-edit-verifier.js`, `src/sentence-layout.js` and their tests.
+- **Changes:** RD-07.
+- **Existing tests:** one expects the old result, "lazy joins preserve adjacent inline atoms and independent visible punctuation" in `test/formatter-edit-verifier.test.js`.
+- **Done when:** the verifier still rejects an edit inside code, a heading, a table or a block quote, Step 1 shows no wrapped line without an accepted reason, and these examples hold:
+
+| Input                                                  | Result    |
+| ------------------------------------------------------ | --------- |
+| ``- Write the review to\n  `out.md` in the folder.\n`` | one line  |
+| `- To start, read\n  [the guide](guide.md) in full.\n` | one line  |
+| `The setting is **off by\ndefault** here.\n`           | one line  |
+| `The setting is [off by\ndefault](a.md) here.\n`       | one line  |
+| `> The setting is **off by\n> default** here.\n`       | unchanged |
+| ``Run `tool\n--flag` first.\n``                        | unchanged |
+
+The 28 lines that remain wrap inside reference-style link text, or directly after code or a link inside styled text.
+Fix or record them under check 5 of Step 1.
+
+#### Step 7: Shorten the guide to the written rules
+
+- **Files:** `docs/consumer-guide.md` and `docs/release-templates/CONTRIBUTING.md.in`.
+- **Changes:** replace the math bullet with the rule in RD-04 and add the RD-05 rules to the quotation bullet.
+  Replace the paragraph that says one sentence can stop edits throughout the document with the behavior in RD-02.
+  Say which wrapped lines stay as written, and explain what an `info` finding means.
+  Update the contributing advice about refused writes with `sentence/fused` findings.
+- **Done when:** every rule that a review may enforce is in the guide, and both files pass the Markdown check.
+
+#### Step 8: Restore the publication scripts and set the baseline
+
+- **Restore from `309cabefcc9c2d7db65d609b726fe2262bba0f1a`:**
+  - in `scripts/`: `publication-history.js`, `publication-origins.js`, `publication-artifact.js`, `publication-attempts.js`, `release-history.js`, `release-staging-recovery.js`, `release-staging-evidence.js`, `release-assets.js`, `release-continuation.js`, `stage-release-package.js`, `release-controller.js` and `release-operation.js`;
+  - in `test/`: `core-only-release.test.js`, `publication-attempts.test.js`, `publication-history-fixture.js`, `publication.test.js`, `release-continuation.test.js`, `release-controller.test.js`, `release-fixture.js`, `release-history.test.js`, `release-payload-fixture.js`, `release-payload.test.js` and `release-staging.test.js`.
+- **Delete:** `scripts/publication-history-verifier.js` and `test/publication-history-parity.test.js`.
+- **Documentation:** remove the paragraph about schema 2 origin maps from `docs/release-operations.md`, and add the recovery table from RD-08.
+- **One loss to check:** the rollback drops `matchesRecoveryTarget` and `primaryRecoveryArchiveOptions`, which let a partial recovery read an older core archive.
+  Rehearse one partial recovery with the restored scripts.
+  If it cannot read the 4.0.1 archive, keep those two functions, their callers and their tests.
+- **Performance policy:** in `scripts/release-coordinates.js`, let `requiresReleasePerformance` return `false` when the release contract's backend is `first-party`.
+  Update the tests and the sentence in `docs/performance-paired-qualification.md` that calls the policy open.
+- **Done when:** `npm run graph:dependencies`, `npm run check:architecture`, `npm run check:source` and the complete test suite pass, and the readiness check accepts a 5.0.0 candidate without paired evidence.
+  Run the release tests with the project's Python environment active, because several need it.
+
+#### Step 9: Review each part once
+
+Review the formatter (Steps 1 to 7) and the publication change (Step 8) as two checkpoints under the review contract.
+Before each one, run the full source checks, the 130 pinned documents, the external corpora and the Step 1 gate.
+
+#### Step 10: Rebase, freeze and release
+
+1. Ask the maintainer to confirm the tag and the forced push below.
+2. Fetch `origin`, then create and push a signed tag at the old branch tip.
+   The project's records cite more than 40 branch commits by hash, about 180 times, and the tag keeps those commits reachable.
+3. Rebase onto `origin/main` with signing on.
+   On 22 December 2026 the replay stopped at 5 of 232 commits: `eb10991`, `429ac44`, `7402b0d`, `9ad2bb0` and `1e2e736`.
+   A single merge conflicts in 12 files.
+4. Compare the result with a trial merge of the old tip.
+   Both trees must be identical.
+5. Re-pin the Snapper benchmark deliberately, because `main` changed the WebAssembly file and its patch.
+6. Force-push with a lease, open the pull request and let the required `CI / acceptance` check pass.
+7. Freeze the candidate.
+   Reveal the held-back documents from Step 1 and open the sealed holdout panels once.
+   Fix a failure only if it breaks a written rule or changes content.
+   Never change a rule to suit a holdout case.
+8. Follow Slices 3B to 3D for package checks, all Node versions, the final review and then the Security review.
+9. Merge with a merge commit, stage 5.0.0, approve it with two-factor authentication, verify the public version and finish the GitHub release.
+
+### Review Contract
+
+1. The scope is the written rules in the guide and `docs/release-operations.md`, plus the changed code.
+2. A finding blocks only if a script reproduces it and it is one of these:
+   - the rendered page or literal content changes;
+   - the program crashes, hangs, refuses a document or exceeds a budget;
+   - a second format changes the output;
+   - a written rule is broken;
+   - a check in Step 1 fails.
+3. Each finding states the input, the result, the expected result and the rule that says so.
+   Without a rule or one of the harms above, record it as a known limit and close it.
+4. The first round covers the full change.
+   A later round covers only the repair and the code it affects.
+5. There are at most two repair rounds per checkpoint.
+6. If a defect family returns after its repair, remove or narrow that behavior so the text stays as written.
+   Do not add another special case.
+7. Keep the existing rules for reviewers: one combined read-only session per checkpoint, complete coverage of the change, and Security only after ordinary review is clean.
+
+### Open Findings and What Closes Them
+
+| Finding                                                                 | v5 at `f20ce41`                                     | Result with this revision                          | Closed by       |
+| ----------------------------------------------------------------------- | --------------------------------------------------- | -------------------------------------------------- | --------------- |
+| `Compute $2··/··x². See eq. 2$.` and the same with `=··\|x\|`           | removes formula spaces and splits inside            | unchanged                                          | Step 4          |
+| `Compute $2··+··sin (-2). Case 2$.` and the same with `/··max (2, 3)`   | removes formula spaces and splits inside            | unchanged                                          | Step 4          |
+| `Compute $2··f(x). Case 2$.`                                            | removes formula spaces and splits inside            | unchanged                                          | Step 4          |
+| `Rate: $10/month (US). Hurry!Next. Use f(x)$x··+··y$.`                  | removes formula spaces                              | unchanged                                          | Step 4          |
+| `Rate: $5/h. Use f(x)$x··^··2. See Equation 2$.`                        | removes formula spaces and splits inside            | breaks only after `$5/h.`                          | Step 4          |
+| `Price: $10 - \$5. Use f(x)$x··+··y$.`                                  | removes formula spaces                              | breaks only after `\$5.`                           | Step 4          |
+| `He said “``Use 12” boards. Read “Chapter 2” now!''”\nNext.`            | splits the quotation and joins the next line        | unchanged                                          | Step 5          |
+| `He said ``Wait! Type « here.''\nNext.`, and the same with `「` or `（` | splits the quotation and joins the next line        | unchanged                                          | Step 5          |
+| `He said `` Wait! Do it! ''\nThen he left.`                             | joins the next line                                 | unchanged                                          | Step 5          |
+| The same text on one line                                               | does not split                                      | does not split, although Snapper does: known limit | Review contract |
+| `9. Test\n1. [x]\n   $$\n       > 0\n   $$\n`                           | refuses the document                                | unchanged                                          | Step 2          |
+| `- [x] $$\n      > 0\n      $$\n`                                       | correct, and wrong only when the printer runs alone | correct                                            | Review contract |
+
+The eleven publication findings are npm responses and step inventories for attempts that did not run, native ownership, older predecessor journals, setup retry archives, companion digests, repository identity, restore-waiver authority, acquired archive identity, artifact IDs without a receipt, and duplicate stage IDs.
+Step 8 removes the code that contains them.
+
+### Not Yet Tested
+
+- The trial build ran on the 6,236 documents and on the 32 formatter test files.
+  In those files 140 tests expect the older behavior: 124 for math, 15 for whole-document holds and one for joins.
+  All others pass, including every quotation test.
+- The trial did not run on the full suite, the architecture check, Linux or another Node version.
+- RD-03 has not been built.
+  The trial still reported leftover findings as errors.
+- The time and memory cost of holding many blocks has not been measured.
+- The rollback was tried in a separate clone.
+  The release tests that could run there passed, but the full suite, the architecture check and a release rehearsal did not run.
+- The performance policy change has not been built.
+- Few of the documents contain much math, which is why Step 1 asks for more.
+
+### When to Stop and Re-Plan
+
+1. The Step 1 gate shows a Snapper-only result or a changed page that the written rules cannot explain.
+2. The closed math rule damages formulas in ordinary documents of the new set.
+3. A second repair round still leaves a blocking finding.
+4. The restored publication scripts cannot complete a rehearsal of 5.0.0.
 
 ---
 
@@ -22,6 +711,8 @@ Any agent executing this plan must obey every constraint below without exception
    Installed archive size and cold-start wins from replacing the 155 transitive packages of 4.0.1 must remain intact.
 2. **Local signed commits only — NO pushes:** Use detailed per-file signed commits (matching the `committing-to-git` convention).
    Commit at slice/milestone boundaries before running native reviews.
+   On 22 December 2026 the maintainer authorized one push of `three-oh-five` with this revision.
+   Every later push needs a new approval.
 3. **Immutable historical plan:** Never modify `docs/plans/2026-12-12-first-party-markdown-quality.md` or `LICENSE`.
 4. **Node version policy:** Active repository pin is Node `26.15.0` (used exclusively during ordinary Milestone 1 and Milestone 2 iteration).
    Full multi-Node compatibility lanes (`22.13.0`, `22.23.5`, `24.23.0`, `26.15.0`) run in Milestone 3 final qualification.
@@ -150,6 +841,9 @@ All implementation work in Milestones 1–3 obeys these six locked decisions:
 
 ### DEC-01: Closed, Purely Lexical Inline-Math Grammar (Zero English Wordlists, Pure GFM AST Preserved)
 
+**Revised on 22 December 2026, subject to the maintainer's decision.**
+[RD-04](#rd-04-use-one-closed-published-math-rule) replaces the last bullet of rule 5, all of rule 6 and the interval selector in rules 5 and 8.
+
 **Crucial Parser Boundary:** `src/markdown-parser.js` and `src/markdown-inlines.js` MUST remain 100% pure CommonMark/GFM (`mdast-util-from-markdown` parity is enforced by `test/markdown-parser.test.js` and `test/markdown-inlines.test.js`).
 Inline math is NOT added as a new node type inside `parse()`.
 Instead, a single pure, deterministic, linear-time lexical scanner (`src/inline-math.js`) scans **every CommonMark/GFM `text` node** (inside paragraphs, emphasis, strong, delete, links, headings, and table cells) identically across `src/markdown-printer.js`, `src/sentence-layout.js`, and `scripts/formatter-oracle/generated-corpus.mjs`.
@@ -193,6 +887,9 @@ Therefore `scanInlineMath` produces identical math spans before and after `markd
 
 ### DEC-02: Closed, Linear-Time Quotation Scope Grammar
 
+**Extended on 22 December 2026.**
+[RD-05](#rd-05-leave-unresolved-quotations-as-written) adds three small rules.
+
 Replace the ad-hoc multi-pass provisional lookahead in `src/sentence-layout.js:560-925` (`texScopeEnds`, `texMeasurementMarks`, `texQuotationMarks`) with a **single closed, linear-time delimiter-stack resolver** per paragraph:
 
 1. **Supported paired quotation delimiters:**
@@ -211,6 +908,10 @@ Replace the ad-hoc multi-pass provisional lookahead in `src/sentence-layout.js:5
    - Arbitrarily nested mixed ASCII/curly/TeX quotes with ambiguous same-glyph measurement marks or unquoted code assignments are out of scope for heuristic inference; authors should use curly quotes or inline code spans (`` `name = ''` ``), and the formatter guarantees safe preservation of authored breaks without `PRESERVATION`/`CONVERGENCE` errors.
 
 ### DEC-03: Remove Post-Hoc `align()` Projection; Use Direct AST-Bound Sentence Edit Verification
+
+**Extended on 22 December 2026.**
+[RD-07](#rd-07-join-wrapped-lines-in-lists-and-in-styled-text) widens item 2, rule 2 for two kinds of join.
+If the maintainer accepts it, [RD-02](#rd-02-keep-a-failure-inside-its-block) limits a held proposal to its block or paragraph.
 
 1. **Delete cross-parse projection:** Remove `planView`, `align`, `measuredLeaf`, `shaped`, and `OffsetTable`-based leaf re-matching across `formatLayout` from `src/source-ownership.js` and `src/formatting.js`.
    - `src/formatting.js` no longer computes `sourceOwnership(text, tree(text))` before `layoutPolicy` or projects it across `protectedLayout` and `sentenceInput`.
@@ -231,6 +932,9 @@ Replace the ad-hoc multi-pass provisional lookahead in `src/sentence-layout.js:5
      - `onVerifiedEdits` is always invoked with a structured disposition `{ status: "applied" | "unchanged" | "held", edits, ranges }` so callers distinguish a refused/held proposal (`status: "held"`) from a verified zero-edit repeat (`status: "unchanged"`, `edits: []`).
 
 ### DEC-04: Single Shared Publication-History Verification Kernel
+
+**Revised on 22 December 2026, subject to the maintainer's decision.**
+[RD-08](#rd-08-return-the-publication-scripts-to-their-packaged-form) replaces this decision.
 
 Extract one pure, side-effect-free verification module `scripts/publication-history-verifier.js` implementing a canonical finite state machine over normalized publication history records, used by **both** live admission (`scripts/publication-history.js`, `scripts/publication-origins.js`) and offline archive verification (`scripts/release-staging-evidence.js`):
 
@@ -265,6 +969,10 @@ In `src/execution.js:237-260`:
   - If the child already exited (`alive === false`), preserve the original `failure` (`EXECUTION_TIMEOUT`, `CANCELLED`, or `REPORT_LIMIT`).
 
 ### DEC-06: Two-Tier Test Oracle & Review Triage Stopping Rule
+
+**Revised on 22 December 2026, subject to the maintainer's decision.**
+[RD-01](#rd-01-judge-the-formatter-on-real-documents) replaces Tier 1, item 3, and [RD-08](#rd-08-return-the-publication-scripts-to-their-packaged-form) replaces item 6.
+The [review contract](#review-contract) replaces the triage rubric.
 
 To end review churn permanently, divide verification into two explicit tiers and enforce a strict review triage rubric:
 
@@ -303,6 +1011,9 @@ To end review churn permanently, divide verification into two explicit tiers and
 ---
 
 ### Milestone 1: Operational Cleanup and Unified Publication-History Verification
+
+**Slice 1A is done.**
+[Step 8](#step-8-restore-the-publication-scripts-and-set-the-baseline) of the controlling revision replaces Slices 1B to 1D if the maintainer accepts RD-08.
 
 **Goal:** Resolve `OP-01` and all 5 qualification P2 findings (`QUAL-01` through `QUAL-05`), achieve a clean Milestone 1 native review, and permanently close the qualification hold (excluding external pre-v5 historical archives `QUAL-EXT`).
 
@@ -376,6 +1087,9 @@ Keep both holdouts sealed and defer Security until ordinary review issues are re
 ---
 
 ### Milestone 2: Formal Specification, Pure Lexical Inline-Math Scanner, Closed Quotation Stack, and Direct AST-Bound Edit Verifier
+
+**Slices 2A to 2F are built.**
+Steps 1 to 7 of the [controlling revision](#order-of-work) replace the open review and repair work below.
 
 **Goal:** Eliminate ~2,000+ lines of brittle English-wordlist heuristics and post-hoc cross-parse `align()` machinery, resolve all 35 formatter findings (`FMT-01` through `FMT-35`), preserve 100% of Tier 1 obligations, pass metamorphic `fast-check` fuzzing, and close Milestone 2 with a clean native review under the triage rubric.
 
@@ -550,6 +1264,8 @@ The eleven separate Milestone 1 blockers remain in force before Milestone 3, eit
 
 ### Milestone 3: Candidate Freeze, Holdout Reveal, Multi-Node Qualification, and Final Security Review
 
+[Step 10](#step-10-rebase-freeze-and-release) of the controlling revision sets the order around these slices.
+
 **Goal:** Prove installed-package behavior across all supported Node runtimes, evaluate the sealed holdout once, pass final code review and Codex Security review, and reach release readiness.
 
 #### Slice 3A — Candidate Freeze and One-Time Holdout Reveal
@@ -611,3 +1327,4 @@ Halt implementation and escalate for a targeted re-plan if any of the following 
 3. **Shared publication-history kernel conflict:** Unifying `scripts/publication-history.js` and `scripts/release-staging-evidence.js` reveals an intentional semantic difference between live admission and archived verification not documented in `docs/release-operations.md` or existing release tests.
 4. **Architecture rule violation:** `npm run check:architecture` flags a cycle or forbidden boundary edge that requires splitting an existing `scripts/` module beyond `scripts/publication-history-verifier.js`.
 5. **More than one follow-up review cycle per milestone:** If a milestone's single follow-up repair commit still returns Bucket 1 (in-spec) findings from native review, stop immediately rather than entering a third repair loop.
+   The [review contract](#review-contract) of 22 December 2026 proposes two repair rounds per checkpoint instead.

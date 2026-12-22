@@ -76,6 +76,15 @@ The observed local branch had a removed upstream.
   Markdown Quality has no demonstrated need for that package's native writer, ACL experiments or NTFS requirement.
 
 Coordinate with `docs/plans/2026-12-19-v5-churn-free-completion-implementation-plan.md`.
+Its revision of 22 December 2026 affects this plan in three ways:
+
+- 5.0.0 does not wait for this backport.
+  Do the read-only inventory in SLICE-001 at any time, and everything else after 5.0.0 ships.
+- The revision proposes to return the publication scripts to their packaged form.
+  If the maintainer accepts, `scripts/publication-history-verifier.js` and `test/publication-history-parity.test.js` no longer exist, so drop them from SLICE-005 and from check V5.
+- SLICE-001 to SLICE-004 and SLICE-006 do not depend on the eleven open publication findings.
+  Only SLICE-005 has to wait for the settled recovery contract.
+
 Keep its historical evidence holds, external comparison policy, reserved formatter cases and review boundaries intact.
 The backport has no reason to open a reserved corpus.
 Carry forward the existing compact evidence and reuse contracts in `docs/plans/compact-qualification-evidence.md`, `docs/plans/ci-verification-reuse.md` and `docs/release-operations.md`.
