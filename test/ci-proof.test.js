@@ -76,6 +76,15 @@ const coreIdentity = {
   integrity: "sha512-" + Buffer.alloc(64).toString("base64"),
 };
 const toolManifestSha256 = "c".repeat(64);
+// The checkout keeps the module that v5 is compared with, not the one 4.0.1
+// shipped. Give 4.0.1 its own identity.
+const shippedWasm = (version) =>
+  corpusOracles.reviewedDiagnosticAdditions[version]?.wasmSha256 ??
+  engine.wasmSha256;
+const wasmEngine = (version) => ({
+  ...engine,
+  wasmSha256: shippedWasm(version),
+});
 const firstPartyEngine = (version) => ({
   backend: "first-party",
   target: "node",
@@ -404,7 +413,7 @@ function fixture(attempt = 1, fork = false, candidateVersion = version) {
   const layoutEngine =
     contract.backend === "first-party"
       ? firstPartyEngine(candidateVersion)
-      : engine;
+      : wasmEngine(candidateVersion);
   const now = Date.parse("2026-10-27T12:00:00Z"),
     repo = { id: 11, full_name: repository, default_branch: "main" };
   const matrix = nodeMatrixFixture();
@@ -1022,6 +1031,10 @@ async function redirectedCoreQualification(
     integrity:
       "sha512-" + createHash("sha512").update(archive).digest("base64"),
   };
+  const wasm = JSON.parse(
+    await readFile(new URL("../assets/tool-manifest.json", import.meta.url)),
+  );
+  wasm.engine.wasm.sha256 = shippedWasm(candidateVersion);
   const manifest = {
     schemaVersion: 2,
     version: core.version,
@@ -1034,9 +1047,7 @@ async function redirectedCoreQualification(
     },
     qualificationMatrix: f.matrix,
     runtimePolicy: nodeSupport,
-    wasm: JSON.parse(
-      await readFile(new URL("../assets/tool-manifest.json", import.meta.url)),
-    ),
+    wasm,
     toolManifestSha256: "c".repeat(64),
     sbom: { filename: "source-sbom.cdx.json", sha256: digest(sbom) },
   };
@@ -1989,7 +2000,14 @@ test("patch qualification binds corpus correctness to the named pins and referen
     sleep: noWait,
     readRelease: async (...args) => {
       const inputs = await readRelease(...args);
-      return { ...inputs, release: { ...inputs.release, version: patch } };
+      return {
+        ...inputs,
+        release: {
+          ...inputs.release,
+          version: patch,
+          engine: wasmEngine(patch),
+        },
+      };
     },
   };
   assert.equal((await createReceipt(inputs)).mode, "FULL");
