@@ -35,7 +35,8 @@ They are listed under [What the Maintainer Decides](#what-the-maintainer-decides
 6. Return the publication scripts to the form they had when v5 was packaged.
    All eleven open publication findings are in code added after that.
 7. Review each part against written rules, with at most two repair rounds.
-8. Rebase once onto `main`, freeze, qualify and release.
+8. Freeze, qualify and release.
+   The branch already sits on the current `main`.
 
 ### Where Things Stand
 
@@ -429,11 +430,35 @@ Its measurements become the baseline for later releases.
 
 The [review contract](#review-contract) replaces the triage rubric in DEC-06 and item 5 of section 7.
 
-#### RD-11: Rebase once, at the freeze
+#### RD-11: Keep the branch on top of `main`
 
 `main` accepts only pull requests that are up to date with it, and only merge commits.
-One rebase just before the pull request keeps merge commits out of the branch and gives `main` a single merge commit for the release.
+On 23 December 2026 the branch was rebased onto `main` at `bfea3a46511bbfcb15cde12fb0c01b1c48e611b0`, as the maintainer asked.
+It has no merge commits, so the pull request gives `main` one merge commit for the release.
 Do not merge `main` into the branch.
+If `main` moves before the pull request merges, rebase again and ask the maintainer before the forced push.
+
+The rebase keeps what 4.0.1 added to `main`, with two exceptions:
+
+- v5 compares itself with the Snapper module whose results were reviewed.
+  Its SHA-256 is `336241cb53be79a6ba4b7ee5a7b496ecb07fac63e6178ab809191bb5c7e27717`.
+  `main` rebuilt that module for 4.0.1, so a separate commit puts the reviewed one back.
+  Never exchange the two.
+- `main` checks the source before its WebAssembly verifier job.
+  v5 has no such job and checks the source in the fresh release workflow instead.
+
+Records, comments and commit messages now cite the rebased commits.
+Reviews and measurements from before the rebase ran on the original commits, which made the same changes without the 4.0.1 work from `main`.
+The signed tag `three-oh-five-before-rebase` keeps the originals.
+Five old hashes remain, because tests fix the names that contain them and because the 12 December plan must not change:
+
+| Old hash  | Where it remains                                                            | Commit now |
+| --------- | --------------------------------------------------------------------------- | ---------- |
+| `a56e2df` | The fixture `review-a56e2df.json` and its case names                        | `2eff8ae`  |
+| `cb2c502` | Case names with `cb2c502-installed`, `cb2c502-native` or `approved-cb2c502` | `308f8ee`  |
+| `e1a7984` | Case names with `e1a7984-shadow`                                            | `c421549`  |
+| `3705858` | The 12 December plan                                                        | `57e3ec3`  |
+| `1ce0245` | The 12 December plan                                                        | `eafaa79`  |
 
 #### RD-12: Keep the first-party engine
 
@@ -444,15 +469,14 @@ Snapper stays a pinned development benchmark.
 
 ### What the Maintainer Decides
 
-| Decision                                                                                            | Recommended                             | If declined                                                                       |
-| --------------------------------------------------------------------------------------------------- | --------------------------------------- | --------------------------------------------------------------------------------- |
-| RD-01: "not behind Snapper" is measured on real documents                                           | Accept                                  | Any generated string can still block the release.                                 |
-| RD-02 and RD-03: hold only the failing block, and report what `format` cannot fix as `info`         | Accept                                  | One wrapped block quote still stops `format` from writing anything.               |
-| RD-04: the closed math rule with its known costs, and new expected results for about 124 math tests | Accept                                  | The ranking stays, and the eight open math inputs each need another ranking case. |
-| RD-08: the publication rollback                                                                     | Accept                                  | The eleven findings are repaired in the added code and reviewed again.            |
-| RD-09: 5.0.0 sets the performance baseline                                                          | Accept                                  | 5.0.0 cannot be staged.                                                           |
-| RD-10: a finding blocks only under the review contract, with at most two repair rounds              | Accept                                  | Reviews keep the older rubric with one repair round and no fixed list of harms.   |
-| RD-11: one rebase and a forced push of `three-oh-five`                                              | Accept in principle, confirm at Step 10 | `main` is merged into the branch, which adds a merge commit.                      |
+| Decision                                                                                            | Recommended | If declined                                                                       |
+| --------------------------------------------------------------------------------------------------- | ----------- | --------------------------------------------------------------------------------- |
+| RD-01: "not behind Snapper" is measured on real documents                                           | Accept      | Any generated string can still block the release.                                 |
+| RD-02 and RD-03: hold only the failing block, and report what `format` cannot fix as `info`         | Accept      | One wrapped block quote still stops `format` from writing anything.               |
+| RD-04: the closed math rule with its known costs, and new expected results for about 124 math tests | Accept      | The ranking stays, and the eight open math inputs each need another ranking case. |
+| RD-08: the publication rollback                                                                     | Accept      | The eleven findings are repaired in the added code and reviewed again.            |
+| RD-09: 5.0.0 sets the performance baseline                                                          | Accept      | 5.0.0 cannot be staged.                                                           |
+| RD-10: a finding blocks only under the review contract, with at most two repair rounds              | Accept      | Reviews keep the older rubric with one repair round and no fixed list of harms.   |
 
 RD-05 to RD-07 need no decision.
 They repair defects, and section 1, item 5 already requires v5 to match Snapper where Snapper is right.
@@ -471,7 +495,7 @@ Steps 1 and 3 can start now.
 | 7    | Shorter guide                                                  | 2, 4, 5, 6      | 8              |
 | 8    | Publication rollback and performance policy                    | RD-08, RD-09    | 1 to 7         |
 | 9    | One review of the formatter, one of publication                | 7, 8            | nothing        |
-| 10   | Rebase, freeze, qualify, release                               | 9, RD-11        | nothing        |
+| 10   | Freeze, qualify, release                                       | 9               | nothing        |
 
 Steps 2 to 6 edit the same few files, so do them one after another.
 Commit each step separately.
@@ -623,24 +647,17 @@ Fix or record them under check 5 of Step 1.
 Review the formatter (Steps 1 to 7) and the publication change (Step 8) as two checkpoints under the review contract.
 Before each one, run the full source checks, the 130 pinned documents, the external corpora and the Step 1 gate.
 
-#### Step 10: Rebase, freeze and release
+#### Step 10: Freeze and release
 
-1. Ask the maintainer to confirm the tag and the forced push below.
-2. Fetch `origin`, then create and push a signed tag at the old branch tip.
-   The project's records cite more than 40 branch commits by hash, about 180 times, and the tag keeps those commits reachable.
-3. Rebase onto `origin/main` with signing on.
-   On 22 December 2026 the replay stopped at 5 of 232 commits: `e0d9c9e`, `1737c42`, `7e3e0bb`, `dbb6e39` and `4e71ec4`.
-   A single merge conflicts in 12 files.
-4. Compare the result with a trial merge of the old tip.
-   Both trees must be identical.
-5. Re-pin the Snapper benchmark deliberately, because `main` changed the WebAssembly file and its patch.
-6. Force-push with a lease, open the pull request and let the required `CI / acceptance` check pass.
-7. Freeze the candidate.
+1. Fetch `origin` and check that the branch contains `origin/main`.
+   If it does not, follow RD-11 and repeat the checks that Step 9 lists.
+2. With the maintainer's approval, push the branch, open the pull request and let the required `CI / acceptance` check pass.
+3. Freeze the candidate.
    Reveal the held-back documents from Step 1 and open the sealed holdout panels once.
    Fix a failure only if it breaks a written rule or changes content.
    Never change a rule to suit a holdout case.
-8. Follow Slices 3B to 3D for package checks, all Node versions, the final review and then the Security review.
-9. Merge with a merge commit, stage 5.0.0, approve it with two-factor authentication, verify the public version and finish the GitHub release.
+4. Follow Slices 3B to 3D for package checks, all Node versions, the final review and then the Security review.
+5. Merge with a merge commit, stage 5.0.0, approve it with two-factor authentication, verify the public version and finish the GitHub release.
 
 ### Review Contract
 
@@ -1264,7 +1281,7 @@ The eleven separate Milestone 1 blockers remain in force before Milestone 3, eit
 
 ### Milestone 3: Candidate Freeze, Holdout Reveal, Multi-Node Qualification, and Final Security Review
 
-[Step 10](#step-10-rebase-freeze-and-release) of the controlling revision sets the order around these slices.
+[Step 10](#step-10-freeze-and-release) of the controlling revision sets the order around these slices.
 
 **Goal:** Prove installed-package behavior across all supported Node runtimes, evaluate the sealed holdout once, pass final code review and Codex Security review, and reach release readiness.
 
@@ -1315,6 +1332,7 @@ The eleven separate Milestone 1 blockers remain in force before Milestone 3, eit
 6. **`LICENSE` integrity check:** `scripts/verify.js` asserts the exact SHA-256 of `LICENSE` (`8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef`); never touch `LICENSE`.
 7. **Clean tree for `npm pack` / architecture checks:** Untracked scratch files inside the repository root fail package inventory checks; put any temporary test scratch outside the repository (e.g., OS `tmpdir()`).
 8. **Native review transcript verification:** Do not treat exit code `0` as a completed review; verify every modified file's full line range appears in the reviewer transcript.
+9. **Tracked JSON (`npm run check:source`):** Since the rebase, this check also runs JSON Quality on every tracked JSON file, so new JSON fixtures must pass it.
 
 ---
 
