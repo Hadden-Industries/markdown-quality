@@ -170,6 +170,7 @@ test("the public operation flushes workloads at the existing 32-document work bo
   }
 });
 
+// The worker reports progress when it starts to check sentences.
 function observeEntry(t, action) {
   const on = Worker.prototype.on;
   const entered = new Set();
@@ -178,7 +179,7 @@ function observeEntry(t, action) {
     return on.call(this, event, (data) => {
       if (data.progress && !entered.has(this)) {
         entered.add(this);
-        action?.();
+        action();
       }
       listener.call(this, data);
     });
@@ -196,10 +197,12 @@ for (const mode of ["deadline", "abort"]) {
         "# Heading\n\n" + "One sentence. Another sentence.\n\n".repeat(32_768);
       const root = consumer(t, { "a.md": dense, "b.md": original });
       const abort = new AbortController();
-      const entered = observeEntry(
-        t,
-        mode === "abort" ? () => abort.abort() : undefined,
-      );
+      const now = performance.now.bind(performance);
+      const entered = observeEntry(t, () => {
+        if (mode === "abort") abort.abort();
+        // Let the limit pass here, however fast the machine is.
+        else t.mock.method(performance, "now", () => now() + 60_000);
+      });
       const report = await analyzeOperation(
         {
           root,
@@ -207,7 +210,7 @@ for (const mode of ["deadline", "abort"]) {
           concurrency: 4,
           analyzerLimits: {
             documentAnalysisTimeoutMs: null,
-            sentenceFormatterTimeoutMs: mode === "deadline" ? 1 : null,
+            sentenceFormatterTimeoutMs: mode === "deadline" ? 30_000 : null,
           },
         },
         null,

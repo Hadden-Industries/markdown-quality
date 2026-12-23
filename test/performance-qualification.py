@@ -54,7 +54,7 @@ class QualificationTests(unittest.TestCase):
 
     def test_retired_candidate_stops_before_reading_or_launching_comparison(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             (root / "package.json").write_text(json.dumps({"name": PACKAGE_NAME, "version": "4.0.1"}))
             cli = root / "src/cli.js"
             cli.parent.mkdir()
@@ -146,7 +146,8 @@ class QualificationTests(unittest.TestCase):
     def exercise(self, *, elapsed=29999, peak=536870912, mutate=None, change_stage=None, correctness_only=False,
                  version="1.0.3"):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            # The qualifier resolves the package. A Windows runner can have a short temporary path.
+            root = Path(directory).resolve()
             (root / "package.json").write_text(json.dumps({"name": PACKAGE_NAME, "version": version}))
             cli = root / "src/cli.js"
             cli.parent.mkdir()

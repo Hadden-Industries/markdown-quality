@@ -33,7 +33,10 @@ export function assertOraclePaths({ root, env, file, valid, invalid }) {
   );
   const absolute = resolve(root, "scripts/formatter-oracle", file);
   const reports = [];
-  const paths = new Set([absolute, toNamespacedPath(absolute)]);
+  const paths = new Set([absolute]);
+  // Node 22.23.5 cannot start any script through a Windows namespace path.
+  if (!process.version.startsWith("v22."))
+    paths.add(toNamespacedPath(absolute));
   if (process.platform === "win32") {
     const caseAlias = absolute.replace(/\bscripts\b/iu, "Scripts");
     if (
