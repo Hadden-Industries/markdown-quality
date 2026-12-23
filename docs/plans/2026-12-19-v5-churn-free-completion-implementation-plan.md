@@ -225,7 +225,7 @@ RD-16 needs no decision, because it gives the results that RD-06 and RD-07 alrea
 | 9.1  | The missing checks exist and fail on the current head (done)     | nothing           |
 | 9.2  | Raw HTML rule (done)                                             | 9.1, RD-13        |
 | 9.3  | The printer keeps indentation and never joins (done)             | 9.2               |
-| 9.4  | Line breaks after a stop stay                                    | 9.3, RD-15        |
+| 9.4  | Line breaks after a stop stay (done)                             | 9.3, RD-15        |
 | 9.5  | Formulas stay as written                                         | 9.4, RD-14        |
 | 9.6  | The guide and the accepted differences match the rules           | 9.5               |
 | 9.7  | All local checks pass                                            | 9.6               |
@@ -341,11 +341,19 @@ The formula check also found two gaps in the trial, which Step 9.5 closes:
 
 #### Step 9.4: Keep line breaks after a stop
 
-- **Files:** `src/literal-protection.js`, `src/sentence-layout.js` and their tests.
-- **Changes:** in `expressionGap`, replace everything from the comment "Decode only for classification" to the end.
-  Replace `displayedEdges` and the old `displayedEnding` with the new `displayedEnding`, and drop the lookahead from `protectedBreaks`.
-  Only the end of a run matters now, so `literalEdges` becomes `literalEnding` and each `edges` field becomes `ending`.
-- **Done when** these examples hold and the frozen set loses no authored break that the fixture does not explain:
+**Done on 23 December 2026.**
+
+- **Rule:** `endsWithStop` says whether a text ends with a sentence stop once closing marks and invisible characters are left out.
+  `protectedBreaks` carries that answer through a paragraph, past tags, comments and footnote references.
+  A break stays when the answer is yes and the source character before the break is not the stop itself.
+  The sentence pass already keeps a break directly after a stop.
+- **Formulas:** `expressionGap` ends a formula at a break after a stop.
+  It decodes the line first, so `&period;` counts as a stop.
+- **Lookahead:** a comment or a footnote mark no longer borrows a word from behind a break that stays.
+  Without this, `Ready! [^†]` above `Next.` got a second break, in front of the mark.
+- **Changed from the trial:** the trial joined a line after an encoded stop or an encoded space, and it kept a whole paragraph as written where the lookahead and the rule disagreed.
+- **Result:** these examples hold.
+  All 22,640 combinations of 30 stops, 20 kinds of text around them, 5 containers and 8 following texts keep their break.
 
 | Input                                          | Result    |
 | ---------------------------------------------- | --------- |
@@ -355,70 +363,8 @@ The formula check also found two gaps in the trial, which Step 9.5 closes:
 | `Wait...\nwhat happens next is unclear.\n`     | one line  |
 | `The setting is **off by\ndefault** here.\n`   | one line  |
 
-```js
-// src/literal-protection.js, the end of expressionGap and its helpers
-  // A sentence stop before the break ends the formula, whatever closes it or
-  // follows it. Only three periods can continue with a lowercase letter.
-  let stop = left;
-  while (
-    stop &&
-    (sentenceCloser.test(text[stop - 1]) || /[ \t]/u.test(text[stop - 1]))
-  )
-    stop--;
-  if (endsSentence(text[stop - 1])) {
-    let first = stop;
-    while (first && terminalMarks.test(text[first - 1])) first--;
-    const marks = text.slice(first, left);
-    if (!continuingEllipsis(marks, text.slice(next, next + 2))) return;
-  }
-  return { start: left, end: next };
-}
-
-function endsSentence(point) {
-  return point === "…" || terminalMarks.test(point ?? "");
-}
-
-/** Does this displayed text end with a sentence stop? Closing marks and space
- * after the stop do not matter. An absent answer leaves an earlier one. */
-export function displayedEnding(value) {
-  let end = value.length;
-  let closed = false;
-  for (; end; end--) {
-    const point = value[end - 1];
-    if (sentenceCloser.test(point)) closed = true;
-    else if (!/\s/u.test(point)) break;
-  }
-  return { stopped: end ? endsSentence(value[end - 1]) : undefined, closed };
-}
-
-// src/sentence-layout.js, the start of protectedBreaks
-// Read each paragraph once in display order. An authored break after a
-// finished sentence stays, whatever closing marks, tags, comments or citations
-// stand between the stop and the break. Membership vetoes a join, never
-// grants one.
-function protectedBreaks(text, paragraph, { inlineHtml, inlineEndings }) {
-  const protectedLines = new Set();
-  let stopped = false,
-    covered = false,
-    barrier = false;
-  function visible(ending, delimited = false) {
-    if (ending.stopped !== undefined) {
-      stopped = ending.stopped;
-      covered = barrier = false;
-    }
-    if (delimited || ending.closed) covered = true;
-  }
-  function boundary(at) {
-    if (barrier || (stopped && covered)) protectedLines.add(at);
-    stopped = covered = barrier = false;
-  }
-```
-
-The rest of `protectedBreaks` keeps its loop, with these changes:
-
-- Nothing reads or writes `pending`, `closed` or `hidden` any more.
-- The end of an inline node, a footnote reference and a tag each set `covered = true` without a condition.
-- A `<br>` still sets `barrier` as before, and every other node still clears the state.
+- **Real documents:** nine open documents differ from the previous commit, in ten places.
+  In each one a break after a stop now stays where the author put it.
 
 #### Step 9.5: Keep formulas as written
 
@@ -647,7 +593,8 @@ Repeat each one with the original reproducer before closing it.
 
 ### Expected Test Changes
 
-These 35 results change on purpose.
+These 34 results change on purpose.
+The trial changed one more, `empty inline line`, which now stays as it was.
 **Any other test that changes is a defect.**
 For each one, record the old result, the new result and the rule, as in Step 4.
 
@@ -655,7 +602,7 @@ For each one, record the old result, the new result and the rule, as in Step 4.
 | ----- | ----: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | RD-13 |    11 | In `test/sentence-layout.test.js`: `referenced footnote`, `independent prose` and `footnote close` in the authored HTML context, `indented pre close`, `block tag with apparent close in attributes`, `pre stops at the closing block`, and the three tests about a held container, one contiguous literal and literal punctuation. In `test/formatting.test.js`: `paired inline literals never capture intervening top-level blocks`. In `test/formatter-edit-verifier.test.js`: only the unmatched `<code/>` and `<code>` in `paired HTML code owns the complete interval through nested markup`.                                   |
 | RD-14 |     2 | `the oracle uses the same text-node scopes as the printer` in `test/inline-math.test.js` and `mixed prices span prose within a single leaf until escaped` in `test/sentence-model.test.js`.                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| RD-15 |     3 | In `test/sentence-layout.test.js`: `empty inline line`, `symbol-only labels see prose past an editable soft break without moving raw findings` and `sentence checks keep authored findings even when a gap cannot be edited`.                                                                                                                                                                                                                                                                                                                                                                                                         |
+| RD-15 |     2 | In `test/sentence-layout.test.js`: `symbol-only labels see prose past an editable soft break without moving raw findings` and `sentence checks keep authored findings even when a gap cannot be edited`.                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | RD-16 |    19 | Eight tests in `test/markdown-printer.test.js` that expect the printer to join or to repeat the authored indentation. In `test/sentence-layout.test.js`: `declined ordered marker`, `unresolved speech before marker`, `lazy quote marker`, `lazy quote number`, `sentence edits do not turn continued prose into a list or a table` and `block previews include joined marker padding, absorbed table rows and restored literal pipes`. In `test/formatter-edit-verifier.test.js`: `deep lazy marker`, its SDK round trip and their parent. In `test/formatter-source-mapped.test.js`: `literal continuation marker` and its parent. |
 
 ### Known Limits

@@ -1643,31 +1643,45 @@ test("footnote continuation indentation does not copy quote characters out of a 
   }
 });
 
-test("symbol-only labels see prose past an editable soft break without moving raw findings", () => {
-  for (const [label, definition] of [
-    ["[^†]", "[^†]: Note."],
-    ["[†]", "[†]: https://example.com"],
+test("a symbol-only label sees prose past a soft break only if that break joins", () => {
+  // The visible dagger of a link follows the stop, so the line still joins.
+  const linked = "\n\n[†]: https://example.com\n";
+  for (const [text, expected] of [
+    ["She said “Hi.” [†]\nNext.", "She said “Hi.”\n[†] Next."],
+    ["She said “Hi.” [†]\nthen left.", "She said “Hi.” [†] then left."],
+    ["Ready! [†]\n*Next*.", "Ready!\n[†] *Next*."],
   ]) {
-    const text = "She said “Hi.” " + label + "\nNext.\n\n" + definition + "\n";
-    const placed =
-      "She said “Hi.”\n" + label + " Next.\n\n" + definition + "\n";
-    assert.equal(formatSentences(text, parse(text)), placed);
-    assert.equal(formatSentences(placed, parse(placed)), placed);
-    assert.deepEqual(kinds(text), []);
-    const lower = text.replace("Next.", "then left.");
-    assert.equal(
-      formatSentences(lower, parse(lower)),
-      lower.replace("\nthen", " then"),
-    );
-    const marked = "Ready! " + label + "\n*Next*.\n\n" + definition + "\n";
-    assert.equal(
-      formatSentences(marked, parse(marked)),
-      marked.replace("! ", "!\n").replace("\n*Next", " *Next"),
-    );
-    const quoted = "> Ready! " + label + "\n> Next.\n\n" + definition + "\n";
+    const input = text + linked,
+      output = expected + linked;
+    assert.equal(formatSentences(input, parse(input)), output);
+    assert.equal(formatSentences(output, parse(output)), output);
+    assert.deepEqual(kinds(input), []);
+  }
+  // A footnote does not count, so the break after it follows the stop.
+  const noted = "\n\n[^†]: Note.\n";
+  for (const text of [
+    "She said “Hi.” [^†]\nNext.",
+    "She said “Hi.” [^†]\nthen left.",
+    "Ready! [^†]\n*Next*.",
+    "Ready! <!-- note -->\nNext.",
+  ]) {
+    const input = text + noted;
+    assert.equal(formatSentences(input, parse(input)), input);
+    assert.deepEqual(kinds(input), []);
+  }
+  const joined = "She said “Hi.” [^†] Next." + noted;
+  assert.equal(
+    formatSentences(joined, parse(joined)),
+    joined.replace(" [^†] Next", "\n[^†] Next"),
+  );
+  for (const [label, definition] of [
+    ["[^†]", noted],
+    ["[†]", linked],
+  ]) {
+    const quoted = "> Ready! " + label + "\n> Next." + definition;
     assert.equal(formatSentences(quoted, parse(quoted)), quoted);
     for (const stop of ["\\\n", "  \n", "\n\n"]) {
-      const hard = text.replace("\nNext.", stop + "Next.");
+      const hard = "She said “Hi.” " + label + stop + "Next." + definition;
       assert.equal(formatSentences(hard, parse(hard)), hard);
     }
   }
@@ -1681,8 +1695,12 @@ test("sentence checks keep authored findings even when a gap cannot be edited", 
     [3, "fused"],
   ]);
   assert.deepEqual(kinds("This line\n\u00a0continues.\n"), [[2, "wrap"]]);
-  for (const q of ["«[**Yes.**]»", "「[**Yes.**]」"])
-    assert.deepEqual(kinds("He wrote " + q + "\nthen left.\n"), [[2, "wrap"]]);
+  // A break after a finished sentence stays, so it is no wrap to report.
+  for (const q of ["«[**Yes.**]»", "「[**Yes.**]」"]) {
+    assert.deepEqual(kinds("He wrote " + q + "\nthen left.\n"), []);
+    const wrapped = "He wrote " + q.replace(".", "") + "\nthen left.\n";
+    assert.deepEqual(kinds(wrapped), [[2, "wrap"]]);
+  }
   for (const hold of [
     "Great! 🎉\n\u00a0Next step.",
     "Great! 🎉\u00a0\nNext step.",

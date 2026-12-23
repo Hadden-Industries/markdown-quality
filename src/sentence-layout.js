@@ -3,8 +3,9 @@ import { diagnosticCollector, exceeds, fail } from "./contracts.js";
 import {
   phrasingTag,
   adjacentWordLimit,
-  displayedEdges,
   displayLiteral,
+  endsWithStop,
+  isStop,
   literalBlocks,
   literalRunEnd,
   literalChildren,
@@ -403,14 +404,16 @@ function directoryEnd(text, cursor, end, allowParent) {
 // the node ran out of text and null defers to the next inline for a
 // symbol. A rendered stop ends the search without creating an editable
 // gap in the middle of a character reference.
-function proseWord(text, start, end, diagnostic, quotes, symbol) {
+function proseWord(text, start, end, diagnostic, quotes, symbol, keptBreaks) {
   let separated = true;
   let numeric;
   for (let cursor = start; cursor < end;) {
     const raw = text[cursor];
     if (
       (raw === "\n" || raw === "\r") &&
-      (diagnostic || !joinableBreak(text, cursor, quotes))
+      (diagnostic ||
+        keptBreaks?.has(cursor) ||
+        !joinableBreak(text, cursor, quotes))
     )
       return numeric ?? "";
 
@@ -446,8 +449,9 @@ function proseWord(text, start, end, diagnostic, quotes, symbol) {
 
 // An empty comment or symbol-only label borrows evidence of a word from
 // visible prose. Walk the parsed inlines once, in reverse. Audit sees only
-// the authored row. Layout also sees through a soft break it can join.
-function followingProse(text, children, quoteDepth, diagnostic) {
+// the authored row. Layout also sees through a soft break it will join, but
+// never through one that it keeps after a finished sentence.
+function followingProse(text, children, quoteDepth, diagnostic, keptBreaks) {
   const following = new Map();
   let word;
   for (let index = children.length - 1; index >= 0; index--) {
@@ -477,7 +481,15 @@ function followingProse(text, children, quoteDepth, diagnostic) {
       if (openingAtomTypes.has(node.type)) word = true;
       continue;
     }
-    const cue = proseWord(text, start, end, diagnostic, quoteDepth);
+    const cue = proseWord(
+      text,
+      start,
+      end,
+      diagnostic,
+      quoteDepth,
+      false,
+      keptBreaks,
+    );
     if (cue !== undefined) word = cue || undefined;
   }
   return following;
@@ -1001,7 +1013,7 @@ function* proseTokens(
   paragraph,
   quoteDepth,
   diagnostic,
-  { inlineHtml, inlineEndings },
+  { inlineHtml, inlineEndings, protectedLines },
 ) {
   let visibleWords, curlyPairs;
   // A later source closer can confirm an apostrophe in a linked word.
@@ -1021,6 +1033,7 @@ function* proseTokens(
       for (const part of tokens(text, paragraph, quoteDepth, diagnostic, {
         inlineHtml,
         inlineEndings,
+        protectedLines,
       })) {
         // A possessive inside another quotation cannot close the
         // earlier title. Restore its evidence on leaving the nested scope.
@@ -1201,7 +1214,13 @@ function* proseTokens(
       result.footnote ||
       result.shortcut === "linkReference"
     ) {
-      visibleWords ??= followingProse(text, children, quoteDepth, diagnostic);
+      visibleWords ??= followingProse(
+        text,
+        children,
+        quoteDepth,
+        diagnostic,
+        diagnostic ? undefined : protectedLines?.(),
+      );
       result.followingWord = visibleWords.get(node);
     }
     return result;
@@ -4222,33 +4241,25 @@ function unresolvedSpeech(text, paragraph) {
   return !balancedDirections(prose, false) && !balancedDirections(prose, true);
 }
 
-// Read each paragraph once in display order. Carry terminal punctuation
-// and its closing marks across text leaves, tags and comments. Only physical
-// line endings can enter this set. Membership vetoes a join, never grants one.
+// Read each paragraph once in display order. An authored break stays if the
+// last visible character before it is a sentence stop, whatever closing marks,
+// tags, comments or citations stand in between. The caller already keeps a
+// break directly after a stop, unless three periods continue in lowercase.
+// Membership vetoes a join, never grants one.
 function protectedBreaks(text, paragraph, { inlineHtml, inlineEndings }) {
   const protectedLines = new Set();
   let stopped = false,
-    closed = false,
-    hidden = false,
     barrier = false;
-  const pending = [];
-  function visible(edges, delimited = false) {
-    if (pending.length && edges.first) {
-      if (/[\p{Lu}\p{N}]/u.test(edges.first))
-        for (const at of pending) protectedLines.add(at);
-      pending.length = 0;
-    }
-    if (edges.stopped !== undefined) {
-      stopped = edges.stopped;
-      closed = hidden = barrier = false;
-    }
-    if ((delimited || edges.closed) && stopped) closed = true;
+  function visible(endsInStop) {
+    if (endsInStop === undefined) return;
+    stopped = endsInStop;
+    barrier = false;
   }
   function boundary(at) {
-    if (barrier || (stopped && hidden)) protectedLines.add(at);
-    if (barrier) pending.length = 0;
-    else if (pending.length || (stopped && closed)) pending.push(at);
-    stopped = closed = hidden = barrier = false;
+    let end = at;
+    while (/[ \t]/u.test(text[end - 1])) end--;
+    if (barrier || (stopped && !isStop(text[end - 1]))) protectedLines.add(at);
+    barrier = false;
   }
   const stack = [literalChildren(text, paragraph).values()];
   let skipUntil = 0;
@@ -4256,34 +4267,26 @@ function protectedBreaks(text, paragraph, { inlineHtml, inlineEndings }) {
     const { value: node, done } = stack.at(-1).next();
     if (done) {
       stack.pop();
-      if (stopped) closed = true;
       continue;
     }
     const position = diagnosticPosition(node);
     if (position && position.start.offset < skipUntil) continue;
-    // A reference supplies no starter of its own. Leave the pending
-    // boundary for the visible prose that follows the citation.
-    if (node.type === "footnoteReference" && pending.length) continue;
+    if (node.type === "footnoteReference") continue;
     if (node.type === "html" && position) {
       const at = position.start.offset;
       const hint = inlineHtml?.get(at);
       if (hint?.end) skipUntil = hint.end;
-      const ending = inlineEndings?.get(hint?.end ?? position.end.offset);
-      const edges = hint?.edges ?? node.edges;
-      if (edges) {
-        visible(edges, true);
+      const { literal, stopped: endsInStop } = hint ?? node;
+      if (literal) {
+        visible(endsInStop);
         continue;
       }
-      if (!(hint?.literal ?? node.literal)) {
-        if (ending ? ending.lineBreak : isLineBreak(node.value)) {
-          pending.length = 0;
-          barrier =
-            at > paragraph.position.start.offset &&
-            !whitespace.test(text[at - 1]);
-        }
-        if (stopped) hidden = true;
-        continue;
-      }
+      const tag = inlineEndings?.get(hint?.end ?? position.end.offset);
+      if (tag ? tag.lineBreak : isLineBreak(node.value))
+        barrier =
+          at > paragraph.position.start.offset &&
+          !whitespace.test(text[at - 1]);
+      continue;
     }
     if (node.type === "text" && position) {
       const start = node.position ? contentStart(node) : position.start.offset;
@@ -4291,25 +4294,24 @@ function protectedBreaks(text, paragraph, { inlineHtml, inlineEndings }) {
       // Only authored line endings own gaps. Decode each intervening run
       // independently so an entity cannot supply a physical line ending.
       if (position.start.line === position.end.line) {
-        visible(displayedEdges(node.value));
+        visible(endsWithStop(node.value));
         continue;
       }
       let from = start;
       for (const match of text.slice(start, end).matchAll(/\r\n?|\n/gu)) {
         const at = start + match.index;
-        visible(displayedEdges(decodeMarkdown(text.slice(from, at))));
+        visible(endsWithStop(decodeMarkdown(text.slice(from, at))));
         boundary(at);
         from = continuationStart(paragraph, at + match[0].length);
       }
-      visible(displayedEdges(decodeMarkdown(text.slice(from, end))));
+      visible(endsWithStop(decodeMarkdown(text.slice(from, end))));
     } else if (node.type === "inlineCode") {
       const hint = position && inlineEndings?.get(position.end.offset);
-      visible(hint?.edges ?? displayedEdges(node.value), true);
+      visible(hint ? hint.stopped : endsWithStop(node.value));
     } else if (node.children?.length && !opaqueInline(node)) {
       stack.push(literalChildren(text, node).values());
     } else {
-      stopped = closed = hidden = false;
-      pending.length = 0;
+      stopped = false;
       barrier = opaqueInline(node) || node.type === "break";
     }
   }
@@ -4379,6 +4381,7 @@ function scanParagraph(
   const { start, end } = paragraph.position;
   const protectedLines = () =>
     (decision.protectedLines ??= protectedBreaks(text, paragraph, hints));
+  hints = { ...hints, protectedLines };
   const frames = [];
   const alert = quotes
     ? /^\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(?:\r\n|\r|\n|$)/u.exec(

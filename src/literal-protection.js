@@ -151,9 +151,9 @@ function literalPairs(parent) {
   return pairs;
 }
 
-// The payload may supply a visible word or stop. Never expose its source
-// gaps to an edit, including when a mask replaces several inline nodes.
-function literalEdges(children, first, last) {
+// The payload can end with a visible stop. Never expose its source gaps to an
+// edit, including when a mask replaces several inline nodes.
+function literalEndsWithStop(children, first, last) {
   const pending = [],
     pieces = [];
   for (let i = last - 1; i > first; i--) pending.push(children[i]);
@@ -165,7 +165,7 @@ function literalEdges(children, first, last) {
       for (let i = node.children.length - 1; i >= 0; i--)
         pending.push(node.children[i]);
   }
-  return displayedEdges(pieces.join(""));
+  return endsWithStop(pieces.join(""));
 }
 
 /** Present a paired literal element as one node to layout and sentence consumers.
@@ -185,7 +185,7 @@ export function literalChildren(text, parent) {
       result.push({
         type: "html",
         literal: true,
-        edges: literalEdges(children, i, close),
+        stopped: literalEndsWithStop(children, i, close),
         position: { start, end },
         value: text.slice(start.offset, end.offset),
       });
@@ -209,41 +209,37 @@ export function expressionGap(text, start, end, quotes = 0) {
   if (next >= end || /\s/u.test(text[next])) return;
   let left = start;
   while (left > 0 && /[ \t]/u.test(text[left - 1])) left--;
-  // Decode only for classification. Source offsets still own the gap.
-  // A line contributes its ending once. Look ahead only after a stop,
-  // through opener-only lines, so the next stop always ends the search.
+  // Most breaks follow a word. Only another ending needs its line decoded.
   if (/[\p{L}\p{N}]/u.test(text[left - 1] ?? ""))
     return { start: left, end: next };
-  let from = left;
-  while (from && !/[\r\n$]/u.test(text[from - 1])) from--;
-  const before = decodeMarkdown(text.slice(from, left));
-  const { stop, closed } = displayedEnding(before);
-  const mark = before[stop - 1];
-  if (terminalMarks.test(mark) || mark === "…") {
-    if (closed) {
-      if (/[。！？]/u.test(mark)) return;
-      for (let at = next; at < end;) {
-        let to = at;
-        while (to < end && !/[\r\n]/u.test(text[to])) to++;
-        const { first } = displayedEdges(decodeMarkdown(text.slice(at, to)));
-        if (first) {
-          if (/[\p{Lu}\p{N}]/u.test(first)) return;
-          break;
-        }
-        at = to + (text.startsWith("\r\n", to) ? 2 : 1);
-      }
-    } else {
-      let first = stop;
-      while (first && terminalMarks.test(before[first - 1])) first--;
-      const marks = before.slice(first, stop);
-      if (marks !== "...") return;
-      let to = next;
-      while (to < end && !/[\r\n]/u.test(text[to])) to++;
-      if (!continuingEllipsis(marks, decodeMarkdown(text.slice(next, to))))
-        return;
-    }
-  }
+  let row = left;
+  while (row && !/[\r\n]/u.test(text[row - 1])) row--;
+  const line = decodeMarkdown(text.slice(row, left));
+  // A sentence stop before the break ends the formula, whatever closes it or
+  // follows it. Only three periods can continue with a lowercase letter.
+  const marks = isStop(line.at(-4)) ? undefined : line.slice(-3);
+  if (
+    endsWithStop(line) &&
+    !continuingEllipsis(marks, text.slice(next, next + 2))
+  )
+    return;
   return { start: left, end: next };
+}
+
+export function isStop(point) {
+  return point === "…" || terminalMarks.test(point ?? "");
+}
+
+/** Does this displayed text end with a sentence stop, apart from closing marks
+ * and invisible characters? Text without any other character gives no answer. */
+export function endsWithStop(value) {
+  let end = value.length;
+  while (
+    end &&
+    (sentenceCloser.test(value[end - 1]) || /[\s\p{Cf}]/u.test(value[end - 1]))
+  )
+    end--;
+  return end ? isStop(value[end - 1]) : undefined;
 }
 
 // Read the element name of an already parsed inline HTML token.
@@ -266,31 +262,6 @@ export function endsOperand(value) {
   return /[\p{L}\p{M}\p{N}\p{Pc})\]]$/u.test(value);
 }
 
-// A masked span can hide arbitrarily long padding and closing runs. Keep
-// the same bounded display evidence for code and decoded prose. An absent
-// stop decision means the entire run can follow a preceding stop.
-export function displayedEdges(value) {
-  const first = /[^\s"'\x60„“‘«‹「『（【([{*_~]/u.exec(value)?.[0];
-  const { stop, closed } = displayedEnding(value);
-  if (!stop) return { first, closed };
-  const point = value[stop - 1];
-  return { first, stopped: terminalMarks.test(point) || point === "…", closed };
-}
-
-function displayedEnding(value) {
-  let stop = value.length;
-  let closed = false;
-  while (stop) {
-    const point = value[stop - 1];
-    // The parser already removed style delimiters from text leaves.
-    // A freestanding operator in a possible formula is visible data.
-    if (sentenceCloser.test(point)) closed = true;
-    else if (!/\s/u.test(point)) break;
-    stop--;
-  }
-  return { stop, closed };
-}
-
 function codeHints(value) {
   let prefix = "";
   let remaining = adjacentWordLimit;
@@ -300,7 +271,7 @@ function codeHints(value) {
   }
   return {
     prefix,
-    edges: displayedEdges(value),
+    stopped: endsWithStop(value),
     operand: endsOperand(value),
     word: finalWordCharacter(value),
     host: hostFragment(value, true),
@@ -403,7 +374,7 @@ export function protectOpaqueLiterals(
         raw,
         inlineHtml: inline && node.type === "html",
         literal: node.literal === true,
-        edges: node.edges,
+        stopped: node.stopped,
         blockComment:
           !inline && node.type === "html"
             ? isStandaloneHtmlComment(raw)
@@ -444,7 +415,7 @@ export function protectOpaqueLiterals(
         ...(role && { role }),
         end: record.start + displacement + record.replacement.length,
         literal: record.literal,
-        ...(record.edges && { edges: record.edges }),
+        ...(record.literal && { stopped: record.stopped }),
         comment: html.startsWith("<!--"),
         hasWord: /[\p{L}\p{N}]/u.test(html),
       });

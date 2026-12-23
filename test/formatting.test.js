@@ -142,6 +142,73 @@ test("formatting goes on where raw HTML leaves nothing open", async () => {
   }
 });
 
+test("an authored line break stays after a sentence stop, whatever stands between them", async () => {
+  const stops = [
+    ..."!?．․﹒。！？｡؟։।॥‼⁇⁈⁉﹗﹖…",
+    ".",
+    "?!",
+    "\\.",
+    "&period;",
+    "&#33;",
+  ];
+  const wrappers = [
+    ["", ""],
+    ["“", "”"],
+    ["(", ")"],
+    ["*", "*"],
+    ["<em>", "</em>"],
+    ["[", "](https://example.com/)"],
+    ["", " <!-- note -->"],
+    ["", '<a id="end"></a>'],
+    ["", "[^1]"],
+    ["", "&#32;"],
+    ["“*", "*”[^1]<!-- note -->"],
+  ];
+  for (const follower of ["and came back.", "5 more came.", "† so."]) {
+    const paragraphs = stops.flatMap((stop) =>
+      wrappers.map(
+        ([open, close]) => `He ${open}left${stop}${close}\n${follower}\n\n`,
+      ),
+    );
+    const input = paragraphs.join("") + "[^1]: Note.\n";
+    const { output, held } = await formatPublicly(input);
+    assert.equal(output, input);
+    assert.deepEqual(held, []);
+  }
+  for (const input of [
+    // Closing marks can also have a line of their own.
+    "He said “left.\n”\nand came back.\n",
+    "Use \x60left.\x60\nand on.\n",
+    "Use <code>left.</code>\nand on.\n",
+    "“Wait...”\nand on.\n",
+    "Wait...&nbsp;\nand on.\n",
+    "He left.\u200b\nand came back.\n",
+    "**He *left.*\nand came back.**\n",
+    // A formula ends there too.
+    "Use $x + y.\nz$ now.\n",
+    "Use $(a!)\nx + y$ now.\n",
+  ])
+    assert.equal((await formatPublicly(input)).output, input);
+});
+
+test("a wrapped line joins where no sentence stops before the break", async () => {
+  for (const input of [
+    // Three periods can continue with a lowercase letter.
+    "Wait...\nwhat happens next is unclear.\n",
+    "**Wait...\nwhat happens** next.\n",
+    "The setting is **off by\ndefault** here.\n",
+    "He left “today”\nand came back.\n",
+    "He left[^1]\nand came back.\n\n[^1]: Note.\n",
+    "Use \x60a.b\x60\nnow.\n",
+    "See [the guide](https://example.com/)\nnow.\n",
+    "Use $x +\ny$ now.\n",
+  ])
+    assert.equal(
+      (await formatPublicly(input)).output,
+      input.replace("\n", " "),
+    );
+});
+
 test("inserting a blank line into a genuinely tight list still trips preservation", async () => {
   for (const [tight, end] of [
     ["- One\n- Two\n", 2],
