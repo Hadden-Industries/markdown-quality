@@ -299,6 +299,7 @@ A site can read formulas before Markdown does, so Markdown syntax inside a formu
 
 - A paragraph with a pair of double dollars stays as written.
 - So does a paragraph in which a selected pair contains more than plain text, such as emphasis, a link or code.
+  Unlike in rule 3 below, no line break stops such a pair.
   In `$\{a\}_{k=1}^n$ and $\{b\}_{k=1}^n$`, Markdown reads the text between the underscores as emphasis.
 - A heading or table with such a formula stays as written as a whole.
   So does every block that Markdown makes out of one display formula, for example a heading out of a line with `=`.

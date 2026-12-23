@@ -224,9 +224,9 @@ function splitDisplayFormulas(document) {
 
 const opens = /(?<![\p{L}\p{N}])\$(?!\s|$)/uy;
 const closes = /(?<!\s)\$(?![.,]?\p{Nd})/uy;
-// A hard break, a quoted line or a sentence end before a break ends a formula.
-const interruption =
-  /(?:\\| {2})\r?\n|\n[ \t]*>|[.!?…。！？][)\]}"'”’»›*_~ \t]*\r?\n/u;
+// A site that reads formulas first sees a quote marker inside the formula, which
+// breaks it there anyway. At a line start a greater-than sign looks the same.
+const quotedLine = /\n[ \t]*>/u;
 
 // The guide says which single dollars pair. Two pairs can share a dollar, and
 // then the formatter chooses, so judge only a pair without such a neighbor.
@@ -253,7 +253,7 @@ function inlineFormulas(text) {
   }
   return pairs.filter(
     (pair, i) =>
-      pair && !pairs[i - 1] && !pairs[i + 1] && !interruption.test(pair),
+      pair && !pairs[i - 1] && !pairs[i + 1] && !quotedLine.test(pair),
   );
 }
 

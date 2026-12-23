@@ -218,8 +218,12 @@ test("a formula stays as written when Markdown reaches into it", async () => {
     "**Let $\\{a\\}_{k=1}^n$ and $\\{b\\}_{k=1}^n$ be given.**",
     "[Let $\\{a\\}_{k=1}^n$ and $\\{b\\}_{k=1}^n$](https://example.com/)",
     "Use $\\{a\\}_{i}  +\n\\{b\\}_{i}$ and *this*. Then _that_. More.",
-    // A no-break space can start a line of the formula.
+    // The formula continues past a line break, whatever stands next to it.
     "Let $a +\n\u00a0_u_ b$ be given.",
+    "Let $a!\n_u_ b$ be given.",
+    "Let $a\u3002\u3000\n_u_ b$ be given.",
+    "Let $a\\\n_u_ b$ be given.",
+    "Let $a  \n_u_ b$ be given.",
     // It reads a link, and its destination would get an escape.
     "See $[u^k](\\sigma_f\\sigma_g)$ here.",
     // It reads a heading, a list or a quote inside a display formula.

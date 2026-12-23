@@ -136,6 +136,7 @@ test("the formula check sees what a site that reads formulas first would lose", 
     ["Use `$_a_$` and _b_.\n", "Use `$_a_$` and *b*.\n"],
     ["- [ ]\n  $$\n  a\n  $$\n", "- [ ] $$\n      a\n      $$\n"],
     ["> $$\n> a\n>   +b\n> $$\n", ">   $$\n> a\n> +b\n> $$\n"],
+    ["Let $a\n    > b$ be.\n", "Let $a > b$ be.\n"],
   ])
     assert.deepEqual(damagedFormulas(before, after), [], before);
   for (const [before, after] of [
@@ -148,6 +149,9 @@ test("the formula check sees what a site that reads formulas first would lose", 
     ["The sum is\n$$\na\n$$\n", "The sum is $$\na\n$$\n"],
     ["$$\na\n$$\nMore.\n", "$$\na\n$$ More.\n"],
     ["$$\na\n- b\n$$\n", "$$\na\n\n- b\n$$\n"],
+    // No line break ends a formula, whatever stands next to it.
+    ["Let $a!\n_u_ b$ be.\n", "Let $a!\n*u* b$ be.\n"],
+    ["Let $a\\\n_u_ b$ be.\n", "Let $a\\\n*u* b$ be.\n"],
   ])
     assert.notDeepEqual(damagedFormulas(before, after), [], before);
 });

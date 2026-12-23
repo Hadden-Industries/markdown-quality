@@ -267,6 +267,20 @@ test("a leading nested list keeps its own code fence and continuation columns", 
   assert.equal(layout(printed, { tabWidth: 4 }), printed);
 });
 
+test("a number alone on its line gets a backslash only outside a formula", () => {
+  for (const [input, expected] of [
+    ["See item\n2.\nNext.\n", "See item\n2\\.\nNext.\n"],
+    ["Let $a\n2.\nb$ be.\n", "Let $a\n2.\nb$ be.\n"],
+    [
+      "Item\n1.\nLet $a\n2.\nb$ be, $c$ and\n3.\n",
+      "Item\n1\\.\nLet $a\n2.\nb$ be, $c$ and\n3\\.\n",
+    ],
+  ]) {
+    assert.equal(layout(input), expected);
+    assert.equal(layout(expected), expected);
+  }
+});
+
 test("destinations and titles round-trip when unwrapped text would change their meaning", () => {
   for (const [input, expected] of [
     ["[//]: <> (comment)", '[//]: <> "comment"'],

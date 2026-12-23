@@ -43,6 +43,13 @@ function exposesFormula(source, block) {
   return exposed;
 }
 
+/** Find each formula that a site could read in the text of one paragraph. It
+ * reads past every line break, even where the layout rules end a formula. */
+export function readableFormulas(text) {
+  const anyLineBreak = (_, start) => ({ start, end: start + 1 });
+  return scanInlineMath(text, 0, text.length, anyLineBreak);
+}
+
 // Markdown's rules for emphasis, links and other inlines cannot reach a formula
 // that lies within one text node. A pair of double dollars is a display formula,
 // and its line breaks matter too.
@@ -75,7 +82,7 @@ function findExposedFormula(source, block) {
   if (text.match(doubleDollar)?.length > 1) return true;
   if (children.length === 1 && children[0].type === "text") return false;
   let leaf = 0;
-  for (const pair of scanInlineMath(text, 0, text.length, expressionGap)) {
+  for (const pair of readableFormulas(text)) {
     while (leaves[leaf]?.[1] < from + pair.end) leaf++;
     if (!(leaves[leaf]?.[0] <= from + pair.start)) return true;
   }
