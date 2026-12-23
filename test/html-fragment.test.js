@@ -170,6 +170,29 @@ const cases = [
     },
   ],
   [
+    "only the exact comment end closes a script escape",
+    "<script><!--<script>--!></script><h1 id='ignored'>a</h1>--></script><h1 id='seen'>b</h1>",
+    {
+      ids: ["seen"],
+      headingTexts: ["b"],
+      disallowed: [{ line: 1, column: 1, construct: "<script>" }],
+    },
+  ],
+  [
+    "a script can start another escape after the first one",
+    "<script><!--<script>--><!--<script></script><h1 id='ignored'>a</h1>--></script><h1 id='seen'>b</h1>",
+    {
+      ids: ["seen"],
+      headingTexts: ["b"],
+      disallowed: [{ line: 1, column: 1, construct: "<script>" }],
+    },
+  ],
+  [
+    "a script escape without an end hides the rest",
+    "<script><!--<script></script><h1 id='ignored'>a</h1>",
+    { disallowed: [{ line: 1, column: 1, construct: "<script>" }] },
+  ],
+  [
     "a lookalike tag name does not close raw text",
     "<style></ſtyle><img id=ignored></style><span id=seen></span>",
     {

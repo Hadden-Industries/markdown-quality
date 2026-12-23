@@ -31,6 +31,17 @@ const examples = [
     ],
   ],
   [
+    "HTML blocks that end only at one exact text",
+    [
+      "<!-- a --!>\n\n[hidden](missing.md)\nb --> c\n[x](missing.md)\n",
+      "<? a >\n\n[hidden](missing.md)\nb ?> c\n[x](missing.md)\n",
+      "<!DOCTYPE a\n\n[hidden](missing.md)\nb > c\n[x](missing.md)\n",
+      "<![CDATA[ a ]>\n\n[hidden](missing.md)\nb ]]> c\n[x](missing.md)\n",
+      "- <!-- a\n\n  [hidden](missing.md)\n  --> b\n  [x](missing.md)\n",
+      "> <!-- a --> b\n> [x](missing.md)\n",
+    ],
+  ],
+  [
     "a table header takes precedence over a definition-like row",
     [
       "note\n[r]: missing.md\n|---|\n\n[r]\n",

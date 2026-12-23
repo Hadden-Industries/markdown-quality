@@ -272,6 +272,7 @@ test("destinations and titles round-trip when unwrapped text would change their 
     ["[//]: <> (comment)", '[//]: <> "comment"'],
     ["[ref]: <https://example.org/a)b>", "[ref]: <https://example.org/a)b>"],
     ["[ref]: <x(y)>", "[ref]: x(y)"],
+    ["[ref]: <a\\\\\\<b\\>c&amp;lt;>", "[ref]: <a\\\\\\<b\\>c\\&lt;>"],
     ['[x](<> "Hi")', '[x](<> "Hi")'],
     [
       '[x](https://example.org "Show &amp;copy;")',

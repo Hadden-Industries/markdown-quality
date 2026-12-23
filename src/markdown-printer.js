@@ -74,7 +74,7 @@ function escapedDestination(url, definition) {
     /[ \t\r\n<>]/u.test(value) ||
     (definition ? unbalanced(url) : /[()]/u.test(value))
   )
-    return "<" + value.replace(/[<>]/gu, "\\$&") + ">";
+    return "<" + value.replaceAll("<", "\\<").replaceAll(">", "\\>") + ">";
   return value;
 }
 

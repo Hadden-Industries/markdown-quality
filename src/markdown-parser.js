@@ -180,14 +180,19 @@ const tagBlock =
 const singleTag =
   /^<(?:\/[a-z][\da-z-]*[ \t]*|[a-z][\da-z-]*(?:[ \t]+[a-z_:][\w.:-]*(?:[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|[^"'\x60<>= \t]+))?)*[ \t]*\/?)>[ \t]*$/i;
 
+const contains = (end) => (line) => line.includes(end);
+
+/** Does this line start an HTML block? Return the test for its last line, or
+ * true if a blank line ends it. CommonMark ends a comment only at "-->", even
+ * though a browser also accepts "--!>". */
 function htmlBlock(value, interrupt) {
   if (value[0] !== "<") return;
   if (/^<(?:script|pre|style|textarea)(?=[ \t>]|$)/i.test(value))
-    return /<\/(?:script|pre|style|textarea)>/i;
-  if (value.startsWith("<!--")) return /-->/u;
-  if (value.startsWith("<?")) return /\?>/u;
-  if (value.startsWith("<![CDATA[")) return /\]\]>/u;
-  if (/^<![a-z]/i.test(value)) return />/u;
+    return (line) => /<\/(?:script|pre|style|textarea)>/i.test(line);
+  if (value.startsWith("<!--")) return contains("-->");
+  if (value.startsWith("<?")) return contains("?>");
+  if (value.startsWith("<![CDATA[")) return contains("]]>");
+  if (/^<![a-z]/i.test(value)) return contains(">");
   if (tagBlock.test(value) || (!interrupt && singleTag.test(value)))
     return true;
 }
@@ -421,12 +426,12 @@ function closesFence(row, marker) {
 function literalState(state, line) {
   if (state?.marker) return closesFence(line, state.marker) ? false : state;
   if (state?.close === true) return line.content ? state : undefined;
-  if (state?.close) return state.close.test(line.raw) ? false : state;
+  if (state?.close) return state.close(line.raw) ? false : state;
   if (line.indent >= 4) return;
   const marker = fenceStart(line.content)?.[1];
   if (marker) return { marker };
   const close = htmlBlock(line.content, false);
-  if (close) return close !== true && close.test(line.raw) ? false : { close };
+  if (close) return close !== true && close(line.raw) ? false : { close };
 }
 
 function finishLiteral(body, literal, following, ctx, quoted) {
@@ -629,12 +634,12 @@ function html(lines, index, close, ctx) {
     const line = lines[next];
     if (close === true && !line.content) break;
     next++;
-    if (close !== true && close.test(line.raw)) break;
+    if (close !== true && close(line.raw)) break;
   }
   const last = lines[next - 1];
   const trailing =
     close !== true &&
-    !close.test(last.raw) &&
+    !close(last.raw) &&
     (last.literalEol ?? last.end + last.eol.length === ctx.length)
       ? last.eol
       : "";
