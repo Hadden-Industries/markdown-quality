@@ -12,6 +12,85 @@ import {
 const kinds = (text) =>
   auditSentenceLayout(text, parse(text)).map(({ line, rule }) => [line, rule]);
 
+for (const [input, expected] of [
+  ["Use („term“). Next idea.\n", "Use („term“).\nNext idea.\n"],
+  [
+    "Compare „one“ and „two” today. Next idea.\n",
+    "Compare „one“ and „two” today.\nNext idea.\n",
+  ],
+  [
+    "Read\nthis OP_0...OP_16 today. Next step.\n",
+    "Read this OP_0...OP_16 today.\nNext step.\n",
+  ],
+  [
+    "Compare\nNODE_3...NODE_9 first. Then stop.\n",
+    "Compare NODE_3...NODE_9 first.\nThen stop.\n",
+  ],
+  [
+    "Read\nthis ⌊e·(N−1)!⌋ today. Next step.\n",
+    "Read this ⌊e·(N−1)!⌋ today.\nNext step.\n",
+  ],
+  [
+    "- A\n\n  <!-- test -->\n\n  Read\n  this today. Next sentence.\n",
+    "- A\n\n  <!-- test -->\n\n  Read this today.\n  Next sentence.\n",
+  ],
+  [
+    "- A\n  - B\n\n    <!-- test\n    note -->\n\n    Read\n    this today. Next sentence.\n",
+    "- A\n  - B\n\n    <!-- test\n    note -->\n\n    Read this today.\n    Next sentence.\n",
+  ],
+]) {
+  test(
+    "accepted open-document boundary: " + JSON.stringify(input),
+    async () => {
+      assert.equal(formatSentences(input, parse(input)), expected);
+      assert.equal(formatSentences(expected, parse(expected)), expected);
+      assert.ok(
+        auditSentenceLayout(input, parse(input)).some(
+          (d) => d.severity === "error",
+        ),
+      );
+      assert.deepEqual(
+        auditSentenceLayout(expected, parse(expected)).filter(
+          (d) => d.severity === "error",
+        ),
+        [],
+      );
+      let text = input;
+      for (const mode of ["format", "check", "format"]) {
+        const report = await processLogicalDocument({
+          root: fileURLToPath(new URL("../", import.meta.url)),
+          path: "docs/sentence-example.md",
+          mode,
+          content: Buffer.from(text),
+        });
+        assert.deepEqual(report.errors, []);
+        assert.equal(report.exitCode, 0, JSON.stringify(report.diagnostics));
+        text = Buffer.from(report.document.contentBase64, "base64").toString();
+        assert.equal(text, expected);
+      }
+    },
+  );
+}
+
+test("a comment cannot conceal a different list block", async () => {
+  for (const block of ["<div>text</div>", "> Quoted.\n\n  <!-- note -->"]) {
+    const text =
+      "- A\n\n  " + block + "\n\n  Read\n  this today. Next sentence.\n";
+    assert.equal(formatSentences(text, parse(text)), text);
+    const report = await processLogicalDocument({
+      root: fileURLToPath(new URL("../", import.meta.url)),
+      path: "docs/sentence-example.md",
+      mode: "format",
+      content: Buffer.from(text),
+    });
+    assert.deepEqual(report.errors, []);
+    assert.equal(
+      Buffer.from(report.document.contentBase64, "base64").toString(),
+      text,
+    );
+  }
+});
+
 test("invisible comments preserve the preceding sentence stop without blocking ordinary wraps", async () => {
   for (const [input, expected = input] of [
     ["Done. <!-- note -->\nNext.\n"],

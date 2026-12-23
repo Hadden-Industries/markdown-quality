@@ -3,6 +3,22 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { protectOpaqueLiterals } from "../src/literal-protection.js";
 
+test("a comment mask keeps the original block kind for list continuation checks", () => {
+  for (const [html, expected] of [
+    ["<!-- standalone -->", true],
+    ["<!-- first\n  second -->", true],
+    ["<div>text</div>", false],
+    ["<!-- hidden -->after", false],
+  ]) {
+    const text = "- Text\n\n  " + html + "\n\n  Continue.\n";
+    const view = protectOpaqueLiterals(text, undefined, "lf");
+    const offset = view.text.indexOf("<!-- MQ_OPAQUE_");
+    assert.ok(offset > 0);
+    assert.equal(view.inlineHtml.get(offset)?.blockComment, expected, html);
+    assert.equal(view.restore(view.text), text);
+  }
+});
+
 test("many opaque spans preserve order, literal bytes and normalized physical endings", () => {
   const source =
     "---\r\ntitle: 'Raw  '\r\n---\r\n\r\n" +

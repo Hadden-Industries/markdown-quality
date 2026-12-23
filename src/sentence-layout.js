@@ -9,15 +9,12 @@ import {
   expressionGap,
   inlineExpressions,
   isLineBreak,
+  isStandaloneHtmlComment,
   finalWordCharacter,
   endsOperand,
   hostFragment,
 } from "./literal-protection.js";
-import {
-  attemptedImage,
-  diagnosticPosition,
-  sentencePosition,
-} from "./markdown-inlines.js";
+import { attemptedImage, diagnosticPosition } from "./markdown-inlines.js";
 import {
   continuationPrefix,
   mappedEdits,
@@ -25,6 +22,9 @@ import {
 } from "./sentence-edit-verifier.js";
 import {
   consumeLinePrefix,
+  leafEnd,
+  sentencePosition,
+  textLeaves,
   numericContinuation,
   opaqueBlocks,
   paragraphs,
@@ -76,6 +76,7 @@ const openings = new Map([
   ["（", "）"],
   ["【", "】"],
   ["‘", "’"],
+  ["„", "“"],
   ["“", "”"],
   ["«", "»"],
   ["‹", "›"],
@@ -85,6 +86,12 @@ const openings = new Map([
   ["'", "'"],
   ["``", "''"],
 ]);
+// A low double opener admits either high double mark. Otherwise
+// the left high mark retains its usual role as an opener.
+function matchesDelimiter(expected, raw) {
+  return expected === raw || (expected === "“" && raw === "”");
+}
+
 const closingOnly = new Set(
   [...openings.values()].filter((value) => !openings.has(value)),
 );
@@ -954,6 +961,29 @@ function texQuotationMarks(text, paragraph, quoteDepth, diagnostic, hints) {
   if (marks) return { start, marks };
 }
 
+// Read only the two runs touching a tight ellipsis. Each identifier
+// can participate in at most two ranges, including in a long chain.
+const rangeEndpoints = /(?<=([\p{ID_Continue}]+))\.\.\.([\p{ID_Continue}]+)/uy;
+const indexSuffix = /(?<!\p{Nd})\p{Nd}+$/u;
+function identifierRange(text, offset, start, end) {
+  rangeEndpoints.lastIndex = offset;
+  const match = rangeEndpoints.exec(text);
+  if (
+    !match ||
+    offset - match[1].length < start ||
+    rangeEndpoints.lastIndex > end
+  )
+    return false;
+  const [, left, right] = match;
+  const index = left.search(indexSuffix);
+  return (
+    index > 0 &&
+    /^[\p{ID_Start}_]/u.test(left) &&
+    right.search(indexSuffix) === index &&
+    right.startsWith(left.slice(0, index))
+  );
+}
+
 function* proseTokens(
   text,
   paragraph,
@@ -1188,7 +1218,7 @@ function* proseTokens(
       };
       continue;
     }
-    const readOnly = !diagnostic && !sentencePosition(text, node);
+    const readOnly = !diagnostic && !sentencePosition(text, node, paragraph);
     const following = children[index + 1];
     const nextInline =
       following?.position &&
@@ -1198,6 +1228,7 @@ function* proseTokens(
     const literals = dollarLayout(text, start, end, (source, at, limit) =>
       expressionGap(source, at, limit, quoteDepth),
     );
+    let floors = 0;
     let literal = literals.next().value;
     for (let cursor = start; cursor < end;) {
       const offset = cursor;
@@ -1279,9 +1310,25 @@ function* proseTokens(
       )
         cursor = offset + 3;
       const raw = escaped ? "'" : text.slice(offset, cursor);
+      // Only a paired floor in this text leaf can supply the closing
+      // delimiter of a factorial. Leave prose exclamations as stops.
+      if (raw === "⌊") floors++;
+      if (raw === "⌋" && floors) floors--;
+      const internal =
+        (raw === "..." && identifierRange(text, offset, start, end)) ||
+        (raw === "!" &&
+          floors > 0 &&
+          cursor < end &&
+          text[cursor] === "⌋" &&
+          /[\p{L}\p{Nd})]$/u.test(
+            text.slice(Math.max(start, offset - 2), offset),
+          ));
       const lineBreak = raw === "\n" || raw === "\r" || raw === "\r\n";
-      if (lineBreak)
+      if (lineBreak) {
         cursor = consumeLinePrefix(text, cursor, end, quoteDepth, paragraph);
+        if (!quoteDepth && cursor === end && node.position)
+          cursor = leafEnd(text, end, following);
+      }
       yield {
         start: offset,
         end: cursor,
@@ -1304,7 +1351,12 @@ function* proseTokens(
             : undefined,
         nextInline,
         formulaAhead: literal !== undefined,
-        kind: lineBreak || whitespace.test(raw) ? "gap" : "text",
+        kind:
+          lineBreak || whitespace.test(raw)
+            ? "gap"
+            : internal
+              ? "literal"
+              : "text",
       };
     }
   }
@@ -2890,14 +2942,14 @@ function localIntervals(text, paragraph, quotes, diagnostic, hints) {
       ) {
         // The same quoted glyph is data for both group matching passes.
         scope.single = undefined;
-      } else if (openings.has(raw)) {
+      } else if (!matchesDelimiter(scope.close, raw) && openings.has(raw)) {
         groups.push(scope);
         scope = {
           start: token.start,
           close: openings.get(raw),
           wide: scope.wide || wideOpening.test(raw),
         };
-      } else if (raw === scope.close) {
+      } else if (matchesDelimiter(scope.close, raw)) {
         // A numeric mark before a wide closer can denote a measurement
         // only if the containing wide group has a separate matching end.
         if (wideOpening.test(text[scope.start]))
@@ -3161,7 +3213,7 @@ function wideGroups(text, paragraph, quotes, diagnostic, hints) {
           frames.push({ wide: false, close: '"' });
         else if (!frames.unwind('"') && !local && opens)
           frames.push({ wide: false, close: '"' });
-      } else if (stack.at(-1)?.close === raw) {
+      } else if (matchesDelimiter(stack.at(-1)?.close, raw)) {
         frames.pop();
       } else if (openings.has(raw)) {
         frames.push({ wide: false, close: openings.get(raw) });
@@ -3350,7 +3402,10 @@ function delimiterEvidence(
         frames.push(openings.get(token.raw));
         parents.push(scope);
         scope = {};
-      } else if (role === "close" && frames.at(-1) === token.raw) {
+      } else if (
+        role === "close" &&
+        matchesDelimiter(frames.at(-1), token.raw)
+      ) {
         frames.pop();
         scope = parents.pop();
         // A balanced child separates operators without creating a
@@ -3787,7 +3842,10 @@ function indexQuotes(text, paragraph, quotes, diagnostic, hints) {
         frames.push(openings.get(token.raw));
         groups.push(speech);
         speech = {};
-      } else if (role === "close" && frames.at(-1) === token.raw) {
+      } else if (
+        role === "close" &&
+        matchesDelimiter(frames.at(-1), token.raw)
+      ) {
         frames.pop();
         speech = groups.pop();
       }
@@ -3844,7 +3902,8 @@ function closingDelimiter(
 function delimiterRole(text, token, frames, afterSpace) {
   const raw = token.raw;
   const straight = raw === '"' || raw === "'";
-  if (frames.at(-1) === raw || closingOnly.has(raw)) return "close";
+  if (matchesDelimiter(frames.at(-1), raw) || closingOnly.has(raw))
+    return "close";
   // A measurement attached to an astral digit also occupies a complete scalar.
   if (
     raw === '"' &&
@@ -4137,6 +4196,40 @@ function authoredBoundary(text, gap, next) {
   return authoredStarter.test(text);
 }
 
+// Consume each styled atom at its position in the token stream so its joins
+// stay ordered with paragraph edits without buffering or sorting the leaves.
+function* styledJoins(text, atom, paragraph) {
+  for (const { child, sibling } of textLeaves(text, atom)) {
+    const position = sentencePosition(text, child, paragraph);
+    if (!position || position.start.line === position.end.line) continue;
+    const start = position.start.offset;
+    const end = child.position
+      ? leafEnd(text, position.end.offset, sibling)
+      : position.end.offset;
+    const literals = dollarLayout(text, start, end, expressionGap);
+    let literal = literals.next().value;
+    for (let cursor = start; cursor < end; cursor++) {
+      if (cursor === literal?.start) {
+        if (literal.joins) yield* literal.joins;
+        cursor = literal.end - 1;
+        literal = literals.next().value;
+      } else if (text[cursor] === "\r" || text[cursor] === "\n") {
+        // The next sibling can supply a continuation, never an editable byte.
+        const limit = sibling?.position?.start.offset === end ? end + 1 : end;
+        const gap = expressionGap(text, cursor, limit);
+        if (
+          gap &&
+          gap.start >= start &&
+          gap.end <= end &&
+          !authoredBoundary(text, gap, gap.end)
+        )
+          yield gap;
+        if (text.startsWith("\r\n", cursor)) cursor++;
+      }
+    }
+  }
+}
+
 /** Identify editable gaps and findings by scanning the same paragraph ranges.
  * Findings may have no safe edit. Capture edits only from existing whitespace;
  * independently rescan the candidate when reporting or deciding write admission.
@@ -4311,8 +4404,6 @@ function scanParagraph(
           !previous.raw?.endsWith("…") &&
           !previous.possibleStop &&
           !previous.attachedBreak;
-        // A structural prefix before an atom can extend outside the
-        // preceding text leaf. Hold only that join.
         if (
           continuation &&
           !previous.bracketEnd &&
@@ -4405,8 +4496,15 @@ function scanParagraph(
 
     // Resolve the expression and its preceding stop on the same pass.
     // A parsed hard break or inline element already ends the text node.
-    if (token.joins)
-      for (const gap of token.joins) {
+    const joins =
+      token.joins ??
+      (!quotes &&
+      token.node?.children &&
+      token.node.position?.start.line !== token.node.position?.end.line
+        ? styledJoins(text, token.node, paragraph)
+        : undefined);
+    if (joins)
+      for (const gap of joins) {
         visit("join", gap, { start: gap.end });
         visit("wrap", gap, { start: gap.end });
       }
@@ -4420,7 +4518,8 @@ function scanParagraph(
       if (token.raw === "[") brackets++;
     }
     const paired =
-      closesEmpty || (delimiter === "close" && frames.at(-1) === token.raw);
+      closesEmpty ||
+      (delimiter === "close" && matchesDelimiter(frames.at(-1), token.raw));
     if (paired) {
       frames.pop();
       if (token.raw === "]") brackets--;
@@ -4496,7 +4595,7 @@ function scanParagraph(
   }
 }
 
-function listContinuations(tree) {
+function listContinuations(tree, inlineHtml) {
   const held = new Set();
   const pending = [tree];
   while (pending.length) {
@@ -4519,6 +4618,15 @@ function listContinuations(tree) {
           sawParagraph = true;
           interveningBlock = undefined;
         } else if (child.type !== "definition") {
+          // A separate comment between paragraphs contributes no prose.
+          // Keep any other intervening block and its existing hold.
+          if (
+            sawParagraph &&
+            child.type === "html" &&
+            (inlineHtml?.get(child.position.start.offset)?.blockComment ??
+              isStandaloneHtmlComment(child.value))
+          )
+            continue;
           interveningBlock = child;
           sawCode ||= child.type === "code";
         }
@@ -4626,7 +4734,7 @@ function decideSentences(
     endOfLine === "crlf" || (endOfLine === "preserve" && text.includes("\r\n"))
       ? "\r\n"
       : "\n";
-  const heldParagraphs = listContinuations(tree);
+  const heldParagraphs = listContinuations(tree, inlineHtml);
   const heldBlocks = new Set();
   function finish(output, edits) {
     const changed = edits.length !== 0;

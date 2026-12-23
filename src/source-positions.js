@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { literalChildren } from "./literal-protection.js";
+import { recoveredProseRange } from "./markdown-inlines.js";
 import { continuationStart } from "./markdown-parser.js";
 export const opaqueBlocks = new Set([
   "heading",
@@ -10,6 +12,77 @@ export const opaqueBlocks = new Set([
   "json",
   "definition",
 ]);
+
+const styledText = new Set(["strong", "emphasis", "delete", "link"]);
+
+function styledContent(node) {
+  // Only a full reference keeps its identifier separate from visible text.
+  return (
+    styledText.has(node.type) ||
+    (node.type === "linkReference" && node.referenceType === "full")
+  );
+}
+
+/** Recovered text needs exact spelling after removing only parser-proved
+ * indentation. An escape, entity or unmatched source byte denies the edit. */
+export function sentencePosition(text, node, block) {
+  if (node.position) return node.position;
+  const range = recoveredProseRange(node);
+  if (!range) return;
+  const { start, end } = range;
+  const raw = text.slice(start.offset, end.offset);
+  if (raw === node.value) return range;
+  if (!block || !/[\n\r]/u.test(raw)) return;
+  let at = start.offset,
+    decoded = 0;
+  for (const match of raw.matchAll(/\r\n?|\n/gu)) {
+    const after = start.offset + match.index + match[0].length;
+    if (!node.value.startsWith(text.slice(at, after), decoded)) return;
+    decoded += after - at;
+    at = continuationStart(block, after);
+    if (
+      at < after ||
+      at > end.offset ||
+      !/^[ \t]*$/u.test(text.slice(after, at))
+    )
+      return;
+  }
+  if (node.value.slice(decoded) === text.slice(at, end.offset)) return range;
+}
+
+/** Walk prose in source order, treating paired HTML code as one literal at
+ * every depth. Leave recovered text for the caller's source proof. */
+export function* textLeaves(text, parent) {
+  const nested = parent.type !== "paragraph";
+  if (nested && !styledContent(parent)) return;
+  const stack = [{ children: literalChildren(text, parent), index: 0 }];
+  while (stack.length) {
+    const frame = stack.at(-1);
+    if (frame.index === frame.children.length) {
+      stack.pop();
+      continue;
+    }
+    const child = frame.children[frame.index++];
+    if (styledContent(child))
+      stack.push({ children: literalChildren(text, child), index: 0 });
+    else if (child.type === "text")
+      yield {
+        child,
+        sibling: frame.children[frame.index],
+        nested: nested || stack.length > 1,
+      };
+  }
+}
+
+/** Only indentation after a physical break can extend to an inline sibling. */
+export function leafEnd(text, right, sibling) {
+  const start = sibling?.position?.start.offset ?? right;
+  return start > right &&
+    /[\r\n]/u.test(text[right - 1]) &&
+    /^[ \t]*$/u.test(text.slice(right, start))
+    ? start
+    : right;
+}
 
 export function* paragraphs(tree) {
   const pending = [{ node: tree, quotes: 0 }];

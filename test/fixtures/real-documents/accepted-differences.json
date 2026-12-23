@@ -104,6 +104,2680 @@
       "kind": "snapperJoin",
       "offset": 78,
       "reason": "Snapper joins two sentences across an invisible HTML comment. The stop ends the first sentence and the next line starts a new one."
+    },
+    {
+      "id": "124ca915a4634e46161bbd0286684f92d2606467da68897f83c864b12001cd77",
+      "paragraph": 12,
+      "kind": "snapperSplit",
+      "offset": 1030,
+      "reason": "Snapper separates a parenthetical transcript or video citation from the sentence it documents."
+    },
+    {
+      "id": "124ca915a4634e46161bbd0286684f92d2606467da68897f83c864b12001cd77",
+      "paragraph": 13,
+      "kind": "snapperSplit",
+      "offset": 831,
+      "reason": "Snapper separates a parenthetical transcript or video citation from the sentence it documents."
+    },
+    {
+      "id": "1a240946b27f30d4afe054498bd3d18f123dadeb91ff3600ebd24e3500ea6c1d",
+      "paragraph": 5,
+      "kind": "snapperSplit",
+      "offset": 511,
+      "reason": "Snapper separates a parenthetical transcript or video citation from the sentence it documents."
+    },
+    {
+      "id": "1a240946b27f30d4afe054498bd3d18f123dadeb91ff3600ebd24e3500ea6c1d",
+      "paragraph": 6,
+      "kind": "snapperSplit",
+      "offset": 430,
+      "reason": "Snapper separates a parenthetical transcript or video citation from the sentence it documents."
+    },
+    {
+      "id": "bdad701f6ad0b2b9de31284c110e9fa6f8a96ad31ae3abb4776924c9a8b8e42a",
+      "paragraph": 11,
+      "kind": "snapperSplit",
+      "offset": 750,
+      "reason": "Snapper separates a parenthetical transcript or video citation from the sentence it documents."
+    },
+    {
+      "id": "bdad701f6ad0b2b9de31284c110e9fa6f8a96ad31ae3abb4776924c9a8b8e42a",
+      "paragraph": 13,
+      "kind": "snapperSplit",
+      "offset": 649,
+      "reason": "Snapper separates a parenthetical transcript or video citation from the sentence it documents."
+    },
+    {
+      "id": "cfe78527bb12651e01c684c30384c9bd28da5d5e717f2d077959ed5051c8b24f",
+      "paragraph": 12,
+      "kind": "snapperSplit",
+      "offset": 493,
+      "reason": "Snapper separates a parenthetical transcript or video citation from the sentence it documents."
+    },
+    {
+      "id": "cfe78527bb12651e01c684c30384c9bd28da5d5e717f2d077959ed5051c8b24f",
+      "paragraph": 14,
+      "kind": "snapperSplit",
+      "offset": 839,
+      "reason": "Snapper separates a parenthetical transcript or video citation from the sentence it documents."
+    },
+    {
+      "id": "d1a84d90ba4ee0e7a50ca4440d07425c8cc005f85a3a8d56da01a1629077a3d3",
+      "paragraph": 77,
+      "kind": "snapperSplit",
+      "offset": 60,
+      "reason": "Snapper splits a comparison operator from its operand inside an inline code span."
+    },
+    {
+      "id": "2c3789bcbb7fd59f03db7d2f179e185f3debcf8c58180ac0db62cb77af738fc7",
+      "paragraph": 7,
+      "kind": "snapperSplit",
+      "offset": 52,
+      "reason": "Snapper splits a comparison operator from its operand inside an inline code span."
+    },
+    {
+      "id": "00f0047eefb41228d82400f792081fa83555ee0a094785409180d4e6bb7d0f6b",
+      "paragraph": 9,
+      "kind": "snapperSplit",
+      "offset": 328,
+      "reason": "Snapper splits a comparison operator from its operand inside an inline code span."
+    },
+    {
+      "id": "6cb93bd7c9cb68b3f8bbc0dbbda802ca8feed8eacf61036e2e919013f2104746",
+      "paragraph": 30,
+      "kind": "snapperSplit",
+      "offset": 30,
+      "reason": "Snapper splits a comparison operator from its operand inside an inline code span."
+    },
+    {
+      "id": "42e5f0cc94b31f352c5b37716082cb0f49c90f5655b0d95dcfc302b68b0b2897",
+      "paragraph": 9,
+      "kind": "snapperSplit",
+      "offset": 19,
+      "reason": "Snapper splits a comparison operator from its operand inside an inline code span."
+    },
+    {
+      "id": "c52ef4cf6529fb95e0eb0aaf34cbe8a87cfd7d2fac71f16e728a6dc4f0c3499d",
+      "paragraph": 102,
+      "kind": "snapperSplit",
+      "offset": 106,
+      "reason": "Snapper splits a comparison operator from its operand inside an inline code span."
+    },
+    {
+      "id": "d8c852cd50dd928415a5b2e2037a51f2dadbc5c23764ff6cc74a7629520d0feb",
+      "paragraph": 10,
+      "kind": "snapperSplit",
+      "offset": 630,
+      "reason": "Snapper splits a comparison operator from its operand inside an inline code span."
+    },
+    {
+      "id": "399323ccd2d5e6a2c69fdc3aceb85e400b166ad53b4ed4f9217cebb17e62cb42",
+      "paragraph": 90,
+      "kind": "snapperSplit",
+      "offset": 91,
+      "reason": "Snapper splits an abbreviation from the example it introduces."
+    },
+    {
+      "id": "4327f0fa545a0434d00d5360e21752297baa212c3c2f24ac7a16484840008b42",
+      "paragraph": 72,
+      "kind": "snapperSplit",
+      "offset": 89,
+      "reason": "Snapper splits a citation's author list at an ellipsis."
+    },
+    {
+      "id": "001de323eb0eeaea6de9125ae3c37983d1d33b84d9bffdd99f9fc4bbc6b4476d",
+      "paragraph": 47,
+      "kind": "snapperSplit",
+      "offset": 314,
+      "reason": "Snapper separates a parenthetical source URL from the statement it supports."
+    },
+    {
+      "id": "e89cfd52c85e2494084ed9accde06c7a5450c29eb0a45555aa8280d57a615b63",
+      "paragraph": 46,
+      "kind": "snapperSplit",
+      "offset": 77,
+      "reason": "Snapper separates a parenthetical source URL from the statement it supports."
+    },
+    {
+      "id": "e89cfd52c85e2494084ed9accde06c7a5450c29eb0a45555aa8280d57a615b63",
+      "paragraph": 47,
+      "kind": "snapperSplit",
+      "offset": 150,
+      "reason": "Snapper separates a parenthetical source URL from the statement it supports."
+    },
+    {
+      "id": "e89cfd52c85e2494084ed9accde06c7a5450c29eb0a45555aa8280d57a615b63",
+      "paragraph": 48,
+      "kind": "snapperSplit",
+      "offset": 27,
+      "reason": "Snapper separates a parenthetical source URL from the statement it supports."
+    },
+    {
+      "id": "e89cfd52c85e2494084ed9accde06c7a5450c29eb0a45555aa8280d57a615b63",
+      "paragraph": 49,
+      "kind": "snapperSplit",
+      "offset": 41,
+      "reason": "Snapper separates a parenthetical source URL from the statement it supports."
+    },
+    {
+      "id": "00790a6798ab1571f27421dce4c3a42c20dc0e4d96ec2e0eefb0791f8a0eea13",
+      "paragraph": 64,
+      "kind": "snapperSplit",
+      "offset": 377,
+      "reason": "Snapper separates a parenthetical source URL from the statement it supports."
+    },
+    {
+      "id": "a6f6dbb09b344c929575b15e2fec3121dac7b531ab89accabd41f5bf74574619",
+      "paragraph": 20,
+      "kind": "snapperSplit",
+      "offset": 164,
+      "reason": "Snapper separates a parenthetical source URL from the statement it supports."
+    },
+    {
+      "id": "a6f6dbb09b344c929575b15e2fec3121dac7b531ab89accabd41f5bf74574619",
+      "paragraph": 24,
+      "kind": "snapperSplit",
+      "offset": 330,
+      "reason": "Snapper separates a parenthetical source URL from the statement it supports."
+    },
+    {
+      "id": "7c6d58fd38fbd5429a38e193e7b6d9efeb4086dce18c1d7ae5eaafc42bee56b5",
+      "paragraph": 21,
+      "kind": "snapperJoin",
+      "offset": 271,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "9d07ccdea444bc4f33249f9d0fc55703fe9e8ead1830557ea9b16d64d93e00d0",
+      "paragraph": 14,
+      "kind": "snapperJoin",
+      "offset": 75,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "52fe448dd8147338522de87153f455153b267ae953ef2da4f09ac3b3265753ad",
+      "paragraph": 15,
+      "kind": "snapperJoin",
+      "offset": 168,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "7377383f80bd618d71c7af5b8d01557ff79c9217bed081302c2c1794d21c209e",
+      "paragraph": 5,
+      "kind": "snapperJoin",
+      "offset": 333,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "ab6bce6a9eba1c4a7e18603fda1c9f542f12a332e2844ecedc59a3fec462d6ce",
+      "paragraph": 20,
+      "kind": "snapperJoin",
+      "offset": 332,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "ab6bce6a9eba1c4a7e18603fda1c9f542f12a332e2844ecedc59a3fec462d6ce",
+      "paragraph": 20,
+      "kind": "snapperJoin",
+      "offset": 403,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "19d2931726e784f2c3d9944307d99d659edaa3fe6d460071ca8c5bbf7cf96ac1",
+      "paragraph": 8,
+      "kind": "snapperJoin",
+      "offset": 205,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "954fad371506aed4c2116126d384c43f154c4c624f56f2be0ab32f54f41eeb97",
+      "paragraph": 7,
+      "kind": "snapperJoin",
+      "offset": 388,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "05816dcf236ac82253f6cd6420ba63c5a243a87e4fd0dbef0cb0f1dad5d6384c",
+      "paragraph": 14,
+      "kind": "snapperJoin",
+      "offset": 65,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "168264da97ed5c3f4ff8ea91458fb99a66eafece7c70cf1e829b028749b27499",
+      "paragraph": 30,
+      "kind": "snapperJoin",
+      "offset": 69,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "772c291a71bd6b38294a1bd0b37b7ab6efc2d59f673e6efafd40c126f9ba665e",
+      "paragraph": 9,
+      "kind": "snapperJoin",
+      "offset": 254,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "2dd01a2ce5dc6210b926238748b67e19143772268bce85d275b15e678c3b235b",
+      "paragraph": 2,
+      "kind": "snapperJoin",
+      "offset": 131,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "0f0ae60d6224109ac7b01371c898032d12ea5f8454c870b104b408ed7c219835",
+      "paragraph": 24,
+      "kind": "snapperJoin",
+      "offset": 960,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "e3bc11df1ed0f29d2e9bbded21b080626ab7816a17e59f6d8d47e9d7dd43f5c8",
+      "paragraph": 2,
+      "kind": "snapperJoin",
+      "offset": 340,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "75fe54c3bccfbd89b672df8e78c0f2c6e6499dc07d99f7601a154a4a8a440de4",
+      "paragraph": 28,
+      "kind": "snapperJoin",
+      "offset": 73,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "c5f59aeca3874bb893e281374635035c67889940ae66ae6e79908782f897cc39",
+      "paragraph": 3,
+      "kind": "snapperJoin",
+      "offset": 78,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "c5f59aeca3874bb893e281374635035c67889940ae66ae6e79908782f897cc39",
+      "paragraph": 18,
+      "kind": "snapperJoin",
+      "offset": 153,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "12f895afed676135a2702867b03ee9ae05c1a420f3f729a6b3b5db26b6e0bdff",
+      "paragraph": 16,
+      "kind": "snapperJoin",
+      "offset": 225,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "036e5e2b403dda2fa624e8b20db7d675d568b26b815338bf7737b21233b1cb6a",
+      "paragraph": 37,
+      "kind": "snapperJoin",
+      "offset": 75,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "528432253e5d52f4bd0b08de53b634026f85ff993200639f378af9a82295408b",
+      "paragraph": 7,
+      "kind": "snapperJoin",
+      "offset": 152,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "61369f359b84b646fc3773eb569a26bc18ba6edb4cf2be06a84472c7054c0e39",
+      "paragraph": 3,
+      "kind": "snapperJoin",
+      "offset": 79,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "61369f359b84b646fc3773eb569a26bc18ba6edb4cf2be06a84472c7054c0e39",
+      "paragraph": 21,
+      "kind": "snapperJoin",
+      "offset": 78,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "61369f359b84b646fc3773eb569a26bc18ba6edb4cf2be06a84472c7054c0e39",
+      "paragraph": 23,
+      "kind": "snapperJoin",
+      "offset": 74,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "61369f359b84b646fc3773eb569a26bc18ba6edb4cf2be06a84472c7054c0e39",
+      "paragraph": 23,
+      "kind": "snapperJoin",
+      "offset": 154,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "61369f359b84b646fc3773eb569a26bc18ba6edb4cf2be06a84472c7054c0e39",
+      "paragraph": 34,
+      "kind": "snapperJoin",
+      "offset": 72,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "e7e7b8a143345a7deaf64163ea8a728526fe6d6af6e42f3a5191cd682ae0f268",
+      "paragraph": 16,
+      "kind": "snapperJoin",
+      "offset": 158,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "dcf589530b27653579874f189bf572600a3061712964f525a06844642a2defb6",
+      "paragraph": 41,
+      "kind": "snapperJoin",
+      "offset": 224,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "344424e680093f9fd0291e895cd1002c5645a769d3b928de541d78148b93caa7",
+      "paragraph": 2,
+      "kind": "snapperJoin",
+      "offset": 234,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "bebb0dfbd5dd94bfcd19f9d2f6216fcac10a9b168eef6a07a1d753ae85512557",
+      "paragraph": 19,
+      "kind": "snapperJoin",
+      "offset": 78,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "f6fcaea8b33c8a39aedc4209b7b8bb57a389ab8c64ff051a1793f0c0e025e1da",
+      "paragraph": 1,
+      "kind": "snapperJoin",
+      "offset": 235,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "f6fcaea8b33c8a39aedc4209b7b8bb57a389ab8c64ff051a1793f0c0e025e1da",
+      "paragraph": 4,
+      "kind": "snapperJoin",
+      "offset": 231,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "f6fcaea8b33c8a39aedc4209b7b8bb57a389ab8c64ff051a1793f0c0e025e1da",
+      "paragraph": 10,
+      "kind": "snapperJoin",
+      "offset": 75,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "f6fcaea8b33c8a39aedc4209b7b8bb57a389ab8c64ff051a1793f0c0e025e1da",
+      "paragraph": 11,
+      "kind": "snapperJoin",
+      "offset": 78,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "9a47196bd42516d57eaa32a2813db3f89d404ef3a02f78fb465329acc9c95571",
+      "paragraph": 5,
+      "kind": "snapperJoin",
+      "offset": 71,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "9a47196bd42516d57eaa32a2813db3f89d404ef3a02f78fb465329acc9c95571",
+      "paragraph": 14,
+      "kind": "snapperJoin",
+      "offset": 224,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "9a47196bd42516d57eaa32a2813db3f89d404ef3a02f78fb465329acc9c95571",
+      "paragraph": 23,
+      "kind": "snapperJoin",
+      "offset": 148,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "0eb94c4c75fd6fc0cf8f4f13170b277888f72da4d1603a3f6094859e1de95a8f",
+      "paragraph": 6,
+      "kind": "snapperJoin",
+      "offset": 62,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "0eb94c4c75fd6fc0cf8f4f13170b277888f72da4d1603a3f6094859e1de95a8f",
+      "paragraph": 16,
+      "kind": "snapperJoin",
+      "offset": 260,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "0eb94c4c75fd6fc0cf8f4f13170b277888f72da4d1603a3f6094859e1de95a8f",
+      "paragraph": 17,
+      "kind": "snapperJoin",
+      "offset": 388,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "705ae11758c687175e47104a302a9b5f694d04d683bffc28dcc61ffe9a0dc80e",
+      "paragraph": 12,
+      "kind": "snapperJoin",
+      "offset": 78,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "8660fe043e6ca70645f6734f357dc61224ecd4e3454ebde7b696f89d6a0d6e91",
+      "paragraph": 32,
+      "kind": "snapperJoin",
+      "offset": 313,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "8660fe043e6ca70645f6734f357dc61224ecd4e3454ebde7b696f89d6a0d6e91",
+      "paragraph": 57,
+      "kind": "snapperJoin",
+      "offset": 301,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "8660fe043e6ca70645f6734f357dc61224ecd4e3454ebde7b696f89d6a0d6e91",
+      "paragraph": 58,
+      "kind": "snapperJoin",
+      "offset": 159,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "03cec10df505d25d37717447f906d392506c18f4af1ba7ef9cc32f05cfc15359",
+      "paragraph": 15,
+      "kind": "snapperJoin",
+      "offset": 229,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "03cec10df505d25d37717447f906d392506c18f4af1ba7ef9cc32f05cfc15359",
+      "paragraph": 15,
+      "kind": "snapperJoin",
+      "offset": 305,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "03cec10df505d25d37717447f906d392506c18f4af1ba7ef9cc32f05cfc15359",
+      "paragraph": 24,
+      "kind": "snapperJoin",
+      "offset": 302,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "03cec10df505d25d37717447f906d392506c18f4af1ba7ef9cc32f05cfc15359",
+      "paragraph": 43,
+      "kind": "snapperJoin",
+      "offset": 215,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "03cec10df505d25d37717447f906d392506c18f4af1ba7ef9cc32f05cfc15359",
+      "paragraph": 67,
+      "kind": "snapperJoin",
+      "offset": 309,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "03cec10df505d25d37717447f906d392506c18f4af1ba7ef9cc32f05cfc15359",
+      "paragraph": 70,
+      "kind": "snapperJoin",
+      "offset": 155,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "03cec10df505d25d37717447f906d392506c18f4af1ba7ef9cc32f05cfc15359",
+      "paragraph": 70,
+      "kind": "snapperJoin",
+      "offset": 233,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "03cec10df505d25d37717447f906d392506c18f4af1ba7ef9cc32f05cfc15359",
+      "paragraph": 71,
+      "kind": "snapperJoin",
+      "offset": 157,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "03cec10df505d25d37717447f906d392506c18f4af1ba7ef9cc32f05cfc15359",
+      "paragraph": 74,
+      "kind": "snapperJoin",
+      "offset": 75,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "03cec10df505d25d37717447f906d392506c18f4af1ba7ef9cc32f05cfc15359",
+      "paragraph": 75,
+      "kind": "snapperJoin",
+      "offset": 157,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "b6131ddfce33ee37534fde3116a1bc7dd191747a645e2a0272faf7c18a9f8942",
+      "paragraph": 3,
+      "kind": "snapperJoin",
+      "offset": 151,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "b6131ddfce33ee37534fde3116a1bc7dd191747a645e2a0272faf7c18a9f8942",
+      "paragraph": 14,
+      "kind": "snapperJoin",
+      "offset": 146,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "b6131ddfce33ee37534fde3116a1bc7dd191747a645e2a0272faf7c18a9f8942",
+      "paragraph": 18,
+      "kind": "snapperJoin",
+      "offset": 59,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "51b686ec16b974ffef5494fbaaaf84342322f080cfe28764df78f682f13c6a9f",
+      "paragraph": 2,
+      "kind": "snapperJoin",
+      "offset": 152,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "51b686ec16b974ffef5494fbaaaf84342322f080cfe28764df78f682f13c6a9f",
+      "paragraph": 37,
+      "kind": "snapperJoin",
+      "offset": 527,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "82cdffa0023c7c3a3a8a8f5658cf305e09f123c1e5b08713d1a19ebda80a3582",
+      "paragraph": 11,
+      "kind": "snapperJoin",
+      "offset": 471,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "a20cbb0b6af2a985486d9ec88f5be83dac27fd45893983bfe600a08c5faf7b6e",
+      "paragraph": 43,
+      "kind": "snapperJoin",
+      "offset": 157,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "0ba736d1914be507b6ab06bdd64ede35dc4d5ce57836b09c87dd84c177681cc9",
+      "paragraph": 12,
+      "kind": "snapperJoin",
+      "offset": 151,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "0ba736d1914be507b6ab06bdd64ede35dc4d5ce57836b09c87dd84c177681cc9",
+      "paragraph": 21,
+      "kind": "snapperJoin",
+      "offset": 144,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "dc30b41f9c5d8c5ae3ff2e13d193a7466709483e90ca8d4939b663e39c450a79",
+      "paragraph": 23,
+      "kind": "snapperJoin",
+      "offset": 517,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "dc30b41f9c5d8c5ae3ff2e13d193a7466709483e90ca8d4939b663e39c450a79",
+      "paragraph": 23,
+      "kind": "snapperJoin",
+      "offset": 586,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "b7be9004339b812131797124d5afc0658b35197e21de39d39ba7af814ad7488c",
+      "paragraph": 18,
+      "kind": "snapperJoin",
+      "offset": 152,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "44b89630fd7ba91ef3916854e849623118219d900adb94ad1e13a870a3dba8ed",
+      "paragraph": 43,
+      "kind": "snapperJoin",
+      "offset": 65,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "9aa8adf23ccf6ceaf7586b9aac35c30769bd13ebfbb8950a185d9b136104f10b",
+      "paragraph": 24,
+      "kind": "snapperJoin",
+      "offset": 224,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "0f8675202aba9f931af209bb9a4cce659af4686719ba54e9c9904ac6fd8264f4",
+      "paragraph": 5,
+      "kind": "snapperJoin",
+      "offset": 229,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "c839d2eb1a7051a3719a948f4aa972577bd6e3def82e08c6d903931dcb29cad5",
+      "paragraph": 29,
+      "kind": "snapperJoin",
+      "offset": 393,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "2f87e2bda9a748c973642b0c7f9ded2ac0467059a708aecabe7bd11e08eb305a",
+      "paragraph": 21,
+      "kind": "snapperJoin",
+      "offset": 450,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "2f87e2bda9a748c973642b0c7f9ded2ac0467059a708aecabe7bd11e08eb305a",
+      "paragraph": 41,
+      "kind": "snapperJoin",
+      "offset": 231,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "815644eaa08948e0adb23fe62c64d1359cd1f6eddbb923af294f7028f5b9e5e2",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 386,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "cc8b098538391d5e5f28e66c126209262e9aaf55d12f99056950be043d748679",
+      "paragraph": 6,
+      "kind": "snapperJoin",
+      "offset": 381,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "cc8b098538391d5e5f28e66c126209262e9aaf55d12f99056950be043d748679",
+      "paragraph": 13,
+      "kind": "snapperJoin",
+      "offset": 231,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "cc8b098538391d5e5f28e66c126209262e9aaf55d12f99056950be043d748679",
+      "paragraph": 16,
+      "kind": "snapperJoin",
+      "offset": 78,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "ac319cf753fedbff44163411b0ed93df81781bfe970666d5f68e5478134ca1af",
+      "paragraph": 32,
+      "kind": "snapperJoin",
+      "offset": 465,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "403fb3429c4c11ef118a31477aae7ce73cfcc0a2776289faac1a797c7f57f173",
+      "paragraph": 31,
+      "kind": "snapperJoin",
+      "offset": 444,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "ea94b0a16b87464290058c5c650d4e859d3d5d796af955742068a915ee97cd14",
+      "paragraph": 96,
+      "kind": "snapperJoin",
+      "offset": 46,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "ea94b0a16b87464290058c5c650d4e859d3d5d796af955742068a915ee97cd14",
+      "paragraph": 96,
+      "kind": "snapperJoin",
+      "offset": 271,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "dee71368181be7082a1b1d658c2811c72cb14b579801f959e8397f0967035257",
+      "paragraph": 2,
+      "kind": "snapperJoin",
+      "offset": 154,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "d23942ecce25e72488e0bf0704706ffb1160dd464feb80624cf287ca80acfdf9",
+      "paragraph": 3,
+      "kind": "snapperJoin",
+      "offset": 16,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "313fa153a058cf895ad7214a97aafc66905ab56a04cbe3892125ef0ccb7e0394",
+      "paragraph": 3,
+      "kind": "snapperJoin",
+      "offset": 16,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "4937c7513f65f32049529cc06ec46c54b9ce9cf490532455d61f5f80a77ea856",
+      "paragraph": 18,
+      "kind": "snapperJoin",
+      "offset": 1523,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "4937c7513f65f32049529cc06ec46c54b9ce9cf490532455d61f5f80a77ea856",
+      "paragraph": 18,
+      "kind": "snapperJoin",
+      "offset": 1936,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "0c5879cb96893fcfe58f181630f5cbac4127f160410fb089e14102d77ad3bb69",
+      "paragraph": 18,
+      "kind": "snapperJoin",
+      "offset": 1796,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "0c5879cb96893fcfe58f181630f5cbac4127f160410fb089e14102d77ad3bb69",
+      "paragraph": 18,
+      "kind": "snapperJoin",
+      "offset": 2287,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "85498731d99f87bc33297b33b4700b1cd27a2cf64d9a6412df7acf31e91e25b6",
+      "paragraph": 8,
+      "kind": "snapperJoin",
+      "offset": 21,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "85498731d99f87bc33297b33b4700b1cd27a2cf64d9a6412df7acf31e91e25b6",
+      "paragraph": 9,
+      "kind": "snapperJoin",
+      "offset": 18,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "85498731d99f87bc33297b33b4700b1cd27a2cf64d9a6412df7acf31e91e25b6",
+      "paragraph": 10,
+      "kind": "snapperJoin",
+      "offset": 20,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "85498731d99f87bc33297b33b4700b1cd27a2cf64d9a6412df7acf31e91e25b6",
+      "paragraph": 11,
+      "kind": "snapperJoin",
+      "offset": 19,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "f74e4992e913c25325cc2c0ab4db99edbb81f9381ca6b944771c3c7f55ecdb26",
+      "paragraph": 13,
+      "kind": "snapperJoin",
+      "offset": 62,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "f74e4992e913c25325cc2c0ab4db99edbb81f9381ca6b944771c3c7f55ecdb26",
+      "paragraph": 18,
+      "kind": "snapperJoin",
+      "offset": 191,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "f74e4992e913c25325cc2c0ab4db99edbb81f9381ca6b944771c3c7f55ecdb26",
+      "paragraph": 19,
+      "kind": "snapperJoin",
+      "offset": 90,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "a2c2d1ecfb013158136692ff8e657a4084d65c9de8f24d07da2cbc2ef864471a",
+      "paragraph": 7,
+      "kind": "snapperJoin",
+      "offset": 213,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "a2c2d1ecfb013158136692ff8e657a4084d65c9de8f24d07da2cbc2ef864471a",
+      "paragraph": 7,
+      "kind": "snapperJoin",
+      "offset": 334,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "a2c2d1ecfb013158136692ff8e657a4084d65c9de8f24d07da2cbc2ef864471a",
+      "paragraph": 7,
+      "kind": "snapperJoin",
+      "offset": 482,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "a2c2d1ecfb013158136692ff8e657a4084d65c9de8f24d07da2cbc2ef864471a",
+      "paragraph": 85,
+      "kind": "snapperJoin",
+      "offset": 202,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "a2c2d1ecfb013158136692ff8e657a4084d65c9de8f24d07da2cbc2ef864471a",
+      "paragraph": 86,
+      "kind": "snapperJoin",
+      "offset": 105,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "a2c2d1ecfb013158136692ff8e657a4084d65c9de8f24d07da2cbc2ef864471a",
+      "paragraph": 87,
+      "kind": "snapperJoin",
+      "offset": 498,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "a2c2d1ecfb013158136692ff8e657a4084d65c9de8f24d07da2cbc2ef864471a",
+      "paragraph": 88,
+      "kind": "snapperJoin",
+      "offset": 491,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "a2c2d1ecfb013158136692ff8e657a4084d65c9de8f24d07da2cbc2ef864471a",
+      "paragraph": 89,
+      "kind": "snapperJoin",
+      "offset": 237,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "a2c2d1ecfb013158136692ff8e657a4084d65c9de8f24d07da2cbc2ef864471a",
+      "paragraph": 90,
+      "kind": "snapperJoin",
+      "offset": 385,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "a2c2d1ecfb013158136692ff8e657a4084d65c9de8f24d07da2cbc2ef864471a",
+      "paragraph": 90,
+      "kind": "snapperJoin",
+      "offset": 1079,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "a2c2d1ecfb013158136692ff8e657a4084d65c9de8f24d07da2cbc2ef864471a",
+      "paragraph": 92,
+      "kind": "snapperJoin",
+      "offset": 313,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "a2c2d1ecfb013158136692ff8e657a4084d65c9de8f24d07da2cbc2ef864471a",
+      "paragraph": 93,
+      "kind": "snapperJoin",
+      "offset": 263,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "e15b4333a040406d93abdf1a2b448231ba4f76dc5bd7160f0e225994d1665dc1",
+      "paragraph": 1,
+      "kind": "snapperJoin",
+      "offset": 109,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "777ba5ea672fe6e3e479483b437aa43d44d1c8196453503dfbfc69e2e9d5b258",
+      "paragraph": 32,
+      "kind": "snapperJoin",
+      "offset": 34,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "e8521f8a9f05457fb77316286ec565bb011488708e95e3c032a0b211f445b82c",
+      "paragraph": 23,
+      "kind": "snapperJoin",
+      "offset": 27,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "e8521f8a9f05457fb77316286ec565bb011488708e95e3c032a0b211f445b82c",
+      "paragraph": 23,
+      "kind": "snapperJoin",
+      "offset": 133,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "e8521f8a9f05457fb77316286ec565bb011488708e95e3c032a0b211f445b82c",
+      "paragraph": 25,
+      "kind": "snapperJoin",
+      "offset": 78,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "e8521f8a9f05457fb77316286ec565bb011488708e95e3c032a0b211f445b82c",
+      "paragraph": 26,
+      "kind": "snapperJoin",
+      "offset": 70,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "e8521f8a9f05457fb77316286ec565bb011488708e95e3c032a0b211f445b82c",
+      "paragraph": 27,
+      "kind": "snapperJoin",
+      "offset": 148,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "e8521f8a9f05457fb77316286ec565bb011488708e95e3c032a0b211f445b82c",
+      "paragraph": 28,
+      "kind": "snapperJoin",
+      "offset": 76,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "e8521f8a9f05457fb77316286ec565bb011488708e95e3c032a0b211f445b82c",
+      "paragraph": 29,
+      "kind": "snapperJoin",
+      "offset": 44,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "8fbe793a3631ce3e179ab1542ce8198a025be360c508768e6bdab1f20e604349",
+      "paragraph": 29,
+      "kind": "snapperJoin",
+      "offset": 10,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "8fbe793a3631ce3e179ab1542ce8198a025be360c508768e6bdab1f20e604349",
+      "paragraph": 29,
+      "kind": "snapperJoin",
+      "offset": 16,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "a2c463c35637298952c817cf2c8f3be9aa1c1aa8f8778515b5239abae12825cc",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 3,
+      "reason": "Linked badges occupy separate source lines."
+    },
+    {
+      "id": "a2c463c35637298952c817cf2c8f3be9aa1c1aa8f8778515b5239abae12825cc",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 7,
+      "reason": "Linked badges occupy separate source lines."
+    },
+    {
+      "id": "a2c463c35637298952c817cf2c8f3be9aa1c1aa8f8778515b5239abae12825cc",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 11,
+      "reason": "Linked badges occupy separate source lines."
+    },
+    {
+      "id": "a2c463c35637298952c817cf2c8f3be9aa1c1aa8f8778515b5239abae12825cc",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 15,
+      "reason": "Linked badges occupy separate source lines."
+    },
+    {
+      "id": "9cb701ebf96a66f70ccec2bc1d902d32b8f08568ac84cc14f288a75ccad77bd2",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 3,
+      "reason": "Linked badges occupy separate source lines."
+    },
+    {
+      "id": "9cb701ebf96a66f70ccec2bc1d902d32b8f08568ac84cc14f288a75ccad77bd2",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 7,
+      "reason": "Linked badges occupy separate source lines."
+    },
+    {
+      "id": "9cb701ebf96a66f70ccec2bc1d902d32b8f08568ac84cc14f288a75ccad77bd2",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 11,
+      "reason": "Linked badges occupy separate source lines."
+    },
+    {
+      "id": "9cb701ebf96a66f70ccec2bc1d902d32b8f08568ac84cc14f288a75ccad77bd2",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 15,
+      "reason": "Linked badges occupy separate source lines."
+    },
+    {
+      "id": "9cb701ebf96a66f70ccec2bc1d902d32b8f08568ac84cc14f288a75ccad77bd2",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 19,
+      "reason": "Linked badges occupy separate source lines."
+    },
+    {
+      "id": "9cb701ebf96a66f70ccec2bc1d902d32b8f08568ac84cc14f288a75ccad77bd2",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 23,
+      "reason": "Linked badges occupy separate source lines."
+    },
+    {
+      "id": "884370684f5e9dc69769269f37abdf1619a008302e40b7eab39c00305e2652bd",
+      "paragraph": 17,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "Consecutive standalone figures or linked previews form a gallery."
+    },
+    {
+      "id": "884370684f5e9dc69769269f37abdf1619a008302e40b7eab39c00305e2652bd",
+      "paragraph": 17,
+      "kind": "snapperJoin",
+      "offset": 3,
+      "reason": "Consecutive standalone figures or linked previews form a gallery."
+    },
+    {
+      "id": "884370684f5e9dc69769269f37abdf1619a008302e40b7eab39c00305e2652bd",
+      "paragraph": 17,
+      "kind": "snapperJoin",
+      "offset": 5,
+      "reason": "Consecutive standalone figures or linked previews form a gallery."
+    },
+    {
+      "id": "884370684f5e9dc69769269f37abdf1619a008302e40b7eab39c00305e2652bd",
+      "paragraph": 17,
+      "kind": "snapperJoin",
+      "offset": 7,
+      "reason": "Consecutive standalone figures or linked previews form a gallery."
+    },
+    {
+      "id": "884370684f5e9dc69769269f37abdf1619a008302e40b7eab39c00305e2652bd",
+      "paragraph": 17,
+      "kind": "snapperJoin",
+      "offset": 9,
+      "reason": "Consecutive standalone figures or linked previews form a gallery."
+    },
+    {
+      "id": "d9cc263ee9c2b7669aa709e9178168191f3339a48690ee0cf7e16abc4c6a6fa4",
+      "paragraph": 21,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "Consecutive standalone figures or linked previews form a gallery."
+    },
+    {
+      "id": "b96049c0a3729bfbfe7535c379727a843d074352602659d178599b72bbdd49f3",
+      "paragraph": 15,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "Consecutive standalone figures or linked previews form a gallery."
+    },
+    {
+      "id": "b96049c0a3729bfbfe7535c379727a843d074352602659d178599b72bbdd49f3",
+      "paragraph": 17,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "Consecutive standalone figures or linked previews form a gallery."
+    },
+    {
+      "id": "b96049c0a3729bfbfe7535c379727a843d074352602659d178599b72bbdd49f3",
+      "paragraph": 17,
+      "kind": "snapperJoin",
+      "offset": 3,
+      "reason": "Consecutive standalone figures or linked previews form a gallery."
+    },
+    {
+      "id": "b96049c0a3729bfbfe7535c379727a843d074352602659d178599b72bbdd49f3",
+      "paragraph": 17,
+      "kind": "snapperJoin",
+      "offset": 5,
+      "reason": "Consecutive standalone figures or linked previews form a gallery."
+    },
+    {
+      "id": "c62a24332cea34b49164f4d9a1c74b63b83e5a734593022117a6230b3845dc04",
+      "paragraph": 16,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "Consecutive standalone figures or linked previews form a gallery."
+    },
+    {
+      "id": "c62a24332cea34b49164f4d9a1c74b63b83e5a734593022117a6230b3845dc04",
+      "paragraph": 16,
+      "kind": "snapperJoin",
+      "offset": 4,
+      "reason": "Consecutive standalone figures or linked previews form a gallery."
+    },
+    {
+      "id": "756fe95f599ae590023c6d87423e1f04721007d6944dbd9873b569950f977403",
+      "paragraph": 19,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "Consecutive standalone figures or linked previews form a gallery."
+    },
+    {
+      "id": "e6a444dba25593d2e6c8c57498715c3ef901e347a203d85c7c2b1083bf498e4e",
+      "paragraph": 7,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "Consecutive standalone figures or linked previews form a gallery."
+    },
+    {
+      "id": "4df4516e4d9a42ecf3eb9a4bb51cf2403f9320f0d012cc186c9ce74de5fdf0d4",
+      "paragraph": 16,
+      "kind": "snapperJoin",
+      "offset": 3,
+      "reason": "Consecutive standalone figures or linked previews form a gallery."
+    },
+    {
+      "id": "6bbbec439c1f8502ab88811d543076196f69090653b9e1ba9f617c98c6d0e7a2",
+      "paragraph": 12,
+      "kind": "snapperJoin",
+      "offset": 10,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "d23942ecce25e72488e0bf0704706ffb1160dd464feb80624cf287ca80acfdf9",
+      "paragraph": 3,
+      "kind": "snapperJoin",
+      "offset": 10,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "313fa153a058cf895ad7214a97aafc66905ab56a04cbe3892125ef0ccb7e0394",
+      "paragraph": 3,
+      "kind": "snapperJoin",
+      "offset": 10,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "4a23bdd3b27e5c51e64d025f7fa9e1358ad0fe23ae310adf15c9848eb0fa5912",
+      "paragraph": 4,
+      "kind": "snapperJoin",
+      "offset": 10,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "ad2ec5138efa1be257b6fe901e6a973c7ab7cd5ed5c5de11eb67c351b6db6a14",
+      "paragraph": 3,
+      "kind": "snapperJoin",
+      "offset": 10,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "5032bd973dcd33bea689fed805ed4a65a52d6429996ca112341a77a34f1412d3",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 10,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "d56026e99dd08c29f413abf27d8079e0844fbcf3a347f81d1818b579a57165b5",
+      "paragraph": 6,
+      "kind": "snapperJoin",
+      "offset": 3,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "d56026e99dd08c29f413abf27d8079e0844fbcf3a347f81d1818b579a57165b5",
+      "paragraph": 10,
+      "kind": "snapperJoin",
+      "offset": 3,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "d56026e99dd08c29f413abf27d8079e0844fbcf3a347f81d1818b579a57165b5",
+      "paragraph": 14,
+      "kind": "snapperJoin",
+      "offset": 3,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "1a240946b27f30d4afe054498bd3d18f123dadeb91ff3600ebd24e3500ea6c1d",
+      "paragraph": 1,
+      "kind": "snapperJoin",
+      "offset": 35,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "bdad701f6ad0b2b9de31284c110e9fa6f8a96ad31ae3abb4776924c9a8b8e42a",
+      "paragraph": 29,
+      "kind": "snapperJoin",
+      "offset": 35,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "ab6bce6a9eba1c4a7e18603fda1c9f542f12a332e2844ecedc59a3fec462d6ce",
+      "paragraph": 6,
+      "kind": "snapperJoin",
+      "offset": 10,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "ab6bce6a9eba1c4a7e18603fda1c9f542f12a332e2844ecedc59a3fec462d6ce",
+      "paragraph": 8,
+      "kind": "snapperJoin",
+      "offset": 10,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "19d2931726e784f2c3d9944307d99d659edaa3fe6d460071ca8c5bbf7cf96ac1",
+      "paragraph": 6,
+      "kind": "snapperJoin",
+      "offset": 10,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "c978ff43bd8a9ae39c18547de8df4591d534c3c8fedfceae5007d5495d7301f9",
+      "paragraph": 14,
+      "kind": "snapperJoin",
+      "offset": 10,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "208891a699753e7b7cf4bca9dfb50527d2ca5d91ae52a078841a966bd6b290fb",
+      "paragraph": 15,
+      "kind": "snapperJoin",
+      "offset": 10,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "4eb9f56194eab30b05a4cbc31e651ec15467f2960a7018b9cfd28288c04733a0",
+      "paragraph": 50,
+      "kind": "snapperJoin",
+      "offset": 10,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "4eb9f56194eab30b05a4cbc31e651ec15467f2960a7018b9cfd28288c04733a0",
+      "paragraph": 53,
+      "kind": "snapperJoin",
+      "offset": 10,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "4eb9f56194eab30b05a4cbc31e651ec15467f2960a7018b9cfd28288c04733a0",
+      "paragraph": 97,
+      "kind": "snapperJoin",
+      "offset": 10,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "53f739803c1c3f4994a5f34549a978036b5257eee892e9742e9325a7e0909601",
+      "paragraph": 2,
+      "kind": "snapperJoin",
+      "offset": 10,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "4da5255bc12bcd8769163cc579b602581f55b4a4af616654c6ef91893f3a470b",
+      "paragraph": 12,
+      "kind": "snapperJoin",
+      "offset": 3,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "4da5255bc12bcd8769163cc579b602581f55b4a4af616654c6ef91893f3a470b",
+      "paragraph": 17,
+      "kind": "snapperJoin",
+      "offset": 3,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "4da5255bc12bcd8769163cc579b602581f55b4a4af616654c6ef91893f3a470b",
+      "paragraph": 23,
+      "kind": "snapperJoin",
+      "offset": 3,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "4da5255bc12bcd8769163cc579b602581f55b4a4af616654c6ef91893f3a470b",
+      "paragraph": 26,
+      "kind": "snapperJoin",
+      "offset": 3,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "4da5255bc12bcd8769163cc579b602581f55b4a4af616654c6ef91893f3a470b",
+      "paragraph": 30,
+      "kind": "snapperJoin",
+      "offset": 3,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "4da5255bc12bcd8769163cc579b602581f55b4a4af616654c6ef91893f3a470b",
+      "paragraph": 33,
+      "kind": "snapperJoin",
+      "offset": 3,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "4da5255bc12bcd8769163cc579b602581f55b4a4af616654c6ef91893f3a470b",
+      "paragraph": 36,
+      "kind": "snapperJoin",
+      "offset": 3,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "4da5255bc12bcd8769163cc579b602581f55b4a4af616654c6ef91893f3a470b",
+      "paragraph": 39,
+      "kind": "snapperJoin",
+      "offset": 3,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "4da5255bc12bcd8769163cc579b602581f55b4a4af616654c6ef91893f3a470b",
+      "paragraph": 42,
+      "kind": "snapperJoin",
+      "offset": 3,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "4da5255bc12bcd8769163cc579b602581f55b4a4af616654c6ef91893f3a470b",
+      "paragraph": 50,
+      "kind": "snapperJoin",
+      "offset": 3,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "60faadcd5e626f01c48d2b9be70736d56a0828ba3ac38a6f5f6d776007a7fbde",
+      "paragraph": 46,
+      "kind": "snapperJoin",
+      "offset": 10,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "60faadcd5e626f01c48d2b9be70736d56a0828ba3ac38a6f5f6d776007a7fbde",
+      "paragraph": 89,
+      "kind": "snapperJoin",
+      "offset": 10,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "b887aefd53b1dab95aecfbd4d5af8467b462b8d8794fb2086574ed93fc1b3fc5",
+      "paragraph": 2,
+      "kind": "snapperJoin",
+      "offset": 10,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "b77e9f217d1e5f0cb75867863961cb0063520d6e6d032e763c177f82debcef8c",
+      "paragraph": 8,
+      "kind": "snapperJoin",
+      "offset": 10,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "1db0aeb28000f4fdeca3c390e83c898f4689d73c09e0b55df50f9ea2fa9c0c7b",
+      "paragraph": 4,
+      "kind": "snapperJoin",
+      "offset": 10,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "1db0aeb28000f4fdeca3c390e83c898f4689d73c09e0b55df50f9ea2fa9c0c7b",
+      "paragraph": 9,
+      "kind": "snapperJoin",
+      "offset": 10,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "d011604424306d0bbb051bdc43892d65be33186fbdbb75691a16c3b0973a8017",
+      "paragraph": 1,
+      "kind": "snapperJoin",
+      "offset": 10,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "7d54c8412ac03d28c83bd77e559439dfe8600517ffdcb680e2081c59394e9849",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 8,
+      "reason": "A block attribute line next to a figure controls its presentation."
+    },
+    {
+      "id": "eadee807b2d69fe8615cdc9a585d0b50ab0b0e83abf9ce61694910cef31137c6",
+      "paragraph": 4,
+      "kind": "snapperJoin",
+      "offset": 58,
+      "reason": "A Liquid assignment or branch boundary introduces a figure."
+    },
+    {
+      "id": "836b200bc61d3444d6e5442215c11c8a658e6f536049ed2611f5fd5ead1dc3e7",
+      "paragraph": 3,
+      "kind": "snapperJoin",
+      "offset": 47,
+      "reason": "A Liquid assignment or branch boundary introduces a figure."
+    },
+    {
+      "id": "836b200bc61d3444d6e5442215c11c8a658e6f536049ed2611f5fd5ead1dc3e7",
+      "paragraph": 3,
+      "kind": "snapperJoin",
+      "offset": 80,
+      "reason": "A Liquid assignment or branch boundary introduces a figure."
+    },
+    {
+      "id": "700caf36acb0755221f0eddf85bbf5dd9096e1c7965eb1daa126937e09c653e9",
+      "paragraph": 4,
+      "kind": "snapperJoin",
+      "offset": 27,
+      "reason": "A Liquid assignment or branch boundary introduces a figure."
+    },
+    {
+      "id": "700caf36acb0755221f0eddf85bbf5dd9096e1c7965eb1daa126937e09c653e9",
+      "paragraph": 4,
+      "kind": "snapperJoin",
+      "offset": 40,
+      "reason": "A Liquid assignment or branch boundary introduces a figure."
+    },
+    {
+      "id": "d6649b7614f9c68bc8277e48e7ba478ec05d6a57352cfd4a57ee618367834eef",
+      "paragraph": 3,
+      "kind": "snapperJoin",
+      "offset": 97,
+      "reason": "A Liquid assignment or branch boundary introduces a figure."
+    },
+    {
+      "id": "5c94205af77e617525595865ef62aa35c903b917fc0a0321fe2c148cc2439e5d",
+      "paragraph": 16,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "A standalone figure precedes its caption or a separate explanatory sentence."
+    },
+    {
+      "id": "f518e8de161196be5f28185bf9d587d4d72f07caf5d8832688d98a092cc97ae0",
+      "paragraph": 4,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "A standalone figure precedes its caption or a separate explanatory sentence."
+    },
+    {
+      "id": "2b7d841f35c3be336a97f242a99f97136c3595c81f76e7f2085ce89e74b47aad",
+      "paragraph": 64,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "A standalone figure precedes its caption or a separate explanatory sentence."
+    },
+    {
+      "id": "f3fa470d43842c9bf730d16c3b75e1c817b612fb3033320e3fa6a2aa234e5e49",
+      "paragraph": 58,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "A standalone figure precedes its caption or a separate explanatory sentence."
+    },
+    {
+      "id": "088a5305913fae433f58cbbe88cdd5b67f216691d94d68976428f0958f5a8bc0",
+      "paragraph": 9,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "A standalone figure precedes its caption or a separate explanatory sentence."
+    },
+    {
+      "id": "60ebc83302ebfc112fd72f2a48ca419df58a1de27622acccea254bc16ff533ae",
+      "paragraph": 19,
+      "kind": "snapperJoin",
+      "offset": 1059,
+      "reason": "A standalone figure precedes its caption or a separate explanatory sentence."
+    },
+    {
+      "id": "60ebc83302ebfc112fd72f2a48ca419df58a1de27622acccea254bc16ff533ae",
+      "paragraph": 23,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "A standalone figure precedes its caption or a separate explanatory sentence."
+    },
+    {
+      "id": "cc8a1eec70598abd92e9a3717760a708a2a3897775e5e94428a768b420b1bf6a",
+      "paragraph": 18,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "A standalone figure precedes its caption or a separate explanatory sentence."
+    },
+    {
+      "id": "b619358411ad60bcab503c6066539e358926735bb2c778566270d52d66865511",
+      "paragraph": 9,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "A standalone figure precedes its caption or a separate explanatory sentence."
+    },
+    {
+      "id": "b619358411ad60bcab503c6066539e358926735bb2c778566270d52d66865511",
+      "paragraph": 57,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "A standalone figure precedes its caption or a separate explanatory sentence."
+    },
+    {
+      "id": "7bf95e24aa2fb6ab9d33b835a0f4fa5b352b4b43e8286ac7bb0ee3a773165fbb",
+      "paragraph": 5,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "A standalone figure precedes its caption or a separate explanatory sentence."
+    },
+    {
+      "id": "7bf95e24aa2fb6ab9d33b835a0f4fa5b352b4b43e8286ac7bb0ee3a773165fbb",
+      "paragraph": 24,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "A standalone figure precedes its caption or a separate explanatory sentence."
+    },
+    {
+      "id": "7bf95e24aa2fb6ab9d33b835a0f4fa5b352b4b43e8286ac7bb0ee3a773165fbb",
+      "paragraph": 38,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "A standalone figure precedes its caption or a separate explanatory sentence."
+    },
+    {
+      "id": "7bf95e24aa2fb6ab9d33b835a0f4fa5b352b4b43e8286ac7bb0ee3a773165fbb",
+      "paragraph": 42,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "A standalone figure precedes its caption or a separate explanatory sentence."
+    },
+    {
+      "id": "587c27069a993195af741d1b1a151f36d7f1b0d8c0576e203ed59125bb175230",
+      "paragraph": 56,
+      "kind": "snapperJoin",
+      "offset": 49,
+      "reason": "One dashboard illustration ends before the next dashboard label."
+    },
+    {
+      "id": "c409c2240f8c8e547c2741bedc0f185d5cd17f562c126a87dd782adc245d5450",
+      "paragraph": 23,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "A complete image precedes an isolated unmatched closing parenthesis. No prose continues across the gap."
+    },
+    {
+      "id": "c409c2240f8c8e547c2741bedc0f185d5cd17f562c126a87dd782adc245d5450",
+      "paragraph": 28,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "A complete image precedes an isolated unmatched closing parenthesis. No prose continues across the gap."
+    },
+    {
+      "id": "9de09fd790b9395804c151297ce97e93d117aba4b4be63a5f4243c3a639c0117",
+      "paragraph": 35,
+      "kind": "snapperJoin",
+      "offset": 90,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "9de09fd790b9395804c151297ce97e93d117aba4b4be63a5f4243c3a639c0117",
+      "paragraph": 38,
+      "kind": "snapperJoin",
+      "offset": 121,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "c76cade6351f81f12016d5ce94a3cbed743a77970a786871c5bf448980464d37",
+      "paragraph": 11,
+      "kind": "snapperJoin",
+      "offset": 14,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "4ac2f08a8b6eeda3c20ba28d6c7986bac30027119ffdcc718f24548b109feb5b",
+      "paragraph": 13,
+      "kind": "snapperJoin",
+      "offset": 17,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "4ac2f08a8b6eeda3c20ba28d6c7986bac30027119ffdcc718f24548b109feb5b",
+      "paragraph": 14,
+      "kind": "snapperJoin",
+      "offset": 32,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "4ac2f08a8b6eeda3c20ba28d6c7986bac30027119ffdcc718f24548b109feb5b",
+      "paragraph": 15,
+      "kind": "snapperJoin",
+      "offset": 16,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "4ac2f08a8b6eeda3c20ba28d6c7986bac30027119ffdcc718f24548b109feb5b",
+      "paragraph": 16,
+      "kind": "snapperJoin",
+      "offset": 43,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "45a142a16c8f9b10216a26bd0d7705c6cf0effd9a60d54c8b8b9acc18ebd35ec",
+      "paragraph": 52,
+      "kind": "snapperJoin",
+      "offset": 37,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "45a142a16c8f9b10216a26bd0d7705c6cf0effd9a60d54c8b8b9acc18ebd35ec",
+      "paragraph": 53,
+      "kind": "snapperJoin",
+      "offset": 36,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "45a142a16c8f9b10216a26bd0d7705c6cf0effd9a60d54c8b8b9acc18ebd35ec",
+      "paragraph": 54,
+      "kind": "snapperJoin",
+      "offset": 25,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "2744de0e8db546d02bbba4aa3d3124db8ecfca65991071675674f02f0ef14573",
+      "paragraph": 95,
+      "kind": "snapperJoin",
+      "offset": 168,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "fd383c85daedf2edfe861a0404dc30452625940b3750bfa4b535c941a390fac5",
+      "paragraph": 28,
+      "kind": "snapperJoin",
+      "offset": 51,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "fd383c85daedf2edfe861a0404dc30452625940b3750bfa4b535c941a390fac5",
+      "paragraph": 35,
+      "kind": "snapperJoin",
+      "offset": 12,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "fd383c85daedf2edfe861a0404dc30452625940b3750bfa4b535c941a390fac5",
+      "paragraph": 36,
+      "kind": "snapperJoin",
+      "offset": 22,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "fd383c85daedf2edfe861a0404dc30452625940b3750bfa4b535c941a390fac5",
+      "paragraph": 37,
+      "kind": "snapperJoin",
+      "offset": 39,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "fd383c85daedf2edfe861a0404dc30452625940b3750bfa4b535c941a390fac5",
+      "paragraph": 38,
+      "kind": "snapperJoin",
+      "offset": 35,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "fd383c85daedf2edfe861a0404dc30452625940b3750bfa4b535c941a390fac5",
+      "paragraph": 39,
+      "kind": "snapperJoin",
+      "offset": 25,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "fd383c85daedf2edfe861a0404dc30452625940b3750bfa4b535c941a390fac5",
+      "paragraph": 40,
+      "kind": "snapperJoin",
+      "offset": 15,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "884370684f5e9dc69769269f37abdf1619a008302e40b7eab39c00305e2652bd",
+      "paragraph": 82,
+      "kind": "snapperJoin",
+      "offset": 68,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "f20d09eef83fca6f6277493e417ac7777773e390a5cb1473db7e1e2e6263b6a4",
+      "paragraph": 16,
+      "kind": "snapperJoin",
+      "offset": 207,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "f20d09eef83fca6f6277493e417ac7777773e390a5cb1473db7e1e2e6263b6a4",
+      "paragraph": 27,
+      "kind": "snapperJoin",
+      "offset": 23,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "e8521f8a9f05457fb77316286ec565bb011488708e95e3c032a0b211f445b82c",
+      "paragraph": 14,
+      "kind": "snapperJoin",
+      "offset": 59,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "e8521f8a9f05457fb77316286ec565bb011488708e95e3c032a0b211f445b82c",
+      "paragraph": 15,
+      "kind": "snapperJoin",
+      "offset": 30,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "e8521f8a9f05457fb77316286ec565bb011488708e95e3c032a0b211f445b82c",
+      "paragraph": 16,
+      "kind": "snapperJoin",
+      "offset": 21,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "954ad46aec78e47978fe1335124fa639cc886c0bc5632dd8f31f5c45826c0277",
+      "paragraph": 122,
+      "kind": "snapperJoin",
+      "offset": 8,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "3280170757ce48d11772fc85818c5761908064aef5fca4a6db5548fabaaceb7c",
+      "paragraph": 42,
+      "kind": "snapperJoin",
+      "offset": 33,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "3280170757ce48d11772fc85818c5761908064aef5fca4a6db5548fabaaceb7c",
+      "paragraph": 51,
+      "kind": "snapperJoin",
+      "offset": 216,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "3280170757ce48d11772fc85818c5761908064aef5fca4a6db5548fabaaceb7c",
+      "paragraph": 101,
+      "kind": "snapperJoin",
+      "offset": 245,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "197873e257867db9efbc06001e95869a7cf19748f694aeb8a772e21e8a0e47ea",
+      "paragraph": 43,
+      "kind": "snapperJoin",
+      "offset": 76,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "c62a24332cea34b49164f4d9a1c74b63b83e5a734593022117a6230b3845dc04",
+      "paragraph": 7,
+      "kind": "snapperJoin",
+      "offset": 57,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "a48346ba0aac2cd65fca041f1a449f04e87c2da884c61ba198c96c94570f4d09",
+      "paragraph": 26,
+      "kind": "snapperJoin",
+      "offset": 80,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "a48346ba0aac2cd65fca041f1a449f04e87c2da884c61ba198c96c94570f4d09",
+      "paragraph": 27,
+      "kind": "snapperJoin",
+      "offset": 71,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "a48346ba0aac2cd65fca041f1a449f04e87c2da884c61ba198c96c94570f4d09",
+      "paragraph": 28,
+      "kind": "snapperJoin",
+      "offset": 56,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "a48346ba0aac2cd65fca041f1a449f04e87c2da884c61ba198c96c94570f4d09",
+      "paragraph": 29,
+      "kind": "snapperJoin",
+      "offset": 47,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "a48346ba0aac2cd65fca041f1a449f04e87c2da884c61ba198c96c94570f4d09",
+      "paragraph": 42,
+      "kind": "snapperJoin",
+      "offset": 65,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "587c27069a993195af741d1b1a151f36d7f1b0d8c0576e203ed59125bb175230",
+      "paragraph": 56,
+      "kind": "snapperJoin",
+      "offset": 85,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "587c27069a993195af741d1b1a151f36d7f1b0d8c0576e203ed59125bb175230",
+      "paragraph": 72,
+      "kind": "snapperJoin",
+      "offset": 47,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "b69f20f913f15e3e633fc052d5e3a2a2d2eb6044612e9c38b4caf5e8ae55d536",
+      "paragraph": 27,
+      "kind": "snapperJoin",
+      "offset": 13,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "b69f20f913f15e3e633fc052d5e3a2a2d2eb6044612e9c38b4caf5e8ae55d536",
+      "paragraph": 28,
+      "kind": "snapperJoin",
+      "offset": 9,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "f559788e4858d49929e4f01184d7d0abb1899d5466a39b13ad7738c0a7e3f229",
+      "paragraph": 10,
+      "kind": "snapperJoin",
+      "offset": 41,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "0b604fc5d1586068e08b9cbbe5d47d8d702a569dc456b7bf363bc58515592f86",
+      "paragraph": 37,
+      "kind": "snapperJoin",
+      "offset": 19,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "8fbe793a3631ce3e179ab1542ce8198a025be360c508768e6bdab1f20e604349",
+      "paragraph": 29,
+      "kind": "snapperJoin",
+      "offset": 8,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "503d133f5884a03f894540ef6922d5c2ca426bf1453bf12b64e87611b81a3855",
+      "paragraph": 84,
+      "kind": "snapperJoin",
+      "offset": 16,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "88905be507350b905f206144361a84e65d441541336152cd8e7e8caa727e1297",
+      "paragraph": 25,
+      "kind": "snapperJoin",
+      "offset": 12,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "acb98d0820c2e1f4c6f51905fe0294fad1934e9633b0dbcfa130c2b3ede625d4",
+      "paragraph": 6,
+      "kind": "snapperJoin",
+      "offset": 82,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "5c4ca6f879ad8df5a20811e435c39162c14555a200d99ca150be05b1c61b8d81",
+      "paragraph": 4,
+      "kind": "snapperJoin",
+      "offset": 164,
+      "reason": "Hindi danda ends the emphasized statement before another project listing. Joining would erase an authored sentence boundary."
+    },
+    {
+      "id": "9302ebcf804b8b29039724648078d3057df899f77ee9e6000d0059f6c165ebe1",
+      "paragraph": 13,
+      "kind": "snapperJoin",
+      "offset": 164,
+      "reason": "Hindi danda ends the emphasized statement before another project listing. Joining would erase an authored sentence boundary."
+    },
+    {
+      "id": "4e29a61bf40799992799d26db874b160da92d727eb1020ff320cdc12cbf89663",
+      "paragraph": 2,
+      "kind": "snapperJoin",
+      "offset": 164,
+      "reason": "Hindi danda ends the emphasized statement before another project listing. Joining would erase an authored sentence boundary."
+    },
+    {
+      "id": "605cac0c7003df95cd1937bd24c7194aad3caeb70bf978a6dcd936c0b0ff6b87",
+      "paragraph": 12,
+      "kind": "snapperJoin",
+      "offset": 164,
+      "reason": "Hindi danda ends the emphasized statement before another project listing. Joining would erase an authored sentence boundary."
+    },
+    {
+      "id": "1f1c910bb36ad87c2c55a4bb413b9e90be3fad3d7bfe8d0642a06f0050b2d9f9",
+      "paragraph": 8,
+      "kind": "snapperJoin",
+      "offset": 164,
+      "reason": "Hindi danda ends the emphasized statement before another project listing. Joining would erase an authored sentence boundary."
+    },
+    {
+      "id": "0c90cc91a5eff85f947d9714555670349ec9ff9f62117a4f3368762807bef521",
+      "paragraph": 16,
+      "kind": "snapperJoin",
+      "offset": 164,
+      "reason": "Hindi danda ends the emphasized statement before another project listing. Joining would erase an authored sentence boundary."
+    },
+    {
+      "id": "bb0166bd94091de446dcc77d7c2ca52c5a30829252ab4f0b1e9dde73ca52249e",
+      "paragraph": 2,
+      "kind": "snapperJoin",
+      "offset": 43,
+      "reason": "Japanese full stop separates complete sentences inside emphasis."
+    },
+    {
+      "id": "b77e9f217d1e5f0cb75867863961cb0063520d6e6d032e763c177f82debcef8c",
+      "paragraph": 12,
+      "kind": "snapperJoin",
+      "offset": 43,
+      "reason": "Japanese full stop separates complete sentences inside emphasis."
+    },
+    {
+      "id": "8629e47dae9d5f1437d4cf2519ca984d4d33c9d97bd1d93dc46cbc9731b5b322",
+      "paragraph": 10,
+      "kind": "snapperJoin",
+      "offset": 43,
+      "reason": "Japanese full stop separates complete sentences inside emphasis."
+    },
+    {
+      "id": "7b2500cdd738ea7dc271fa6a7a08328d1e8be8c0e94ab7a70b418d31d31adf8f",
+      "paragraph": 4,
+      "kind": "snapperJoin",
+      "offset": 43,
+      "reason": "Japanese full stop separates complete sentences inside emphasis."
+    },
+    {
+      "id": "d2d36f3b6542269e11fb53c7db237539da7b968e130c2c6107c00e685c6fface",
+      "paragraph": 5,
+      "kind": "snapperJoin",
+      "offset": 43,
+      "reason": "Japanese full stop separates complete sentences inside emphasis."
+    },
+    {
+      "id": "d93a1d6c1c3ce948a162521894f9318c837f53821d94b20586d1e0002dd83545",
+      "paragraph": 12,
+      "kind": "snapperJoin",
+      "offset": 43,
+      "reason": "Japanese full stop separates complete sentences inside emphasis."
+    },
+    {
+      "id": "a0b7acc5d969dc5332df00bc3bd78055c7f25f31ca319104f5fb143b9fb96cde",
+      "paragraph": 13,
+      "kind": "snapperJoin",
+      "offset": 43,
+      "reason": "Japanese full stop separates complete sentences inside emphasis."
+    },
+    {
+      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
+      "paragraph": 2,
+      "kind": "snapperJoin",
+      "offset": 82,
+      "reason": "Japanese full stop separates complete sentences inside emphasis."
+    },
+    {
+      "id": "1d431ca2c2b3ef403404861504439a2e5526407904e17acaf6442e0a74db6fab",
+      "paragraph": 2,
+      "kind": "snapperJoin",
+      "offset": 43,
+      "reason": "Japanese full stop separates complete sentences inside emphasis."
+    },
+    {
+      "id": "4c738698dafa3f6b0814ff503ed4e00282ace9cd622c896b34b8cfc25d166776",
+      "paragraph": 10,
+      "kind": "snapperJoin",
+      "offset": 43,
+      "reason": "Japanese full stop separates complete sentences inside emphasis."
+    },
+    {
+      "id": "606af3243353e52fa990ae6f675b480802c461f40fbb4aad9fd2dc35f6919c1d",
+      "paragraph": 9,
+      "kind": "snapperJoin",
+      "offset": 43,
+      "reason": "Japanese full stop separates complete sentences inside emphasis."
+    },
+    {
+      "id": "74f6ad02e7883afd37638144ad64f1a5b39410b3cd4386790be119f8443dc5f4",
+      "paragraph": 10,
+      "kind": "snapperJoin",
+      "offset": 43,
+      "reason": "Japanese full stop separates complete sentences inside emphasis."
+    },
+    {
+      "id": "d2bfa69b8d4ab19b0405f0573d25fffcdcebe084f65974e9558de099bc15154f",
+      "paragraph": 2,
+      "kind": "snapperJoin",
+      "offset": 76,
+      "reason": "Japanese full stop separates complete sentences inside emphasis."
+    },
+    {
+      "id": "d2bfa69b8d4ab19b0405f0573d25fffcdcebe084f65974e9558de099bc15154f",
+      "paragraph": 4,
+      "kind": "snapperJoin",
+      "offset": 43,
+      "reason": "Japanese full stop separates complete sentences inside emphasis."
+    },
+    {
+      "id": "6f3d8e04f8333a7546de65559e78a2163adbc0f59c4e2336cbe5d59e4b41fe95",
+      "paragraph": 2,
+      "kind": "snapperJoin",
+      "offset": 80,
+      "reason": "Japanese full stop separates complete sentences inside emphasis."
+    },
+    {
+      "id": "311c2f68a7c6b8445aea9d66121686767ceb08719ca5e1137c55efb3a859c088",
+      "paragraph": 6,
+      "kind": "snapperJoin",
+      "offset": 65,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "311c2f68a7c6b8445aea9d66121686767ceb08719ca5e1137c55efb3a859c088",
+      "paragraph": 12,
+      "kind": "snapperJoin",
+      "offset": 45,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "311c2f68a7c6b8445aea9d66121686767ceb08719ca5e1137c55efb3a859c088",
+      "paragraph": 13,
+      "kind": "snapperJoin",
+      "offset": 77,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "311c2f68a7c6b8445aea9d66121686767ceb08719ca5e1137c55efb3a859c088",
+      "paragraph": 14,
+      "kind": "snapperJoin",
+      "offset": 37,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "311c2f68a7c6b8445aea9d66121686767ceb08719ca5e1137c55efb3a859c088",
+      "paragraph": 15,
+      "kind": "snapperJoin",
+      "offset": 17,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "311c2f68a7c6b8445aea9d66121686767ceb08719ca5e1137c55efb3a859c088",
+      "paragraph": 16,
+      "kind": "snapperJoin",
+      "offset": 28,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "a0b7acc5d969dc5332df00bc3bd78055c7f25f31ca319104f5fb143b9fb96cde",
+      "paragraph": 9,
+      "kind": "snapperJoin",
+      "offset": 26,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "a0b7acc5d969dc5332df00bc3bd78055c7f25f31ca319104f5fb143b9fb96cde",
+      "paragraph": 10,
+      "kind": "snapperJoin",
+      "offset": 42,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "a0b7acc5d969dc5332df00bc3bd78055c7f25f31ca319104f5fb143b9fb96cde",
+      "paragraph": 11,
+      "kind": "snapperJoin",
+      "offset": 24,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "a0b7acc5d969dc5332df00bc3bd78055c7f25f31ca319104f5fb143b9fb96cde",
+      "paragraph": 12,
+      "kind": "snapperJoin",
+      "offset": 40,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "4c738698dafa3f6b0814ff503ed4e00282ace9cd622c896b34b8cfc25d166776",
+      "paragraph": 4,
+      "kind": "snapperJoin",
+      "offset": 33,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "4c738698dafa3f6b0814ff503ed4e00282ace9cd622c896b34b8cfc25d166776",
+      "paragraph": 5,
+      "kind": "snapperJoin",
+      "offset": 30,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "4c738698dafa3f6b0814ff503ed4e00282ace9cd622c896b34b8cfc25d166776",
+      "paragraph": 6,
+      "kind": "snapperJoin",
+      "offset": 58,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "4c738698dafa3f6b0814ff503ed4e00282ace9cd622c896b34b8cfc25d166776",
+      "paragraph": 7,
+      "kind": "snapperJoin",
+      "offset": 27,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "4c738698dafa3f6b0814ff503ed4e00282ace9cd622c896b34b8cfc25d166776",
+      "paragraph": 8,
+      "kind": "snapperJoin",
+      "offset": 51,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "4c738698dafa3f6b0814ff503ed4e00282ace9cd622c896b34b8cfc25d166776",
+      "paragraph": 9,
+      "kind": "snapperJoin",
+      "offset": 21,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "606af3243353e52fa990ae6f675b480802c461f40fbb4aad9fd2dc35f6919c1d",
+      "paragraph": 4,
+      "kind": "snapperJoin",
+      "offset": 39,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "606af3243353e52fa990ae6f675b480802c461f40fbb4aad9fd2dc35f6919c1d",
+      "paragraph": 5,
+      "kind": "snapperJoin",
+      "offset": 43,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "606af3243353e52fa990ae6f675b480802c461f40fbb4aad9fd2dc35f6919c1d",
+      "paragraph": 6,
+      "kind": "snapperJoin",
+      "offset": 30,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "606af3243353e52fa990ae6f675b480802c461f40fbb4aad9fd2dc35f6919c1d",
+      "paragraph": 7,
+      "kind": "snapperJoin",
+      "offset": 31,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "606af3243353e52fa990ae6f675b480802c461f40fbb4aad9fd2dc35f6919c1d",
+      "paragraph": 8,
+      "kind": "snapperJoin",
+      "offset": 55,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "74f6ad02e7883afd37638144ad64f1a5b39410b3cd4386790be119f8443dc5f4",
+      "paragraph": 7,
+      "kind": "snapperJoin",
+      "offset": 33,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "74f6ad02e7883afd37638144ad64f1a5b39410b3cd4386790be119f8443dc5f4",
+      "paragraph": 8,
+      "kind": "snapperJoin",
+      "offset": 61,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "74f6ad02e7883afd37638144ad64f1a5b39410b3cd4386790be119f8443dc5f4",
+      "paragraph": 9,
+      "kind": "snapperJoin",
+      "offset": 32,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
+      "paragraph": 7,
+      "kind": "snapperJoin",
+      "offset": 135,
+      "reason": "Japanese full stop ends a sentence before a new sentence beginning with inline code."
+    },
+    {
+      "id": "7abcaf6cb07c58d2fe09d6b65cd7c0cdf17c5a9fc8358a96483b7bcd6e277fc2",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 48,
+      "reason": "Trailing newline immediately before the closing link-label delimiter. No following text inside the label forms a prose gap. The expressionGap end guard excludes this whitespace."
+    },
+    {
+      "id": "3b09ef0e489540198c90b279cb55346f9a4a8a1b8afbeabec7017994c72742ed",
+      "paragraph": 7,
+      "kind": "snapperJoin",
+      "offset": 292,
+      "reason": "Trailing newline immediately before the closing link-label delimiter. No following text inside the label forms a prose gap. The expressionGap end guard excludes this whitespace."
+    },
+    {
+      "id": "f74e4992e913c25325cc2c0ab4db99edbb81f9381ca6b944771c3c7f55ecdb26",
+      "paragraph": 19,
+      "kind": "snapperJoin",
+      "offset": 465,
+      "reason": "Explicit HTML line break separates a list instruction from a bold prompt or inline command. Preserve the authored break."
+    },
+    {
+      "id": "5fd938ef6b6b0ecb76c1321e163a742db15bfb168a363780707bc8f98638c50a",
+      "paragraph": 21,
+      "kind": "snapperJoin",
+      "offset": 100,
+      "reason": "Explicit HTML line break separates a list instruction from a bold prompt or inline command. Preserve the authored break."
+    },
+    {
+      "id": "5fd938ef6b6b0ecb76c1321e163a742db15bfb168a363780707bc8f98638c50a",
+      "paragraph": 22,
+      "kind": "snapperJoin",
+      "offset": 62,
+      "reason": "Explicit HTML line break separates a list instruction from a bold prompt or inline command. Preserve the authored break."
+    },
+    {
+      "id": "5fd938ef6b6b0ecb76c1321e163a742db15bfb168a363780707bc8f98638c50a",
+      "paragraph": 23,
+      "kind": "snapperJoin",
+      "offset": 31,
+      "reason": "Explicit HTML line break separates a list instruction from a bold prompt or inline command. Preserve the authored break."
+    },
+    {
+      "id": "5fd938ef6b6b0ecb76c1321e163a742db15bfb168a363780707bc8f98638c50a",
+      "paragraph": 24,
+      "kind": "snapperJoin",
+      "offset": 41,
+      "reason": "Explicit HTML line break separates a list instruction from a bold prompt or inline command. Preserve the authored break."
+    },
+    {
+      "id": "11a0c59dc3c39cc9a22ad9c9ad1b0e7aeda907d839fc8ca4c327194dd92eaab9",
+      "paragraph": 65,
+      "kind": "snapperJoin",
+      "offset": 78,
+      "reason": "Snapper joins an interrupted utterance ending in an ellipsis to a new capitalized sentence."
+    },
+    {
+      "id": "2b851fe53cd7bf7a45b462e5fa12aa3c3434b92eb1ca23d68a1169a0679a8880",
+      "paragraph": 7,
+      "kind": "snapperJoin",
+      "offset": 356,
+      "reason": "Snapper joins two Hindi sentences across an authored break following a danda."
+    },
+    {
+      "id": "2b851fe53cd7bf7a45b462e5fa12aa3c3434b92eb1ca23d68a1169a0679a8880",
+      "paragraph": 7,
+      "kind": "snapperJoin",
+      "offset": 945,
+      "reason": "Snapper joins two Hindi sentences across an authored break following a danda."
+    },
+    {
+      "id": "605cac0c7003df95cd1937bd24c7194aad3caeb70bf978a6dcd936c0b0ff6b87",
+      "paragraph": 8,
+      "kind": "snapperJoin",
+      "offset": 558,
+      "reason": "Snapper joins two Hindi sentences across an authored break following a danda."
+    },
+    {
+      "id": "605cac0c7003df95cd1937bd24c7194aad3caeb70bf978a6dcd936c0b0ff6b87",
+      "paragraph": 8,
+      "kind": "snapperJoin",
+      "offset": 967,
+      "reason": "Snapper joins two Hindi sentences across an authored break following a danda."
+    },
+    {
+      "id": "605cac0c7003df95cd1937bd24c7194aad3caeb70bf978a6dcd936c0b0ff6b87",
+      "paragraph": 5,
+      "kind": "snapperJoin",
+      "offset": 430,
+      "reason": "Snapper joins a completed quoted answer to a separate Liquid link parameter."
+    },
+    {
+      "id": "605cac0c7003df95cd1937bd24c7194aad3caeb70bf978a6dcd936c0b0ff6b87",
+      "paragraph": 9,
+      "kind": "snapperJoin",
+      "offset": 505,
+      "reason": "Snapper joins a completed quoted answer to a separate Liquid link parameter."
+    },
+    {
+      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
+      "paragraph": 5,
+      "kind": "snapperJoin",
+      "offset": 310,
+      "reason": "Snapper joins a completed quoted answer to a separate Liquid link parameter."
+    },
+    {
+      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
+      "paragraph": 6,
+      "kind": "snapperJoin",
+      "offset": 177,
+      "reason": "Snapper joins a completed quoted answer to a separate Liquid link parameter."
+    },
+    {
+      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
+      "paragraph": 7,
+      "kind": "snapperJoin",
+      "offset": 276,
+      "reason": "Snapper joins a completed quoted answer to a separate Liquid link parameter."
+    },
+    {
+      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
+      "paragraph": 5,
+      "kind": "snapperJoin",
+      "offset": 49,
+      "reason": "Snapper joins a completed Japanese question to a separate Liquid answer parameter."
+    },
+    {
+      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
+      "paragraph": 6,
+      "kind": "snapperJoin",
+      "offset": 36,
+      "reason": "Snapper joins a completed Japanese question to a separate Liquid answer parameter."
+    },
+    {
+      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
+      "paragraph": 7,
+      "kind": "snapperJoin",
+      "offset": 63,
+      "reason": "Snapper joins a completed Japanese question to a separate Liquid answer parameter."
+    },
+    {
+      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
+      "paragraph": 5,
+      "kind": "snapperJoin",
+      "offset": 111,
+      "reason": "Snapper joins completed Japanese sentences across an authored break following an ideographic full stop."
+    },
+    {
+      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
+      "paragraph": 5,
+      "kind": "snapperJoin",
+      "offset": 178,
+      "reason": "Snapper joins completed Japanese sentences across an authored break following an ideographic full stop."
+    },
+    {
+      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
+      "paragraph": 5,
+      "kind": "snapperJoin",
+      "offset": 252,
+      "reason": "Snapper joins completed Japanese sentences across an authored break following an ideographic full stop."
+    },
+    {
+      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
+      "paragraph": 6,
+      "kind": "snapperJoin",
+      "offset": 85,
+      "reason": "Snapper joins completed Japanese sentences across an authored break following an ideographic full stop."
+    },
+    {
+      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
+      "paragraph": 8,
+      "kind": "snapperJoin",
+      "offset": 145,
+      "reason": "Snapper joins completed Japanese sentences across an authored break following an ideographic full stop."
+    },
+    {
+      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
+      "paragraph": 8,
+      "kind": "snapperJoin",
+      "offset": 175,
+      "reason": "Snapper joins completed Japanese sentences across an authored break following an ideographic full stop."
+    },
+    {
+      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
+      "paragraph": 8,
+      "kind": "snapperJoin",
+      "offset": 252,
+      "reason": "The completed Japanese answer and the closing Liquid delimiter occupy separate lines. The delimiter is template syntax."
+    },
+    {
+      "id": "bc561d4c739998632781d274aa55fe3d0c609ad9d4cc614bc328c84093ebb35a",
+      "paragraph": 16,
+      "kind": "snapperJoin",
+      "offset": 165,
+      "reason": "Snapper joins a completed Chinese sentence ending in a fullwidth period to the next numbered item in an indented admonition."
+    },
+    {
+      "id": "978342e0dc6faaa19b53157ddaecacc4aebe43a6250ee0a8c0ac6613eafa5f28",
+      "paragraph": 27,
+      "kind": "snapperJoin",
+      "offset": 54,
+      "reason": "Snapper joins a completed Chinese sentence ending in a fullwidth period to the next numbered item in an indented admonition."
+    },
+    {
+      "id": "14d04e752652c14b0978944990f19b1b6d765c86864f2eab576a095b7e0ea69c",
+      "paragraph": 2,
+      "kind": "snapperSplit",
+      "offset": 180,
+      "reason": "Accepted by the maintainer for 5.0.0. The boundary falls inside a quotation that the existing quotation rule keeps together."
+    },
+    {
+      "id": "14d04e752652c14b0978944990f19b1b6d765c86864f2eab576a095b7e0ea69c",
+      "paragraph": 2,
+      "kind": "snapperSplit",
+      "offset": 263,
+      "reason": "Accepted by the maintainer for 5.0.0. The boundary falls inside a quotation that the existing quotation rule keeps together."
+    },
+    {
+      "id": "bdad701f6ad0b2b9de31284c110e9fa6f8a96ad31ae3abb4776924c9a8b8e42a",
+      "paragraph": 24,
+      "kind": "snapperSplit",
+      "offset": 114,
+      "reason": "Accepted by the maintainer for 5.0.0. The boundary falls inside a quotation that the existing quotation rule keeps together."
+    },
+    {
+      "id": "bc2a8b5dc8ddfcdc2ce6dcce18f1c103a3194273a0ebeb2b13b7bbb9af32c289",
+      "paragraph": 5,
+      "kind": "snapperSplit",
+      "offset": 244,
+      "reason": "Accepted by the maintainer for 5.0.0. The text following the period is an unresolved reference beginning with a lowercase name or a numbered label. A rendered link or an uppercase starter would give different evidence."
+    },
+    {
+      "id": "168264da97ed5c3f4ff8ea91458fb99a66eafece7c70cf1e829b028749b27499",
+      "paragraph": 32,
+      "kind": "snapperSplit",
+      "offset": 469,
+      "reason": "Accepted by the maintainer for 5.0.0. The text following the period is an unresolved reference beginning with a lowercase name or a numbered label. A rendered link or an uppercase starter would give different evidence."
+    },
+    {
+      "id": "f4409ee1c634444cc9731d3e6677cf7bd83b3db3a442879a9b82757927df9bb9",
+      "paragraph": 11,
+      "kind": "snapperSplit",
+      "offset": 730,
+      "reason": "Accepted by the maintainer for 5.0.0. The text following the period is an unresolved reference beginning with a lowercase name or a numbered label. A rendered link or an uppercase starter would give different evidence."
+    },
+    {
+      "id": "d59e6fdd50e44020bb0be1e46e60cb75b2a97203da9b2f86da1d8da563f0de4f",
+      "paragraph": 112,
+      "kind": "snapperSplit",
+      "offset": 680,
+      "reason": "Accepted by the maintainer for 5.0.0. An open quotation has no matching closer at these boundaries. The formatter retains its sentence placement."
+    },
+    {
+      "id": "d59e6fdd50e44020bb0be1e46e60cb75b2a97203da9b2f86da1d8da563f0de4f",
+      "paragraph": 112,
+      "kind": "snapperSplit",
+      "offset": 737,
+      "reason": "Accepted by the maintainer for 5.0.0. An open quotation has no matching closer at these boundaries. The formatter retains its sentence placement."
+    },
+    {
+      "id": "050990c838bca93f31b940778556ae12adcdf1ae2fe04bf683cab2f6ff1a84b9",
+      "paragraph": 28,
+      "kind": "snapperSplit",
+      "offset": 285,
+      "reason": "Accepted by the maintainer for 5.0.0. A product name, identifier or citation starts with a lowercase letter after a period. The current case rule keeps the gap."
+    },
+    {
+      "id": "884370684f5e9dc69769269f37abdf1619a008302e40b7eab39c00305e2652bd",
+      "paragraph": 74,
+      "kind": "snapperSplit",
+      "offset": 68,
+      "reason": "Accepted by the maintainer for 5.0.0. A product name, identifier or citation starts with a lowercase letter after a period. The current case rule keeps the gap."
+    },
+    {
+      "id": "4327f0fa545a0434d00d5360e21752297baa212c3c2f24ac7a16484840008b42",
+      "paragraph": 85,
+      "kind": "snapperSplit",
+      "offset": 151,
+      "reason": "Accepted by the maintainer for 5.0.0. A product name, identifier or citation starts with a lowercase letter after a period. The current case rule keeps the gap."
+    },
+    {
+      "id": "981bb83db01309ba92e908986a029cc2550b295290ef88e616e5256787776441",
+      "paragraph": 35,
+      "kind": "snapperSplit",
+      "offset": 277,
+      "reason": "Accepted by the maintainer for 5.0.0. A product name, identifier or citation starts with a lowercase letter after a period. The current case rule keeps the gap."
+    },
+    {
+      "id": "e694d8a2859822488e83fef1ad6984e0145a9f6fe454aedd75faa88d653da785",
+      "paragraph": 11,
+      "kind": "snapperSplit",
+      "offset": 94,
+      "reason": "Accepted by the maintainer for 5.0.0. A product name, identifier or citation starts with a lowercase letter after a period. The current case rule keeps the gap."
+    },
+    {
+      "id": "e694d8a2859822488e83fef1ad6984e0145a9f6fe454aedd75faa88d653da785",
+      "paragraph": 11,
+      "kind": "snapperSplit",
+      "offset": 147,
+      "reason": "Accepted by the maintainer for 5.0.0. A product name, identifier or citation starts with a lowercase letter after a period. The current case rule keeps the gap."
+    },
+    {
+      "id": "dac4ba8a455b245e4e0d75e2768d4e95fa884993ab49aadfc9e590be6780d8a4",
+      "paragraph": 12,
+      "kind": "snapperSplit",
+      "offset": 108,
+      "reason": "Accepted by the maintainer for 5.0.0. A product name, identifier or citation starts with a lowercase letter after a period. The current case rule keeps the gap."
+    },
+    {
+      "id": "dee71368181be7082a1b1d658c2811c72cb14b579801f959e8397f0967035257",
+      "paragraph": 5,
+      "kind": "snapperSplit",
+      "offset": 48,
+      "reason": "Accepted by the maintainer for 5.0.0. The proposed split is inside styled text in a block quote. The approved extension admits only joins in styled text outside quotations."
+    },
+    {
+      "id": "b619358411ad60bcab503c6066539e358926735bb2c778566270d52d66865511",
+      "paragraph": 79,
+      "kind": "snapperSplit",
+      "offset": 100,
+      "reason": "Accepted by the maintainer for 5.0.0. The proposed split is inside styled text in a block quote. The approved extension admits only joins in styled text outside quotations."
+    },
+    {
+      "id": "fd383c85daedf2edfe861a0404dc30452625940b3750bfa4b535c941a390fac5",
+      "paragraph": 53,
+      "kind": "snapperSplit",
+      "offset": 336,
+      "reason": "Accepted by the maintainer for 5.0.0. An unmatched opening parenthesis keeps the following sentences inside a group."
+    },
+    {
+      "id": "fd383c85daedf2edfe861a0404dc30452625940b3750bfa4b535c941a390fac5",
+      "paragraph": 53,
+      "kind": "snapperSplit",
+      "offset": 422,
+      "reason": "Accepted by the maintainer for 5.0.0. An unmatched opening parenthesis keeps the following sentences inside a group."
+    },
+    {
+      "id": "fd383c85daedf2edfe861a0404dc30452625940b3750bfa4b535c941a390fac5",
+      "paragraph": 53,
+      "kind": "snapperSplit",
+      "offset": 545,
+      "reason": "Accepted by the maintainer for 5.0.0. An unmatched opening parenthesis keeps the following sentences inside a group."
+    },
+    {
+      "id": "4327f0fa545a0434d00d5360e21752297baa212c3c2f24ac7a16484840008b42",
+      "paragraph": 88,
+      "kind": "snapperSplit",
+      "offset": 97,
+      "reason": "Accepted by the maintainer for 5.0.0. The title begins with a right double quotation mark. The directional rule treats it as a closer."
+    },
+    {
+      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
+      "paragraph": 6,
+      "kind": "snapperJoin",
+      "offset": 129,
+      "reason": "Accepted by the maintainer for 5.0.0. Japanese prose wraps after a comma within a quoted Liquid answer. A fused sentence elsewhere holds the paragraph. Joining would change whitespace within the parameter."
+    },
+    {
+      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
+      "paragraph": 7,
+      "kind": "snapperJoin",
+      "offset": 197,
+      "reason": "Accepted by the maintainer for 5.0.0. Japanese prose wraps after a comma within a quoted Liquid answer. A fused sentence elsewhere holds the paragraph. Joining would change whitespace within the parameter."
+    },
+    {
+      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
+      "paragraph": 7,
+      "kind": "snapperJoin",
+      "offset": 256,
+      "reason": "Accepted by the maintainer for 5.0.0. Japanese prose wraps after a comma within a quoted Liquid answer. A fused sentence elsewhere holds the paragraph. Joining would change whitespace within the parameter."
+    },
+    {
+      "id": "6f872fc16dff69cf8a962f5e5113c0a4a57a6902d22215d7d7e3033852f26207",
+      "paragraph": 8,
+      "kind": "snapperSplit",
+      "offset": 181,
+      "reason": "Snapper splits inside paired Czech speech. The equivalent high-quote control keeps the quoted sentences together."
+    },
+    {
+      "id": "6f872fc16dff69cf8a962f5e5113c0a4a57a6902d22215d7d7e3033852f26207",
+      "paragraph": 8,
+      "kind": "snapperSplit",
+      "offset": 220,
+      "reason": "Snapper splits inside paired Czech speech. The equivalent high-quote control keeps the quoted sentences together."
+    },
+    {
+      "id": "e49cbaf8441dbb6528274415210d5becae591069dea8ce473a81a189588b7794",
+      "paragraph": 1,
+      "kind": "snapperSplit",
+      "offset": 258,
+      "reason": "Snapper splits inside paired Czech speech. The equivalent high-quote control keeps the quoted sentences together."
+    },
+    {
+      "id": "5f1e0202900d3c4cdaa846271bafe79ebb9b73bbb358a905f8a427b4baab7b8d",
+      "paragraph": 4,
+      "kind": "snapperSplit",
+      "offset": 121,
+      "reason": "Snapper splits inside paired Czech speech. The equivalent high-quote control keeps the quoted sentences together."
+    },
+    {
+      "id": "5d8cfbababec8c3d4c2267e1d5a80b39725aa1b34a563a5bf24b18f86ecc16fa",
+      "paragraph": 11,
+      "kind": "snapperSplit",
+      "offset": 315,
+      "reason": "Snapper splits inside paired Czech speech. The equivalent high-quote control keeps the quoted sentences together."
+    },
+    {
+      "id": "022c971657754d60441beb6dcee0234fc689eea8b06b848bc62a634375737b15",
+      "paragraph": 16,
+      "kind": "snapperSplit",
+      "offset": 157,
+      "reason": "Snapper splits inside paired Czech speech. The equivalent high-quote control keeps the quoted sentences together."
+    },
+    {
+      "id": "5c1a5d44dc06d61b1f15c1ae3d3ac5b72d687f9caba76c38bbf3ce8f3d36d0ed",
+      "paragraph": 5,
+      "kind": "snapperSplit",
+      "offset": 101,
+      "reason": "Snapper splits inside paired Czech speech. The equivalent high-quote control keeps the quoted sentences together."
+    },
+    {
+      "id": "5c1a5d44dc06d61b1f15c1ae3d3ac5b72d687f9caba76c38bbf3ce8f3d36d0ed",
+      "paragraph": 5,
+      "kind": "snapperSplit",
+      "offset": 391,
+      "reason": "Snapper splits inside paired Czech speech. The equivalent high-quote control keeps the quoted sentences together."
+    },
+    {
+      "id": "5c1a5d44dc06d61b1f15c1ae3d3ac5b72d687f9caba76c38bbf3ce8f3d36d0ed",
+      "paragraph": 6,
+      "kind": "snapperSplit",
+      "offset": 1043,
+      "reason": "Snapper splits inside paired Czech speech. The equivalent high-quote control keeps the quoted sentences together."
+    },
+    {
+      "id": "5c1a5d44dc06d61b1f15c1ae3d3ac5b72d687f9caba76c38bbf3ce8f3d36d0ed",
+      "paragraph": 6,
+      "kind": "snapperSplit",
+      "offset": 1239,
+      "reason": "Snapper splits inside paired Czech speech. The equivalent high-quote control keeps the quoted sentences together."
+    },
+    {
+      "id": "ee34d43a8195803d485da9e78905f5b93666641c72db82c9a7f40445486d13ce",
+      "paragraph": 5,
+      "kind": "snapperSplit",
+      "offset": 223,
+      "reason": "Snapper splits inside paired Czech speech. The equivalent high-quote control keeps the quoted sentences together."
     }
   ],
   "sample": [
@@ -3060,6 +5734,36 @@
       "id": "281d1724d7f3476cc82e1cf0be1430b5be68ef08f1e590311f488c063280396d",
       "paragraph": 24,
       "offset": 175,
+      "verdict": "right"
+    },
+    {
+      "id": "34f8a463e3b1bd7b0d2f11ef20a4bbd7e6bc9cf490be59367aed7191853a6e59",
+      "paragraph": 1,
+      "offset": 440,
+      "verdict": "right"
+    },
+    {
+      "id": "820c43d6eeee210f2891cd7084901bd5533faf9014166fe48dfa44983b8b04b2",
+      "paragraph": 25,
+      "offset": 375,
+      "verdict": "right"
+    },
+    {
+      "id": "f047bd1c4bbaf1861bcae078fb3565afe3fd1c626a198dbd224380474e9a0517",
+      "paragraph": 34,
+      "offset": 120,
+      "verdict": "right"
+    },
+    {
+      "id": "9173f30d226c5eeb8b8d2da30bfe978a2abe1a98b4d6488fb7c83e430dfc8b89",
+      "paragraph": 4,
+      "offset": 281,
+      "verdict": "right"
+    },
+    {
+      "id": "02f54d1539dea3d4b0d51843006525ee67df6b51630d6a0efd5bf3a20afe0b54",
+      "paragraph": 2,
+      "offset": 618,
       "verdict": "right"
     }
   ]

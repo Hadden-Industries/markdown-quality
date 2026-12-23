@@ -641,15 +641,10 @@ export function diagnosticPosition(node) {
   return node.position ?? recoveredRanges.get(node);
 }
 
-/** Only the plain siblings of recovered links can prove an editable source
- * range. Check their entire original spelling, excluding decoded or guessed
- * coordinates. The public GFM positions and normalization authority stay put. */
-export function sentencePosition(text, node) {
-  if (node.position) return node.position;
-  if (!recoveredProse.has(node)) return;
-  const range = recoveredRanges.get(node);
-  if (range && text.slice(range.start.offset, range.end.offset) === node.value)
-    return range;
+/** Only the plain siblings of recovered links can supply a candidate range.
+ * The caller must still prove its spelling against the physical source. */
+export function recoveredProseRange(node) {
+  if (recoveredProse.has(node)) return recoveredRanges.get(node);
 }
 
 function recoveredSpans(source, rawIndex, text, position) {

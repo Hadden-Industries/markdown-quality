@@ -32,12 +32,12 @@ function meaning(text) {
   return tree;
 }
 
-function checkLayout(input, expected, line = 1) {
+function checkLayout(input, expected, line = 1, rule = "fused") {
   const tree = parse(input);
   const findings = auditSentenceLayout(input, tree);
   assert.deepEqual(
     findings.map(({ line, column, rule }) => [line, column, rule]),
-    input === expected ? [] : [[line, 1, "fused"]],
+    input === expected ? [] : [[line, 1, rule]],
     input,
   );
   assert.equal(formatSentences(input, tree), expected, input);
@@ -70,9 +70,9 @@ async function observe(input, mode) {
   };
 }
 
-async function verify(input, expected, line = 1) {
+async function verify(input, expected, line = 1, rule = "fused") {
   for (const source of new Set([input, expected])) {
-    checkLayout(source, expected, line);
+    checkLayout(source, expected, line, rule);
     const changed = source !== expected;
     assert.deepEqual(
       await observe(source, "check"),
@@ -1327,7 +1327,10 @@ test("indentation after a hard break cannot create headings inside ordinary inli
   }
   for (const suffix of ["", "[]", "[step 2.]"]) {
     const source = "Read [step\n2.]" + suffix + " now.\n\n[step 2.]: ./\n";
-    await verify(source, source);
+    // Only the full form has a separate identifier. Keep its exact spelling.
+    const target =
+      suffix === "[step 2.]" ? source.replace("step\n2.", "step 2.") : source;
+    await verify(source, target, 2, "wrap");
   }
 });
 

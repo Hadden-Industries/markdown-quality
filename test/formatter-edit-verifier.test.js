@@ -204,6 +204,22 @@ test("task-only separators use full source boundaries without changing public po
           start: body.length,
           end: body.length + eol.length + continuation.length,
         };
+        if (quotes) {
+          const [{ node: owner }] = paragraphs(parse(ordinary));
+          assert.ok(
+            eligibleSourceGap(
+              ordinary,
+              full.start,
+              full.end,
+              quotes,
+              0,
+              ordinary.length,
+              owner,
+            ),
+          );
+          refused(ordinary, [full], apply(ordinary, full));
+          continue;
+        }
         assert.deepEqual(
           verifySentenceEdits(
             ordinary,
@@ -414,31 +430,42 @@ test("container prefixes are local to the physical continuation", async (t) => {
   }
 });
 
-test("a later visible marker cannot veto an earlier structural join", () => {
+test("a later visible marker cannot disguise a complete but protected quote prefix", () => {
   const text = "- > Alpha\n  > beta\n  > &gt; gamma.\n";
   const candidate = "- > Alpha beta\n  > &gt; gamma.\n";
   const full = { kind: "join", start: 9, end: 14, replacement: " " };
-  assert.deepEqual(
-    verifySentenceEdits(text, parse(text), [full], candidate, "\n", true).edits,
-    [full],
+  assert.equal(
+    eligibleSourceGap(
+      text,
+      full.start,
+      full.end,
+      1,
+      0,
+      text.length,
+      [...paragraphs(parse(text))][0].node,
+    ),
+    true,
   );
+  refused(text, [full], candidate);
   for (let end = 10; end < 14; end++) {
     const partial = { ...full, end };
     refused(text, [partial], apply(text, partial));
   }
   const tab = "> > Alpha\n> \t> beta.\n";
   const edit = { ...split(tab, "\n> \t> ", " "), kind: "join" };
-  assert.deepEqual(
-    verifySentenceEdits(
+  assert.equal(
+    eligibleSourceGap(
       tab,
-      parse(tab),
-      [edit],
-      "> > Alpha beta.\n",
-      "\n",
-      true,
-    ).edits,
-    [edit],
+      edit.start,
+      edit.end,
+      2,
+      0,
+      tab.length,
+      [...paragraphs(parse(tab))][0].node,
+    ),
+    true,
   );
+  refused(tab, [edit], "> > Alpha beta.\n");
   const cut = { ...edit, end: tab.lastIndexOf(">") };
   refused(tab, [cut], apply(tab, cut));
 });
@@ -640,11 +667,20 @@ test("a continuation consumes the complete physical gap in its actual container"
       const end = start + gap.length;
       const edit = { kind: "join", start, end, replacement: " " };
       const expected = apply(text, edit);
-      assert.deepEqual(
-        verifySentenceEdits(text, parse(text), [edit], expected, "\n", true)
-          .edits,
-        [edit],
-      );
+      if (prefix.includes(">")) {
+        const { node, quotes } = [...paragraphs(parse(text))].at(-1);
+        assert.equal(
+          eligibleSourceGap(text, start, end, quotes, 0, text.length, node),
+          true,
+        );
+        refused(text, [edit], expected);
+      } else {
+        assert.deepEqual(
+          verifySentenceEdits(text, parse(text), [edit], expected, "\n", true)
+            .edits,
+          [edit],
+        );
+      }
       for (let stop = start + 1; stop < end; stop++) {
         const partial = { ...edit, end: stop };
         refused(text, [partial], apply(text, partial));
@@ -680,6 +716,144 @@ test("no edit may omit the leading or trailing part of its whitespace", () => {
   refused(text, [cut], apply(text, cut));
 });
 
+test("wrapped list and styled prose join without crossing protected boundaries", async () => {
+  for (const [input, expected = input] of [
+    [
+      "- Write the review to\n  \x60out.md\x60 in the folder.\n",
+      "- Write the review to \x60out.md\x60 in the folder.\n",
+    ],
+    [
+      "- To start, read\n  [the guide](https://example.com) in full.\n",
+      "- To start, read [the guide](https://example.com) in full.\n",
+    ],
+    [
+      "The setting is **off by\ndefault** here.\n",
+      "The setting is **off by default** here.\n",
+    ],
+    [
+      "The setting is [off by\ndefault](https://example.com) here.\n",
+      "The setting is [off by default](https://example.com) here.\n",
+    ],
+    ["> The setting is **off by\n> default** here.\n"],
+    ["Run \x60tool\n--flag\x60 first.\n"],
+    [
+      "Apply *this\nsetting* and ~~another\nsetting~~. Next.\n",
+      "Apply *this setting* and ~~another setting~~.\nNext.\n",
+    ],
+    [
+      "An **example $a  +\nb$ in\nbold** here.\n",
+      "An **example $a  + b$ in bold** here.\n",
+    ],
+    ["Say **“Stop!”\nNext.**\n"],
+    ["**One sentence.\nAnother.**\n"],
+    [
+      "[![a](https://example.com/a)](https://example.com)\n[![b](https://example.com/b)](https://example.com)\n",
+    ],
+  ]) {
+    const observations = [];
+    assert.equal(
+      formatSentences(input, parse(input), {
+        onVerifiedEdits: (r) => observations.push(r),
+      }),
+      expected,
+    );
+    assert.equal(observations.length, 1);
+    let restored = input;
+    for (const edit of observations[0].edits.toReversed())
+      restored = apply(restored, edit);
+    assert.equal(restored, expected);
+    for (const mode of ["format", "check"]) {
+      const report = await processLogicalDocument({
+        root: fileURLToPath(new URL("../", import.meta.url)),
+        path: "docs/sentence-example.md",
+        mode,
+        content: Buffer.from(mode === "format" ? input : expected),
+      });
+      assert.deepEqual(report.errors, []);
+      assert.equal(report.exitCode, 0, JSON.stringify(report.diagnostics));
+      assert.equal(
+        Buffer.from(report.document.contentBase64, "base64").toString(),
+        expected,
+      );
+    }
+  }
+});
+
+test("the nested verifier admits complete soft joins and forbids splits and opaque edits", () => {
+  for (const [text, gap] of [
+    ["- Read\n  [the guide](guide.md).\n", "\n  "],
+    ["The setting is [off by\ndefault](a.md) here.\n", "\n"],
+    ["**Alpha\r\nbeta**\r\n", "\r\n"],
+    ["- Choose *an\n  option*.\n", "\n  "],
+    ["Use **one\ntwo [https://example.com] here**.\n", "\n"],
+    ["**Use \x60tool\x60\nnow**.\n", "\n"],
+    ["*Open [it](here)\nnow*.\n", "\n"],
+    ["- Run\n  <code>tool</code> now.\n", "\n  "],
+    ["*See [one](a) and\n[two](b).*\n", "\n"],
+    ["- [https://a.com][ref] site, Bitcoin\n  Core users.\n", "\n  "],
+  ]) {
+    const change = { ...split(text, gap, " "), kind: "join" };
+    const expected = apply(text, change);
+    assert.equal(formatSentences(text, parse(text)), expected);
+    assert.deepEqual(
+      verifySentenceEdits(text, parse(text), [change], expected, "\n", true)
+        .edits,
+      [change],
+    );
+    if (gap.length > 1) {
+      const partial = { ...change, end: change.end - 1 };
+      refused(text, [partial], apply(text, partial));
+    }
+  }
+  for (const [text, gap] of [
+    ["Run \x60one\ntwo\x60.\n", "\n"],
+    ["> **One\n> two**\n", "\n> "],
+    ["> One\n> two\n", "\n> "],
+    ["One\ntwo\n===\n", "\n"],
+    ["A | B\n--- | ---\nx | y\n", "\n"],
+    ["**one  \ntwo**\n", "  \n"],
+    ["**<code>one\ntwo</code>**\n", "\n"],
+    ["Use **one\ntwo &amp; [https://example.com] here**.\n", "\n"],
+  ]) {
+    const change = { ...split(text, gap, " "), kind: "join" };
+    refused(text, [change], apply(text, change));
+  }
+  for (const text of [
+    "**One. Two.**\n",
+    "[One. Two.](a.md)\n",
+    "*One. Two.*\n",
+  ]) {
+    const change = split(text, " ");
+    refused(text, [change], apply(text, change));
+  }
+});
+
+test("full references preserve their identifier when the displayed words join", () => {
+  const suffix = "\n\n[guide]: guide.md\n[read more]: more.md\n";
+  for (const [label, expected = label] of [
+    ["[read\nmore][guide]", "[read more][guide]"],
+    ["[read\n\x60more\x60][guide]", "[read \x60more\x60][guide]"],
+    ["[read\nmore][]"],
+    ["[read\nmore]"],
+    ["[read more][guide]"],
+  ]) {
+    const text = label + suffix;
+    const tree = parse(text);
+    const original = tree.children[0].children[0];
+    assert.equal(original.type, "linkReference");
+    const actual = formatSentences(text, tree);
+    assert.equal(actual, expected + suffix);
+    const target = parse(actual).children[0].children[0];
+    assert.equal(target.identifier, original.identifier);
+    assert.equal(target.label, original.label);
+    assert.equal(formatSentences(actual, parse(actual)), actual);
+    if (original.referenceType !== "full") {
+      const gap = { ...split(text, "\n", " "), kind: "join" };
+      refused(text, [gap], apply(text, gap));
+    }
+  }
+});
+
 test("lazy joins preserve adjacent inline atoms and independent visible punctuation", () => {
   const nested = "- Outer\n  - > Alpha\n        > beta.\n";
   assert.equal(formatSentences(nested, parse(nested)), nested);
@@ -689,7 +863,7 @@ test("lazy joins preserve adjacent inline atoms and independent visible punctuat
     ["> Alpha\nbeta.\n", "> Alpha beta.\n"],
     ["> Alpha\n    > beta.\n", "> Alpha > beta.\n"],
     ["- Alpha\r\n  beta.\r\n", "- Alpha beta.\r\n"],
-    ["- Alpha\n  **beta**. Next.\n", "- Alpha\n  **beta**.\n  Next.\n"],
+    ["- Alpha\n  **beta**. Next.\n", "- Alpha **beta**.\n  Next.\n"],
     ["**Alpha**\ncontinues.\n", "**Alpha** continues.\n"],
     ["Alpha\n**continues**.\n", "Alpha **continues**.\n"],
     ["Alpha.   **Next**.\n", "Alpha.\n**Next**.\n"],
@@ -697,7 +871,7 @@ test("lazy joins preserve adjacent inline atoms and independent visible punctuat
     assert.equal(formatSentences(input, parse(input)), expected);
   }
   for (const [text, gap] of [
-    ["- Alpha\n  **beta**.\n", "\n  "],
+    ["- Alpha\n  **beta**.\n", "\n "],
     ["> Alpha\n> **beta**.\n", "\n> "],
     ["> Alpha\n    > beta.\n", "\n    > "],
   ]) {

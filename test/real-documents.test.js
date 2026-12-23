@@ -53,10 +53,12 @@ test("real coordinator observations distinguish holds, refusals and fixed points
   const list = await observeDocument(
     "- Write the review to\n  " + "\x60out.md\x60 in the folder.\n",
   );
-  assert.equal(
-    list.events.filter((event) => event.kind === "snapperJoin").length,
-    1,
-  );
+  assert.equal(list.refusal, undefined);
+  assert.equal(list.referenceRefusal, undefined);
+  assert.equal(list.page, "same");
+  assert.equal(list.repeat, false);
+  assert.equal(list.errors, 0);
+  assert.deepEqual(list.events, []);
 });
 
 test("page comparison collapses soft prose spaces and retains literal and structural changes", () => {
@@ -265,6 +267,35 @@ test("invisible comments cannot hide an authored sentence break", async () => {
   assert.deepEqual(result.events, []);
   assert.equal(result.errors, 0);
   assert.equal(result.page, "same");
+});
+
+test("the reference splits inside paired Czech speech but keeps equivalent high quotes together", async () => {
+  for (const [open, close, inside] of [
+    ["„", "“", true],
+    ["„", "”", true],
+    ["“", "”", false],
+    ['"', '"', false],
+  ]) {
+    const text = "She said " + open + "One. Two." + close + " Then left.\n";
+    const result = await observeDocument(text);
+    assert.equal(result.page, "same");
+    assert.equal(result.repeat, false);
+    assert.equal(result.errors, 0);
+    assert.equal(result.refusal, undefined);
+    assert.equal(result.referenceRefusal, undefined);
+    assert.deepEqual(
+      result.events.filter((event) => event.kind === "snapperSplit"),
+      inside
+        ? [
+            {
+              paragraph: 0,
+              kind: "snapperSplit",
+              offset: text.indexOf(" Two."),
+            },
+          ]
+        : [],
+    );
+  }
 });
 
 test("an accepted reason belongs only to its own occurrence and its observed kind", async () => {

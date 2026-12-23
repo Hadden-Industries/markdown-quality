@@ -892,6 +892,43 @@ Both sets still pass the four safety checks.
 The 28 lines that remain wrap inside reference-style link text, or directly after code or a link inside styled text.
 Fix or record them under check 5 of Step 1.
 
+**Step 6 complete, 23 December 2026.**
+The first trial reduced the 4,514 open Snapper-only joins to 505.
+Joining the displayed text of full reference links, carrying the next styled sibling as context and checking recovered list indentation against parser positions removed 153 more.
+The identifier of a full reference stays separate.
+Shortcut and collapsed labels retain their authored text.
+The second trial contained 352 joins, 54 splits and two correctly joined mid-sentence omissions.
+The fixture explained 363 locations, leaving 16 joins and 29 splits for the maintainer.
+No refusals, independently confirmed page changes, repeat changes or remaining errors appeared in the second trial.
+
+The Step 1 list probe and lazy-join test previously required a wrap before an inline atom.
+RD-07 now joins the complete gap and the verifier still rejects partial indentation.
+The visible-text test formerly kept the display wrap in all three reference forms.
+RD-07 now joins the full reference and reports the input wrap on line 2, while shortcut and collapsed identifiers stay unchanged.
+Nested text now contributes protected math ranges to the generated verification test, with only joins eligible inside styled text.
+The old quote-prefix tests admitted complete explicit prefixes in the verifier even though the planner preserved them.
+They now prove the physical gap is complete and require the verifier to refuse the join as well.
+
+On 23 December the maintainer accepted 24 exact locations by document, paragraph and offset for 5.0.0.
+The fixture distinguishes those decisions from protected boundaries and demonstrated Snapper mistakes.
+The other 21 locations require four corrections.
+
+- Recognize the low Czech opening quote and its high closer without changing the conventional curly pair.
+- Keep an ellipsis within two adjacent identifiers that have the same stem and decimal suffixes.
+- Treat a factorial before the closing floor delimiter as part of the mathematical notation.
+- Allow an independently verified list continuation after a standalone HTML comment.
+  Keep the original kind of a masked block so an element such as `<div>` cannot acquire this permission.
+
+All 21 differences disappeared in the five affected documents.
+Releasing the held paragraph also joined one more continuation in a template assignment.
+Eleven other differences surfaced inside paired Czech speech.
+The reference breaks those quotations internally and keeps equivalent high-quote controls together.
+The fixture records those reference errors separately from the 24 named acceptances.
+The final open comparison accounts for all 397 differences, comprising 57 splits, 338 joins and the two mid-sentence omissions.
+All 300 open sample judgments have been recorded.
+The held-back totals show 19 splits, 122 joins and no lost breaks.
+Both sets still have zero refusals, confirmed page changes, unstable second passes and remaining sentence or formatter errors.
+
 #### Step 7: Shorten the guide to the written rules
 
 - **Files:** `docs/consumer-guide.md` and `docs/release-templates/CONTRIBUTING.md.in`.

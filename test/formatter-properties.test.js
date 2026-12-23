@@ -89,7 +89,7 @@ function inspect(source) {
   const payloads = [];
   const math = [];
   const leaves = [];
-  function visit(node, parent, prefix = "") {
+  function visit(node, parent, prefix = "", prose = false) {
     const start = node.position.start.offset;
     const end = node.position.end.offset;
     if (
@@ -100,7 +100,8 @@ function inspect(source) {
       return;
     }
     if (node.type === "text") {
-      if (parent === "paragraph") leaves.push({ start, end, prefix });
+      if (prose)
+        leaves.push({ start, end, prefix, nested: parent !== "paragraph" });
       for (const range of inlineExpressions(
         source,
         start,
@@ -114,7 +115,13 @@ function inspect(source) {
     // The generator uses only explicit blockquotes and single-dash lists.
     if (node.type === "blockquote") prefix += "> ";
     if (node.type === "listItem") prefix += "  ";
-    for (const child of node.children ?? []) visit(child, node.type, prefix);
+    const editable =
+      node.type === "paragraph" ||
+      (prose &&
+        !prefix.includes(">") &&
+        ["strong", "emphasis", "delete", "link"].includes(node.type));
+    for (const child of node.children ?? [])
+      visit(child, node.type, prefix, editable);
   }
   visit(tree);
   return { tree, payloads, math, leaves };
@@ -139,6 +146,7 @@ function assertVerified(source, output, proof, eol) {
     assert(previous <= start && start < end);
     const leaf = owner(start, end);
     assert(leaf);
+    if (leaf.nested) assert.equal(kind, "join");
     assert(!math.some((range) => start < range.end && end > range.start));
     assert.match(source.slice(start, end), /^[ \t\r\n]+$/u);
     if (kind === "join") {

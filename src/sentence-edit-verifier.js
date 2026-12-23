@@ -4,12 +4,13 @@ import {
   displayLiteral,
   dollarLayout,
   expressionGap,
-  literalChildren,
 } from "./literal-protection.js";
 import { contentStart, footnoteContinuation } from "./markdown-parser.js";
-import { sentencePosition } from "./markdown-inlines.js";
 import {
   eligibleSourceGap,
+  leafEnd,
+  sentencePosition,
+  textLeaves,
   OffsetTable,
   paragraphs,
   sourceLines,
@@ -85,12 +86,15 @@ export function verifySentenceEdits(
     if (next.done && !record) break;
     if (displayLiteral(text, node)) continue;
     let prefix;
-    for (const child of literalChildren(text, node)) {
-      if (child.type !== "text") continue;
-      const position = sentencePosition(text, child);
+    for (const { child, nested, sibling } of textLeaves(text, node)) {
+      if (nested && quotes) continue;
+      const position = sentencePosition(text, child, node);
       if (!position) continue;
       const left = child.position ? contentStart(child) : position.start.offset,
-        right = position.end.offset;
+        right =
+          quotes || !child.position
+            ? position.end.offset
+            : leafEnd(text, position.end.offset, sibling);
       if (!record && (next.done || next.value.start >= right)) continue;
       const literals = dollarLayout(text, left, right, (source, at, limit) =>
         expressionGap(source, at, limit, quotes),
@@ -101,6 +105,7 @@ export function verifySentenceEdits(
         const { kind, start, end } = next.value;
         requireEdit(
           validEdit(kind, start, end) &&
+            (!nested || kind === "join") &&
             // Never scan back through a previously verified complete gap.
             eligibleSourceGap(
               text,
@@ -126,6 +131,7 @@ export function verifySentenceEdits(
           requireEdit(joins[join]?.start === start && joins[join].end === end);
         }
         const gap = text.slice(start, end);
+        requireEdit(!quotes || kind !== "join" || !gap.includes(">"));
         requireEdit(
           kind === "join" ? /[\r\n]/u.test(gap) : !/[\r\n]/u.test(gap),
         );

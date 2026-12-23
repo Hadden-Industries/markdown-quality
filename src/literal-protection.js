@@ -28,6 +28,12 @@ export function isLineBreak(value) {
   return /^<br(?=[ \t\r\n/>])/iu.test(value);
 }
 
+/** Match one complete comment, excluding any surrounding visible HTML. */
+export function isStandaloneHtmlComment(value) {
+  const raw = value.trim();
+  return raw.startsWith("<!--") && raw.indexOf("-->", 4) === raw.length - 3;
+}
+
 const inlineParents = new Set([
   "paragraph",
   "heading",
@@ -245,6 +251,10 @@ export function protectOpaqueLiterals(
         replacement,
         raw,
         inlineHtml: inline && node.type === "html",
+        blockComment:
+          !inline && node.type === "html"
+            ? isStandaloneHtmlComment(raw)
+            : undefined,
         code: node.type === "inlineCode" ? codeHints(node.value) : undefined,
         html: inline && node.type === "html" ? node.value : undefined,
       });
@@ -267,6 +277,12 @@ export function protectOpaqueLiterals(
   let offset = 0;
   for (const record of records) {
     protectedPieces.push(text.slice(offset, record.start), record.replacement);
+    // Both comments and other HTML blocks use comment-shaped masks. Only the
+    // original kind is evidence that a list interruption is invisible.
+    if (record.blockComment !== undefined)
+      inlineHtml.set(record.start + displacement, {
+        blockComment: record.blockComment,
+      });
     const role = record.inlineHtml && phrasingTag(record.html);
     if (record.inlineHtml) {
       const { html } = record;
