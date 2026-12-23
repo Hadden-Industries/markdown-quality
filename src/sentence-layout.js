@@ -3,7 +3,7 @@ import { diagnosticCollector, exceeds, fail } from "./contracts.js";
 import {
   phrasingTag,
   adjacentWordLimit,
-  displayLiteral,
+  isLiteralParagraph,
   endsWithStop,
   isStop,
   literalBlocks,
@@ -4375,7 +4375,7 @@ function scanParagraph(
   joinsOnly = false,
   decision = {},
 ) {
-  if (displayLiteral(text, paragraph)) return;
+  if (isLiteralParagraph(text, paragraph)) return;
   if (!joinsOnly && unresolvedSpeech(text, paragraph)) return false;
   const { inlineHtml } = hints;
   const { start, end } = paragraph.position;

@@ -226,7 +226,7 @@ RD-16 needs no decision, because it gives the results that RD-06 and RD-07 alrea
 | 9.2  | Raw HTML rule (done)                                             | 9.1, RD-13        |
 | 9.3  | The printer keeps indentation and never joins (done)             | 9.2               |
 | 9.4  | Line breaks after a stop stay (done)                             | 9.3, RD-15        |
-| 9.5  | Formulas stay as written                                         | 9.4, RD-14        |
+| 9.5  | Formulas stay as written (done)                                  | 9.4, RD-14        |
 | 9.6  | The guide and the accepted differences match the rules           | 9.5               |
 | 9.7  | All local checks pass                                            | 9.6               |
 | 9.8  | Hosted checks pass on Linux and every supported Node version     | 9.7, RD-19        |
@@ -368,12 +368,17 @@ The formula check also found two gaps in the trial, which Step 9.5 closes:
 
 #### Step 9.5: Keep formulas as written
 
-- **Files:** `src/literal-protection.js` and its tests.
-- **Changes:** replace `displayLiteral` with the code below, and let `literalBlocks` start from the blocks that `splitFormulaBlocks` returns.
-  Import `scanInlineMath` from `src/inline-math.js` and `diagnosticPosition` from `src/markdown-inlines.js`.
-  The printer, the sentence pass, the verifier and the mask already leave a display literal alone, so nothing else changes.
-- **Done when** these examples hold with LF and CRLF, and both formula checks report zero.
-  Repeat the unchanged examples inside a list, a quote and a footnote.
+**Done on 23 December 2026.**
+
+- **Paragraphs:** `isLiteralParagraph` keeps a paragraph as written if it has a pair of double dollars, or if a formula in it reaches past one text node.
+  It replaces `displayLiteral`, whose name covered only display formulas.
+  The printer, the sentence pass, the verifier and the mask already left such a paragraph alone.
+- **Other blocks:** `splitFormulaBlocks` finds headings and tables with such a formula, and the blocks that Markdown makes out of one display formula.
+  `literalBlocks` keeps them.
+- **Guard:** a sentence break must not put double dollars at the start of a line where they then read as a display formula.
+  The coordinator checks its result for that and keeps the block as written.
+- **Changed from the trial:** the guard is new, and a formula inside a paragraph of one bold, italic, struck or linked text is now protected too.
+- **Result:** these examples hold with LF and CRLF, and in lists, task items, quotes and footnotes no formula changes.
   A split display formula there keeps its whole top-level block, so other sentences in that block are not split either.
 
 | Input                                                       | Result                                      |
@@ -385,132 +390,11 @@ The formula check also found two gaps in the trial, which Step 9.5 closes:
 | `The sum is\n$$\na\n- b\n$$\n`                              | unchanged                                   |
 | `Costs $$ here.\n\nOther text. More text.\n\nAnd $$ too.\n` | splits after `Other text.`                  |
 
-```js
-// src/literal-protection.js
-/** Keep a paragraph with a display formula, or with a formula that Markdown
- * takes apart, outside line layout. Only its source boundary matters here. No
- * math renderer is involved. */
-export function displayLiteral(source, node) {
-  return node.type === "paragraph" && holdsFormula(source, node);
-}
-
-const doubleDollar = /(?<![\\$])\$\$(?!\$)/gu;
-
-// Both stages ask about the same node, so keep each answer.
-const formulas = new WeakMap();
-function holdsFormula(source, node) {
-  let held = formulas.get(node);
-  if (held === undefined)
-    formulas.set(node, (held = findsFormula(source, node)));
-  return held;
-}
-
-/** Only a formula within one text node is out of reach of Markdown's rules
- * for emphasis, links and other inlines. Two double dollars are a display. */
-function findsFormula(source, { position, children }) {
-  const from = position.start.offset,
-    to = position.end.offset;
-  if (!/\$[^$]*\$/u.test(source.slice(from, to))) return false;
-  const leaves = [],
-    pieces = [];
-  let cursor = from;
-  const pending = children.toReversed();
-  while (pending.length) {
-    const node = pending.pop();
-    const range = diagnosticPosition(node);
-    if (node.children)
-      for (let i = node.children.length - 1; i >= 0; i--)
-        pending.push(node.children[i]);
-    else if (range) {
-      const { start, end } = range;
-      if (node.type === "text") leaves.push([start.offset, end.offset]);
-      else {
-        // Code, HTML and images hold no formula. Keep every offset.
-        const blank = "\uFFFC".repeat(end.offset - start.offset);
-        pieces.push(source.slice(cursor, start.offset), blank);
-        cursor = end.offset;
-      }
-    }
-  }
-  const text = pieces.join("") + source.slice(cursor, to);
-  if (text.match(doubleDollar)?.length > 1) return true;
-  if (children.length < 2) return false;
-  let leaf = 0;
-  for (const pair of scanInlineMath(text, 0, text.length, expressionGap)) {
-    while (leaves[leaf]?.[1] < from + pair.end) leaf++;
-    if (!(leaves[leaf]?.[0] <= from + pair.start)) return true;
-  }
-  return false;
-}
-
-const textBlocks = new Set(["heading", "paragraph", "tableCell"]);
-
-// Visit each heading, paragraph and table cell with its top-level block.
-function* eachTextBlock({ children }) {
-  for (const [index, block] of children.entries()) {
-    const pending = [block];
-    while (pending.length) {
-      const node = pending.pop();
-      if (textBlocks.has(node.type)) yield { node, index };
-      else
-        for (let i = (node.children?.length ?? 0) - 1; i >= 0; i--)
-          pending.push(node.children[i]);
-    }
-  }
-}
-
-// Pair the double dollars within one block. Return the one left over.
-function openDisplay(source, node) {
-  let open;
-  const pending = [node];
-  while (pending.length) {
-    const { type, position, children } = pending.pop();
-    if (children)
-      for (let i = children.length - 1; i >= 0; i--) pending.push(children[i]);
-    else if (type === "text" && position) {
-      const { start, end } = position;
-      for (const { index } of source
-        .slice(start.offset, end.offset)
-        .matchAll(doubleDollar))
-        open = open === undefined ? start.offset + index : undefined;
-    }
-  }
-  return open;
-}
-
-function startsLine(source, offset, node) {
-  if (offset === contentStart(node)) return true;
-  let at = offset;
-  while (at && /[ \t>]/u.test(source[at - 1])) at--;
-  return !at || /[\r\n]/u.test(source[at - 1]);
-}
-
-/** Find the blocks that hold formulas Markdown takes apart. A display formula
- * can contain a line that reads as a heading, a list or another block. It has
- * no blank line. A heading and a table have no literal form of their own. */
-function* splitFormulaBlocks(source, tree) {
-  const blank = /(?:\r\n|\r(?!\n)|\n)[ \t>]*[\r\n]/u;
-  let first, start;
-  for (const { node, index } of eachTextBlock(tree)) {
-    if (node.type !== "paragraph" && holdsFormula(source, node)) yield index;
-    const open = openDisplay(source, node);
-    if (open === undefined) continue;
-    const { offset } = node.position.end;
-    if (first !== undefined && !blank.test(source.slice(start, offset))) {
-      for (; first <= index; first++) yield first;
-      first = undefined;
-    } else {
-      start = open;
-      first = startsLine(source, open, node) ? index : undefined;
-    }
-  }
-}
-
-// In literalBlocks
-const held = new Set(
-  text.includes("$") ? splitFormulaBlocks(text, tree) : [],
-);
-```
+- **Search:** 400,000 new generated documents show no harm.
+- **Real documents:** no formula changes in either part of the frozen set.
+  51 open documents differ from the previous commit.
+  In most of them a formula gets its authored characters or lines back.
+  In a few, a paragraph that names a token twice, such as `$NFTT`, stays as written because the two dollars pair.
 
 #### Step 9.6: Update the guide and the accepted differences
 
@@ -617,6 +501,8 @@ Do not add a rule for them.
   The two renderers in the gate both objected to 37 of 100,000 generated documents of that kind, and GitHub's own renderer to 6 of those.
 - An inline code span that continues on a line with too little indentation for its list item.
   The parser keeps that indentation as spaces in the code, in one open document.
+- Formulas between `\(` and `\)` or between `\[` and `\]`, because RD-04 covers only dollar signs.
+  Six open documents use them, and none of their characters change.
 - Syntax that GFM does not define, such as the admonitions of MkDocs and Docusaurus.
   GFM reads the first lines of such a box as one paragraph, so the formatter can join them.
 - A `style` attribute with `white-space: nowrap`, and an inline SVG with shapes inside.

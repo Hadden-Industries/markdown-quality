@@ -11,7 +11,7 @@ import { resolveEngineTool } from "../src/engine-identity.js";
 import { prepareFormattedDocument } from "../src/formatting.js";
 import { formatLayout } from "../src/literal-layout.js";
 import {
-  displayLiteral,
+  isLiteralParagraph,
   expressionGap,
   inlineExpressions,
   protectOpaqueLiterals,
@@ -94,7 +94,7 @@ function inspect(source) {
     const start = node.position.start.offset;
     const end = node.position.end.offset;
     if (
-      displayLiteral(source, node) ||
+      isLiteralParagraph(source, node) ||
       ["code", "inlineCode", "html"].includes(node.type)
     ) {
       payloads.push([node.type, source.slice(start, end)]);
@@ -187,7 +187,7 @@ for (const [endOfLine, seed] of [
             function record(node) {
               seen.add(node.type);
               if (node.referenceType === "shortcut") seen.add("shortcut");
-              if (displayLiteral(source, node)) seen.add("display");
+              if (isLiteralParagraph(source, node)) seen.add("display");
               node.children?.forEach(record);
             }
             record(before.tree);
@@ -287,19 +287,11 @@ for (const [endOfLine, seed] of [
 
 // These documents mix prose with fragments that Markdown, a browser and a
 // formula reader can each understand differently.
-const unfinished = {
-  formulas: "Step 9.5",
-  "other Markdown": "Step 9.5",
-};
 for (const [kind, documents] of Object.entries(generatedDocuments))
-  test(
-    `a reader sees no harm in formatted ${kind}`,
-    { todo: unfinished[kind] },
-    () =>
-      fc.assert(
-        fc.property(documents, async (source) => {
-          assert.equal(await firstHarm(source), undefined);
-        }),
-        { seed: 20261223, numRuns: 2000 },
-      ),
-  );
+  test(`a reader sees no harm in formatted ${kind}`, () =>
+    fc.assert(
+      fc.property(documents, async (source) => {
+        assert.equal(await firstHarm(source), undefined);
+      }),
+      { seed: 20261223, numRuns: 2000 },
+    ));

@@ -647,11 +647,13 @@ test("dollar runs and escapes respect scalar boundaries and soft gaps", () => {
 
 test("the oracle uses the same text-node scopes as the printer", () => {
   const formula = "$2h^2  +  3. Total: 11$";
-  const input = "*" + formula + "* and $a `code` b$.\n\n$$x$$\n";
+  // A formula with code in it keeps its whole paragraph out of both scopes.
+  const input =
+    "*" + formula + "* and `code`.\n\nUse $a  `code`  b$.\n\n$$x$$\n";
   assert.deepEqual(observeGeneratedCase({ input }).spans, [
     [1, 1 + formula.length],
   ]);
-  assert.ok(printMarkdown(input, parse(input)).includes(formula));
+  assert.equal(printMarkdown(input, parse(input)), input);
 });
 
 test("each completed operand or annotation preserves its original spacing", () => {

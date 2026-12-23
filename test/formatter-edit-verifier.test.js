@@ -377,7 +377,7 @@ test("task content boundaries protect actual display bytes and refuse edits insi
           const expected = marker + " " + display + "\n";
           const start = marker.length + separator.length;
           // The literal is owned by the constructor, independently of
-          // displayLiteral and the parser's public position on the task.
+          // isLiteralParagraph and the parser's public position on the task.
           const protectedView = protectOpaqueLiterals(input);
           assert(!protectedView.text.includes(display), input);
           assert.equal(protectedView.restore(protectedView.text), input);

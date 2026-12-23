@@ -2,7 +2,7 @@
 import { fail } from "./contracts.js";
 import { printMarkdown } from "./markdown-printer.js";
 import { parse } from "./analysis.js";
-import { displayLiteral, literalChildren } from "./literal-protection.js";
+import { isLiteralParagraph, literalChildren } from "./literal-protection.js";
 
 /** Return split-array literal row indices, optionally collecting empty indented code rows. */
 export function protectedLiteralRows(
@@ -13,7 +13,7 @@ export function protectedLiteralRows(
   const rows = text.split(/(\r\n|\r|\n)/u);
   const selected = new Set();
   function visit(node, quoteDepth = 0) {
-    if (displayLiteral(text, node)) {
+    if (isLiteralParagraph(text, node)) {
       // Trailing bytes on the closing delimiter are outside the payload.
       for (
         let line = node.position.start.line;

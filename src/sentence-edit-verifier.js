@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { fail } from "./contracts.js";
 import {
-  displayLiteral,
+  isLiteralParagraph,
   dollarLayout,
   expressionGap,
   literalBlocks,
@@ -85,7 +85,7 @@ export function verifySentenceEdits(
     lines;
   for (const { node, quotes } of paragraphs(tree, literalBlocks(text, tree))) {
     if (next.done && !record) break;
-    if (displayLiteral(text, node)) continue;
+    if (isLiteralParagraph(text, node)) continue;
     let prefix;
     for (const { child, nested, sibling } of textLeaves(text, node)) {
       if (nested && quotes) continue;

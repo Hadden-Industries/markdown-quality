@@ -280,14 +280,14 @@ function assertMixedPrices(input, line) {
     );
     assert.deepEqual(
       auditSentenceLayout(source, tree).map((t) => [t.rule, t.line]),
-      paired && !source.includes("*Alpha*") ? [] : [["fused", line]],
+      paired ? [] : [["fused", line]],
       source,
     );
     assert.equal(formatSentences(source, tree), source, source);
   }
 }
 
-test("mixed prices span prose within a single leaf until escaped", () => {
+test("mixed prices span prose, with or without emphasis in it, until escaped", () => {
   let count = 0;
   for (const price of prices)
     for (const clause of ["Alpha!Beta.", "*Alpha*!Beta.", "Alph&#97;!Beta."])

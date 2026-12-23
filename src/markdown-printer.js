@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
-  displayLiteral,
+  isLiteralParagraph,
   dollarLayout,
   expressionGap,
   literalChildren,
@@ -447,7 +447,7 @@ export function printMarkdown(
     switch (node.type) {
       case "paragraph":
         if (
-          displayLiteral(text, node) ||
+          isLiteralParagraph(text, node) ||
           node.children.some((child) => !child.position)
         )
           return sourceOf(text, node, context.quotes, node);

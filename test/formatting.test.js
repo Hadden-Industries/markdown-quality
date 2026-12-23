@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { comparePages } from "../scripts/real-documents.mjs";
 import { formatDocument, prepareFormattedDocument } from "../src/formatting.js";
 import { processLogicalDocument } from "../src/quality.js";
+import { damagedFormulas } from "./page-check.js";
 import {
   bindSentenceCheck,
   matchesSentenceCheck,
@@ -207,6 +208,88 @@ test("a wrapped line joins where no sentence stops before the break", async () =
       (await formatPublicly(input)).output,
       input.replace("\n", " "),
     );
+});
+
+test("a formula stays as written when Markdown reaches into it", async () => {
+  const formulas = [
+    // Markdown reads the text between the underscores as emphasis.
+    "Let $\\{a\\}_{k=1}^n$ and $\\{b\\}_{k=1}^n$ be given.",
+    "**Let $\\{a\\}_{k=1}^n$ and $\\{b\\}_{k=1}^n$ be given.**",
+    "[Let $\\{a\\}_{k=1}^n$ and $\\{b\\}_{k=1}^n$](https://example.com/)",
+    "Use $\\{a\\}_{i}  +\n\\{b\\}_{i}$ and *this*. Then _that_. More.",
+    // It reads a link, and its destination would get an escape.
+    "See $[u^k](\\sigma_f\\sigma_g)$ here.",
+    // It reads a heading, a list or a quote inside a display formula.
+    "$$\na\n=\nb\n$$",
+    "$$\na\n---\nb\n$$",
+    "$$\n1. & a\n4. & b\n$$",
+    "The sum is\n$$\na\n- b\n+ c\n$$",
+    "$$\na\n> b\n$$",
+    // The lines of a display formula stay apart from the text around them.
+    "The sum is\n$$\na\n$$\nand more.",
+    "The sum is\n$$a + b$$\nand more.",
+    "$$a$$\n$$b$$",
+  ];
+  const indent = (text, by) => text.replaceAll("\n", "\n" + by);
+  for (const formula of formulas) {
+    const input = formula + "\n";
+    assert.equal((await formatPublicly(input)).output, input);
+    const lines = await formatPublicly(input.replaceAll("\n", "\r\n"));
+    assert.equal(lines.output.replaceAll("\r\n", "\n"), input);
+    for (const nested of [
+      "- " + indent(formula, "  ") + "\n",
+      "- [ ] " + indent(formula, "  ") + "\n",
+      "> " + indent(formula, "> ") + "\n",
+      "> 1. " + indent(formula, ">    ") + "\n",
+      "Use[^1] it.\n\n[^1]: " + indent(formula, "    ") + "\n",
+    ]) {
+      const { output } = await formatPublicly(nested);
+      assert.deepEqual(damagedFormulas(nested, output), [], nested);
+      assert.equal((await formatPublicly(output)).output, output);
+    }
+  }
+});
+
+test("a heading or table with such a formula stays as written as a whole", async () => {
+  for (const input of [
+    "##   Let $\\{a\\}_{k=1}^n$ and $\\{b\\}_{k=1}^n$\n",
+    "| a | $\\{a\\}_{k}$ and $\\{b\\}_{k}$ |\n| - | - |\n| long cell | $$x$$ |\n",
+  ]) {
+    const { output, held } = await formatPublicly(input);
+    assert.equal(output, input);
+    assert.equal(held.length, 1);
+  }
+});
+
+test("text without such a formula is formatted as before", async () => {
+  for (const [input, expected] of [
+    [
+      "$$\na\n=\nb\n$$\n\nAfter. More text.\n",
+      "$$\na\n=\nb\n$$\n\nAfter.\nMore text.\n",
+    ],
+    // These dollars stand in different paragraphs and form no pair.
+    [
+      "Costs $$ here.\n\nOther text. More text.\n\nAnd $$ too.\n",
+      "Costs $$ here.\n\nOther text.\nMore text.\n\nAnd $$ too.\n",
+    ],
+    ["Use $x$ and _this_. Then go.\n", "Use $x$ and *this*.\nThen go.\n"],
+    // Underscores within a word start no emphasis.
+    ["Use $a_i  + b_i$. Then go.\n", "Use $a_i  + b_i$.\nThen go.\n"],
+    ["Pay $5 for _this_. Then go.\n", "Pay $5 for *this*.\nThen go.\n"],
+    ["Use \x60$_a_$\x60. Then go.\n", "Use \x60$_a_$\x60.\nThen go.\n"],
+    ["## Use $x$ and _this_\n", "## Use $x$ and *this*\n"],
+    ["Price $$. Then go.\n", "Price $$.\nThen go.\n"],
+  ])
+    assert.equal((await formatPublicly(input)).output, expected);
+});
+
+test("a sentence break never creates a display formula", async () => {
+  // A split after the stop would put the first dollars at the start of a line.
+  const input = "one\n- [ ] 9. $$ \x60y\nz\x60\n- [ ] one\n$$\n\none\n";
+  const { output, held } = await formatPublicly(input);
+  assert.equal(output, input.replace("one\n", "one\n\n"));
+  assert.equal(held.length, 1);
+  assert.equal((await formatPublicly(output)).output, output);
 });
 
 test("inserting a blank line into a genuinely tight list still trips preservation", async () => {

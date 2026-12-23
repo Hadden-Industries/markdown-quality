@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import { decodeMarkdown } from "./character-references.js";
 import { parse } from "./analysis.js";
 import { rawTokens } from "./html-fragment.js";
+import { scanInlineMath } from "./inline-math.js";
+import { diagnosticPosition } from "./markdown-inlines.js";
 import { canContinueWithHtml, contentStart } from "./markdown-parser.js";
 export {
   scanInlineMath as dollarLayout,
@@ -16,18 +18,59 @@ import {
   terminalMarks,
 } from "./sentence-policy.js";
 
-/** Keep a standalone dollar-delimited display literal outside line layout.
- * This only recognizes its source boundary. No math renderer is involved.
- */
-export function displayLiteral(source, node) {
-  if (node.type !== "paragraph") return false;
-  const start = contentStart(node);
-  if (!source.startsWith("$$", start)) return false;
-  const raw = source
-    .slice(start, node.position.end.offset)
-    .replace(/[ \t]+$/u, "");
-  if (raw.length < 4 || !raw.endsWith("$$")) return false;
-  return !raw.slice(2, -2).includes("$$");
+/** Does this paragraph stay as written because Markdown reaches into one of its
+ * formulas? A site can read formulas before Markdown does, so their characters
+ * and the lines of a display formula must stay. No math renderer takes part. */
+export function isLiteralParagraph(source, node) {
+  return node.type === "paragraph" && exposesFormula(source, node);
+}
+
+const doubleDollar = /(?<![\\$])\$\$(?!\$)/gu;
+
+// Every pass asks about the same nodes, so keep each answer.
+const exposures = new WeakMap();
+function exposesFormula(source, block) {
+  let exposed = exposures.get(block);
+  if (exposed === undefined)
+    exposures.set(block, (exposed = findExposedFormula(source, block)));
+  return exposed;
+}
+
+// Markdown's rules for emphasis, links and other inlines cannot reach a formula
+// that lies within one text node. A pair of double dollars is a display formula,
+// and its line breaks matter too.
+function findExposedFormula(source, { position, children }) {
+  const from = position.start.offset,
+    to = position.end.offset;
+  if (!/\$[^$]*\$/u.test(source.slice(from, to))) return false;
+  const leaves = [],
+    pieces = [];
+  let cursor = from;
+  const pending = children.toReversed();
+  while (pending.length) {
+    const node = pending.pop();
+    const range = diagnosticPosition(node);
+    if (node.children) pending.push(...node.children.toReversed());
+    else if (range) {
+      const { start, end } = range;
+      if (node.type === "text") leaves.push([start.offset, end.offset]);
+      else {
+        // Code, HTML and images hold no formula. Keep every offset.
+        const blank = "\uFFFC".repeat(end.offset - start.offset);
+        pieces.push(source.slice(cursor, start.offset), blank);
+        cursor = end.offset;
+      }
+    }
+  }
+  const text = pieces.join("") + source.slice(cursor, to);
+  if (text.match(doubleDollar)?.length > 1) return true;
+  if (children.length === 1 && children[0].type === "text") return false;
+  let leaf = 0;
+  for (const pair of scanInlineMath(text, 0, text.length, expressionGap)) {
+    while (leaves[leaf]?.[1] < from + pair.end) leaf++;
+    if (!(leaves[leaf]?.[0] <= from + pair.start)) return true;
+  }
+  return false;
 }
 
 export function isLineBreak(value) {
@@ -112,11 +155,75 @@ function openLiteral(tree) {
   return tree.children.length;
 }
 
-/** Hold everything from the first open literal to the end of the document.
- * Footnotes are displayed after the body, so an open literal reaches them. */
+const textBlocks = new Set(["heading", "paragraph", "tableCell"]);
+
+// Visit each heading, paragraph and table cell with its top-level block.
+function* eachTextBlock({ children }) {
+  for (const [index, block] of children.entries()) {
+    const pending = [block];
+    while (pending.length) {
+      const node = pending.pop();
+      if (textBlocks.has(node.type)) yield { node, index };
+      else pending.push(...(node.children ?? []).toReversed());
+    }
+  }
+}
+
+// Pair the double dollars within one block. Return the offset of the one left
+// over, which can open or close a display formula across blocks.
+function unpairedDisplay(source, block) {
+  let open;
+  const pending = [block];
+  while (pending.length) {
+    const { type, position, children } = pending.pop();
+    if (children) pending.push(...children.toReversed());
+    else if (type === "text" && position) {
+      const { start, end } = position;
+      for (const { index } of source
+        .slice(start.offset, end.offset)
+        .matchAll(doubleDollar))
+        open = open === undefined ? start.offset + index : undefined;
+    }
+  }
+  return open;
+}
+
+function startsLine(source, offset, block) {
+  if (offset === contentStart(block)) return true;
+  let at = offset;
+  while (at && /[ \t>]/u.test(source[at - 1])) at--;
+  return !at || /[\r\n]/u.test(source[at - 1]);
+}
+
+/** Find the top-level blocks with a formula that Markdown takes apart. A display
+ * formula can contain a line that reads as a heading, a list or another block,
+ * but no blank line. A heading and a table have no literal form of their own. */
+function* splitFormulaBlocks(source, tree) {
+  const blankLine = /(?:\r\n|\r(?!\n)|\n)[ \t>]*[\r\n]/u;
+  let first, start;
+  for (const { node, index } of eachTextBlock(tree)) {
+    if (node.type !== "paragraph" && exposesFormula(source, node)) yield index;
+    const unpaired = unpairedDisplay(source, node);
+    if (unpaired === undefined) continue;
+    const { offset } = node.position.end;
+    if (first !== undefined && !blankLine.test(source.slice(start, offset))) {
+      for (; first <= index; first++) yield first;
+      first = undefined;
+    } else {
+      start = unpaired;
+      first = startsLine(source, unpaired, node) ? index : undefined;
+    }
+  }
+}
+
+/** Hold the blocks whose layout can change a formula, and everything from the
+ * first open literal to the end of the document. Footnotes are displayed after
+ * the body, so an open literal reaches them. */
 export function literalBlocks(text, tree) {
   const { children } = tree;
-  const held = new Set();
+  const held = new Set(
+    text.includes("$") ? splitFormulaBlocks(text, tree) : [],
+  );
   const first = openLiteral(tree);
   if (first < children.length)
     for (const [index, { type }] of children.entries())
@@ -347,7 +454,7 @@ export function protectOpaqueLiterals(
       end = node.position.end.offset;
     const raw = text.slice(start, end);
     if (
-      displayLiteral(text, node) ||
+      isLiteralParagraph(text, node) ||
       ["yaml", "toml", "json", "html"].includes(node.type) ||
       // The printer folds code within a Setext heading before emitting ATX.
       // Restoring a raw newline there would terminate the heading early.
