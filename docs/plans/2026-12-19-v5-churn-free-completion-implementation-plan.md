@@ -26,9 +26,11 @@ They are listed under [What the Maintainer Decided](#what-the-maintainer-decided
 
 ### Where Things Stand Now
 
-Steps 9.1 to 9.7 are done.
-At signed `58737f1bba8842db70f6072c62240e8706321f87` every local check passes, and [Step 9.7](#step-97-pass-all-local-checks) lists the results.
-Next come the hosted checks of Step 9.8 and the one review of Step 9.9.
+Steps 9.1 to 9.8 are done.
+At signed `8f822fb82d6864e4d0a9853c45c67fb13ef4d64c` every local and every hosted check passes.
+[Step 9.7](#step-97-pass-all-local-checks) and [Step 9.8](#step-98-run-the-hosted-checks-early) list the results.
+Next comes the one review of Step 9.9.
+Two entries under [Known Limits](#known-limits) wait for a decision of the maintainer: the boxes of MkDocs and Docusaurus, and the backslash after a lone number.
 The sections up to the new decisions describe the state before these steps and the trial behind them.
 
 ### How to Finish
@@ -162,6 +164,9 @@ The rule:
   RD-04 decides which dollar signs pair, now applied to the whole paragraph.
 - A heading or table with such a formula stays as written as a whole.
   So does every block that Markdown makes out of one display formula.
+- No line break ends a formula for this rule, not even after a stop or a hard break.
+  A site that reads formulas first does not stop there either.
+  Such a break still ends the pair for the layout, as RD-04 and RD-15 say.
 
 #### RD-15: Keep every line break after a stop
 
@@ -237,7 +242,7 @@ RD-16 needs no decision, because it gives the results that RD-06 and RD-07 alrea
 | 9.5  | Formulas stay as written (done)                                  | 9.4, RD-14        |
 | 9.6  | The guide and the accepted differences match the rules (done)    | 9.5               |
 | 9.7  | All local checks pass (done)                                     | 9.6               |
-| 9.8  | Hosted checks pass on Linux and every supported Node version     | 9.7, RD-19        |
+| 9.8  | Hosted checks pass on Linux and each supported Node (done)       | 9.7, RD-19        |
 | 9.9  | One review of the formatter and the publication change           | 9.8, RD-17, RD-18 |
 | 10   | Freeze and release, as in [Step 10](#step-10-freeze-and-release) | 9.9               |
 
@@ -403,6 +408,11 @@ The formula check also found two gaps in the trial, which Step 9.5 closes:
   51 open documents differ from the previous commit.
   In most of them a formula gets its authored characters or lines back.
   In a few, a paragraph that names a token twice, such as `$NFTT`, stays as written because the two dollars pair.
+- **Extended on 24 December 2026:** the repeated search of Step 9.7 found more cases, and `5c1c97f` and `8f822fb` close them.
+  A formula was not recognized past a line that starts with a no-break space, past a stop at the end of a line or past a hard break.
+  A line with nothing but a number and a full stop also got a backslash inside a formula.
+  The formula check had excused the last three cases and is stricter now.
+  No open real document changed.
 
 #### Step 9.6: Update the guide and the accepted differences
 
@@ -459,6 +469,19 @@ The three differences in `b619358411ad` that the trial showed do not occur any m
   `58737f1` repairs it and adds a test.
 - The twelve findings of the last review, rebuilt from its report, behave as [the table below](#what-happens-to-the-twelve-findings) says.
 
+**Repeated on 24 December 2026** at signed `8f822fb82d6864e4d0a9853c45c67fb13ef4d64c`, after the repairs of Step 9.8.
+The results are the same, apart from these additions:
+
+- The search with the new seed 980001 found one damaged formula in 4,000,000 documents, and 990001 raised one more alarm.
+  [Step 9.5](#step-95-keep-formulas-as-written) says what followed.
+  With the final code and the stricter check, the seeds 994001 to 998001 show no harm in 16,800,000 documents.
+- `npm test` passes 3,285 tests and fails none.
+- `npm test` leaves out the JSON tests (`npm run test:json`) and the tests of the packed core, and the first hosted run failed there.
+  A repeat of this step covers them too.
+  `npm run check:qualification` runs both and writes to `dist`, so use a separate clone.
+- Do not start `npm test` with `--silent`.
+  npm hands that setting to the npm calls inside the tests, and two tests then miss their timing messages.
+
 If a later search finds something, leave that text as written, add its shape to the generator and start again with a new seed.
 Do not teach the formatter to handle the case.
 Check `node --version` before each run.
@@ -466,10 +489,39 @@ The proof tests accept only the pinned versions, and a package manager can upgra
 
 #### Step 9.8: Run the hosted checks early
 
+**Done on 24 December 2026** with [pull request 56](https://github.com/Hadden-Industries/markdown-quality/pull/56), which is a draft again.
+
 1. Push the branch, open a draft pull request to `main` and mark it ready for review once.
 2. Repair what fails and repeat Step 9.7.
+   Marking the pull request ready again starts the checks on the repaired commit.
 3. Return the pull request to draft.
    Marking it ready again in Step 10 runs the same checks on the final commit.
+
+| Run                                                                                 | Commit    | Result                                                                                 |
+| ----------------------------------------------------------------------------------- | --------- | -------------------------------------------------------------------------------------- |
+| [1](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51443378064) | `03b15e1` | The reference job failed, so no other job started. The code scan reported 25 findings. |
+| [2](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51448128172) | `687819a` | Both repairs work. Each of the eight jobs passed all but one to three of 2,719 tests.  |
+| [3](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51451968974) | `ea9a5b9` | All 18 jobs pass, and the code scan reports no finding.                                |
+| [4](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51458105762) | `8f822fb` | All 18 jobs pass, and the code scan reports no finding.                                |
+
+None of the defects that these runs found is in the rules of Steps 9.2 to 9.5.
+
+- **A memory limit.**
+  `npm run format:json` may use a fixed amount of memory, and the frozen list of real documents needs more than that.
+  `06c38d3` raises the limit from 128 to 256 MiB.
+- **The code scan.**
+  Three findings were in shipped code and 22 in tests, all false alarms.
+  `scripts/qualify-release-security.js` still refuses any finding for the released source, and a dismissed alert counts too.
+  `4311091` and `687819a` therefore write these lines in a form that the scan can follow, without a change in behaviour.
+  GitHub also shows a summary named `CodeQL`.
+  In run 4 it says "neutral", because GitHub made it before the JavaScript scan had uploaded its result.
+  The release script reads the three results themselves.
+- **Four tests that assumed something about the machine.**
+  One compared a short Windows path with the long one, one expected the engine to start within a millisecond, and two started a script in a way that Node 22.23.5 does not support.
+  `ea9a5b9` repairs the tests, and the code under test did not have to change.
+
+The packed core stays far below its limits of 30 seconds and 512 MiB.
+Its slowest run took 8.7 seconds and 336 MiB, on Linux with OwlAPI, and all expected findings match.
 
 Leave the open dependency updates for `main` until 5.0.0 is out, because each merge forces another rebase under RD-11.
 
@@ -541,6 +593,11 @@ Do not add a rule for them.
   This happens in 319 open documents, exactly as before this revision and as with Snapper.
   The page on GitHub stays the same, but a site that understands these boxes loses them.
   A rule for them is a new decision for the maintainer.
+- A line with nothing but a number and a full stop, such as the end of a wrapped sentence.
+  The printer puts a backslash after the number, so that the line cannot start a list: `is` above `38.` becomes `is 38\.`.
+  The page stays the same, and GFM does not need the backslash, because an empty list item cannot interrupt a paragraph.
+  This happens in 12 open documents.
+  Three existing test results expect it, so removing it is a new decision for the maintainer.
 - A `style` attribute with `white-space: nowrap`, and an inline SVG with shapes inside.
   Both stop formatting, although neither can keep whitespace in the text that follows.
   This happens in three open documents.
@@ -548,9 +605,8 @@ Do not add a rule for them.
 
 ### Not Yet Tested
 
-- All local checks ran only on Windows x64 with Node 26.15.0.
-  The hosted checks and the packed time and memory limits have not run on this branch.
-- Nobody else has reviewed the code of Steps 9.1 to 9.7.
+- The frozen comparison and the long search ran only on Windows x64 with Node 26.15.0, because the hosted checks do not include them.
+- Nobody else has reviewed the code of Steps 9.1 to 9.8.
 - The page check relies on the project's parser for the blocks.
   An error that the parser makes both before and after stays invisible to it, and only the two renderers in the gate can catch that.
 - The 130 pinned documents were compared through their repositories, not through the packed replay.
@@ -667,7 +723,7 @@ Japanese or Chinese text with two sentences on a line does the same, because no 
 
 #### RD-04: Use one closed, published math rule
 
-**Changed on 23 December 2026:** [RD-14](#rd-14-keep-every-formula-as-written) applies the rule to a whole paragraph, and [RD-15](#rd-15-keep-every-line-break-after-a-stop) ends a formula at a line break after a stop.
+**Changed on 23 December 2026:** [RD-14](#rd-14-keep-every-formula-as-written) applies the rule to a whole paragraph, and [RD-15](#rd-15-keep-every-line-break-after-a-stop) ends a formula at a line break after a stop, but only for the layout.
 
 This replaces the last bullet of DEC-01 rule 5, all of DEC-01 rule 6 and the interval selector.
 [Pandoc's `tex_math_dollars`](https://pandoc.org/MANUAL.html) is the closest published model: it looks only at neighboring characters and offers an escape.
