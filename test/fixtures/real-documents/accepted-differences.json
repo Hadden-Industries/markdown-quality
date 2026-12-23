@@ -1,5 +1,111 @@
 {
-  "differences": [],
+  "differences": [
+    {
+      "id": "06c79d13d84dd977ba452168f1be584aafba9f6d7697b3fa47621e69fa8ad43f",
+      "paragraph": 10,
+      "kind": "authoredRemoval",
+      "offset": 677,
+      "reason": "A bracketed omission is followed by a lowercase conjunction in the same sentence."
+    },
+    {
+      "id": "25d7e54630d26d4f614304250f1ccdcef5cb9f9db3ca230ec3441a334186b9de",
+      "paragraph": 10,
+      "kind": "authoredRemoval",
+      "offset": 507,
+      "reason": "The lowercase verb continues the same bracketed phrase after an ellipsis."
+    },
+    {
+      "id": "5c1a5d44dc06d61b1f15c1ae3d3ac5b72d687f9caba76c38bbf3ce8f3d36d0ed",
+      "paragraph": 6,
+      "kind": "snapperJoin",
+      "offset": 724,
+      "reason": "Snapper joins across a finished sentence and a bracketed omission before a capital letter. RD-05 retains the authored boundary."
+    },
+    {
+      "id": "08f074570e7c64cc31acb9e411499b1103301c5f49ed0bcece6072b3f432929a",
+      "paragraph": 6,
+      "kind": "snapperJoin",
+      "offset": 386,
+      "reason": "Snapper joins two sentences across an invisible HTML comment. The stop ends the first sentence and the next line starts a new one."
+    },
+    {
+      "id": "08f074570e7c64cc31acb9e411499b1103301c5f49ed0bcece6072b3f432929a",
+      "paragraph": 8,
+      "kind": "snapperJoin",
+      "offset": 296,
+      "reason": "Snapper joins two sentences across an invisible HTML comment. The stop ends the first sentence and the next line starts a new one."
+    },
+    {
+      "id": "0bba349641ec92b9c16be9bb37bb7c1abb4dafc5c48e99d7e22e2a17693f1360",
+      "paragraph": 11,
+      "kind": "snapperJoin",
+      "offset": 460,
+      "reason": "Snapper joins two sentences across an invisible HTML comment. The stop ends the first sentence and the next line starts a new one."
+    },
+    {
+      "id": "01e33363cdad54cfbec34ef695fe4bd57cc0072c994470ffad37d9755ab78cd5",
+      "paragraph": 3,
+      "kind": "snapperJoin",
+      "offset": 19,
+      "reason": "Snapper joins two sentences across an invisible HTML comment. The stop ends the first sentence and the next line starts a new one."
+    },
+    {
+      "id": "01e33363cdad54cfbec34ef695fe4bd57cc0072c994470ffad37d9755ab78cd5",
+      "paragraph": 4,
+      "kind": "snapperJoin",
+      "offset": 16,
+      "reason": "Snapper joins two sentences across an invisible HTML comment. The stop ends the first sentence and the next line starts a new one."
+    },
+    {
+      "id": "01e33363cdad54cfbec34ef695fe4bd57cc0072c994470ffad37d9755ab78cd5",
+      "paragraph": 5,
+      "kind": "snapperJoin",
+      "offset": 59,
+      "reason": "Snapper joins two sentences across an invisible HTML comment. The stop ends the first sentence and the next line starts a new one."
+    },
+    {
+      "id": "01e33363cdad54cfbec34ef695fe4bd57cc0072c994470ffad37d9755ab78cd5",
+      "paragraph": 6,
+      "kind": "snapperJoin",
+      "offset": 35,
+      "reason": "Snapper joins two sentences across an invisible HTML comment. The stop ends the first sentence and the next line starts a new one."
+    },
+    {
+      "id": "01e33363cdad54cfbec34ef695fe4bd57cc0072c994470ffad37d9755ab78cd5",
+      "paragraph": 11,
+      "kind": "snapperJoin",
+      "offset": 42,
+      "reason": "Snapper joins two sentences across an invisible HTML comment. The stop ends the first sentence and the next line starts a new one."
+    },
+    {
+      "id": "01e33363cdad54cfbec34ef695fe4bd57cc0072c994470ffad37d9755ab78cd5",
+      "paragraph": 12,
+      "kind": "snapperJoin",
+      "offset": 42,
+      "reason": "Snapper joins two sentences across an invisible HTML comment. The stop ends the first sentence and the next line starts a new one."
+    },
+    {
+      "id": "01e33363cdad54cfbec34ef695fe4bd57cc0072c994470ffad37d9755ab78cd5",
+      "paragraph": 13,
+      "kind": "snapperJoin",
+      "offset": 27,
+      "reason": "Snapper joins two sentences across an invisible HTML comment. The stop ends the first sentence and the next line starts a new one."
+    },
+    {
+      "id": "01e33363cdad54cfbec34ef695fe4bd57cc0072c994470ffad37d9755ab78cd5",
+      "paragraph": 14,
+      "kind": "snapperJoin",
+      "offset": 25,
+      "reason": "Snapper joins two sentences across an invisible HTML comment. The stop ends the first sentence and the next line starts a new one."
+    },
+    {
+      "id": "01e33363cdad54cfbec34ef695fe4bd57cc0072c994470ffad37d9755ab78cd5",
+      "paragraph": 16,
+      "kind": "snapperJoin",
+      "offset": 78,
+      "reason": "Snapper joins two sentences across an invisible HTML comment. The stop ends the first sentence and the next line starts a new one."
+    }
+  ],
   "sample": [
     {
       "id": "7b81271cbe759624b576db8f189d5628a60a71edba3e65477be7da08a049ec31",

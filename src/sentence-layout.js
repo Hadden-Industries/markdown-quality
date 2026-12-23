@@ -1319,7 +1319,11 @@ function followsAbbreviation(text, start, paragraphStart, initials = true) {
   const [, boundary, word] = form;
   return (
     abbreviations.has(word) ||
-    (initials && /^[A-Z]$/u.test(word) && boundary !== "/" && boundary !== "_")
+    (initials &&
+      /^[A-Z]$/u.test(word) &&
+      boundary !== "/" &&
+      boundary !== "_" &&
+      !/[\p{L}\p{N}][&-][A-Z]$/u.test(preceding))
   );
 }
 
@@ -4083,6 +4087,56 @@ function wordAllowsWrap(raw) {
   );
 }
 
+const directionalPairs = ["“”", "«»", "‹›", "「」", "『』", "（）"];
+
+// Count only raw text leaves. A code span or a link destination cannot
+// supply a missing delimiter, nor can two different leaves form a TeX mark.
+function unresolvedSpeech(text, paragraph) {
+  const { start, end } = paragraph.position;
+  if (!text.slice(start.offset, end.offset).includes("``")) return false;
+  const leaves = [];
+  const stack = [literalChildren(text, paragraph).values()];
+  while (stack.length) {
+    const { value: node, done } = stack.at(-1).next();
+    if (done) stack.pop();
+    else if (node.type === "text") {
+      const position = diagnosticPosition(node);
+      if (position)
+        leaves.push(text.slice(position.start.offset, position.end.offset));
+    } else if (node.children) stack.push(literalChildren(text, node).values());
+  }
+  const prose = leaves.join(" ");
+  const open = prose.indexOf("``");
+  if (open < 0 || prose.indexOf("''", open + 2) < 0) return false;
+  // Accept either reading of digit- or prime-adjacent inch marks.
+  return directionalPairs.some(([left, right]) => {
+    let balance = 0;
+    let inches = 0;
+    let previous;
+    for (const point of prose) {
+      if (point === left) balance++;
+      if (point === right) {
+        balance--;
+        if (right === "”" && /[\p{Nd}′″]/u.test(previous)) inches++;
+      }
+      previous = point;
+    }
+    return balance !== 0 && balance + inches !== 0;
+  });
+}
+
+// Walk only the adjacent run of closing marks, once per authored gap.
+const authoredStarter = /["'“‘«([{*_]*[\p{Lu}\p{N}]/uy;
+function authoredBoundary(text, gap, next) {
+  let cursor = gap.start;
+  while (cursor && /[)\]}"'”’»*_~]/u.test(text[cursor - 1])) cursor--;
+  if (cursor === gap.start) return false;
+  if (/[ \t]/u.test(text[cursor - 1])) cursor--;
+  if (!/[.!?…。！？]/u.test(text[cursor - 1])) return false;
+  authoredStarter.lastIndex = next;
+  return authoredStarter.test(text);
+}
+
 /** Identify editable gaps and findings by scanning the same paragraph ranges.
  * Findings may have no safe edit. Capture edits only from existing whitespace;
  * independently rescan the candidate when reporting or deciding write admission.
@@ -4099,6 +4153,7 @@ function scanParagraph(
   decision = {},
 ) {
   if (displayLiteral(text, paragraph)) return;
+  if (!joinsOnly && unresolvedSpeech(text, paragraph)) return false;
   const { inlineHtml } = hints;
   const { start, end } = paragraph.position;
   const frames = [];
@@ -4250,6 +4305,8 @@ function scanParagraph(
         const ellipsis =
           token.kind === "text" && continuingEllipsis(previous.raw, token.raw);
         const continuation =
+          !authoredBoundary(text, gap, token.start) &&
+          !previous.commentStop &&
           (!previous.mark || ellipsis) &&
           !previous.raw?.endsWith("…") &&
           !previous.possibleStop &&
@@ -4402,6 +4459,14 @@ function scanParagraph(
       atomEnd || (token.kind === "group" && token.mark) || Boolean(closedMark);
     previous = {
       ...token,
+      // An invisible comment after a sentence cannot make its authored
+      // break joinable. The protected HTML wrapper has a separate end tag.
+      commentStop:
+        token.html &&
+        (token.comment || hints.inlineEndings?.get(token.end)?.comment) &&
+        Boolean(
+          previous?.mark || previous?.possibleStop || previous?.commentStop,
+        ),
       mark: direct
         ? [...token.raw].some((mark) => !periods.has(mark))
           ? "strong"

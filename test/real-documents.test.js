@@ -257,11 +257,14 @@ test("only aggregate totals leave the sealed partition, including on failure", a
 });
 
 test("invisible comments cannot hide an authored sentence break", async () => {
-  const result = await observeDocument("Stop!<!--x-->\nNext.\n");
   assert.deepEqual(
-    result.events.map((event) => event.kind),
-    ["authoredRemoval"],
+    compareBreaks("Stop!\nNext.", "Stop!\nNext.", "Stop! Next."),
+    [{ kind: "authoredRemoval", offset: 5 }],
   );
+  const result = await observeDocument("Stop!<!--x-->\nNext.\n");
+  assert.deepEqual(result.events, []);
+  assert.equal(result.errors, 0);
+  assert.equal(result.page, "same");
 });
 
 test("an accepted reason belongs only to its own occurrence and its observed kind", async () => {

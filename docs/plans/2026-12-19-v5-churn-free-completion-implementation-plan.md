@@ -847,6 +847,32 @@ Fix each with one rule about an ellipsis before a bracket, or record it.
 Of the nine other breaks that only Snapper makes, one is a Snapper mistake.
 Eight format like Snapper once their sentence stands alone, so reduce them from the whole paragraph.
 
+**Step 5 complete, 23 December 2026.**
+Nine quotation and initial examples failed on the signed Step 4 parent.
+The quotation tests retain their approved expectations.
+The additional cases require the three RD-05 rules in the raw formatter, audit and SDK.
+A recovered autolink supplies diagnostic text only when its range is known.
+
+The eight open lost-break reports reduced to three causes.
+One break followed a closing quote inside strong text.
+Five followed a sentence stop and one or more invisible HTML comments, including a multiline comment.
+The old gate test observed a lost break in that case.
+It now checks that comments cannot turn a sentence end into a continuation and still verifies detection of a removed boundary independently.
+The remaining two are correct joins across a bracketed omission and an unfinished bracketed phrase.
+The fixture identifies both by document, paragraph and gap.
+
+The frozen set differs from the original trial.
+The parenthetical YAML example and the code example before an issue number above remain documented limitations.
+The earlier trial's nine other differences do not identify cases in this set.
+
+The open set went from 59 to 54 Snapper-only splits.
+The 13 additional Snapper-only joins in the 4,514 total cross real sentence boundaries.
+One follows an omission in brackets and the other 12 follow comments.
+The comparison now identifies each by name and location.
+No correct authored break was lost in the eight reviewed cases.
+The held-back totals show 16 Snapper-only splits, 1,219 joins and no lost breaks.
+Both sets still pass the four safety checks.
+
 #### Step 6: Join wrapped lines
 
 - **Files:** `src/source-positions.js`, `src/sentence-edit-verifier.js`, `src/sentence-layout.js` and their tests.

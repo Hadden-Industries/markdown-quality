@@ -12,6 +12,80 @@ import {
 const kinds = (text) =>
   auditSentenceLayout(text, parse(text)).map(({ line, rule }) => [line, rule]);
 
+test("invisible comments preserve the preceding sentence stop without blocking ordinary wraps", async () => {
+  for (const [input, expected = input] of [
+    ["Done. <!-- note -->\nNext.\n"],
+    ["終了。<!-- note -->\n次です。\n"],
+    ["終了。 <!-- note\n  -->\n次です。\n"],
+    ["Done!<!-- a --><!-- b -->\nNext.\n"],
+    ["Keep <!-- note -->\nworking.\n", "Keep <!-- note --> working.\n"],
+  ]) {
+    assert.equal(formatSentences(input, parse(input)), expected);
+    const report = await processLogicalDocument({
+      root: fileURLToPath(new URL("../", import.meta.url)),
+      path: "docs/sentence-example.md",
+      mode: "format",
+      content: Buffer.from(input),
+    });
+    assert.deepEqual(report.errors, []);
+    assert.equal(report.exitCode, 0, JSON.stringify(report.diagnostics));
+    assert.equal(
+      Buffer.from(report.document.contentBase64, "base64").toString(),
+      expected,
+    );
+  }
+});
+
+for (const [input, expected = input] of [
+  ["The owner chose **“Accept the limit.”**\nThe note records that choice.\n"],
+  ["He asked “Why?”\nand left.\n"],
+  [
+    "The run ends with a Q&A. A later step sends the notes.\n",
+    "The run ends with a Q&A.\nA later step sends the notes.\n",
+  ],
+  [
+    "The export uses PROV-O. Each record has a source.\n",
+    "The export uses PROV-O.\nEach record has a source.\n",
+  ],
+  [
+    "The essay is by J.-P. Martin. It is long.\n",
+    "The essay is by J.-P. Martin.\nIt is long.\n",
+  ],
+  ["He said “``Use 12” boards. Read “Chapter 2” now!''”\nNext.\n"],
+  ...["«", "「", "（"].map((mark) => [
+    "He said ``Wait! Type " + mark + " here.''\nNext.\n",
+  ]),
+  ["He said `` Wait! Do it! ''\nThen he left.\n"],
+  ["He said `` Wait! Do it! '' Then he left.\n"],
+  ["He said ``Wait! Type « here.'' [a@b.org]\nNext.\n"],
+  ["Use **“Leave it.”**\n2026 was different.\n"],
+]) {
+  test("quotation and initial policy: " + JSON.stringify(input), async () => {
+    assert.equal(formatSentences(input, parse(input)), expected);
+    assert.equal(formatSentences(expected, parse(expected)), expected);
+    const errors = (text) =>
+      auditSentenceLayout(text, parse(text)).filter(
+        (d) => d.severity === "error",
+      );
+    assert.deepEqual(errors(expected), []);
+    assert.equal(errors(input).length, Number(input !== expected));
+    for (const mode of ["format", "check"]) {
+      const report = await processLogicalDocument({
+        root: fileURLToPath(new URL("../", import.meta.url)),
+        path: "docs/sentence-example.md",
+        mode,
+        content: Buffer.from(mode === "format" ? input : expected),
+      });
+      assert.deepEqual(report.errors, []);
+      assert.equal(report.exitCode, 0, JSON.stringify(report.diagnostics));
+      assert.equal(
+        Buffer.from(report.document.contentBase64, "base64").toString(),
+        expected,
+      );
+    }
+  });
+}
+
 test("paired substitutions and formulas can carry a possessive or ordinal without opening speech", () => {
   for (const owner of [
     "{% data x %}'s",
