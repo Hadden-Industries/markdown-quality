@@ -9,6 +9,7 @@ import {
   sampleBreaks,
 } from "../scripts/real-documents.mjs";
 import { damagedFormulas, showsSamePage } from "./page-check.js";
+import { replaceFirst } from "./helpers.js";
 
 test("the sealed partition depends on the path alone", () => {
   // SHA-256 prefixes 09, 18, 2a, c8 and f9 respectively.
@@ -312,9 +313,10 @@ test("comparison budgets all document findings together after applying holds", a
 
 test("a block-looking prefix cannot conceal an inline removal", () => {
   const source = "<div> <em>Stop!</em>\nNext.";
-  assert.deepEqual(compareBreaks(source, source, source.replace("\n", " ")), [
-    { kind: "authoredRemoval", offset: 20 },
-  ]);
+  assert.deepEqual(
+    compareBreaks(source, source, replaceFirst(source, "\n", " ")),
+    [{ kind: "authoredRemoval", offset: 20 }],
+  );
 });
 
 test("the projected paragraph distinguishes authored markup from the same displayed spelling", async () => {
@@ -327,7 +329,7 @@ test("the projected paragraph distinguishes authored markup from the same displa
     ["Stop!<a title='>'></a>\nNext.", 22],
   ]) {
     const [{ text, ranges }] = prose(raw);
-    const candidate = text.replace("\n", " ");
+    const candidate = replaceFirst(text, "\n", " ");
     assert.deepEqual(
       compareBreaks(text, text, candidate, ranges),
       offset === null ? [] : [{ kind: "authoredRemoval", offset }],
@@ -347,7 +349,7 @@ test("synthetic inline delimiters preserve removal offsets and original text ide
   ]) {
     const [{ text, ranges }] = prose(raw);
     assert.deepEqual(
-      compareBreaks(text, text, text.replace("\n", " "), ranges),
+      compareBreaks(text, text, replaceFirst(text, "\n", " "), ranges),
       offset === null ? [] : [{ kind: "authoredRemoval", offset }],
       raw,
     );
@@ -359,7 +361,7 @@ test("decoded nonbreaking quote padding keeps removal evidence at the projected 
   for (const space of ["&nbsp;", "&#160;", "\u202f"]) {
     const [{ text, ranges }] = prose("«\x60Stop!\x60" + space + "»\nNext.");
     assert.deepEqual(
-      compareBreaks(text, text, text.replace("\n", " "), ranges),
+      compareBreaks(text, text, replaceFirst(text, "\n", " "), ranges),
       [{ kind: "authoredRemoval", offset: 10 }],
     );
   }
@@ -380,7 +382,10 @@ test("the independent comparison sees empty markup without shifting UTF-16 offse
     }
   }
   const words = '<em>Stop!</em><a id="end">word</a>\nNext.';
-  assert.deepEqual(compareBreaks(words, words, words.replace("\n", " ")), []);
+  assert.deepEqual(
+    compareBreaks(words, words, replaceFirst(words, "\n", " ")),
+    [],
+  );
 });
 
 test("an ambiguous preformatted region can continue past a blank line", async () => {

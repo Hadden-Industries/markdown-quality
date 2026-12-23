@@ -23,6 +23,7 @@ import {
 } from "../src/sentence-layout.js";
 import { createSentenceRuntime } from "../src/sentence-runtime.js";
 import { verifySentenceEdits } from "../src/sentence-edit-verifier.js";
+import { replaceFirst } from "./helpers.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const { cases, research } = JSON.parse(
@@ -261,9 +262,9 @@ function wrapperCases(eol) {
   const listAndQuote = "- " + shared + "\n\n> " + shared + "\n";
   const splitListAndQuote =
     "- " +
-    sharedExpected.replace("\n", "\n  ") +
+    replaceFirst(sharedExpected, "\n", "\n  ") +
     "\n\n> " +
-    sharedExpected.replace("\n", "\n> ") +
+    replaceFirst(sharedExpected, "\n", "\n> ") +
     "\n";
   rows.push({
     id: "repeated-occurrences",

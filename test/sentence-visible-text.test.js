@@ -14,6 +14,7 @@ import {
   auditSentenceLayout,
   formatSentences,
 } from "../src/sentence-layout.js";
+import { replaceFirst } from "./helpers.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
@@ -1408,7 +1409,7 @@ test("escaping a trailing-operator price exposes the attached sentence", async (
     const input =
       "Tickets are " + price + ". Alpha!Beta. Last time I paid 5$.\n";
     await verify(input, input);
-    const text = input.replace("$", "\\$");
+    const text = replaceFirst(input, "$", "\\$");
     assert.deepEqual(
       auditSentenceLayout(text, parse(text)).map((t) => [t.rule, t.line]),
       [["fused", 1]],
@@ -1508,7 +1509,7 @@ test("pricing fields and styled initial boundaries agree across soft wraps", asy
   for (const [input, target] of [
     [gapExamples[0], price],
     [
-      gapExamples[0].replace("$", "\\$"),
+      replaceFirst(gapExamples[0], "$", "\\$"),
       "Price: \\$10 | Unit price: 4.\nI paid 5$.\n",
     ],
     [gapExamples[1], option],
@@ -1845,7 +1846,7 @@ test("a pair without a sentence end outranks a formula containing one", async ()
 test("a tab in paired dollars stays literal until the price is escaped", async () => {
   const input = "Price: $10 | Unit\tprice: 4. Alpha!Beta. I paid 5$.\n";
   await verify(input, input);
-  const text = input.replace("$", "\\$");
+  const text = replaceFirst(input, "$", "\\$");
   for (const mode of ["check", "format"]) {
     const report = await processLogicalDocument({
       root,
@@ -1867,7 +1868,7 @@ test("a tab in paired dollars stays literal until the price is escaped", async (
     );
     assert.equal(
       Buffer.from(report.document.contentBase64, "base64").toString(),
-      mode === "check" ? text : text.replace("\t", " "),
+      mode === "check" ? text : replaceFirst(text, "\t", " "),
     );
   }
 });
@@ -1935,7 +1936,7 @@ test("unchanged bytes retain uneditable findings across prices and styled hosts"
   const cases = [
     ...prices.flatMap((text) => [
       [text, []],
-      [text.replace("$", "\\$"), [["fused", 1]]],
+      [replaceFirst(text, "$", "\\$"), [["fused", 1]]],
     ]),
     ["Use $2  +  ln x. See f(x)$. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
     [

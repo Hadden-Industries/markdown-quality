@@ -17,6 +17,7 @@ import {
   auditSentenceLayout,
   formatSentences,
 } from "../src/sentence-layout.js";
+import { replaceFirst } from "./helpers.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const review = JSON.parse(
@@ -42,7 +43,7 @@ const clauseOwnershipReplay = JSON.parse(
 function explicitPrice(item) {
   function escapeOpening(value) {
     assert.match(value, /\$(?:10|30).*\$/su, item.id);
-    return value.replace("$", "\\$");
+    return replaceFirst(value, "$", "\\$");
   }
   return {
     ...item,

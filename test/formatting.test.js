@@ -15,6 +15,7 @@ import {
   bindSentenceCheck,
   matchesSentenceCheck,
 } from "../src/sentence-checks.js";
+import { replaceFirst } from "./helpers.js";
 
 const tool = {
   identity: {
@@ -206,7 +207,7 @@ test("a wrapped line joins where no sentence stops before the break", async () =
   ])
     assert.equal(
       (await formatPublicly(input)).output,
-      input.replace("\n", " "),
+      replaceFirst(input, "\n", " "),
     );
 });
 

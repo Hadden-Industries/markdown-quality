@@ -22,7 +22,7 @@ import {
 } from "../scripts/formatter-oracle-contract.mjs";
 import { loadConfiguration } from "../src/configuration.js";
 import { processLogicalDocument } from "../src/quality.js";
-import { consumer } from "./helpers.js";
+import { consumer, replaceFirst } from "./helpers.js";
 
 const logicalPath = oracleLogicalPath;
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -587,7 +587,7 @@ test("SDK format evidence grades the two independently observable quotation boun
       ["format-literal-bytes", "format-exterior-break"],
     ],
     [item.target.replace(item.after, ""), ["format-exterior-break"]],
-    [item.target.replace("\n", "\n\n"), ["format-exterior-break"]],
+    [replaceFirst(item.target, "\n", "\n\n"), ["format-exterior-break"]],
     [
       item.target.replace(String.fromCharCode(96), ""),
       ["format-literal-bytes"],

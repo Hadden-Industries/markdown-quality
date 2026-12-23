@@ -16,6 +16,7 @@ import {
   summarizeComparison,
   compareFormatters,
 } from "../scripts/compare-formatters.mjs";
+import { replaceFirst } from "./helpers.js";
 
 test("the pinned formatting stages match the reviewed fixture inventory", async (t) => {
   const report = await compareFormatters();
@@ -147,7 +148,7 @@ test("the pinned formatting stages match the reviewed fixture inventory", async 
       assert.equal(row.stage, "sentence");
       assert.equal(
         row.input,
-        key === id ? required.replace("\n", " ") : required,
+        key === id ? replaceFirst(required, "\n", " ") : required,
       );
       assert.equal(row.expected, required);
       for (const engine of [row.reference, row.candidate]) {

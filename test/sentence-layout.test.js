@@ -8,6 +8,7 @@ import {
   auditSentenceLayout,
   formatSentences,
 } from "../src/sentence-layout.js";
+import { replaceFirst } from "./helpers.js";
 
 const kinds = (text) =>
   auditSentenceLayout(text, parse(text)).map(({ line, rule }) => [line, rule]);
@@ -534,7 +535,7 @@ test("continuation review treats visible inline code ends like other closing mar
     for (const style of ["", "**"]) {
       const input = style + ending + "\nNext." + style + "\n";
       const expected = ending.includes("value")
-        ? input.replace("\n", " ")
+        ? replaceFirst(input, "\n", " ")
         : input;
       assert.equal(formatSentences(input, parse(input)), expected);
       const report = await processLogicalDocument({
@@ -2241,7 +2242,8 @@ test("opaque objects keep contraction suffixes separate from quoted speech", asy
     "Isn't",
   ]) {
     const input =
-      phrase.replace("'", "[](https://example.com)'") + " work. Next step.\n";
+      replaceFirst(phrase, "'", "[](https://example.com)'") +
+      " work. Next step.\n";
     const output = input.replace(". Next", ".\nNext");
     assert.deepEqual(kinds(input), [[1, "fused"]], input);
     assert.equal(formatSentences(input, parse(input)), output, input);

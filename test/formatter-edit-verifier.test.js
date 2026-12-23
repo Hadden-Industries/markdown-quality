@@ -24,6 +24,7 @@ import {
   paragraphs,
   sourceLines,
 } from "../src/source-positions.js";
+import { replaceFirst } from "./helpers.js";
 
 test("ambiguous nested literals reject edits and leave unrelated prose editable", () => {
   for (const eol of ["\n", "\r\n"]) {
@@ -150,7 +151,7 @@ test("paired HTML code owns the complete interval through nested markup", async 
         input,
         parse(input),
         [{ kind: "join", start, end: start + 1, replacement: " " }],
-        input.replace("\n", " "),
+        replaceFirst(input, "\n", " "),
       ),
     { code: "PRESERVATION" },
   );
@@ -158,7 +159,7 @@ test("paired HTML code owns the complete interval through nested markup", async 
     const prose = "Use " + tag + "one\ntwo here.\n";
     assert.equal(
       formatSentences(prose, parse(prose)),
-      prose.replace("\n", " "),
+      replaceFirst(prose, "\n", " "),
     );
   }
   // A browser keeps an element open that nothing closes, whatever its slash.

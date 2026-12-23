@@ -7,6 +7,7 @@ import {
   formatSentences,
 } from "../src/sentence-layout.js";
 import { readSnapperPilot } from "../scripts/formatter-oracle/snapper-pilot.mjs";
+import { replaceFirst } from "./helpers.js";
 
 const { quotationPairs, authoredQuotationInputs } = readSnapperPilot();
 const backticks = String.fromCharCode(96).repeat(2);
@@ -132,10 +133,9 @@ test("accepted TeX delimiters participate in ordinary wrap and fused guards", ()
 
 test("padded TeX closers can finish at punctuation outside the quotation", () => {
   for (const gap of [" ", "\n"]) {
-    const speech =
-      "He said " + backticks + "Come here. Bring the book" + gap + "''.";
-    const target = speech.replace("\n", " ") + "\nThen he left.\n";
-    assert.equal(raw(speech + outside), target);
+    const speech = "He said " + backticks + "Come here. Bring the book";
+    const target = speech + " ''.\nThen he left.\n";
+    assert.equal(raw(speech + gap + "''." + outside), target);
     assert.equal(raw(target), target);
   }
   const speech = "He said " + backticks + "Check ''.length. Then try again!''";
@@ -188,7 +188,7 @@ test("nested TeX quotations resolve curly word marks and measurements before the
   const wrapped = "He said " + backticks + "\nHello world. How are you?''";
   assert.equal(
     raw(wrapped + outside),
-    wrapped.replace("\n", " ") + "\nThen he left.\n",
+    replaceFirst(wrapped, "\n", " ") + "\nThen he left.\n",
   );
   const example =
     "He said " + backticks + "Use '' for the empty string. Then run it!''";
