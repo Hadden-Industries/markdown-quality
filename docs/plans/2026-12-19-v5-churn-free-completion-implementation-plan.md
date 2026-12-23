@@ -8,17 +8,921 @@
 Security review has not started.
 The 24-case reserved holdout panel remains sealed.
 No commits had been pushed when this plan was written.
-The [controlling revision of 22 December 2026](#controlling-revision-of-22-december-2026) is the current plan.
+The [controlling revision of 23 December 2026](#controlling-revision-of-23-december-2026) is the current plan.
+It builds on the [revision of 22 December](#controlling-revision-of-22-december-2026), whose Steps 1 to 8 are done.
 
 This document is completely self-contained.
 It records the verified state of the repository, the exact open defects, the root causes behind 203 commits of review churn, the formal architectural and specification decisions that resolve those causes, the exact files and symbols to change across three bounded milestones, all repository guardrails, and the verification and review exit criteria.
 
 ---
 
+## Controlling Revision of 23 December 2026
+
+**This section is the current plan for the remaining work.**
+Steps 1 to 8 of the [revision of 22 December](#controlling-revision-of-22-december-2026) are done, and its decisions stand unless this section changes them.
+This section replaces Step 9, adds to the review contract and wins wherever older text disagrees.
+Some decisions change earlier approvals, so they need the maintainer's yes.
+They are listed under [What the Maintainer Decides Now](#what-the-maintainer-decides-now).
+
+### How to Finish
+
+1. Stop repairing review findings one at a time.
+   Each of the seven rounds fixed what the previous one reported and then found about as much again.
+2. Replace the mechanisms behind those findings with a few short rules that leave doubtful text as written.
+   This removes more code than it adds.
+3. Protect formulas.
+   The current head damages formulas in 39 real documents of the frozen set, and no check or review has noticed.
+4. Let a program search for damage, and ask a reviewer once, at the end.
+5. Run the hosted checks before that review, then freeze and release.
+
+Items 2 and 3 were built and measured as a trial on 23 December 2026.
+The results come first, and the steps below contain the code.
+A second agent then rebuilt Steps 9.2 to 9.5 from this text alone and got the same results on the frozen set.
+
+### Where Things Stand Now
+
+| Area                | State at signed `0372742aa0f96aea63ebf7c9377d91f2b9af8c43`                                                                  |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Steps 1 to 8        | Done. A second computer reproduced the totals of the frozen comparison exactly.                                             |
+| Step 9, formatter   | Seven reviews, all with the verdict incorrect. They reported 13, 9, 7, 8, 10, 11 and 12 findings. The last twelve are open. |
+| Step 9, publication | Not reviewed yet.                                                                                                           |
+| Step 10             | Not started. Linux, the other Node versions and the packed limits are untested.                                             |
+| Branch              | Sixteen signed commits after `dce9ecb`, all on GitHub. `main` is still at `bfea3a4`.                                        |
+
+The next table formats the same 60,000 generated documents with each commit.
+They mix prose with awkward raw HTML, and [Step 9.1](#step-91-add-the-missing-checks) says how they are made and judged.
+
+| Commit    | What it is              | Documents whose page changes, per 100,000 |
+| --------- | ----------------------- | ----------------------------------------: |
+| `f876bf8` | Before the first review |                                     5,802 |
+| `bd2c791` | First repair            |                                     5,802 |
+| `8f7e663` | Second repair           |                                     5,747 |
+| `60ab658` | Redesign                |                                     4,325 |
+| `7378a4b` | Third repair            |                                     4,785 |
+| `f510aab` | Fourth repair           |                                     4,678 |
+| `0372742` | Fifth repair            |                                     1,822 |
+| Trial     | The rules below         |                                         0 |
+
+A longer search with the trial covered one million documents: 300,000 with awkward HTML, 300,000 with common HTML, 300,000 with formulas and 100,000 with other Markdown.
+It found no changed page, damaged formula, unstable second format, crash or refusal.
+
+| Frozen set, open part, 4,968 documents                                    | `0372742`          | Trial              |
+| ------------------------------------------------------------------------- | ------------------ | ------------------ |
+| Refusals, confirmed page changes, second-format changes, remaining errors | 0                  | 0                  |
+| Documents with a damaged formula                                          | 39                 | 0                  |
+| Sentence breaks that only Snapper makes                                   | 56                 | 57                 |
+| Wrapped lines that only Snapper joins                                     | 341                | 344                |
+| Authored breaks lost after a stop                                         | 3                  | 1                  |
+| Sentence breaks that only v5 makes                                        | 22,044             | 22,019             |
+| Blocks kept as written                                                    | 21 in 17 documents | 39 in 27 documents |
+
+- In the held-back part the trial leaves 19 breaks and 121 joins to Snapper and loses no authored break.
+  The four safety checks stay at zero there too.
+- The 694 pinned comparisons and all 217 Markdown files in the two pinned public repositories give the same results with both.
+- The full test suite passes with the trial, except for 35 expected results that the new rules change on purpose.
+  They are listed under [Expected Test Changes](#expected-test-changes).
+- The trial removes 207 net lines from `src` and formats the frozen set about 7% faster.
+- All of this ran on Windows x64 with Node 26.15.0.
+
+### Why the Reviews Did Not Converge
+
+1. **The formatter imitates an HTML parser.**
+   It must know which whitespace a browser keeps, and each construct that it reads differently is a P1 finding.
+   An imitation always has one more gap.
+2. **The repairs created findings.**
+   Four inputs, rebuilt from the descriptions of the last P1 findings, change a page at `0372742`.
+   Three of them gave the right result before the first review, and the repair at `f510aab` broke them.
+   The fourth was fixed at `7378a4b` and broken again at `0372742`.
+   A [2026 study](https://arxiv.org/abs/2609.10123) of repeated repairs by language models describes the same cycle, and [another](https://arxiv.org/abs/2607.05197) finds most of the gains in the first three or four rounds.
+3. **Two stages decide the same line break.**
+   The printer asks the sentence pass whether a line may join, and both must then agree after every tab, prefix and wrapper.
+4. **The reviews looked at the wrong surface.**
+   Six of the last twelve findings cannot reach a user, because a later check stops them or because they are in the comparison script.
+   Damaged formulas in real documents went unseen, because both renderers in the gate treat a formula as plain text.
+5. **A reviewer did the work of a program.**
+   In 20 seconds a generator found 788 different inputs whose page changes at `0372742`, and two renderers confirmed each of them.
+
+### New Decisions
+
+#### RD-13: Format only where raw HTML is certain
+
+The formatter never changes a word, only whitespace and Markdown markers.
+Whitespace in prose matters only inside an element that keeps it, and only raw HTML can put prose into such an element.
+So the formatter does not need to know what odd HTML means.
+It only needs to know that nothing is left open.
+
+The rule, as the guide should state it:
+
+- Ordinary tags such as `<div>`, `<br>`, `<kbd>` and `<img>` do not affect the text around them.
+- `code`, `iframe`, `math`, `noembed`, `noframes`, `noscript`, `pre`, `script`, `style`, `svg`, `textarea`, `title` and `xmp` keep their contents as written.
+  Each must end in the paragraph or HTML block that starts it, with only inline tags in between.
+- Formatting stops at the first block where that is not so, where a tag or comment is unfinished, where `<plaintext>` starts or where a `style` attribute sets `white-space`.
+  That block and everything after it stay as written, and so does every footnote.
+  The result says so once, as information.
+
+This replaces the exemption for an unmatched `<code>` tag.
+A browser [keeps such a tag open](https://html.spec.whatwg.org/multipage/parsing.html#the-list-of-active-formatting-elements) in the paragraphs that follow.
+In a first sample at `0372742`, such tags caused about 94% of the page changes that two renderers confirmed.
+
+The rule stops in 7 of the 4,968 open documents, in 4 of the 1,141 held-back ones and in 3 of 6,236 local ones.
+All kept blocks together hold 0.11% of the text in the open part and 0.40% in the held-back part.
+The obsolete `<listing>` element is left out on purpose, because the Rust book uses `<Listing>` as its own component on 64 pages.
+
+#### RD-14: Keep every formula as written
+
+RD-04 says that everything between two dollar signs stays as written.
+Today that holds only inside one text node, so Markdown's own rules still reach into many formulas:
+
+| Source                                        | Result at `0372742`                      | Cause                                                                                                  |
+| --------------------------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `$\{a\}_{k=1}^n$ and $\{b\}_{k=1}^n$`         | `$\{a\}*{k=1}^n$ and $\{b\}*{k=1}^n$`    | Markdown reads the text between the underscores as emphasis, and the printer writes emphasis with `*`. |
+| `$$`, `a`, `=`, `b` and `$$` on five lines    | The heading `# $$ a` and the line `b $$` | Markdown reads `=` as a heading underline. The equals sign is lost.                                    |
+| `1. & a` and `4. & b` between two `$$` lines  | `1. & a` and `2. & b`                    | Markdown reads a numbered list.                                                                        |
+| `defined as:` with a line `$$…$$` right below | One line                                 | The sentence pass joins the soft break, so a display formula turns into an inline one.                 |
+
+In the open part this changes 65 formulas in 32 documents and moves display formulas onto a text line in 12.
+Together that is 39 documents, about 8% of those with formulas.
+GitHub already misreads the first three shapes, so its page stays the same.
+The sites that these documents come from read formulas first, and they would lose them.
+Prettier [has the same kind of defect](https://github.com/prettier/prettier/issues/20199) and labels it a bug.
+
+The rule:
+
+- A paragraph with a pair of double dollars stays as written.
+- So does a paragraph in which a formula contains anything but plain text, such as emphasis or a link.
+  RD-04 decides which dollar signs pair, now applied to the whole paragraph.
+- A heading or table with such a formula stays as written as a whole.
+  So does every block that Markdown makes out of one display formula.
+
+#### RD-15: Keep every line break after a stop
+
+This replaces rule 2 of RD-05 and the words "a sentence end before the line break" in RD-04.
+
+An authored line break stays when the last visible character before it is a sentence stop.
+Closing marks, spaces, tags, comments and footnote references after the stop do not count.
+What follows the break does not matter.
+One exception remains from the guide: three periods directly before a lowercase letter can rejoin.
+A formula ends at such a break.
+
+The formatter no longer has to look ahead for the next visible word, which is where each round found another case.
+Among the 4,968 open documents this leaves one more wrapped line.
+
+#### RD-16: The printer never joins lines
+
+Some lines stay prose only because they are indented, such as `- more text` eight columns in.
+The printer now keeps four spaces in front of such a line, in every container and on every print.
+It asks the parser's own `startsBlock`, so there is no second list of markers.
+The sentence pass alone decides whether the line joins, and `Some text\n        - more text\n` still becomes `Some text - more text\n`.
+In a block quote such a line now stays separate, as RD-07 already says for every other quoted line.
+
+#### RD-17: Judge what a user can see
+
+A review finding counts only if `format` or `check` shows it through the command line or the SDK, or if a release script shows it.
+The printer, the sentence pass, the verifier and the comparison script called on their own do not count.
+A defect in the comparison script counts only if it changes a total on the frozen set.
+
+#### RD-18: Search with a program, review once
+
+A page change is a property that a program can test, so a program should look for it.
+[Black](https://github.com/psf/black/blob/main/scripts/fuzz.py) formats generated source every day and requires the same syntax tree and a stable second format.
+[mdformat](https://mdformat.readthedocs.io/en/stable/users/installation_and_usage.html) compares the rendered page before and after unless the user turns that off.
+If a search of `n` documents finds nothing, the true rate is [below 3 in `n`](<https://en.wikipedia.org/wiki/Rule_of_three_(statistics)>) with 95% confidence, for documents made the same way.
+
+One review follows, over the formatter and the publication change together.
+It does not have to come back empty.
+[Step 9.9](#step-99-review-once) says what happens to a finding.
+
+#### RD-19: Run the hosted checks before the last review
+
+Nothing from this branch has run on Linux or on another Node version.
+If those runs need a source change after the last review, that change needs another review.
+CI starts when a pull request to `main` is marked ready for review, so open one as a draft and mark it ready before the review.
+
+### What the Maintainer Decides Now
+
+| Decision                                                                                           | Recommended | If declined                                                                                 |
+| -------------------------------------------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------- |
+| RD-13: stop formatting where raw HTML leaves something open, including after an unmatched `<code>` | Accept      | The formatter keeps imitating an HTML parser, and each gap is another P1 finding.           |
+| RD-14: keep a whole paragraph as written when Markdown reaches into its formula                    | Accept      | Formulas on sites that read them before Markdown keep breaking.                             |
+| RD-15: a line break after a stop always stays                                                      | Accept      | The lookahead stays, with a new finding for each thing that can follow a break.             |
+| RD-17: only what `format` or `check` shows a user counts as a finding                              | Accept      | Internal functions and the comparison script keep producing blockers that no user can meet. |
+| RD-18: one more review, which does not have to come back empty                                     | Accept      | Step 9 stays open, because the agreed review allowance is used up.                          |
+| RD-19: open a draft pull request and run the hosted checks before that review                      | Accept      | Linux and the other Node versions are first tested when a repair costs another review.      |
+
+RD-16 needs no decision, because it gives the results that RD-06 and RD-07 already ask for.
+
+### Order of the Remaining Work
+
+| Step | Result                                                           | Needs             |
+| ---- | ---------------------------------------------------------------- | ----------------- |
+| 9.1  | The missing checks exist and fail on the current head            | nothing           |
+| 9.2  | Raw HTML rule                                                    | 9.1, RD-13        |
+| 9.3  | The printer keeps indentation and never joins                    | 9.2               |
+| 9.4  | Line breaks after a stop stay                                    | 9.3, RD-15        |
+| 9.5  | Formulas stay as written                                         | 9.4, RD-14        |
+| 9.6  | The guide and the accepted differences match the rules           | 9.5               |
+| 9.7  | All local checks pass                                            | 9.6               |
+| 9.8  | Hosted checks pass on Linux and every supported Node version     | 9.7, RD-19        |
+| 9.9  | One review of the formatter and the publication change           | 9.8, RD-17, RD-18 |
+| 10   | Freeze and release, as in [Step 10](#step-10-freeze-and-release) | 9.9               |
+
+Do the steps one after another, because they edit the same files.
+Make one signed commit for each step and update its tests in the same commit.
+Start each step with failing examples.
+Section 6 applies to all of them, and every push needs the maintainer's approval.
+
+#### Step 9.1: Add the missing checks
+
+- **Files:** create `test/page-check.js` and `scripts/search-pages.mjs`.
+  Extend `test/formatter-properties.test.js`, `scripts/real-documents.mjs` and `test/real-documents.test.js`.
+- **Page check:** it must not depend on a Markdown renderer.
+  The two renderers in the gate disagree about some lists, and neither reads formulas.
+  1. Parse the document with the project's parser and write each node as the HTML that GFM defines for it.
+     Copy raw HTML unchanged and put the footnotes at the end.
+  2. Do this twice: once as it is, and once with `&lt;` in place of the `<` of each tag that [GFM filters](https://github.github.com/gfm/#disallowed-raw-html-extension-).
+  3. Read both with `parse5` and list the elements, attributes, comments and text.
+     Compare text exactly inside `code`, `iframe`, `noembed`, `noframes`, `noscript`, `plaintext`, `pre`, `script`, `style`, `textarea`, `title` and `xmp`, and inside an element whose `style` sets `white-space`.
+     Fold whitespace in all other text, and ignore the space after a task checkbox.
+  4. The page is unchanged when both lists are the same before and after.
+- **Formula check:** replace code, HTML and front matter with a character that no formula contains.
+  Find single-dollar formulas in each paragraph, heading and table cell, and double-dollar formulas in the whole document, with the two expressions below.
+  Remove whitespace and quote prefixes, and look for the same characters in the output.
+  Also count the lines that start or end with `$$`, and require the same number before and after.
+- **Generator:** 4 to 15 random tokens.
+  Join them with a space, except after whitespace, `=`, `<` or `"`, and before whitespace, `<`, `-`, `]`, `?`, `"` or `>`.
+  Awkward HTML uses 36% `html`, 34% `prose` and 30% `structure`.
+  Common HTML uses 30% well-formed tags such as `<pre>`, `<code>`, `<div>`, `<b>`, `<br>`, `<table><tr><td>`, `<kbd>` and `<details>` with their end tags, 40% `prose` and 30% `structure`.
+  Formulas use 68% `mathProse` and 32% `mathStructure`.
+  Other Markdown mixes lists, quotes, headings, tables, fences, footnotes, hard breaks, tabs and CRLF with words, emphasis, quotations and prices.
+  Shrink each failure to its shortest token list.
+- **In `npm test`:** 2,000 documents of each kind with a fixed seed.
+- **Long run:** `scripts/search-pages.mjs` takes a count and a seed and uses worker threads.
+  Four million documents take about ten minutes on 16 logical processors.
+- **In the gate:** count changed formulas in both parts of the frozen set and require zero.
+- **Done when** the checks fail on unchanged `0372742` as follows.
+  If they do not, they do not measure the problem.
+
+| Kind                  | Page changes per 100,000 | Damaged formulas per 100,000 |
+| --------------------- | -----------------------: | ---------------------------: |
+| Awkward HTML          |              about 1,800 |                            0 |
+| Common HTML           |              about 1,100 |                            0 |
+| Formulas              |                        0 |                 about 16,000 |
+| Other Markdown        |                        0 |                            0 |
+| Frozen set, open part |              0 documents |                 39 documents |
+
+```js
+const tokens = (value) => value.split("¦");
+const html = tokens(
+  "<pre>¦</pre>¦<code>¦</code>¦<textarea>¦</textarea>¦<div>¦</div>¦" +
+    '<b>¦</b>¦<br>¦<a title=¦<a title="¦<a title="x">¦</a>¦<span>¦' +
+    "</span>¦<svg>¦</svg>¦<foreignObject>¦</foreignObject>¦" +
+    "<table><tr><td>¦</td></tr></table>¦<!-- x -->¦<!--¦-->¦<!x¦<!x y>¦" +
+    '<![CDATA[¦]]>¦<?x¦?>¦">¦>¦<script>¦</script>¦<style>¦</style>¦<p>¦' +
+    "</p>¦<pre/>¦<code/>¦<template>¦</template>¦<object>¦</object>¦" +
+    "<math>¦</math>¦<details>¦</details>¦<title>¦</title>¦<plaintext>¦" +
+    "</plaintext>¦<xmp>¦</xmp>¦<noscript>¦</noscript>¦<iframe>¦" +
+    '</iframe>¦<p style="white-space:pre">¦<select>¦</select>¦<option>¦' +
+    '<script><pre></script>¦<?x > <pre> ?>¦<a title="</pre>">¦' +
+    '<code class="a">¦<CODE>¦</Code >',
+);
+const prose = tokens(
+  "one¦two¦Three¦four.¦Five!¦six¦seven¦`x`¦*e*¦**s**¦[l](u)¦[^1]",
+);
+// Repeat an entry of the two structure lists to make it more likely.
+const structure = tokens(
+  "\n¦\n¦\n¦\n¦\n\n¦\n\n¦\n\n¦\n> ¦> ¦- ¦\n- ¦\n  ¦\n\n  ¦\n\n[^1]: ¦" +
+    "\n\n    ",
+);
+const mathProse = tokens(
+  "$a$¦$¦$¦$x_{1}$¦$\\{a\\}¦_{k=1}^n$¦}_{i}$¦(b)_i¦_j$¦$c*d¦*e$¦**f$¦" +
+    "$[u^k](\\s_f)$¦[l](u)¦`$`¦`x$y`¦<b>¦</b>¦![i](u$v)¦~~g$¦$h~~¦\\$¦" +
+    "$5¦7$¦one¦two.¦Three¦*four*¦_five_¦**six**¦https://a.b/$c¦[^1]¦文。¦" +
+    "$$¦$$a",
+);
+const mathStructure = tokens(
+  "\n¦\n¦\n¦\n\n¦\n\n¦\n- ¦\n> ¦\n  ¦\n1. ¦\n# ¦\n$$\n¦" +
+    "\n$$\na\n=\nb\n$$\n¦\n$$\na\n---\nb\n$$\n¦\n$$\na\n- b\n+ c\n$$\n¦" +
+    "\n  $$\n  a\n  =\n  b\n  $$\n¦\n$$\n1. a\n4. b\n$$\n¦\n- [ ] ¦" +
+    "\n    ¦ | ¦\n| a | b |\n| - | - |\n| ¦\r\n",
+);
+
+// Formula check: one dollar within a text block, two anywhere.
+const single = /(?<![\\$])\$(?![\s$])(?:\\.|[^$\\])*?(?<!\s)\$(?!\$)/gu;
+const double = /(?<![\\$])\$\$(?!\$)(?:\\.|[^$\\]|\$(?!\$))+?\$\$/gu;
+```
+
+#### Step 9.2: Install the raw HTML rule
+
+- **Files:** `src/html-fragment.js`, `src/literal-protection.js`, `src/sentence-layout.js` and their tests.
+- **Tokens:** return `src/html-fragment.js` to its state at `f876bf8` and add `rawTokens`.
+- **Rule:** in `src/literal-protection.js`, replace `inlinePairs`, `literalOwners` and the present `literalBlocks` and `literalChildren` with the code below.
+  Keep `literalRunEnd` and `literalEdges`.
+- **Callers:** `decideSentences` stops passing a third argument to `literalBlocks`.
+  The other callers stay as they are.
+- **Audit:** in `src/sentence-layout.js`, delete `diagnosticSource`, `diagnosticChildren`, `insideLiteral`, `literalIntervals`, `auditChildren` and the `literalRange` node type.
+  `auditSentenceLayout` skips each block in `literal` and scans the others from the original text.
+  Its report loop at the end stays, so each run of such blocks still gives one finding.
+- **Done when** these examples hold and the search finds no changed page in either kind of HTML:
+
+| Input                                                        | Result                                 |
+| ------------------------------------------------------------ | -------------------------------------- |
+| `> <!DOCTYPE html\n\nUse <code>first\nsecond</code> here.\n` | unchanged, one `info` finding          |
+| `<pre><a title= </pre>\n\nfirst\nsecond\n`                   | unchanged, one `info` finding          |
+| `Use <code> here.\n\nfirst\nsecond\n`                        | unchanged, one `info` finding          |
+| `<script><pre></script>\n\nfirst\nsecond\n`                  | unchanged, one `info` finding          |
+| `Use <code>first\nsecond</code> now. Then stop.\n`           | splits after `now.` and keeps the code |
+| `<div title="a > b">\n\nfirst\nsecond\n`                     | joins the last two lines               |
+
+```js
+// src/html-fragment.js
+/** Read one raw HTML value as a browser does, token by token. Text is left
+ * out. A tag or comment that the value does not finish ends the walk. */
+export function* rawTokens(value) {
+  // The added line ending separates a token at the end from an endless one.
+  const text = value + "\n";
+  let at = text.indexOf("<");
+  while (at !== -1) {
+    const token = markup(text, at, false);
+    if (token?.end > value.length) return yield { kind: "unfinished" };
+    if (token) yield token;
+    at = text.indexOf("<", token?.end ?? at + 1);
+  }
+}
+
+// src/literal-protection.js
+const names = (value) => new Set(value.split(" "));
+// A browser reads these as text up to their end tag. A renderer that filters
+// them reads their content as HTML. Both agree when the content has no tags.
+const textTags = names(
+  "iframe noembed noframes noscript script style textarea title xmp",
+);
+// These keep whitespace or switch to another language.
+const literalTags = new Set([...textTags, ...names("code math pre svg")]);
+// Only these can stand between the two tags of a literal element. None of
+// them can end it, move it or keep its end tag from being recognized.
+const inlineTags = names(
+  "a abbr b bdi bdo big br cite data del dfn em font i img ins kbd mark q s samp small span strike strong sub sup time tt u var wbr",
+);
+
+// Whitespace after this token can matter until the end of the document.
+function staysOpen({ kind, name, attrs }) {
+  return (
+    kind === "unfinished" ||
+    (kind === "start" &&
+      (name === "plaintext" || /white-space/iu.test(attrs.get("style") ?? "")))
+  );
+}
+
+/** Find the first top-level block where raw HTML leaves the meaning of later
+ * whitespace open. A literal element must end in the block or inline parent
+ * that starts it. Returns the block count when every element does. */
+function openLiteral(tree) {
+  for (const [index, block] of tree.children.entries()) {
+    const open = [];
+    const pending = [{ node: block, parent: tree }];
+    while (pending.length) {
+      const { node, parent, leave } = pending.pop();
+      if (leave && open.at(-1)?.parent === node) return index;
+      if (leave) continue;
+      if (node.type !== "html") {
+        if (!node.children) continue;
+        pending.push({ node, leave: true });
+        for (let i = node.children.length - 1; i >= 0; i--)
+          pending.push({ node: node.children[i], parent: node });
+        continue;
+      }
+      const inline = inlineParents.has(parent.type);
+      const owner = inline ? parent : node;
+      for (const token of rawTokens(node.value)) {
+        const { kind, name } = token;
+        const last = open.at(-1);
+        if (staysOpen(token)) return index;
+        if (kind === "end" && last?.name === name) {
+          if (last.parent !== owner) return index;
+          open.pop();
+        } else if (last && textTags.has(last.name)) return index;
+        else if (kind === "start" && literalTags.has(name))
+          open.push({ name, parent: owner });
+        else if (last && name && !inlineTags.has(name)) return index;
+      }
+      if (!inline && open.length) return index;
+    }
+  }
+  return tree.children.length;
+}
+
+/** Hold everything from the first open literal to the end of the document.
+ * Footnotes are displayed after the body, so an open literal reaches them. */
+export function literalBlocks(text, tree) {
+  const { children } = tree;
+  const held = new Set();
+  const first = openLiteral(tree);
+  if (first < children.length)
+    for (const [index, { type }] of children.entries())
+      if (index >= first || type === "footnoteDefinition") held.add(index);
+  return held;
+}
+
+// Pair literal tags within one inline parent. A parent with any other tag
+// order belongs to a held block, whose content no caller edits.
+function literalPairs(parent) {
+  let open, pairs;
+  if (!inlineParents.has(parent.type)) return;
+  for (const [index, child] of parent.children.entries()) {
+    if (child.type !== "html") continue;
+    for (const { kind, name } of rawTokens(child.value)) {
+      if (!literalTags.has(name)) continue;
+      if (kind === "start") (open ??= []).push({ name, index });
+      else if (open?.at(-1)?.name === name) {
+        const first = open.pop().index;
+        if (!open.length) (pairs ??= new Map()).set(first, index);
+      }
+    }
+  }
+  return pairs;
+}
+
+/** Present a paired literal element as one node to layout and sentence consumers.
+ * The parser owns tokenization, so apparent tags in quoted attributes, comments
+ * or Markdown code spans cannot end a pair. Leave the public tree untouched. */
+export function literalChildren(text, parent) {
+  const children = parent.children ?? [];
+  const pairs = literalPairs(parent);
+  if (!pairs) return children;
+  const result = [];
+  for (let i = 0; i < children.length; i++) {
+    const close = pairs.get(i);
+    if (close === undefined) result.push(children[i]);
+    else {
+      const { start } = children[i].position,
+        { end } = children[close].position;
+      result.push({
+        type: "html",
+        literal: true,
+        edges: literalEdges(children, i, close),
+        position: { start, end },
+        value: text.slice(start.offset, end.offset),
+      });
+      i = close;
+    }
+  }
+  return result;
+}
+```
+
+#### Step 9.3: Keep indentation in the printer
+
+- **Files:** `src/markdown-printer.js`, `src/markdown-parser.js`, `src/formatting.js`, `src/sentence-layout.js` and their tests.
+- **Delete:** `indentedMarkers`, `acceptsJoin`, the `joins` arguments and the branch in `render` that gives recovered text its authored position, all in the printer.
+  Delete `approvedJoins` in the sentence module, `continuationIndent` in the parser, and the `sentenceView` option that `layoutPolicy` passes to the printer.
+  The prefix map in the parser stores offsets again, as it did at `f876bf8`.
+  `normalizeText` and `normalizeProse` then only fold whitespace, as shown below.
+- **Add:** `needsIndent` to the parser and `indentMarkers` to the printer.
+  Call it on each text node outside headings and tables, after the escape for `#`.
+  It also replaces the escape for `>` in a quote.
+- **Literal nodes:** print a paired inline literal from the source text without its container prefix.
+  HTML blocks print as before.
+- **Indented code:** drop the blank lines that the parser keeps at the end of a block without a fence.
+  CommonMark leaves them out, and the guard then keeps the block as written.
+- **Done when** these examples hold, a second direct print changes nothing and the other three examples in RD-06 still pass:
+
+| Input                              | Result                            |
+| ---------------------------------- | --------------------------------- |
+| `Some text\n        - more text\n` | `Some text - more text\n`         |
+| `Stop.\n        - more text\n`     | `Stop.\n    - more text\n`        |
+| `> a\n    - b\n`                   | `> a\n>     - b\n`                |
+| `- a\n===\n`                       | `- a ===\n`                       |
+| `one\n    > two\n`                 | `one > two\n`                     |
+| `- [ ] Stop.\n        - more\n`    | `- [ ] Stop.\n          - more\n` |
+
+```js
+// src/markdown-parser.js
+/** Could this line of prose start or restyle a block at the margin? The
+ * parser admitted it as prose only because of its indentation. */
+export function needsIndent(content) {
+  return (
+    startsBlock(lineOf(content, 0, "")) ||
+    underline.test(content) ||
+    /^[|:-][|:\- \t]*$/u.test(content)
+  );
+}
+
+// src/markdown-printer.js
+function normalizeText(raw, heading, quotes) {
+  let offset = 0;
+  const pieces = [];
+  const softGap = heading || quotes ? undefined : expressionGap;
+  for (const range of dollarLayout(raw, 0, raw.length, softGap)) {
+    pieces.push(
+      normalizeProse(raw.slice(offset, range.start), heading),
+      raw.slice(range.start, range.end),
+    );
+    offset = range.end;
+  }
+  if (!offset) return normalizeProse(raw, heading);
+  pieces.push(normalizeProse(raw.slice(offset), heading));
+  return pieces.join("");
+}
+
+function normalizeProse(raw, heading) {
+  return raw
+    .replace(/[ \t]*\n[ \t]*/gu, heading ? " " : "\n")
+    .replace(/[ \t]+/gu, " ");
+}
+
+// Four columns keep a marker-like line inside its paragraph in every
+// container. The sentence pass alone decides whether that line joins.
+function indentMarkers(plain, first, continued) {
+  return plain.replace(/(^|\n)([^\n]*)/gu, (row, lf, content, at) => {
+    if (!lf && !first) return row;
+    const last = at + row.length === plain.length;
+    return needsIndent(content + (last && continued ? "x" : ""))
+      ? lf + "    " + content
+      : row;
+  });
+}
+
+// In the "text" case of renderInlines
+const afterBreak = siblings?.[index - 1]?.type === "break";
+if (!identifier && afterBreak && /^#{1,6}(?:[ \t]|$)/u.test(plain))
+  plain = "\\" + plain;
+if (!heading && !table)
+  plain = indentMarkers(plain, afterBreak, Boolean(siblings?.[index + 1]));
+
+// In the inline "html" case, where raw has no container prefix
+return node.literal ? raw : lines(node.value).join("\n");
+
+// In the "code" case
+const fenced = /^[\x60~]{3}/u.test(
+  text.slice(
+    node.position.start.offset,
+    node.position.start.offset + 3,
+  ),
+);
+const value = lines(
+  fenced ? node.value : node.value.replace(/(?:\r\n?|\n)\s*$/u, ""),
+).join("\n");
+```
+
+#### Step 9.4: Keep line breaks after a stop
+
+- **Files:** `src/literal-protection.js`, `src/sentence-layout.js` and their tests.
+- **Changes:** in `expressionGap`, replace everything from the comment "Decode only for classification" to the end.
+  Replace `displayedEdges` and the old `displayedEnding` with the new `displayedEnding`, and drop the lookahead from `protectedBreaks`.
+  Only the end of a run matters now, so `literalEdges` becomes `literalEnding` and each `edges` field becomes `ending`.
+- **Done when** these examples hold and the frozen set loses no authored break that the fixture does not explain:
+
+| Input                                          | Result    |
+| ---------------------------------------------- | --------- |
+| `He left.[^1]\n† Next word.\n\n[^1]: Note.\n`  | unchanged |
+| `He asked “Why?”\nand left.\n`                 | unchanged |
+| `Text <em>Stop!</em><a id="end"></a>\nNext.\n` | unchanged |
+| `Wait...\nwhat happens next is unclear.\n`     | one line  |
+| `The setting is **off by\ndefault** here.\n`   | one line  |
+
+```js
+// src/literal-protection.js, the end of expressionGap and its helpers
+  // A sentence stop before the break ends the formula, whatever closes it or
+  // follows it. Only three periods can continue with a lowercase letter.
+  let stop = left;
+  while (
+    stop &&
+    (sentenceCloser.test(text[stop - 1]) || /[ \t]/u.test(text[stop - 1]))
+  )
+    stop--;
+  if (endsSentence(text[stop - 1])) {
+    let first = stop;
+    while (first && terminalMarks.test(text[first - 1])) first--;
+    const marks = text.slice(first, left);
+    if (!continuingEllipsis(marks, text.slice(next, next + 2))) return;
+  }
+  return { start: left, end: next };
+}
+
+function endsSentence(point) {
+  return point === "…" || terminalMarks.test(point ?? "");
+}
+
+/** Does this displayed text end with a sentence stop? Closing marks and space
+ * after the stop do not matter. An absent answer leaves an earlier one. */
+export function displayedEnding(value) {
+  let end = value.length;
+  let closed = false;
+  for (; end; end--) {
+    const point = value[end - 1];
+    if (sentenceCloser.test(point)) closed = true;
+    else if (!/\s/u.test(point)) break;
+  }
+  return { stopped: end ? endsSentence(value[end - 1]) : undefined, closed };
+}
+
+// src/sentence-layout.js, the start of protectedBreaks
+// Read each paragraph once in display order. An authored break after a
+// finished sentence stays, whatever closing marks, tags, comments or citations
+// stand between the stop and the break. Membership vetoes a join, never
+// grants one.
+function protectedBreaks(text, paragraph, { inlineHtml, inlineEndings }) {
+  const protectedLines = new Set();
+  let stopped = false,
+    covered = false,
+    barrier = false;
+  function visible(ending, delimited = false) {
+    if (ending.stopped !== undefined) {
+      stopped = ending.stopped;
+      covered = barrier = false;
+    }
+    if (delimited || ending.closed) covered = true;
+  }
+  function boundary(at) {
+    if (barrier || (stopped && covered)) protectedLines.add(at);
+    stopped = covered = barrier = false;
+  }
+```
+
+The rest of `protectedBreaks` keeps its loop, with these changes:
+
+- Nothing reads or writes `pending`, `closed` or `hidden` any more.
+- The end of an inline node, a footnote reference and a tag each set `covered = true` without a condition.
+- A `<br>` still sets `barrier` as before, and every other node still clears the state.
+
+#### Step 9.5: Keep formulas as written
+
+- **Files:** `src/literal-protection.js` and its tests.
+- **Changes:** replace `displayLiteral` with the code below, and let `literalBlocks` start from the blocks that `splitFormulaBlocks` returns.
+  Import `scanInlineMath` from `src/inline-math.js` and `diagnosticPosition` from `src/markdown-inlines.js`.
+  The printer, the sentence pass, the verifier and the mask already leave a display literal alone, so nothing else changes.
+- **Done when** these examples hold with LF and CRLF, and both formula checks report zero.
+  Repeat the unchanged examples inside a list, a quote and a footnote.
+  A split display formula there keeps its whole top-level block, so other sentences in that block are not split either.
+
+| Input                                                       | Result                                      |
+| ----------------------------------------------------------- | ------------------------------------------- |
+| `Let $\{a\}_{k=1}^n$ and $\{b\}_{k=1}^n$ be given.\n`       | unchanged                                   |
+| `See $[u^k](\sigma_f\sigma_g)$ here.\n`                     | unchanged                                   |
+| `$$\na\n=\nb\n$$\n\nAfter. More text.\n`                    | splits after `After.` and keeps the formula |
+| `$$\n1. & a\n4. & b\n$$\n`                                  | unchanged                                   |
+| `The sum is\n$$\na\n- b\n$$\n`                              | unchanged                                   |
+| `Costs $$ here.\n\nOther text. More text.\n\nAnd $$ too.\n` | splits after `Other text.`                  |
+
+```js
+// src/literal-protection.js
+/** Keep a paragraph with a display formula, or with a formula that Markdown
+ * takes apart, outside line layout. Only its source boundary matters here. No
+ * math renderer is involved. */
+export function displayLiteral(source, node) {
+  return node.type === "paragraph" && holdsFormula(source, node);
+}
+
+const doubleDollar = /(?<![\\$])\$\$(?!\$)/gu;
+
+// Both stages ask about the same node, so keep each answer.
+const formulas = new WeakMap();
+function holdsFormula(source, node) {
+  let held = formulas.get(node);
+  if (held === undefined)
+    formulas.set(node, (held = findsFormula(source, node)));
+  return held;
+}
+
+/** Only a formula within one text node is out of reach of Markdown's rules
+ * for emphasis, links and other inlines. Two double dollars are a display. */
+function findsFormula(source, { position, children }) {
+  const from = position.start.offset,
+    to = position.end.offset;
+  if (!/\$[^$]*\$/u.test(source.slice(from, to))) return false;
+  const leaves = [],
+    pieces = [];
+  let cursor = from;
+  const pending = children.toReversed();
+  while (pending.length) {
+    const node = pending.pop();
+    const range = diagnosticPosition(node);
+    if (node.children)
+      for (let i = node.children.length - 1; i >= 0; i--)
+        pending.push(node.children[i]);
+    else if (range) {
+      const { start, end } = range;
+      if (node.type === "text") leaves.push([start.offset, end.offset]);
+      else {
+        // Code, HTML and images hold no formula. Keep every offset.
+        const blank = "\uFFFC".repeat(end.offset - start.offset);
+        pieces.push(source.slice(cursor, start.offset), blank);
+        cursor = end.offset;
+      }
+    }
+  }
+  const text = pieces.join("") + source.slice(cursor, to);
+  if (text.match(doubleDollar)?.length > 1) return true;
+  if (children.length < 2) return false;
+  let leaf = 0;
+  for (const pair of scanInlineMath(text, 0, text.length, expressionGap)) {
+    while (leaves[leaf]?.[1] < from + pair.end) leaf++;
+    if (!(leaves[leaf]?.[0] <= from + pair.start)) return true;
+  }
+  return false;
+}
+
+const textBlocks = new Set(["heading", "paragraph", "tableCell"]);
+
+// Visit each heading, paragraph and table cell with its top-level block.
+function* eachTextBlock({ children }) {
+  for (const [index, block] of children.entries()) {
+    const pending = [block];
+    while (pending.length) {
+      const node = pending.pop();
+      if (textBlocks.has(node.type)) yield { node, index };
+      else
+        for (let i = (node.children?.length ?? 0) - 1; i >= 0; i--)
+          pending.push(node.children[i]);
+    }
+  }
+}
+
+// Pair the double dollars within one block. Return the one left over.
+function openDisplay(source, node) {
+  let open;
+  const pending = [node];
+  while (pending.length) {
+    const { type, position, children } = pending.pop();
+    if (children)
+      for (let i = children.length - 1; i >= 0; i--) pending.push(children[i]);
+    else if (type === "text" && position) {
+      const { start, end } = position;
+      for (const { index } of source
+        .slice(start.offset, end.offset)
+        .matchAll(doubleDollar))
+        open = open === undefined ? start.offset + index : undefined;
+    }
+  }
+  return open;
+}
+
+function startsLine(source, offset, node) {
+  if (offset === contentStart(node)) return true;
+  let at = offset;
+  while (at && /[ \t>]/u.test(source[at - 1])) at--;
+  return !at || /[\r\n]/u.test(source[at - 1]);
+}
+
+/** Find the blocks that hold formulas Markdown takes apart. A display formula
+ * can contain a line that reads as a heading, a list or another block. It has
+ * no blank line. A heading and a table have no literal form of their own. */
+function* splitFormulaBlocks(source, tree) {
+  const blank = /(?:\r\n|\r(?!\n)|\n)[ \t>]*[\r\n]/u;
+  let first, start;
+  for (const { node, index } of eachTextBlock(tree)) {
+    if (node.type !== "paragraph" && holdsFormula(source, node)) yield index;
+    const open = openDisplay(source, node);
+    if (open === undefined) continue;
+    const { offset } = node.position.end;
+    if (first !== undefined && !blank.test(source.slice(start, offset))) {
+      for (; first <= index; first++) yield first;
+      first = undefined;
+    } else {
+      start = open;
+      first = startsLine(source, open, node) ? index : undefined;
+    }
+  }
+}
+
+// In literalBlocks
+const held = new Set(
+  text.includes("$") ? splitFormulaBlocks(text, tree) : [],
+);
+```
+
+#### Step 9.6: Update the guide and the accepted differences
+
+- **Guide:** edit `docs/release-templates/consumer-guide.md.in` and run `npm run sync:version`.
+  - Under "Wrapped lines", replace the sentences about a stop with closing marks and about comments with the rule in RD-15.
+  - Under "What counts as prose", replace the sentence about paired `<code>` elements with the rule in RD-13.
+  - Under "Inline math and prices", replace "It reads characters within one Markdown text node" with the rule in RD-14, and say that a stop before a line break ends a formula.
+  - Under "When a break is safe", replace the sentence about deeply indented prose with the rule in RD-16.
+- **Accepted differences:** add four entries and three sample judgments, and remove entries that no longer occur.
+
+| Document       | Paragraph and offset | Kind           | Reason                                                                                                                           |
+| -------------- | -------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `5d8cfbababec` | 2, 144               | `snapperJoin`  | The line ends with an omission in brackets, and RD-15 keeps the break.                                                           |
+| `b619358411ad` | 9, 1 and 57, 1       | `snapperJoin`  | A standalone figure precedes its caption. The fixture at `8f7e663` has this entry.                                               |
+| `b619358411ad` | 79, 100              | `snapperSplit` | The break is inside styled text in a block quote. The maintainer accepted it before, and the fixture at `8f7e663` has the entry. |
+| `f24561256760` | 16, 374              | sample         | Right.                                                                                                                           |
+| `3e5276e1b0da` | 8, 295               | sample         | Right.                                                                                                                           |
+| `6f29b400aae2` | 146, 21              | sample         | Wrong. The break separates an author from the title in a reference.                                                              |
+
+- **Done when** the gate passes, every rule that a review may enforce is in the guide, and the example test for the guide passes.
+
+#### Step 9.7: Pass all local checks
+
+Run these on one signed commit:
+
+1. `npm run check:source`, `npm run check:architecture`, the dependency graph and the full test suite.
+   Check `node --version` first.
+   The proof tests accept only the pinned versions, and a package manager can upgrade Node unasked.
+2. `node scripts/real-documents.mjs`, with the formula check.
+3. The long search: one million documents of each of the four kinds, with a seed that no earlier run used.
+4. The 694 comparisons, the external corpora and the 130 pinned documents.
+
+**Done when** every item passes and the search finds nothing.
+If it finds something, leave that text as written, add its shape to the generator and start again with a new seed.
+Do not teach the formatter to handle the case.
+
+#### Step 9.8: Run the hosted checks early
+
+1. With the maintainer's approval, push the branch, open a draft pull request to `main` and mark it ready for review once.
+2. Repair what fails and repeat Step 9.7.
+3. Return the pull request to draft.
+   Marking it ready again in Step 10 runs the same checks on the final commit.
+
+Leave the open dependency updates for `main` until 5.0.0 is out, because each merge forces another rebase under RD-11.
+
+#### Step 9.9: Review once
+
+The review covers the net change from `dce9ecb` to the commit that passed Steps 9.7 and 9.8, including the publication change of Step 8.
+It follows the [review contract](#review-contract) with these changes:
+
+1. A finding blocks only if a script reproduces it through `format` or `check`, or through a release script, and it is one of the harms that the contract lists.
+2. The review does not have to come back empty.
+   Record every other finding as a known limit and close it.
+3. For a blocking finding in the formatter, leave that text as written, add its shape to the generator and repeat Step 9.7.
+   For one in the publication scripts, repair it or cover it with the recovery table in RD-08.
+4. The reviewer then checks those repairs once.
+   If that check finds another blocking defect, stop for the maintainer.
+
+Security review still waits until this step is done.
+
+### What Happens to the Twelve Findings
+
+The inputs were rebuilt from the report, because its logs are not in the repository.
+Repeat each one with the original reproducer before closing it.
+
+| Finding                              | Can a user meet it?                         | Result with this plan                                                   |
+| ------------------------------------ | ------------------------------------------- | ----------------------------------------------------------------------- |
+| 1. Declarations                      | Yes, the page changes                       | Kept as written. Step 9.2                                               |
+| 2. Unquoted attribute                | Yes, the page changes                       | Kept as written. Step 9.2                                               |
+| 3. Incomplete quoted attribute       | Yes, the page changes                       | Kept as written. Step 9.2                                               |
+| 4. SVG integration                   | No, the HTML policy refuses the write       | Kept as written. Step 9.2                                               |
+| 5. Footnote budget                   | Only as a different number of findings      | One finding covers the kept text, so nothing is left to count. Step 9.2 |
+| 6. Quote prefix                      | No                                          | One prefix. Step 9.3                                                    |
+| 7. Task padding                      | No                                          | Four spaces on every print. Step 9.3                                    |
+| 8. Quoted marker in a dollar span    | No                                          | Four spaces, and no escape inside the formula. Step 9.3                 |
+| 9. Leading multiplication            | Yes, but only in spacing that no page shows | Known limit. The formula ends at the stop before the break. RD-15       |
+| 10. Symbol following a footnote      | Yes, a line break is lost                   | The break stays. Step 9.4                                               |
+| 11. Decoded line feed                | No, comparison script                       | Known limit. No total on the frozen set changes.                        |
+| 12. Synthetic versus authored marker | No, comparison script                       | Known limit. No total on the frozen set changes.                        |
+
+### Expected Test Changes
+
+These 35 results change on purpose.
+**Any other test that changes is a defect.**
+For each one, record the old result, the new result and the rule, as in Step 4.
+
+| Rule  | Count | Tests                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ----- | ----: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| RD-13 |    11 | In `test/sentence-layout.test.js`: `referenced footnote`, `independent prose` and `footnote close` in the authored HTML context, `indented pre close`, `block tag with apparent close in attributes`, `pre stops at the closing block`, and the three tests about a held container, one contiguous literal and literal punctuation. In `test/formatting.test.js`: `paired inline literals never capture intervening top-level blocks`. In `test/formatter-edit-verifier.test.js`: only the `<code/>` example of `paired HTML code owns the complete interval through nested markup`.                                                  |
+| RD-14 |     2 | `the oracle uses the same text-node scopes as the printer` in `test/inline-math.test.js` and `mixed prices span prose within a single leaf until escaped` in `test/sentence-model.test.js`.                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| RD-15 |     3 | In `test/sentence-layout.test.js`: `empty inline line`, `symbol-only labels see prose past an editable soft break without moving raw findings` and `sentence checks keep authored findings even when a gap cannot be edited`.                                                                                                                                                                                                                                                                                                                                                                                                         |
+| RD-16 |    19 | Eight tests in `test/markdown-printer.test.js` that expect the printer to join or to repeat the authored indentation. In `test/sentence-layout.test.js`: `declined ordered marker`, `unresolved speech before marker`, `lazy quote marker`, `lazy quote number`, `sentence edits do not turn continued prose into a list or a table` and `block previews include joined marker padding, absorbed table rows and restored literal pipes`. In `test/formatter-edit-verifier.test.js`: `deep lazy marker`, its SDK round trip and their parent. In `test/formatter-source-mapped.test.js`: `literal continuation marker` and its parent. |
+
+### Known Limits
+
+Record these in the review and close them.
+Do not add a rule for them.
+
+- White space that a class or a style sheet controls, and the obsolete `<listing>` element.
+- A formula that continues after a stop at the end of a line, such as `$(a!)` above `*2 + y$`.
+  Its spacing can change, but its characters do not.
+- Malformed Markdown on which parsers disagree: an unclosed fence at the end of a list item, a lone `|` below a table, and a list item that starts with blank lines.
+  The two renderers in the gate both objected to 37 of 100,000 generated documents of that kind, and GitHub's own renderer to 6 of those.
+- An inline code span that continues on a line with too little indentation for its list item.
+  The parser keeps that indentation as spaces in the code, in one open document.
+- Syntax that GFM does not define, such as MkDocs admonitions.
+- Sentence breaks inside emphasis, including text that Markdown takes for emphasis.
+
+### Not Yet Tested
+
+- The trial ran only on Windows x64 with Node 26.15.0.
+  The hosted checks and the packed time and memory limits have not run on this branch.
+- Nobody else has reviewed the trial code.
+- The page check relies on the project's parser for the blocks.
+  An error that the parser makes both before and after stays invisible to it, and only the two renderers in the gate can catch that.
+- The 130 pinned documents were compared through their repositories, not through the packed replay.
+- The publication change of Step 8 has not been reviewed.
+
+### When to Stop and Ask Again
+
+1. The checks of Step 9.1 do not fail on `0372742` as described.
+2. A test outside the list above changes, or the kept blocks hold more than 1% of the text in the open part.
+3. The search finds a case that cannot be closed by leaving more text as written.
+4. A hosted check fails for a reason that needs a new formatter rule.
+5. The check of the repairs after the last review finds another blocking defect.
+
+---
+
 ## Controlling Revision of 22 December 2026
 
-**This section is the current plan.**
-It replaces the open parts of sections 1 to 7 and wins wherever they disagree.
+**Steps 1 to 8 of this section are done.**
+The [revision of 23 December](#controlling-revision-of-23-december-2026) replaces Step 9 and wins where the two disagree.
+This section replaces the open parts of sections 1 to 7 and wins wherever they disagree.
 The older sections remain as the record of earlier decisions and finished work.
 Some decisions here change earlier approvals, so they need the maintainer's yes before the steps that depend on them.
 They are listed under [What the Maintainer Decides](#what-the-maintainer-decides).
@@ -114,6 +1018,8 @@ Today an ordinary block quote wrapped by hand makes `format` exit with status 1 
 Japanese or Chinese text with two sentences on a line does the same, because no line break can be added there without a visible space.
 
 #### RD-04: Use one closed, published math rule
+
+**Changed on 23 December 2026:** [RD-14](#rd-14-keep-every-formula-as-written) applies the rule to a whole paragraph, and [RD-15](#rd-15-keep-every-line-break-after-a-stop) ends a formula at a line break after a stop.
 
 This replaces the last bullet of DEC-01 rule 5, all of DEC-01 rule 6 and the interval selector.
 [Pandoc's `tex_math_dollars`](https://pandoc.org/MANUAL.html) is the closest published model: it looks only at neighboring characters and offers an escape.
@@ -295,6 +1201,8 @@ Snapper leaves that line unsplit too.
 
 #### RD-05: Leave unresolved quotations as written
 
+**Changed on 23 December 2026:** [RD-15](#rd-15-keep-every-line-break-after-a-stop) replaces rule 2.
+
 DEC-02 stays, with three small rules.
 All approved tests for TeX-style quotations pass unchanged with them.
 
@@ -336,6 +1244,8 @@ const joinedCapital = (preceding) =>
 ```
 
 #### RD-06: Remove the common causes of refusal
+
+**Changed on 23 December 2026:** [RD-16](#rd-16-the-printer-never-joins-lines) reaches the result of the second row without a join in the printer.
 
 Three small fixes prevent 45 of the 48 refusals.
 Containment under RD-02 covers the rest.
@@ -994,6 +1904,10 @@ The historical pins, frozen reports, 3,644 WebVOWL findings and resource gates a
 
 #### Step 9: Review each part once
 
+**Replaced on 23 December 2026.**
+Steps 9.1 to 9.9 of the [current revision](#order-of-the-remaining-work) take over.
+The text below is the record of the seven reviews up to `0372742`.
+
 Review the formatter (Steps 1 to 7) and the publication change (Step 8) as two checkpoints under the review contract.
 Before each one, run the full source checks, the 130 pinned documents, the external corpora and the Step 1 gate.
 
@@ -1088,7 +2002,12 @@ The separate control references the footnote to verify the successful public edi
 The 400 explained open differences and all 300 judgments are unchanged.
 Open candidate-only splits decreased from 22,049 to 22,044.
 Both sets retain their previous safety totals.
-The last approved review is due on this correction.
+
+The third additional review covered 95 paths from `dce9ecb` through `0372742` and the 900-line correction from `f510aab`.
+The signed correction passed 1,802 focused tests and 3,261 full tests with 27 skips.
+The reviewer confirmed the preceding eleven examples corrected and reported four P1 and eight P2 findings.
+All twelve reproduced, and four inputs behind three P1 findings changed the page through the public operation.
+The approved review allowance is used up, so the open findings moved to the [current revision](#what-happens-to-the-twelve-findings).
 
 ###### Starting point of the redesign
 
@@ -1264,16 +2183,19 @@ Neither partition has refusals, confirmed page changes, repeat edits or remainin
 #### Step 10: Freeze and release
 
 1. Fetch `origin` and check that the branch contains `origin/main`.
-   If it does not, follow RD-11 and repeat the checks that Step 9 lists.
-2. With the maintainer's approval, push the branch, open the pull request and let the required `CI / acceptance` check pass.
+   If it does not, follow RD-11 and repeat [Step 9.7](#step-97-pass-all-local-checks).
+2. With the maintainer's approval, push the branch, mark the pull request from [Step 9.8](#step-98-run-the-hosted-checks-early) ready again and let the required `CI / acceptance` check pass.
 3. Freeze the candidate.
    Reveal the held-back documents from Step 1 and open the sealed holdout panels once.
    Fix a failure only if it breaks a written rule or changes content.
    Never change a rule to suit a holdout case.
 4. Follow Slices 3B to 3D for package checks, all Node versions, the final review and then the Security review.
+   The review of [Step 9.9](#step-99-review-once) counts as the final review if no source file has changed since.
 5. Merge with a merge commit, stage 5.0.0, approve it with two-factor authentication, verify the public version and finish the GitHub release.
 
 ### Review Contract
+
+**Changed on 23 December 2026:** [RD-17](#rd-17-judge-what-a-user-can-see) narrows item 2, and [Step 9.9](#step-99-review-once) replaces items 4 and 5 for the last review.
 
 1. The scope is the written rules in the guide and `docs/release-operations.md`, plus the changed code.
 2. A finding blocks only if a script reproduces it and it is one of these:
@@ -1327,6 +2249,9 @@ Step 8 removes the code that contains them.
 
 ### When to Stop and Re-Plan
 
+**The third condition was met on 23 December 2026.**
+The current revision has [its own list](#when-to-stop-and-ask-again).
+
 1. The Step 1 gate shows a Snapper-only result or a changed page that the written rules cannot explain.
 2. The closed math rule damages formulas in ordinary documents of the new set.
 3. A second repair round still leaves a blocking finding.
@@ -1342,7 +2267,7 @@ Any agent executing this plan must obey every constraint below without exception
    Installed archive size and cold-start wins from replacing the 155 transitive packages of 4.0.1 must remain intact.
 2. **Local signed commits only — NO pushes:** Use detailed per-file signed commits (matching the `committing-to-git` convention).
    Commit at slice/milestone boundaries before running native reviews.
-   On 22 December 2026 the maintainer authorized one push of `three-oh-five` with this revision.
+   On 22 December 2026 the maintainer authorized one push of `three-oh-five` with this revision, and on 23 December one push with the current revision.
    Every later push needs a new approval.
 3. **Immutable historical plan:** Never modify `docs/plans/2026-12-12-first-party-markdown-quality.md` or `LICENSE`.
 4. **Node version policy:** Active repository pin is Node `26.15.0` (used exclusively during ordinary Milestone 1 and Milestone 2 iteration).
