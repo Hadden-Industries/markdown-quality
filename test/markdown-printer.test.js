@@ -7,6 +7,35 @@ import { printMarkdown } from "../src/markdown-printer.js";
 const fence = "\x60".repeat(3);
 const layout = (text, options) => printMarkdown(text, parse(text), options);
 
+test("a marker join needs approval on the exact source even after an equal-width change", () => {
+  const stop = "**Say “*Stop!*”\n2. next**\n";
+  const title = stop.replace("Stop!", "Title");
+  for (const s of [stop, title, stop, title])
+    assert.equal(layout(s), s === stop ? s : s.replace("\n", " "));
+  const held = "Use \x60\x60red'' and “blue then „green\n        - more\n";
+  assert.ok(layout(held).includes("green\n"));
+});
+
+test("one verified decision covers all marker lines in a printed source view", () => {
+  for (const count of [16, 32, 64]) {
+    const text =
+      "Some text\n        - more text\n\n**Say “*Stop!*”\n2. next**\n\n"
+        .repeat(count)
+        .trimEnd() + "\n";
+    let parses = 0;
+    const printed = layout(text, {
+      sentenceView: {
+        parseCandidate: (source) => {
+          parses++;
+          return parse(source);
+        },
+      },
+    });
+    assert.equal(printed, text.replaceAll("text\n        -", "text -"));
+    assert.equal(parses, 1);
+  }
+});
+
 for (const [label, source, expected] of [
   [
     "only-child emphasis retains its nesting while neighboring emphasis becomes canonical",

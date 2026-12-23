@@ -6,7 +6,12 @@ import {
   literalChildren,
 } from "./literal-protection.js";
 import { digest, fail } from "./contracts.js";
-import { numericContinuation, printableText } from "./source-positions.js";
+import {
+  consumeLinePrefix,
+  numericContinuation,
+  printableText,
+} from "./source-positions.js";
+import { approvedJoins } from "./sentence-layout.js";
 import { emphasisMarker } from "./policy-formatting.js";
 import { contentStart, continuationStart } from "./markdown-parser.js";
 
@@ -138,7 +143,7 @@ function imageLabel(raw) {
 
 // printableText removes indentation. Match physical continuations against
 // the authored line, then carry only their LF offsets into prose layout.
-function indentedMarkers(text, node, block, raw, quotes) {
+function indentedMarkers(text, node, block, raw, { quotes, acceptsJoin }) {
   if (!node.position || !/\n[-0-9+*#=~\x60]/u.test(raw)) return;
   const source = text.slice(contentStart(node), node.position.end.offset);
   const marker =
@@ -149,15 +154,24 @@ function indentedMarkers(text, node, block, raw, quotes) {
     const at = raw.indexOf("\n", cursor);
     cursor = at + 1;
     const start = contentStart(node) + match.index + match[0].length;
-    marker.lastIndex = continuationStart(block, start);
+    const prefix = continuationStart(block, start);
+    marker.lastIndex = prefix;
     // A lazy line has no authored quote prefix. The printer must decide
     // whether to join it before supplying a prefix of its own.
-    if (quotes && text.slice(start, marker.lastIndex).includes(">")) continue;
-    if (!marker.test(text) && numericContinuation(raw, at + 1) < 0) continue;
-    // Do not join across an inline boundary or a protected sentence stop.
-    // If the marker would become structural, preservation holds the block.
-    const gap = expressionGap(raw, at, raw.length);
-    if (gap && gap.start > 0) (joins ??= new Set()).add(at);
+    const structural = marker.test(text);
+    if (!structural && numericContinuation(raw, at + 1) < 0) continue;
+    let left = start - match[0].length;
+    while (left > contentStart(node) && /[ \t]/u.test(text[left - 1])) left--;
+    const right = consumeLinePrefix(
+      text,
+      start,
+      node.position.end.offset,
+      quotes,
+      block,
+    );
+    if (acceptsJoin(left, right)) (joins ??= new Map()).set(at, " ");
+    else if (structural)
+      (joins ??= new Map()).set(at, "\n" + text.slice(prefix, right));
   }
   return joins;
 }
@@ -180,8 +194,12 @@ function normalizeText(raw, heading, quotes, joins) {
 }
 
 function normalizeProse(raw, heading, joins, offset) {
-  if (joins)
-    raw = raw.replace(/\n/gu, (lf, at) => (joins.has(offset + at) ? " " : lf));
+  if (joins && !heading)
+    return raw.replace(/[ \t]*\n[ \t]*|[ \t]+/gu, (gap, at) => {
+      const lf = gap.indexOf("\n");
+      if (lf < 0) return " ";
+      return joins.get(offset + at + lf) ?? "\n";
+    });
   const spaced = raw.replace(/[ \t]*\n[ \t]*/gu, heading ? " " : "\n");
   return spaced.replace(/[ \t]+/gu, " ");
 }
@@ -206,7 +224,7 @@ function renderInlines(text, block, context) {
           raw,
           heading,
           quotes,
-          indentedMarkers(text, node, block, raw, quotes),
+          indentedMarkers(text, node, block, raw, context),
         );
         // A lazy continuation can start with a literal greater-than sign.
         // It must not become a new quote after canonical indentation.
@@ -383,8 +401,13 @@ function prefixRows(value, first, continuation, empty = "") {
 export function printMarkdown(
   text,
   tree,
-  { endOfLine = "lf", tabWidth = 2 } = {},
+  { endOfLine = "lf", tabWidth = 2, sentenceView } = {},
 ) {
+  let joins;
+  function acceptsJoin(start, end) {
+    joins ??= approvedJoins(text, tree, { endOfLine, ...sentenceView });
+    return joins.get(start) === end;
+  }
   const eolBytes =
     endOfLine === "crlf" || (endOfLine === "preserve" && text.includes("\r\n"))
       ? "\r\n"
@@ -596,10 +619,11 @@ export function printMarkdown(
   if (text.includes(literalBreak))
     fail("PRESERVATION", "Inline code delimiter collision.");
   const output = blocks(
-    tree.children,
+    literalChildren(text, tree),
     {
       quotes: 0,
       literalBreak,
+      acceptsJoin,
     },
     false,
     true,

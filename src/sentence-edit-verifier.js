@@ -4,6 +4,7 @@ import {
   displayLiteral,
   dollarLayout,
   expressionGap,
+  literalBlocks,
 } from "./literal-protection.js";
 import { contentStart, footnoteContinuation } from "./markdown-parser.js";
 import {
@@ -82,7 +83,7 @@ export function verifySentenceEdits(
   let previous = 0,
     cursor = 0,
     lines;
-  for (const { node, quotes } of paragraphs(tree)) {
+  for (const { node, quotes } of paragraphs(tree, literalBlocks(text, tree))) {
     if (next.done && !record) break;
     if (displayLiteral(text, node)) continue;
     let prefix;

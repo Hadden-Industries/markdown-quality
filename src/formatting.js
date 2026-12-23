@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { isDeepStrictEqual } from "node:util";
+import { defaultAnalyzerLimits } from "./analyzer-limits.js";
 import { formatLayout } from "./literal-layout.js";
 import { taskSeparator } from "./markdown-parser.js";
 import { checkProse } from "./prose-diagnostics.js";
@@ -10,7 +11,7 @@ import {
   canonicalizeEmphasis,
   canonicalizePolicy,
 } from "./policy-formatting.js";
-import { protectOpaqueLiterals } from "./literal-protection.js";
+import { literalBlocks, protectOpaqueLiterals } from "./literal-protection.js";
 import { createDocumentMemo } from "./document-memo.js";
 import { sourceLines } from "./source-positions.js";
 function semantic(node, listSpread) {
@@ -75,10 +76,31 @@ async function guardedFormat(text, context, engine, memo, precheck) {
   };
   const protect = (source) => protectOpaqueLiterals(source, memo, endOfLine);
   async function layoutPolicy(protectedLiterals) {
+    // Keep positional evidence tied to the exact masked tree being printed.
+    // Object-valued options bypass layout reuse in the document memo.
+    const {
+      text: input,
+      inlineHtml,
+      inlineEndings,
+      restore,
+    } = protectedLiterals;
+    const layoutOptions =
+      /(?:\r\n?|\n)[ \t>]*(?:[-+*#=~\x60]|[0-9]{1,9}[.)][ \t])/u.test(input)
+        ? {
+            ...options,
+            sentenceView: {
+              inlineHtml,
+              inlineEndings,
+              restore,
+              parseCandidate: tree,
+              maximumBytes: (
+                context.config.analyzerLimits ?? defaultAnalyzerLimits
+              ).maxSentenceFormatterOutputBytes,
+            },
+          }
+        : options;
     return canonicalizePolicy(
-      protectedLiterals.restore(
-        await formatLayout(protectedLiterals.text, options, memo),
-      ),
+      restore(await formatLayout(input, layoutOptions, memo)),
       memo,
     );
   }
@@ -165,7 +187,7 @@ function holdDocument(text) {
 
 // Each block is visited once. Allocate a distinct marker namespace before
 // replacing whole physical lines, including any leading indentation.
-async function formatAroundBlocks(text, context, engine, memo) {
+async function formatAroundBlocks(text, context, engine, memo, literal) {
   const original = memo.parse(text);
   const starts = sourceLines(text);
   const occupied = new Set(
@@ -182,22 +204,35 @@ async function formatAroundBlocks(text, context, engine, memo) {
     policy === "crlf" || (policy === "preserve" && text.includes("\r\n"))
       ? "\r\n"
       : "\n";
-  for (const [index, node] of original.children.entries()) {
-    const range = linesOfBlock(node);
+  for (let index = 0; index < original.children.length; index++) {
+    const first = index;
+    if (literal.has(first)) while (literal.has(index + 1)) index++;
+    const range = {
+      start: linesOfBlock(original.children[first]).start,
+      end: linesOfBlock(original.children[index]).end,
+    };
     const start = starts[range.start - 1];
     let end = starts[range.end] ?? text.length;
     if (text[end - 1] === "\n") end--;
     if (text[end - 1] === "\r") end--;
     const source = text.slice(start, end);
-    try {
-      await guardedFormat(source, context, engine, memo);
-    } catch (error) {
-      requireRecoverable(error);
-      if (start < cursor) return holdDocument(text);
-      pieces.push(text.slice(cursor, start), prefix + blocks.length + "-->");
-      blocks.push({ index, range, source: source.replace(/\r\n?|\n/gu, eol) });
-      cursor = end;
+    if (!literal.has(first)) {
+      try {
+        await guardedFormat(source, context, engine, memo);
+        continue;
+      } catch (error) {
+        requireRecoverable(error);
+      }
     }
+    if (start < cursor) return holdDocument(text);
+    pieces.push(text.slice(cursor, start), prefix + blocks.length + "-->");
+    blocks.push({
+      first,
+      index,
+      range,
+      source: source.replace(/\r\n?|\n/gu, eol),
+    });
+    cursor = end;
   }
   if (!blocks.length) return holdDocument(text);
   pieces.push(text.slice(cursor));
@@ -218,19 +253,25 @@ async function formatAroundBlocks(text, context, engine, memo) {
     return holdDocument(text);
   return {
     output,
-    held: blocks.map(({ index }) => linesOfBlock(restored.children[index])),
+    held: blocks.map(({ first, index }) => ({
+      start: linesOfBlock(restored.children[first]).start,
+      end: linesOfBlock(restored.children[index]).end,
+    })),
     originalHeld: blocks.map(({ range }) => range),
   };
 }
 
 async function attemptFormat(text, context, engine, memo, precheck) {
-  try {
-    return await guardedFormat(text, context, engine, memo, precheck);
-  } catch (error) {
-    requireRecoverable(error);
+  const literal = literalBlocks(text, memo.parse(text));
+  if (!literal.size) {
+    try {
+      return await guardedFormat(text, context, engine, memo, precheck);
+    } catch (error) {
+      requireRecoverable(error);
+    }
   }
   try {
-    return await formatAroundBlocks(text, context, engine, memo);
+    return await formatAroundBlocks(text, context, engine, memo, literal);
   } catch (error) {
     requireRecoverable(error);
     return holdDocument(text);

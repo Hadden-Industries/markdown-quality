@@ -22,7 +22,12 @@ import { checkoutSnapperRuntime } from "./formatter-oracle/pinned-snapper.mjs";
 import { repositoryPython } from "./python-target.js";
 import { frontmatter } from "micromark-extension-frontmatter";
 import { gfm, gfmHtml } from "micromark-extension-gfm";
-import { micromark } from "micromark";
+import {
+  micromark,
+  parse as markdownTokens,
+  postprocess,
+  preprocess,
+} from "micromark";
 import { spawnSync } from "node:child_process";
 import {
   existsSync,
@@ -53,35 +58,47 @@ function skip(text, offset) {
 }
 const lineBreak = /[\r\n]/u;
 const closingMark = /[)\]}"'“”’»›*_~」』）】]/u;
-function followsStop(source, end) {
-  // Walk the visible suffix without moving the gap in the aligned source.
-  while (end) {
-    const last = source[end - 1];
-    if (closingMark.test(last) || /[ \t]/u.test(last)) {
-      end--;
-      continue;
-    }
-    if (last !== ">") break;
-    let start = end - 1;
-    while (start && /[ \t\r\n\f]/u.test(source[start - 1])) start--;
-    while (start && /[a-zA-Z0-9-]/u.test(source[start - 1])) start--;
-    if (
-      start < 2 ||
-      !source.startsWith("</", start - 2) ||
-      !/[a-zA-Z]/u.test(source[start])
-    )
-      break;
-    end = start - 2;
+// Independently tokenize the original spelling, including closing tags
+// whose opener precedes this paragraph. A repaired DOM can omit them.
+function markupRanges(source) {
+  const ranges = new Map();
+  const parser = markdownTokens({ extensions: htmlOptions.extensions });
+  const chunks = preprocess()(source, undefined, true);
+  for (const [phase, token] of postprocess(parser.document().write(chunks))) {
+    if (phase === "enter" && token.type === "htmlText")
+      ranges.set(token.start.offset, token.end.offset);
   }
-  return (
-    end > 0 && (source[end - 1] === "…" || terminalMarks.test(source[end - 1]))
-  );
+  return ranges;
+}
+
+// Aligned gaps arrive in source order. Advance once over the original UTF-16
+// units without substituting decoded text or changing any event offsets.
+function sentenceEndings(source) {
+  let ranges;
+  let cursor = 0;
+  let stopped = false;
+  return function followsStop(end) {
+    if (ranges === undefined)
+      ranges = source.includes("<") ? markupRanges(source) : null;
+    while (cursor < end) {
+      const after = ranges?.get(cursor);
+      if (after !== undefined) {
+        cursor = after;
+        continue;
+      }
+      const char = source[cursor++];
+      if (!closingMark.test(char) && char !== " " && char !== "\t")
+        stopped = char === "…" || terminalMarks.test(char);
+    }
+    return cursor === end && stopped;
+  };
 }
 
 /** Align on successive non-whitespace characters, retaining UTF-16 offsets even
  * with repeated prose. Never credit an unaligned comparison as agreement. */
 export function compareBreaks(source, snapper, candidate) {
   const events = [];
+  const followsStop = sentenceEndings(source);
   let i = 0,
     j = 0,
     k = 0;
@@ -103,7 +120,7 @@ export function compareBreaks(source, snapper, candidate) {
             : "candidateSplit"
           : now
             ? "snapperJoin"
-            : followsStop(source, i)
+            : followsStop(i)
               ? "authoredRemoval"
               : null;
         if (kind) events.push({ kind, offset: i });

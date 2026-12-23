@@ -25,6 +25,45 @@ import {
   sourceLines,
 } from "../src/source-positions.js";
 
+test("ambiguous nested literals reject edits and leave unrelated prose editable", () => {
+  for (const eol of ["\n", "\r\n"]) {
+    const body = "Example: <pre>**first" + eol + "second**<pre/></pre></pre>";
+    const outside = "**first" + eol + "second**";
+    for (const text of [
+      body + eol + eol + outside + eol,
+      outside + eol + eol + body + eol,
+    ]) {
+      const start = text.indexOf(eol, text.indexOf("<pre>"));
+      const edit = {
+        kind: "join",
+        start,
+        end: start + eol.length,
+        replacement: " ",
+      };
+      refused(text, [edit], apply(text, edit));
+      const expected = text
+        .replace(body, "LITERAL")
+        .replace(outside, "**first second**")
+        .replace("LITERAL", body);
+      assert.equal(
+        formatSentences(text, parse(text), { endOfLine: "preserve" }),
+        expected,
+      );
+    }
+  }
+});
+
+test("source-aware literal protection spans inline and paragraph boundaries", () => {
+  for (const text of [
+    "Example: **<code>first**\nsecond</code>\n",
+    "Example: <pre>start<pre/></pre>\n\nfirst\nsecond\n",
+  ]) {
+    const start = text.lastIndexOf("\nsecond");
+    const edit = { kind: "join", start, end: start + 1, replacement: " " };
+    refused(text, [edit], apply(text, edit));
+  }
+});
+
 test("paired HTML code owns the complete interval through nested markup", async () => {
   for (const literal of [
     "<code>one\ntwo</code>",

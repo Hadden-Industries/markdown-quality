@@ -1,6 +1,13 @@
 {
   "differences": [
     {
+      "id": "f74e4992e913c25325cc2c0ab4db99edbb81f9381ca6b944771c3c7f55ecdb26",
+      "paragraph": 17,
+      "kind": "snapperJoin",
+      "offset": 239,
+      "reason": "Snapper joins two finished sentences across an HTML line break. The first ends with a period and the next starts with a capital, so the authored break keeps one sentence per line."
+    },
+    {
       "id": "01e33363cdad54cfbec34ef695fe4bd57cc0072c994470ffad37d9755ab78cd5",
       "paragraph": 18,
       "kind": "snapperJoin",
@@ -1674,20 +1681,6 @@
       "reason": "A standalone figure precedes its caption or a separate explanatory sentence."
     },
     {
-      "id": "b619358411ad60bcab503c6066539e358926735bb2c778566270d52d66865511",
-      "paragraph": 9,
-      "kind": "snapperJoin",
-      "offset": 1,
-      "reason": "A standalone figure precedes its caption or a separate explanatory sentence."
-    },
-    {
-      "id": "b619358411ad60bcab503c6066539e358926735bb2c778566270d52d66865511",
-      "paragraph": 57,
-      "kind": "snapperJoin",
-      "offset": 1,
-      "reason": "A standalone figure precedes its caption or a separate explanatory sentence."
-    },
-    {
       "id": "7bf95e24aa2fb6ab9d33b835a0f4fa5b352b4b43e8286ac7bb0ee3a773165fbb",
       "paragraph": 5,
       "kind": "snapperJoin",
@@ -2672,13 +2665,6 @@
       "paragraph": 5,
       "kind": "snapperSplit",
       "offset": 48,
-      "reason": "Accepted by the maintainer for 5.0.0. The proposed split is inside styled text in a block quote. The approved extension admits only joins in styled text outside quotations."
-    },
-    {
-      "id": "b619358411ad60bcab503c6066539e358926735bb2c778566270d52d66865511",
-      "paragraph": 79,
-      "kind": "snapperSplit",
-      "offset": 100,
       "reason": "Accepted by the maintainer for 5.0.0. The proposed split is inside styled text in a block quote. The approved extension admits only joins in styled text outside quotations."
     },
     {

@@ -4,6 +4,7 @@ import {
   phrasingTag,
   adjacentWordLimit,
   displayLiteral,
+  literalBlocks,
   literalChildren,
   dollarLayout,
   expressionGap,
@@ -47,6 +48,7 @@ import {
 import {
   canContinueWithHtml,
   completesDefinition,
+  contentStart,
   continuationStart,
   opensFootnoteDefinition,
   parse,
@@ -1220,7 +1222,6 @@ function* proseTokens(
         ...boundary(node, range),
         ...lastAtomMark(text, node, inlineEndings),
         node,
-        ...(node.type === "html" && { siblings: children, index }),
         wordEnd:
           (text[end] === "'" ||
             text[end] === "’" ||
@@ -1786,7 +1787,18 @@ function followsBracketedLabel(text, token) {
     if (sibling < 0) return false;
     const node = nodes[sibling];
     const range = diagnosticPosition(node);
-    if (range?.end.offset !== left) return false;
+    if (!range) return false;
+    if (range.end.offset !== left) {
+      // Recovered autolinks can start after stripped list indentation.
+      // Cross exactly the separator the forward scan sees, keeping the
+      // physical break in the text and the link itself opaque.
+      if (
+        node.type !== "text" ||
+        leafEnd(text, range.end.offset, nodes[sibling + 1]) !== left
+      )
+        return false;
+      end = range.end.offset;
+    }
     left = range.start.offset;
     if (node.type === "text") continue;
     content = true;
@@ -4210,63 +4222,106 @@ function unresolvedSpeech(text, paragraph) {
   return !balancedDirections(prose, false) && !balancedDirections(prose, true);
 }
 
-// Walk only the adjacent run of closing marks, once per authored gap.
-const authoredStarter = /["'„“‘«‹「『（【([{*_~]*[\p{Lu}\p{N}]/uy;
-function authoredBoundary(text, gap, next) {
-  let cursor = gap.start;
-  while (
-    cursor &&
-    (sentenceCloser.test(text[cursor - 1]) || /[*_~]/u.test(text[cursor - 1]))
-  )
-    cursor--;
-  if (cursor === gap.start) return false;
-  if (/[ \t]/u.test(text[cursor - 1])) cursor--;
-  if (!terminalMarks.test(text[cursor - 1]) && text[cursor - 1] !== "…")
-    return false;
-  authoredStarter.lastIndex = next;
-  return authoredStarter.test(text);
-}
-
-// Inspect adjacent atoms only for a gap at a leaf edge. A masked comment
-// or break may occupy both tags of a wrapper in the parsed children.
-function protectedLeft(text, siblings, index, inlineEndings) {
-  let transparent = false;
-  while (index > 0) {
-    const node = siblings[--index];
-    if (opaqueBoundary(node)) return true;
-    if (node.type !== "html") {
-      if (!transparent) return false;
-      // Read the displayed suffix through styling and reference labels.
-      // A closing quote can follow either a complete sentence or a title.
-      for (const part of precedingText([node], 0, inlineEndings)) {
-        if (part.word !== undefined) return !part.word;
-        const value = part.value.trimEnd();
-        let end = value.length;
-        while (end && sentenceCloser.test(value[end - 1])) end--;
-        if (end)
-          return terminalMarks.test(value[end - 1]) || value[end - 1] === "…";
+// Read each paragraph once in display order. Carry terminal punctuation
+// and its closing marks across text leaves, tags and comments. Only physical
+// line endings can enter this set. Membership vetoes a join, never grants one.
+function protectedBreaks(text, paragraph, { inlineHtml, inlineEndings }) {
+  const protectedLines = new Set();
+  let stopped = false,
+    closed = false,
+    hidden = false,
+    barrier = false;
+  let pending;
+  function visible(value) {
+    if (!value) return;
+    if (pending !== undefined) {
+      const first =
+        /^[ \t"'„“‘«‹「『（【([{*_~]*([^ \t"'„“‘«‹「『（【([{*_~])/u.exec(
+          value,
+        );
+      if (first) {
+        if (/[\p{Lu}\p{N}]/u.test(first[1])) protectedLines.add(pending);
+        pending = undefined;
       }
-      if (node.type !== "text") return true;
+    }
+    let end = value.length;
+    while (end && /[ \t]/u.test(value[end - 1])) end--;
+    if (!end) return;
+    const tail = end;
+    while (
+      end &&
+      (sentenceCloser.test(value[end - 1]) || /[*_~]/u.test(value[end - 1]))
+    )
+      end--;
+    while (end && /[ \t]/u.test(value[end - 1])) end--;
+    if (end) {
+      stopped = terminalMarks.test(value[end - 1]) || value[end - 1] === "…";
+      closed = hidden = barrier = false;
+    }
+    if (tail !== end && stopped) closed = true;
+  }
+  function boundary(at) {
+    if (barrier || (stopped && hidden)) protectedLines.add(at);
+    pending = stopped && closed ? at : undefined;
+    stopped = closed = hidden = barrier = false;
+  }
+  const stack = [literalChildren(text, paragraph).values()];
+  let skipUntil = 0;
+  while (stack.length) {
+    const { value: node, done } = stack.at(-1).next();
+    if (done) {
+      stack.pop();
+      if (stopped) closed = true;
       continue;
     }
-    const hint = inlineEndings?.get(node.position?.end.offset);
-    const at = hint?.start ?? node.position.start.offset;
-    if (hint ? hint.lineBreak : isLineBreak(node.value))
-      return at > 0 && !whitespace.test(text[at - 1]);
-    if (
-      !(hint ? hint.comment || hint.closing : /^<(?:!--|\/)/u.test(node.value))
-    )
-      return false;
-    transparent = true;
-    while (index && siblings[index - 1].position?.start.offset >= at) index--;
+    const position = diagnosticPosition(node);
+    if (position && position.start.offset < skipUntil) continue;
+    if (node.type === "html" && position) {
+      const at = position.start.offset;
+      const hint = inlineHtml?.get(at);
+      if (hint?.end) skipUntil = hint.end;
+      const ending = inlineEndings?.get(hint?.end ?? position.end.offset);
+      if (!(hint?.literal ?? node.literal)) {
+        if (ending ? ending.lineBreak : isLineBreak(node.value)) {
+          barrier =
+            at > paragraph.position.start.offset &&
+            !whitespace.test(text[at - 1]);
+        }
+        if (stopped) hidden = true;
+        continue;
+      }
+    }
+    if (node.type === "text" && position) {
+      const start = node.position ? contentStart(node) : position.start.offset;
+      const raw = text.slice(start, position.end.offset);
+      let offset = 0;
+      for (const match of raw.matchAll(/\r\n?|\n/gu)) {
+        visible(raw.slice(offset, match.index));
+        boundary(start + match.index);
+        offset = match.index + match[0].length;
+      }
+      visible(raw.slice(offset));
+    } else if (node.children?.length && !opaqueInline(node)) {
+      stack.push(literalChildren(text, node).values());
+    } else {
+      stopped = closed = hidden = false;
+      pending = undefined;
+      barrier = opaqueInline(node) || node.type === "break";
+    }
   }
-  return false;
+  return protectedLines;
+}
+
+function protectedGap(lines, text, gap) {
+  let at = gap.start;
+  while (at < gap.end && /[ \t]/u.test(text[at])) at++;
+  return lines.has(at);
 }
 
 // Consume each styled atom at its position in the token stream so its joins
 // stay ordered with paragraph edits without buffering or sorting the leaves.
-function* styledJoins(text, atom, paragraph, inlineEndings) {
-  for (const { child, sibling, siblings, index } of textLeaves(text, atom)) {
+function* styledJoins(text, atom, paragraph, protectedLines) {
+  for (const { child, sibling } of textLeaves(text, atom)) {
     const position = sentencePosition(text, child, paragraph);
     if (!position || position.start.line === position.end.line) continue;
     const start = position.start.offset;
@@ -4289,12 +4344,8 @@ function* styledJoins(text, atom, paragraph, inlineEndings) {
           gap &&
           gap.start >= start &&
           gap.end <= end &&
-          !(
-            gap.start === start &&
-            protectedLeft(text, siblings, index, inlineEndings)
-          ) &&
           !(gap.end === end && sibling && opaqueBoundary(sibling)) &&
-          !authoredBoundary(text, gap, gap.end)
+          !protectedLines.has(cursor)
         )
           yield gap;
         if (text.startsWith("\r\n", cursor)) cursor++;
@@ -4322,6 +4373,8 @@ function scanParagraph(
   if (!joinsOnly && unresolvedSpeech(text, paragraph)) return false;
   const { inlineHtml } = hints;
   const { start, end } = paragraph.position;
+  const protectedLines = () =>
+    (decision.protectedLines ??= protectedBreaks(text, paragraph, hints));
   const frames = [];
   const alert = quotes
     ? /^\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(?:\r\n|\r|\n|$)/u.exec(
@@ -4471,17 +4524,7 @@ function scanParagraph(
         const ellipsis =
           token.kind === "text" && continuingEllipsis(previous.raw, token.raw);
         const continuation =
-          !authoredBoundary(text, gap, token.start) &&
-          !(
-            previous.html &&
-            previous.siblings &&
-            protectedLeft(
-              text,
-              previous.siblings,
-              previous.index + 1,
-              hints.inlineEndings,
-            )
-          ) &&
+          !protectedGap(protectedLines(), text, gap) &&
           (!previous.mark || ellipsis) &&
           !previous.raw?.endsWith("…") &&
           !previous.possibleStop &&
@@ -4583,7 +4626,7 @@ function scanParagraph(
       (!quotes &&
       token.node?.children &&
       token.node.position?.start.line !== token.node.position?.end.line
-        ? styledJoins(text, token.node, paragraph, hints.inlineEndings)
+        ? styledJoins(text, token.node, paragraph, protectedLines())
         : undefined);
     if (joins)
       for (const gap of joins) {
@@ -4804,6 +4847,15 @@ export function formatSentences(text, tree, options = {}) {
   return decideSentences(text, tree, options).output;
 }
 
+// A marker can become a block if indentation is dropped during printing.
+// Only completed, source-verified edits may authorize a join in this view.
+export function approvedJoins(text, tree, options) {
+  const joins = new Map();
+  for (const edit of decideSentences(text, tree, options).edits)
+    if (edit.kind === "join") joins.set(edit.start, edit.end);
+  return joins;
+}
+
 // Keep the compact admitted edit stream for the diagnostic pass. Recording
 // the verifier's full source trace is reserved for explicit observers.
 function decideSentences(
@@ -4827,7 +4879,7 @@ function decideSentences(
       ? "\r\n"
       : "\n";
   const heldParagraphs = listContinuations(tree, inlineHtml);
-  const heldBlocks = new Set();
+  const heldBlocks = literalBlocks(text, tree);
   function finish(output, edits) {
     const changed = edits.length !== 0;
     const status = changed

@@ -1095,6 +1095,34 @@ Retain failed evidence and the last signed head on interruption.
 A change to the approved rules, corpus expectations, review authority or any other stop condition returns to the maintainer.
 Keep Step 10, the deferred backport, external reviews and both holdout panels out of scope.
 
+###### Implementation measurements on 23 December 2026
+
+The plan was signed at `f087614` before implementation.
+Sixteen of the first 18 new tests failed on the previous formatter.
+Both ordinary prose controls passed.
+The eight reported inputs now pass through the direct and public paths with LF and CRLF.
+Marker batches of 16, 32 and 64 examples each required one candidate parse for the printer's approval set.
+The source verifier also rejects a forged join in a literal that crosses an emphasis or paragraph boundary.
+
+Two independent renderers showed that a blank line after an unclosed outer `pre` does not end its whitespace-sensitive region.
+The first proposed control expected the next paragraph to rejoin.
+RD-02 instead requires preserving that paragraph until the element closes.
+The positive control now closes both elements and the preceding paragraph can still be edited.
+The old masking test expected only three comment properties.
+It now checks the same three plus the original literal classification and the complete wrapper end required by the shared decision.
+The comparison uses micromark's inline token positions because a repaired HTML fragment can omit an end tag whose opener precedes the paragraph.
+
+The gate explains all 399 open differences, comprising 56 Snapper-only splits, 341 Snapper-only joins and two mid-sentence omissions.
+One newly observed reference join combined two complete sentences across a line break element.
+The guide keeps those sentences on separate lines.
+Two figure boundaries and one styled quotation now agree in open document `b619358411ad60bcab503c6066539e358926735bb2c778566270d52d66865511`.
+The earlier acceptance at paragraph 79, offset 100 remains part of the decision history at `8f7e663`.
+The open set has 28 held ranges across 23 documents, including five whole-document fallbacks.
+The anonymous totals show 19 splits, 121 joins and no lost breaks.
+Neither partition reported a refusal, confirmed page change, repeat edit or remaining sentence or formatter error.
+One renderer disagreement remains on the open set.
+Step 9 clearance still requires the bounded redesign verdict and the final cumulative ordinary review.
+
 **Formatter review and first repair round, 23 December 2026.**
 The read-only native GPT-6.3 Astra Max review of `dce9ecb` through `f876bf8` covered 55 paths and 39,398 diff lines.
 The verdict was incorrect with three P1 and ten P2 findings.

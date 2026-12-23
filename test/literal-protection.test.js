@@ -71,6 +71,8 @@ test("only genuine inline opening tags supply break offsets after masking", () =
     comment: true,
     canBreak: false,
     hasWord: true,
+    literal: false,
+    end: wrappers[1] - 1,
   });
   assert.equal(masked.restore(masked.text), source);
 });

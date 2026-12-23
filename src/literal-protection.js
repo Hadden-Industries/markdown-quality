@@ -49,35 +49,102 @@ const inlineParents = new Set([
   "linkReference",
 ]);
 
+const literalTag = /^<(\/?)(code|pre)(?=[ \t\r\n/>])/iu;
+
+// Inline HTML can cross Markdown parents and even block boundaries. An
+// unmatched pre still owns whitespace after the last inner close. Bound
+// uncertain spans in source order and merge overlapping ranges once.
+export function literalBlocks(text, tree) {
+  const held = new Set();
+  if (!/<(?:pre|code)(?=[ \t\r\n/>])/iu.test(text)) return held;
+  const open = { pre: [], code: [] };
+  const ranges = new Map();
+  function hold(first, last) {
+    ranges.set(first, Math.max(last, ranges.get(first) ?? first));
+  }
+  for (const [index, block] of tree.children.entries()) {
+    const pending = [{ node: block, parent: tree }];
+    while (pending.length) {
+      const { node, parent } = pending.pop();
+      if (node.type !== "html") {
+        for (let i = (node.children?.length ?? 0) - 1; i >= 0; i--)
+          pending.push({ node: node.children[i], parent: node });
+        continue;
+      }
+      const tag = literalTag.exec(node.value);
+      if (!tag) continue;
+      const stack = open[tag[2].toLowerCase()];
+      if (!tag[1]) {
+        // Parsed HTML blocks already own their complete payload.
+        if (inlineParents.has(parent.type)) stack.push({ index, parent });
+      } else if (stack.length) {
+        const start = stack.pop();
+        if (start.parent !== parent) hold(start.index, index);
+        if (stack.length) stack[0].nested = true;
+      }
+    }
+  }
+  if (open.pre.length) hold(open.pre[0].index, tree.children.length - 1);
+  if (open.code[0]?.nested) hold(open.code[0].index, tree.children.length - 1);
+  let through = -1;
+  for (let i = 0; i < tree.children.length; i++) {
+    through = Math.max(through, ranges.get(i) ?? -1);
+    if (i <= through) held.add(i);
+  }
+  return held;
+}
+
 /** Present paired code and pre tags as one literal to layout and sentence consumers.
  * The parser owns tokenization, so apparent tags in quoted attributes, comments
  * or Markdown code spans cannot end a pair. Leave the public tree untouched. */
 export function literalChildren(text, parent) {
   const children = parent.children ?? [];
-  if (children.length < 2 || !inlineParents.has(parent.type)) return children;
-  let code, pre, pairs;
-  for (let i = 0; i < children.length; i++) {
-    const child = children[i];
-    if (child.type !== "html" || !child.position) continue;
-    // Neither element is void. Even an apparent self-closing slash
-    // cannot release the following content before a matching end tag.
-    const tag = /^<(\/?)(code|pre)(?=[ \t\r\n/>])/iu.exec(child.value);
-    if (!tag) continue;
-    const stack =
-      tag[2].toLowerCase() === "code" ? (code ??= []) : (pre ??= []);
-    if (!tag[1]) stack.push(i);
-    else if (stack.length) (pairs ??= new Map()).set(stack.pop(), i);
+  let pairs;
+  if (parent.type === "root") {
+    const held = literalBlocks(text, parent);
+    if (!held.size) return children;
+    pairs = new Map();
+    let first;
+    for (const index of held) {
+      if (!held.has(index - 1)) first = index;
+      pairs.set(first, index);
+    }
+  } else {
+    if (children.length < 2 || !inlineParents.has(parent.type)) return children;
+    let code, pre;
+    for (let i = 0; i < children.length; i++) {
+      const child = children[i];
+      if (child.type !== "html" || !child.position) continue;
+      // Neither element is void. Even an apparent self-closing slash
+      // cannot release the following content before a matching end tag.
+      const tag = literalTag.exec(child.value);
+      if (!tag) continue;
+      const stack =
+        tag[2].toLowerCase() === "code" ? (code ??= []) : (pre ??= []);
+      if (!tag[1]) stack.push(i);
+      else if (stack.length) {
+        // A nested opener can consume the only closer. Keep the outer
+        // interval through the last available close, even in that case.
+        (pairs ??= new Map()).set(stack[0], i);
+        stack.pop();
+      }
+    }
   }
   if (!pairs) return children;
   const result = [];
   for (let i = 0; i < children.length; i++) {
-    const close = pairs.get(i);
+    let close = pairs.get(i);
     if (close === undefined) result.push(children[i]);
     else {
+      // Merge crossed code/pre pairs before slicing. Each child inside
+      // the union is visited once, even when another pair extends it.
+      for (let j = i + 1; j < close; j++)
+        close = Math.max(close, pairs.get(j) ?? close);
       const { start } = children[i].position,
         { end } = children[close].position;
       result.push({
         type: "html",
+        literal: true,
         position: { start, end },
         value: text.slice(start.offset, end.offset),
       });
@@ -256,6 +323,7 @@ export function protectOpaqueLiterals(
         replacement,
         raw,
         inlineHtml: inline && node.type === "html",
+        literal: node.literal === true,
         blockComment:
           !inline && node.type === "html"
             ? isStandaloneHtmlComment(raw)
@@ -293,10 +361,9 @@ export function protectOpaqueLiterals(
       const { html } = record;
       inlineHtml.set(record.start + displacement, {
         canBreak: canContinueWithHtml(html),
-        ...(role && {
-          role,
-          end: record.start + displacement + record.replacement.length,
-        }),
+        ...(role && { role }),
+        end: record.start + displacement + record.replacement.length,
+        literal: record.literal,
         comment: html.startsWith("<!--"),
         hasWord: /[\p{L}\p{N}]/u.test(html),
       });
@@ -310,6 +377,7 @@ export function protectOpaqueLiterals(
         ...record.code,
         lineBreak: record.inlineHtml && isLineBreak(record.html),
         closing: record.inlineHtml && record.html.startsWith("</"),
+        literal: record.literal,
         role,
         comment: record.inlineHtml && record.html.startsWith("<!--"),
       });

@@ -190,6 +190,7 @@ test("both partitions enforce every safety check with only anonymous totals for 
 
 test("authored removal detection recognizes the supported stops and closers", () => {
   for (const ending of [
+    "Stop!</em>",
     "<em>Stop!</em>",
     "<span><i>Stop!</i></span>",
     "„<em>Stop!</em>“",
@@ -242,6 +243,38 @@ test("comparison budgets all document findings together after applying holds", a
   });
   assert.equal(report.errors[0]?.code, "DIAGNOSTIC_LIMIT");
   assert.equal((await observeDocument(input)).refusal, report.errors[0].code);
+});
+
+test("the independent comparison sees empty markup without shifting UTF-16 offsets", () => {
+  for (const prefix of ["", "🙂 "]) {
+    for (const wrapper of [
+      '<a id="end"></a>',
+      '<a title=">"><i></i></a><!--x-->',
+      '<!--x--><span id="end"></span>',
+    ]) {
+      const ending = prefix + "<em>Stop!</em>" + wrapper;
+      const source = ending + "\nNext.";
+      assert.deepEqual(compareBreaks(source, source, ending + " Next."), [
+        { kind: "authoredRemoval", offset: ending.length },
+      ]);
+    }
+  }
+  const words = '<em>Stop!</em><a id="end">word</a>\nNext.';
+  assert.deepEqual(compareBreaks(words, words, words.replace("\n", " ")), []);
+});
+
+test("an ambiguous preformatted region can continue past a blank line", async () => {
+  const first = "Example: <pre>**first\nsecond**<pre/></pre>";
+  const body = "\n\nIndependent. More.\n";
+  for (const close of ["", "</pre>"]) {
+    const input = first + close + body;
+    const observation = await observeDocument(input);
+    assert.equal(observation.refusal, undefined);
+    assert.equal(observation.page, "same");
+    assert.equal(observation.repeat, false);
+    assert.equal(observation.errors, 0);
+    assert.equal(observation.heldBlocks, close ? 0 : 1);
+  }
 });
 
 test("the public manifest freezes distinct upstream documents without text", async () => {

@@ -68,15 +68,14 @@ export function* textLeaves(text, parent) {
     else if (child.type === "text")
       yield {
         child,
-        siblings: frame.children,
-        index: frame.index - 1,
         sibling: frame.children[frame.index],
         nested: nested || stack.length > 1,
       };
   }
 }
 
-/** Only indentation after a physical break can extend to an inline sibling. */
+/** In either traversal direction, only horizontal indentation after a
+ * physical break can bridge a leaf and its parsed successor. */
 export function leafEnd(text, right, sibling) {
   // A recovered sibling can bound the gap without granting edit access
   // to the sibling itself. Only sentencePosition can authorize a leaf.
@@ -89,7 +88,7 @@ export function leafEnd(text, right, sibling) {
     : right;
 }
 
-export function* paragraphs(tree) {
+export function* paragraphs(tree, omitted) {
   const pending = [{ node: tree, quotes: 0 }];
   let occurrence = 0;
   while (pending.length) {
@@ -98,14 +97,15 @@ export function* paragraphs(tree) {
     if (node.type === "paragraph") yield { node, quotes, task, slot };
     else if (!opaqueBlocks.has(node.type)) {
       for (let index = (node.children?.length ?? 0) - 1; index >= 0; index--)
-        pending.push({
-          node: node.children[index],
-          task:
-            index === 0 &&
-            node.type === "listItem" &&
-            typeof node.checked === "boolean",
-          quotes: quotes + Number(node.type === "blockquote"),
-        });
+        if (node !== tree || !omitted?.has(index))
+          pending.push({
+            node: node.children[index],
+            task:
+              index === 0 &&
+              node.type === "listItem" &&
+              typeof node.checked === "boolean",
+            quotes: quotes + Number(node.type === "blockquote"),
+          });
     }
   }
 }

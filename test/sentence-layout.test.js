@@ -74,6 +74,77 @@ for (const [input, expected] of [
 
 for (const [label, input, expected = input, printed = expected] of [
   [
+    "source-aware literal across closing emphasis",
+    "Example: **<code>first**\nsecond</code>\n",
+  ],
+  [
+    "source-aware literal across opening emphasis",
+    "Example: <code>first\n**second</code>**.\n",
+  ],
+  [
+    "source-aware unclosed pre through the last paragraph",
+    "Before. More.\n\nExample: <pre>**first\nsecond**<pre/></pre>\n\nIndependent. More.\n",
+    "Before.\nMore.\n\nExample: <pre>**first\nsecond**<pre/></pre>\n\nIndependent. More.\n",
+  ],
+  [
+    "source-aware pre stops at the closing block",
+    "Example: <pre>first\nsecond\n\nStill here. More.\n\n</pre>\n\nAfter. More.\n",
+    "Example: <pre>first\nsecond\n\nStill here. More.\n\n</pre>\n\nAfter.\nMore.\n",
+  ],
+  [
+    "source-aware completed sentence before a line break element",
+    "One thing happened. <br>\nIt was followed by another.\n",
+  ],
+  [
+    "source-aware nested slash tag",
+    "Example: <pre>**first\nsecond**<pre/></pre>\n",
+  ],
+  [
+    "source-aware nested code and slash",
+    'Example: <code>**first\nsecond**<code data-x="/" /></code>\n',
+  ],
+  [
+    "source-aware crossed literal tags",
+    "Example: <pre>**first\nsecond**<code></pre>**third\nfourth**</code>\n",
+  ],
+  ["source-aware marker after nested emphasis", "**Say “*Stop!*”\n2. next**\n"],
+  [
+    "source-aware unresolved speech before marker",
+    "Use ``red'' and “blue then „green\n        - more\n",
+  ],
+  ["source-aware closing HTML inside quotation", "„<em>Stop!</em>“\nNext.\n"],
+  [
+    "source-aware comment nested in emphasis",
+    "**Say *„Stop!“<!--x-->*\nNext.**\n",
+  ],
+  ["source-aware padding before closer", "**<em>«Stop! »</em>\nNext.**\n"],
+  [
+    "source-aware recovered list possessive",
+    "- [Contact\n  a@b.org][]'s addresses. Next item.\n",
+    "- [Contact a@b.org][]'s addresses.\n  Next item.\n",
+  ],
+  [
+    "source-aware recovered numbered list possessive",
+    "10. [Contact\n    a@b.org][]'s addresses. Next item.\n",
+    "10. [Contact a@b.org][]'s addresses.\n    Next item.\n",
+  ],
+  ["source-aware empty anchor", '<em>Stop!</em><a id="end"></a>\nNext.\n'],
+  [
+    "source-aware title control",
+    "**Say “*Namex*”\n2. next**\n",
+    "**Say “*Namex*” 2. next**\n",
+  ],
+  [
+    "source-aware word in anchor",
+    '<em>Stop!</em><a id="end">word</a>\nnext.\n',
+    '<em>Stop!</em><a id="end">word</a> next.\n',
+  ],
+  [
+    "source-aware independent prose after nested literal",
+    "Example: <pre>**first\nsecond**<pre/></pre></pre>\n\n**first\nsecond**\n",
+    "Example: <pre>**first\nsecond**<pre/></pre></pre>\n\n**first second**\n",
+  ],
+  [
     "quoted title before invisible comment",
     "Read the [“A title”][ref]<!--x-->\nsection now.\n\n[ref]: https://example.com\n",
     "Read the [“A title”][ref]<!--x--> section now.\n\n[ref]: https://example.com\n",
@@ -239,6 +310,23 @@ for (const [label, input, expected = input, printed = expected] of [
     }
   });
 }
+
+test("source-aware protected gaps survive combinations of wrappers and padding", () => {
+  const wrappers = [
+    (s) => s,
+    (s) => "<em>" + s + "</em>",
+    (s) => "*" + s + "*",
+    (s) => s + "<!--x-->",
+    (s) => "<a id='x'></a>" + s + "<!--y-->",
+  ];
+  for (const outer of wrappers)
+    for (const inner of wrappers)
+      for (const pad of ["", " "]) {
+        const body = outer("„" + inner("Stop!") + pad + "“");
+        const raw = "Say " + body + "\nNext.\n";
+        assert.equal(formatSentences(raw, parse(raw)), raw, raw);
+      }
+});
 
 test("all directional closing marks retain authored breaks before words and numbers", () => {
   for (const [open, close] of [
