@@ -204,6 +204,8 @@ test("a wrapped line joins where no sentence stops before the break", async () =
     "Use \x60a.b\x60\nnow.\n",
     "See [the guide](https://example.com/)\nnow.\n",
     "Use $x +\ny$ now.\n",
+    // A number alone on its line gets no backslash.
+    "The secret number is\n38.\n",
   ])
     assert.equal(
       (await formatPublicly(input)).output,

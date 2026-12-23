@@ -815,7 +815,7 @@ test("a number starting a list-like continuation cannot leave an error after pri
     ["Hello. 2. test.\n", "Hello. 2. test.\n"],
     ["- Hello. 2) Test.\n", "- Hello. 2) Test.\n"],
     ["Hello. 2) Test. Done.\n", "Hello. 2) Test.\nDone.\n"],
-    ["Hello. 1949. Test.\n", "Hello.\n1949\\.\nTest.\n"],
+    ["Hello. 1949. Test.\n", "Hello.\n1949.\nTest.\n"],
   ]) {
     let text = input;
     for (const mode of ["format", "check", "format"]) {

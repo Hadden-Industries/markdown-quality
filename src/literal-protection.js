@@ -45,7 +45,7 @@ function exposesFormula(source, block) {
 
 /** Find each formula that a site could read in the text of one paragraph. It
  * reads past every line break, even where the layout rules end a formula. */
-export function readableFormulas(text) {
+function readableFormulas(text) {
   const anyLineBreak = (_, start) => ({ start, end: start + 1 });
   return scanInlineMath(text, 0, text.length, anyLineBreak);
 }

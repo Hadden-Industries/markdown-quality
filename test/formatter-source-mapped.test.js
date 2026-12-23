@@ -501,7 +501,7 @@ test("a printer whitespace change keeps an independent sentence edit anchored to
   );
 });
 
-test("opaque markup, line-start escapes and adjacent formulas survive both layout passes", async (t) => {
+test("opaque markup, line-start markers and adjacent formulas survive both layout passes", async (t) => {
   const { setup, engine } = wrapperEngine("lf");
   const literal = "$2h^2  +  3. Total: 11$";
   for (const [name, input, target = input] of [
@@ -521,9 +521,9 @@ test("opaque markup, line-start escapes and adjacent formulas survive both layou
     [
       "continuation",
       "Use $x  +  y$ in case\n2.\n",
-      "Use $x  +  y$ in case 2\\.\n",
+      "Use $x  +  y$ in case 2.\n",
     ],
-    ["marker", "Use $x$.\n2.\n", "Use $x$.\n2\\.\n"],
+    ["marker", "Use $x$.\n2.\n"],
     ["ordinary spacing", "Price: $10 + tax. Discount: −  5$.\n"],
     [
       "escaped price spacing",

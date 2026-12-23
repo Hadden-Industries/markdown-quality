@@ -4,7 +4,6 @@ import {
   dollarLayout,
   expressionGap,
   literalChildren,
-  readableFormulas,
 } from "./literal-protection.js";
 import { digest, fail } from "./contracts.js";
 import { printableText } from "./source-positions.js";
@@ -159,18 +158,6 @@ function normalizeProse(raw, heading) {
     .replace(/[ \t]+/gu, " ");
 }
 
-// A backslash keeps a line with nothing but a number and a full stop out of a
-// list. Inside a formula it would be another character.
-function escapeNumberLines(plain) {
-  let formulas;
-  let next = 0;
-  return plain.replace(/\n([0-9]{1,9})\.(?=\n|$)/gu, (line, number, at) => {
-    formulas ??= [...readableFormulas(plain)];
-    while (formulas[next]?.end <= at) next++;
-    return formulas[next]?.start < at ? line : `\n${number}\\.`;
-  });
-}
-
 // Four columns keep a line that could start a block inside its paragraph, in
 // every container. The sentence pass alone decides whether that line joins.
 // The text can itself start a line, and another inline can continue its last.
@@ -202,10 +189,6 @@ function renderInlines(text, block, context) {
     switch (node.type) {
       case "text": {
         let plain = normalizeText(raw, heading, quotes);
-        // A numeric marker at the edge of a label is still followed by
-        // inline syntax. Limit standalone number escapes to paragraph text.
-        if (siblings === children && !heading && !table)
-          plain = escapeNumberLines(plain);
         // A hard break loses indentation even inside emphasis or a link.
         // Shortcut and collapsed labels must retain their identifier.
         const afterBreak = siblings?.[index - 1]?.type === "break";

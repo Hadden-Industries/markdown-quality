@@ -15,6 +15,7 @@ import { fixtures } from "../scripts/formatter-oracle-cases.mjs";
 import { literalInputs } from "../scripts/formatter-oracle-literals.mjs";
 import { sentenceExamples } from "../scripts/formatter-oracle-sentences.mjs";
 import { externalCases, gum, mdreflow } from "./external-sentence-corpus.js";
+import { replaceFirst } from "./helpers.js";
 
 function gitBlob(text) {
   return createHash("sha1")
@@ -181,7 +182,17 @@ test("hard breaks and literal block starters survive the complete document pipel
   const root = fileURLToPath(new URL("../", import.meta.url));
   for (const name of ["hard-breaks", "block-interrupt-escape"]) {
     const { input, expected } = mdreflow.pairs.find((row) => row.name === name);
-    for (const source of [input, expected])
+    // The other tool escapes a number alone on its line. GFM does not need that,
+    // so ours adds no backslash and keeps an authored one.
+    const target =
+      name === "block-interrupt-escape"
+        ? replaceFirst(expected, "1\\.", "1.")
+        : expected;
+    for (const [source, output] of [
+      [input, target],
+      [target, target],
+      [expected, expected],
+    ])
       for (const mode of ["check", "format"]) {
         const result = await processLogicalDocument({
           root,
@@ -191,7 +202,7 @@ test("hard breaks and literal block starters survive the complete document pipel
         });
         assert.deepEqual(result.errors, [], name);
         assert.deepEqual(result.writtenPaths, [], name);
-        const changed = mode === "check" && source !== expected;
+        const changed = mode === "check" && source !== output;
         assert.equal(result.exitCode, changed ? 1 : 0, name);
         assert.deepEqual(
           result.diagnostics.map((t) => t.rule),
@@ -200,7 +211,7 @@ test("hard breaks and literal block starters survive the complete document pipel
         );
         assert.equal(
           Buffer.from(result.document.contentBase64, "base64").toString(),
-          mode === "check" ? source : expected,
+          mode === "check" ? source : output,
           name,
         );
       }

@@ -42,6 +42,16 @@ const examples = [
     ],
   ],
   [
+    "a number alone on a line, which cannot start a list inside a paragraph",
+    [
+      "See item\n1.\nNext.\n",
+      "See item\n38.\n    Next.\n",
+      "- See item\n  1.\n    Next.\n",
+      "> 1. See item\n>    2.\n>    Next.\n",
+      "1. See item\n2.\n",
+    ],
+  ],
+  [
     "a table header takes precedence over a definition-like row",
     [
       "note\n[r]: missing.md\n|---|\n\n[r]\n",
