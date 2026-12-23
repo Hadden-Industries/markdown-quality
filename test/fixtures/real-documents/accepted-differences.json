@@ -2905,6 +2905,56 @@
       "paragraph": 1,
       "offset": 195,
       "verdict": "right"
+    },
+    {
+      "id": "6f2bcfed3d9e2fcd13a8c9cbbf12e1e9ab558852468f478c6786f43daf90aeea",
+      "paragraph": 11,
+      "offset": 36,
+      "verdict": "right"
+    },
+    {
+      "id": "ef78720c006d22c4c2ce02f248a175364f692eab5f9cc855829a731ac6e7f073",
+      "paragraph": 19,
+      "offset": 43,
+      "verdict": "right"
+    },
+    {
+      "id": "29c19c92c7594a33645db1bcdf74f2804b80c7ac6f60eb040e2073e8d4336f41",
+      "paragraph": 44,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "bc561d4c739998632781d274aa55fe3d0c609ad9d4cc614bc328c84093ebb35a",
+      "paragraph": 16,
+      "offset": 50,
+      "verdict": "wrong",
+      "reason": "The break separates a numbered marker from its explanation within an admonition."
+    },
+    {
+      "id": "aad8cb1a020ee983db50cefc6c8a6da6e7fd22a435cf522a4edb3eb3e1309b02",
+      "paragraph": 61,
+      "offset": 80,
+      "verdict": "right"
+    },
+    {
+      "id": "79f7c835ee177fb0ea90aed9361200852bb63432e490198b6c87350aa57d992a",
+      "paragraph": 38,
+      "offset": 559,
+      "verdict": "right"
+    },
+    {
+      "id": "e4b48d6b14f681c70fce3138de1ca72ad7f640dc1efdd1b08ee5ce3b921c1c27",
+      "paragraph": 40,
+      "offset": 306,
+      "verdict": "right"
+    },
+    {
+      "id": "281d1724d7f3476cc82e1cf0be1430b5be68ef08f1e590311f488c063280396d",
+      "paragraph": 24,
+      "offset": 175,
+      "verdict": "right"
     }
   ]
 }

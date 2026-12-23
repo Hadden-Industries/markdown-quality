@@ -7,7 +7,8 @@ import {
 } from "./literal-protection.js";
 import { digest, fail } from "./contracts.js";
 import { numericContinuation, printableText } from "./source-positions.js";
-import { contentStart } from "./markdown-parser.js";
+import { emphasisMarker } from "./policy-formatting.js";
+import { contentStart, continuationStart } from "./markdown-parser.js";
 
 const eol = /\r\n|\r|\n/gu;
 const horizontalEdges = /^[ \t]+|[ \t]+$/gu;
@@ -135,23 +136,44 @@ function imageLabel(raw) {
   fail("PRESERVATION", "Image label has no final authored bracket.");
 }
 
-function normalizeText(raw, heading, quotes) {
+// printableText removes indentation. Match physical continuations against
+// the authored line, then carry only their LF offsets into prose layout.
+function indentedMarkers(text, node, block, raw) {
+  if (!node.position || !/\n[-+*#=~\x60]/u.test(raw)) return;
+  const source = text.slice(contentStart(node), node.position.end.offset);
+  const marker =
+    /(?: {4}| {0,3}\t)[ \t]*(?:[-+*](?=[ \t\r\n]|$)|#{1,6}(?=[ \t\r\n]|$)|(?:-+|=+)[ \t]*(?=[\r\n]|$)|~{3,}|\x60{3,}[^\x60\r\n]*(?=[\r\n]|$))/uy;
+  let cursor = 0,
+    joins;
+  for (const match of source.matchAll(eol)) {
+    const at = raw.indexOf("\n", cursor);
+    cursor = at + 1;
+    const start = contentStart(node) + match.index + match[0].length;
+    marker.lastIndex = continuationStart(block, start);
+    if (marker.test(text)) (joins ??= new Set()).add(at);
+  }
+  return joins;
+}
+
+function normalizeText(raw, heading, quotes, joins) {
   let offset = 0;
   const pieces = [];
   const softGap = heading || quotes ? undefined : expressionGap;
   for (const range of dollarLayout(raw, 0, raw.length, softGap)) {
     pieces.push(
-      normalizeProse(raw.slice(offset, range.start), heading),
+      normalizeProse(raw.slice(offset, range.start), heading, joins, offset),
       raw.slice(range.start, range.end),
     );
     offset = range.end;
   }
-  if (!offset) return normalizeProse(raw, heading);
-  pieces.push(normalizeProse(raw.slice(offset), heading));
+  if (!offset) return normalizeProse(raw, heading, joins);
+  pieces.push(normalizeProse(raw.slice(offset), heading, joins, offset));
   return pieces.join("");
 }
 
-function normalizeProse(raw, heading) {
+function normalizeProse(raw, heading, joins, offset = 0) {
+  if (joins)
+    raw = raw.replace(/\n/gu, (lf, at) => (joins.has(offset + at) ? " " : lf));
   const spaced = raw.replace(/[ \t]*\n[ \t]*/gu, heading ? " " : "\n");
   return (
     spaced
@@ -170,17 +192,22 @@ function renderInlines(text, block, context) {
   function renderChildren(node, identifier) {
     return literalChildren(text, node)
       .map((child, index, siblings) =>
-        render(child, index, siblings, identifier),
+        render(child, index, siblings, identifier, node),
       )
       .join("");
   }
-  const render = (node, index, siblings, identifier = false) => {
+  const render = (node, index, siblings, identifier = false, parent) => {
     const raw = node.position
       ? sourceOf(text, node, quotes, block)
       : (node.value ?? "");
     switch (node.type) {
       case "text": {
-        let plain = normalizeText(raw, heading, quotes);
+        let plain = normalizeText(
+          raw,
+          heading,
+          quotes,
+          indentedMarkers(text, node, block, raw),
+        );
         // A lazy continuation can start with a literal greater-than sign.
         // It must not become a new quote after canonical indentation.
         if (quotes) plain = plain.replaceAll("\n>", "\n\\>");
@@ -226,7 +253,7 @@ function renderInlines(text, block, context) {
               ? /^~~/u.test(raw)
                 ? "~~"
                 : "~"
-              : "*";
+              : emphasisMarker(parent);
         return marker + renderChildren(node, identifier) + marker;
       }
       case "footnoteReference":

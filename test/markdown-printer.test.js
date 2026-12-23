@@ -9,6 +9,31 @@ const layout = (text, options) => printMarkdown(text, parse(text), options);
 
 for (const [label, source, expected] of [
   [
+    "only-child emphasis retains its nesting while neighboring emphasis becomes canonical",
+    "Choose **_one_** or **another _one_ here** with _care_. __*or*__ ***more***\n",
+    "Choose **_one_** or **another *one* here** with *care*. **_or_** ***more***\n",
+  ],
+  [
+    "indented paragraph markers stay in prose but real list markers stay structural",
+    "Some text\n        - more text\n\n- first\n- second\n",
+    "Some text - more text\n\n- first\n- second\n",
+  ],
+  [
+    "a line of indented equals signs is prose and a real underline still creates a heading",
+    "A title\n===\n\nSome text\n    ===\n",
+    "# A title\n\nSome text ===\n",
+  ],
+  [
+    "ordinary continuations that resemble markers retain soft breaks",
+    "Some text\n        #tag\n        ####### heading\n        -word\n        ===no\n        \x60\x60\x60a\x60b\n",
+    "Some text\n#tag\n####### heading\n-word\n===no\n\x60\x60\x60a\x60b\n",
+  ],
+  [
+    "deeply indented markers before styled text and at the end of a paragraph",
+    "Some text\n        - *something*\n\nOne\n\t# Hi\n\nTwo\n    #\n",
+    "Some text - *something*\n\nOne # Hi\n\nTwo #\n",
+  ],
+  [
     "ATX and Setext titles, authored emphasis, and paragraph spacing",
     "#   Title   ####\n\nNormal   lone  words\tand\n  line.\n\nSetext\n---\n\n_x_ and __strong__.\n",
     "# Title\n\nNormal lone words and\nline.\n\n## Setext\n\n*x* and **strong**.\n",

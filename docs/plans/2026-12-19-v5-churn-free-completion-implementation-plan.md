@@ -662,6 +662,22 @@ Both sets still have zero refusals, confirmed page changes, repeat changes and r
 - **Done when:** the first three inputs in RD-06 format without a held block, their pages are unchanged and a second format changes nothing.
   The expected results are `- One\n\n  More text.\n\n- Two\n`, `Some text - more text\n` and the unchanged `Choose one **_or_** the other.\n`.
 
+**Step 3 complete, 23 December 2026.**
+All 13 guarded examples initially required a hold, including the three RD-06 examples.
+The corrected list comparison calculates looseness independently at every list level.
+Adding a blank line to a genuinely tight outer list still trips the guard even when its inner list is loose.
+The printer checks indentation before removing it and joins prose that would otherwise become a marker.
+It preserves the nesting of an emphasis node that is the only child of strong text.
+All 13 cases now match their expected bytes without a hold, render the same page and repeat unchanged.
+
+The open set went from 153 retained layout ranges in 120 documents to 21 in 17 documents.
+Whole-document fallbacks fell from six to five.
+No refusals, confirmed page changes, repeat changes or remaining errors appeared.
+The comparison now includes one additional split inside styled block quote text and one additional join between links in a list.
+That leaves 59 Snapper-only splits, 4,501 joins and eight authored breaks lost.
+The eight new sample judgments include six correct breaks and two misplaced breaks in documentation directives.
+The held-back totals show 12 retained ranges in seven files, with no change to the four safety checks.
+
 #### Step 4: Install the closed math rule
 
 - **Files:** `src/inline-math.js` and its tests.

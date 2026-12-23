@@ -6,6 +6,7 @@ import { parse } from "../src/analysis.js";
 import { resolveEngineTool } from "../src/engine-identity.js";
 import { createSentenceRuntime } from "../src/sentence-runtime.js";
 import { defaultAnalyzerLimits } from "../src/analyzer-limits.js";
+import { comparePages } from "../scripts/real-documents.mjs";
 import { formatDocument, prepareFormattedDocument } from "../src/formatting.js";
 import {
   bindSentenceCheck,
@@ -22,6 +23,62 @@ const tool = {
   },
 };
 const clean = { wouldReformat: false, diagnostics: [] };
+
+for (const [input, expected] of [
+  ["- One\n\n  More text.\n- Two\n", "- One\n\n  More text.\n\n- Two\n"],
+  ["Choose one **_or_** the other.\n", "Choose one **_or_** the other.\n"],
+  ["__*or*__ and ***more***\n", "**_or_** and ***more***\n"],
+  ...[
+    "- more text",
+    "+ more text",
+    "* more text",
+    "# Heading",
+    "=",
+    "-",
+    "===",
+    "---",
+    "~~~sh",
+    "\x60\x60\x60js",
+  ].map((marker) => [
+    "Some text\n        " + marker + "\n",
+    "Some text " + marker + "\n",
+  ]),
+]) {
+  test("safe layout avoids holding " + JSON.stringify(input), async () => {
+    const config = {
+      layout: { endOfLine: "lf", tabWidth: 2 },
+      analyzerLimits: defaultAnalyzerLimits,
+    };
+    const engine = createSentenceRuntime(resolveEngineTool(), config);
+    const format = (text) =>
+      prepareFormattedDocument(
+        text,
+        { config },
+        { admitsPrecheck: () => false, format: engine.format },
+      );
+    const first = await format(input);
+    assert.equal(first.held, undefined);
+    assert.equal(first.output, expected);
+    assert.equal(comparePages(input, expected), "same");
+    const second = await format(first.output);
+    assert.equal(second.held, undefined);
+    assert.equal(second.output, expected);
+  });
+}
+
+test("inserting a blank line into a genuinely tight list still trips preservation", async () => {
+  for (const [tight, end] of [
+    ["- One\n- Two\n", 2],
+    ["- One\n  - x\n\n  - y\n- Two\n", 5],
+  ]) {
+    const attack = await observeFormatting(tight, "identity", [
+      "\n- Two",
+      "\n\n- Two",
+    ]);
+    assert.equal(attack.result.output, tight);
+    assert.deepEqual(attack.result.held, [{ start: 1, end }]);
+  }
+});
 
 // The injected engine controls only sentence calls. Real Markdown layout and the
 // preservation/convergence decisions are still exercised here.

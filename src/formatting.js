@@ -13,11 +13,21 @@ import {
 import { protectOpaqueLiterals } from "./literal-protection.js";
 import { createDocumentMemo } from "./document-memo.js";
 import { sourceLines } from "./source-positions.js";
-function semantic(node) {
+function semantic(node, listSpread) {
+  // A blank between items or between blocks of one item makes the entire
+  // list loose. Keep that distinction independently for each nested list.
+  const spread =
+    node.type === "list"
+      ? node.spread || node.children.some((item) => item.spread)
+      : listSpread;
   const value = {};
   for (const [key, item] of Object.entries(node)) {
     if (key === "position") continue;
-    if (key === "children") value.children = item.map(semantic);
+    if (key === "children")
+      value.children = item.map((child) =>
+        semantic(child, node.type === "list" ? spread : undefined),
+      );
+    else if (key === "spread" && spread !== undefined) value.spread = spread;
     else if (key === "value" && node.type === "text") {
       // The public task text includes only the LF half of a CRLF separator.
       // Exclude precisely that parser-owned fragment from the prose value.
