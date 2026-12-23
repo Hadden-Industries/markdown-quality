@@ -213,14 +213,14 @@ In `[the guide][id]` only the displayed words can rejoin.
 Shortcut and collapsed reference labels retain their spelling because they also identify the target.
 
 The formatter keeps explicit quote continuations, one badge per line, breaks inside code and breaks after an attached `<br>`.
-A sentence stop followed by closing marks and a line break stays separate from a word beginning with a capital or digit, even across closing emphasis markers.
-An invisible HTML comment cannot cancel the preceding sentence stop.
-A lowercase continuation after three periods can rejoin the preceding words.
+It also keeps every line break after a sentence stop.
+Closing marks, spaces, tags, comments and footnote references between the stop and the break do not count, and what follows the break does not matter.
+Only three periods directly before a lowercase letter on the next line can rejoin.
 
 ### What counts as prose
 
 The sentence pass skips headings and tables.
-Inline code and paired inline HTML `<code>` elements protect their contents, including nested markup.
+Inline code protects its contents, and so do the HTML elements under [raw HTML](#raw-html).
 An inline code span, emphasized phrase or visible link label can start a sentence.
 Images and textless links are opaque.
 Their alternative text, destination, title and fragment supply no next word.
@@ -241,6 +241,23 @@ Image descriptions and links still receive their own checks.
   Lookahead can cross a soft wrap the formatter will join.
   A hard break, explicit quote continuation or protected separator stops it.
   HTML tag names and attributes supply no prose.
+
+### Raw HTML
+
+Ordinary tags such as `<div>`, `<br>`, `<kbd>` and `<img>` do not affect the text around them.
+Some elements keep whitespace or hold another language, so their contents stay as written:
+
+- `code`, `math`, `pre` and `svg`, which can contain inline tags such as `<b>`;
+- `iframe`, `noembed`, `noframes`, `noscript`, `script`, `style`, `textarea`, `title` and `xmp`, which can contain no tags.
+
+Each of them must end in the paragraph, heading, table cell, styled text, link or HTML block in which it starts.
+Formatting stops at the first top-level block in which one of them does not end or contains a tag that it must not contain.
+It also stops where a tag or comment is unfinished, where `<plaintext>` starts and where a `style` attribute sets `white-space`.
+That block and everything after it stay as written, and so does every footnote.
+A `formatter/held` notice says so once.
+
+For example, `Use <code> here.` without an end tag stops formatting, because a browser keeps the element open in the paragraphs that follow.
+Write a tag that you want to show as inline code or as `&lt;code>`.
 
 ### Quotations and word endings
 
@@ -278,14 +295,21 @@ An apostrophe inside a word cannot open speech.
 ### Inline math and prices
 
 The formatter protects punctuation and spacing inside a selected pair such as `$E = mc^2. Extra terms$`.
-It reads characters within one Markdown text node.
+A site can read formulas before Markdown does, so Markdown syntax inside a formula must not change it:
+
+- A paragraph with a pair of double dollars stays as written.
+- So does a paragraph in which a selected pair contains more than plain text, such as emphasis, a link or code.
+  In `$\{a\}_{k=1}^n$ and $\{b\}_{k=1}^n$`, Markdown reads the text between the underscores as emphasis.
+- A heading or table with such a formula stays as written as a whole.
+  So does every block that Markdown makes out of one display formula, for example a heading out of a line with `=`.
+
+These rules select the pairs in a paragraph:
 
 1. A single dollar can open before a nonspace unless a letter or number immediately precedes it.
    It can close after a nonspace unless a decimal digit follows directly or after a period or comma.
    A sign that can open before a number, including `$-5`, never closes.
 2. An odd number of preceding backslashes makes `\$` literal, even inside math.
    Runs of two or more dollars interrupt pairing.
-   Standalone double-dollar display blocks stay opaque.
    `($)`, `[$]` and `{$}` stay text, but escaped brackets allow the interval `\[$]0, 1[$\]`.
 3. Each opener pairs only with the next unescaped single dollar if it can close.
    An ordinary soft wrap can join within math.
@@ -304,13 +328,15 @@ Use prefix prices consistently or escape literal signs as `\$10` or `5\$`.
 
 The printer spells hard breaks with a backslash.
 It keeps a number with its following words if a split would create a list marker.
-It joins deeply indented prose before a would-be block marker and escapes a literal heading marker where needed.
+A line can be prose only because it is indented, such as `- more text` eight columns in.
+If it does not join the line above, it keeps four spaces so that it starts no list, heading, quote, fence or table.
+A literal heading marker after a hard break gets a backslash.
 A break before inline HTML is possible if it stays in the paragraph.
 When Markdown recovers a link from plain text, the surrounding prose must match the source after accounting for container indentation.
 The link stays protected.
 The `!` introducing an image label with a malformed destination does not end a sentence.
 
-If a sentence has no editable gap or a split would create a block such as a reference definition, the paragraph keeps its breaks.
+If a sentence has no editable gap or a split would create a block such as a reference definition or a display formula, the paragraph keeps its breaks.
 For example, `Alpha!Beta.` needs an author to decide whether to add a space.
 A separate paragraph containing `First one. Second one.` still splits.
 The formatter retries structural changes without the affected blocks.

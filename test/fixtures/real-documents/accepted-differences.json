@@ -1,13 +1,6 @@
 {
   "differences": [
     {
-      "id": "bebb0dfbd5dd94bfcd19f9d2f6216fcac10a9b168eef6a07a1d753ae85512557",
-      "paragraph": 25,
-      "kind": "authoredRemoval",
-      "offset": 79,
-      "reason": "The exclamation mark belongs to the Rust macro name dbg! in inline code. The lowercase word macro continues its displayed link label, so RD-07 joins the wrap inside the phrase."
-    },
-    {
       "id": "f74e4992e913c25325cc2c0ab4db99edbb81f9381ca6b944771c3c7f55ecdb26",
       "paragraph": 17,
       "kind": "snapperJoin",
@@ -55,13 +48,6 @@
       "kind": "snapperJoin",
       "offset": 35,
       "reason": "Snapper joins a finished sentence inside HTML insertion tags to the next sentence. RD-05 retains the authored break before the capital letter."
-    },
-    {
-      "id": "06c79d13d84dd977ba452168f1be584aafba9f6d7697b3fa47621e69fa8ad43f",
-      "paragraph": 10,
-      "kind": "authoredRemoval",
-      "offset": 677,
-      "reason": "A bracketed omission is followed by a lowercase conjunction in the same sentence."
     },
     {
       "id": "25d7e54630d26d4f614304250f1ccdcef5cb9f9db3ca230ec3441a334186b9de",
@@ -2799,6 +2785,34 @@
       "kind": "snapperSplit",
       "offset": 223,
       "reason": "Snapper splits inside paired Czech speech. The equivalent high-quote control keeps the quoted sentences together."
+    },
+    {
+      "id": "5d8cfbababec8c3d4c2267e1d5a80b39725aa1b34a563a5bf24b18f86ecc16fa",
+      "paragraph": 2,
+      "kind": "snapperJoin",
+      "offset": 144,
+      "reason": "The line ends with an omission in brackets. RD-15 keeps every authored break after a stop and its closing marks, although a lowercase word continues the sentence."
+    },
+    {
+      "id": "e225e779384ce38837b087f4674442fbdca4b69c4348764b5e1eaaa8ead727e8",
+      "paragraph": 7,
+      "kind": "snapperJoin",
+      "offset": 254,
+      "reason": "Only stray quotation marks stand between the stop of the previous sentence and this break, so RD-15 keeps it."
+    },
+    {
+      "id": "974fcb311f8752ac732044eb7114645b789e29361464b117024d483534aef56d",
+      "paragraph": 20,
+      "kind": "snapperJoin",
+      "offset": 138,
+      "reason": "Only an invisible zero-width space stands between the stop of the previous sentence and this break, so RD-15 keeps it."
+    },
+    {
+      "id": "974fcb311f8752ac732044eb7114645b789e29361464b117024d483534aef56d",
+      "paragraph": 71,
+      "kind": "snapperJoin",
+      "offset": 352,
+      "reason": "Only an invisible zero-width space stands between the stop of the previous sentence and this break, so RD-15 keeps it."
     }
   ],
   "sample": [
@@ -5786,6 +5800,25 @@
       "paragraph": 2,
       "offset": 618,
       "verdict": "right"
+    },
+    {
+      "id": "f24561256760036dbbb067e0ffb4a71b1f76763ef215a1d4692c1d3ec16df40c",
+      "paragraph": 16,
+      "offset": 374,
+      "verdict": "right"
+    },
+    {
+      "id": "3e5276e1b0dad125c622754915e072cf79bacf1595db36e644162eef53f55686",
+      "paragraph": 8,
+      "offset": 295,
+      "verdict": "right"
+    },
+    {
+      "id": "6f29b400aae219dec3e1c28cb3edc03d7505710e7e2d6b20d3ec3aafed3be63b",
+      "paragraph": 146,
+      "offset": 21,
+      "verdict": "wrong",
+      "reason": "The break separates an author from the title in a bibliography entry."
     }
   ]
 }

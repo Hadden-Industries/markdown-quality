@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { parse } from "../src/analysis.js";
+import { processLogicalDocument } from "../src/quality.js";
 import {
   formatSentences,
   auditSentenceLayout,
@@ -253,7 +254,7 @@ test("canonical schema changes propagate and manual generated drift is rejected"
   assert.throws(() => schemaProjections(fixture));
 });
 
-test("the published sentence examples match the formatter and retained findings are informational", () => {
+test("the published sentence examples match the formatter and retained findings are informational", async () => {
   const guide = readFileSync(join(root, "docs/consumer-guide.md"), "utf8");
   const section = guide.slice(
     guide.indexOf("## Sentence layout"),
@@ -273,6 +274,33 @@ test("the published sentence examples match the formatter and retained findings 
   ]) {
     assert.ok(section.includes(text), text);
     assert.equal(formatSentences(text, parse(text)), output);
+  }
+  // Each example of a layout rule, with a text that shows its effect.
+  for (const [example, text, output = text] of [
+    [
+      "**off by\\ndefault**",
+      "It is **off by\ndefault** here.\n",
+      "It is **off by default** here.\n",
+    ],
+    ["Use <code> here.", "Use <code> here.\n\nOne\ntwo. Three.\n"],
+    [
+      "$\\{a\\}_{k=1}^n$ and $\\{b\\}_{k=1}^n$",
+      "Let $\\{a\\}_{k=1}^n$ and $\\{b\\}_{k=1}^n$ be given.\n",
+    ],
+    ["- more text", "Stop.\n        - more text\n", "Stop.\n    - more text\n"],
+  ]) {
+    assert.ok(section.includes("\x60" + example + "\x60"), example);
+    const report = await processLogicalDocument({
+      root,
+      path: "docs/example.md",
+      mode: "format",
+      content: Buffer.from(text),
+    });
+    assert.deepEqual(report.errors, []);
+    assert.equal(
+      Buffer.from(report.document.contentBase64, "base64").toString(),
+      output,
+    );
   }
   const unsafe = "Alpha!Beta.";
   assert.deepEqual(

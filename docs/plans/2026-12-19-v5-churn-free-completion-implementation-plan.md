@@ -227,7 +227,7 @@ RD-16 needs no decision, because it gives the results that RD-06 and RD-07 alrea
 | 9.3  | The printer keeps indentation and never joins (done)             | 9.2               |
 | 9.4  | Line breaks after a stop stay (done)                             | 9.3, RD-15        |
 | 9.5  | Formulas stay as written (done)                                  | 9.4, RD-14        |
-| 9.6  | The guide and the accepted differences match the rules           | 9.5               |
+| 9.6  | The guide and the accepted differences match the rules (done)    | 9.5               |
 | 9.7  | All local checks pass                                            | 9.6               |
 | 9.8  | Hosted checks pass on Linux and every supported Node version     | 9.7, RD-19        |
 | 9.9  | One review of the formatter and the publication change           | 9.8, RD-17, RD-18 |
@@ -398,23 +398,29 @@ The formula check also found two gaps in the trial, which Step 9.5 closes:
 
 #### Step 9.6: Update the guide and the accepted differences
 
-- **Guide:** edit `docs/release-templates/consumer-guide.md.in` and run `npm run sync:version`.
-  - Under "Wrapped lines", replace the sentences about a stop with closing marks and about comments with the rule in RD-15.
-  - Under "What counts as prose", replace the sentence about paired `<code>` elements with the rule in RD-13.
-  - Under "Inline math and prices", replace "It reads characters within one Markdown text node" with the rule in RD-14, and say that a stop before a line break ends a formula.
-  - Under "When a break is safe", replace the sentence about deeply indented prose with the rule in RD-16.
-- **Accepted differences:** add four entries and three sample judgments, and remove entries that no longer occur.
+**Done on 23 December 2026.**
 
-| Document       | Paragraph and offset | Kind           | Reason                                                                                                                           |
-| -------------- | -------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `5d8cfbababec` | 2, 144               | `snapperJoin`  | The line ends with an omission in brackets, and RD-15 keeps the break.                                                           |
-| `b619358411ad` | 9, 1 and 57, 1       | `snapperJoin`  | A standalone figure precedes its caption. The fixture at `8f7e663` has this entry.                                               |
-| `b619358411ad` | 79, 100              | `snapperSplit` | The break is inside styled text in a block quote. The maintainer accepted it before, and the fixture at `8f7e663` has the entry. |
-| `f24561256760` | 16, 374              | sample         | Right.                                                                                                                           |
-| `3e5276e1b0da` | 8, 295               | sample         | Right.                                                                                                                           |
-| `6f29b400aae2` | 146, 21              | sample         | Wrong. The break separates an author from the title in a reference.                                                              |
+- **Guide:** `docs/release-templates/consumer-guide.md.in` states the four rules, and `npm run sync:version` carried them into the guide.
+  - "Wrapped lines" has the rule in RD-15.
+  - "Raw HTML" is a new section with the rule in RD-13.
+  - "Inline math and prices" has the rule in RD-14.
+  - "When a break is safe" has the rule in RD-16.
+- **Examples:** the test for the guide's examples now covers one example of each rule.
+- **Accepted differences:** four entries are new, and two no longer occur.
+  Three sample breaks have new judgments.
 
-- **Done when** the gate passes, every rule that a review may enforce is in the guide, and the example test for the guide passes.
+| Document       | Paragraph and offset | Kind              | Reason                                                                                    |
+| -------------- | -------------------- | ----------------- | ----------------------------------------------------------------------------------------- |
+| `5d8cfbababec` | 2, 144               | `snapperJoin`     | The line ends with an omission in brackets, and RD-15 keeps the break.                    |
+| `e225e779384c` | 7, 254               | `snapperJoin`     | Only stray quotation marks stand between the last stop and the break, and RD-15 keeps it. |
+| `974fcb311f87` | 20, 138 and 71, 352  | `snapperJoin`     | Only a zero-width space stands between the last stop and the break, and RD-15 keeps it.   |
+| `bebb0dfbd5dd` | 25, 79               | `authoredRemoval` | Removed, because the break after `dbg!` now stays.                                        |
+| `06c79d13d84d` | 10, 677              | `authoredRemoval` | Removed, because the break now stays.                                                     |
+| `f24561256760` | 16, 374              | sample            | Right.                                                                                    |
+| `3e5276e1b0da` | 8, 295               | sample            | Right.                                                                                    |
+| `6f29b400aae2` | 146, 21              | sample            | Wrong. The break separates an author from the title in a reference.                       |
+
+The three differences in `b619358411ad` that the trial showed do not occur any more.
 
 #### Step 9.7: Pass all local checks
 
@@ -504,7 +510,10 @@ Do not add a rule for them.
 - Formulas between `\(` and `\)` or between `\[` and `\]`, because RD-04 covers only dollar signs.
   Six open documents use them, and none of their characters change.
 - Syntax that GFM does not define, such as the admonitions of MkDocs and Docusaurus.
-  GFM reads the first lines of such a box as one paragraph, so the formatter can join them.
+  GFM reads the first lines of such a box as one paragraph, so the formatter joins them.
+  This happens in 319 open documents, exactly as before this revision and as with Snapper.
+  The page on GitHub stays the same, but a site that understands these boxes loses them.
+  A rule for them is a new decision for the maintainer.
 - A `style` attribute with `white-space: nowrap`, and an inline SVG with shapes inside.
   Both stop formatting, although neither can keep whitespace in the text that follows.
   This happens in three open documents.
