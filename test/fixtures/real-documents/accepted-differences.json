@@ -1,6 +1,13 @@
 {
   "differences": [
     {
+      "id": "bebb0dfbd5dd94bfcd19f9d2f6216fcac10a9b168eef6a07a1d753ae85512557",
+      "paragraph": 25,
+      "kind": "authoredRemoval",
+      "offset": 79,
+      "reason": "The exclamation mark belongs to the Rust macro name dbg! in inline code. The lowercase word macro continues its displayed link label, so RD-07 joins the wrap inside the phrase."
+    },
+    {
       "id": "f74e4992e913c25325cc2c0ab4db99edbb81f9381ca6b944771c3c7f55ecdb26",
       "paragraph": 17,
       "kind": "snapperJoin",

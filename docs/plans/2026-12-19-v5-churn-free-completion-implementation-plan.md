@@ -1043,6 +1043,29 @@ Open holds fell from 28 ranges in 23 documents to 21 in 17, including the same f
 The 1,141 anonymous documents have 19 reference-only splits and 121 reference-only joins.
 Neither partition has refusals, confirmed page changes, repeat edits or remaining sentence or formatter errors.
 
+The first additional review covered 94 paths from `dce9ecb` and the 848-line correction from `60ab658` to `7378a4b`.
+That head passed 874 focused tests and 3,228 full tests with 27 skips.
+The review confirmed the previous eight corrections and found three P1 and seven P2 cases.
+All ten reproduced.
+
+The next correction keeps a single interpretation of HTML in source order across Markdown blocks, nested styles, comments, raw text and foreign elements.
+Separate scans had released literal content early in all three P1 cases.
+RD-02 protects the complete interval.
+The held quotation used to hide distinct findings outside the literal.
+RD-03 still charges those findings, while the literal contributes just one hold.
+The printer retains the columns left by a partially consumed tab and uses the original indentation for recovered prose when a marker join is declined.
+The first trial control expected an authored break before a hyphen and lowercase continuation after a quotation.
+RD-05 protects capitals and digits there, and RD-06 joins that eligible marker.
+An independent control keeps the indentation when the preceding stop prevents a join.
+Displayed endings now govern dollar continuations, HTML code and TeX quotation starters under RD-04 and RD-05.
+
+The independent comparison now distinguishes synthetic delimiters from the same characters in authored prose.
+It found one additional open removal inside a full reference label.
+The exclamation mark belongs to the Rust macro name `dbg!` and the lowercase word that follows continues the phrase under RD-07.
+The 400 explained differences comprise 56 splits, 341 joins and three removals.
+The held-back totals show 19 splits, 121 joins and one removal.
+Both partitions still report zero refusals, confirmed page changes, repeat edits and remaining sentence or formatter errors.
+
 ###### Starting point of the redesign
 
 **SLICE-009 covers one redesign of the formatter and its independent comparison.**

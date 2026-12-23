@@ -52,6 +52,24 @@ test("declined ordered markers retain their paragraph structure and safe indenta
   assert.equal(layout("First part\n        1. next\n"), "First part 1. next\n");
 });
 
+test("partial tabs and recovered markup preserve declined marker structure", () => {
+  for (const [input, expected = input] of [
+    ["- **Say “Stop!”\n\t  1. next**\n", "- **Say “Stop!”\n      1. next**\n"],
+    ["- **Say “Stop!”\n\t  - next**\n", "- **Say “Stop!” - next**\n"],
+    ["- **Say Stop!\n\t  - next**\n", "- **Say Stop!\n      - next**\n"],
+    ["**[a@b.org] Say “Stop!”\n        1. next**\n"],
+    ["**[https://example.com] Say “Stop!”\n        - next**\n"],
+  ]) {
+    const printed = layout(input);
+    assert.equal(printed, expected);
+    assert.equal(layout(printed), expected);
+    const blocks = parse(printed).children;
+    assert.equal(blocks.length, 1);
+    if (blocks[0].type === "list")
+      assert.equal(blocks[0].children[0].children.length, 1);
+  }
+});
+
 for (const [label, source, expected] of [
   [
     "only-child emphasis retains its nesting while neighboring emphasis becomes canonical",

@@ -4233,7 +4233,7 @@ function protectedBreaks(text, paragraph, { inlineHtml, inlineEndings }) {
     hidden = false,
     barrier = false;
   const pending = [];
-  function visible(edges) {
+  function visible(edges, delimited = false) {
     if (pending.length && edges.first) {
       if (/[\p{Lu}\p{N}]/u.test(edges.first))
         for (const at of pending) protectedLines.add(at);
@@ -4243,7 +4243,7 @@ function protectedBreaks(text, paragraph, { inlineHtml, inlineEndings }) {
       stopped = edges.stopped;
       closed = hidden = barrier = false;
     }
-    if (edges.closed && stopped) closed = true;
+    if ((delimited || edges.closed) && stopped) closed = true;
   }
   function boundary(at) {
     if (barrier || (stopped && hidden)) protectedLines.add(at);
@@ -4267,6 +4267,11 @@ function protectedBreaks(text, paragraph, { inlineHtml, inlineEndings }) {
       const hint = inlineHtml?.get(at);
       if (hint?.end) skipUntil = hint.end;
       const ending = inlineEndings?.get(hint?.end ?? position.end.offset);
+      const edges = hint?.edges ?? node.edges;
+      if (edges) {
+        visible(edges, true);
+        continue;
+      }
       if (!(hint?.literal ?? node.literal)) {
         if (ending ? ending.lineBreak : isLineBreak(node.value)) {
           pending.length = 0;
@@ -4297,7 +4302,7 @@ function protectedBreaks(text, paragraph, { inlineHtml, inlineEndings }) {
       visible(displayedEdges(decodeMarkdown(text.slice(from, end))));
     } else if (node.type === "inlineCode") {
       const hint = position && inlineEndings?.get(position.end.offset);
-      visible(hint?.edges ?? displayedEdges(node.value));
+      visible(hint?.edges ?? displayedEdges(node.value), true);
     } else if (node.children?.length && !opaqueInline(node)) {
       stack.push(literalChildren(text, node).values());
     } else {
@@ -4627,6 +4632,9 @@ function scanParagraph(
         : undefined);
     if (joins)
       for (const gap of joins) {
+        // Dollar continuations can also supply joins. All producers must
+        // respect the boundary in the displayed paragraph.
+        if (protectedGap(protectedLines(), text, gap)) continue;
         visit("join", gap, { start: gap.end });
         visit("wrap", gap, { start: gap.end });
       }
@@ -4876,7 +4884,8 @@ function decideSentences(
       ? "\r\n"
       : "\n";
   const heldParagraphs = listContinuations(tree, inlineHtml);
-  const literal = literalBlocks(text, tree);
+  const literalIntervals = [];
+  const literal = literalBlocks(text, tree, literalIntervals);
   const heldBlocks = new Set(literal);
   function finish(output, edits) {
     const changed = edits.length !== 0;
@@ -4908,6 +4917,7 @@ function decideSentences(
           : output,
       edits,
       literal,
+      literalIntervals,
       heldParagraphs,
       heldBlocks,
       starts,
@@ -4968,6 +4978,7 @@ function decideSentences(
           output: null,
           edits: [],
           literal,
+          literalIntervals,
           heldBlocks,
           heldParagraphs,
           starts,
@@ -5005,8 +5016,15 @@ function decideSentences(
  */
 export function auditSentenceLayout(text, tree, budgets, options = {}) {
   const collector = diagnosticCollector(budgets);
-  const { output, edits, literal, heldBlocks, heldParagraphs, starts } =
-    decideSentences(text, tree, { ...options, detectionOnly: true });
+  const {
+    output,
+    edits,
+    literal,
+    literalIntervals,
+    heldBlocks,
+    heldParagraphs,
+    starts,
+  } = decideSentences(text, tree, { ...options, detectionOnly: true });
   options.onDecision?.(output !== text);
   const proposals = edits[Symbol.iterator]();
   let next = proposals.next();
@@ -5030,10 +5048,23 @@ export function auditSentenceLayout(text, tree, budgets, options = {}) {
     });
   }
   const reported = new Set();
+  let interval = 0;
+  function insideLiteral(at) {
+    while (
+      interval < literalIntervals.length &&
+      literalIntervals[interval].end <= at
+    )
+      interval++;
+    return literalIntervals[interval]?.start <= at;
+  }
   for (const { node, quotes, index } of indexedParagraphs(tree)) {
-    // A literal payload does not supply prose diagnostics. Keep its one
-    // notice before any worker applies a per-document count or byte limit.
-    if (literal.has(index)) continue;
+    // Keep diagnostics before and after the literal even when the entire
+    // containing block was held. Only its covered text is exempt.
+    if (
+      insideLiteral(node.position.start.offset) &&
+      node.position.end.offset <= literalIntervals[interval].end
+    )
+      continue;
     let found = false;
     scanParagraph(
       text,
@@ -5041,6 +5072,7 @@ export function auditSentenceLayout(text, tree, budgets, options = {}) {
       quotes,
       (kind, gap, token) => {
         if (kind !== "fused" && kind !== "wrap") return;
+        if (insideLiteral(token.start)) return;
         found = true;
         const current = sourceLine(starts, token.start);
         if (line !== current) {

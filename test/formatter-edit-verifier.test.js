@@ -83,6 +83,18 @@ test("the verifier rejects joins within literals spanning HTML blocks", () => {
   }
 });
 
+test("the verifier rejects joins after comments, raw text and foreign elements", () => {
+  for (const text of [
+    "Example: <pre>start\n\n<div><!--\n\n<div></pre></div>\n--></div>\n\n**first\nsecond**\n\n</pre>\n",
+    "Example: <textarea>*x</textarea>* <pre>**first\nsecond**</pre>\n",
+    "<div><svg><title/></svg></div>\n\nExample: <code>**first\nsecond**\n\n</code>\n",
+  ]) {
+    const start = text.indexOf("\nsecond**");
+    const edit = { kind: "join", start, end: start + 1, replacement: " " };
+    refused(text, [edit], apply(text, edit));
+  }
+});
+
 test("paired HTML code owns the complete interval through nested markup", async () => {
   for (const literal of [
     "<code>one\ntwo</code>",

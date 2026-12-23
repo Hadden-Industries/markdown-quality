@@ -74,6 +74,51 @@ for (const [input, expected] of [
 
 for (const [label, input, expected = input, printed = expected] of [
   [
+    "continuation review 1",
+    "Example: <pre>start\n\n<div><!--\n\n<div></pre></div>\n--></div>\n\n**first\nsecond**\n\n</pre>\n",
+  ],
+  [
+    "continuation review 2",
+    "Example: <textarea>*x</textarea>* <pre>**first\nsecond**</pre>\n",
+  ],
+  [
+    "continuation review 3",
+    "<div><svg><title/></svg></div>\n\nExample: <code>**first\nsecond**\n\n</code>\n",
+  ],
+  [
+    "continuation review 7",
+    "**I paid $5 and said “Stop!&rdquo;\nNext I paid 6$.**\n",
+  ],
+  ["continuation review 8", "**Say “Stop!”\n<code>Next</code> now.**\n"],
+  ["continuation review 9", "**He said “Stop!”\n``Next!''**\n"],
+  [
+    "continuation review nested close in block attribute",
+    'Example: <pre>start\n\n<div title="\n\n<div></pre></div>\n"></div>\n\n**first\nsecond**\n\n</pre>\n',
+  ],
+  [
+    "continuation review decoded dollar stop",
+    "**I paid $5 and said “Stop&#33;”\nNext I paid 6$.**\n",
+  ],
+  [
+    "continuation review HTML code before a comment",
+    "**Say <code>Stop!</code><!--x-->\nNext.**\n",
+  ],
+  [
+    "continuation review HTML code title",
+    "**Say “Title”\n<code>Next</code> now.**\n",
+    "**Say “Title” <code>Next</code> now.**\n",
+  ],
+  ["continuation review numeric TeX", "**He said “Stop!”\n``2 items!''**\n"],
+  [
+    "continuation review nested visible code",
+    "**Say “Stop!”\n<code><em>Next</em></code> now.**\n",
+  ],
+  [
+    "continuation review empty literal title continuation",
+    "**A short title\n<code>value</code> now.**\n",
+    "**A short title <code>value</code> now.**\n",
+  ],
+  [
     "displayed boundary block slash opener",
     "Example: <pre>start\n\n<pre/>\n\n</pre>\n\n**first\nsecond**\n\n</pre>\n",
   ],
@@ -381,6 +426,34 @@ test("source-aware protected gaps survive combinations of wrappers and padding",
       }
 });
 
+test("a held container still charges each distinct finding outside its literal", async () => {
+  const suffix = "> Example: <pre>start\n>\n> </pre>\n";
+  const small = "> Alpha!Beta.\n>\n" + suffix;
+  const rows = auditSentenceLayout(small, parse(small), undefined, {
+    includeHolds: true,
+  });
+  assert.ok(
+    rows.some(
+      (d) => d.line === 1 && d.rule === "fused" && d.severity === "info",
+    ),
+  );
+  const source = "> Alpha!Beta.\n>\n".repeat(1001) + suffix;
+  assert.throws(
+    () =>
+      auditSentenceLayout(source, parse(source), undefined, {
+        includeHolds: true,
+      }),
+    { code: "DIAGNOSTIC_LIMIT" },
+  );
+  const report = await processLogicalDocument({
+    root: fileURLToPath(new URL("../", import.meta.url)),
+    path: "docs/limit.md",
+    mode: "format",
+    content: Buffer.from(source),
+  });
+  assert.equal(report.errors[0]?.code, "DIAGNOSTIC_LIMIT");
+});
+
 test("one contiguous literal is charged once under the diagnostic limit", async () => {
   const input =
     "Example: <pre>start\n\n" + "word\n\n".repeat(1001) + "</pre>\n";
@@ -421,6 +494,34 @@ test("one contiguous literal is charged once under the diagnostic limit", async 
       ["held", 9],
     ],
   );
+});
+
+test("continuation review treats visible inline code ends like other closing markup", async () => {
+  for (const ending of [
+    "<code>Stop!</code>",
+    "<code>Stop!<i></i></code>",
+    "\x60Stop!\x60",
+    "<code>value</code>",
+  ]) {
+    for (const style of ["", "**"]) {
+      const input = style + ending + "\nNext." + style + "\n";
+      const expected = ending.includes("value")
+        ? input.replace("\n", " ")
+        : input;
+      assert.equal(formatSentences(input, parse(input)), expected);
+      const report = await processLogicalDocument({
+        root: fileURLToPath(new URL("../", import.meta.url)),
+        path: "docs/sentence-example.md",
+        mode: "format",
+        content: Buffer.from(input),
+      });
+      assert.deepEqual(report.errors, []);
+      assert.equal(
+        Buffer.from(report.document.contentBase64, "base64").toString(),
+        expected,
+      );
+    }
+  }
 });
 
 test("all directional closing marks retain authored breaks before words and numbers", () => {

@@ -119,7 +119,13 @@ export function contentStart(node) {
 export function continuationStart(block, lineStart) {
   const task = taskSeparator(block);
   if (task?.lineStart === lineStart) return task.end;
-  return prefixes.get(block)?.get(lineStart) ?? lineStart;
+  return prefixes.get(block)?.get(lineStart)?.start ?? lineStart;
+}
+
+// A container can consume only part of a tab. Its remaining columns
+// precede the first authored character at continuationStart.
+export function continuationVirtual(block, lineStart) {
+  return prefixes.get(block)?.get(lineStart)?.virtual ?? 0;
 }
 
 function inlines(node, lines, ctx, table = false) {
@@ -134,7 +140,11 @@ function inlines(node, lines, ctx, table = false) {
     if (i) {
       const previous = lines[i - 1];
       const lineStart = previous.end + previous.eol.length;
-      if (start > lineStart) (removed ??= new Map()).set(lineStart, start);
+      if (start > lineStart)
+        (removed ??= new Map()).set(lineStart, {
+          start,
+          virtual: line.virtual,
+        });
     }
     // A tab crossing a container boundary contributes its remaining
     // columns to a literal even though it occupies just one source unit.

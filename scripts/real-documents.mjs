@@ -220,10 +220,19 @@ export function comparePages(before, after, independent = markdig) {
 function paragraphText(paragraph, originalMarkup) {
   const ranges = new Map();
   let text = "";
+  // These delimiters align the projections. They do not contribute a
+  // displayed character and must never be confused with authored text.
+  function delimiter(value) {
+    if (originalMarkup) ranges.set(text.length, text.length + value.length);
+    text += value;
+  }
   function append(node) {
     if (node.type === "text") text += node.value;
-    else if (node.type === "inlineCode") text += "\x60" + node.value + "\x60";
-    else if (node.type === "html") {
+    else if (node.type === "inlineCode") {
+      delimiter("\x60");
+      text += node.value;
+      delimiter("\x60");
+    } else if (node.type === "html") {
       // Comments have always occupied zero units in the aligned paragraph.
       if (node.value.startsWith("<!--")) return;
       const { start, end } = node.position;
@@ -233,9 +242,9 @@ function paragraphText(paragraph, originalMarkup) {
     } else if (node.type === "break") text += "\u2028";
     else if (!node.children) text += "\ufffc";
     else {
-      text += "[";
+      delimiter("[");
       for (const child of node.children) append(child);
-      text += "]";
+      delimiter("]");
     }
   }
   for (const child of paragraph.children) append(child);

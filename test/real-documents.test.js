@@ -271,6 +271,24 @@ test("the projected paragraph distinguishes authored markup from the same displa
   }
 });
 
+test("synthetic inline delimiters preserve removal offsets and original text identity", async () => {
+  const { prose } = await import("../scripts/real-documents.mjs");
+  for (const [raw, offset] of [
+    ["Say “\x60Stop!\x60”<!--x-->\nNext.", 13],
+    ["Stop!*<!--x-->*\nNext.", 7],
+    ["Stop!\x60word\x60\nNext.", null],
+    ["Stop!\\[\\]\nNext.", null],
+    ["Stop!\\\x60\nNext.", null],
+  ]) {
+    const [{ text, ranges }] = prose(raw);
+    assert.deepEqual(
+      compareBreaks(text, text, text.replace("\n", " "), ranges),
+      offset === null ? [] : [{ kind: "authoredRemoval", offset }],
+      raw,
+    );
+  }
+});
+
 test("the independent comparison sees empty markup without shifting UTF-16 offsets", () => {
   for (const prefix of ["", "🙂 "]) {
     for (const wrapper of [

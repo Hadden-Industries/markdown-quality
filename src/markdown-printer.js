@@ -13,7 +13,12 @@ import {
 } from "./source-positions.js";
 import { approvedJoins } from "./sentence-layout.js";
 import { emphasisMarker } from "./policy-formatting.js";
-import { contentStart, continuationStart } from "./markdown-parser.js";
+import { recoveredProseRange } from "./markdown-inlines.js";
+import {
+  contentStart,
+  continuationStart,
+  continuationVirtual,
+} from "./markdown-parser.js";
 
 const eol = /\r\n|\r|\n/gu;
 const horizontalEdges = /^[ \t]+|[ \t]+$/gu;
@@ -147,7 +152,7 @@ function indentedMarkers(text, node, block, raw, { quotes, acceptsJoin }) {
   if (!node.position || !/\n[-0-9+*#=~\x60]/u.test(raw)) return;
   const source = text.slice(contentStart(node), node.position.end.offset);
   const marker =
-    /(?: {4}| {0,3}\t)[ \t]*(?:[-+*](?=[ \t\r\n]|$)|#{1,6}(?=[ \t\r\n]|$)|(?:-+|=+)[ \t]*(?=[\r\n]|$)|~{3,}|\x60{3,}[^\x60\r\n]*(?=[\r\n]|$))/uy;
+    /(?:[-+*](?=[ \t\r\n]|$)|#{1,6}(?=[ \t\r\n]|$)|(?:-+|=+)[ \t]*(?=[\r\n]|$)|~{3,}|\x60{3,}[^\x60\r\n]*(?=[\r\n]|$))/uy;
   let cursor = 0,
     joins;
   for (const match of source.matchAll(eol)) {
@@ -155,18 +160,6 @@ function indentedMarkers(text, node, block, raw, { quotes, acceptsJoin }) {
     cursor = at + 1;
     const start = contentStart(node) + match.index + match[0].length;
     const prefix = continuationStart(block, start);
-    marker.lastIndex = prefix;
-    // A lazy line has no authored quote prefix. The printer must decide
-    // whether to join it before supplying a prefix of its own.
-    const numberEnd = numericContinuation(raw, at + 1);
-    // GFM permits an ordered list starting at one to interrupt a paragraph.
-    // Keep its indentation when the sentence decision declines the join.
-    const structural =
-      marker.test(text) ||
-      (numberEnd >= 0 && Number(raw.slice(at + 1, numberEnd - 1)) === 1);
-    if (!structural && numberEnd < 0) continue;
-    let left = start - match[0].length;
-    while (left > contentStart(node) && /[ \t]/u.test(text[left - 1])) left--;
     const right = consumeLinePrefix(
       text,
       start,
@@ -174,9 +167,22 @@ function indentedMarkers(text, node, block, raw, { quotes, acceptsJoin }) {
       quotes,
       block,
     );
+    const indent =
+      " ".repeat(continuationVirtual(block, start)) + text.slice(prefix, right);
+    marker.lastIndex = right;
+    // A lazy line has no authored quote prefix. The printer must decide
+    // whether to join it before supplying a prefix of its own.
+    const numberEnd = numericContinuation(raw, at + 1);
+    // GFM permits an ordered list starting at one to interrupt a paragraph.
+    // Keep its indentation when the sentence decision declines the join.
+    const structural =
+      (/^(?: {4}| {0,3}\t)/u.test(indent) && marker.test(text)) ||
+      (numberEnd >= 0 && Number(raw.slice(at + 1, numberEnd - 1)) === 1);
+    if (!structural && numberEnd < 0) continue;
+    let left = start - match[0].length;
+    while (left > contentStart(node) && /[ \t]/u.test(text[left - 1])) left--;
     if (acceptsJoin(left, right)) (joins ??= new Map()).set(at, " ");
-    else if (structural)
-      (joins ??= new Map()).set(at, "\n" + text.slice(prefix, right));
+    else if (structural) (joins ??= new Map()).set(at, "\n" + indent);
   }
   return joins;
 }
@@ -219,7 +225,18 @@ function renderInlines(text, block, context) {
       )
       .join("");
   }
-  const render = (node, index, siblings, identifier = false, parent) => {
+  const render = (child, index, siblings, identifier = false, parent) => {
+    // Recovered prose has lost its indentation and may contain decoded
+    // syntax. Print the authored spelling for marker candidates. Only
+    // acceptsJoin can authorize changing a physical break in that range.
+    const position =
+      !child.position &&
+      child.type === "text" &&
+      !heading &&
+      !table &&
+      /[\r\n][-0-9+*#=~\x60]/u.test(child.value) &&
+      recoveredProseRange(child);
+    const node = position ? { ...child, position } : child;
     const raw = node.position
       ? sourceOf(text, node, quotes, block)
       : (node.value ?? "");
