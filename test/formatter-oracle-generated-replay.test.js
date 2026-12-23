@@ -21,6 +21,7 @@ import {
   replayGeneratedCorpus,
   replayGeneratedWitness,
 } from "../scripts/formatter-oracle/generated-corpus.mjs";
+import { expectedOracleDiagnostic } from "../scripts/formatter-oracle/diagnostic.mjs";
 import { parse } from "../src/analysis.js";
 import { processLogicalDocument } from "../src/quality.js";
 import { loadConfiguration } from "../src/configuration.js";
@@ -472,12 +473,11 @@ test("a recovered GFM label preserves both positioned siblings and their candida
     input,
     expression: [before.length, before.length + expression.length],
     amount: [prefix.length, prefix.length + amount.length],
-    mandatory: { rule: "fused", line: 1 },
   };
   assert.equal(hasCompetingEndpoints(document), true);
   assert.deepEqual(observeGeneratedCase(document), {
     spans: [[0, 3], document.expression],
-    diagnostics: [generatedDiagnostic(document)],
+    diagnostics: [expectedOracleDiagnostic("fused", 1, "sentence")],
     output,
     repeat: output,
   });
@@ -505,6 +505,7 @@ test("a correct mandatory finding does not excuse a duplicate or an unexpected f
     { column: 2 },
     { message: "Wrong" },
     { severity: "warning" },
+    { severity: "error" },
     { source: "formatter" },
   ]) {
     assert.deepEqual(
@@ -523,7 +524,8 @@ for (const [label, { document }] of [
   ["minimized adjacent", witness],
 ])
   test(
-    label + " witness preserves the mandatory public finding and refused bytes",
+    label +
+      " witness preserves the mandatory public finding and authored bytes",
     async () => {
       const {
         input,
@@ -556,11 +558,12 @@ for (const [label, { document }] of [
         });
         const expected = { ...context, path, input, mode, requestId };
         observations[pass] = projectLogicalObservation(report, expected);
-        assert.equal(observations[pass].exitCode, 1);
-        assert.equal(
-          observations[pass].operationStatus,
-          mode === "format" ? "refused" : "completed",
-        );
+        assert.equal(observations[pass].exitCode, 0);
+        assert.equal(observations[pass].operationStatus, "completed");
+        assert.equal(observations[pass].output, input);
+        assert.deepEqual(observations[pass].diagnostics, [
+          generatedDiagnostic(document, path),
+        ]);
         if (mode === "format") {
           const altered = structuredClone(report);
           const proposal = Buffer.from(target.replace("  ", " "));
@@ -570,7 +573,14 @@ for (const [label, { document }] of [
             outputBytes: proposal.length,
             changed: true,
           });
-          mutated[pass] = projectLogicalObservation(altered, expected);
+          const rejected = projectLogicalObservation(altered, expected);
+          assert.equal(rejected.status, "incomplete");
+          assert.deepEqual(rejected.issues, ["sdk-result"]);
+          // Independently test the grader against tampering after projection.
+          mutated[pass] = {
+            ...observations[pass],
+            documentResults: altered.documentResults,
+          };
         }
       }
       assert.deepEqual(gradePublicObservation(item, observations, context), {

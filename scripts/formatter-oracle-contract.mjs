@@ -97,8 +97,8 @@ function quotationFailures(item, output) {
 }
 
 function diagnosticsMatch(actual, expected, source, path) {
-  const diagnosticRecords = expected.map(([rule, line]) =>
-    expectedOracleDiagnostic(rule, line, source, path),
+  const diagnosticRecords = expected.map(([rule, line, severity]) =>
+    expectedOracleDiagnostic(rule, line, source, path, severity),
   );
   return isDeepStrictEqual(actual, diagnosticRecords);
 }
@@ -135,13 +135,18 @@ export function hasApprovedCheck(item, input) {
   return factsFor(item, input) !== undefined;
 }
 
-function findingsFor(facts, editRule) {
+function findingsFor(facts, editRule, retainedSeverity) {
   if (facts.editable) return [[editRule, 1]];
-  return facts.line ? [["fused", facts.line]] : [];
+  return facts.line ? [["fused", facts.line, retainedSeverity]] : [];
 }
 
 /** Return individual failed obligations for one actual sentence-stage result. */
-export function assessObservation(item, observed, source = "sentence") {
+export function assessObservation(
+  item,
+  observed,
+  source = "sentence",
+  archived = false,
+) {
   const failures = [];
   if (observed.input !== item.input) return ["input-identity"];
   if (observed.output !== item.target) failures.push("exact-output");
@@ -151,7 +156,9 @@ export function assessObservation(item, observed, source = "sentence") {
   if (observed.wouldReformat !== (observed.output !== item.input))
     failures.push("check-format-agreement");
   if (observed.preserved !== true) failures.push("meaning");
-  const initial = findingsFor(inputFacts(item), "fused");
+  // The recorded predecessor and the pinned reference retain the old contract.
+  const retainedSeverity = source === "snapper" || archived ? "error" : "info";
+  const initial = findingsFor(inputFacts(item), "fused", retainedSeverity);
   if (!diagnosticsMatch(observed.diagnostics, initial, source))
     failures.push("check-diagnostics");
   const repeat = factsFor(item, observed.output);
@@ -165,7 +172,7 @@ export function assessObservation(item, observed, source = "sentence") {
     repeat &&
     !diagnosticsMatch(
       observed.repeatedDiagnostics,
-      findingsFor(repeat, "fused"),
+      findingsFor(repeat, "fused", retainedSeverity),
       source,
     )
   )
@@ -228,7 +235,12 @@ function admitsSlot(item, pass, result, operation, input, context) {
 }
 
 /** Grade actual logical SDK operations against the declared sentence contract. */
-export function gradePublicObservation(item, observed, context = {}) {
+export function gradePublicObservation(
+  item,
+  observed,
+  context = {},
+  archived = false,
+) {
   if (Object.keys(observed).some((pass) => !passes.includes(pass)))
     return {
       complete: false,
@@ -277,7 +289,11 @@ export function gradePublicObservation(item, observed, context = {}) {
     if (label === "repeat" && next?.editable && result.output !== next.target)
       failed.push("repeat-target");
     if (facts) {
-      const diagnostics = findingsFor(facts, "layout");
+      const diagnostics = findingsFor(
+        facts,
+        "layout",
+        archived ? "error" : "info",
+      );
       if (
         !diagnosticsMatch(
           result.diagnostics,
@@ -287,18 +303,23 @@ export function gradePublicObservation(item, observed, context = {}) {
         )
       )
         failed.push(label + "-diagnostics");
-      if (result.exitCode !== Number(diagnostics.length > 0))
+      if (
+        result.exitCode !==
+        Number(facts.editable || (archived && diagnostics.length > 0))
+      )
         failed.push(label + "-exit");
     }
     const proposalFacts = factsFor(item, input);
     if (
-      result.operationStatus === "refused" &&
+      mode === "format" &&
+      (!archived || result.operationStatus === "refused") &&
       proposalFacts?.line &&
       !proposalFacts.editable
     ) {
       const [inputSha256, inputBytes] = byteIdentity(Buffer.from(input));
       const candidate = result.documentResults?.[0]?.candidate;
       if (
+        (!archived && result.operationStatus !== "completed") ||
         candidate?.outputSha256 !== inputSha256 ||
         candidate.outputBytes !== inputBytes ||
         candidate.changed !== false

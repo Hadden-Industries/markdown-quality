@@ -157,7 +157,8 @@ function headingLabel(node) {
 }
 
 // Each raw engine must account for the original lines, including a finding
-// on a line that has no safe edit. Only the diagnostic source name differs.
+// on a line that has no safe edit. Pairs retain the historical error default.
+// An explicit info tuple records a retained first-party finding.
 function sentenceObservation(engine, source, input) {
   const output = engine.format(input, limits);
   const { report } = engine.check(
@@ -171,16 +172,19 @@ function sentenceObservation(engine, source, input) {
     "Check and format disagree",
   );
   const diagnostics = report.diagnostics.map((item) => {
-    const { rule, line } = item;
+    const { rule, line, severity } = item;
+    assert.ok(
+      severity === "error" || (source === "sentence" && severity === "info"),
+    );
     assert.deepEqual(item, {
       source,
       rule,
       line,
       column: 1,
-      severity: "error",
+      severity,
       message: "Sentence layout: " + rule + ".",
     });
-    return [rule, line];
+    return severity === "info" ? [rule, line, severity] : [rule, line];
   });
   return { output, diagnostics };
 }

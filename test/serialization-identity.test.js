@@ -25,7 +25,7 @@ function decorateRealTrees(t, mutation) {
   memo.parse = (source) => {
     const tree = structuredClone(parse(source));
     if (source === input) return tree;
-    return mutation(tree);
+    return mutation(tree, source);
   };
   return memo;
 }
@@ -49,16 +49,17 @@ test("format preservation ignores object insertion order in actual parsed trees"
 
 for (const mutation of ["changed value", "ordered children"])
   test(`format preservation still rejects ${mutation} in an actual parsed tree`, async (t) => {
-    const memo = decorateRealTrees(t, (tree) => {
+    let mutated = false;
+    const memo = decorateRealTrees(t, (tree, source) => {
+      if (source !== expected) return tree;
+      mutated = true;
       if (mutation === "changed value")
         tree.children[1].children[0].value = "Different.";
       else tree.children.reverse();
       return tree;
     });
-    await assert.rejects(
-      prepareFormattedDocument(input, context, engine, memo),
-      {
-        code: "PRESERVATION",
-      },
-    );
+    const result = await prepareFormattedDocument(input, context, engine, memo);
+    assert.ok(mutated);
+    assert.equal(result.output, input);
+    assert.deepEqual(result.held, [{ start: 1, end: 3 }]);
   });

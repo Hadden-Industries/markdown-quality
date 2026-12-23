@@ -2,7 +2,7 @@
 import { fail } from "./contracts.js";
 import { printMarkdown } from "./markdown-printer.js";
 import { parse } from "./analysis.js";
-import { displayLiteral } from "./literal-protection.js";
+import { displayLiteral, literalChildren } from "./literal-protection.js";
 
 /** Return split-array literal row indices, optionally collecting empty indented code rows. */
 export function protectedLiteralRows(
@@ -84,7 +84,7 @@ export function protectedLiteralRows(
           selected.add((line - 1) * 2);
       }
     }
-    for (const child of node.children ?? []) visit(child, quoteDepth);
+    for (const child of literalChildren(text, node)) visit(child, quoteDepth);
   }
   visit(tree);
   return selected;

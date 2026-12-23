@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { parentPort, workerData } from "node:worker_threads";
-import { prepareFormattedDocument } from "./formatting.js";
+import {
+  heldDiagnostics,
+  holdNotices,
+  prepareFormattedDocument,
+} from "./formatting.js";
 import { checkLinks } from "./analysis.js";
 import { lintDocument } from "./markdown-lint.js";
 import { createSpellingObserver } from "./local-links.js";
@@ -191,14 +195,44 @@ parentPort.on(
         memo,
       );
       try {
-        const whitespace = checkTrailingWhitespace(
-          proposed,
-          memo,
-          context.config.analyzerLimits,
+        const reportedHolds =
+          mode === "format"
+            ? formatted.held
+            : (formatted.originalHeld ?? formatted.held);
+        // Check and normalize report the supplied bytes. Reuse only their
+        // authenticated, uneditable findings, with the usual literal and list
+        // checks. The group verifier still checks the entire printed output.
+        let inputInfo;
+        if (
+          proposed !== formatted.output &&
+          engine.admitsPrecheck(proposed, precheck)
+        ) {
+          const diagnostics = heldDiagnostics(
+            precheck.report.diagnostics,
+            reportedHolds,
+          ).filter((d) => d.severity === "info");
+          [inputInfo] = await checkProseGroup(
+            engine,
+            [proposed],
+            undefined,
+            [{ diagnostics }],
+            context.config.syntax,
+            context.config.analyzerLimits,
+            [captureLiteralExclusions(proposed, context.config.syntax, memo)],
+          );
+        }
+        const whitespace = heldDiagnostics(
+          checkTrailingWhitespace(
+            proposed,
+            memo,
+            context.config.analyzerLimits,
+          ),
+          reportedHolds,
         );
         const links = checkLinks(context, proposed, file, memo, spelling);
         const diagnostics = [
           ...whitespace,
+          ...holdNotices(reportedHolds),
           ...(canonical
             ? lintDocument(proposed, memo.parse(proposed), context.config)
             : []),
@@ -208,6 +242,8 @@ parentPort.on(
         diagnosticBudget(diagnostics, context.config.analyzerLimits);
         respond({
           output: formatted.output,
+          held: formatted.held,
+          inputInfo,
           diagnostics,
           whitespaceCount: whitespace.length,
           prechecked: formatted.prechecked,

@@ -214,6 +214,9 @@ Punctuation at a Markdown boundary can produce a different result from 4.0.1.
   An image such as `![Logo.svg]` with a matching definition does not prevent fixes in another paragraph.
   Alternative text and local links still receive their own checks.
   A possessive or contraction can continue after an opaque object.
+  An adjacent `'s` can also follow an unresolved bracketed reference, a paired Liquid tag such as `{% data name %}` or closed inline math.
+  Closed math can take the ordinal endings `'st`, `'nd`, `'rd` and `'th`.
+  For example, `$k$'th step. This works.` breaks before `This`.
   For example, the apostrophe in `It[](./)'ll work. Next step.` belongs to the contraction.
   A later apostrophe in a word such as `authors'` cannot change that decision.
   For a straight apostrophe touching an opaque object, the formatter reads only the adjacent text.
@@ -248,6 +251,7 @@ Punctuation at a Markdown boundary can produce a different result from 4.0.1.
 - A shortcut reference uses the visible label.
   A leading code span or emphasized phrase can begin a sentence in its own right.
   Inline code is kept literal.
+  Paired inline HTML `<code>` tags protect all enclosed text, line breaks and nested markup.
   In a footnote label, an encoded period such as `&#46;` does not make an attached note a new sentence.
 - A single-line expression such as `$E = mc^2. Extra terms$` keeps its punctuation and spacing.
   Both single dollar signs must touch the expression in one Markdown text node.
@@ -293,13 +297,23 @@ A line break after an attached `<br>` stays in place.
 A lowercase continuation after three periods can rejoin the preceding words.
 
 The formatter checks that a proposed break keeps the meaning and structure of the document.
+When Markdown recovers a link from plain text, the formatter requires an exact match to the authored text before editing a gap in the surrounding prose.
+The link itself stays protected.
+The `!` introducing a matched image label with a malformed destination does not end a sentence.
 It can replace ordinary spaces and tabs between sentences, but keeps nonbreaking spaces as authored.
 A break before an inline element such as `<kbd>` is possible when the element remains part of the paragraph.
 The formatter leaves the gap alone when the same edit would turn prose into a reference definition or a block of HTML.
 These cases could produce a preservation error in 4.0.1.
-If a sentence has no editable gap, the formatter can leave sentence placement unchanged throughout the document and still report a `sentence` finding.
-This also applies when a new line would start a Markdown block, such as a footnote definition.
-For example, `Alpha!Beta.` needs an author to decide whether to add a space.
+If a sentence has no editable gap, its paragraph keeps the authored line breaks.
+For example, `Alpha!Beta.` needs an author to decide whether to add a space, but a separate paragraph containing `First one. Second one.` still splits.
+The same protection applies when a new line would start a Markdown block, such as a footnote definition.
+If sentence edits would change the block structure, the formatter retries without the affected blocks.
+If a block fails the layout preservation or convergence check, the formatter keeps its authored contents and formats the rest.
+It checks the restored document again and returns the original document if a safe, stable result cannot be verified.
+A `formatter/held` notice gives the inclusive line range retained by the formatter.
+An `info` finding identifies a place that `format` cannot safely change and does not block a write, even in strict mode.
+An `error` from the sentence or formatter rules identifies a change that `format` would make.
+The formatter leaves a number with its following words when splitting before the number would create a list marker.
 Use a format preview to see the proposed edits and any remaining findings before writing.
 The `normalize` operation does not apply sentence layout edits.
 

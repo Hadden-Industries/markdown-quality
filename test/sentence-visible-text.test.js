@@ -63,6 +63,8 @@ async function observe(input, mode) {
   });
   assert.deepEqual(report.errors, [], input);
   assert.deepEqual(report.writtenPaths, [], input);
+  for (const finding of report.diagnostics)
+    if (finding.rule === "fused") assert.equal(finding.severity, "info", input);
   return {
     exit: report.exitCode,
     output: Buffer.from(report.document.contentBase64, "base64").toString(),
@@ -1349,12 +1351,12 @@ test("a dotted identifier cannot hide a separate uneditable stop", async () => {
         mode,
         content: Buffer.from(input),
       });
-      assert.equal(r.exitCode, 1, input);
+      assert.equal(r.exitCode, 0, input);
       assert.deepEqual(r.errors, []);
       assert.deepEqual(r.writtenPaths, []);
       assert.deepEqual(
-        r.diagnostics.map((t) => [t.rule, t.line]),
-        [["fused", 2]],
+        r.diagnostics.map((t) => [t.rule, t.line, t.severity]),
+        [["fused", 2, "info"]],
       );
       assert.equal(
         Buffer.from(r.document.contentBase64, "base64").toString(),
@@ -1410,7 +1412,7 @@ test("a trailing price operator cannot hide an uneditable sentence boundary", as
     );
     for (const mode of ["check", "format"])
       assert.deepEqual(await observe(text, mode), {
-        exit: 1,
+        exit: 0,
         output: text,
         rules: ["fused"],
       });
@@ -1608,7 +1610,7 @@ test("an unrelated final line cannot hide a prior mandatory stop", async () => {
       [["fused", 2]],
     );
     assert.deepEqual(await observe(text, "check"), {
-      exit: 1,
+      exit: 0,
       output: text,
       rules: ["fused"],
     });
@@ -1825,21 +1827,21 @@ test("a price label with a tab still reports the attached sentence", async () =>
       path: "docs/diagnostic.md",
       content: Buffer.from(text),
     });
-    assert.equal(report.exitCode, 1);
+    assert.equal(report.exitCode, Number(mode === "check"));
     assert.deepEqual(report.writtenPaths, []);
     assert.deepEqual(report.errors, []);
     assert.deepEqual(
-      report.diagnostics.map((t) => [t.rule, t.line]),
+      report.diagnostics.map((t) => [t.rule, t.line, t.severity]),
       mode === "check"
         ? [
-            ["fused", 1],
-            ["layout", 1],
+            ["fused", 1, "info"],
+            ["layout", 1, "error"],
           ]
-        : [["fused", 1]],
+        : [["fused", 1, "info"]],
     );
     assert.equal(
       Buffer.from(report.document.contentBase64, "base64").toString(),
-      text,
+      mode === "check" ? text : text.replace("\t", " "),
     );
   }
 });
@@ -2014,12 +2016,12 @@ test("unchanged bytes retain uneditable findings across prices and styled hosts"
         path: "docs/diagnostic.md",
         content: Buffer.from(text),
       });
-      assert.equal(report.exitCode, 1, text);
+      assert.equal(report.exitCode, 0, text);
       assert.deepEqual(report.errors, []);
       assert.deepEqual(report.writtenPaths, []);
       assert.deepEqual(
-        report.diagnostics.map((t) => [t.rule, t.line]),
-        findings,
+        report.diagnostics.map((t) => [t.rule, t.line, t.severity]),
+        findings.map(([rule, line]) => [rule, line, "info"]),
         text,
       );
       assert.equal(
@@ -2252,7 +2254,7 @@ test("later prices cannot absorb an earlier mandatory diagnostic", async () => {
     for (const mode of ["check", "format"])
       assert.deepEqual(
         await observe(text, mode),
-        { exit: 1, output: text, rules: ["fused"] },
+        { exit: 0, output: text, rules: ["fused"] },
         text,
       );
   }

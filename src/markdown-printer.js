@@ -3,9 +3,10 @@ import {
   displayLiteral,
   dollarLayout,
   expressionGap,
+  literalChildren,
 } from "./literal-protection.js";
 import { digest, fail } from "./contracts.js";
-import { printableText } from "./source-positions.js";
+import { numericContinuation, printableText } from "./source-positions.js";
 import { contentStart } from "./markdown-parser.js";
 
 const eol = /\r\n|\r|\n/gu;
@@ -156,16 +157,18 @@ function normalizeProse(raw, heading) {
     spaced
       // A numeric marker can be literal prose at a soft continuation. Join it
       // to the preceding words rather than giving it block-start prominence.
-      .replace(/\n(?=[0-9]{1,9}[.)][ \t])/gu, " ")
+      .replace(/\n(?=[0-9])/gu, (eol, at) =>
+        numericContinuation(spaced, at + 1) < 0 ? eol : " ",
+      )
       .replace(/[ \t]+/gu, " ")
   );
 }
 
 function renderInlines(text, block, context) {
-  const { children } = block;
+  const children = literalChildren(text, block);
   const { quotes, heading, table } = context;
   function renderChildren(node, identifier) {
-    return node.children
+    return literalChildren(text, node)
       .map((child, index, siblings) =>
         render(child, index, siblings, identifier),
       )

@@ -636,8 +636,20 @@ function appendText(nodes, value, range) {
 // text node is split after decoding, walk its original spelling once in
 // order, accounting for escapes, references and stripped continuation space.
 const recoveredRanges = new WeakMap();
+const recoveredProse = new WeakSet();
 export function diagnosticPosition(node) {
   return node.position ?? recoveredRanges.get(node);
+}
+
+/** Only the plain siblings of recovered links can prove an editable source
+ * range. Check their entire original spelling, excluding decoded or guessed
+ * coordinates. The public GFM positions and normalization authority stay put. */
+export function sentencePosition(text, node) {
+  if (node.position) return node.position;
+  if (!recoveredProse.has(node)) return;
+  const range = recoveredRanges.get(node);
+  if (range && text.slice(range.start.offset, range.end.offset) === node.value)
+    return range;
 }
 
 function recoveredSpans(source, rawIndex, text, position) {
@@ -701,6 +713,7 @@ function recoverAutolinks(nodes, decodedNodes, value, position) {
       const part = { type: "text", value: text.slice(start, end) };
       if (hasTrail) part.position = undefined;
       map(part, end);
+      recoveredProse.add(part);
       recovered.push(part);
     }
     for (let index = 0; index < text.length; index++) {
@@ -821,6 +834,13 @@ function materialize(first, value, position) {
   return nodes;
 }
 
+// The exclamation mark of a matched image label followed by an invalid
+// destination still introduces markup. Do not treat it as a prose stop.
+const imageAttempts = new WeakMap();
+export function attemptedImage(children, offset) {
+  return imageAttempts.get(children)?.has(offset) ?? false;
+}
+
 /** Parse one logical inline slice. Block prefixes are absent from value, but
  * its UTF-16 offsets are projected back into the authored source. */
 export function parseInlines(
@@ -837,6 +857,7 @@ export function parseInlines(
   const sentinel = {};
   const list = { tail: sentinel };
   const brackets = [];
+  let attempts;
   const delimiters = [];
   const codeRuns = backtickRuns(value);
   const htmlEnds = new Map(
@@ -957,6 +978,10 @@ export function parseInlines(
           index = target.end;
           continue;
         }
+        if (opener.image && next === "(") {
+          const at = opener.token.start;
+          (attempts ??= new Set()).add(position(at, at + 1).start.offset);
+        }
       }
       append(list, { start, end: start + 1 });
       index++;
@@ -987,5 +1012,7 @@ export function parseInlines(
     index++;
   }
   resolveDelimiters(list, delimiters, 0);
-  return materialize(sentinel.next, value, position);
+  const result = materialize(sentinel.next, value, position);
+  if (attempts) imageAttempts.set(result, attempts);
+  return result;
 }

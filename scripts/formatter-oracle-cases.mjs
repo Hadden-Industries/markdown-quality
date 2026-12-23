@@ -25,6 +25,7 @@ function sentence(id, input, output, diagnostics, difference) {
 }
 
 const fused = [["fused", 1]];
+const retainedFused = [["fused", 1, "info"]];
 const image = "\n\n![Logo.svg]\n\n[Logo.svg]: /logo.svg\n";
 
 export const fixtures = [
@@ -200,7 +201,12 @@ export const fixtures = [
     "你好。\n世界！\n然后呢？\n",
     fused,
   ),
-  sentence("uneditable", "First!Next.\n", "First!Next.\n", fused),
+  sentence("uneditable", "First!Next.\n", "First!Next.\n", retainedFused, {
+    classification: "intentional-divergence",
+    reference: { output: "First!Next.\n", diagnostics: fused },
+    reason:
+      "The fused boundary has no safe edit, so only Snapper reports an error.",
+  }),
   sentence(
     "two-paragraphs",
     "Start. A sentence.\n\nNext. One.\n",
@@ -210,12 +216,18 @@ export const fixtures = [
       ["fused", 3],
     ],
   ),
-  sentence("nonbreaking-space", "One.\u00a0Two.\n", "One.\u00a0Two.\n", fused, {
-    classification: "improved",
-    reference: { output: "One.\nTwo.\n", diagnostics: fused },
-    reason:
-      "A nonbreaking separator survives even when the audit reports a fused line.",
-  }),
+  sentence(
+    "nonbreaking-space",
+    "One.\u00a0Two.\n",
+    "One.\u00a0Two.\n",
+    retainedFused,
+    {
+      classification: "improved",
+      reference: { output: "One.\nTwo.\n", diagnostics: fused },
+      reason:
+        "A nonbreaking separator survives even when the audit reports a fused line.",
+    },
+  ),
   sentence(
     "opaque-image",
     "One. Two.\n\nDone! ![Logo](x)\n",

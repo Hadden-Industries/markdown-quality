@@ -171,7 +171,7 @@ function render(model) {
   const parts = [price, left + expression + right, suffix].filter(Boolean);
   const extra = held ? "\n\nAlpha!Beta." : "";
   const input = parts.join(" ") + extra + "\n";
-  const target = held ? input : parts.join("\n") + "\n";
+  const target = parts.join("\n") + extra + "\n";
   return { input, target, expression, held };
 }
 function inspect(model) {
@@ -190,7 +190,12 @@ function inspect(model) {
     return { ...result, error: "literal" };
   if (first !== masked) return { ...result, error: "projection" };
   if (first !== target) return { ...result, error: "boundary" };
-  if (held && !diagnostics.some((d) => d.line === 3 && d.rule === "fused"))
+  if (
+    held &&
+    !diagnostics.some(
+      (d) => d.line === 3 && d.rule === "fused" && d.severity === "info",
+    )
+  )
     return { ...result, error: "diagnostic" };
   if (formatSentences(first, parse(first)) !== first)
     return { ...result, error: "repeat" };

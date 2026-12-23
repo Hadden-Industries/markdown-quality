@@ -1811,6 +1811,1100 @@
       "paragraph": 104,
       "offset": 55,
       "verdict": "right"
+    },
+    {
+      "id": "13a0afe172df3d56797c504bd631049b48eb923d3472587e0933ad0f8ba92554",
+      "paragraph": 14,
+      "offset": 55,
+      "verdict": "right"
+    },
+    {
+      "id": "0361848c984d863b96c326dc8e44ca8439988cb6d268eb3a39a16938774c477a",
+      "paragraph": 3,
+      "offset": 358,
+      "verdict": "right"
+    },
+    {
+      "id": "f9ec78b6a909e76a866ff0714f22f2a99ba5a2fab01a94f5ab06bb07eb4976a5",
+      "paragraph": 22,
+      "offset": 385,
+      "verdict": "right"
+    },
+    {
+      "id": "895e79092daf0912b53d2a28ab4906c85905b3e92a2fc85937db884a66d3c3d4",
+      "paragraph": 13,
+      "offset": 228,
+      "verdict": "right"
+    },
+    {
+      "id": "ac6d804c7d388f1ff4b3d53c885f8cb3b41c89d1948fbe256f6754a73b2b1794",
+      "paragraph": 64,
+      "offset": 97,
+      "verdict": "wrong",
+      "reason": "The break partitions a citation before the publisher or year."
+    },
+    {
+      "id": "e7d6a8e32350451c10c880f97e1751363bd2afa22cd040d2d1cf41126801b3e8",
+      "paragraph": 26,
+      "offset": 63,
+      "verdict": "right"
+    },
+    {
+      "id": "93bd615108c04a01c8fe78bfc23cceae4d102721bd54115cbba33af54b440f12",
+      "paragraph": 1,
+      "offset": 800,
+      "verdict": "right"
+    },
+    {
+      "id": "5f855fb177292a453cd104ce441a9d58ae8cb011d08281daee15858fb1a33a48",
+      "paragraph": 25,
+      "offset": 72,
+      "verdict": "right"
+    },
+    {
+      "id": "b62e756b252869f2794f847835f60620d8e8ed5711ea4de2f480cb5037f09956",
+      "paragraph": 123,
+      "offset": 315,
+      "verdict": "right"
+    },
+    {
+      "id": "11cf2ff893064abf0bab1d62eed3a4da901a6ce42b72ccbc259f4b303af3426d",
+      "paragraph": 2,
+      "offset": 159,
+      "verdict": "right"
+    },
+    {
+      "id": "cfd6bfb4d52f8f62a917c263dcb8cbb24fbe539771cacfc6af610a4dd98bb4b2",
+      "paragraph": 16,
+      "offset": 188,
+      "verdict": "right"
+    },
+    {
+      "id": "fa0b4a5370d4f360b79ebd2b48ad17be6ae3eea52334b462f7d6ad0c739a1741",
+      "paragraph": 56,
+      "offset": 32,
+      "verdict": "wrong",
+      "reason": "A quoted question does not end the enclosing conditional."
+    },
+    {
+      "id": "b3bb66cda2e7af0bff85c1f02ffec9aa315cf9178f338ef07ac71b04a52388f1",
+      "paragraph": 23,
+      "offset": 710,
+      "verdict": "right"
+    },
+    {
+      "id": "08367214008a5721a41fcb20407e3cc06bdf36ce72119fd10fe621a385fa771f",
+      "paragraph": 4,
+      "offset": 149,
+      "verdict": "right"
+    },
+    {
+      "id": "58d5b28dac7570a1439ef007a634c4b7d5c11b3e6697453ed08c903c759e7006",
+      "paragraph": 12,
+      "offset": 472,
+      "verdict": "wrong",
+      "reason": "The break separates an abbreviation from its examples."
+    },
+    {
+      "id": "70042283aeeb6c3cad09f9f6dfaa79dba91f5cda3fabcf08406a4e356798f7c2",
+      "paragraph": 1,
+      "offset": 589,
+      "verdict": "right"
+    },
+    {
+      "id": "036e5e2b403dda2fa624e8b20db7d675d568b26b815338bf7737b21233b1cb6a",
+      "paragraph": 25,
+      "offset": 111,
+      "verdict": "right"
+    },
+    {
+      "id": "919fb9f8efdccc2c52882fe7ae6b83c8b1070c08c1267cdd4075c2120bffb4db",
+      "paragraph": 4,
+      "offset": 414,
+      "verdict": "right"
+    },
+    {
+      "id": "c7a35094d2f28792001b4f59a2063a58f72644d74ad9125b54c493d5b6a9880c",
+      "paragraph": 9,
+      "offset": 128,
+      "verdict": "right"
+    },
+    {
+      "id": "82dde5ff2b50691469603ded218f0713d9c523a41c205a38ddf03d4581d5d5e0",
+      "paragraph": 15,
+      "offset": 93,
+      "verdict": "right"
+    },
+    {
+      "id": "83d9fcc21443cd1df9f7b5c4ba61477d376ca50802577dd57028d9bc157eadfc",
+      "paragraph": 0,
+      "offset": 116,
+      "verdict": "right"
+    },
+    {
+      "id": "a2419db7a9ed41dc7c4eeecdaaaa9429c19dc876359a65e410c64b5e6ab46508",
+      "paragraph": 14,
+      "offset": 261,
+      "verdict": "right"
+    },
+    {
+      "id": "b1e2608cbd1ea46bb39ce0951b3b0c64119d7ce46eb99206ff629c0dfb861fce",
+      "paragraph": 9,
+      "offset": 717,
+      "verdict": "right"
+    },
+    {
+      "id": "b9e6d2c9b7865214a1436483f351bed407c19c6b8d722c2416a557d7ceb10a13",
+      "paragraph": 175,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "98a1b6e549f0b949b40282603718c9b91d6c8cd67dd957c691460f56c1e49730",
+      "paragraph": 38,
+      "offset": 214,
+      "verdict": "right"
+    },
+    {
+      "id": "01f461b78ec73dde9c5c49d03a02cc09f7e9e8bf683c57d0bd272c9a7bf73296",
+      "paragraph": 7,
+      "offset": 559,
+      "verdict": "right"
+    },
+    {
+      "id": "84791f9d2995aa2dd763265716b95286fc6a7cd917c5926cd5e86e96dba8b616",
+      "paragraph": 25,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "fbd090bfb7474a00d4b5cf1518ca82fe0e730a19309e8b2d7453782f6e3b8d3c",
+      "paragraph": 0,
+      "offset": 249,
+      "verdict": "right"
+    },
+    {
+      "id": "997c2523e9a6035660324c974b7383a387a3f7e63c623440e936813b7b6830ae",
+      "paragraph": 12,
+      "offset": 664,
+      "verdict": "right"
+    },
+    {
+      "id": "d00db03f7e46b982ec209d4292a5cd05373f2402f9dc93784e5e5772201853eb",
+      "paragraph": 11,
+      "offset": 215,
+      "verdict": "right"
+    },
+    {
+      "id": "84dc1fe5462172c07a57843fe6aa07e3bf95a436f2480a3cea2fe89820d8ce86",
+      "paragraph": 50,
+      "offset": 165,
+      "verdict": "right"
+    },
+    {
+      "id": "5cba020b499d5e85ba6b670738fe12f42eab353463ba434cf952a897af329ef4",
+      "paragraph": 4,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "1f70423db0cbc4c26a72a497dce3f8e47cbc6661eb4945543618cf79403b7a63",
+      "paragraph": 9,
+      "offset": 218,
+      "verdict": "right"
+    },
+    {
+      "id": "f9a26c5fd600c1ddefb5e961baf6ed9cfe407a4e40edbc819bb942fe47d50bf5",
+      "paragraph": 86,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "3af24f50ae5b1fd3358655b0b8fcdd187f2d52801f22b91924fb32c6ab6bfca7",
+      "paragraph": 1,
+      "offset": 114,
+      "verdict": "right"
+    },
+    {
+      "id": "fa8c0da238743fc5fde2e21e89b9dc0ac4d4356bab210572ef034e0f75fc6d14",
+      "paragraph": 25,
+      "offset": 395,
+      "verdict": "right"
+    },
+    {
+      "id": "5d7c0a6d1d671da7d6f547901912b1b9f61cf41cebb6b2cb8c65881415ae2cd4",
+      "paragraph": 5,
+      "offset": 180,
+      "verdict": "right"
+    },
+    {
+      "id": "92dc9d7abbd184f0feeb32503666601ab0108ae8704a34b83f3ac0bff7546859",
+      "paragraph": 26,
+      "offset": 253,
+      "verdict": "right"
+    },
+    {
+      "id": "e601296c3774a7c2e5f0f20100a04d7fa9b99c8cd776783909d38777152d5239",
+      "paragraph": 0,
+      "offset": 79,
+      "verdict": "right"
+    },
+    {
+      "id": "158f6b81bd1de6ea2a92f0da79737c6d27deb3ad80b4f87e7acbde6dbfa8fa0c",
+      "paragraph": 23,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "f24561256760036dbbb067e0ffb4a71b1f76763ef215a1d4692c1d3ec16df40c",
+      "paragraph": 20,
+      "offset": 678,
+      "verdict": "right"
+    },
+    {
+      "id": "185a64d59f91bfe2a2471df0a2d9fe7ed8100c7b8a0f94a2434513aeacc6a235",
+      "paragraph": 17,
+      "offset": 84,
+      "verdict": "right"
+    },
+    {
+      "id": "df18125db4325406b28df812b5804f338904bbb4902174521f1505dd3978252f",
+      "paragraph": 5,
+      "offset": 79,
+      "verdict": "right"
+    },
+    {
+      "id": "2896403049d2e8cc1f149ffb53f2f7affabd9c8cb8b7e008b965d8bd9de060de",
+      "paragraph": 7,
+      "offset": 261,
+      "verdict": "right"
+    },
+    {
+      "id": "ede53cd05fd2c774048b7cc190a3696c6e58ac1a93c1c0193a80d7455bd5acc4",
+      "paragraph": 14,
+      "offset": 130,
+      "verdict": "right"
+    },
+    {
+      "id": "45bb4cf8c92f809d0ab9ff1dbc8e21de5cf34ce82df044ddb2481ece0788c985",
+      "paragraph": 38,
+      "offset": 192,
+      "verdict": "right"
+    },
+    {
+      "id": "acbb1b83a2b1e2d26b7b013a58307d0456c936c10f315da8a7c6de65b72b318c",
+      "paragraph": 124,
+      "offset": 90,
+      "verdict": "right"
+    },
+    {
+      "id": "831cd7dc72df2ee3ea9fca8b94cccc7cf71bbc87c371595c537d74c3c37cd647",
+      "paragraph": 9,
+      "offset": 59,
+      "verdict": "right"
+    },
+    {
+      "id": "0552fa1ef438041658143f368b7d0bb9ce70a9b2bbdb84bb3c276bc57b5bc90e",
+      "paragraph": 2,
+      "offset": 179,
+      "verdict": "right"
+    },
+    {
+      "id": "ef78720c006d22c4c2ce02f248a175364f692eab5f9cc855829a731ac6e7f073",
+      "paragraph": 6,
+      "offset": 54,
+      "verdict": "right"
+    },
+    {
+      "id": "2163b988335365d94553956a0277dd1f7f0e72e7fcbc8af3a3945d10f5e4b94b",
+      "paragraph": 29,
+      "offset": 28,
+      "verdict": "right"
+    },
+    {
+      "id": "906e6cd71a867be4b0d87acc6bd40c671539ce734b5fb61239ff1ace02ff7d26",
+      "paragraph": 19,
+      "offset": 124,
+      "verdict": "right"
+    },
+    {
+      "id": "a8b6d3b79df24648ddf64b680f72ae0c18a71400250cffd3e7eb3aee7264e070",
+      "paragraph": 9,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "fc4a1effb7600905a9395eb6456ca055499f69d000d2324562c35604cf4353b6",
+      "paragraph": 24,
+      "offset": 275,
+      "verdict": "right"
+    },
+    {
+      "id": "00a2b913b4c74d9f1e4e4e7444d06ddaa7c32c8746a34f55434316a35d1db311",
+      "paragraph": 12,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "172de7af3e5da6fc5afcde65b81c8914b125e45b1d9408e94daba6901553ba0b",
+      "paragraph": 16,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "99e78678559869393609ae14752762f6c8ebbfda5e9e1ffa2ea87a18a7e9c1ea",
+      "paragraph": 42,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "e14824e338fe5a3460c3f234e919ce1d270de362bf0dc3431da943663d313b6d",
+      "paragraph": 9,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates a postscript marker from its text."
+    },
+    {
+      "id": "ed026bd1ae8b5845efe71bd051b10299e07df2fb3cbdcc4304cebe9c820239d7",
+      "paragraph": 100,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "4dfd3d4e1b8ef46f0b135b86137511d63a99c963e2a4e437501c5e80461dd4c9",
+      "paragraph": 19,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "b70dd9300c0b06b4f5e258f7e3410b612dbfc8e50a24c8bf55a33cc903725c40",
+      "paragraph": 7,
+      "offset": 70,
+      "verdict": "right"
+    },
+    {
+      "id": "34f8a463e3b1bd7b0d2f11ef20a4bbd7e6bc9cf490be59367aed7191853a6e59",
+      "paragraph": 6,
+      "offset": 246,
+      "verdict": "right"
+    },
+    {
+      "id": "3f67a0a94afd57448d8f9515b826c019e1cf0e3f9d050e39b88eb6e7de42a87e",
+      "paragraph": 100,
+      "offset": 338,
+      "verdict": "right"
+    },
+    {
+      "id": "c4b00eb33ff22eecc9399dfb753c7c1a1c71162d53642725ef9aa935898fe3be",
+      "paragraph": 0,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "38adc8ef8ba235608e263e92fa61b161d2fcbdb1ba180858dc98306a10b60723",
+      "paragraph": 46,
+      "offset": 65,
+      "verdict": "right"
+    },
+    {
+      "id": "100f3df94a99334c3c3307c4906dd4f2248026788d025ad7b9377c30596adfa0",
+      "paragraph": 50,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "07ecca68c0ea7e90ff066ca23c72089a998b31f8c0da5d5b286436c8ba2c4c6a",
+      "paragraph": 8,
+      "offset": 83,
+      "verdict": "right"
+    },
+    {
+      "id": "94266e0cb2d42c150963b402ac19d159e54abd5d8804d8a63bbdc88010b2df88",
+      "paragraph": 24,
+      "offset": 342,
+      "verdict": "right"
+    },
+    {
+      "id": "a3878cf7fdc4c2db34425962659f6863bde9a28e26cb5614e94078d10a99f87c",
+      "paragraph": 47,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "820c43d6eeee210f2891cd7084901bd5533faf9014166fe48dfa44983b8b04b2",
+      "paragraph": 6,
+      "offset": 467,
+      "verdict": "right"
+    },
+    {
+      "id": "3f1a9d5334c5720e1ad1d0cdf1c00cef3e21307f15c115c2ded2652ede016193",
+      "paragraph": 9,
+      "offset": 84,
+      "verdict": "wrong",
+      "reason": "The break detaches parenthetical source references."
+    },
+    {
+      "id": "10446c13f311d5accf9b2cf986f7c121b002c3e0f32bdf5dc411f6d9f963fb8d",
+      "paragraph": 25,
+      "offset": 315,
+      "verdict": "right"
+    },
+    {
+      "id": "a2ab9939fdcac9ab572923cb627c03e605682ea0bce5cc4641b9418555c1c13f",
+      "paragraph": 19,
+      "offset": 372,
+      "verdict": "right"
+    },
+    {
+      "id": "4155e08255882c102dbfc735555221f9b9935b7cd9e941a5f5fd9d7fcee42fe5",
+      "paragraph": 54,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "d6504f95661c5c361e632ed4b49cfa4e3a58532132900632e622c44c676728fc",
+      "paragraph": 19,
+      "offset": 144,
+      "verdict": "right"
+    },
+    {
+      "id": "dfa7d92daee89b0b5f984b86385785a6aaacd63be8342aa6bfce930a6d6c876a",
+      "paragraph": 34,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "f047bd1c4bbaf1861bcae078fb3565afe3fd1c626a198dbd224380474e9a0517",
+      "paragraph": 34,
+      "offset": 575,
+      "verdict": "right"
+    },
+    {
+      "id": "25d7e54630d26d4f614304250f1ccdcef5cb9f9db3ca230ec3441a334186b9de",
+      "paragraph": 35,
+      "offset": 141,
+      "verdict": "right"
+    },
+    {
+      "id": "a125557226036e6d49d423797ee94a286c4ccde3c04df902e6e64dedee6ab722",
+      "paragraph": 6,
+      "offset": 92,
+      "verdict": "right"
+    },
+    {
+      "id": "160833f2e3500ebc5c9de7399ac88a9dbb201c5a9b84187a203441489d207743",
+      "paragraph": 23,
+      "offset": 38,
+      "verdict": "right"
+    },
+    {
+      "id": "5602b51a2055f41ac003d5a2ae0e4a299ec919cacfe469e08e84d656f168c629",
+      "paragraph": 31,
+      "offset": 197,
+      "verdict": "right"
+    },
+    {
+      "id": "791925317ded16684c41204683097b3abfc4397acd28edace5dcbebc8de58742",
+      "paragraph": 5,
+      "offset": 200,
+      "verdict": "right"
+    },
+    {
+      "id": "5adfc65f85d8544b7e6efa839e7da2b03ec76ad9afb98d401b86b44374d8f50b",
+      "paragraph": 17,
+      "offset": 10,
+      "verdict": "wrong",
+      "reason": "The break partitions a citation before the publisher or year."
+    },
+    {
+      "id": "29c19c92c7594a33645db1bcdf74f2804b80c7ac6f60eb040e2073e8d4336f41",
+      "paragraph": 28,
+      "offset": 34,
+      "verdict": "wrong",
+      "reason": "A question mark inside inline code names a key within an instruction."
+    },
+    {
+      "id": "8347b93a0d123e688bdac72558f34a6765c3e968e8cdd3d43eb789bc202f228a",
+      "paragraph": 10,
+      "offset": 170,
+      "verdict": "right"
+    },
+    {
+      "id": "94565332b3486b26cef0b856aaf35e56dccf4f898ab56388e0c7e9fa3160e10a",
+      "paragraph": 4,
+      "offset": 218,
+      "verdict": "right"
+    },
+    {
+      "id": "b7783c23979634a89060164d8092e591639198b4460aefbed4ba9f8da478a977",
+      "paragraph": 17,
+      "offset": 128,
+      "verdict": "right"
+    },
+    {
+      "id": "25608ef82de510599baa0e7638446640c3d9d4c801d0efac08885fbac14c600b",
+      "paragraph": 6,
+      "offset": 107,
+      "verdict": "right"
+    },
+    {
+      "id": "2ed8b6bf58547719f742875d8dacd9bbbf64afc910ca331c7fba8574cf5b683b",
+      "paragraph": 27,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "1b307128e48f3975067323ed36fd9c34aa995491a79cfc39d4c84b6cc8b08109",
+      "paragraph": 15,
+      "offset": 592,
+      "verdict": "right"
+    },
+    {
+      "id": "42ba59de2d129fc229be70a983398d6ebfd4a2f5ce428c7551a0fd6e2301b065",
+      "paragraph": 23,
+      "offset": 273,
+      "verdict": "right"
+    },
+    {
+      "id": "032cfc8ce912d07bedd0d6c5248ea2e4fa1fbe6189957095fd322480d8954f82",
+      "paragraph": 8,
+      "offset": 78,
+      "verdict": "right"
+    },
+    {
+      "id": "198918208ac50cb9db9f41a1a568689f2740e2aa56f0f56380fdfc3057818e9c",
+      "paragraph": 32,
+      "offset": 707,
+      "verdict": "right"
+    },
+    {
+      "id": "4b0984c26449b556a193fa6a657946a66234db656fb39d71993caf0e5e6acdd4",
+      "paragraph": 30,
+      "offset": 152,
+      "verdict": "right"
+    },
+    {
+      "id": "8a507a12d085c8d21d5307f31c7fee0f7d9bdb4944a83ffff7c61721357e144a",
+      "paragraph": 18,
+      "offset": 244,
+      "verdict": "right"
+    },
+    {
+      "id": "7bcd3c83c5af48b05eeedab9ef5fc31b9d473316c0520138933e5aa99265d0a1",
+      "paragraph": 9,
+      "offset": 222,
+      "verdict": "right"
+    },
+    {
+      "id": "7184cbd6b689d4377d024d07f24dcc0783dab61d6c2cda8ce45aa5f818d8051e",
+      "paragraph": 16,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "30a2b5e6d76e563f6bc094e01d922374c82615c2f5d0426dc1536029c9f31135",
+      "paragraph": 19,
+      "offset": 202,
+      "verdict": "taste"
+    },
+    {
+      "id": "33298930389fe104049af32cde539ecc126e332e869676ff92819869f9d4bf1e",
+      "paragraph": 20,
+      "offset": 88,
+      "verdict": "right"
+    },
+    {
+      "id": "0f3b5f0cc93b6cc594e713a2bd688017f7f136f970b2ce4a9abd40a46b1497d1",
+      "paragraph": 18,
+      "offset": 49,
+      "verdict": "right"
+    },
+    {
+      "id": "f2a514320c013297b9408941733c7a7a70fc09c23795393e01e68a750f7048a4",
+      "paragraph": 29,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "b1034f7b6f46a77c69b8233ee8aceac67c443f879c9446b052a1b593f7da58e6",
+      "paragraph": 4,
+      "offset": 55,
+      "verdict": "right"
+    },
+    {
+      "id": "7e50495e5d11d71252b5874223f54f8780c10a26fcf42ec7ea089c069ba0fd53",
+      "paragraph": 15,
+      "offset": 172,
+      "verdict": "right"
+    },
+    {
+      "id": "bc561d4c739998632781d274aa55fe3d0c609ad9d4cc614bc328c84093ebb35a",
+      "paragraph": 17,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "a04b528155321f8433f7cf612ed17d25343d18a431ec63205c6bf38909f8d1bf",
+      "paragraph": 3,
+      "offset": 358,
+      "verdict": "right"
+    },
+    {
+      "id": "a028a0c14e2140cb21a7979c62fa6069347429552a761cb51e0575b01ca718ad",
+      "paragraph": 7,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "20e2e170e07d620d32cb358a0c225b0b251214bea53b5eec956544d1f5a7a189",
+      "paragraph": 85,
+      "offset": 151,
+      "verdict": "right"
+    },
+    {
+      "id": "2b21df0bbae1a453ae4f1f3fe3f0886e57d16664ea6ddb7979561a05bbd4e3be",
+      "paragraph": 17,
+      "offset": 48,
+      "verdict": "right"
+    },
+    {
+      "id": "aad8cb1a020ee983db50cefc6c8a6da6e7fd22a435cf522a4edb3eb3e1309b02",
+      "paragraph": 73,
+      "offset": 110,
+      "verdict": "right"
+    },
+    {
+      "id": "f38c90038032fdef26b91dede4f8432aac9bab768493fb8b870ad07a604decb5",
+      "paragraph": 34,
+      "offset": 57,
+      "verdict": "right"
+    },
+    {
+      "id": "099172ac7c9a0de641326d04c17b9ec98727a515f3e5e76a7a5e6a75123eca3d",
+      "paragraph": 161,
+      "offset": 190,
+      "verdict": "right"
+    },
+    {
+      "id": "68d7bf886c416879741e40f0fd7ed5f7df8037417c059cce4421c2a469acf077",
+      "paragraph": 20,
+      "offset": 57,
+      "verdict": "right"
+    },
+    {
+      "id": "b12ade119660544c1ac8b3e904afe0c9109e298d0976f37902018ad8fc4f6a82",
+      "paragraph": 34,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "ac0a007b19229e207c5060fa6c7aec2913924d861c904f55e3b29b99d8378f99",
+      "paragraph": 8,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "4b35eea79288e1292b4b426481479a209cd2caaf741371344e7143fced4087a7",
+      "paragraph": 10,
+      "offset": 359,
+      "verdict": "right"
+    },
+    {
+      "id": "14dafabe80e7b927aae4dd368bd77c6bb22a46131536e67b6f2c3f37a8145ca9",
+      "paragraph": 8,
+      "offset": 285,
+      "verdict": "right"
+    },
+    {
+      "id": "e95101d398e2a2b601b468d807e2eed78ff80e12c5af5bd14efe2bb75bea5b8a",
+      "paragraph": 17,
+      "offset": 80,
+      "verdict": "right"
+    },
+    {
+      "id": "7753322c78354074522611d6c4e10a32501b5cedde76f866c66dfa5749daf178",
+      "paragraph": 6,
+      "offset": 227,
+      "verdict": "taste"
+    },
+    {
+      "id": "44031c2bf42e644f5df9c9e7077196579e4447d96475c06fda40697a1535e6e6",
+      "paragraph": 8,
+      "offset": 423,
+      "verdict": "right"
+    },
+    {
+      "id": "c6a0929f5c3213b35a5a3755ad076f94a9185b9d16011a3f9cccac71daad1a3f",
+      "paragraph": 2,
+      "offset": 321,
+      "verdict": "right"
+    },
+    {
+      "id": "3daa60a0b2a46e0dc481e6ae6a41ecb3c0d29c244e4ea7506744eb6a7c021fbb",
+      "paragraph": 2,
+      "offset": 224,
+      "verdict": "right"
+    },
+    {
+      "id": "c52dbf2fd5179bdc0814172bb3e45f175f969e9e8f33221658ca80e44b30f99f",
+      "paragraph": 0,
+      "offset": 104,
+      "verdict": "right"
+    },
+    {
+      "id": "4b7d6c47c9c936518b5e9b95b4fce0efae91378edd6fd907ac8e1405853f9ffa",
+      "paragraph": 32,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "2464da65ee2ecf96b1e02490a666bbfa0a10591e7b400e2a4aff5210e2011596",
+      "paragraph": 1,
+      "offset": 60,
+      "verdict": "right"
+    },
+    {
+      "id": "79f7c835ee177fb0ea90aed9361200852bb63432e490198b6c87350aa57d992a",
+      "paragraph": 29,
+      "offset": 150,
+      "verdict": "right"
+    },
+    {
+      "id": "01ca7e32b16477d191354e605fbde8aedad58dd6b196f5e4fd0e1369f35085a7",
+      "paragraph": 24,
+      "offset": 134,
+      "verdict": "right"
+    },
+    {
+      "id": "bba69036fbd6461cf371b99ef523c08e6f111071936d559ed714159f408acdbb",
+      "paragraph": 33,
+      "offset": 171,
+      "verdict": "right"
+    },
+    {
+      "id": "322aae2b5a380d2092b43f6ecb413515a18554eeb2e60e88fcd8fcd75befd0ed",
+      "paragraph": 13,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "bfa1c83d05eddc98a4d4685b232586abfe655acfc02d46575d70957e4d823d06",
+      "paragraph": 3,
+      "offset": 211,
+      "verdict": "right"
+    },
+    {
+      "id": "dc001e5ca6ed915ae2f0a22970bbdf6b2625336c771649f8b0c2a621c8a48b4e",
+      "paragraph": 95,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "c15b980591fb2ac1cb503bb034c0549618008ef55e999486f61f8d3cd0247cfe",
+      "paragraph": 20,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "afde599538142051589047d0ecbc8d147c049e3993e3da490902c327beb4cc64",
+      "paragraph": 11,
+      "offset": 56,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "d2e9aaa7ddf588dbc961dd31acb31008f3431de878e743443bf0b3338f3778fe",
+      "paragraph": 27,
+      "offset": 583,
+      "verdict": "right"
+    },
+    {
+      "id": "82ddf3f6311394efcb87c4eba7d9c9b80117d91049b80e99b7f84b477653f98d",
+      "paragraph": 4,
+      "offset": 293,
+      "verdict": "right"
+    },
+    {
+      "id": "f8d6ea680bc8b83e8d7103e1f0de2d2e189ef026164f8d5c886726abc5cad64f",
+      "paragraph": 24,
+      "offset": 107,
+      "verdict": "right"
+    },
+    {
+      "id": "3bdc280af008ce2413698dc60fccd4df023522691aa4fd6038d73843b3660878",
+      "paragraph": 14,
+      "offset": 129,
+      "verdict": "right"
+    },
+    {
+      "id": "3e6543ac4e506a9bf7f2c2bc679452f77e715313d4a4b121059d0c24a148c635",
+      "paragraph": 44,
+      "offset": 336,
+      "verdict": "right"
+    },
+    {
+      "id": "3e5276e1b0dad125c622754915e072cf79bacf1595db36e644162eef53f55686",
+      "paragraph": 5,
+      "offset": 117,
+      "verdict": "right"
+    },
+    {
+      "id": "4e7a14ae99ebcf387e0a1a806fd031367fad1bd545f1fdbcfec24fd1a5a394c9",
+      "paragraph": 21,
+      "offset": 188,
+      "verdict": "right"
+    },
+    {
+      "id": "eda231ec807eba9d31f4c95b7cf0172ca1500754823e18a59fd9f7bb113edfb3",
+      "paragraph": 18,
+      "offset": 211,
+      "verdict": "right"
+    },
+    {
+      "id": "c6dded8e1f3ee3d456c78d55ae99c16f397bd6abcb2dce65b00628c86f4e15f4",
+      "paragraph": 79,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "2adb2aa11150d8b366171288b33138a8a8ab81cd42852bcbf6cf44093f999d04",
+      "paragraph": 23,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "d2e8e14dec639166788f650c39d56dc9be7ac3351a038bdbdbd135a7b3c5df37",
+      "paragraph": 10,
+      "offset": 395,
+      "verdict": "right"
+    },
+    {
+      "id": "9173f30d226c5eeb8b8d2da30bfe978a2abe1a98b4d6488fb7c83e430dfc8b89",
+      "paragraph": 2,
+      "offset": 157,
+      "verdict": "right"
+    },
+    {
+      "id": "5716d4570be1c8fe3076a5a8e067f3fdede19ed3401bcb2d33037ab904c4e096",
+      "paragraph": 37,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "a7f76171161b8c7be86ceff0997893093a2ff1b8b46ba2691419bc91c1b568f6",
+      "paragraph": 5,
+      "offset": 42,
+      "verdict": "right"
+    },
+    {
+      "id": "36b7a3a399114a32b1b321b3e3d37721cdeb3f6f35dd768c6984c97bf4621ebd",
+      "paragraph": 2,
+      "offset": 458,
+      "verdict": "right"
+    },
+    {
+      "id": "ea970c2ba6b9f8727c1665c56f8a043fc66cf420e024f319a5adbe957eb7ef1d",
+      "paragraph": 12,
+      "offset": 152,
+      "verdict": "right"
+    },
+    {
+      "id": "6f29b400aae219dec3e1c28cb3edc03d7505710e7e2d6b20d3ec3aafed3be63b",
+      "paragraph": 147,
+      "offset": 50,
+      "verdict": "taste"
+    },
+    {
+      "id": "1bd6ed0f48fbb625841d0ef1a64c59d1b58071741498e23f81f11735bbd7ec34",
+      "paragraph": 31,
+      "offset": 221,
+      "verdict": "right"
+    },
+    {
+      "id": "afdbed31f8ab034d5d565836227c156d5dea9a1604873ecbe8ae55da67cdbe42",
+      "paragraph": 13,
+      "offset": 102,
+      "verdict": "right"
+    },
+    {
+      "id": "7d1b6cf27212316646aedd0add477b68d80a44523de3401f77b3f0894d02b604",
+      "paragraph": 0,
+      "offset": 194,
+      "verdict": "right"
+    },
+    {
+      "id": "80bcb1c347a02b795f5a721796467c37f712b29ca434b5dcbccbc1570b6a928d",
+      "paragraph": 17,
+      "offset": 260,
+      "verdict": "right"
+    },
+    {
+      "id": "c87118f063b93d29c453dc56516cb5933522f33c2aeed4c899cb4f9e04a1d7a9",
+      "paragraph": 18,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "11e18cb88021363d2545fd0278e7da07fcd02585a5971f0fbbb97719e7b1584a",
+      "paragraph": 7,
+      "offset": 158,
+      "verdict": "right"
+    },
+    {
+      "id": "6fe29cd8147e79541668756b57af1d20300a159371706a8846bd3b8a6daebc38",
+      "paragraph": 14,
+      "offset": 69,
+      "verdict": "right"
+    },
+    {
+      "id": "a81aa4740f5717a2777e6a82d5b26b5d834a32b35945b6ef793221efeddec5d8",
+      "paragraph": 42,
+      "offset": 14,
+      "verdict": "taste"
+    },
+    {
+      "id": "62bf6d44c579161787186b61a239bdf0bd8782d8b1e72653d114bf89695baf38",
+      "paragraph": 1,
+      "offset": 19,
+      "verdict": "right"
+    },
+    {
+      "id": "ada611dd800ccd68ef351dc4df9bcd8984888b7f1ae886ba68c571a93f59f754",
+      "paragraph": 29,
+      "offset": 268,
+      "verdict": "right"
+    },
+    {
+      "id": "f1d71f442853ee473a4a2d8b560c30b5ea5547bafeb1f0c019eab6edf581afa8",
+      "paragraph": 10,
+      "offset": 84,
+      "verdict": "right"
+    },
+    {
+      "id": "b05b2b99e7d24bbc232731cf9bf9fe56a84876d5960a3fb2c077fb2cf343027e",
+      "paragraph": 7,
+      "offset": 553,
+      "verdict": "right"
+    },
+    {
+      "id": "af43ad14bc1015d6357bd9eb6068e7dec14a56061b1c425f7ae697777ac836bd",
+      "paragraph": 33,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "caf7a0b5ad7cd54c660b2f3f2b2ba9abcbac3353f7ccc3ac12de6efae5eda619",
+      "paragraph": 114,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "8685ed86634e1dc310e6ca9d5c3fb54d6c6ed7840a885a5bdf4f0082ef4b242e",
+      "paragraph": 15,
+      "offset": 187,
+      "verdict": "right"
+    },
+    {
+      "id": "f3d7733b3fcdb5a32648edda92012fd8f366b68746b3c6f03b64fe661fa5f919",
+      "paragraph": 56,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "ae75c56be2d7186c3ed2d93fafa428bcb3206db63eba4c062ad8ea75d171f618",
+      "paragraph": 7,
+      "offset": 46,
+      "verdict": "right"
+    },
+    {
+      "id": "e7a5ae6a2bb0a699df4b00ef89ff2ed2a1b5742869247ed89813fe5f03bdfac8",
+      "paragraph": 90,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "fd383c85daedf2edfe861a0404dc30452625940b3750bfa4b535c941a390fac5",
+      "paragraph": 53,
+      "offset": 152,
+      "verdict": "right"
+    },
+    {
+      "id": "74a4a9b2d5bf93ec6e661bbc25cb798c18d6ead8234a4f4351353d8bb64be5a5",
+      "paragraph": 12,
+      "offset": 455,
+      "verdict": "right"
+    },
+    {
+      "id": "5e715572b4dc5a62fc7b52779a9167b6327cda72b1e689b58d3735045408c1fc",
+      "paragraph": 9,
+      "offset": 774,
+      "verdict": "right"
+    },
+    {
+      "id": "f3a2b2de6796d860ff1ff57ba83fa8b3a074c696fd049dfbb32d6a0ecc93fb6d",
+      "paragraph": 49,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "4b89550c9c37b4ce7cb2b2b554f02a1f816814789ff5ef4e01983e67422d1110",
+      "paragraph": 6,
+      "offset": 488,
+      "verdict": "right"
+    },
+    {
+      "id": "82bcdedda9b30436738d9e786807790bfc92c866ad2554df5b4d11a776e59583",
+      "paragraph": 23,
+      "offset": 75,
+      "verdict": "right"
+    },
+    {
+      "id": "103219836a4c8dd88a4a22ac6d709fb0a1c539dd56990558528af0b30cf5e7aa",
+      "paragraph": 64,
+      "offset": 156,
+      "verdict": "right"
+    },
+    {
+      "id": "b8d8f9a88ff9840d3e78dd956df4f6a6a04d5ea7eef0d6112149b65d4916ac1e",
+      "paragraph": 1,
+      "offset": 195,
+      "verdict": "right"
     }
   ]
 }

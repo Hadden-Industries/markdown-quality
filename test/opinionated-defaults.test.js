@@ -297,8 +297,16 @@ test("multiline headings and first-block list literals preserve meaning", async 
   }
   const root = consumer(t, { "a.md": "1. First\n\n1) Second\n" });
   const result = await runQuality({ root, mode: "format" });
-  assert.equal(result.exitCode, 2);
-  assert.match(result.errors[0].message, /adjacent ordered lists/u);
+  assert.equal(result.exitCode, 0);
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.writtenPaths, []);
+  const held = result.diagnostics.filter(
+    (d) => d.source === "formatter" && d.rule === "held",
+  );
+  assert.equal(held.length, 1);
+  assert.equal(held[0].line, 1);
+  assert.equal(held[0].severity, "info");
+  assert.match(held[0].message, /1[-–]3/u);
   assert.equal(
     readFileSync(join(root, "a.md"), "utf8"),
     "1. First\n\n1) Second\n",

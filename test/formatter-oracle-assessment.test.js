@@ -431,14 +431,14 @@ test("SDK check, repeat, and write evidence fail at their own obligation", () =>
       observed.assessment.totalMissing.includes("E/12/sdk/" + obligation),
     );
   }
-  const falseCleanRefusal = structuredClone(source);
-  falseCleanRefusal.measures.sdk.format.diagnostics = [];
-  falseCleanRefusal.measures.sdk.format.exitCode = 0;
+  const falseRefusal = structuredClone(source);
+  falseRefusal.measures.sdk.format.diagnostics = [];
+  falseRefusal.measures.sdk.format.exitCode = 1;
   const rejected = assessFoundationCase(
     "strict",
     item,
     historical,
-    falseCleanRefusal,
+    falseRefusal,
   );
   assert.equal(rejected.exitCode, 1);
   assert.ok(

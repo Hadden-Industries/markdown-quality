@@ -4,8 +4,10 @@ import {
   displayLiteral,
   dollarLayout,
   expressionGap,
+  literalChildren,
 } from "./literal-protection.js";
 import { contentStart, footnoteContinuation } from "./markdown-parser.js";
+import { sentencePosition } from "./markdown-inlines.js";
 import {
   eligibleSourceGap,
   OffsetTable,
@@ -83,10 +85,12 @@ export function verifySentenceEdits(
     if (next.done && !record) break;
     if (displayLiteral(text, node)) continue;
     let prefix;
-    for (const child of node.children) {
-      if (child.type !== "text" || !child.position) continue;
-      const left = contentStart(child),
-        right = child.position.end.offset;
+    for (const child of literalChildren(text, node)) {
+      if (child.type !== "text") continue;
+      const position = sentencePosition(text, child);
+      if (!position) continue;
+      const left = child.position ? contentStart(child) : position.start.offset,
+        right = position.end.offset;
       if (!record && (next.done || next.value.start >= right)) continue;
       const literals = dollarLayout(text, left, right, (source, at, limit) =>
         expressionGap(source, at, limit, quotes),

@@ -166,9 +166,9 @@ test("the pinned formatting stages match the reviewed fixture inventory", async 
   assert.equal(report.cases.filter((c) => c.stage === "layout").length, 18);
   assert.equal(report.cases.filter((c) => c.stage === "sentence").length, 16);
   assert.deepEqual(report.counts, {
-    equivalent: 25,
+    equivalent: 24,
     improved: 3,
-    "intentional-divergence": 6,
+    "intentional-divergence": 7,
     regression: 0,
   });
 });

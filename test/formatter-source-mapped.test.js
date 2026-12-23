@@ -109,7 +109,13 @@ test("reviewed source ranges retain literal bytes and independent sentence findi
     await t.test(item.id, async () => {
       const { input, target, mode } = item;
       const rawInitial = item.rawFindings.map(({ rule, line }) =>
-        expectedOracleDiagnostic(rule, line, "sentence"),
+        expectedOracleDiagnostic(
+          rule,
+          line,
+          "sentence",
+          undefined,
+          mode === "blocked" ? "info" : "error",
+        ),
       );
       const rawRepeat = mode === "blocked" ? rawInitial : [];
       const first = observeRaw(input);
@@ -160,9 +166,8 @@ test("reviewed source ranges retain literal bytes and independent sentence findi
         { complete: true, failures: [], knownRepeatInput: true },
       );
       for (const [pass, record] of Object.entries(publicResult)) {
-        const refused =
-          mode === "blocked" && ["format", "repeat"].includes(pass);
-        assert.equal(record.operationStatus, refused ? "refused" : "completed");
+        assert.equal(record.operationStatus, "completed", pass);
+        if (mode === "blocked") assert.equal(record.exitCode, 0, pass);
         assert.deepEqual(record.writes, []);
         assert.deepEqual(record.errors, []);
       }
@@ -298,9 +303,8 @@ async function assertWrapperLogical(row, config) {
       : pass === "check" && row.target !== row.input
         ? [["layout", 1, 1]]
         : [];
-    const refused = row.blocked && mode === "format";
-    assert.equal(report.operationStatus, refused ? "refused" : "completed");
-    if (refused) {
+    assert.equal(report.operationStatus, "completed");
+    if (row.blocked && mode === "format") {
       const { candidate } = report.documentResults[0];
       assert.equal(candidate.changed, false);
       assert.equal(
@@ -309,7 +313,8 @@ async function assertWrapperLogical(row, config) {
       );
       assert.equal(candidate.outputBytes, Buffer.byteLength(row.input));
     }
-    assert.equal(report.exitCode, Number(findings.length > 0));
+    assert.equal(report.exitCode, Number(!row.blocked && findings.length > 0));
+    if (row.blocked) assert.equal(report.diagnostics[0].severity, "info");
     assert.deepEqual(coordinates(report.diagnostics), findings);
     assert.deepEqual(report.selection.files, [logicalPath]);
     assert.deepEqual(report.writtenPaths, []);

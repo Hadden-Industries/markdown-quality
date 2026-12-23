@@ -229,7 +229,13 @@ async function assertDelivery(observer, item, stage) {
     assert.equal(printed, input);
   });
   await stage("raw check, format and repeat", async () => {
-    const finding = expectedOracleDiagnostic("fused", 1, "sentence");
+    const finding = expectedOracleDiagnostic(
+      "fused",
+      1,
+      "sentence",
+      undefined,
+      line && input === target ? "info" : "error",
+    );
     const result = await observer.observeRaw(item);
     assert.deepEqual(result.first, {
       output: target,
@@ -239,7 +245,17 @@ async function assertDelivery(observer, item, stage) {
     assert.deepEqual(result.repeat, {
       output: target,
       wouldReformat: false,
-      diagnostics: line ? [finding] : [],
+      diagnostics: line
+        ? [
+            expectedOracleDiagnostic(
+              "fused",
+              line,
+              "sentence",
+              undefined,
+              "info",
+            ),
+          ]
+        : [],
     });
   });
   await stage("coordinator and restored bytes", async () => {
@@ -256,8 +272,11 @@ async function assertDelivery(observer, item, stage) {
       knownRepeatInput: true,
     });
     for (const [pass, record] of Object.entries(report)) {
-      const refused = line && ["format", "repeat"].includes(pass);
-      assert.equal(record.operationStatus, refused ? "refused" : "completed");
+      assert.equal(record.operationStatus, "completed");
+      assert.equal(
+        record.exitCode,
+        Number(pass === "check" && input !== target),
+      );
       assert.deepEqual(record.writes, []);
       assert.deepEqual(record.errors, []);
     }

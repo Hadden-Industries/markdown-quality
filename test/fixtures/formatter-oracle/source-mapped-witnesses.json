@@ -9,7 +9,7 @@
   "contract": {
     "clean": "Original bytes, no findings or writes through check, format, repeat and recheck.",
     "edit": "Input check must report formatter/layout at the physical line of the editable gap. Exact target, no writes, and clean repeat/recheck.",
-    "blocked": "Original bytes, sentence/fused on line 1, check and format exit 1, no writes. No specific SDK refusal array is required.",
+    "blocked": "Original bytes, informational sentence/fused on line 1, check and format complete with exit 0 and no writes.",
     "rawFindings": "Independent raw rule and physical line assertions. Preserve exact target where there is no stage-specific override."
   },
   "research": {

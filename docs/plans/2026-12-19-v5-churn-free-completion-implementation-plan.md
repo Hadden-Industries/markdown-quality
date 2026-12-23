@@ -598,6 +598,63 @@ Step 1 establishes the baseline and leaves all 6,065 open differences for resolu
 | `> A long sentence that the author\n> wrapped by hand.\n` | Unchanged, `info` finding, exit status 0 for both `format` and `check`.       |
 | `これは文です。次の文です。\n`                            | Unchanged, `info` finding, exit status 0 for both `format` and `check`.       |
 
+**Step 2 complete, 23 December 2026.**
+The maintainer approved treating paired inline HTML `<code>` tags and all enclosed text and markup as a literal.
+The Rust book exposed an authored newline inside such a pair that both renderers saw change to a space.
+The printer, sentence scanner, verifier, whitespace policy and emphasis normalization now share the same reading of the parsed tags.
+A number that the printer must rejoin no longer creates a tentative sentence error.
+A number on its own row still keeps its independent break.
+
+The four required examples and the task display in the findings table pass.
+The stress test alternates two kinds of independently failing list blocks and checks every range and the unrelated final split.
+At 250, 500 and 1,000 failing blocks, the sentence engine received 136,407, 273,157 and 546,657 bytes.
+One local run took 462, 722 and 1,392 milliseconds respectively after a 50-block warm-up.
+The repeatable test checks growth in processed bytes because wall time varies with host load.
+
+The following changes to prior expectations apply to all cases in the named groups.
+The original inputs, historical results and reference obligations remain intact.
+
+| Tests                                                                          | Old result                                                                                 | New result                                                                                                                    | Rule            |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| Sentence layout, sentence model and list continuations                         | One unsafe paragraph suppressed every edit                                                 | Independent paragraphs split, with the held text unchanged and detection reporting pending work                               | RD-02           |
+| Formatting and serialization identity                                          | A changed literal, reordered children or a changed parsed value threw a preservation error | The guard fires, keeps the original bytes and reports the held range                                                          | RD-02           |
+| Opinionated defaults and whitespace                                            | Adjacent ordered lists failed the operation and an unsafe trim refused the write           | Keep both originals with information and no write                                                                             | RD-02 and RD-03 |
+| Edit verifier and block previews                                               | A wrapped quote or unsafe split prevented delivery of other layout edits                   | The quote or boundary stays put, but safe table and prefix layout reaches the caller                                          | RD-02 and RD-03 |
+| Source-mapped witnesses, dollar grammar, inline math and sentence-visible text | A retained fused or wrap finding gave exit 1 and refused formatting                        | Keep its coordinates, use `info` and exit 0 unless independent errors remain                                                  | RD-03           |
+| Dollar repair wrappers and visible text                                        | A blocked paragraph prevented a nearby split, tab normalization or LF delivery             | Apply independent edits, report pending layout on input and retain information on the corresponding line of each output       | RD-02 and RD-03 |
+| Live formatter oracle, generated replay and assessment                         | An uneditable boundary required error severity and a refused proposal                      | Require informational severity, successful original-byte delivery and independent rejection of inconsistent proposal evidence | RD-03           |
+| Real-document controls                                                         | A tight boundary held the document and a malformed list caused refusal                     | The independent split survives and the list is held locally                                                                   | RD-02           |
+
+In the open set, no file was refused, changed a second time, changed its page in both renderers or retained a sentence or formatter error.
+One renderer disagreement remains.
+The sentence stage made no edit after a local hold in 114 documents.
+Layout retained 153 ranges in 120 documents, including six whole documents.
+These counts distinguish an unchanged sentence pass from a complete document fallback.
+The open differences comprise 169 Snapper-only splits, 4,510 Snapper-only joins and eight lost authored boundaries.
+The new sample judged 246 breaks right, 47 wrong and seven matters of taste.
+The recorded wrong kinds include documentation directives, citations, abbreviations, a quoted question and a literal question mark.
+The held-back totals also had zero refusals, confirmed page changes, repeat changes and remaining errors, with 42 Snapper-only splits, 1,228 Snapper-only joins and no lost authored boundaries.
+
+The maintainer approved three extensions after the first Step 2 comparison.
+A complete possessive after a paired Liquid tag and a possessive or ordinal after closed inline math no longer open speech.
+Previously a later sentence stayed on the same line in each case.
+A recovered link remains an atom and a matched image label with an invalid destination keeps its opening punctuation.
+Only surrounding plain text whose complete source spelling is independently verified supplies editable gaps.
+Previously the recovery or the image opener could cancel an unrelated split.
+The parser still exposes the same GFM tree and the verifier rejects unmatched source bytes, decoded gaps and link interiors.
+
+Under RD-03 the multilingual runtime parity case now keeps its line 3 diagnostic as information and succeeds instead of exiting 1.
+The raw oracle records informational severity on unchanged tight and nonbreaking boundaries.
+The tight case was equivalent to pinned Snapper and is now an intentional divergence.
+The nonbreaking case remains an improvement.
+Both reference results stay unchanged.
+
+With the three approved corrections, the open set retains 58 Snapper-only splits, 4,500 Snapper-only joins and eight lost authored boundaries.
+No new differences appeared.
+The one replacement sample is a correct split between independent sentences.
+The held-back totals retain 17 Snapper-only splits and 1,219 joins.
+Both sets still have zero refusals, confirmed page changes, repeat changes and remaining errors.
+
 #### Step 3: Fix the common refusals
 
 - **Files:** `src/formatting.js`, `src/markdown-printer.js`, `src/policy-formatting.js` and their tests.

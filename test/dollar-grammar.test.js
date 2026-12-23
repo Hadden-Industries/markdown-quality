@@ -336,7 +336,7 @@ test("complete annotations and monetary endpoints produce correct diagnostics an
 });
 
 async function verifyDollarCase({ id, input, target, blocked, line = 1 }) {
-  const expected = blocked ? [["fused", line]] : [];
+  const expected = blocked ? [["fused", line, "info"]] : [];
   for (const [mode, content] of [
     ["check", input],
     ["format", input],
@@ -353,10 +353,10 @@ async function verifyDollarCase({ id, input, target, blocked, line = 1 }) {
     assert.deepEqual(result.errors, [], id);
     assert.deepEqual(result.writtenPaths, [], id);
     const pending = mode === "check" && changed;
-    assert.equal(result.exitCode, Number(blocked || pending), id);
+    assert.equal(result.exitCode, Number(pending), id);
     assert.deepEqual(
-      result.diagnostics.map((t) => [t.rule, t.line]),
-      pending ? [["layout", 1]] : expected,
+      result.diagnostics.map((t) => [t.rule, t.line, t.severity]),
+      pending ? [["layout", 1, "error"]] : expected,
       id,
     );
     assert.equal(

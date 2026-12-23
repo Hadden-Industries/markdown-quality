@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { isDeepStrictEqual } from "node:util";
 import { formatLayout } from "./literal-layout.js";
-import { parse } from "./analysis.js";
 import { taskSeparator } from "./markdown-parser.js";
 import { checkProse } from "./prose-diagnostics.js";
 import { normalizeTrailingWhitespace } from "./whitespace.js";
-import { fail } from "./contracts.js";
+import { fail, OperationError } from "./contracts.js";
 import { formatterDefaults } from "./preset.js";
 import {
   canonicalizeEmphasis,
@@ -13,6 +12,7 @@ import {
 } from "./policy-formatting.js";
 import { protectOpaqueLiterals } from "./literal-protection.js";
 import { createDocumentMemo } from "./document-memo.js";
+import { sourceLines } from "./source-positions.js";
 function semantic(node) {
   const value = {};
   for (const [key, item] of Object.entries(node)) {
@@ -40,26 +40,17 @@ function semantic(node) {
   }
   return value;
 }
-/** Prepare guarded candidate bytes; callers must independently verify prose before admission. */
-export async function prepareFormattedDocument(
-  text,
-  context,
-  engine,
-  memo,
-  precheck,
-) {
-  memo ??= createDocumentMemo(context.config.syntax);
-  const tree = (source) =>
-    memo ? memo.parse(source) : parse(source, context.config.syntax);
+/** A strict run owns the semantic and fixed-point checks even on isolated blocks. */
+async function guardedFormat(text, context, engine, memo, precheck) {
+  const tree = (source) => memo.parse(source);
   const normalized = normalizeTrailingWhitespace(text, memo);
   // A lint violation is not authority to erase literal content (inline code or
   // raw HTML) or accidentally create a hard break by trimming beside a slash.
-  // Return the original for reporting; batch validation will prevent all writes.
   if (
     normalized !== text &&
     !isDeepStrictEqual(semantic(tree(text)), semantic(tree(normalized)))
   )
-    return { output: text };
+    fail("PRESERVATION", "Trimming changed parsed meaning or a literal.");
   const endOfLine =
     context.config.layout.endOfLine === "preserve"
       ? text.includes("\r\n")
@@ -133,16 +124,173 @@ export async function prepareFormattedDocument(
   return { output: result };
 }
 
+function requireRecoverable(error) {
+  if (
+    !(error instanceof OperationError) ||
+    !["PRESERVATION", "CONVERGENCE"].includes(error.code)
+  )
+    throw error;
+}
+
+function linesOfBlock({ position: { start, end } }) {
+  return {
+    start: start.line,
+    end: Math.max(start.line, end.line - Number(end.column === 1)),
+  };
+}
+
+function holdDocument(text) {
+  const lines = sourceLines(text);
+  return {
+    output: text,
+    documentHeld: true,
+    held: [
+      {
+        start: 1,
+        end: Math.max(1, lines.length - Number(lines.at(-1) === text.length)),
+      },
+    ],
+  };
+}
+
+// Each block is visited once. Allocate a distinct marker namespace before
+// replacing whole physical lines, including any leading indentation.
+async function formatAroundBlocks(text, context, engine, memo) {
+  const original = memo.parse(text);
+  const starts = sourceLines(text);
+  const occupied = new Set(
+    Array.from(text.matchAll(/<!--mdq-held-(\d+)-/gu), (m) => m[1]),
+  );
+  let version = 0;
+  while (occupied.has(String(version))) version++;
+  const prefix = "<!--mdq-held-" + version + "-";
+  const pieces = [],
+    blocks = [];
+  let cursor = 0;
+  const policy = context.config.layout.endOfLine;
+  const eol =
+    policy === "crlf" || (policy === "preserve" && text.includes("\r\n"))
+      ? "\r\n"
+      : "\n";
+  for (const [index, node] of original.children.entries()) {
+    const range = linesOfBlock(node);
+    const start = starts[range.start - 1];
+    let end = starts[range.end] ?? text.length;
+    if (text[end - 1] === "\n") end--;
+    if (text[end - 1] === "\r") end--;
+    const source = text.slice(start, end);
+    try {
+      await guardedFormat(source, context, engine, memo);
+    } catch (error) {
+      requireRecoverable(error);
+      if (start < cursor) return holdDocument(text);
+      pieces.push(text.slice(cursor, start), prefix + blocks.length + "-->");
+      blocks.push({ index, range, source: source.replace(/\r\n?|\n/gu, eol) });
+      cursor = end;
+    }
+  }
+  if (!blocks.length) return holdDocument(text);
+  pieces.push(text.slice(cursor));
+  const masked = await guardedFormat(pieces.join(""), context, engine, memo);
+  let next = 0;
+  const output = masked.output.replace(
+    new RegExp("^" + prefix + "(\\d+)-->$", "gmu"),
+    (_, number) => {
+      if (String(next) !== number || next >= blocks.length)
+        fail("PRESERVATION", "A held block moved during formatting.");
+      return blocks[next++].source;
+    },
+  );
+  if (next !== blocks.length || (eol === "\n" && output.includes("\r")))
+    return holdDocument(text);
+  const restored = memo.parse(output);
+  if (!isDeepStrictEqual(semantic(original), semantic(restored)))
+    return holdDocument(text);
+  return {
+    output,
+    held: blocks.map(({ index }) => linesOfBlock(restored.children[index])),
+    originalHeld: blocks.map(({ range }) => range),
+  };
+}
+
+async function attemptFormat(text, context, engine, memo, precheck) {
+  try {
+    return await guardedFormat(text, context, engine, memo, precheck);
+  } catch (error) {
+    requireRecoverable(error);
+  }
+  try {
+    return await formatAroundBlocks(text, context, engine, memo);
+  } catch (error) {
+    requireRecoverable(error);
+    return holdDocument(text);
+  }
+}
+
+/** Recheck the fully restored document through the same bounded recovery path.
+ * The independent prose check remains the caller's responsibility. */
+export async function prepareFormattedDocument(
+  text,
+  context,
+  engine,
+  memo,
+  precheck,
+) {
+  memo ??= createDocumentMemo(context.config.syntax);
+  const result = await attemptFormat(text, context, engine, memo, precheck);
+  if (result.held && result.output !== text) {
+    const repeat = await attemptFormat(result.output, context, engine, memo);
+    if (repeat.output !== result.output) return holdDocument(text);
+  }
+  return result;
+}
+
+/** Attribute retained findings only to the blocks that could not be formatted.
+ * The public schema has a start location and a human-readable message. */
+export function heldDiagnostics(diagnostics, ranges) {
+  if (!ranges?.length) return diagnostics;
+  const result = [];
+  let current = 0;
+  for (const finding of diagnostics) {
+    while (current < ranges.length && ranges[current].end < finding.line)
+      current++;
+    const held = ranges[current]?.start <= finding.line;
+    if (held && finding.source === "formatter" && finding.rule === "held")
+      continue;
+    result.push(held ? { ...finding, severity: "info" } : finding);
+  }
+  return result;
+}
+
+export function holdNotices(ranges) {
+  return (
+    ranges?.map(({ start, end }) => ({
+      source: "formatter",
+      rule: "held",
+      line: start,
+      column: 1,
+      severity: "info",
+      message: `Kept lines ${start}–${end} as written.`,
+    })) ?? []
+  );
+}
+
 /** Format one document with its independent prose check, for ungrouped callers. */
 export async function formatDocument(text, context, engine, memo) {
   const formatted = await prepareFormattedDocument(text, context, engine, memo);
   return {
     ...formatted,
-    diagnostics: await checkProse(
-      engine,
-      formatted.output,
-      context.config.syntax,
-      context.config.analyzerLimits,
-    ),
+    diagnostics: [
+      ...holdNotices(formatted.held),
+      ...heldDiagnostics(
+        await checkProse(
+          engine,
+          formatted.output,
+          context.config.syntax,
+          context.config.analyzerLimits,
+        ),
+        formatted.held,
+      ),
+    ],
   };
 }

@@ -91,7 +91,8 @@ export function hasCompetingEndpoints(document) {
 }
 
 export function generatedDiagnostic({ mandatory: { rule, line } }, path) {
-  return expectedOracleDiagnostic(rule, line, "sentence", path);
+  // Every promoted model retains the unspaced Alpha!Beta. paragraph.
+  return expectedOracleDiagnostic(rule, line, "sentence", path, "info");
 }
 
 export function generatedFaults(document, observation) {

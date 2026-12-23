@@ -3,12 +3,16 @@ import { parse } from "../src/analysis.js";
 import { defaultAnalyzerLimits as limits } from "../src/analyzer-limits.js";
 import { digest, OperationError } from "../src/contracts.js";
 import { resolveEngineTool } from "../src/engine-identity.js";
-import { prepareFormattedDocument } from "../src/formatting.js";
+import {
+  heldDiagnostics,
+  prepareFormattedDocument,
+} from "../src/formatting.js";
 import { packageConfigurationDefaults } from "../src/preset.js";
 import { checkProse } from "../src/prose-diagnostics.js";
 import { checkSentences } from "../src/sentence-checks.js";
 import { createSentenceRuntime } from "../src/sentence-runtime.js";
 import { paragraphs } from "../src/source-positions.js";
+import { checkTrailingWhitespace } from "../src/whitespace.js";
 import { checkoutSnapperRuntime } from "./formatter-oracle/pinned-snapper.mjs";
 import { repositoryPython } from "./python-target.js";
 import { frontmatter } from "micromark-extension-frontmatter";
@@ -199,23 +203,35 @@ async function format(text, engine, observe) {
  * prose recheck as the document worker. Keep benchmark refusals separate. */
 export async function observeDocument(text) {
   const result = { wholeHold: false, events: [] };
-  let output;
+  let output, held;
   try {
     let first = true;
-    ({ output } = await format(text, runtime, ({ status }) => {
+    ({
+      output,
+      held,
+      documentHeld: result.documentHeld = false,
+    } = await format(text, runtime, ({ status }) => {
       if (first) result.wholeHold = status === "held";
       first = false;
     }));
     const second = await format(output, runtime);
     result.repeat = second.output !== output;
-    const diagnostics = await checkProse(
-      { checkGroup: (...args) => checkSentences(runtime, ...args) },
-      output,
-      config.syntax,
-      limits,
+    result.heldBlocks = held?.length ?? 0;
+    const diagnostics = heldDiagnostics(
+      await checkProse(
+        { checkGroup: (...args) => checkSentences(runtime, ...args) },
+        output,
+        config.syntax,
+        limits,
+      ),
+      held,
     );
     result.errors =
       Number(result.repeat) +
+      heldDiagnostics(
+        checkTrailingWhitespace(output, undefined, limits),
+        held,
+      ).filter((d) => d.severity === "error").length +
       diagnostics.filter(
         (d) =>
           d.severity === "error" &&
@@ -402,6 +418,9 @@ function totals() {
     quotations: 0,
     refusals: 0,
     wholeHold: 0,
+    documentHeld: 0,
+    heldBlocks: 0,
+    documentsWithHeldBlocks: 0,
     changed: 0,
     disputed: 0,
     repeat: 0,
@@ -441,6 +460,9 @@ export async function recordObservation(file, observe, text = "") {
   counts.changed = Number(page === "changed");
   counts.disputed = Number(page === "disputed");
   counts.wholeHold = Number(Boolean(wholeHold));
+  counts.documentHeld = Number(Boolean(observation.documentHeld));
+  counts.heldBlocks = observation.heldBlocks ?? 0;
+  counts.documentsWithHeldBlocks = Number(counts.heldBlocks > 0);
   counts.repeat = Number(Boolean(repeat));
   counts.errors = errors ?? 0;
   counts.documentsWithErrors = Number(counts.errors > 0);

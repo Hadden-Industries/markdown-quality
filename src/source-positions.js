@@ -70,6 +70,18 @@ function horizontal(char) {
   return char === " " || char === "\t";
 }
 
+/** Return the space after a list-shaped number that the printer must keep
+ * inside a prose line. A second split can leave the number on its own row. */
+export function numericContinuation(text, start) {
+  let end = start;
+  while (end - start < 9 && text[end] >= "0" && text[end] <= "9") end++;
+  return end > start &&
+    (text[end] === "." || text[end] === ")") &&
+    horizontal(text[end + 1])
+    ? end + 1
+    : -1;
+}
+
 function bisectsCRLF(text, offset) {
   return text[offset - 1] === "\r" && text[offset] === "\n";
 }

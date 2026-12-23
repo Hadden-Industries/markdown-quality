@@ -32,6 +32,54 @@ export function isLineBreak(value) {
   return /^<br(?=[ \t\r\n/>])/iu.test(value);
 }
 
+const inlineParents = new Set([
+  "paragraph",
+  "heading",
+  "tableCell",
+  "strong",
+  "emphasis",
+  "delete",
+  "link",
+  "linkReference",
+]);
+
+/** Present paired code tags as one literal to layout and sentence consumers.
+ * The parser owns tokenization, so apparent tags in quoted attributes, comments
+ * or Markdown code spans cannot end a pair. Leave the public tree untouched. */
+export function literalChildren(text, parent) {
+  const children = parent.children ?? [];
+  if (children.length < 2 || !inlineParents.has(parent.type)) return children;
+  let stack, pairs;
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
+    if (child.type !== "html" || !child.position) continue;
+    if (
+      /^<code(?=[ \t\r\n>])/iu.test(child.value) &&
+      !/\/>$/u.test(child.value)
+    )
+      (stack ??= []).push(i);
+    else if (stack?.length && /^<\/code[ \t\r\n]*>$/iu.test(child.value))
+      (pairs ??= new Map()).set(stack.pop(), i);
+  }
+  if (!pairs) return children;
+  const result = [];
+  for (let i = 0; i < children.length; i++) {
+    const close = pairs.get(i);
+    if (close === undefined) result.push(children[i]);
+    else {
+      const { start } = children[i].position,
+        { end } = children[close].position;
+      result.push({
+        type: "html",
+        position: { start, end },
+        value: text.slice(start.offset, end.offset),
+      });
+      i = close;
+    }
+  }
+  return result;
+}
+
 // Both stages assign ownership over the same editable gap. Explicit quote
 // prefixes, hard breaks and sentence stops cannot join dollar operands.
 export function expressionGap(text, start, end, quotes = 0) {
@@ -206,7 +254,7 @@ export function protectOpaqueLiterals(
       return;
     }
     const before = records.length;
-    for (const child of node.children ?? [])
+    for (const child of literalChildren(text, node))
       visit(child, inlineContext, inHeading || node.type === "heading");
     if (link && records.length !== before) maskedLabel = true;
   }

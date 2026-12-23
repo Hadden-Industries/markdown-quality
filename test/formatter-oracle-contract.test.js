@@ -182,14 +182,14 @@ test("the four foundation controls exercise live raw reference, candidate and pu
   );
 });
 
-function finding(rule, line = 1) {
+function finding(rule, line = 1, severity = "error") {
   const layout = rule === "layout";
   return {
     rule,
     line,
     column: 1,
     source: layout ? "formatter" : "sentence",
-    severity: "error",
+    severity,
     message: layout
       ? "Document requires formatting."
       : "Sentence layout: fused.",
@@ -252,9 +252,11 @@ test("SDK admission binds live reports to the requested document, operation and 
   wrongPolicy.configuration.layout.endOfLine = "crlf";
   assert.equal(admit(wrongPolicy, "check", input), "incomplete");
   const blocked = replayCases.find(({ id }) => id === "C/12");
-  const refusal = await run("format", blocked.input);
-  assert.equal(refusal.operationStatus, "refused");
-  assert.equal(admit(refusal, "format", blocked.input), "completed");
+  const retained = await run("format", blocked.input);
+  assert.equal(retained.operationStatus, "completed");
+  assert.equal(retained.exitCode, 0);
+  assert.equal(retained.diagnostics[0].severity, "info");
+  assert.equal(admit(retained, "format", blocked.input), "completed");
   const wrongOutput = structuredClone(format);
   wrongOutput.documentResults[0].candidate.outputBytes += 1;
   assert.equal(admit(wrongOutput, "format", input), "incomplete");
@@ -307,7 +309,7 @@ test("SDK admission binds live reports to the requested document, operation and 
 test("the detector locates independent raw and public failures", () => {
   for (const id of ["A/01", "E/01", "E/12"]) {
     const item = replayCases.find((entry) => entry.id === id);
-    const findings = item.line ? [finding("fused", item.line)] : [];
+    const findings = item.line ? [finding("fused", item.line, "info")] : [];
     const baseline = {
       input: item.input,
       output: item.target,
@@ -320,9 +322,21 @@ test("the detector locates independent raw and public failures", () => {
     };
     const good = {
       status: "completed",
+      operationStatus: "completed",
+      documentResults: [
+        {
+          candidate: {
+            outputSha256: createHash("sha256")
+              .update(item.target)
+              .digest("hex"),
+            outputBytes: Buffer.byteLength(item.target),
+            changed: false,
+          },
+        },
+      ],
       output: item.target,
       diagnostics: findings,
-      exitCode: Number(findings.length > 0),
+      exitCode: 0,
       errors: [],
       writes: [],
     };
@@ -355,9 +369,13 @@ test("the detector locates independent raw and public failures", () => {
         ["format-bytes"],
       );
     } else {
-      const missing = { ...good, diagnostics: [], exitCode: 0 };
+      const missing = { ...good, diagnostics: [], exitCode: 1 };
       for (const source of ["snapper", "sentence"]) {
-        const diagnostics = findings.map((record) => ({ ...record, source }));
+        const diagnostics = findings.map((record) => ({
+          ...record,
+          source,
+          severity: source === "snapper" ? "error" : "info",
+        }));
         const observation = {
           ...baseline,
           diagnostics,
@@ -434,8 +452,8 @@ test("identical output cannot compensate for a missing mandatory diagnostic", ()
     input: item.input,
     output: item.target,
     repeat: item.target,
-    diagnostics: [finding("fused")],
-    repeatedDiagnostics: [finding("fused")],
+    diagnostics: [finding("fused", 1, "info")],
+    repeatedDiagnostics: [finding("fused", 1, "info")],
     wouldReformat: false,
     repeatWouldReformat: false,
     preserved: true,
@@ -448,7 +466,7 @@ test("identical output cannot compensate for a missing mandatory diagnostic", ()
   assert.deepEqual(
     assessObservation(item, {
       ...observation,
-      repeatedDiagnostics: [finding("fused", 2)],
+      repeatedDiagnostics: [finding("fused", 2, "info")],
     }),
     ["repeat-diagnostics"],
   );
@@ -612,7 +630,7 @@ test("SDK format evidence grades the two independently observable quotation boun
 
 test("diagnostic identity is part of the raw and SDK contracts", async () => {
   const item = replayCases.find(({ id }) => id === "C/12");
-  const expected = finding("fused", item.line);
+  const expected = finding("fused", item.line, "info");
   const altered = { ...expected, source: "snapper", column: 40 };
   const raw = {
     input: item.input,
@@ -703,6 +721,7 @@ test("diagnostic identity is part of the raw and SDK contracts", async () => {
     assessPublicObservation(item, { ...operations, format: alternate }),
     ["format-identity", "repeat-unavailable", "recheck-unavailable"],
   );
+  const tampered = structuredClone(format);
   const corrupted = await run("format", "format", (result) => {
     const wrong = Buffer.from(item.input.replace("Alpha!", "Alpha?"));
     assert.notEqual(wrong.toString(), item.input);
@@ -711,10 +730,12 @@ test("diagnostic identity is part of the raw and SDK contracts", async () => {
       .update(wrong)
       .digest("hex");
     result.documentResults[0].candidate.changed = true;
+    tampered.documentResults = structuredClone(result.documentResults);
   });
-  assert.equal(corrupted.status, "completed");
+  assert.equal(corrupted.status, "incomplete");
+  assert.deepEqual(corrupted.issues, ["sdk-result"]);
   assert.deepEqual(
-    assessPublicObservation(item, { ...operations, format: corrupted }),
+    assessPublicObservation(item, { ...operations, format: tampered }),
     ["format-proposal"],
   );
 });
@@ -812,8 +833,8 @@ test("SDK repeat independently grades a blocked first output from a known siblin
   };
   const diagnosed = {
     ...clean,
-    exitCode: 1,
-    diagnostics: [finding("fused", blocked.line)],
+    exitCode: 0,
+    diagnostics: [finding("fused", blocked.line, "info")],
   };
   const candidate = {
     outputSha256: createHash("sha256").update(blocked.input).digest("hex"),
@@ -825,7 +846,7 @@ test("SDK repeat independently grades a blocked first output from a known siblin
     format: clean,
     repeat: {
       ...diagnosed,
-      operationStatus: "refused",
+      operationStatus: "completed",
       documentResults: [{ candidate }],
     },
     recheck: diagnosed,
@@ -834,7 +855,7 @@ test("SDK repeat independently grades a blocked first output from a known siblin
   assert.deepEqual(
     assessPublicObservation(item, {
       ...observed,
-      repeat: { ...observed.repeat, diagnostics: [], exitCode: 0 },
+      repeat: { ...observed.repeat, diagnostics: [], exitCode: 1 },
     }),
     ["format-bytes", "repeat-diagnostics", "repeat-exit"],
   );

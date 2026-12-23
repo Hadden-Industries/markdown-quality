@@ -2,6 +2,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { digest, OperationError } from "../src/contracts.js";
+import { parse } from "../src/analysis.js";
+import { resolveEngineTool } from "../src/engine-identity.js";
+import { createSentenceRuntime } from "../src/sentence-runtime.js";
+import { defaultAnalyzerLimits } from "../src/analyzer-limits.js";
 import { formatDocument, prepareFormattedDocument } from "../src/formatting.js";
 import {
   bindSentenceCheck,
@@ -147,11 +151,18 @@ test("changed sentence layout still requires convergence and the independent che
 });
 
 test("literal layout repair retains the independent semantic preservation guard", async () => {
-  const observed = await observeFormatting(
-    "```diff\n first\n \n second\n```\n",
-    "literal-mutation",
+  const source = "```diff\n first\n \n second\n```\n";
+  const observed = await observeFormatting(source, "literal-mutation");
+  assert.equal(observed.result.output, source);
+  assert.deepEqual(
+    observed.result.diagnostics.map(({ source, rule, severity }) => [
+      source,
+      rule,
+      severity,
+    ]),
+    [["formatter", "held", "info"]],
   );
-  assert.equal(observed.error.code, "PRESERVATION");
+  assert.match(observed.result.diagnostics[0].message, /1–5/u);
 });
 
 test("inline code compares CommonMark line-ending semantics without collapsing literal whitespace", async () => {
@@ -173,10 +184,77 @@ test("inline code compares CommonMark line-ending semantics without collapsing l
     ["```text\nfirst\nsecond\n```\n", ["first\nsecond", "first second"]],
   ]) {
     const rejected = await observeFormatting(input, "identity", replacement);
-    assert.equal(
-      rejected.error?.code,
-      "PRESERVATION",
-      JSON.stringify(rejected),
+    assert.equal(rejected.result.output, input);
+    assert.deepEqual(
+      rejected.result.diagnostics.map(({ source, rule, severity }) => [
+        source,
+        rule,
+        severity,
+      ]),
+      [["formatter", "held", "info"]],
     );
   }
+});
+
+test("paired inline literals never capture intervening top-level blocks", async () => {
+  const result = await observeFormatting("<code>\n\n#   Name\n\n</code>\n");
+  assert.equal(result.result.output, "<code>\n\n# Name\n\n</code>\n");
+});
+
+test("one thousand independent failing blocks retain local ranges with linear work", async () => {
+  const bad = "9. Test\n1. [x]\n   $$\n       > 0\n   $$\n";
+  const config = {
+    layout: { endOfLine: "lf", tabWidth: 2 },
+    analyzerLimits: defaultAnalyzerLimits,
+  };
+  const engine = createSentenceRuntime(resolveEngineTool(), config);
+  const work = [];
+  for (const count of [250, 500, 1000]) {
+    const blocks = Array.from({ length: count }, (_, i) =>
+      (i % 2 ? "- Test\n</example>\n" : bad).replace(
+        "Test",
+        "Test" + String(i).padStart(4, "0"),
+      ),
+    );
+    const prefix = blocks.join("\n") + "\n";
+    const input = prefix + "First one. Second one.\n";
+    assert.equal(parse(input).children.length, count + 1);
+    let bytes = 0;
+    const observed = await prepareFormattedDocument(
+      input,
+      { config },
+      {
+        admitsPrecheck: () => false,
+        format(text, ...args) {
+          bytes += Buffer.byteLength(text);
+          return engine.format(text, ...args);
+        },
+      },
+    );
+    assert.equal(observed.output, prefix + "First one.\nSecond one.\n");
+    assert.equal(observed.held.length, count);
+    assert.deepEqual(
+      observed.held.map((range) => range.start),
+      blocks.map((_, i) => Math.floor(i / 2) * 9 + (i % 2 ? 7 : 1)),
+    );
+    work.push(bytes);
+  }
+  assert.ok(work[0] > 0);
+  assert.ok(work[2] <= work[1] * 2.2 && work[1] <= work[0] * 2.2, String(work));
+});
+
+test("a corrupt block never grants permission to mutate a healthy sibling or a placeholder", async () => {
+  const source = "<!--mdq-held-0-->\n\n`first  second`\n\n#   Safe\n";
+  const result = await observeFormatting(source, "identity", [
+    "first  second",
+    "changed",
+  ]);
+  assert.equal(
+    result.result.output,
+    "<!--mdq-held-0-->\n\n`first  second`\n\n# Safe\n",
+  );
+  assert.deepEqual(
+    result.result.diagnostics.map((d) => [d.line, d.rule, d.severity]),
+    [[3, "held", "info"]],
+  );
 });

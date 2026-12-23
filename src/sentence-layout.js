@@ -4,6 +4,7 @@ import {
   phrasingTag,
   adjacentWordLimit,
   displayLiteral,
+  literalChildren,
   dollarLayout,
   expressionGap,
   inlineExpressions,
@@ -12,7 +13,11 @@ import {
   endsOperand,
   hostFragment,
 } from "./literal-protection.js";
-import { diagnosticPosition } from "./markdown-inlines.js";
+import {
+  attemptedImage,
+  diagnosticPosition,
+  sentencePosition,
+} from "./markdown-inlines.js";
 import {
   continuationPrefix,
   mappedEdits,
@@ -20,6 +25,7 @@ import {
 } from "./sentence-edit-verifier.js";
 import {
   consumeLinePrefix,
+  numericContinuation,
   opaqueBlocks,
   paragraphs,
   sourceLines,
@@ -424,8 +430,9 @@ function proseWord(text, start, end, diagnostic, quotes, symbol) {
 function followingProse(text, paragraph, quoteDepth, diagnostic) {
   const following = new Map();
   let word;
-  for (let index = paragraph.children.length - 1; index >= 0; index--) {
-    const node = paragraph.children[index];
+  const children = literalChildren(text, paragraph);
+  for (let index = children.length - 1; index >= 0; index--) {
+    const node = children[index];
     const range = diagnostic ? diagnosticPosition(node) : node.position;
     if (!range || node.type === "break" || opaqueInline(node)) {
       word = undefined;
@@ -1157,10 +1164,11 @@ function* proseTokens(
     }
     return result;
   }
-  for (const [index, node] of paragraph.children.entries()) {
-    // A recovered range can attribute a diagnostic. Only a genuine
-    // authored span may supply the whitespace for an edit.
-    const range = diagnostic ? diagnosticPosition(node) : node.position;
+  const children = literalChildren(text, paragraph);
+  for (const [index, node] of children.entries()) {
+    // A recovered atom must not reset an enclosing quotation or bracket.
+    // Its source coordinates supply context, not permission to change a gap.
+    const range = diagnosticPosition(node);
     if (!range) {
       yield { kind: "hardBreak", start: paragraph.position.end.offset };
       continue;
@@ -1176,11 +1184,12 @@ function* proseTokens(
           (text[end] === "'" ||
             text[end] === "’" ||
             text.startsWith("\\'", end)) &&
-          visibleEnding(paragraph.children, index, inlineEndings),
+          visibleEnding(children, index, inlineEndings),
       };
       continue;
     }
-    const following = paragraph.children[index + 1];
+    const readOnly = !diagnostic && !sentencePosition(text, node);
+    const following = children[index + 1];
     const nextInline =
       following?.position &&
       (openingAtomTypes.has(following.type) || following.type === "html")
@@ -1200,7 +1209,7 @@ function* proseTokens(
           end: cursor,
           raw: "$",
           formula: true,
-          joins: literal.joins,
+          joins: readOnly ? undefined : literal.joins,
           textEnd: end,
           nextInline,
         };
@@ -1278,12 +1287,13 @@ function* proseTokens(
         end: cursor,
         raw,
         lineBreak,
+        readOnly,
         textEnd: end,
         escaped,
         adjacent:
           raw === "'" || raw === "’" || raw === '"'
             ? {
-                nodes: paragraph.children,
+                nodes: children,
                 followedByCurlyClose,
                 start,
                 index: index + 1,
@@ -1703,6 +1713,22 @@ function followsBracketedLabel(text, token) {
   return false;
 }
 
+// Stop at either brace so successive Liquid endings inspect disjoint
+// spans of the current text node. A bare %} is not a substitution.
+function followsLiquidTag(text, token) {
+  const end = token.start - 2;
+  const { start } = token.adjacent;
+  if (end < start || text[end] !== "%" || escapedMark(text, end)) return false;
+  let content = false;
+  for (let i = end - 1; i >= start; i--) {
+    if (text[i] === "}") return false;
+    if (text[i] === "{")
+      return content && text[i + 1] === "%" && !escapedMark(text, i);
+    if (!whitespace.test(text[i]) && text[i] !== "%") content = true;
+  }
+  return false;
+}
+
 // Use the same word classification in the delimiter stack and when
 // locating paired closers. A Markdown node edge need not be a word edge.
 function apostropheRole(text, token, previous, inQuote) {
@@ -1752,12 +1778,25 @@ function apostropheRole(text, token, previous, inQuote) {
       if (!label.decorated) linkedWord = { ...label, tail: label.tail + after };
     }
   }
-  if (previous?.raw === "]" && previous.end === token.start) {
+  if (
+    previous?.end === token.start &&
+    (previous.formula || previous.raw === "}" || previous.raw === "]")
+  ) {
     const word = linkedWord ?? adjacentWord(text, token);
+    if (
+      previous.formula &&
+      !word.startsInCode &&
+      word.delimiter !== 2 &&
+      /^(?:st|nd|rd|th)(?![\p{L}\p{M}\p{N}]|['’][\p{L}\p{N}])/u.test(word.tail)
+    )
+      return "internal";
     if (
       word.tail.startsWith("s") &&
       opaqueSuffix(word, inQuote) &&
-      followsBracketedLabel(text, token)
+      (previous.formula ||
+        (previous.raw === "}"
+          ? followsLiquidTag(text, token)
+          : followsBracketedLabel(text, token)))
     )
       return "internal";
   }
@@ -4147,6 +4186,7 @@ function scanParagraph(
             start: gap.start,
             end: token.end,
             lineBreak: gap.lineBreak || token.lineBreak,
+            readOnly: gap.readOnly || token.readOnly,
           }
         : token;
       continue;
@@ -4187,7 +4227,8 @@ function scanParagraph(
     // Nonbreaking spaces and other Unicode separators are authored
     // content. The Markdown preservation check folds only ASCII gaps.
     const editable =
-      !gap || !/[^ \t\r\n>]/u.test(text.slice(gap.start, gap.end));
+      !gap ||
+      (!gap.readOnly && !/[^ \t\r\n>]/u.test(text.slice(gap.start, gap.end)));
     if (previous && !previous.opaque && (editable || diagnostic)) {
       if (gap?.lineBreak) {
         const intervening = quotes ? text.slice(gap.start, token.start) : "";
@@ -4327,7 +4368,10 @@ function scanParagraph(
       frames.pop();
       if (token.raw === "]") brackets--;
     }
-    const direct = token.kind === "text" && terminalMarks.test(token.raw);
+    const direct =
+      token.kind === "text" &&
+      terminalMarks.test(token.raw) &&
+      !(token.raw === "!" && attemptedImage(paragraph.children, token.start));
     const ends = delimiter === "close" && !gap && Boolean(previous?.mark);
     const possibleStop =
       token.kind === "text" &&
@@ -4387,7 +4431,8 @@ function scanParagraph(
   }
 }
 
-function preservesListStructure(tree) {
+function listContinuations(tree) {
+  const held = new Set();
   const pending = [tree];
   while (pending.length) {
     const node = pending.pop();
@@ -4405,7 +4450,7 @@ function preservesListStructure(tree) {
               child.position.start.line <=
                 interveningBlock.position.end.line + 1)
           )
-            return false;
+            held.add(child);
           sawParagraph = true;
           interveningBlock = undefined;
         } else if (child.type !== "definition") {
@@ -4418,7 +4463,7 @@ function preservesListStructure(tree) {
       for (const child of children) pending.push(child);
     }
   }
-  return true;
+  return held;
 }
 
 // A proposed line can become a table header or an ordered list only
@@ -4449,10 +4494,54 @@ function sameBlocks(before, after) {
   return true;
 }
 
+function* indexedParagraphs(tree) {
+  let index = 0;
+  for (const paragraph of paragraphs(tree)) {
+    while (
+      index + 1 < tree.children.length &&
+      tree.children[index + 1].position.start.offset <=
+        paragraph.node.position.start.offset
+    )
+      index++;
+    yield { ...paragraph, index };
+  }
+}
+
+// Match by projected source start so a split or merged block cannot shift
+// the comparison of every following sibling. Only edited blocks can be
+// retried. The complete topology must still pass before any edit is used.
+function changedBlocks(before, after, deltas, held) {
+  let shift = 0,
+    right = 0;
+  for (const [index, block] of before.children.entries()) {
+    const start = block.position.start.offset + shift;
+    shift += deltas.get(index) ?? 0;
+    if (!deltas.has(index)) continue;
+    while (
+      right < after.children.length &&
+      after.children[right].position.start.offset < start
+    )
+      right++;
+    const other = after.children[right];
+    if (
+      other?.position.start.offset !== start ||
+      other.position.end.offset !== block.position.end.offset + shift ||
+      !sameBlocks(block, other)
+    )
+      held.add(index);
+  }
+}
+
 /** Layout-owned line prefixes belong to the same Markdown paragraph. A list
  * or quote marker on its first line becomes the proper continuation prefix.
  */
-export function formatSentences(
+export function formatSentences(text, tree, options = {}) {
+  return decideSentences(text, tree, options).output;
+}
+
+// Keep the compact admitted edit stream for the diagnostic pass. Recording
+// the verifier's full source trace is reserved for explicit observers.
+function decideSentences(
   text,
   tree,
   {
@@ -4465,127 +4554,219 @@ export function formatSentences(
     quoteStorage,
     restore,
     onVerifiedEdits,
-  } = {},
+  },
 ) {
-  // Hold all sentence edits when a continuation paragraph would cross a
-  // list item's block boundary. Auditing still reports the authored prose.
-  function hold() {
-    if (onVerifiedEdits)
-      onVerifiedEdits({
-        status: "held",
-        ...verifySentenceEdits(text, tree, [], text, "\n", true),
-      });
-    return text;
-  }
-  if (!preservesListStructure(tree)) return hold();
   const starts = sourceLines(text);
   const eol =
     endOfLine === "crlf" || (endOfLine === "preserve" && text.includes("\r\n"))
       ? "\r\n"
       : "\n";
-  const pieces = [];
-  const edits = mappedEdits();
-  let bytes = 0;
-  function append(piece) {
-    bytes += Buffer.byteLength(piece);
-    if (!exceeds(bytes, maximumBytes)) pieces.push(piece);
+  const heldParagraphs = listContinuations(tree);
+  const heldBlocks = new Set();
+  function finish(output, edits) {
+    const changed = edits.length !== 0;
+    const status = changed
+      ? "applied"
+      : heldParagraphs.size || heldBlocks.size
+        ? "held"
+        : "unchanged";
+    if (changed || onVerifiedEdits) {
+      const verified = verifySentenceEdits(
+        text,
+        tree,
+        edits,
+        output,
+        eol,
+        Boolean(onVerifiedEdits),
+      );
+      onVerifiedEdits?.({ status, ...verified });
+    }
+    return {
+      // Even if all proposed edits were withdrawn, an oversized result must
+      // never authorize the precheck shortcut around the formatter budget.
+      output:
+        detectionOnly &&
+        (changed ||
+          (maximumBytes !== null &&
+            exceeds(Buffer.byteLength(output), maximumBytes)))
+          ? null
+          : output,
+      edits,
+      heldParagraphs,
+      heldBlocks,
+      starts,
+    };
   }
-  let position = 0;
-  for (const { node, quotes, task } of paragraphs(tree)) {
-    const prefix = continuationPrefix(text, node, starts);
-    const editable = scanParagraph(
-      text,
-      node,
-      quotes,
-      (kind, gap) => {
-        if (kind !== "join" && kind !== "split") return;
+  // A full parse can reveal interactions between neighboring edits. Bound
+  // the number of complete attempts independently of the block count.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const pieces = [];
+    const edits = mappedEdits();
+    const deltas = new Map();
+    let bytes = 0;
+    function append(piece) {
+      bytes += Buffer.byteLength(piece);
+      if (!exceeds(bytes, maximumBytes)) pieces.push(piece);
+    }
+    let position = 0;
+    for (const { node, quotes, task, index } of indexedParagraphs(tree)) {
+      if (heldBlocks.has(index) || heldParagraphs.has(node)) continue;
+      let pending;
+      const editable = scanParagraph(
+        text,
+        node,
+        quotes,
+        (kind, gap) => {
+          if (kind === "join" || kind === "split")
+            (pending ??= mappedEdits()).add(kind, gap);
+        },
+        false,
+        { inlineHtml, inlineEndings, quoteStorage },
+        task,
+      );
+      // A late unsafe gap cancels earlier proposals in this paragraph.
+      if (editable === false) {
+        heldParagraphs.add(node);
+        continue;
+      }
+      if (!pending) continue;
+      const prefix = continuationPrefix(text, node, starts);
+      let delta = deltas.get(index) ?? 0;
+      const gaps = pending[Symbol.iterator]();
+      for (let gap = gaps.next().value; gap;) {
+        const next = gaps.next().value;
+        if (gap.kind === "split") {
+          const following = numericContinuation(text, gap.end);
+          if (
+            following >= 0 &&
+            !(next?.kind === "split" && next.start === following)
+          ) {
+            gap = next;
+            continue;
+          }
+        }
         append(text.slice(position, gap.start));
-        const replacement = kind === "join" ? " " : eol + prefix;
+        const replacement = gap.kind === "join" ? " " : eol + prefix;
         append(replacement);
-        edits.add(kind, gap);
+        edits.add(gap.kind, gap);
+        delta += replacement.length - (gap.end - gap.start);
         position = gap.end;
-      },
-      false,
-      {
-        inlineHtml,
-        inlineEndings,
-        quoteStorage,
-      },
-      task,
-    );
-    // A replacement cannot insert a new space into authored prose or create a
-    // fresh Markdown block. Hold the full candidate while auditing separately.
-    if (editable === false) return hold();
+        gap = next;
+      }
+      deltas.set(index, delta);
+    }
+    if (!edits.length) return finish(text, edits);
+    append(text.slice(position));
+    // Never reparse a truncated proposal. The actual format operation owns
+    // its output limit. A precheck cannot admit any of these edits.
+    if (exceeds(bytes, maximumBytes)) {
+      if (detectionOnly)
+        return { output: null, edits: [], heldBlocks, heldParagraphs, starts };
+      fail(
+        "NATIVE_FAILURE",
+        "Sentence output exceeds the selected size limit.",
+      );
+    }
+    const candidate = pieces.join("");
+    const parsed = parseCandidate(candidate);
+    const previous = heldBlocks.size;
+    if (!sameBlocks(tree, parsed))
+      changedBlocks(tree, parsed, deltas, heldBlocks);
+    else {
+      // Restoring an opaque HTML span can expose a table pipe.
+      const original = restore?.(text) ?? text;
+      if (original === text) return finish(candidate, edits);
+      const authored = parseCandidate(original);
+      const restored = parseCandidate(restore(candidate));
+      if (sameBlocks(authored, restored)) return finish(candidate, edits);
+      if (authored.children.length === tree.children.length)
+        changedBlocks(authored, restored, deltas, heldBlocks);
+    }
+    if (previous === heldBlocks.size || attempt === 2) {
+      for (const index of deltas.keys()) heldBlocks.add(index);
+      break;
+    }
   }
-  if (position === 0) {
-    if (onVerifiedEdits)
-      onVerifiedEdits({
-        status: "unchanged",
-        ...verifySentenceEdits(text, tree, edits, text, eol, true),
-      });
-    return text;
-  }
-  append(text.slice(position));
-  // A size-limited precheck is only a reuse decision. Never reparse an
-  // incomplete proposal. The actual format operation owns its output limit.
-  if (detectionOnly && exceeds(bytes, maximumBytes)) return null;
-  if (exceeds(bytes, maximumBytes))
-    fail("NATIVE_FAILURE", "Sentence output exceeds the selected size limit.");
-  const candidate = pieces.join("");
-  if (!sameBlocks(tree, parseCandidate(candidate))) return hold();
-  // An opaque HTML span can itself contain a table pipe. Test the actual
-  // authored representation as well as the layout engine's protected one.
-  if (restore) {
-    const original = restore(text);
-    if (
-      original !== text &&
-      !sameBlocks(parseCandidate(original), parseCandidate(restore(candidate)))
-    )
-      return hold();
-  }
-  const verified = verifySentenceEdits(
-    text,
-    tree,
-    edits,
-    candidate,
-    eol,
-    Boolean(onVerifiedEdits),
-  );
-  onVerifiedEdits?.({ status: "applied", ...verified });
-  return detectionOnly ? null : candidate;
+  return finish(text, []);
 }
 
-/** Emit ordered, budgeted sentence findings; authored long-line findings
- * remain with the independent quality rule.
+/** Emit ordered, budgeted sentence findings. The runtime can also report
+ * otherwise silent holds and reuse the format decision for its precheck.
  */
-export function auditSentenceLayout(text, tree, budgets) {
+export function auditSentenceLayout(text, tree, budgets, options = {}) {
   const collector = diagnosticCollector(budgets);
-  let starts;
-  const seen = new Set();
-  for (const { node, quotes } of paragraphs(tree)) {
+  const { output, edits, heldBlocks, heldParagraphs, starts } = decideSentences(
+    text,
+    tree,
+    { ...options, detectionOnly: true },
+  );
+  options.onDecision?.(output !== text);
+  const proposals = edits[Symbol.iterator]();
+  let next = proposals.next();
+  // Settle duplicate findings before charging the exact serialized bytes.
+  const row = new Map();
+  let line;
+  function flush() {
+    for (const diagnostic of row.values()) collector.push(diagnostic);
+    row.clear();
+  }
+  function reportHold({ position }) {
+    const start = position.start.line;
+    collector.push({
+      source: "formatter",
+      rule: "held",
+      line: start,
+      column: 1,
+      severity: "info",
+      message: `Kept lines ${start}–${position.end.line} as written.`,
+    });
+  }
+  const reported = new Set();
+  for (const { node, quotes, index } of indexedParagraphs(tree)) {
+    let found = false;
     scanParagraph(
       text,
       node,
       quotes,
-      (kind, _gap, token) => {
+      (kind, gap, token) => {
         if (kind !== "fused" && kind !== "wrap") return;
-        const line = sourceLine((starts ??= sourceLines(text)), token.start);
-        const key = line + ":" + kind;
-        if (seen.has(key)) return;
-        seen.add(key);
-        collector.push({
-          source: "sentence",
-          rule: kind,
-          line,
-          column: 1,
-          message: "Sentence layout: " + kind + ".",
-          severity: "error",
-        });
+        found = true;
+        const current = sourceLine(starts, token.start);
+        if (line !== current) {
+          flush();
+          line = current;
+        }
+        while (gap && !next.done && next.value.start < gap.start)
+          next = proposals.next();
+        const admitted =
+          gap &&
+          !next.done &&
+          next.value.start === gap.start &&
+          next.value.end === gap.end &&
+          next.value.kind === (kind === "wrap" ? "join" : "split");
+        if (!row.has(kind) || admitted)
+          row.set(kind, {
+            source: "sentence",
+            rule: kind,
+            line,
+            column: 1,
+            message: "Sentence layout: " + kind + ".",
+            severity: admitted ? "error" : "info",
+          });
       },
       true,
       {},
     );
+    if (options.includeHolds) {
+      if (found && heldBlocks.has(index)) reported.add(index);
+      if (!found && !heldBlocks.has(index) && heldParagraphs.has(node))
+        reportHold(node);
+    }
   }
+  flush();
+  if (options.includeHolds)
+    for (const block of heldBlocks)
+      if (!reported.has(block)) reportHold(tree.children[block]);
   return collector.diagnostics.sort(
     (a, b) => a.line - b.line || a.rule.localeCompare(b.rule, "en"),
   );

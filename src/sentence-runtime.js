@@ -56,12 +56,25 @@ export function createSentenceRuntime(claim, config = {}) {
       // Raw reports include tentative findings that a layout pass can repair.
       // Bound them by the remaining formatter output, then apply the public
       // diagnostic policy to the findings that survive verification.
-      let diagnostics;
+      let diagnostics, wouldReformat;
       try {
-        diagnostics = auditSentenceLayout(text, tree, {
-          maxDocumentDiagnostics: null,
-          maxDiagnosticJsonBytes: remainingBytes,
-        });
+        diagnostics = auditSentenceLayout(
+          text,
+          tree,
+          {
+            maxDocumentDiagnostics: null,
+            maxDiagnosticJsonBytes: remainingBytes,
+          },
+          {
+            ...options,
+            maximumBytes: budgets.maxSentenceFormatterOutputBytes,
+            parseCandidate: (source) => parse(source, config.syntax),
+            includeHolds: true,
+            onDecision: (changed) => {
+              wouldReformat = changed;
+            },
+          },
+        );
       } catch (error) {
         if (!(
           error instanceof OperationError && error.code === "DIAGNOSTIC_LIMIT"
@@ -72,13 +85,6 @@ export function createSentenceRuntime(claim, config = {}) {
           "Sentence output exceeds the selected size limit.",
         );
       }
-      const wouldReformat =
-        formatSentences(text, tree, {
-          ...options,
-          detectionOnly: true,
-          maximumBytes: budgets.maxSentenceFormatterOutputBytes,
-          parseCandidate: (source) => parse(source, config.syntax),
-        }) !== text;
       const report = { wouldReformat, diagnostics };
       const bytes = limit(JSON.stringify(report), remainingBytes);
       return { report, bytes };

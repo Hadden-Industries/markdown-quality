@@ -25,6 +25,61 @@ import {
   sourceLines,
 } from "../src/source-positions.js";
 
+test("paired HTML code owns the complete interval through nested markup", async () => {
+  for (const literal of [
+    "<code>one\ntwo</code>",
+    "<code>Pin<&mut\n<em>SomeType</em>></code>",
+    '<CoDe title=">"><b>_foo_  x</b></CODE >',
+    "<code>a  \nb</code>",
+    "<code>First one. Second one. [foo](<https://example.com>)</code>",
+    "<code><code>x</code>  y<!-- </code> -->  z</code>",
+    '<code><i title="</code>">one  two</i></code>',
+  ]) {
+    const body = "Use " + literal + " here.";
+    const input = body + " Next sentence.\n";
+    const expected = body + "\nNext sentence.\n";
+    assert.equal(formatSentences(input, parse(input)), expected);
+    let text = input;
+    for (const mode of ["format", "check", "format"]) {
+      const report = await processLogicalDocument({
+        root: fileURLToPath(new URL("../", import.meta.url)),
+        path: "docs/sentence-example.md",
+        mode,
+        content: Buffer.from(text),
+      });
+      assert.deepEqual(report.errors, []);
+      assert.equal(report.exitCode, 0, JSON.stringify(report.diagnostics));
+      assert.deepEqual(
+        report.diagnostics.filter((d) =>
+          ["formatter", "sentence"].includes(d.source),
+        ),
+        [],
+      );
+      text = Buffer.from(report.document.contentBase64, "base64").toString();
+      assert.equal(text, expected);
+    }
+  }
+  const input = "Use <code>one\ntwo</code>.\n";
+  const start = input.indexOf("\n");
+  assert.throws(
+    () =>
+      verifySentenceEdits(
+        input,
+        parse(input),
+        [{ kind: "join", start, end: start + 1, replacement: " " }],
+        input.replace("\n", " "),
+      ),
+    { code: "PRESERVATION" },
+  );
+  for (const tag of ["<em>", "<code/>", "<code>", "<codec>"]) {
+    const prose = "Use " + tag + "one\ntwo here.\n";
+    assert.equal(
+      formatSentences(prose, parse(prose)),
+      prose.replace("\n", " "),
+    );
+  }
+});
+
 function split(text, gap, replacement = "\n") {
   const start = text.indexOf(gap);
   assert.notEqual(start, -1);
@@ -41,6 +96,34 @@ function refused(text, edits, output, eol = "\n") {
     { code: "PRESERVATION" },
   );
 }
+
+test("recovered prose needs exact authored bytes and never borrows a URL or decoded gap", () => {
+  const text = "First item. Next [https://example.com] here.\n";
+  const tree = parse(text);
+  const children = tree.children[0].children;
+  assert.deepEqual(
+    children.map((n) => [n.type, !!n.position]),
+    [
+      ["text", false],
+      ["link", false],
+      ["text", false],
+    ],
+  );
+  const start = text.indexOf(" Next");
+  const gap = { kind: "split", start, end: start + 1, replacement: "\n" };
+  verifySentenceEdits(text, tree, [gap], apply(text, gap));
+  const stale = text.replace("First", "Other");
+  assert.throws(
+    () => verifySentenceEdits(stale, tree, [gap], apply(stale, gap)),
+    { code: "PRESERVATION" },
+  );
+  const entity = text.replace(" Next", "&#32;Next");
+  const decoded = { ...gap, end: start + 5 };
+  refused(entity, [decoded], apply(entity, decoded));
+  const address = text.indexOf("https:");
+  const url = { ...gap, start: address, end: address + 1 };
+  refused(text, [url], apply(text, url));
+});
 
 test("a task marker cannot lend the LF half of CRLF to the first leaf", async (t) => {
   for (const [text, start, end] of [
@@ -295,26 +378,23 @@ test("container prefixes are local to the physical continuation", async (t) => {
         });
         assert.deepEqual(result.errors, []);
         assert.deepEqual(result.writtenPaths, []);
-        // The sentence policy holds explicit quotes and reports soft wraps
-        // before lowercase words. Even a refused candidate must preserve its
-        // parsed quote levels and literal content.
+        // An explicit quote keeps its soft wrap. Only a layout change
+        // pending in check mode makes this operation fail.
         const diagnostics = [];
-        if (mode === "check" && content.toString() !== printed)
-          diagnostics.push(["layout", 1, 1]);
-        if (wrap) diagnostics.push(["wrap", 2, 1]);
-        assert.equal(result.exitCode, diagnostics.length ? 1 : 0);
+        const needsLayout = mode === "check" && content.toString() !== printed;
+        if (needsLayout) diagnostics.push(["layout", 1, 1, "error"]);
+        if (wrap) diagnostics.push(["wrap", 2, 1, "info"]);
+        assert.equal(result.exitCode, needsLayout ? 1 : 0);
         assert.deepEqual(
-          result.diagnostics.map(({ rule, line, column }) => [
+          result.diagnostics.map(({ rule, line, column, severity }) => [
             rule,
             line,
             column,
+            severity,
           ]),
           diagnostics,
         );
-        assert.equal(
-          result.operationStatus,
-          wrap && mode === "format" ? "refused" : "completed",
-        );
+        assert.equal(result.operationStatus, "completed");
         if (mode === "format") {
           const { candidate } = result.documentResults[0];
           assert.equal(
@@ -326,7 +406,7 @@ test("container prefixes are local to the physical continuation", async (t) => {
         const output = Buffer.from(result.document.contentBase64, "base64");
         assert.deepEqual(
           output,
-          mode === "check" || wrap ? content : Buffer.from(printed),
+          mode === "check" ? content : Buffer.from(printed),
         );
         content = output;
       }

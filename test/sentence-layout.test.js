@@ -12,6 +12,219 @@ import {
 const kinds = (text) =>
   auditSentenceLayout(text, parse(text)).map(({ line, rule }) => [line, rule]);
 
+test("paired substitutions and formulas can carry a possessive or ordinal without opening speech", () => {
+  for (const owner of [
+    "{% data x %}'s",
+    "{% endif %}'s",
+    "{% if enabled %}'s",
+    "$t$'s",
+    "$k$'th",
+    "$i$'st",
+    "$j$'nd",
+    "$z$'rd",
+  ]) {
+    const text = owner + " step. Next item.\n";
+    const expected = owner + " step.\nNext item.\n";
+    assert.equal(formatSentences(text, parse(text)), expected);
+    assert.equal(formatSentences(expected, parse(expected)), expected);
+    assert.deepEqual(kinds(expected), []);
+  }
+  for (const host of ["{% data x %}", "$k$"]) {
+    const text = host + "'stay here. Wait.' Next item.\n";
+    assert.equal(
+      formatSentences(text, parse(text)),
+      host + "'stay here. Wait.'\nNext item.\n",
+    );
+  }
+});
+
+test("independently proved text gaps survive GFM recovery without changing the recovered target", async () => {
+  for (const suffix of [
+    "Next [https://example.com] here.",
+    "Next item. Contact [a@b.org][info].",
+    'Next item.\n![a](https://example.com/a.jpg" width="380" height="280")',
+  ]) {
+    const text = "First item. " + suffix + "\n";
+    const expected =
+      "First item.\n" +
+      suffix.replace("item. Contact", "item.\nContact") +
+      "\n";
+    const first = formatSentences(text, parse(text));
+    assert.equal(first, expected);
+    assert.equal(formatSentences(first, parse(first)), first);
+    const report = await processLogicalDocument({
+      root: fileURLToPath(new URL("../", import.meta.url)),
+      path: "docs/sentence-example.md",
+      mode: "format",
+      content: Buffer.from(text),
+    });
+    assert.deepEqual(report.errors, []);
+    assert.equal(
+      report.documentResults[0].candidate.outputBytes,
+      Buffer.byteLength(expected),
+    );
+    assert.equal(
+      report.documentResults[0].candidate.outputSha256,
+      (await import("../src/contracts.js")).digest(expected),
+    );
+  }
+});
+
+test("recovered links preserve the quotation or bracket containing them", () => {
+  for (const [source, expected] of [
+    [
+      'First item. He said "See [https://example.com] here. Wait." Then.\n',
+      'First item.\nHe said "See [https://example.com] here. Wait."\nThen.\n',
+    ],
+    [
+      "First item. [See a@b.org here. Next item.] Last one.\n",
+      "First item.\n[See a@b.org here. Next item.] Last one.\n",
+    ],
+  ]) {
+    assert.equal(formatSentences(source, parse(source)), expected);
+    assert.equal(formatSentences(expected, parse(expected)), expected);
+  }
+  const escaped =
+    'He said "See &amp; [https://example.com] here. Wait." Then.\n';
+  assert.equal(
+    formatSentences(escaped, parse(escaped)),
+    escaped.replace('" Then.', '"\nThen.'),
+  );
+});
+
+test("a retained finding follows the bytes reported by each operation", async () => {
+  for (const [mode, line] of [
+    ["check", 3],
+    ["format", 4],
+  ]) {
+    const report = await processLogicalDocument({
+      root: fileURLToPath(new URL("../", import.meta.url)),
+      path: "docs/sentence-example.md",
+      mode,
+      content: Buffer.from("First one. Second one.\n\nHurry!Sale.\n"),
+    });
+    assert.deepEqual(report.errors, []);
+    assert.deepEqual(
+      report.diagnostics
+        .filter((d) => d.source === "sentence")
+        .map((d) => [d.rule, d.line, d.severity]),
+      [["fused", line, "info"]],
+    );
+    assert.equal(report.exitCode, mode === "check" ? 1 : 0);
+  }
+});
+
+test("a number starting a list-like continuation cannot leave an error after printing", async () => {
+  for (const [input, expected] of [
+    ["Hello. 2. test.\n", "Hello. 2. test.\n"],
+    ["- Hello. 2) Test.\n", "- Hello. 2) Test.\n"],
+    ["Hello. 2) Test. Done.\n", "Hello. 2) Test.\nDone.\n"],
+    ["Hello. 1949. Test.\n", "Hello.\n1949\\.\nTest.\n"],
+  ]) {
+    let text = input;
+    for (const mode of ["format", "check", "format"]) {
+      const report = await processLogicalDocument({
+        root: fileURLToPath(new URL("../", import.meta.url)),
+        path: "docs/sentence-example.md",
+        mode,
+        content: Buffer.from(text),
+      });
+      assert.deepEqual(report.errors, []);
+      assert.equal(report.exitCode, 0, JSON.stringify(report.diagnostics));
+      text = Buffer.from(report.document.contentBase64, "base64").toString();
+      assert.equal(text, expected);
+      if (expected.startsWith("Hello. ") || expected.startsWith("- Hello.")) {
+        assert.ok(
+          report.diagnostics.some(
+            (d) => d.rule === "fused" && d.severity === "info",
+          ),
+        );
+      }
+    }
+  }
+});
+
+for (const [source, expected, finding] of [
+  [
+    "Alpha!Beta.\n\nFirst one. Second one.\n",
+    "Alpha!Beta.\n\nFirst one.\nSecond one.\n",
+    "fused",
+  ],
+  [
+    "- item\n</example>\n\nFirst one. Second one.\n",
+    "- item\n</example>\n\nFirst one.\nSecond one.\n",
+    "held",
+  ],
+  [
+    "> A long sentence that the author\n> wrapped by hand.\n",
+    undefined,
+    "wrap",
+  ],
+  ["これは文です。次の文です。\n", undefined, "fused"],
+  ["9. Test\n1. [x]\n   $$\n       > 0\n   $$\n", undefined, "held"],
+]) {
+  test(
+    "local holds keep unrelated edits and report only information on repeat: " +
+      source.split("\n")[0],
+    async () => {
+      let text = source;
+      for (const mode of ["format", "check", "format"]) {
+        const report = await processLogicalDocument({
+          root: fileURLToPath(new URL("../", import.meta.url)),
+          path: "docs/sentence-example.md",
+          content: Buffer.from(text),
+          mode,
+        });
+        assert.deepEqual(report.errors, []);
+        assert.equal(report.exitCode, 0, JSON.stringify(report.diagnostics));
+        const findings = report.diagnostics.filter((d) =>
+          ["sentence", "formatter"].includes(d.source),
+        );
+        assert.ok(
+          findings.some((d) => d.rule === finding),
+          JSON.stringify(findings),
+        );
+        assert.ok(findings.every((d) => d.severity === "info"));
+        if (finding === "held") {
+          const held = findings.filter(
+            (d) => d.source === "formatter" && d.rule === "held",
+          );
+          assert.equal(held.length, 1);
+          assert.equal(held[0].line, 1);
+          assert.match(
+            held[0].message,
+            source.startsWith("-") ? /1[-–]2/u : /1[-–]5/u,
+          );
+        }
+        if (mode === "format") {
+          text = Buffer.from(
+            report.document.contentBase64,
+            "base64",
+          ).toString();
+          assert.equal(text, expected ?? source);
+        }
+      }
+    },
+  );
+}
+
+test("the same edit decision sets the severity of each sentence finding", () => {
+  const input = "Alpha!Beta.\n\nFirst one. Second one.\n";
+  assert.equal(
+    formatSentences(input, parse(input)),
+    "Alpha!Beta.\n\nFirst one.\nSecond one.\n",
+  );
+  assert.deepEqual(
+    auditSentenceLayout(input, parse(input))
+      .filter((d) => d.source === "sentence")
+      .map((d) => [d.line, d.rule, d.severity]),
+    [
+      [1, "fused", "info"],
+      [3, "fused", "error"],
+    ],
+  );
+});
+
 test("a possessive on an unresolved bracketed reference keeps the next sentence independent", () => {
   for (const host of ["[Label]", "[Label][]", "[Label][source]"]) {
     const text = host + "'s addresses. Next item.\n";
@@ -119,13 +332,13 @@ test("joins and fusions have independent diagnostics", () => {
       line: 1,
       message: "Sentence layout: fused.",
       rule: "fused",
-      severity: "error",
+      severity: "info",
       source: "sentence",
     },
   ]);
 });
 
-test("an uneditable sentence boundary holds sentence edits across the document", () => {
+test("an uneditable sentence boundary holds only its own paragraph", () => {
   const editable = "Bonjour à tous. Ça va bien!\n\n";
   const formatted = "Bonjour à tous.\nÇa va bien!\n\n";
   const cases = [
@@ -168,11 +381,11 @@ test("an uneditable sentence boundary holds sentence edits across the document",
     const text = editable + body;
     const tree = parse(text);
     const placed = body.replace("。 次", "。\n次");
-    assert.equal(formatSentences(text, tree), hold ? text : formatted + placed);
     assert.equal(
-      formatSentences(text, tree, { detectionOnly: true }),
-      hold ? text : null,
+      formatSentences(text, tree),
+      formatted + (hold ? body : placed),
     );
+    assert.equal(formatSentences(text, tree, { detectionOnly: true }), null);
     assert.deepEqual(kinds(text), findings);
   }
 });
@@ -231,12 +444,12 @@ test("tight boundaries through punctuation and mixed scripts preserve diagnostic
     const tree = parse(text);
     assert.equal(
       formatSentences(text, tree),
-      hold ? text : formatted + candidate + "\n",
+      formatted + (hold ? body : candidate) + "\n",
       body,
     );
     assert.equal(
       formatSentences(text, tree, { detectionOnly: true }),
-      hold ? text : null,
+      null,
       body,
     );
     assert.deepEqual(
@@ -297,13 +510,12 @@ test("punctuation and inline labels retain independent word and edit decisions",
   ];
   for (const [body, placed] of cases) {
     const text = "Alpha. Beta.\n\n" + body + "\n";
-    const expected =
-      placed === null ? text : "Alpha.\nBeta.\n\n" + (placed ?? body) + "\n";
+    const expected = "Alpha.\nBeta.\n\n" + (placed ?? body) + "\n";
     const tree = parse(text);
     assert.equal(formatSentences(text, tree), expected, body);
     assert.equal(
       formatSentences(text, tree, { detectionOnly: true }),
-      expected === text ? text : null,
+      null,
       body,
     );
     assert.deepEqual(
@@ -335,7 +547,7 @@ test("shortcut citations keep their label semantics beside a terminal", () => {
     const text = "One. Two.\n\n" + body + suffix;
     assert.equal(
       formatSentences(text, parse(text)),
-      hold ? text : "One.\nTwo.\n\n" + expected + suffix,
+      "One.\nTwo.\n\n" + (hold ? body : expected) + suffix,
       body,
     );
     assert.deepEqual(
@@ -387,8 +599,7 @@ test("adjacent words after quotes, nested operators and option markers use their
     ["「よし。」 hello.", "「よし。」\nhello.", true],
   ]) {
     const text = "Alpha. Beta.\n\n" + body + "\n";
-    const expected =
-      placed === null ? text : "Alpha.\nBeta.\n\n" + placed + "\n";
+    const expected = "Alpha.\nBeta.\n\n" + (placed ?? body) + "\n";
     assert.equal(formatSentences(text, parse(text)), expected, body);
     assert.deepEqual(
       kinds(text),
@@ -478,7 +689,7 @@ test("label punctuation and shortcut images respect enclosing prose", () => {
     const text = "One. Two.\n\n" + body + refs;
     assert.equal(
       formatSentences(text, parse(text)),
-      hold ? text : "One.\nTwo.\n\n" + expected + refs,
+      "One.\nTwo.\n\n" + (hold ? body : expected) + refs,
       body,
     );
     assert.deepEqual(
@@ -546,7 +757,7 @@ test("prefixed citations, quoted annotations and potential block openers retain 
     ["He wrote “Yes.”¹ ქართული.", true, true],
   ]) {
     const text = "One. Two.\n\n" + body + refs;
-    const candidate = hold ? text : "One.\nTwo.\n\n" + expected + refs;
+    const candidate = "One.\nTwo.\n\n" + (hold ? body : expected) + refs;
     assert.equal(formatSentences(text, parse(text)), candidate, body);
     assert.equal(formatSentences(candidate, parse(candidate)), candidate, body);
     assert.deepEqual(
@@ -947,7 +1158,10 @@ test("block previews include joined marker padding, absorbed table rows and rest
       if (mode === "format")
         assert.equal(
           Buffer.from(report.document.contentBase64, "base64").toString(),
-          body,
+          body.replace(
+            "\n  H | I\n  --- | ---\n",
+            "\n  | H   | I   |\n  | --- | --- |\n",
+          ),
         );
     }
   }
@@ -2677,7 +2891,7 @@ test("sentence edits preserve hard breaks, blocks, and list or quote prefixes", 
   assert.equal(formatSentences(quoteAlert, parse(quoteAlert)), quoteAlert);
 });
 
-test("a list continuation across a block can hold edits in the whole document", async () => {
+test("a list continuation across a block preserves edits outside the list", async () => {
   const prose = "Alpha. Beta.\n\n";
   const cases = [
     ["1. Item.\n   - Nested.\n\n   Continue.\n", true],
@@ -2698,12 +2912,12 @@ test("a list continuation across a block can hold edits in the whole document", 
     const tree = parse(text);
     assert.equal(
       formatSentences(text, tree),
-      (hold ? prose : "Alpha.\nBeta.\n\n") + body,
-      body,
+      "Alpha.\nBeta.\n\n" + body,
+      (hold ? "held continuation: " : "control: ") + body,
     );
     assert.equal(
       formatSentences(text, tree, { detectionOnly: true }),
-      hold ? text : null,
+      null,
       body,
     );
     assert.deepEqual(kinds(text), [[1, "fused"]], body);
@@ -2716,10 +2930,15 @@ test("a list continuation across a block can hold edits in the whole document", 
     mode: "check",
   });
   assert.deepEqual(
-    checked.diagnostics
-      .filter(({ source }) => source === "sentence")
-      .map(({ line, rule }) => [line, rule]),
-    [[1, "fused"]],
+    checked.diagnostics.map(({ line, rule, severity }) => [
+      line,
+      rule,
+      severity,
+    ]),
+    [
+      [1, "layout", "error"],
+      [6, "held", "info"],
+    ],
   );
 });
 

@@ -757,6 +757,7 @@ test("price field and mathematical evidence survive editable continuations", asy
       item.line,
       "sentence",
       "docs/sentence-example.md",
+      "info",
     );
     const layout = expectedOracleDiagnostic(
       "layout",
@@ -764,12 +765,16 @@ test("price field and mathematical evidence survive editable continuations", asy
       "formatter",
       "docs/sentence-example.md",
     );
+    const target = item.input.replaceAll("\r\n", "\n");
     for (const [pass, result] of Object.entries(observed)) {
-      const needsLayout =
-        item.input.includes("\r\n") && (pass === "check" || pass === "recheck");
+      const needsLayout = pass === "check" && item.input !== target;
       assert.equal(result.status, "completed", item.id);
-      assert.equal(result.output, item.input, item.id);
-      assert.equal(result.exitCode, 1, item.id);
+      assert.equal(
+        result.output,
+        pass === "check" ? item.input : target,
+        item.id,
+      );
+      assert.equal(result.exitCode, Number(needsLayout), item.id);
       assert.deepEqual(result.writes, [], item.id);
       assert.deepEqual(
         result.diagnostics,
@@ -1008,10 +1013,20 @@ test("literal expressions keep independent diagnostics and sentence edits visibl
       "10 (0°-90°). Case 5$" +
       suffix +
       ".\n\nHurry!Sale.\n";
-    assert.equal(formatSentences(input, parse(input)), input);
+    const split = sign === "\\$";
+    const target = split ? input.replace(". Case", ".\nCase") : input;
+    assert.equal(formatSentences(input, parse(input)), target);
     assert.deepEqual(
       auditSentenceLayout(input, parse(input)),
-      lines.map((line) => expectedOracleDiagnostic("fused", line, "sentence")),
+      lines.map((line) =>
+        expectedOracleDiagnostic(
+          "fused",
+          line,
+          "sentence",
+          undefined,
+          line === 1 ? "error" : "info",
+        ),
+      ),
     );
     const passes = await observer.observeLogical({
       id: "independent-fused",
@@ -1023,21 +1038,25 @@ test("literal expressions keep independent diagnostics and sentence edits visibl
       "repeat",
       "recheck",
     ]);
-    for (const result of Object.values(passes)) {
+    const path = "docs/sentence-example.md";
+    for (const [pass, result] of Object.entries(passes)) {
+      const pending = split && pass === "check";
+      const residual = expectedOracleDiagnostic(
+        "fused",
+        split && !pending ? 4 : 3,
+        "sentence",
+        path,
+        "info",
+      );
       assert.equal(result.status, "completed");
-      assert.equal(result.output, input);
-      assert.equal(result.exitCode, 1);
+      assert.equal(result.output, pending ? input : target);
+      assert.equal(result.exitCode, Number(pending));
       assert.deepEqual(result.writes, []);
       assert.deepEqual(
         result.diagnostics,
-        lines.map((line) =>
-          expectedOracleDiagnostic(
-            "fused",
-            line,
-            "sentence",
-            "docs/sentence-example.md",
-          ),
-        ),
+        pending
+          ? [expectedOracleDiagnostic("layout", 1, "formatter", path), residual]
+          : [residual],
       );
     }
   }

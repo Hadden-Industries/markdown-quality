@@ -38,12 +38,18 @@ test("real coordinator observations distinguish holds, refusals and fixed points
   assert.equal(clean.errors, 0);
   assert.equal(clean.page, "same");
   const held = await observeDocument("Alpha!Beta.\n\nFirst one. Second one.\n");
-  assert.equal(held.wholeHold, true);
-  assert.ok(held.errors > 0);
-  assert.equal(
-    (await observeDocument("- item\n</example>\n")).refusal,
-    "PRESERVATION",
-  );
+  assert.equal(held.wholeHold, false);
+  assert.equal(held.errors, 0);
+  const isolated = await observeDocument("- item\n</example>\n");
+  assert.equal(isolated.refusal, undefined);
+  assert.equal(isolated.heldBlocks, 1);
+  assert.equal(isolated.errors, 0);
+  const unsafe = await observeDocument("Alpha.\\ \nBeta.\n");
+  assert.equal(unsafe.heldBlocks, 1);
+  assert.equal(unsafe.errors, 0);
+  const interaction = await observeDocument("1. First\n\n1) Second\n");
+  assert.equal(interaction.documentHeld, true);
+  assert.equal(isolated.documentHeld, false);
   const list = await observeDocument(
     "- Write the review to\n  " + "\x60out.md\x60 in the folder.\n",
   );

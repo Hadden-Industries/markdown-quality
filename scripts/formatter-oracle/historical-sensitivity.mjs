@@ -11,7 +11,12 @@ function formatterCase(item) {
   return { ...item, stage: "sentence", expected: { output: item.target } };
 }
 
-export function gradeRawMeasurement(item, measured, source = "sentence") {
+export function gradeRawMeasurement(
+  item,
+  measured,
+  source = "sentence",
+  archived = false,
+) {
   if (measured.status !== "completed")
     return { complete: false, failures: [], error: measured.error };
   const { first, repeat, preserved } = measured;
@@ -30,6 +35,7 @@ export function gradeRawMeasurement(item, measured, source = "sentence") {
         preserved,
       },
       source,
+      archived,
     ),
   };
 }
@@ -80,8 +86,13 @@ export async function gradeHistoricalCase(
   const archived = await observeFormatterStage(formatterCase(item), () =>
     measured.shift(),
   );
-  const raw = gradeRawMeasurement(item, archived);
-  const sdk = gradePublicObservation(item, recorded.public, { configuration });
+  const raw = gradeRawMeasurement(item, archived, "sentence", true);
+  const sdk = gradePublicObservation(
+    item,
+    recorded.public,
+    { configuration },
+    true,
+  );
   const reference = gradeRawMeasurement(
     item,
     await observeReference(item),

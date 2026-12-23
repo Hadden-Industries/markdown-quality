@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { parse } from "./analysis.js";
-import { displayLiteral } from "./literal-protection.js";
+import { displayLiteral, literalChildren } from "./literal-protection.js";
 import { fail } from "./contracts.js";
 
 /** Narrow source-span fixes for policy choices the maintained printer does not expose. */
@@ -31,7 +31,7 @@ function canonicalize(text, memo, emphasisOnly) {
       replace(end - 1, end, "*");
     }
     if (emphasisOnly) {
-      for (const child of node.children ?? []) visit(child);
+      for (const child of literalChildren(text, node)) visit(child);
       return;
     }
     if (node.type === "heading") {
@@ -111,7 +111,7 @@ function canonicalize(text, memo, emphasisOnly) {
       );
       return;
     }
-    for (const child of node.children ?? []) visit(child, inHeading);
+    for (const child of literalChildren(text, node)) visit(child, inHeading);
   }
   visit(tree);
   const pieces = [];

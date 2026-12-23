@@ -217,10 +217,10 @@ test("SDK check and format keep the authored diagnostic line for an uneditable s
       mode,
       content,
     });
-    assert.equal(report.exitCode, 1, JSON.stringify(report.errors));
+    assert.equal(report.exitCode, 0, JSON.stringify(report.errors));
     assert.deepEqual(report.errors, []);
     assert.deepEqual(diagnosticTuples(report.diagnostics), [
-      ["sentence", "fused", "error", 3, 1],
+      ["sentence", "fused", "info", 3, 1],
     ]);
     assert.deepEqual(report.writtenPaths, []);
     if (mode === "format") assert.deepEqual(candidateBytes(report), content);

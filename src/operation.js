@@ -13,6 +13,7 @@ import { createDocumentAnalyzer } from "./document-analysis.js";
 import { createDocumentAnalyzerPool } from "./document-analysis-pool.js";
 import { replaceDocument, assertReplacementPreimage } from "./replacement.js";
 import { effectivePolicy } from "./preset.js";
+import { heldDiagnostics } from "./formatting.js";
 import { createLinkGraph } from "./link-graph.js";
 import { prepareNormalizeBatch } from "./normalize-batch.js";
 import { changeRecords } from "./normalization.js";
@@ -391,9 +392,21 @@ export async function analyzeOperation(
             "BATCH_LIMIT",
             "Total formatted document bytes exceed the limit.",
           );
+        let prose = heldDiagnostics(
+          verified.diagnostics[index],
+          formatted.held,
+        );
+        // Verification checks the formatted bytes. Check and normalize report
+        // their own input coordinates, before any earlier paragraph split.
+        if (formatted.inputInfo) {
+          prose = [
+            ...prose.filter((d) => d.severity !== "info"),
+            ...formatted.inputInfo,
+          ];
+        }
         const diagnostics = [
           ...formatted.diagnostics.slice(0, formatted.whitespaceCount),
-          ...verified.diagnostics[index],
+          ...prose,
           ...formatted.diagnostics.slice(formatted.whitespaceCount),
         ];
         // Check reports input drift; normalize reports its candidate's remaining
