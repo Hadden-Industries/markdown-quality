@@ -22,6 +22,61 @@ export const replayCases = deepFreeze(
     }),
 );
 
+// RD-04 changes the live reading of these frozen rows. The historical
+// evidence reader continues to use the exact original input and obligation.
+const lonePairs = new Set([
+  "A/02",
+  "A/13",
+  "B/02a",
+  "B/02b",
+  "B/03",
+  "D/04",
+  "D/05",
+  "E/02a",
+  "E/02b",
+  "E/07",
+  "E/12",
+  "E/13",
+]);
+function livePair(item) {
+  if (lonePairs.has(item.id))
+    return { ...item, policy: "RD-04", line: 0, target: item.input };
+  // The text immediately before the winning pair becomes ordinary prose.
+  // Only the layout pass folds its spaces. The raw stage preserves them.
+  let rawTarget;
+  switch (item.id) {
+    case "A/05":
+    case "A/06":
+      rawTarget = item.input.replace("ln x. See", "ln x.\nSee");
+      break;
+    case "C/07":
+      rawTarget = item.input.replace("mc^2. Extra", "mc^2.\nExtra");
+      break;
+    case "D/12a":
+    case "D/12b":
+      rawTarget = item.input;
+      break;
+    default:
+      return item;
+  }
+  return {
+    ...item,
+    policy: "RD-04",
+    line: 0,
+    rawTarget,
+    target: rawTarget.replaceAll("  ", " "),
+  };
+}
+const liveCases = deepFreeze(replayCases.map(livePair));
+export function currentSentenceExpectation(original) {
+  const index = replayCases.findIndex((item) =>
+    isDeepStrictEqual(item, original),
+  );
+  return index < 0 || liveCases[index] === replayCases[index]
+    ? original
+    : liveCases[index];
+}
+
 const backticks = String.fromCharCode(96).repeat(2);
 export const quotationCases = [
   ["stop", "Stop!"],
@@ -56,7 +111,7 @@ export const quotationCases = [
 
 export const oracleLogicalPath = "docs/sentence-example.md";
 export const foundationCases = [
-  ...["E/01", "E/12"].map((id) => replayCases.find((item) => item.id === id)),
+  ...["E/01", "E/12"].map((id) => liveCases.find((item) => item.id === id)),
   {
     id: "foundation/slash",
     input: "A/B works. C/D works.\n",
@@ -111,24 +166,33 @@ function inputFacts(item) {
   };
 }
 
-const approvedChecks = new Map();
-for (const item of [...replayCases, ...quotationCases, ...foundationCases]) {
-  for (const [source, facts] of [
-    [item.input, inputFacts(item)],
-    [item.target, { editable: false, line: item.line, target: item.target }],
+function checkFacts(cases) {
+  const approvedChecks = new Map();
+  for (const item of [
+    ...cases,
+    ...quotationCases,
+    ...foundationCases.filter((item) => item.id.startsWith("foundation/")),
   ]) {
-    const prior = approvedChecks.get(source);
-    if (prior && !isDeepStrictEqual(prior, facts))
-      throw new Error("Conflicting approved check facts for " + item.id);
-    approvedChecks.set(source, facts);
+    for (const [source, facts] of [
+      [item.input, inputFacts(item)],
+      [item.target, { editable: false, line: item.line, target: item.target }],
+    ]) {
+      const prior = approvedChecks.get(source);
+      if (prior && !isDeepStrictEqual(prior, facts))
+        throw new Error("Conflicting approved check facts for " + item.id);
+      approvedChecks.set(source, facts);
+    }
   }
+  return approvedChecks;
 }
+const archivedChecks = checkFacts(replayCases),
+  currentChecks = checkFacts(liveCases);
 
-function factsFor(item, input) {
+function factsFor(item, input, archived = false) {
   if (input === item.input) return inputFacts(item);
   if (input === item.target)
     return { editable: false, line: item.line, target: item.target };
-  return approvedChecks.get(input);
+  return (archived ? archivedChecks : currentChecks).get(input);
 }
 
 export function hasApprovedCheck(item, input) {
@@ -161,7 +225,7 @@ export function assessObservation(
   const initial = findingsFor(inputFacts(item), "fused", retainedSeverity);
   if (!diagnosticsMatch(observed.diagnostics, initial, source))
     failures.push("check-diagnostics");
-  const repeat = factsFor(item, observed.output);
+  const repeat = factsFor(item, observed.output, archived);
   if (repeat?.editable && observed.repeat !== repeat.target)
     failures.push("repeat-target");
   if (repeat && observed.repeatWouldReformat !== repeat.editable)
@@ -259,7 +323,7 @@ export function gradePublicObservation(
     context,
   );
   const firstOutput = formatAdmitted ? format.output : undefined;
-  const next = factsFor(item, firstOutput);
+  const next = factsFor(item, firstOutput, archived);
   const source = inputFacts(item);
   const residual = { editable: false, line: item.line };
   for (const [label, result, mode, input, output, facts] of [
@@ -309,7 +373,7 @@ export function gradePublicObservation(
       )
         failed.push(label + "-exit");
     }
-    const proposalFacts = factsFor(item, input);
+    const proposalFacts = factsFor(item, input, archived);
     if (
       mode === "format" &&
       (!archived || result.operationStatus === "refused") &&

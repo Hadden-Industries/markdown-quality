@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
-import { isDeepStrictEqual } from "node:util";
 import {
   gradePublicObservation,
+  currentSentenceExpectation,
   replayCases,
 } from "../formatter-oracle-contract.mjs";
 import { sourceObservation } from "./consumer-observation.mjs";
@@ -17,22 +17,22 @@ import {
   gradeRawMeasurement,
 } from "./historical-sensitivity.mjs";
 
-// DEC-01/06 and the independent symbolic-division control in
-// test/dollar-grammar.test.js. Keep the historical price target immutable.
-const mixedPrice = Object.freeze({
-  id: "E/02a",
-  line: 0,
-  input: "Only $10 / h! Save 5$.\n",
-  target: "Only $10 / h!\nSave 5$.\n",
-});
-
-export function currentSentenceExpectation(original) {
-  if (!isDeepStrictEqual(original, mixedPrice)) return original;
-  return {
-    ...original,
-    policy: "DEC-01/DEC-06",
-    target: "Only $10 / h! Save 5$.\n",
-  };
+// Each of these reference results is already pinned under the original
+// contract. Require that exact result when the live policy intentionally
+// differs. All other revised cases must match the new raw expectation.
+const originalReference = new Set([
+  "A/06",
+  "B/02a",
+  "B/02b",
+  "B/03",
+  "C/07",
+  "D/04",
+  "D/05",
+]);
+function rawExpectation(item) {
+  return item.rawTarget === undefined
+    ? item
+    : { ...item, target: item.rawTarget };
 }
 
 async function replayHistoricalPanel(root, recorded, reference) {
@@ -55,10 +55,14 @@ async function replayHistoricalPanel(root, recorded, reference) {
       "Coordinator stage yielded no observation",
     );
     const grade = (target) => ({
-      raw: gradeRawMeasurement(target, raw),
+      raw: gradeRawMeasurement(rawExpectation(target), raw),
       sdk: gradePublicObservation(target, sdk, source.context),
       coordinatorOutputMatches: coordinator.output === target.target,
     });
+    const currentReference =
+      expectation === item
+        ? undefined
+        : gradeRawMeasurement(rawExpectation(expectation), pinned, "snapper");
     rows.push({
       id: item.id,
       category: historical.category,
@@ -67,7 +71,10 @@ async function replayHistoricalPanel(root, recorded, reference) {
       ...(expectation !== item && {
         expectation,
         originalSource: grade(item),
-        currentReference: gradeRawMeasurement(expectation, pinned, "snapper"),
+        currentReference,
+        referenceContract: originalReference.has(item.id)
+          ? historical.reference
+          : currentReference,
       }),
     });
   }
@@ -79,9 +86,11 @@ async function replayHistoricalPanel(root, recorded, reference) {
       live.sdk.knownRepeatInput,
   );
   const correct = rows.every(
-    ({ historical, source: live, currentReference }) =>
+    ({ historical, source: live, referenceContract }) =>
       historical.category !== "unclassified" &&
-      (!currentReference || currentReference.failures.length === 0) &&
+      (!referenceContract ||
+        (referenceContract.complete &&
+          referenceContract.failures.length === 0)) &&
       historical.sdk.failures.length > 0 &&
       live.raw.failures.length === 0 &&
       live.sdk.failures.length === 0 &&

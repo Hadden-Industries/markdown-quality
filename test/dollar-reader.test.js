@@ -55,7 +55,7 @@ test("a unit after a formula cannot borrow its closer for a later amount", () =>
   }
 });
 
-test("numeric spellings are prices alone and operands in equations", () => {
+test("numeric spellings form isolated pairs alone and in equations", () => {
   for (const number of [
     "0.1234",
     "0,1234",
@@ -66,7 +66,13 @@ test("numeric spellings are prices alone and operands in equations", () => {
     "𝟘.𝟙𝟚𝟛𝟜",
   ]) {
     const price = "$" + number + "$";
-    assert.deepEqual([...inlineExpressions(price)], [], price);
+    assert.deepEqual(
+      [...inlineExpressions(price)].map(({ start, end }) => [start, end]),
+      [[0, price.length]],
+      price,
+    );
+    for (const text of ["\\" + price, price.slice(0, -1) + "\\$"])
+      assert.deepEqual([...inlineExpressions(text)], [], text);
     assertLiteral(number + "  =  x");
   }
 });
@@ -139,7 +145,7 @@ test("signed monetary openers cannot close a price passage", () => {
   }
 });
 
-test("coefficient, group and unit roles survive adjacent instructions", () => {
+test("a stop-free unit pair wins a numeric tie after a closing parenthesis", () => {
   const seen = new Set();
   for (const variable of ["x", "𝑛", "θ"])
     for (const body of [
@@ -162,9 +168,15 @@ test("coefficient, group and unit roles survive adjacent instructions", () => {
           const literal = "$" + body + "$";
           const text = prefix + literal + suffix + "\n";
           seen.add(text);
+          // Only the interval ends with punctuation. Its final dollar
+          // can reopen before cm, which has no sentence end or digit start.
+          const unit = body.endsWith(")") && suffix.startsWith("cm");
+          const end = prefix.length + literal.length;
           assert.deepEqual(
             [...inlineExpressions(text)].map((t) => [t.start, t.end]),
-            [[prefix.length, prefix.length + literal.length]],
+            unit
+              ? [[end - 1, text.lastIndexOf("$") + 1]]
+              : [[prefix.length, end]],
             text,
           );
         }
@@ -179,11 +191,16 @@ function assertPriceMarkers(input) {
   const escaped = input.slice(0, marker) + "\\" + input.slice(marker);
   const prefix = input.replace(/([.]?\p{Nd}+)\$(?=\.\n$)/u, "$$$1");
   assert.notEqual(prefix, input);
-  for (const text of [input, escaped, prefix])
+  assert.deepEqual(
+    [...inlineExpressions(input)].map(({ start, end }) => [start, end]),
+    [[0, marker + 1]],
+    input,
+  );
+  for (const text of [escaped, prefix])
     assert.deepEqual([...inlineExpressions(text)], [], text);
 }
 
-test("counts and annotations do not confer arithmetic evidence on their own", () => {
+test("counts and annotations stay inside a mixed price pair", () => {
   for (const amount of ["$10", "$.50", "$-2"])
     for (const note of [
       " (2 adults)",
@@ -320,7 +337,7 @@ test("a terminal operation cannot borrow an adjacent monetary delimiter", () => 
   assert.equal(seen.size, 224);
 });
 
-test("charge qualifiers cannot hide a separate amount", () => {
+test("charge qualifiers preserve the span between mixed price signs", () => {
   for (const amount of ["$10", "$.50", "$-2"])
     for (const note of [
       " (24h)",
@@ -367,7 +384,7 @@ test("an independent clause following a rate cannot take the next expression's o
   assert.equal(seen.size, 126);
 });
 
-test("measurement and alternative phrases remain local to the price", () => {
+test("measurements and alternatives stay inside a mixed price pair", () => {
   for (const amount of ["$10", "$.50", "$-2"])
     for (const note of [
       " (24h a day)",

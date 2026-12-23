@@ -691,6 +691,140 @@ The held-back totals show 12 retained ranges in seven files, with no change to t
   Never add a clause to save a test.
 - **Done when:** the math inputs in the [findings table](#open-findings-and-what-closes-them) give the listed results, the memory and time tests pass, and Step 1 shows no Snapper-only break caused by a dollar sign.
 
+**Step 4 complete, 23 December 2026.**
+The eight open cases pass, and the exhaustive reference agrees on 2,000 short leaves and 1,000 generated chains.
+The dense worker, heap and bounded scanning tests passed.
+All Step 1 comparison counts match Step 3.
+None of the 59 open Snapper-only splits occurs in a paragraph containing a dollar sign.
+Across the 893 open documents containing dollar signs, only one formatted output differed from the signed Step 3 implementation.
+It joined a line after a documentation directive and kept the formula bytes.
+The separate replay that needs external historical evidence remains unverified.
+
+**Expectation changes under RD-04.**
+The eight open math examples failed every stage of their delivery tests at `c219722`.
+The two independent property tests also failed there, reducing to `$2$` and `$a! A=+$a+$`.
+They now enumerate every compatible set on short leaves and compare the selected intervals and continuation gaps with the scanner.
+The three tests of the retired ranking functions gave way to these checks.
+No archived observation or historical input changed.
+
+**Current reading of the historical controls.**
+The raw stage preserves ordinary spaces.
+The printer folds them outside protected spans.
+The archive keeps its original obligations and the current comparison checks its own target and the independently pinned Snapper result.
+
+| Historical cases                                                                          | Prior target                                         | Current target                                                      | Rule                                                             |
+| ----------------------------------------------------------------------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `A/02`, `A/13`, `B/02a`, `B/02b`, `B/03`, `D/04`, `D/05`, `E/02b`, `E/07`, `E/12`, `E/13` | Unchanged with a fused notice                        | Unchanged without a finding                                         | The only adjacent pair protects its interior                     |
+| `E/02a`                                                                                   | The historical split before Save was already retired | Keep the single line under RD-04                                    | The only pair wins                                               |
+| `A/05`, `A/06`                                                                            | Keep spacing, with a fused finding in A/06           | Split before See and fold exposed spaces, with no remaining finding | The unit has no stop in A/05 and wins the nonnumeric tie in A/06 |
+| `C/07`                                                                                    | Keep the formula                                     | Split before Extra and fold exposed spaces                          | The price and comma form the stop-free pair                      |
+| `D/12a`, `D/12b`                                                                          | Keep the formula                                     | Keep one line and fold the exposed spaces                           | The nonnumeric start wins the stop-free tie                      |
+
+The E/12 foundation check previously required a diagnostic where Snapper had none.
+It now requires both engines to stay clean, and the negative controls introduce a spurious finding or a false exit.
+C/12 and C/13 retain the original findings because a sentence end before a closing quote prevents a multiline pair.
+The comma example C/07 and the conflicting second formula in selective recovery `exact-04` are the two known limits recorded under RD-04.
+
+For `test/inline-math.test.js`, the raw sentence pass keeps spacing.
+The printer and SDK collapse repeated ordinary spaces outside selected spans.
+A new break below produces an editable finding and a clean repeat.
+
+| Case or family                                                                                                                                                                                    | Old result                                                                                   | New result                                                                                                       | Deciding RD-04 clause                                                                                      |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `detached count before a second prose clause`                                                                                                                                                     | No pair, break before Wait                                                                   | Protect `$10 + tax (1). Wait a sec. 5$`, no break                                                                | An isolated adjacent pair wins even across sentence ends                                                   |
+| `exact-1`                                                                                                                                                                                         | Both outside pairs unchanged                                                                 | Protect `$+$`, break before each Eq.                                                                             | The connector has no stop, both outside pairs have stops                                                   |
+| `E02`, `symbolic`, `bridge-0` through `bridge-3`, `bridge-8` through `bridge-11`, and `a connecting operator cannot displace two nonoverlapping expressions` for all four operators               | Both outside pairs unchanged                                                                 | Protect only the dollar-wrapped connector, break before Case                                                     | The right pair contains a stop, then the connector beats the numeric left pair among stop-free pairs       |
+| `operand, connector and annotation choices preserve both outside formulas` with any nonempty annotation and operand `x̄`, `(ab + 3)`, `log(2+3)` or `f(∞)`, all paddings, connectors and relations | Both outside pairs unchanged                                                                 | Protect only the dollar-wrapped connector, break before Case, Equation or See                                    | A combining mark or closing parenthesis permits reopening, then the same stop and numeric tie breaks apply |
+| `price prompts exercise actual competition and preserve the authored right operand`, all 900 rows                                                                                                 | Required credibility labels including incomplete candidates, right pair and break before Use | Exact candidates, right only for space-ended prompt and both for all other prompts, same selected pair and break | Whitespace prevents closing, otherwise the right pair wins on stop level or nonnumeric start               |
+| `shared signs leave complete right expressions and signed amounts available`, nightly rate                                                                                                        | No pair, fused finding on line 1                                                             | Protect from `$10/night` through `5$`, no finding                                                                | Escaped inner dollars do not interrupt the only pair                                                       |
+
+For `test/dollar-reader.test.js`, each span includes both signs.
+
+| Case or family                                                                                                                                                                                                                   | Old result      | New result                              | Deciding RD-04 clause                                                                             |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `numeric spellings are prices alone and operands in equations`, all seven bare numbers between signs                                                                                                                             | No pair         | Whole input                             | An isolated pair needs no operator                                                                |
+| `coefficient, group and unit roles survive adjacent instructions`, interval ending in `(0, 1)` with `cm for a one-time fee of 5$.`, all three variables and prefixes                                                             | Numeric formula | `$cm for a one-time fee of 5$`          | Closing parenthesis permits reopening, both pairs lack stops and the unit starts without a number |
+| `counts and annotations do not confer arithmetic evidence on their own` (24), `charge qualifiers cannot hide a separate amount` (54), `measurement and alternative phrases remain local to the price` (36), every mixed spelling | No pair         | Opening amount through the final dollar | The only adjacent pair wins regardless of prose, escaped dollars or sentence ends                 |
+
+**Dollar grammar (`test/dollar-grammar.test.js`).**
+The historical tuples and all four digests remain fixed.
+The following cases use the new expectations for the live routes.
+
+- Selected spans and SDK examples `07a`, `07b`, `08`, `09`, `10`, `11b`, `dollar-mixed/{column,discount}` and selected spans `amount-0` through `amount-95` move from unpaired with a fused notice to one protected span with no notice and unchanged bytes.
+  The same notice disappears for coefficient and group `02,13`, established products `04,05`, complete annotations `02b,07,12,13`, reviewed reader `01b,04,06b,07b`, adjacent charges `02a,02b,03` and terminal ownership prices 2, 4 and 6–11 (one-based).
+  The next eligible suffix closes the prefix across prose, ignoring escaped signs.
+- Selected spans and SDK `11a` and `dollar-mixed/imperative` move from a break before `Save` to unchanged bytes under that same pair.
+  Escaped and prefix controls retain the break.
+- Selected spans `term-199,219,239` move from the numeric limit to `$m/s² for .50$`, retaining the exterior informational finding.
+  Both spans lack stops, so the nonnumeric start wins.
+  Established products `12a,12b` likewise protect `$then pay 5$` and collapse the doubled arithmetic spaces.
+- Selected spans and SDK `03`, coefficient and group `06` and reviewed reader `08` move from an intact formula and a fused notice to the unit through the final price, a break before `See` and no fused notice.
+  Both spans have an operator before the first stop, so the nonnumeric unit wins.
+  Coefficient and group `05` gains that break from unchanged text because the unit through the price has no stop.
+  The SDK also collapses the exposed double spaces around `+` in all four cases.
+- Independent products `07` moves from intact text to single spaces around `=` and a break before `Extra`.
+  Stop-free `$5/h,$` precedes the competing formula with an internal stop.
+
+**Sentence model (`test/sentence-model.test.js`).**
+
+- Generated documents with `$2  +  ln x. See f(x)$m/s²` and `I paid 5$.` across every price, context and held state move from a preserved formula and separate final sentence to a protected unit through the price.
+  Both spans have operators before stops, so the nonnumeric start wins.
+  Printing collapses the arithmetic spaces and layout breaks before `See` except inside `Use (`.
+- Ordinary prices (all non-singletons), independent price and equation prose controls and currency note scopes (all amounts and introductions) move from no span and a fused notice to a prefix-through-suffix span and no fused notice within a leaf.
+  The next eligible sign closes even across prose.
+  Emphasis still separates layout leaves and retains the fused notice, and escaping the suffix still prevents pairing.
+- Shared endpoints add left candidates for the tax-included and per-ticket frames across all symbolic starts, prefixes and tails because the next sign can close regardless of words.
+  Counts for neither, left only, right only and both change from `180/162/108/54` to `72/270/72/90`.
+  For every frame and prefix with `$2  +  ln x. See f(x)$`, the two stop-free unit tails now win over the formula with a stop.
+- Later amounts across all prefixes move from formula to suffix when a numeric formula ends in a non-letter, non-number before its sign and the tail through the amount is stop-free and starts without whitespace (unit, closing parenthesis or comma).
+  A stop-free span wins outright or by its nonnumeric start.
+  The `ln x` formula with `m/s²` also loses for all four tails with an intervening stop by the operator tie above.
+  In those four tails the attached sentence becomes protected, exposing breaks after the leading price where present and before `See` outside parentheses.
+  Other tails retain the exterior informational finding.
+- Punctuation-led prose replaces the retired `independent: false` flag check with the exact second candidate `$. Alpha!Beta. I paid 5$`.
+  The first pair still wins because only it has an operator before its first stop.
+
+**Visible text changes in `test/sentence-visible-text.test.js`**
+
+Line numbers identify the tests at `c219722`.
+
+- L1403 (`$10+`, `$10.50+`, `$𝟙𝟘+`) and L1863 (`prices[0..20]`, all 21 rows in the revised table) went from unchanged with `fused` on line 1 to unchanged with no findings because adjacent signs pair across prose, ignoring escaped signs.
+- L1500 (`gapExamples[0]`) joined after `Unit` and split after `4.` → join only because the ordinary soft gap continues the pair through `5$`.
+- L1705 (`m/s². I paid 5$`) split before `I` → split before `See` because both pairs have operators before a stop (`+` and `²`) and the second avoids a numeric start.
+- L1806 (`m/s for 5$`) unchanged → split before `See` because the second pair has no sentence end and outranks the first.
+  In both unit cases, sentence layout keeps the double spaces around `+` and document formatting reduces them to single spaces in the exposed prose.
+- L1819 (`Unit\tprice`) reported `fused` and normalized the tab with a check failure → clean in both modes with the tab preserved because the adjacent signs enclose both the tab and the attached sentence.
+- L1863 (`$.99...\nfor now`) unchanged with `fused` and `wrap` on line 2 → only `wrap` on line 2 and a join because the lowercase continuation permits a pair spanning the gap.
+- L2347 (`A second item is 10$`) split before both `A` and `Next` → split only before `Next` because the adjacent pair protects the first gap.
+- Escaping the opening price restores the old price outcomes in each contrast.
+
+**Dollar repairs and source mapping under RD-04**
+
+The frozen cases, aliases and research hashes retain their historical meanings.
+“Clean” means unchanged bytes and no sentence finding.
+Where the printer removes padding, the raw sentence pass keeps those spaces.
+Escaped contrasts retain the prior prose checks.
+
+| Test family and IDs                                                                                                                                                                                                                                                                | Old result                                                               | New result                                                         | Deciding RD-04 clause                                                                            |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| Clause ownership `exact-01`, `cumulative-02`                                                                                                                                                                                                                                       | Split twice after the rate and instruction                               | Clean                                                              | The sole eligible pair protects both stops                                                       |
+| Clause ownership `exact-05`, `cumulative-04`, selective recovery `exact-02b`, `cumulative-03`                                                                                                                                                                                      | Retain fused information on line 1                                       | Clean                                                              | The sole eligible pair protects attached punctuation                                             |
+| Selective recovery `exact-04`                                                                                                                                                                                                                                                      | Protect both formulas                                                    | Split before Use and collapse padding in both formulas             | Stop-free pairs precede the pair containing a stop, then the earliest tie wins around `cm and (` |
+| `review-a56e2df/03`                                                                                                                                                                                                                                                                | Keep both double spaces                                                  | Collapse both                                                      | Of two stop-free pairs the nonnumeric `cm` opener wins                                           |
+| `review-a56e2df/{06,07,10a,10b,11,12}`                                                                                                                                                                                                                                             | Retain fused information on line 1                                       | Clean                                                              | One pair protects through the closing sign, including after US, skipping escaped signs           |
+| `dollar-repair/{qualified-amount,qualified-amount-with-tail}`, payment alternative after Compute and It costs                                                                                                                                                                      | Split before Save or Table                                               | Clean                                                              | No words distinguish a price from a single eligible pair                                         |
+| `dollar-repair/{charge-and-time,single-character-price-note,price-column-diagnostic,parenthesized-plural-with-diagnostic,rate-membership-diagnostic,subscripted-price-note}`, `textual-size-note-retains-fused` (now `textual-size-note`), `attached-prose-after-complete-operand` | Retain fused information on line 1                                       | Clean                                                              | The sole eligible pair protects attached punctuation                                             |
+| `dollar-repair/{scoped-membership-reference-with-unit,scoped-membership-reference-phrase-with-unit,quotient-call-before-unit,dimensional-call-with-compound-suffix,compound-unit-with-prose-qualifier}`                                                                            | Keep padding and fused information                                       | Collapse padding and clear the finding                             | Membership and power give equal operator priority, then the nonnumeric unit wins                 |
+| `dollar-repair/{quotient-call-with-nested-unit-power,unit-and-exterior-stop-after-quotient}`                                                                                                                                                                                       | Keep padding and fused information                                       | Split before See, collapse padding and clear the retained finding  | Equality and power tie, then the nonnumeric unit wins                                            |
+| `dollar-repair/superscript-unit`                                                                                                                                                                                                                                                   | Split before I paid                                                      | Keep one line and collapse padding                                 | Raised digit and membership tie, then the nonnumeric unit wins                                   |
+| `dollar-repair/attached-unit-with-prose`                                                                                                                                                                                                                                           | Clean                                                                    | Collapse padding                                                   | The stop-free unit pair wins                                                                     |
+| `dollar-repair/escaped-amount-operand`                                                                                                                                                                                                                                             | Clean                                                                    | Split before See and collapse padding                              | The escaped sign is skipped and the stop-free unit pair wins                                     |
+| `opening-field/symbolic-binder/{space,lf,crlf}/{space,lf}`                                                                                                                                                                                                                         | Hold the opening gap and fused information on line 1 or 2, delivering LF | Join the field, collapse padding, deliver LF and clear the finding | Membership and power tie, then the nonnumeric unit wins                                          |
+| Source mapped `exact/04b`, `exact/07`, `cumulative/10a`                                                                                                                                                                                                                            | Split before Save or Get                                                 | Clean                                                              | A lone pair protects even an ideographic stop                                                    |
+| Source mapped `exact/06`, `cumulative/10b`, `cumulative/12`, `cumulative/13`, `control/indexed-price-note`, `{lf,crlf}/later-paragraph-fused` (unescaped now `later-paragraph-paired`)                                                                                             | Retain fused information on line 1 or wrapper line 3                     | Clean                                                              | The sole eligible pair protects attached punctuation                                             |
+| Source mapped `exact/08`                                                                                                                                                                                                                                                           | Clean                                                                    | Split before See and collapse padding                              | The stop-free pair starting with `-volt` wins                                                    |
+| Source mapped `ordinary spacing`                                                                                                                                                                                                                                                   | Split before Discount and collapse spaces                                | Clean                                                              | The sole eligible pair protects the stop and padding                                             |
+
 #### Step 5: Add the quotation and initial rules
 
 - **Files:** `src/sentence-layout.js` and its tests.

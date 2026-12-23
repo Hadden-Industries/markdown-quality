@@ -17,12 +17,100 @@ import {
 } from "../scripts/formatter-oracle/foundation-assessment.mjs";
 import { foundationItems } from "../scripts/formatter-oracle/foundation-subject.mjs";
 import {
+  checkoutReference,
   historicalCategory,
   gradeRawMeasurement,
 } from "../scripts/formatter-oracle/historical-sensitivity.mjs";
-import { currentSentenceExpectation } from "../scripts/formatter-oracle/comparison-analysis.mjs";
 import { readHistoricalPanelEvidence } from "../scripts/formatter-oracle/historical-panel.mjs";
 import { readOracleCommandResult } from "./formatter-oracle-cli-support.js";
+import {
+  replayCases,
+  gradePublicObservation,
+  currentSentenceExpectation,
+} from "../scripts/formatter-oracle-contract.mjs";
+import { sourceObservation } from "../scripts/formatter-oracle/consumer-observation.mjs";
+
+const revisedPairs = [
+  "A/02",
+  "A/05",
+  "A/06",
+  "A/13",
+  "B/02a",
+  "B/02b",
+  "B/03",
+  "C/07",
+  "D/04",
+  "D/05",
+  "D/12a",
+  "D/12b",
+  "E/02a",
+  "E/02b",
+  "E/07",
+  "E/12",
+  "E/13",
+];
+
+test("the closed rule preserves every historical stimulus and grades raw and delivered bytes independently", async () => {
+  const source = sourceObservation(root);
+  const reference = await checkoutReference();
+  const changed = replayCases.filter(
+    (item) => currentSentenceExpectation(item) !== item,
+  );
+  assert.deepEqual(
+    changed.map((item) => item.id),
+    revisedPairs,
+  );
+  for (const item of changed) {
+    const current = currentSentenceExpectation(item);
+    assert.equal(current.input, item.input);
+    assert.equal(current.line, 0);
+    for (const field of ["input", "target", "line", "id"]) {
+      const stale = {
+        ...item,
+        [field]: field === "line" ? item.line + 1 : "changed",
+      };
+      assert.equal(currentSentenceExpectation(stale), stale);
+    }
+    const raw = await source.observeRaw(item);
+    // Historical Snapper differs from RD-04 on the mixed-price diagnostics,
+    // the unit with a raised exponent and the documented comma boundary.
+    const prior = [
+      "B/02a",
+      "B/02b",
+      "B/03",
+      "D/04",
+      "D/05",
+      "A/06",
+      "C/07",
+    ].includes(item.id);
+    const pinned = await reference(item);
+    const rawCase = { ...current, target: current.rawTarget ?? current.target };
+    assert.deepEqual(
+      gradeRawMeasurement(prior ? item : rawCase, pinned, "snapper"),
+      { complete: true, failures: [] },
+      item.id,
+    );
+    assert.deepEqual(
+      gradeRawMeasurement(
+        { ...current, target: current.rawTarget ?? current.target },
+        raw,
+      ),
+      { complete: true, failures: [] },
+      item.id,
+    );
+    const delivered = await source.observeLogical(item);
+    assert.deepEqual(
+      gradePublicObservation(current, delivered, source.context),
+      { complete: true, failures: [], knownRepeatInput: true },
+      item.id,
+    );
+    assert.equal(
+      (await source.observeCoordinator(item.input)).output,
+      current.target,
+      item.id,
+    );
+  }
+});
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const assessmentCommand = "scripts/formatter-oracle/assess-comparison.mjs";
@@ -178,17 +266,26 @@ test(
     const changed = rows.filter((row) => row.originalSource);
     assert.deepEqual(
       changed.map((row) => row.id),
-      ["E/02a"],
+      revisedPairs,
     );
-    assert.equal(changed[0].originalSource.coordinatorOutputMatches, false);
-    assert(changed[0].originalSource.raw.failures.includes("exact-output"));
-    assert(changed[0].originalSource.sdk.failures.includes("format-bytes"));
-    assert.deepEqual(changed[0].currentReference, {
+    for (const row of changed) {
+      assert.deepEqual(
+        row.referenceContract,
+        { complete: true, failures: [] },
+        row.id,
+      );
+      assert.ok(row.originalSource.sdk.failures.length > 0, row.id);
+    }
+    const mixed = changed.find((row) => row.id === "E/02a");
+    assert.equal(mixed.originalSource.coordinatorOutputMatches, false);
+    assert(mixed.originalSource.raw.failures.includes("exact-output"));
+    assert(mixed.originalSource.sdk.failures.includes("format-bytes"));
+    assert.deepEqual(mixed.currentReference, {
       complete: true,
       failures: [],
     });
-    assert.deepEqual(changed[0].expectation, {
-      policy: "DEC-01/DEC-06",
+    assert.deepEqual(mixed.expectation, {
+      policy: "RD-04",
       input: "Only $10 / h! Save 5$.\n",
       target: "Only $10 / h! Save 5$.\n",
       line: 0,
@@ -393,18 +490,28 @@ test("SDK check, repeat, and write evidence fail at their own obligation", () =>
     assessFoundationCase("strict", item, historical, source).exitCode,
     0,
   );
+  assert.deepEqual(source.measures.sdk.check.diagnostics, []);
+  const unexpected = {
+    source: "sentence",
+    rule: "fused",
+    severity: "error",
+    path: "docs/sentence-example.md",
+    line: 1,
+    column: 1,
+    message: "Sentence layout: fused.",
+  };
   for (const [pass, modify, obligation] of [
     [
       "check",
       (result) => {
-        result.diagnostics = [];
+        result.diagnostics = [unexpected];
       },
       "check-diagnostics",
     ],
     [
       "check",
       (result) => {
-        result.diagnostics[0].line++;
+        result.diagnostics = [{ ...unexpected, line: 2 }];
       },
       "check-diagnostics",
     ],
@@ -432,7 +539,7 @@ test("SDK check, repeat, and write evidence fail at their own obligation", () =>
     );
   }
   const falseRefusal = structuredClone(source);
-  falseRefusal.measures.sdk.format.diagnostics = [];
+  falseRefusal.measures.sdk.format.diagnostics = [unexpected];
   falseRefusal.measures.sdk.format.exitCode = 1;
   const rejected = assessFoundationCase(
     "strict",

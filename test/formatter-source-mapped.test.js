@@ -89,10 +89,36 @@ test("reviewed source ranges retain literal bytes and independent sentence findi
     ...engine.check(text, limits).report,
     output: engine.format(text, limits),
   });
-  // An index or a coefficient followed by a sum supplies math evidence.
-  // Retain the original bytes and exercise the price intent separately.
-  const mixed = new Set(["control/indexed-price-label", "cumulative/09a"]);
+  // A lone eligible pair protects even a price followed by a postfix amount.
+  // Escape the price separately to retain the historical prose checks.
+  const mixed = new Set([
+    "control/indexed-price-label",
+    "control/indexed-price-note",
+    "exact/04b",
+    "exact/06",
+    "exact/07",
+    "cumulative/09a",
+    "cumulative/10a",
+    "cumulative/10b",
+    "cumulative/12",
+    "cumulative/13",
+  ]);
   const rows = cases.flatMap((item) => {
+    // The pair starting at -volt has no sentence end. The exposed prefix
+    // splits in the sentence pass and loses padding only in the printer.
+    if (item.id === "exact/08")
+      return [
+        {
+          ...item,
+          mode: "edit",
+          rawFindings: [{ rule: "fused", line: 1 }],
+          firstPrint:
+            "Use $2 (3V - 1V). See f(x)$-volt batteries for 5$ each.\n",
+          rawTarget:
+            "Use $2  (3V - 1V).\nSee f(x)$-volt batteries for 5$ each.\n",
+          target: "Use $2 (3V - 1V).\nSee f(x)$-volt batteries for 5$ each.\n",
+        },
+      ];
     if (!mixed.has(item.id)) return [item];
     const literal = (s) => s.replace("$10", "\\$10");
     return [
@@ -107,7 +133,7 @@ test("reviewed source ranges retain literal bytes and independent sentence findi
   });
   for (const item of rows)
     await t.test(item.id, async () => {
-      const { input, target, mode } = item;
+      const { input, target, rawTarget = target, mode } = item;
       const rawInitial = item.rawFindings.map(({ rule, line }) =>
         expectedOracleDiagnostic(
           rule,
@@ -120,16 +146,16 @@ test("reviewed source ranges retain literal bytes and independent sentence findi
       const rawRepeat = mode === "blocked" ? rawInitial : [];
       const first = observeRaw(input);
       assert.deepEqual(first, {
-        output: target,
+        output: rawTarget,
         diagnostics: rawInitial,
-        wouldReformat: target !== input,
+        wouldReformat: rawTarget !== input,
       });
       assert.deepEqual(observeRaw(first.output), {
-        output: target,
+        output: rawTarget,
         diagnostics: rawRepeat,
         wouldReformat: false,
       });
-      assert.equal(protectedSentence(input), target);
+      assert.equal(protectedSentence(input), rawTarget);
       for (const [source, expected] of [
         [
           input,
@@ -139,21 +165,24 @@ test("reviewed source ranges retain literal bytes and independent sentence findi
               ? "held"
               : "unchanged",
         ],
-        [target, mode === "blocked" ? "held" : "unchanged"],
+        [rawTarget, mode === "blocked" ? "held" : "unchanged"],
       ]) {
         const reports = [];
         assert.equal(
           formatSentences(source, parse(source), {
             onVerifiedEdits: (report) => reports.push(report),
           }),
-          target,
+          rawTarget,
         );
         assert.equal(reports.length, 1);
         assert.equal(reports[0].status, expected);
         if (expected !== "applied") assert.deepEqual(reports[0].edits, []);
       }
       if (item.aliases?.some((alias) => alias.startsWith("research:")))
-        assert.equal(printMarkdown(input, parse(input)), input);
+        assert.equal(
+          printMarkdown(input, parse(input)),
+          item.firstPrint ?? input,
+        );
       const result = await prepareFormattedDocument(input, setup, engine);
       assert.equal(result.output, target);
       const scenario = {
@@ -264,7 +293,16 @@ function wrapperCases(eol) {
     lines: [1, 2],
   });
 
-  const blocked = convert("Intro.\n\nShirts: $10 (S/M/L)!Buy now. Save 5$.\n");
+  const paired = convert("Intro.\n\nShirts: $10 (S/M/L)!Buy now. Save 5$.\n");
+  rows.push({
+    id: "later-paragraph-paired",
+    input: paired,
+    target: paired,
+    rawTarget: paired,
+    firstPrint: paired,
+    lines: [],
+  });
+  const blocked = paired.replace("$10", "\\$10");
   rows.push({
     id: "later-paragraph-fused",
     input: blocked,
@@ -485,10 +523,11 @@ test("opaque markup, line-start escapes and adjacent formulas survive both layou
       "Use $x  +  y$ in case 2\\.\n",
     ],
     ["marker", "Use $x$.\n2.\n", "Use $x$.\n2\\.\n"],
+    ["ordinary spacing", "Price: $10 + tax. Discount: −  5$.\n"],
     [
-      "ordinary spacing",
-      "Price: $10 + tax. Discount: −  5$.\n",
-      "Price: $10 + tax.\nDiscount: − 5$.\n",
+      "escaped price spacing",
+      "Price: \\$10 + tax. Discount: −  5$.\n",
+      "Price: \\$10 + tax.\nDiscount: − 5$.\n",
     ],
     [
       "soft join",

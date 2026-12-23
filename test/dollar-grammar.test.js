@@ -82,16 +82,22 @@ test("approved price edits keep the Markdown paragraph and all non-gap content",
 });
 
 test("coefficient and group evidence survives the complete document pipeline", async () => {
-  for (const [id, input, blocked] of [
+  for (const [id, input, blocked, target = input] of [
     ["01", "Solve $2  x^2  =  8. Extra terms$.\n", false],
-    ["02", "Tickets cost $10 (2 adults). Alpha!Beta. I paid 5$.\n", true],
+    ["02", "Tickets cost $10 (2 adults). Alpha!Beta. I paid 5$.\n", false],
     ["03", "Use $2  +  f(x),  x ∈ (0, 1)$cm. Alpha!Beta. I paid 5$.\n", true],
     ["04", "Price: $10 |$E  =  mc^2$|.\n", false],
-    ["05", "Use $2  +  ln x. See f(x)$cm for a one-time fee of 5$.\n", false],
+    [
+      "05",
+      "Use $2  +  ln x. See f(x)$cm for a one-time fee of 5$.\n",
+      false,
+      "Use $2 + ln x.\nSee f(x)$cm for a one-time fee of 5$.\n",
+    ],
     [
       "06",
       "Use $2  +  ln x. See f(x)$V/Hz^{1/2}. Alpha!Beta. I paid 5$.\n",
-      true,
+      false,
+      "Use $2 + ln x.\nSee f(x)$V/Hz^{1/2}. Alpha!Beta. I paid 5$.\n",
     ],
     ["07", "Compute $2  +  f (x^2). Case 2$.\n", false],
     ["08", "Compute $2  +  𝑛! mod 5$.\n", false],
@@ -101,9 +107,9 @@ test("coefficient and group evidence survives the complete document pipeline", a
     ["10b", "Use $2n!!  +  3$.\n", false],
     ["11", "Compute $2x  +  ½y. Case 2$.\n", false],
     ["12", "Compute $2x^2  +  \\$5  -  \\$3. Case 2$.\n", false],
-    ["13", "Price: $10（税込）. Alpha!Beta. I paid 5$.\n", true],
+    ["13", "Price: $10（税込）. Alpha!Beta. I paid 5$.\n", false],
   ])
-    await verifyDollarCase({ id, input, target: input, blocked });
+    await verifyDollarCase({ id, input, target, blocked });
 });
 
 test("literal ranges, diagnostic obligations and approved targets are frozen", () => {
@@ -166,13 +172,36 @@ test("dollar case IDs and source expectations are compatible with the historical
   assert.equal(merged.length, 694 + 839);
 });
 
+// Keep the signed-off historical tuples separate from the closed rule.
+// Every price-only row has one prefix and one suffix sign in the same leaf.
+function closedCase(row) {
+  const { input, spans, id } = row;
+  if (!spans.length)
+    return {
+      ...row,
+      target: input,
+      blocked: false,
+      spans: [[input.indexOf("$"), input.lastIndexOf("$") + 1]],
+    };
+  // Two operators before their respective stops, or two stop-free
+  // alternatives. The nonnumeric unit wins the tie.
+  if (id === "03" || /\$2x(?:!|\^2)?→∞\$m\/s² for/u.test(input))
+    return {
+      ...row,
+      spans: [[spans[0][1] - 1, input.lastIndexOf("$") + 1]],
+      target: id === "03" ? input.replace(". See", ".\nSee") : input,
+      blocked: id !== "03",
+    };
+  return row;
+}
+
 test("selected dollar spans preserve literal spelling and unrelated findings", () => {
   for (const { id, input, target, blocked, spans } of [
     ...dollarCases,
     ...expressionCases(),
     ...monetaryCases(),
     ...mixedCases,
-  ]) {
+  ].map(closedCase)) {
     const tree = parse(input);
     assert.deepEqual(
       [...inlineExpressions(input)].map((t) => [t.start, t.end]),
@@ -199,11 +228,16 @@ test("selected dollar spans preserve literal spelling and unrelated findings", (
 });
 
 test("dollar review examples have exact check, format and repeat behavior through the SDK", async () => {
-  for (const example of [...dollarCases, ...mixedCases])
-    await verifyDollarCase(example);
+  for (const example of [...dollarCases, ...mixedCases]) {
+    const row = closedCase(example);
+    // The SDK also prints the unprotected arithmetic before sentence layout.
+    if (row.id === "03")
+      row.target = "Use $2 + ln x.\nSee f(x)$m/s^2. Alpha!Beta. I paid 5$.\n";
+    await verifyDollarCase(row);
+  }
 });
 
-test("independent products and exterior price stops agree with the historical checks", async () => {
+test("independent products and exterior price stops follow adjacent-pair priority", async () => {
   const observations = [
     ["01a", "Solve $2  x y^2  =  8. Extra terms$.\n", false, 1],
     ["01b", "Solve $2 x y = N!M!$.\n", false, 1],
@@ -218,7 +252,13 @@ test("independent products and exterior price stops agree with the historical ch
     ["04", "Price: $10 (24h access). Alpha!Beta. Use (1)$x$.\n", true, 1],
     ["05", "I bought a $10 T-shirt. Alpha!Beta. Use (1)$x$.\n", true, 1],
     ["06", "Compute $2  +  f (2|a:b| = 4). Case 2$.\n", false, 1],
-    ["07", "Rate $5/h,$E  =  mc^2. Extra terms$.\n", false, 1],
+    [
+      "07",
+      "Rate $5/h,$E  =  mc^2. Extra terms$.\n",
+      false,
+      1,
+      "Rate $5/h,$E = mc^2.\nExtra terms$.\n",
+    ],
     ["08a", "Compute $2πr^2/h. Case 2$.\n", false, 1],
     ["08b", "Compute $2xy!  +  3. Case 2$.\n", false, 1],
     ["09", "Compute $2x  +  ½yz. Case 2$.\n", false, 1],
@@ -236,11 +276,11 @@ test("established products and closed prices keep independent sentence outcomes"
     ["01", "Price: $10 (12oz). Alpha!Beta. Use (1)$E  =  mc^2$.\n", true],
     ["02", "Compute $2  /  x! mod 5$.\n", false],
     ["03", "Compute $2x-yz.  Extra terms$.\n", false],
-    ["04", "Parking costs $10 + \\$5 per ½h. Alpha!Beta. I paid 5$.\n", true],
+    ["04", "Parking costs $10 + \\$5 per ½h. Alpha!Beta. I paid 5$.\n", false],
     [
       "05",
       "Price: $10 + tax (per m^2) + \\$5 shipping. Alpha!Beta. I paid 5$.\n",
-      true,
+      false,
     ],
     ["06", "Parking costs $10 + tax for ½hr. Alpha!Beta. Use (1)$x$.\n", true],
     ["07", "I paid $10 a T-shirt + tax. Alpha!Beta. Use (1)$x$.\n", true],
@@ -249,12 +289,22 @@ test("established products and closed prices keep independent sentence outcomes"
     ["09", "Check $2^2  ||  12. Case 2$.\n", false],
     ["10", "Compute $2  +  f (x || y). Case 2$.\n", false],
     ["11", "Compute $2/x  =  sin(30°)$ here.\n", false],
-    ["12a", "Solve $2/x  =  4,$then pay 5$.\n", false],
-    ["12b", "Use $2/x  +  y,$then pay 5$.\n", false],
+    [
+      "12a",
+      "Solve $2/x  =  4,$then pay 5$.\n",
+      false,
+      "Solve $2/x = 4,$then pay 5$.\n",
+    ],
+    [
+      "12b",
+      "Use $2/x  +  y,$then pay 5$.\n",
+      false,
+      "Use $2/x + y,$then pay 5$.\n",
+    ],
     ["13", "Compute $2x′.  Case 2$.\n", false],
   ];
-  for (const [id, input, blocked] of observations)
-    await verifyDollarCase({ id, input, target: input, blocked });
+  for (const [id, input, blocked, target = input] of observations)
+    await verifyDollarCase({ id, input, target, blocked });
 });
 
 test("symbolic division and postfix notation protect mixed dollars until currency is disambiguated", async () => {
@@ -283,8 +333,7 @@ test("symbolic division and postfix notation protect mixed dollars until currenc
     await verifyDollarCase({ id, input, target: input, blocked: false });
   }
 
-  // Unlike the symbolic divisor, a bare multi-letter price label does
-  // not establish a mathematical operand before the stop and final amount.
+  // Escaping or moving the suffix removes the only eligible closer.
   for (const row of [
     ...ambiguous,
     dollarCases.find(({ id }) => id === "11a"),
@@ -317,19 +366,19 @@ test("complete annotations and monetary endpoints produce correct diagnostics an
     [
       "02b",
       "Only $10 (tax included)! Save 5% today. Alpha!Beta. I paid 5$.\n",
-      true,
+      false,
     ],
     ["03", "Rate $5/h. Alpha!Beta. Use (1)$-2  +  ½x. See f(x)$.\n", true],
     ["04", "Price: $10 (24h a day). Alpha!Beta. Use (1)$x  +  y$.\n", true],
     ["05", "Rate: $10/month (tax included),$x  +  y$.\n", false],
     ["06", "Compute $2  x-yz  =  0$.\n", false],
-    ["07", "Only $10!—today only. Alpha!Beta. I paid 5$.\n", true],
+    ["07", "Only $10!—today only. Alpha!Beta. I paid 5$.\n", false],
     ["08", "Compute $2  ⌊3x⌋. Case 2$.\n", false],
     ["09", "Compute $2  +  f (2πr). Case 2$.\n", false],
     ["10", "Compute $2  +  sin ½x. Case 2$.\n", false],
     ["11", "Compute $2  +  sin (x^2)  +  \\$5. Case 2$.\n", false],
-    ["12", "Price: $10 (cash|card). Alpha!Beta. I paid 5$.\n", true],
-    ["13", "Adjustable stand: $10 (0°-90°). Alpha!Beta. I paid 5$.\n", true],
+    ["12", "Price: $10 (cash|card). Alpha!Beta. I paid 5$.\n", false],
+    ["13", "Adjustable stand: $10 (0°-90°). Alpha!Beta. I paid 5$.\n", false],
   ];
   for (const [id, input, blocked, target = input] of observations)
     await verifyDollarCase({ id, input, target, blocked });
@@ -379,7 +428,7 @@ test("the reviewed reader keeps exact mathematical spellings and price refusals"
       "01b",
       "It costs $10/month. Alpha!Beta. I paid 0.1234$.\n",
       "It costs $10/month. Alpha!Beta. I paid 0.1234$.\n",
-      true,
+      false,
     ],
     [
       "02",
@@ -397,7 +446,7 @@ test("the reviewed reader keeps exact mathematical spellings and price refusals"
       "04",
       "Price: $10 | Discount: \\$5. Alpha!Beta. I paid 5$.\n",
       "Price: $10 | Discount: \\$5. Alpha!Beta. I paid 5$.\n",
-      true,
+      false,
     ],
     [
       "05",
@@ -415,7 +464,7 @@ test("the reviewed reader keeps exact mathematical spellings and price refusals"
       "06b",
       "Price: $10 (tax included) | Note: Alpha!Beta | Discount -5$.\n",
       "Price: $10 (tax included) | Note: Alpha!Beta | Discount -5$.\n",
-      true,
+      false,
     ],
     [
       "07a",
@@ -427,13 +476,13 @@ test("the reviewed reader keeps exact mathematical spellings and price refusals"
       "07b",
       "Price: $10/m^2. Alpha!Beta. I paid 5$.\n",
       "Price: $10/m^2. Alpha!Beta. I paid 5$.\n",
-      true,
+      false,
     ],
     [
       "08",
       "Use $2  +  ln x. See f(x)$cm^2. Alpha!Beta. I paid 5$.\n",
-      "Use $2  +  ln x. See f(x)$cm^2. Alpha!Beta. I paid 5$.\n",
-      true,
+      "Use $2 + ln x.\nSee f(x)$cm^2. Alpha!Beta. I paid 5$.\n",
+      false,
     ],
     [
       "09",
@@ -482,7 +531,7 @@ test("the reviewed reader keeps exact mathematical spellings and price refusals"
     await verifyDollarCase({ id, input, target, blocked });
 });
 
-test("adjacent charges and symbolic coefficients agree with the historical sentence requirements", async () => {
+test("adjacent charges and symbolic coefficients agree with the closed rule", async () => {
   for (const [id, input, blocked, target = input] of [
     [
       "01",
@@ -490,12 +539,17 @@ test("adjacent charges and symbolic coefficients agree with the historical sente
       false,
       "It costs $10 a month + tax.\nUse (1)$E  =  mc^2$.\n",
     ],
-    ["02a", "Only $10 + \\$5! Alpha!Beta. I paid 5$.\n", true, undefined],
-    ["02b", "Only $10k! + \\$5 tax. Alpha!Beta. I paid 5$.\n", true, undefined],
+    ["02a", "Only $10 + \\$5! Alpha!Beta. I paid 5$.\n", false, undefined],
+    [
+      "02b",
+      "Only $10k! + \\$5 tax. Alpha!Beta. I paid 5$.\n",
+      false,
+      undefined,
+    ],
     [
       "03",
       "Price: $10 (per m^2) + \\$5 shipping. Alpha!Beta. I paid 5$.\n",
-      true,
+      false,
       undefined,
     ],
     [
@@ -548,9 +602,12 @@ test("terminal ownership preserves complete formulas and exterior diagnostics", 
     "Price: $10 | Note: Alpha!Beta | Total = USD 5$.\n",
     "Entry costs $10 + ½ the usual fee. Alpha!Beta. I paid 5$.\n",
   ];
-  for (const blocked of [false, true]) {
-    for (const input of blocked ? prices : literal)
-      await verifyDollarCase({ id: input, input, target: input, blocked });
+  for (const input of [...literal, ...prices]) {
+    // A separate formula or a signed numeric opener leaves Alpha!Beta exposed.
+    const blocked =
+      prices.includes(input) &&
+      (input.includes("Use ") || input.includes("Discount ($-5)"));
+    await verifyDollarCase({ id: input, input, target: input, blocked });
   }
 });
 

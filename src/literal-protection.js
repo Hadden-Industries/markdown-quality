@@ -8,11 +8,7 @@ export {
   expressionCandidates,
 } from "./inline-math.js";
 import { fail } from "./contracts.js";
-import {
-  continuingEllipsis,
-  terminalMarks,
-  selectChain,
-} from "./sentence-policy.js";
+import { continuingEllipsis, terminalMarks } from "./sentence-policy.js";
 
 /** Keep a standalone dollar-delimited display literal outside line layout.
  * This only recognizes its source boundary. No math renderer is involved.
@@ -94,6 +90,20 @@ export function expressionGap(text, start, end, quotes = 0) {
   if (next >= end || /\s/u.test(text[next])) return;
   let left = start;
   while (left > 0 && /[ \t]/u.test(text[left - 1])) left--;
+  // Closing punctuation can follow a sentence stop before the physical
+  // break. Inspect only the two runs adjoining the gap, never a later word.
+  let stop = left;
+  while (stop > 0 && /[)\]}"'”’»」』）]/u.test(text[stop - 1])) stop--;
+  if (stop < left && stop > 0) {
+    if (/[。！？]/u.test(text[stop - 1])) return;
+    let word = next;
+    while (word < end && /["'“‘«([{]/u.test(text[word])) word++;
+    if (
+      /[.!?…]/u.test(text[stop - 1]) &&
+      /^\p{Lu}/u.test(text.slice(word, Math.min(end, word + 2)))
+    )
+      return;
+  }
   if (text[left - 1] === "…") return;
   let first = left;
   while (first > 0 && terminalMarks.test(text[first - 1])) first--;
@@ -103,19 +113,6 @@ export function expressionGap(text, start, end, quotes = 0) {
   )
     return;
   return { start: left, end: next };
-}
-
-/** Exercise the production path solver with independently scored intervals. */
-export function* disjointExpressions(candidates) {
-  const chain = [];
-  for (const item of candidates) {
-    if (chain.length && chain.at(-1).end !== item.start + 1) {
-      yield* selectChain(chain);
-      chain.length = 0;
-    }
-    chain.push(item);
-  }
-  if (chain.length) yield* selectChain(chain);
 }
 
 // Read the element name of an already parsed inline HTML token.

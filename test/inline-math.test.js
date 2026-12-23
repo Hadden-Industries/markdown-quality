@@ -52,6 +52,27 @@ function connected(
   suffix = ".",
 ) {
   const input = prefix + left + connector + right + suffix + "\n";
+  // In these fixtures a closing parenthesis or combining mark permits
+  // a bridge. With an annotated right side, the bridge beats a numeric
+  // or annotated left side before the lower level is even considered.
+  if (
+    (left.endsWith(")$") || left.endsWith("\u0304$")) &&
+    right.includes(". ") &&
+    (left.startsWith("$2") || left.includes(". "))
+  ) {
+    const printed = input.replace(/ +/gu, " ");
+    const split = (text) =>
+      text.replace(/\. (?=Case|Equation|See|Eq\.)/gu, ".\n");
+    return {
+      id,
+      input,
+      printed,
+      raw: split(input),
+      target: split(printed),
+      literals: ["$" + connector + "$"],
+      line: 0,
+    };
+  }
   return { id, input, target: input, literals: [left, right], line: 0 };
 }
 
@@ -59,10 +80,16 @@ const reviewed = [
   unchanged("spaced count as argument", "$2  +  log (2). Case 2$"),
   unchanged("compound quotient annotation", "$2  /  3. See Eqs. 2 and 3$"),
   unchanged("coefficient and multi-reference", "$2x  +  \\$5 y. See Eq. 2–3$"),
+  unchanged(
+    "detached count before a second prose clause",
+    "$10 + tax (1). Wait a sec. 5$",
+    "Price: ",
+    " deposit.",
+  ),
   {
-    id: "detached count before a second prose clause",
-    input: "Price: $10 + tax (1). Wait a sec. 5$ deposit.\n",
-    target: "Price: $10 + tax (1).\nWait a sec. 5$ deposit.\n",
+    id: "escaped detached count",
+    input: "Price: \\$10 + tax (1). Wait a sec. 5$ deposit.\n",
+    target: "Price: \\$10 + tax (1).\nWait a sec. 5$ deposit.\n",
     literals: [],
     line: 0,
   },
@@ -140,7 +167,7 @@ const reviewed = [
   unchanged("C10", "$2\u2009+\u2009x. Equation 2$"),
 ];
 
-// Each bridge is incomplete by construction. The price frames instead
+// A connector can itself form a pair. The price frames instead
 // have one independently authored formula and an exterior sentence gap.
 function endpointCases() {
   const bridges = [],
@@ -214,10 +241,10 @@ const contrasts = [
 // Named cases report each stage independently. A generated failure instead
 // propagates directly to fast-check so the generator can shrink its inputs.
 async function assertDelivery(observer, item, stage) {
-  const { input, literals, target, line } = item;
+  const { input, literals, target, line, printed = input, raw = target } = item;
   await stage("intervals and first print", () => {
-    const printed = printMarkdown(input, parse(input));
-    for (const source of [input, printed, target]) {
+    assert.equal(printMarkdown(input, parse(input)), printed);
+    for (const source of [input, printed, raw, target]) {
       const expected = literals.map((literal) => {
         const start = source.indexOf(literal);
         assert(start >= 0);
@@ -226,7 +253,6 @@ async function assertDelivery(observer, item, stage) {
       assert.deepEqual(observeGeneratedCase({ input: source }).spans, expected);
       assert.deepEqual(spans(source), literals);
     }
-    assert.equal(printed, input);
   });
   await stage("raw check, format and repeat", async () => {
     const finding = expectedOracleDiagnostic(
@@ -234,16 +260,16 @@ async function assertDelivery(observer, item, stage) {
       1,
       "sentence",
       undefined,
-      line && input === target ? "info" : "error",
+      line && input === raw ? "info" : "error",
     );
-    const result = await observer.observeRaw(item);
+    const result = await observer.observeRaw({ ...item, target: raw });
     assert.deepEqual(result.first, {
-      output: target,
-      wouldReformat: input !== target,
-      diagnostics: line || input !== target ? [finding] : [],
+      output: raw,
+      wouldReformat: input !== raw,
+      diagnostics: line || input !== raw ? [finding] : [],
     });
     assert.deepEqual(result.repeat, {
-      output: target,
+      output: raw,
       wouldReformat: false,
       diagnostics: line
         ? [
@@ -261,7 +287,7 @@ async function assertDelivery(observer, item, stage) {
   await stage("coordinator and restored bytes", async () => {
     const { output, observed } = await observer.observeCoordinator(input);
     assert.equal(output, target);
-    assert.equal(observed[0].prepared, input);
+    assert.equal(observed[0].prepared, printed);
     assert.equal(observed[0].restored, target);
   });
   await stage("SDK check, format, repeat and recheck", async () => {
@@ -285,6 +311,65 @@ async function assertDelivery(observer, item, stage) {
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
+test("a sentence stop before closing punctuation ends a possible multiline pair", () => {
+  for (const [stop, opening] of [
+    ["!”", "Next"],
+    [".)", "(Next"],
+    ["?]", "Next"],
+    ["。」", "次"],
+  ]) {
+    const text = "Use $10" + stop + "\n" + opening + " item 5$.";
+    assert.deepEqual(spans(text), [], text);
+  }
+  const soft = "Use $x=(1)\n + y$.";
+  assert.deepEqual(spans(soft), ["$x=(1)\n + y$"]);
+});
+
+test("the published pair order resolves the eight open math findings", async (t) => {
+  const observer = sourceObservation(root);
+  const examples = [
+    unchanged("squared denominator", "$2  /  x². See eq. 2$"),
+    unchanged("absolute value", "$2  =  |x|. See eq. 2$"),
+    unchanged("signed argument", "$2  +  sin (-2). Case 2$"),
+    unchanged("multiple arguments", "$2  /  max (2, 3). Case 2$"),
+    unchanged("implicit coefficient", "$2  f(x). Case 2$"),
+    {
+      ...unchanged(
+        "independent unsafe boundary",
+        "$x  +  y$",
+        "Rate: $10/month (US). Hurry!Next. Use f(x)",
+      ),
+      line: 1,
+    },
+    adjacent(
+      "rate competing with power",
+      "Rate: $5/h.",
+      "$x  ^  2. See Equation 2$",
+    ),
+    adjacent(
+      "escaped amount after subtraction",
+      "Price: $10 - \\$5.",
+      "$x  +  y$",
+    ),
+  ];
+  for (const item of examples)
+    await t.test(item.id, async (row) =>
+      assertDelivery(observer, item, (name, run) => row.test(name, run)),
+    );
+});
+
+test("an isolated pair wins even when its endpoints resemble two prices", () => {
+  const mixed = "It costs $10/month. I paid 5$.\n";
+  assert.deepEqual(spans(mixed), ["$10/month. I paid 5$"]);
+  assert.equal(formatSentences(mixed, parse(mixed)), mixed);
+  const escaped = "It costs \\$10/month. I paid 5$.\n";
+  assert.deepEqual(spans(escaped), []);
+  assert.equal(
+    formatSentences(escaped, parse(escaped)),
+    "It costs \\$10/month.\nI paid 5$.\n",
+  );
+});
+
 test("reviewed arithmetic and price contrasts keep the same owners through delivery", async (t) => {
   const observer = sourceObservation(root);
   for (const item of [...reviewed, ...contrasts, ...endpointCases()])
@@ -293,7 +378,7 @@ test("reviewed arithmetic and price contrasts keep the same owners through deliv
     );
 });
 
-test("operand, connector and annotation choices preserve both outside formulas", async () => {
+test("operand, connector and annotation choices select outside pairs or the bridge", async () => {
   const observer = sourceObservation(root);
   const model = fc.record({
     operand: fc.constantFrom("x", "x\u0304", "(ab + 3)", "log(2+3)", "f(∞)"),
@@ -360,11 +445,16 @@ test("price prompts exercise actual competition and preserve the authored right 
             const edges = [...expressionCandidates(input)];
             const prior = edges.find((edge) => edge.end === left.length + 1);
             const next = edges.find((edge) => edge.start === left.length);
-            if (next?.credible) {
-              if (!prior) coverage.add("uncontested");
-              else if (!prior.credible) coverage.add("incomplete");
-              else coverage.add("competing " + price + stop);
-            }
+            assert.deepEqual(
+              edges.map(({ start, end }) => [start, end]),
+              [
+                ...(prompt === "Use " ? [] : [[7, left.length + 1]]),
+                [left.length, left.length + literal.length],
+              ],
+              input,
+            );
+            if (next)
+              coverage.add(prior ? "competing " + price + stop : "uncontested");
             count++;
             expectFormula(input, left.length, literal, [
               ...inlineExpressions(input),
@@ -378,7 +468,6 @@ test("price prompts exercise actual competition and preserve the authored right 
           }
   assert.equal(count, 900);
   assert(coverage.has("uncontested"));
-  assert(coverage.has("incomplete"));
   for (const price of ["$10/month", "$5/h", "$10 + \\$5"])
     for (const stop of [".", "!", "?"])
       assert(coverage.has("competing " + price + stop), price + stop);
@@ -507,9 +596,13 @@ test("shared signs leave complete right expressions and signed amounts available
   ]) {
     assert.deepEqual(spans("Use only " + expr + " each time."), [expr]);
   }
+  const literal = "$10/night, 2 × \\$10 = \\$20… Hurry!Next. Save 5$";
+  const mixed = "Rate: " + literal + ".";
+  assert.deepEqual(spans(mixed), [literal]);
+  assert.deepEqual(auditSentenceLayout(mixed, parse(mixed)), []);
   for (const text of [
     "Price: $10 | n: n ∈ S. Hurry!Enter '$-5'.",
-    "Rate: $10/night, 2 × \\$10 = \\$20… Hurry!Next. Save 5$.",
+    "Rate: \\" + literal + ".",
   ]) {
     assert.deepEqual(spans(text), []);
     assert.deepEqual(
@@ -583,14 +676,20 @@ test("each completed operand or annotation preserves its original spacing", () =
     assert.deepEqual(auditSentenceLayout(input, parse(input)), []);
   }
 });
-test("a connecting operator cannot displace two nonoverlapping expressions", () => {
+test("a stop-free connector beats a numeric pair before an annotated pair", () => {
   for (const op of ["+", "/", "-", "="]) {
     const left = "$2  +  f(x)$",
       right = "$y  =  3. Case 2$";
     const input = "Compute " + left + op + right + ".\n";
-    assert.deepEqual(spans(input), [left, right], input);
-    assert.equal(formatSentences(input, parse(input)), input);
-    assert.equal(printMarkdown(input, parse(input)), input);
+    assert.deepEqual(spans(input), ["$" + op + "$"], input);
+    assert.equal(
+      formatSentences(input, parse(input)),
+      input.replace(". Case", ".\nCase"),
+    );
+    assert.equal(
+      printMarkdown(input, parse(input)),
+      input.replace(/ +/gu, " "),
+    );
   }
 });
 test("a decimal operand cannot transfer a closing mark to a price", () => {
@@ -635,4 +734,144 @@ test("Unicode whitespace cannot flank an inline expression", () => {
       source.replace(". Parking", ".\nParking"),
     );
   }
+});
+
+// RD-04 reference for short leaves. Tokenize escapes and whole runs first,
+// then inspect consecutive tokens without carrying any open delimiter state.
+function referencePairs(text, gaps) {
+  const signs = Array.from(text.matchAll(/\\[^\r\n]|\$+/gu))
+    .filter(([token]) => token.startsWith("$"))
+    .map(({ 0: token, index }) => {
+      const prefix = text.slice(0, index);
+      const suffix = text.slice(index + 1);
+      const bracket = prefix.at(-1) + suffix.charAt(0);
+      const interval =
+        prefix.endsWith("\\[") && /^\][\p{N}\\+−-]/u.test(suffix);
+      const literal =
+        token !== "$" ||
+        bracket === "()" ||
+        bracket === "{}" ||
+        (bracket === "[]" && !interval);
+      const numeric = /^[+−-]?[.,]?\p{Nd}/u.test(suffix);
+      const opens =
+        !literal && /^\S/u.test(suffix) && !/[\p{L}\p{N}]$/u.test(prefix);
+      const closes =
+        !literal &&
+        /\S$/u.test(prefix) &&
+        !/^[.,]?\p{Nd}/u.test(suffix) &&
+        !(opens && numeric);
+      return { index, opens, closes, numeric };
+    });
+
+  const pairs = [];
+  for (const [i, left] of signs.entries()) {
+    const right = signs[i + 1];
+    if (!left.opens || !right?.closes) continue;
+    const start = left.index;
+    const end = right.index + 1;
+    const body = text.slice(start + 1, end - 1);
+    const joins = Array.from(body.matchAll(/\r\n?|\n/gu), (match) =>
+      gaps.get(start + 1 + match.index),
+    );
+    if (joins.includes(undefined)) continue;
+    const stop = body.search(
+      /[.!?…][)\]}"'”’»]*\s+["'“‘«([{]*\p{Lu}|[。！？]/u,
+    );
+    const math =
+      /[=<>^_+−×÷±∓√∑∏∫∂∇∞≤≥≠≈≡∈∉⊂⊆⊃⊇→←↔⇒⇔∀∃¬·⋅⁰¹²³⁴-⁹₀-₉]|\\[A-Za-z]|\s[-*/]\s/u;
+    const level = stop < 0 ? 0 : math.test(body.slice(0, stop)) ? 1 : 2;
+    pairs.push({ start, end, joins, level, numeric: left.numeric });
+  }
+  return pairs;
+}
+
+// Enumerate every disjoint subset. Finish all tie breaks at a given
+// level before considering even the number of lower priority pairs.
+function exhaustiveSelection(pairs) {
+  const sets = [[]];
+  for (const pair of pairs) {
+    const compatible = sets.filter(
+      (set) => !set.length || set.at(-1).end <= pair.start,
+    );
+    for (const set of compatible) sets.push([...set, pair]);
+  }
+  function score(set) {
+    return [0, 1, 2].flatMap((level) => {
+      const group = set.filter((pair) => pair.level === level);
+      return [
+        -group.length,
+        group.filter((pair) => pair.numeric).length,
+        ...group.map((pair) => pair.start),
+      ];
+    });
+  }
+  const ranked = sets.map((set) => ({ set, key: score(set) }));
+  ranked.sort((a, b) => {
+    for (const [i, value] of a.key.entries()) {
+      if (value !== b.key[i]) return value - b.key[i];
+    }
+    return 0;
+  });
+  return ranked[0].set;
+}
+
+function checkDollarLeaf(text) {
+  // Supply the scanner with a controlled mix of soft and hard breaks.
+  // Only indented continuations are editable in this synthetic leaf.
+  const gaps = new Map();
+  for (const match of text.matchAll(/(?:\r\n?|\n)[ \t]+(?=\S)/gu)) {
+    const start = match.index;
+    gaps.set(start, { start, end: start + match[0].length });
+  }
+  const gap = (_, index) => gaps.get(index);
+  const position = ({ start, end, joins = [] }) => ({ start, end, joins });
+  const expected = referencePairs(text, gaps);
+  assert.deepEqual(
+    Array.from(expressionCandidates(text, 0, text.length, gap), position),
+    expected.map(position),
+  );
+  assert.deepEqual(
+    Array.from(inlineExpressions(text, 0, text.length, gap), position),
+    exhaustiveSelection(expected).map(position),
+  );
+}
+
+test("RD-04 matches exhaustive selection on short dollar leaves", () => {
+  const token = fc.constantFrom(..."$\\a2.!=+()[]{} \n$A,−", "\r\n", "$");
+  const leaf = fc
+    .array(token, { maxLength: 32 })
+    .map((tokens) => tokens.join(""));
+  return fc.assert(fc.property(leaf, checkDollarLeaf), {
+    seed: 40104,
+    numRuns: 2000,
+  });
+});
+
+test("RD-04 resolves shared dollars by level, count, numeric starts and source order", () => {
+  // Each body ends with punctuation so its closer can open the next pair.
+  const body = fc.constantFrom(
+    "a+",
+    "a=",
+    "a. A+",
+    "a=2! A+",
+    "a! A=+",
+    "a。+",
+    "a²。+",
+    "a / b. A+",
+    "\\a. A+",
+    "a\\$+",
+    "a\n  b+",
+    "a\r\n b\n  c+",
+    "a\nb+",
+  );
+  const chain = fc
+    .tuple(
+      fc.constantFrom("", "2", "-2", "+.2", "−,2"),
+      fc.array(body, { minLength: 2, maxLength: 10 }),
+    )
+    .map(([prefix, bodies]) => "$" + prefix + bodies.join("$") + "$");
+  return fc.assert(fc.property(chain, checkDollarLeaf), {
+    seed: 40105,
+    numRuns: 1000,
+  });
 });

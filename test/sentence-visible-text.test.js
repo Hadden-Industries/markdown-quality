@@ -5,9 +5,7 @@ import { fileURLToPath } from "node:url";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { sentenceExamples } from "../scripts/formatter-oracle-sentences.mjs";
 import { parse } from "../src/analysis.js";
-import { selectChain, selectExpressions } from "../src/sentence-policy.js";
 import {
-  disjointExpressions,
   inlineExpressions,
   protectOpaqueLiterals,
 } from "../src/literal-protection.js";
@@ -1402,10 +1400,12 @@ test("an expression and ordinary prose agree on lowercase ellipsis continuations
     await verify(output.output, output.output);
   }
 });
-test("a trailing price operator cannot hide an uneditable sentence boundary", async () => {
+test("escaping a trailing-operator price exposes the attached sentence", async () => {
   for (const price of ["$10+", "$10.50+", "$𝟙𝟘+"]) {
-    const text =
+    const input =
       "Tickets are " + price + ". Alpha!Beta. Last time I paid 5$.\n";
+    await verify(input, input);
+    const text = input.replace("$", "\\$");
     assert.deepEqual(
       auditSentenceLayout(text, parse(text)).map((t) => [t.rule, t.line]),
       [["fused", 1]],
@@ -1500,10 +1500,14 @@ test("swapping one soft gap never changes the second sentence pass", () => {
 });
 
 test("pricing fields and styled initial boundaries agree across soft wraps", async () => {
-  const price = "Price: $10 | Unit price: 4.\nI paid 5$.\n";
+  const price = "Price: $10 | Unit price: 4. I paid 5$.\n";
   const option = "Pick 'X' or *A.*\nSet msg='I'[m](./) using 'safe'.'\nNext.\n";
   for (const [input, target] of [
     [gapExamples[0], price],
+    [
+      gapExamples[0].replace("$", "\\$"),
+      "Price: \\$10 | Unit price: 4.\nI paid 5$.\n",
+    ],
     [gapExamples[1], option],
   ]) {
     assert.equal((await observe(input, "check")).exit, 1, input);
@@ -1704,15 +1708,32 @@ test("signed operands, grouped separators and interval endpoints remain literal"
   );
 });
 
-test("operands, postfix expressions and complete interval endpoints keep their original spelling", async () => {
+// Sentence layout preserves spaces. Document formatting normalizes exposed prose.
+async function verifyDisplacedFormula(tail) {
+  const input = "Use $2  +  ln x. See f(x)$" + tail;
+  const layout = "Use $2  +  ln x.\nSee f(x)$" + tail;
+  const output = "Use $2 + ln x.\nSee f(x)$" + tail;
+  checkLayout(input, layout);
+  checkLayout(layout, layout);
+  assert.deepEqual(await observe(input, "check"), {
+    exit: 1,
+    output: input,
+    rules: ["layout"],
+  });
+  assert.deepEqual(await observe(input, "format"), {
+    exit: 0,
+    output,
+    rules: [],
+  });
+  await verify(output, output);
+}
+
+test("a unit with a raised digit wins a tie with an earlier numeric expression", async () => {
   await verify(
     "It costs $10k/month! + tax. Use y=-$E = mc^2. Extra terms$.\n",
     "It costs $10k/month! + tax.\nUse y=-$E = mc^2. Extra terms$.\n",
   );
-  await verify(
-    "Use $2  +  ln x. See f(x)$m/s². I paid 5$.\n",
-    "Use $2  +  ln x. See f(x)$m/s².\nI paid 5$.\n",
-  );
+  await verifyDisplacedFormula("m/s². I paid 5$.\n");
   await verify(
     "It costs $10/month! + .50 tax. Use y=-$E = mc^2. Extra terms$.\n",
     "It costs $10/month! + .50 tax.\nUse y=-$E = mc^2. Extra terms$.\n",
@@ -1805,21 +1826,23 @@ test("an entire operation takes precedence over a possible monetary ending", asy
   }
 });
 
-test("math relations and symbolic expressions keep their local delimiters", async () => {
+test("a pair without a sentence end outranks a formula containing one", async () => {
   for (const text of [
     "Compute $2 + 3! ≡ 3 mod 5$.\n",
     "Use $2\\|A:B\\| = 4. Case 2$.\n",
-    "Use $2  +  ln x. See f(x)$m/s for 5$.\n",
   ])
     await verify(text, text);
+  await verifyDisplacedFormula("m/s for 5$.\n");
   await verify(
     "It costs $10 (tax included). Solve ($sin  x  =  0$).\n",
     "It costs $10 (tax included).\nSolve ($sin  x  =  0$).\n",
   );
 });
 
-test("a price label with a tab still reports the attached sentence", async () => {
-  const text = "Price: $10 | Unit\tprice: 4. Alpha!Beta. I paid 5$.\n";
+test("a tab in paired dollars stays literal until the price is escaped", async () => {
+  const input = "Price: $10 | Unit\tprice: 4. Alpha!Beta. I paid 5$.\n";
+  await verify(input, input);
+  const text = input.replace("$", "\\$");
   for (const mode of ["check", "format"]) {
     const report = await processLogicalDocument({
       root,
@@ -1863,37 +1886,62 @@ test("infix numbers and complete equations cannot close a price passage", async 
 });
 
 test("unchanged bytes retain uneditable findings across prices and styled hosts", async () => {
+  const wrapped =
+    "It costs $.99...\nfor now. Alpha!Beta. Yesterday I paid 5$.\n";
+  const joined = wrapped.replace("...\n", "... ");
+  const wrappedTree = parse(wrapped);
+  assert.deepEqual(
+    auditSentenceLayout(wrapped, wrappedTree).map((t) => [t.rule, t.line]),
+    [["wrap", 2]],
+  );
+  assert.equal(formatSentences(wrapped, wrappedTree), joined);
+  assert.deepEqual(await observe(wrapped, "check"), {
+    exit: 1,
+    output: wrapped,
+    rules: ["layout"],
+  });
+  assert.deepEqual(await observe(wrapped, "format"), {
+    exit: 0,
+    output: joined,
+    rules: [],
+  });
+  await verify(joined, joined);
+  const prices = [
+    "Save $10/month! + shipping & handling. Alpha!Beta. I paid 5$.\n",
+    "Price: $10 |Stock: in stores only| → Buy now. Alpha!Beta. I paid 5$.\n",
+    "It costs $10/month today. Alpha!Beta. I paid 5$.\n",
+    "It costs $10 (incl. tax). Alpha!Beta. I paid 5$.\n",
+    "It costs $10 (tax included). Alpha!Beta. I paid .50$.\n",
+    "Price: $10 | Note: Alpha!Beta | Total: 5$.\n",
+    "Discount: $-10.00 (per ticket). Alpha!Beta. I paid 5$.\n",
+    "Tickets cost $10 + tax. Alpha!Beta. Total: 5$.\n",
+    "Tickets cost $10 \\+ tax. Alpha!Beta. I paid 5$.\n",
+    "Price: $10 | Stock: 4 | → Buy now. Alpha!Beta. I paid 5$.\n",
+    "Price: $10 | Stock: 4. Alpha!Beta. I paid 5$.\n",
+    "Price: $10 | Change: +5%. Alpha!Beta. I paid 5$.\n",
+    "Price: $10 | Stock: <5. Alpha!Beta. I paid 5$.\n",
+    "Price: $10 | Change: +USD 5. Alpha!Beta. I paid 5$.\n",
+    "Tickets cost $10 + \\$5. Alpha!Beta. I paid 5$.\n",
+    "Price: $10 | Stock: ≤5. Alpha!Beta. I paid 5$.\n",
+    "Price: $10 \\| Stock: 4. Alpha!Beta. I paid 5$.\n",
+    "Tickets cost $10 + tax. Alpha!Beta. I paid 5$.\n",
+    "It costs $10 (tax included). Alpha!Beta. I paid 5$.\n",
+    "It costs $10! + sales tax. Alpha!Beta. I paid 5$.\n",
+    "Tickets cost $10 + ½% tax. Alpha!Beta. I paid 5$.\n",
+  ];
   const cases = [
+    ...prices.flatMap((text) => [
+      [text, []],
+      [text.replace("$", "\\$"), [["fused", 1]]],
+    ]),
     ["Use $2  +  ln x. See f(x)$. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
     [
       "It costs $10/month. Alpha!Beta. Use x=$a/b = c mod 5$.\n",
       [["fused", 1]],
     ],
-    [
-      "Save $10/month! + shipping & handling. Alpha!Beta. I paid 5$.\n",
-      [["fused", 1]],
-    ],
-    [
-      "Price: $10 |Stock: in stores only| → Buy now. Alpha!Beta. I paid 5$.\n",
-      [["fused", 1]],
-    ],
-    ["It costs $10/month today. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
-    ["It costs $10 (incl. tax). Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
-    ["It costs $10 (tax included). Alpha!Beta. I paid .50$.\n", [["fused", 1]]],
-    ["Price: $10 | Note: Alpha!Beta | Total: 5$.\n", [["fused", 1]]],
-    [
-      "Discount: $-10.00 (per ticket). Alpha!Beta. I paid 5$.\n",
-      [["fused", 1]],
-    ],
-    ["Tickets cost $10 + tax. Alpha!Beta. Total: 5$.\n", [["fused", 1]]],
-    ["Tickets cost $10 \\+ tax. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
-    [
-      "Price: $10 | Stock: 4 | → Buy now. Alpha!Beta. I paid 5$.\n",
-      [["fused", 1]],
-    ],
     ["It costs $10/month. Alpha!Beta. Use x=$a  +  b$.\n", [["fused", 1]]],
     [
-      "It costs $.99...\nfor now. Alpha!Beta. Yesterday I paid 5$.\n",
+      "It costs \\$.99...\nfor now. Alpha!Beta. Yesterday I paid 5$.\n",
       [
         ["fused", 2],
         ["wrap", 2],
@@ -1931,11 +1979,9 @@ test("unchanged bytes retain uneditable findings across prices and styled hosts"
       "Read ‘*Volume: I*’[M Smith, 2024](./).\nAlpha!Beta.\nCheck users’ records.\n",
       [["fused", 2]],
     ],
-    ["Price: $10 | Stock: 4. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
     ["Use $2 + |x|$cm. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
     ["Use $]0, 1[$.\nAlpha!Beta.\n", [["fused", 2]]],
     ["Price ($): 10. Alpha!Beta. Tax ($): 5.\n", [["fused", 1]]],
-    ["Price: $10 | Change: +5%. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
     [
       "Set x='ok'[docs](./) and choose option *A.*\nThen wait!Set y='no'.\n",
       [["fused", 2]],
@@ -1961,7 +2007,6 @@ test("unchanged bytes retain uneditable findings across prices and styled hosts"
       "She said 'Set x='ok'[docs](./) and ask *J.* Smith for users' IDs!'Next.\n",
       [["fused", 1]],
     ],
-    ["Price: $10 | Stock: <5. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
     ["Price \\($): 10. Alpha!Beta. Tax \\($): 5.\n", [["fused", 1]]],
     [
       "Set x='ok'[docs](./) and choose option *A.*\nThen *wait*!Set y='no'.\n",
@@ -1980,26 +2025,18 @@ test("unchanged bytes retain uneditable findings across prices and styled hosts"
       "Set x='ok'[docs](./) and choose option *A.*\nThen use $x$ and wait!Set y='no'.\n",
       [["fused", 2]],
     ],
-    ["Price: $10 | Change: +USD 5. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
     ["Price \\[$]: 10. Alpha!Beta. Later, tax \\[$]: 5.\n", [["fused", 1]]],
     ["Ask *J.* Smith about $x$ \nAlpha!Beta.\n", [["fused", 2]]],
-    ["Tickets cost $10 + \\$5. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
-    ["Price: $10 | Stock: ≤5. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
     [
       "Download ‘Release 1’[123.45 KB](./).\nSto&#112;!Check users’ records.\n",
       [["fused", 2]],
     ],
     ["Ask *J.* Smith about $N!M! + 1$.\nAlpha!Beta.\n", [["fused", 2]]],
     ["It costs $10/month. Alpha!Beta. Use ($x² + y²$).\n", [["fused", 1]]],
-    ["Price: $10 \\| Stock: 4. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
-    ["Tickets cost $10 + tax. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
     ["It costs $10/month. Alpha!Beta. Use ($x→∞$).\n", [["fused", 1]]],
     ["It costs $10/month. Alpha!Beta. Use ($x→+∞$).\n", [["fused", 1]]],
     ["Use $2 + ∞$m/s^2. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
     ["Ask *J.* Smith about $x + 1$&nbsp;\nAlpha!Beta.\n", [["fused", 2]]],
-    ["It costs $10 (tax included). Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
-    ["It costs $10! + sales tax. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
-    ["Tickets cost $10 + ½% tax. Alpha!Beta. I paid 5$.\n", [["fused", 1]]],
   ];
   for (const [text, findings] of cases) {
     const tree = parse(text);
@@ -2055,160 +2092,6 @@ test("competing expression candidates never share a dollar or rescan an earlier 
       assert.equal(r.joins?.length ?? 0, i % 2 === 0 ? 1 : 0);
       end = r.end;
     }
-  }
-});
-
-test("numeric starts never override a better disjoint path in either representation", () => {
-  let tested = 0,
-    directLoss = 0,
-    packedLoss = 0;
-  for (let n = 1; n <= 8; n++) {
-    const subsets = [];
-    for (let bits = 1; bits < 2 ** n; bits++) {
-      if (bits & (bits << 1)) continue;
-      subsets.push(
-        Array.from({ length: n }, (_, i) => i).filter((i) => bits & (1 << i)),
-      );
-    }
-    const optimum = Math.max(...subsets.map((set) => set.length));
-    for (let flags = 0; flags < 2 ** n; flags++) {
-      const path = Array.from({ length: n }, (_, i) => ({
-        start: 2 * i,
-        end: 2 * i + 3,
-        strong: true,
-        credible: true,
-        independent: true,
-        number: Boolean(flags & (1 << i)),
-        opener: true,
-      }));
-      const direct = [...selectChain(path)],
-        compact = [...selectExpressions(path)];
-      directLoss += Number(direct.length !== optimum);
-      packedLoss += Number(compact.length !== optimum);
-      assert.deepEqual(
-        compact.map((p) => p.start),
-        direct.map((p) => p.start),
-      );
-      tested++;
-    }
-  }
-  assert.deepEqual(
-    { tested, directLoss, packedLoss },
-    { tested: 510, directLoss: 0, packedLoss: 0 },
-  );
-});
-
-test("compact selection respects weak-price ties and the full independent score", () => {
-  for (let n = 2; n <= 6; n++) {
-    const subsets = [];
-    for (let mask = 1; mask < 2 ** n; mask++) {
-      if (mask & (mask << 1)) continue;
-      subsets.push(
-        Array.from({ length: n }, (_, i) => i).filter((i) => mask & (1 << i)),
-      );
-    }
-    for (let flags = 0; flags < 4 ** n; flags++) {
-      const path = Array.from({ length: n }, (_, i) => ({
-        start: i * 2,
-        end: i * 2 + 3,
-        number: Boolean(flags & (1 << (i * 2))),
-        opener: Boolean(flags & (2 << (i * 2))),
-        strong: false,
-        credible: true,
-        independent: true,
-      }));
-      // All candidates have the same weight. Handoff may resolve ties
-      // only within the independently enumerated maximum subsets.
-      for (const select of [selectChain, selectExpressions]) {
-        const chosen = [...select(path)].map((p) => p.start / 2);
-        assert(
-          subsets.some(
-            (set) =>
-              set.length === Math.ceil(n / 2) &&
-              set.length === chosen.length &&
-              set.every((v, i) => chosen[i] === v),
-          ),
-        );
-        if (n === 2)
-          assert.equal(chosen[0], Number(path[0].number && path[1].opener));
-      }
-    }
-  }
-});
-
-test("disjoint formula selection equals exhaustive matching on short paths", () => {
-  // Independent enumeration is deliberately limited to tiny paths.
-  for (let n = 1; n <= 8; n++) {
-    for (let kinds = 0; kinds < 4 ** n; kinds++) {
-      const chain = Array.from({ length: n }, (_, i) => ({
-        start: 2 * i,
-        end: 2 * i + 3,
-        strong: Math.floor(kinds / 4 ** i) % 4 === 3,
-        credible: Math.floor(kinds / 4 ** i) % 4 >= 2,
-        independent: Math.floor(kinds / 4 ** i) % 4 >= 1,
-      }));
-      let best = [],
-        strong = -1,
-        formulas = -1,
-        independent = -1;
-      for (let mask = 0; mask < 2 ** n; mask++) {
-        if (mask & (mask << 1)) continue;
-        const selected = chain.filter((_, i) => mask & (1 << i));
-        const weight = selected.filter((p) => p.strong).length;
-        const credible = selected.filter((p) => p.credible).length;
-        const ordinary = selected.filter((p) => p.independent).length;
-        if (
-          weight > strong ||
-          (weight === strong &&
-            (credible > formulas ||
-              (credible === formulas &&
-                (ordinary > independent ||
-                  (ordinary === independent &&
-                    selected.length > best.length)))))
-        ) {
-          best = selected;
-          strong = weight;
-          formulas = credible;
-          independent = ordinary;
-        }
-      }
-      assert.deepEqual([...disjointExpressions(chain)], best);
-      assert.deepEqual(
-        [...selectExpressions(chain)].map((x) => x.start),
-        best.map((x) => x.start),
-      );
-    }
-  }
-  for (const count of [64, 512, 4096]) {
-    let reads = 0,
-      independentReads = 0;
-    const chain = Array.from({ length: count }, (_, i) => ({
-      get start() {
-        reads++;
-        return 2 * i;
-      },
-      get end() {
-        reads++;
-        return 2 * i + 3;
-      },
-      get independent() {
-        independentReads++;
-        return false;
-      },
-      get credible() {
-        reads++;
-        return true;
-      },
-      get strong() {
-        reads++;
-        return i % 2 === 0;
-      },
-    }));
-    const chosen = [...disjointExpressions(chain)];
-    assert.equal(chosen.length, count / 2);
-    assert.ok(reads <= 4 * count);
-    assert.equal(independentReads, count);
-    assert.ok(chosen.every((p, i) => p === chain[2 * i]));
   }
 });
 
@@ -2383,7 +2266,11 @@ test("inline expressions keep their spelling and the surrounding sentences stay 
     ],
     [
       "It costs $5. A second item is 10$. Next.\n",
-      "It costs $5.\nA second item is 10$.\nNext.\n",
+      "It costs $5. A second item is 10$.\nNext.\n",
+    ],
+    [
+      "It costs \\$5. A second item is 10$. Next.\n",
+      "It costs \\$5.\nA second item is 10$.\nNext.\n",
     ],
   ])
     await verify(input, expected);

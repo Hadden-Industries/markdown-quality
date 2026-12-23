@@ -35,20 +35,27 @@ const clauseOwnershipReplay = JSON.parse(
   ),
 ).cases;
 
-// DEC-01 / DEC-06 let the author identify a literal prefix price
+// RD-04 and DEC-06 let the author identify a literal prefix price
 // when an unescaped postfix amount could close math.
 // Apply the same source edit to both halves of an already labelled pair.
 // Leave the frozen rows, their provenance, aliases and diagnostic lines intact.
 function explicitPrice(item) {
   function escapeOpening(value) {
-    assert.match(value, /\$10.*\d\$/su, item.id);
-    return value.replace("$10", () => "\\$10");
+    assert.match(value, /\$(?:10|30).*\$/su, item.id);
+    return value.replace("$", "\\$");
   }
   return {
     ...item,
     input: escapeOpening(item.input),
     target: escapeOpening(item.target),
   };
+}
+
+// An unopposed pair protects everything inside. Escape its opener to
+// check the independent prose outcome on the same routes.
+async function assertPriceContrast(observer, item) {
+  await assertOutcome(observer, { ...item, target: item.input, line: 0 });
+  await assertOutcome(observer, explicitPrice(item));
 }
 
 async function assertOutcome(observer, item) {
@@ -111,9 +118,20 @@ test("the 23 reviewed clause ownership witnesses stay exact at each route", asyn
     "exact-07a",
     "exact-07b",
   ]);
+  const paired = new Set([
+    "exact-01",
+    "exact-05",
+    "cumulative-02",
+    "cumulative-04",
+  ]);
   for (const item of clauseOwnershipReplay)
     await t.test(item.id, () =>
-      assertOutcome(observer, prices.has(item.id) ? explicitPrice(item) : item),
+      paired.has(item.id)
+        ? assertPriceContrast(observer, item)
+        : assertOutcome(
+            observer,
+            prices.has(item.id) ? explicitPrice(item) : item,
+          ),
     );
 });
 
@@ -167,6 +185,16 @@ test("the selective recovery inventory preserves the frozen product outcomes", a
     await t.test(group, async (groupTest) => {
       for (const item of cases.filter((entry) => entry.group === group)) {
         await groupTest.test(item.id, () => {
+          if (item.id === "exact-02b" || item.id === "cumulative-03")
+            return assertPriceContrast(observer, item);
+          // The two stop-free pairs tie. The earlier one spans cm and (.
+          if (item.id === "exact-04")
+            return assertOutcome(observer, {
+              ...item,
+              rawTarget:
+                "Compute $2  /  n^2.\nUse f(n)$cm and ($a  +  b$)kg.\n",
+              target: "Compute $2 / n^2.\nUse f(n)$cm and ($a + b$)kg.\n",
+            });
           // With the price explicitly literal, both separable stops
           // precede independent imperatives. The attached !Buy stays blocked.
           if (item.id === "cumulative-03-control")
@@ -190,8 +218,23 @@ test("the selective recovery inventory preserves the frozen product outcomes", a
 test("the 15 approved money and formula repairs pass independently at each route", async () => {
   const observer = sourceObservation(root);
   assert.equal(review.cases.length, 15);
+  const paired = new Set(["06", "07", "10a", "10b", "11", "12"]);
   for (const { id, input, expected } of review.cases) {
-    await assertOutcome(observer, {
+    // Both pairs are stop-free. The nonnumeric cm pair wins.
+    if (id === "review-a56e2df/03") {
+      await assertOutcome(observer, {
+        id,
+        input,
+        rawTarget: input,
+        target: "Compute $2 (x), x ∈ (0, 1)$cm for 5$.\n",
+        line: 0,
+      });
+      continue;
+    }
+    const check = paired.has(id.split("/").at(-1))
+      ? assertPriceContrast
+      : assertOutcome;
+    await check(observer, {
       id,
       input,
       target: expected.output,
@@ -649,8 +692,54 @@ test("monetary boundaries and mathematical annotations use distinct evidence", a
     "plural-price-caption",
     "indexed-price-label-before-bang",
   ]);
+  const paired = new Set([
+    "charge-and-time",
+    "single-character-price-note",
+    "qualified-amount",
+    "qualified-amount-with-tail",
+    "price-column-diagnostic",
+    "parenthesized-plural-with-diagnostic",
+    "rate-membership-diagnostic",
+    "subscripted-price-note",
+  ]);
+  // The right pair either has no stop or ties on operator evidence
+  // and starts without a number. Only the printer collapses exposed gaps.
+  const exposed = new Set([
+    "scoped-membership-reference-with-unit",
+    "scoped-membership-reference-phrase-with-unit",
+    "quotient-call-before-unit",
+    "superscript-unit",
+    "attached-unit-with-prose",
+    "escaped-amount-operand",
+    "dimensional-call-with-compound-suffix",
+    "quotient-call-with-nested-unit-power",
+  ]);
   for (const [input, { expected, aliases }] of cases) {
     const id = "dollar-repair/" + aliases.join(",");
+    if (paired.has(aliases[0])) {
+      await t.test(id, () =>
+        assertPriceContrast(observer, { id, input, ...expected }),
+      );
+      continue;
+    }
+    if (exposed.has(aliases[0])) {
+      const rawTarget = [
+        "escaped-amount-operand",
+        "quotient-call-with-nested-unit-power",
+      ].includes(aliases[0])
+        ? input.replace(". See", ".\nSee")
+        : input;
+      await t.test(id, () =>
+        assertOutcome(observer, {
+          id,
+          input,
+          rawTarget,
+          target: rawTarget.replaceAll("  ", " "),
+          line: 0,
+        }),
+      );
+      continue;
+    }
     const item = { id, input, ...expected };
     await t.test(id, () =>
       assertOutcome(
@@ -695,6 +784,12 @@ test("price field and mathematical evidence survive editable continuations", asy
       "symbolic-binder",
       "Use:",
       "$2  | n: n ∈ S. See f(n)$m/s^2. Alpha!Beta. I paid 5$.",
+      "Use: $2 | n: n ∈ S. See f(n)$m/s^2. Alpha!Beta. I paid 5$.\n",
+    ],
+    [
+      "symbolic-binder-escaped",
+      "Use:",
+      "$2  | n: n ∈ S. See f(n)$m/s^2. Alpha!Beta. I paid 5\\$.",
       undefined,
     ],
     [
@@ -736,7 +831,7 @@ test("price field and mathematical evidence survive editable continuations", asy
       }
     }
   }
-  assert.equal(cases.size, 27);
+  assert.equal(cases.size, 30);
   for (const item of cases.values()) {
     item.id = "opening-field/" + item.aliases.join(",");
     const coordinator = await observer.observeCoordinator(item.input);
@@ -876,7 +971,7 @@ test("quotation, price and formula ownership preserve the six reviewed outcomes"
   const observer = sourceObservation(root);
   const cases = [
     {
-      id: "textual-size-note-retains-fused",
+      id: "textual-size-note",
       input: "Shirts: $10 (2T-4T or S). Hurry!Sale ends today. Save 5$.\n",
       line: 1,
     },
@@ -909,7 +1004,12 @@ test("quotation, price and formula ownership preserve the six reviewed outcomes"
   ];
   for (const item of cases) {
     await t.test(item.id, () =>
-      assertOutcome(observer, { ...item, target: item.target ?? item.input }),
+      item.id === "textual-size-note"
+        ? assertPriceContrast(observer, { ...item, target: item.input })
+        : assertOutcome(observer, {
+            ...item,
+            target: item.target ?? item.input,
+          }),
     );
   }
 });
@@ -949,8 +1049,7 @@ test("escaped prices and unescaped degree expressions use the same rules in ever
         literals.add(governor + " $10 (" + detail + "). " + tail);
     }
   }
-  // Neither governor changes the token roles: a prose payment alternative
-  // has no symbolic operands, while c/d is a complete quotient.
+  // The pair is unopposed regardless of the governor or the slash operands.
   for (const prefix of ["Compute", "It costs"]) {
     const head = prefix + " $10 (cash/credit).";
     const tail = "Table 5$ extra.\n";
@@ -958,7 +1057,7 @@ test("escaped prices and unescaped degree expressions use the same rules in ever
       assertOutcome(observer, {
         id: "opposing-note-reading",
         input: head + " " + tail,
-        target: head + "\n" + tail,
+        target: head + " " + tail,
         line: 0,
       }),
     );
@@ -986,7 +1085,7 @@ test("literal expressions keep independent diagnostics and sentence edits visibl
   const observer = sourceObservation(root);
   const outsideProse =
     "Calculate $10 (cash/credit) for tiles!Offer ends today. Case 5$ extra.\n";
-  await assertOutcome(observer, {
+  await assertPriceContrast(observer, {
     id: "attached-prose-after-complete-operand",
     input: outsideProse,
     target: outsideProse,

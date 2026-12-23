@@ -106,7 +106,8 @@ test("the four foundation controls exercise live raw reference, candidate and pu
     assert.equal(measured.logical.repeat.output, item.target, item.id);
     assert.deepEqual(measured.failures, [], item.id);
   }
-  assert.ok(report.cases[1].reference.failures.includes("check-diagnostics"));
+  assert.deepEqual(report.cases[1].reference.failures, []);
+  assert.deepEqual(report.cases[1].observation.diagnostics, []);
   assert.ok(report.cases[2].reference.failures.includes("exact-output"));
   const resolved = oracleRunContext(loadConfiguration({ root }));
   const raced = structuredClone(report.cases);
