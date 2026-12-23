@@ -71,7 +71,10 @@ The v5 candidate emits schema 7 and identifies its lint and sentence findings wi
 Retained oracle bytes keep their original identities and source labels.
 The published 4.0.1 formatter corrected Markdown slash handling.
 The [reviewed additions](https://github.com/Hadden-Industries/markdown-quality/blob/bc1039fc0bba3de115980c62551dd8ae9cb04a33/test/fixtures/performance-oracles.json) bind 164 extra OwlAPI findings and 19 extra WebVOWL findings in their original positions.
-V5 compares the exact ordered additions and records `reviewedDiagnosticAdditionsSha256` for each corpus.
+V5 keeps its own ordered additions and records `reviewedDiagnosticAdditionsSha256` for each corpus.
+Its approved OwlAPI additions are 17 layout findings and eight informational holds, for a total of 5,854 findings.
+The formatter now splits all 148 previously fused lines across the two affected plans and keeps the eight held ranges as written.
+WebVOWL retains 19 extra layout findings, for a total of 3,644.
 The verifier translates the two versioned source labels only when reproducing that historical digest.
 It also requires the entire original sequence and the updated counts by rule.
 

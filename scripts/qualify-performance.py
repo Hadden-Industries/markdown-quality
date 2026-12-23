@@ -621,7 +621,11 @@ def qualify(node, cli, corpus_parent, output, git_sources=None, *, correctness_o
             verify_corpus_sequence(name, "observed diagnostics", result["diagnostics"], observation["diagnostics"])
             expected_rules = Counter(pinned["diagnosticsByRule"])
             if reviewed:
-                expected_rules.update({"owlapi": {"layout": 16, "fused": 148}, "webvowl": {"layout": 19}}[name])
+                # The ordered digest and the per-rule counts must describe the same release family.
+                additions = ({"owlapi": {"layout": 17, "held": 8}, "webvowl": {"layout": 19}}
+                             if version.startswith("5.") else
+                             {"owlapi": {"layout": 16, "fused": 148}, "webvowl": {"layout": 19}})
+                expected_rules.update(additions[name])
             ensure(len(observation["diagnostics"]) == sum(expected_rules.values()),
                    f"{name} diagnostic count differs from the pinned count.")
             ensure(dict(Counter(d["rule"] for d in observation["diagnostics"])) == dict(expected_rules),

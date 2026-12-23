@@ -218,11 +218,19 @@ test("corpus evidence retains only the reviewed ordered additions for each relea
     for (const sample of corpus.observations) sample.engine = subject.engine;
   const python = consumer.performance.python;
   const encode = () => Buffer.from(JSON.stringify(observed));
+  const historical =
+    "9b08aa00ed19115080c71db8b491b5b5da1fdac479c0f6d0327bfa96a6a1dca9";
   const reviewed = {
-    owlapi: "9b08aa00ed19115080c71db8b491b5b5da1fdac479c0f6d0327bfa96a6a1dca9",
+    owlapi: "dc68401aa22138732438ec21dfa660b49b41d81cd7b9c14b1477e8dd193f6267",
     webvowl: "45bedb5565a2c0d2d8288b5d2f82fee7a14122eab580a142e1845d7f04b830d8",
   };
   const field = "reviewedDiagnosticAdditionsSha256";
+  assert.throws(
+    () => createMeasuredCorpusEvidence(encode(), subject, python),
+    /owlapi reviewed diagnostic additions/u,
+  );
+  observed.corpora.owlapi[field] = historical;
+  observed.corpora.webvowl[field] = reviewed.webvowl;
   assert.throws(
     () => createMeasuredCorpusEvidence(encode(), subject, python),
     /owlapi reviewed diagnostic additions/u,
@@ -251,10 +259,15 @@ test("corpus evidence retains only the reviewed ordered additions for each relea
     wasmSha256:
       "9281d86b8661bb409e8da429c674933ce2a4aba98733e51112f49c7f5728a6fc",
   };
+  assert.throws(
+    () => createMeasuredCorpusEvidence(encode(), published, python),
+    /owlapi reviewed diagnostic additions/u,
+  );
+  observed.corpora.owlapi[field] = historical;
   assert.equal(
     createMeasuredCorpusEvidence(encode(), published, python).performance
       .corpora.owlapi[field],
-    reviewed.owlapi,
+    historical,
   );
   assert.throws(
     () =>
@@ -278,7 +291,7 @@ test("v5 measured samples bind the complete trusted engine during capture and re
   const observed = measuredCorpusOriginal(consumer.performance, subject);
   for (const [name, corpus] of Object.entries(observed.corpora)) {
     corpus.reviewedDiagnosticAdditionsSha256 =
-      corpusOracles.reviewedDiagnosticAdditions["4.0.1"].corpora[name];
+      corpusOracles.firstPartyDiagnosticAdditions[name];
     for (const sample of corpus.observations) sample.engine = { ...engine };
   }
   const encode = () => Buffer.from(JSON.stringify(observed));

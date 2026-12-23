@@ -978,6 +978,20 @@ The dependency graph, architecture, source checks and full suite passed.
 The real-document gate retained the Step 7 totals and no unexplained differences.
 The rehearsals do not establish hosted qualification or the packed time and memory limits.
 
+**Approved correction before Step 9, 23 December 2026.**
+The first-party OwlAPI check previously required 5,993 findings, including 16 extra layout errors and 148 fused lines.
+The signed formatter now produces 5,854 findings.
+Every one of the 5,829 frozen findings remains in order.
+The 25 additions are 17 layout errors and eight informational holds.
+The previous count test rejected this report and the CI reader accepted the obsolete digest for v5.
+
+RD-02 and RD-03 allow the formatter to split 138 fused lines in `docs/implementation-plan.md` and ten in `docs/ontology-lifecycle-capability-implementation-plan.md` in the pinned OwlAPI tree.
+All 148 splits preserve the text, all eight ranges remain intact and both pages render the same.
+The second plan now has editable layout drift, which accounts for the extra layout finding.
+The second format writes nothing.
+The maintainer approved a separate first-party pin and rule counts after validation.
+The historical pins, frozen reports, 3,644 WebVOWL findings and resource gates are unchanged.
+
 #### Step 9: Review each part once
 
 Review the formatter (Steps 1 to 7) and the publication change (Step 8) as two checkpoints under the review contract.

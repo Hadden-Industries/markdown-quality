@@ -143,10 +143,11 @@ class QualificationTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "retained full oracle"):
                     qualifier.load_incumbent("owlapi")
 
-    def exercise(self, *, elapsed=29999, peak=536870912, mutate=None, change_stage=None, correctness_only=False):
+    def exercise(self, *, elapsed=29999, peak=536870912, mutate=None, change_stage=None, correctness_only=False,
+                 version="1.0.3"):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "package.json").write_text(json.dumps({"name": PACKAGE_NAME, "version": "1.0.3"}))
+            (root / "package.json").write_text(json.dumps({"name": PACKAGE_NAME, "version": version}))
             cli = root / "src/cli.js"
             cli.parent.mkdir()
             cli.write_text("export {};\n")
@@ -173,12 +174,12 @@ class QualificationTests(unittest.TestCase):
                     calls.append(command)
                     name = Path(command[5]).name.removesuffix("-data")
                     result = json.loads(gzip.decompress((ROOT / f"test/fixtures/performance-incumbents/{name}.json.gz").read_bytes()))
-                    result["package"]["version"] = "1.0.3"
+                    result["package"]["version"] = version
                     if mutate:
                         mutate(result)
                     result_bytes = json.dumps(result).encode("utf-8")
                     Path(command[6] + ".stdout.json").write_bytes(result_bytes)
-                    self.report = {"version": "1.0.3", "selected": len(result["selection"]["files"]),
+                    self.report = {"version": version, "selected": len(result["selection"]["files"]),
                                    "diagnostics": result["diagnostics"], "resultSha256": qualifier.digest(result_bytes),
                                    "activeDescendants": 0, "timedOut": False}
                     if command[2] == "--observe":
@@ -217,7 +218,7 @@ class QualificationTests(unittest.TestCase):
             for command in calls:
                 self.assertEqual(command[2], "--observe-correctness" if correctness_only else "--observe")
                 self.assertEqual(command[4], str(cli))
-                self.assertEqual(command[7:], [POLICY_PATH, str(root.resolve()), "1.0.3"])
+                self.assertEqual(command[7:], [POLICY_PATH, str(root.resolve()), version])
             report = json.loads((root / "observations/qualification.json").read_text())
             for corpus in report["corpora"].values():
                 self.assertTrue(corpus["retainedIncumbentFullResultOracleVerified"])
@@ -235,6 +236,34 @@ class QualificationTests(unittest.TestCase):
 
     def test_correctness_checks_each_full_corpus_once_without_measurements(self):
         self.exercise(correctness_only=True)
+
+    def test_first_party_review_requires_exact_rule_counts_even_with_a_matching_digest(self):
+        def replay(owl_rules):
+            additions = iter((("owlapi", owl_rules), ("webvowl", ["layout"] * 19)))
+            pins = {}
+
+            def observed(result):
+                name, rules = next(additions)
+                result.update(schemaVersion=7, engine={"backend": "first-party"})
+                rows = result["diagnostics"]
+                for row in rows:
+                    row["source"] = {"snapper": "sentence", "eslint": "markdown"}.get(row["source"], row["source"])
+                extra = []
+                for rule in rules:
+                    record = {"source": "formatter", "rule": rule, "line": len(rows) + 1}
+                    extra.append([len(rows), record])
+                    rows.append(record)
+                pins[name] = qualifier.digest(json.dumps(extra, sort_keys=True, separators=(",", ":")).encode())
+
+            with patch.dict(qualifier.ORACLES, firstPartyDiagnosticAdditions=pins):
+                self.exercise(version="5.0.0", mutate=observed, correctness_only=True)
+
+        approved = ["layout"] * 17 + ["held"] * 8
+        replay(approved)
+        with self.assertRaisesRegex(ValueError, "owlapi diagnostic counts by rule"):
+            replay(approved[:-1] + ["fused"])
+        with self.assertRaisesRegex(ValueError, "owlapi diagnostic count differs"):
+            replay(approved[:-1])
 
     def test_candidate_time_and_memory_gates_still_reject(self):
         for options, reason in [({"elapsed": 30001}, "observed p95"), ({"peak": 536870913}, "peak memory")]:
