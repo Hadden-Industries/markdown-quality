@@ -8,6 +8,7 @@ import {
   comparePages,
   sampleBreaks,
 } from "../scripts/real-documents.mjs";
+import { damagedFormulas, showsSamePage } from "./page-check.js";
 
 test("the sealed partition depends on the path alone", () => {
   // SHA-256 prefixes 09, 18, 2a, c8 and f9 respectively.
@@ -85,6 +86,69 @@ test("page comparison collapses soft prose spaces and retains literal and struct
       }),
     /failed renderer/u,
   );
+});
+
+test("the page check sees spacing exactly where a browser keeps it", () => {
+  for (const [before, after] of [
+    ["One <b>two</b>\nthree<br>\nfour.\n", "One <b>two</b> three<br> four.\n"],
+    ["- [ ] one\n  two\n", "- [ ] one two\n"],
+    [
+      "Use <pre>one</pre>.\n\ntwo\nthree\n",
+      "Use <pre>one</pre>.\n\ntwo three\n",
+    ],
+  ])
+    assert.equal(showsSamePage(before, after), true, before);
+  for (const start of [
+    "Use <code> here.",
+    "Use <pre> here.",
+    "<div>\n<textarea>\n</div>",
+    "<plaintext>",
+    '<div style="white-space: pre">',
+    // The attribute takes the end tag as its value.
+    "<pre><a title= </pre>",
+    // GitHub filters the outer tag, and the inner one then opens an element.
+    "Use <script><pre></script> here.",
+  ])
+    assert.equal(
+      showsSamePage(start + "\n\none\ntwo\n", start + "\n\none two\n"),
+      false,
+      start,
+    );
+  for (const [before, after] of [
+    // A footnote follows the body, however early its definition stands.
+    [
+      "[^1]: one\n    two\n\nUse[^1] <pre> here.\n",
+      "[^1]: one two\n\nUse[^1] <pre> here.\n",
+    ],
+    ["one&nbsp;two\n", "one two\n"],
+    ["one **two**\n", "one**two**\n"],
+    ["    one  two\n", "    one two\n"],
+  ])
+    assert.equal(showsSamePage(before, after), false, before);
+});
+
+test("the formula check sees what a site that reads formulas first would lose", () => {
+  for (const [before, after] of [
+    ["Let $a  +\nb$ be.\n", "Let $a + b$ be.\n"],
+    ["Costs $$ here. More $5.\n", "Costs $$ here.\nMore $5.\n"],
+    ["Pay $5 or _ten_ $ now.\n", "Pay $5 or *ten* $ now.\n"],
+    ["Use `$_a_$` and _b_.\n", "Use `$_a_$` and *b*.\n"],
+    ["- [ ]\n  $$\n  a\n  $$\n", "- [ ] $$\n      a\n      $$\n"],
+    ["> $$\n> a\n>   +b\n> $$\n", ">   $$\n> a\n> +b\n> $$\n"],
+  ])
+    assert.deepEqual(damagedFormulas(before, after), [], before);
+  for (const [before, after] of [
+    [
+      "$\\{a\\}_{k=1}^n$ and $\\{b\\}_{k=1}^n$\n",
+      "$\\{a\\}*{k=1}^n$ and $\\{b\\}*{k=1}^n$\n",
+    ],
+    ["$$\na\n=\nb\n$$\n", "# $$ a\n\nb $$\n"],
+    ["$$\n1. & a\n4. & b\n$$\n", "$$\n\n1. & a\n2. & b\n   $$\n"],
+    ["The sum is\n$$\na\n$$\n", "The sum is $$\na\n$$\n"],
+    ["$$\na\n$$\nMore.\n", "$$\na\n$$ More.\n"],
+    ["$$\na\n- b\n$$\n", "$$\na\n\n- b\n$$\n"],
+  ])
+    assert.notDeepEqual(damagedFormulas(before, after), [], before);
 });
 
 test("the approved possessive split matches Snapper with or without a definition", async () => {
@@ -175,6 +239,7 @@ test("both partitions enforce every safety check with only anonymous totals for 
   assert.equal(summarize(records, accepted).passed, true);
   for (const failure of [
     "changed",
+    "damagedFormulas",
     "refusals",
     "repeat",
     "errors",
@@ -398,6 +463,7 @@ test("only aggregate totals leave the sealed partition, including on failure", a
     await import("../scripts/real-documents.mjs");
   const observed = {
     page: "changed",
+    damagedFormulas: 2,
     errors: 1,
     wholeHold: true,
     repeat: true,
@@ -424,6 +490,7 @@ test("only aggregate totals leave the sealed partition, including on failure", a
   assert.equal(report.heldBack.incomplete, 1);
   assert.equal(report.open.documents, 1);
   assert.equal(report.open.changed, 1);
+  assert.equal(report.open.damagedFormulas, 2);
   assert.equal(report.open.wholeHold, 1);
   assert.equal(report.open.repeat, 1);
   assert.equal(report.open.errors, 1);

@@ -38,6 +38,7 @@ They are listed under [What the Maintainer Decided](#what-the-maintainer-decided
 Items 2 and 3 were built and measured as a trial on 23 December 2026.
 The results come first, and the steps below contain the code.
 A second agent then rebuilt Steps 9.2 to 9.5 from this text alone and got the same results on the frozen set.
+The checks of Step 9.1 later found two gaps in the formula rule of that trial, and [Step 9.5](#step-95-keep-formulas-as-written) closes them.
 
 ### Where Things Stand Now
 
@@ -202,7 +203,9 @@ CI starts when a pull request to `main` is marked ready for review, so open one 
 
 The maintainer accepted all six recommendations on 23 December 2026.
 The last column records what the alternative would have meant.
-A push and a pull request still need a separate approval each time.
+On the same day the maintainer approved every commit message, every push and pull of `three-oh-five` and every configuration change that these steps need.
+The draft pull request of Step 9.8 is approved too, including marking it ready for review so that the hosted checks start.
+A merge into `main` still needs approval.
 
 | Decision                                                                                           | Outcome  | If declined                                                                                 |
 | -------------------------------------------------------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------- |
@@ -219,7 +222,7 @@ RD-16 needs no decision, because it gives the results that RD-06 and RD-07 alrea
 
 | Step | Result                                                           | Needs             |
 | ---- | ---------------------------------------------------------------- | ----------------- |
-| 9.1  | The missing checks exist and fail on the current head            | nothing           |
+| 9.1  | The missing checks exist and fail on the current head (done)     | nothing           |
 | 9.2  | Raw HTML rule                                                    | 9.1, RD-13        |
 | 9.3  | The printer keeps indentation and never joins                    | 9.2               |
 | 9.4  | Line breaks after a stop stay                                    | 9.3, RD-15        |
@@ -233,87 +236,52 @@ RD-16 needs no decision, because it gives the results that RD-06 and RD-07 alrea
 Do the steps one after another, because they edit the same files.
 Make one signed commit for each step and update its tests in the same commit.
 Start each step with failing examples.
-Section 6 applies to all of them, and every push needs the maintainer's approval.
+Section 6 applies to all of them.
 
 #### Step 9.1: Add the missing checks
 
-- **Files:** create `test/page-check.js` and `scripts/search-pages.mjs`.
-  Extend `test/formatter-properties.test.js`, `scripts/real-documents.mjs` and `test/real-documents.test.js`.
-- **Page check:** it must not depend on a Markdown renderer.
+**Done on 23 December 2026.**
+
+- **Files:** `test/page-check.js` holds both checks, and `scripts/search-pages.mjs` holds the generators and the search.
+  `test/formatter-properties.test.js`, `scripts/real-documents.mjs` and `test/real-documents.test.js` use them.
+- **Page check:** it does not depend on a Markdown renderer.
   The two renderers in the gate disagree about some lists, and neither reads formulas.
-  1. Parse the document with the project's parser and write each node as the HTML that GFM defines for it.
-     Copy raw HTML unchanged and put the footnotes at the end.
-  2. Do this twice: once as it is, and once with `&lt;` in place of the `<` of each tag that [GFM filters](https://github.github.com/gfm/#disallowed-raw-html-extension-).
-  3. Read both with `parse5` and list the elements, attributes, comments and text.
-     Compare text exactly inside `code`, `iframe`, `noembed`, `noframes`, `noscript`, `plaintext`, `pre`, `script`, `style`, `textarea`, `title` and `xmp`, and inside an element whose `style` sets `white-space`.
-     Fold whitespace in all other text, and ignore the space after a task checkbox.
+  1. The project's parser reads the document, and each node becomes the HTML that GFM defines for it.
+     Raw HTML stays unchanged, and the footnotes come at the end.
+  2. This happens twice: once as it is, and once with `&lt;` in place of the `<` of each tag that [GFM filters](https://github.github.com/gfm/#disallowed-raw-html-extension-).
+  3. `parse5` reads both, and the check lists the elements, attributes, comments and text.
+     Text counts exactly inside `code`, `iframe`, `noembed`, `noframes`, `noscript`, `plaintext`, `pre`, `script`, `style`, `textarea`, `title` and `xmp`, and inside an element whose `style` sets `white-space`.
+     All other whitespace folds.
   4. The page is unchanged when both lists are the same before and after.
-- **Formula check:** replace code, HTML and front matter with a character that no formula contains.
-  Find single-dollar formulas in each paragraph, heading and table cell, and double-dollar formulas in the whole document, with the two expressions below.
-  Remove whitespace and quote prefixes, and look for the same characters in the output.
-  Also count the lines that start or end with `$$`, and require the same number before and after.
-- **Generator:** 4 to 15 random tokens.
-  Join them with a space, except after whitespace, `=`, `<` or `"`, and before whitespace, `<`, `-`, `]`, `?`, `"` or `>`.
-  Awkward HTML uses 36% `html`, 34% `prose` and 30% `structure`.
-  Common HTML uses 30% well-formed tags such as `<pre>`, `<code>`, `<div>`, `<b>`, `<br>`, `<table><tr><td>`, `<kbd>` and `<details>` with their end tags, 40% `prose` and 30% `structure`.
-  Formulas use 68% `mathProse` and 32% `mathStructure`.
-  Other Markdown mixes lists, quotes, headings, tables, fences, footnotes, hard breaks, tabs and CRLF with words, emphasis, quotations and prices.
-  Shrink each failure to its shortest token list.
+- **Formula check:** it looks for each formula of the source in the output and ignores spacing.
+  A display formula also has to keep its dollars at the start or end of a line.
+  The check judges only what is certain:
+  - two single dollars that pair by the published rule and share no dollar with another pair;
+  - double dollars that pair up within one block;
+  - one pair of double dollars across several blocks without a blank line, when the first one starts a line.
+- **Generators:** `fast-check` draws 4 to 15 fragments and shrinks each failure.
+  The four kinds are awkward HTML, common HTML, formulas and other Markdown.
 - **In `npm test`:** 2,000 documents of each kind with a fixed seed.
-- **Long run:** `scripts/search-pages.mjs` takes a count and a seed and uses worker threads.
-  Four million documents take about ten minutes on 16 logical processors.
-- **In the gate:** count changed formulas in both parts of the frozen set and require zero.
-- **Done when** the checks fail on unchanged `0372742` as follows.
-  If they do not, they do not measure the problem.
+  A kind that still fails is marked `todo` with the step that repairs it, and that step removes the mark.
+- **Long run:** `node scripts/search-pages.mjs <documents of each kind> <seed>`.
+  Four million documents take less than ten minutes on 16 logical processors.
+- **In the gate:** damaged formulas count in both parts of the frozen set, and the gate requires zero.
 
-| Kind                  | Page changes per 100,000 | Damaged formulas per 100,000 |
-| --------------------- | -----------------------: | ---------------------------: |
-| Awkward HTML          |              about 1,800 |                            0 |
-| Common HTML           |              about 1,100 |                            0 |
-| Formulas              |                        0 |                 about 16,000 |
-| Other Markdown        |                        0 |                            0 |
-| Frozen set, open part |              0 documents |                 39 documents |
+On the unchanged formatter the checks fail as they should:
 
-```js
-const tokens = (value) => value.split("¦");
-const html = tokens(
-  "<pre>¦</pre>¦<code>¦</code>¦<textarea>¦</textarea>¦<div>¦</div>¦" +
-    '<b>¦</b>¦<br>¦<a title=¦<a title="¦<a title="x">¦</a>¦<span>¦' +
-    "</span>¦<svg>¦</svg>¦<foreignObject>¦</foreignObject>¦" +
-    "<table><tr><td>¦</td></tr></table>¦<!-- x -->¦<!--¦-->¦<!x¦<!x y>¦" +
-    '<![CDATA[¦]]>¦<?x¦?>¦">¦>¦<script>¦</script>¦<style>¦</style>¦<p>¦' +
-    "</p>¦<pre/>¦<code/>¦<template>¦</template>¦<object>¦</object>¦" +
-    "<math>¦</math>¦<details>¦</details>¦<title>¦</title>¦<plaintext>¦" +
-    "</plaintext>¦<xmp>¦</xmp>¦<noscript>¦</noscript>¦<iframe>¦" +
-    '</iframe>¦<p style="white-space:pre">¦<select>¦</select>¦<option>¦' +
-    '<script><pre></script>¦<?x > <pre> ?>¦<a title="</pre>">¦' +
-    '<code class="a">¦<CODE>¦</Code >',
-);
-const prose = tokens(
-  "one¦two¦Three¦four.¦Five!¦six¦seven¦`x`¦*e*¦**s**¦[l](u)¦[^1]",
-);
-// Repeat an entry of the two structure lists to make it more likely.
-const structure = tokens(
-  "\n¦\n¦\n¦\n¦\n\n¦\n\n¦\n\n¦\n> ¦> ¦- ¦\n- ¦\n  ¦\n\n  ¦\n\n[^1]: ¦" +
-    "\n\n    ",
-);
-const mathProse = tokens(
-  "$a$¦$¦$¦$x_{1}$¦$\\{a\\}¦_{k=1}^n$¦}_{i}$¦(b)_i¦_j$¦$c*d¦*e$¦**f$¦" +
-    "$[u^k](\\s_f)$¦[l](u)¦`$`¦`x$y`¦<b>¦</b>¦![i](u$v)¦~~g$¦$h~~¦\\$¦" +
-    "$5¦7$¦one¦two.¦Three¦*four*¦_five_¦**six**¦https://a.b/$c¦[^1]¦文。¦" +
-    "$$¦$$a",
-);
-const mathStructure = tokens(
-  "\n¦\n¦\n¦\n\n¦\n\n¦\n- ¦\n> ¦\n  ¦\n1. ¦\n# ¦\n$$\n¦" +
-    "\n$$\na\n=\nb\n$$\n¦\n$$\na\n---\nb\n$$\n¦\n$$\na\n- b\n+ c\n$$\n¦" +
-    "\n  $$\n  a\n  =\n  b\n  $$\n¦\n$$\n1. a\n4. b\n$$\n¦\n- [ ] ¦" +
-    "\n    ¦ | ¦\n| a | b |\n| - | - |\n| ¦\r\n",
-);
+| Kind                       | Changed pages per 100,000 | Damaged formulas per 100,000 |
+| -------------------------- | ------------------------: | ---------------------------: |
+| Awkward HTML               |               about 1,700 |                            0 |
+| Common HTML                |               about 1,100 |                            0 |
+| Formulas                   |                         0 |                 about 53,000 |
+| Other Markdown             |                         0 |                    about 400 |
+| Frozen set, open part      |               0 documents |           92 in 39 documents |
+| Frozen set, held-back part |               0 documents |           27 in 10 documents |
 
-// Formula check: one dollar within a text block, two anywhere.
-const single = /(?<![\\$])\$(?![\s$])(?:\\.|[^$\\])*?(?<!\s)\$(?!\$)/gu;
-const double = /(?<![\\$])\$\$(?!\$)(?:\\.|[^$\\]|\$(?!\$))+?\$\$/gu;
-```
+The formula check also found two gaps in the trial, which Step 9.5 closes:
+
+- A formula inside a paragraph that consists of one bold, italic or linked text was not protected.
+- A sentence break could put double dollars at the start of a line, and the next format then read a display formula there.
 
 #### Step 9.2: Install the raw HTML rule
 
@@ -832,7 +800,7 @@ Do not teach the formatter to handle the case.
 
 #### Step 9.8: Run the hosted checks early
 
-1. With the maintainer's approval, push the branch, open a draft pull request to `main` and mark it ready for review once.
+1. Push the branch, open a draft pull request to `main` and mark it ready for review once.
 2. Repair what fails and repeat Step 9.7.
 3. Return the pull request to draft.
    Marking it ready again in Step 10 runs the same checks on the final commit.
@@ -2269,10 +2237,10 @@ Any agent executing this plan must obey every constraint below without exception
 
 1. **Zero third-party runtime dependencies:** `package.json` must have no `dependencies` field (or zero entries).
    Installed archive size and cold-start wins from replacing the 155 transitive packages of 4.0.1 must remain intact.
-2. **Local signed commits only — NO pushes:** Use detailed per-file signed commits (matching the `committing-to-git` convention).
+2. **Signed commits, and no merge into `main` without approval:** Use detailed per-file signed commits (matching the `committing-to-git` convention).
    Commit at slice/milestone boundaries before running native reviews.
-   On 22 December 2026 the maintainer authorized one push of `three-oh-five` with this revision, and on 23 December one push with the current revision.
-   Every later push needs a new approval.
+   Pushes needed a separate approval until 23 December 2026.
+   On that day the maintainer approved every push and pull of `three-oh-five` that this plan needs, and the draft pull request of Step 9.8.
 3. **Immutable historical plan:** Never modify `docs/plans/2026-12-12-first-party-markdown-quality.md` or `LICENSE`.
 4. **Node version policy:** Active repository pin is Node `26.15.0` (used exclusively during ordinary Milestone 1 and Milestone 2 iteration).
    Full multi-Node compatibility lanes (`22.13.0`, `22.23.5`, `24.23.0`, `26.15.0`) run in Milestone 3 final qualification.

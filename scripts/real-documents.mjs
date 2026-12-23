@@ -18,6 +18,7 @@ import { terminalMarks } from "../src/sentence-policy.js";
 import { createSentenceRuntime } from "../src/sentence-runtime.js";
 import { paragraphs } from "../src/source-positions.js";
 import { checkTrailingWhitespace } from "../src/whitespace.js";
+import { damagedFormulas } from "../test/page-check.js";
 import { checkoutSnapperRuntime } from "./formatter-oracle/pinned-snapper.mjs";
 import { repositoryPython } from "./python-target.js";
 import { frontmatter } from "micromark-extension-frontmatter";
@@ -351,6 +352,8 @@ export async function observeDocument(text) {
     return result;
   }
   result.page = comparePages(text, output);
+  // Both renderers read a formula as plain text, so check formulas separately.
+  result.damagedFormulas = damagedFormulas(text, output).length;
   const reference = await (pinned ??= checkoutSnapperRuntime());
   let other;
   try {
@@ -532,6 +535,7 @@ function totals() {
     documentsWithHeldBlocks: 0,
     changed: 0,
     disputed: 0,
+    damagedFormulas: 0,
     repeat: 0,
     errors: 0,
     documentsWithErrors: 0,
@@ -568,6 +572,7 @@ export async function recordObservation(file, observe, text = "") {
   counts.referenceRefusals = Number(Boolean(referenceRefusal));
   counts.changed = Number(page === "changed");
   counts.disputed = Number(page === "disputed");
+  counts.damagedFormulas = observation.damagedFormulas ?? 0;
   counts.wholeHold = Number(Boolean(wholeHold));
   counts.documentHeld = Number(Boolean(observation.documentHeld));
   counts.heldBlocks = observation.heldBlocks ?? 0;
@@ -609,6 +614,7 @@ export function summarize(records, accepted) {
       referenceRefusal ||
       counts.changed ||
       counts.disputed ||
+      counts.damagedFormulas ||
       counts.repeat ||
       counts.errors
     )
@@ -619,6 +625,7 @@ export function summarize(records, accepted) {
         referenceRefusal,
         changed: counts.changed,
         disputed: counts.disputed,
+        damagedFormulas: counts.damagedFormulas,
         repeat: counts.repeat,
         errors: counts.errors,
       });
@@ -644,6 +651,7 @@ export function summarize(records, accepted) {
         !total.incomplete &&
         !total.refusals &&
         !total.changed &&
+        !total.damagedFormulas &&
         !total.repeat &&
         !total.errors,
     ) &&

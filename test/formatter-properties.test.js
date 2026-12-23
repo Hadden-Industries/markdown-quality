@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import * as fc from "fast-check";
+import { firstHarm, generatedDocuments } from "../scripts/search-pages.mjs";
 import { parse } from "../src/analysis.js";
 import { loadConfiguration } from "../src/configuration.js";
 import { resolveEngineTool } from "../src/engine-identity.js";
@@ -283,3 +284,24 @@ for (const [endOfLine, seed] of [
     );
   });
 }
+
+// These documents mix prose with fragments that Markdown, a browser and a
+// formula reader can each understand differently.
+const unfinished = {
+  "awkward HTML": "Step 9.2",
+  "common HTML": "Step 9.2",
+  formulas: "Step 9.5",
+  "other Markdown": "Step 9.5",
+};
+for (const [kind, documents] of Object.entries(generatedDocuments))
+  test(
+    `a reader sees no harm in formatted ${kind}`,
+    { todo: unfinished[kind] },
+    () =>
+      fc.assert(
+        fc.property(documents, async (source) => {
+          assert.equal(await firstHarm(source), undefined);
+        }),
+        { seed: 20261223, numRuns: 2000 },
+      ),
+  );
