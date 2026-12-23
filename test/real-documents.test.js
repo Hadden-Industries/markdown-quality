@@ -152,6 +152,81 @@ test("sampling is deterministic across workers and never repeats a document", ()
   assert.equal(sampleBreaks(entries.slice(0, 299)).length, 299);
 });
 
+test("both partitions enforce every safety check with only anonymous totals for held-back documents", async () => {
+  const { recordObservation, summarize } =
+    await import("../scripts/real-documents.mjs");
+  const open = await recordObservation(
+    { path: "one.md", sha256: "test" },
+    async () => ({
+      events: [{ kind: "candidateSplit", offset: 1, paragraph: 1 }],
+    }),
+  );
+  const records = Array.from({ length: 300 }, (_, i) => ({
+    ...open,
+    id: String(i),
+  }));
+  const accepted = {
+    differences: [],
+    sample: sampleBreaks(records).map((item) => ({
+      ...item,
+      verdict: "right",
+    })),
+  };
+  assert.equal(summarize(records, accepted).passed, true);
+  for (const failure of [
+    "changed",
+    "refusals",
+    "repeat",
+    "errors",
+    "incomplete",
+  ]) {
+    const anonymous = { counts: { ...open.counts, [failure]: 1 } };
+    const result = summarize([...records, anonymous], accepted);
+    assert.equal(result.heldBack[failure], 1);
+    assert.deepEqual(result.failures, []);
+    assert.equal(result.passed, false, failure);
+  }
+});
+
+test("authored removal detection recognizes the supported stops and closers", () => {
+  for (const ending of [
+    "„Stop!“",
+    "Stop।",
+    "Stop॥",
+    "Stop？",
+    "Stop؟",
+    "Stop!”",
+    "Stop。」",
+    "Stop…",
+  ]) {
+    const source = ending + "\nNext.";
+    assert.deepEqual(
+      compareBreaks(source, source, ending + " Next."),
+      [{ kind: "authoredRemoval", offset: ending.length }],
+      ending,
+    );
+  }
+  assert.deepEqual(
+    compareBreaks("„word“\nnext", "„word“\nnext", "„word“ next"),
+    [],
+  );
+});
+
+test("comparison refuses documents above the public diagnostic count limit", async () => {
+  const { processLogicalDocument } = await import("../src/quality.js");
+  const { fileURLToPath } = await import("node:url");
+  const input = Array(1001).fill("Alpha!Beta.").join("\n\n") + "\n";
+  const report = await processLogicalDocument({
+    root: fileURLToPath(new URL("../", import.meta.url)),
+    path: "docs/limit.md",
+    mode: "format",
+    content: Buffer.from(input),
+  });
+  assert.equal(report.errors[0]?.code, "DIAGNOSTIC_LIMIT");
+  const observed = await observeDocument(input);
+  assert.equal(observed.refusal, report.errors[0].code);
+});
+
 test("the public manifest freezes distinct upstream documents without text", async () => {
   const { readFile } = await import("node:fs/promises");
   const { sources } = JSON.parse(

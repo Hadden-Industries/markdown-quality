@@ -68,6 +68,8 @@ export function* textLeaves(text, parent) {
     else if (child.type === "text")
       yield {
         child,
+        siblings: frame.children,
+        index: frame.index - 1,
         sibling: frame.children[frame.index],
         nested: nested || stack.length > 1,
       };

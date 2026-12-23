@@ -2,6 +2,7 @@
 import { digest } from "./contracts.js";
 
 export const terminalMarks = /^[.!?．․﹒。！？｡؟։።।॥‼⁇⁈⁉﹗﹖]+$/u;
+export const sentenceCloser = /[)\]}"'“”’»›」』）】]/u;
 export const lowering = /^\p{Lowercase}/u;
 // Only Mkhedruli and Mtavruli act as caseless prose in this policy.
 export const georgianInitial =

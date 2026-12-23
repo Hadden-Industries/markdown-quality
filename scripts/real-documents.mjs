@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { parse } from "../src/analysis.js";
 import { defaultAnalyzerLimits as limits } from "../src/analyzer-limits.js";
-import { digest, OperationError } from "../src/contracts.js";
+import { diagnosticBudget, digest, OperationError } from "../src/contracts.js";
 import { resolveEngineTool } from "../src/engine-identity.js";
 import {
   heldDiagnostics,
@@ -10,6 +10,7 @@ import {
 import { packageConfigurationDefaults } from "../src/preset.js";
 import { checkProse } from "../src/prose-diagnostics.js";
 import { checkSentences } from "../src/sentence-checks.js";
+import { terminalMarks } from "../src/sentence-policy.js";
 import { createSentenceRuntime } from "../src/sentence-runtime.js";
 import { paragraphs } from "../src/source-positions.js";
 import { checkTrailingWhitespace } from "../src/whitespace.js";
@@ -47,7 +48,14 @@ function skip(text, offset) {
   return gap.lastIndex;
 }
 const lineBreak = /[\r\n]/u;
-const stop = /[.!?…。！？][ \t]*[)\]}"'”’»*_~」』）]*$/u;
+const closingMark = /[)\]}"'“”’»›*_~」』）】]/u;
+function followsStop(source, end) {
+  while (end && closingMark.test(source[end - 1])) end--;
+  while (end && /[ \t]/u.test(source[end - 1])) end--;
+  return (
+    end > 0 && (source[end - 1] === "…" || terminalMarks.test(source[end - 1]))
+  );
+}
 
 /** Align on successive non-whitespace characters, retaining UTF-16 offsets even
  * with repeated prose. Never credit an unaligned comparison as agreement. */
@@ -74,7 +82,7 @@ export function compareBreaks(source, snapper, candidate) {
             : "candidateSplit"
           : now
             ? "snapperJoin"
-            : stop.test(source.slice(0, i))
+            : followsStop(source, i)
               ? "authoredRemoval"
               : null;
         if (kind) events.push({ kind, offset: i });
@@ -217,15 +225,14 @@ export async function observeDocument(text) {
     const second = await format(output, runtime);
     result.repeat = second.output !== output;
     result.heldBlocks = held?.length ?? 0;
-    const diagnostics = heldDiagnostics(
-      await checkProse(
-        { checkGroup: (...args) => checkSentences(runtime, ...args) },
-        output,
-        config.syntax,
-        limits,
-      ),
-      held,
+    const findings = await checkProse(
+      { checkGroup: (...args) => checkSentences(runtime, ...args) },
+      output,
+      config.syntax,
+      limits,
     );
+    diagnosticBudget(findings, limits);
+    const diagnostics = heldDiagnostics(findings, held);
     result.errors =
       Number(result.repeat) +
       heldDiagnostics(
@@ -530,12 +537,14 @@ export function summarize(records, accepted) {
       (d.verdict === "wrong" && !d.reason?.trim()),
   ).length;
   const passed =
-    !open.incomplete &&
-    !sealed.incomplete &&
-    !open.refusals &&
-    !open.changed &&
-    !open.repeat &&
-    !open.errors &&
+    [open, sealed].every(
+      (total) =>
+        !total.incomplete &&
+        !total.refusals &&
+        !total.changed &&
+        !total.repeat &&
+        !total.errors,
+    ) &&
     !unaccepted &&
     sample.length === 300 &&
     !unmarked;

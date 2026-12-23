@@ -138,8 +138,8 @@ function imageLabel(raw) {
 
 // printableText removes indentation. Match physical continuations against
 // the authored line, then carry only their LF offsets into prose layout.
-function indentedMarkers(text, node, block, raw) {
-  if (!node.position || !/\n[-+*#=~\x60]/u.test(raw)) return;
+function indentedMarkers(text, node, block, raw, quotes) {
+  if (!node.position || !/\n[-0-9+*#=~\x60]/u.test(raw)) return;
   const source = text.slice(contentStart(node), node.position.end.offset);
   const marker =
     /(?: {4}| {0,3}\t)[ \t]*(?:[-+*](?=[ \t\r\n]|$)|#{1,6}(?=[ \t\r\n]|$)|(?:-+|=+)[ \t]*(?=[\r\n]|$)|~{3,}|\x60{3,}[^\x60\r\n]*(?=[\r\n]|$))/uy;
@@ -150,7 +150,11 @@ function indentedMarkers(text, node, block, raw) {
     cursor = at + 1;
     const start = contentStart(node) + match.index + match[0].length;
     marker.lastIndex = continuationStart(block, start);
-    if (marker.test(text)) (joins ??= new Set()).add(at);
+    // A lazy line has no authored quote prefix. The printer must decide
+    // whether to join it before supplying a prefix of its own.
+    if (quotes && text.slice(start, marker.lastIndex).includes(">")) continue;
+    if (marker.test(text) || (quotes && numericContinuation(raw, at + 1) >= 0))
+      (joins ??= new Set()).add(at);
   }
   return joins;
 }
@@ -159,19 +163,20 @@ function normalizeText(raw, heading, quotes, joins) {
   let offset = 0;
   const pieces = [];
   const softGap = heading || quotes ? undefined : expressionGap;
+  const prose = (part) => normalizeProse(part, heading, quotes, joins, offset);
   for (const range of dollarLayout(raw, 0, raw.length, softGap)) {
     pieces.push(
-      normalizeProse(raw.slice(offset, range.start), heading, joins, offset),
+      prose(raw.slice(offset, range.start)),
       raw.slice(range.start, range.end),
     );
     offset = range.end;
   }
-  if (!offset) return normalizeProse(raw, heading, joins);
-  pieces.push(normalizeProse(raw.slice(offset), heading, joins, offset));
+  if (!offset) return prose(raw);
+  pieces.push(prose(raw.slice(offset)));
   return pieces.join("");
 }
 
-function normalizeProse(raw, heading, joins, offset = 0) {
+function normalizeProse(raw, heading, quotes, joins, offset) {
   if (joins)
     raw = raw.replace(/\n/gu, (lf, at) => (joins.has(offset + at) ? " " : lf));
   const spaced = raw.replace(/[ \t]*\n[ \t]*/gu, heading ? " " : "\n");
@@ -180,7 +185,7 @@ function normalizeProse(raw, heading, joins, offset = 0) {
       // A numeric marker can be literal prose at a soft continuation. Join it
       // to the preceding words rather than giving it block-start prominence.
       .replace(/\n(?=[0-9])/gu, (eol, at) =>
-        numericContinuation(spaced, at + 1) < 0 ? eol : " ",
+        quotes || numericContinuation(spaced, at + 1) < 0 ? eol : " ",
       )
       .replace(/[ \t]+/gu, " ")
   );
@@ -206,7 +211,7 @@ function renderInlines(text, block, context) {
           raw,
           heading,
           quotes,
-          indentedMarkers(text, node, block, raw),
+          indentedMarkers(text, node, block, raw, quotes),
         );
         // A lazy continuation can start with a literal greater-than sign.
         // It must not become a new quote after canonical indentation.

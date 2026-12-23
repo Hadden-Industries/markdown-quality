@@ -91,10 +91,9 @@ export function verifySentenceEdits(
       const position = sentencePosition(text, child, node);
       if (!position) continue;
       const left = child.position ? contentStart(child) : position.start.offset,
-        right =
-          quotes || !child.position
-            ? position.end.offset
-            : leafEnd(text, position.end.offset, sibling);
+        right = quotes
+          ? position.end.offset
+          : leafEnd(text, position.end.offset, sibling);
       if (!record && (next.done || next.value.start >= right)) continue;
       const literals = dollarLayout(text, left, right, (source, at, limit) =>
         expressionGap(source, at, limit, quotes),

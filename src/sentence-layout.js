@@ -35,6 +35,7 @@ import {
   georgianInitial,
   lowering,
   numberedReferenceAbbreviations,
+  sentenceCloser,
   sentenceLower,
   terminalMarks,
 } from "./sentence-policy.js";
@@ -1326,7 +1327,7 @@ function* proseTokens(
       const lineBreak = raw === "\n" || raw === "\r" || raw === "\r\n";
       if (lineBreak) {
         cursor = consumeLinePrefix(text, cursor, end, quoteDepth, paragraph);
-        if (!quoteDepth && cursor === end && node.position)
+        if (!quoteDepth && cursor === end && !readOnly)
           cursor = leafEnd(text, end, following);
       }
       yield {
@@ -1756,17 +1757,31 @@ function pronounEnding(label) {
 // Unresolved references remain prose. Skip an optional collapsed suffix
 // and stop at the nearest bracket so successive labels never rescan a prefix.
 function followsBracketedLabel(text, token) {
-  const { start } = token.adjacent;
+  const { nodes, index, start } = token.adjacent;
   let end = token.start - 1;
   if (end > start && text[end - 1] === "[") end -= 2;
-  if (end <= start || text[end] !== "]" || escapedMark(text, end)) return false;
+  if (end < start || text[end] !== "]" || escapedMark(text, end)) return false;
   let content = false;
-  for (let i = end - 1; i >= start; i--) {
-    if (text[i] === "]") return false;
-    if (text[i] === "[") return content && !escapedMark(text, i);
-    if (!whitespace.test(text[i])) content = true;
+  let left = start;
+  // The token's index points to the next sibling. Cross contiguous styles
+  // as complete label content, never reading brackets from a destination.
+  for (let sibling = index - 2; ; sibling--) {
+    while (end > left) {
+      end--;
+      if (text[end] === "]") return false;
+      if (text[end] === "[") return content && !escapedMark(text, end);
+      if (!whitespace.test(text[end])) content = true;
+    }
+    if (sibling < 0) return false;
+    const node = nodes[sibling];
+    const range = diagnosticPosition(node);
+    if (range?.end.offset !== left) return false;
+    left = range.start.offset;
+    if (node.type === "text") continue;
+    if (!terminalAtomTypes.has(node.type) || node.type === "link") return false;
+    content = true;
+    end = left;
   }
-  return false;
 }
 
 // Stop at either brace so successive Liquid endings inspect disjoint
@@ -4146,7 +4161,29 @@ function wordAllowsWrap(raw) {
   );
 }
 
-const directionalPairs = ["“”", "«»", "‹›", "「」", "『』", "（）"];
+const directionalPairs = ["«»", "‹›", "「」", "『』", "（）"];
+
+// Each low opener takes either high mark. After those pairs are
+// accounted for, the two remaining high-mark counts must be equal.
+function balancedDoubles(prose, ignoreInches) {
+  let low = 0,
+    left = 0,
+    right = 0,
+    previous;
+  for (const point of prose) {
+    if (point === "„") low++;
+    if (point === "“") left++;
+    if (point === "”" && !(ignoreInches && /[\p{Nd}′″]/u.test(previous)))
+      right++;
+    previous = point;
+  }
+  const remaining = left + right - low;
+  return (
+    remaining >= 0 &&
+    remaining % 2 === 0 &&
+    remaining / 2 <= Math.min(left, right)
+  );
+}
 
 // Count only raw text leaves. A code span or a link destination cannot
 // supply a missing delimiter, nor can two different leaves form a TeX mark.
@@ -4168,44 +4205,74 @@ function unresolvedSpeech(text, paragraph) {
   const open = prose.indexOf("``");
   if (open < 0 || prose.indexOf("''", open + 2) < 0) return false;
   // Accept either reading of digit- or prime-adjacent inch marks.
+  if (!balancedDoubles(prose, false) && !balancedDoubles(prose, true))
+    return true;
   return directionalPairs.some(([left, right]) => {
     let balance = 0;
-    let inches = 0;
-    let previous;
     for (const point of prose) {
       if (point === left) balance++;
-      if (point === right) {
-        balance--;
-        if (right === "”" && /[\p{Nd}′″]/u.test(previous)) inches++;
-      }
-      previous = point;
+      if (point === right) balance--;
     }
-    return balance !== 0 && balance + inches !== 0;
+    return balance !== 0;
   });
 }
 
 // Walk only the adjacent run of closing marks, once per authored gap.
-const authoredStarter = /["'“‘«([{*_]*[\p{Lu}\p{N}]/uy;
+const authoredStarter = /["'„“‘«‹「『（【([{*_~]*[\p{Lu}\p{N}]/uy;
 function authoredBoundary(text, gap, next) {
   let cursor = gap.start;
-  while (cursor && /[)\]}"'”’»*_~]/u.test(text[cursor - 1])) cursor--;
+  while (
+    cursor &&
+    (sentenceCloser.test(text[cursor - 1]) || /[*_~]/u.test(text[cursor - 1]))
+  )
+    cursor--;
   if (cursor === gap.start) return false;
   if (/[ \t]/u.test(text[cursor - 1])) cursor--;
-  if (!/[.!?…。！？]/u.test(text[cursor - 1])) return false;
+  if (!terminalMarks.test(text[cursor - 1]) && text[cursor - 1] !== "…")
+    return false;
   authoredStarter.lastIndex = next;
   return authoredStarter.test(text);
 }
 
+// Inspect adjacent atoms only for a gap at a leaf edge. A masked comment
+// or break may occupy both tags of a wrapper in the parsed children.
+function protectedLeft(text, siblings, index, inlineEndings) {
+  let comment = false;
+  while (index > 0) {
+    const node = siblings[--index];
+    if (opaqueInline(unwrapEmphasis(node))) return true;
+    if (node.type !== "html") {
+      if (!comment) return false;
+      if (node.type !== "text")
+        return Boolean(lastAtomMark(text, node, inlineEndings));
+      const value = node.value.trimEnd();
+      if (!value) continue;
+      let end = value.length;
+      while (end && sentenceCloser.test(value[end - 1])) end--;
+      return (
+        end > 0 &&
+        (terminalMarks.test(value[end - 1]) || value[end - 1] === "…")
+      );
+    }
+    const hint = inlineEndings?.get(node.position?.end.offset);
+    const at = hint?.start ?? node.position.start.offset;
+    if (hint ? hint.lineBreak : isLineBreak(node.value))
+      return at > 0 && !whitespace.test(text[at - 1]);
+    if (!(hint ? hint.comment : node.value.startsWith("<!--"))) return false;
+    comment = true;
+    while (index && siblings[index - 1].position?.start.offset >= at) index--;
+  }
+  return false;
+}
+
 // Consume each styled atom at its position in the token stream so its joins
 // stay ordered with paragraph edits without buffering or sorting the leaves.
-function* styledJoins(text, atom, paragraph) {
-  for (const { child, sibling } of textLeaves(text, atom)) {
+function* styledJoins(text, atom, paragraph, inlineEndings) {
+  for (const { child, sibling, siblings, index } of textLeaves(text, atom)) {
     const position = sentencePosition(text, child, paragraph);
     if (!position || position.start.line === position.end.line) continue;
     const start = position.start.offset;
-    const end = child.position
-      ? leafEnd(text, position.end.offset, sibling)
-      : position.end.offset;
+    const end = leafEnd(text, position.end.offset, sibling);
     const literals = dollarLayout(text, start, end, expressionGap);
     let literal = literals.next().value;
     for (let cursor = start; cursor < end; cursor++) {
@@ -4221,6 +4288,15 @@ function* styledJoins(text, atom, paragraph) {
           gap &&
           gap.start >= start &&
           gap.end <= end &&
+          !(
+            gap.start === start &&
+            protectedLeft(text, siblings, index, inlineEndings)
+          ) &&
+          !(
+            gap.end === end &&
+            sibling &&
+            opaqueInline(unwrapEmphasis(sibling))
+          ) &&
           !authoredBoundary(text, gap, gap.end)
         )
           yield gap;
@@ -4501,7 +4577,7 @@ function scanParagraph(
       (!quotes &&
       token.node?.children &&
       token.node.position?.start.line !== token.node.position?.end.line
-        ? styledJoins(text, token.node, paragraph)
+        ? styledJoins(text, token.node, paragraph, hints.inlineEndings)
         : undefined);
     if (joins)
       for (const gap of joins) {
@@ -4705,6 +4781,24 @@ function changedBlocks(before, after, deltas, held) {
   }
 }
 
+// A list-shaped number may stand alone only if the split immediately
+// after it survives too. Hold the whole chain until its last split is safe.
+function* printableGaps(text, pending) {
+  let chain;
+  let required = -1;
+  for (const gap of pending) {
+    if (gap.kind !== "split" || gap.start !== required) chain = undefined;
+    required = gap.kind === "split" ? numericContinuation(text, gap.end) : -1;
+    if (required >= 0) {
+      (chain ??= mappedEdits()).add("split", gap);
+      continue;
+    }
+    if (chain) yield* chain;
+    chain = undefined;
+    yield gap;
+  }
+}
+
 /** Layout-owned line prefixes belong to the same Markdown paragraph. A list
  * or quote marker on its first line becomes the proper continuation prefix.
  */
@@ -4805,26 +4899,13 @@ function decideSentences(
       if (!pending) continue;
       const prefix = continuationPrefix(text, node, starts);
       let delta = deltas.get(index) ?? 0;
-      const gaps = pending[Symbol.iterator]();
-      for (let gap = gaps.next().value; gap;) {
-        const next = gaps.next().value;
-        if (gap.kind === "split") {
-          const following = numericContinuation(text, gap.end);
-          if (
-            following >= 0 &&
-            !(next?.kind === "split" && next.start === following)
-          ) {
-            gap = next;
-            continue;
-          }
-        }
+      for (const gap of printableGaps(text, pending)) {
         append(text.slice(position, gap.start));
         const replacement = gap.kind === "join" ? " " : eol + prefix;
         append(replacement);
         edits.add(gap.kind, gap);
         delta += replacement.length - (gap.end - gap.start);
         position = gap.end;
-        gap = next;
       }
       deltas.set(index, delta);
     }

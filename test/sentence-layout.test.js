@@ -72,6 +72,126 @@ for (const [input, expected] of [
   );
 }
 
+for (const [label, input, expected = input, printed = expected] of [
+  ["preformatted HTML", "Example: <pre>**first\nsecond**</pre>\n"],
+  [
+    "code with a trailing attribute slash",
+    "Use <code data-dir=/tmp/>**first\nsecond**</code> here.\n",
+  ],
+  ["numeric split chain", "[Label][]'s addresses. 2. 3. test.\n"],
+  ["line break tag", "**one<br>\ntwo**\n"],
+  ["invisible comment", "**Stop!<!--x-->\nNext.**\n"],
+  ["badge links", "**[![Build](build.svg)](a)\n[![Docs](docs.svg)](b)**\n"],
+  ["Czech stop", "**„Stop!“\nNext.**\n"],
+  [
+    "balanced speech",
+    "First one. Second one uses ``red'' and „blue“.\n",
+    "First one.\nSecond one uses ``red'' and „blue“.\n",
+  ],
+  ["unclosed speech", "First one. Second one uses ``red'' and „blue.\n"],
+  ["explicit quote marker", "> Some text\n>     - more text\n"],
+  [
+    "lazy quote marker",
+    "> Some text\n    - more text\n",
+    "> Some text - more text\n",
+  ],
+  [
+    "lazy quote number",
+    "> Some text\n    2. more text\n",
+    "> Some text 2. more text\n",
+  ],
+  [
+    "recovered list continuation",
+    "- See [https://example.com] and\n  **review**.\n",
+    "- See [https://example.com] and **review**.\n",
+  ],
+  [
+    "styled unresolved possessive",
+    "[*Label*][]'s addresses. Next item.\n",
+    "[*Label*][]'s addresses.\nNext item.\n",
+  ],
+  [
+    "numeric quote marker",
+    "> Some text\n>     2. more text\n",
+    undefined,
+    "> Some text\n> 2. more text\n",
+  ],
+  ["heading quote marker", "> A\n>     # text\n"],
+  [
+    "recovered list continuation before code",
+    "- See [https://example.com] and\n  `read`.\n",
+    "- See [https://example.com] and `read`.\n",
+  ],
+  ["long numeric split chain", "First line. 2. 3. 4. 5. test.\n"],
+  [
+    "nested code and tags",
+    "Use <CODE data-dir='/tmp/'>**first\nsecond**</CODE> here.\n",
+  ],
+  ["ordinary styled wrap", "**one\ntwo**\n", "**one two**\n"],
+  [
+    "ordinary styled comment wrap",
+    "**one<!--x-->\ntwo**\n",
+    "**one<!--x--> two**\n",
+  ],
+  [
+    "ordinary paired speech",
+    "First one. Second one uses ``red'' and “blue”.\n",
+    "First one.\nSecond one uses ``red'' and “blue”.\n",
+  ],
+]) {
+  test("protected and editable continuations in " + label, async () => {
+    assert.equal(formatSentences(input, parse(input)), expected);
+    assert.equal(formatSentences(expected, parse(expected)), expected);
+    const audit = auditSentenceLayout(expected, parse(expected));
+    assert.deepEqual(
+      audit.filter((d) => d.severity === "error"),
+      [],
+    );
+    let text = input;
+    for (const mode of ["format", "check", "format"]) {
+      const report = await processLogicalDocument({
+        root: fileURLToPath(new URL("../", import.meta.url)),
+        path: "docs/sentence-example.md",
+        mode,
+        content: Buffer.from(text),
+      });
+      assert.deepEqual(report.errors, []);
+      assert.deepEqual(
+        report.diagnostics.filter(
+          (d) =>
+            ["sentence", "formatter"].includes(d.source) &&
+            d.severity === "error",
+        ),
+        [],
+      );
+      text = Buffer.from(report.document.contentBase64, "base64").toString();
+      assert.equal(text, printed);
+    }
+  });
+}
+
+test("all directional closing marks retain authored breaks before words and numbers", () => {
+  for (const [open, close] of [
+    "„“",
+    "“”",
+    "«»",
+    "‹›",
+    "「」",
+    "『』",
+    "（）",
+    "【】",
+    "()",
+    "[]",
+    "{}",
+    "‘’",
+  ]) {
+    for (const next of ["Next.", "2 items."]) {
+      const input = "**" + open + "Stop!" + close + "\n" + next + "**\n";
+      assert.equal(formatSentences(input, parse(input)), input);
+    }
+  }
+});
+
 test("a comment cannot conceal a different list block", async () => {
   for (const block of ["<div>text</div>", "> Quoted.\n\n  <!-- note -->"]) {
     const text =

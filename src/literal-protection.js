@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash } from "node:crypto";
 import { parse } from "./analysis.js";
+import { selfClosingTag } from "./markdown-inlines.js";
 import { canContinueWithHtml, contentStart } from "./markdown-parser.js";
 export {
   scanInlineMath as dollarLayout,
@@ -8,7 +9,11 @@ export {
   expressionCandidates,
 } from "./inline-math.js";
 import { fail } from "./contracts.js";
-import { continuingEllipsis, terminalMarks } from "./sentence-policy.js";
+import {
+  continuingEllipsis,
+  sentenceCloser,
+  terminalMarks,
+} from "./sentence-policy.js";
 
 /** Keep a standalone dollar-delimited display literal outside line layout.
  * This only recognizes its source boundary. No math renderer is involved.
@@ -45,23 +50,23 @@ const inlineParents = new Set([
   "linkReference",
 ]);
 
-/** Present paired code tags as one literal to layout and sentence consumers.
+/** Present paired code and pre tags as one literal to layout and sentence consumers.
  * The parser owns tokenization, so apparent tags in quoted attributes, comments
  * or Markdown code spans cannot end a pair. Leave the public tree untouched. */
 export function literalChildren(text, parent) {
   const children = parent.children ?? [];
   if (children.length < 2 || !inlineParents.has(parent.type)) return children;
-  let stack, pairs;
+  let code, pre, pairs;
   for (let i = 0; i < children.length; i++) {
     const child = children[i];
     if (child.type !== "html" || !child.position) continue;
-    if (
-      /^<code(?=[ \t\r\n>])/iu.test(child.value) &&
-      !/\/>$/u.test(child.value)
-    )
-      (stack ??= []).push(i);
-    else if (stack?.length && /^<\/code[ \t\r\n]*>$/iu.test(child.value))
-      (pairs ??= new Map()).set(stack.pop(), i);
+    const tag = /^<(\/?)(code|pre)(?=[ \t\r\n>])/iu.exec(child.value);
+    if (!tag) continue;
+    const stack =
+      tag[2].toLowerCase() === "code" ? (code ??= []) : (pre ??= []);
+    if (!tag[1]) {
+      if (!selfClosingTag(child.value)) stack.push(i);
+    } else if (stack.length) (pairs ??= new Map()).set(stack.pop(), i);
   }
   if (!pairs) return children;
   const result = [];
@@ -99,14 +104,14 @@ export function expressionGap(text, start, end, quotes = 0) {
   // Closing punctuation can follow a sentence stop before the physical
   // break. Inspect only the two runs adjoining the gap, never a later word.
   let stop = left;
-  while (stop > 0 && /[)\]}"'”’»」』）]/u.test(text[stop - 1])) stop--;
+  while (stop > 0 && sentenceCloser.test(text[stop - 1])) stop--;
   if (stop < left && stop > 0) {
     if (/[。！？]/u.test(text[stop - 1])) return;
     let word = next;
-    while (word < end && /["'“‘«([{]/u.test(text[word])) word++;
+    while (word < end && /["'“„‘«‹「『（【([{]/u.test(text[word])) word++;
     if (
-      /[.!?…]/u.test(text[stop - 1]) &&
-      /^\p{Lu}/u.test(text.slice(word, Math.min(end, word + 2)))
+      (terminalMarks.test(text[stop - 1]) || text[stop - 1] === "…") &&
+      /^[\p{Lu}\p{N}]/u.test(text.slice(word, Math.min(end, word + 2)))
     )
       return;
   }

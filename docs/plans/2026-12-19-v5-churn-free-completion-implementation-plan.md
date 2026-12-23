@@ -997,6 +997,27 @@ The historical pins, frozen reports, 3,644 WebVOWL findings and resource gates a
 Review the formatter (Steps 1 to 7) and the publication change (Step 8) as two checkpoints under the review contract.
 Before each one, run the full source checks, the 130 pinned documents, the external corpora and the Step 1 gate.
 
+**Formatter review and first repair round, 23 December 2026.**
+The read-only native GPT-6.3 Astra Max review of `dce9ecb` through `f876bf8` covered 55 paths and 39,398 diff lines.
+The verdict was incorrect with three P1 and ten P2 findings.
+All thirteen reproduced before repair.
+The pinned replay accepted 5,854 OwlAPI and 3,644 WebVOWL findings in order after the separately approved qualification correction at `f202c3b`.
+All 694 formatter comparisons were stable with no reference-only success.
+
+| Former result                                                                                               | Required result and rule                                                                                  |
+| ----------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| Styled joins changed preformatted HTML and code with a slash at the end of an unquoted attribute            | Preserve the paired contents literally under RD-02 and the approved code rule.                            |
+| A numeric split relied on a second split that the printer discarded                                         | Keep the unsplittable chain and report information under RD-03.                                           |
+| Nested joins combined badges, an attached break or a stop followed by a comment                             | Retain these authored boundaries under RD-07.                                                             |
+| Czech closers lost an authored break and misclassified paragraphs with TeX quotations                       | Apply RD-05 with both accepted high closers.                                                              |
+| Marker normalization joined explicit quote continuations                                                    | Keep their breaks under RD-07 and continue to join eligible lazy lines.                                   |
+| A recovered list gap stopped short of the following inline and a styled unresolved label hid a possessive   | Verify the complete gap under RD-07 and recognize the bracketed host under the approved possessive rule.  |
+| The gate ignored anonymous safety failures, missed some authored removals and accepted too many diagnostics | Apply Step 1 checks to both partitions, count all supported stops and enforce the public document budget. |
+
+The 26 focused examples and controls include direct sentence results, public formatting, a second pass and an independent check.
+The first trial held two extra blocks in an open document because they lacked a quote prefix.
+The repair distinguishes authored prefixes from lazy continuations.
+
 #### Step 10: Freeze and release
 
 1. Fetch `origin` and check that the branch contains `origin/main`.
