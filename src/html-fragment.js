@@ -53,7 +53,7 @@ function attributeValue(value) {
 }
 
 /** Read a committed tag. Incomplete tags at EOF produce no element. */
-function readTag(text, start, closing) {
+function readTag(text, start, closing, separateTags = false) {
   let end = start + (closing ? 2 : 1);
   const nameStart = end;
   while (end < text.length && !tagDelimiter.test(text[end])) end++;
@@ -61,6 +61,9 @@ function readTag(text, start, closing) {
   const attrs = new Map();
   while (end < text.length) {
     while (space.test(text[end] ?? "")) end++;
+    // In a projection of separate Markdown atoms, an unfinished tag
+    // cannot claim the next opener as an unquoted attribute.
+    if (separateTags && text[end] === "<") return { kind: "skip", end };
     if (text[end] === ">")
       return {
         kind: closing ? "end" : "start",
@@ -96,6 +99,7 @@ function readTag(text, start, closing) {
     if (text[end] === "=") {
       end++;
       while (space.test(text[end] ?? "")) end++;
+      if (separateTags && text[end] === "<") return { kind: "skip", end };
       const quote = text[end];
       if (quote === '"' || quote === "'") {
         const close = text.indexOf(quote, end + 1);
@@ -128,12 +132,12 @@ function bogusCommentEnd(text, start) {
   return end === -1 ? text.length : end + 1;
 }
 
-function markup(text, start, cdata) {
+function markup(text, start, cdata, separateTags = false) {
   const next = text[start + 1] ?? "";
-  if (alpha.test(next)) return readTag(text, start, false);
+  if (alpha.test(next)) return readTag(text, start, false, separateTags);
   if (next === "/") {
     const after = text[start + 2] ?? "";
-    if (alpha.test(after)) return readTag(text, start, true);
+    if (alpha.test(after)) return readTag(text, start, true, separateTags);
     if (after) return { kind: "skip", end: bogusCommentEnd(text, start + 2) };
   }
   if (next !== "!" && next !== "?") return undefined;
@@ -206,9 +210,45 @@ function rawEnd(text, start, name) {
   return text.length;
 }
 
-// The literal reader observes tokens during parsing, before tree repair
-// can discard or relocate them. Raw text and foreign elements therefore
-// use exactly the same tokenizer state as the fragment itself.
+// The literal guard needs the authored tag stream, including unmatched
+// closers. It never needs a reconstructed tree or formatting-element list.
+export function* literalTagStream(text) {
+  let cursor = 0;
+  const foreign = [];
+  while (cursor < text.length) {
+    const start = text.indexOf("<", cursor);
+    if (start < 0) return;
+    if (text.startsWith("<?", start)) {
+      const end = text.indexOf("?>", start + 2);
+      if (end < 0) return;
+      cursor = end + 2;
+      continue;
+    }
+    const token = markup(text, start, true, true);
+    cursor = token?.end ?? start + 1;
+    if (token?.kind !== "start" && token?.kind !== "end") continue;
+    const { name, kind, selfClosing } = token;
+    if (name === "svg" || name === "math") {
+      if (kind === "start" && !selfClosing) foreign.push(name);
+      else if (kind === "end" && foreign.at(-1) === name) foreign.pop();
+      continue;
+    }
+    if (name === "pre" || name === "code") {
+      yield token;
+      continue;
+    }
+    if (
+      name !== "script" &&
+      !rawTextTags.has(name) &&
+      !rcdataTags.has(name) &&
+      name !== "plaintext"
+    )
+      continue;
+    if (foreign.length && selfClosing) continue;
+    yield token;
+    if (kind === "start") cursor = rawEnd(text, cursor, name);
+  }
+}
 
 const bodyModes = new Map([
   ["table", "table"],
@@ -234,7 +274,7 @@ function namespaceIntegration(node) {
 }
 
 /** Build the static fragment rooted in a template parsing context. */
-export function parseHtmlFragment(text, observeTag) {
+export function parseHtmlFragment(text) {
   const root = {
     children: [],
     mode: "template",
@@ -1005,7 +1045,6 @@ export function parseHtmlFragment(text, observeTag) {
       rawText = undefined;
       if (offset < text.length) {
         const token = readTag(text, offset, true);
-        observeTag?.(token);
         close(current(), token);
         offset = token.end;
       }
@@ -1028,7 +1067,6 @@ export function parseHtmlFragment(text, observeTag) {
       token.value = token.value.slice(1);
     dropLeadingLine = false;
     if (token.kind === "skip") continue;
-    if (token.kind === "start" || token.kind === "end") observeTag?.(token);
     if (inForeignContent(token) && foreign(token)) continue;
     let reprocess = true;
     while (reprocess) {

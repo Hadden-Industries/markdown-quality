@@ -74,6 +74,42 @@ for (const [input, expected] of [
 
 for (const [label, input, expected = input, printed = expected] of [
   [
+    "authored HTML context 1",
+    "<div><!--\n\nExample: <!--x--> <pre>**first\nsecond**</pre>\n",
+  ],
+  [
+    "authored HTML context 2",
+    "<div\n\nExample: <code>**first\nsecond**</code>\n",
+  ],
+  [
+    "authored HTML context referenced footnote",
+    "[^a]: <div><!--\n\nExample: <code>**first\nsecond**</code>[^a]\n",
+    undefined,
+    "[^a]:\n    <div><!--\n\nExample: <code>**first\nsecond**</code>[^a]\n",
+  ],
+  [
+    "authored HTML context 4",
+    "Example: <textarea>**see <code>first\nsecond</code> here**</textarea>\n",
+  ],
+  [
+    "authored HTML context 10",
+    "**Say “<code>Stop!</code>”\n[^1] <code>Next</code> now.**\n\n[^1]: Note.\n",
+  ],
+  [
+    "authored HTML context standalone textarea",
+    "Example: <textarea>**first\nsecond**</textarea>\n",
+  ],
+  [
+    "authored HTML context independent prose",
+    "[^a]: Example: <pre>one\n    two\n\nOutside. Next.[^a]\n",
+    "[^a]: Example: <pre>one\n    two\n\nOutside.\nNext.[^a]\n",
+  ],
+  [
+    "authored HTML context footnote close",
+    "Example: <pre>start\n\n[^a]: </pre>\n\n**one\ntwo**\n\n</pre>\n\nOutside. Next.[^a]\n",
+    "Example: <pre>start\n\n[^a]: </pre>\n\n**one\ntwo**\n\n</pre>\n\nOutside.\nNext.[^a]\n",
+  ],
+  [
     "continuation review 1",
     "Example: <pre>start\n\n<div><!--\n\n<div></pre></div>\n--></div>\n\n**first\nsecond**\n\n</pre>\n",
   ],
@@ -522,6 +558,50 @@ test("continuation review treats visible inline code ends like other closing mar
       );
     }
   }
+});
+
+test("authored HTML context of an unused footnote cannot release body code", async () => {
+  const input =
+    "[^unused]: <div><!--\n\nExample: <code>**first\nsecond**</code>\n";
+  assert.equal(formatSentences(input, parse(input)), input);
+  const report = await processLogicalDocument({
+    root: fileURLToPath(new URL("../", import.meta.url)),
+    path: "docs/sentence-example.md",
+    mode: "format",
+    content: Buffer.from(input),
+  });
+  assert.equal(report.exitCode, 1);
+  assert.ok(
+    report.diagnostics.some((d) => d.rule === "markdown/no-unused-definitions"),
+  );
+  assert.equal(
+    Buffer.from(report.document.contentBase64, "base64").toString(),
+    input,
+  );
+});
+
+test("literal punctuation cannot suppress independent prose findings", () => {
+  for (const punctuation of ["(", "[", "“", "{", "「"]) {
+    const text =
+      "Example: <pre>start\n\n" + punctuation + "</pre> Alpha!Beta.\n";
+    const rows = auditSentenceLayout(text, parse(text), undefined, {
+      includeHolds: true,
+    });
+    assert.deepEqual(
+      rows.map((d) => [d.line, d.rule, d.severity]),
+      [
+        [1, "held", "info"],
+        [3, "fused", "info"],
+      ],
+      punctuation,
+    );
+  }
+  const many = "Example: <pre>start\n\n(</pre> Alpha!Beta.\n\n".repeat(1001);
+  assert.throws(
+    () =>
+      auditSentenceLayout(many, parse(many), undefined, { includeHolds: true }),
+    { code: "DIAGNOSTIC_LIMIT" },
+  );
 });
 
 test("all directional closing marks retain authored breaks before words and numbers", () => {

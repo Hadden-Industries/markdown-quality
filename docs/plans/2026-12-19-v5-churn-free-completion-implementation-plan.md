@@ -1066,6 +1066,30 @@ The 400 explained differences comprise 56 splits, 341 joins and three removals.
 The held-back totals show 19 splits, 121 joins and one removal.
 Both partitions still report zero refusals, confirmed page changes, repeat edits and remaining sentence or formatter errors.
 
+The second additional review covered 95 paths from `dce9ecb` through `f510aab` and the 963-line correction from `7378a4b`.
+The signed correction passed 1,787 focused tests and 3,246 full tests with 27 skips.
+The reviewer confirmed the preceding ten examples corrected and reported four P1 and seven P2 findings.
+All eleven reproduced.
+
+The third correction removes document-wide HTML tree construction from literal detection.
+The old formatting-element scan made 124,750 comparisons for 500 unpaired openers and 499,500 for 1,000.
+The new lexical pass makes zero comparisons in that loop at both sizes.
+It preserves comment endings, incomplete tag boundaries and raw text, and keeps each footnote's HTML state separate from the body.
+RD-02 protects the complete literal range.
+RD-03 excludes covered punctuation before auditing the surrounding paragraph so it cannot hide independent findings.
+
+RD-06 now preserves indentation in container-relative columns and carries a declined marker through a selected dollar range.
+RD-04 preserves the spacing after a factorial and a multiplication operator because a freestanding operator cannot close emphasis.
+Under RD-05 a footnote reference can defer the starter decision to the next visible word.
+The comparison now retains evidence of a finished quotation through nonbreaking padding at the original projected offset.
+An unused footnote still blocks writing under its lint rule.
+The separate control references the footnote to verify the successful public edit.
+
+The 400 explained open differences and all 300 judgments are unchanged.
+Open candidate-only splits decreased from 22,049 to 22,044.
+Both sets retain their previous safety totals.
+The last approved review is due on this correction.
+
 ###### Starting point of the redesign
 
 **SLICE-009 covers one redesign of the formatter and its independent comparison.**

@@ -14,11 +14,7 @@ import {
 import { approvedJoins } from "./sentence-layout.js";
 import { emphasisMarker } from "./policy-formatting.js";
 import { recoveredProseRange } from "./markdown-inlines.js";
-import {
-  contentStart,
-  continuationStart,
-  continuationVirtual,
-} from "./markdown-parser.js";
+import { contentStart, continuationIndent } from "./markdown-parser.js";
 
 const eol = /\r\n|\r|\n/gu;
 const horizontalEdges = /^[ \t]+|[ \t]+$/gu;
@@ -159,7 +155,6 @@ function indentedMarkers(text, node, block, raw, { quotes, acceptsJoin }) {
     const at = raw.indexOf("\n", cursor);
     cursor = at + 1;
     const start = contentStart(node) + match.index + match[0].length;
-    const prefix = continuationStart(block, start);
     const right = consumeLinePrefix(
       text,
       start,
@@ -167,8 +162,11 @@ function indentedMarkers(text, node, block, raw, { quotes, acceptsJoin }) {
       quotes,
       block,
     );
+    // Container normalization can move a tab to a different tab stop.
+    // At the document margin the original whitespace is already stable.
+    const columns = continuationIndent(block, start);
     const indent =
-      " ".repeat(continuationVirtual(block, start)) + text.slice(prefix, right);
+      columns === undefined ? text.slice(start, right) : " ".repeat(columns);
     marker.lastIndex = right;
     // A lazy line has no authored quote prefix. The printer must decide
     // whether to join it before supplying a prefix of its own.
@@ -193,10 +191,21 @@ function normalizeText(raw, heading, quotes, joins) {
   const softGap = heading || quotes ? undefined : expressionGap;
   const prose = (part) => normalizeProse(part, heading, joins, offset);
   for (const range of dollarLayout(raw, 0, raw.length, softGap)) {
-    pieces.push(
-      prose(raw.slice(offset, range.start)),
-      raw.slice(range.start, range.end),
-    );
+    pieces.push(prose(raw.slice(offset, range.start)));
+    // A selected expression protects literal spacing. Only an approved
+    // marker join replaces a whole gap. A declined break keeps even the
+    // whitespace before its LF and regains its structural indentation.
+    let from = range.start;
+    if (joins && !heading && range.joins)
+      for (const gap of range.joins) {
+        const lf = raw.indexOf("\n", gap.start);
+        const replacement = joins.get(lf);
+        if (replacement === undefined) continue;
+        const start = replacement === " " ? gap.start : lf;
+        pieces.push(raw.slice(from, start), replacement);
+        from = gap.end;
+      }
+    pieces.push(raw.slice(from, range.end));
     offset = range.end;
   }
   if (!offset) return prose(raw);

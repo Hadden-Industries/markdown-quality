@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { decodeMarkdown } from "./character-references.js";
 import { parse } from "./analysis.js";
-import { parseHtmlFragment } from "./html-fragment.js";
+import { literalTagStream } from "./html-fragment.js";
 import { canContinueWithHtml, contentStart } from "./markdown-parser.js";
 export {
   scanInlineMath as dollarLayout,
@@ -55,89 +55,117 @@ const inlineParents = new Set([
 // A child walk must not restart HTML parsing at a Markdown style boundary.
 const inlinePairs = new WeakMap();
 
-// Feed only authored HTML to a single fragment parser. Keep offsets in
-// this projection separate from the source coordinates of editable gaps.
-function visitLiteralTags(tree, visit) {
-  const chunks = [],
-    owners = [];
-  let length = 0;
+// Keep independent Markdown flows separate. In particular a footnote can
+// appear anywhere in the source without sharing HTML state with the body.
+// Project every HTML atom, including the end of a comment from a prior block.
+function literalOwners(tree, text) {
+  const scopes = [],
+    entries = [];
+  function flow(last, end) {
+    const scope = {
+      last,
+      end,
+      chunks: [],
+      owners: [],
+      length: 0,
+      open: new Map(),
+    };
+    scopes.push(scope);
+    return scope;
+  }
+  const body = flow(tree.children.length - 1, text.length);
   for (const [index, block] of tree.children.entries()) {
-    const pending = [{ node: block, parent: tree, slot: index }];
+    const pending = [{ node: block, parent: tree, slot: index, scope: body }];
     while (pending.length) {
-      const { node, parent, slot } = pending.pop();
+      const { node, parent, slot, scope } = pending.pop();
       if (node.type !== "html") {
         if (!node.children) continue;
         inlinePairs.delete(node);
+        const childScope =
+          node.type === "footnoteDefinition"
+            ? flow(index, node.position.end.offset)
+            : scope;
         for (let i = node.children.length - 1; i >= 0; i--)
-          pending.push({ node: node.children[i], parent: node, slot: i });
+          pending.push({
+            node: node.children[i],
+            parent: node,
+            slot: i,
+            scope: childScope,
+          });
         continue;
       }
       const inline = inlineParents.has(parent.type);
-      if (inline && !/^<\/?[a-z]/iu.test(node.value)) continue;
-      if (chunks.length) {
-        chunks.push("\n");
-        length++;
+      if (scope.chunks.length) {
+        scope.chunks.push("\n");
+        scope.length++;
       }
-      owners.push({
-        offset: length,
+      const entry = {
+        offset: scope.length,
         index,
         slot,
         inline,
         owner: inline ? parent : node,
         node,
-      });
-      chunks.push(node.value);
-      length += node.value.length;
+        scope,
+        tags: [],
+      };
+      scope.owners.push(entry);
+      entries.push(entry);
+      scope.chunks.push(node.value);
+      scope.length += node.value.length;
     }
   }
-  let cursor = 0;
-  if (owners.length)
-    parseHtmlFragment(chunks.join(""), (token) => {
-      if (token.name !== "code" && token.name !== "pre") return;
-      while (
-        cursor + 1 < owners.length &&
-        owners[cursor + 1].offset <= token.start
-      )
+  for (const { owners, chunks } of scopes) {
+    if (!owners.length) continue;
+    let cursor = 0;
+    for (const { start, name, kind } of literalTagStream(chunks.join(""))) {
+      while (cursor + 1 < owners.length && owners[cursor + 1].offset <= start)
         cursor++;
-      visit(token, owners[cursor]);
-    });
+      owners[cursor].tags.push({ name, kind });
+    }
+  }
+  return { scopes, entries };
 }
 
-// Preserve crossing spans at the existing top-level recovery boundary.
-// The audit also needs exact source intervals: a held list or quotation can
-// contain real prose outside the literal, even within the same paragraph.
+// Keep source ordering across flows so overlapping intervals can be
+// combined in one pass. An isolated Markdown code block is self-contained.
 export function literalBlocks(text, tree, intervals) {
   const held = new Set();
-  if (!/<(?:pre|code)(?=[ \t\r\n\f/>])/iu.test(text)) return held;
-  const open = { pre: [], code: [] },
-    starts = [];
-  visitLiteralTags(tree, ({ kind, name }, entry) => {
-    const stack = open[name];
-    if (kind === "start") {
-      // A standalone Markdown code tag block cannot capture other blocks.
-      if (entry.inline || name === "pre" || stack.length) {
+  if (!/<[a-z]/iu.test(text)) return held;
+  const { scopes, entries } = literalOwners(tree, text);
+  const starts = [];
+  for (const entry of entries) {
+    const { open } = entry.scope;
+    for (const { kind, name } of entry.tags) {
+      let stack = open.get(name);
+      if (kind === "start") {
+        if (!entry.inline && name === "code" && !stack?.length) continue;
+        if (!stack) open.set(name, (stack = []));
         const span = { entry };
         starts.push(span);
         stack.push(span);
+      } else if (stack?.length) {
+        const span = stack.pop();
+        const first = span.entry;
+        if (first.owner !== entry.owner) {
+          span.last = entry.index;
+          span.end = entry.node.position.end.offset;
+        } else if (first.inline) {
+          let pairs = inlinePairs.get(first.owner);
+          if (!pairs) inlinePairs.set(first.owner, (pairs = new Map()));
+          pairs.set(first.slot, entry.slot);
+        }
+        if (stack.length) stack[0].nested = true;
       }
-    } else if (stack.length) {
-      const span = stack.pop();
-      const first = span.entry;
-      if (first.owner !== entry.owner) {
-        span.last = entry.index;
-        span.end = entry.node.position.end.offset;
-      } else if (first.inline) {
-        let pairs = inlinePairs.get(first.owner);
-        if (!pairs) inlinePairs.set(first.owner, (pairs = new Map()));
-        pairs.set(first.slot, entry.slot);
-      }
-      if (stack.length) stack[0].nested = true;
     }
-  });
-  for (const span of [open.pre[0], open.code[0]?.nested && open.code[0]]) {
-    if (!span) continue;
-    span.last = tree.children.length - 1;
-    span.end = text.length;
+  }
+  for (const { last, end, open } of scopes) {
+    for (const [name, stack] of open) {
+      const span = stack[0];
+      if (!span || (name === "code" && !span.nested)) continue;
+      span.last = last;
+      span.end = end;
+    }
   }
   // Start order is source order, including for overlapping pairs.
   let through = -1;
@@ -312,7 +340,9 @@ function displayedEnding(value) {
   let closed = false;
   while (stop) {
     const point = value[stop - 1];
-    if (sentenceCloser.test(point) || /[*_~]/u.test(point)) closed = true;
+    // The parser already removed style delimiters from text leaves.
+    // A freestanding operator in a possible formula is visible data.
+    if (sentenceCloser.test(point)) closed = true;
     else if (!/\s/u.test(point)) break;
     stop--;
   }

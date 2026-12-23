@@ -99,7 +99,7 @@ function joinLines(lines) {
     .join("");
 }
 
-// Store only the prefix extents actually removed by the container parser.
+// Retain the removed prefix and the indent measured inside the container.
 // Public tree fields and decoded inline values carry no hidden coordinates.
 const prefixes = new WeakMap();
 const taskSeparators = new WeakMap();
@@ -122,10 +122,10 @@ export function continuationStart(block, lineStart) {
   return prefixes.get(block)?.get(lineStart)?.start ?? lineStart;
 }
 
-// A container can consume only part of a tab. Its remaining columns
-// precede the first authored character at continuationStart.
-export function continuationVirtual(block, lineStart) {
-  return prefixes.get(block)?.get(lineStart)?.virtual ?? 0;
+// This includes any unconsumed columns of a tab spanning the prefix.
+// Later tabs were measured from their original physical column.
+export function continuationIndent(block, lineStart) {
+  return prefixes.get(block)?.get(lineStart)?.indent;
 }
 
 function inlines(node, lines, ctx, table = false) {
@@ -140,10 +140,10 @@ function inlines(node, lines, ctx, table = false) {
     if (i) {
       const previous = lines[i - 1];
       const lineStart = previous.end + previous.eol.length;
-      if (start > lineStart)
+      if (start > lineStart || (line.lazy && line.indent))
         (removed ??= new Map()).set(lineStart, {
           start,
-          virtual: line.virtual,
+          indent: line.indent,
         });
     }
     // A tab crossing a container boundary contributes its remaining

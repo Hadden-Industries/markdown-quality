@@ -308,6 +308,7 @@ function joinableBreak(text, cursor, quotes) {
 // Images and non-textual links are opaque boundaries. Neither the
 // destination, title nor alternative text supplies a word to a neighbour.
 function opaqueInline(node) {
+  if (node.type === "literalRange") return true;
   if (node.type === "image" || node.type === "imageReference") return true;
   if (node.type !== "link" && node.type !== "linkReference") return false;
   return !hasVisibleText(node);
@@ -447,10 +448,9 @@ function proseWord(text, start, end, diagnostic, quotes, symbol) {
 // An empty comment or symbol-only label borrows evidence of a word from
 // visible prose. Walk the parsed inlines once, in reverse. Audit sees only
 // the authored row. Layout also sees through a soft break it can join.
-function followingProse(text, paragraph, quoteDepth, diagnostic) {
+function followingProse(text, children, quoteDepth, diagnostic) {
   const following = new Map();
   let word;
-  const children = literalChildren(text, paragraph);
   for (let index = children.length - 1; index >= 0; index--) {
     const node = children[index];
     const range = diagnostic ? diagnosticPosition(node) : node.position;
@@ -1002,7 +1002,7 @@ function* proseTokens(
   paragraph,
   quoteDepth,
   diagnostic,
-  { inlineHtml, inlineEndings },
+  { inlineHtml, inlineEndings, auditChildren },
 ) {
   let visibleWords, curlyPairs;
   // A later source closer can confirm an apostrophe in a linked word.
@@ -1022,6 +1022,7 @@ function* proseTokens(
       for (const part of tokens(text, paragraph, quoteDepth, diagnostic, {
         inlineHtml,
         inlineEndings,
+        auditChildren,
       })) {
         // A possessive inside another quotation cannot close the
         // earlier title. Restore its evidence on leaving the nested scope.
@@ -1202,12 +1203,12 @@ function* proseTokens(
       result.footnote ||
       result.shortcut === "linkReference"
     ) {
-      visibleWords ??= followingProse(text, paragraph, quoteDepth, diagnostic);
+      visibleWords ??= followingProse(text, children, quoteDepth, diagnostic);
       result.followingWord = visibleWords.get(node);
     }
     return result;
   }
-  const children = literalChildren(text, paragraph);
+  const children = auditChildren ?? literalChildren(text, paragraph);
   for (const [index, node] of children.entries()) {
     // A recovered atom must not reset an enclosing quotation or bracket.
     // Its source coordinates supply context, not permission to change a gap.
@@ -4202,11 +4203,11 @@ function balancedDirections(prose, ignoreInches) {
 
 // Count only raw text leaves. A code span or a link destination cannot
 // supply a missing delimiter, nor can two different leaves form a TeX mark.
-function unresolvedSpeech(text, paragraph) {
+function unresolvedSpeech(text, paragraph, auditChildren) {
   const { start, end } = paragraph.position;
   if (!text.slice(start.offset, end.offset).includes("``")) return false;
   const leaves = [];
-  const stack = [literalChildren(text, paragraph).values()];
+  const stack = [(auditChildren ?? literalChildren(text, paragraph)).values()];
   while (stack.length) {
     const { value: node, done } = stack.at(-1).next();
     if (done) stack.pop();
@@ -4226,7 +4227,11 @@ function unresolvedSpeech(text, paragraph) {
 // Read each paragraph once in display order. Carry terminal punctuation
 // and its closing marks across text leaves, tags and comments. Only physical
 // line endings can enter this set. Membership vetoes a join, never grants one.
-function protectedBreaks(text, paragraph, { inlineHtml, inlineEndings }) {
+function protectedBreaks(
+  text,
+  paragraph,
+  { inlineHtml, inlineEndings, auditChildren },
+) {
   const protectedLines = new Set();
   let stopped = false,
     closed = false,
@@ -4251,7 +4256,7 @@ function protectedBreaks(text, paragraph, { inlineHtml, inlineEndings }) {
     else if (pending.length || (stopped && closed)) pending.push(at);
     stopped = closed = hidden = barrier = false;
   }
-  const stack = [literalChildren(text, paragraph).values()];
+  const stack = [(auditChildren ?? literalChildren(text, paragraph)).values()];
   let skipUntil = 0;
   while (stack.length) {
     const { value: node, done } = stack.at(-1).next();
@@ -4262,6 +4267,9 @@ function protectedBreaks(text, paragraph, { inlineHtml, inlineEndings }) {
     }
     const position = diagnosticPosition(node);
     if (position && position.start.offset < skipUntil) continue;
+    // A reference supplies no starter of its own. Leave the pending
+    // boundary for the visible prose that follows the citation.
+    if (node.type === "footnoteReference" && pending.length) continue;
     if (node.type === "html" && position) {
       const at = position.start.offset;
       const hint = inlineHtml?.get(at);
@@ -4372,7 +4380,8 @@ function scanParagraph(
   decision = {},
 ) {
   if (displayLiteral(text, paragraph)) return;
-  if (!joinsOnly && unresolvedSpeech(text, paragraph)) return false;
+  if (!joinsOnly && unresolvedSpeech(text, paragraph, hints.auditChildren))
+    return false;
   const { inlineHtml } = hints;
   const { start, end } = paragraph.position;
   const protectedLines = () =>
@@ -5011,6 +5020,60 @@ function decideSentences(
   return finish(text, []);
 }
 
+// Lookahead and quote heuristics also inspect raw source between tokens.
+// Build this view at most once, retaining every UTF-16 source offset.
+function diagnosticSource(text, intervals) {
+  const parts = [];
+  let from = 0;
+  for (const { start, end } of intervals) {
+    parts.push(text.slice(from, start), "\uFFFC".repeat(end - start));
+    from = end;
+  }
+  parts.push(text.slice(from));
+  return parts.join("");
+}
+
+// Crossing intervals begin and end at HTML nodes. Keep Markdown containers
+// crossing those edges and replace covered children with opaque atoms.
+// Use the original paragraph for prefix maps and recovered image attempts.
+function diagnosticChildren(text, paragraph, intervals, cursor) {
+  const result = [];
+  const stack = [
+    { nodes: literalChildren(text, paragraph).values(), target: result },
+  ];
+  while (stack.length) {
+    const { nodes, target } = stack.at(-1);
+    const { value: node, done } = nodes.next();
+    if (done) {
+      stack.pop();
+      continue;
+    }
+    const position = diagnosticPosition(node);
+    if (!position) {
+      target.push(node);
+      continue;
+    }
+    const { start, end } = position;
+    while (intervals[cursor]?.end <= start.offset) cursor++;
+    const interval = intervals[cursor];
+    if (!interval || interval.start >= end.offset) target.push(node);
+    else if (
+      !node.children ||
+      (interval.start <= start.offset && end.offset <= interval.end)
+    )
+      target.push({ type: "literalRange", position });
+    else {
+      const children = [];
+      target.push({ ...node, children });
+      stack.push({
+        nodes: literalChildren(text, node).values(),
+        target: children,
+      });
+    }
+  }
+  return result;
+}
+
 /** Emit ordered, budgeted sentence findings. The runtime can also report
  * otherwise silent holds and reuse the format decision for its precheck.
  */
@@ -5048,6 +5111,7 @@ export function auditSentenceLayout(text, tree, budgets, options = {}) {
     });
   }
   const reported = new Set();
+  let masked;
   let interval = 0;
   function insideLiteral(at) {
     while (
@@ -5065,9 +5129,14 @@ export function auditSentenceLayout(text, tree, budgets, options = {}) {
       node.position.end.offset <= literalIntervals[interval].end
     )
       continue;
+    const partial =
+      literalIntervals[interval]?.start < node.position.end.offset;
+    const auditChildren = partial
+      ? diagnosticChildren(text, node, literalIntervals, interval)
+      : undefined;
     let found = false;
     scanParagraph(
-      text,
+      partial ? (masked ??= diagnosticSource(text, literalIntervals)) : text,
       node,
       quotes,
       (kind, gap, token) => {
@@ -5098,7 +5167,7 @@ export function auditSentenceLayout(text, tree, budgets, options = {}) {
           });
       },
       true,
-      {},
+      { auditChildren },
     );
     if (options.includeHolds) {
       if (found && heldBlocks.has(index)) reported.add(index);

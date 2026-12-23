@@ -95,6 +95,19 @@ test("the verifier rejects joins after comments, raw text and foreign elements",
   }
 });
 
+test("authored HTML context protects literal offsets without relying on layout", () => {
+  for (const text of [
+    "<div><!--\n\nExample: <!--x--> <pre>**first\nsecond**</pre>\n",
+    "<div\n\nExample: <code>**first\nsecond**</code>\n",
+    "[^unused]: <div><!--\n\nExample: <code>**first\nsecond**</code>\n",
+    "Example: <textarea>**see <code>first\nsecond</code> here**</textarea>\n",
+  ]) {
+    const start = text.indexOf("\nsecond");
+    const edit = { kind: "join", start, end: start + 1, replacement: " " };
+    refused(text, [edit], apply(text, edit));
+  }
+});
+
 test("paired HTML code owns the complete interval through nested markup", async () => {
   for (const literal of [
     "<code>one\ntwo</code>",

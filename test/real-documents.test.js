@@ -289,6 +289,17 @@ test("synthetic inline delimiters preserve removal offsets and original text ide
   }
 });
 
+test("decoded nonbreaking quote padding keeps removal evidence at the projected offset", async () => {
+  const { prose } = await import("../scripts/real-documents.mjs");
+  for (const space of ["&nbsp;", "&#160;", "\u202f"]) {
+    const [{ text, ranges }] = prose("«\x60Stop!\x60" + space + "»\nNext.");
+    assert.deepEqual(
+      compareBreaks(text, text, text.replace("\n", " "), ranges),
+      [{ kind: "authoredRemoval", offset: 10 }],
+    );
+  }
+});
+
 test("the independent comparison sees empty markup without shifting UTF-16 offsets", () => {
   for (const prefix of ["", "🙂 "]) {
     for (const wrapper of [

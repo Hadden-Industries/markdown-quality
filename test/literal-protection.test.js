@@ -1,7 +1,38 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import test from "node:test";
 import assert from "node:assert/strict";
-import { protectOpaqueLiterals } from "../src/literal-protection.js";
+import {
+  literalBlocks,
+  protectOpaqueLiterals,
+} from "../src/literal-protection.js";
+import { parse } from "../src/analysis.js";
+
+test("tag ownership work scales with the source, including distinct unpaired code openers", () => {
+  function measure(count) {
+    const text =
+      Array.from(
+        { length: count },
+        (_, i) =>
+          "Alpha!Beta. <code id=" + String(i).padStart(4, "0") + ">\n\n",
+      ).join("") + "Use <code>one\ntwo</code>.\n";
+    const tree = parse(text);
+    const get = Map.prototype.get;
+    let reads = 0;
+    try {
+      Map.prototype.get = function (key) {
+        if (key === "id") reads++;
+        return get.call(this, key);
+      };
+      literalBlocks(text, tree);
+    } finally {
+      Map.prototype.get = get;
+    }
+    return reads;
+  }
+  const small = measure(500),
+    large = measure(1000);
+  assert.ok(large <= 2 * small + 1000, JSON.stringify({ small, large }));
+});
 
 test("a comment mask keeps the original block kind for list continuation checks", () => {
   for (const [html, expected] of [

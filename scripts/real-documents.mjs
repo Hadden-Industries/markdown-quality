@@ -89,7 +89,7 @@ function sentenceEndings(source, ranges) {
         continue;
       }
       const char = source[cursor++];
-      if (!closingMark.test(char) && char !== " " && char !== "\t")
+      if (!closingMark.test(char) && !/\p{Zs}|\t/u.test(char))
         stopped = char === "…" || terminalMarks.test(char);
     }
     return cursor === end && stopped;

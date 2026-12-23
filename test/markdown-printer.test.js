@@ -70,6 +70,29 @@ test("partial tabs and recovered markup preserve declined marker structure", () 
   }
 });
 
+test("declined marker columns survive a prefix width change and a dollar span", () => {
+  for (const [text, expected = text] of [
+    [
+      "-  **Say “Stop!”\n\t\t1. next**\n",
+      "- **Say “Stop!”\n       1. next**\n",
+    ],
+    ["**[a@b.org] I paid $5\n        1. next 6$**\n"],
+    ["**[a@b.org] I paid $5\n        - next 6$**\n"],
+  ]) {
+    const printed = layout(text);
+    assert.equal(printed, expected);
+    assert.equal(layout(printed), expected);
+    assert.equal(parse(printed).children.length, 1);
+  }
+});
+
+test("multiplication next to a factorial keeps multiline formula spacing", () => {
+  for (const op of ["*", "+", "/"]) {
+    const text = "**Compute $n! " + op + "\nX  +  y$ now.**\n";
+    assert.equal(layout(text), text);
+  }
+});
+
 for (const [label, source, expected] of [
   [
     "only-child emphasis retains its nesting while neighboring emphasis becomes canonical",
