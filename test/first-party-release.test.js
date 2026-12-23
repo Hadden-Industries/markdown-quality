@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   formatterReleaseEvidence,
   releaseMaterialPaths,
@@ -10,7 +14,13 @@ import {
   ownerDecisionSchemaVersions,
   verifyReleaseAcceptance,
 } from "../scripts/release-acceptance.js";
-import { hash, readDeclaredProducerInputs } from "../scripts/release-bytes.js";
+import {
+  archiveDigests,
+  hash,
+  readDeclaredProducerInputs,
+} from "../scripts/release-bytes.js";
+import { planPublicationOrigins } from "../scripts/publication-origins.js";
+import { stageReleaseArchive } from "../scripts/stage-release-package.js";
 import {
   inactiveQualificationJobs,
   releaseQualificationJobNames,
@@ -21,6 +31,7 @@ import {
 import { corePackage, repository } from "../scripts/release-identity.js";
 import { resolveQualificationMatrix } from "../scripts/node-matrix.js";
 import { engineIdentityFor } from "../src/engine-identity.js";
+import { consumer } from "./helpers.js";
 import { pairedReleaseFixture } from "./paired-release-fixture.js";
 
 const manifestSha = "a".repeat(64);
@@ -229,7 +240,7 @@ test("a later patch can compare with the published baseline while restoring its 
   }
 });
 
-test("v5 requires exact measured core restore and paired major-release evidence", () => {
+test("v5 requires measured restore and permits retired comparisons only in historical reviews", () => {
   const record = review();
   assert.deepEqual(admit(record), record);
   assert.throws(
@@ -251,7 +262,16 @@ test("v5 requires exact measured core restore and paired major-release evidence"
   const absent = review();
   delete absent.readiness.performanceAdmission;
   delete absent.readiness.performanceAdmissionSha256;
-  assert.throws(() => admit(absent), /Performance admission is required/u);
+  assert.deepEqual(admit(absent, release, "review", false), absent);
+  for (const key of ["performanceAdmission", "performanceAdmissionSha256"]) {
+    const incomplete = structuredClone(absent);
+    incomplete.readiness[key] = record.readiness[key];
+    assert.throws(() => admit(incomplete, release, "review", false));
+  }
+  const invalidRestore = structuredClone(absent);
+  invalidRestore.readiness.restore.platforms["win32-x64"].offlineLockReplay =
+    false;
+  assert.throws(() => admit(invalidRestore, release, "review", false));
 
   const mutations = [
     (value) => {
@@ -300,6 +320,144 @@ test("v5 requires exact measured core restore and paired major-release evidence"
   assert.deepEqual(ownerDecisionSchemaVersions("3.0.4"), [1, 2]);
   assert.deepEqual(ownerDecisionSchemaVersions("4.0.1"), [3]);
   assert.deepEqual(ownerDecisionSchemaVersions("5.0.0"), [4]);
+});
+
+test("v5 requires packed corpus measurements without a comparison lookup", (t) => {
+  // A comparison lookup would try to open the deliberately absent archive.
+  const root = consumer(t, {
+    "release-manifest.json": JSON.stringify({
+      ...release,
+      schemaVersion: 3,
+      archives: [
+        {
+          ...coreArchive,
+          name: "core",
+          version: release.version,
+          filename: "hadden-industries-markdown-quality-5.0.0.tgz",
+        },
+      ],
+    }),
+  });
+  const output = join(root, "workflow-output");
+  const command = fileURLToPath(
+    new URL("../scripts/performance-reuse.js", import.meta.url),
+  );
+  const result = spawnSync(process.execPath, [command, root], {
+    encoding: "utf8",
+    env: { ...process.env, GITHUB_OUTPUT: output },
+    windowsHide: true,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    required: true,
+    comparisonLookup: "skipped",
+  });
+  assert.equal(readFileSync(output, "utf8"), "corpus-mode=performance\n");
+});
+
+test("the v5 release runbook names the first-party decision schema and unpaired baseline", () => {
+  const runbook = readFileSync(
+    new URL("../docs/release-operations.md", import.meta.url),
+    "utf8",
+  );
+  const [schema] = ownerDecisionSchemaVersions("5.0.0");
+  assert.ok(runbook.includes("schema-" + schema + " `release-review.json`"));
+  assert.ok(
+    runbook.includes("schema-" + schema + " `release-acceptance.json`"),
+  );
+  assert.match(runbook, /5\.0\.0 sets the first-party performance baseline/u);
+  assert.doesNotMatch(runbook, /v5 publication history uses schema 2/u);
+});
+
+test("an unpaired v5 review reaches one simulated core request and cannot replay it", (t) => {
+  const bytes = Buffer.from("isolated 5.0.0 archive fixture");
+  const archive = {
+    name: "core",
+    package: corePackage,
+    version: release.version,
+    filename: "hadden-industries-markdown-quality-5.0.0.tgz",
+    ...archiveDigests(bytes),
+  };
+  const root = consumer(t, { [archive.filename]: bytes });
+  const candidate = { ...release, schemaVersion: 3, archives: [archive] };
+  const digest = hash(Buffer.from(JSON.stringify(candidate)));
+  const owner = review();
+  delete owner.readiness.performanceAdmission;
+  delete owner.readiness.performanceAdmissionSha256;
+  owner.manifestSha256 = digest;
+  const { readiness } = owner;
+  readiness.artifact = {
+    ...artifact,
+    manifestSha256: digest,
+    coreSha256: archive.sha256,
+    coreIntegrity: archive.integrity,
+  };
+  const restore = readiness.restore;
+  restore.observedAssignments = JSON.stringify({
+    ...JSON.parse(restore.observedAssignments),
+    candidate: readiness.artifact,
+  });
+  restore.observedAssignmentsSha256 = hash(
+    Buffer.from(restore.observedAssignments),
+  );
+  const record = Buffer.from(JSON.stringify(owner));
+  const reviewSha256 = hash(record);
+  const admitted = verifyReleaseAcceptance(
+    record,
+    reviewSha256,
+    candidate,
+    digest,
+    "review",
+    { historical: false },
+  );
+  const decision = {
+    operationId: admitted.operationId,
+    channel: admitted.channel,
+    reviewSha256,
+  };
+  const { records } = planPublicationOrigins({
+    release: candidate,
+    manifestSha: digest,
+    candidateRun: admitted.candidate.run,
+    context: {
+      head: admitted.controller,
+      phase: "core-only",
+      publicationRun: "42",
+      publicationAttempt: "1",
+      decision,
+    },
+  });
+  assert.equal(records.length, 1);
+  const path = join(root, archive.filename);
+  let requests = 0;
+  const request = {
+    archive,
+    path,
+    origin: records[0],
+    decision,
+    channel: decision.channel,
+    journalDirectory: join(root, "journal"),
+    command(args) {
+      assert.deepEqual(args.slice(0, 3), ["stage", "publish", path]);
+      assert.ok(args.includes("--tag=latest"));
+      requests++;
+      return JSON.stringify({
+        [corePackage]: {
+          name: corePackage,
+          version: release.version,
+          integrity: archive.integrity,
+          stageId: "fixture-only",
+        },
+      });
+    },
+  };
+  const result = stageReleaseArchive(request);
+  assert.equal(result.state, "staged-awaiting-owner");
+  assert.equal(result.stageId, "fixture-only");
+  assert.equal(result.sha256, archive.sha256);
+  assert.throws(() => stageReleaseArchive(request), { code: "EEXIST" });
+  assert.equal(requests, 1);
 });
 
 test("v5 qualification keeps core jobs and cannot use archived formatter evidence", () => {

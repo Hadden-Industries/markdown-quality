@@ -72,7 +72,6 @@ function fixture() {
             ? [
                 {
                   name: "Stage coherent core under pilot",
-                  status: "completed",
                   conclusion: "success",
                 },
               ]

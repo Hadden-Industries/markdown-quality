@@ -38,11 +38,6 @@ import {
   nativeReleasePackages,
 } from "../scripts/release-identity.js";
 import { pairedReleaseFixture } from "./paired-release-fixture.js";
-import { archiveDigests } from "../scripts/release-bytes.js";
-import {
-  releaseContract,
-  requiresReleasePerformance,
-} from "../scripts/release-coordinates.js";
 import corpusOracles from "./fixtures/performance-oracles.json" with { type: "json" };
 
 const cwd = fileURLToPath(new URL("../", import.meta.url));
@@ -144,85 +139,6 @@ export function coreReviewFixture(
       },
     },
   };
-}
-
-/** Historical reader controls only. All workload observations are synthetic. */
-export function writerReviewFixture(manifest, manifestSha, options) {
-  const approval = coreReviewFixture(manifest, manifestSha, options);
-  if (releaseContract(manifest.version).backend !== "first-party")
-    return approval;
-  const { artifact, restore } = approval.readiness;
-  const prior = archiveDigests(Buffer.from("prior core"));
-  const previous = {
-    version: manifest.version === "5.0.0" ? "4.1.0" : "5.0.0",
-    source: "4".repeat(40),
-    manifestSha256: hash("prior manifest"),
-    coreSha256: prior.sha256,
-    coreIntegrity: prior.integrity,
-  };
-  const observedAssignments = JSON.stringify({
-    schemaVersion: 2,
-    kind: "pre-stage-core-restore-readback",
-    observedAt: approval.acceptedAt,
-    candidate: artifact,
-    restore: previous,
-    assignments: { [corePackage]: previous.version },
-  });
-  approval.schemaVersion = 4;
-  approval.decisions.firstPartyRights = approval.decisions.wasmRights;
-  delete approval.decisions.wasmRights;
-  approval.guards.defaults[corePackage] = previous.version;
-  approval.readiness = {
-    artifact,
-    restore: {
-      kind: "measured-core-restore",
-      artifact: previous,
-      observedAssignments,
-      observedAssignmentsSha256: hash(observedAssignments),
-      platforms: restore.platforms,
-    },
-  };
-  if (requiresReleasePerformance(manifest.version)) {
-    const policy = JSON.parse(
-      readFileSync(
-        new URL(
-          "../scripts/paired-performance-workloads.json",
-          import.meta.url,
-        ),
-      ),
-    );
-    const workloads = Object.fromEntries(
-      Object.entries(pairedReleaseFixture()).map(
-        ([
-          name,
-          { wasmMaxMs, wasmMaxProcessMs, wasmMaxTreeBytes, ...rest },
-        ]) => [
-          name,
-          {
-            ...rest,
-            candidateMaxMs: wasmMaxMs,
-            candidateMaxProcessMs: wasmMaxProcessMs,
-            candidateMaxTreeBytes: wasmMaxTreeBytes,
-          },
-        ],
-      ),
-    );
-    const performanceAdmission = JSON.stringify({
-      schemaVersion: 2,
-      kind: "paired-first-party-comparison",
-      passed: true,
-      baseline: policy.firstPartyBaseline,
-      candidate: artifact,
-      laneEvidenceSha256: {
-        "ubuntu-26.04-x64": hash("ubuntu"),
-        "windows-x64": hash("windows"),
-      },
-      workloads: { "ubuntu-26.04-x64": workloads, "windows-x64": workloads },
-    });
-    approval.readiness.performanceAdmission = performanceAdmission;
-    approval.readiness.performanceAdmissionSha256 = hash(performanceAdmission);
-  }
-  return approval;
 }
 
 export function stageInventory() {

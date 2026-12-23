@@ -161,6 +161,51 @@ test("v5 layout proof binds the first-party engine without a WASM tool manifest"
   );
 });
 
+test("v5 reference lanes reject correctness alone on both platforms", async () => {
+  const version = "5.0.0";
+  const f = fixture(1, false, version);
+  const { toolManifestSha256: _legacy, ...common } = (
+    await readRelease(f.records, f.ctx)
+  ).release;
+  const engine = firstPartyEngine(version);
+  const release = { ...common, version, engine };
+  const platforms = [];
+  for (const { lane, consumer } of f.records) {
+    if (lane.node !== nodeSupport.reference) continue;
+    platforms.push(consumer.platform);
+    const validation = {
+      ...lane,
+      source: f.ctx.sha,
+      release,
+      lockSha256: locked,
+      requireInstalled: true,
+    };
+    const subject = { ...consumer, engine };
+    const observed = measuredCorpusOriginal(consumer.performance, subject);
+    const additions = corpusOracles.firstPartyDiagnosticAdditions;
+    for (const [name, corpus] of Object.entries(observed.corpora)) {
+      corpus.reviewedDiagnosticAdditionsSha256 = additions[name];
+      for (const sample of corpus.observations) sample.engine = engine;
+    }
+    consumer.performance = createMeasuredCorpusEvidence(
+      Buffer.from(JSON.stringify(observed)),
+      subject,
+      pythonVersion,
+    ).performance;
+    assert.equal(validateConsumer(consumer, validation), consumer);
+    delete consumer.performance;
+    consumer.corpusCorrectness = corpusCorrectnessReceipt(
+      pythonVersion,
+      additions,
+    );
+    assert.throws(
+      () => validateConsumer(consumer, validation),
+      /Reference lane needs measured performance/u,
+    );
+  }
+  assert.deepEqual(platforms.sort(), ["linux-x64", "win32-x64"]);
+});
+
 test("corpus evidence retains only the reviewed ordered additions for each release", () => {
   const version = "5.0.0";
   const f = fixture(1, false, version);

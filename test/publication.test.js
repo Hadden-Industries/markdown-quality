@@ -527,27 +527,6 @@ test("prewrite controller continuation preserves the qualified tuple and plans o
   assert.equal(map.artifactSource, source);
   assert.equal(map.manifestSha, input.manifestSha);
   assert.equal(map.version, manifest.version);
-  const later = { ...prior.run, run_attempt: 2 };
-  input.previous.prewrite = {
-    run: later,
-    attempts: [
-      ...prior.attempts,
-      { run: later, jobs: { total_count: 0, jobs: [] } },
-    ],
-  };
-  assert.deepEqual(verifyPublication(input).publicationOrigins, map);
-  input.previous.jobs = structuredClone(input.previous.jobs);
-  input.previous.jobs.jobs[0].html_url = "https://example.test/updated";
-  assert.deepEqual(verifyPublication(input).publicationOrigins, map);
-  input.previous.jobs.jobs[0].id++;
-  assert.throws(() => verifyPublication(input), assert.AssertionError);
-  input.previous.jobs = prior.attempts[0].jobs;
-  input.previous.prewrite.attempts[1].jobs = {
-    total_count: 1,
-    jobs: [prior.job(2, "failure")],
-  };
-  assert.throws(() => verifyPublication(input), /possible prior request/u);
-  input.previous.prewrite = prior;
   assert.ok(
     map.records.every(
       (record) =>

@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import { supportsPython } from "./python-target.js";
 import {
   releaseContract,
-  requiresReleasePerformance,
+  requiresCorpusMeasurements,
   verifyReleaseManifestMembership,
 } from "./release-coordinates.js";
 import { validateInstalledLayoutEvidence } from "./installed-layout-contract.js";
@@ -615,7 +615,7 @@ export function validateConsumer(
     qualification === "transported candidate archives"
   ) {
     const { corpusCorrectness, performance } = report;
-    const performanceRequired = coreOnly && requiresReleasePerformance(version);
+    const performanceRequired = coreOnly && requiresCorpusMeasurements(version);
     if (coreOnly && corpusCorrectness !== undefined)
       verifyCorpusCorrectness(corpusCorrectness, version, engine?.wasmSha256);
     if (coreOnly && performance === undefined) {

@@ -20,12 +20,11 @@ The [previous guide at its integration baseline](https://github.com/Hadden-Indus
 ## Core-only staging and restore
 
 1. Qualify the exact candidate and retain the release manifest, core archive, producer evidence and original recipient locks.
-   Keep both platform observations and the exact `--admit-release` output with its SHA-256 when measuring performance afresh.
-   An owner decision can [reuse a retained comparison](#reuse-performance-evidence) for a matching implementation or an archive with an approved exception.
+   Keep both platform observations for the [first-party performance baseline](#reuse-performance-evidence).
    Record restoration evidence for the accepted prior release from its exact retained archives.
    For the historical 4.0.0 cutover, the prior archives were `3.0.4`.
    See [the retained native-family rehearsal](companion-retirement-rehearsal.md#reuse-retained-restore-evidence).
-2. With the protected controller deployed, submit the schema-3 owner review to `publish.yml` on `main` with the exact `candidate-run`, `manifest-sha256`, `review-json` and `review-sha256`.
+2. With the protected controller deployed, submit the schema-4 owner review to `publish.yml` on `main` with the exact `candidate-run`, `manifest-sha256`, `review-json` and `review-sha256`.
    The signed release tag, completed qualification, unused core version and owner stage inventory must agree before one core request can be issued.
    Stage {{release.version}} on `latest`.
    Newly initiated releases default to `latest` when the review omits `channel`.
@@ -38,7 +37,7 @@ The [previous guide at its integration baseline](https://github.com/Hadden-Indus
    The reference Node job on each required OS records its own anonymous npm `latest` readback.
    Archival requires those original job reports to bind the approved stage, exact core and observed default.
    If a stage request or owner approval has an uncertain outcome, retain its original request evidence and reconcile the observed stage or public bytes before continuing.
-4. Bind the completed public qualification and the saved `stagedTarballCheck` to the schema-3 acceptance.
+4. Bind the completed public qualification and the saved `stagedTarballCheck` to the schema-4 acceptance.
    Archive the original evidence with `github-release.yml`.
    The protected GitHub writer verifies the signed tag, public npm archive and default, then archives and classifies a stable `latest` release.
    An explicitly staged `pilot` uses a separate approved `promote` operation if it later becomes stable.
@@ -116,7 +115,7 @@ Key rotation must retain exact historical tag-object exceptions; a signature by 
 
 ## Exact owner decisions
 
-Core-only staging uses schema-3 `release-review.json`.
+First-party staging uses schema-4 `release-review.json`.
 Pass its exact public-safe bytes as `review-json` and their SHA-256 as `review-sha256`.
 Authenticated actor and triggering actor must both be the owner.
 The read-only decision job needs no draft or contents-write token.
@@ -133,12 +132,12 @@ An absent label is an approved preimage, not an inference from a failed read.
 Its `decisions` records semver, security, corresponding-source rights and retention for the first-party archive.
 Each accepted decision names its reviewer, rationale and HTTPS evidence digest.
 Security and rights require independent review.
-When the review includes performance admission, bind its canonical bytes and SHA-256 under `readiness.performanceAdmission` and `readiness.performanceAdmissionSha256`.
-Record the two-platform restore evidence or the retained-rehearsal waiver under `readiness.restore`.
+For a new first-party review omit both `readiness.performanceAdmission` and `readiness.performanceAdmissionSha256`.
+Record the measured two-platform core restore evidence under `readiness.restore`.
 The historical v4 decisions retain their `wasmRights` review.
 The historical schema-1 and schema-2 decisions retain their original scope and `nativeRights` review.
 
-Before v5 archival, supply the same raw review plus schema-3 `release-acceptance.json` and its digest.
+Before v5 archival, supply the same raw review plus schema-4 `release-acceptance.json` and its digest.
 Before any dispatch, save the exact `{ "ref": "main", "inputs": { ... } }` request locally and run `node scripts/release-decision-transport.js PATH_TO_DISPATCH_JSON`.
 This checks all inputs together, including JSON escaping, against a conservative UTF-8 interpretation of [GitHub's combined 65,535-character input limit](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onworkflow_dispatchinputs).
 Individual decision limits cannot establish that the combined request fits.
@@ -151,7 +150,11 @@ The retained 3.0.1 waiver and earlier schema-1 acceptances remain historical rec
 
 ### Reuse performance evidence
 
-Major releases of the core require performance admission.
+Version 5.0.0 sets the first-party performance baseline.
+Run each [packed corpus](performance-qualification.md#packed-and-hosted-qualification) six times on Windows x64 and Linux x64.
+Each run must meet the 30-second and 512 MiB limits.
+Retain the measurements for future releases.
+No paired comparison or retained comparison waiver applies to the new first-party review.
 Minor and patch releases can proceed through qualification and publication with both performance admission fields omitted.
 For these releases, each hosted reference lane runs one untimed check per pinned corpus against its retained full report.
 The original candidate report records parity of the full diagnostic list, selected paths, exit code and outcome.
@@ -159,7 +162,10 @@ For 4.0.1, the comparison also checks the exact ordered diagnostic additions rev
 Run benchmarks separately when performance measurements would help the release decision.
 [Paired benchmark procedure](performance-paired-qualification.md)
 
-Any performance admission included in the review must meet the same evidence checks.
+#### Historical performance admissions
+
+The following procedures describe earlier releases that used paired performance evidence.
+Any performance admission in an archived review must still meet its original evidence checks.
 
 When performance is required, the producer checks the exact shipped implementation and public package entry points against retained benchmark records.
 When they match, the qualification workflow omits fresh timing runs on the OwlAPI and WebVOWL corpora.
@@ -331,13 +337,16 @@ The retained origin skips the staging request while normal registry qualificatio
 Read the authenticated original job artifact or its signed retained copy before continuing.
 Preserve its request journal and completed attempt identity when the public effect is already attributable.
 
-The v5 publication history uses schema 2 to retain the selected origin maps and their upload attempts.
-Each recovery link must identify an independently authenticated upload.
-A planned retry must trace back to the original plan with no prior publication request.
-A retained recovery must trace back to the sole original writer.
-Admission and stage retries compare the selected job inventory with refreshed provider observations.
-Preflight also checks other publication runs for competing effects before settling an acknowledged or uncertain journal.
-If an older history lacks the evidence needed to authenticate a link, retain the original files and recover the exact signed or provider originals before continuing.
+After an interruption, inspect npm and GitHub before deciding how to continue.
+Keep the original request journal and compare the returned digest with the approved archive.
+
+| What npm and GitHub show                           | Action                                                               |
+| -------------------------------------------------- | -------------------------------------------------------------------- |
+| The version is absent and nothing is staged        | Stage the same archive again.                                        |
+| The version or stage exists and its digest matches | Do not upload. Continue with the next step.                          |
+| The version or stage exists and its digest differs | Stop and ask the maintainer.                                         |
+| An upload was refused but no version is visible    | Treat it as pending. Wait, then inspect the staged versions by hand. |
+| npm is complete and the GitHub release is missing  | Run only the GitHub release step.                                    |
 
 Known artifact metadata IDs may briefly return 404 while GitHub indexes them.
 The reader retries that exact ID within its existing read budget.
@@ -345,7 +354,7 @@ If the budget expires, use the original run, attempt and known artifact ID for a
 The original writer conclusion and request journals remain the basis for any later owner decision.
 
 The read-only archival preparation reopens the authenticated original stage review from the public qualification input.
-The archival dispatch supplies the fresh schema-3 acceptance.
+The first-party archival dispatch supplies the fresh schema-4 acceptance.
 Earlier approvals remain available from their original immutable releases.
 New indexed archives keep packages, corresponding source, rights/notices and essential identity records standalone.
 An indexed ZIP binds every other logical path, size and SHA-256, including real empty stderr.

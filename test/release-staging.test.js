@@ -83,7 +83,6 @@ for (const [outcome, selectedChannel] of [
         path,
         journalDirectory,
         origin: {
-          state: "planned",
           source: "a".repeat(40),
           run: "123",
           attempt: "2",

@@ -34,36 +34,9 @@ export function verifyNoPublicationEffects(history, { run, attempt, source }) {
   return observed;
 }
 
-/** Bind the selected upload while ruling out writes through the latest attempt. */
-export function verifyPrewriteAttempt(history, { run, attempt, source }) {
-  const observed = verifyNoPublicationEffects(history, {
-    run,
-    source,
-    attempt: history.run.run_attempt,
-  });
-  const selected = observed.attempts.find(
-    (entry) => String(entry.run.run_attempt) === String(attempt),
-  );
-  assert.ok(selected, "Recovery attempt absent");
-  for (const entry of observed.attempts)
-    for (const job of entry.jobs.jobs)
-      if (job.name === "stage" || job.name === "publish") {
-        assert.equal(job.status, "completed", "Unresolved publisher job");
-        if (entry === selected)
-          assert.equal(job.name, "stage", "Cannot recover a legacy publisher");
-      }
-  return selected;
-}
-
 function authenticateRun(run, expected, attempt) {
   assert.ok(positive(run.id));
   assert.equal(run.id, expected.id);
-  for (const key of ["run_number", "workflow_id"])
-    assert.equal(
-      run[key],
-      expected[key],
-      "Original workflow run identity changed",
-    );
   assert.equal(run.repository?.full_name, publicationRepository);
   assert.equal(run.head_repository?.full_name, publicationRepository);
   assert.equal(run.path, publicationWorkflow);
@@ -76,19 +49,6 @@ function authenticateRun(run, expected, attempt) {
   assert.equal(run.run_attempt, attempt);
 }
 
-export function unallocatedJob(job) {
-  return (
-    job.status === "completed" &&
-    ["failure", "cancelled"].includes(job.conclusion) &&
-    job.runner_id === 0 &&
-    !job.runner_name &&
-    job.started_at === null &&
-    job.completed_at === null &&
-    Array.isArray(job.steps) &&
-    job.steps.length === 0
-  );
-}
-
 /** Unknown or contradictory steps cannot establish that no request occurred. */
 export function attemptedPublicationJobs(jobs) {
   assert.ok(Array.isArray(jobs.jobs));
@@ -98,17 +58,7 @@ export function attemptedPublicationJobs(jobs) {
     "Truncated publication history",
   );
   return jobs.jobs.filter((job) => {
-    if (job.name === "admit" && job.conclusion === "skipped")
-      assert.ok(
-        Array.isArray(job.steps) &&
-          job.steps.every(
-            (step) =>
-              step.status === "completed" && step.conclusion === "skipped",
-          ),
-        "Skipped admission has executed steps",
-      );
     if (!["stage", "publish"].includes(job.name)) return false;
-    if (unallocatedJob(job)) return false;
     if (job.status === "queued" && !job.steps?.length) return false;
     if (job.conclusion === "skipped") {
       assert.equal(job.status, "completed");
@@ -234,34 +184,6 @@ export function assertPublicationRequestsCompleted(
   );
 }
 
-/** Read the completed core request from an already authenticated job. */
-export function coreStagingRequest(job, version) {
-  assert.equal(job.name, "stage");
-  assert.equal(job.status, "completed");
-  const core = stagingStepNames(job, version).at(-1);
-  const steps = job.steps.filter(({ name }) => name === core);
-  assert.equal(steps.length, 1, "Missing or ambiguous core staging request");
-  assert.equal(steps[0].status, "completed");
-  return steps[0];
-}
-
-/** Core-only admission has exactly one prerequisite and one staging job. */
-export function verifyCompletedCoreStage(run, jobs, version, retained) {
-  assertPublicationRequestsCompleted(run, jobs);
-  assert.deepEqual(jobs.jobs.map(({ name }) => name).sort(), [
-    "admit",
-    "stage",
-  ]);
-  const admit = jobs.jobs.find(({ name }) => name === "admit");
-  const stage = jobs.jobs.find(({ name }) => name === "stage");
-  assert.equal(
-    coreStagingRequest(stage, version).conclusion,
-    retained ? "skipped" : "success",
-    "Core stage must succeed once or be retained after public reconciliation",
-  );
-  return { admit, stage };
-}
-
 /** Select the latest observed prerequisites without relabelling retained jobs. */
 export function authenticatePublicationAttempts(run, attempts) {
   assert.ok(
@@ -287,15 +209,7 @@ export function authenticatePublicationAttempts(run, attempts) {
         "completed",
         "Previous attempt is unresolved",
       );
-    else {
-      assert.equal(observed.status, run.status);
-      if (run.status === "completed")
-        assert.equal(
-          observed.conclusion,
-          run.conclusion,
-          "Completed publication outcome changed",
-        );
-    }
+    else assert.equal(observed.status, run.status);
     assert.ok(
       Array.isArray(jobs.jobs) && jobs.jobs.length < 100,
       "Publication inventory exceeds its bound",
@@ -324,7 +238,7 @@ export function authenticatePublicationAttempts(run, attempts) {
       assert.equal(job.run_id, run.id);
       assert.equal(job.head_sha, run.head_sha);
       assert.equal(job.run_attempt, attempt);
-      if (attempt < run.run_attempt || observed.status === "completed")
+      if (attempt < run.run_attempt)
         assert.equal(job.status, "completed", "Previous job is unresolved");
       let original = job;
       const possibleWrite =
@@ -340,12 +254,6 @@ export function authenticatePublicationAttempts(run, attempts) {
           sameJobExecution(prior, job),
         );
         if (retained) {
-          if (job.name === "admit")
-            assert.equal(
-              latest.get(job.name),
-              retained,
-              "A copied job cannot revive a superseded admission",
-            );
           assert.ok(
             retained.conclusion === job.conclusion &&
               isDeepStrictEqual(
@@ -398,12 +306,6 @@ export function readPublicationAttempts(
   const result = authenticatePublicationAttempts(run, attempts);
   const final = JSON.parse(gh(["api", target]));
   authenticateRun(final, run, run.run_attempt);
-  if (run.status === "completed")
-    assert.equal(
-      final.conclusion,
-      run.conclusion,
-      "Completed publication outcome changed",
-    );
   assert.equal(
     final.status,
     run.status,

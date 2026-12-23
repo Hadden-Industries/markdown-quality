@@ -8,7 +8,8 @@ The maintainer retired the 4.0.1 comparison for new qualification.
 The previous paired procedure below records historical evidence.
 Its producer and release admission are disabled for new comparisons against that version.
 The signed v5 correctness comparisons and candidate-only time and memory checks continue.
-Paired release admission remains open pending an approved versioned successor policy.
+Version 5.0.0 sets the first-party performance baseline without paired release evidence.
+Each packed corpus must complete six runs on Windows x64 and Linux x64 within the existing 30-second and 512 MiB limits.
 The hosted [product-corpus run](performance-qualification.md#packed-and-hosted-qualification) remains a separate requirement on the trusted platform lanes.
 
 The historical producer used Windows x64 and hardware-backed Ubuntu 26.04 with the same reference Node and consumer npm from [the runtime policy](../assets/node-support.json).

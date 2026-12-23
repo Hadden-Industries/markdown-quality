@@ -51,9 +51,7 @@ import { verifyStagedTarballCheck } from "./verify-staged-tarball.js";
 import {
   bindStagingReconciliation,
   readStagingJournal,
-  verifyRetainedStageHistory,
 } from "./release-staging-evidence.js";
-import { validatePublicationOrigins } from "./publication-origins.js";
 import {
   consumerReleaseIdentity,
   validateConsumer,
@@ -86,13 +84,6 @@ export const regularBytes = (path, maximum = 64 * 1024 * 1024) =>
   releaseBytes(path, maximum);
 export const readJson = (path) =>
   JSON.parse(regularBytes(path, 16 * 1024 * 1024).toString("utf8"));
-
-// Publication history is a full evidence member, including original uploads.
-export function readPublicationEvidence(directory, digest) {
-  const bytes = regularBytes(join(directory, "publication-history.json"));
-  assert.equal(hash(bytes), digest, "Publication history digest mismatch");
-  return JSON.parse(bytes);
-}
 
 const sharedMaterialPaths = Object.freeze({
   LICENSE: "LICENSE",
@@ -464,55 +455,6 @@ export function verifyProvider(provider, expected) {
   }
 }
 
-/** Read the original review bound by the archived staging reconciliation. */
-export function verifyRetainedStagedReview(
-  original,
-  origins,
-  qualified,
-  manifest,
-  evidence = {},
-) {
-  const identity = verifyRetainedStageHistory(
-    origins,
-    qualified,
-    manifest.version,
-    evidence,
-  );
-  validatePublicationOrigins(
-    origins,
-    {
-      version: qualified.version,
-      artifactSource: qualified.source,
-      manifestSha: qualified.manifestSha256,
-      candidateRun: qualified.candidate.run,
-      ...identity,
-      recovery: origins.recovery,
-      decision: qualified.decision,
-    },
-    manifest.archives,
-  );
-  const [origin] = origins.records;
-  const review = verifyReleaseAcceptance(
-    Buffer.from(original),
-    origin.reviewSha256,
-    manifest,
-    origins.manifestSha,
-    "review",
-    { historical: true },
-  );
-  assert.equal(
-    String(review.candidate.run),
-    String(qualified.candidate.run),
-    "Original review candidate run differs from archived qualification",
-  );
-  assert.equal(
-    String(review.candidate.attempt),
-    String(qualified.candidate.attempt),
-    "Original review candidate attempt differs from archived qualification",
-  );
-  return review;
-}
-
 export function verifyPayloads(
   qualified,
   directory,
@@ -728,17 +670,8 @@ export function verifyPayloads(
   );
   for (const [name, sha256] of Object.entries(qualified.materials))
     assert.equal(hash(regularBytes(join(directory, name))), sha256);
-  let publicationHistory;
-  for (const [name, sha256] of Object.entries(qualified.evidence ?? {})) {
-    if (
-      name === "publication-history.json" &&
-      (firstParty || (coreOnly && origins.records[0].state === "retained"))
-    ) {
-      publicationHistory = readPublicationEvidence(directory, sha256);
-      continue;
-    }
+  for (const [name, sha256] of Object.entries(qualified.evidence ?? {}))
     assert.equal(hash(regularBytes(join(directory, name))), sha256);
-  }
   if (qualified.schemaVersion !== 1) {
     let originalReview;
     for (const archive of manifest.archives) {
@@ -802,51 +735,16 @@ export function verifyPayloads(
         );
       const [archive] = manifest.archives;
       const [origin] = origins.records;
-      if (origin.state === "planned" && contract.backend === "first-party") {
-        const identity = verifyRetainedStageHistory(
-          origins,
-          qualified,
-          manifest.version,
-          {
-            stagingProvider: readJson(join(directory, "staging-provider.json")),
-            publicationHistory,
-          },
-        );
-        validatePublicationOrigins(
-          origins,
-          {
-            ...identity,
-            version: qualified.version,
-            artifactSource: qualified.source,
-            manifestSha: qualified.manifestSha256,
-            candidateRun: qualified.candidate.run,
-            recovery: origins.recovery,
-            decision: qualified.decision,
-          },
-          manifest.archives,
-        );
-      }
       const stagedReview =
-        origin.state !== "retained"
+        originalReview === undefined
           ? review
-          : verifyRetainedStagedReview(
-              originalReview ??
-                regularBytes(join(directory, "release-review.json")).toString(
-                  "utf8",
-                ),
-              origins,
-              qualified,
+          : verifyReleaseAcceptance(
+              Buffer.from(originalReview),
+              origin.reviewSha256,
               manifest,
-              {
-                retainedStage: review.retainedStage,
-                journalSha256: hash(
-                  regularBytes(join(directory, "stage-core.jsonl")),
-                ),
-                stagingProvider: readJson(
-                  join(directory, "staging-provider.json"),
-                ),
-                publicationHistory,
-              },
+              qualified.manifestSha256,
+              "review",
+              reviewOptions,
             );
       assert.equal(stagedReview.controller, origin.source);
       assert.equal(stagedReview.operationId, qualified.decision.operationId);

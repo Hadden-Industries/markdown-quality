@@ -9,20 +9,114 @@ import {
   stagingSteps,
   stagingStepNames,
 } from "./publication-steps.js";
-import { verifyPrewriteAttempt } from "./publication-attempts.js";
-import { inventoryIdentity } from "./github-job-execution.js";
+import { verifyNoPublicationEffects } from "./publication-attempts.js";
 import {
+  releaseChannel,
   recordedReleaseChannel,
   releaseStageChannel,
   verifyRecordedReleaseChannel,
   releaseContract,
   verifyReleaseManifestMembership,
 } from "./release-coordinates.js";
-import { validatePublicationOrigins } from "./publication-history-verifier.js";
-export { legacyPublicationSteps, stagingSteps, validatePublicationOrigins };
+export { legacyPublicationSteps, stagingSteps };
+const keys = (value, expected) => {
+  assert.ok(value && typeof value === "object" && !Array.isArray(value));
+  assert.deepEqual(Object.keys(value).sort(), [...expected].sort());
+};
 const oid = (value) => assert.match(value, /^[a-f0-9]{40}$/u);
+const id = (value) => assert.match(String(value), /^[1-9]\d{0,15}$/u);
 export const invocation = ({ run, attempt }) =>
   `https://github.com/${repository}/actions/runs/${run}/attempts/${attempt}`;
+
+export function validatePublicationOrigins(map, expected, archives) {
+  keys(map, [
+    "schemaVersion",
+    "version",
+    "artifactSource",
+    "manifestSha",
+    "candidateRun",
+    "controlSource",
+    "run",
+    "attempt",
+    "recovery",
+    "records",
+    ...(map.schemaVersion === 2 ? ["decision"] : []),
+  ]);
+  assert.ok([1, 2].includes(map.schemaVersion));
+  if (map.schemaVersion === 2) {
+    keys(map.decision, ["channel", "reviewSha256", "operationId"]);
+    releaseChannel(map.decision.channel);
+    assert.match(map.decision.reviewSha256, /^[a-f0-9]{64}$/u);
+    assert.match(
+      map.decision.operationId,
+      /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u,
+    );
+    if (expected.decision !== undefined)
+      assert.deepEqual(map.decision, expected.decision);
+  }
+  for (const name of [
+    "version",
+    "artifactSource",
+    "manifestSha",
+    "candidateRun",
+    "controlSource",
+    "run",
+    "attempt",
+  ])
+    assert.equal(
+      String(map[name]),
+      String(expected[name]),
+      `Publication map ${name} mismatch`,
+    );
+  oid(map.artifactSource);
+  oid(map.controlSource);
+  assert.match(map.manifestSha, /^[a-f0-9]{64}$/u);
+  for (const name of ["candidateRun", "run", "attempt"]) id(map[name]);
+  assert.deepEqual(map.recovery, expected.recovery);
+  if (map.recovery !== null) {
+    keys(map.recovery, ["run", "attempt", "originsSha256"]);
+    id(map.recovery.run);
+    id(map.recovery.attempt);
+    assert.notEqual(String(map.recovery.run), String(map.run));
+    assert.match(map.recovery.originsSha256, /^(?:|[a-f0-9]{64})$/u);
+  }
+  assert.ok(Array.isArray(map.records));
+  assert.equal(map.records.length, archives.length);
+  assert.deepEqual(
+    map.records.map((record) => record.package),
+    archives.map((archive) => archive.package),
+  );
+  for (const record of map.records) {
+    keys(record, [
+      "package",
+      "source",
+      "run",
+      "attempt",
+      "state",
+      ...(map.schemaVersion === 2 ? ["reviewSha256"] : []),
+    ]);
+    if (map.schemaVersion === 2)
+      assert.match(record.reviewSha256, /^[a-f0-9]{64}$/u);
+    oid(record.source);
+    id(record.run);
+    id(record.attempt);
+    assert.ok(["planned", "retained"].includes(record.state));
+    if (record.state === "planned") {
+      assert.equal(record.source, map.controlSource);
+      assert.equal(String(record.run), String(map.run));
+      assert.equal(String(record.attempt), String(map.attempt));
+      if (map.schemaVersion === 2)
+        assert.equal(record.reviewSha256, map.decision.reviewSha256);
+    } else {
+      assert.ok(
+        map.recovery,
+        "Ordinary publication cannot admit mixed origins",
+      );
+      assert.notEqual(String(record.run), String(map.run));
+    }
+  }
+  return map;
+}
 
 export function planPublicationOrigins({
   release,
@@ -77,15 +171,12 @@ export function planPublicationOrigins({
       );
     const prewrite = previous.prewrite;
     if (prewrite) {
-      const selected = verifyPrewriteAttempt(prewrite, {
+      verifyNoPublicationEffects(prewrite, {
         run: recovery.run,
         attempt: recovery.attempt,
         source: run.head_sha,
       });
-      assert.deepEqual(
-        inventoryIdentity(jobs),
-        inventoryIdentity(selected.jobs),
-      );
+      assert.deepEqual(jobs, prewrite.attempts.at(-1).jobs);
     }
     assert.equal(String(run.id), recovery.run);
     assert.equal(String(run.run_attempt), recovery.attempt);

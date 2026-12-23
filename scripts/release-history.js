@@ -1,43 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Retain native writer observations and original target qualification under owner-signed history refs. */
-import {
-  repository,
-  rollbackRelease,
-  releaseMemberNames,
-} from "./release-identity.js";
+import { repository, rollbackRelease } from "./release-identity.js";
 import {
   releaseContract,
   verifyRecordedReleaseChannel,
   verifyReleaseManifestMembership,
 } from "./release-coordinates.js";
-import { bindStagingReconciliation } from "./release-staging-evidence.js";
-
 import {
-  assessMembers,
+  bindStagingReconciliation,
   readStagingJournal,
-  validatePublicationOrigins,
-  verifyRequest,
-} from "./publication-history-verifier.js";
-import {
-  attemptedPublicationJobs,
-  coreStagingRequest,
-} from "./publication-attempts.js";
+} from "./release-staging-evidence.js";
+import { validatePublicationOrigins } from "./publication-origins.js";
 import {
   ownerDecisionSchemaVersions,
   verifyReleaseAcceptance,
-  verifyReviewedCandidate,
 } from "./release-acceptance.js";
 import assert from "node:assert/strict";
 import {
   decodeHistoryCheckpoint,
   historyTransportLimit,
 } from "./release-history-format.js";
-import {
-  releaseCommit,
-  releaseQualificationWorkflow,
-  verifyReleaseQualificationJobs,
-  verifyPromotion,
-} from "./release-qualification.js";
+import { releaseCommit } from "./release-qualification.js";
 import {
   inventoryIdentity,
   jobIdentity,
@@ -71,7 +54,6 @@ import { verifyReleaseTag } from "./verify-release-tag.js";
 import {
   authenticatePinnedRollbackStage,
   authenticatePublishedCoreStage,
-  verifyRecoveryPreflight,
   authenticateStagingRecovery,
 } from "./release-staging-recovery.js";
 import { createRepositoryReader } from "./github-evidence.js";
@@ -92,9 +74,9 @@ import {
   writerJobs,
   writerWorkflow,
 } from "./release-writer-inventory.js";
+import { stagingStepNames } from "./publication-steps.js";
 import {
   githubWriterRequired,
-  matchesRecoveryTarget,
   operationPackages,
   retirementJournalVersion,
   resumesOperation,
@@ -243,262 +225,11 @@ function readArchiveWriterIdentity(entry, context) {
   return identity.releaseId;
 }
 
-// The same assessment drives current authorization and historical settlement.
-// A prior effect may be inspectable even when it cannot earn a reservation.
-function verifyCandidateEvidence(release, map, review, runBytes, jobsBytes) {
-  const run = runBytes === undefined ? undefined : JSON.parse(runBytes);
-  const jobs = jobsBytes === undefined ? undefined : JSON.parse(jobsBytes);
-  const source = releaseCommit(release);
-  const id = Number(map.candidateRun);
-  if (runBytes !== undefined) {
-    assert.equal(
-      run.id,
-      id,
-      "Candidate qualification run differs from publication map",
-    );
-    assert.equal(run.repository.full_name, repository);
-    assert.ok(
-      Number.isSafeInteger(run.repository.id) && run.repository.id > 0,
-      "Invalid qualification repository ID",
-    );
-    assert.equal(
-      run.head_repository?.id,
-      run.repository.id,
-      "Qualification head repository differs",
-    );
-    assert.equal(
-      run.head_repository.full_name,
-      repository,
-      "Qualification head repository differs",
-    );
-    assert.equal(run.path, releaseQualificationWorkflow);
-    assert.equal(run.event, "workflow_dispatch");
-    assert.equal(run.head_branch, "main");
-    assert.equal(run.head_sha, source);
-    assert.equal(run.status, "completed");
-    assert.equal(run.conclusion, "success");
-    assert.ok(Number.isSafeInteger(run.run_attempt) && run.run_attempt > 0);
-    if (release.promotion) verifyPromotion(release, source);
-  }
-  // With jobs alone we can check their identities, not claim run success.
-  const identity = run ?? {
-    id,
-    run_attempt: Number(
-      review?.candidate?.attempt ?? jobs?.jobs?.[0]?.run_attempt,
-    ),
-    head_sha: source,
-  };
-  if (jobsBytes !== undefined) {
-    assert.ok(
-      Number.isSafeInteger(identity.run_attempt) && identity.run_attempt > 0,
-      "Unavailable qualification attempt",
-    );
-    const seen = new Set();
-    for (const job of jobs.jobs) {
-      assert.ok(
-        Number.isSafeInteger(job.id) && job.id > 0 && !seen.has(job.id),
-        "Invalid or duplicate qualification job ID",
-      );
-      seen.add(job.id);
-      assert.equal(
-        job.run_attempt,
-        identity.run_attempt,
-        "Qualification job attempt differs",
-      );
-      assert.equal(job.run_id, identity.id, "Qualification job run differs");
-      assert.equal(job.head_sha, source, "Qualification job source differs");
-    }
-    verifyReleaseQualificationJobs(identity, jobs, release);
-  }
-  if (review?.candidate && (run || jobs))
-    verifyReviewedCandidate(review, identity, jobs);
-}
-
-export function verifyStageArtifact(
-  job,
-  manifestBytes,
-  originsBytes,
-  journal,
-  approval,
-  providerRun,
-  providerJobs,
-  journals = {},
-) {
-  const supplied = { ...journals };
-  if (journal !== undefined) supplied.core = journal;
-  if (!attemptedPublicationJobs({ total_count: 1, jobs: [job] }).length) {
-    assert.ok(
-      Object.keys(supplied).length === 0,
-      "A skipped stage cannot contain a request journal",
-    );
-    return { effect: "none", members: [] };
-  }
-  assert.ok(
-    manifestBytes,
-    "Missing original stage evidence for frozen-release/release-manifest.json",
-  );
-  const release = JSON.parse(manifestBytes);
-  const { version } = release;
-  assert.equal(typeof version, "string", "Missing producer version");
-  const contract = verifyReleaseManifestMembership(release, version, {
-    allowUnversionedNative: true,
-  });
-  const core = coreStagingRequest(job, version);
-  if (core.conclusion !== "skipped" && contract.kind === "core-only")
-    assert.ok(journal, "Missing original core request journal");
-  const current = contract.backend === "first-party";
-  assert.ok(
-    originsBytes,
-    "Missing original stage evidence for frozen-release/publication-origins.json",
-  );
-  const map = JSON.parse(originsBytes);
-  const manifestSha = hash(manifestBytes);
-  let review, authorization;
-  if (current || approval !== undefined) {
-    assert.ok(approval, "Missing original stage review");
-    const digest = hash(approval);
-    review = verifyReleaseAcceptance(
-      approval,
-      digest,
-      release,
-      manifestSha,
-      "review",
-      { historical: true },
-    );
-    if (contract.kind === "native")
-      assert.equal(
-        review.schemaVersion,
-        map.schemaVersion,
-        "Native review schema must match its origin map",
-      );
-    if (review.schemaVersion !== 1) {
-      assert.equal(review.controller, job.head_sha);
-      const channel = verifyRecordedReleaseChannel(
-        review.channel,
-        map.decision.channel,
-      );
-      authorization = {
-        candidateRun: review.candidate.run,
-        decision: {
-          channel,
-          operationId: review.operationId,
-          reviewSha256: digest,
-        },
-      };
-    }
-  }
-  verifyCandidateEvidence(release, map, review, providerRun, providerJobs);
-  const members = assessMembers(job, release, map, supplied);
-  for (const member of members) {
-    if (member.name !== "core" && supplied[member.name]) {
-      readStagingJournal(supplied[member.name], member.archive, member.origin, {
-        channel: map.decision?.channel,
-        decision: map.decision,
-      });
-    }
-  }
-  if (
-    core.conclusion === "skipped" ||
-    (!journal && contract.kind === "native")
-  ) {
-    assert.ok(
-      !journal,
-      "A skipped stage cannot contain a core request journal",
-    );
-    validatePublicationOrigins(
-      map,
-      {
-        version,
-        artifactSource: release.source.head,
-        manifestSha,
-        candidateRun: authorization?.candidateRun ?? map.candidateRun,
-        controlSource: job.head_sha,
-        run: String(job.run_id),
-        attempt: String(job.run_attempt),
-        recovery: map.recovery,
-        decision: authorization?.decision,
-      },
-      release.archives,
-    );
-    return {
-      members,
-      effect: core.conclusion === "skipped" ? "companion" : "historical",
-      release,
-    };
-  }
-  const records = verifyRequest(
-    {
-      version,
-      manifestSha256: manifestSha,
-      originsSha256: hash(originsBytes),
-      journalBase64: journal.toString("base64"),
-      journalSha256: hash(journal),
-    },
-    job,
-    manifestBytes,
-    originsBytes,
-    authorization,
-  );
-  return {
-    effect: "core",
-    members,
-    release,
-    records,
-    decision: authorization?.decision,
-  };
-}
-
-export function requestJournals(read) {
-  const files = {};
-  for (const name of releaseMemberNames) {
-    const value = read("staging-journal/" + name + ".jsonl");
-    if (value !== undefined) files[name] = value;
-  }
-  return files;
-}
-
-function checkRequestJournal(entry) {
-  if (entry.job.name !== "stage") return;
-  const file = (name) =>
-    Object.hasOwn(entry.files, name)
-      ? retainedFileBytes(entry.files[name])
-      : undefined;
-  return verifyStageArtifact(
-    entry.job,
-    file("frozen-release/release-manifest.json"),
-    file("frozen-release/publication-origins.json"),
-    file("staging-journal/core.jsonl"),
-    file("provider/release-review.json"),
-    file("provider/run.json"),
-    file("provider/jobs.json"),
-    requestJournals(file),
-  );
-}
-
-function verifyCurrentWriterFiles(
-  entry,
-  version,
-  reservedDecisions,
-  verifiedStage,
-) {
-  if (entry.job.name === "stage") {
-    if (verifiedStage.effect === "none") return;
-    assert.ok(
-      verifiedStage.decision,
-      "Attempted current stage requires verified approval",
-    );
-    const { release, decision } = verifiedStage;
-    assert.equal(release.version, version);
-    assert.equal(release.source.clean, true);
-    assert.ok(
-      reservedDecisions.includes(decision.reviewSha256),
-      "Original stage review differs from the protected reservation",
-    );
-    return decision.reviewSha256;
-  }
+function verifyCurrentWriterFiles(entry, version, reservedDecisions) {
   if (writerNeverRequested(entry.job)) return;
   const job = entry.job.name;
   const decisionFile = {
+    stage: "provider/release-review.json",
     archive: "release-acceptance.json",
     npm: "operation.json",
     github: "operation.json",
@@ -513,6 +244,66 @@ function verifyCurrentWriterFiles(
   };
   const approval = file(decisionFile);
   const digest = hash(approval);
+
+  if (job === "stage") {
+    const manifestBytes = file("frozen-release/release-manifest.json");
+    const release = JSON.parse(manifestBytes);
+    verifyReleaseManifestMembership(release, version);
+    assert.equal(release.source.clean, true);
+    const manifestSha = hash(manifestBytes);
+    assert.ok(
+      reservedDecisions.includes(digest),
+      "Original stage review differs from the protected reservation",
+    );
+    const review = verifyReleaseAcceptance(
+      approval,
+      digest,
+      release,
+      manifestSha,
+      "review",
+      { historical: true },
+    );
+    assert.equal(review.controller, entry.run.head_sha);
+    const map = JSON.parse(file("frozen-release/publication-origins.json"));
+    assert.equal(map.schemaVersion, 2);
+    const channel = verifyRecordedReleaseChannel(
+      review.channel,
+      map.decision.channel,
+    );
+    const decision = {
+      channel,
+      operationId: review.operationId,
+      reviewSha256: digest,
+    };
+    validatePublicationOrigins(
+      map,
+      {
+        version,
+        artifactSource: release.source.head,
+        manifestSha,
+        candidateRun: review.candidate.run,
+        controlSource: entry.run.head_sha,
+        run: entry.run.id,
+        attempt: entry.attempt,
+        recovery: map.recovery,
+        decision,
+      },
+      release.archives,
+    );
+    const [origin] = map.records;
+    assert.equal(
+      origin.state,
+      "planned",
+      "The original request must belong to this staging producer",
+    );
+    readStagingJournal(
+      file("staging-journal/core.jsonl"),
+      release.archives[0],
+      origin,
+      { channel, decision },
+    );
+    return digest;
+  }
 
   const journal = file("effects.jsonl");
   const { context } = JSON.parse(journal.toString("utf8").split("\n", 1)[0]);
@@ -748,14 +539,10 @@ export function verifySignedCheckpoint(
     assert.equal(entry.job.run_attempt, entry.attempt);
     assert.equal(entry.job.status, "completed");
     assert.ok(entry.files && entry.artifact?.digest);
-    const verifiedStage = checkRequestJournal(entry);
     if (currentWriter) {
-      const digest = verifyCurrentWriterFiles(
-        entry,
-        currentWriter.version,
-        [currentWriter.decisions[entry.attempt]],
-        verifiedStage,
-      );
+      const digest = verifyCurrentWriterFiles(entry, currentWriter.version, [
+        currentWriter.decisions[entry.attempt],
+      ]);
       if (digest) validatedDecisions[entry.attempt] = digest;
     }
     for (const [name, file] of Object.entries(entry.files)) {
@@ -1023,10 +810,7 @@ export function writerNeverRequested(job) {
   let names;
   if (job.name === "stage") {
     try {
-      return (
-        job.status === "completed" &&
-        attemptedPublicationJobs({ total_count: 1, jobs: [job] }).length === 0
-      );
+      names = stagingStepNames(job);
     } catch {
       return false;
     }
@@ -1297,7 +1081,6 @@ export async function collectWriterHistory({
   admitSubject,
   only,
   capturePromotionGuard = false,
-  selectedUploads = [],
 } = {}) {
   const {
     runs: observedRuns,
@@ -1535,34 +1318,6 @@ export async function collectWriterHistory({
             );
             assert.ok(matches.length <= 1, "Ambiguous writer artifact");
             const old = retained.find((entry) => key(entry) === key(base));
-            if (!matches.length && !old && job.name === "stage") {
-              const known = selectedUploads.find(
-                (receipt) =>
-                  receipt.run === String(run.id) &&
-                  receipt.attempt === String(attempt) &&
-                  receipt.job === job.id &&
-                  names.includes(receipt.name),
-              );
-              if (known) {
-                const lookup =
-                  readEvidence ??
-                  createRepositoryReader({
-                    repository,
-                    token: env.GH_TOKEN ?? env.GITHUB_TOKEN,
-                    budgetMs: budgets.collection,
-                  });
-                const exact = await lookup("/actions/artifacts/" + known.id, {
-                  pendingArtifact: true,
-                });
-                for (const field of ["id", "name", "digest"])
-                  assert.equal(
-                    exact[field],
-                    known[field],
-                    "Selected artifact identity changed",
-                  );
-                matches.push(exact);
-              }
-            }
             if (!matches.length && !old && writerNeverRequested(job)) continue;
             if (
               optionalReader(job.name) &&
@@ -1669,32 +1424,26 @@ export async function collectWriterHistory({
       }
     }
     const writers = mergeWriterHistory(retained, live);
-    for (const entry of writers) {
-      const verifiedStage = checkRequestJournal(entry);
-      if (!currentWriter) continue;
-      const reserved = intents
-        .filter(
-          (intent) =>
-            intent.workflow === writerWorkflow(entry.run) &&
-            intent.number === entry.run.run_number &&
-            intent.attempt === entry.attempt &&
-            intent.controller === entry.run.head_sha,
-        )
-        .map(({ decision }) => decision);
-      const digest = verifyCurrentWriterFiles(
-        entry,
-        version,
-        reserved,
-        verifiedStage,
-      );
-      if (!digest) continue;
-      const previous = currentWriter.decisions[entry.attempt];
-      assert.ok(
-        previous === undefined || previous === digest,
-        "Conflicting decisions for the retained attempt",
-      );
-      currentWriter.decisions[entry.attempt] = digest;
-    }
+    if (currentWriter)
+      for (const entry of writers) {
+        const reserved = intents
+          .filter(
+            (intent) =>
+              intent.workflow === writerWorkflow(entry.run) &&
+              intent.number === entry.run.run_number &&
+              intent.attempt === entry.attempt &&
+              intent.controller === entry.run.head_sha,
+          )
+          .map(({ decision }) => decision);
+        const digest = verifyCurrentWriterFiles(entry, version, reserved);
+        if (!digest) continue;
+        const previous = currentWriter.decisions[entry.attempt];
+        assert.ok(
+          previous === undefined || previous === digest,
+          "Conflicting decisions for the retained attempt",
+        );
+        currentWriter.decisions[entry.attempt] = digest;
+      }
     return {
       writers,
       missing,
@@ -2276,8 +2025,6 @@ export async function admitPriorReleaseEffects(
     `${repository}/.github/workflows/${workflow}.yml@refs/heads/main`,
   );
   const recoveryRuns = retainedRecoveryRuns(operation, checkpoints);
-  const stageOrigin = stageContinuation?.map.records[0];
-  const retained = stageOrigin?.state === "retained" ? stageOrigin : undefined;
   const observed = await collectHistory({
     env,
     checkpoints,
@@ -2306,17 +2053,9 @@ export async function admitPriorReleaseEffects(
     retainedRuns: [
       ...recoveryRuns,
       String(stageContinuation?.map.recovery?.run ?? ""),
-      ...(retained ? [String(retained.run)] : []),
-      ...(stageContinuation?.publicationHistory?.history ?? [])
-        .filter((row) => String(row.run.id) !== String(env.GITHUB_RUN_ID))
-        .map((row) => String(row.run.id)),
       priorArchive,
     ],
     capturePromotionGuard: workflow === "promote-release",
-    selectedUploads:
-      stageContinuation?.publicationHistory?.history.flatMap((row) =>
-        row.uploadReceipt ? [row.uploadReceipt] : [],
-      ) ?? [],
   });
   assert.equal(
     observed.missing.length,
@@ -2327,30 +2066,6 @@ export async function admitPriorReleaseEffects(
     settledGithub = [];
   const authenticated = [];
   const stagingReconciliations = [];
-  const stages = new Map(
-    observed.writers
-      .filter((entry) => entry.job.name === "stage")
-      .map((entry) => [entry, checkRequestJournal(entry)]),
-  );
-  const latestStageWriteAt = latestPublicationWriteAt(
-    observed.writers.filter((entry) => stages.get(entry)?.effect !== "none"),
-  );
-  if (
-    stageContinuation?.review &&
-    (retained || releaseContract(operation.version).backend === "first-party")
-  ) {
-    const writers =
-      retained &&
-      observed.writers.filter(
-        (entry) =>
-          entry.job.name === "stage" &&
-          String(entry.run.id) === retained.run &&
-          String(entry.attempt) === retained.attempt,
-      );
-    if (retained)
-      assert.equal(writers.length, 1, "Missing or ambiguous retained writer");
-    verifyRecoveryPreflight(writers?.[0], stageContinuation, observed);
-  }
   const pinnedNpmRollback = isPinnedNpmRollback(operation);
   let rollbackStageReconciled = false;
   const settlements = [...(operation.settlements ?? [])];
@@ -2408,12 +2123,7 @@ export async function admitPriorReleaseEffects(
     }
     const journal = entry.files["effects.jsonl"];
     if (!journal) {
-      if (
-        stages.has(entry)
-          ? stages.get(entry).effect === "none"
-          : writerNeverRequested(entry.job)
-      )
-        continue;
+      if (writerNeverRequested(entry.job)) continue;
       assert.equal(
         entry.job.name,
         "stage",
@@ -2433,6 +2143,7 @@ export async function admitPriorReleaseEffects(
       assert.equal(records[0].state, "attempted");
       if (records[1]?.state === "staged-awaiting-owner") continue;
       if (records[1]) assert.equal(records[1].state, "outcome-unknown");
+      const retained = stageContinuation?.map.recovery;
       const settled =
         completedStagingRecovery(entry, file.sha256, observed.writers) ||
         qualifiedCoreStage(
@@ -2446,6 +2157,7 @@ export async function admitPriorReleaseEffects(
       if (
         !settled &&
         operation.operation === "stage" &&
+        stageContinuation?.map.records[0]?.state === "retained" &&
         retained?.run === String(entry.run.id) &&
         retained.attempt === String(entry.attempt)
       ) {
@@ -2453,7 +2165,7 @@ export async function admitPriorReleaseEffects(
           await verifyPublishedStage(entry, stageContinuation, {
             gh,
             publicBytes: verifyPublicRegistryArchives,
-            latestStageWriteAt,
+            latestStageWriteAt: latestPublicationWriteAt(observed.writers),
           }),
         );
       } else if (!settled && pinnedNpmRollback) {
@@ -2636,7 +2348,7 @@ export async function admitPriorReleaseEffects(
     settled,
     settledGithub,
     stagingReconciliations,
-    latestStageWriteAt,
+    latestStageWriteAt: latestPublicationWriteAt(observed.writers),
     ...(observed.promotionGuard
       ? {
           promotionGuard: observed.promotionGuard,
@@ -2865,7 +2577,18 @@ async function admitRecoveryTargets(
   for (const name of operation.scope.npm) {
     if (operation.targets[name] === null) continue;
     const expected = operation.targetQualifications[name];
-    if (matchesRecoveryTarget(operation, name, admittedTarget)) continue;
+    if (
+      admittedTarget?.qualificationSha256 === expected &&
+      admittedTarget.qualified.version === operation.targets[name]
+    ) {
+      assert.equal(
+        admittedTarget.qualified.archives.find(
+          (entry) => entry.package === name,
+        ).integrity,
+        operation.targetIntegrities[name],
+      );
+      continue;
+    }
     const target = checkpoints
       .flatMap(checkpointTargets)
       .find(

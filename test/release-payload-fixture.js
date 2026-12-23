@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Offline shape fixtures bind actual archive/source bytes without claiming live qualification. */
 import { pairedReleaseFixture } from "./paired-release-fixture.js";
-import { retainedCoreHistoryFixture } from "./publication-history-fixture.js";
 import { checkStagedTarball } from "../scripts/verify-staged-tarball.js";
 import { stageReleaseArchive } from "../scripts/stage-release-package.js";
 import assert from "node:assert/strict";
@@ -934,19 +933,6 @@ export function offlineCorePayload(
       origins: recovered.records,
       originsSha256: put("publication-origins.json", recovered),
     });
-    const archived = retainedCoreHistoryFixture(
-      recovered,
-      qualified.originsSha256,
-      originsSha256,
-    );
-    evidence["staging-provider.json"] = put(
-      "staging-provider.json",
-      archived.stagingProvider,
-    );
-    evidence["publication-history.json"] = put(
-      "publication-history.json",
-      archived.publicationHistory,
-    );
     evidence["release-review.json"] = currentReviewSha;
     acceptance.reviewSha256 = currentReviewSha;
   }

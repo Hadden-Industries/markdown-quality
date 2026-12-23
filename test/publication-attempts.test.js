@@ -37,93 +37,6 @@ import { tmpdir } from "node:os";
 import { hash } from "../scripts/release-bytes.js";
 import { parse, stringify } from "yaml";
 
-test("a retained admission receipt selects the acknowledged upload even with a separate stage", async () => {
-  const f = publicationHistoryFixture(1);
-  Object.assign(f.run, { status: "completed", conclusion: "success" });
-  f.attempts[0].run = { ...f.run };
-  const admit = { ...f.job(1, "success", "admit"), id: 55 };
-  const receipt = {
-    job: 55,
-    name: "publication-admission-1",
-    id: 81,
-    digest: "sha256:" + hash("fixture approval"),
-  };
-  const { log, step } = stagedUpload(admit, receipt);
-  admit.steps = [step];
-  f.set(1, [admit, { ...f.job(1, "skipped"), steps: [] }]);
-  const input = {
-    run: f.run,
-    attempt: 1,
-    inventory: f.attempts[0].jobs,
-    prewrite: f,
-    selectedAdmission: receipt,
-    read: async () => log,
-    download: async ({ id }) => {
-      assert.equal(id, 81);
-      return receipt;
-    },
-  };
-  assert.equal((await downloadPublicationArtifact(input)).admissionOnly, true);
-  const later = { ...f.run, run_attempt: 2 };
-  const complete = {
-    run: later,
-    attempts: [
-      ...f.attempts,
-      { run: later, jobs: { total_count: 0, jobs: [] } },
-    ],
-  };
-  for (const lazy of [false, true])
-    for (const covered of [false, true]) {
-      let reads = 0;
-      const calls = [];
-      const proof = covered ? complete : f;
-      const selected = downloadPublicationArtifact({
-        ...input,
-        run: later,
-        prewrite: lazy
-          ? () => {
-              reads++;
-              return proof;
-            }
-          : proof,
-        download: async ({ id }) => {
-          calls.push(id);
-          return receipt;
-        },
-      });
-      if (covered) assert.equal((await selected).id, 81);
-      else await assert.rejects(selected, /omits an observed attempt/u);
-      assert.deepEqual(calls, covered ? [81] : []);
-      assert.equal(reads, lazy ? 1 : 0);
-    }
-  const expired = Object.assign(new Error("Expired"), {
-    code: "EVIDENCE_ARTIFACT_EXPIRED",
-  });
-  const calls = [];
-  await assert.rejects(
-    acquirePublicationArtifact({
-      ...input,
-      runId: f.run.id,
-      observed: { run: f.run, inventory: input.inventory },
-      download: async ({ id }) => {
-        calls.push(id);
-        throw expired;
-      },
-      checkpoints: () =>
-        assert.fail("A retained stage cannot replace an admission"),
-    }),
-    (error) => error === expired,
-  );
-  assert.deepEqual(calls, [81]);
-  await assert.rejects(
-    downloadPublicationArtifact({
-      ...input,
-      selectedAdmission: { ...receipt, id: 82 },
-    }),
-    assert.AssertionError,
-  );
-});
-
 test("prewrite continuation admits only complete native proof and an authenticated admission artifact", async () => {
   const f = publicationHistoryFixture(1);
   Object.assign(f.run, { status: "completed", conclusion: "failure" });
@@ -149,43 +62,6 @@ test("prewrite continuation admits only complete native proof and an authenticat
   };
   assert.equal((await downloadPublicationArtifact(input)).admissionOnly, true);
   assert.equal(downloaded, 1);
-  const later = { ...f.run, run_attempt: 2 };
-  const history = {
-    run: later,
-    attempts: [
-      ...f.attempts,
-      { run: later, jobs: { total_count: 0, jobs: [] } },
-    ],
-  };
-  const selected = { ...input, prewrite: history, download: async () => {} };
-  await assert.rejects(
-    downloadPublicationArtifact({
-      ...selected,
-      run: { ...later, run_attempt: 3 },
-    }),
-    /observed attempt/u,
-  );
-  const updated = structuredClone(selected.inventory);
-  updated.jobs[0].html_url = "https://example.test/updated";
-  assert.equal(
-    (await downloadPublicationArtifact({ ...selected, inventory: updated }))
-      .admissionOnly,
-    true,
-  );
-  updated.jobs[0].id++;
-  await assert.rejects(
-    downloadPublicationArtifact({ ...selected, inventory: updated }),
-    assert.AssertionError,
-  );
-  assert.equal(
-    (await downloadPublicationArtifact(selected)).admissionOnly,
-    true,
-  );
-  history.attempts[1].jobs = { total_count: 1, jobs: [f.job(2, "failure")] };
-  await assert.rejects(
-    downloadPublicationArtifact(selected),
-    /possible prior request/u,
-  );
   f.set(1, [f.job(1, "failure")]);
   input.inventory = f.attempts[0].jobs;
   await assert.rejects(
@@ -697,22 +573,6 @@ test("attempt collection uses bounded attempt-specific inventories and detects a
         return JSON.stringify({ ...f.run, run_attempt: 3 });
       return gh(args);
     }),
-  );
-  Object.assign(f.run, { status: "completed", conclusion: "failure" });
-  f.set(2, []);
-  assert.equal(
-    readPublicationAttempts(11, undefined, gh).run.conclusion,
-    "failure",
-  );
-  calls = 0;
-  assert.throws(
-    () =>
-      readPublicationAttempts(11, undefined, (args) => {
-        if (args[1].endsWith("runs/11") && ++calls === 2)
-          return JSON.stringify({ ...f.run, conclusion: "success" });
-        return gh(args);
-      }),
-    /outcome changed/u,
   );
 });
 

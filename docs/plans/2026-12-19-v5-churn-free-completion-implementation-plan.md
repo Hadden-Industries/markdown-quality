@@ -962,6 +962,22 @@ The formatter and the real-document decision files are unchanged from Step 6.
 - **Done when:** `npm run graph:dependencies`, `npm run check:architecture`, `npm run check:source` and the complete test suite pass, and the readiness check accepts a 5.0.0 candidate without paired evidence.
   Run the release tests with the project's Python environment active, because several need it.
 
+**Step 8 completed on 23 December 2026.**
+All 23 restored files match signed `2bf8a24` byte for byte, and both later verification files are gone.
+Before restoration all 23 differed and both later files were present.
+The restored controller twice admitted the original 4.0.1 archive in an isolated partial recovery using the signed history and 20 verified release assets.
+It refused a changed journal and a changed package, so neither recovery helper was retained.
+The 5.0.0 rehearsal reached one simulated registry request and refused a replay.
+No provider received a write.
+
+The old test required the first-party review to reject missing paired evidence.
+RD-09 now admits a fresh 5.0.0 review with neither comparison field, rejects incomplete evidence and still requires the measured restore.
+The producer selects measured corpus runs without looking up a comparison, and both reference lanes reject correctness-only results.
+The focused checks passed 325 tests with 12 skips.
+The dependency graph, architecture, source checks and full suite passed.
+The real-document gate retained the Step 7 totals and no unexplained differences.
+The rehearsals do not establish hosted qualification or the packed time and memory limits.
+
 #### Step 9: Review each part once
 
 Review the formatter (Steps 1 to 7) and the publication change (Step 8) as two checkpoints under the review contract.

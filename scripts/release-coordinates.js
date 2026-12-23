@@ -62,11 +62,21 @@ export function releaseContract(version) {
   return firstPartyContract;
 }
 
-/** Require performance evidence for a major core release and historical native qualification. */
-export function requiresReleasePerformance(version) {
+/** Packed corpus measurements remain mandatory for the first major release
+ * in each core family, even when there is no eligible paired predecessor. */
+export function requiresCorpusMeasurements(version) {
   const { kind } = releaseContract(version);
   const { minor, patch } = releaseSemver.parse(version);
   return kind === "native" || (minor === 0 && patch === 0);
+}
+
+/** Paired release admission applies only to the earlier backends.
+ * The first-party family establishes its own measured baseline. */
+export function requiresReleasePerformance(version) {
+  return (
+    releaseContract(version).backend !== "first-party" &&
+    requiresCorpusMeasurements(version)
+  );
 }
 
 /** Keep each release family's producers in its original cache domain. */

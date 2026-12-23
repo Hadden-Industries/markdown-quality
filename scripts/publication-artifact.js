@@ -2,8 +2,7 @@
 /** Resolve the immutable archive from its actual staging attempt, using its native upload binding. */
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { hash } from "./release-bytes.js";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createRepositoryReader } from "./github-evidence.js";
 import { downloadEvidence } from "./download-evidence.js";
@@ -22,7 +21,7 @@ import {
   authenticatePublicationAttempts,
   publicationWorkflow,
   readPublicationAttempts,
-  verifyPrewriteAttempt,
+  verifyNoPublicationEffects,
 } from "./publication-attempts.js";
 
 export const publicationArtifactName = (attempt) => {
@@ -67,7 +66,6 @@ export async function downloadPublicationArtifact({
   read = publicationReader(),
   download = downloadEvidence,
   prewrite,
-  selectedAdmission,
   inventory,
 }) {
   assert.ok(Number.isSafeInteger(run.id) && run.id > 0);
@@ -97,7 +95,7 @@ export async function downloadPublicationArtifact({
       maximum: 64 * 1024 * 1024,
       expectedArtifact: artifact,
     });
-  if (writer && !selectedAdmission) {
+  if (writer) {
     assert.equal(run.event, "workflow_dispatch");
     const acknowledgment = await publicationUploadAcknowledgment(
       writer,
@@ -119,27 +117,12 @@ export async function downloadPublicationArtifact({
     throw unavailable(
       `Missing original publication artifact for run ${run.id} attempt ${attempt}`,
     );
-  const proof = typeof prewrite === "function" ? await prewrite() : prewrite;
-  assert.ok(
-    proof.run.run_attempt >= run.run_attempt,
-    "Prewrite proof omits an observed attempt",
-  );
-  const selected = verifyPrewriteAttempt(proof, {
+  const proof = typeof prewrite === "function" ? prewrite() : prewrite;
+  verifyNoPublicationEffects(proof, {
     run: run.id,
     attempt,
     source: run.head_sha,
   });
-  assert.deepEqual(inventoryIdentity(jobs), inventoryIdentity(selected.jobs));
-  if (selectedAdmission) {
-    const admit = jobs.jobs.find((job) => job.name === "admit");
-    assert.equal(admit?.id, selectedAdmission.job);
-    const label = "publication-admission-" + attempt;
-    const original = await publicationUploadAcknowledgment(admit, label, read);
-    assert.ok(original, "Unavailable original admission upload");
-    for (const key of ["name", "id", "digest"])
-      assert.equal(original[key], selectedAdmission[key]);
-    return { ...(await readArtifact(original)), admissionOnly: true };
-  }
   const artifacts = [];
   let total;
   for (let page = 1; page <= 5; page++) {
@@ -201,7 +184,6 @@ export async function acquirePublicationArtifact({
   download = downloadEvidence,
   checkpoints = () => [],
   prewrite,
-  selectedAdmission,
   observed,
 }) {
   assert.match(String(runId), /^[1-9]\d{0,15}$/u);
@@ -232,7 +214,6 @@ export async function acquirePublicationArtifact({
         download,
         inventory,
         prewrite,
-        selectedAdmission,
       });
       return { artifact, run, inventory };
     } catch (error) {
@@ -254,8 +235,6 @@ export async function acquirePublicationArtifact({
   );
 
   async function restoreOriginal(cause) {
-    // Signed writer checkpoints contain stage uploads, never admission ZIPs.
-    if (selectedAdmission) throw cause;
     const signed = checkpoints();
     const candidates = signed
       .flatMap(({ writers }) => writers)
@@ -365,52 +344,6 @@ export async function acquirePublicationArtifact({
   }
 }
 
-export async function uploadReceipt(
-  original,
-  manifestBytes,
-  originsBytes,
-  read,
-) {
-  const { artifact, run, inventory } = original;
-  const admission = artifact.admissionOnly === true;
-  const name = admission
-    ? "publication-admission-" + run.run_attempt
-    : publicationArtifactName(run.run_attempt);
-  const job = inventory.jobs.find(
-    (item) => item.name === (admission ? "admit" : "stage"),
-  );
-  assert.ok(job, "Missing original upload job");
-  assert.equal(artifact.name, name);
-  assert.match(artifact.digest, /^sha256:[a-f0-9]{64}$/u);
-  const { id, digest } = artifact;
-  // Stage acquisition already checked the upload acknowledgement or signed
-  // original. Admission-only acquisition uses the exact finalized artifact.
-  if (admission)
-    assert.deepEqual(
-      await publicationUploadAcknowledgment(
-        job,
-        name,
-        read ?? publicationReader(),
-      ),
-      {
-        id,
-        name,
-        digest,
-      },
-    );
-  return {
-    id,
-    digest,
-    name,
-    job: job.id,
-    run: String(run.id),
-    attempt: String(run.run_attempt),
-    source: run.head_sha,
-    manifestSha256: hash(manifestBytes),
-    originsSha256: hash(originsBytes),
-  };
-}
-
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   assert.equal(
     process.argv.length === 6 ||
@@ -441,22 +374,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     );
   });
   mkdirSync(provider, { recursive: true });
-  if (process.argv[6]) {
-    const root = join(destination, "frozen-release");
-    const manifest = readFileSync(join(root, "release-manifest.json"));
-    if (JSON.parse(manifest).version.startsWith("5.")) {
-      const receipt = await uploadReceipt(
-        original,
-        manifest,
-        readFileSync(join(root, "publication-origins.json")),
-      );
-      writeFileSync(
-        join(provider, "previous-upload.json"),
-        JSON.stringify(receipt) + "\n",
-        { flag: "wx" },
-      );
-    }
-  }
   for (const [name, value] of Object.entries({
     "previous-run.json": original.run,
     "previous-jobs.json": original.inventory,

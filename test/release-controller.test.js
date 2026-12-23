@@ -58,7 +58,6 @@ import {
   verifySettlementObservation,
 } from "../scripts/release-effects.js";
 import {
-  matchesRecoveryTarget,
   readReleaseOperation,
   verifyCurrentReleaseOperation,
 } from "../scripts/release-operation.js";
@@ -1670,55 +1669,6 @@ test("failed fresh security and unauthenticated at-target labels produce zero re
   g.labels[releasePackages[0]] = "1.0.2";
   await assert.rejects(g.runPhase("npm"), /no authenticated writer/u);
   assert.equal(g.writes.length, 0);
-});
-
-test("the controller admits only the scoped immutable primary recovery target", async (t) => {
-  const member = releasePackages[0];
-  const f = fixture(t, (operation) => {
-    operation.operation = "partial";
-    operation.scope = { npm: [member], github: false };
-    operation.targetGithubLatest = operation.priorGithubLatest;
-    operation.targetPrerelease = operation.priorPrerelease;
-    operation.targetQualifications = {
-      [member]: operation.qualificationSha256,
-    };
-    operation.originalWriter = { run: "61", attempt: "1", job: "62" };
-    operation.originalOperationId = "original";
-    operation.originalJournalSha256 = hash("original journal");
-    operation.originalDecisionSha256 = hash("original decision");
-    for (const name of releasePackages.filter((name) => name !== member))
-      operation.targets[name] = operation.priors[name];
-  });
-  const intended = {
-    qualified: f.f.qualified,
-    qualificationSha256: f.env.QUALIFICATION_SHA,
-  };
-  assert(matchesRecoveryTarget(f.operation, member, intended));
-  assert.equal(
-    matchesRecoveryTarget(f.operation, releasePackages[1], intended),
-    false,
-  );
-  assert.equal(
-    matchesRecoveryTarget(f.operation, member, {
-      ...intended,
-      qualificationSha256: hash("another qualification"),
-    }),
-    false,
-  );
-  const authenticated = new Error("primary recovery archive materialized");
-  f.provider.history = async (_operation, _index, target) => {
-    assert.deepEqual(target, intended);
-    throw authenticated;
-  };
-  const originalId = f.release.id;
-  f.release.id++;
-  await assert.rejects(
-    f.runPhase("admit"),
-    /Primary recovery archive ID differs/u,
-  );
-  f.release.id = originalId;
-  await assert.rejects(f.runPhase("admit"), (error) => error === authenticated);
-  assert.deepEqual(f.writes, []);
 });
 
 test("partial recovery is bound to the original changed labels and cannot roll core back after stable completion", (t) => {

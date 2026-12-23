@@ -166,7 +166,7 @@ export function verifyFirstPartyReleaseReadiness(
   if (performance) {
     assert.ok(
       historical,
-      "The 4.0.1 performance comparison is retired for new promotion. Successor qualification is pending.",
+      "The 4.0.1 performance comparison is retired for new promotion. First-party releases use packed corpus measurements.",
     );
     verifyPerformance(readiness, release, previous);
   } else
