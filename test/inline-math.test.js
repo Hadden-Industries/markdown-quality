@@ -643,6 +643,13 @@ test("dollar runs and escapes respect scalar boundaries and soft gaps", () => {
   ])
     assert.deepEqual(spans(input), [], input);
   assert.deepEqual(spans("$a  +\r\n b$ $x$"), ["$a  +\r\n b$", "$x$"]);
+  // Only a blank line ends a formula, not a special space that starts a line.
+  for (const space of ["\u00a0", "\u2003", "\u3000", "\f"]) {
+    const formula = "$a +\n" + space + "b$";
+    assert.deepEqual(spans(formula), [formula]);
+  }
+  for (const blank of ["\n\n", "\n \t\n", "\r\n\r\n"])
+    assert.deepEqual(spans("$a +" + blank + "b$"), []);
 });
 
 test("the oracle uses the same text-node scopes as the printer", () => {

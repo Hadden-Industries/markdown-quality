@@ -320,7 +320,7 @@ export function expressionGap(text, start, end, quotes = 0) {
   if ((start - escape) % 2) return;
   let next = start + (text.startsWith("\r\n", start) ? 2 : 1);
   while (next < end && /[ \t]/u.test(text[next])) next++;
-  if (next >= end || /\s/u.test(text[next])) return;
+  if (next >= end || /[\r\n]/u.test(text[next])) return;
   let left = start;
   while (left > 0 && /[ \t]/u.test(text[left - 1])) left--;
   // Most breaks follow a word. Only another ending needs its line decoded.

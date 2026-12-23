@@ -43,7 +43,8 @@ const structure = fragments(
 const formulaProse = fragments(
   "$a$¦$¦$¦$x_{1}$¦$\\{a\\}¦_{k=1}^n$¦}_{i}$¦(b)_i¦_j$¦$c*d¦*e$¦**f$¦" +
     "$[u^k](\\s_f)$¦[l](u)¦`$`¦`x$y`¦<b>¦</b>¦![i](u$v)¦~~g$¦$h~~¦\\$¦$5¦7$¦" +
-    "one¦two.¦Three¦*four*¦_five_¦**six**¦https://a.b/$c¦[^1]¦文。¦$$¦$$a",
+    "one¦two.¦Three¦*four*¦_five_¦**six**¦https://a.b/$c¦[^1]¦文。¦$$¦$$a¦" +
+    "\u00a0¦\u3000",
 );
 const formulaStructure = fragments(
   "\n¦\n¦\n¦\n\n¦\n\n¦\n- ¦\n> ¦\n  ¦\n1. ¦\n# ¦\n$$\n¦\n$$\na\n=\nb\n$$\n¦" +
