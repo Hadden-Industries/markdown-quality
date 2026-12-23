@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   literalBlocks,
+  literalChildren,
   protectOpaqueLiterals,
 } from "../src/literal-protection.js";
 import { parse } from "../src/analysis.js";
@@ -29,6 +30,18 @@ test("the search for an open literal reads each tag of the source once", () => {
   }
   assert.equal(tagReads(500), 1001);
   assert.equal(tagReads(1000), 2001);
+});
+
+test("a block with very many children does not exhaust the call stack", () => {
+  for (const text of [
+    "Use $x$. " + "*a* ".repeat(200_000) + "$y$ *b*\n",
+    "$$ a\n\n" + "- b\n".repeat(200_000),
+    "Use <code>" + "*a* ".repeat(200_000) + "</code>.\n",
+  ]) {
+    const tree = parse(text);
+    assert.equal(literalBlocks(text, tree).size, 0);
+    assert.ok(literalChildren(text, tree.children[0]).length);
+  }
 });
 
 test("a comment mask keeps the original block kind for list continuation checks", () => {

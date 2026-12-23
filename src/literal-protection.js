@@ -27,6 +27,13 @@ export function isLiteralParagraph(source, node) {
 
 const doubleDollar = /(?<![\\$])\$\$(?!\$)/gu;
 
+// Put the children on a stack that visits them in order. A paragraph can have
+// more children than one call can take arguments.
+function pushChildren(stack, { children }) {
+  for (let i = (children?.length ?? 0) - 1; i >= 0; i--)
+    stack.push(children[i]);
+}
+
 // Every pass asks about the same nodes, so keep each answer.
 const exposures = new WeakMap();
 function exposesFormula(source, block) {
@@ -39,18 +46,20 @@ function exposesFormula(source, block) {
 // Markdown's rules for emphasis, links and other inlines cannot reach a formula
 // that lies within one text node. A pair of double dollars is a display formula,
 // and its line breaks matter too.
-function findExposedFormula(source, { position, children }) {
-  const from = position.start.offset,
-    to = position.end.offset;
+function findExposedFormula(source, block) {
+  const { children } = block;
+  const from = block.position.start.offset,
+    to = block.position.end.offset;
   if (!/\$[^$]*\$/u.test(source.slice(from, to))) return false;
   const leaves = [],
     pieces = [];
   let cursor = from;
-  const pending = children.toReversed();
+  const pending = [];
+  pushChildren(pending, block);
   while (pending.length) {
     const node = pending.pop();
     const range = diagnosticPosition(node);
-    if (node.children) pending.push(...node.children.toReversed());
+    if (node.children) pushChildren(pending, node);
     else if (range) {
       const { start, end } = range;
       if (node.type === "text") leaves.push([start.offset, end.offset]);
@@ -164,7 +173,7 @@ function* eachTextBlock({ children }) {
     while (pending.length) {
       const node = pending.pop();
       if (textBlocks.has(node.type)) yield { node, index };
-      else pending.push(...(node.children ?? []).toReversed());
+      else pushChildren(pending, node);
     }
   }
 }
@@ -175,10 +184,10 @@ function unpairedDisplay(source, block) {
   let open;
   const pending = [block];
   while (pending.length) {
-    const { type, position, children } = pending.pop();
-    if (children) pending.push(...children.toReversed());
-    else if (type === "text" && position) {
-      const { start, end } = position;
+    const node = pending.pop();
+    pushChildren(pending, node);
+    if (node.type === "text" && node.position) {
+      const { start, end } = node.position;
       for (const { index } of source
         .slice(start.offset, end.offset)
         .matchAll(doubleDollar))
@@ -268,9 +277,7 @@ function literalEndsWithStop(children, first, last) {
     const node = pending.pop();
     if (node.type === "text" || node.type === "inlineCode")
       pieces.push(node.value);
-    else if (node.children)
-      for (let i = node.children.length - 1; i >= 0; i--)
-        pending.push(node.children[i]);
+    else pushChildren(pending, node);
   }
   return endsWithStop(pieces.join(""));
 }
@@ -333,6 +340,7 @@ export function expressionGap(text, start, end, quotes = 0) {
   return { start: left, end: next };
 }
 
+/** Does this character end a sentence? */
 export function isStop(point) {
   return point === "…" || terminalMarks.test(point ?? "");
 }
