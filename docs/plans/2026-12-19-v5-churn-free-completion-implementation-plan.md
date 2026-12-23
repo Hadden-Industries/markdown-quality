@@ -997,6 +997,104 @@ The historical pins, frozen reports, 3,644 WebVOWL findings and resource gates a
 Review the formatter (Steps 1 to 7) and the publication change (Step 8) as two checkpoints under the review contract.
 Before each one, run the full source checks, the 130 pinned documents, the external corpora and the Step 1 gate.
 
+##### Approved resumption of Step 9 on 23 December 2026
+
+**SLICE-009 covers one redesign of the formatter and its independent comparison.**
+The maintainer approved the revised plan and resumed implementation after the two repair rounds stopped.
+Keep the selected methodology-only route, the original signed review base `dce9ecb` and the existing publication checkpoint.
+Start from clean signed `8f7e663369124228ef111fc8a42616d1e3d03bbb` on `three-oh-five`.
+The second repair review covered the 93 paths from the original base and the 721-line repair from `bd2c791`.
+Its verdict was incorrect.
+All nine preceding examples were corrected, but all seven new findings reproduced, including a confirmed page change.
+The earlier 3,184 passing tests, 27 skips and clean frozen comparison establish the starting point only.
+
+The remaining decision is whether a particular authored gap can be edited.
+The printer currently answers from one text leaf before the sentence pass sees the paragraph.
+The sentence pass separately inspects raw punctuation, sibling endings and hidden HTML wrappers.
+Those answers diverge when a quote, a comment and a marker occur together.
+Earlier fixes moved the error to the next wrapper combination.
+The revised design gives the printer access only to edits approved for the exact parsed input.
+Retain the source when that proof fails.
+
+###### Basis for the design
+
+- [CommonMark parsing](https://spec.commonmark.org/0.31.2/#appendix-a-parsing-strategy) resolves block structure and references before inlines.
+  [GFM list items](https://github.github.com/gfm/#list-items) and [line breaks](https://github.github.com/gfm/#hard-line-breaks) make the container, marker, indentation and hard-break syntax material.
+  A printer that strips indentation can create a block even when the original gap belonged to prose.
+- [HTML syntax](https://html.spec.whatwg.org/multipage/syntax.html#start-tags) and [the pre element](https://html.spec.whatwg.org/multipage/grouping-content.html#the-pre-element) explain why a slash cannot release preformatted content.
+  Preserve uncertain literal intervals before any normalization.
+  Whitespace folding in the semantic comparison cannot prove that a preformatted newline survived.
+- [DOM descendant text](https://dom.spec.whatwg.org/#concept-descendant-text-content) follows text in tree order.
+  [Unicode sentence boundaries](https://www.unicode.org/reports/tr29/#Sentence_Boundaries) treat closing punctuation and spacing as context.
+  Use these principles to carry a visible stop through markup.
+  RD-05 and the consumer guide decide the actual breaks, including permitted padding, initials and quotations.
+- [Unist positions](https://github.com/syntax-tree/unist#point) give offsets in UTF-16 code units.
+  Keep a separate source interval for each gap even when markup supplies no visible word.
+  [Prettier's printer design](https://prettier.io/docs/technical-details) separates the representation of a break from its output.
+  Reuse the existing compact edit stream for that purpose.
+  The parser, scanner, literal masks and verifier already ship with the package.
+  No dependency, public tree field, schema or installation changes are needed.
+- [Property testing](https://fast-check.dev/docs/introduction/what-is-property-based-testing/) motivates varying the placement of wrappers independently of the expected words.
+  Keep minimal failing examples with exact expected bytes alongside the combinations.
+  A second pass alone would accept the stable but destructive preformatted result.
+
+###### Implementation and evidence
+
+The lead owns integration and the signed local checkpoint.
+The following parts form a single tested change because a partial printer or comparison can conceal the same loss.
+
+1. Reproduce the seven findings before editing runtime code.
+   Exercise the raw sentence pass, the public logical operation, its independent check, the second pass and the page comparison where applicable.
+   Keep the earlier 22 regressions and ordinary editable controls.
+2. In `src/literal-protection.js`, bound literal spans from parsed tag tokens.
+   Protect the full outer interval when a nested opener can consume its closer.
+   An isolated unmatched code tag keeps its existing prose behavior.
+   Reject a proposed edit within a protected interval independently in the source verifier.
+3. In `src/sentence-layout.js` and `src/source-positions.js`, follow the displayed suffix and next word in source order through nested formatting, parsed tags and invisible comments.
+   Respect hard breaks, badges, literal boundaries, quote prefixes and hidden destinations.
+   Use the same decision for plain and styled joins, diagnostic admission and any preliminary join scan.
+   Permit a recovered sibling to bound a gap only when its missing bytes are exactly the verified continuation indentation.
+   Decide the possessive and the join on that same input, or leave the paragraph intact.
+4. In `src/markdown-printer.js`, treat marker detection as a request.
+   Consume only a matching join from the completed sentence decision, after paragraph holds and source verification.
+   Preserve a declined break and avoid promoting its marker to a new block.
+   Reuse at most one approval set per printed source view and discard it after that view.
+   Pass original mask metadata through the layout caller when needed.
+   Never reuse a decision across different source bytes, masks or trees.
+   Keep the bounded reparse, resource limits and local fallback.
+5. In `scripts/real-documents.mjs`, determine the visible sentence ending independently of the formatter.
+   Tags, empty anchors and comments contribute no words.
+   Retain the original three-way alignment, existing paragraph offsets, fixture identities and anonymous partition totals.
+   Keep all 300 judgments and investigate each changed difference against RD-01.
+
+The regression cases must distinguish these outcomes.
+
+- `Example: <pre>**first\nsecond**<pre/></pre>` must keep its literal newline.
+  Previously both renderers reported a changed page while the public operation succeeded.
+- `**Say “*Stop!*”\n2. next**` and the deeply indented marker after unresolved TeX speech must keep their breaks under RD-05.
+  The printer formerly joined them.
+  Ordinary deeply indented prose markers still join under RD-06.
+- Keep the break before `Next.` after `„<em>Stop!</em>“`, a quoted stop with a comment inside emphasis and a padded closer inside HTML.
+  All three used to join.
+  A quoted title without a stop can still continue.
+- In `- [Contact\n  a@b.org][]'s addresses. Next item.`, the earlier direct pass split only on its second call.
+  Verify stable first-pass behavior, unchanged address bytes and the two-space continuation before `Next` when edited.
+- For `<em>Stop!</em><a id="end"></a>\nNext.`, the independent comparison formerly reported nothing.
+  Removing the break must report `authoredRemoval` at offset 30.
+  A real word in the anchor must change that decision.
+
+Run the relevant sentence, printer, literal, verifier, parser, property and real-document tests.
+Apply section 6 and run `npm run check:source`, `npm test` and `node scripts/real-documents.mjs` before signing.
+Recheck the 694 comparisons, GUM, mdreflow and all 130 pinned documents before each review.
+The two approved corpus reports still require their exact order and counts.
+Check the full pinned range and the precise redesign delta in one guarded native review.
+Earlier verdicts and repair counts remain in the record.
+If a reproducible blocker survives this approved redesign, stop for the maintainer.
+When settled, the final cumulative review runs from the original base through the final signed head and includes the publication change.
+Retain failed evidence and the last signed head on interruption.
+A change to the approved rules, corpus expectations, review authority or any other stop condition returns to the maintainer.
+Keep Step 10, the deferred backport, external reviews and both holdout panels out of scope.
+
 **Formatter review and first repair round, 23 December 2026.**
 The read-only native GPT-6.3 Astra Max review of `dce9ecb` through `f876bf8` covered 55 paths and 39,398 diff lines.
 The verdict was incorrect with three P1 and ten P2 findings.
