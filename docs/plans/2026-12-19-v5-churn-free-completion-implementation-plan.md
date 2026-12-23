@@ -24,6 +24,13 @@ This section replaces Step 9, adds to the review contract and wins wherever olde
 Six decisions change earlier approvals, and the maintainer accepted all of them on 23 December 2026.
 They are listed under [What the Maintainer Decided](#what-the-maintainer-decided).
 
+### Where Things Stand Now
+
+Steps 9.1 to 9.7 are done.
+At signed `58737f1bba8842db70f6072c62240e8706321f87` every local check passes, and [Step 9.7](#step-97-pass-all-local-checks) lists the results.
+Next come the hosted checks of Step 9.8 and the one review of Step 9.9.
+The sections up to the new decisions describe the state before these steps and the trial behind them.
+
 ### How to Finish
 
 1. Stop repairing review findings one at a time.
@@ -36,11 +43,12 @@ They are listed under [What the Maintainer Decided](#what-the-maintainer-decided
 5. Run the hosted checks before that review, then freeze and release.
 
 Items 2 and 3 were built and measured as a trial on 23 December 2026.
-The results come first, and the steps below contain the code.
+The results come first.
 A second agent then rebuilt Steps 9.2 to 9.5 from this text alone and got the same results on the frozen set.
-The checks of Step 9.1 later found two gaps in the formula rule of that trial, and [Step 9.5](#step-95-keep-formulas-as-written) closes them.
+The finished code differs from the trial where the new checks, a comparison of every real document or a second reading showed a defect.
+Each step below says where.
 
-### Where Things Stand Now
+### Where Things Stood Before
 
 | Area                | State at signed `0372742aa0f96aea63ebf7c9377d91f2b9af8c43`                                                                  |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------- |
@@ -228,7 +236,7 @@ RD-16 needs no decision, because it gives the results that RD-06 and RD-07 alrea
 | 9.4  | Line breaks after a stop stay (done)                             | 9.3, RD-15        |
 | 9.5  | Formulas stay as written (done)                                  | 9.4, RD-14        |
 | 9.6  | The guide and the accepted differences match the rules (done)    | 9.5               |
-| 9.7  | All local checks pass                                            | 9.6               |
+| 9.7  | All local checks pass (done)                                     | 9.6               |
 | 9.8  | Hosted checks pass on Linux and every supported Node version     | 9.7, RD-19        |
 | 9.9  | One review of the formatter and the publication change           | 9.8, RD-17, RD-18 |
 | 10   | Freeze and release, as in [Step 10](#step-10-freeze-and-release) | 9.9               |
@@ -424,18 +432,37 @@ The three differences in `b619358411ad` that the trial showed do not occur any m
 
 #### Step 9.7: Pass all local checks
 
-Run these on one signed commit:
+**Done on 23 December 2026** at signed `58737f1bba8842db70f6072c62240e8706321f87`, on Windows x64 with Node 26.15.0 and npm 12.2.3.
 
-1. `npm run check:source`, `npm run check:architecture`, the dependency graph and the full test suite.
-   Check `node --version` first.
-   The proof tests accept only the pinned versions, and a package manager can upgrade Node unasked.
-2. `node scripts/real-documents.mjs`, with the formula check.
-3. The long search: one million documents of each of the four kinds, with a seed that no earlier run used.
-4. The 694 comparisons, the external corpora and the 130 pinned documents.
+| Check                                                                  | Result                                                                                       |
+| ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `npm run check:source`, `npm run check:architecture`, dependency graph | passed, 78 shipped modules, no new finding                                                   |
+| `npm test`                                                             | 3,307 passed, 0 failed                                                                       |
+| `node scripts/real-documents.mjs`                                      | passed in both parts, with no unexplained difference and no unjudged sample                  |
+| `node scripts/search-pages.mjs 1000000 970001`                         | no harm in 4,000,000 generated documents, in less than five minutes                          |
+| `node scripts/compare-formatters.mjs`                                  | 694 comparisons identical to `0372742`, with no success that only Snapper achieved           |
+| All 217 Markdown files at the two pinned public commits                | same output and same findings as `0372742`, and these files include the 130 pinned documents |
 
-**Done when** every item passes and the search finds nothing.
-If it finds something, leave that text as written, add its shape to the generator and start again with a new seed.
+| Frozen set                                                                | `0372742`, open | Now, open | `0372742`, held back | Now, held back |
+| ------------------------------------------------------------------------- | --------------: | --------: | -------------------: | -------------: |
+| Refusals, confirmed page changes, second-format changes, remaining errors |               0 |         0 |                    0 |              0 |
+| Damaged formulas                                                          |              92 |         0 |                   27 |              0 |
+| Sentence breaks that only Snapper makes                                   |              56 |        56 |                   19 |             19 |
+| Wrapped lines that only Snapper joins                                     |             341 |       345 |                  121 |            121 |
+| Authored breaks lost after a stop                                         |               3 |         1 |                    1 |              0 |
+| Sentence breaks that only v5 makes                                        |          22,044 |    22,049 |                5,103 |          5,080 |
+| Blocks kept as written                                                    |              21 |        38 |                   12 |             16 |
+
+- `src` has 172 fewer lines than at `0372742`, and the open documents format about 5% faster.
+- A second reading of the finished module found one more defect, which the short generated documents could not show.
+  A paragraph or list with several hundred thousand parts crashed the search for formulas.
+  `58737f1` repairs it and adds a test.
+- The twelve findings of the last review, rebuilt from its report, behave as [the table below](#what-happens-to-the-twelve-findings) says.
+
+If a later search finds something, leave that text as written, add its shape to the generator and start again with a new seed.
 Do not teach the formatter to handle the case.
+Check `node --version` before each run.
+The proof tests accept only the pinned versions, and a package manager can upgrade Node unasked.
 
 #### Step 9.8: Run the hosted checks early
 
@@ -521,9 +548,9 @@ Do not add a rule for them.
 
 ### Not Yet Tested
 
-- The trial ran only on Windows x64 with Node 26.15.0.
+- All local checks ran only on Windows x64 with Node 26.15.0.
   The hosted checks and the packed time and memory limits have not run on this branch.
-- Nobody else has reviewed the trial code.
+- Nobody else has reviewed the code of Steps 9.1 to 9.7.
 - The page check relies on the project's parser for the blocks.
   An error that the parser makes both before and after stays invisible to it, and only the two renderers in the gate can catch that.
 - The 130 pinned documents were compared through their repositories, not through the packed replay.
