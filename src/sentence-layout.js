@@ -4854,15 +4854,6 @@ export function formatSentences(text, tree, options = {}) {
   return decideSentences(text, tree, options).output;
 }
 
-// A marker can become a block if indentation is dropped during printing.
-// Only completed, source-verified edits may authorize a join in this view.
-export function approvedJoins(text, tree, options) {
-  const joins = new Map();
-  for (const edit of decideSentences(text, tree, options).edits)
-    if (edit.kind === "join") joins.set(edit.start, edit.end);
-  return joins;
-}
-
 // Keep the compact admitted edit stream for the diagnostic pass. Recording
 // the verifier's full source trace is reserved for explicit observers.
 function decideSentences(

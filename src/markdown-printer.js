@@ -6,15 +6,9 @@ import {
   literalChildren,
 } from "./literal-protection.js";
 import { digest, fail } from "./contracts.js";
-import {
-  consumeLinePrefix,
-  numericContinuation,
-  printableText,
-} from "./source-positions.js";
-import { approvedJoins } from "./sentence-layout.js";
+import { printableText } from "./source-positions.js";
 import { emphasisMarker } from "./policy-formatting.js";
-import { recoveredProseRange } from "./markdown-inlines.js";
-import { contentStart, continuationIndent } from "./markdown-parser.js";
+import { contentStart, needsIndent } from "./markdown-parser.js";
 
 const eol = /\r\n|\r|\n/gu;
 const horizontalEdges = /^[ \t]+|[ \t]+$/gu;
@@ -142,86 +136,40 @@ function imageLabel(raw) {
   fail("PRESERVATION", "Image label has no final authored bracket.");
 }
 
-// printableText removes indentation. Match physical continuations against
-// the authored line, then carry only their LF offsets into prose layout.
-function indentedMarkers(text, node, block, raw, { quotes, acceptsJoin }) {
-  if (!node.position || !/\n[-0-9+*#=~\x60]/u.test(raw)) return;
-  const source = text.slice(contentStart(node), node.position.end.offset);
-  const marker =
-    /(?:[-+*](?=[ \t\r\n]|$)|#{1,6}(?=[ \t\r\n]|$)|(?:-+|=+)[ \t]*(?=[\r\n]|$)|~{3,}|\x60{3,}[^\x60\r\n]*(?=[\r\n]|$))/uy;
-  let cursor = 0,
-    joins;
-  for (const match of source.matchAll(eol)) {
-    const at = raw.indexOf("\n", cursor);
-    cursor = at + 1;
-    const start = contentStart(node) + match.index + match[0].length;
-    const right = consumeLinePrefix(
-      text,
-      start,
-      node.position.end.offset,
-      quotes,
-      block,
-    );
-    // Container normalization can move a tab to a different tab stop.
-    // At the document margin the original whitespace is already stable.
-    const columns = continuationIndent(block, start);
-    const indent =
-      columns === undefined ? text.slice(start, right) : " ".repeat(columns);
-    marker.lastIndex = right;
-    // A lazy line has no authored quote prefix. The printer must decide
-    // whether to join it before supplying a prefix of its own.
-    const numberEnd = numericContinuation(raw, at + 1);
-    // GFM permits an ordered list starting at one to interrupt a paragraph.
-    // Keep its indentation when the sentence decision declines the join.
-    const structural =
-      (/^(?: {4}| {0,3}\t)/u.test(indent) && marker.test(text)) ||
-      (numberEnd >= 0 && Number(raw.slice(at + 1, numberEnd - 1)) === 1);
-    if (!structural && numberEnd < 0) continue;
-    let left = start - match[0].length;
-    while (left > contentStart(node) && /[ \t]/u.test(text[left - 1])) left--;
-    if (acceptsJoin(left, right)) (joins ??= new Map()).set(at, " ");
-    else if (structural) (joins ??= new Map()).set(at, "\n" + indent);
-  }
-  return joins;
-}
-
-function normalizeText(raw, heading, quotes, joins) {
+function normalizeText(raw, heading, quotes) {
   let offset = 0;
   const pieces = [];
   const softGap = heading || quotes ? undefined : expressionGap;
-  const prose = (part) => normalizeProse(part, heading, joins, offset);
   for (const range of dollarLayout(raw, 0, raw.length, softGap)) {
-    pieces.push(prose(raw.slice(offset, range.start)));
-    // A selected expression protects literal spacing. Only an approved
-    // marker join replaces a whole gap. A declined break keeps even the
-    // whitespace before its LF and regains its structural indentation.
-    let from = range.start;
-    if (joins && !heading && range.joins)
-      for (const gap of range.joins) {
-        const lf = raw.indexOf("\n", gap.start);
-        const replacement = joins.get(lf);
-        if (replacement === undefined) continue;
-        const start = replacement === " " ? gap.start : lf;
-        pieces.push(raw.slice(from, start), replacement);
-        from = gap.end;
-      }
-    pieces.push(raw.slice(from, range.end));
+    pieces.push(
+      normalizeProse(raw.slice(offset, range.start), heading),
+      raw.slice(range.start, range.end),
+    );
     offset = range.end;
   }
-  if (!offset) return prose(raw);
-  pieces.push(prose(raw.slice(offset)));
+  if (!offset) return normalizeProse(raw, heading);
+  pieces.push(normalizeProse(raw.slice(offset), heading));
   return pieces.join("");
 }
 
-function normalizeProse(raw, heading, joins, offset) {
-  if (joins && !heading)
-    return raw.replace(/[ \t]*\n[ \t]*|[ \t]+/gu, (gap, at) => {
-      const lf = gap.indexOf("\n");
-      if (lf < 0) return " ";
-      return joins.get(offset + at + lf) ?? "\n";
-    });
-  const spaced = raw.replace(/[ \t]*\n[ \t]*/gu, heading ? " " : "\n");
-  return spaced.replace(/[ \t]+/gu, " ");
+function normalizeProse(raw, heading) {
+  return raw
+    .replace(/[ \t]*\n[ \t]*/gu, heading ? " " : "\n")
+    .replace(/[ \t]+/gu, " ");
+}
+
+// Four columns keep a line that could start a block inside its paragraph, in
+// every container. The sentence pass alone decides whether that line joins.
+// The text can itself start a line, and another inline can continue its last.
+function indentMarkers(plain, startsLine, continued) {
+  const rows = plain.split("\n");
+  return rows
+    .map((row, i) => {
+      if (!i && !startsLine) return row;
+      const line = continued && i === rows.length - 1 ? row + "x" : row;
+      return needsIndent(line) ? "    " + row : row;
+    })
+    .join("\n");
 }
 
 function renderInlines(text, block, context) {
@@ -234,44 +182,28 @@ function renderInlines(text, block, context) {
       )
       .join("");
   }
-  const render = (child, index, siblings, identifier = false, parent) => {
-    // Recovered prose has lost its indentation and may contain decoded
-    // syntax. Print the authored spelling for marker candidates. Only
-    // acceptsJoin can authorize changing a physical break in that range.
-    const position =
-      !child.position &&
-      child.type === "text" &&
-      !heading &&
-      !table &&
-      /[\r\n][-0-9+*#=~\x60]/u.test(child.value) &&
-      recoveredProseRange(child);
-    const node = position ? { ...child, position } : child;
+  const render = (node, index, siblings, identifier = false, parent) => {
     const raw = node.position
       ? sourceOf(text, node, quotes, block)
       : (node.value ?? "");
     switch (node.type) {
       case "text": {
-        let plain = normalizeText(
-          raw,
-          heading,
-          quotes,
-          indentedMarkers(text, node, block, raw, context),
-        );
-        // A lazy continuation can start with a literal greater-than sign.
-        // It must not become a new quote after canonical indentation.
-        if (quotes) plain = plain.replaceAll("\n>", "\n\\>");
+        let plain = normalizeText(raw, heading, quotes);
         // A numeric marker at the edge of a label is still followed by
         // inline syntax. Limit standalone number escapes to paragraph text.
         if (siblings === children && !heading && !table)
           plain = plain.replace(/\n([0-9]{1,9})\.(?=\n|$)/gu, "\n$1\\.");
         // A hard break loses indentation even inside emphasis or a link.
         // Shortcut and collapsed labels must retain their identifier.
-        if (
-          !identifier &&
-          siblings?.[index - 1]?.type === "break" &&
-          /^#{1,6}(?:[ \t]|$)/u.test(plain)
-        )
+        const afterBreak = siblings?.[index - 1]?.type === "break";
+        if (!identifier && afterBreak && /^#{1,6}(?:[ \t]|$)/u.test(plain))
           plain = "\\" + plain;
+        if (!heading && !table)
+          plain = indentMarkers(
+            plain,
+            afterBreak,
+            Boolean(siblings?.[index + 1]),
+          );
         return context.taskContinuation
           ? plain.replaceAll("\n", "\n" + context.taskContinuation)
           : plain;
@@ -291,7 +223,8 @@ function renderInlines(text, block, context) {
       case "html":
         if (heading && /[\r\n]/u.test(node.value))
           fail("PRESERVATION", "An ATX heading cannot contain multiline HTML.");
-        return lines(node.value).join("\n");
+        // A paired literal can cross lines whose container prefix is not its own.
+        return node.literal ? raw : lines(node.value).join("\n");
       case "emphasis":
       case "strong":
       case "delete": {
@@ -432,13 +365,8 @@ function prefixRows(value, first, continuation, empty = "") {
 export function printMarkdown(
   text,
   tree,
-  { endOfLine = "lf", tabWidth = 2, sentenceView } = {},
+  { endOfLine = "lf", tabWidth = 2 } = {},
 ) {
-  let joins;
-  function acceptsJoin(start, end) {
-    joins ??= approvedJoins(text, tree, { endOfLine, ...sentenceView });
-    return joins.get(start) === end;
-  }
   const eolBytes =
     endOfLine === "crlf" || (endOfLine === "preserve" && text.includes("\r\n"))
       ? "\r\n"
@@ -587,7 +515,17 @@ export function printMarkdown(
           })
           .join("");
       case "code": {
-        const value = lines(node.value).join("\n");
+        // CommonMark leaves blank lines after an indented block outside it.
+        // Where the parser kept one, the guard holds the block.
+        const fenced = /^[\x60~]{3}/u.test(
+          text.slice(
+            node.position.start.offset,
+            node.position.start.offset + 3,
+          ),
+        );
+        const value = lines(
+          fenced ? node.value : node.value.replace(/(?:\r\n?|\n)\s*$/u, ""),
+        ).join("\n");
         const language = node.lang
           ? node.lang + (node.meta ? " " + node.meta : "")
           : "";
@@ -654,7 +592,6 @@ export function printMarkdown(
     {
       quotes: 0,
       literalBreak,
-      acceptsJoin,
     },
     false,
     true,

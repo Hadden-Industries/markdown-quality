@@ -443,7 +443,7 @@ const prefixes = [
   [
     "deep lazy marker",
     "- Outer\n  - > Alpha\n        > beta.\n",
-    "- Outer\n  - > Alpha\n    > \\> beta.\n",
+    "- Outer\n  - > Alpha\n    >     > beta.\n",
     false,
   ],
   [

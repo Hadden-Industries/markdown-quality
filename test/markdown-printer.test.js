@@ -7,58 +7,49 @@ import { printMarkdown } from "../src/markdown-printer.js";
 const fence = "\x60".repeat(3);
 const layout = (text, options) => printMarkdown(text, parse(text), options);
 
-test("a marker join needs approval on the exact source even after an equal-width change", () => {
-  const stop = "**Say “*Stop!*”\n2. next**\n";
-  const title = stop.replace("Stop!", "Title");
-  for (const s of [stop, title, stop, title])
-    assert.equal(layout(s), s === stop ? s : s.replace("\n", " "));
-  const held = "Use \x60\x60red'' and “blue then „green\n        - more\n";
-  assert.ok(layout(held).includes("green\n"));
-});
-
-test("one verified decision covers all marker lines in a printed source view", () => {
-  for (const count of [16, 32, 64]) {
-    const text =
-      "Some text\n        - more text\n\n**Say “*Stop!*”\n2. next**\n\n"
-        .repeat(count)
-        .trimEnd() + "\n";
-    let parses = 0;
-    const printed = layout(text, {
-      sentenceView: {
-        parseCandidate: (source) => {
-          parses++;
-          return parse(source);
-        },
-      },
-    });
-    assert.equal(printed, text.replaceAll("text\n        -", "text -"));
-    assert.equal(parses, 1);
+test("the printer leaves a break before a marker to the sentence pass", () => {
+  for (const words of ["Stop!", "Title"]) {
+    const text = "**Say “*" + words + "*”\n2. next**\n";
+    assert.equal(layout(text), text);
   }
 });
 
-test("declined ordered markers retain their paragraph structure and safe indentation", () => {
-  for (const marker of ["1.", "1)", "001.", "000000001)"]) {
+test("a marker that continues styled prose keeps its paragraph and four columns", () => {
+  for (const marker of ["1.", "1)", "001.", "000000001)", "-", "#"]) {
     for (const indent of ["    ", "        ", "\t"]) {
-      const source = "**Say “*Stop!*”\n" + indent + marker + " next**\n";
-      const out = layout(source);
-      assert.equal(out, source);
+      const printed = layout(
+        "**Say “*Stop!*”\n" + indent + marker + " next**\n",
+      );
+      assert.equal(printed, "**Say “*Stop!*”\n    " + marker + " next**\n");
       assert.deepEqual(
-        parse(out).children.map((c) => c.type),
+        parse(printed).children.map((c) => c.type),
         ["paragraph"],
       );
-      assert.equal(layout(out), out);
+      assert.equal(layout(printed), printed);
     }
   }
-  assert.equal(layout("First part\n        1. next\n"), "First part 1. next\n");
 });
 
-test("partial tabs and recovered markup preserve declined marker structure", () => {
-  for (const [input, expected = input] of [
+test("tabs, recovered links, dollars and a preceding inline do not change the four columns", () => {
+  for (const [input, expected] of [
     ["- **Say “Stop!”\n\t  1. next**\n", "- **Say “Stop!”\n      1. next**\n"],
-    ["- **Say “Stop!”\n\t  - next**\n", "- **Say “Stop!” - next**\n"],
-    ["- **Say Stop!\n\t  - next**\n", "- **Say Stop!\n      - next**\n"],
-    ["**[a@b.org] Say “Stop!”\n        1. next**\n"],
-    ["**[https://example.com] Say “Stop!”\n        - next**\n"],
+    ["- **Say “Stop!”\n\t  - next**\n", "- **Say “Stop!”\n      - next**\n"],
+    ["-  **Say “Stop!”\n\t\t1. next**\n", "- **Say “Stop!”\n      1. next**\n"],
+    [
+      "**[a@b.org] Say “Stop!”\n        1. next**\n",
+      "**[a@b.org] Say “Stop!”\n    1. next**\n",
+    ],
+    [
+      "**[https://example.com] Say “Stop!”\n        - next**\n",
+      "**[https://example.com] Say “Stop!”\n    - next**\n",
+    ],
+    ["**I paid $5\n        - next 6$**\n", "**I paid $5\n    - next 6$**\n"],
+    // The break is the first character of the text after the emphasis.
+    ["*Why?*\n    - One.\n    - Two.\n", "*Why?*\n    - One.\n    - Two.\n"],
+    ["Use \x60a\x60\n     > b\n", "Use \x60a\x60\n    > b\n"],
+    // The rest of the line decides whether a dash is a marker.
+    ["One\n     - *two*\n", "One\n    - *two*\n"],
+    ["One\n     -*two*\n", "One\n-*two*\n"],
   ]) {
     const printed = layout(input);
     assert.equal(printed, expected);
@@ -70,19 +61,43 @@ test("partial tabs and recovered markup preserve declined marker structure", () 
   }
 });
 
-test("declined marker columns survive a prefix width change and a dollar span", () => {
-  for (const [text, expected = text] of [
-    [
-      "-  **Say “Stop!”\n\t\t1. next**\n",
-      "- **Say “Stop!”\n       1. next**\n",
-    ],
-    ["**[a@b.org] I paid $5\n        1. next 6$**\n"],
-    ["**[a@b.org] I paid $5\n        - next 6$**\n"],
+test("a line gets four columns only if it could become the second row of a table", () => {
+  for (const row of ["--- | ---", "|---|", ":-:", "| :- | -: |"]) {
+    const input = "One | two | three\n" + row + "\n";
+    const printed = layout(input);
+    assert.equal(printed, "One | two | three\n    " + row + "\n");
+    assert.equal(layout(printed), printed);
+  }
+  // Admonitions close with three colons, which indentation would break.
+  for (const line of [":::", ":", "|", "::: tip", "]"]) {
+    const input = "::: note\nOne\n" + line + "\n";
+    assert.equal(layout(input), input);
+  }
+  assert.equal(layout("See [one\n](u) now.\n"), "See [one\n](u) now.\n");
+});
+
+test("the printer keeps four columns before a line that could start a block, and never joins", () => {
+  for (const [source, expected] of [
+    ["Some text\n        - more text\n", "Some text\n    - more text\n"],
+    ["Some text\n\t1. more text\n", "Some text\n    1. more text\n"],
+    ["Some text\n     # more text\n", "Some text\n    # more text\n"],
+    ["Some text\n    ===\n", "Some text\n    ===\n"],
+    ["one\n    > two\n", "one\n    > two\n"],
+    ["a | b\n    - | -\n", "a | b\n    - | -\n"],
+    ["> a\n    - b\n", "> a\n>     - b\n"],
+    ["- a\n===\n", "- a\n      ===\n"],
+    ["- [ ] Stop.\n        - more\n", "- [ ] Stop.\n          - more\n"],
+    ["> $a +\n    > b$ and\n", "> $a +\n>     > b$ and\n"],
+    // These look like markers but start nothing.
+    ["Some text\n        #tag\n        -word\n", "Some text\n#tag\n-word\n"],
   ]) {
-    const printed = layout(text);
+    const printed = layout(source);
     assert.equal(printed, expected);
     assert.equal(layout(printed), expected);
-    assert.equal(parse(printed).children.length, 1);
+    assert.deepEqual(
+      parse(printed).children.map(({ type }) => type),
+      parse(source).children.map(({ type }) => type),
+    );
   }
 });
 
@@ -102,12 +117,12 @@ for (const [label, source, expected] of [
   [
     "indented paragraph markers stay in prose but real list markers stay structural",
     "Some text\n        - more text\n\n- first\n- second\n",
-    "Some text - more text\n\n- first\n- second\n",
+    "Some text\n    - more text\n\n- first\n- second\n",
   ],
   [
     "a line of indented equals signs is prose and a real underline still creates a heading",
     "A title\n===\n\nSome text\n    ===\n",
-    "# A title\n\nSome text ===\n",
+    "# A title\n\nSome text\n    ===\n",
   ],
   [
     "ordinary continuations that resemble markers retain soft breaks",
@@ -117,7 +132,7 @@ for (const [label, source, expected] of [
   [
     "deeply indented markers before styled text and at the end of a paragraph",
     "Some text\n        - *something*\n\nOne\n\t# Hi\n\nTwo\n    #\n",
-    "Some text - *something*\n\nOne # Hi\n\nTwo #\n",
+    "Some text\n    - *something*\n\nOne\n    # Hi\n\nTwo\n    #\n",
   ],
   [
     "ATX and Setext titles, authored emphasis, and paragraph spacing",

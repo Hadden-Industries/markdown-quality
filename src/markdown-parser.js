@@ -99,7 +99,7 @@ function joinLines(lines) {
     .join("");
 }
 
-// Retain the removed prefix and the indent measured inside the container.
+// Store only the prefix extents actually removed by the container parser.
 // Public tree fields and decoded inline values carry no hidden coordinates.
 const prefixes = new WeakMap();
 const taskSeparators = new WeakMap();
@@ -119,13 +119,7 @@ export function contentStart(node) {
 export function continuationStart(block, lineStart) {
   const task = taskSeparator(block);
   if (task?.lineStart === lineStart) return task.end;
-  return prefixes.get(block)?.get(lineStart)?.start ?? lineStart;
-}
-
-// This includes any unconsumed columns of a tab spanning the prefix.
-// Later tabs were measured from their original physical column.
-export function continuationIndent(block, lineStart) {
-  return prefixes.get(block)?.get(lineStart)?.indent;
+  return prefixes.get(block)?.get(lineStart) ?? lineStart;
 }
 
 function inlines(node, lines, ctx, table = false) {
@@ -140,11 +134,7 @@ function inlines(node, lines, ctx, table = false) {
     if (i) {
       const previous = lines[i - 1];
       const lineStart = previous.end + previous.eol.length;
-      if (start > lineStart || (line.lazy && line.indent))
-        (removed ??= new Map()).set(lineStart, {
-          start,
-          indent: line.indent,
-        });
+      if (start > lineStart) (removed ??= new Map()).set(lineStart, start);
     }
     // A tab crossing a container boundary contributes its remaining
     // columns to a literal even though it occupies just one source unit.
@@ -266,6 +256,19 @@ function startsBlock(line, interrupt = true) {
     !!list &&
     (!interrupt ||
       ((!list.ordered || list.number === 1) && !!list.rest.content))
+  );
+}
+
+/** Could this line of prose start or restyle a block at the margin? The
+ * parser admitted it as prose because of its indentation, or because the row
+ * above it has a different number of cells. */
+export function needsIndent(content) {
+  if (!content) return false;
+  const line = lineOf(content, 0, "");
+  return (
+    startsBlock(line) ||
+    underline.test(content) ||
+    Boolean(columnAlignments(line))
   );
 }
 
@@ -681,18 +684,10 @@ function cells(line) {
   });
 }
 
-function tableHeader(lines, index) {
-  const head = lines[index],
-    row = lines[index + 1];
-  if (
-    !row ||
-    head.indent >= 4 ||
-    row.indent >= 4 ||
-    row.lazy ||
-    listMarker(row) ||
-    !/^[|:\-][|:\- \t]*$/u.test(row.content) ||
-    !/[|:]/u.test(row.content)
-  )
+// Read the row that separates a table's header from its body. Each cell holds
+// only dashes, with a colon on the side to which the column aligns.
+function columnAlignments(row) {
+  if (!/^[|:\-][|:\- \t]*$/u.test(row.content) || !/[|:]/u.test(row.content))
     return;
   const align = [];
   for (const cell of cells(row)) {
@@ -708,7 +703,22 @@ function tableHeader(lines, index) {
           : null,
     );
   }
-  if (align.length === cells(head).length) return align;
+  return align;
+}
+
+function tableHeader(lines, index) {
+  const head = lines[index],
+    row = lines[index + 1];
+  if (
+    !row ||
+    head.indent >= 4 ||
+    row.indent >= 4 ||
+    row.lazy ||
+    listMarker(row)
+  )
+    return;
+  const align = columnAlignments(row);
+  if (align?.length === cells(head).length) return align;
 }
 
 function table(lines, index, align, ctx) {

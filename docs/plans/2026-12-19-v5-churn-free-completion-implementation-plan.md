@@ -224,7 +224,7 @@ RD-16 needs no decision, because it gives the results that RD-06 and RD-07 alrea
 | ---- | ---------------------------------------------------------------- | ----------------- |
 | 9.1  | The missing checks exist and fail on the current head (done)     | nothing           |
 | 9.2  | Raw HTML rule (done)                                             | 9.1, RD-13        |
-| 9.3  | The printer keeps indentation and never joins                    | 9.2               |
+| 9.3  | The printer keeps indentation and never joins (done)             | 9.2               |
 | 9.4  | Line breaks after a stop stay                                    | 9.3, RD-15        |
 | 9.5  | Formulas stay as written                                         | 9.4, RD-14        |
 | 9.6  | The guide and the accepted differences match the rules           | 9.5               |
@@ -307,19 +307,28 @@ The formula check also found two gaps in the trial, which Step 9.5 closes:
 
 #### Step 9.3: Keep indentation in the printer
 
-- **Files:** `src/markdown-printer.js`, `src/markdown-parser.js`, `src/formatting.js`, `src/sentence-layout.js` and their tests.
-- **Delete:** `indentedMarkers`, `acceptsJoin`, the `joins` arguments and the branch in `render` that gives recovered text its authored position, all in the printer.
-  Delete `approvedJoins` in the sentence module, `continuationIndent` in the parser, and the `sentenceView` option that `layoutPolicy` passes to the printer.
-  The prefix map in the parser stores offsets again, as it did at `f876bf8`.
-  `normalizeText` and `normalizeProse` then only fold whitespace, as shown below.
-- **Add:** `needsIndent` to the parser and `indentMarkers` to the printer.
-  Call it on each text node outside headings and tables, after the escape for `#`.
-  It also replaces the escape for `>` in a quote.
-- **Literal nodes:** print a paired inline literal from the source text without its container prefix.
-  HTML blocks print as before.
-- **Indented code:** drop the blank lines that the parser keeps at the end of a block without a fence.
+**Done on 23 December 2026.**
+
+- **Printer:** `indentMarkers` puts four spaces in front of each line of prose that could start or restyle a block at the margin.
+  It runs on every text node outside headings and tables, and it replaces the escape for `>` in a quote.
+- **Parser:** `needsIndent` answers that question with the parser's own `startsBlock` and its own test for the second row of a table, so there is no second list of markers.
+  The prefix map stores offsets again, as it did at `f876bf8`.
+- **Removed:** `indentedMarkers`, `acceptsJoin`, `approvedJoins`, `continuationIndent`, the `joins` arguments and the `sentenceView` option of the printer.
+  The sentence pass alone decides whether a line joins.
+- **Literal nodes:** a paired inline literal prints from the source text without its container prefix.
+- **Indented code:** the printer drops the blank lines that the parser keeps at the end of a block without a fence.
   CommonMark leaves them out, and the guard then keeps the block as written.
-- **Done when** these examples hold, a second direct print changes nothing and the other three examples in RD-06 still pass:
+- **Changed from the trial:** a comparison of every real document with the previous commit found two defects that the totals had hidden.
+  - The trial indented a line with only colons.
+    `:::` closes an admonition in Docusaurus and VuePress, and four spaces in front of it break the box.
+    That happened in 41 open documents.
+  - The trial skipped a line whose break directly follows styled text, a link or code.
+    The guard then kept the whole paragraph as written.
+- **Real documents:** four open documents differ from the previous commit.
+  In one, list-like lines in a quote stay separate.
+  In one, an indented code block stays as written.
+  The other two contain MkDocs admonitions, which are a [known limit](#known-limits).
+- **Result:** these examples hold, a second direct print changes nothing, and the other three examples in RD-06 still pass:
 
 | Input                              | Result                            |
 | ---------------------------------- | --------------------------------- |
@@ -329,75 +338,6 @@ The formula check also found two gaps in the trial, which Step 9.5 closes:
 | `- a\n===\n`                       | `- a ===\n`                       |
 | `one\n    > two\n`                 | `one > two\n`                     |
 | `- [ ] Stop.\n        - more\n`    | `- [ ] Stop.\n          - more\n` |
-
-```js
-// src/markdown-parser.js
-/** Could this line of prose start or restyle a block at the margin? The
- * parser admitted it as prose only because of its indentation. */
-export function needsIndent(content) {
-  return (
-    startsBlock(lineOf(content, 0, "")) ||
-    underline.test(content) ||
-    /^[|:-][|:\- \t]*$/u.test(content)
-  );
-}
-
-// src/markdown-printer.js
-function normalizeText(raw, heading, quotes) {
-  let offset = 0;
-  const pieces = [];
-  const softGap = heading || quotes ? undefined : expressionGap;
-  for (const range of dollarLayout(raw, 0, raw.length, softGap)) {
-    pieces.push(
-      normalizeProse(raw.slice(offset, range.start), heading),
-      raw.slice(range.start, range.end),
-    );
-    offset = range.end;
-  }
-  if (!offset) return normalizeProse(raw, heading);
-  pieces.push(normalizeProse(raw.slice(offset), heading));
-  return pieces.join("");
-}
-
-function normalizeProse(raw, heading) {
-  return raw
-    .replace(/[ \t]*\n[ \t]*/gu, heading ? " " : "\n")
-    .replace(/[ \t]+/gu, " ");
-}
-
-// Four columns keep a marker-like line inside its paragraph in every
-// container. The sentence pass alone decides whether that line joins.
-function indentMarkers(plain, first, continued) {
-  return plain.replace(/(^|\n)([^\n]*)/gu, (row, lf, content, at) => {
-    if (!lf && !first) return row;
-    const last = at + row.length === plain.length;
-    return needsIndent(content + (last && continued ? "x" : ""))
-      ? lf + "    " + content
-      : row;
-  });
-}
-
-// In the "text" case of renderInlines
-const afterBreak = siblings?.[index - 1]?.type === "break";
-if (!identifier && afterBreak && /^#{1,6}(?:[ \t]|$)/u.test(plain))
-  plain = "\\" + plain;
-if (!heading && !table)
-  plain = indentMarkers(plain, afterBreak, Boolean(siblings?.[index + 1]));
-
-// In the inline "html" case, where raw has no container prefix
-return node.literal ? raw : lines(node.value).join("\n");
-
-// In the "code" case
-const fenced = /^[\x60~]{3}/u.test(
-  text.slice(
-    node.position.start.offset,
-    node.position.start.offset + 3,
-  ),
-);
-const value = lines(
-  fenced ? node.value : node.value.replace(/(?:\r\n?|\n)\s*$/u, ""),
-).join("\n");
-```
 
 #### Step 9.4: Keep line breaks after a stop
 
@@ -730,7 +670,11 @@ Do not add a rule for them.
   The two renderers in the gate both objected to 37 of 100,000 generated documents of that kind, and GitHub's own renderer to 6 of those.
 - An inline code span that continues on a line with too little indentation for its list item.
   The parser keeps that indentation as spaces in the code, in one open document.
-- Syntax that GFM does not define, such as MkDocs admonitions.
+- Syntax that GFM does not define, such as the admonitions of MkDocs and Docusaurus.
+  GFM reads the first lines of such a box as one paragraph, so the formatter can join them.
+- A `style` attribute with `white-space: nowrap`, and an inline SVG with shapes inside.
+  Both stop formatting, although neither can keep whitespace in the text that follows.
+  This happens in three open documents.
 - Sentence breaks inside emphasis, including text that Markdown takes for emphasis.
 
 ### Not Yet Tested

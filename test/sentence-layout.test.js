@@ -173,6 +173,8 @@ for (const [label, input, expected = input, printed = expected] of [
   [
     "displayed boundary declined ordered marker",
     "**Say “*Stop!*”\n        1. next**\n",
+    undefined,
+    "**Say “*Stop!*”\n    1. next**\n",
   ],
   [
     "displayed boundary encoded closing quotation",
@@ -238,6 +240,8 @@ for (const [label, input, expected = input, printed = expected] of [
   [
     "source-aware unresolved speech before marker",
     "Use ``red'' and “blue then „green\n        - more\n",
+    undefined,
+    "Use ``red'' and “blue then „green\n    - more\n",
   ],
   ["source-aware closing HTML inside quotation", "„<em>Stop!</em>“\nNext.\n"],
   [
@@ -362,11 +366,13 @@ for (const [label, input, expected = input, printed = expected] of [
     "lazy quote marker",
     "> Some text\n    - more text\n",
     "> Some text - more text\n",
+    "> Some text\n>     - more text\n",
   ],
   [
     "lazy quote number",
     "> Some text\n    2. more text\n",
     "> Some text 2. more text\n",
+    "> Some text\n> 2. more text\n",
   ],
   [
     "recovered list continuation",
@@ -1749,10 +1755,17 @@ test("the public formatter sees the original comment and words after its protect
 });
 
 test("sentence edits do not turn continued prose into a list or a table", async () => {
-  for (const body of [
-    "Ready! 1. [^†] follow the link.\n\n[^†]: Note.\n",
-    "A | Done. 🎉 <!-- note --> B | C.\n--- | ---\n",
-    "> A | Done. 🎉 <!-- note --> B | C.\n> --- | ---\n",
+  for (const [body, formatted = body] of [
+    ["Ready! 1. [^†] follow the link.\n\n[^†]: Note.\n"],
+    // The row of dashes keeps four columns, so the text above it can split.
+    [
+      "A | Done. 🎉 <!-- note --> B | C.\n--- | ---\n",
+      "A | Done.\n🎉 <!-- note --> B | C.\n    --- | ---\n",
+    ],
+    [
+      "> A | Done. 🎉 <!-- note --> B | C.\n> --- | ---\n",
+      "> A | Done.\n> 🎉 <!-- note --> B | C.\n>     --- | ---\n",
+    ],
   ]) {
     assert.equal(formatSentences(body, parse(body)), body);
     assert.equal(
@@ -1781,7 +1794,7 @@ test("sentence edits do not turn continued prose into a list or a table", async 
       if (mode === "format")
         assert.equal(
           Buffer.from(report.document.contentBase64, "base64").toString(),
-          body,
+          formatted,
         );
     }
   }
@@ -1829,10 +1842,16 @@ test("prose lookahead observes opaque lines, escape spelling and empty-link dest
 });
 
 test("block previews include joined marker padding, absorbed table rows and restored literal pipes", async () => {
-  for (const body of [
-    "Ready! 1)\nNext step!🔗 [](./)\n",
-    "- A | Ready! [^†] .env | C.\n  --- | ---\n  H | I\n  --- | ---\n\n[^†]: Note.\n",
-    "A | B | Ready! [^†] .env <!-- | --> C.\n--- | ---\n\n[^†]: Note.\n",
+  for (const [body, formatted = body] of [
+    ["Ready! 1)\nNext step!🔗 [](./)\n"],
+    [
+      "- A | Ready! [^†] .env | C.\n  --- | ---\n  H | I\n  --- | ---\n\n[^†]: Note.\n",
+      "- A | Ready!\n  [^†] .env | C.\n      --- | ---\n  | H   | I   |\n  | --- | --- |\n\n[^†]: Note.\n",
+    ],
+    [
+      "A | B | Ready! [^†] .env <!-- | --> C.\n--- | ---\n\n[^†]: Note.\n",
+      "A | B | Ready!\n[^†] .env <!-- | --> C.\n    --- | ---\n\n[^†]: Note.\n",
+    ],
   ]) {
     assert.equal(formatSentences(body, parse(body)), body);
     for (const mode of ["check", "format"]) {
@@ -1847,10 +1866,7 @@ test("block previews include joined marker padding, absorbed table rows and rest
       if (mode === "format")
         assert.equal(
           Buffer.from(report.document.contentBase64, "base64").toString(),
-          body.replace(
-            "\n  H | I\n  --- | ---\n",
-            "\n  | H   | I   |\n  | --- | --- |\n",
-          ),
+          formatted,
         );
     }
   }

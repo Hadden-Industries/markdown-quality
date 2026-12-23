@@ -508,7 +508,7 @@ test("opaque markup, line-start escapes and adjacent formulas survive both layou
     [
       "literal continuation marker",
       "> Alpha\n    > $x  +  y$.\n",
-      "> Alpha\n> \\> $x  +  y$.\n",
+      "> Alpha\n>     > $x  +  y$.\n",
     ],
     ["nested continuation marker", "- Outer\n  - > Alpha\n    > $x  +  y$.\n"],
     ["paired heading tags", "## <em>Title</em>\n\nPay $5.\n"],

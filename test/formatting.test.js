@@ -45,6 +45,12 @@ for (const [input, expected] of [
     "Some text\n        " + marker + "\n",
     "Some text " + marker + "\n",
   ]),
+  // Four columns keep a line that could start a block inside its paragraph.
+  ["Stop.\n        - more text\n", "Stop.\n    - more text\n"],
+  ["> a\n    - b\n", "> a\n>     - b\n"],
+  ["- a\n===\n", "- a ===\n"],
+  ["one\n    > two\n", "one > two\n"],
+  ["- [ ] Stop.\n        - more\n", "- [ ] Stop.\n          - more\n"],
 ]) {
   test("safe layout avoids holding " + JSON.stringify(input), async () => {
     const config = {

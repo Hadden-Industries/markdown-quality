@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { isDeepStrictEqual } from "node:util";
-import { defaultAnalyzerLimits } from "./analyzer-limits.js";
 import { formatLayout } from "./literal-layout.js";
 import { taskSeparator } from "./markdown-parser.js";
 import { checkProse } from "./prose-diagnostics.js";
@@ -80,31 +79,10 @@ async function guardedFormat(text, context, engine, memo, precheck) {
   };
   const protect = (source) => protectOpaqueLiterals(source, memo, endOfLine);
   async function layoutPolicy(protectedLiterals) {
-    // Keep positional evidence tied to the exact masked tree being printed.
-    // Object-valued options bypass layout reuse in the document memo.
-    const {
-      text: input,
-      inlineHtml,
-      inlineEndings,
-      restore,
-    } = protectedLiterals;
-    const layoutOptions =
-      /(?:\r\n?|\n)[ \t>]*(?:[-+*#=~\x60]|[0-9]{1,9}[.)][ \t])/u.test(input)
-        ? {
-            ...options,
-            sentenceView: {
-              inlineHtml,
-              inlineEndings,
-              restore,
-              parseCandidate: tree,
-              maximumBytes: (
-                context.config.analyzerLimits ?? defaultAnalyzerLimits
-              ).maxSentenceFormatterOutputBytes,
-            },
-          }
-        : options;
     return canonicalizePolicy(
-      restore(await formatLayout(input, layoutOptions, memo)),
+      protectedLiterals.restore(
+        await formatLayout(protectedLiterals.text, options, memo),
+      ),
       memo,
     );
   }
