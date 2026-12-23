@@ -103,7 +103,9 @@ An explicit path also covers a new draft before Git tracks it.
 node src/cli.js check --root . -- docs/path-to-file.md
 ```
 
-If formatting refuses a write with remaining `sentence/fused` findings, split the affected prose sentences across soft lines.
+For a `sentence/fused` error, run `format` or split the sentences across soft lines.
+A `sentence/fused` finding marked `info` means the formatter left the text as written and does not block a write, even in strict mode.
+If the text contains separate sentences, add the missing space or soft line break where you intend the boundary.
 Review the diff and run the focused check again.
 
 `format:markdown` and `check:markdown` invoke this source CLI directly with `--reconcile-inventory git`, so selection is reconciled with tracked Git Markdown; no self-dependency is installed.

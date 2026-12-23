@@ -185,135 +185,142 @@ Formatting whitespace policy, canonical layout and preservation guards are not l
 
 ## Sentence layout
 
-The first-party formatter aims to put each prose sentence on its own line.
-It reads Markdown paragraphs, including prose inside lists and quotations.
-It can replace an existing gap with a line break or join a soft continuation with a space.
-It keeps paragraph boundaries and explicit hard breaks.
-For example, `First sentence. Second sentence.` becomes two lines.
-The decimal in `Version 3.14 is ready.` stays together.
-
-The formatter considers the punctuation and the first word of the next sentence.
-A period before a lowercase continuation usually stays on the same line.
+The formatter aims for one prose sentence per source line, including in lists and quotations.
+It replaces ordinary spaces or tabs between sentences with a line break and joins a soft continuation with a space.
+Paragraph boundaries, hard breaks and nonbreaking spaces stay in place.
+A period before a lowercase word usually continues the sentence.
 Question marks, exclamation marks and ideographic stops can separate sentences without a capital letter.
-Abbreviations, initials, quotes and Markdown references affect that decision.
-For example, `Dr. Vale arrived. She sat down.` breaks before `She`.
-An attached shortcut citation such as `See this.[ref]` with a matching definition can stay beside the preceding period.
-An inline link with visible text can start a new sentence.
+
+- In `Dr. Vale arrived. She sat down.` the break comes before `She`.
+  Decimals such as `3.14` and initials such as `J.` and `J.-P.` stay together.
+- A final capital attached to a word by `&` or `-` can end a sentence.
+  `The run ends with a Q&A. A later step sends the notes.` breaks before `A later`.
+  `The export uses PROV-O. Each record has a source.` breaks before `Each`.
+- Three periods between identifiers with the same stem and decimal suffixes form a range, as in `A_1...A_9`.
+  A factorial before a paired closing floor bracket belongs to the expression, as in `⌊(n−1)!⌋`.
+
+### Wrapped lines
+
+A list continuation can join before code, a link or emphasis.
+The join consumes the continuation indentation.
+A standalone HTML comment between list paragraphs does not prevent an independently verified edit.
+
+Within emphasis, strong text, strikethrough and visible link text, the formatter joins ordinary soft wraps without inserting sentence breaks.
+For example, `**off by\ndefault**` becomes `**off by default**`, where `\n` represents a newline.
+In `[the guide][id]` only the displayed words can rejoin.
+Shortcut and collapsed reference labels retain their spelling because they also identify the target.
+
+The formatter keeps explicit quote continuations, one badge per line, breaks inside code and breaks after an attached `<br>`.
+A sentence stop followed by closing marks and a line break stays separate from a word beginning with a capital or digit, even across closing emphasis markers.
+An invisible HTML comment cannot cancel the preceding sentence stop.
+A lowercase continuation after three periods can rejoin the preceding words.
 
 ### What counts as prose
 
-Version 5 uses the Markdown structure to decide which words and punctuation belong to a sentence.
-The examples below describe the first-party policy.
-Punctuation at a Markdown boundary can produce a different result from 4.0.1.
+The sentence pass skips headings and tables.
+Inline code and paired inline HTML `<code>` elements protect their contents, including nested markup.
+An inline code span, emphasized phrase or visible link label can start a sentence.
+Images and textless links are opaque.
+Their alternative text, destination, title and fragment supply no next word.
+Changing `[](./)` to `[](../README.md)` after a period therefore cannot create a break.
+Image descriptions and links still receive their own checks.
 
-- Images and links without a textual label are opaque boundaries.
-  An image description, URL, filename, fragment or optional title cannot supply the next word.
-  For example, changing `[](./)` to `[](../README.md)` after a period does not create a sentence break.
-  An image such as `![Logo.svg]` with a matching definition does not prevent fixes in another paragraph.
-  Alternative text and local links still receive their own checks.
-  A possessive or contraction can continue after an opaque object.
-  An adjacent `'s` can also follow an unresolved bracketed reference, a paired Liquid tag such as `{% data name %}` or closed inline math.
-  Closed math can take the ordinal endings `'st`, `'nd`, `'rd` and `'th`.
+- A shortcut reference uses its visible label.
+  A defined citation such as `See this.[ref]` can stay attached.
+  A footnote or numeric label ends a word.
+  A period encoded inside a footnote label does not start a new sentence.
+- A symbol or citation without a word can take its cue from following prose or a visible number.
+  In `Ready! [^†] .env contains settings.` the break can precede the defined footnote.
+  A letter after a number can still determine case.
+  Character references supply rendered characters, but an encoded stop cannot itself create an editable boundary.
+  A leading dot in a filename or relative path stays part of that name.
+- A bracketed sentence can start a line even with a lowercase letter if its punctuation occurs in the same plain text run.
+  A literal asterisk stays punctuation.
+  Lookahead can cross a soft wrap the formatter will join.
+  A hard break, explicit quote continuation or protected separator stops it.
+  HTML tag names and attributes supply no prose.
+
+### Quotations and word endings
+
+Matched quotation marks nest in order.
+The formatter keeps quoted speech together and can break before a separate sentence after the closing marks.
+It recognizes straight and curly pairs, guillemets, Japanese corner brackets and Czech `„` with `“` or `”`.
+An apostrophe inside a word cannot open speech.
+
+- TeX-style speech starts with two backticks and ends with two straight apostrophes in the same prose scope.
+  Both delimiters must be unescaped.
+  Internal padding is allowed around nonempty content.
+  Matched backticks still delimit Markdown code.
+  Punctuation, a citation or the paragraph end may follow a closer.
+  Neither `name = ''` nor `''.length` closes speech.
+- A numeric inch mark cannot close a different kind of quote.
+  In TeX speech, `12'' long` is a measurement.
+  When directional double quotes, guillemets, Japanese corner brackets or full-width parentheses are unbalanced alongside TeX speech, the paragraph keeps its breaks.
+  The formatter also accepts pairs that balance after excluding `”` immediately after digits or primes.
+- A possessive or contraction can continue across markup.
+  After an opaque object the formatter considers only the adjacent ending, matching `'s`, `'d`, `'t`, `'m`, `'ll`, `'ve` or `'re` regardless of case.
+  A later possessive cannot change that reading.
+  A hyphen followed by a letter continues the word except in a lowercase possessive such as `bird's-eye`.
+  Thus `'T-shirt or jacket?'` and `'Re:` can open speech.
+- An adjacent `'s` can follow an unresolved bracketed reference, a paired Liquid tag such as `{% data name %}` or closed inline math.
+  Closed math can take `'st`, `'nd`, `'rd` or `'th`.
   For example, `$k$'th step. This works.` breaks before `This`.
-  For example, the apostrophe in `It[](./)'ll work. Next step.` belongs to the contraction.
-  A later apostrophe in a word such as `authors'` cannot change that decision.
-  For a straight apostrophe touching an opaque object, the formatter reads only the adjacent text.
-  It recognizes the complete endings `'s`, `'d`, `'t`, `'m`, `'ll`, `'ve` and `'re` without regard to case.
-  A hyphen followed by a letter continues the word, except for the lowercase possessive in compounds such as `bird's-eye`.
-  Thus `'T-shirt or jacket?'` and `'S-bend ahead?'` start quoted speech.
-  The prefix `'Re:` also starts speech.
-  Emphasis and a linked word can supply letters in the same word, as in `*D*'*Artagnan*`.
-  An attached footnote or numeric link label marks a citation and ends the word.
-  A linked initial that continues into more letters belongs to the word, as in `D'[A](./)ngelo`.
-  Otherwise a linked initial immediately after a closing single quote stays outside the quotation.
-  After a quoted inline element with final punctuation, an annotation or attached link normally stays outside.
-  That includes a link wrapped in emphasis.
-  A linked contraction ending still belongs to the quoted word.
-  For speech nested directly inside single quotes at that boundary, two consecutive closing quotes mark the two levels.
-  Code can begin quoted speech even if its first letters resemble a contraction.
-  For example, the `s` in the code expression `s.trim()` is a variable.
-  A contraction can end just before its closing quote.
-  For ambiguous speech starting with an isolated ending, use curly quotation marks or a space before the opening quote.
-- A TeX-style quotation opens with two backticks and closes with two straight apostrophes.
-  The formatter keeps the speech together and can break before a separate sentence after the closing marks.
-  Both unescaped pairs must occur in the same prose scope.
-  Matching backtick delimiters remain Markdown code spans.
-  Speech may have spaces inside either delimiter, but it must contain more than whitespace.
-  A closing pair can precede punctuation, a citation such as `[^1]`, or the end of the paragraph.
-  An empty assignment such as `name = ''` and property access such as `''.length` do not close speech.
-  Matched quotes nest in order, including straight quotes, curly quotes, guillemets and Japanese corner brackets.
-  Apostrophes within words do not open new speech.
-  A numeric inch mark cannot close a different kind of quote, and `12'' long` inside TeX speech is a measurement.
-  When nested straight quotes, measurements and assignments are ambiguous, use distinct curly quotes for speech and inline code for assignments.
-  The formatter preserves authored breaks when it cannot resolve the quotation safely.
-- A shortcut reference uses the visible label.
-  A leading code span or emphasized phrase can begin a sentence in its own right.
-  Inline code is kept literal.
-  Paired inline HTML `<code>` tags protect all enclosed text, line breaks and nested markup.
-  In a footnote label, an encoded period such as `&#46;` does not make an attached note a new sentence.
-- A single-line expression such as `$E = mc^2. Extra terms$` keeps its punctuation and spacing.
-  Both single dollar signs must touch the expression in one Markdown text node.
-  A dollar escaped by an odd number of backslashes is literal, even inside math.
-  Runs of two or more dollar signs end an inline candidate, and standalone double-dollar display blocks remain opaque.
-  An opening sign cannot follow a letter or number or be the single marker in `($)`, `[$]` or `{$}`.
-  A closing sign cannot introduce a decimal digit, including one after a period or comma.
-  A possible opening sign before a signed amount such as `$-5` stays available for that amount.
-  Where two expressions share a possible delimiter after punctuation or a group, a following expression starting with a letter, TeX command or signed operand takes precedence over a bare numeric prefix.
-  For example, `Price: $10. Use f(x)$x + y$.` preserves the formula.
-  An ordinary soft line break can join within math in a prose paragraph.
-  A hard break, a quote continuation, a heading boundary or a sentence stop before the break ends the candidate.
-  A number at the start needs a TeX command, mathematical symbol, relation, power, index or arithmetic between operands.
-  A plain number followed by a sentence stop and prose ending in another number needs a complete mathematical expression before that stop.
-  These rules use spelling and punctuation without interpreting the surrounding English.
-  Consistent prefix prices such as `$5. Next item costs $10.` and `$10k and $20k` remain prose.
-  Mixing a prefix price and a trailing dollar sign, as in `Tickets cost $10 + tax. Save 5$ today.`, can look like math.
-  Use prefix prices consistently or escape literal dollars as `\$10` or `5\$`.
-- A symbol or citation without a word can take its cue from following prose.
-  For example, `Ready! [^†] .env contains settings.` can break before the footnote when its definition exists.
-  The leading period in `\.env` is still part of the filename.
-  The dots in `./` and `../` belong to a relative path, including when a character reference spells the slash.
-  An isolated punctuation mark supplies no word by itself.
-  A visible number can supply a word when a citation has none, as in `Done! $5&nbsp;[^†].`
-  When a word follows the number, its case can still affect a break after a period.
-  Character references contribute their rendered characters to this search.
-  An encoded stop such as `&excl;` ends the search without creating a new place to break.
-  A literal asterisk without matching emphasis markers stays punctuation when the formatter joins lines.
-- A plain sentence in square brackets can start a line even when its first letter is lowercase.
-  The formatter checks for punctuation inside the brackets in the same run of plain text.
-  It can look across a soft line it will join.
-  Separate Markdown elements inside the brackets keep their own rules.
-- A sentence check attributes findings to physical source lines.
-  The formatter can look across a soft break it will join.
-  A hard break, an explicit quote continuation or a protected separator limits that lookahead.
-  Empty HTML comments do not turn tag names or attributes into prose.
+- A linked initial belongs to the word if letters continue it, as in `D'[A](./)ngelo`.
+  Otherwise it stays outside the closing single quote.
+  An annotation or attached link normally stays outside quoted punctuation even within emphasis.
+  A linked contraction ending still belongs to the word.
+  A contraction can precede a closer, and nested speech can need two consecutive closing quotes.
+  Code can begin speech even if its first letters resemble a contraction.
+  Use curly quotes or a space before an ambiguous opening mark.
+
+### Inline math and prices
+
+The formatter protects punctuation and spacing inside a selected pair such as `$E = mc^2. Extra terms$`.
+It reads characters within one Markdown text node.
+
+1. A single dollar can open before a nonspace unless a letter or number immediately precedes it.
+   It can close after a nonspace unless a decimal digit follows directly or after a period or comma.
+   A sign that can open before a number, including `$-5`, never closes.
+2. An odd number of preceding backslashes makes `\$` literal, even inside math.
+   Runs of two or more dollars interrupt pairing.
+   Standalone double-dollar display blocks stay opaque.
+   `($)`, `[$]` and `{$}` stay text, but escaped brackets allow the interval `\[$]0, 1[$\]`.
+3. Each opener pairs only with the next unescaped single dollar if it can close.
+   An ordinary soft wrap can join within math.
+   A hard break, quote continuation, heading boundary or sentence end before the break stops the candidate.
+4. When pairs share a sign, first take pairs without a sentence end, then those with an operator before the first sentence end, then the rest.
+   In each group take as many nonoverlapping pairs as fit, then prefer fewer numeric starts, then earlier pairs.
+   A sentence end here is `.`, `!`, `?` or `…` followed by whitespace and a capital, allowing closing marks before the gap and opening marks after it, or any `。`, `！` or `？`.
+   Operators include `=`, `+`, `^`, TeX commands, raised or lowered digits and `-`, `*` or `/` surrounded by whitespace.
+
+The rule does not interpret words.
+`It costs $5. The next one costs $10.` splits before `The`.
+In `It costs $10/month. I paid 5$.` the two signs protect everything between them.
+Use prefix prices consistently or escape literal signs as `\$10` or `5\$`.
 
 ### When a break is safe
 
-The printer uses a backslash for a Markdown hard break.
-It escapes a literal heading marker when dropping indentation would turn it into a heading.
-A line break after an attached `<br>` stays in place.
-A lowercase continuation after three periods can rejoin the preceding words.
+The printer spells hard breaks with a backslash.
+It keeps a number with its following words if a split would create a list marker.
+It joins deeply indented prose before a would-be block marker and escapes a literal heading marker where needed.
+A break before inline HTML is possible if it stays in the paragraph.
+When Markdown recovers a link from plain text, the surrounding prose must match the source after accounting for container indentation.
+The link stays protected.
+The `!` introducing an image label with a malformed destination does not end a sentence.
 
-The formatter checks that a proposed break keeps the meaning and structure of the document.
-When Markdown recovers a link from plain text, the formatter requires an exact match to the authored text before editing a gap in the surrounding prose.
-The link itself stays protected.
-The `!` introducing a matched image label with a malformed destination does not end a sentence.
-It can replace ordinary spaces and tabs between sentences, but keeps nonbreaking spaces as authored.
-A break before an inline element such as `<kbd>` is possible when the element remains part of the paragraph.
-The formatter leaves the gap alone when the same edit would turn prose into a reference definition or a block of HTML.
-These cases could produce a preservation error in 4.0.1.
-If a sentence has no editable gap, its paragraph keeps the authored line breaks.
-For example, `Alpha!Beta.` needs an author to decide whether to add a space, but a separate paragraph containing `First one. Second one.` still splits.
-The same protection applies when a new line would start a Markdown block, such as a footnote definition.
-If sentence edits would change the block structure, the formatter retries without the affected blocks.
-If a block fails the layout preservation or convergence check, the formatter keeps its authored contents and formats the rest.
-It checks the restored document again and returns the original document if a safe, stable result cannot be verified.
-A `formatter/held` notice gives the inclusive line range retained by the formatter.
-An `info` finding identifies a place that `format` cannot safely change and does not block a write, even in strict mode.
-An `error` from the sentence or formatter rules identifies a change that `format` would make.
-The formatter leaves a number with its following words when splitting before the number would create a list marker.
-Use a format preview to see the proposed edits and any remaining findings before writing.
-The `normalize` operation does not apply sentence layout edits.
+If a sentence has no editable gap or a split would create a block such as a reference definition, the paragraph keeps its breaks.
+For example, `Alpha!Beta.` needs an author to decide whether to add a space.
+A separate paragraph containing `First one. Second one.` still splits.
+The formatter retries structural changes without the affected blocks.
+When layout cannot preserve a block or reach stable output, the block keeps its authored contents.
+If the restored document cannot be verified, the whole document stays as written.
+
+A `formatter/held` notice gives the inclusive line range retained.
+An `info` finding marks a place the formatter cannot safely change and does not block a write, even in strict mode.
+Sentence and formatter errors indicate changes `format` would make.
+After successful formatting, `check` reports no such errors.
+Findings use physical lines in the reported text.
+The `normalize` operation does not apply sentence edits.
 
 ## Selection, boundaries and omissions
 

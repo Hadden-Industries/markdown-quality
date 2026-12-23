@@ -5,6 +5,11 @@ import { readFileSync, writeFileSync, cpSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
+import { parse } from "../src/analysis.js";
+import {
+  formatSentences,
+  auditSentenceLayout,
+} from "../src/sentence-layout.js";
 import Ajv from "ajv";
 import { defaultAnalyzerLimits } from "../src/analyzer-limits.js";
 import { configurationSchemaVersion } from "../src/preset.js";
@@ -246,6 +251,44 @@ test("canonical schema changes propagate and manual generated drift is rejected"
   duplicate.properties.analyzerLimits = { type: "object" };
   writeFileSync(source, JSON.stringify(duplicate));
   assert.throws(() => schemaProjections(fixture));
+});
+
+test("the published sentence examples match the formatter and retained findings are informational", () => {
+  const guide = readFileSync(join(root, "docs/consumer-guide.md"), "utf8");
+  const section = guide.slice(
+    guide.indexOf("## Sentence layout"),
+    guide.indexOf("## Selection, boundaries and omissions"),
+  );
+  for (const [text, output = text] of [
+    ["It costs $10/month. I paid 5$."],
+    [
+      "The run ends with a Q&A. A later step sends the notes.",
+      "The run ends with a Q&A.\nA later step sends the notes.",
+    ],
+    [
+      "The export uses PROV-O. Each record has a source.",
+      "The export uses PROV-O.\nEach record has a source.",
+    ],
+    ["Alpha!Beta."],
+  ]) {
+    assert.ok(section.includes(text), text);
+    assert.equal(formatSentences(text, parse(text)), output);
+  }
+  const unsafe = "Alpha!Beta.";
+  assert.deepEqual(
+    auditSentenceLayout(unsafe, parse(unsafe)).map((d) => [d.rule, d.severity]),
+    [["fused", "info"]],
+  );
+  assert.ok(section.includes("`formatter/held`"));
+  assert.doesNotMatch(
+    section,
+    /A number at the start needs|throughout the document/u,
+  );
+  const advice = readFileSync(join(root, "CONTRIBUTING.md"), "utf8")
+    .split("\n\n")
+    .find((p) => p.includes("`sentence/fused`"));
+  assert.match(advice, /`info`/u);
+  assert.doesNotMatch(advice, /formatting refuses a write/u);
 });
 
 test("the current compatibility guide describes the actual exported schema versions", () => {

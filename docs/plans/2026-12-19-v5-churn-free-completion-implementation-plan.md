@@ -938,6 +938,15 @@ Both sets still have zero refusals, confirmed page changes, unstable second pass
   Update the contributing advice about refused writes with `sentence/fused` findings.
 - **Done when:** every rule that a review may enforce is in the guide, and both files pass the Markdown check.
 
+**Step 7 complete, 23 December 2026.**
+The maintained consumer guide and contributing templates now describe the approved rules and retained findings.
+The sentence section shrank from 10,735 to 9,250 UTF-16 code units.
+The new example test failed on the old guide and passes against the formatter.
+The release projection and both generated Markdown documents pass their checks at the published paths.
+Checking unexpanded templates in their storage directory reports the same nine guide and eleven contributing link errors on the signed parent and the revised files.
+The templates rely on substitution of release variables and on relative links from the destination directory.
+The formatter and the real-document decision files are unchanged from Step 6.
+
 #### Step 8: Restore the publication scripts and set the baseline
 
 - **Restore from `2bf8a24adc27434dbce2417a09eefd6d306e6bdd`:**
