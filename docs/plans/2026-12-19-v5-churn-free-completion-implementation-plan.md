@@ -21,8 +21,8 @@ It records the verified state of the repository, the exact open defects, the roo
 **This section is the current plan for the remaining work.**
 Steps 1 to 8 of the [revision of 22 December](#controlling-revision-of-22-december-2026) are done, and its decisions stand unless this section changes them.
 This section replaces Step 9, adds to the review contract and wins wherever older text disagrees.
-Some decisions change earlier approvals, so they need the maintainer's yes.
-They are listed under [What the Maintainer Decides Now](#what-the-maintainer-decides-now).
+Six decisions change earlier approvals, and the maintainer accepted all of them on 23 December 2026.
+They are listed under [What the Maintainer Decided](#what-the-maintainer-decided).
 
 ### How to Finish
 
@@ -198,16 +198,20 @@ Nothing from this branch has run on Linux or on another Node version.
 If those runs need a source change after the last review, that change needs another review.
 CI starts when a pull request to `main` is marked ready for review, so open one as a draft and mark it ready before the review.
 
-### What the Maintainer Decides Now
+### What the Maintainer Decided
 
-| Decision                                                                                           | Recommended | If declined                                                                                 |
-| -------------------------------------------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------- |
-| RD-13: stop formatting where raw HTML leaves something open, including after an unmatched `<code>` | Accept      | The formatter keeps imitating an HTML parser, and each gap is another P1 finding.           |
-| RD-14: keep a whole paragraph as written when Markdown reaches into its formula                    | Accept      | Formulas on sites that read them before Markdown keep breaking.                             |
-| RD-15: a line break after a stop always stays                                                      | Accept      | The lookahead stays, with a new finding for each thing that can follow a break.             |
-| RD-17: only what `format` or `check` shows a user counts as a finding                              | Accept      | Internal functions and the comparison script keep producing blockers that no user can meet. |
-| RD-18: one more review, which does not have to come back empty                                     | Accept      | Step 9 stays open, because the agreed review allowance is used up.                          |
-| RD-19: open a draft pull request and run the hosted checks before that review                      | Accept      | Linux and the other Node versions are first tested when a repair costs another review.      |
+The maintainer accepted all six recommendations on 23 December 2026.
+The last column records what the alternative would have meant.
+A push and a pull request still need a separate approval each time.
+
+| Decision                                                                                           | Outcome  | If declined                                                                                 |
+| -------------------------------------------------------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------- |
+| RD-13: stop formatting where raw HTML leaves something open, including after an unmatched `<code>` | Accepted | The formatter keeps imitating an HTML parser, and each gap is another P1 finding.           |
+| RD-14: keep a whole paragraph as written when Markdown reaches into its formula                    | Accepted | Formulas on sites that read them before Markdown keep breaking.                             |
+| RD-15: a line break after a stop always stays                                                      | Accepted | The lookahead stays, with a new finding for each thing that can follow a break.             |
+| RD-17: only what `format` or `check` shows a user counts as a finding                              | Accepted | Internal functions and the comparison script keep producing blockers that no user can meet. |
+| RD-18: one more review, which does not have to come back empty                                     | Accepted | Step 9 stays open, because the agreed review allowance is used up.                          |
+| RD-19: open a draft pull request and run the hosted checks before that review                      | Accepted | Linux and the other Node versions are first tested when a repair costs another review.      |
 
 RD-16 needs no decision, because it gives the results that RD-06 and RD-07 already ask for.
 
