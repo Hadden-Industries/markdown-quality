@@ -296,6 +296,24 @@ test("dollar review selection reaches the approved production repairs", async ()
   }
 });
 
+test("the frozen document inventory and its decisions select the gate tests", async () => {
+  const graph = captureGraph(repositoryRoot);
+  const { relations } = JSON.parse(
+    readFileSync(join(repositoryRoot, ".test-impact.json")),
+  );
+  const suite = "test/real-documents.test.js";
+  for (const name of ["manifest", "accepted-differences"]) {
+    const report = await selectFromGraphs(
+      [graph],
+      [`test/fixtures/real-documents/${name}.json`],
+      [suite],
+      relations,
+    );
+    assert.deepEqual(report.selected, [suite]);
+    assert(report.appliedRules.includes(`real-documents-${name}`));
+  }
+});
+
 test("Q1 corpus selection reaches the approved quotation replay", async () => {
   const graph = captureGraph(repositoryRoot);
   const { relations } = JSON.parse(

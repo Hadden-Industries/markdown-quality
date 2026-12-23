@@ -12,6 +12,45 @@ import {
 const kinds = (text) =>
   auditSentenceLayout(text, parse(text)).map(({ line, rule }) => [line, rule]);
 
+test("a possessive on an unresolved bracketed reference keeps the next sentence independent", () => {
+  for (const host of ["[Label]", "[Label][]", "[Label][source]"]) {
+    const text = host + "'s addresses. Next item.\n";
+    const expected = host + "'s addresses.\nNext item.\n";
+    assert.deepEqual(
+      parse(text).children[0].children.map((node) => node.type),
+      ["text"],
+    );
+    assert.equal(formatSentences(text, parse(text)), expected);
+    assert.equal(formatSentences(expected, parse(expected)), expected);
+    assert.deepEqual(kinds(text), [[1, "fused"]]);
+    assert.deepEqual(kinds(expected), []);
+  }
+});
+
+test("a bracket before quoted speech does not turn its opening into a possessive", () => {
+  for (const speech of ["'stay here. Wait.'", " 's turn. Wait.'"]) {
+    const text = "[Label][]" + speech + " Next item.\n";
+    const expected = "[Label][]" + speech + "\nNext item.\n";
+    assert.equal(formatSentences(text, parse(text)), expected);
+    assert.deepEqual(kinds(expected), []);
+  }
+});
+
+test("stray, empty and escaped brackets cannot host a possessive", () => {
+  for (const host of [
+    "Label]",
+    "[]",
+    "\\[Label\\]",
+    "\\[Label]",
+    "[Label\\]",
+  ]) {
+    const text = host + "'s turn. Wait.' Next item.\n";
+    const expected = host + "'s turn. Wait.'\nNext item.\n";
+    assert.equal(formatSentences(text, parse(text)), expected);
+    assert.deepEqual(kinds(expected), []);
+  }
+});
+
 test("breaks use observed terminal classes, case, and source spelling", () => {
   const cases = [
     ["Alpha. Beta.\n", "Alpha.\nBeta.\n"],

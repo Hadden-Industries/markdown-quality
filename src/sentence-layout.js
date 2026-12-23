@@ -550,7 +550,7 @@ function* withTexDelimiters(prose, { start, marks }) {
   }
 }
 
-function escapedTexMark(text, start) {
+function escapedMark(text, start) {
   let left = start;
   while (left && text[left - 1] === "\\") left--;
   return (start - left) % 2 !== 0;
@@ -648,7 +648,7 @@ function texPairStart(text, first, token) {
     (token.raw === "`" || token.raw === "'") &&
     text[first.start - 1] !== token.raw &&
     text[token.end] !== token.raw &&
-    !escapedTexMark(text, first.start)
+    !escapedMark(text, first.start)
   );
 }
 
@@ -691,7 +691,7 @@ function markLiteralDelimiters(
     const raw = token.raw;
     if (raw.length !== 1) continue;
     const offset = token.start - start + 1;
-    if (/^[()[\]{}"]$/u.test(raw) && escapedTexMark(text, token.start)) {
+    if (/^[()[\]{}"]$/u.test(raw) && escapedMark(text, token.start)) {
       markLiteral(offset);
       continue;
     }
@@ -1687,6 +1687,22 @@ function pronounEnding(label) {
   return /^m$/iu.test(label?.tail ?? "");
 }
 
+// Unresolved references remain prose. Skip an optional collapsed suffix
+// and stop at the nearest bracket so successive labels never rescan a prefix.
+function followsBracketedLabel(text, token) {
+  const { start } = token.adjacent;
+  let end = token.start - 1;
+  if (end > start && text[end - 1] === "[") end -= 2;
+  if (end <= start || text[end] !== "]" || escapedMark(text, end)) return false;
+  let content = false;
+  for (let i = end - 1; i >= start; i--) {
+    if (text[i] === "]") return false;
+    if (text[i] === "[") return content && !escapedMark(text, i);
+    if (!whitespace.test(text[i])) content = true;
+  }
+  return false;
+}
+
 // Use the same word classification in the delimiter stack and when
 // locating paired closers. A Markdown node edge need not be a word edge.
 function apostropheRole(text, token, previous, inQuote) {
@@ -1735,6 +1751,15 @@ function apostropheRole(text, token, previous, inQuote) {
       // again would stop at the very HTML that joined the word.
       if (!label.decorated) linkedWord = { ...label, tail: label.tail + after };
     }
+  }
+  if (previous?.raw === "]" && previous.end === token.start) {
+    const word = linkedWord ?? adjacentWord(text, token);
+    if (
+      word.tail.startsWith("s") &&
+      opaqueSuffix(word, inQuote) &&
+      followsBracketedLabel(text, token)
+    )
+      return "internal";
   }
   if (previous?.kind === "atom" && !previous.wordEnd) {
     const word = linkedWord ?? adjacentWord(text, token);

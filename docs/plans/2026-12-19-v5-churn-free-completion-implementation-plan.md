@@ -528,6 +528,47 @@ The guardrails in section 6 apply to every step.
 - **Done when:** a run on unchanged `294443a` reports refusals, whole-document holds and wrapped lines.
   If it reports none, the set does not measure the problem and needs other sources.
 
+**Step 1 complete, 23 December 2026.**
+The starting revision is signed `dce9ecb` on `three-oh-five`.
+Its formatter and checkout Snapper files match signed `294443a`.
+The maintainer accepted all the recommendations above and extended the possessive rule on 23 December.
+An unresolved bracketed Markdown reference followed immediately by the possessive ending `'s` does not open a quotation.
+In `[Label][]'s addresses. Next item.`, the old formatter left the sentences together and the extended rule splits them after `addresses.`
+
+The manifest pins 6,109 distinct UTF-8 documents from eight GitHub repositories and nine npm packages.
+Before formatting, we selected regular Markdown files of 512 to 49,152 bytes with NFC paths, deduplicated by SHA-256 and took at most 1,800 files from GitHub Docs in ascending SHA-256 order of `5.0.0/` followed by the path.
+The comparison hashes the upstream path alone for the held-back partition.
+Of the 6,109 files, lexical indicators found 682 with math, 229 with prices, 1,329 with Chinese or Japanese text and 2,341 with at least five quotations.
+These indicators can count examples in code and math as prices.
+The price count falls short of the desired several hundred.
+
+Run `node scripts/real-documents.mjs` separately with the project Python environment and PowerShell 7 available for the independent Markdig check.
+The script verifies archives in the external cache and each member before comparison.
+It compares the same guarded formatter pipeline with both sentence engines, the second format and the output prose check.
+A difference in the final newline outside the last HTML block does not change the page.
+The sample uses the fixed seed `markdown-quality-5.0.0-sample-1` and one break per open document.
+The initial 300 decisions were 291 right, four matters of taste and five wrong.
+The wrong breaks separate an alphabetical marker or a reference number from its entry, divide company suffixes or detach a publication credit.
+The fixture records those reasons separately from accepted differences.
+Open differences keep the gate red until they are resolved or accepted under RD-01.
+
+The baseline measured 4,968 open documents and 1,141 held-back documents.
+The open set had 118 refusals, 1,538 whole-document sentence holds, 56,162 errors after formatting, 562 Snapper-only splits, 5,522 Snapper-only joins and one authored sentence break lost.
+No output changed on the second pass.
+There were no independently confirmed page changes.
+The renderers disagreed about a trailing blank line in a code block in the GitHub CLI extension guide.
+The held-back totals were 25 refusals, 344 whole-document sentence holds, 12,182 errors, 139 Snapper-only splits and 1,457 Snapper-only joins.
+There were no confirmed page changes, repeat changes or lost authored sentence breaks in those totals.
+
+After the possessive change, 542 open Snapper-only splits remained, 20 fewer than before.
+No new Snapper-only differences appeared.
+Open v5-only splits rose from 4,874 to 4,880.
+One sampled document drew a different break, also judged right.
+The output check reported 56,188 errors, up 26 in nine documents that already had errors.
+The held-back totals changed to 138 Snapper-only splits, 1,146 v5-only splits and 12,188 errors.
+The refusal, whole-document hold, join, authored removal, page and repeat counts stayed the same.
+Step 1 establishes the baseline and leaves all 6,065 open differences for resolution.
+
 #### Step 2: Keep failures local and make `check` agree with `format`
 
 - **Files:** `src/formatting.js`, `src/sentence-layout.js`, `src/operation.js`, `docs/consumer-guide.md` and the tests named below.

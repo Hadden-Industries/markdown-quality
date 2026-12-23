@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  compareBreaks,
+  heldBack,
+  observeDocument,
+  comparePages,
+  sampleBreaks,
+} from "../scripts/real-documents.mjs";
+
+test("the sealed partition depends on the path alone", () => {
+  // SHA-256 prefixes 09, 18, 2a, c8 and f9 respectively.
+  assert.deepEqual(
+    ["two.md", "eight.md", "1.md", "one.md", "seven.md"].map(heldBack),
+    [true, true, true, false, false],
+  );
+});
+
+test("the comparison retains the origin of each break, including repeated text", () => {
+  const source = "One. Two. One. Two.\r\nNext\r\n  word. Last.";
+  const snapper = "One. Two. One.\nTwo.\nNext word. Last.";
+  const candidate = "One. Two. One. Two. Next\nword.\nLast.";
+  assert.deepEqual(compareBreaks(source, snapper, candidate), [
+    { kind: "snapperSplit", offset: 14 },
+    { kind: "authoredRemoval", offset: 19 },
+    { kind: "snapperJoin", offset: 25 },
+    { kind: "candidateSplit", offset: 34 },
+  ]);
+  assert.throws(() => compareBreaks("a b", "a\nc", "a b"), /align/u);
+});
+
+test("real coordinator observations distinguish holds, refusals and fixed points", async () => {
+  const clean = await observeDocument("One. Two.\n");
+  assert.equal(clean.refusal, undefined);
+  assert.equal(clean.wholeHold, false);
+  assert.equal(clean.repeat, false);
+  assert.equal(clean.errors, 0);
+  assert.equal(clean.page, "same");
+  const held = await observeDocument("Alpha!Beta.\n\nFirst one. Second one.\n");
+  assert.equal(held.wholeHold, true);
+  assert.ok(held.errors > 0);
+  assert.equal(
+    (await observeDocument("- item\n</example>\n")).refusal,
+    "PRESERVATION",
+  );
+  const list = await observeDocument(
+    "- Write the review to\n  " + "\x60out.md\x60 in the folder.\n",
+  );
+  assert.equal(
+    list.events.filter((event) => event.kind === "snapperJoin").length,
+    1,
+  );
+});
+
+test("page comparison collapses soft prose spaces and retains literal and structural changes", () => {
+  const unexpected = () => assert.fail("Unnecessary second render");
+  assert.equal(comparePages("one two", "one\ntwo", unexpected), "same");
+  assert.equal(comparePages("one", "one\n", unexpected), "same");
+  assert.equal(comparePages("_甲）_。乙", "*甲）*。乙\n", unexpected), "same");
+  const changed = () => ["<p>old</p>", "<p>new</p>"];
+  assert.equal(comparePages("a **b**", "a**b**", changed), "changed");
+  assert.equal(
+    comparePages("<pre>x</pre>", "<pre>x\n</pre>", changed),
+    "changed",
+  );
+  assert.equal(comparePages("[x](a)", "[x](b)", changed), "changed");
+  assert.equal(comparePages("    a  b", "    a b", changed), "changed");
+  assert.equal(
+    comparePages("A", "B", () => ["<p>a</p>", "<p>a</p>"]),
+    "disputed",
+  );
+  assert.throws(
+    () =>
+      comparePages("A", "B", () => {
+        throw new Error("failed renderer");
+      }),
+    /failed renderer/u,
+  );
+});
+
+test("the approved possessive split matches Snapper with or without a definition", async () => {
+  const source = "[Label][]'s addresses. Next item.\n";
+  const result = await observeDocument(source);
+  assert.equal(result.refusal, undefined);
+  assert.equal(result.referenceRefusal, undefined);
+  assert.deepEqual(result.events, []);
+  const defined = await observeDocument(
+    source + "\n[Label]: https://example.com/\n",
+  );
+  assert.deepEqual(defined.events, []);
+});
+
+test("the fixed sample records an open document and an explicit judgment for each break", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const fixture = async (name) =>
+    JSON.parse(
+      await readFile(
+        new URL("./fixtures/real-documents/" + name + ".json", import.meta.url),
+        "utf8",
+      ),
+    );
+  const { sources } = await fixture("manifest");
+  const open = new Set(
+    sources.flatMap((source) =>
+      source.files
+        .filter((file) => !heldBack(file.path))
+        .map((file) => file.sha256),
+    ),
+  );
+  const { sample, differences } = await fixture("accepted-differences");
+  assert.ok(sample.length >= 300);
+  for (const entry of [...sample, ...differences]) {
+    assert.ok(open.has(entry.id));
+    for (const value of [entry.paragraph, entry.offset])
+      assert.ok(Number.isSafeInteger(value) && value >= 0);
+  }
+  for (const { verdict, reason } of sample) {
+    assert.ok(["right", "wrong", "taste"].includes(verdict));
+    if (verdict === "wrong") assert.ok(reason.trim());
+  }
+  for (const { kind, reason } of differences) {
+    assert.ok(
+      ["snapperJoin", "snapperSplit", "authoredRemoval"].includes(kind),
+    );
+    assert.ok(reason.trim());
+  }
+});
+
+test("sampling is deterministic across workers and never repeats a document", () => {
+  const entries = Array.from({ length: 301 }, (_, i) => ({
+    id: String(i),
+    events: [
+      { kind: "snapperJoin", offset: 1 },
+      { kind: "candidateSplit", offset: 2 },
+      { kind: "candidateSplit", offset: 8 },
+    ],
+  }));
+  const sample = sampleBreaks(entries);
+  assert.equal(sample.length, 300);
+  assert.equal(new Set(sample.map((event) => event.id)).size, 300);
+  assert.ok(sample.every((event) => [2, 8].includes(event.offset)));
+  assert.deepEqual(sampleBreaks(entries.reverse()), sample);
+  assert.equal(sampleBreaks(entries.slice(0, 299)).length, 299);
+});
+
+test("the public manifest freezes distinct upstream documents without text", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { sources } = JSON.parse(
+    await readFile(
+      new URL("./fixtures/real-documents/manifest.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const documents = new Set();
+  const sha256 = /^[a-f0-9]{64}$/u;
+  assert.ok(sources.some((source) => source.package));
+  assert.ok(sources.some((source) => source.repository));
+  for (const source of sources) {
+    assert.match(source.sha256, sha256);
+    if (source.repository) assert.match(source.commit, /^[a-f0-9]{40}$/u);
+    else assert.match(source.version, /^\d+\.\d+\.\d+$/u);
+    assert.ok(source.files.length);
+    assert.equal(
+      new Set(source.files.map((file) => file.path)).size,
+      source.files.length,
+    );
+    for (const file of source.files) {
+      assert.deepEqual(Object.keys(file).sort(), ["path", "sha256"]);
+      assert.match(file.sha256, sha256);
+      assert.ok(!documents.has(file.sha256));
+      documents.add(file.sha256);
+    }
+  }
+  assert.ok(documents.size >= 5000);
+});
+
+test("corrupt cached and downloaded source bytes cannot reach the formatter", async (t) => {
+  const { mkdtempSync, writeFileSync, rmSync, readFileSync } =
+    await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const { archiveBytes } = await import("../scripts/real-documents.mjs");
+  const cache = mkdtempSync(join(tmpdir(), "markdown-quality-corpus-"));
+  t.after(() => rmSync(cache, { recursive: true, force: true }));
+  // SHA-256("abc")
+  const source = {
+    package: "test",
+    version: "1.0.0",
+    sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+  };
+  const corrupted = async () => new Response("abd");
+  await assert.rejects(archiveBytes(source, cache, corrupted), /digest/u);
+  const bytes = await archiveBytes(source, cache, async (url) => {
+    assert.equal(url, "https://registry.npmjs.org/test/-/test-1.0.0.tgz");
+    return new Response("abc");
+  });
+  assert.equal(bytes.toString(), "abc");
+  const file = join(cache, source.sha256 + ".tgz");
+  assert.deepEqual(readFileSync(file), bytes);
+  writeFileSync(file, "bad");
+  await assert.rejects(
+    archiveBytes(source, cache, () => assert.fail("Unexpected retry")),
+    /digest/u,
+  );
+});
+
+test("only aggregate totals leave the sealed partition, including on failure", async () => {
+  const { recordObservation, summarize } =
+    await import("../scripts/real-documents.mjs");
+  const observed = {
+    page: "changed",
+    errors: 1,
+    wholeHold: true,
+    repeat: true,
+    events: [
+      { kind: "candidateSplit", offset: 111, paragraph: 555 },
+      { kind: "snapperJoin", offset: 222, paragraph: 123 },
+    ],
+  };
+  const item = { path: "two.md", sha256: "hidden-identifier" };
+  const hidden = await recordObservation(item, async () => observed);
+  const failed = await recordObservation(item, async () => {
+    throw new Error("private message");
+  });
+  const visible = await recordObservation(
+    { path: "one.md", sha256: "visible" },
+    async () => observed,
+  );
+  const report = summarize([hidden, failed, visible], {
+    differences: [],
+    sample: [],
+  });
+  assert.equal(report.heldBack.documents, 2);
+  assert.equal(report.heldBack.snapperJoin, 1);
+  assert.equal(report.heldBack.incomplete, 1);
+  assert.equal(report.open.documents, 1);
+  assert.equal(report.open.changed, 1);
+  assert.equal(report.open.wholeHold, 1);
+  assert.equal(report.open.repeat, 1);
+  assert.equal(report.open.errors, 1);
+  assert.equal(report.sample.length, 1);
+  assert.equal(report.differences.length, 1);
+  assert.equal(report.differences[0].id, "visible");
+  assert.equal(report.passed, false);
+  assert.doesNotMatch(
+    JSON.stringify([hidden, failed, report]),
+    /hidden-identifier|two\.md|private message/u,
+  );
+  assert.ok(!("events" in hidden));
+});
+
+test("invisible comments cannot hide an authored sentence break", async () => {
+  const result = await observeDocument("Stop!<!--x-->\nNext.\n");
+  assert.deepEqual(
+    result.events.map((event) => event.kind),
+    ["authoredRemoval"],
+  );
+});
+
+test("an accepted reason belongs only to its own occurrence and its observed kind", async () => {
+  const { recordObservation, summarize } =
+    await import("../scripts/real-documents.mjs");
+  const events = [
+    { kind: "snapperJoin", paragraph: 1, offset: 8 },
+    { kind: "snapperJoin", paragraph: 2, offset: 8 },
+  ];
+  const visible = await recordObservation(
+    { path: "one.md", sha256: "id" },
+    async () => ({ events }),
+  );
+  const accepted = {
+    differences: [{ id: "id", ...events[0], reason: "One badge per line." }],
+    sample: [],
+  };
+  const report = summarize([visible], accepted);
+  assert.equal(report.unaccepted, 1);
+  assert.equal(report.differences[1].reason, undefined);
+  assert.equal(report.passed, false);
+  accepted.differences[0].kind = "snapperSplit";
+  assert.equal(summarize([visible], accepted).unaccepted, 2);
+});

@@ -1,0 +1,1816 @@
+{
+  "differences": [],
+  "sample": [
+    {
+      "id": "7b81271cbe759624b576db8f189d5628a60a71edba3e65477be7da08a049ec31",
+      "paragraph": 1,
+      "offset": 139,
+      "verdict": "right"
+    },
+    {
+      "id": "755a4a19ccb63a47c450a5d5fa9ed27cdcfc56baec858ad7a20cc17e373b5e53",
+      "paragraph": 29,
+      "offset": 440,
+      "verdict": "right"
+    },
+    {
+      "id": "45f6beabbf885e3f95199a7ec763a9483d6de61ad689e00fd8e6121c136e991f",
+      "paragraph": 5,
+      "offset": 2,
+      "verdict": "wrong",
+      "reason": "The period belongs to an alphabetical list marker."
+    },
+    {
+      "id": "baa7946b876bbb573aa92661563bd3bfac948845f5ecbc63dc84e851bcaf595f",
+      "paragraph": 4,
+      "offset": 559,
+      "verdict": "right"
+    },
+    {
+      "id": "eb6970b6d1f73eb834fd3f4fb4445163bd604f148c83148b980b45a9e3dc740d",
+      "paragraph": 24,
+      "offset": 245,
+      "verdict": "right"
+    },
+    {
+      "id": "038b0f95bc1bf51bbc00a36f2f017c03ca4ab143806f10ad8bddc8c0f671821e",
+      "paragraph": 110,
+      "offset": 137,
+      "verdict": "right"
+    },
+    {
+      "id": "c75a57575165fd583e3184bf3d58dc2131f08478b4850474d0b5134c1c093184",
+      "paragraph": 10,
+      "offset": 115,
+      "verdict": "right"
+    },
+    {
+      "id": "7149e08d82626e78f598bbaadb277ac6542e762e6f750ee1f244d1b4e6fd0fa6",
+      "paragraph": 5,
+      "offset": 155,
+      "verdict": "right"
+    },
+    {
+      "id": "da6681098a42b6a0f338b159e3280356ad2d41d05622b5e2d72eeb3ac802f3e6",
+      "paragraph": 11,
+      "offset": 105,
+      "verdict": "right"
+    },
+    {
+      "id": "e8521f8a9f05457fb77316286ec565bb011488708e95e3c032a0b211f445b82c",
+      "paragraph": 28,
+      "offset": 146,
+      "verdict": "right"
+    },
+    {
+      "id": "4034eb588d2f26e9893097b1a9fa70b94ae5819a3264d0c00188c16e7cdadf07",
+      "paragraph": 5,
+      "offset": 352,
+      "verdict": "right"
+    },
+    {
+      "id": "651ea9d4bb72612d58c9a23ef49e0ae0c068fb5125a3c573ea03bb3b5075af57",
+      "paragraph": 15,
+      "offset": 381,
+      "verdict": "right"
+    },
+    {
+      "id": "dad3342d70251e1ce301cad63e899b0a57f85f15a9d3ec15cd8cd92f5d99a84e",
+      "paragraph": 1,
+      "offset": 307,
+      "verdict": "right"
+    },
+    {
+      "id": "3ceacce4b09b5a2cecc28551cf54501a3abd3d411ebd20e4a2b15db94a1d0997",
+      "paragraph": 0,
+      "offset": 79,
+      "verdict": "taste"
+    },
+    {
+      "id": "e7c2a101e9eeaa39936ef93b3834dfe1e48293b1ad61183de26f401d23e667b8",
+      "paragraph": 23,
+      "offset": 171,
+      "verdict": "taste"
+    },
+    {
+      "id": "d7bf5cf6d8c28149f8cd9b03b7066c4a54687071f75819fbcb301d056d45406a",
+      "paragraph": 1,
+      "offset": 98,
+      "verdict": "right"
+    },
+    {
+      "id": "ccdbd4b58a13308c52229842a8533c19dcbc5a92dcec269fefa7936ab9fe26a0",
+      "paragraph": 1,
+      "offset": 254,
+      "verdict": "right"
+    },
+    {
+      "id": "c341c110156f3b98a418cbb4cad4585747ab9f9918b28c1cc484fe7d87eee01a",
+      "paragraph": 22,
+      "offset": 488,
+      "verdict": "right"
+    },
+    {
+      "id": "80dfceb9af5d47b864b0d449c4a6a32011a86673e4e6d7f13dbfa54537e6a23f",
+      "paragraph": 113,
+      "offset": 225,
+      "verdict": "right"
+    },
+    {
+      "id": "50f0459b5e41db42f992dcff76735f71ce5eae2ee3e6fe722235d04f8975b630",
+      "paragraph": 49,
+      "offset": 488,
+      "verdict": "right"
+    },
+    {
+      "id": "e6791977f25e011f165bc61c55f0f7288240c202f96479a54fc5e21ea21b435e",
+      "paragraph": 19,
+      "offset": 123,
+      "verdict": "right"
+    },
+    {
+      "id": "3cbb2cb35a3cad95001abd7e037b55dc155027f8a8d8591c65dbe86ce8bdd5f1",
+      "paragraph": 13,
+      "offset": 230,
+      "verdict": "right"
+    },
+    {
+      "id": "5c4edb2bd7805d84ef1bf0375230f12f36ed1a8a345c35ba780024f6ec4e5d8f",
+      "paragraph": 59,
+      "offset": 169,
+      "verdict": "right"
+    },
+    {
+      "id": "fb48aa11b11e596d51748761b47abb39ac090995940cb9be23786512f13a1301",
+      "paragraph": 97,
+      "offset": 18,
+      "verdict": "right"
+    },
+    {
+      "id": "431cc6e41caf5e4ada27a3a94e55af40cc9bec7434502c05e87fbeabdade346e",
+      "paragraph": 11,
+      "offset": 131,
+      "verdict": "right"
+    },
+    {
+      "id": "03cec10df505d25d37717447f906d392506c18f4af1ba7ef9cc32f05cfc15359",
+      "paragraph": 16,
+      "offset": 258,
+      "verdict": "right"
+    },
+    {
+      "id": "aa4ec218bc7f9ffaf388022d80d5ca1d838e7ca9b94cbff21b9ddeadd4ea5cd2",
+      "paragraph": 2,
+      "offset": 265,
+      "verdict": "right"
+    },
+    {
+      "id": "1b728c5405565b5b45c368f3f8413a1a00cb501a48aeb704c39d179e24625ea6",
+      "paragraph": 27,
+      "offset": 382,
+      "verdict": "right"
+    },
+    {
+      "id": "42f9f32ff7b51c1016b17c7c3388b8f0ea45040f92d2cc913400fd8f07c42a90",
+      "paragraph": 3,
+      "offset": 87,
+      "verdict": "right"
+    },
+    {
+      "id": "21ea2098bba52d5837781d44b6a6d3f345dbe9bf89dbcb5c2d5e9a2634285616",
+      "paragraph": 20,
+      "offset": 132,
+      "verdict": "right"
+    },
+    {
+      "id": "ab14ff4ade4ad7d475ba0cbd7bbd2e78b58c34a7c8a53a8fdedbbf583c2af512",
+      "paragraph": 4,
+      "offset": 252,
+      "verdict": "right"
+    },
+    {
+      "id": "76f685f971aac59256f889ec1ed46dbc6af5f25f62747372a14db75347d3bb4a",
+      "paragraph": 0,
+      "offset": 83,
+      "verdict": "right"
+    },
+    {
+      "id": "1290bcde6821aae721a316ff8a6c5c65d6a7bb26ab2f7836e417ca6b1c29c2f3",
+      "paragraph": 25,
+      "offset": 172,
+      "verdict": "right"
+    },
+    {
+      "id": "1bd37f0a851adb71da8d58984bfc052cdd06eb5b1c2effeca478d8f74d259bf4",
+      "paragraph": 5,
+      "offset": 261,
+      "verdict": "right"
+    },
+    {
+      "id": "59b998a877f7a93d323e2b075627225282a7a0a758f5ca04da79b9745af93304",
+      "paragraph": 46,
+      "offset": 45,
+      "verdict": "wrong",
+      "reason": "The break divides a multi-part corporate suffix."
+    },
+    {
+      "id": "e15b4333a040406d93abdf1a2b448231ba4f76dc5bd7160f0e225994d1665dc1",
+      "paragraph": 4,
+      "offset": 267,
+      "verdict": "right"
+    },
+    {
+      "id": "16c446d081dd7c1696b737ce5a7fe74de8da29fa265d9516010156315277e21e",
+      "paragraph": 54,
+      "offset": 186,
+      "verdict": "right"
+    },
+    {
+      "id": "3161d91ca65786f4453e62f99f225743395a859c1dbb0028141f0f55e50e1442",
+      "paragraph": 10,
+      "offset": 132,
+      "verdict": "right"
+    },
+    {
+      "id": "264fe31b58cc7ab2c4e473c730eaf72b91561009824469edc0acbd3be2bdc898",
+      "paragraph": 34,
+      "offset": 144,
+      "verdict": "right"
+    },
+    {
+      "id": "86584997f777e53ebdce42b296235ffb4ed835690bf10c1f47c29ccffe36f549",
+      "paragraph": 1,
+      "offset": 148,
+      "verdict": "right"
+    },
+    {
+      "id": "cc8b098538391d5e5f28e66c126209262e9aaf55d12f99056950be043d748679",
+      "paragraph": 75,
+      "offset": 143,
+      "verdict": "right"
+    },
+    {
+      "id": "bdaeddd01d4a6e31875abd4ed8f320c234568e7a4033adbbf5010ec82c7f9de1",
+      "paragraph": 8,
+      "offset": 188,
+      "verdict": "right"
+    },
+    {
+      "id": "bdbcc650fdab04345e42602c8199040d22cb5652559e9df74f8cc8e39fe444b2",
+      "paragraph": 34,
+      "offset": 64,
+      "verdict": "right"
+    },
+    {
+      "id": "7ed743d81517d91bccde1bd3a08f287fefaaf05b278b02d76bc9b05508da0f7b",
+      "paragraph": 35,
+      "offset": 119,
+      "verdict": "right"
+    },
+    {
+      "id": "5796f74894f69e71d937ef93be972815294c6047c65038981d4d155e89d890c4",
+      "paragraph": 9,
+      "offset": 264,
+      "verdict": "right"
+    },
+    {
+      "id": "3b8fcdf7b0c61bc0897e6e7d8cac65025e0e0e01090088e667db80bbb0c0e1a6",
+      "paragraph": 67,
+      "offset": 130,
+      "verdict": "right"
+    },
+    {
+      "id": "b1a1ea2779d50053938b5fd4b0f43474084df0a03f99751ea4efe85fa5039fdb",
+      "paragraph": 24,
+      "offset": 196,
+      "verdict": "right"
+    },
+    {
+      "id": "148c9ebedac44e36a39054da47d1a3c96108dad5beda842aa4dec3bdfab25c01",
+      "paragraph": 4,
+      "offset": 203,
+      "verdict": "right"
+    },
+    {
+      "id": "21e67fabb2f77f796eea1fe6939d4b09601442a0f758c2d291c4e195da943386",
+      "paragraph": 23,
+      "offset": 134,
+      "verdict": "right"
+    },
+    {
+      "id": "c1ca14410d5a4227a34b72a982e27b519615a92266e443ea24b842fe7b1b5a75",
+      "paragraph": 22,
+      "offset": 121,
+      "verdict": "right"
+    },
+    {
+      "id": "bedde57e60fa327203f5e15a4ae4c6daac6bfecf454a1fc21886ff1add02aa6d",
+      "paragraph": 0,
+      "offset": 157,
+      "verdict": "right"
+    },
+    {
+      "id": "ea4d96fe21c8513f29a3bf454c992ff2776fc081ca40439adfdd927bfbf5e4ca",
+      "paragraph": 30,
+      "offset": 154,
+      "verdict": "right"
+    },
+    {
+      "id": "884370684f5e9dc69769269f37abdf1619a008302e40b7eab39c00305e2652bd",
+      "paragraph": 30,
+      "offset": 326,
+      "verdict": "right"
+    },
+    {
+      "id": "7345c394b8726383a667b3e5114fa0916410c95de3c1a031663a8e07cbe40e03",
+      "paragraph": 48,
+      "offset": 63,
+      "verdict": "right"
+    },
+    {
+      "id": "6d19398880efd8a0f6b4e7a11c082c5b1a0d397fec58760ef4458607dab5f82f",
+      "paragraph": 8,
+      "offset": 253,
+      "verdict": "right"
+    },
+    {
+      "id": "1f03624be59fb2ca7de7d70579ba35fc9d6ff0c8a1dbde59fc9e130ef9b93053",
+      "paragraph": 25,
+      "offset": 404,
+      "verdict": "right"
+    },
+    {
+      "id": "ecd0e0d048e604fcd88d36010b531a06f0c56f4e26f15b06e54de0e6b30974c4",
+      "paragraph": 0,
+      "offset": 418,
+      "verdict": "right"
+    },
+    {
+      "id": "1c6b65ea16676301a01f277aa28875f34677cd65e4cc834b26c2802940329a3b",
+      "paragraph": 49,
+      "offset": 509,
+      "verdict": "right"
+    },
+    {
+      "id": "80a0898a1802ff25d16af3cc92939117ff0c14f5466431221a36372b732e2e57",
+      "paragraph": 0,
+      "offset": 152,
+      "verdict": "right"
+    },
+    {
+      "id": "f708dfb4bc04d66124f93059095c26cac4c7f5a4ade97ce814f8ed496aff9a2c",
+      "paragraph": 2,
+      "offset": 429,
+      "verdict": "right"
+    },
+    {
+      "id": "f4891740661d6e53a1e062794b4f3c0cc520baf24c10f230ba4b7f304599cc24",
+      "paragraph": 48,
+      "offset": 113,
+      "verdict": "wrong",
+      "reason": "The parenthesis credits the publication of a linked title ending in a question mark."
+    },
+    {
+      "id": "01e33363cdad54cfbec34ef695fe4bd57cc0072c994470ffad37d9755ab78cd5",
+      "paragraph": 14,
+      "offset": 176,
+      "verdict": "right"
+    },
+    {
+      "id": "3c844c342809c10aad75e059a2fe024d6a8bafa049f5b6149248cfb5c06daed2",
+      "paragraph": 11,
+      "offset": 257,
+      "verdict": "right"
+    },
+    {
+      "id": "800c3744d3997ef217e5056e1b11a337aafc9f5d5fa6b32a9c15fb2b68922acc",
+      "paragraph": 35,
+      "offset": 152,
+      "verdict": "right"
+    },
+    {
+      "id": "700caf36acb0755221f0eddf85bbf5dd9096e1c7965eb1daa126937e09c653e9",
+      "paragraph": 23,
+      "offset": 124,
+      "verdict": "right"
+    },
+    {
+      "id": "beccc21a2721926222f2f968756aab7bf317ece82b0484bdc85fa41cf8131de7",
+      "paragraph": 4,
+      "offset": 280,
+      "verdict": "right"
+    },
+    {
+      "id": "b49f86c09d5bef0606c7ed381bc412c0ecc3958eb854765d45fae5c5cc98b595",
+      "paragraph": 0,
+      "offset": 171,
+      "verdict": "right"
+    },
+    {
+      "id": "6fcd3349d27fe0a8c1e8487ff688c7baf34c0b6f4745a5174a882be958846811",
+      "paragraph": 22,
+      "offset": 193,
+      "verdict": "right"
+    },
+    {
+      "id": "ea59c16a3418e9a1c33ae17c4a9cfec4cc830f1ba915ebc04cba1aad5809454a",
+      "paragraph": 5,
+      "offset": 336,
+      "verdict": "right"
+    },
+    {
+      "id": "4abd6ee68619bd924c06b716e0f879d3fef79caae66561180cdae33af57ab14a",
+      "paragraph": 26,
+      "offset": 287,
+      "verdict": "right"
+    },
+    {
+      "id": "ed2983fd0159ef67dd3f676518225df07bb0214c69ed84c3403f16d752efb9be",
+      "paragraph": 44,
+      "offset": 125,
+      "verdict": "right"
+    },
+    {
+      "id": "6ef57fac8c6761145827130b75257a8e5634d1d784b5e80a7364c7f7988b7c27",
+      "paragraph": 1,
+      "offset": 126,
+      "verdict": "right"
+    },
+    {
+      "id": "6fdd8e8ca43ce4b168150bb42a5833c4ffdc75ef6ce77dbf4dfd10107e8e8b32",
+      "paragraph": 1,
+      "offset": 140,
+      "verdict": "right"
+    },
+    {
+      "id": "6876066c474cc5cbf01b6944b86416889d9b7908180eec66d1095d724504a1dd",
+      "paragraph": 114,
+      "offset": 98,
+      "verdict": "right"
+    },
+    {
+      "id": "693f9e52618391d4d482525d5aed627efb0402f0426747e9e56b915e5d7e5745",
+      "paragraph": 60,
+      "offset": 71,
+      "verdict": "taste"
+    },
+    {
+      "id": "ad074c0507552b396bd5d506a7e80875c5664dd7e6f0e496f5a1dbc1bd039810",
+      "paragraph": 3,
+      "offset": 249,
+      "verdict": "right"
+    },
+    {
+      "id": "ec4ec6e60788e70129488b089592e5c9e84dbbdd5f62d0cb7a38395cccf96cb8",
+      "paragraph": 0,
+      "offset": 198,
+      "verdict": "right"
+    },
+    {
+      "id": "ef8b273036abdec0d4107f81bd2016a1f068cab100c66c207959be172cb0ea5c",
+      "paragraph": 0,
+      "offset": 232,
+      "verdict": "right"
+    },
+    {
+      "id": "b51ea2a9befcdb2ba2d64b955504d56fac3dc841ddafc1192e624760620d22a3",
+      "paragraph": 4,
+      "offset": 204,
+      "verdict": "right"
+    },
+    {
+      "id": "868ede12bb30932c7700f765a34988874611236de39ba5f77c8dbe9d87fc6ded",
+      "paragraph": 42,
+      "offset": 117,
+      "verdict": "right"
+    },
+    {
+      "id": "6729cb2e3d711424037acbc42424a26faa2875e167268f4b8b87101e82585ef4",
+      "paragraph": 20,
+      "offset": 509,
+      "verdict": "right"
+    },
+    {
+      "id": "3496f0480bbc5b2778a10a6169c522c96f2356b682497b2288106f6a978f1d66",
+      "paragraph": 5,
+      "offset": 89,
+      "verdict": "right"
+    },
+    {
+      "id": "c1e4894cc894e488700898023690c89024a7fc6873e1c7561cabb32b3016f23b",
+      "paragraph": 34,
+      "offset": 169,
+      "verdict": "right"
+    },
+    {
+      "id": "bddd8ad3269b0fbce02f127150fa40c434d74128e90822172c7d0f13be2dcb9e",
+      "paragraph": 28,
+      "offset": 221,
+      "verdict": "right"
+    },
+    {
+      "id": "6750cfd670599e3bfdf606d887b50fa00d8df8c3c715c5f9ea437df02557e646",
+      "paragraph": 43,
+      "offset": 125,
+      "verdict": "right"
+    },
+    {
+      "id": "2588825afb8c1fa18a4ab8b4b5ba6c49976fbda23e25d304ab916576c41b63d8",
+      "paragraph": 26,
+      "offset": 520,
+      "verdict": "right"
+    },
+    {
+      "id": "67822be0c96dcae16057dadf4cb17d685586a8165f42134871c3e0590b5adf09",
+      "paragraph": 5,
+      "offset": 81,
+      "verdict": "right"
+    },
+    {
+      "id": "026235971c29e9100486d43c5b2ce659befff09bae3bcf577bef8ca52f10004f",
+      "paragraph": 57,
+      "offset": 37,
+      "verdict": "right"
+    },
+    {
+      "id": "aad177e5558d9093c0ae32d4acbce3ab232d6e9f2f07f2abe13a95e156c34574",
+      "paragraph": 36,
+      "offset": 159,
+      "verdict": "right"
+    },
+    {
+      "id": "4d7bcf4c8af16539276abc52f1f06d9b3f33dd6f2a8a109d3de038b739eecf53",
+      "paragraph": 0,
+      "offset": 104,
+      "verdict": "right"
+    },
+    {
+      "id": "cbc21730572ff19e31a06fba6222ef843c8cf6dd95fbe03a2fed7060afd1b7f3",
+      "paragraph": 1,
+      "offset": 177,
+      "verdict": "right"
+    },
+    {
+      "id": "1d2deacdb137cc418b779b1e5434fe118a01771647230cba9f22e7c27b56fe9c",
+      "paragraph": 4,
+      "offset": 216,
+      "verdict": "right"
+    },
+    {
+      "id": "09a8162cac1e2396d2648de89f271ba78a2aa6cb07874317dec4917518edd73b",
+      "paragraph": 16,
+      "offset": 249,
+      "verdict": "right"
+    },
+    {
+      "id": "a2fa2fb39cfbc96a79ff6859bb0ada1b461b8f6edc14edaca37d701c96a15dac",
+      "paragraph": 26,
+      "offset": 225,
+      "verdict": "right"
+    },
+    {
+      "id": "acf7d9c40b439c76fad6e079940d9d7f2bd8d9aadb19236ee722c8aaa6c1f4e1",
+      "paragraph": 2,
+      "offset": 237,
+      "verdict": "right"
+    },
+    {
+      "id": "f3f7adeca767af3460d51770fa4c538bb2b379468a54e1caff26e6c44719555b",
+      "paragraph": 72,
+      "offset": 111,
+      "verdict": "right"
+    },
+    {
+      "id": "0324ec240fa750026ca9e56ca8f6418fa767b79a057592a80ea1bfdf2ac70c06",
+      "paragraph": 97,
+      "offset": 41,
+      "verdict": "right"
+    },
+    {
+      "id": "a629c00cd62ecc129c657179935a8b0ce6695152bc1d7075e34b36c0f172dd6c",
+      "paragraph": 0,
+      "offset": 232,
+      "verdict": "right"
+    },
+    {
+      "id": "89392a589d2f0ab7153412b3c9ab8b0afb06fae0ad569f4600a0d0547b8c5022",
+      "paragraph": 6,
+      "offset": 558,
+      "verdict": "right"
+    },
+    {
+      "id": "5d9a2fe8d758307c38dbaa244dea9b17ad84def0c2eb4e9f5698bc4bb859ec0b",
+      "paragraph": 57,
+      "offset": 44,
+      "verdict": "right"
+    },
+    {
+      "id": "7e4cbe0531f34b5915e6bd294490c19006326cce8a772d9dc013788af0419d5f",
+      "paragraph": 9,
+      "offset": 24,
+      "verdict": "right"
+    },
+    {
+      "id": "d55b876e5a675a8cc35bd62663de0040ce15e47a14f5c1010e9e0557b11bf3b6",
+      "paragraph": 2,
+      "offset": 162,
+      "verdict": "right"
+    },
+    {
+      "id": "bca6e04de74030bd64b7cebf8ed4a1942c14cca30dba950133e7c2f5dc53fb3b",
+      "paragraph": 5,
+      "offset": 193,
+      "verdict": "right"
+    },
+    {
+      "id": "694856a378a72359f4d105325a602d66b35f0d9c1be81398bd7551f0529beff5",
+      "paragraph": 9,
+      "offset": 236,
+      "verdict": "right"
+    },
+    {
+      "id": "f74e4992e913c25325cc2c0ab4db99edbb81f9381ca6b944771c3c7f55ecdb26",
+      "paragraph": 19,
+      "offset": 184,
+      "verdict": "right"
+    },
+    {
+      "id": "5d12024d82179c11c9a8ec0d44a2e1c1038c549d608bad75b07c945dac715f70",
+      "paragraph": 37,
+      "offset": 370,
+      "verdict": "right"
+    },
+    {
+      "id": "a65b0c6d504f31f705ce0244c7a8ab7120ba4877c1620ce6d8012706253a419a",
+      "paragraph": 58,
+      "offset": 158,
+      "verdict": "right"
+    },
+    {
+      "id": "36e43f3cb296d1aa8492520a6c439b7089a19d736f482cbb4d754685fb505a13",
+      "paragraph": 10,
+      "offset": 90,
+      "verdict": "right"
+    },
+    {
+      "id": "4a0c0227c52e53738eb1f2375ed33c165a463e1487a7e11bb0f7aaa0f8d7a0af",
+      "paragraph": 10,
+      "offset": 342,
+      "verdict": "right"
+    },
+    {
+      "id": "ccabc9ebdbeeb10dfb12dd330e52214e3fdf96a7d4987daecf76c7cb59064d0c",
+      "paragraph": 80,
+      "offset": 110,
+      "verdict": "right"
+    },
+    {
+      "id": "22b7e5b8300b500c4e05467ac69af69aa84c5310fa5351368c59d6282a71adec",
+      "paragraph": 4,
+      "offset": 426,
+      "verdict": "right"
+    },
+    {
+      "id": "25daf67c34d5b9fe5e52f79544bd51df7b026944f94d833848a5672763949793",
+      "paragraph": 29,
+      "offset": 127,
+      "verdict": "right"
+    },
+    {
+      "id": "4b742b26c5644bfece21df2edb1884d4f63c933e2dbb5de034a68a398a97eac6",
+      "paragraph": 26,
+      "offset": 141,
+      "verdict": "right"
+    },
+    {
+      "id": "7b81271cbe759624b576db8f189d5628a60a71edba3e65477be7da08a049ec31",
+      "paragraph": 5,
+      "offset": 87,
+      "verdict": "right"
+    },
+    {
+      "id": "702a5eda69c0a4e6f7903983e7e6d8a7eedcf1391d40966ce639d8a1470a687c",
+      "paragraph": 37,
+      "offset": 109,
+      "verdict": "right"
+    },
+    {
+      "id": "3b3a30e85bcbd38e0a34a40225d623b8a1522e0ff6760a86be2c7b39a5055605",
+      "paragraph": 16,
+      "offset": 97,
+      "verdict": "right"
+    },
+    {
+      "id": "9d68b6670efa1ce22157bd367042aee00746223eaaf598fad57c211b495475dc",
+      "paragraph": 0,
+      "offset": 227,
+      "verdict": "right"
+    },
+    {
+      "id": "05eea8b494768d357c37cf536d238276e2989912fa0c13a4f747befdfcca77fd",
+      "paragraph": 26,
+      "offset": 109,
+      "verdict": "right"
+    },
+    {
+      "id": "3fc47c5f01f5298780532ec09339b8597ce3fdaeb131264c950bdbe16ff3df69",
+      "paragraph": 60,
+      "offset": 87,
+      "verdict": "right"
+    },
+    {
+      "id": "3254015da7b2016f27d1299ce71b9e1e6e0833e4e3f79080af1c9695199ff915",
+      "paragraph": 3,
+      "offset": 101,
+      "verdict": "right"
+    },
+    {
+      "id": "c3ff70df21a580be652c89d8013b22730d23d69108cbc4946c55849ab695c87c",
+      "paragraph": 4,
+      "offset": 419,
+      "verdict": "right"
+    },
+    {
+      "id": "c98367a10143ecf10739df1b493fba02c6547dd233d2dbb5f13c02a80301d935",
+      "paragraph": 42,
+      "offset": 694,
+      "verdict": "right"
+    },
+    {
+      "id": "f4558ee00fdcf770c754f6a05d7f38b0b4fef8cbf6683a1c2f774a02bb99f312",
+      "paragraph": 4,
+      "offset": 316,
+      "verdict": "right"
+    },
+    {
+      "id": "d3ad90c565ad18e39a1a6d606363712482b4b8ce27c6918e0a0f621552cee339",
+      "paragraph": 47,
+      "offset": 31,
+      "verdict": "right"
+    },
+    {
+      "id": "a309a97a7f7fe0e96f26c029e604f1e4d75cb2a38ffd726102346465eb765ca3",
+      "paragraph": 28,
+      "offset": 155,
+      "verdict": "right"
+    },
+    {
+      "id": "d9ee72d3beaa251591d523aee4848facec3d1cf5eb8fe4a1eed546de237b6949",
+      "paragraph": 85,
+      "offset": 207,
+      "verdict": "right"
+    },
+    {
+      "id": "75a71a4187fb0ee82b23f034170d8f7dd683abc4e77481937438c1e33d8f647c",
+      "paragraph": 1,
+      "offset": 322,
+      "verdict": "right"
+    },
+    {
+      "id": "8171a066b8367437658f8f5c0a55cc49fc1cdce4034de18d7f3f84a3d27a1f48",
+      "paragraph": 60,
+      "offset": 117,
+      "verdict": "right"
+    },
+    {
+      "id": "7edc018ba87053a6aaf0b8bc6d3729c8e32c8fa2b391586c7b0de52e26e7ed92",
+      "paragraph": 20,
+      "offset": 150,
+      "verdict": "right"
+    },
+    {
+      "id": "1b6549cd2d93ea47e2c694bb65000973ff556b78ff6ddf51d6f0ec740224ca97",
+      "paragraph": 7,
+      "offset": 266,
+      "verdict": "right"
+    },
+    {
+      "id": "2f6fd2624930ce1424bc9985988e023a4211ee4de8c4b624c07bbcab29257270",
+      "paragraph": 2,
+      "offset": 436,
+      "verdict": "right"
+    },
+    {
+      "id": "dd8cf0f4fac8ac86af7bfd76329048d40ecaddfc1cb8d8948f3ec9337a9c3eda",
+      "paragraph": 2,
+      "offset": 412,
+      "verdict": "right"
+    },
+    {
+      "id": "b6762019b93872dfd1426be628b8544c393a211a0890c8d7896ae4c4c10b4cf6",
+      "paragraph": 1,
+      "offset": 162,
+      "verdict": "right"
+    },
+    {
+      "id": "72c9b83ded1a610368f912ed6e9872822418ab84514022bb582c926349b73b11",
+      "paragraph": 2,
+      "offset": 103,
+      "verdict": "right"
+    },
+    {
+      "id": "050990c838bca93f31b940778556ae12adcdf1ae2fe04bf683cab2f6ff1a84b9",
+      "paragraph": 28,
+      "offset": 80,
+      "verdict": "right"
+    },
+    {
+      "id": "a867f37552a624b0e9f0b160974eeed6a1bdc9a1c8f08ecdd7f28925fe0a35ef",
+      "paragraph": 47,
+      "offset": 93,
+      "verdict": "right"
+    },
+    {
+      "id": "0265573251197d870465737df3212c00b751202ef7bb176fd3632474d11025bb",
+      "paragraph": 0,
+      "offset": 191,
+      "verdict": "right"
+    },
+    {
+      "id": "f8be98761da180cc487cadf31c6b785d53b69766efc3ca0463e638fe48fc82dd",
+      "paragraph": 4,
+      "offset": 194,
+      "verdict": "right"
+    },
+    {
+      "id": "7c481d28eef0e9392c3674238e5c7a6dceb2052a089352df11cf45fd76e3175d",
+      "paragraph": 7,
+      "offset": 132,
+      "verdict": "right"
+    },
+    {
+      "id": "0174507073ba8f1484e226c227c198c5d7d7455efad7b93a71ebe8950d2f2796",
+      "paragraph": 29,
+      "offset": 241,
+      "verdict": "right"
+    },
+    {
+      "id": "1df0f4552fafd3fa44c084e520688f4c54985fc962c3a5b61f1a1f6ff3c81fbe",
+      "paragraph": 2,
+      "offset": 192,
+      "verdict": "right"
+    },
+    {
+      "id": "0eb94c4c75fd6fc0cf8f4f13170b277888f72da4d1603a3f6094859e1de95a8f",
+      "paragraph": 34,
+      "offset": 163,
+      "verdict": "right"
+    },
+    {
+      "id": "cebbc1351b78f71c69797921fcfd9f608695ab9d51f55c47ed63e25e4b99df7f",
+      "paragraph": 23,
+      "offset": 142,
+      "verdict": "right"
+    },
+    {
+      "id": "10f520cfe595da70b151ef6de386023c644feeb77badba071fc06479db7a4928",
+      "paragraph": 22,
+      "offset": 161,
+      "verdict": "right"
+    },
+    {
+      "id": "7de855710d65260e5af9064ec1f8c4cb8a6ec0d1789e3340f8b569498b475b14",
+      "paragraph": 1,
+      "offset": 102,
+      "verdict": "right"
+    },
+    {
+      "id": "794d500cd57d32b28ed30adb2c96a3b7ff1116699a4c270cd51d771264c0dece",
+      "paragraph": 10,
+      "offset": 298,
+      "verdict": "right"
+    },
+    {
+      "id": "347158a5797f9a2326c69ee1a1d162f4375257619bd1c09dd8e82c9290654f96",
+      "paragraph": 3,
+      "offset": 511,
+      "verdict": "right"
+    },
+    {
+      "id": "279d557b1c31db1a97bfde22d38f072eb05472663aadda7ec9a153ee84b782c3",
+      "paragraph": 0,
+      "offset": 351,
+      "verdict": "right"
+    },
+    {
+      "id": "ae6839e2366466d812cbafe7ee70fb37f6941ae63d6c6da64ea0059700a709ff",
+      "paragraph": 32,
+      "offset": 87,
+      "verdict": "right"
+    },
+    {
+      "id": "3629375fd60e618b835ee3e80d6bd4fba51578bba76fdedee1e75c4c68cc65dc",
+      "paragraph": 48,
+      "offset": 242,
+      "verdict": "right"
+    },
+    {
+      "id": "1f3812bfce887191d815c458296f46f8a2d8c3fa7dfb536707ff752a84e281a7",
+      "paragraph": 48,
+      "offset": 456,
+      "verdict": "right"
+    },
+    {
+      "id": "c90783aa2edccc27e198ebbd70ee8b66d2ae93f7d49b3ee470eaa85783fb2197",
+      "paragraph": 7,
+      "offset": 105,
+      "verdict": "right"
+    },
+    {
+      "id": "0f9e7b22eca540bdd36aed30bedd64dcb789d4edced8e664a19dcc4038410763",
+      "paragraph": 23,
+      "offset": 389,
+      "verdict": "right"
+    },
+    {
+      "id": "71a780fe04b061c3a28c187d35f744c56bde6d18c4b7346e63ca826199471c2b",
+      "paragraph": 41,
+      "offset": 140,
+      "verdict": "right"
+    },
+    {
+      "id": "a89cbdd3433985c699e970d598df0121c14fa5cfcede22ece06059a70da32fad",
+      "paragraph": 25,
+      "offset": 231,
+      "verdict": "right"
+    },
+    {
+      "id": "ea091c9a183e42eb4f90023744ec17df5997b8df8193dbbd34749b9d9d366d07",
+      "paragraph": 0,
+      "offset": 181,
+      "verdict": "right"
+    },
+    {
+      "id": "cfe78527bb12651e01c684c30384c9bd28da5d5e717f2d077959ed5051c8b24f",
+      "paragraph": 20,
+      "offset": 113,
+      "verdict": "right"
+    },
+    {
+      "id": "248fe4b214e3859b2bf4143a8ba5935439e6006eb2a6a483b9870a07fdb47936",
+      "paragraph": 3,
+      "offset": 212,
+      "verdict": "right"
+    },
+    {
+      "id": "7ec302325c9170b5a8c050642a683066c8ba98d0dacefa8f6da77905a421f2ac",
+      "paragraph": 8,
+      "offset": 569,
+      "verdict": "right"
+    },
+    {
+      "id": "10253d6fcfa879cf37e30f6475023efa09e1b17a47892de0b22947175d92c9be",
+      "paragraph": 22,
+      "offset": 116,
+      "verdict": "right"
+    },
+    {
+      "id": "14362b9ac36a79f05e391d136595979d09f6999881d8461ad363650745f90f21",
+      "paragraph": 13,
+      "offset": 723,
+      "verdict": "right"
+    },
+    {
+      "id": "36828aad7a96a2634a7e9dccb18c7d91bbca169c5a3732d5f1d11e841ee7c3ed",
+      "paragraph": 5,
+      "offset": 656,
+      "verdict": "right"
+    },
+    {
+      "id": "24ac408078235ae5f275652000c4fda8e2da5c9615e993d048491c444dc80ec9",
+      "paragraph": 89,
+      "offset": 23,
+      "verdict": "wrong",
+      "reason": "The break divides a multi-part corporate suffix."
+    },
+    {
+      "id": "4d597b21cef2aa2c0503edd29385b3896498682afd6b2fefdeab91eaf1245e2a",
+      "paragraph": 0,
+      "offset": 296,
+      "verdict": "right"
+    },
+    {
+      "id": "830f26829f5c6d33c21fbb97d6c9cd5ba7afa77b374d9b10d2b05702fdf98de4",
+      "paragraph": 13,
+      "offset": 151,
+      "verdict": "right"
+    },
+    {
+      "id": "09a72e5ba84688f703779056d6f70058d6408fb13c69b158cda96e21bb99c2a9",
+      "paragraph": 4,
+      "offset": 75,
+      "verdict": "right"
+    },
+    {
+      "id": "578c4c50a386fd523df46e2c36d11365989404982dccfaeb5ca4930336e08371",
+      "paragraph": 4,
+      "offset": 292,
+      "verdict": "right"
+    },
+    {
+      "id": "7cefc67ef55d00e6c67a0426620b63da7ecc72f23da6bd2868d79b9aa9093a9a",
+      "paragraph": 3,
+      "offset": 108,
+      "verdict": "right"
+    },
+    {
+      "id": "eea36f388b2fd8376c8e5eabbc06570f7cf6a025dd82206d8308d153e8952aad",
+      "paragraph": 54,
+      "offset": 440,
+      "verdict": "right"
+    },
+    {
+      "id": "eb1b1010f5e4f97c8446948f3424a68d89256b0236c3466c7518a733253480fc",
+      "paragraph": 86,
+      "offset": 415,
+      "verdict": "taste"
+    },
+    {
+      "id": "e7a114e4a129bf6d4298892a9a3ac059b9b07a9482c3b419e93bc3397695400a",
+      "paragraph": 24,
+      "offset": 253,
+      "verdict": "right"
+    },
+    {
+      "id": "2a367ab32b2045e03b53c032e3fe4d0f161c4a2e3f13f3fa0003b9a6a3aebc29",
+      "paragraph": 8,
+      "offset": 127,
+      "verdict": "right"
+    },
+    {
+      "id": "0120bb007677b2914ea54ae2960db136b6310daffc3a0fa179f654529958ba48",
+      "paragraph": 8,
+      "offset": 236,
+      "verdict": "right"
+    },
+    {
+      "id": "7c64e48d7f49324a062b3cd808f2552b6c48f20c24350135572a592f390b7a42",
+      "paragraph": 12,
+      "offset": 101,
+      "verdict": "right"
+    },
+    {
+      "id": "e8667781abea386eafebb7dae188970fdcfbf1954a35e8b86a18700368735de3",
+      "paragraph": 19,
+      "offset": 89,
+      "verdict": "right"
+    },
+    {
+      "id": "9d55feca6d2522741e2a2f5c33ef0cd5d57fc378429b9e5d62ecf134ce91baea",
+      "paragraph": 26,
+      "offset": 258,
+      "verdict": "right"
+    },
+    {
+      "id": "b3517d03777c5dafd2fb468fb614a03ab7883927e727e77b584b48f431922dad",
+      "paragraph": 7,
+      "offset": 267,
+      "verdict": "right"
+    },
+    {
+      "id": "6bd798de4df76b0d99cf08994864b6572491ff3d057fb9c2df4b4ade6aaf3008",
+      "paragraph": 3,
+      "offset": 189,
+      "verdict": "right"
+    },
+    {
+      "id": "3db90301d45e7a442850e2ca740e34477878faffd05ebd98618edf74208ed76d",
+      "paragraph": 1,
+      "offset": 429,
+      "verdict": "right"
+    },
+    {
+      "id": "31accbc76e19742004af6a1ca696066538d4eb9f9dda3087754fee8d56f58037",
+      "paragraph": 27,
+      "offset": 119,
+      "verdict": "right"
+    },
+    {
+      "id": "0c48a718f9c1cae3dc9abfc92a5c2da91c4f0dc1c58f1e481278283312ac4c59",
+      "paragraph": 98,
+      "offset": 225,
+      "verdict": "right"
+    },
+    {
+      "id": "b8f411f88e673ab3d7de185ed7a703e718ca8460287288b2b41e732f8e3198a8",
+      "paragraph": 17,
+      "offset": 168,
+      "verdict": "right"
+    },
+    {
+      "id": "fb5c4e6be73e0689509d810b03bb98f6a94a3ac351c3ff50ad09b2bbf81cee06",
+      "paragraph": 84,
+      "offset": 102,
+      "verdict": "right"
+    },
+    {
+      "id": "1b11d1a4e1d52242020a1d035606bdd6a379264926874bec18ab63efccb81797",
+      "paragraph": 0,
+      "offset": 442,
+      "verdict": "right"
+    },
+    {
+      "id": "ea1dd2f9e3ad1dfb592fab4f5d992777d144f8269a76d6d12e982ba10f6921a7",
+      "paragraph": 0,
+      "offset": 156,
+      "verdict": "right"
+    },
+    {
+      "id": "40dcfb7aa011f2a44bd9c69556e223b3de8c989ac9b13ec4b2cec8571943d815",
+      "paragraph": 13,
+      "offset": 133,
+      "verdict": "right"
+    },
+    {
+      "id": "a470a398cbf5209da1d1982bd585966902fda6a698985ca7e5954346672a697b",
+      "paragraph": 0,
+      "offset": 124,
+      "verdict": "right"
+    },
+    {
+      "id": "f8056b511a5b605a49ca963d82fc4a5e2e3730662349eb84ca35497a7c01515d",
+      "paragraph": 5,
+      "offset": 379,
+      "verdict": "right"
+    },
+    {
+      "id": "5170b4f9d6aa8952ec46e0735a33905a7c7c2d7f86854ee1777863f3d7b7adc5",
+      "paragraph": 46,
+      "offset": 201,
+      "verdict": "right"
+    },
+    {
+      "id": "5cddce473e4d97100494004cd8d29e07c7b71066dc90784a5336d5dd521d1b52",
+      "paragraph": 1,
+      "offset": 101,
+      "verdict": "right"
+    },
+    {
+      "id": "9263db0729946a02595882f30beec63f4dd50f02e9292b1752250eed1c8d944a",
+      "paragraph": 2,
+      "offset": 327,
+      "verdict": "right"
+    },
+    {
+      "id": "7324668e64a7ea82dda90a80303ff6b264b61928775c4bd278a9b191b4cd54bc",
+      "paragraph": 0,
+      "offset": 317,
+      "verdict": "right"
+    },
+    {
+      "id": "27e824fb318fb8d3acd4dd1e1774492fdd63d5f113c7735880748fa598a5bf45",
+      "paragraph": 42,
+      "offset": 94,
+      "verdict": "right"
+    },
+    {
+      "id": "b7301ca4b84d52fed48412fe296c0eeb8dcb37278dbf17d139530e6659c707ad",
+      "paragraph": 3,
+      "offset": 300,
+      "verdict": "right"
+    },
+    {
+      "id": "0690908c53b9de0f8e830a0ad7c214a9fea35164b3bf3dc542fc183360095647",
+      "paragraph": 6,
+      "offset": 353,
+      "verdict": "right"
+    },
+    {
+      "id": "57ecf5a2875c894d088692437cc4ff49a310241178d07a6edd1a22028bdd6194",
+      "paragraph": 15,
+      "offset": 30,
+      "verdict": "wrong",
+      "reason": "The period belongs to a numbered reference with an HTML anchor."
+    },
+    {
+      "id": "6d3e2fe2d7739ad060785a2b937e72dae3834748120c26c9ddad5ddaf5c5bdc0",
+      "paragraph": 0,
+      "offset": 315,
+      "verdict": "right"
+    },
+    {
+      "id": "71439544cd3499173a8f196d08bf00a0d48b4335be21793b1d8b192c059a18a6",
+      "paragraph": 14,
+      "offset": 245,
+      "verdict": "right"
+    },
+    {
+      "id": "5def696244c0bc300adf532acdb4d4a40ae0eabd0c218afbc969a028847c3e1b",
+      "paragraph": 15,
+      "offset": 293,
+      "verdict": "right"
+    },
+    {
+      "id": "8788aa5e23a3fe7af29519aea2da4f8cbda0bb144bc9b8772b033c1dd65ab885",
+      "paragraph": 17,
+      "offset": 129,
+      "verdict": "right"
+    },
+    {
+      "id": "5ff073708c48f52ce74fe0259f5e394185a394310ba61879477cd6fe74c6e6cf",
+      "paragraph": 109,
+      "offset": 196,
+      "verdict": "right"
+    },
+    {
+      "id": "5c00e3c14260daa1dd533faae57a43d038bc06a0f7a0513113bdb8588434d177",
+      "paragraph": 29,
+      "offset": 141,
+      "verdict": "right"
+    },
+    {
+      "id": "6b4500f8aa5a97009258831476efa1de89c4b1c0dfce760b6ccd9a75a415e470",
+      "paragraph": 4,
+      "offset": 52,
+      "verdict": "right"
+    },
+    {
+      "id": "acd345e3eac541ee197b09bbde2fe418b99ca6a9d6ef78f70b7cf1c2bb229e8d",
+      "paragraph": 109,
+      "offset": 134,
+      "verdict": "right"
+    },
+    {
+      "id": "5ab7597f76df7da70806003e7a3a4ee1167442a766af868d4d321429fe38de6b",
+      "paragraph": 4,
+      "offset": 368,
+      "verdict": "right"
+    },
+    {
+      "id": "9c206abb3ac686b6f2e16eb2274a7c8580a41e8a1f1db74410c13c15dceea425",
+      "paragraph": 39,
+      "offset": 118,
+      "verdict": "right"
+    },
+    {
+      "id": "c6c15009dfb03e18112ba1287989a5de1b907cae7ba0c3cf7471bc014749e635",
+      "paragraph": 69,
+      "offset": 252,
+      "verdict": "right"
+    },
+    {
+      "id": "8bfa95cc10536ce22cc45b4e176b795e01f29ac9437f52063dcba9d3ecd844a5",
+      "paragraph": 58,
+      "offset": 612,
+      "verdict": "right"
+    },
+    {
+      "id": "ee0037770b2f319a26000bce956ea7038ac853328ae6f6b888adce01debfe1a5",
+      "paragraph": 0,
+      "offset": 262,
+      "verdict": "right"
+    },
+    {
+      "id": "67408ef5b0f5c567f3416a17f6d4f77a172f831d1e99d433b54932c4cb93c6c3",
+      "paragraph": 4,
+      "offset": 184,
+      "verdict": "right"
+    },
+    {
+      "id": "1e8443c5184585962dca0e6f36691195224eb03afd06d6a19e10a70f25ec8c07",
+      "paragraph": 3,
+      "offset": 87,
+      "verdict": "right"
+    },
+    {
+      "id": "50228ac0fb782a17a840edcd3a01e5dc52843bff71d613978af1b04bf8d803fd",
+      "paragraph": 58,
+      "offset": 544,
+      "verdict": "right"
+    },
+    {
+      "id": "5fd4aade64400a8bb6957281e90e6ec642d760e4fffbcdca6f052f7bd1620555",
+      "paragraph": 27,
+      "offset": 129,
+      "verdict": "right"
+    },
+    {
+      "id": "00f0047eefb41228d82400f792081fa83555ee0a094785409180d4e6bb7d0f6b",
+      "paragraph": 2,
+      "offset": 228,
+      "verdict": "right"
+    },
+    {
+      "id": "c4e664948422e8f95ede68fa0fecc0c3ad2f2757867ef9482d908389297b55cb",
+      "paragraph": 2,
+      "offset": 152,
+      "verdict": "right"
+    },
+    {
+      "id": "1e63656a38faeddfe7c6a543ec67a87a8b300f0477a51d0eda79bf04837f925a",
+      "paragraph": 6,
+      "offset": 250,
+      "verdict": "right"
+    },
+    {
+      "id": "c4b84a7af5e9f27f36ecce8deb9b80e19e49c72ebdcc769798dc3a79e8d71db3",
+      "paragraph": 22,
+      "offset": 210,
+      "verdict": "right"
+    },
+    {
+      "id": "7463991c234b7f3275927df27555af36fd444ad60f7bdcc08b951466b2a6aecf",
+      "paragraph": 4,
+      "offset": 184,
+      "verdict": "right"
+    },
+    {
+      "id": "0a82ce8de1bfae930f1772c15fb9573a0b99fe765c2365a756c9454012468d86",
+      "paragraph": 3,
+      "offset": 291,
+      "verdict": "right"
+    },
+    {
+      "id": "d7bdd2f42fea849bf2e12258fdd6e271beb17be68d4553a7137e7a3356d183f9",
+      "paragraph": 5,
+      "offset": 152,
+      "verdict": "right"
+    },
+    {
+      "id": "2c7e9a293b81e8b4c6a5b7c9b56630424091ae4970efd45902ead03a838d02a5",
+      "paragraph": 20,
+      "offset": 112,
+      "verdict": "right"
+    },
+    {
+      "id": "1d48a60d8019e90e10f5e70a07761bba016abe71b4e5a7a0d1089c61b21f3a7b",
+      "paragraph": 33,
+      "offset": 315,
+      "verdict": "right"
+    },
+    {
+      "id": "c6ac77267f9cb4c04ceac563a77e01f18ff44a8e91e4aa15029acabc49b30a8b",
+      "paragraph": 22,
+      "offset": 184,
+      "verdict": "right"
+    },
+    {
+      "id": "66cb7f05d9ca3bd32f35f4ea6047ef1caaea6da0750d9a8649a3c04246959879",
+      "paragraph": 7,
+      "offset": 153,
+      "verdict": "right"
+    },
+    {
+      "id": "9d97750212fc6bbf366aacdfc3c3a1df6879da9693dfb7ad53472399beea8e32",
+      "paragraph": 9,
+      "offset": 250,
+      "verdict": "right"
+    },
+    {
+      "id": "69ce46d8fcc295228706f443a34551f93cc9960451ccf499546ec5e8c118f53e",
+      "paragraph": 32,
+      "offset": 214,
+      "verdict": "right"
+    },
+    {
+      "id": "fb94cd10c492f2147ce3fd55dd0674d7fcc3e851b830ebc14fa1e5e1e19d2669",
+      "paragraph": 19,
+      "offset": 245,
+      "verdict": "right"
+    },
+    {
+      "id": "efa4bc1f7aba5272022b1278d784e77bfe336282db400164279592015148d864",
+      "paragraph": 31,
+      "offset": 72,
+      "verdict": "right"
+    },
+    {
+      "id": "cb3e258a526291808efa50d736f64bfcf29fb7844429f71e01ac979297a72db7",
+      "paragraph": 36,
+      "offset": 234,
+      "verdict": "right"
+    },
+    {
+      "id": "057cb2479503b46afed140a6171c816d176d06b3bf37b0ebb3f4fee9b956531b",
+      "paragraph": 2,
+      "offset": 87,
+      "verdict": "right"
+    },
+    {
+      "id": "fc0d1262f3ec467d83ad0ce6399de83fbcb8bff6c573a4bc27020022dfc7bab3",
+      "paragraph": 30,
+      "offset": 204,
+      "verdict": "right"
+    },
+    {
+      "id": "06fd6750a92f764233bf1dd1a6bc7d8ef138425defafcf7993315c85f5f7232d",
+      "paragraph": 21,
+      "offset": 148,
+      "verdict": "right"
+    },
+    {
+      "id": "f6375693cf804b76f7bb9e9da6f073de13a163cbd22a09c9c62f662e3ad03aad",
+      "paragraph": 7,
+      "offset": 148,
+      "verdict": "right"
+    },
+    {
+      "id": "7dae55891492480efcb3506529838fd8c8fd0acf3ca4f942f295e211ae4cc349",
+      "paragraph": 3,
+      "offset": 239,
+      "verdict": "right"
+    },
+    {
+      "id": "3574571fc0335975ece0c495194875557c523abc63f37fb15a38be1563adae5d",
+      "paragraph": 32,
+      "offset": 226,
+      "verdict": "right"
+    },
+    {
+      "id": "6f09e9d9e85a2a8927c837c8fa5e6db171f09003d60859c3dbac677c43b858ac",
+      "paragraph": 0,
+      "offset": 446,
+      "verdict": "right"
+    },
+    {
+      "id": "f6bfab7edd5d4538d7ebece5d8b916daf1fd25c2d64ab4cffffd1cc8b56709db",
+      "paragraph": 43,
+      "offset": 560,
+      "verdict": "right"
+    },
+    {
+      "id": "710f22800b2f34e176d5ba06e1b3601e0ec89f574ba25d7cc12ec2318880b8f2",
+      "paragraph": 35,
+      "offset": 221,
+      "verdict": "right"
+    },
+    {
+      "id": "d5f6219149e866a0a4fa8776e31ba769e1106194f3d3b95f5cc1d871c41aea45",
+      "paragraph": 4,
+      "offset": 97,
+      "verdict": "right"
+    },
+    {
+      "id": "ae037614303164c1bbd2bd3a30bf5e8701c329ec9efe2568b99fbed3b426ad42",
+      "paragraph": 17,
+      "offset": 101,
+      "verdict": "right"
+    },
+    {
+      "id": "460c70d3d97438cf41027f07e03afd9ba140017b2a0ea9db4ebb7861c02cf55d",
+      "paragraph": 3,
+      "offset": 113,
+      "verdict": "right"
+    },
+    {
+      "id": "6cf35246a4948bd3d25db212896b91191a978015d1a84f10f86f3cc9d89fda98",
+      "paragraph": 3,
+      "offset": 149,
+      "verdict": "right"
+    },
+    {
+      "id": "ec60683f5553e0ba7acb558422ba14206a327e640ffe8198397227ba7235b975",
+      "paragraph": 32,
+      "offset": 220,
+      "verdict": "right"
+    },
+    {
+      "id": "1631ca1468a095fa20d744ea0154fbd0d0389722b7f508a2f8e8823567b34163",
+      "paragraph": 3,
+      "offset": 216,
+      "verdict": "right"
+    },
+    {
+      "id": "403231a8efba28accbb79fa380efb70c0faff0eefedc1790e25fa27ca96701be",
+      "paragraph": 9,
+      "offset": 57,
+      "verdict": "right"
+    },
+    {
+      "id": "08db464bb8cf722e6ea1c498e91e725c54a736a718ecdb36a00eeefab614dc9d",
+      "paragraph": 3,
+      "offset": 148,
+      "verdict": "right"
+    },
+    {
+      "id": "4327f0fa545a0434d00d5360e21752297baa212c3c2f24ac7a16484840008b42",
+      "paragraph": 2,
+      "offset": 186,
+      "verdict": "right"
+    },
+    {
+      "id": "197873e257867db9efbc06001e95869a7cf19748f694aeb8a772e21e8a0e47ea",
+      "paragraph": 59,
+      "offset": 231,
+      "verdict": "right"
+    },
+    {
+      "id": "10d4eb78a750c3f4450af5a872dcc4a2529b9946feec2e6d2ef5a9d93b65c38f",
+      "paragraph": 47,
+      "offset": 139,
+      "verdict": "right"
+    },
+    {
+      "id": "2ae4aa753b92c6bab92a20dac8c4a0822576c359673f005d50cc01a27d2f8ad9",
+      "paragraph": 12,
+      "offset": 208,
+      "verdict": "right"
+    },
+    {
+      "id": "458015b0850c70d888800e2f5f4f0bafa30ddc8e785fc285374bbe8c211fa909",
+      "paragraph": 0,
+      "offset": 85,
+      "verdict": "right"
+    },
+    {
+      "id": "2bcd1db55d82d9fa3e966aec29dd78a9c03979cf19629938523e9e6968f518e7",
+      "paragraph": 46,
+      "offset": 416,
+      "verdict": "right"
+    },
+    {
+      "id": "868f9424ef33b1552484b6e601f004afd2231d8890036784e0e8a96b1707b7ce",
+      "paragraph": 23,
+      "offset": 207,
+      "verdict": "right"
+    },
+    {
+      "id": "84a9fcbe70aa19cb3223a741ccee01031e7e70be9dd705c140074e572b93b1b5",
+      "paragraph": 134,
+      "offset": 245,
+      "verdict": "right"
+    },
+    {
+      "id": "566ace8de30d01b909ae69cb3aa96930e34c381e5f21f388b3e1ae3a9a7b3669",
+      "paragraph": 1,
+      "offset": 80,
+      "verdict": "right"
+    },
+    {
+      "id": "0a0dc5ced0a1aa4656de89c07a3c903b92c10c43bbe461a99a7ba608e6792b9d",
+      "paragraph": 20,
+      "offset": 86,
+      "verdict": "right"
+    },
+    {
+      "id": "ab8dfa5330b241e32179bac0bc5f762acc454c0c601df4687b6d145f01b2c578",
+      "paragraph": 0,
+      "offset": 120,
+      "verdict": "right"
+    },
+    {
+      "id": "3bb823d4cf94fae18ae402fea1fc9771043701ae55d83449f6c54eb3002d22f2",
+      "paragraph": 6,
+      "offset": 182,
+      "verdict": "right"
+    },
+    {
+      "id": "7f60e349a4295693cdf0b4b9f38e4f1bc2859c3664026c1a1ea1a26e4ea572a7",
+      "paragraph": 67,
+      "offset": 327,
+      "verdict": "right"
+    },
+    {
+      "id": "f5771e3159cf855e7d5dd70adc24b718dc1508f36a03ee486ccfc4e02e7a1345",
+      "paragraph": 5,
+      "offset": 354,
+      "verdict": "right"
+    },
+    {
+      "id": "4bb4449f0bf16c6780da5caede2a189328e5221b7226dd42abb5fc3ab3fd6c27",
+      "paragraph": 28,
+      "offset": 99,
+      "verdict": "right"
+    },
+    {
+      "id": "76c19ba2061d252b0fb8c5482dd3fecbfcc055ad5cc21059f21de649bd015bc9",
+      "paragraph": 14,
+      "offset": 157,
+      "verdict": "right"
+    },
+    {
+      "id": "124ca915a4634e46161bbd0286684f92d2606467da68897f83c864b12001cd77",
+      "paragraph": 13,
+      "offset": 584,
+      "verdict": "right"
+    },
+    {
+      "id": "5015a8718a5e3ec8337c2fae6c86d7da028f7181eed16d1c5ea44c38475d17b1",
+      "paragraph": 5,
+      "offset": 134,
+      "verdict": "right"
+    },
+    {
+      "id": "bf1a8e2cd8c96a97c125b2f5ce5142952cc82b2b8201e3906b2e9ce018dd44ee",
+      "paragraph": 48,
+      "offset": 45,
+      "verdict": "right"
+    },
+    {
+      "id": "3b8ff3656f4736a6acdc707e4560e6470024a49631e2cf7f1a493bc3e912e7cc",
+      "paragraph": 37,
+      "offset": 203,
+      "verdict": "right"
+    },
+    {
+      "id": "317d7de4ec71af81f756d0237a6d3b6776feb497960283e82e8aac75b64ec8b0",
+      "paragraph": 23,
+      "offset": 81,
+      "verdict": "right"
+    },
+    {
+      "id": "4b2ddbec0dc76024ef21819b7e54097cb9363104de996af46aa20f65b72aaa59",
+      "paragraph": 18,
+      "offset": 220,
+      "verdict": "right"
+    },
+    {
+      "id": "782d67d75e15796468cc0979e2892a459d1c9369ec1a974564629427a805ae47",
+      "paragraph": 38,
+      "offset": 306,
+      "verdict": "right"
+    },
+    {
+      "id": "60dda43e73452993642f169c3aa84e69c714f0f2ce4ded603ffe4c87096f9b64",
+      "paragraph": 5,
+      "offset": 170,
+      "verdict": "right"
+    },
+    {
+      "id": "3bcf66195f97a872a458bb3ae09c4489b5ea0e9ea879ef35ee4c8c4967afd16a",
+      "paragraph": 0,
+      "offset": 219,
+      "verdict": "right"
+    },
+    {
+      "id": "0aa3ebef4a9e4d86910e4b2f3d19671172ca63be372fd292ebf5c5d9d1dec4c3",
+      "paragraph": 18,
+      "offset": 714,
+      "verdict": "right"
+    },
+    {
+      "id": "d8478a57b70e87a77caac37d369ff2355f6b3d74dcb29599651fc9572888e9ad",
+      "paragraph": 23,
+      "offset": 240,
+      "verdict": "right"
+    },
+    {
+      "id": "af44879724be7ff97c1c14d24f4d942ab31a0ff241be79645196f4c4acdc820d",
+      "paragraph": 72,
+      "offset": 328,
+      "verdict": "right"
+    },
+    {
+      "id": "2d5448e4b1cd923e57eb731f9a0259ba99977663c3c4137ee83634eb4fbab1d4",
+      "paragraph": 39,
+      "offset": 48,
+      "verdict": "right"
+    },
+    {
+      "id": "177b2040bf0376b1182eb5571c7fda7a41b6f594083fa816506d65cfcf2acc4a",
+      "paragraph": 22,
+      "offset": 191,
+      "verdict": "right"
+    },
+    {
+      "id": "1d2a58d61953f83fab080f3e903bc499a74ede6791b2b4a9fe5db78319694a42",
+      "paragraph": 0,
+      "offset": 213,
+      "verdict": "right"
+    },
+    {
+      "id": "2d523baad61eceeff4d66a406e14ec5cc629f5ca9abb42281f61fca58a72e587",
+      "paragraph": 17,
+      "offset": 242,
+      "verdict": "right"
+    },
+    {
+      "id": "a163d218a6ec5b9b0d6183788406cea0012f19faef1b59ff889ed71233cf8ae8",
+      "paragraph": 5,
+      "offset": 592,
+      "verdict": "right"
+    },
+    {
+      "id": "2512e393ec6610427a3534d757a6730febaf5a13e8794c862f5f047c40c21554",
+      "paragraph": 102,
+      "offset": 109,
+      "verdict": "right"
+    },
+    {
+      "id": "e77ecc3f5f5872daf6d4fae552d309b2f5b51753780c829ddd0fcd364ce578cd",
+      "paragraph": 1,
+      "offset": 179,
+      "verdict": "right"
+    },
+    {
+      "id": "ee7a13009214dbcb0dc931e3219d2fa89917bb87756484bf5563660b32c92c9d",
+      "paragraph": 6,
+      "offset": 142,
+      "verdict": "right"
+    },
+    {
+      "id": "876a22bbfd13e2034309f766d97283cf3ff750b0d967a0ecd8d47a546aa7df81",
+      "paragraph": 6,
+      "offset": 322,
+      "verdict": "right"
+    },
+    {
+      "id": "135a3e6ac11c29d85ab4ced672f63959d251eacbe7ff756a9a9a56f6705073a4",
+      "paragraph": 10,
+      "offset": 206,
+      "verdict": "right"
+    },
+    {
+      "id": "10df6708fb60ce2e4741bb707f0e59b8ece4200f8b1b17e79d746fb7669871c8",
+      "paragraph": 1,
+      "offset": 85,
+      "verdict": "right"
+    },
+    {
+      "id": "ea61c55f19ceef200afe8c7c37eb05d617308861ef823b91f0512fa45c43ce5c",
+      "paragraph": 46,
+      "offset": 224,
+      "verdict": "right"
+    },
+    {
+      "id": "f20d09eef83fca6f6277493e417ac7777773e390a5cb1473db7e1e2e6263b6a4",
+      "paragraph": 39,
+      "offset": 290,
+      "verdict": "right"
+    },
+    {
+      "id": "a36ffa00d4c9c8db926aa6cd27c856007ca25aebcb9c4f0c7c5ee578470ef014",
+      "paragraph": 8,
+      "offset": 135,
+      "verdict": "right"
+    },
+    {
+      "id": "57d9d9b075ec6d0ad22dbfefea0866095c03fb81709b584018699660feff494b",
+      "paragraph": 46,
+      "offset": 76,
+      "verdict": "right"
+    },
+    {
+      "id": "76b32f6bd8c5b2935b3d93589f0fe62dbf93c4d2bb6d16831302f0914a67ae00",
+      "paragraph": 9,
+      "offset": 210,
+      "verdict": "right"
+    },
+    {
+      "id": "b991940be17e3265684047d49b0f5758742c3873b88efaa9aa30e4229ea92c33",
+      "paragraph": 10,
+      "offset": 329,
+      "verdict": "right"
+    },
+    {
+      "id": "5083130be9524d50c6bcd21fc3cad44cf4fc45717abeb2eb0de912c002cc2d56",
+      "paragraph": 1,
+      "offset": 190,
+      "verdict": "right"
+    },
+    {
+      "id": "51cbf209ab4ddb2251ac8a8a48bbf13377ec170676b91639f9550712824141b3",
+      "paragraph": 0,
+      "offset": 171,
+      "verdict": "right"
+    },
+    {
+      "id": "eaf707f37ccb0f0a1017e11295585cc2f4dcdd502776aa703e5aca920c2256b6",
+      "paragraph": 106,
+      "offset": 208,
+      "verdict": "right"
+    },
+    {
+      "id": "d935d89c2c12897266b08faba059465273a7741a4da5baa9ae7bf9181231d638",
+      "paragraph": 18,
+      "offset": 101,
+      "verdict": "right"
+    },
+    {
+      "id": "16855022fdfb44c792050c63753d917031487c5bd03830f8cbc041150a24861c",
+      "paragraph": 3,
+      "offset": 31,
+      "verdict": "right"
+    },
+    {
+      "id": "2b8512b615d21a6b01c590fc9f6f0aa9eed0ab3ec82b59944c5eeddd5eabf4e5",
+      "paragraph": 62,
+      "offset": 81,
+      "verdict": "right"
+    },
+    {
+      "id": "ddeb853aa872ad899eebf995aa821ef874bd567914c1046c620782f422d725ee",
+      "paragraph": 1,
+      "offset": 215,
+      "verdict": "right"
+    },
+    {
+      "id": "defc817e93dc1a4ef6fb434065fb5c7f20c8ca4c22a561de1fd568450ba831ae",
+      "paragraph": 5,
+      "offset": 252,
+      "verdict": "right"
+    },
+    {
+      "id": "b874d0e2bf24ed5ed0d35eeecd15306be62451f484c8814bae20f53eac301709",
+      "paragraph": 36,
+      "offset": 156,
+      "verdict": "right"
+    },
+    {
+      "id": "aeca25a78203764483ac899d2505a8b4355abd5c1a2904c386a691afbecb27c3",
+      "paragraph": 104,
+      "offset": 55,
+      "verdict": "right"
+    }
+  ]
+}

@@ -46,6 +46,22 @@
   ],
   "relations": [
     {
+      "id": "real-documents-manifest",
+      "dependency": "test/fixtures/real-documents/manifest.json",
+      "consumer": "scripts/real-documents.mjs",
+      "kind": "resource",
+      "evidence": "The comparison verifies the frozen source and document digests before running either formatter",
+      "fixture": "test/affected-tests.test.js frozen document inventory"
+    },
+    {
+      "id": "real-documents-accepted-differences",
+      "dependency": "test/fixtures/real-documents/accepted-differences.json",
+      "consumer": "scripts/real-documents.mjs",
+      "kind": "resource",
+      "evidence": "The gate matches reviewed breaks and sample labels to the observed document and position",
+      "fixture": "test/affected-tests.test.js frozen document inventory"
+    },
+    {
       "id": "formatter-oracle-qualification-command",
       "dependency": "scripts/formatter-oracle/qualify-comparison.mjs",
       "consumer": "scripts/verify.js",
