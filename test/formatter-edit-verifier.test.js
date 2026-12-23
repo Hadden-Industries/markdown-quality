@@ -64,6 +64,25 @@ test("source-aware literal protection spans inline and paragraph boundaries", ()
   }
 });
 
+test("the verifier rejects joins within literals spanning HTML blocks", () => {
+  for (const source of [
+    "Example: <pre>start\n\n<pre/>\n\n</pre>\n\n**first\nsecond**\n\n</pre>\n",
+    "Example: <code>**first\nsecond**\n\n  </code>\n",
+  ]) {
+    for (const eol of ["\n", "\r\n"]) {
+      const text = source.replaceAll("\n", eol);
+      const start = text.indexOf(eol + "second**");
+      const edit = {
+        kind: "join",
+        start,
+        end: start + eol.length,
+        replacement: " ",
+      };
+      refused(text, [edit], apply(text, edit));
+    }
+  }
+});
+
 test("paired HTML code owns the complete interval through nested markup", async () => {
   for (const literal of [
     "<code>one\ntwo</code>",

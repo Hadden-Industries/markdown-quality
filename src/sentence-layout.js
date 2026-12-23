@@ -3,8 +3,10 @@ import { diagnosticCollector, exceeds, fail } from "./contracts.js";
 import {
   phrasingTag,
   adjacentWordLimit,
+  displayedEdges,
   displayLiteral,
   literalBlocks,
+  literalRunEnd,
   literalChildren,
   dollarLayout,
   expressionGap,
@@ -36,7 +38,6 @@ import {
   georgianInitial,
   lowering,
   numberedReferenceAbbreviations,
-  sentenceCloser,
   sentenceLower,
   terminalMarks,
 } from "./sentence-policy.js";
@@ -4231,38 +4232,23 @@ function protectedBreaks(text, paragraph, { inlineHtml, inlineEndings }) {
     closed = false,
     hidden = false,
     barrier = false;
-  let pending;
-  function visible(value) {
-    if (!value) return;
-    if (pending !== undefined) {
-      const first =
-        /^[ \t"'„“‘«‹「『（【([{*_~]*([^ \t"'„“‘«‹「『（【([{*_~])/u.exec(
-          value,
-        );
-      if (first) {
-        if (/[\p{Lu}\p{N}]/u.test(first[1])) protectedLines.add(pending);
-        pending = undefined;
-      }
+  const pending = [];
+  function visible(edges) {
+    if (pending.length && edges.first) {
+      if (/[\p{Lu}\p{N}]/u.test(edges.first))
+        for (const at of pending) protectedLines.add(at);
+      pending.length = 0;
     }
-    let end = value.length;
-    while (end && /[ \t]/u.test(value[end - 1])) end--;
-    if (!end) return;
-    const tail = end;
-    while (
-      end &&
-      (sentenceCloser.test(value[end - 1]) || /[*_~]/u.test(value[end - 1]))
-    )
-      end--;
-    while (end && /[ \t]/u.test(value[end - 1])) end--;
-    if (end) {
-      stopped = terminalMarks.test(value[end - 1]) || value[end - 1] === "…";
+    if (edges.stopped !== undefined) {
+      stopped = edges.stopped;
       closed = hidden = barrier = false;
     }
-    if (tail !== end && stopped) closed = true;
+    if (edges.closed && stopped) closed = true;
   }
   function boundary(at) {
     if (barrier || (stopped && hidden)) protectedLines.add(at);
-    pending = stopped && closed ? at : undefined;
+    if (barrier) pending.length = 0;
+    else if (pending.length || (stopped && closed)) pending.push(at);
     stopped = closed = hidden = barrier = false;
   }
   const stack = [literalChildren(text, paragraph).values()];
@@ -4283,6 +4269,7 @@ function protectedBreaks(text, paragraph, { inlineHtml, inlineEndings }) {
       const ending = inlineEndings?.get(hint?.end ?? position.end.offset);
       if (!(hint?.literal ?? node.literal)) {
         if (ending ? ending.lineBreak : isLineBreak(node.value)) {
+          pending.length = 0;
           barrier =
             at > paragraph.position.start.offset &&
             !whitespace.test(text[at - 1]);
@@ -4293,19 +4280,29 @@ function protectedBreaks(text, paragraph, { inlineHtml, inlineEndings }) {
     }
     if (node.type === "text" && position) {
       const start = node.position ? contentStart(node) : position.start.offset;
-      const raw = text.slice(start, position.end.offset);
-      let offset = 0;
-      for (const match of raw.matchAll(/\r\n?|\n/gu)) {
-        visible(raw.slice(offset, match.index));
-        boundary(start + match.index);
-        offset = match.index + match[0].length;
+      const end = position.end.offset;
+      // Only authored line endings own gaps. Decode each intervening run
+      // independently so an entity cannot supply a physical line ending.
+      if (position.start.line === position.end.line) {
+        visible(displayedEdges(node.value));
+        continue;
       }
-      visible(raw.slice(offset));
+      let from = start;
+      for (const match of text.slice(start, end).matchAll(/\r\n?|\n/gu)) {
+        const at = start + match.index;
+        visible(displayedEdges(decodeMarkdown(text.slice(from, at))));
+        boundary(at);
+        from = continuationStart(paragraph, at + match[0].length);
+      }
+      visible(displayedEdges(decodeMarkdown(text.slice(from, end))));
+    } else if (node.type === "inlineCode") {
+      const hint = position && inlineEndings?.get(position.end.offset);
+      visible(hint?.edges ?? displayedEdges(node.value));
     } else if (node.children?.length && !opaqueInline(node)) {
       stack.push(literalChildren(text, node).values());
     } else {
       stopped = closed = hidden = false;
-      pending = undefined;
+      pending.length = 0;
       barrier = opaqueInline(node) || node.type === "break";
     }
   }
@@ -4879,7 +4876,8 @@ function decideSentences(
       ? "\r\n"
       : "\n";
   const heldParagraphs = listContinuations(tree, inlineHtml);
-  const heldBlocks = literalBlocks(text, tree);
+  const literal = literalBlocks(text, tree);
+  const heldBlocks = new Set(literal);
   function finish(output, edits) {
     const changed = edits.length !== 0;
     const status = changed
@@ -4909,6 +4907,7 @@ function decideSentences(
           ? null
           : output,
       edits,
+      literal,
       heldParagraphs,
       heldBlocks,
       starts,
@@ -4965,7 +4964,14 @@ function decideSentences(
     // its output limit. A precheck cannot admit any of these edits.
     if (exceeds(bytes, maximumBytes)) {
       if (detectionOnly)
-        return { output: null, edits: [], heldBlocks, heldParagraphs, starts };
+        return {
+          output: null,
+          edits: [],
+          literal,
+          heldBlocks,
+          heldParagraphs,
+          starts,
+        };
       fail(
         "NATIVE_FAILURE",
         "Sentence output exceeds the selected size limit.",
@@ -4999,11 +5005,8 @@ function decideSentences(
  */
 export function auditSentenceLayout(text, tree, budgets, options = {}) {
   const collector = diagnosticCollector(budgets);
-  const { output, edits, heldBlocks, heldParagraphs, starts } = decideSentences(
-    text,
-    tree,
-    { ...options, detectionOnly: true },
-  );
+  const { output, edits, literal, heldBlocks, heldParagraphs, starts } =
+    decideSentences(text, tree, { ...options, detectionOnly: true });
   options.onDecision?.(output !== text);
   const proposals = edits[Symbol.iterator]();
   let next = proposals.next();
@@ -5014,19 +5017,23 @@ export function auditSentenceLayout(text, tree, budgets, options = {}) {
     for (const diagnostic of row.values()) collector.push(diagnostic);
     row.clear();
   }
-  function reportHold({ position }) {
+  function reportHold({ position }, last = position.end) {
     const start = position.start.line;
+    const end = Math.max(start, last.line - Number(last.column === 1));
     collector.push({
       source: "formatter",
       rule: "held",
       line: start,
       column: 1,
       severity: "info",
-      message: `Kept lines ${start}–${position.end.line} as written.`,
+      message: `Kept lines ${start}–${end} as written.`,
     });
   }
   const reported = new Set();
   for (const { node, quotes, index } of indexedParagraphs(tree)) {
+    // A literal payload does not supply prose diagnostics. Keep its one
+    // notice before any worker applies a per-document count or byte limit.
+    if (literal.has(index)) continue;
     let found = false;
     scanParagraph(
       text,
@@ -5069,8 +5076,13 @@ export function auditSentenceLayout(text, tree, budgets, options = {}) {
   }
   flush();
   if (options.includeHolds)
-    for (const block of heldBlocks)
-      if (!reported.has(block)) reportHold(tree.children[block]);
+    for (const block of heldBlocks) {
+      if (literal.has(block)) {
+        if (literal.has(block - 1)) continue;
+        const last = literalRunEnd(literal, block);
+        reportHold(tree.children[block], tree.children[last].position.end);
+      } else if (!reported.has(block)) reportHold(tree.children[block]);
+    }
   return collector.diagnostics.sort(
     (a, b) => a.line - b.line || a.rule.localeCompare(b.rule, "en"),
   );

@@ -60,11 +60,12 @@ const lineBreak = /[\r\n]/u;
 const closingMark = /[)\]}"'“”’»›*_~」』）】]/u;
 // Independently tokenize the original spelling, including closing tags
 // whose opener precedes this paragraph. A repaired DOM can omit them.
-function markupRanges(source) {
+function markupRanges(source, inline) {
   const ranges = new Map();
   const parser = markdownTokens({ extensions: htmlOptions.extensions });
   const chunks = preprocess()(source, undefined, true);
-  for (const [phase, token] of postprocess(parser.document().write(chunks))) {
+  const tokenizer = inline ? parser.text() : parser.document();
+  for (const [phase, token] of postprocess(tokenizer.write(chunks))) {
     if (phase === "enter" && token.type === "htmlText")
       ranges.set(token.start.offset, token.end.offset);
   }
@@ -73,13 +74,14 @@ function markupRanges(source) {
 
 // Aligned gaps arrive in source order. Advance once over the original UTF-16
 // units without substituting decoded text or changing any event offsets.
-function sentenceEndings(source) {
-  let ranges;
+function sentenceEndings(source, ranges) {
   let cursor = 0;
   let stopped = false;
   return function followsStop(end) {
+    // Only direct string callers supply inline Markdown. A projected paragraph
+    // already has its original token identities, even when its map is empty.
     if (ranges === undefined)
-      ranges = source.includes("<") ? markupRanges(source) : null;
+      ranges = source.includes("<") ? markupRanges(source, true) : null;
     while (cursor < end) {
       const after = ranges?.get(cursor);
       if (after !== undefined) {
@@ -96,9 +98,9 @@ function sentenceEndings(source) {
 
 /** Align on successive non-whitespace characters, retaining UTF-16 offsets even
  * with repeated prose. Never credit an unaligned comparison as agreement. */
-export function compareBreaks(source, snapper, candidate) {
+export function compareBreaks(source, snapper, candidate, ranges) {
   const events = [];
-  const followsStop = sentenceEndings(source);
+  const followsStop = sentenceEndings(source, ranges);
   let i = 0,
     j = 0,
     k = 0;
@@ -215,20 +217,41 @@ export function comparePages(before, after, independent = markdig) {
 
 // Read paragraph prose in logical order. Container indentation, bullet changes
 // and equivalent emphasis delimiters must not shift later comparisons.
-function paragraphText(node) {
-  if (node.type === "text") return node.value;
-  if (node.type === "inlineCode") return "\x60" + node.value + "\x60";
-  // An invisible comment after punctuation cannot turn a sentence into a wrap.
-  if (node.type === "html")
-    return node.value.startsWith("<!--") ? "" : node.value;
-  if (node.type === "break") return "\u2028";
-  if (!node.children) return "\ufffc";
-  const body = node.children.map(paragraphText).join("");
-  return node.type === "paragraph" ? body : "[" + body + "]";
+function paragraphText(paragraph, originalMarkup) {
+  const ranges = new Map();
+  let text = "";
+  function append(node) {
+    if (node.type === "text") text += node.value;
+    else if (node.type === "inlineCode") text += "\x60" + node.value + "\x60";
+    else if (node.type === "html") {
+      // Comments have always occupied zero units in the aligned paragraph.
+      if (node.value.startsWith("<!--")) return;
+      const { start, end } = node.position;
+      if (originalMarkup?.().get(start.offset) === end.offset)
+        ranges.set(text.length, text.length + node.value.length);
+      text += node.value;
+    } else if (node.type === "break") text += "\u2028";
+    else if (!node.children) text += "\ufffc";
+    else {
+      text += "[";
+      for (const child of node.children) append(child);
+      text += "]";
+    }
+  }
+  for (const child of paragraph.children) append(child);
+  return { text, ranges };
 }
 
-function prose(text) {
-  return Array.from(paragraphs(parse(text)), ({ node }) => paragraphText(node));
+export function prose(text, identifyMarkup = true) {
+  // Tokenize at most once, before entities, escapes and container prefixes
+  // lose their source spelling. Only the authored side needs the token map.
+  let markup;
+  const originalMarkup = identifyMarkup
+    ? () => (markup ??= markupRanges(text, false))
+    : undefined;
+  return Array.from(paragraphs(parse(text)), ({ node }) =>
+    paragraphText(node, originalMarkup),
+  );
 }
 
 const config = { ...packageConfigurationDefaults, analyzerLimits: limits };
@@ -329,16 +352,17 @@ export async function observeDocument(text) {
     return result;
   }
   const input = prose(text),
-    snapper = prose(other),
-    candidate = prose(output);
+    snapper = prose(other, false),
+    candidate = prose(output, false);
   if (input.length !== candidate.length || input.length !== snapper.length)
     throw new Error("Cannot align paragraph count");
   for (const [paragraph, source] of input.entries()) {
-    if (snapper[paragraph] === candidate[paragraph]) continue;
+    if (snapper[paragraph].text === candidate[paragraph].text) continue;
     for (const event of compareBreaks(
-      source,
-      snapper[paragraph],
-      candidate[paragraph],
+      source.text,
+      snapper[paragraph].text,
+      candidate[paragraph].text,
+      source.ranges,
     ))
       result.events.push({ paragraph, ...event });
   }

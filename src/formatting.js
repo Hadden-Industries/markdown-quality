@@ -11,7 +11,11 @@ import {
   canonicalizeEmphasis,
   canonicalizePolicy,
 } from "./policy-formatting.js";
-import { literalBlocks, protectOpaqueLiterals } from "./literal-protection.js";
+import {
+  literalBlocks,
+  literalRunEnd,
+  protectOpaqueLiterals,
+} from "./literal-protection.js";
 import { createDocumentMemo } from "./document-memo.js";
 import { sourceLines } from "./source-positions.js";
 function semantic(node, listSpread) {
@@ -206,7 +210,7 @@ async function formatAroundBlocks(text, context, engine, memo, literal) {
       : "\n";
   for (let index = 0; index < original.children.length; index++) {
     const first = index;
-    if (literal.has(first)) while (literal.has(index + 1)) index++;
+    if (literal.has(first)) index = literalRunEnd(literal, first);
     const range = {
       start: linesOfBlock(original.children[first]).start,
       end: linesOfBlock(original.children[index]).end,

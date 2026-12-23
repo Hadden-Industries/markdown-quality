@@ -245,6 +245,32 @@ test("comparison budgets all document findings together after applying holds", a
   assert.equal((await observeDocument(input)).refusal, report.errors[0].code);
 });
 
+test("a block-looking prefix cannot conceal an inline removal", () => {
+  const source = "<div> <em>Stop!</em>\nNext.";
+  assert.deepEqual(compareBreaks(source, source, source.replace("\n", " ")), [
+    { kind: "authoredRemoval", offset: 20 },
+  ]);
+});
+
+test("the projected paragraph distinguishes authored markup from the same displayed spelling", async () => {
+  const { prose } = await import("../scripts/real-documents.mjs");
+  for (const [raw, offset] of [
+    ["&lt;div&gt; <em>Stop!</em>\nNext.", 20],
+    ["🙂 &lt;div&gt; <em>Stop!</em>\nNext.", 23],
+    ["Stop!&lt;/em&gt;\nNext.", null],
+    ["Stop!\\</em>\nNext.", null],
+    ["Stop!<a title='>'></a>\nNext.", 22],
+  ]) {
+    const [{ text, ranges }] = prose(raw);
+    const candidate = text.replace("\n", " ");
+    assert.deepEqual(
+      compareBreaks(text, text, candidate, ranges),
+      offset === null ? [] : [{ kind: "authoredRemoval", offset }],
+      raw,
+    );
+  }
+});
+
 test("the independent comparison sees empty markup without shifting UTF-16 offsets", () => {
   for (const prefix of ["", "🙂 "]) {
     for (const wrapper of [

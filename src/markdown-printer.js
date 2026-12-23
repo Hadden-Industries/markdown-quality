@@ -158,8 +158,13 @@ function indentedMarkers(text, node, block, raw, { quotes, acceptsJoin }) {
     marker.lastIndex = prefix;
     // A lazy line has no authored quote prefix. The printer must decide
     // whether to join it before supplying a prefix of its own.
-    const structural = marker.test(text);
-    if (!structural && numericContinuation(raw, at + 1) < 0) continue;
+    const numberEnd = numericContinuation(raw, at + 1);
+    // GFM permits an ordered list starting at one to interrupt a paragraph.
+    // Keep its indentation when the sentence decision declines the join.
+    const structural =
+      marker.test(text) ||
+      (numberEnd >= 0 && Number(raw.slice(at + 1, numberEnd - 1)) === 1);
+    if (!structural && numberEnd < 0) continue;
     let left = start - match[0].length;
     while (left > contentStart(node) && /[ \t]/u.test(text[left - 1])) left--;
     const right = consumeLinePrefix(

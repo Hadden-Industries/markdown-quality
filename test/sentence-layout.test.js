@@ -74,6 +74,59 @@ for (const [input, expected] of [
 
 for (const [label, input, expected = input, printed = expected] of [
   [
+    "displayed boundary block slash opener",
+    "Example: <pre>start\n\n<pre/>\n\n</pre>\n\n**first\nsecond**\n\n</pre>\n",
+  ],
+  [
+    "displayed boundary indented code close",
+    "Example: <code>**first\nsecond**\n\n  </code>\n",
+  ],
+  [
+    "displayed boundary indented pre close",
+    "Example: <pre>**first\nsecond**\n\n  </pre>\n\nNew sentence. More text.\n",
+    "Example: <pre>**first\nsecond**\n\n  </pre>\n\nNew sentence.\nMore text.\n",
+  ],
+  [
+    "displayed boundary block tag with apparent close in attributes",
+    'Example: <pre>start\n\n<div title="</pre>">text</div>\n\n**first\nsecond**\n\n</pre>\n\nAfter. More.\n',
+    'Example: <pre>start\n\n<div title="</pre>">text</div>\n\n**first\nsecond**\n\n</pre>\n\nAfter.\nMore.\n',
+  ],
+  [
+    "displayed boundary multiple block-level tags",
+    "Example: <pre>start\n\n<div><pre/></div>\n\n</pre>\n\n**first\nsecond**\n\n</pre>\n",
+  ],
+  [
+    "displayed boundary declined ordered marker",
+    "**Say “*Stop!*”\n        1. next**\n",
+  ],
+  [
+    "displayed boundary encoded closing quotation",
+    "**Say “Stop!&#8221;<!--x-->\nNext.**\n",
+  ],
+  [
+    "displayed boundary encoded terminal and closer",
+    "**Say “Stop&#33;&rdquo;<!--x-->\nNext.**\n",
+  ],
+  ["displayed boundary inline code starter", "**Say “Stop!”\n`Next` now.**\n"],
+  [
+    "displayed boundary code before comment",
+    "**Say `Stop!`<!--x-->\nNext.**\n",
+  ],
+  [
+    "displayed boundary empty inline line",
+    "**Say “Stop!”\n<span></span>\nNext.**\n",
+  ],
+  [
+    "displayed boundary wrapped title",
+    "**Say “Title”\n`Next` now.**\n",
+    "**Say “Title” `Next` now.**\n",
+  ],
+  [
+    "displayed boundary encoded lowercase title",
+    "**Say “Title&rdquo;<!--x-->\nmore.**\n",
+    "**Say “Title&rdquo;<!--x--> more.**\n",
+  ],
+  [
     "source-aware literal across closing emphasis",
     "Example: **<code>first**\nsecond</code>\n",
   ],
@@ -326,6 +379,48 @@ test("source-aware protected gaps survive combinations of wrappers and padding",
         const raw = "Say " + body + "\nNext.\n";
         assert.equal(formatSentences(raw, parse(raw)), raw, raw);
       }
+});
+
+test("one contiguous literal is charged once under the diagnostic limit", async () => {
+  const input =
+    "Example: <pre>start\n\n" + "word\n\n".repeat(1001) + "</pre>\n";
+  const notices = auditSentenceLayout(input, parse(input), undefined, {
+    includeHolds: true,
+  });
+  assert.equal(notices.length, 1);
+  assert.deepEqual(
+    [notices[0].line, notices[0].rule, notices[0].severity],
+    [1, "held", "info"],
+  );
+  assert.match(notices[0].message, /1–2005/u);
+  for (const mode of ["format", "check", "format"]) {
+    const report = await processLogicalDocument({
+      root: fileURLToPath(new URL("../", import.meta.url)),
+      path: "docs/sentence-example.md",
+      mode,
+      content: Buffer.from(input),
+    });
+    assert.deepEqual(report.errors, []);
+    assert.equal(report.exitCode, 0);
+    assert.equal(
+      Buffer.from(report.document.contentBase64, "base64").toString(),
+      input,
+    );
+    assert.equal(report.diagnostics.filter((d) => d.rule === "held").length, 1);
+  }
+  const two =
+    "Example: <pre>one\n\nbody\n\n</pre>\n\nOutside. Next.\n\nExample: <pre>two\n\nbody\n\n</pre>\n";
+  const findings = auditSentenceLayout(two, parse(two), undefined, {
+    includeHolds: true,
+  });
+  assert.deepEqual(
+    findings.map((d) => [d.rule, d.line]),
+    [
+      ["held", 1],
+      ["fused", 7],
+      ["held", 9],
+    ],
+  );
 });
 
 test("all directional closing marks retain authored breaks before words and numbers", () => {

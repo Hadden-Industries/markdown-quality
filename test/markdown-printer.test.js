@@ -36,6 +36,22 @@ test("one verified decision covers all marker lines in a printed source view", (
   }
 });
 
+test("declined ordered markers retain their paragraph structure and safe indentation", () => {
+  for (const marker of ["1.", "1)", "001.", "000000001)"]) {
+    for (const indent of ["    ", "        ", "\t"]) {
+      const source = "**Say “*Stop!*”\n" + indent + marker + " next**\n";
+      const out = layout(source);
+      assert.equal(out, source);
+      assert.deepEqual(
+        parse(out).children.map((c) => c.type),
+        ["paragraph"],
+      );
+      assert.equal(layout(out), out);
+    }
+  }
+  assert.equal(layout("First part\n        1. next\n"), "First part 1. next\n");
+});
+
 for (const [label, source, expected] of [
   [
     "only-child emphasis retains its nesting while neighboring emphasis becomes canonical",

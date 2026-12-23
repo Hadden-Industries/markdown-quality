@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash } from "node:crypto";
 import { parse } from "./analysis.js";
+import { authoredHtmlTags } from "./html-fragment.js";
 import { canContinueWithHtml, contentStart } from "./markdown-parser.js";
 export {
   scanInlineMath as dollarLayout,
@@ -49,14 +50,23 @@ const inlineParents = new Set([
   "linkReference",
 ]);
 
-const literalTag = /^<(\/?)(code|pre)(?=[ \t\r\n/>])/iu;
+function* literalTags(node, inline, state) {
+  // An inline HTML node is already one complete Markdown token. Never
+  // search inside a comment, declaration or processing instruction.
+  if (inline && !/^<\/?[a-z]/iu.test(node.value)) return;
+  for (const tag of authoredHtmlTags(node.value, state)) {
+    if (tag.name === "pre" || tag.name === "code") yield tag;
+    if (inline) return;
+  }
+}
 
 // Inline HTML can cross Markdown parents and even block boundaries. An
 // unmatched pre still owns whitespace after the last inner close. Bound
 // uncertain spans in source order and merge overlapping ranges once.
 export function literalBlocks(text, tree) {
   const held = new Set();
-  if (!/<(?:pre|code)(?=[ \t\r\n/>])/iu.test(text)) return held;
+  if (!/<(?:pre|code)(?=[ \t\r\n\f/>])/iu.test(text)) return held;
+  const state = {};
   const open = { pre: [], code: [] };
   const ranges = new Map();
   function hold(first, last) {
@@ -71,16 +81,22 @@ export function literalBlocks(text, tree) {
           pending.push({ node: node.children[i], parent: node });
         continue;
       }
-      const tag = literalTag.exec(node.value);
-      if (!tag) continue;
-      const stack = open[tag[2].toLowerCase()];
-      if (!tag[1]) {
-        // Parsed HTML blocks already own their complete payload.
-        if (inlineParents.has(parent.type)) stack.push({ index, parent });
-      } else if (stack.length) {
-        const start = stack.pop();
-        if (start.parent !== parent) hold(start.index, index);
-        if (stack.length) stack[0].nested = true;
+      const inline = inlineParents.has(parent.type);
+      // Each block owns its payload, even when two blocks share a parent.
+      // Use the original node positions for holds, never cooked HTML offsets.
+      const owner = inline ? parent : node;
+      for (const { kind, name } of literalTags(node, inline, state)) {
+        const stack = open[name];
+        if (kind === "start") {
+          // A standalone code block cannot capture other Markdown blocks.
+          // Inside inline code it still consumes its own matching close.
+          if (inline || name === "pre" || stack.length)
+            stack.push({ index, owner });
+        } else if (stack.length) {
+          const start = stack.pop();
+          if (start.owner !== owner) hold(start.index, index);
+          if (stack.length) stack[0].nested = true;
+        }
       }
     }
   }
@@ -92,6 +108,14 @@ export function literalBlocks(text, tree) {
     if (i <= through) held.add(i);
   }
   return held;
+}
+
+// Formatting and diagnostics share a single hold for adjacent literal
+// blocks. Call only at the start of a run, then resume after its end.
+export function literalRunEnd(blocks, first) {
+  let last = first;
+  while (blocks.has(last + 1)) last++;
+  return last;
 }
 
 /** Present paired code and pre tags as one literal to layout and sentence consumers.
@@ -111,22 +135,22 @@ export function literalChildren(text, parent) {
     }
   } else {
     if (children.length < 2 || !inlineParents.has(parent.type)) return children;
+    const state = {};
     let code, pre;
     for (let i = 0; i < children.length; i++) {
       const child = children[i];
       if (child.type !== "html" || !child.position) continue;
       // Neither element is void. Even an apparent self-closing slash
       // cannot release the following content before a matching end tag.
-      const tag = literalTag.exec(child.value);
-      if (!tag) continue;
-      const stack =
-        tag[2].toLowerCase() === "code" ? (code ??= []) : (pre ??= []);
-      if (!tag[1]) stack.push(i);
-      else if (stack.length) {
-        // A nested opener can consume the only closer. Keep the outer
-        // interval through the last available close, even in that case.
-        (pairs ??= new Map()).set(stack[0], i);
-        stack.pop();
+      for (const { kind, name } of literalTags(child, true, state)) {
+        const stack = name === "code" ? (code ??= []) : (pre ??= []);
+        if (kind === "start") stack.push(i);
+        else if (stack.length) {
+          // A nested opener can consume the only closer. Keep the outer
+          // interval through the last available close, even in that case.
+          (pairs ??= new Map()).set(stack[0], i);
+          stack.pop();
+        }
       }
     }
   }
@@ -213,6 +237,27 @@ export function endsOperand(value) {
   return /[\p{L}\p{M}\p{N}\p{Pc})\]]$/u.test(value);
 }
 
+// A masked span can hide arbitrarily long padding and closing runs. Keep
+// the same bounded display evidence for code and decoded prose. An absent
+// stop decision means the entire run can follow a preceding stop.
+export function displayedEdges(value) {
+  const first = /[^\s"'„“‘«‹「『（【([{*_~]/u.exec(value)?.[0];
+  let end = value.length;
+  let closed = false;
+  while (end) {
+    const point = value[end - 1];
+    if (sentenceCloser.test(point) || /[*_~]/u.test(point)) closed = true;
+    else if (!/\s/u.test(point))
+      return {
+        first,
+        stopped: terminalMarks.test(point) || point === "…",
+        closed,
+      };
+    end--;
+  }
+  return { first, closed };
+}
+
 function codeHints(value) {
   let prefix = "";
   let remaining = adjacentWordLimit;
@@ -222,6 +267,7 @@ function codeHints(value) {
   }
   return {
     prefix,
+    edges: displayedEdges(value),
     operand: endsOperand(value),
     word: finalWordCharacter(value),
     host: hostFragment(value, true),

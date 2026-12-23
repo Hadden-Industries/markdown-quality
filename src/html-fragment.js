@@ -206,6 +206,42 @@ function rawEnd(text, start, name) {
   return text.length;
 }
 
+// Keep authored end tags even if their opener belongs to an earlier
+// Markdown node. Tree construction may discard them or imply new ones.
+// The caller passes only parsed HTML and shares raw text state in order.
+export function* authoredHtmlTags(text, state) {
+  let offset = 0;
+  while (offset < text.length) {
+    if (state.raw) {
+      offset = rawEnd(text, offset, state.raw);
+      if (offset === text.length) return;
+      state.raw = undefined;
+    }
+    const start = text.indexOf("<", offset);
+    if (start === -1) return;
+    // Markdown processing instructions can contain embedded '>'.
+    if (text.startsWith("<?", start)) {
+      const end = text.indexOf("?>", start + 2);
+      if (end === -1) return;
+      offset = end + 2;
+      continue;
+    }
+    const token = markup(text, start, true);
+    offset = token?.end ?? start + 1;
+    if (token?.kind !== "start" && token?.kind !== "end") continue;
+    const { name } = token;
+    if (
+      token.kind === "start" &&
+      (name === "script" ||
+        rawTextTags.has(name) ||
+        rcdataTags.has(name) ||
+        name === "plaintext")
+    )
+      state.raw = name;
+    yield token;
+  }
+}
+
 const bodyModes = new Map([
   ["table", "table"],
   ["caption", "caption"],

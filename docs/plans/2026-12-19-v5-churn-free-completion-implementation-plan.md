@@ -999,6 +999,52 @@ Before each one, run the full source checks, the 130 pinned documents, the exter
 
 ##### Approved resumption of Step 9 on 23 December 2026
 
+###### Maintainer-approved continuation after `60ab658`
+
+The guarded review of the redesign covered 93 paths from `dce9ecb` and the 14 changed paths from `f087614`.
+It confirmed all seven preceding findings corrected.
+The lead reproduced two new P1 and six P2 findings at signed `60ab65899cdf743b4788c7bd11ec76e9db9e28a5`.
+That head passed 831 focused tests and 3,210 full tests with 27 skips.
+
+On 23 December the maintainer authorized continued correction and up to three further reviews if needed.
+Keep the existing route and original base.
+The first review covers this correction and its direct effects.
+Resolve reproduced findings in a separate signed correction before dependent work.
+Use the final cumulative ordinary review for the publication checkpoint when the formatter settles.
+Stop for the maintainer if the allowance runs out with a required review or blocker outstanding.
+All other stop conditions, protected files, limits and release exclusions still apply.
+
+Test the eight failures before changing their owners.
+Keep the public operation, raw sentence pass, verifier, printer and independent comparison consistent at these boundaries.
+
+- A block-level slash opener inside an inline preformatted region released text early.
+  An indented closing tag lost code content or held later independent prose.
+  Under RD-02, use parsed HTML boundaries across both scopes and retain uncertain content.
+- A single literal spanning 1,001 paragraphs exceeded the diagnostic budget.
+  Count one contiguous hold before applying the existing ceiling and keep distinct findings chargeable.
+- A declined ordered marker lost indentation and became a list in the printer.
+  Preserve its structure under RD-05 and RD-06.
+- A decoded closer, visible code and an empty markup line each hid a finished sentence.
+  Use displayed characters and the actual source coordinates, carrying the RD-05 boundary until visible text resolves it.
+- Reinterpreting an escaped opening tag as a block hid a removal at offset 20.
+  Preserve the identities of the original inline tokens through the comparison under Step 1 check 5.
+
+Use the same focused and full checks, physical corpora, source checks, 694 comparisons and real-document gate before crediting the signed correction.
+Retain all earlier evidence and count each new native session against the approved allowance.
+
+The eight findings failed their initial examples at `60ab658`.
+The correction reads authored HTML tags before tree repair, shares the contiguous literal range between formatting and diagnostics and preserves indentation for declined ordered markers that can interrupt prose.
+The visible boundary scan uses decoded characters and code hints while retaining physical source offsets.
+The independent comparison carries original HTML ranges through paragraph projection.
+The 18 targeted cases pass, including the 1,001-paragraph example with one hold.
+An independent replay passed 44 LF and CRLF cases and the verifier rejected ten attempted literal joins.
+The 399 open differences and all 300 sample decisions are identical to the preceding checkpoint.
+Open holds fell from 28 ranges in 23 documents to 21 in 17, including the same five whole-document fallbacks.
+The 1,141 anonymous documents have 19 reference-only splits and 121 reference-only joins.
+Neither partition has refusals, confirmed page changes, repeat edits or remaining sentence or formatter errors.
+
+###### Starting point of the redesign
+
 **SLICE-009 covers one redesign of the formatter and its independent comparison.**
 The maintainer approved the revised plan and resumed implementation after the two repair rounds stopped.
 Keep the selected methodology-only route, the original signed review base `dce9ecb` and the existing publication checkpoint.
