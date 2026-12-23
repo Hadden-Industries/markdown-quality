@@ -53,7 +53,7 @@ function attributeValue(value) {
 }
 
 /** Read a committed tag. Incomplete tags at EOF produce no element. */
-function readTag(text, start, closing, separateTags = false) {
+function readTag(text, start, closing) {
   let end = start + (closing ? 2 : 1);
   const nameStart = end;
   while (end < text.length && !tagDelimiter.test(text[end])) end++;
@@ -61,9 +61,6 @@ function readTag(text, start, closing, separateTags = false) {
   const attrs = new Map();
   while (end < text.length) {
     while (space.test(text[end] ?? "")) end++;
-    // In a projection of separate Markdown atoms, an unfinished tag
-    // cannot claim the next opener as an unquoted attribute.
-    if (separateTags && text[end] === "<") return { kind: "skip", end };
     if (text[end] === ">")
       return {
         kind: closing ? "end" : "start",
@@ -99,7 +96,6 @@ function readTag(text, start, closing, separateTags = false) {
     if (text[end] === "=") {
       end++;
       while (space.test(text[end] ?? "")) end++;
-      if (separateTags && text[end] === "<") return { kind: "skip", end };
       const quote = text[end];
       if (quote === '"' || quote === "'") {
         const close = text.indexOf(quote, end + 1);
@@ -132,12 +128,12 @@ function bogusCommentEnd(text, start) {
   return end === -1 ? text.length : end + 1;
 }
 
-function markup(text, start, cdata, separateTags = false) {
+function markup(text, start, cdata) {
   const next = text[start + 1] ?? "";
-  if (alpha.test(next)) return readTag(text, start, false, separateTags);
+  if (alpha.test(next)) return readTag(text, start, false);
   if (next === "/") {
     const after = text[start + 2] ?? "";
-    if (alpha.test(after)) return readTag(text, start, true, separateTags);
+    if (alpha.test(after)) return readTag(text, start, true);
     if (after) return { kind: "skip", end: bogusCommentEnd(text, start + 2) };
   }
   if (next !== "!" && next !== "?") return undefined;
@@ -210,43 +206,17 @@ function rawEnd(text, start, name) {
   return text.length;
 }
 
-// The literal guard needs the authored tag stream, including unmatched
-// closers. It never needs a reconstructed tree or formatting-element list.
-export function* literalTagStream(text) {
-  let cursor = 0;
-  const foreign = [];
-  while (cursor < text.length) {
-    const start = text.indexOf("<", cursor);
-    if (start < 0) return;
-    if (text.startsWith("<?", start)) {
-      const end = text.indexOf("?>", start + 2);
-      if (end < 0) return;
-      cursor = end + 2;
-      continue;
-    }
-    const token = markup(text, start, true, true);
-    cursor = token?.end ?? start + 1;
-    if (token?.kind !== "start" && token?.kind !== "end") continue;
-    const { name, kind, selfClosing } = token;
-    if (name === "svg" || name === "math") {
-      if (kind === "start" && !selfClosing) foreign.push(name);
-      else if (kind === "end" && foreign.at(-1) === name) foreign.pop();
-      continue;
-    }
-    if (name === "pre" || name === "code") {
-      yield token;
-      continue;
-    }
-    if (
-      name !== "script" &&
-      !rawTextTags.has(name) &&
-      !rcdataTags.has(name) &&
-      name !== "plaintext"
-    )
-      continue;
-    if (foreign.length && selfClosing) continue;
-    yield token;
-    if (kind === "start") cursor = rawEnd(text, cursor, name);
+/** Read one raw HTML value as a browser does, token by token. Text is left
+ * out. A tag or comment that the value does not finish ends the walk. */
+export function* rawTokens(value) {
+  // The added line ending separates a token at the end from an endless one.
+  const text = value + "\n";
+  let at = text.indexOf("<");
+  while (at !== -1) {
+    const token = markup(text, at, false);
+    if (token?.end > value.length) return yield { kind: "unfinished" };
+    if (token) yield token;
+    at = text.indexOf("<", token?.end ?? at + 1);
   }
 }
 

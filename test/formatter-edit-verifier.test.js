@@ -154,12 +154,17 @@ test("paired HTML code owns the complete interval through nested markup", async 
       ),
     { code: "PRESERVATION" },
   );
-  for (const tag of ["<em>", "<code/>", "<code>", "<codec>"]) {
+  for (const tag of ["<em>", "<codec>"]) {
     const prose = "Use " + tag + "one\ntwo here.\n";
     assert.equal(
       formatSentences(prose, parse(prose)),
       prose.replace("\n", " "),
     );
+  }
+  // A browser keeps an element open that nothing closes, whatever its slash.
+  for (const tag of ["<code/>", "<code>"]) {
+    const prose = "Use " + tag + "one\ntwo here.\n";
+    assert.equal(formatSentences(prose, parse(prose)), prose);
   }
 });
 

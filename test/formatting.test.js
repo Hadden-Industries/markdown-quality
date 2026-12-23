@@ -6,8 +6,10 @@ import { parse } from "../src/analysis.js";
 import { resolveEngineTool } from "../src/engine-identity.js";
 import { createSentenceRuntime } from "../src/sentence-runtime.js";
 import { defaultAnalyzerLimits } from "../src/analyzer-limits.js";
+import { fileURLToPath } from "node:url";
 import { comparePages } from "../scripts/real-documents.mjs";
 import { formatDocument, prepareFormattedDocument } from "../src/formatting.js";
+import { processLogicalDocument } from "../src/quality.js";
 import {
   bindSentenceCheck,
   matchesSentenceCheck,
@@ -65,6 +67,74 @@ for (const [input, expected] of [
     assert.equal(second.output, expected);
   });
 }
+
+async function formatPublicly(input) {
+  const report = await processLogicalDocument({
+    root: fileURLToPath(new URL("../", import.meta.url)),
+    path: "docs/example.md",
+    mode: "format",
+    content: Buffer.from(input),
+  });
+  assert.deepEqual(report.errors, []);
+  return {
+    output: Buffer.from(report.document.contentBase64, "base64").toString(),
+    held: report.diagnostics.filter((d) => d.rule === "held"),
+  };
+}
+
+test("formatting stops where raw HTML leaves a literal, a tag or a comment open", async () => {
+  for (const input of [
+    // Each opening is unfinished, so a browser reads on into the next block.
+    "> <!DOCTYPE html\n\nUse <code>first\nsecond</code> here.\n",
+    "> <![CDATA[ x\n\nUse <code>first\nsecond</code> here.\n",
+    '> <div title="x\n\n[l](u) <code>first\nsecond</code> here.\n',
+    // The attribute takes the end tag as its value, so the element stays open.
+    "<pre><a title= </pre>\n\nfirst\nsecond\n",
+    // A browser opens the element again in every paragraph that follows.
+    "Use <code> here.\n\nfirst\nsecond\n",
+    "Use <code/> here.\n\nfirst\nsecond\n",
+    "<code>\n\n#   Name\n\n</code>\n",
+    // GitHub filters the outer tag, and the inner one then opens an element.
+    "<script><pre></script>\n\nfirst\nsecond\n",
+    "<svg><foreignObject><textarea/>\n\nfirst\nsecond\n\n</foreignObject></svg>\n",
+    "<plaintext>\n\nfirst\nsecond\n",
+    '<div style="white-space: pre">\n\nfirst\nsecond\n\n</div>\n',
+    // Footnotes follow the body, however early their definitions stand.
+    "[^1]: first\n    second\n\nUse[^1] <pre> here.\n",
+  ]) {
+    const { output, held } = await formatPublicly(input);
+    assert.equal(output, input);
+    assert.ok(held.length >= 1, input);
+    assert.ok(held.every(({ severity }) => severity === "info"));
+  }
+});
+
+test("formatting goes on where raw HTML leaves nothing open", async () => {
+  for (const [input, expected] of [
+    [
+      "Use <code>first\nsecond</code> now. Then stop.\n",
+      "Use <code>first\nsecond</code> now.\nThen stop.\n",
+    ],
+    [
+      '<div title="a > b">\n\nfirst\nsecond\n',
+      '<div title="a > b">\n\nfirst second\n',
+    ],
+    [
+      "<pre>\na  b\n</pre>\n\nfirst\nsecond\n",
+      "<pre>\na  b\n</pre>\n\nfirst second\n",
+    ],
+    ["Press <kbd>A\nB</kbd> now.\n", "Press <kbd>A B</kbd> now.\n"],
+    // Code that shows a tag opens nothing.
+    [
+      "Use \x60<pre>\x60 here.\n\nfirst\nsecond\n",
+      "Use \x60<pre>\x60 here.\n\nfirst second\n",
+    ],
+  ]) {
+    const { output, held } = await formatPublicly(input);
+    assert.equal(output, expected);
+    assert.deepEqual(held, []);
+  }
+});
 
 test("inserting a blank line into a genuinely tight list still trips preservation", async () => {
   for (const [tight, end] of [
@@ -251,11 +321,6 @@ test("inline code compares CommonMark line-ending semantics without collapsing l
       [["formatter", "held", "info"]],
     );
   }
-});
-
-test("paired inline literals never capture intervening top-level blocks", async () => {
-  const result = await observeFormatting("<code>\n\n#   Name\n\n</code>\n");
-  assert.equal(result.result.output, "<code>\n\n# Name\n\n</code>\n");
 });
 
 test("one thousand independent failing blocks retain local ranges with linear work", async () => {

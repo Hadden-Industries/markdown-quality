@@ -223,7 +223,7 @@ RD-16 needs no decision, because it gives the results that RD-06 and RD-07 alrea
 | Step | Result                                                           | Needs             |
 | ---- | ---------------------------------------------------------------- | ----------------- |
 | 9.1  | The missing checks exist and fail on the current head (done)     | nothing           |
-| 9.2  | Raw HTML rule                                                    | 9.1, RD-13        |
+| 9.2  | Raw HTML rule (done)                                             | 9.1, RD-13        |
 | 9.3  | The printer keeps indentation and never joins                    | 9.2               |
 | 9.4  | Line breaks after a stop stay                                    | 9.3, RD-15        |
 | 9.5  | Formulas stay as written                                         | 9.4, RD-14        |
@@ -285,16 +285,16 @@ The formula check also found two gaps in the trial, which Step 9.5 closes:
 
 #### Step 9.2: Install the raw HTML rule
 
-- **Files:** `src/html-fragment.js`, `src/literal-protection.js`, `src/sentence-layout.js` and their tests.
-- **Tokens:** return `src/html-fragment.js` to its state at `f876bf8` and add `rawTokens`.
-- **Rule:** in `src/literal-protection.js`, replace `inlinePairs`, `literalOwners` and the present `literalBlocks` and `literalChildren` with the code below.
-  Keep `literalRunEnd` and `literalEdges`.
-- **Callers:** `decideSentences` stops passing a third argument to `literalBlocks`.
-  The other callers stay as they are.
-- **Audit:** in `src/sentence-layout.js`, delete `diagnosticSource`, `diagnosticChildren`, `insideLiteral`, `literalIntervals`, `auditChildren` and the `literalRange` node type.
-  `auditSentenceLayout` skips each block in `literal` and scans the others from the original text.
-  Its report loop at the end stays, so each run of such blocks still gives one finding.
-- **Done when** these examples hold and the search finds no changed page in either kind of HTML:
+**Done on 23 December 2026.**
+
+- **Tokens:** `src/html-fragment.js` is back at its state of `f876bf8`, with one new function, `rawTokens`.
+  It reads one raw HTML value as a browser does and reports a tag or comment that the value does not finish.
+- **Rule:** in `src/literal-protection.js`, `openLiteral` finds the first block where RD-13 stops formatting.
+  `literalBlocks` keeps everything from there on, and `literalPairs` finds the elements that end in the paragraph that starts them.
+  They replace `inlinePairs`, `literalOwners` and the search for overlapping intervals.
+- **Audit:** `auditSentenceLayout` skips each kept block, so a run of kept blocks gives one finding.
+  `diagnosticSource`, `diagnosticChildren`, `insideLiteral`, `literalIntervals`, `auditChildren` and the `literalRange` node type are gone.
+- **Result:** these examples hold, and the search finds no changed page in either kind of HTML:
 
 | Input                                                        | Result                                 |
 | ------------------------------------------------------------ | -------------------------------------- |
@@ -304,143 +304,6 @@ The formula check also found two gaps in the trial, which Step 9.5 closes:
 | `<script><pre></script>\n\nfirst\nsecond\n`                  | unchanged, one `info` finding          |
 | `Use <code>first\nsecond</code> now. Then stop.\n`           | splits after `now.` and keeps the code |
 | `<div title="a > b">\n\nfirst\nsecond\n`                     | joins the last two lines               |
-
-```js
-// src/html-fragment.js
-/** Read one raw HTML value as a browser does, token by token. Text is left
- * out. A tag or comment that the value does not finish ends the walk. */
-export function* rawTokens(value) {
-  // The added line ending separates a token at the end from an endless one.
-  const text = value + "\n";
-  let at = text.indexOf("<");
-  while (at !== -1) {
-    const token = markup(text, at, false);
-    if (token?.end > value.length) return yield { kind: "unfinished" };
-    if (token) yield token;
-    at = text.indexOf("<", token?.end ?? at + 1);
-  }
-}
-
-// src/literal-protection.js
-const names = (value) => new Set(value.split(" "));
-// A browser reads these as text up to their end tag. A renderer that filters
-// them reads their content as HTML. Both agree when the content has no tags.
-const textTags = names(
-  "iframe noembed noframes noscript script style textarea title xmp",
-);
-// These keep whitespace or switch to another language.
-const literalTags = new Set([...textTags, ...names("code math pre svg")]);
-// Only these can stand between the two tags of a literal element. None of
-// them can end it, move it or keep its end tag from being recognized.
-const inlineTags = names(
-  "a abbr b bdi bdo big br cite data del dfn em font i img ins kbd mark q s samp small span strike strong sub sup time tt u var wbr",
-);
-
-// Whitespace after this token can matter until the end of the document.
-function staysOpen({ kind, name, attrs }) {
-  return (
-    kind === "unfinished" ||
-    (kind === "start" &&
-      (name === "plaintext" || /white-space/iu.test(attrs.get("style") ?? "")))
-  );
-}
-
-/** Find the first top-level block where raw HTML leaves the meaning of later
- * whitespace open. A literal element must end in the block or inline parent
- * that starts it. Returns the block count when every element does. */
-function openLiteral(tree) {
-  for (const [index, block] of tree.children.entries()) {
-    const open = [];
-    const pending = [{ node: block, parent: tree }];
-    while (pending.length) {
-      const { node, parent, leave } = pending.pop();
-      if (leave && open.at(-1)?.parent === node) return index;
-      if (leave) continue;
-      if (node.type !== "html") {
-        if (!node.children) continue;
-        pending.push({ node, leave: true });
-        for (let i = node.children.length - 1; i >= 0; i--)
-          pending.push({ node: node.children[i], parent: node });
-        continue;
-      }
-      const inline = inlineParents.has(parent.type);
-      const owner = inline ? parent : node;
-      for (const token of rawTokens(node.value)) {
-        const { kind, name } = token;
-        const last = open.at(-1);
-        if (staysOpen(token)) return index;
-        if (kind === "end" && last?.name === name) {
-          if (last.parent !== owner) return index;
-          open.pop();
-        } else if (last && textTags.has(last.name)) return index;
-        else if (kind === "start" && literalTags.has(name))
-          open.push({ name, parent: owner });
-        else if (last && name && !inlineTags.has(name)) return index;
-      }
-      if (!inline && open.length) return index;
-    }
-  }
-  return tree.children.length;
-}
-
-/** Hold everything from the first open literal to the end of the document.
- * Footnotes are displayed after the body, so an open literal reaches them. */
-export function literalBlocks(text, tree) {
-  const { children } = tree;
-  const held = new Set();
-  const first = openLiteral(tree);
-  if (first < children.length)
-    for (const [index, { type }] of children.entries())
-      if (index >= first || type === "footnoteDefinition") held.add(index);
-  return held;
-}
-
-// Pair literal tags within one inline parent. A parent with any other tag
-// order belongs to a held block, whose content no caller edits.
-function literalPairs(parent) {
-  let open, pairs;
-  if (!inlineParents.has(parent.type)) return;
-  for (const [index, child] of parent.children.entries()) {
-    if (child.type !== "html") continue;
-    for (const { kind, name } of rawTokens(child.value)) {
-      if (!literalTags.has(name)) continue;
-      if (kind === "start") (open ??= []).push({ name, index });
-      else if (open?.at(-1)?.name === name) {
-        const first = open.pop().index;
-        if (!open.length) (pairs ??= new Map()).set(first, index);
-      }
-    }
-  }
-  return pairs;
-}
-
-/** Present a paired literal element as one node to layout and sentence consumers.
- * The parser owns tokenization, so apparent tags in quoted attributes, comments
- * or Markdown code spans cannot end a pair. Leave the public tree untouched. */
-export function literalChildren(text, parent) {
-  const children = parent.children ?? [];
-  const pairs = literalPairs(parent);
-  if (!pairs) return children;
-  const result = [];
-  for (let i = 0; i < children.length; i++) {
-    const close = pairs.get(i);
-    if (close === undefined) result.push(children[i]);
-    else {
-      const { start } = children[i].position,
-        { end } = children[close].position;
-      result.push({
-        type: "html",
-        literal: true,
-        edges: literalEdges(children, i, close),
-        position: { start, end },
-        value: text.slice(start.offset, end.offset),
-      });
-      i = close;
-    }
-  }
-  return result;
-}
-```
 
 #### Step 9.3: Keep indentation in the printer
 
@@ -850,7 +713,7 @@ For each one, record the old result, the new result and the rule, as in Step 4.
 
 | Rule  | Count | Tests                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | ----- | ----: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| RD-13 |    11 | In `test/sentence-layout.test.js`: `referenced footnote`, `independent prose` and `footnote close` in the authored HTML context, `indented pre close`, `block tag with apparent close in attributes`, `pre stops at the closing block`, and the three tests about a held container, one contiguous literal and literal punctuation. In `test/formatting.test.js`: `paired inline literals never capture intervening top-level blocks`. In `test/formatter-edit-verifier.test.js`: only the `<code/>` example of `paired HTML code owns the complete interval through nested markup`.                                                  |
+| RD-13 |    11 | In `test/sentence-layout.test.js`: `referenced footnote`, `independent prose` and `footnote close` in the authored HTML context, `indented pre close`, `block tag with apparent close in attributes`, `pre stops at the closing block`, and the three tests about a held container, one contiguous literal and literal punctuation. In `test/formatting.test.js`: `paired inline literals never capture intervening top-level blocks`. In `test/formatter-edit-verifier.test.js`: only the unmatched `<code/>` and `<code>` in `paired HTML code owns the complete interval through nested markup`.                                   |
 | RD-14 |     2 | `the oracle uses the same text-node scopes as the printer` in `test/inline-math.test.js` and `mixed prices span prose within a single leaf until escaped` in `test/sentence-model.test.js`.                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | RD-15 |     3 | In `test/sentence-layout.test.js`: `empty inline line`, `symbol-only labels see prose past an editable soft break without moving raw findings` and `sentence checks keep authored findings even when a gap cannot be edited`.                                                                                                                                                                                                                                                                                                                                                                                                         |
 | RD-16 |    19 | Eight tests in `test/markdown-printer.test.js` that expect the printer to join or to repeat the authored indentation. In `test/sentence-layout.test.js`: `declined ordered marker`, `unresolved speech before marker`, `lazy quote marker`, `lazy quote number`, `sentence edits do not turn continued prose into a list or a table` and `block previews include joined marker padding, absorbed table rows and restored literal pipes`. In `test/formatter-edit-verifier.test.js`: `deep lazy marker`, its SDK round trip and their parent. In `test/formatter-source-mapped.test.js`: `literal continuation marker` and its parent. |

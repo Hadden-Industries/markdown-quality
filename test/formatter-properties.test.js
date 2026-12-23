@@ -288,8 +288,6 @@ for (const [endOfLine, seed] of [
 // These documents mix prose with fragments that Markdown, a browser and a
 // formula reader can each understand differently.
 const unfinished = {
-  "awkward HTML": "Step 9.2",
-  "common HTML": "Step 9.2",
   formulas: "Step 9.5",
   "other Markdown": "Step 9.5",
 };

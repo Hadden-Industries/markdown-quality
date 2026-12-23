@@ -7,31 +7,28 @@ import {
 } from "../src/literal-protection.js";
 import { parse } from "../src/analysis.js";
 
-test("tag ownership work scales with the source, including distinct unpaired code openers", () => {
-  function measure(count) {
+test("the search for an open literal reads each tag of the source once", () => {
+  function tagReads(count) {
     const text =
-      Array.from(
-        { length: count },
-        (_, i) =>
-          "Alpha!Beta. <code id=" + String(i).padStart(4, "0") + ">\n\n",
-      ).join("") + "Use <code>one\ntwo</code>.\n";
+      "Alpha!Beta. <code>one <b>two</b></code>\n\n".repeat(count) +
+      "Use <code>one\ntwo</code>.\n";
     const tree = parse(text);
     const get = Map.prototype.get;
     let reads = 0;
     try {
+      // The search asks every start tag for its style.
       Map.prototype.get = function (key) {
-        if (key === "id") reads++;
+        if (key === "style") reads++;
         return get.call(this, key);
       };
-      literalBlocks(text, tree);
+      assert.equal(literalBlocks(text, tree).size, 0);
     } finally {
       Map.prototype.get = get;
     }
     return reads;
   }
-  const small = measure(500),
-    large = measure(1000);
-  assert.ok(large <= 2 * small + 1000, JSON.stringify({ small, large }));
+  assert.equal(tagReads(500), 1001);
+  assert.equal(tagReads(1000), 2001);
 });
 
 test("a comment mask keeps the original block kind for list continuation checks", () => {

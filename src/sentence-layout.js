@@ -308,7 +308,6 @@ function joinableBreak(text, cursor, quotes) {
 // Images and non-textual links are opaque boundaries. Neither the
 // destination, title nor alternative text supplies a word to a neighbour.
 function opaqueInline(node) {
-  if (node.type === "literalRange") return true;
   if (node.type === "image" || node.type === "imageReference") return true;
   if (node.type !== "link" && node.type !== "linkReference") return false;
   return !hasVisibleText(node);
@@ -1002,7 +1001,7 @@ function* proseTokens(
   paragraph,
   quoteDepth,
   diagnostic,
-  { inlineHtml, inlineEndings, auditChildren },
+  { inlineHtml, inlineEndings },
 ) {
   let visibleWords, curlyPairs;
   // A later source closer can confirm an apostrophe in a linked word.
@@ -1022,7 +1021,6 @@ function* proseTokens(
       for (const part of tokens(text, paragraph, quoteDepth, diagnostic, {
         inlineHtml,
         inlineEndings,
-        auditChildren,
       })) {
         // A possessive inside another quotation cannot close the
         // earlier title. Restore its evidence on leaving the nested scope.
@@ -1208,7 +1206,7 @@ function* proseTokens(
     }
     return result;
   }
-  const children = auditChildren ?? literalChildren(text, paragraph);
+  const children = literalChildren(text, paragraph);
   for (const [index, node] of children.entries()) {
     // A recovered atom must not reset an enclosing quotation or bracket.
     // Its source coordinates supply context, not permission to change a gap.
@@ -4203,11 +4201,11 @@ function balancedDirections(prose, ignoreInches) {
 
 // Count only raw text leaves. A code span or a link destination cannot
 // supply a missing delimiter, nor can two different leaves form a TeX mark.
-function unresolvedSpeech(text, paragraph, auditChildren) {
+function unresolvedSpeech(text, paragraph) {
   const { start, end } = paragraph.position;
   if (!text.slice(start.offset, end.offset).includes("``")) return false;
   const leaves = [];
-  const stack = [(auditChildren ?? literalChildren(text, paragraph)).values()];
+  const stack = [literalChildren(text, paragraph).values()];
   while (stack.length) {
     const { value: node, done } = stack.at(-1).next();
     if (done) stack.pop();
@@ -4227,11 +4225,7 @@ function unresolvedSpeech(text, paragraph, auditChildren) {
 // Read each paragraph once in display order. Carry terminal punctuation
 // and its closing marks across text leaves, tags and comments. Only physical
 // line endings can enter this set. Membership vetoes a join, never grants one.
-function protectedBreaks(
-  text,
-  paragraph,
-  { inlineHtml, inlineEndings, auditChildren },
-) {
+function protectedBreaks(text, paragraph, { inlineHtml, inlineEndings }) {
   const protectedLines = new Set();
   let stopped = false,
     closed = false,
@@ -4256,7 +4250,7 @@ function protectedBreaks(
     else if (pending.length || (stopped && closed)) pending.push(at);
     stopped = closed = hidden = barrier = false;
   }
-  const stack = [(auditChildren ?? literalChildren(text, paragraph)).values()];
+  const stack = [literalChildren(text, paragraph).values()];
   let skipUntil = 0;
   while (stack.length) {
     const { value: node, done } = stack.at(-1).next();
@@ -4380,8 +4374,7 @@ function scanParagraph(
   decision = {},
 ) {
   if (displayLiteral(text, paragraph)) return;
-  if (!joinsOnly && unresolvedSpeech(text, paragraph, hints.auditChildren))
-    return false;
+  if (!joinsOnly && unresolvedSpeech(text, paragraph)) return false;
   const { inlineHtml } = hints;
   const { start, end } = paragraph.position;
   const protectedLines = () =>
@@ -4893,8 +4886,7 @@ function decideSentences(
       ? "\r\n"
       : "\n";
   const heldParagraphs = listContinuations(tree, inlineHtml);
-  const literalIntervals = [];
-  const literal = literalBlocks(text, tree, literalIntervals);
+  const literal = literalBlocks(text, tree);
   const heldBlocks = new Set(literal);
   function finish(output, edits) {
     const changed = edits.length !== 0;
@@ -4926,7 +4918,6 @@ function decideSentences(
           : output,
       edits,
       literal,
-      literalIntervals,
       heldParagraphs,
       heldBlocks,
       starts,
@@ -4987,7 +4978,6 @@ function decideSentences(
           output: null,
           edits: [],
           literal,
-          literalIntervals,
           heldBlocks,
           heldParagraphs,
           starts,
@@ -5020,74 +5010,13 @@ function decideSentences(
   return finish(text, []);
 }
 
-// Lookahead and quote heuristics also inspect raw source between tokens.
-// Build this view at most once, retaining every UTF-16 source offset.
-function diagnosticSource(text, intervals) {
-  const parts = [];
-  let from = 0;
-  for (const { start, end } of intervals) {
-    parts.push(text.slice(from, start), "\uFFFC".repeat(end - start));
-    from = end;
-  }
-  parts.push(text.slice(from));
-  return parts.join("");
-}
-
-// Crossing intervals begin and end at HTML nodes. Keep Markdown containers
-// crossing those edges and replace covered children with opaque atoms.
-// Use the original paragraph for prefix maps and recovered image attempts.
-function diagnosticChildren(text, paragraph, intervals, cursor) {
-  const result = [];
-  const stack = [
-    { nodes: literalChildren(text, paragraph).values(), target: result },
-  ];
-  while (stack.length) {
-    const { nodes, target } = stack.at(-1);
-    const { value: node, done } = nodes.next();
-    if (done) {
-      stack.pop();
-      continue;
-    }
-    const position = diagnosticPosition(node);
-    if (!position) {
-      target.push(node);
-      continue;
-    }
-    const { start, end } = position;
-    while (intervals[cursor]?.end <= start.offset) cursor++;
-    const interval = intervals[cursor];
-    if (!interval || interval.start >= end.offset) target.push(node);
-    else if (
-      !node.children ||
-      (interval.start <= start.offset && end.offset <= interval.end)
-    )
-      target.push({ type: "literalRange", position });
-    else {
-      const children = [];
-      target.push({ ...node, children });
-      stack.push({
-        nodes: literalChildren(text, node).values(),
-        target: children,
-      });
-    }
-  }
-  return result;
-}
-
 /** Emit ordered, budgeted sentence findings. The runtime can also report
  * otherwise silent holds and reuse the format decision for its precheck.
  */
 export function auditSentenceLayout(text, tree, budgets, options = {}) {
   const collector = diagnosticCollector(budgets);
-  const {
-    output,
-    edits,
-    literal,
-    literalIntervals,
-    heldBlocks,
-    heldParagraphs,
-    starts,
-  } = decideSentences(text, tree, { ...options, detectionOnly: true });
+  const { output, edits, literal, heldBlocks, heldParagraphs, starts } =
+    decideSentences(text, tree, { ...options, detectionOnly: true });
   options.onDecision?.(output !== text);
   const proposals = edits[Symbol.iterator]();
   let next = proposals.next();
@@ -5111,37 +5040,16 @@ export function auditSentenceLayout(text, tree, budgets, options = {}) {
     });
   }
   const reported = new Set();
-  let masked;
-  let interval = 0;
-  function insideLiteral(at) {
-    while (
-      interval < literalIntervals.length &&
-      literalIntervals[interval].end <= at
-    )
-      interval++;
-    return literalIntervals[interval]?.start <= at;
-  }
   for (const { node, quotes, index } of indexedParagraphs(tree)) {
-    // Keep diagnostics before and after the literal even when the entire
-    // containing block was held. Only its covered text is exempt.
-    if (
-      insideLiteral(node.position.start.offset) &&
-      node.position.end.offset <= literalIntervals[interval].end
-    )
-      continue;
-    const partial =
-      literalIntervals[interval]?.start < node.position.end.offset;
-    const auditChildren = partial
-      ? diagnosticChildren(text, node, literalIntervals, interval)
-      : undefined;
+    // One notice covers a block whose whitespace could be literal.
+    if (literal.has(index)) continue;
     let found = false;
     scanParagraph(
-      partial ? (masked ??= diagnosticSource(text, literalIntervals)) : text,
+      text,
       node,
       quotes,
       (kind, gap, token) => {
         if (kind !== "fused" && kind !== "wrap") return;
-        if (insideLiteral(token.start)) return;
         found = true;
         const current = sourceLine(starts, token.start);
         if (line !== current) {
@@ -5167,7 +5075,6 @@ export function auditSentenceLayout(text, tree, budgets, options = {}) {
           });
       },
       true,
-      { auditChildren },
     );
     if (options.includeHolds) {
       if (found && heldBlocks.has(index)) reported.add(index);

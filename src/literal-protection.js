@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { decodeMarkdown } from "./character-references.js";
 import { parse } from "./analysis.js";
-import { literalTagStream } from "./html-fragment.js";
+import { rawTokens } from "./html-fragment.js";
 import { canContinueWithHtml, contentStart } from "./markdown-parser.js";
 export {
   scanInlineMath as dollarLayout,
@@ -51,136 +51,76 @@ const inlineParents = new Set([
   "linkReference",
 ]);
 
-// The root pass rebuilds the pair map for each original inline parent.
-// A child walk must not restart HTML parsing at a Markdown style boundary.
-const inlinePairs = new WeakMap();
+const tagNames = (list) => new Set(list.split(" "));
+// A browser reads these as text up to their end tag. A renderer that filters
+// them reads their content as HTML. Both agree when the content has no tags.
+const textTags = tagNames(
+  "iframe noembed noframes noscript script style textarea title xmp",
+);
+// These keep whitespace or switch to another language.
+const literalTags = new Set([...textTags, ...tagNames("code math pre svg")]);
+// Only these can stand between the two tags of a literal element. None of
+// them can end it, move it or keep its end tag from being recognized.
+const inlineTags = tagNames(
+  "a abbr b bdi bdo big br cite data del dfn em font i img ins kbd mark q s samp small span strike strong sub sup time tt u var wbr",
+);
 
-// Keep independent Markdown flows separate. In particular a footnote can
-// appear anywhere in the source without sharing HTML state with the body.
-// Project every HTML atom, including the end of a comment from a prior block.
-function literalOwners(tree, text) {
-  const scopes = [],
-    entries = [];
-  function flow(last, end) {
-    const scope = {
-      last,
-      end,
-      chunks: [],
-      owners: [],
-      length: 0,
-      open: new Map(),
-    };
-    scopes.push(scope);
-    return scope;
-  }
-  const body = flow(tree.children.length - 1, text.length);
+// Whitespace after this token can matter until the end of the document.
+function staysOpen({ kind, name, attrs }) {
+  return (
+    kind === "unfinished" ||
+    (kind === "start" &&
+      (name === "plaintext" || /white-space/iu.test(attrs.get("style") ?? "")))
+  );
+}
+
+/** Find the first top-level block where raw HTML leaves the meaning of later
+ * whitespace open. A literal element must end in the block or inline parent
+ * that starts it. Returns the block count when every element does. */
+function openLiteral(tree) {
   for (const [index, block] of tree.children.entries()) {
-    const pending = [{ node: block, parent: tree, slot: index, scope: body }];
+    const open = [];
+    const pending = [{ node: block, parent: tree }];
     while (pending.length) {
-      const { node, parent, slot, scope } = pending.pop();
+      const { node, parent, leave } = pending.pop();
+      if (leave && open.at(-1)?.parent === node) return index;
+      if (leave) continue;
       if (node.type !== "html") {
         if (!node.children) continue;
-        inlinePairs.delete(node);
-        const childScope =
-          node.type === "footnoteDefinition"
-            ? flow(index, node.position.end.offset)
-            : scope;
+        pending.push({ node, leave: true });
         for (let i = node.children.length - 1; i >= 0; i--)
-          pending.push({
-            node: node.children[i],
-            parent: node,
-            slot: i,
-            scope: childScope,
-          });
+          pending.push({ node: node.children[i], parent: node });
         continue;
       }
       const inline = inlineParents.has(parent.type);
-      if (scope.chunks.length) {
-        scope.chunks.push("\n");
-        scope.length++;
+      const owner = inline ? parent : node;
+      for (const token of rawTokens(node.value)) {
+        const { kind, name } = token;
+        const last = open.at(-1);
+        if (staysOpen(token)) return index;
+        if (kind === "end" && last?.name === name) {
+          if (last.parent !== owner) return index;
+          open.pop();
+        } else if (last && textTags.has(last.name)) return index;
+        else if (kind === "start" && literalTags.has(name))
+          open.push({ name, parent: owner });
+        else if (last && name && !inlineTags.has(name)) return index;
       }
-      const entry = {
-        offset: scope.length,
-        index,
-        slot,
-        inline,
-        owner: inline ? parent : node,
-        node,
-        scope,
-        tags: [],
-      };
-      scope.owners.push(entry);
-      entries.push(entry);
-      scope.chunks.push(node.value);
-      scope.length += node.value.length;
+      if (!inline && open.length) return index;
     }
   }
-  for (const { owners, chunks } of scopes) {
-    if (!owners.length) continue;
-    let cursor = 0;
-    for (const { start, name, kind } of literalTagStream(chunks.join(""))) {
-      while (cursor + 1 < owners.length && owners[cursor + 1].offset <= start)
-        cursor++;
-      owners[cursor].tags.push({ name, kind });
-    }
-  }
-  return { scopes, entries };
+  return tree.children.length;
 }
 
-// Keep source ordering across flows so overlapping intervals can be
-// combined in one pass. An isolated Markdown code block is self-contained.
-export function literalBlocks(text, tree, intervals) {
+/** Hold everything from the first open literal to the end of the document.
+ * Footnotes are displayed after the body, so an open literal reaches them. */
+export function literalBlocks(text, tree) {
+  const { children } = tree;
   const held = new Set();
-  if (!/<[a-z]/iu.test(text)) return held;
-  const { scopes, entries } = literalOwners(tree, text);
-  const starts = [];
-  for (const entry of entries) {
-    const { open } = entry.scope;
-    for (const { kind, name } of entry.tags) {
-      let stack = open.get(name);
-      if (kind === "start") {
-        if (!entry.inline && name === "code" && !stack?.length) continue;
-        if (!stack) open.set(name, (stack = []));
-        const span = { entry };
-        starts.push(span);
-        stack.push(span);
-      } else if (stack?.length) {
-        const span = stack.pop();
-        const first = span.entry;
-        if (first.owner !== entry.owner) {
-          span.last = entry.index;
-          span.end = entry.node.position.end.offset;
-        } else if (first.inline) {
-          let pairs = inlinePairs.get(first.owner);
-          if (!pairs) inlinePairs.set(first.owner, (pairs = new Map()));
-          pairs.set(first.slot, entry.slot);
-        }
-        if (stack.length) stack[0].nested = true;
-      }
-    }
-  }
-  for (const { last, end, open } of scopes) {
-    for (const [name, stack] of open) {
-      const span = stack[0];
-      if (!span || (name === "code" && !span.nested)) continue;
-      span.last = last;
-      span.end = end;
-    }
-  }
-  // Start order is source order, including for overlapping pairs.
-  let through = -1;
-  for (const { entry, last, end } of starts) {
-    if (last === undefined) continue;
-    for (let i = Math.max(entry.index, through + 1); i <= last; i++)
-      held.add(i);
-    through = Math.max(through, last);
-    if (intervals) {
-      const start = entry.node.position.start.offset;
-      const prior = intervals.at(-1);
-      if (prior && prior.end >= start) prior.end = Math.max(prior.end, end);
-      else intervals.push({ start, end });
-    }
-  }
+  const first = openLiteral(tree);
+  if (first < children.length)
+    for (const [index, { type }] of children.entries())
+      if (index >= first || type === "footnoteDefinition") held.add(index);
   return held;
 }
 
@@ -190,6 +130,25 @@ export function literalRunEnd(blocks, first) {
   let last = first;
   while (blocks.has(last + 1)) last++;
   return last;
+}
+
+// Pair literal tags within one inline parent. A parent with any other tag
+// order belongs to a held block, whose content no caller edits.
+function literalPairs(parent) {
+  let open, pairs;
+  if (!inlineParents.has(parent.type)) return;
+  for (const [index, child] of parent.children.entries()) {
+    if (child.type !== "html") continue;
+    for (const { kind, name } of rawTokens(child.value)) {
+      if (!literalTags.has(name)) continue;
+      if (kind === "start") (open ??= []).push({ name, index });
+      else if (open?.at(-1)?.name === name) {
+        const first = open.pop().index;
+        if (!open.length) (pairs ??= new Map()).set(first, index);
+      }
+    }
+  }
+  return pairs;
 }
 
 // The payload may supply a visible word or stop. Never expose its source
@@ -209,41 +168,24 @@ function literalEdges(children, first, last) {
   return displayedEdges(pieces.join(""));
 }
 
-/** Present paired code and pre tags as one literal to layout and sentence consumers.
+/** Present a paired literal element as one node to layout and sentence consumers.
  * The parser owns tokenization, so apparent tags in quoted attributes, comments
  * or Markdown code spans cannot end a pair. Leave the public tree untouched. */
 export function literalChildren(text, parent) {
   const children = parent.children ?? [];
-  let pairs;
-  if (parent.type === "root") {
-    const held = literalBlocks(text, parent);
-    if (!held.size) return children;
-    pairs = new Map();
-    let first;
-    for (const index of held) {
-      if (!held.has(index - 1)) first = index;
-      pairs.set(first, index);
-    }
-  } else {
-    pairs = inlinePairs.get(parent);
-  }
+  const pairs = literalPairs(parent);
   if (!pairs) return children;
   const result = [];
   for (let i = 0; i < children.length; i++) {
-    let close = pairs.get(i);
+    const close = pairs.get(i);
     if (close === undefined) result.push(children[i]);
     else {
-      // Merge crossed code/pre pairs before slicing. Each child inside
-      // the union is visited once, even when another pair extends it.
-      for (let j = i + 1; j < close; j++)
-        close = Math.max(close, pairs.get(j) ?? close);
       const { start } = children[i].position,
         { end } = children[close].position;
       result.push({
         type: "html",
         literal: true,
-        edges:
-          parent.type === "root" ? undefined : literalEdges(children, i, close),
+        edges: literalEdges(children, i, close),
         position: { start, end },
         value: text.slice(start.offset, end.offset),
       });

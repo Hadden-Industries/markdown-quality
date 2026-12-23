@@ -84,8 +84,6 @@ for (const [label, input, expected = input, printed = expected] of [
   [
     "authored HTML context referenced footnote",
     "[^a]: <div><!--\n\nExample: <code>**first\nsecond**</code>[^a]\n",
-    undefined,
-    "[^a]:\n    <div><!--\n\nExample: <code>**first\nsecond**</code>[^a]\n",
   ],
   [
     "authored HTML context 4",
@@ -100,14 +98,12 @@ for (const [label, input, expected = input, printed = expected] of [
     "Example: <textarea>**first\nsecond**</textarea>\n",
   ],
   [
-    "authored HTML context independent prose",
+    "authored HTML context prose after an open footnote literal",
     "[^a]: Example: <pre>one\n    two\n\nOutside. Next.[^a]\n",
-    "[^a]: Example: <pre>one\n    two\n\nOutside.\nNext.[^a]\n",
   ],
   [
     "authored HTML context footnote close",
     "Example: <pre>start\n\n[^a]: </pre>\n\n**one\ntwo**\n\n</pre>\n\nOutside. Next.[^a]\n",
-    "Example: <pre>start\n\n[^a]: </pre>\n\n**one\ntwo**\n\n</pre>\n\nOutside.\nNext.[^a]\n",
   ],
   [
     "continuation review 1",
@@ -165,12 +161,10 @@ for (const [label, input, expected = input, printed = expected] of [
   [
     "displayed boundary indented pre close",
     "Example: <pre>**first\nsecond**\n\n  </pre>\n\nNew sentence. More text.\n",
-    "Example: <pre>**first\nsecond**\n\n  </pre>\n\nNew sentence.\nMore text.\n",
   ],
   [
     "displayed boundary block tag with apparent close in attributes",
     'Example: <pre>start\n\n<div title="</pre>">text</div>\n\n**first\nsecond**\n\n</pre>\n\nAfter. More.\n',
-    'Example: <pre>start\n\n<div title="</pre>">text</div>\n\n**first\nsecond**\n\n</pre>\n\nAfter.\nMore.\n',
   ],
   [
     "displayed boundary multiple block-level tags",
@@ -221,9 +215,8 @@ for (const [label, input, expected = input, printed = expected] of [
     "Before.\nMore.\n\nExample: <pre>**first\nsecond**<pre/></pre>\n\nIndependent. More.\n",
   ],
   [
-    "source-aware pre stops at the closing block",
+    "source-aware pre that only a later block closes",
     "Example: <pre>first\nsecond\n\nStill here. More.\n\n</pre>\n\nAfter. More.\n",
-    "Example: <pre>first\nsecond\n\nStill here. More.\n\n</pre>\n\nAfter.\nMore.\n",
   ],
   [
     "source-aware completed sentence before a line break element",
@@ -462,32 +455,27 @@ test("source-aware protected gaps survive combinations of wrappers and padding",
       }
 });
 
-test("a held container still charges each distinct finding outside its literal", async () => {
-  const suffix = "> Example: <pre>start\n>\n> </pre>\n";
-  const small = "> Alpha!Beta.\n>\n" + suffix;
-  const rows = auditSentenceLayout(small, parse(small), undefined, {
+test("a container with an open literal gives one notice for all its prose", async () => {
+  const input =
+    "> Alpha!Beta.\n>\n".repeat(1001) + "> Example: <pre>start\n>\n> </pre>\n";
+  const notices = auditSentenceLayout(input, parse(input), undefined, {
     includeHolds: true,
   });
-  assert.ok(
-    rows.some(
-      (d) => d.line === 1 && d.rule === "fused" && d.severity === "info",
-    ),
-  );
-  const source = "> Alpha!Beta.\n>\n".repeat(1001) + suffix;
-  assert.throws(
-    () =>
-      auditSentenceLayout(source, parse(source), undefined, {
-        includeHolds: true,
-      }),
-    { code: "DIAGNOSTIC_LIMIT" },
+  assert.deepEqual(
+    notices.map((d) => [d.line, d.rule, d.severity]),
+    [[1, "held", "info"]],
   );
   const report = await processLogicalDocument({
     root: fileURLToPath(new URL("../", import.meta.url)),
     path: "docs/limit.md",
     mode: "format",
-    content: Buffer.from(source),
+    content: Buffer.from(input),
   });
-  assert.equal(report.errors[0]?.code, "DIAGNOSTIC_LIMIT");
+  assert.deepEqual(report.errors, []);
+  assert.equal(
+    Buffer.from(report.document.contentBase64, "base64").toString(),
+    input,
+  );
 });
 
 test("one contiguous literal is charged once under the diagnostic limit", async () => {
@@ -517,6 +505,7 @@ test("one contiguous literal is charged once under the diagnostic limit", async 
     );
     assert.equal(report.diagnostics.filter((d) => d.rule === "held").length, 1);
   }
+  // Formatting stops at the first open literal and does not resume.
   const two =
     "Example: <pre>one\n\nbody\n\n</pre>\n\nOutside. Next.\n\nExample: <pre>two\n\nbody\n\n</pre>\n";
   const findings = auditSentenceLayout(two, parse(two), undefined, {
@@ -524,12 +513,9 @@ test("one contiguous literal is charged once under the diagnostic limit", async 
   });
   assert.deepEqual(
     findings.map((d) => [d.rule, d.line]),
-    [
-      ["held", 1],
-      ["fused", 7],
-      ["held", 9],
-    ],
+    [["held", 1]],
   );
+  assert.match(findings[0].message, /1–13/u);
 });
 
 test("continuation review treats visible inline code ends like other closing markup", async () => {
@@ -580,23 +566,19 @@ test("authored HTML context of an unused footnote cannot release body code", asy
   );
 });
 
-test("literal punctuation cannot suppress independent prose findings", () => {
+test("literal punctuation cannot suppress the findings of the prose around it", () => {
   for (const punctuation of ["(", "[", "“", "{", "「"]) {
-    const text =
-      "Example: <pre>start\n\n" + punctuation + "</pre> Alpha!Beta.\n";
+    const text = "Example: <pre>" + punctuation + "</pre> Alpha!Beta.\n";
     const rows = auditSentenceLayout(text, parse(text), undefined, {
       includeHolds: true,
     });
     assert.deepEqual(
       rows.map((d) => [d.line, d.rule, d.severity]),
-      [
-        [1, "held", "info"],
-        [3, "fused", "info"],
-      ],
+      [[1, "fused", "info"]],
       punctuation,
     );
   }
-  const many = "Example: <pre>start\n\n(</pre> Alpha!Beta.\n\n".repeat(1001);
+  const many = "Example: <pre>(</pre> Alpha!Beta.\n\n".repeat(1001);
   assert.throws(
     () =>
       auditSentenceLayout(many, parse(many), undefined, { includeHolds: true }),
