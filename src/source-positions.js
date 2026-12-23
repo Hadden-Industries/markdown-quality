@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { literalChildren } from "./literal-protection.js";
-import { recoveredProseRange } from "./markdown-inlines.js";
+import { diagnosticPosition, recoveredProseRange } from "./markdown-inlines.js";
 import { continuationStart } from "./markdown-parser.js";
 export const opaqueBlocks = new Set([
   "heading",
@@ -78,7 +78,10 @@ export function* textLeaves(text, parent) {
 
 /** Only indentation after a physical break can extend to an inline sibling. */
 export function leafEnd(text, right, sibling) {
-  const start = sibling?.position?.start.offset ?? right;
+  // A recovered sibling can bound the gap without granting edit access
+  // to the sibling itself. Only sentencePosition can authorize a leaf.
+  if (!sibling) return right;
+  const start = diagnosticPosition(sibling)?.start.offset ?? right;
   return start > right &&
     /[\r\n]/u.test(text[right - 1]) &&
     /^[ \t]*$/u.test(text.slice(right, start))

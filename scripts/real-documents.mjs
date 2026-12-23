@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { parse } from "../src/analysis.js";
+import { checkLinks, parse } from "../src/analysis.js";
 import { defaultAnalyzerLimits as limits } from "../src/analyzer-limits.js";
 import { diagnosticBudget, digest, OperationError } from "../src/contracts.js";
+import { createDocumentMemo } from "../src/document-memo.js";
 import { resolveEngineTool } from "../src/engine-identity.js";
 import {
   heldDiagnostics,
+  holdNotices,
   prepareFormattedDocument,
 } from "../src/formatting.js";
+import { lintDocument } from "../src/markdown-lint.js";
 import { packageConfigurationDefaults } from "../src/preset.js";
 import { checkProse } from "../src/prose-diagnostics.js";
+import { checkQualityRules } from "../src/quality-diagnostics.js";
 import { checkSentences } from "../src/sentence-checks.js";
 import { terminalMarks } from "../src/sentence-policy.js";
 import { createSentenceRuntime } from "../src/sentence-runtime.js";
@@ -50,8 +54,25 @@ function skip(text, offset) {
 const lineBreak = /[\r\n]/u;
 const closingMark = /[)\]}"'“”’»›*_~」』）】]/u;
 function followsStop(source, end) {
-  while (end && closingMark.test(source[end - 1])) end--;
-  while (end && /[ \t]/u.test(source[end - 1])) end--;
+  // Walk the visible suffix without moving the gap in the aligned source.
+  while (end) {
+    const last = source[end - 1];
+    if (closingMark.test(last) || /[ \t]/u.test(last)) {
+      end--;
+      continue;
+    }
+    if (last !== ">") break;
+    let start = end - 1;
+    while (start && /[ \t\r\n\f]/u.test(source[start - 1])) start--;
+    while (start && /[a-zA-Z0-9-]/u.test(source[start - 1])) start--;
+    if (
+      start < 2 ||
+      !source.startsWith("</", start - 2) ||
+      !/[a-zA-Z]/u.test(source[start])
+    )
+      break;
+    end = start - 2;
+  }
   return (
     end > 0 && (source[end - 1] === "…" || terminalMarks.test(source[end - 1]))
   );
@@ -207,6 +228,41 @@ async function format(text, engine, observe) {
   );
 }
 
+// The corpus supplies isolated texts, with no target filesystem. Keep local
+// fragment checks without resolving corpus links against the host checkout.
+const linkContext = {
+  config: { ...config, links: { ...config.links, checkLocalTargets: false } },
+};
+
+function documentDiagnostics(output, held, findings) {
+  const memo = createDocumentMemo(config.syntax);
+  try {
+    const whitespace = heldDiagnostics(
+      checkTrailingWhitespace(output, memo, limits),
+      held,
+    );
+    const links = checkLinks(linkContext, output, undefined, memo);
+    const rest = [
+      ...holdNotices(held),
+      ...lintDocument(output, memo.parse(output), config),
+      ...links.diagnostics,
+      ...checkQualityRules(output, config, memo),
+    ];
+    // The worker budgets these separately from raw prose. The operation
+    // budgets their union with prose after applying the hold ranges.
+    diagnosticBudget([...whitespace, ...rest], limits);
+    const diagnostics = [
+      ...whitespace,
+      ...heldDiagnostics(findings, held),
+      ...rest,
+    ];
+    diagnosticBudget(diagnostics, limits);
+    return diagnostics;
+  } finally {
+    memo.dispose();
+  }
+}
+
 /** Exercise the coordinator, the independent second call and the same grouped
  * prose recheck as the document worker. Keep benchmark refusals separate. */
 export async function observeDocument(text) {
@@ -232,13 +288,9 @@ export async function observeDocument(text) {
       limits,
     );
     diagnosticBudget(findings, limits);
-    const diagnostics = heldDiagnostics(findings, held);
+    const diagnostics = documentDiagnostics(output, held, findings);
     result.errors =
       Number(result.repeat) +
-      heldDiagnostics(
-        checkTrailingWhitespace(output, undefined, limits),
-        held,
-      ).filter((d) => d.severity === "error").length +
       diagnostics.filter(
         (d) =>
           d.severity === "error" &&

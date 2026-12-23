@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash } from "node:crypto";
 import { parse } from "./analysis.js";
-import { selfClosingTag } from "./markdown-inlines.js";
 import { canContinueWithHtml, contentStart } from "./markdown-parser.js";
 export {
   scanInlineMath as dollarLayout,
@@ -60,13 +59,14 @@ export function literalChildren(text, parent) {
   for (let i = 0; i < children.length; i++) {
     const child = children[i];
     if (child.type !== "html" || !child.position) continue;
-    const tag = /^<(\/?)(code|pre)(?=[ \t\r\n>])/iu.exec(child.value);
+    // Neither element is void. Even an apparent self-closing slash
+    // cannot release the following content before a matching end tag.
+    const tag = /^<(\/?)(code|pre)(?=[ \t\r\n/>])/iu.exec(child.value);
     if (!tag) continue;
     const stack =
       tag[2].toLowerCase() === "code" ? (code ??= []) : (pre ??= []);
-    if (!tag[1]) {
-      if (!selfClosingTag(child.value)) stack.push(i);
-    } else if (stack.length) (pairs ??= new Map()).set(stack.pop(), i);
+    if (!tag[1]) stack.push(i);
+    else if (stack.length) (pairs ??= new Map()).set(stack.pop(), i);
   }
   if (!pairs) return children;
   const result = [];
@@ -309,6 +309,7 @@ export function protectOpaqueLiterals(
         start,
         ...record.code,
         lineBreak: record.inlineHtml && isLineBreak(record.html),
+        closing: record.inlineHtml && record.html.startsWith("</"),
         role,
         comment: record.inlineHtml && record.html.startsWith("<!--"),
       });

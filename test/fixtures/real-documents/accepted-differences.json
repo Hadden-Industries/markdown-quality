@@ -1,6 +1,48 @@
 {
   "differences": [
     {
+      "id": "01e33363cdad54cfbec34ef695fe4bd57cc0072c994470ffad37d9755ab78cd5",
+      "paragraph": 18,
+      "kind": "snapperJoin",
+      "offset": 236,
+      "reason": "Snapper joins a finished quotation to the next sentence across closing emphasis and a comment. RD-05 and RD-07 keep the break."
+    },
+    {
+      "id": "9be7f646301e2a6b353e0ccea5928e555f9aa35954d1edf31d626a3f81c9451a",
+      "paragraph": 7,
+      "kind": "snapperJoin",
+      "offset": 46,
+      "reason": "Snapper joins a finished sentence inside HTML insertion tags to the next sentence. RD-05 retains the authored break before the capital letter."
+    },
+    {
+      "id": "9be7f646301e2a6b353e0ccea5928e555f9aa35954d1edf31d626a3f81c9451a",
+      "paragraph": 8,
+      "kind": "snapperJoin",
+      "offset": 67,
+      "reason": "Snapper joins a finished sentence inside HTML insertion tags to the next sentence. RD-05 retains the authored break before the capital letter."
+    },
+    {
+      "id": "9be7f646301e2a6b353e0ccea5928e555f9aa35954d1edf31d626a3f81c9451a",
+      "paragraph": 9,
+      "kind": "snapperJoin",
+      "offset": 58,
+      "reason": "Snapper joins a finished sentence inside HTML insertion tags to the next sentence. RD-05 retains the authored break before the capital letter."
+    },
+    {
+      "id": "9be7f646301e2a6b353e0ccea5928e555f9aa35954d1edf31d626a3f81c9451a",
+      "paragraph": 16,
+      "kind": "snapperJoin",
+      "offset": 37,
+      "reason": "Snapper joins a finished sentence inside HTML insertion tags to the next sentence. RD-05 retains the authored break before the capital letter."
+    },
+    {
+      "id": "9be7f646301e2a6b353e0ccea5928e555f9aa35954d1edf31d626a3f81c9451a",
+      "paragraph": 21,
+      "kind": "snapperJoin",
+      "offset": 35,
+      "reason": "Snapper joins a finished sentence inside HTML insertion tags to the next sentence. RD-05 retains the authored break before the capital letter."
+    },
+    {
       "id": "06c79d13d84dd977ba452168f1be584aafba9f6d7697b3fa47621e69fa8ad43f",
       "paragraph": 10,
       "kind": "authoredRemoval",
@@ -2519,20 +2561,6 @@
       "kind": "snapperJoin",
       "offset": 252,
       "reason": "The completed Japanese answer and the closing Liquid delimiter occupy separate lines. The delimiter is template syntax."
-    },
-    {
-      "id": "bc561d4c739998632781d274aa55fe3d0c609ad9d4cc614bc328c84093ebb35a",
-      "paragraph": 16,
-      "kind": "snapperJoin",
-      "offset": 165,
-      "reason": "Snapper joins a completed Chinese sentence ending in a fullwidth period to the next numbered item in an indented admonition."
-    },
-    {
-      "id": "978342e0dc6faaa19b53157ddaecacc4aebe43a6250ee0a8c0ac6613eafa5f28",
-      "paragraph": 27,
-      "kind": "snapperJoin",
-      "offset": 54,
-      "reason": "Snapper joins a completed Chinese sentence ending in a fullwidth period to the next numbered item in an indented admonition."
     },
     {
       "id": "14d04e752652c14b0978944990f19b1b6d765c86864f2eab576a095b7e0ea69c",

@@ -1018,6 +1018,30 @@ The 26 focused examples and controls include direct sentence results, public for
 The first trial held two extra blocks in an open document because they lacked a quote prefix.
 The repair distinguishes authored prefixes from lazy continuations.
 
+**Second formatter repair round, 23 December 2026.**
+The bounded native review retained `dce9ecb` through `bd2c791` as context and assessed the 830-line repair from `f202c3b`.
+It confirmed the thirteen examples corrected and returned one P1 and eight P2 findings on related inputs.
+All nine reproduced.
+The first repair passed 691 focused tests and 3,161 full tests with 27 skips.
+
+The second repair narrows the behavior that recurred.
+Apparent self-closing syntax no longer releases paired preformatted or code content under RD-02.
+The printer no longer joins numeric continuations independently of other marker lines.
+Only a verified gap with preceding text in the same leaf is eligible.
+RD-05 requires ordered directional pairs and keeps a visible stop through nested styling and comments.
+RD-07 keeps badge lines through textless wrappers and accepts a proved gap up to a recovered sibling.
+The unresolved possessive rule now uses contiguous parsed inlines without inspecting attribute or destination brackets.
+The Step 1 comparison now sees a stop before closing HTML and applies the combined diagnostic budget, including hold notices.
+The isolated comparison checks same-document fragments without resolving external files against the checkout.
+
+All 12 wraps after quoted reference titles rejoin.
+The decision file records six newly protected sentence endings across closing tags, emphasis and comments.
+Two old differences before numbered lines after Chinese full stops no longer occur.
+The open set now has 57 reference-only splits, 342 reference-only joins and two mid-sentence omissions, with all 401 differences explained.
+There are 29 held ranges in 25 open documents, including five whole-document fallbacks.
+The aggregate held-back totals show 19 splits, 121 joins and no lost breaks.
+Neither partition has refusals, confirmed page changes, repeat edits or remaining sentence or formatter errors.
+
 #### Step 10: Freeze and release
 
 1. Fetch `origin` and check that the branch contains `origin/main`.

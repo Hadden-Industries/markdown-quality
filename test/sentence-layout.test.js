@@ -73,6 +73,76 @@ for (const [input, expected] of [
 }
 
 for (const [label, input, expected = input, printed = expected] of [
+  [
+    "quoted title before invisible comment",
+    "Read the [“A title”][ref]<!--x-->\nsection now.\n\n[ref]: https://example.com\n",
+    "Read the [“A title”][ref]<!--x--> section now.\n\n[ref]: https://example.com\n",
+  ],
+  [
+    "quoted sentence before invisible comment",
+    "Read [“It ends!”][ref]<!--x-->\nNext.\n\n[ref]: https://example.com\n",
+  ],
+  [
+    "visible text protected by closing HTML",
+    "<ins>How is this done?</ins>\nWe explain below.\n",
+  ],
+  [
+    "nonvoid pre tag",
+    'Example: <pre class="sample" />**first\nsecond**</pre>\n',
+  ],
+  [
+    "self-closing spelling of a nonvoid code tag",
+    "Use <code/>**first\nsecond**</code> here.\n",
+  ],
+  ["protected indented marker", "**one<br>\n    - more**\n"],
+  ["protected numeric marker", "**„Stop!“\n2. next**\n"],
+  [
+    "backward Czech pair",
+    "First one. Second one uses ``red'' and “blue then „green.\n",
+  ],
+  ["nested speech and invisible comment", "**Say *„Stop!“*<!--x-->\nNext.**\n"],
+  [
+    "badge in strikethrough",
+    "**~~[![Build](b.svg)](a)~~\n~~[![Docs](d.svg)](b)~~**\n",
+  ],
+  [
+    "recovered sibling in list",
+    "- See [the site at\n  https://example.com] for details.\n",
+    "- See [the site at https://example.com] for details.\n",
+  ],
+  [
+    "unresolved inline HTML label",
+    "[<em>Label</em>][]'s addresses. Next item.\n",
+    "[<em>Label</em>][]'s addresses.\nNext item.\n",
+  ],
+  ["HTML stop before a styled break", "**<em>Stop!</em>\nNext.**\n"],
+  ["stop before a closing HTML element", "<em>Stop!</em>\nNext.\n"],
+  ["nested HTML and comments", "**<b>Stop!</b><!--x--><!--y-->\nNext.**\n"],
+  ["protected numeric continuation before digits", "Stop!\n2. next\n"],
+  [
+    "wrapped sentence in separate styles",
+    "**Say *hello*<!--x-->\nmore.**\n",
+    "**Say *hello*<!--x--> more.**\n",
+  ],
+  [
+    "inline link stop before a comment",
+    "**[Stop!](https://example.com)<!--x-->\nNext.**\n",
+  ],
+  [
+    "unresolved label with bracket in an attribute",
+    "[<em title=']'>Label</em>][]'s addresses. Next item.\n",
+    "[<em title=']'>Label</em>][]'s addresses.\nNext item.\n",
+  ],
+  [
+    "closing quote with a digit after a comment",
+    "**Say *„Stop!“*<!--x-->\n2 items.**\n",
+  ],
+  ["closing HTML and commentary", "<em>Stop!</em><!--x-->\nNext.\n"],
+  [
+    "quoted mixed pairs",
+    "First one. Second one uses ``red'' and „blue“ plus “green”.\n",
+    "First one.\nSecond one uses ``red'' and „blue“ plus “green”.\n",
+  ],
   ["preformatted HTML", "Example: <pre>**first\nsecond**</pre>\n"],
   [
     "code with a trailing attribute slash",

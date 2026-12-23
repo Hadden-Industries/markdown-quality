@@ -203,23 +203,12 @@ function htmlAt(value, start, lastTerminals) {
     const at = value.indexOf(terminal, start + prefix.length);
     return at === -1 ? undefined : at + terminal.length;
   }
-  const index = start + 1;
+  let index = start + 1;
   if (value[index] === "!") {
     if (!/[A-Za-z]/u.test(value[index + 1] ?? "")) return undefined;
     const end = value.indexOf(">", index + 2);
     return end === -1 ? undefined : end + 1;
   }
-  const close = tagClose(value, index);
-  if (close !== undefined) return close + (value[close] === "/" ? 2 : 1);
-}
-
-// Only the attribute scanner can tell a closing slash from the last
-// character of an unquoted value such as data-dir=/tmp/.
-export function selfClosingTag(value) {
-  return value.endsWith("/>") && tagClose(value, 1) === value.length - 2;
-}
-
-function tagClose(value, index) {
   const closing = value[index] === "/";
   if (closing) index++;
   if (!/[A-Za-z]/u.test(value[index] ?? "")) return undefined;
@@ -229,8 +218,8 @@ function tagClose(value, index) {
   while (index < value.length) {
     const beforePadding = index;
     index = inlineWhitespace(value, index);
-    if (value[index] === ">" || (!closing && value.startsWith("/>", index)))
-      return index;
+    if (value[index] === ">") return index + 1;
+    if (!closing && value.startsWith("/>", index)) return index + 2;
     if (
       closing ||
       index === beforePadding ||

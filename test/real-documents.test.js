@@ -190,6 +190,9 @@ test("both partitions enforce every safety check with only anonymous totals for 
 
 test("authored removal detection recognizes the supported stops and closers", () => {
   for (const ending of [
+    "<em>Stop!</em>",
+    "<span><i>Stop!</i></span>",
+    "„<em>Stop!</em>“",
     "„Stop!“",
     "Stop।",
     "Stop॥",
@@ -225,6 +228,20 @@ test("comparison refuses documents above the public diagnostic count limit", asy
   assert.equal(report.errors[0]?.code, "DIAGNOSTIC_LIMIT");
   const observed = await observeDocument(input);
   assert.equal(observed.refusal, report.errors[0].code);
+});
+
+test("comparison budgets all document findings together after applying holds", async () => {
+  const { processLogicalDocument } = await import("../src/quality.js");
+  const { fileURLToPath } = await import("node:url");
+  const input = "Alpha!Beta.\n\n".repeat(1000) + "1. First\n\n1) Second\n";
+  const report = await processLogicalDocument({
+    root: fileURLToPath(new URL("../", import.meta.url)),
+    path: "docs/limit.md",
+    mode: "format",
+    content: Buffer.from(input),
+  });
+  assert.equal(report.errors[0]?.code, "DIAGNOSTIC_LIMIT");
+  assert.equal((await observeDocument(input)).refusal, report.errors[0].code);
 });
 
 test("the public manifest freezes distinct upstream documents without text", async () => {

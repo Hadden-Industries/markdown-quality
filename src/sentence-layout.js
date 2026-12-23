@@ -274,7 +274,7 @@ function inlineBoundary(text, node, { start, end }) {
     html: node.type === "html",
     footnote: node.type === "footnoteReference",
     starter: openingAtomTypes.has(node.type),
-    opaque: opaqueInline(unwrapEmphasis(node)),
+    opaque: opaqueBoundary(node),
     bareLabel:
       node.type === "link" &&
       !["<", "["].includes(text[offset]) &&
@@ -307,6 +307,15 @@ function joinableBreak(text, cursor, quotes) {
 function opaqueInline(node) {
   if (node.type === "image" || node.type === "imageReference") return true;
   if (node.type !== "link" && node.type !== "linkReference") return false;
+  return !hasVisibleText(node);
+}
+
+// Styling cannot turn a badge or an empty link into visible prose.
+function opaqueBoundary(node) {
+  return node.children ? !hasVisibleText(node) : opaqueInline(node);
+}
+
+function hasVisibleText(node) {
   const pending = [node];
   while (pending.length) {
     const current = pending.pop();
@@ -314,10 +323,10 @@ function opaqueInline(node) {
       (current.type === "text" || current.type === "inlineCode") &&
       current.value.trim()
     )
-      return false;
+      return true;
     for (const child of current.children ?? []) pending.push(child);
   }
-  return true;
+  return false;
 }
 
 // Case follows the first visible letter. Only authored, unescaped
@@ -1211,6 +1220,7 @@ function* proseTokens(
         ...boundary(node, range),
         ...lastAtomMark(text, node, inlineEndings),
         node,
+        ...(node.type === "html" && { siblings: children, index }),
         wordEnd:
           (text[end] === "'" ||
             text[end] === "’" ||
@@ -1763,8 +1773,9 @@ function followsBracketedLabel(text, token) {
   if (end < start || text[end] !== "]" || escapedMark(text, end)) return false;
   let content = false;
   let left = start;
-  // The token's index points to the next sibling. Cross contiguous styles
-  // as complete label content, never reading brackets from a destination.
+  // The token's index points to the next sibling. Treat each contiguous
+  // parsed inline as one unit. Brackets in attributes, destinations and
+  // other inline syntax cannot supply either edge of the outer label.
   for (let sibling = index - 2; ; sibling--) {
     while (end > left) {
       end--;
@@ -1778,7 +1789,6 @@ function followsBracketedLabel(text, token) {
     if (range?.end.offset !== left) return false;
     left = range.start.offset;
     if (node.type === "text") continue;
-    if (!terminalAtomTypes.has(node.type) || node.type === "link") return false;
     content = true;
     end = left;
   }
@@ -4161,28 +4171,20 @@ function wordAllowsWrap(raw) {
   );
 }
 
-const directionalPairs = ["«»", "‹›", "「」", "『』", "（）"];
-
-// Each low opener takes either high mark. After those pairs are
-// accounted for, the two remaining high-mark counts must be equal.
-function balancedDoubles(prose, ignoreInches) {
-  let low = 0,
-    left = 0,
-    right = 0,
-    previous;
+// Directional pairs must close in source order. The high left mark can
+// close a pending low quote or open a new conventional pair.
+function balancedDirections(prose, ignoreInches) {
+  const expected = [];
+  let previous;
   for (const point of prose) {
-    if (point === "„") low++;
-    if (point === "“") left++;
-    if (point === "”" && !(ignoreInches && /[\p{Nd}′″]/u.test(previous)))
-      right++;
+    const inch = ignoreInches && point === "”" && /[\p{Nd}′″]/u.test(previous);
     previous = point;
+    if (inch) continue;
+    if (matchesDelimiter(expected.at(-1), point)) expected.pop();
+    else if ("„“«‹「『（".includes(point)) expected.push(openings.get(point));
+    else if ("”»›」』）".includes(point)) return false;
   }
-  const remaining = left + right - low;
-  return (
-    remaining >= 0 &&
-    remaining % 2 === 0 &&
-    remaining / 2 <= Math.min(left, right)
-  );
+  return expected.length === 0;
 }
 
 // Count only raw text leaves. A code span or a link destination cannot
@@ -4205,16 +4207,7 @@ function unresolvedSpeech(text, paragraph) {
   const open = prose.indexOf("``");
   if (open < 0 || prose.indexOf("''", open + 2) < 0) return false;
   // Accept either reading of digit- or prime-adjacent inch marks.
-  if (!balancedDoubles(prose, false) && !balancedDoubles(prose, true))
-    return true;
-  return directionalPairs.some(([left, right]) => {
-    let balance = 0;
-    for (const point of prose) {
-      if (point === left) balance++;
-      if (point === right) balance--;
-    }
-    return balance !== 0;
-  });
+  return !balancedDirections(prose, false) && !balancedDirections(prose, true);
 }
 
 // Walk only the adjacent run of closing marks, once per authored gap.
@@ -4237,29 +4230,34 @@ function authoredBoundary(text, gap, next) {
 // Inspect adjacent atoms only for a gap at a leaf edge. A masked comment
 // or break may occupy both tags of a wrapper in the parsed children.
 function protectedLeft(text, siblings, index, inlineEndings) {
-  let comment = false;
+  let transparent = false;
   while (index > 0) {
     const node = siblings[--index];
-    if (opaqueInline(unwrapEmphasis(node))) return true;
+    if (opaqueBoundary(node)) return true;
     if (node.type !== "html") {
-      if (!comment) return false;
-      if (node.type !== "text")
-        return Boolean(lastAtomMark(text, node, inlineEndings));
-      const value = node.value.trimEnd();
-      if (!value) continue;
-      let end = value.length;
-      while (end && sentenceCloser.test(value[end - 1])) end--;
-      return (
-        end > 0 &&
-        (terminalMarks.test(value[end - 1]) || value[end - 1] === "…")
-      );
+      if (!transparent) return false;
+      // Read the displayed suffix through styling and reference labels.
+      // A closing quote can follow either a complete sentence or a title.
+      for (const part of precedingText([node], 0, inlineEndings)) {
+        if (part.word !== undefined) return !part.word;
+        const value = part.value.trimEnd();
+        let end = value.length;
+        while (end && sentenceCloser.test(value[end - 1])) end--;
+        if (end)
+          return terminalMarks.test(value[end - 1]) || value[end - 1] === "…";
+      }
+      if (node.type !== "text") return true;
+      continue;
     }
     const hint = inlineEndings?.get(node.position?.end.offset);
     const at = hint?.start ?? node.position.start.offset;
     if (hint ? hint.lineBreak : isLineBreak(node.value))
       return at > 0 && !whitespace.test(text[at - 1]);
-    if (!(hint ? hint.comment : node.value.startsWith("<!--"))) return false;
-    comment = true;
+    if (
+      !(hint ? hint.comment || hint.closing : /^<(?:!--|\/)/u.test(node.value))
+    )
+      return false;
+    transparent = true;
     while (index && siblings[index - 1].position?.start.offset >= at) index--;
   }
   return false;
@@ -4282,7 +4280,10 @@ function* styledJoins(text, atom, paragraph, inlineEndings) {
         literal = literals.next().value;
       } else if (text[cursor] === "\r" || text[cursor] === "\n") {
         // The next sibling can supply a continuation, never an editable byte.
-        const limit = sibling?.position?.start.offset === end ? end + 1 : end;
+        const limit =
+          sibling && diagnosticPosition(sibling)?.start.offset === end
+            ? end + 1
+            : end;
         const gap = expressionGap(text, cursor, limit);
         if (
           gap &&
@@ -4292,11 +4293,7 @@ function* styledJoins(text, atom, paragraph, inlineEndings) {
             gap.start === start &&
             protectedLeft(text, siblings, index, inlineEndings)
           ) &&
-          !(
-            gap.end === end &&
-            sibling &&
-            opaqueInline(unwrapEmphasis(sibling))
-          ) &&
+          !(gap.end === end && sibling && opaqueBoundary(sibling)) &&
           !authoredBoundary(text, gap, gap.end)
         )
           yield gap;
@@ -4475,7 +4472,16 @@ function scanParagraph(
           token.kind === "text" && continuingEllipsis(previous.raw, token.raw);
         const continuation =
           !authoredBoundary(text, gap, token.start) &&
-          !previous.commentStop &&
+          !(
+            previous.html &&
+            previous.siblings &&
+            protectedLeft(
+              text,
+              previous.siblings,
+              previous.index + 1,
+              hints.inlineEndings,
+            )
+          ) &&
           (!previous.mark || ellipsis) &&
           !previous.raw?.endsWith("…") &&
           !previous.possibleStop &&
@@ -4634,14 +4640,6 @@ function scanParagraph(
       atomEnd || (token.kind === "group" && token.mark) || Boolean(closedMark);
     previous = {
       ...token,
-      // An invisible comment after a sentence cannot make its authored
-      // break joinable. The protected HTML wrapper has a separate end tag.
-      commentStop:
-        token.html &&
-        (token.comment || hints.inlineEndings?.get(token.end)?.comment) &&
-        Boolean(
-          previous?.mark || previous?.possibleStop || previous?.commentStop,
-        ),
       mark: direct
         ? [...token.raw].some((mark) => !periods.has(mark))
           ? "strong"

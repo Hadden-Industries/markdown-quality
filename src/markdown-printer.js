@@ -153,8 +153,11 @@ function indentedMarkers(text, node, block, raw, quotes) {
     // A lazy line has no authored quote prefix. The printer must decide
     // whether to join it before supplying a prefix of its own.
     if (quotes && text.slice(start, marker.lastIndex).includes(">")) continue;
-    if (marker.test(text) || (quotes && numericContinuation(raw, at + 1) >= 0))
-      (joins ??= new Set()).add(at);
+    if (!marker.test(text) && numericContinuation(raw, at + 1) < 0) continue;
+    // Do not join across an inline boundary or a protected sentence stop.
+    // If the marker would become structural, preservation holds the block.
+    const gap = expressionGap(raw, at, raw.length);
+    if (gap && gap.start > 0) (joins ??= new Set()).add(at);
   }
   return joins;
 }
@@ -163,7 +166,7 @@ function normalizeText(raw, heading, quotes, joins) {
   let offset = 0;
   const pieces = [];
   const softGap = heading || quotes ? undefined : expressionGap;
-  const prose = (part) => normalizeProse(part, heading, quotes, joins, offset);
+  const prose = (part) => normalizeProse(part, heading, joins, offset);
   for (const range of dollarLayout(raw, 0, raw.length, softGap)) {
     pieces.push(
       prose(raw.slice(offset, range.start)),
@@ -176,19 +179,11 @@ function normalizeText(raw, heading, quotes, joins) {
   return pieces.join("");
 }
 
-function normalizeProse(raw, heading, quotes, joins, offset) {
+function normalizeProse(raw, heading, joins, offset) {
   if (joins)
     raw = raw.replace(/\n/gu, (lf, at) => (joins.has(offset + at) ? " " : lf));
   const spaced = raw.replace(/[ \t]*\n[ \t]*/gu, heading ? " " : "\n");
-  return (
-    spaced
-      // A numeric marker can be literal prose at a soft continuation. Join it
-      // to the preceding words rather than giving it block-start prominence.
-      .replace(/\n(?=[0-9])/gu, (eol, at) =>
-        quotes || numericContinuation(spaced, at + 1) < 0 ? eol : " ",
-      )
-      .replace(/[ \t]+/gu, " ")
-  );
+  return spaced.replace(/[ \t]+/gu, " ");
 }
 
 function renderInlines(text, block, context) {
