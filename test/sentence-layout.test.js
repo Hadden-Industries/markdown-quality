@@ -3673,6 +3673,36 @@ test("a list item formats each paragraph behind another block", async () => {
   );
 });
 
+test("the dots of a name or a range neither end a sentence nor hold the paragraph", () => {
+  for (const [input, expected] of [
+    ["It uses .NET. It runs.\n", "It uses .NET.\nIt runs.\n"],
+    [
+      "Use C#/.NET or (.NET 10). It runs.\n",
+      "Use C#/.NET or (.NET 10).\nIt runs.\n",
+    ],
+    [
+      "In .NET they raise it. Pin the SDK.\n",
+      "In .NET they raise it.\nPin the SDK.\n",
+    ],
+    [".NET\nis here. It runs.\n", ".NET is here.\nIt runs.\n"],
+    ["Read CALs 0..N first. Then go.\n", "Read CALs 0..N first.\nThen go.\n"],
+    ["Pick A..Z here. Then go.\n", "Pick A..Z here.\nThen go.\n"],
+    ["Use [.NET](a.md) now. It runs.\n", "Use [.NET](a.md) now.\nIt runs.\n"],
+  ]) {
+    assert.equal(formatSentences(input, parse(input)), expected);
+    assert.equal(formatSentences(expected, parse(expected)), expected);
+    assert.deepEqual(kinds(expected), [], expected);
+  }
+  // A missing space after a real stop still keeps the paragraph and says so.
+  for (const input of [
+    "Stop!Then go. It runs.\n",
+    "(Stop).Then go. It runs.\n",
+  ]) {
+    assert.equal(formatSentences(input, parse(input)), input);
+    assert.ok(kinds(input).some(([, kind]) => kind === "fused"));
+  }
+});
+
 test("published Markdown sentence policy leaves ordinary slashes and underscores in prose", () => {
   const cases = [
     ["Alpha a/b. Beta c/d. Gamma.\n", "Alpha a/b.\nBeta c/d.\nGamma.\n"],

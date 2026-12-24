@@ -1409,6 +1409,15 @@ function followsAbbreviation(text, start, paragraphStart, initials = true) {
   );
 }
 
+// The dots of a name such as .NET or of a range such as 0..N end nothing.
+function dotsWithinWord(text, { raw, start, end }) {
+  return (
+    (raw === ".." ||
+      (raw === "." && /[\s\p{Ps}/]/u.test(text[start - 1] ?? " "))) &&
+    letterOrDigit.test(text.slice(end, end + 2))
+  );
+}
+
 // An attached numeric label is a citation, not another letter of the
 // preceding word. Inspect the label through emphasis, never its target.
 function citationLabel(node) {
@@ -4668,6 +4677,7 @@ function scanParagraph(
     const direct =
       token.kind === "text" &&
       terminalMarks.test(token.raw) &&
+      !dotsWithinWord(text, token) &&
       !(token.raw === "!" && attemptedImage(paragraph.children, token.start));
     const ends = delimiter === "close" && !gap && Boolean(previous?.mark);
     const possibleStop =

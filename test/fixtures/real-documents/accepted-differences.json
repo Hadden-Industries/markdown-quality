@@ -898,34 +898,6 @@
       "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
     },
     {
-      "id": "4937c7513f65f32049529cc06ec46c54b9ce9cf490532455d61f5f80a77ea856",
-      "paragraph": 18,
-      "kind": "snapperJoin",
-      "offset": 1523,
-      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
-    },
-    {
-      "id": "4937c7513f65f32049529cc06ec46c54b9ce9cf490532455d61f5f80a77ea856",
-      "paragraph": 18,
-      "kind": "snapperJoin",
-      "offset": 1936,
-      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
-    },
-    {
-      "id": "0c5879cb96893fcfe58f181630f5cbac4127f160410fb089e14102d77ad3bb69",
-      "paragraph": 18,
-      "kind": "snapperJoin",
-      "offset": 1796,
-      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
-    },
-    {
-      "id": "0c5879cb96893fcfe58f181630f5cbac4127f160410fb089e14102d77ad3bb69",
-      "paragraph": 18,
-      "kind": "snapperJoin",
-      "offset": 2287,
-      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
-    },
-    {
       "id": "85498731d99f87bc33297b33b4700b1cd27a2cf64d9a6412df7acf31e91e25b6",
       "paragraph": 8,
       "kind": "snapperJoin",
@@ -1248,311 +1220,10 @@
       "reason": "Consecutive standalone figures or linked previews form a gallery."
     },
     {
-      "id": "6bbbec439c1f8502ab88811d543076196f69090653b9e1ba9f617c98c6d0e7a2",
-      "paragraph": 12,
-      "kind": "snapperJoin",
-      "offset": 10,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "d23942ecce25e72488e0bf0704706ffb1160dd464feb80624cf287ca80acfdf9",
-      "paragraph": 3,
-      "kind": "snapperJoin",
-      "offset": 10,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "313fa153a058cf895ad7214a97aafc66905ab56a04cbe3892125ef0ccb7e0394",
-      "paragraph": 3,
-      "kind": "snapperJoin",
-      "offset": 10,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "4a23bdd3b27e5c51e64d025f7fa9e1358ad0fe23ae310adf15c9848eb0fa5912",
-      "paragraph": 4,
-      "kind": "snapperJoin",
-      "offset": 10,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "ad2ec5138efa1be257b6fe901e6a973c7ab7cd5ed5c5de11eb67c351b6db6a14",
-      "paragraph": 3,
-      "kind": "snapperJoin",
-      "offset": 10,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "5032bd973dcd33bea689fed805ed4a65a52d6429996ca112341a77a34f1412d3",
-      "paragraph": 0,
-      "kind": "snapperJoin",
-      "offset": 10,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "d56026e99dd08c29f413abf27d8079e0844fbcf3a347f81d1818b579a57165b5",
-      "paragraph": 6,
-      "kind": "snapperJoin",
-      "offset": 3,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "d56026e99dd08c29f413abf27d8079e0844fbcf3a347f81d1818b579a57165b5",
-      "paragraph": 10,
-      "kind": "snapperJoin",
-      "offset": 3,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "d56026e99dd08c29f413abf27d8079e0844fbcf3a347f81d1818b579a57165b5",
-      "paragraph": 14,
-      "kind": "snapperJoin",
-      "offset": 3,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "1a240946b27f30d4afe054498bd3d18f123dadeb91ff3600ebd24e3500ea6c1d",
-      "paragraph": 1,
-      "kind": "snapperJoin",
-      "offset": 35,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "bdad701f6ad0b2b9de31284c110e9fa6f8a96ad31ae3abb4776924c9a8b8e42a",
-      "paragraph": 29,
-      "kind": "snapperJoin",
-      "offset": 35,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "ab6bce6a9eba1c4a7e18603fda1c9f542f12a332e2844ecedc59a3fec462d6ce",
-      "paragraph": 6,
-      "kind": "snapperJoin",
-      "offset": 10,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "ab6bce6a9eba1c4a7e18603fda1c9f542f12a332e2844ecedc59a3fec462d6ce",
-      "paragraph": 8,
-      "kind": "snapperJoin",
-      "offset": 10,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "19d2931726e784f2c3d9944307d99d659edaa3fe6d460071ca8c5bbf7cf96ac1",
-      "paragraph": 6,
-      "kind": "snapperJoin",
-      "offset": 10,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "c978ff43bd8a9ae39c18547de8df4591d534c3c8fedfceae5007d5495d7301f9",
-      "paragraph": 14,
-      "kind": "snapperJoin",
-      "offset": 10,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "208891a699753e7b7cf4bca9dfb50527d2ca5d91ae52a078841a966bd6b290fb",
-      "paragraph": 15,
-      "kind": "snapperJoin",
-      "offset": 10,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "4eb9f56194eab30b05a4cbc31e651ec15467f2960a7018b9cfd28288c04733a0",
-      "paragraph": 50,
-      "kind": "snapperJoin",
-      "offset": 10,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "4eb9f56194eab30b05a4cbc31e651ec15467f2960a7018b9cfd28288c04733a0",
-      "paragraph": 53,
-      "kind": "snapperJoin",
-      "offset": 10,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "4eb9f56194eab30b05a4cbc31e651ec15467f2960a7018b9cfd28288c04733a0",
-      "paragraph": 97,
-      "kind": "snapperJoin",
-      "offset": 10,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "53f739803c1c3f4994a5f34549a978036b5257eee892e9742e9325a7e0909601",
-      "paragraph": 2,
-      "kind": "snapperJoin",
-      "offset": 10,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "4da5255bc12bcd8769163cc579b602581f55b4a4af616654c6ef91893f3a470b",
-      "paragraph": 12,
-      "kind": "snapperJoin",
-      "offset": 3,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "4da5255bc12bcd8769163cc579b602581f55b4a4af616654c6ef91893f3a470b",
-      "paragraph": 17,
-      "kind": "snapperJoin",
-      "offset": 3,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "4da5255bc12bcd8769163cc579b602581f55b4a4af616654c6ef91893f3a470b",
-      "paragraph": 23,
-      "kind": "snapperJoin",
-      "offset": 3,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "4da5255bc12bcd8769163cc579b602581f55b4a4af616654c6ef91893f3a470b",
-      "paragraph": 26,
-      "kind": "snapperJoin",
-      "offset": 3,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "4da5255bc12bcd8769163cc579b602581f55b4a4af616654c6ef91893f3a470b",
-      "paragraph": 30,
-      "kind": "snapperJoin",
-      "offset": 3,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "4da5255bc12bcd8769163cc579b602581f55b4a4af616654c6ef91893f3a470b",
-      "paragraph": 33,
-      "kind": "snapperJoin",
-      "offset": 3,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "4da5255bc12bcd8769163cc579b602581f55b4a4af616654c6ef91893f3a470b",
-      "paragraph": 36,
-      "kind": "snapperJoin",
-      "offset": 3,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "4da5255bc12bcd8769163cc579b602581f55b4a4af616654c6ef91893f3a470b",
-      "paragraph": 39,
-      "kind": "snapperJoin",
-      "offset": 3,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "4da5255bc12bcd8769163cc579b602581f55b4a4af616654c6ef91893f3a470b",
-      "paragraph": 42,
-      "kind": "snapperJoin",
-      "offset": 3,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "4da5255bc12bcd8769163cc579b602581f55b4a4af616654c6ef91893f3a470b",
-      "paragraph": 50,
-      "kind": "snapperJoin",
-      "offset": 3,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "60faadcd5e626f01c48d2b9be70736d56a0828ba3ac38a6f5f6d776007a7fbde",
-      "paragraph": 46,
-      "kind": "snapperJoin",
-      "offset": 10,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "60faadcd5e626f01c48d2b9be70736d56a0828ba3ac38a6f5f6d776007a7fbde",
-      "paragraph": 89,
-      "kind": "snapperJoin",
-      "offset": 10,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "b887aefd53b1dab95aecfbd4d5af8467b462b8d8794fb2086574ed93fc1b3fc5",
-      "paragraph": 2,
-      "kind": "snapperJoin",
-      "offset": 10,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "b77e9f217d1e5f0cb75867863961cb0063520d6e6d032e763c177f82debcef8c",
-      "paragraph": 8,
-      "kind": "snapperJoin",
-      "offset": 10,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "1db0aeb28000f4fdeca3c390e83c898f4689d73c09e0b55df50f9ea2fa9c0c7b",
-      "paragraph": 4,
-      "kind": "snapperJoin",
-      "offset": 10,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "1db0aeb28000f4fdeca3c390e83c898f4689d73c09e0b55df50f9ea2fa9c0c7b",
-      "paragraph": 9,
-      "kind": "snapperJoin",
-      "offset": 10,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "d011604424306d0bbb051bdc43892d65be33186fbdbb75691a16c3b0973a8017",
-      "paragraph": 1,
-      "kind": "snapperJoin",
-      "offset": 10,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "7d54c8412ac03d28c83bd77e559439dfe8600517ffdcb680e2081c59394e9849",
-      "paragraph": 0,
-      "kind": "snapperJoin",
-      "offset": 8,
-      "reason": "A block attribute line next to a figure controls its presentation."
-    },
-    {
-      "id": "eadee807b2d69fe8615cdc9a585d0b50ab0b0e83abf9ce61694910cef31137c6",
-      "paragraph": 4,
-      "kind": "snapperJoin",
-      "offset": 58,
-      "reason": "A Liquid assignment or branch boundary introduces a figure."
-    },
-    {
-      "id": "836b200bc61d3444d6e5442215c11c8a658e6f536049ed2611f5fd5ead1dc3e7",
-      "paragraph": 3,
-      "kind": "snapperJoin",
-      "offset": 47,
-      "reason": "A Liquid assignment or branch boundary introduces a figure."
-    },
-    {
       "id": "836b200bc61d3444d6e5442215c11c8a658e6f536049ed2611f5fd5ead1dc3e7",
       "paragraph": 3,
       "kind": "snapperJoin",
       "offset": 80,
-      "reason": "A Liquid assignment or branch boundary introduces a figure."
-    },
-    {
-      "id": "700caf36acb0755221f0eddf85bbf5dd9096e1c7965eb1daa126937e09c653e9",
-      "paragraph": 4,
-      "kind": "snapperJoin",
-      "offset": 27,
-      "reason": "A Liquid assignment or branch boundary introduces a figure."
-    },
-    {
-      "id": "700caf36acb0755221f0eddf85bbf5dd9096e1c7965eb1daa126937e09c653e9",
-      "paragraph": 4,
-      "kind": "snapperJoin",
-      "offset": 40,
-      "reason": "A Liquid assignment or branch boundary introduces a figure."
-    },
-    {
-      "id": "d6649b7614f9c68bc8277e48e7ba478ec05d6a57352cfd4a57ee618367834eef",
-      "paragraph": 3,
-      "kind": "snapperJoin",
-      "offset": 97,
       "reason": "A Liquid assignment or branch boundary introduces a figure."
     },
     {
@@ -5878,6 +5549,330 @@
       "id": "04d41235fc110746e35e8c5e559fbfb6bafc3ddd271f38fde2a8edc390915fb0",
       "paragraph": 7,
       "offset": 246,
+      "verdict": "right"
+    },
+    {
+      "id": "0361848c984d863b96c326dc8e44ca8439988cb6d268eb3a39a16938774c477a",
+      "paragraph": 23,
+      "offset": 368,
+      "verdict": "right"
+    },
+    {
+      "id": "f9ec78b6a909e76a866ff0714f22f2a99ba5a2fab01a94f5ab06bb07eb4976a5",
+      "paragraph": 24,
+      "offset": 312,
+      "verdict": "right"
+    },
+    {
+      "id": "895e79092daf0912b53d2a28ab4906c85905b3e92a2fc85937db884a66d3c3d4",
+      "paragraph": 10,
+      "offset": 229,
+      "verdict": "right"
+    },
+    {
+      "id": "e7d6a8e32350451c10c880f97e1751363bd2afa22cd040d2d1cf41126801b3e8",
+      "paragraph": 2,
+      "offset": 121,
+      "verdict": "right"
+    },
+    {
+      "id": "5f855fb177292a453cd104ce441a9d58ae8cb011d08281daee15858fb1a33a48",
+      "paragraph": 17,
+      "offset": 210,
+      "verdict": "right"
+    },
+    {
+      "id": "b3bb66cda2e7af0bff85c1f02ffec9aa315cf9178f338ef07ac71b04a52388f1",
+      "paragraph": 2,
+      "offset": 312,
+      "verdict": "right"
+    },
+    {
+      "id": "08367214008a5721a41fcb20407e3cc06bdf36ce72119fd10fe621a385fa771f",
+      "paragraph": 38,
+      "offset": 220,
+      "verdict": "right"
+    },
+    {
+      "id": "70042283aeeb6c3cad09f9f6dfaa79dba91f5cda3fabcf08406a4e356798f7c2",
+      "paragraph": 1,
+      "offset": 432,
+      "verdict": "right"
+    },
+    {
+      "id": "919fb9f8efdccc2c52882fe7ae6b83c8b1070c08c1267cdd4075c2120bffb4db",
+      "paragraph": 4,
+      "offset": 113,
+      "verdict": "right"
+    },
+    {
+      "id": "82dde5ff2b50691469603ded218f0713d9c523a41c205a38ddf03d4581d5d5e0",
+      "paragraph": 17,
+      "offset": 624,
+      "verdict": "right"
+    },
+    {
+      "id": "83d9fcc21443cd1df9f7b5c4ba61477d376ca50802577dd57028d9bc157eadfc",
+      "paragraph": 5,
+      "offset": 521,
+      "verdict": "right"
+    },
+    {
+      "id": "b1e2608cbd1ea46bb39ce0951b3b0c64119d7ce46eb99206ff629c0dfb861fce",
+      "paragraph": 4,
+      "offset": 412,
+      "verdict": "right"
+    },
+    {
+      "id": "01f461b78ec73dde9c5c49d03a02cc09f7e9e8bf683c57d0bd272c9a7bf73296",
+      "paragraph": 20,
+      "offset": 360,
+      "verdict": "right"
+    },
+    {
+      "id": "84dc1fe5462172c07a57843fe6aa07e3bf95a436f2480a3cea2fe89820d8ce86",
+      "paragraph": 61,
+      "offset": 176,
+      "verdict": "right"
+    },
+    {
+      "id": "fa8c0da238743fc5fde2e21e89b9dc0ac4d4356bab210572ef034e0f75fc6d14",
+      "paragraph": 26,
+      "offset": 197,
+      "verdict": "right"
+    },
+    {
+      "id": "92dc9d7abbd184f0feeb32503666601ab0108ae8704a34b83f3ac0bff7546859",
+      "paragraph": 28,
+      "offset": 81,
+      "verdict": "right"
+    },
+    {
+      "id": "ede53cd05fd2c774048b7cc190a3696c6e58ac1a93c1c0193a80d7455bd5acc4",
+      "paragraph": 13,
+      "offset": 60,
+      "verdict": "right"
+    },
+    {
+      "id": "6f2bcfed3d9e2fcd13a8c9cbbf12e1e9ab558852468f478c6786f43daf90aeea",
+      "paragraph": 12,
+      "offset": 92,
+      "verdict": "right"
+    },
+    {
+      "id": "acbb1b83a2b1e2d26b7b013a58307d0456c936c10f315da8a7c6de65b72b318c",
+      "paragraph": 34,
+      "offset": 189,
+      "verdict": "right"
+    },
+    {
+      "id": "ef78720c006d22c4c2ce02f248a175364f692eab5f9cc855829a731ac6e7f073",
+      "paragraph": 45,
+      "offset": 212,
+      "verdict": "right"
+    },
+    {
+      "id": "906e6cd71a867be4b0d87acc6bd40c671539ce734b5fb61239ff1ace02ff7d26",
+      "paragraph": 24,
+      "offset": 193,
+      "verdict": "right"
+    },
+    {
+      "id": "34f8a463e3b1bd7b0d2f11ef20a4bbd7e6bc9cf490be59367aed7191853a6e59",
+      "paragraph": 21,
+      "offset": 119,
+      "verdict": "right"
+    },
+    {
+      "id": "07ecca68c0ea7e90ff066ca23c72089a998b31f8c0da5d5b286436c8ba2c4c6a",
+      "paragraph": 8,
+      "offset": 155,
+      "verdict": "right"
+    },
+    {
+      "id": "820c43d6eeee210f2891cd7084901bd5533faf9014166fe48dfa44983b8b04b2",
+      "paragraph": 1,
+      "offset": 482,
+      "verdict": "right"
+    },
+    {
+      "id": "10446c13f311d5accf9b2cf986f7c121b002c3e0f32bdf5dc411f6d9f963fb8d",
+      "paragraph": 24,
+      "offset": 252,
+      "verdict": "right"
+    },
+    {
+      "id": "a2ab9939fdcac9ab572923cb627c03e605682ea0bce5cc4641b9418555c1c13f",
+      "paragraph": 19,
+      "offset": 217,
+      "verdict": "right"
+    },
+    {
+      "id": "d6504f95661c5c361e632ed4b49cfa4e3a58532132900632e622c44c676728fc",
+      "paragraph": 24,
+      "offset": 286,
+      "verdict": "right"
+    },
+    {
+      "id": "f047bd1c4bbaf1861bcae078fb3565afe3fd1c626a198dbd224380474e9a0517",
+      "paragraph": 14,
+      "offset": 200,
+      "verdict": "right"
+    },
+    {
+      "id": "25d7e54630d26d4f614304250f1ccdcef5cb9f9db3ca230ec3441a334186b9de",
+      "paragraph": 29,
+      "offset": 203,
+      "verdict": "right"
+    },
+    {
+      "id": "791925317ded16684c41204683097b3abfc4397acd28edace5dcbebc8de58742",
+      "paragraph": 6,
+      "offset": 359,
+      "verdict": "right"
+    },
+    {
+      "id": "42ba59de2d129fc229be70a983398d6ebfd4a2f5ce428c7551a0fd6e2301b065",
+      "paragraph": 7,
+      "offset": 205,
+      "verdict": "right"
+    },
+    {
+      "id": "4b0984c26449b556a193fa6a657946a66234db656fb39d71993caf0e5e6acdd4",
+      "paragraph": 25,
+      "offset": 311,
+      "verdict": "right"
+    },
+    {
+      "id": "8a507a12d085c8d21d5307f31c7fee0f7d9bdb4944a83ffff7c61721357e144a",
+      "paragraph": 11,
+      "offset": 457,
+      "verdict": "right"
+    },
+    {
+      "id": "7bcd3c83c5af48b05eeedab9ef5fc31b9d473316c0520138933e5aa99265d0a1",
+      "paragraph": 47,
+      "offset": 237,
+      "verdict": "right"
+    },
+    {
+      "id": "f38c90038032fdef26b91dede4f8432aac9bab768493fb8b870ad07a604decb5",
+      "paragraph": 20,
+      "offset": 64,
+      "verdict": "right"
+    },
+    {
+      "id": "44031c2bf42e644f5df9c9e7077196579e4447d96475c06fda40697a1535e6e6",
+      "paragraph": 22,
+      "offset": 126,
+      "verdict": "right"
+    },
+    {
+      "id": "c52dbf2fd5179bdc0814172bb3e45f175f969e9e8f33221658ca80e44b30f99f",
+      "paragraph": 6,
+      "offset": 415,
+      "verdict": "right"
+    },
+    {
+      "id": "bba69036fbd6461cf371b99ef523c08e6f111071936d559ed714159f408acdbb",
+      "paragraph": 34,
+      "offset": 142,
+      "verdict": "right"
+    },
+    {
+      "id": "bfa1c83d05eddc98a4d4685b232586abfe655acfc02d46575d70957e4d823d06",
+      "paragraph": 6,
+      "offset": 745,
+      "verdict": "right"
+    },
+    {
+      "id": "3bdc280af008ce2413698dc60fccd4df023522691aa4fd6038d73843b3660878",
+      "paragraph": 27,
+      "offset": 225,
+      "verdict": "right"
+    },
+    {
+      "id": "3e6543ac4e506a9bf7f2c2bc679452f77e715313d4a4b121059d0c24a148c635",
+      "paragraph": 12,
+      "offset": 118,
+      "verdict": "right"
+    },
+    {
+      "id": "4e7a14ae99ebcf387e0a1a806fd031367fad1bd545f1fdbcfec24fd1a5a394c9",
+      "paragraph": 12,
+      "offset": 217,
+      "verdict": "right"
+    },
+    {
+      "id": "9173f30d226c5eeb8b8d2da30bfe978a2abe1a98b4d6488fb7c83e430dfc8b89",
+      "paragraph": 4,
+      "offset": 406,
+      "verdict": "right"
+    },
+    {
+      "id": "a7f76171161b8c7be86ceff0997893093a2ff1b8b46ba2691419bc91c1b568f6",
+      "paragraph": 15,
+      "offset": 451,
+      "verdict": "right"
+    },
+    {
+      "id": "36b7a3a399114a32b1b321b3e3d37721cdeb3f6f35dd768c6984c97bf4621ebd",
+      "paragraph": 36,
+      "offset": 322,
+      "verdict": "right"
+    },
+    {
+      "id": "afdbed31f8ab034d5d565836227c156d5dea9a1604873ecbe8ae55da67cdbe42",
+      "paragraph": 22,
+      "offset": 154,
+      "verdict": "right"
+    },
+    {
+      "id": "80bcb1c347a02b795f5a721796467c37f712b29ca434b5dcbccbc1570b6a928d",
+      "paragraph": 7,
+      "offset": 96,
+      "verdict": "right"
+    },
+    {
+      "id": "11e18cb88021363d2545fd0278e7da07fcd02585a5971f0fbbb97719e7b1584a",
+      "paragraph": 2,
+      "offset": 97,
+      "verdict": "right"
+    },
+    {
+      "id": "f1d71f442853ee473a4a2d8b560c30b5ea5547bafeb1f0c019eab6edf581afa8",
+      "paragraph": 9,
+      "offset": 253,
+      "verdict": "right"
+    },
+    {
+      "id": "e4b48d6b14f681c70fce3138de1ca72ad7f640dc1efdd1b08ee5ce3b921c1c27",
+      "paragraph": 82,
+      "offset": 156,
+      "verdict": "right"
+    },
+    {
+      "id": "4b89550c9c37b4ce7cb2b2b554f02a1f816814789ff5ef4e01983e67422d1110",
+      "paragraph": 54,
+      "offset": 74,
+      "verdict": "right"
+    },
+    {
+      "id": "82bcdedda9b30436738d9e786807790bfc92c866ad2554df5b4d11a776e59583",
+      "paragraph": 34,
+      "offset": 126,
+      "verdict": "right"
+    },
+    {
+      "id": "5afd62b818cfad24f470b08feef72393923129dfe89d29a14bf7c2260a850883",
+      "paragraph": 47,
+      "offset": 310,
+      "verdict": "right"
+    },
+    {
+      "id": "c30f059d12dc3cec7f5768ed16eb0974e7a952b91a2e3041b32ca82b11c3b6d5",
+      "paragraph": 21,
+      "offset": 252,
       "verdict": "right"
     }
   ]

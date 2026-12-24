@@ -235,7 +235,8 @@ Image descriptions and links still receive their own checks.
   In `Ready! [^†] .env contains settings.` the break can precede the defined footnote.
   A letter after a number can still determine case.
   Character references supply rendered characters, but an encoded stop cannot itself create an editable boundary.
-  A leading dot in a filename or relative path stays part of that name.
+  A leading dot in a filename, a relative path or a name such as `.NET` stays part of that name.
+  Likewise, the dots of a range such as `0..N` end no sentence.
 - A bracketed sentence can start a line even with a lowercase letter if its punctuation occurs in the same plain text run.
   A literal asterisk stays punctuation.
   Lookahead can cross a soft wrap the formatter will join.
