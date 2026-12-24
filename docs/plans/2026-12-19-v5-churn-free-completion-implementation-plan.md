@@ -22,15 +22,16 @@ It records the verified state of the repository, the exact open defects, the roo
 Steps 1 to 8 of the [revision of 22 December](#controlling-revision-of-22-december-2026) are done, and its decisions stand unless this section changes them.
 This section replaces Step 9, adds to the review contract and wins wherever older text disagrees.
 Six decisions change earlier approvals, and the maintainer accepted all of them on 23 December 2026.
-Four more, RD-20 to RD-23, followed on 24 December 2026.
+Five more, RD-20 to RD-24, followed on 24 December 2026.
 They are listed under [What the Maintainer Decided](#what-the-maintainer-decided).
 
 ### Where Things Stand Now
 
 Steps 9.1 to 9.8 are done.
-At signed `9e0b07444407e050fc8fd478e497bfbad41bfabc` every local and every hosted check passes.
+At signed `315b932c740dc3b6eaf30d9aa7e27601092c2fc2` every hosted check passes, and so does every local check except the long search, which finds four rare cases.
+The [review of Step 9.9](#step-99-review-once) is done, and its 13 findings are repaired.
+The one check of these repairs found eleven more, so the work waits for a [decision of the maintainer](#open-decision-after-the-check-of-the-repairs).
 [Step 9.7](#step-97-pass-all-local-checks) and [Step 9.8](#step-98-run-the-hosted-checks-early) list the results.
-Next comes the one review of Step 9.9.
 The sections up to the new decisions describe the state before these steps and the trial behind them.
 
 ### How to Finish
@@ -287,6 +288,25 @@ Of these, 120 were read, and all are right.
 Snapper 0.14.1 stays outside the gate, whose pinned version is 0.11.9.
 Used alone, it damages boxes in 308 open documents and template commands in 1,999.
 
+#### RD-24: Keep every character of a template command, even if more than 2% stays as written
+
+The review of Step 9.9 found that the formatter still changed text inside template commands, and RD-22 had promised otherwise.
+An exact comparison shows this in 212 of the 4,968 open documents at `9e0b074`, and in none now.
+Nearly all of them are newsletters with one long command, whose lines joined.
+In some of them `_don't_` became `*don't*`, too.
+The earlier check missed this, because it folded spaces and line breaks and compared each Markdown block by itself, as the formatter did.
+
+- A command with several lines keeps every block that it touches as written, also across blank lines.
+  An opener in Markdown code starts no command.
+- If a layout would change a command within one line, its block stays as written.
+- The code between `{% highlight %}` and `{% endhighlight %}` stays as written, and so does code between two such shortcodes of Hugo.
+  No open document contains this, and no review reported it.
+- The check compares each command exactly and reads the document as a whole.
+
+By the rules the kept blocks now hold 2.88% of the text in the open part and 3.02% in the held-back part.
+The maintainer therefore raised the limit under [When to Stop and Ask Again](#when-to-stop-and-ask-again) from 2% to 3.5%.
+That text belongs to the template tool, and no layout of it is certain to be safe.
+
 ### What the Maintainer Decided
 
 The maintainer accepted the first six recommendations on 23 December 2026 and the last three on 24 December 2026.
@@ -307,6 +327,7 @@ A merge into `main` still needs approval.
 | RD-21: keep the boxes and tabs of other tools, even if more than 1% of the text stays as written   | Accepted | Sites built with MkDocs or Docusaurus lose their boxes, in 350 open documents.              |
 | RD-22: keep template commands and the lines around them                                            | Accepted | Sites built with templates lose links and numbered steps, in up to 1,981 open documents.    |
 | RD-23: format every list paragraph, and read the dots of `.NET` and `0..N` as part of a word       | Accepted | 398 open documents keep long lines, and a later version reformats them.                     |
+| RD-24: keep every character of a template command, even if more than 2% of the text stays          | Accepted | The text inside commands changes in 212 open documents.                                     |
 
 RD-16 needs no decision, because it gives the results that RD-06 and RD-07 already ask for.
 
@@ -615,6 +636,13 @@ All 6,109 real documents keep the same text and the same 347,526 findings, and `
 Text that ends up in `docs/consumer-guide.md` belongs in `docs/release-templates/consumer-guide.md.in`.
 `npm run sync:version` writes the guide from that template, and `npm run check:source` refuses a guide that differs.
 
+**Repeated a fifth time on 24 December 2026** at signed `315b932c740dc3b6eaf30d9aa7e27601092c2fc2`, after the repairs of the review:
+
+- `npm test` passes 3,313 tests and fails none.
+- The frozen comparison passes in both parts with the stricter checks, and nothing is damaged.
+- The search has the new shapes, and the seed 2800001 finds four rare cases in 6,000,000 generated documents, all of them with template commands.
+- The pinned comparisons, the pinned OwlAPI and WebVOWL findings and the output of all 217 public files are the same as before.
+
 If a later search finds something, leave that text as written, add its shape to the generator and start again with a new seed.
 Do not teach the formatter to handle the case.
 Check `node --version` before each run.
@@ -642,6 +670,7 @@ The proof tests accept only the pinned versions, and a package manager can upgra
 | [8](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51523148588)  | `7b29eea` | All 18 jobs pass, and the code scan reports no finding. Repeated for the last shape.   |
 | [9](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51552521975)  | `c0966af` | Both Node 26.15.0 jobs fail at the pinned OwlAPI findings. The code scan is clean.     |
 | [10](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51593024506) | `9e0b074` | All 18 jobs pass, and the code scan reports no finding. Repeated for the new findings. |
+| [11](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51639778458) | `315b932` | All 18 jobs pass, and the code scan reports no finding. Repeated for the review.       |
 
 ##### The pinned OwlAPI findings
 
@@ -695,6 +724,60 @@ It follows the [review contract](#review-contract) with these changes:
 4. The reviewer then checks those repairs once.
    If that check finds another blocking defect, stop for the maintainer.
 
+**Reviewed on 24 December 2026.**
+Codex reviewed `dce9ecb` to `9e0b074` with `gpt-6.3-astra` at `max` effort in one read-only session.
+Its transcript shows all 25,626 changed lines that are not blank, apart from the frozen list of real documents, which is the same as at `f876bf8`.
+It reported 13 findings, all of them reproduced, and `03a3007` and `315b932` repair them:
+
+| Finding                                                                             | Repair                                                                                   |
+| ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| A `<![CDATA[` section in a graphic hides an apparent end tag                        | Formatting stops there.                                                                  |
+| A CSS escape spells `white-space` in another way                                    | Formatting stops at a `style` attribute with a backslash.                                |
+| Double dollars behind an even run of backslashes count as escaped                   | Only an odd run escapes a dollar.                                                        |
+| A line with only `>` within a display formula counts as blank                       | Hold what either reading finds.                                                          |
+| Spaces inside a template command fold                                               | RD-24                                                                                    |
+| A template command across several blocks is formatted                               | RD-24                                                                                    |
+| A reference to a footnote that stays as written reads as plain text                 | The block that refers to a kept definition stays as written, too.                        |
+| A cancelled staging job without a runner blocks each further staging                | Such a job made no request. Without this, a new run was refused as well.                 |
+| A rerun is refused, because its stage inventory is older than the failed attempt    | `docs/release-operations.md` says to start a new run with a fresh inventory. That works. |
+| Two spaces in the title of a Docusaurus box fold                                    | A line of colons keeps every space, or its block stays as written.                       |
+| A label without a destination counts as defined, and one below the label as missing | Read the whole definition, over several lines.                                           |
+| The search for the title of a box takes minutes in a 2 MB document                  | Look back only as far as the line can match.                                             |
+| `".NET"` in quotation marks gives a notice                                          | The dot can follow a quotation or emphasis mark.                                         |
+
+The independent checks had the same blind spots as the formatter for six of these, so they are stricter now.
+They read escapes and quote markers on their own, compare commands exactly and look for sentence errors that remain after formatting.
+The last one showed an older defect, an error that remained next to unfinished HTML at the end of a list, and that is repaired, too.
+
+##### Open decision after the check of the repairs
+
+Codex checked the repairs once, with the same settings and complete coverage.
+It confirmed that all 13 findings are resolved and reported eleven more, and all of them reproduce.
+None of the eleven occurs in any of the 4,968 open documents.
+The fifth condition under [When to Stop and Ask Again](#when-to-stop-and-ask-again) is therefore met.
+
+| Cause                                                                                  | Findings |
+| -------------------------------------------------------------------------------------- | -------: |
+| The search for commands leaves out Markdown code and HTML, or ends a command too early |        4 |
+| Definitions that go on in further lines, which only today's repair accepts             |        4 |
+| An escaped dollar in front of double dollars                                           |        1 |
+| An attribute line that stays as written loses the block below it                       |        1 |
+| One notice for each kept block uses up the limit of 1,000 findings                     |        1 |
+
+Two more findings concern only the independent checks.
+The long search with the seed 2800001 also found four rare cases in 6,000,000 documents, one of them older than these repairs.
+
+Recommended, because the first two causes return as a family and item 6 of the [review contract](#review-contract) then asks for a narrower rule:
+
+1. Read commands in the raw text, without Markdown, in both ways that template tools use: a closer within quotation marks counts, or it does not.
+   Keep every block that either reading touches over several lines.
+   This holds 2.91% of the text in the open part and 3.03% in the held-back part, below the limit of 3.5%.
+2. Accept a definition below a command only if its destination stands in the line of the label, as before today.
+   `check` still reports the others, and nothing in them changes.
+3. Repair the other three findings, both checks and the four cases of the search.
+4. Have the reviewer check this simplification once more.
+   After that, a finding that occurs in no real document becomes a known limit.
+
 Security review still waits until this step is done.
 
 ### What Happens to the Twelve Findings
@@ -738,6 +821,9 @@ RD-22 changes one result of RD-21, a list right above a line of colons, which is
 The `hugo-shortcodes` example of `mdreflow` was a permitted difference, too, and now has to match.
 RD-23 changes two tests in `test/sentence-layout.test.js` that pinned the old list rule: `a comment cannot conceal a different list block` and `a list continuation across a block preserves edits outside the list`.
 They expected such paragraphs unchanged, the second one with a notice, and now expect one sentence per line.
+RD-24 changes three tests, because a line break or a space inside a command now counts.
+In `test/formatting.test.js` these are one case of `a line with only template commands stays apart` and one of `format and check agree about a command next to a comment with several lines`.
+In `test/real-documents.test.js` two cases of `the command check sees what a template engine would lose` moved from allowed to damaged.
 The maintainer also approved removing `a comment mask keeps the original block kind for list continuation checks`, which read a value that nothing else used.
 
 ### Known Limits
@@ -772,18 +858,17 @@ Do not add a rule for them.
 ### Not Yet Tested
 
 - The frozen comparison and the long search ran only on Windows x64 with Node 26.15.0, because the hosted checks do not include them.
-- Nobody else has reviewed the code of Steps 9.1 to 9.8.
+- The findings after the check of the repairs are still open.
 - The page check relies on the project's parser for the blocks.
   An error that the parser makes both before and after stays invisible to it, and only the two renderers in the gate can catch that.
 - The 130 pinned documents were compared through their repositories, not through the packed replay.
-- The publication change of Step 8 has not been reviewed.
 - Nobody has opened a formatted page in MkDocs, Docusaurus, Jekyll or Hugo.
   The box check uses the patterns from the source code of the first two, and the command check uses the published syntax.
 
 ### When to Stop and Ask Again
 
 1. The checks of Step 9.1 do not fail on `0372742` as described.
-2. A test outside the list above changes, or the kept blocks hold more than 2% of the text in the open part.
+2. A test outside the list above changes, or the kept blocks hold more than 3.5% of the text in the open part.
 3. The search finds a case that cannot be closed by leaving more text as written.
 4. A hosted check fails for a reason that needs a new formatter rule.
 5. The check of the repairs after the last review finds another blocking defect.
