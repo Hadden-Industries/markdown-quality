@@ -28,9 +28,7 @@ They are listed under [What the Maintainer Decided](#what-the-maintainer-decided
 ### Where Things Stand Now
 
 Steps 9.1 to 9.8 are done.
-At signed `7b29eea8644dcb6cff84c559468c42dc18fe167a` every local and every hosted check passes.
-At signed `c0966affbc9afa4c248c5e9df81a66e609f2d5d0`, after RD-23, every local check passes, but the hosted run failed at the [pinned OwlAPI findings](#the-pinned-owlapi-findings).
-`3f3b3cc` repairs that, and the hosted checks have to pass once more before Step 9.9.
+At signed `9e0b07444407e050fc8fd478e497bfbad41bfabc` every local and every hosted check passes.
 [Step 9.7](#step-97-pass-all-local-checks) and [Step 9.8](#step-98-run-the-hosted-checks-early) list the results.
 Next comes the one review of Step 9.9.
 The sections up to the new decisions describe the state before these steps and the trial behind them.
@@ -611,6 +609,9 @@ The results are the same, apart from these additions:
 - The pinned comparisons give the same results as at `929f0ee`.
   All 217 public files keep the same output, and two of them get fewer notices.
 
+`9e0b074` then removes a value that only the old list rule read, together with its test in `test/literal-protection.test.js`.
+All 6,109 real documents keep the same text and the same 347,526 findings, and `npm test` passes 3,306 tests and fails none.
+
 Text that ends up in `docs/consumer-guide.md` belongs in `docs/release-templates/consumer-guide.md.in`.
 `npm run sync:version` writes the guide from that template, and `npm run check:source` refuses a guide that differs.
 
@@ -629,17 +630,18 @@ The proof tests accept only the pinned versions, and a package manager can upgra
 3. Return the pull request to draft.
    Marking it ready again in Step 10 runs the same checks on the final commit.
 
-| Run                                                                                 | Commit    | Result                                                                                 |
-| ----------------------------------------------------------------------------------- | --------- | -------------------------------------------------------------------------------------- |
-| [1](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51443378064) | `03b15e1` | The reference job failed, so no other job started. The code scan reported 25 findings. |
-| [2](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51448128172) | `687819a` | Both repairs work. Each of the eight jobs passed all but one to three of 2,719 tests.  |
-| [3](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51451968974) | `ea9a5b9` | All 18 jobs pass, and the code scan reports no finding.                                |
-| [4](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51458105762) | `8f822fb` | All 18 jobs pass, and the code scan reports no finding.                                |
-| [5](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51465931877) | `66ca2e6` | All 18 jobs pass, and the code scan reports no finding. Repeated for RD-20.            |
-| [6](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51496148009) | `f4abc7b` | All 18 jobs pass, and the code scan reports no finding. Repeated for RD-21.            |
-| [7](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51516708356) | `13bba81` | All 18 jobs pass, and the code scan reports no finding. Repeated for RD-22.            |
-| [8](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51523148588) | `7b29eea` | All 18 jobs pass, and the code scan reports no finding. Repeated for the last shape.   |
-| [9](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51552521975) | `c0966af` | Both Node 26.15.0 jobs fail at the pinned OwlAPI findings. The code scan is clean.     |
+| Run                                                                                  | Commit    | Result                                                                                 |
+| ------------------------------------------------------------------------------------ | --------- | -------------------------------------------------------------------------------------- |
+| [1](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51443378064)  | `03b15e1` | The reference job failed, so no other job started. The code scan reported 25 findings. |
+| [2](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51448128172)  | `687819a` | Both repairs work. Each of the eight jobs passed all but one to three of 2,719 tests.  |
+| [3](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51451968974)  | `ea9a5b9` | All 18 jobs pass, and the code scan reports no finding.                                |
+| [4](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51458105762)  | `8f822fb` | All 18 jobs pass, and the code scan reports no finding.                                |
+| [5](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51465931877)  | `66ca2e6` | All 18 jobs pass, and the code scan reports no finding. Repeated for RD-20.            |
+| [6](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51496148009)  | `f4abc7b` | All 18 jobs pass, and the code scan reports no finding. Repeated for RD-21.            |
+| [7](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51516708356)  | `13bba81` | All 18 jobs pass, and the code scan reports no finding. Repeated for RD-22.            |
+| [8](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51523148588)  | `7b29eea` | All 18 jobs pass, and the code scan reports no finding. Repeated for the last shape.   |
+| [9](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51552521975)  | `c0966af` | Both Node 26.15.0 jobs fail at the pinned OwlAPI findings. The code scan is clean.     |
+| [10](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51593024506) | `9e0b074` | All 18 jobs pass, and the code scan reports no finding. Repeated for the new findings. |
 
 ##### The pinned OwlAPI findings
 
@@ -736,6 +738,7 @@ RD-22 changes one result of RD-21, a list right above a line of colons, which is
 The `hugo-shortcodes` example of `mdreflow` was a permitted difference, too, and now has to match.
 RD-23 changes two tests in `test/sentence-layout.test.js` that pinned the old list rule: `a comment cannot conceal a different list block` and `a list continuation across a block preserves edits outside the list`.
 They expected such paragraphs unchanged, the second one with a notice, and now expect one sentence per line.
+The maintainer also approved removing `a comment mask keeps the original block kind for list continuation checks`, which read a value that nothing else used.
 
 ### Known Limits
 
