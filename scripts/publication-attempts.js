@@ -49,6 +49,20 @@ function authenticateRun(run, expected, attempt) {
   assert.equal(run.run_attempt, attempt);
 }
 
+// GitHub never gave this job a machine, so it has run no step at all.
+function unallocatedJob(job) {
+  return (
+    job.status === "completed" &&
+    ["failure", "cancelled"].includes(job.conclusion) &&
+    job.runner_id === 0 &&
+    !job.runner_name &&
+    job.started_at === null &&
+    job.completed_at === null &&
+    Array.isArray(job.steps) &&
+    job.steps.length === 0
+  );
+}
+
 /** Unknown or contradictory steps cannot establish that no request occurred. */
 export function attemptedPublicationJobs(jobs) {
   assert.ok(Array.isArray(jobs.jobs));
@@ -59,6 +73,7 @@ export function attemptedPublicationJobs(jobs) {
   );
   return jobs.jobs.filter((job) => {
     if (!["stage", "publish"].includes(job.name)) return false;
+    if (unallocatedJob(job)) return false;
     if (job.status === "queued" && !job.steps?.length) return false;
     if (job.conclusion === "skipped") {
       assert.equal(job.status, "completed");

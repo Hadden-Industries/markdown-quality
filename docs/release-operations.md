@@ -328,6 +328,9 @@ The upload-time local archive and npm JSON receipt checks in `stage-release-pack
 ### Continue the release sequence
 
 An owner-authorized staging rerun may make its first request when complete provider history proves every earlier request was skipped.
+A job that never got a runner made no request either.
+A rerun keeps the stage inventory of the first attempt, and the stage guard refuses one that is older than the failed attempt.
+In that case capture a fresh inventory and start a new dispatch instead of a rerun.
 After a possible request, recover with a new dispatch bound to the exact original run, attempt, manifest and origin-map digests.
 Each stage rechecks all approved defaults and earlier attributable approvals immediately before requesting the next package.
 A later default, foreign origin or incomplete provider history blocks the request.
