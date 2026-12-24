@@ -109,6 +109,18 @@ function missingLabels(raw, offset, allowed, emit) {
   }
 }
 
+/** Docusaurus reads the brackets right after the name in a line of colons as the
+ * title of a box, so they are no reference to a missing label. */
+function isBoxTitle(text, label) {
+  const line = Math.max(
+    text.lastIndexOf("\n", label - 1),
+    text.lastIndexOf("\r", label - 1),
+  );
+  return /^[ \t>]*:{3,}[ \t]*[\p{L}\p{N}_-]+\[$/u.test(
+    text.slice(line + 1, label),
+  );
+}
+
 function emphasisMarkers(text, start, end, pending, emit) {
   for (let index = start; index < end;) {
     const character = text[index];
@@ -337,7 +349,10 @@ export function createInlineRules({ text, tree, config, emit }) {
         if (checkInvalid || checkMissing) {
           const raw = text.slice(start, end);
           if (checkInvalid) invalidLabels(raw, start, firstOpenBracket, emit);
-          if (checkMissing) missingLabels(raw, start, allowed, emit);
+          if (checkMissing)
+            missingLabels(raw, start, allowed, (rule, offset) => {
+              if (!isBoxTitle(text, offset)) emit(rule, offset);
+            });
         }
         if (block && checkEmphasis && parent === block.node)
           emphasisMarkers(text, start, end, block.markers, emit);

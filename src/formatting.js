@@ -129,10 +129,11 @@ async function guardedFormat(text, context, engine, memo, precheck) {
   if (result === text) return { output: result };
   if (!isDeepStrictEqual(semantic(tree(text)), semantic(tree(result))))
     fail("PRESERVATION", "Formatting changed parsed meaning or a literal.");
-  // A new break can put double dollars at the start of a line. A site then
-  // reads a display formula there, and so does the next format.
+  // A new break can put double dollars or the title of a box at the start of a
+  // line. A site then reads a display formula or a box there, and so does the
+  // next format.
   if (literalBlocks(result, tree(result)).size)
-    fail("PRESERVATION", "Formatting created a display formula.");
+    fail("PRESERVATION", "Formatting created a display formula or a box.");
   if (endOfLine === "lf" && result.includes("\r"))
     fail("PRESERVATION", "LF output contains a physical carriage return.");
   const repeat = protect(result);

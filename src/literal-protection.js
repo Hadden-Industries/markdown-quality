@@ -231,14 +231,63 @@ function* splitFormulaBlocks(source, tree) {
   }
 }
 
-/** Hold the blocks whose layout can change a formula, and everything from the
- * first open literal to the end of the document. Footnotes are displayed after
- * the body, so an open literal reaches them. */
+// Python-Markdown and its extensions read this line as the title of a box or a
+// tab. The lines below belong to it if they are indented by four more columns.
+const indentedBox =
+  /^[ \t>]*(?:(?:!!!|\?{3}\+?) ?(?:[\p{L}\p{N}_-]+(?: +[\p{L}\p{N}_-]+)*(?: +".*")?|".*")|={3}[+!]* +".*")[ \t]*$/mu;
+// The lines below a line of colons can also belong to it by their indentation.
+const indentedLine = /\n(?: {4}|[ \t]*\t)/u;
+
+/** Docusaurus, VuePress and Pandoc start and end a box with a line of colons.
+ * Find these lines in a paragraph. They stay as they are, and nothing joins them. */
+export function colonLines(source, { position: { start, end } }) {
+  const raw = source.slice(start.offset, end.offset);
+  if (!raw.includes(":::")) return [];
+  return Array.from(
+    raw.matchAll(/^[ \t>]*:{3}.*$/gmu),
+    ({ index, 0: line }) => ({
+      start: start.offset + index,
+      end: start.offset + index + line.length,
+    }),
+  );
+}
+
+/** Find the top-level blocks with a box or a tab whose indentation counts. GFM
+ * reads its lines as prose, which would lose their indentation or join, and the
+ * rest as an indented code block. */
+function* boxBlocks(source, tree) {
+  for (const { node, index } of eachTextBlock(tree)) {
+    if (node.type !== "paragraph") continue;
+    const { start, end } = node.position;
+    const raw = source.slice(start.offset, end.offset);
+    const top = tree.children[index] === node;
+    const indented = indentedBox.test(raw);
+    if (
+      !indented &&
+      (!colonLines(source, node).length || (top && !indentedLine.test(raw)))
+    )
+      continue;
+    yield index;
+    const next = tree.children[index + 1];
+    if (
+      indented &&
+      next?.type === "code" &&
+      /[ \t]/u.test(source[next.position.start.offset])
+    )
+      yield index + 1;
+  }
+}
+
+/** Hold the blocks whose layout can change a formula or a box, and everything
+ * from the first open literal to the end of the document. Footnotes are displayed
+ * after the body, so an open literal reaches them. */
 export function literalBlocks(text, tree) {
   const { children } = tree;
   const held = new Set(
     text.includes("$") ? splitFormulaBlocks(text, tree) : [],
   );
+  if (/!!!|\?{3}|={3}|:{3}/u.test(text))
+    for (const index of boxBlocks(text, tree)) held.add(index);
   const first = openLiteral(tree);
   if (first < children.length)
     for (const [index, { type }] of children.entries())

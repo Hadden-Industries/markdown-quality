@@ -3,6 +3,7 @@ import { diagnosticCollector, exceeds, fail } from "./contracts.js";
 import {
   phrasingTag,
   adjacentWordLimit,
+  colonLines,
   isLiteralParagraph,
   endsWithStop,
   isStop,
@@ -4248,6 +4249,11 @@ function unresolvedSpeech(text, paragraph) {
 // Membership vetoes a join, never grants one.
 function protectedBreaks(text, paragraph, { inlineHtml, inlineEndings }) {
   const protectedLines = new Set();
+  // A line of colons stays apart from the lines around it.
+  for (const { start, end } of colonLines(text, paragraph)) {
+    protectedLines.add(end);
+    protectedLines.add(start - (text.startsWith("\r\n", start - 2) ? 2 : 1));
+  }
   let stopped = false,
     barrier = false;
   function visible(endsInStop) {
@@ -4453,9 +4459,12 @@ function scanParagraph(
   // visible prefix from being parsed as a standalone link definition.
   let firstSplit = !task;
   let brackets = 0;
+  const colons = (decision.colons ??= colonLines(text, paragraph));
+  let colon = 0;
   for (const token of tokens(text, paragraph, quotes, diagnostic, hints)) {
     if (token.start < alertEnd) continue;
-    if (token.kind === "hardBreak") {
+    while (colons[colon]?.end <= token.start) colon++;
+    if (token.kind === "hardBreak" || colons[colon]?.start <= token.start) {
       previous = gap = undefined;
       frames.length = 0;
       brackets = 0;

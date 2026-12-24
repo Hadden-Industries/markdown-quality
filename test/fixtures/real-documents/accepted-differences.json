@@ -995,69 +995,6 @@
       "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
     },
     {
-      "id": "a2c2d1ecfb013158136692ff8e657a4084d65c9de8f24d07da2cbc2ef864471a",
-      "paragraph": 85,
-      "kind": "snapperJoin",
-      "offset": 202,
-      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
-    },
-    {
-      "id": "a2c2d1ecfb013158136692ff8e657a4084d65c9de8f24d07da2cbc2ef864471a",
-      "paragraph": 86,
-      "kind": "snapperJoin",
-      "offset": 105,
-      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
-    },
-    {
-      "id": "a2c2d1ecfb013158136692ff8e657a4084d65c9de8f24d07da2cbc2ef864471a",
-      "paragraph": 87,
-      "kind": "snapperJoin",
-      "offset": 498,
-      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
-    },
-    {
-      "id": "a2c2d1ecfb013158136692ff8e657a4084d65c9de8f24d07da2cbc2ef864471a",
-      "paragraph": 88,
-      "kind": "snapperJoin",
-      "offset": 491,
-      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
-    },
-    {
-      "id": "a2c2d1ecfb013158136692ff8e657a4084d65c9de8f24d07da2cbc2ef864471a",
-      "paragraph": 89,
-      "kind": "snapperJoin",
-      "offset": 237,
-      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
-    },
-    {
-      "id": "a2c2d1ecfb013158136692ff8e657a4084d65c9de8f24d07da2cbc2ef864471a",
-      "paragraph": 90,
-      "kind": "snapperJoin",
-      "offset": 385,
-      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
-    },
-    {
-      "id": "a2c2d1ecfb013158136692ff8e657a4084d65c9de8f24d07da2cbc2ef864471a",
-      "paragraph": 90,
-      "kind": "snapperJoin",
-      "offset": 1079,
-      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
-    },
-    {
-      "id": "a2c2d1ecfb013158136692ff8e657a4084d65c9de8f24d07da2cbc2ef864471a",
-      "paragraph": 92,
-      "kind": "snapperJoin",
-      "offset": 313,
-      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
-    },
-    {
-      "id": "a2c2d1ecfb013158136692ff8e657a4084d65c9de8f24d07da2cbc2ef864471a",
-      "paragraph": 93,
-      "kind": "snapperJoin",
-      "offset": 263,
-      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
-    },
-    {
       "id": "e15b4333a040406d93abdf1a2b448231ba4f76dc5bd7160f0e225994d1665dc1",
       "paragraph": 1,
       "kind": "snapperJoin",
@@ -2813,6 +2750,258 @@
       "kind": "snapperJoin",
       "offset": 352,
       "reason": "Only an invisible zero-width space stands between the stop of the previous sentence and this break, so RD-15 keeps it."
+    },
+    {
+      "id": "c31987bdad1a1b82da6f19a21574e574111ef0a5cd2e571b6625042b7f1aad46",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 6,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "b39643d4a1fb5f3d6efc255748ed5bc6181cdaafca9975b6a723ed75ed10ca9a",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 10,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "cc6eb700fee1b9bd76e3b5a4618779b132231a88c0b7aa1d7f84cf0bc205d8d6",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 9,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "9eff1b53c98bf4daa26aacad60df4e242334afbfb4db75b457df5a88b83f54f1",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 10,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "86fc498c294bfcedf8cebd21dd13cbc6a668bec5bb4163dbeb15aea2bf486aa1",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 9,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "bce407532d78398811bf39d967514c4fba40f1e183863b07deca6637164952c1",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 9,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "dcb73b17f80adc559fe7399c2286e65d703f25742f7a60992dff74b46f68671b",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 10,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "559e23be01d328efafd7590be9d5788cc91b2cff9c9fe099d1fd2dd2c4317083",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 10,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "c2ae807a3af277a6868c99f2434aacdb322352c8733d5bbef51445059e4bae42",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 9,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "c9e153c66fc0a8b1ef98bdc2f4eb7fc25c5dc9c66de76109aea35a6b615e355c",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 9,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "4716486059b7175382c449194ef249890b3e8decec30b88ffbabc3aac33c0f6e",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 10,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "6dd9194c32f4bd57ad2c3ac13f7a0028fc52ff197e3d32af7bea3849bdcd8e5b",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 10,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "2c5eff5af67bdba8f1962977b1ffd00c92f6613ed8e3b40508ca9bee5010c2ea",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 9,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "30978ed9ec60519a52b1937cc654d20a12db15e529cf114b5583549d4794b356",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 9,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "88905be507350b905f206144361a84e65d441541336152cd8e7e8caa727e1297",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 9,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "252e30b88c51ab40da4ce5af8fd94d4f1aba2fa1b703ea6f24dfcdce7f8e589c",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 10,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "0737ee117bcc4ee75dc8852d8727311fa758bfb95158d6f92a1fc86c4e28939a",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 10,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "acb98d0820c2e1f4c6f51905fe0294fad1934e9633b0dbcfa130c2b3ede625d4",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 9,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "4509367dd8bda1cef90810690f940d97200762bd14f5da9e7cacf532af7e4477",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 9,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "814eac0893a4434482fc9ab27754d59e40e0dae45c8127d6a1da3dacf3a6b9c2",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 9,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "8ec0b6820190b48019ad8051c5af1432c4f950bbd8be79adfd71ed8d365f9bc2",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 9,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "52bd12438e603e81e204b2bf3481835b7dbacf5159484551fdfbfd4ff30b0928",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 9,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "a6cd07279994e17840ac60fed26a6994d4baf5b76f8e5ff12993df81d3241b9e",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 9,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "c1810d55431ffb0287440b01380e024b5e8b48f58d0d43d46ba4782d0a498587",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 9,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "87c14386bf89963abd426830effd114cb0c2791b6de9e7d3f6b5f85c212f102a",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 9,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "a91cdf1dcc87f91a452c2e28daf102dda5cfc81faf30bead811006ae13bafffc",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 9,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "116b50b3a20c3daf77d91264d66ce271bc8081dc709eabb746cb5e23c22c8af1",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 9,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "2bbe033531bd9b18c20054980a596c2280ac561034c973781f80a2f198fcb39c",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 9,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "d24179dd6479cdeb65ba0137360bacfe2ee326ad1b798e6cfaf367713eb649c4",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 9,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "8ac8c237b7b02e4859fb584ccc995761b3b4cdcd2be1fc9fce6e4cd3f38a58b4",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 9,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "877fc3497e53e8b61123ab5d42d72dbdaa5ae970eab02386f507a20c9ba14fe1",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 9,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "fdabc86c3f0774ec0084271edd8bc36b4c69961fdae7db5bf4b099a6524d7761",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 9,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "26945f097a412672bde229b0eb183703921f402813c0336636b29e5afb182ca6",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 10,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "6a3a4611f88b51f7f5fbeddd99de04f4786b7567135873ab68b2ab6b828d5247",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 6,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "6a3a4611f88b51f7f5fbeddd99de04f4786b7567135873ab68b2ab6b828d5247",
+      "paragraph": 2,
+      "kind": "snapperJoin",
+      "offset": 7,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
+    },
+    {
+      "id": "c0d8d74da387518154dcbb318400ed1dbea61cf27193cb1eb3a377dfa6ae12b8",
+      "paragraph": 5,
+      "kind": "snapperJoin",
+      "offset": 6,
+      "reason": "Snapper joins a line of colons to the text next to it. The line starts or ends a box, so RD-21 keeps it on its own."
     }
   ],
   "sample": [
@@ -5819,6 +6008,128 @@
       "offset": 21,
       "verdict": "wrong",
       "reason": "The break separates an author from the title in a bibliography entry."
+    },
+    {
+      "id": "ac6d804c7d388f1ff4b3d53c885f8cb3b41c89d1948fbe256f6754a73b2b1794",
+      "paragraph": 65,
+      "offset": 121,
+      "verdict": "wrong",
+      "reason": "The break separates the abbreviation for the number of a journal from the number."
+    },
+    {
+      "id": "aad177e5558d9093c0ae32d4acbce3ab232d6e9f2f07f2abe13a95e156c34574",
+      "paragraph": 38,
+      "offset": 139,
+      "verdict": "right"
+    },
+    {
+      "id": "dc001e5ca6ed915ae2f0a22970bbdf6b2625336c771649f8b0c2a621c8a48b4e",
+      "paragraph": 115,
+      "offset": 98,
+      "verdict": "wrong",
+      "reason": "The break partitions a citation before the publisher or year."
+    },
+    {
+      "id": "f3a2b2de6796d860ff1ff57ba83fa8b3a074c696fd049dfbb32d6a0ecc93fb6d",
+      "paragraph": 56,
+      "offset": 69,
+      "verdict": "taste"
+    },
+    {
+      "id": "726d5e4e3fbee28cb420569b91bd4531993e65420f89e2cc753aa8dc25de3082",
+      "paragraph": 85,
+      "offset": 22,
+      "verdict": "right"
+    },
+    {
+      "id": "5afd62b818cfad24f470b08feef72393923129dfe89d29a14bf7c2260a850883",
+      "paragraph": 4,
+      "offset": 98,
+      "verdict": "right"
+    },
+    {
+      "id": "2f6fd2624930ce1424bc9985988e023a4211ee4de8c4b624c07bbcab29257270",
+      "paragraph": 1,
+      "offset": 277,
+      "verdict": "right"
+    },
+    {
+      "id": "a3d9acd2632bcbedfe91667a0ab807d37d060400bfca6da890120c8ffab493eb",
+      "paragraph": 35,
+      "offset": 40,
+      "verdict": "right"
+    },
+    {
+      "id": "0312d86573220d545d4eb5d39b47363e40a58f59c037037b929f44a5349724e8",
+      "paragraph": 9,
+      "offset": 108,
+      "verdict": "right"
+    },
+    {
+      "id": "1e2428e068966698da72b1addd3b005ccae78643e279f2570cdc30ee0858dd03",
+      "paragraph": 21,
+      "offset": 25,
+      "verdict": "right"
+    },
+    {
+      "id": "16549ed289ca55ac6af183de5b728798cd053ec150e104b0c946f898e5f66343",
+      "paragraph": 73,
+      "offset": 1009,
+      "verdict": "right"
+    },
+    {
+      "id": "fabe361789345cae99d681b217fe722ca8e6afa6b4b234c987ddb1a84ee52480",
+      "paragraph": 21,
+      "offset": 169,
+      "verdict": "right"
+    },
+    {
+      "id": "a943d828fdc201881c24e70932967503082a28de5f598263e997a75d796f7f28",
+      "paragraph": 8,
+      "offset": 376,
+      "verdict": "right"
+    },
+    {
+      "id": "d4d9126067b50a9aa7ac80025ca10446f0b07ea89ebb8c5e998aee211f23e50d",
+      "paragraph": 21,
+      "offset": 105,
+      "verdict": "right"
+    },
+    {
+      "id": "c30f059d12dc3cec7f5768ed16eb0974e7a952b91a2e3041b32ca82b11c3b6d5",
+      "paragraph": 10,
+      "offset": 180,
+      "verdict": "right"
+    },
+    {
+      "id": "24c0c35eaa2cf513ecc133fbc5b3750d5f54fd5bcadd127e530015df5c5eb592",
+      "paragraph": 6,
+      "offset": 404,
+      "verdict": "right"
+    },
+    {
+      "id": "693d5ad66d32d62b7fc402859328c4e27f5c3cf2d75b54efca9dd0f60cd00ec7",
+      "paragraph": 5,
+      "offset": 28,
+      "verdict": "right"
+    },
+    {
+      "id": "b63b6a67cf5cbf58eac1adf465c29e43242c6c9183589bf0c1eb4b53551020ff",
+      "paragraph": 90,
+      "offset": 175,
+      "verdict": "right"
+    },
+    {
+      "id": "c186312962ae7d4a0658998536bbaf04feff9538dc47dbe32f3e6fdcc332ff1a",
+      "paragraph": 19,
+      "offset": 144,
+      "verdict": "right"
+    },
+    {
+      "id": "04d41235fc110746e35e8c5e559fbfb6bafc3ddd271f38fde2a8edc390915fb0",
+      "paragraph": 7,
+      "offset": 246,
+      "verdict": "right"
     }
   ]
 }

@@ -8,7 +8,11 @@ import { resolveEngineTool } from "../src/engine-identity.js";
 import { prepareFormattedDocument } from "../src/formatting.js";
 import { packageConfigurationDefaults } from "../src/preset.js";
 import { createSentenceRuntime } from "../src/sentence-runtime.js";
-import { damagedFormulas, showsSamePage } from "../test/page-check.js";
+import {
+  damagedBoxes,
+  damagedFormulas,
+  showsSamePage,
+} from "../test/page-check.js";
 import * as fc from "fast-check";
 import { availableParallelism } from "node:os";
 import { Worker, parentPort, workerData } from "node:worker_threads";
@@ -67,6 +71,18 @@ const markdownStructure = fragments(
     "\n- [x] ¦\n+ ",
 );
 
+const boxProse = fragments(
+  '!!! note¦!!! tip "One. Two"¦??? note "One"¦???+ a b¦??? "One. Two"¦=== "C++"¦' +
+    '===+ "One. Two"¦:::note¦::: tip One. Two¦:::{.a}¦:::¦:::¦:::¦::::¦!!!¦???¦' +
+    "one¦two.¦Three¦four.¦Five!¦`x`¦*six*¦**s**¦[l](u)¦$a$¦<b>¦| a |",
+);
+// Most rows of a box are indented by four columns, and blank rows separate them.
+const boxStructure = fragments(
+  "\n¦\n¦\n\n¦\n\n¦\n    ¦\n    ¦\n    ¦\n\n    ¦\n\n    ¦\n\n        ¦\n\t¦\n  ¦" +
+    "\n- ¦\n1. ¦\n    - ¦\n      ¦\n> ¦\n>     ¦\n# ¦\n    ```\n    a\n\n    b\n    ```\n¦" +
+    "\n```\n¦\n| - |\n¦\\\n¦\r\n",
+);
+
 // Keep a fragment that completes a tag next to the text it belongs to.
 function compose(parts) {
   let text = "";
@@ -105,6 +121,7 @@ export const generatedDocuments = {
   "common HTML": documentsFrom([30, commonHtml], [40, prose], [30, structure]),
   formulas: documentsFrom([68, formulaProse], [32, formulaStructure]),
   "other Markdown": documentsFrom([60, markdownProse], [40, markdownStructure]),
+  boxes: documentsFrom([50, boxProse], [50, boxStructure]),
 };
 
 const config = { ...packageConfigurationDefaults, analyzerLimits };
@@ -128,6 +145,7 @@ export async function firstHarm(source) {
   }
   if (!showsSamePage(source, output)) return "changed page";
   if (damagedFormulas(source, output).length) return "damaged formula";
+  if (damagedBoxes(source, output).length) return "damaged box";
   if (again.output !== output) return "unstable format";
 }
 

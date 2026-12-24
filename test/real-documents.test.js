@@ -8,7 +8,7 @@ import {
   comparePages,
   sampleBreaks,
 } from "../scripts/real-documents.mjs";
-import { damagedFormulas, showsSamePage } from "./page-check.js";
+import { damagedBoxes, damagedFormulas, showsSamePage } from "./page-check.js";
 import { replaceFirst } from "./helpers.js";
 
 test("the sealed partition depends on the path alone", () => {
@@ -158,6 +158,32 @@ test("the formula check sees what a site that reads formulas first would lose", 
     ["Let $a\\\n_u_ b$ be.\n", "Let $a\\\n*u* b$ be.\n"],
   ])
     assert.notDeepEqual(damagedFormulas(before, after), [], before);
+});
+
+test("the box check sees what a site that knows these boxes would lose", () => {
+  const box = '!!! note "One"\n    Two.\n\n    Three.\n';
+  for (const [before, after] of [
+    [box + "\nFour\nfive.\n", box + "\nFour five.\n"],
+    [
+      "-   " + box.replaceAll("\n    ", "\n        "),
+      "- " + box.replaceAll("\n    ", "\n      "),
+    ],
+    [":::note\n\nOne\ntwo.\n\n:::\n", ":::note\n\nOne two.\n\n:::\n"],
+    // Code can show a box without opening one.
+    ["```\n!!! a\n```\n\n    :::\n", "```\n!!! a\n```\n\n```\n:::\n```\n"],
+  ])
+    assert.deepEqual(damagedBoxes(before, after), [], before);
+  for (const [before, after] of [
+    [box, box.replace("\n    Two", " Two")],
+    [box, box.replace("    Two", "Two")],
+    [box, box.replace("    Three.", "```\nThree.\n```")],
+    ['=== "a"\n    ```\n    b\n    ```\n', '=== "a" ```\n    b\n    ```\n'],
+    [":::note\nOne\n:::\n", ":::note One\n:::\n"],
+    ["::: a.b\n    c:\n      d: e\n", "::: a.b\nc: d: e\n"],
+    ["- one\n:::\n", "- one :::\n"],
+    ["Stop. !!! note\n", "Stop.\n!!! note\n"],
+  ])
+    assert.notDeepEqual(damagedBoxes(before, after), [], before);
 });
 
 test("the approved possessive split matches Snapper with or without a definition", async () => {

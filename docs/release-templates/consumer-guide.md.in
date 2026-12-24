@@ -257,6 +257,21 @@ A `formatter/held` notice says so once.
 For example, `Use <code> here.` without an end tag stops formatting, because a browser keeps the element open in the paragraphs that follow.
 Write a tag that you want to show as inline code or as `&lt;code>`.
 
+### Boxes and tabs of other tools
+
+MkDocs, Docusaurus and similar tools show some lines as a box or a tab.
+GitHub Flavored Markdown reads the same lines as ordinary text and code, so joining them would destroy the box.
+
+- **MkDocs and other Python-Markdown:** a line such as `!!! note "Title"`, `??? note "Title"`, `???+ note "Title"` or `=== "Tab"` starts a box or a tab.
+  It stays as written together with the indented text below it.
+- **Docusaurus, VuePress and Pandoc:** a line that starts with `:::` stays alone and unchanged.
+  The text between two such lines is formatted.
+  If a line of the paragraph is indented by four columns, the whole paragraph stays as written.
+
+A list or quotation that contains a box stays as written as a whole.
+A `formatter/held` notice names the lines that stay as written.
+Python-Markdown nests lists by four columns, so set `layout.tabWidth` to `4` for such a site.
+
 ### Quotations and word endings
 
 Matched quotation marks nest in order.
@@ -335,7 +350,7 @@ When Markdown recovers a link from plain text, the surrounding prose must match 
 The link stays protected.
 The `!` introducing an image label with a malformed destination does not end a sentence.
 
-If a sentence has no editable gap or a split would create a block such as a reference definition or a display formula, the paragraph keeps its breaks.
+If a sentence has no editable gap or a split would create a block such as a reference definition, a display formula or a tab, the paragraph keeps its breaks.
 For example, `Alpha!Beta.` needs an author to decide whether to add a space.
 A separate paragraph containing `First one. Second one.` still splits.
 The formatter retries structural changes without the affected blocks.

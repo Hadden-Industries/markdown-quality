@@ -279,3 +279,82 @@ export function damagedFormulas(before, after) {
     (formula) => !formula.includes(literal) && !output.includes(formula),
   );
 }
+
+// Python-Markdown and its extensions read this as the title of a box or a tab.
+// The rows below belong to it if they are indented by four more columns.
+const boxTitle =
+  /^(?:(?:!!!|\?{3}\+?) ?(?:[\p{L}\p{N}_-]+(?: +[\p{L}\p{N}_-]+)*(?: +".*")?|".*")|={3}[+!]* +".*") *$/u;
+
+function columns(prefix) {
+  let count = 0;
+  for (const char of prefix) count += char === "\t" ? 4 - (count % 4) : 1;
+  return count;
+}
+
+// Find the rows of all paragraphs and what stands in front of their text: the
+// markers of the containers in the first row, and only quote markers below it.
+function proseRows(rows, tree) {
+  const found = new Map();
+  const pending = [{ node: tree, quotes: 0 }];
+  while (pending.length) {
+    const { node, quotes } = pending.pop();
+    const { type, position, children = [] } = node;
+    if (type === "paragraph") {
+      const marks = new RegExp(`^(?:[ \\t]*>){0,${quotes}}`, "u");
+      for (let at = position.start.line; at <= position.end.line; at++) {
+        const row = rows[at - 1];
+        const own =
+          at === position.start.line
+            ? row.slice(0, position.start.column - 1)
+            : marks.exec(row)[0];
+        found.set(at - 1, own + /^[ \t]*/u.exec(row.slice(own.length))[0]);
+      }
+    } else
+      for (const child of children)
+        pending.push({
+          node: child,
+          quotes: quotes + Number(type === "blockquote"),
+        });
+  }
+  return Array.from(found).sort(([a], [b]) => a - b);
+}
+
+// List each box with its rows, and each row of colons that starts or ends one.
+// Only prose can hold such a row, and an indented row right below colons belongs
+// to them.
+function boxes(text) {
+  const rows = text.split(/\r\n?|\n/u);
+  const found = [];
+  for (const [index, marks] of proseRows(rows, parse(text))) {
+    const title = rows[index].slice(marks.length).trimEnd();
+    const colons = title.startsWith(":::");
+    if (!colons && !boxTitle.test(title)) continue;
+    const box = [title];
+    // The content stands in the same quotes as the title.
+    const quotes = marks.split(">").length - 1;
+    const inside = new RegExp(`^((?:[ \\t]*>){${quotes}}[ \\t]*)(.*)$`, "u");
+    for (const row of rows.slice(index + 1)) {
+      const [, indent, content] = inside.exec(row) ?? [];
+      const depth = columns(indent ?? "") - columns(marks);
+      if (indent === undefined || (content && depth < 4)) break;
+      if (colons && !content) break;
+      box.push(content && " ".repeat(depth) + content.trimEnd());
+    }
+    found.push(box.join("\n").trimEnd());
+  }
+  return found;
+}
+
+/** List the boxes and tabs of MkDocs, Docusaurus and similar tools that only one
+ * of two texts has. GFM reads them as prose and code, so its page cannot tell. */
+export function damagedBoxes(before, after) {
+  if (!/!!!|\?\?\?|===|:::/u.test(before + after)) return [];
+  const [left, right] = [boxes(before), boxes(after)];
+  return isDeepStrictEqual(left, right)
+    ? []
+    : [
+        ...left.filter((box) => !right.includes(box)),
+        ...right.filter((box) => !left.includes(box)),
+        `${left.length} before, ${right.length} after`,
+      ];
+}

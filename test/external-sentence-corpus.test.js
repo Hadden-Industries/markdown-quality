@@ -154,7 +154,6 @@ test("external sentences preserve Markdown, converge and keep every exact Snappe
       "crlf",
       "deep-nesting-passthrough",
       "link-ref-def-no-blank",
-      "directive-fence",
       "hugo-shortcodes",
       "mdx-import-export",
       "hard-breaks",

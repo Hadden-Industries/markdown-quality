@@ -157,6 +157,24 @@ for (const [family, examples] of [
   });
 }
 
+test("the title of a box is no missing label", () => {
+  for (const text of [
+    ":::note[Title]\nText.\n:::\n",
+    "One.\n\n> :::: tip[One two]\n> Text.\n> ::::\n",
+    "One\r\n:::note[Title]{.wide}\r\nTwo\r\n",
+  ])
+    assert.deepEqual(direct(text), [], text);
+  for (const [text, line, column] of [
+    ["Use :::note[label] here.\n", 1, 13],
+    [":::note [label]\n", 1, 10],
+    [":::note[Title] and [label]\n", 1, 21],
+    ["::note[label]\n", 1, 8],
+  ])
+    assert.deepEqual(direct(text), [
+      ["markdown/no-missing-label-refs", line, column],
+    ]);
+});
+
 test("inline rules retain authored positions through inline structure", () => {
   assert.deepEqual(direct("[*label*][ ]\n"), [
     ["markdown/no-invalid-label-refs", 1, 10],

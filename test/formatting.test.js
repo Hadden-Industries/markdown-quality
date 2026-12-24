@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { comparePages } from "../scripts/real-documents.mjs";
 import { formatDocument, prepareFormattedDocument } from "../src/formatting.js";
 import { processLogicalDocument } from "../src/quality.js";
-import { damagedFormulas } from "./page-check.js";
+import { damagedBoxes, damagedFormulas } from "./page-check.js";
 import {
   bindSentenceCheck,
   matchesSentenceCheck,
@@ -256,6 +256,88 @@ test("a formula stays as written when Markdown reaches into it", async () => {
       assert.deepEqual(damagedFormulas(nested, output), [], nested);
       assert.equal((await formatPublicly(output)).output, output);
     }
+  }
+});
+
+test("the boxes and tabs of other tools stay as written", async () => {
+  const indent = (text, by) => text.replaceAll(/\n(?=.)/gu, "\n" + by);
+  for (const box of [
+    '!!! note "One. Two"\n    Three *four*. Five\n    six.\n\n    Seven. Eight.',
+    "???+ warning\n\n    - One. Two\n      three.\n\n    ```js\n    a\n    ```",
+    '??? "One. Two"\n    Three. Four.',
+    '=== "C++"\n    ```cpp\n    a\n\n    b\n    ```\n\n=== "Python"\n    One. Two.',
+    "::: a.b\n    options:\n      c: One. Two.",
+    // GFM reads the last line as a part of the last item.
+    "- One. Two.\n  - three\n:::",
+  ]) {
+    const text = "One. Two.\n\n" + box + "\n\nThree. Four.\n";
+    const { output } = await formatPublicly(text);
+    assert.equal(output, "One.\nTwo.\n\n" + box + "\n\nThree.\nFour.\n");
+    assert.equal((await formatPublicly(output)).output, output);
+    for (const nested of [
+      "- One. Two.\n\n  " + indent(box, "  ") + "\n",
+      "1.  " + indent(box, "    ") + "\n",
+      "> " + indent(box.replaceAll("\n\n", "\n>\n"), "> ") + "\n",
+      text.replaceAll("\n", "\r\n"),
+    ]) {
+      const result = (await formatPublicly(nested)).output;
+      assert.deepEqual(damagedBoxes(nested, result), [], nested);
+      assert.equal((await formatPublicly(result)).output, result);
+    }
+  }
+});
+
+test("a line of colons stays alone, and the text next to it is formatted", async () => {
+  for (const [input, expected] of [
+    [
+      ":::note[One. Two]\nThree. Four\nfive.\n:::\n",
+      ":::note[One. Two]\nThree.\nFour five.\n:::\n",
+    ],
+    [
+      "One\ntwo\n::: tip Three. Four\n*Five\nsix.*\n:::\nSeven. Eight.\n",
+      "One two\n::: tip Three. Four\n*Five six.*\n:::\nSeven.\nEight.\n",
+    ],
+    // The styled text reaches across the end of the box.
+    [
+      ":::\nOne **two\n:::\nthree** four.\n",
+      ":::\nOne **two\n:::\nthree** four.\n",
+    ],
+  ])
+    for (const eol of ["\n", "\r\n"]) {
+      const { output, held } = await formatPublicly(
+        input.replaceAll("\n", eol),
+      );
+      assert.equal(output, expected);
+      assert.deepEqual(held, []);
+      assert.equal((await formatPublicly(output)).output, output);
+    }
+});
+
+test("a sentence break cannot turn the rest of a line into a tab", async () => {
+  const { output, held } = await formatPublicly(
+    'One. Two.\n\nStop. === "Tab"\n\nThree. Four.\n',
+  );
+  assert.equal(output, 'One.\nTwo.\n\nStop. === "Tab"\n\nThree.\nFour.\n');
+  assert.equal(held.length, 1);
+});
+
+test("text that only resembles a box is formatted as before", async () => {
+  for (const [input, expected] of [
+    // Blank lines keep these markers apart, so the text between them is prose.
+    [":::note\n\nOne. Two.\n\n:::\n", ":::note\n\nOne.\nTwo.\n\n:::\n"],
+    ["!!! STOP !!! One. Two.\n", "!!!\nSTOP !!!\nOne.\nTwo.\n"],
+    ["Use a:::b\nhere. Two.\n", "Use a:::b here.\nTwo.\n"],
+    ["One\n===\n\nTwo. Three.\n", "# One\n\nTwo.\nThree.\n"],
+    [
+      "One. Two.\n\n```text\n!!! note\n    code\n```\n",
+      "One.\nTwo.\n\n```text\n!!! note\n    code\n```\n",
+    ],
+    // A line below text cannot start a list so far to the right.
+    ["One\n    - !!! note\n", "One - !!!\nnote\n"],
+  ]) {
+    const { output, held } = await formatPublicly(input);
+    assert.equal(output, expected);
+    assert.deepEqual(held, []);
   }
 });
 
