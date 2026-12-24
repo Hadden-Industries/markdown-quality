@@ -22,16 +22,16 @@ It records the verified state of the repository, the exact open defects, the roo
 Steps 1 to 8 of the [revision of 22 December](#controlling-revision-of-22-december-2026) are done, and its decisions stand unless this section changes them.
 This section replaces Step 9, adds to the review contract and wins wherever older text disagrees.
 Six decisions change earlier approvals, and the maintainer accepted all of them on 23 December 2026.
-A seventh, RD-20, followed on 24 December 2026.
+Two more, RD-20 and RD-21, followed on 24 December 2026.
 They are listed under [What the Maintainer Decided](#what-the-maintainer-decided).
 
 ### Where Things Stand Now
 
 Steps 9.1 to 9.8 are done.
-At signed `66ca2e62c3a13485fd46c020429eb983208af0fc` every local and every hosted check passes.
+At signed `f4abc7bf9f3a13fcba6875d9bb18fa896feb63d3` every local and every hosted check passes.
 [Step 9.7](#step-97-pass-all-local-checks) and [Step 9.8](#step-98-run-the-hosted-checks-early) list the results.
 Next comes the one review of Step 9.9.
-One entry under [Known Limits](#known-limits) waits for a decision of the maintainer: the boxes of MkDocs and Docusaurus.
+Two entries under [Known Limits](#known-limits) wait for a decision of the maintainer: lines with only a template command, and tables with HTML in a cell.
 The sections up to the new decisions describe the state before these steps and the trial behind them.
 
 ### How to Finish
@@ -221,9 +221,28 @@ GFM does not need that, because an empty list item cannot interrupt a paragraph.
 The reference parser reads such a line the same with and without the backslash in 5,292 surroundings.
 This replaces what older sections of this plan say about `2\.`, and a backslash that the author wrote still stays.
 
+#### RD-21: Keep the boxes and tabs of other tools
+
+MkDocs, Docusaurus and similar tools show some lines as a box or a tab, and GFM reads the same lines as prose and code.
+Until `73e9bd1` the formatter joined these lines, as Snapper does, and the site then showed no box.
+That broke the boxes in 350 of the 4,968 open documents, and now it breaks none in either part.
+
+- A title such as `!!! note "Title"`, `??? note "Title"` or `=== "Tab"` on a line of its own stays as written, together with the indented text below it.
+- A line that starts with `:::` stays alone and unchanged, and the text between two such lines is formatted.
+- A list or quotation that contains a box stays as written as a whole.
+  So does a paragraph with `:::` if one of its lines is indented by four columns.
+
+The formatter does not read a MkDocs box as Markdown, because that needs a second parser.
+The documentation of [Docusaurus](https://docusaurus.io/docs/markdown-features/admonitions) warns of the same damage by Prettier.
+`mdformat` has separate add-ons that keep such boxes, for example for [MkDocs](https://pypi.org/project/mdformat-mkdocs/).
+
+The kept blocks grow from 0.11% to 1.59% of the text in the open part, and from 0.40% to 1.69% in the held-back part.
+About half of that is text that GFM reads as indented code, so the formatter never treated it as prose.
+The maintainer therefore raised the limit under [When to Stop and Ask Again](#when-to-stop-and-ask-again) from 1% to 2%.
+
 ### What the Maintainer Decided
 
-The maintainer accepted the first six recommendations on 23 December 2026 and RD-20 on 24 December 2026.
+The maintainer accepted the first six recommendations on 23 December 2026 and the last two on 24 December 2026.
 The last column records what the alternative would have meant.
 On the same day the maintainer approved every commit message, every push and pull of `three-oh-five` and every configuration change that these steps need.
 The draft pull request of Step 9.8 is approved too, including marking it ready for review so that the hosted checks start.
@@ -238,6 +257,7 @@ A merge into `main` still needs approval.
 | RD-18: one more review, which does not have to come back empty                                     | Accepted | Step 9 stays open, because the agreed review allowance is used up.                          |
 | RD-19: open a draft pull request and run the hosted checks before that review                      | Accepted | Linux and the other Node versions are first tested when a repair costs another review.      |
 | RD-20: put no backslash after a lone number                                                        | Accepted | The formatter keeps adding a backslash to ordinary text, in 12 open documents.              |
+| RD-21: keep the boxes and tabs of other tools, even if more than 1% of the text stays as written   | Accepted | Sites built with MkDocs or Docusaurus lose their boxes, in 350 open documents.              |
 
 RD-16 needs no decision, because it gives the results that RD-06 and RD-07 already ask for.
 
@@ -284,11 +304,14 @@ Section 6 applies to all of them.
   - one pair of double dollars across several blocks without a blank line, when the first one starts a line.
 - **Generators:** `fast-check` draws 4 to 15 fragments and shrinks each failure.
   The four kinds are awkward HTML, common HTML, formulas and other Markdown.
+  RD-21 added a fifth, for boxes.
 - **In `npm test`:** 2,000 documents of each kind with a fixed seed.
   A kind that still fails is marked `todo` with the step that repairs it, and that step removes the mark.
 - **Long run:** `node scripts/search-pages.mjs <documents of each kind> <seed>`.
   Four million documents take less than ten minutes on 16 logical processors.
-- **In the gate:** damaged formulas count in both parts of the frozen set, and the gate requires zero.
+- **Box check, since RD-21:** it lists each box and tab with its lines and compares both lists.
+  It finds the boxes in the source text, independently of the formatter.
+- **In the gate:** damaged formulas and damaged boxes count in both parts of the frozen set, and the gate requires zero.
 
 On the unchanged formatter the checks fail as they should:
 
@@ -350,7 +373,7 @@ The formula check also found two gaps in the trial, which Step 9.5 closes:
 - **Real documents:** four open documents differ from the previous commit.
   In one, list-like lines in a quote stay separate.
   In one, an indented code block stays as written.
-  The other two contain MkDocs admonitions, which are a [known limit](#known-limits).
+  The other two contain MkDocs boxes, which stay as written since [RD-21](#rd-21-keep-the-boxes-and-tabs-of-other-tools).
 - **Result:** these examples hold, a second direct print changes nothing, and the other three examples in RD-06 still pass:
 
 | Input                              | Result                            |
@@ -496,6 +519,21 @@ The results are the same, apart from these additions:
 - Do not start `npm test` with `--silent`.
   npm hands that setting to the npm calls inside the tests, and two tests then miss their timing messages.
 
+**Repeated again on 24 December 2026** at signed `f4abc7bf9f3a13fcba6875d9bb18fa896feb63d3`, after RD-21:
+
+- `npm test` passes 3,294 tests and fails none, and every earlier test passes unchanged.
+- The frozen comparison passes in both parts, and no box is damaged.
+  Snapper now joins 372 lines that the formatter keeps apart, because 36 lines of colons stay alone.
+- 20 places of the fixed sample are new: 17 are right, two are wrong and one is a matter of taste.
+  One wrong kind is new, a break after `no.` in a reference such as `10, no. 3`.
+  Nine open documents contain that text.
+- The search now has five kinds of documents, so a full run covers 5,000,000.
+  The seed 1200001 raised one false alarm, for a formula around an empty task box.
+  With the corrected check, 1300001 found one damaged formula, behind a task box and several spaces.
+  `9ce0a4f` keeps such a formula as written and adds both shapes to the generator, and 1400001 then shows no harm.
+  Neither does 1500001 in another 2,000,000 documents.
+- The pinned comparisons and all 217 public files give the same results as at `73e9bd1`.
+
 If a later search finds something, leave that text as written, add its shape to the generator and start again with a new seed.
 Do not teach the formatter to handle the case.
 Check `node --version` before each run.
@@ -518,6 +556,7 @@ The proof tests accept only the pinned versions, and a package manager can upgra
 | [3](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51451968974) | `ea9a5b9` | All 18 jobs pass, and the code scan reports no finding.                                |
 | [4](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51458105762) | `8f822fb` | All 18 jobs pass, and the code scan reports no finding.                                |
 | [5](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51465931877) | `66ca2e6` | All 18 jobs pass, and the code scan reports no finding. Repeated for RD-20.            |
+| [6](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51496148009) | `f4abc7b` | All 18 jobs pass, and the code scan reports no finding. Repeated for RD-21.            |
 
 None of the defects that these runs found is in the rules of Steps 9.2 to 9.5.
 
@@ -590,6 +629,9 @@ For each one, record the old result, the new result and the rule, as in Step 4.
 | RD-16 |    19 | Eight tests in `test/markdown-printer.test.js` that expect the printer to join or to repeat the authored indentation. In `test/sentence-layout.test.js`: `declined ordered marker`, `unresolved speech before marker`, `lazy quote marker`, `lazy quote number`, `sentence edits do not turn continued prose into a list or a table` and `block previews include joined marker padding, absorbed table rows and restored literal pipes`. In `test/formatter-edit-verifier.test.js`: `deep lazy marker`, its SDK round trip and their parent. In `test/formatter-source-mapped.test.js`: `literal continuation marker` and its parent. |
 | RD-20 |     4 | `continuation` and `marker` in `test/formatter-source-mapped.test.js`, `a number starting a list-like continuation cannot leave an error after printing` in `test/sentence-layout.test.js`, and `hard breaks and literal block starters survive the complete document pipeline` in `test/external-sentence-corpus.test.js`. The last one is an example of `mdreflow`, which escapes such a number. Its stored target stays as it is.                                                                                                                                                                                                  |
 
+RD-21 changes no earlier result.
+The `directive-fence` example of `mdreflow` was a permitted difference and now has to match.
+
 ### Known Limits
 
 Record these in the review and close them.
@@ -604,11 +646,21 @@ Do not add a rule for them.
   The parser keeps that indentation as spaces in the code, in one open document.
 - Formulas between `\(` and `\)` or between `\[` and `\]`, because RD-04 covers only dollar signs.
   Six open documents use them, and none of their characters change.
-- Syntax that GFM does not define, such as the admonitions of MkDocs and Docusaurus.
-  GFM reads the first lines of such a box as one paragraph, so the formatter joins them.
-  This happens in 319 open documents, exactly as before this revision and as with Snapper.
-  The page on GitHub stays the same, but a site that understands these boxes loses them.
-  A rule for them is a new decision for the maintainer.
+- Lines with only a template command, such as `{% include references.md %}`.
+  GFM reads such a line as prose, so the formatter joins it with the lines next to it, exactly as before this revision and as Snapper does.
+  This happens in 1,924 open documents.
+  In 1,247 of them, all from one Jekyll site, link definitions stand right below the command, and none of these links works on the site afterwards.
+  The mechanism that keeps a `:::` line apart can cover these lines and the link definitions next to them.
+  A draft lost 13 of 26,865 link definitions in such documents, and `f4abc7b` loses 22,498.
+  The draft also keeps about 9,100 more lines apart that Snapper joins, so the frozen comparison would need one reason for the whole kind.
+  The rule is a new decision for the maintainer.
+- A table with HTML in a cell.
+  The formatter pads it to the width of an internal placeholder, so 149 tables in 82 open documents become too wide and do not line up.
+  The page stays the same.
+  A draft that measures the cell by its source text left no table wider than twice its source, and `f4abc7b` leaves 59.
+  The repair is a new decision for the maintainer.
+- Other syntax that GFM does not define, such as the attribute lines of kramdown in 70 open documents and definition lists in two.
+- The text inside a MkDocs box, which stays as written.
 - A `style` attribute with `white-space: nowrap`, and an inline SVG with shapes inside.
   Both stop formatting, although neither can keep whitespace in the text that follows.
   This happens in three open documents.
@@ -622,11 +674,13 @@ Do not add a rule for them.
   An error that the parser makes both before and after stays invisible to it, and only the two renderers in the gate can catch that.
 - The 130 pinned documents were compared through their repositories, not through the packed replay.
 - The publication change of Step 8 has not been reviewed.
+- Nobody has opened a formatted page in MkDocs or Docusaurus.
+  The box check uses the patterns from the source code of these tools.
 
 ### When to Stop and Ask Again
 
 1. The checks of Step 9.1 do not fail on `0372742` as described.
-2. A test outside the list above changes, or the kept blocks hold more than 1% of the text in the open part.
+2. A test outside the list above changes, or the kept blocks hold more than 2% of the text in the open part.
 3. The search finds a case that cannot be closed by leaving more text as written.
 4. A hosted check fails for a reason that needs a new formatter rule.
 5. The check of the repairs after the last review finds another blocking defect.
