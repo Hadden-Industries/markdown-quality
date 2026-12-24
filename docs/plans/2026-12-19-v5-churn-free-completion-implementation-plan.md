@@ -22,13 +22,14 @@ It records the verified state of the repository, the exact open defects, the roo
 Steps 1 to 8 of the [revision of 22 December](#controlling-revision-of-22-december-2026) are done, and its decisions stand unless this section changes them.
 This section replaces Step 9, adds to the review contract and wins wherever older text disagrees.
 Six decisions change earlier approvals, and the maintainer accepted all of them on 23 December 2026.
-Three more, RD-20 to RD-22, followed on 24 December 2026.
+Four more, RD-20 to RD-23, followed on 24 December 2026.
 They are listed under [What the Maintainer Decided](#what-the-maintainer-decided).
 
 ### Where Things Stand Now
 
 Steps 9.1 to 9.8 are done.
 At signed `7b29eea8644dcb6cff84c559468c42dc18fe167a` every local and every hosted check passes.
+At signed `c0966affbc9afa4c248c5e9df81a66e609f2d5d0`, after RD-23, every local check passes, and the hosted run waits for one [decision of the maintainer](#open-decision-on-the-pinned-owlapi-findings).
 [Step 9.7](#step-97-pass-all-local-checks) and [Step 9.8](#step-98-run-the-hosted-checks-early) list the results.
 Next comes the one review of Step 9.9.
 The sections up to the new decisions describe the state before these steps and the trial behind them.
@@ -264,6 +265,29 @@ The external tool `mdreflow` expects the same result for Hugo.
 The maintainer also decided to repair tables with HTML in a cell.
 The printer measured each cell with the long marker that stands for a tag, so 149 tables in 82 open documents became too wide and did not line up.
 
+#### RD-23: Format every list paragraph, and read `.NET` as a word
+
+The gate compares the formatter with Snapper 0.11.9, so it cannot show a sentence end that both miss.
+On 24 December 2026 the open documents were also formatted with Snapper 0.14.1, which finds more of them.
+Inside the same pipeline it added 846 breaks in 327 documents that the formatter lacked, and two rules of the formatter explained 667 of them.
+
+| Cause                                                                                         | Missed breaks |
+| --------------------------------------------------------------------------------------------- | ------------: |
+| A list paragraph behind a nested list, a code block or another block stayed as written        |           564 |
+| A stop with a letter right behind it kept the whole paragraph, even for `.NET` and `0..N`     |           103 |
+| Speech in directional quotation marks stays together, as RD-05 and the guide say              |            81 |
+| Others, mostly a matter of taste such as references in brackets, and some mistakes of Snapper |            98 |
+
+- Every paragraph of a list item is formatted, whatever block stands above it.
+  The old rule copied the published release, and no harm was behind it.
+- The dots of a name such as `.NET` and of a range such as `0..N` are no stops.
+  A real missing space, as in `Stop!Then go.`, still keeps the paragraph as written and gives a notice.
+
+Both changes add 648 breaks in 398 open documents and remove none.
+Of these, 120 were read, and all are right.
+Snapper 0.14.1 stays outside the gate, whose pinned version is 0.11.9.
+Used alone, it damages boxes in 308 open documents and template commands in 1,999.
+
 ### What the Maintainer Decided
 
 The maintainer accepted the first six recommendations on 23 December 2026 and the last three on 24 December 2026.
@@ -283,6 +307,7 @@ A merge into `main` still needs approval.
 | RD-20: put no backslash after a lone number                                                        | Accepted | The formatter keeps adding a backslash to ordinary text, in 12 open documents.              |
 | RD-21: keep the boxes and tabs of other tools, even if more than 1% of the text stays as written   | Accepted | Sites built with MkDocs or Docusaurus lose their boxes, in 350 open documents.              |
 | RD-22: keep template commands and the lines around them                                            | Accepted | Sites built with templates lose links and numbered steps, in up to 1,981 open documents.    |
+| RD-23: format every list paragraph, and read the dots of `.NET` and `0..N` as part of a word       | Accepted | 398 open documents keep long lines, and a later version reformats them.                     |
 
 RD-16 needs no decision, because it gives the results that RD-06 and RD-07 already ask for.
 
@@ -574,6 +599,20 @@ The results are the same, apart from these additions:
   The seed 2200001 then shows no harm.
 - The pinned comparisons and all 217 public files give the same results as at `ce5b3c6`.
 
+**Repeated a fourth time on 24 December 2026** at signed `c0966affbc9afa4c248c5e9df81a66e609f2d5d0`, after RD-23:
+
+- `npm test` passes 3,307 tests and fails none.
+- The frozen comparison passes in both parts, and nothing is damaged.
+  54 places of the fixed sample are new, and all are right.
+  47 stored exceptions are gone, because the shared reason of RD-22 had already replaced them.
+- The kept blocks still hold 1.59% of the text in the open part, and no document keeps a different block.
+- The seed 2500001 shows no harm in 6,000,000 generated documents.
+- The pinned comparisons give the same results as at `929f0ee`.
+  All 217 public files keep the same output, and two of them get fewer notices.
+
+Text that ends up in `docs/consumer-guide.md` belongs in `docs/release-templates/consumer-guide.md.in`.
+`npm run sync:version` writes the guide from that template, and `npm run check:source` refuses a guide that differs.
+
 If a later search finds something, leave that text as written, add its shape to the generator and start again with a new seed.
 Do not teach the formatter to handle the case.
 Check `node --version` before each run.
@@ -599,6 +638,19 @@ The proof tests accept only the pinned versions, and a package manager can upgra
 | [6](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51496148009) | `f4abc7b` | All 18 jobs pass, and the code scan reports no finding. Repeated for RD-21.            |
 | [7](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51516708356) | `13bba81` | All 18 jobs pass, and the code scan reports no finding. Repeated for RD-22.            |
 | [8](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51523148588) | `7b29eea` | All 18 jobs pass, and the code scan reports no finding. Repeated for the last shape.   |
+| [9](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51552521975) | `c0966af` | Both Node 26.15.0 jobs fail at the pinned OwlAPI findings. The code scan is clean.     |
+
+##### Open decision on the pinned OwlAPI findings
+
+The hosted check compares every finding in two public repositories with a pinned list, and `f202c3b` pinned the list that the maintainer had approved.
+For OwlAPI it names 17 layout findings and eight notices that a list paragraph was kept as written.
+RD-23 removes the rule behind these notices, so all eight are gone and the total falls from 5,854 to 5,846.
+All 5,829 frozen findings stay in order, WebVOWL is unchanged, and the formatter writes both affected files exactly as before.
+
+If the maintainer approves the new list, change the OwlAPI digest to `ac493f235fe2d8e62aa0fb18dd36ebe995481e169fdc434957366ab362388d52` in `test/fixtures/performance-oracles.json` and `test/ci-proof.test.js`.
+Also remove the eight notices from `scripts/qualify-performance.py`, `test/performance-qualification.py` and `docs/performance-qualification.md`.
+With these changes the same check passes on Windows for both repositories.
+Then start the hosted checks again.
 
 None of the defects that these runs found is in the rules of Steps 9.2 to 9.5.
 
@@ -675,6 +727,8 @@ RD-21 changes no earlier result.
 The `directive-fence` example of `mdreflow` was a permitted difference and now has to match.
 RD-22 changes one result of RD-21, a list right above a line of colons, which is now formatted.
 The `hugo-shortcodes` example of `mdreflow` was a permitted difference, too, and now has to match.
+RD-23 changes two tests in `test/sentence-layout.test.js` that pinned the old list rule: `a comment cannot conceal a different list block` and `a list continuation across a block preserves edits outside the list`.
+They expected such paragraphs unchanged, the second one with a notice, and now expect one sentence per line.
 
 ### Known Limits
 
@@ -702,6 +756,8 @@ Do not add a rule for them.
   Both stop formatting, although neither can keep whitespace in the text that follows.
   This happens in three open documents.
 - Sentence breaks inside emphasis, including text that Markdown takes for emphasis.
+- Sentence ends that the comparison with Snapper 0.14.1 also showed, each in a few documents: a sentence that starts with `.NET`, with a name such as `macOS` or `xDOT`, or with code behind a bold label.
+  The formatter also breaks after `Op.` in `Op. 46`, and an apostrophe such as `'til` can hide a sentence end.
 
 ### Not Yet Tested
 
