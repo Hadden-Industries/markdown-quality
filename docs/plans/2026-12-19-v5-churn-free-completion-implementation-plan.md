@@ -29,7 +29,8 @@ They are listed under [What the Maintainer Decided](#what-the-maintainer-decided
 
 Steps 9.1 to 9.8 are done.
 At signed `7b29eea8644dcb6cff84c559468c42dc18fe167a` every local and every hosted check passes.
-At signed `c0966affbc9afa4c248c5e9df81a66e609f2d5d0`, after RD-23, every local check passes, and the hosted run waits for one [decision of the maintainer](#open-decision-on-the-pinned-owlapi-findings).
+At signed `c0966affbc9afa4c248c5e9df81a66e609f2d5d0`, after RD-23, every local check passes, but the hosted run failed at the [pinned OwlAPI findings](#the-pinned-owlapi-findings).
+`3f3b3cc` repairs that, and the hosted checks have to pass once more before Step 9.9.
 [Step 9.7](#step-97-pass-all-local-checks) and [Step 9.8](#step-98-run-the-hosted-checks-early) list the results.
 Next comes the one review of Step 9.9.
 The sections up to the new decisions describe the state before these steps and the trial behind them.
@@ -640,17 +641,23 @@ The proof tests accept only the pinned versions, and a package manager can upgra
 | [8](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51523148588) | `7b29eea` | All 18 jobs pass, and the code scan reports no finding. Repeated for the last shape.   |
 | [9](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51552521975) | `c0966af` | Both Node 26.15.0 jobs fail at the pinned OwlAPI findings. The code scan is clean.     |
 
-##### Open decision on the pinned OwlAPI findings
+##### The pinned OwlAPI findings
 
-The hosted check compares every finding in two public repositories with a pinned list, and `f202c3b` pinned the list that the maintainer had approved.
-For OwlAPI it names 17 layout findings and eight notices that a list paragraph was kept as written.
-RD-23 removes the rule behind these notices, so all eight are gone and the total falls from 5,854 to 5,846.
+The hosted check compares every finding in two public repositories with a pinned list, and the maintainer approves each change to it.
+For OwlAPI, `f202c3b` pinned 17 layout findings and eight notices that a list paragraph was kept as written.
+RD-23 removes the rule behind these notices, so run 9 refused the shorter list.
+
+The maintainer approved the new list on 24 December 2026, and `3f3b3cc` pins it.
+The total falls from 5,854 to 5,846.
 All 5,829 frozen findings stay in order, WebVOWL is unchanged, and the formatter writes both affected files exactly as before.
 
-If the maintainer approves the new list, change the OwlAPI digest to `ac493f235fe2d8e62aa0fb18dd36ebe995481e169fdc434957366ab362388d52` in `test/fixtures/performance-oracles.json` and `test/ci-proof.test.js`.
-Also remove the eight notices from `scripts/qualify-performance.py`, `test/performance-qualification.py` and `docs/performance-qualification.md`.
-With these changes the same check passes on Windows for both repositories.
-Then start the hosted checks again.
+At the maintainer's request only the affected checks ran again, on Windows with Node 26.15.0:
+
+- The check that had failed passes for both repositories.
+- So does each test that reads one of the five changed files: 259 in 13 JavaScript files, six for the JSON tools and 43 in Python.
+
+No separate hosted job covers only this check on a branch.
+To run it locally before a push that changes findings, extract both repositories at their pinned commits and start `python scripts/qualify-performance.py --correctness-only`.
 
 None of the defects that these runs found is in the rules of Steps 9.2 to 9.5.
 
