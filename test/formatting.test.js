@@ -392,6 +392,34 @@ test("a sentence break never creates a display formula", async () => {
   assert.equal((await formatPublicly(output)).output, output);
 });
 
+test("a table with HTML lines up by its source text", async () => {
+  const input = [
+    "| Key | Note |",
+    "| - | -: |",
+    "| <kbd>A</kbd> | one<br>two |",
+    "| b | <!-- c --> \u6587 |",
+    '| <img src="d.png" alt="e"> | `f` |',
+    "",
+  ];
+  const expected = [
+    "| Key                       |          Note |",
+    "| ------------------------- | ------------: |",
+    "| <kbd>A</kbd>              |    one<br>two |",
+    "| b                         | <!-- c --> \u6587 |",
+    '| <img src="d.png" alt="e"> |           `f` |',
+    "",
+  ];
+  for (const eol of ["\n", "\r\n"]) {
+    const { output, held } = await formatPublicly(input.join(eol));
+    assert.equal(output, expected.join("\n"));
+    assert.deepEqual(held, []);
+  }
+  assert.equal(
+    (await formatPublicly(expected.join("\n"))).output,
+    expected.join("\n"),
+  );
+});
+
 test("inserting a blank line into a genuinely tight list still trips preservation", async () => {
   for (const [tight, end] of [
     ["- One\n- Two\n", 2],

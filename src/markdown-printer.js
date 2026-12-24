@@ -306,7 +306,7 @@ function displayWidth(value) {
   return width;
 }
 
-function renderTable(text, table, context) {
+function renderTable(text, table, context, reveal) {
   const widths = [];
   const rows = table.children.map((row) =>
     row.children.map((cell, index) => {
@@ -314,7 +314,7 @@ function renderTable(text, table, context) {
         ...context,
         table: true,
       }).replace(horizontalEdges, "");
-      const width = displayWidth(value);
+      const width = displayWidth(reveal(value));
       widths[index] = Math.max(widths[index] ?? 3, width);
       return { value, width };
     }),
@@ -357,11 +357,13 @@ function prefixRows(value, first, continuation, empty = "") {
 }
 
 /** Print the package layout from the parsed document. Sentence placement and
- * the independent preservation/convergence checks belong to the caller. */
+ * the independent preservation/convergence checks belong to the caller. A caller
+ * that puts placeholders into the text also names the text behind them. */
 export function printMarkdown(
   text,
   tree,
   { endOfLine = "lf", tabWidth = 2 } = {},
+  reveal = (value) => value,
 ) {
   const eolBytes =
     endOfLine === "crlf" || (endOfLine === "preserve" && text.includes("\r\n"))
@@ -546,7 +548,7 @@ export function printMarkdown(
           text.slice(node.position.start.offset, node.position.end.offset),
         ).join("\n");
       case "table":
-        return renderTable(text, node, context);
+        return renderTable(text, node, context, reveal);
       case "definition": {
         const raw = sourceOf(text, node, context.quotes);
         const label = definitionLabel(raw);

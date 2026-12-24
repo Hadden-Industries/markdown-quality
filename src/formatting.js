@@ -81,7 +81,12 @@ async function guardedFormat(text, context, engine, memo, precheck) {
   async function layoutPolicy(protectedLiterals) {
     return canonicalizePolicy(
       protectedLiterals.restore(
-        await formatLayout(protectedLiterals.text, options, memo),
+        await formatLayout(
+          protectedLiterals.text,
+          options,
+          memo,
+          protectedLiterals.reveal,
+        ),
       ),
       memo,
     );

@@ -91,10 +91,15 @@ export function protectedLiteralRows(
 }
 
 /** Print protected source with a transient tree so cached originals survive. */
-export async function formatLayout(text, options, memo) {
+export async function formatLayout(text, options, memo, reveal) {
   if (options?.parser !== undefined && options.parser !== "markdown")
     fail("PRESERVATION", "Only the Markdown layout policy is supported.");
   const compute = () =>
-    printMarkdown(text, memo ? memo.parse(text, false) : parse(text), options);
+    printMarkdown(
+      text,
+      memo ? memo.parse(text, false) : parse(text),
+      options,
+      reveal,
+    );
   return memo ? memo.layout(text, options, compute) : compute();
 }

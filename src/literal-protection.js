@@ -612,6 +612,13 @@ export function protectOpaqueLiterals(
     text: protectedPieces.join(""),
     inlineHtml,
     inlineEndings,
+    // A table lines up by the HTML that its cells contain, not by the longer
+    // placeholders that the printer sees.
+    reveal: (cell) =>
+      cell.replace(
+        new RegExp(`<span data-mq="${seed}_(\\d+)"></span>`, "gu"),
+        (_, index) => records[index].raw,
+      ),
     sentenceView: maskedLabel
       ? () => protectOpaqueLiterals(text, memo, endOfLine, true)
       : undefined,
