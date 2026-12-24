@@ -175,6 +175,28 @@ test("the title of a box is no missing label", () => {
     ]);
 });
 
+test("a link definition below a template command defines its label", () => {
+  for (const text of [
+    "See [b C][] and [e].\n\n{% include a.md %}\n[B  c]: https://d.e/\n[e]: f\n",
+    "- [a]: {{ site.url }}/b\n  [c]: {{ d }} https://e.f/\n",
+    "One\r\n{{ a }}\r\n[b]: <https://c.d/>\r\n",
+    "{{ a }}\n[{{ b }} c\\]d]: https://e.f/\n",
+  ])
+    assert.deepEqual(direct(text), [], text);
+  // Only a command can turn a line inside a paragraph into a definition.
+  assert.deepEqual(direct("{{ a }}\nOne\n[b]: https://c.d/\n"), [
+    ["markdown/no-bare-urls", 3, 6],
+    ["markdown/no-missing-label-refs", 3, 2],
+  ]);
+  assert.deepEqual(direct("{{ a }}\n[{{ b[0] }}]: https://c.d/\n"), [
+    ["markdown/no-missing-label-refs", 2, 7],
+  ]);
+  assert.deepEqual(direct("{{ a }}\n[b]: c\n\nhttps://d.e/ and [f]\n"), [
+    ["markdown/no-bare-urls", 4, 1],
+    ["markdown/no-missing-label-refs", 4, 19],
+  ]);
+});
+
 test("inline rules retain authored positions through inline structure", () => {
   assert.deepEqual(direct("[*label*][ ]\n"), [
     ["markdown/no-invalid-label-refs", 1, 10],

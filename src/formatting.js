@@ -11,6 +11,8 @@ import {
   canonicalizePolicy,
 } from "./policy-formatting.js";
 import {
+  keepsSeparateLines,
+  keepsTemplateCommands,
   literalBlocks,
   literalRunEnd,
   protectOpaqueLiterals,
@@ -117,6 +119,9 @@ async function guardedFormat(text, context, engine, memo, precheck) {
     layoutInput = normalized;
   const protectedLayout = protect(layoutInput);
   const layout = await layoutPolicy(protectedLayout);
+  // The sentence pass leaves these lines alone.
+  if (!keepsSeparateLines(text, tree(text), layout, tree(layout)))
+    fail("PRESERVATION", "The layout moved a line that another tool reads.");
   const sentenceInput =
     layout === layoutInput ? protectedLayout : protect(layout);
   if (
@@ -139,6 +144,8 @@ async function guardedFormat(text, context, engine, memo, precheck) {
   // next format.
   if (literalBlocks(result, tree(result)).size)
     fail("PRESERVATION", "Formatting created a display formula or a box.");
+  if (!keepsTemplateCommands(text, tree(text), result, tree(result)))
+    fail("PRESERVATION", "Formatting changed a template command.");
   if (endOfLine === "lf" && result.includes("\r"))
     fail("PRESERVATION", "LF output contains a physical carriage return.");
   const repeat = protect(result);
@@ -223,6 +230,10 @@ async function formatAroundBlocks(text, context, engine, memo, literal) {
       index,
       range,
       source: source.replace(/\r\n?|\n/gu, eol),
+      // kramdown applies an attribute line to the block right above it.
+      touches:
+        /^[ \t]*\{:[^{}]*\}[ \t]*(?:[\r\n]|$)/u.test(source) &&
+        original.children[first - 1]?.position.end.line === range.start - 1,
     });
     cursor = end;
   }
@@ -231,11 +242,12 @@ async function formatAroundBlocks(text, context, engine, memo, literal) {
   const masked = await guardedFormat(pieces.join(""), context, engine, memo);
   let next = 0;
   const output = masked.output.replace(
-    new RegExp("^" + prefix + "(\\d+)-->$", "gmu"),
-    (_, number) => {
+    new RegExp("((?<=\\n)\\r?\\n)?^" + prefix + "(\\d+)-->$", "gmu"),
+    (_, blank = "", number) => {
       if (String(next) !== number || next >= blocks.length)
         fail("PRESERVATION", "A held block moved during formatting.");
-      return blocks[next++].source;
+      const { source, touches } = blocks[next++];
+      return (touches ? "" : blank) + source;
     },
   );
   if (next !== blocks.length || (eol === "\n" && output.includes("\r")))

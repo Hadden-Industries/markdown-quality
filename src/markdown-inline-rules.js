@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { templateDefinitions } from "./literal-protection.js";
 import { lintDefaults } from "./preset.js";
 
 const inlineContainers = new Set(["heading", "paragraph", "tableCell"]);
@@ -104,8 +105,9 @@ function missingLabels(raw, offset, allowed, emit) {
         if (start !== left && /^\s+$/u.test(raw.slice(start, end))) continue;
       }
     }
-    if (end > start && !allowed.has(raw.slice(start, end).trim()))
-      emit("no-missing-label-refs", offset + start);
+    const label = raw.slice(start, end).trim();
+    if (end > start && !allowed.has(label))
+      emit("no-missing-label-refs", offset + start, label);
   }
 }
 
@@ -315,6 +317,12 @@ export function createInlineRules({ text, tree, config, emit }) {
         ...lintDefaults["markdown/no-missing-label-refs"][1].allowLabels,
       ])
     : undefined;
+  const definitions =
+    checkMissing || checkBare ? templateDefinitions(text, tree) : [];
+  const defined = new Set(
+    definitions.map(({ label }) => normalizedIdentifier(label)),
+  );
+  let definition = 0;
   const firstOpenBracket = checkInvalid ? text.indexOf(leftBracket) : -1;
   let block;
 
@@ -350,8 +358,12 @@ export function createInlineRules({ text, tree, config, emit }) {
           const raw = text.slice(start, end);
           if (checkInvalid) invalidLabels(raw, start, firstOpenBracket, emit);
           if (checkMissing)
-            missingLabels(raw, start, allowed, (rule, offset) => {
-              if (!isBoxTitle(text, offset)) emit(rule, offset);
+            missingLabels(raw, start, allowed, (rule, offset, label) => {
+              if (
+                !isBoxTitle(text, offset) &&
+                !defined.has(normalizedIdentifier(label))
+              )
+                emit(rule, offset);
             });
         }
         if (block && checkEmphasis && parent === block.node)
@@ -380,6 +392,8 @@ export function createInlineRules({ text, tree, config, emit }) {
         } else if (tag && !tag.closing && block.tag === undefined)
           block.tag = tag.name;
       } else if (checkBare && node.type === "link") {
+        while (definitions[definition]?.end <= start) definition++;
+        if (definitions[definition]?.start <= start) return;
         const raw = text.slice(start, end);
         if (
           node.url === raw ||

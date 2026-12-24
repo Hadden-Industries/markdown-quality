@@ -291,45 +291,87 @@ function columns(prefix) {
   return count;
 }
 
-// Find the rows of all paragraphs and what stands in front of their text: the
-// markers of the containers in the first row, and only quote markers below it.
+// Where does the content of a list item start? The first row of the item tells.
+function contentColumn(row, item) {
+  const from = item.position.start.column - 1;
+  const [, marker, space, content] = /^([-*+]|\d+[.)])([ \t]*)(.*)$/u.exec(
+    row.slice(from),
+  );
+  const start = columns(row.slice(0, from) + marker);
+  const width = columns(row.slice(0, from) + marker + space) - start;
+  return start + (content && width < 5 ? width : 1);
+}
+
+// Find the rows of all paragraphs, headings and tables. Tell what stands in
+// front of their text: the markers of the containers in the first row, and only
+// quote markers below it. A further row can stand outside every container.
 function proseRows(rows, tree) {
-  const found = new Map();
+  const found = [];
   const pending = [{ node: tree, quotes: 0 }];
   while (pending.length) {
-    const { node, quotes } = pending.pop();
+    const { node, quotes, outer, above, below } = pending.pop();
     const { type, position, children = [] } = node;
-    if (type === "paragraph") {
+    if (lineBlocks.has(type) || type === "table") {
       const marks = new RegExp(`^(?:[ \\t]*>){0,${quotes}}`, "u");
-      for (let at = position.start.line; at <= position.end.line; at++) {
-        const row = rows[at - 1];
+      const from = position.start.line;
+      for (let line = from; line <= position.end.line; line++) {
+        const row = rows[line - 1];
         const own =
-          at === position.start.line
+          line === from
             ? row.slice(0, position.start.column - 1)
             : marks.exec(row)[0];
-        found.set(at - 1, own + /^[ \t]*/u.exec(row.slice(own.length))[0]);
-      }
-    } else
-      for (const child of children)
-        pending.push({
-          node: child,
-          quotes: quotes + Number(type === "blockquote"),
+        const indent = /^[ \t]*/u.exec(row.slice(own.length))[0];
+        const column = columns(/^[ \t]*/u.exec(row)[0]);
+        found.push({
+          index: line - 1,
+          block: node,
+          marks: own + indent,
+          text: row.slice((own + indent).length).trimEnd(),
+          outside:
+            line > from &&
+            outer !== undefined &&
+            (outer === ">" ? !/^ {0,3}>/u.test(row) : column < outer),
+          // Does the row touch another one, in its block or in the next?
+          above: line > from || above,
+          below: line < position.end.line || below,
         });
+      }
+      continue;
+    }
+    let container = outer;
+    if (outer === undefined && type === "blockquote") container = ">";
+    if (outer === undefined && type === "footnoteDefinition") container = 4;
+    if (outer === undefined && type === "listItem")
+      container = contentColumn(rows[position.start.line - 1], node);
+    const touches = (one, other) =>
+      one?.position.end.line + 1 === other?.position.start.line;
+    for (const [i, child] of children.entries())
+      pending.push({
+        node: child,
+        quotes: quotes + Number(type === "blockquote"),
+        outer: container,
+        above: touches(children[i - 1], child),
+        below: touches(child, children[i + 1]),
+      });
   }
-  return Array.from(found).sort(([a], [b]) => a - b);
+  return found.sort((a, b) => a.index - b.index);
 }
+
+const rowsOf = (text) => text.split(/\r\n?|\n/u);
 
 // List each box with its rows, and each row of colons that starts or ends one.
 // Only prose can hold such a row, and an indented row right below colons belongs
 // to them.
 function boxes(text) {
-  const rows = text.split(/\r\n?|\n/u);
+  const rows = rowsOf(text);
   const found = [];
-  for (const [index, marks] of proseRows(rows, parse(text))) {
-    const title = rows[index].slice(marks.length).trimEnd();
+  for (const { index, marks, text: title, outside } of proseRows(
+    rows,
+    parse(text),
+  )) {
     const colons = title.startsWith(":::");
     if (!colons && !boxTitle.test(title)) continue;
-    const box = [title];
+    const box = [colons && outside ? title + " (outside)" : title];
     // The content stands in the same quotes as the title.
     const quotes = marks.split(">").length - 1;
     const inside = new RegExp(`^((?:[ \\t]*>){${quotes}}[ \\t]*)(.*)$`, "u");
@@ -357,4 +399,95 @@ export function damagedBoxes(before, after) {
         ...right.filter((box) => !left.includes(box)),
         `${left.length} before, ${right.length} after`,
       ];
+}
+
+// Liquid, Jinja, Hugo and kramdown read these before Markdown or instead of it. A
+// row of colons counts even inside an unfinished one.
+const command =
+  /(?:\{%(?:(?!\n:::)[^])*?%|\{\{(?:(?!\n:::)[^])*?\}|\{#(?:(?!\n:::)[^])*?#|\{:(?:(?!\n:::)[^])*?)\}/gu;
+const collapse = (value) => value.replace(/[\s>]+/gu, " ").trim();
+
+/** Find the rows of a block that another tool reads on their own: a row of
+ * colons, a run of rows with nothing but commands, and each row right below such a
+ * run that looks like a link definition. */
+export function* rowsReadAlone(rows) {
+  // HTML and then each command outside it become one character, and one more for
+  // each further row.
+  const mask = (char) => (value) =>
+    char + "\u0001".repeat(value.split(/[\n\u0001]/u).length - 1);
+  const masked = rows
+    .join("\n")
+    .replace(
+      /(?<!\\)(?:<!--[^]*?--!?>|<\/?[a-z][a-z0-9-]*(?:[\s/][^<>]*)?>)/giu,
+      mask("\u0002"),
+    )
+    .replace(command, mask("\0"));
+  let defines = false,
+    first = 0;
+  for (const line of masked.split("\n")) {
+    const last = first + line.split("\u0001").length;
+    const only = /^[\0-\u0002\s]*$/u.test(line) && line.includes("\0");
+    const definition =
+      (defines || line.includes("\0")) && /^\[[^\]]+\]:/u.test(line);
+    const colons = line.startsWith(":::");
+    if (only || definition || colons) yield { first, last, colons };
+    defines = only || (defines && definition);
+    first = last;
+  }
+}
+
+// List the template commands of a document, and the rows that count as a whole.
+function templates(text) {
+  const rows = rowsOf(text);
+  const blocks = Map.groupBy(proseRows(rows, parse(text)), (row) => row.block);
+  const commands = [],
+    alone = [];
+  for (const [block, found] of blocks) {
+    const texts = found.map((row) => row.text);
+    for (const [value] of texts.join("\n").matchAll(command))
+      commands.push([collapse(value), value.split("\n").length]);
+    // HTML cannot go on in the next row of a table.
+    const alones =
+      block.type === "table"
+        ? texts.flatMap((row, i) =>
+            Array.from(rowsReadAlone([row]), (found) => ({
+              ...found,
+              first: i,
+              last: i + 1,
+            })),
+          )
+        : rowsReadAlone(texts);
+    for (const { first, last, colons } of alones) {
+      if (colons) continue;
+      const value = collapse(texts.slice(first, last).join(" "));
+      // An attribute list belongs to the block above it, or else below it.
+      const touches =
+        /^\{:[^{}]*\}$/u.test(value) && block.type === "paragraph"
+          ? [found[first].above || (found[last - 1].below && "below")]
+          : [];
+      alone.push(JSON.stringify([value, found[first].outside, ...touches]));
+    }
+  }
+  return { commands, alone };
+}
+
+/** List what a template engine or kramdown would no longer find in the formatted
+ * text: a command with its characters, or a row that such a tool reads alone. */
+export function damagedCommands(before, after) {
+  if (!/\{[%{#:]/u.test(before)) return [];
+  const [left, right] = [templates(before), templates(after)];
+  const lost = left.commands
+    .filter(([value, breaks], i) => {
+      const [other, others] = right.commands[i] ?? [];
+      return value !== other || others > breaks;
+    })
+    .map(([value]) => value);
+  // A sentence break can leave another command alone, so look for each in turn.
+  let next = 0;
+  for (const row of left.alone) {
+    const at = right.alone.indexOf(row, next);
+    if (at < 0) lost.push(row);
+    else next = at + 1;
+  }
+  return lost;
 }

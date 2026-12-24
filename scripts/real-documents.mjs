@@ -18,7 +18,12 @@ import { terminalMarks } from "../src/sentence-policy.js";
 import { createSentenceRuntime } from "../src/sentence-runtime.js";
 import { paragraphs } from "../src/source-positions.js";
 import { checkTrailingWhitespace } from "../src/whitespace.js";
-import { damagedBoxes, damagedFormulas } from "../test/page-check.js";
+import {
+  damagedBoxes,
+  damagedCommands,
+  damagedFormulas,
+  rowsReadAlone,
+} from "../test/page-check.js";
 import { checkoutSnapperRuntime } from "./formatter-oracle/pinned-snapper.mjs";
 import { repositoryPython } from "./python-target.js";
 import { frontmatter } from "micromark-extension-frontmatter";
@@ -352,9 +357,11 @@ export async function observeDocument(text) {
     return result;
   }
   result.page = comparePages(text, output);
-  // Both renderers read a formula or a box as plain text, so check these apart.
+  // Both renderers read a formula, a box or a template command as plain text, so
+  // check these apart.
   result.damagedFormulas = damagedFormulas(text, output).length;
   result.damagedBoxes = damagedBoxes(text, output).length;
+  result.damagedCommands = damagedCommands(text, output).length;
   const reference = await (pinned ??= checkoutSnapperRuntime());
   let other;
   try {
@@ -377,9 +384,23 @@ export async function observeDocument(text) {
       candidate[paragraph].text,
       source.ranges,
     ))
-      result.events.push({ paragraph, ...event });
+      result.events.push({
+        paragraph,
+        ...nameSeparateLine(source.text, event),
+      });
   }
   return result;
+}
+
+// Snapper joins the lines that another tool reads on their own to the text next
+// to them. All of these differences have the same reason.
+function nameSeparateLine(text, event) {
+  if (event.kind !== "snapperJoin") return event;
+  const row = text.slice(0, event.offset).split("\n").length - 1;
+  for (const { first, last } of rowsReadAlone(text.split("\n")))
+    if (first <= row + 1 && row < last)
+      return { ...event, kind: "separateLine" };
+  return event;
 }
 
 // Bottom-k SHA-256 priorities give a reproducible draw independent of scheduling.
@@ -538,6 +559,7 @@ function totals() {
     disputed: 0,
     damagedFormulas: 0,
     damagedBoxes: 0,
+    damagedCommands: 0,
     repeat: 0,
     errors: 0,
     documentsWithErrors: 0,
@@ -545,6 +567,7 @@ function totals() {
     incomplete: 0,
     snapperSplit: 0,
     snapperJoin: 0,
+    separateLine: 0,
     authoredRemoval: 0,
     candidateSplit: 0,
   };
@@ -576,6 +599,7 @@ export async function recordObservation(file, observe, text = "") {
   counts.disputed = Number(page === "disputed");
   counts.damagedFormulas = observation.damagedFormulas ?? 0;
   counts.damagedBoxes = observation.damagedBoxes ?? 0;
+  counts.damagedCommands = observation.damagedCommands ?? 0;
   counts.wholeHold = Number(Boolean(wholeHold));
   counts.documentHeld = Number(Boolean(observation.documentHeld));
   counts.heldBlocks = observation.heldBlocks ?? 0;
@@ -619,6 +643,7 @@ export function summarize(records, accepted) {
       counts.disputed ||
       counts.damagedFormulas ||
       counts.damagedBoxes ||
+      counts.damagedCommands ||
       counts.repeat ||
       counts.errors
     )
@@ -631,11 +656,14 @@ export function summarize(records, accepted) {
         disputed: counts.disputed,
         damagedFormulas: counts.damagedFormulas,
         damagedBoxes: counts.damagedBoxes,
+        damagedCommands: counts.damagedCommands,
         repeat: counts.repeat,
         errors: counts.errors,
       });
     for (const event of events) {
       if (event.kind === "candidateSplit") continue;
+      if (event.kind === "separateLine" && accepted.separateLine?.trim())
+        continue;
       const item = { id, ...event };
       differences.push({ ...item, reason: reasons.get(eventKey(item)) });
     }
@@ -658,6 +686,7 @@ export function summarize(records, accepted) {
         !total.changed &&
         !total.damagedFormulas &&
         !total.damagedBoxes &&
+        !total.damagedCommands &&
         !total.repeat &&
         !total.errors,
     ) &&

@@ -10,6 +10,7 @@ import { packageConfigurationDefaults } from "../src/preset.js";
 import { createSentenceRuntime } from "../src/sentence-runtime.js";
 import {
   damagedBoxes,
+  damagedCommands,
   damagedFormulas,
   showsSamePage,
 } from "../test/page-check.js";
@@ -54,7 +55,7 @@ const formulaStructure = fragments(
   "\n¦\n¦\n¦\n\n¦\n\n¦\n- ¦\n> ¦\n  ¦\n1. ¦\n# ¦\n$$\n¦\n$$\na\n=\nb\n$$\n¦" +
     "\n$$\na\n---\nb\n$$\n¦\n$$\na\n- b\n+ c\n$$\n¦" +
     "\n  $$\n  a\n  =\n  b\n  $$\n¦\n$$\n1. a\n4. b\n$$\n¦\n- [ ] ¦\n- [x]   ¦" +
-    "\n- [ ] \r\n  ¦\n    ¦\n- [l]: ¦\n[l]:¦ | ¦" +
+    "\n- [ ] \r\n  ¦\n    ¦\n- [l]:\n$$\n¦ | ¦" +
     "\n| a | b |\n| - | - |\n| ¦\r\n",
 );
 const markdownProse = fragments(
@@ -81,6 +82,20 @@ const boxStructure = fragments(
   "\n¦\n¦\n\n¦\n\n¦\n    ¦\n    ¦\n    ¦\n\n    ¦\n\n    ¦\n\n        ¦\n\t¦\n  ¦" +
     "\n- ¦\n1. ¦\n    - ¦\n      ¦\n> ¦\n>     ¦\n# ¦\n    ```\n    a\n\n    b\n    ```\n¦" +
     "\n```\n¦\n| - |\n¦\\\n¦\r\n",
+);
+
+const templateProse = fragments(
+  "{% include a.md %}¦{% include a.md %}¦{{ b }}¦{{ b }}¦{%- if c -%}¦{% endif %}¦" +
+    '{% d "E. F" %}¦{% g _h_ %}¦{% i\n  j="k" %}¦{{ l | m }}¦{{ n[0] }}¦{{< o >}}¦' +
+    '{{% p %}}¦{# q #}¦{:.r}¦{:.r}¦{: .s #t}¦{:toc}¦[u v]: https://w.x/¦[y]: z "A. B"¦' +
+    "[c]:¦[d]: {{ e }}/f¦[{{ g }}](h)¦[i]({{ j }})¦`{{`¦`}}`¦`{% k %}`¦{{¦%}¦{%¦" +
+    '<!-- l -->¦<!-- m\nn -->¦<br>¦<a href="{{ o }}">¦</a>¦<https://p.q>¦:::note¦:::¦' +
+    "one¦two.¦Three¦four.¦Five!¦`x`¦*six*¦_seven¦eight_¦**s**¦[l](u)¦$a$¦| a |¦\\",
+);
+const templateStructure = fragments(
+  "\n¦\n¦\n¦\n¦\n¦\n\n¦\n\n¦\n- ¦\n-   ¦\n* ¦\n1. ¦\n10. ¦\n- [ ] ¦\n  ¦\n   ¦\n    ¦" +
+    "\n  - ¦\n\n  ¦\n> ¦\n>¦\n> - ¦\n[^1]: ¦\n\n[^1]: ¦\n# ¦\n---\n¦\n***\n¦\n===\n¦" +
+    "\n| - |\n¦\\\n¦  \n¦\r\n¦\n```\n¦\n$$\n",
 );
 
 // Keep a fragment that completes a tag next to the text it belongs to.
@@ -122,6 +137,7 @@ export const generatedDocuments = {
   formulas: documentsFrom([68, formulaProse], [32, formulaStructure]),
   "other Markdown": documentsFrom([60, markdownProse], [40, markdownStructure]),
   boxes: documentsFrom([50, boxProse], [50, boxStructure]),
+  templates: documentsFrom([50, templateProse], [50, templateStructure]),
 };
 
 const config = { ...packageConfigurationDefaults, analyzerLimits };
@@ -146,6 +162,7 @@ export async function firstHarm(source) {
   if (!showsSamePage(source, output)) return "changed page";
   if (damagedFormulas(source, output).length) return "damaged formula";
   if (damagedBoxes(source, output).length) return "damaged box";
+  if (damagedCommands(source, output).length) return "damaged command";
   if (again.output !== output) return "unstable format";
 }
 

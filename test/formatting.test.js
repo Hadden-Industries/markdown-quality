@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { comparePages } from "../scripts/real-documents.mjs";
 import { formatDocument, prepareFormattedDocument } from "../src/formatting.js";
 import { processLogicalDocument } from "../src/quality.js";
+import { auditSentenceLayout } from "../src/sentence-layout.js";
 import { damagedBoxes, damagedFormulas } from "./page-check.js";
 import {
   bindSentenceCheck,
@@ -268,8 +269,6 @@ test("the boxes and tabs of other tools stay as written", async () => {
     '??? "One. Two"\n    Three. Four.',
     '=== "C++"\n    ```cpp\n    a\n\n    b\n    ```\n\n=== "Python"\n    One. Two.',
     "::: a.b\n    options:\n      c: One. Two.",
-    // GFM reads the last line as a part of the last item.
-    "- One. Two.\n  - three\n:::",
   ]) {
     const text = "One. Two.\n\n" + box + "\n\nThree. Four.\n";
     const { output } = await formatPublicly(text);
@@ -312,6 +311,140 @@ test("a line of colons stays alone, and the text next to it is formatted", async
       assert.deepEqual(held, []);
       assert.equal((await formatPublicly(output)).output, output);
     }
+});
+
+test("a line with only template commands stays apart", async () => {
+  for (const [input, expected] of [
+    // The included text can define links, and so can the lines below it.
+    [
+      'One\ntwo\n{% include a.md %}\n{{ b }}\n[c d]: https://e.f/\n[g]: h "I. J"\nthree\nfour.\n',
+      'One two\n{% include a.md %}\n{{ b }}\n[c d]: https://e.f/\n[g]: h "I. J"\nthree four.\n',
+    ],
+    [
+      "[a]: {{ site.url }}/b\n[c]: {{ site.url }}/d\n",
+      "[a]: {{ site.url }}/b\n[c]: {{ site.url }}/d\n",
+    ],
+    [
+      "{%- if a -%}\nOne. *Two\nthree.*\n{%- endif -%}\n",
+      "{%- if a -%}\nOne.\n*Two three.*\n{%- endif -%}\n",
+    ],
+    [
+      'One\n{% include a\n  b="C. D" %}\ntwo\n{{< e "F. G" >}}\nthree\n',
+      'One\n{% include a\nb="C. D" %}\ntwo\n{{< e "F. G" >}}\nthree\n',
+    ],
+    [
+      "One\n{% comment %}<!-- a > b -->{% endcomment %}\ntwo\n{# c #}\nthree\n",
+      "One\n{% comment %}<!-- a > b -->{% endcomment %}\ntwo\n{# c #}\nthree\n",
+    ],
+    // An attribute line belongs to the block that it touches.
+    [
+      "# One\n{:.a}\n\nTwo\nthree\n{: #b}\n\n{:.c}\n## Four\n",
+      "# One\n{:.a}\n\nTwo three\n{: #b}\n\n{:.c}\n## Four\n",
+    ],
+  ])
+    for (const eol of ["\n", "\r\n"]) {
+      const { output, held } = await formatPublicly(
+        input.replaceAll("\n", eol),
+      );
+      assert.equal(output, expected);
+      assert.deepEqual(held, []);
+      assert.equal((await formatPublicly(output)).output, output);
+    }
+});
+
+test("format and check agree about a command next to a comment with several lines", async () => {
+  const input =
+    "- One\n  two\n  {% comment %}<!-- a > b\n  c -->{%\n  endcomment %}\n  three\n  four\n";
+  const output =
+    "- One two\n  {% comment %}<!-- a > b\n  c -->{%\n  endcomment %}\n  three four\n";
+  assert.equal((await formatPublicly(input)).output, output);
+  assert.equal((await formatPublicly(output)).output, output);
+  assert.deepEqual(auditSentenceLayout(output, parse(output)), []);
+});
+
+test("a line of another tool stays outside the list or quote above it", async () => {
+  for (const [input, expected] of [
+    [
+      "1. One\n   two\n{% data a %}\n{% data b %}\n1. Three. Four\n",
+      "1. One two\n{% data a %}\n{% data b %}\n2. Three.\n   Four\n",
+    ],
+    ["* a\n  * b\n{% endif %}\n", "- a\n  - b\n{% endif %}\n"],
+    ["1. a\n  {{ b }}\nc\n", "1. a\n{{ b }}\n   c\n"],
+    ["- [ ] a\n{{ b }}\nc\n", "- [ ] a\n{{ b }}\n      c\n"],
+    ["a\n   {{ b }}\n", "a\n{{ b }}\n"],
+    [">a\n{{ b }}\n", "> a\n{{ b }}\n"],
+    ["Use[^1] it.\n\n[^1]: a\n{{ b }}\n", "Use[^1] it.\n\n[^1]: a\n{{ b }}\n"],
+    [":::tip\n\n* One\n  two\n:::\n", ":::tip\n\n- One two\n:::\n"],
+    // An indented line belongs to the item.
+    ["*   a\n    {{ b }}\n", "- a\n  {{ b }}\n"],
+    [
+      "1. a\n\n   :::tip\n   One\n   two\n   :::\n",
+      "1. a\n\n   :::tip\n   One two\n   :::\n",
+    ],
+  ]) {
+    // A short footnote would move to the line of its label.
+    const { output, held } = await formatPublicly(input);
+    assert.equal(output, expected);
+    assert.deepEqual(held, []);
+    assert.equal((await formatPublicly(output)).output, output);
+    const lines = await formatPublicly(input.replaceAll("\n", "\r\n"));
+    assert.equal(lines.output, expected);
+  }
+});
+
+test("a block stays as written where Markdown reaches into a line of another tool", async () => {
+  for (const block of [
+    "|a|\n|-|\n|b|\n:::",
+    "|a|\n|-|\n{% if b %}\n|c|\n{% endif %}",
+    "{% if a %}\n---",
+    "- [ ]\n{% if a %}\n- b",
+    "- [ ]\n  {{ a }}",
+    "- a\n:::\n    b",
+    "|a|\n|-|\n::: b\n    c",
+    '{% assign a = "_b_" %}\nOne. Two.',
+    "One. Use {% link _a_.md %} here.",
+    "- One. Two.\n  {{ _a_ }}",
+    '|a|\n|-|\n!!! note "One"\n\n    Two.',
+  ]) {
+    const input = "One. Two.\n\n" + block + "\n\nThree. Four.\n";
+    const { output, held } = await formatPublicly(input);
+    assert.equal(output, "One.\nTwo.\n\n" + block + "\n\nThree.\nFour.\n");
+    assert.equal(held.length, 1);
+    assert.equal((await formatPublicly(output)).output, output);
+  }
+});
+
+test("a paragraph that stays as written keeps its attribute line below a heading", async () => {
+  const input = 'One\n===\n{:.a}\n{% b "_c_" %}\n\nTwo\nthree\n';
+  for (const eol of ["\n", "\r\n"]) {
+    const { output, held } = await formatPublicly(input.replaceAll("\n", eol));
+    assert.equal(output, '# One\n{:.a}\n{% b "_c_" %}\n\nTwo three\n');
+    assert.equal(held.length, 1);
+    assert.equal((await formatPublicly(output)).output, output);
+  }
+});
+
+test("text that only resembles a template command is formatted as before", async () => {
+  for (const [input, expected] of [
+    [
+      "Use {{ a }}\nand {% b %} here. Two.\n",
+      "Use {{ a }} and {% b %} here.\nTwo.\n",
+    ],
+    ["One\n{{ a }} two\nthree\n", "One {{ a }} two three\n"],
+    ["One\n{{ a\ntwo\n{ % b % }\nthree\n", "One {{ a two { % b % } three\n"],
+    ["{{ a\nb\n:::\nc }} d\n", "{{ a b\n:::\nc }} d\n"],
+    ["One\n{a: b}\n{}\ntwo\n", "One {a: b} {} two\n"],
+    // This command belongs to the tag, which can stand anywhere in the text.
+    ['One\n<br title="{{ a }}">\ntwo\n', 'One <br title="{{ a }}"> two\n'],
+    [
+      "One\n[a]: b\ntwo\n\n[a]: https://c.d/\n",
+      "One [a]: b two\n\n[a]: https://c.d/\n",
+    ],
+  ]) {
+    const { output, held } = await formatPublicly(input);
+    assert.equal(output, expected);
+    assert.deepEqual(held, []);
+  }
 });
 
 test("a sentence break cannot turn the rest of a line into a tab", async () => {

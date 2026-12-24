@@ -4,6 +4,7 @@ import {
   dollarLayout,
   expressionGap,
   literalChildren,
+  separateLines,
 } from "./literal-protection.js";
 import { digest, fail } from "./contracts.js";
 import { printableText } from "./source-positions.js";
@@ -175,6 +176,11 @@ function indentMarkers(plain, startsLine, continued) {
 function renderInlines(text, block, context) {
   const children = literalChildren(text, block);
   const { quotes, heading, table } = context;
+  // Such a line must not move into the list or quote above it.
+  const outside = new Set();
+  if (block.type === "paragraph")
+    for (const line of separateLines(text, block))
+      if (line.outside) outside.add(line.start);
   function renderChildren(node, identifier) {
     return literalChildren(text, node)
       .map((child, index, siblings) =>
@@ -200,9 +206,18 @@ function renderInlines(text, block, context) {
             afterBreak,
             Boolean(siblings?.[index + 1]),
           );
-        return context.taskContinuation
-          ? plain.replaceAll("\n", "\n" + context.taskContinuation)
-          : plain;
+        const indent = "\n" + (context.taskContinuation ?? "");
+        if (!outside.size || !node.position)
+          return plain.replaceAll("\n", indent);
+        const from = contentStart(node);
+        const starts = Array.from(
+          text.slice(from, node.position.end.offset).matchAll(eol),
+          ({ index: at, 0: value }) => from + at + value.length,
+        );
+        let row = 0;
+        return plain.replaceAll("\n", () =>
+          outside.has(starts[row++]) ? context.literalBreak : indent,
+        );
       }
       case "break":
         if (heading)
@@ -356,6 +371,16 @@ function prefixRows(value, first, continuation, empty = "") {
   );
 }
 
+// kramdown applies an attribute line to the block that it touches.
+function touchesAttributes(text, prior, node, reveal) {
+  const attributes = /^[ \t>]*\{:[^{}]*\}[ \t]*$/u;
+  const rows = ({ type, position: { start, end } }) =>
+    type === "paragraph"
+      ? lines(reveal(text.slice(start.offset, end.offset)))
+      : [""];
+  return attributes.test(rows(prior).at(-1)) || attributes.test(rows(node)[0]);
+}
+
 /** Print the package layout from the parsed document. Sentence placement and
  * the independent preservation/convergence checks belong to the caller. A caller
  * that puts placeholders into the text also names the text behind them. */
@@ -401,12 +426,14 @@ export function printMarkdown(
             ? "*"
             : "-"
           : "-";
+      let continuation = false;
       if (prior) {
         const adjacent =
           node.position.start.line === prior.position.end.line + 1;
-        const continuation =
+        continuation =
           (tight && adjacent) ||
           (adjacent && prior.type === "paragraph" && node.type === "list") ||
+          (adjacent && touchesAttributes(text, prior, node, reveal)) ||
           (prior.type === "definition" && node.type === "definition") ||
           (prior.type === "html" && node.type === "html" && adjacent);
         output.push(continuation ? "\n" : "\n\n");
@@ -418,7 +445,9 @@ export function printMarkdown(
       const blockContext = taskContinuation
         ? { ...context, taskContinuation }
         : context;
-      const value = block(node, blockContext, bullet, document && !prior);
+      // Dashes right below a paragraph would turn it into a heading.
+      const asterisks = continuation || (document && !prior);
+      const value = block(node, blockContext, bullet, asterisks);
       if (!listItem) output.push(value);
       else if (prior) {
         const { indent } = listItem;
@@ -441,7 +470,7 @@ export function printMarkdown(
     return output.join("");
   }
 
-  function block(node, context, bullet, opening) {
+  function block(node, context, bullet, asterisks) {
     switch (node.type) {
       case "paragraph":
         if (
@@ -464,7 +493,7 @@ export function printMarkdown(
       case "thematicBreak":
         if (context.listMarker)
           return context.listMarker === "*" ? "___" : "***";
-        return opening ? "***" : "---";
+        return asterisks ? "***" : "---";
       case "blockquote":
         return lines(
           blocks(node.children, {

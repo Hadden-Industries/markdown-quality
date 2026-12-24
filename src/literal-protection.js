@@ -5,7 +5,12 @@ import { parse } from "./analysis.js";
 import { rawTokens } from "./html-fragment.js";
 import { scanInlineMath } from "./inline-math.js";
 import { diagnosticPosition } from "./markdown-inlines.js";
-import { canContinueWithHtml, contentStart } from "./markdown-parser.js";
+import {
+  canContinueWithHtml,
+  contentStart,
+  continuationStart,
+  taskSeparator,
+} from "./markdown-parser.js";
 export {
   scanInlineMath as dollarLayout,
   scanInlineMath as inlineExpressions,
@@ -237,46 +242,203 @@ function* splitFormulaBlocks(source, tree) {
   }
 }
 
+// Jekyll, Hugo and similar tools replace such a command before Markdown reads the
+// page, and kramdown reads its attribute lists the same way.
+const commandEnds = { "{%": "%}", "{{": "}}", "{#": "#}", "{:": "}" };
+
+/** List the template commands in a text. Each one ends at the first closer, but
+ * not behind a line of colons, which starts or ends a box in any case. */
+function* templateCommands(text) {
+  const closers = new Map();
+  const colonLine = /[\r\n][ \t>]*:{3}/gu;
+  const nextColons = () => colonLine.exec(text)?.index ?? text.length;
+  let colons = nextColons();
+  let at = text.indexOf("{");
+  while (at >= 0) {
+    const start = at;
+    while (colons < start) colons = nextColons();
+    const closer = commandEnds[text.slice(start, start + 2)];
+    let end = closers.get(closer) ?? 0;
+    // Search for a closer only once, because a text can hold many openers.
+    if (closer && end >= 0 && end < start + 2) {
+      end = text.indexOf(closer, start + 2);
+      closers.set(closer, end);
+    }
+    const complete = closer && end >= 0 && end < colons;
+    at = complete ? end + closer.length : start + 1;
+    if (at > start + 1) yield { start, end: at };
+    at = text.indexOf("{", at);
+  }
+}
+
+// Put one character in the place of each range, and keep every offset.
+function maskRanges(text, ranges, char) {
+  const pieces = [];
+  let cursor = 0;
+  for (const { start, end } of ranges) {
+    pieces.push(text.slice(cursor, start), char.repeat(end - start));
+    cursor = end;
+  }
+  return pieces.join("") + text.slice(cursor);
+}
+
+/** Find the lines of a block that another tool reads on their own. Docusaurus,
+ * VuePress and Pandoc start and end a box with a line of colons. A template
+ * command can insert any text, so a line below it that looks like a link
+ * definition can be one. Nothing joins or splits these lines, and a line outside
+ * the containers of its paragraph stays outside. */
+export function separateLines(source, block) {
+  const { start, end } = block.position;
+  const raw = source.slice(start.offset, end.offset);
+  const found = [];
+  if (!/:::|\{[%{#:]/u.test(raw)) return found;
+  // Mask the HTML and then the commands outside it, because both can go on in the
+  // next line.
+  const tags = [];
+  const pending = [block];
+  while (pending.length) {
+    const node = pending.pop();
+    pushChildren(pending, node);
+    if (node.type === "html")
+      tags.push({
+        start: node.position.start.offset - start.offset,
+        end: node.position.end.offset - start.offset,
+      });
+  }
+  const text = maskRanges(raw, tags, "\u0001");
+  const masked = maskRanges(text, templateCommands(text), "\0");
+  let definitions = false;
+  for (const { index, 0: row } of masked.matchAll(/^.+$/gmu)) {
+    const line = row.replace(/^[ \t>]+/u, "");
+    const command = line.includes("\0");
+    const alone = command && /^[\0\u0001 \t]+$/u.test(line);
+    const label =
+      (command || definitions) && /^\[((?:\\.|[^\]\\])+)\]:/u.exec(line);
+    const definition = Boolean(label);
+    definitions = alone || (definitions && definition);
+    if (!alone && !definition && !line.startsWith(":::")) continue;
+    const from = start.offset + index;
+    const name = from + row.length - line.length + 1;
+    // The text of an empty task box starts in the next line.
+    const first = !index && !taskSeparator(block);
+    found.push({
+      start: from,
+      end: from + row.length,
+      first,
+      outside: !first && continuationStart(block, from) === from,
+      // The label of a possible definition, with its commands.
+      label: label ? source.slice(name, name + label[1].length) : undefined,
+    });
+  }
+  return found;
+}
+
+/** List the lines that a template command can turn into link definitions. */
+export function templateDefinitions(source, tree) {
+  const found = [];
+  if (/\{[%{#:]/u.test(source))
+    for (const { node } of eachBlock(tree, new Set(["paragraph"])))
+      for (const line of separateLines(source, node))
+        if (line.label !== undefined) found.push(line);
+  return found;
+}
+
+const proseBlocks = new Set(["heading", "paragraph", "table"]);
+
+/** Does a formatted text keep each template command? No character of it changes,
+ * and no line breaks inside it. */
+export function keepsTemplateCommands(before, beforeTree, after, afterTree) {
+  if (!/\{[%{#:]/u.test(before)) return true;
+  const list = (source, tree) =>
+    Array.from(eachBlock(tree, proseBlocks), ({ node: { position } }) => {
+      const raw = source.slice(position.start.offset, position.end.offset);
+      return Array.from(templateCommands(raw), ({ start, end }) => {
+        const rows = raw.slice(start, end).split(/\r\n?|\n/u);
+        const value = rows.join(" ").replace(/[ \t>]+/gu, " ");
+        return { value, breaks: rows.length };
+      });
+    }).flat();
+  const [old, commands] = [list(before, beforeTree), list(after, afterTree)];
+  return (
+    old.length === commands.length &&
+    old.every(
+      ({ value, breaks }, i) =>
+        value === commands[i].value && breaks >= commands[i].breaks,
+    )
+  );
+}
+
+/** Does a layout keep each line that another tool reads on its own? Such a line
+ * can lose its indentation, but it cannot move into a container or a row. */
+export function keepsSeparateLines(before, beforeTree, after, afterTree) {
+  if (!/:::|\{[%{#:]/u.test(before)) return true;
+  const list = (source, tree) =>
+    Array.from(eachBlock(tree, proseBlocks), ({ node }) =>
+      separateLines(source, node).map(({ start, end, first, outside }) => ({
+        value: source
+          .slice(start, end)
+          .replace(/[\s>]+/gu, " ")
+          .trim(),
+        place: Number(!first) + Number(outside),
+      })),
+    ).flat();
+  const [old, lines] = [list(before, beforeTree), list(after, afterTree)];
+  return (
+    old.length === lines.length &&
+    old.every(
+      ({ value, place }, i) =>
+        value === lines[i].value && place <= lines[i].place,
+    )
+  );
+}
+
 // Python-Markdown and its extensions read this line as the title of a box or a
 // tab. The lines below belong to it if they are indented by four more columns.
 const indentedBox =
   /^[ \t>]*(?:(?:!!!|\?{3}\+?) ?(?:[\p{L}\p{N}_-]+(?: +[\p{L}\p{N}_-]+)*(?: +".*")?|".*")|={3}[+!]* +".*")[ \t]*$/mu;
-// The lines below a line of colons can also belong to it by their indentation.
-const indentedLine = /\n(?: {4}|[ \t]*\t)/u;
+// Split a line into its text and the column where the text starts.
+function indentedText(line, marks) {
+  const [prefix] = marks.exec(line);
+  let column = 0;
+  for (const char of prefix) column += char === "\t" ? 4 - (column % 4) : 1;
+  return { text: line.slice(prefix.length), column };
+}
 
-/** Docusaurus, VuePress and Pandoc start and end a box with a line of colons.
- * Find these lines in a paragraph. They stay as they are, and nothing joins them. */
-export function colonLines(source, { position: { start, end } }) {
-  const raw = source.slice(start.offset, end.offset);
-  if (!raw.includes(":::")) return [];
-  return Array.from(
-    raw.matchAll(/^[ \t>]*:{3}.*$/gmu),
-    ({ index, 0: line }) => ({
-      start: start.offset + index,
-      end: start.offset + index + line.length,
-    }),
-  );
+// mkdocstrings reads the indented lines right below a line of colons, whatever
+// block the last of them belongs to.
+function opensIndentedBox(source, { position: { start, end } }) {
+  const lines = source
+    .slice(start.offset - start.column + 1)
+    .split(/\r\n?|\n/u, end.line - start.line + 2);
+  return lines.some((line, i) => {
+    const colons = indentedText(
+      line,
+      /^(?:[ \t>]|[-*+][ \t]|\d+[.)][ \t]|\[[ xX]\][ \t])*/u,
+    );
+    const below = indentedText(lines[i + 1] ?? "", /^[ \t>]*/u);
+    return (
+      colons.text.startsWith(":::") &&
+      below.text !== "" &&
+      below.column >= colons.column + 4
+    );
+  });
 }
 
 /** Find the top-level blocks with a box or a tab whose indentation counts. GFM
  * reads its lines as prose, which would lose their indentation or join, and the
  * rest as an indented code block. */
 function* boxBlocks(source, tree) {
-  for (const { node, index } of eachBlock(tree, textBlocks)) {
-    if (node.type !== "paragraph") continue;
+  for (const { node, index } of eachBlock(tree, proseBlocks)) {
     const { start, end } = node.position;
     const raw = source.slice(start.offset, end.offset);
-    const top = tree.children[index] === node;
-    const indented = indentedBox.test(raw);
     if (
-      !indented &&
-      (!colonLines(source, node).length || (top && !indentedLine.test(raw)))
+      !indentedBox.test(raw) &&
+      !(raw.includes(":::") && opensIndentedBox(source, node))
     )
       continue;
     yield index;
     const next = tree.children[index + 1];
     if (
-      indented &&
       next?.type === "code" &&
       /[ \t]/u.test(source[next.position.start.offset])
     )
@@ -621,12 +783,15 @@ export function protectOpaqueLiterals(
     text: protectedPieces.join(""),
     inlineHtml,
     inlineEndings,
-    // A table lines up by the HTML that its cells contain, not by the longer
-    // placeholders that the printer sees.
-    reveal: (cell) =>
-      cell.replace(
-        new RegExp(`<span data-mq="${seed}_(\\d+)"></span>`, "gu"),
-        (_, index) => records[index].raw,
+    // The printer sees placeholders. A table lines up by the HTML that its cells
+    // contain, and a paragraph can start with an attribute line.
+    reveal: (value) =>
+      value.replace(
+        new RegExp(
+          `<span data-mq="${seed}_(\\d+)"></span>|\`${seed}_(\\d+)\``,
+          "gu",
+        ),
+        (_, html, literal) => records[html ?? literal].raw,
       ),
     sentenceView: maskedLabel
       ? () => protectOpaqueLiterals(text, memo, endOfLine, true)

@@ -288,6 +288,13 @@ test("the published sentence examples match the formatter and retained findings 
       "Let $\\{a\\}_{k=1}^n$ and $\\{b\\}_{k=1}^n$ be given.\n",
     ],
     ["- more text", "Stop.\n        - more text\n", "Stop.\n    - more text\n"],
+    ['!!! note "Title"', '!!! note "Title"\n    One. Two.\n'],
+    [
+      "{% include file.md %}",
+      "One\ntwo\n{% include file.md %}\n[a]: https://b.c/\n",
+      "One two\n{% include file.md %}\n[a]: https://b.c/\n",
+    ],
+    ["{:.note}", "# One\n{:.note}\n"],
   ]) {
     assert.ok(section.includes("\x60" + example + "\x60"), example);
     const report = await processLogicalDocument({

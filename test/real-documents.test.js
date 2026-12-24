@@ -8,7 +8,12 @@ import {
   comparePages,
   sampleBreaks,
 } from "../scripts/real-documents.mjs";
-import { damagedBoxes, damagedFormulas, showsSamePage } from "./page-check.js";
+import {
+  damagedBoxes,
+  damagedCommands,
+  damagedFormulas,
+  showsSamePage,
+} from "./page-check.js";
 import { replaceFirst } from "./helpers.js";
 
 test("the sealed partition depends on the path alone", () => {
@@ -181,9 +186,42 @@ test("the box check sees what a site that knows these boxes would lose", () => {
     [":::note\nOne\n:::\n", ":::note One\n:::\n"],
     ["::: a.b\n    c:\n      d: e\n", "::: a.b\nc: d: e\n"],
     ["- one\n:::\n", "- one :::\n"],
+    ["- one\n:::\n", "- one\n  :::\n"],
+    ["|a|\n|-|\n:::\n", "| a |\n| - |\n| ::: |\n"],
     ["Stop. !!! note\n", "Stop.\n!!! note\n"],
   ])
     assert.notDeepEqual(damagedBoxes(before, after), [], before);
+});
+
+test("the command check sees what a template engine would lose", () => {
+  for (const [before, after] of [
+    ["Use {{  a }}\nhere. Two.\n", "Use {{ a }} here.\nTwo.\n"],
+    ["One. {% a %}\n", "One.\n{% a %}\n"],
+    ["*   a\n    {{ b }}\n", "- a\n  {{ b }}\n"],
+    ["1. a\n  {{ b }}\n", "1. a\n{{ b }}\n"],
+    ["{% a\n  b %}\n[c]: d\n", "{% a\nb %}\n[c]: d\n"],
+    ["One\n[a]: b\n", "One [a]: b\n"],
+    ['One\n<i title="{{ a }}">\n', 'One <i title="{{ a }}">\n'],
+    // An escaped tag is text, so its second row is no part of the first.
+    ["[a]: {{ b }} \\<!-- c\nd -->\ne\n", "[a]: {{ b }} \\<!-- c\nd --> e\n"],
+    ["```\n{% a %}\n{% b %}\n```\n", "```\n{% a %} {% b %}\n```\n"],
+  ])
+    assert.deepEqual(damagedCommands(before, after), [], before);
+  for (const [before, after] of [
+    ["One\n{% a %}\n", "One {% a %}\n"],
+    ["{% a %}\n[b]: c\n[d]: e\n", "{% a %}\n[b]: c [d]: e\n"],
+    ["{% a %}<!-- b > c -->\nOne\n", "{% a %}<!-- b > c --> One\n"],
+    ["{% a\n  b %}\nOne\n", "{% a b %} One\n"],
+    ["[a]: {{ b }}\n[c]: {{ d }}\n", "[a]: {{ b }} [c]: {{ d }}\n"],
+    ["1. a\n{{ b }}\n", "1. a\n   {{ b }}\n"],
+    ["> a\n{{ b }}\n", "> a\n> {{ b }}\n"],
+    ["|a|\n|-|\n{% b %}\n", "| a |\n| - |\n| {% b %} |\n"],
+    ["{% a %}\n---\n", "## {% a %}\n"],
+    ["Use {% a _b_ %}.\n", "Use {% a *b* %}.\n"],
+    ['Use {{< a "B. C" >}}.\n', 'Use {{< a "B.\nC" >}}.\n'],
+    ["# A\n{:.b}\n", "# A\n\n{:.b}\n"],
+  ])
+    assert.notDeepEqual(damagedCommands(before, after), [], before);
 });
 
 test("the approved possessive split matches Snapper with or without a definition", async () => {
@@ -215,7 +253,10 @@ test("the fixed sample records an open document and an explicit judgment for eac
         .map((file) => file.sha256),
     ),
   );
-  const { sample, differences } = await fixture("accepted-differences");
+  const { sample, differences, separateLine } = await fixture(
+    "accepted-differences",
+  );
+  assert.ok(separateLine.trim());
   assert.ok(sample.length >= 300);
   for (const entry of [...sample, ...differences]) {
     assert.ok(open.has(entry.id));
@@ -275,6 +316,8 @@ test("both partitions enforce every safety check with only anonymous totals for 
   for (const failure of [
     "changed",
     "damagedFormulas",
+    "damagedBoxes",
+    "damagedCommands",
     "refusals",
     "repeat",
     "errors",
@@ -582,6 +625,31 @@ test("the reference splits inside paired Czech speech but keeps equivalent high 
         : [],
     );
   }
+});
+
+test("one reason covers the lines that another tool reads on their own, and no others", async () => {
+  const { observeDocument, recordObservation, summarize } =
+    await import("../scripts/real-documents.mjs");
+  const { events } = await observeDocument(
+    "One\n{% include a.md %}\n[b]: c\ntwo\nthree\n\n:::note\nFour\n",
+  );
+  assert.deepEqual(
+    events.map(({ kind, paragraph }) => [kind, paragraph]),
+    [
+      ["separateLine", 0],
+      ["separateLine", 0],
+      ["separateLine", 0],
+      ["separateLine", 1],
+    ],
+  );
+  const visible = await recordObservation(
+    { path: "one.md", sha256: "id" },
+    async () => ({ events }),
+  );
+  const accepted = { differences: [], sample: [], separateLine: "A reason." };
+  assert.equal(summarize([visible], accepted).unaccepted, 0);
+  delete accepted.separateLine;
+  assert.equal(summarize([visible], accepted).unaccepted, 4);
 });
 
 test("an accepted reason belongs only to its own occurrence and its observed kind", async () => {

@@ -264,13 +264,26 @@ GitHub Flavored Markdown reads the same lines as ordinary text and code, so join
 
 - **MkDocs and other Python-Markdown:** a line such as `!!! note "Title"`, `??? note "Title"`, `???+ note "Title"` or `=== "Tab"` starts a box or a tab.
   It stays as written together with the indented text below it.
-- **Docusaurus, VuePress and Pandoc:** a line that starts with `:::` stays alone and unchanged.
-  The text between two such lines is formatted.
-  If a line of the paragraph is indented by four columns, the whole paragraph stays as written.
+  So does the whole list or quotation that contains one.
+- **Docusaurus, VuePress and Pandoc:** a line that starts with `:::` stays alone and unchanged, and the text next to it is formatted.
+  If the next line is indented by four more columns, the whole block stays as written.
 
-A list or quotation that contains a box stays as written as a whole.
 A `formatter/held` notice names the lines that stay as written.
 Python-Markdown nests lists by four columns, so set `layout.tabWidth` to `4` for such a site.
+
+### Template commands
+
+Jekyll, Hugo and similar tools replace commands such as `{% include file.md %}` and `{{ page.title }}` before Markdown reads the page.
+
+- A line with nothing but commands stays alone.
+  So do the link definitions right below it, and a check accepts them.
+- Such a line at the left margin below a list stays there, because its text can be the next item.
+- An attribute line of kramdown such as `{:.note}` stays next to its block, too.
+- If Markdown reads a part of a command in another way, for example as a table row, that block stays as written.
+  A `formatter/held` notice names its lines.
+
+A check cannot see which labels an included file defines.
+If it reports such labels as missing, set `markdown/no-missing-label-refs` to `off` for that site.
 
 ### Quotations and word endings
 

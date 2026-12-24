@@ -291,6 +291,14 @@ test("a reader sees no harm in the shapes that a search found once", async () =>
     "$$\na\n- [b]:\n$$\n",
     // The open comment reaches the footnote, which follows the body.
     "- [^1]: a\nb\n\n> <!-- c\nd -->\n",
+    "- [ ] \n{% a %}\n",
+    "- a\n:::\n    b\n",
+    "# a\n{:.b}\n{% c _d_ %}\n",
+    "***\n{:.a}\n***\n",
+    "# a\n{:.b}\n$$\nc\n$$\n",
+    "a {{ b }}\n\n[^1]: \\\n{{ b }}\n",
+    "{%\n:::a\n{% b %} :::\n",
+    "{% a\n  b %}<c\nd> e\n",
   ])
     assert.equal(await firstHarm(source), undefined, source);
 });
