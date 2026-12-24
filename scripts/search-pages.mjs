@@ -42,7 +42,7 @@ const prose = fragments(
 );
 // A repeated entry is that much more likely.
 const structure = fragments(
-  "\n¦\n¦\n¦\n¦\n\n¦\n\n¦\n\n¦\n> ¦> ¦- ¦\n- ¦\n  ¦\n\n  ¦\n\n[^1]: ¦\n\n    ",
+  "\n¦\n¦\n¦\n¦\n\n¦\n\n¦\n\n¦\n> ¦> ¦- ¦\n- ¦\n  ¦\n\n  ¦\n\n[^1]: ¦\n- [^1]: ¦\n\n    ",
 );
 const formulaProse = fragments(
   "$a$¦$¦$¦$x_{1}$¦$\\{a\\}¦_{k=1}^n$¦}_{i}$¦(b)_i¦_j$¦$c*d¦*e$¦**f$¦" +
@@ -54,7 +54,7 @@ const formulaStructure = fragments(
   "\n¦\n¦\n¦\n\n¦\n\n¦\n- ¦\n> ¦\n  ¦\n1. ¦\n# ¦\n$$\n¦\n$$\na\n=\nb\n$$\n¦" +
     "\n$$\na\n---\nb\n$$\n¦\n$$\na\n- b\n+ c\n$$\n¦" +
     "\n  $$\n  a\n  =\n  b\n  $$\n¦\n$$\n1. a\n4. b\n$$\n¦\n- [ ] ¦\n- [x]   ¦" +
-    "\n- [ ] \r\n  ¦\n    ¦ | ¦" +
+    "\n- [ ] \r\n  ¦\n    ¦\n- [l]: ¦\n[l]:¦ | ¦" +
     "\n| a | b |\n| - | - |\n| ¦\r\n",
 );
 const markdownProse = fragments(

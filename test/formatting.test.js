@@ -109,6 +109,7 @@ test("formatting stops where raw HTML leaves a literal, a tag or a comment open"
     '<div style="white-space: pre">\n\nfirst\nsecond\n\n</div>\n',
     // Footnotes follow the body, however early their definitions stand.
     "[^1]: first\n    second\n\nUse[^1] <pre> here.\n",
+    "- [^1]: first\n      second\n\nUse[^1] <pre> here.\n",
   ]) {
     const { output, held } = await formatPublicly(input);
     assert.equal(output, input);

@@ -285,6 +285,16 @@ for (const [endOfLine, seed] of [
   });
 }
 
+test("a reader sees no harm in the shapes that a search found once", async () => {
+  for (const source of [
+    // Markdown reads the last dollars as the destination of a link.
+    "$$\na\n- [b]:\n$$\n",
+    // The open comment reaches the footnote, which follows the body.
+    "- [^1]: a\nb\n\n> <!-- c\nd -->\n",
+  ])
+    assert.equal(await firstHarm(source), undefined, source);
+});
+
 // These documents mix prose with fragments that Markdown, a browser and a
 // formula reader can each understand differently.
 for (const [kind, documents] of Object.entries(generatedDocuments))

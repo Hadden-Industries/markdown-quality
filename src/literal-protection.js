@@ -172,14 +172,16 @@ function openLiteral(tree) {
 }
 
 const textBlocks = new Set(["heading", "paragraph", "tableCell"]);
+// The destination of a link definition can hold the dollars of a formula.
+const formulaBlocks = new Set([...textBlocks, "definition"]);
 
-// Visit each heading, paragraph and table cell with its top-level block.
-function* eachTextBlock({ children }) {
+// Visit each block of these types with its top-level block.
+function* eachBlock({ children }, types) {
   for (const [index, block] of children.entries()) {
     const pending = [block];
     while (pending.length) {
       const node = pending.pop();
-      if (textBlocks.has(node.type)) yield { node, index };
+      if (types.has(node.type)) yield { node, index };
       else pushChildren(pending, node);
     }
   }
@@ -193,7 +195,7 @@ function unpairedDisplay(source, block) {
   while (pending.length) {
     const node = pending.pop();
     pushChildren(pending, node);
-    if (node.type === "text" && node.position) {
+    if (["text", "definition"].includes(node.type) && node.position) {
       const { start, end } = node.position;
       for (const { index } of source
         .slice(start.offset, end.offset)
@@ -216,8 +218,12 @@ function startsLine(source, offset, block) {
 function* splitFormulaBlocks(source, tree) {
   const blankLine = /(?:\r\n|\r(?!\n)|\n)[ \t>]*[\r\n]/u;
   let first, start;
-  for (const { node, index } of eachTextBlock(tree)) {
-    if (node.type !== "paragraph" && exposesFormula(source, node)) yield index;
+  for (const { node, index } of eachBlock(tree, formulaBlocks)) {
+    if (
+      !["definition", "paragraph"].includes(node.type) &&
+      exposesFormula(source, node)
+    )
+      yield index;
     const unpaired = unpairedDisplay(source, node);
     if (unpaired === undefined) continue;
     const { offset } = node.position.end;
@@ -256,7 +262,7 @@ export function colonLines(source, { position: { start, end } }) {
  * reads its lines as prose, which would lose their indentation or join, and the
  * rest as an indented code block. */
 function* boxBlocks(source, tree) {
-  for (const { node, index } of eachTextBlock(tree)) {
+  for (const { node, index } of eachBlock(tree, textBlocks)) {
     if (node.type !== "paragraph") continue;
     const { start, end } = node.position;
     const raw = source.slice(start.offset, end.offset);
@@ -278,6 +284,8 @@ function* boxBlocks(source, tree) {
   }
 }
 
+const footnotes = new Set(["footnoteDefinition"]);
+
 /** Hold the blocks whose layout can change a formula or a box, and everything
  * from the first open literal to the end of the document. Footnotes are displayed
  * after the body, so an open literal reaches them. */
@@ -289,9 +297,10 @@ export function literalBlocks(text, tree) {
   if (/!!!|\?{3}|={3}|:{3}/u.test(text))
     for (const index of boxBlocks(text, tree)) held.add(index);
   const first = openLiteral(tree);
-  if (first < children.length)
-    for (const [index, { type }] of children.entries())
-      if (index >= first || type === "footnoteDefinition") held.add(index);
+  if (first < children.length) {
+    for (let index = first; index < children.length; index++) held.add(index);
+    for (const { index } of eachBlock(tree, footnotes)) held.add(index);
+  }
   return held;
 }
 
