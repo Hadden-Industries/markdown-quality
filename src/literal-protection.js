@@ -247,16 +247,17 @@ function* splitFormulaBlocks(source, tree) {
 const commandEnds = { "{%": "%}", "{{": "}}", "{#": "#}", "{:": "}" };
 
 /** List the template commands in a text. Each one ends at the first closer, but
- * not behind a line of colons, which starts or ends a box in any case. */
-function* templateCommands(text) {
+ * not behind a line of colons, which starts or ends a box in any case. Behind any
+ * line break it can only end if the lines do not count one by one. */
+function* templateCommands(text, byLine = false) {
   const closers = new Map();
-  const colonLine = /[\r\n][ \t>]*:{3}/gu;
-  const nextColons = () => colonLine.exec(text)?.index ?? text.length;
-  let colons = nextColons();
+  const limits = byLine ? /[\r\n]/gu : /[\r\n][ \t>]*:{3}/gu;
+  const nextLimit = () => limits.exec(text)?.index ?? text.length;
+  let limit = nextLimit();
   let at = text.indexOf("{");
   while (at >= 0) {
     const start = at;
-    while (colons < start) colons = nextColons();
+    while (limit < start) limit = nextLimit();
     const closer = commandEnds[text.slice(start, start + 2)];
     let end = closers.get(closer) ?? 0;
     // Search for a closer only once, because a text can hold many openers.
@@ -264,7 +265,7 @@ function* templateCommands(text) {
       end = text.indexOf(closer, start + 2);
       closers.set(closer, end);
     }
-    const complete = closer && end >= 0 && end < colons;
+    const complete = closer && end >= 0 && end < limit;
     at = complete ? end + closer.length : start + 1;
     if (at > start + 1) yield { start, end: at };
     at = text.indexOf("{", at);
@@ -306,7 +307,9 @@ export function separateLines(source, block) {
       });
   }
   const text = maskRanges(raw, tags, "\u0001");
-  const masked = maskRanges(text, templateCommands(text), "\0");
+  // Each row of a table stands for itself.
+  const commands = templateCommands(text, block.type === "table");
+  const masked = maskRanges(text, commands, "\0");
   let definitions = false;
   for (const { index, 0: row } of masked.matchAll(/^.+$/gmu)) {
     const line = row.replace(/^[ \t>]+/u, "");

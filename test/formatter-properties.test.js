@@ -299,6 +299,7 @@ test("a reader sees no harm in the shapes that a search found once", async () =>
     "a {{ b }}\n\n[^1]: \\\n{{ b }}\n",
     "{%\n:::a\n{% b %} :::\n",
     "{% a\n  b %}<c\nd> e\n",
+    '{{<a b="{{ c }}">\n| - |\n[d]: {{ e }}/f\n',
   ])
     assert.equal(await firstHarm(source), undefined, source);
 });
