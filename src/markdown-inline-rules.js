@@ -113,14 +113,11 @@ function missingLabels(raw, offset, allowed, emit) {
 
 /** Docusaurus reads the brackets right after the name in a line of colons as the
  * title of a box, so they are no reference to a missing label. */
+const boxTitle = /(?<=(?:^|[\r\n])[ \t>]*:{3,}[ \t]*[\p{L}\p{N}_-]+\[)/uy;
 function isBoxTitle(text, label) {
-  const line = Math.max(
-    text.lastIndexOf("\n", label - 1),
-    text.lastIndexOf("\r", label - 1),
-  );
-  return /^[ \t>]*:{3,}[ \t]*[\p{L}\p{N}_-]+\[$/u.test(
-    text.slice(line + 1, label),
-  );
+  // Read backwards from the label only as far as the line can match.
+  boxTitle.lastIndex = label;
+  return boxTitle.test(text);
 }
 
 function emphasisMarkers(text, start, end, pending, emit) {
@@ -320,7 +317,9 @@ export function createInlineRules({ text, tree, config, emit }) {
   const definitions =
     checkMissing || checkBare ? templateDefinitions(text, tree) : [];
   const defined = new Set(
-    definitions.map(({ label }) => normalizedIdentifier(label)),
+    definitions.flatMap(({ label }) =>
+      label === undefined ? [] : [normalizedIdentifier(label)],
+    ),
   );
   let definition = 0;
   const firstOpenBracket = checkInvalid ? text.indexOf(leftBracket) : -1;

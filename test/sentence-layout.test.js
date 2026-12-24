@@ -3685,6 +3685,11 @@ test("the dots of a name or a range neither end a sentence nor hold the paragrap
       "In .NET they raise it.\nPin the SDK.\n",
     ],
     [".NET\nis here. It runs.\n", ".NET is here.\nIt runs.\n"],
+    ['Use ".NET" here. It runs.\n', 'Use ".NET" here.\nIt runs.\n'],
+    [
+      "Use “.NET” or **.NET** here. It runs.\n",
+      "Use “.NET” or **.NET** here.\nIt runs.\n",
+    ],
     ["Read CALs 0..N first. Then go.\n", "Read CALs 0..N first.\nThen go.\n"],
     ["Pick A..Z here. Then go.\n", "Pick A..Z here.\nThen go.\n"],
     ["Use [.NET](a.md) now. It runs.\n", "Use [.NET](a.md) now.\nIt runs.\n"],
@@ -3697,6 +3702,7 @@ test("the dots of a name or a range neither end a sentence nor hold the paragrap
   for (const input of [
     "Stop!Then go. It runs.\n",
     "(Stop).Then go. It runs.\n",
+    'Say "Stop".Then go. It runs.\n',
   ]) {
     assert.equal(formatSentences(input, parse(input)), input);
     assert.ok(kinds(input).some(([, kind]) => kind === "fused"));

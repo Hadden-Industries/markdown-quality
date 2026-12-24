@@ -11,6 +11,7 @@ import {
   canonicalizePolicy,
 } from "./policy-formatting.js";
 import {
+  holdReferences,
   keepsSeparateLines,
   keepsTemplateCommands,
   literalBlocks,
@@ -195,6 +196,31 @@ async function formatAroundBlocks(text, context, engine, memo, literal) {
   let version = 0;
   while (occupied.has(String(version))) version++;
   const prefix = "<!--mdq-held-" + version + "-";
+  const linesFrom = (first, last) => {
+    const range = {
+      start: linesOfBlock(original.children[first]).start,
+      end: linesOfBlock(original.children[last]).end,
+    };
+    const start = starts[range.start - 1];
+    let end = starts[range.end] ?? text.length;
+    if (text[end - 1] === "\n") end--;
+    if (text[end - 1] === "\r") end--;
+    return { range, start, end, source: text.slice(start, end) };
+  };
+  const failed = new Set();
+  for (const index of original.children.keys())
+    if (!literal.has(index))
+      try {
+        const { source } = linesFrom(index, index);
+        await guardedFormat(source, context, engine, memo);
+      } catch (error) {
+        requireRecoverable(error);
+        failed.add(index);
+      }
+  // A run of literal blocks gives one notice, and so do the blocks that refer to
+  // it. Every other block stands for itself.
+  const kept = holdReferences(original, new Set([...literal, ...failed]));
+  const runs = new Set([...kept].filter((index) => !failed.has(index)));
   const pieces = [],
     blocks = [];
   let cursor = 0;
@@ -205,24 +231,9 @@ async function formatAroundBlocks(text, context, engine, memo, literal) {
       : "\n";
   for (let index = 0; index < original.children.length; index++) {
     const first = index;
-    if (literal.has(first)) index = literalRunEnd(literal, first);
-    const range = {
-      start: linesOfBlock(original.children[first]).start,
-      end: linesOfBlock(original.children[index]).end,
-    };
-    const start = starts[range.start - 1];
-    let end = starts[range.end] ?? text.length;
-    if (text[end - 1] === "\n") end--;
-    if (text[end - 1] === "\r") end--;
-    const source = text.slice(start, end);
-    if (!literal.has(first)) {
-      try {
-        await guardedFormat(source, context, engine, memo);
-        continue;
-      } catch (error) {
-        requireRecoverable(error);
-      }
-    }
+    if (!kept.has(first)) continue;
+    if (runs.has(first)) index = literalRunEnd(runs, first);
+    const { range, start, end, source } = linesFrom(first, index);
     if (start < cursor) return holdDocument(text);
     pieces.push(text.slice(cursor, start), prefix + blocks.length + "-->");
     blocks.push({

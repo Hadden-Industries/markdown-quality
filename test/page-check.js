@@ -123,7 +123,8 @@ function read(html) {
         Boolean(
           node.attrs?.some(
             ({ name, value }) =>
-              name === "style" && /white-space/iu.test(value),
+              // A CSS escape can spell any name.
+              name === "style" && /white-space|\\/iu.test(value),
           ),
         );
       for (const child of (node.content ?? node).childNodes ?? [])
@@ -166,7 +167,8 @@ const literal = "\0",
   doubleDollar = "\u0001",
   lineEdge = "\u0002",
   blankLine = "\u0003",
-  blockStart = "\u0004";
+  blockStart = "\u0004",
+  greaterThan = "\u0005";
 
 // Replace each literal, and mark where the content of a line block starts. A
 // list marker or a task box in front of it is not part of the line.
@@ -197,7 +199,7 @@ function markSource(text, block) {
 // ends the formula, and a display formula has its dollars at the edge of a line.
 function compact(marked) {
   return marked
-    .replace(/(?<![\\$])\$\$(?!\$)/gu, doubleDollar)
+    .replace(/\\[^]|\$+/gu, (run) => (run === "$$" ? doubleDollar : run))
     .replace(/(?:\r\n?|\n)[ \t>]*/gu, "\n")
     .replace(/\n{2,}/gu, `\n${blankLine}\n`)
     .replace(/[\n\u0004][ \t]*(?=\u0001)|(?<=\u0001)[ \t]*\n/gu, lineEdge)
@@ -257,15 +259,48 @@ function inlineFormulas(text) {
   );
 }
 
+// Within a display formula, only as many quote markers belong to the quotes as
+// stand in front of its first dollars. Any further one means greater than, even
+// where Markdown reads a quote.
+function markOperators(marked) {
+  let open = false,
+    depth = 0;
+  return marked
+    .split(/\r\n?|\n/u)
+    .map((line) => {
+      let rest = line;
+      for (let i = 0; !open || i < depth; i++) {
+        const [marker] = /^[ \t]*>/u.exec(rest) ?? [];
+        if (!marker) break;
+        rest = rest.slice(marker.length);
+      }
+      const before = open;
+      // So far to the right, the sign can be text as well as a quote marker. More
+      // dollars leave no pair that is certain.
+      if (open && /^(?: {4}|[ \t]*\t)[ \t>]*>[ \t]*$/u.test(line))
+        return doubleDollar.repeat(2);
+      const dollars = (rest.match(/\\[^]|\$+/gu) ?? []).filter(
+        (run) => run === "$$",
+      ).length;
+      if (!rest.trim()) open = false;
+      else if (dollars % 2) open = !open;
+      if (open && !before) {
+        const front = line.slice(0, line.indexOf("$$"));
+        depth = front.split(">").length - 1;
+      }
+      return before ? rest.replace(/^([ \t]*)>/u, "$1" + greaterThan) : rest;
+    })
+    .join("\n");
+}
+
 // The start of a text is the edge of a line, too.
-const compactDocument = (text, tree) => compact("\n" + markSource(text, tree));
+const wholeDocument = (text) => "\n" + markSource(text, parse(text));
 
 /** List the formulas of a text that its formatted version no longer has. A site
  * can read formulas before Markdown does, so only their spacing may change. */
 export function damagedFormulas(before, after) {
-  const tree = parse(before);
-  const formulas = splitDisplayFormulas(compactDocument(before, tree));
-  const pending = [tree];
+  const formulas = [];
+  const pending = [parse(before)];
   while (pending.length) {
     const node = pending.pop();
     if (lineBlocks.has(node.type) || node.type === "tableCell") {
@@ -274,10 +309,28 @@ export function damagedFormulas(before, after) {
       formulas.push(...inlineFormulas(marked).map(compact));
     } else pending.push(...(node.children ?? []));
   }
-  const output = compactDocument(after, parse(after));
-  return Array.from(new Set(formulas)).filter(
-    (formula) => !formula.includes(literal) && !output.includes(formula),
-  );
+  const document = wholeDocument(after);
+  const plain = compact(document),
+    marked = compact(markOperators(document));
+  // A new blank line can change which dollars come first, so a formula across
+  // several blocks can also stand in the plain text of the output. That text has
+  // no greater-than sign at the start of a line.
+  const inPlainText = (formula) =>
+    new RegExp(
+      formula
+        .replace(/[.*+?^\x24{}()|[\]\\]/gu, "\\$&")
+        .replaceAll(greaterThan, blankLine + "?"),
+      "u",
+    ).test(plain);
+  const split = splitDisplayFormulas(
+    compact(markOperators(wholeDocument(before))),
+  ).filter((formula) => !marked.includes(formula) && !inPlainText(formula));
+  return Array.from(
+    new Set([
+      ...formulas.filter((formula) => !plain.includes(formula)),
+      ...split,
+    ]),
+  ).filter((formula) => !formula.includes(literal));
 }
 
 // Python-Markdown and its extensions read this as the title of a box or a tab.
@@ -407,9 +460,35 @@ const command =
   /(?:\{%(?:(?!\n:::)[^])*?%|\{\{(?:(?!\n:::)[^])*?\}|\{#(?:(?!\n:::)[^])*?#|\{:(?:(?!\n:::)[^])*?)\}/gu;
 const collapse = (value) => value.replace(/[\s>]+/gu, " ").trim();
 
+// List each command of a document exactly as written, together with the code that
+// it highlights. A command can go on behind a blank line, whatever blocks Markdown
+// reads there. An opener in code is an example.
+function exactCommands(text) {
+  let source = "",
+    from = 0;
+  const pending = [parse(text)];
+  while (pending.length) {
+    const { type, position, children } = pending.pop();
+    if (["code", "inlineCode", "yaml"].includes(type)) {
+      const { start, end } = position;
+      const code = text.slice(start.offset, end.offset).replaceAll("{", "\0");
+      source += text.slice(from, start.offset) + code;
+      from = end.offset;
+    } else pending.push(...(children ?? []).toReversed());
+  }
+  source += text.slice(from);
+  return (
+    source
+      .replace(/\r\n?/gu, "\n")
+      .match(
+        /\{% *highlight\b[^]*?\{% *endhighlight *%\}|\{\{([<%]) *highlight\b[^]*?\{\{\1 *\/ *highlight *[>%]\}\}|\{%(?:(?!\n[ \t>]*:::)[^])*?%\}|\{\{(?:(?!\n[ \t>]*:::)[^])*?\}\}|\{#(?:(?!\n[ \t>]*:::)[^])*?#\}/gu,
+      ) ?? []
+  );
+}
+
 /** Find the rows of a block that another tool reads on their own: a row of
  * colons, a run of rows with nothing but commands, and each row right below such a
- * run that looks like a link definition. */
+ * run that looks like a link definition or completes one. */
 export function* rowsReadAlone(rows) {
   // HTML and then each command outside it become one character, and one more for
   // each further row.
@@ -423,13 +502,21 @@ export function* rowsReadAlone(rows) {
     )
     .replace(command, mask("\0"));
   let defines = false,
+    missing = "",
     first = 0;
   for (const line of masked.split("\n")) {
     const last = first + line.split("\u0001").length;
     const only = /^[\0-\u0002\s]*$/u.test(line) && line.includes("\0");
-    const definition =
-      (defines || line.includes("\0")) && /^\[[^\]]+\]:/u.test(line);
     const colons = line.startsWith(":::");
+    // The destination can stand in the row below the label, and a title below it.
+    const completes =
+      (missing === "url" && /^[^\s[]\S*(?:\s+["'(].*)?$/u.test(line)) ||
+      (missing && /^(?:"[^"]*"|'[^']*'|\([^()]*\))$/u.test(line));
+    const label =
+      (defines || line.includes("\0")) && /^\[[^\]]+\]:\s*(.*)$/u.exec(line);
+    const definition = Boolean(label) || (completes && !only && !colons);
+    if (label) missing = label[1] ? "title" : "url";
+    else missing = missing === "url" && definition ? "title" : "";
     if (only || definition || colons) yield { first, last, colons };
     defines = only || (defines && definition);
     first = last;
@@ -444,8 +531,10 @@ function templates(text) {
     alone = [];
   for (const [block, found] of blocks) {
     const texts = found.map((row) => row.text);
+    // The exact comparison covers every other kind of command.
     for (const [value] of texts.join("\n").matchAll(command))
-      commands.push([collapse(value), value.split("\n").length]);
+      if (value.startsWith("{:"))
+        commands.push([collapse(value), value.split("\n").length]);
     // HTML cannot go on in the next row of a table.
     const alones =
       block.type === "table"
@@ -482,6 +571,9 @@ export function damagedCommands(before, after) {
       return value !== other || others > breaks;
     })
     .map(([value]) => value);
+  const exact = exactCommands(after);
+  for (const [i, value] of exactCommands(before).entries())
+    if (value !== exact[i]) lost.push(value);
   // A sentence break can leave another command alone, so look for each in turn.
   let next = 0;
   for (const row of left.alone) {

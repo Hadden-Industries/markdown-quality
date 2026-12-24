@@ -1409,11 +1409,15 @@ function followsAbbreviation(text, start, paragraphStart, initials = true) {
   );
 }
 
-// The dots of a name such as .NET or of a range such as 0..N end nothing.
+// The dots of a name such as .NET or of a range such as 0..N end nothing. The name
+// can stand in quotation marks or in styled text, but its dot follows a space, a
+// slash or an opening bracket.
+const beforeName = /(?:^|[\s\p{Ps}/])["'\p{Pi}*_~]{0,3}$/u;
 function dotsWithinWord(text, { raw, start, end }) {
   return (
     (raw === ".." ||
-      (raw === "." && /[\s\p{Ps}/]/u.test(text[start - 1] ?? " "))) &&
+      (raw === "." &&
+        beforeName.test(text.slice(Math.max(0, start - 4), start)))) &&
     letterOrDigit.test(text.slice(end, end + 2))
   );
 }

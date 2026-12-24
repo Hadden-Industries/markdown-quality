@@ -112,6 +112,9 @@ test("the page check sees spacing exactly where a browser keeps it", () => {
     '<div style="white-space: pre">',
     // The attribute takes the end tag as its value.
     "<pre><a title= </pre>",
+    '<div style="white\\2d space: pre">',
+    // The section ends the apparent end tag only within the graphic.
+    "<pre><svg><![CDATA[> </svg></pre>]]></svg>",
     // GitHub filters the outer tag, and the inner one then opens an element.
     "Use <script><pre></script> here.",
   ])
@@ -144,6 +147,8 @@ test("the formula check sees what a site that reads formulas first would lose", 
     ["Let $a\n    > b$ be.\n", "Let $a > b$ be.\n"],
     // The parser puts the paragraph after an empty task box inside its line end.
     ["$$\n- [x] \r\n\t$$\n", "$$\n- [x] \n\t$$\n"],
+    // A quote marker with nothing behind it ends the first formula.
+    ["> $$\n> \n$$\na\n$$\n", "> $$\n>\n$$\na\n$$\n"],
     // Markdown reads this formula as a table. The text starts a line, too.
     ["\n$$\n|-\n$$\n", "$$\n|-\n$$\n"],
   ])
@@ -158,6 +163,10 @@ test("the formula check sees what a site that reads formulas first would lose", 
     ["The sum is\n$$\na\n$$\n", "The sum is $$\na\n$$\n"],
     ["$$\na\n$$\nMore.\n", "$$\na\n$$ More.\n"],
     ["$$\na\n- b\n$$\n", "$$\na\n\n- b\n$$\n"],
+    // An even run of backslashes escapes no dollar.
+    ["$$\n_a_\\\\$$\n", "$$\n*a*\\\\$$\n"],
+    // This sign means greater than, although Markdown reads a quote.
+    ["- $$\n  a\n  >\n  b\n  =\n  c\n  $$\n", "- $$ a\n  >\n  # b\n  c $$\n"],
     // No line break ends a formula, whatever stands next to it.
     ["Let $a!\n_u_ b$ be.\n", "Let $a!\n*u* b$ be.\n"],
     ["Let $a\\\n_u_ b$ be.\n", "Let $a\\\n*u* b$ be.\n"],
@@ -195,11 +204,10 @@ test("the box check sees what a site that knows these boxes would lose", () => {
 
 test("the command check sees what a template engine would lose", () => {
   for (const [before, after] of [
-    ["Use {{  a }}\nhere. Two.\n", "Use {{ a }} here.\nTwo.\n"],
+    ["Use {{  a }}\nhere. Two.\n", "Use {{  a }} here.\nTwo.\n"],
     ["One. {% a %}\n", "One.\n{% a %}\n"],
     ["*   a\n    {{ b }}\n", "- a\n  {{ b }}\n"],
     ["1. a\n  {{ b }}\n", "1. a\n{{ b }}\n"],
-    ["{% a\n  b %}\n[c]: d\n", "{% a\nb %}\n[c]: d\n"],
     ["One\n[a]: b\n", "One [a]: b\n"],
     ['One\n<i title="{{ a }}">\n', 'One <i title="{{ a }}">\n'],
     // An escaped tag is text, so its second row is no part of the first.
@@ -212,6 +220,11 @@ test("the command check sees what a template engine would lose", () => {
     ["{% a %}\n[b]: c\n[d]: e\n", "{% a %}\n[b]: c [d]: e\n"],
     ["{% a %}<!-- b > c -->\nOne\n", "{% a %}<!-- b > c --> One\n"],
     ["{% a\n  b %}\nOne\n", "{% a b %} One\n"],
+    ["{% a\n  b %}\n[c]: d\n", "{% a\nb %}\n[c]: d\n"],
+    ["Use {{  a }} here.\n", "Use {{ a }} here.\n"],
+    // The destination and the title of a definition can stand below its label.
+    ["{% a %}\n[b]:\nc\nd\n", "{% a %}\n[b]:\nc d\n"],
+    ['{% a %}\n[b]: c\n"D"\ne\n', '{% a %}\n[b]: c\n"D" e\n'],
     ["[a]: {{ b }}\n[c]: {{ d }}\n", "[a]: {{ b }} [c]: {{ d }}\n"],
     ["1. a\n{{ b }}\n", "1. a\n   {{ b }}\n"],
     ["> a\n{{ b }}\n", "> a\n> {{ b }}\n"],

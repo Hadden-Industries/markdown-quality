@@ -5,8 +5,13 @@
 import { defaultAnalyzerLimits as analyzerLimits } from "../src/analyzer-limits.js";
 import { digest, OperationError } from "../src/contracts.js";
 import { resolveEngineTool } from "../src/engine-identity.js";
-import { prepareFormattedDocument } from "../src/formatting.js";
+import {
+  heldDiagnostics,
+  prepareFormattedDocument,
+} from "../src/formatting.js";
 import { packageConfigurationDefaults } from "../src/preset.js";
+import { checkProse } from "../src/prose-diagnostics.js";
+import { checkSentences } from "../src/sentence-checks.js";
 import { createSentenceRuntime } from "../src/sentence-runtime.js";
 import {
   damagedBoxes,
@@ -30,7 +35,8 @@ const awkwardHtml = fragments(
     "<noscript>¦</noscript>¦<iframe>¦</iframe>¦" +
     '<p style="white-space:pre">¦<select>¦</select>¦<option>¦' +
     '<script><pre></script>¦<?x > <pre> ?>¦<a title="</pre>">¦' +
-    '<code class="a">¦<CODE>¦</Code >',
+    '<code class="a">¦<CODE>¦</Code >¦<![CDATA[> </svg></pre>]]>¦' +
+    '<p style="white\\2d space:pre">',
 );
 const commonHtml = fragments(
   '<pre>¦</pre>¦<code>¦</code>¦<div>¦</div>¦<b>¦</b>¦<br>¦<a href="x">¦</a>¦' +
@@ -49,11 +55,11 @@ const formulaProse = fragments(
   "$a$¦$¦$¦$x_{1}$¦$\\{a\\}¦_{k=1}^n$¦}_{i}$¦(b)_i¦_j$¦$c*d¦*e$¦**f$¦" +
     "$[u^k](\\s_f)$¦[l](u)¦`$`¦`x$y`¦<b>¦</b>¦![i](u$v)¦~~g$¦$h~~¦\\$¦$5¦7$¦" +
     "one¦two.¦Three¦*four*¦_five_¦**six**¦https://a.b/$c¦[^1]¦文。¦$$¦$$a¦" +
-    "\u00a0¦\u3000",
+    "\u00a0¦\u3000¦\\\\$$¦\\\\\\$$",
 );
 const formulaStructure = fragments(
   "\n¦\n¦\n¦\n\n¦\n\n¦\n- ¦\n> ¦\n  ¦\n1. ¦\n# ¦\n$$\n¦\n$$\na\n=\nb\n$$\n¦" +
-    "\n$$\na\n---\nb\n$$\n¦\n$$\na\n- b\n+ c\n$$\n¦" +
+    "\n$$\na\n---\nb\n$$\n¦\n$$\na\n- b\n+ c\n$$\n¦\n$$\na\n>\nb\n=\nc\n$$\n¦\n>\n¦" +
     "\n  $$\n  a\n  =\n  b\n  $$\n¦\n$$\n1. a\n4. b\n$$\n¦\n- [ ] ¦\n- [x]   ¦" +
     "\n- [ ] \r\n  ¦\n    ¦\n- [l]:\n$$\n¦ | ¦" +
     "\n| a | b |\n| - | - |\n| ¦\r\n",
@@ -74,7 +80,7 @@ const markdownStructure = fragments(
 
 const boxProse = fragments(
   '!!! note¦!!! tip "One. Two"¦??? note "One"¦???+ a b¦??? "One. Two"¦=== "C++"¦' +
-    '===+ "One. Two"¦:::note¦::: tip One. Two¦:::{.a}¦:::¦:::¦:::¦::::¦!!!¦???¦' +
+    '===+ "One. Two"¦:::note¦::: tip One. Two¦:::note[a  b]¦:::{.a}¦:::¦:::¦:::¦::::¦!!!¦???¦' +
     "one¦two.¦Three¦four.¦Five!¦`x`¦*six*¦**s**¦[l](u)¦$a$¦<b>¦| a |",
 );
 // Most rows of a box are indented by four columns, and blank rows separate them.
@@ -87,7 +93,9 @@ const boxStructure = fragments(
 const templateProse = fragments(
   "{% include a.md %}¦{% include a.md %}¦{{ b }}¦{{ b }}¦{%- if c -%}¦{% endif %}¦" +
     '{% d "E. F" %}¦{% g _h_ %}¦{% i\n  j="k" %}¦{{ l | m }}¦{{ n[0] }}¦{{< o >}}¦' +
-    '{{% p %}}¦{# q #}¦{:.r}¦{:.r}¦{: .s #t}¦{:toc}¦[u v]: https://w.x/¦[y]: z "A. B"¦' +
+    '{{% p %}}¦{# q #}¦{:.r}¦{:.r}¦{: .s  #t}¦{:toc}¦[u v]: https://w.x/¦[y]: z "A. B"¦' +
+    '{% r "s  t" %}¦{% u\n\nv="_w_\nx" %}¦{{ y\n- z }}¦[a]:\nhttps://b.c/¦"D. E"¦' +
+    "{% highlight f %}¦{% endhighlight %}¦" +
     "[c]:¦[d]: {{ e }}/f¦[{{ g }}](h)¦[i]({{ j }})¦`{{`¦`}}`¦`{% k %}`¦{{¦%}¦{%¦" +
     '<!-- l -->¦<!-- m\nn -->¦<br>¦<a href="{{ o }}">¦</a>¦<https://p.q>¦:::note¦:::¦' +
     "one¦two.¦Three¦four.¦Five!¦`x`¦*six*¦_seven¦eight_¦**s**¦[l](u)¦$a$¦| a |¦\\",
@@ -147,13 +155,31 @@ const engine = {
   format: (...args) => runtime.format(...args),
 };
 
+// Does a check still report a sentence error where the formatter kept nothing?
+async function leavesFinding(output, held) {
+  const findings = await checkProse(
+    { checkGroup: (...args) => checkSentences(runtime, ...args) },
+    output,
+    config.syntax,
+    analyzerLimits,
+  );
+  return heldDiagnostics(findings, held).some(
+    ({ severity }) => severity === "error",
+  );
+}
+
 /** Name the first harm that formatting does to a document. The result is
  * undefined for a document that a reader and a second format both see
  * unchanged. */
 export async function firstHarm(source) {
-  let output, again;
+  let output, held, again;
   try {
-    ({ output } = await prepareFormattedDocument(source, { config }, engine));
+    ({ output, held } = await prepareFormattedDocument(
+      source,
+      { config },
+      engine,
+    ));
+    if (await leavesFinding(output, held)) return "remaining finding";
     if (output === source) return;
     again = await prepareFormattedDocument(output, { config }, engine);
   } catch (error) {

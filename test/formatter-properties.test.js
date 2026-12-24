@@ -285,7 +285,7 @@ for (const [endOfLine, seed] of [
   });
 }
 
-test("a reader sees no harm in the shapes that a search found once", async () => {
+test("a reader sees no harm in the shapes that a search or a review found once", async () => {
   for (const source of [
     // Markdown reads the last dollars as the destination of a link.
     "$$\na\n- [b]:\n$$\n",
@@ -300,6 +300,23 @@ test("a reader sees no harm in the shapes that a search found once", async () =>
     "{%\n:::a\n{% b %} :::\n",
     "{% a\n  b %}<c\nd> e\n",
     '{{<a b="{{ c }}">\n| - |\n[d]: {{ e }}/f\n',
+    // The review of 24 December 2026 found these.
+    "<pre><svg><![CDATA[> </svg></pre>]]></svg>\n\na\nb\n\n</pre>\n",
+    '<div style="white\\2d space:pre">\n\na\nb\n\n</div>\n',
+    "$$\n\\{a\\}_{i} + \\{b\\}_{j}\\\\$$\n",
+    "- $$\n  x\n  >\n  y\n  =\n  z\n  $$\n",
+    '{% if a == "b  c" %}\n[d]: e\n{% endif %}\n',
+    '{% assign a = "\n# __*b*__\n" %}\n',
+    "First. [^1] below.\n\n[^1]: <code>\n",
+    "**Done.[^1]\nNext.**\n\n[^1]: <code>\n",
+    ":::note[a  b]\nc.\n:::\n",
+    // The spaces between two attributes have no meaning.
+    "{:.a  .b}\n1. c\n",
+    "{% highlight a %} _b_ {% endhighlight %}\n",
+    // The dollars pair one after another in the document.
+    "- > $$\n> \\\\$$\n    >\n$$ >> a\n  >> a\n\n- > $$\n",
+    "1. > $$\n> --- \\\\$$\n    > \n  $$\n> 0\n",
+    "> $$\n    >\n> $$\n> >> a\n- \\\\$$\n",
   ])
     assert.equal(await firstHarm(source), undefined, source);
 });

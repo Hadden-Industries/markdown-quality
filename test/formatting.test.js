@@ -8,10 +8,16 @@ import { createSentenceRuntime } from "../src/sentence-runtime.js";
 import { defaultAnalyzerLimits } from "../src/analyzer-limits.js";
 import { fileURLToPath } from "node:url";
 import { comparePages } from "../scripts/real-documents.mjs";
+import { firstHarm } from "../scripts/search-pages.mjs";
 import { formatDocument, prepareFormattedDocument } from "../src/formatting.js";
 import { processLogicalDocument } from "../src/quality.js";
 import { auditSentenceLayout } from "../src/sentence-layout.js";
-import { damagedBoxes, damagedFormulas } from "./page-check.js";
+import {
+  damagedBoxes,
+  damagedCommands,
+  damagedFormulas,
+  showsSamePage,
+} from "./page-check.js";
 import {
   bindSentenceCheck,
   matchesSentenceCheck,
@@ -236,6 +242,9 @@ test("a formula stays as written when Markdown reaches into it", async () => {
     "$$\n1. & a\n4. & b\n$$",
     "The sum is\n$$\na\n- b\n+ c\n$$",
     "$$\na\n> b\n$$",
+    "$$\na\n>\nb\n=\nc\n$$",
+    // An even run of backslashes escapes no dollar.
+    "$$\n\\{a\\}_{i} + \\{b\\}_{j}\\\\$$",
     // The lines of a display formula stay apart from the text around them.
     "The sum is\n$$\na\n$$\nand more.",
     "The sum is\n$$a + b$$\nand more.",
@@ -288,7 +297,7 @@ test("the boxes and tabs of other tools stay as written", async () => {
 });
 
 test("a line of colons stays alone, and the text next to it is formatted", async () => {
-  for (const [input, expected] of [
+  for (const [input, expected, blocks = 0] of [
     [
       ":::note[One. Two]\nThree. Four\nfive.\n:::\n",
       ":::note[One. Two]\nThree.\nFour five.\n:::\n",
@@ -296,6 +305,12 @@ test("a line of colons stays alone, and the text next to it is formatted", async
     [
       "One\ntwo\n::: tip Three. Four\n*Five\nsix.*\n:::\nSeven. Eight.\n",
       "One two\n::: tip Three. Four\n*Five six.*\n:::\nSeven.\nEight.\n",
+    ],
+    // The title keeps every space.
+    [
+      ":::note[My  title]\nThree. Four.\n:::\n",
+      ":::note[My  title]\nThree. Four.\n:::\n",
+      1,
     ],
     // The styled text reaches across the end of the box.
     [
@@ -308,7 +323,7 @@ test("a line of colons stays alone, and the text next to it is formatted", async
         input.replaceAll("\n", eol),
       );
       assert.equal(output, expected);
-      assert.deepEqual(held, []);
+      assert.equal(held.length, blocks);
       assert.equal((await formatPublicly(output)).output, output);
     }
 });
@@ -329,8 +344,8 @@ test("a line with only template commands stays apart", async () => {
       "{%- if a -%}\nOne.\n*Two three.*\n{%- endif -%}\n",
     ],
     [
-      'One\n{% include a\n  b="C. D" %}\ntwo\n{{< e "F. G" >}}\nthree\n',
-      'One\n{% include a\nb="C. D" %}\ntwo\n{{< e "F. G" >}}\nthree\n',
+      'One\n{% include a b="C. D" %}\ntwo\n{{< e "F. G" >}}\nthree\n',
+      'One\n{% include a b="C. D" %}\ntwo\n{{< e "F. G" >}}\nthree\n',
     ],
     [
       "One\n{% comment %}<!-- a > b -->{% endcomment %}\ntwo\n{# c #}\nthree\n",
@@ -352,14 +367,126 @@ test("a line with only template commands stays apart", async () => {
     }
 });
 
+test("no character of a template command changes", async () => {
+  const around = (block) => "One. Two.\n\n" + block + "\n\nThree. Four.\n";
+  for (const block of [
+    // A string can hold several spaces, line breaks, blank lines and Markdown.
+    '{% if page.title == "A  B" %}\n[id]: https://example.com/\n{% endif %}',
+    '{% assign text = "\n# __*hello*__\n" %}',
+    'One\n{% include a\n  b="C. D" %}\ntwo',
+    '{% include a.md\nb="One. Two\nthree"\n\nc="_four_\n- five" %}',
+    "{{ a\n\n  | b }}\nOne. Two.",
+    "{# One. Two\n\n* three #}",
+    // These commands show the text between them as code.
+    "{% highlight js %}\none. Two\n  three\n\n# _four_\n{% endhighlight %}",
+    "{{< highlight go >}}\none. Two\n\n  three\n{{< /highlight >}}",
+    "{{% highlight go %}}\none. Two\nthree\n{{% /highlight %}}",
+  ])
+    for (const eol of ["\n", "\r\n"]) {
+      const { output, held } = await formatPublicly(
+        around(block).replaceAll("\n", eol),
+      );
+      assert.equal(output, "One.\nTwo.\n\n" + block + "\n\nThree.\nFour.\n");
+      assert.equal(held.length, 1);
+      assert.equal((await formatPublicly(output)).output, output);
+    }
+  // An opener in code is an example, and one without an end starts no command.
+  for (const [input, expected] of [
+    [
+      "Use \x60{{\x60 here.\nOne. Two.\n\nUse \x60}}\x60 there. Three.\n",
+      "Use \x60{{\x60 here.\nOne.\nTwo.\n\nUse \x60}}\x60 there.\nThree.\n",
+    ],
+    ["{% highlight a\n\nOne. Two.\n", "{% highlight a\n\nOne.\nTwo.\n"],
+  ]) {
+    const { output, held } = await formatPublicly(input);
+    assert.equal(output, expected);
+    assert.deepEqual(held, []);
+  }
+});
+
+test("the independent check sees each change inside a template command", () => {
+  for (const [before, after] of [
+    ['{% a "b  c" %}\n', '{% a "b c" %}\n'],
+    ['{% a "b\nc" %}\n', '{% a "b c" %}\n'],
+    ['{% a "\n\n_b_" %}\n', '{% a "\n\n*b*" %}\n'],
+    ["{{ a\n\n- b }}\n", "{{ a\n\n* b }}\n"],
+    [
+      "{% highlight a %}\nb\nc\n{% endhighlight %}\n",
+      "{% highlight a %}\nb c\n{% endhighlight %}\n",
+    ],
+  ]) {
+    assert.notDeepEqual(damagedCommands(before, after), [], before);
+    assert.deepEqual(damagedCommands(before, before), []);
+  }
+});
+
+test("a block stays as written together with the definition it refers to", async () => {
+  for (const text of [
+    "First. [^1] below.\n\n[^1]: <code>\n",
+    "**Done.[^1]\nNext.**\n\n[^1]: <code>\n",
+    "First. [a] below.\n\n<code>\n\n[a]: https://b.c/\n",
+    // The first note stays because of the second, and the paragraph with it.
+    "First. [^1] below.\n\n[^1]: See[^2]. Next.\n\n[^2]: <code>\n",
+  ]) {
+    const input = "One. Two.\n\n" + text;
+    const { output, held } = await formatPublicly(input);
+    assert.equal(output, "One.\nTwo.\n\n" + text);
+    assert.ok(held.length);
+    const report = await processLogicalDocument({
+      root: fileURLToPath(new URL("../", import.meta.url)),
+      path: "docs/example.md",
+      mode: "format",
+      content: Buffer.from(input),
+    });
+    assert.deepEqual(
+      report.diagnostics.filter(
+        ({ severity, source }) =>
+          severity === "error" && ["sentence", "formatter"].includes(source),
+      ),
+      [],
+    );
+  }
+});
+
+test("raw HTML with a hidden end or a hidden style stops formatting", async () => {
+  for (const block of [
+    "<pre><svg><![CDATA[> </svg></pre>]]></svg>\n\n**first\nsecond**\n\n</pre>",
+    '<div style="white\\2d space:pre">\n\n**first\nsecond**\n\n</div>',
+  ]) {
+    const { output, held } = await formatPublicly(
+      "One. Two.\n\n" + block + "\n",
+    );
+    assert.equal(output, "One.\nTwo.\n\n" + block + "\n");
+    assert.equal(held.length, 1);
+    const joined = block.replace("first\nsecond", "first second");
+    assert.equal(showsSamePage(block, joined), false);
+  }
+});
+
+test("unfinished HTML at the end of a list leaves no error behind", async () => {
+  for (const eol of ["\n", "\r\n"]) {
+    const input = "- <?x<a>\n> One. Two.\n";
+    const { output, held } = await formatPublicly(input.replaceAll("\n", eol));
+    assert.equal(output.replaceAll("\r\n", "\n"), input);
+    assert.equal(held.length, 1);
+  }
+  assert.equal(await firstHarm("- <?x<a>\n> One. Two.\n"), undefined);
+});
+
 test("format and check agree about a command next to a comment with several lines", async () => {
-  const input =
-    "- One\n  two\n  {% comment %}<!-- a > b\n  c -->{%\n  endcomment %}\n  three\n  four\n";
-  const output =
-    "- One two\n  {% comment %}<!-- a > b\n  c -->{%\n  endcomment %}\n  three four\n";
+  const start = "- One\n  two\n  {% comment %}<!-- a > b\n  c -->{%";
+  const end = "endcomment %}\n  three\n  four\n";
+  const input = start + " " + end;
+  const output = input
+    .replace("One\n  two", "One two")
+    .replace("three\n  four", "three four");
   assert.equal((await formatPublicly(input)).output, output);
-  assert.equal((await formatPublicly(output)).output, output);
-  assert.deepEqual(auditSentenceLayout(output, parse(output)), []);
+  // The line break inside the last command keeps the whole list.
+  const kept = start + "\n  " + end;
+  for (const text of [output, kept]) {
+    assert.equal((await formatPublicly(text)).output, text);
+    assert.deepEqual(auditSentenceLayout(text, parse(text)), []);
+  }
 });
 
 test("a line of another tool stays outside the list or quote above it", async () => {

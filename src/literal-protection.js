@@ -30,7 +30,8 @@ export function isLiteralParagraph(source, node) {
   return node.type === "paragraph" && exposesFormula(source, node);
 }
 
-const doubleDollar = /(?<![\\$])\$\$(?!\$)/gu;
+// An even run of backslashes in front of the dollars escapes only itself.
+const doubleDollar = /\$\$(?!\$)(?<!\$\$\$)(?<=(?<!\\)(?:\\\\)*\$\$)/gu;
 
 // Put the children on a stack that visits them in order. A paragraph can have
 // more children than one call can take arguments.
@@ -123,14 +124,19 @@ const inlineTags = tagNames(
   "a abbr b bdi bdo big br cite data del dfn em font i img ins kbd mark q s samp small span strike strong sub sup time tt u var wbr",
 );
 
-// Whitespace after this token can matter until the end of the document.
+// Whitespace after this token can matter until the end of the document. A CSS
+// escape can spell any property name.
 function staysOpen({ kind, name, attrs }) {
   return (
     kind === "unfinished" ||
     (kind === "start" &&
-      (name === "plaintext" || /white-space/iu.test(attrs.get("style") ?? "")))
+      (name === "plaintext" ||
+        /white-space|\\/iu.test(attrs.get("style") ?? "")))
   );
 }
+
+// Where such a section ends depends on the elements around it.
+const cdata = "<![CDATA[";
 
 /** Find the first top-level block where raw HTML leaves the meaning of later
  * whitespace open. A literal element must end in the block or inline parent
@@ -152,6 +158,7 @@ function openLiteral(tree) {
       }
       const inline = inlineParents.has(parent.type);
       const owner = inline ? parent : node;
+      if (node.value.includes(cdata)) return index;
       for (const token of rawTokens(node.value)) {
         const { kind, name } = token;
         const last = open.at(-1);
@@ -186,10 +193,9 @@ function* eachBlock({ children }, types) {
   }
 }
 
-// Pair the double dollars within one block. Return the offset of the one left
-// over, which can open or close a display formula across blocks.
-function unpairedDisplay(source, block) {
-  let open;
+// List the offsets of the double dollars in the text of one block.
+function displayDollars(source, block) {
+  const found = [];
   const pending = [block];
   while (pending.length) {
     const node = pending.pop();
@@ -199,10 +205,10 @@ function unpairedDisplay(source, block) {
       for (const { index } of source
         .slice(start.offset, end.offset)
         .matchAll(doubleDollar))
-        open = open === undefined ? start.offset + index : undefined;
+        found.push(start.offset + index);
     }
   }
-  return open;
+  return found;
 }
 
 function startsLine(source, offset, block) {
@@ -213,25 +219,53 @@ function startsLine(source, offset, block) {
 
 /** Find the top-level blocks with a formula that Markdown takes apart. A display
  * formula can contain a line that reads as a heading, a list or another block,
- * but no blank line. A heading and a table have no literal form of their own. */
+ * but no blank line. A heading and a table have no literal form of their own.
+ *
+ * Dollars can pair within a block first, or one after another in the document. A
+ * line with only a greater-than sign is a blank line of a quote, or it belongs to
+ * the formula. Hold what any of these readings finds. */
 function* splitFormulaBlocks(source, tree) {
-  const blankLine = /(?:\r\n|\r(?!\n)|\n)[ \t>]*[\r\n]/u;
-  let first, start;
+  const dollars = [];
   for (const { node, index } of eachBlock(tree, formulaBlocks)) {
     if (
       !["definition", "paragraph"].includes(node.type) &&
       exposesFormula(source, node)
     )
       yield index;
-    const unpaired = unpairedDisplay(source, node);
-    if (unpaired === undefined) continue;
-    const { offset } = node.position.end;
-    if (first !== undefined && !blankLine.test(source.slice(start, offset))) {
-      for (; first <= index; first++) yield first;
-      first = undefined;
-    } else {
-      start = unpaired;
-      first = startsLine(source, unpaired, node) ? index : undefined;
+    const offsets = displayDollars(source, node);
+    for (const [i, offset] of offsets.entries())
+      dollars.push({
+        offset,
+        node,
+        index,
+        // The last of an odd number has no partner in its own block.
+        single: offsets.length % 2 === 1 && i === offsets.length - 1,
+      });
+  }
+  const newline = /(?:\r\n|\r(?!\n)|\n)/u.source;
+  const quoteLine = new RegExp(newline + "[ \\t>]*>[ \\t]*[\\r\\n]", "u");
+  const blankLines = [new RegExp(newline + "[ \\t>]*[\\r\\n]", "u")];
+  if (quoteLine.test(source))
+    blankLines.push(new RegExp(newline + "[ \\t]*[\\r\\n]", "u"));
+  function* between(open, close, blankLine) {
+    if (
+      open &&
+      open.node !== close.node &&
+      startsLine(source, open.offset, open.node) &&
+      !blankLine.test(source.slice(open.offset, close.offset))
+    )
+      for (let index = open.index; index <= close.index; index++) yield index;
+  }
+  for (const blankLine of blankLines) {
+    const singles = dollars.filter(({ single }) => single);
+    for (const [i, close] of singles.entries())
+      yield* between(singles[i - 1], close, blankLine);
+    let open;
+    for (const next of dollars) {
+      const pairs =
+        open && !blankLine.test(source.slice(open.offset, next.offset));
+      if (pairs) yield* between(open, next, blankLine);
+      open = pairs ? undefined : next;
     }
   }
 }
@@ -266,6 +300,82 @@ function* templateCommands(text, byLine = false) {
   }
 }
 
+const examples = new Set(["code", "inlineCode", "yaml"]);
+// These pairs of commands show the text between them as code.
+const highlighters = [
+  [/\{%-?\s*highlight\b/gu, /\{%-?\s*endhighlight\s*-?%\}/gu],
+  [/\{\{<\s*highlight\b/gu, /\{\{<\s*\/\s*highlight\s*>\}\}/gu],
+  [/\{\{%\s*highlight\b/gu, /\{\{%\s*\/\s*highlight\s*%\}\}/gu],
+];
+function* highlightedCode(text) {
+  for (const [opener, closer] of highlighters) {
+    opener.lastIndex = 0;
+    for (let open; (open = opener.exec(text));) {
+      closer.lastIndex = opener.lastIndex;
+      // Without a closer here, no later pair of this kind can end either.
+      if (!closer.test(text)) break;
+      opener.lastIndex = closer.lastIndex;
+      yield { start: open.index, end: closer.lastIndex };
+    }
+  }
+}
+
+// Write \0 in the place of some text, and keep every offset. An opener in Markdown
+// code is an example and starts no command. With `opaque`, leave out everything
+// that a mask hides from the sentence pass.
+function withoutExamples(source, tree, opaque = false) {
+  const pieces = [];
+  let cursor = 0;
+  const pending = [tree];
+  while (pending.length) {
+    const node = pending.pop();
+    const example = examples.has(node.type);
+    const hidden =
+      opaque &&
+      (example || node.type === "html" || isLiteralParagraph(source, node));
+    if (!node.position || !(example || hidden)) {
+      pushChildren(pending, node);
+      continue;
+    }
+    const { start, end } = node.position;
+    const text = source.slice(start.offset, end.offset);
+    pieces.push(
+      source.slice(cursor, start.offset),
+      hidden ? "\0".repeat(text.length) : text.replaceAll("{", "\0"),
+    );
+    cursor = end.offset;
+  }
+  return pieces.join("") + source.slice(cursor);
+}
+
+/** Find the top-level blocks that a template command with several lines touches.
+ * Such a command can hold blank lines and any Markdown, and its line breaks count.
+ * So does the text that a pair of commands shows as code, even in one line. */
+function* commandBlocks(source, tree) {
+  if (!/\{[%{#]/u.test(source)) return;
+  const { children } = tree;
+  // Both passes have to hold the same blocks, so take the commands of both views.
+  for (const text of [
+    withoutExamples(source, tree),
+    withoutExamples(source, tree, true),
+  ]) {
+    const ranges = Array.from(highlightedCode(text), (range) => ({
+      ...range,
+      code: true,
+    }));
+    for (const range of templateCommands(text))
+      if (text[range.start + 1] !== ":") ranges.push(range);
+    ranges.sort((a, b) => a.start - b.start);
+    let first = 0;
+    for (const { start, end, code } of ranges) {
+      if (!code && !/[\r\n]/u.test(source.slice(start, end))) continue;
+      while (children[first]?.position.end.offset <= start) first++;
+      for (let at = first; children[at]?.position.start.offset < end; at++)
+        yield at;
+    }
+  }
+}
+
 // Put one character in the place of each range, and keep every offset.
 function maskRanges(text, ranges, char) {
   const pieces = [];
@@ -277,11 +387,19 @@ function maskRanges(text, ranges, char) {
   return pieces.join("") + text.slice(cursor);
 }
 
+// The rest of a link definition behind its label. Its title can go on below.
+const linkTarget = /^(?:<[^<>]*>|[^\s<]\S*)(?:[ \t]+(["'(].*))?[ \t]*$/u;
+const linkTitle =
+  /^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))[ \t]*$/u;
+
 /** Find the lines of a block that another tool reads on their own. Docusaurus,
  * VuePress and Pandoc start and end a box with a line of colons. A template
  * command can insert any text, so a line below it that looks like a link
  * definition can be one. Nothing joins or splits these lines, and a line outside
- * the containers of its paragraph stays outside. */
+ * the containers of its paragraph stays outside.
+ *
+ * A definition can go on in the next lines, so its destination and its title stay
+ * alone, too. A label without a destination defines nothing. */
 export function separateLines(source, block) {
   const { start, end } = block.position;
   const raw = source.slice(start.offset, end.offset);
@@ -304,39 +422,57 @@ export function separateLines(source, block) {
   // Each row of a table stands for itself.
   const commands = templateCommands(text, block.type === "table");
   const masked = maskRanges(text, commands, "\0");
-  let definitions = false;
+  let definitions = false,
+    waiting,
+    titled = true;
   for (const { index, 0: row } of masked.matchAll(/^.+$/gmu)) {
     const line = row.replace(/^[ \t>]+/u, "");
     const command = line.includes("\0");
     const alone = command && /^[\0\u0001 \t]+$/u.test(line);
+    const colons = line.startsWith(":::");
     const label =
-      (command || definitions) && /^\[((?:\\.|[^\]\\])+)\]:/u.exec(line);
-    const definition = Boolean(label);
+      (command || definitions) &&
+      /^\[((?:\\.|[^\]\\])+)\]:[ \t]*(.*)$/u.exec(line);
+    const rest = label ? label[2] : line;
+    const target =
+      (label || (waiting && !alone && !colons)) && linkTarget.exec(rest);
+    const title = !label && !titled && linkTitle.test(line);
+    const definition = Boolean(label || target || title);
     definitions = alone || (definitions && definition);
-    if (!alone && !definition && !line.startsWith(":::")) continue;
+    titled = !(label || target) || Boolean(target?.[1]);
+    if (target && waiting && !label) waiting.label = waiting.name;
+    waiting = undefined;
+    if (!alone && !definition && !colons) continue;
     const from = start.offset + index;
     const name = from + row.length - line.length + 1;
     // The text of an empty task box starts in the next line.
     const first = !index && !taskSeparator(block);
-    found.push({
+    const separate = {
       start: from,
       end: from + row.length,
       first,
       outside: !first && continuationStart(block, from) === from,
+      definition,
       // The label of a possible definition, with its commands.
-      label: label ? source.slice(name, name + label[1].length) : undefined,
-    });
+      name: label ? source.slice(name, name + label[1].length) : undefined,
+      label: undefined,
+    };
+    // A command in place of the destination can insert anything.
+    if (target || rest.includes("\0")) separate.label = separate.name;
+    if (label && !rest) waiting = separate;
+    found.push(separate);
   }
   return found;
 }
 
-/** List the lines that a template command can turn into link definitions. */
+/** List the lines that a template command can turn into link definitions. Only a
+ * complete definition has a label. */
 export function templateDefinitions(source, tree) {
   const found = [];
   if (/\{[%{#:]/u.test(source))
     for (const { node } of eachBlock(tree, new Set(["paragraph"])))
       for (const line of separateLines(source, node))
-        if (line.label !== undefined) found.push(line);
+        if (line.definition) found.push(line);
   return found;
 }
 
@@ -346,15 +482,24 @@ const proseBlocks = new Set(["heading", "paragraph", "table"]);
  * and no line breaks inside it. */
 export function keepsTemplateCommands(before, beforeTree, after, afterTree) {
   if (!/\{[%{#:]/u.test(before)) return true;
-  const list = (source, tree) =>
-    Array.from(eachBlock(tree, proseBlocks), ({ node: { position } }) => {
-      const raw = source.slice(position.start.offset, position.end.offset);
-      return Array.from(templateCommands(raw), ({ start, end }) => {
-        const rows = raw.slice(start, end).split(/\r\n?|\n/u);
-        const value = rows.join(" ").replace(/[ \t>]+/gu, " ");
-        return { value, breaks: rows.length };
-      });
-    }).flat();
+  const list = (source, tree) => {
+    const text = withoutExamples(source, tree);
+    return Array.from(
+      eachBlock(tree, proseBlocks),
+      ({ node: { position } }) => {
+        const raw = text.slice(position.start.offset, position.end.offset);
+        return Array.from(templateCommands(raw), ({ start, end }) => {
+          const command = raw.slice(start, end);
+          const rows = command.split(/\r\n?|\n/u);
+          // The spaces between two attributes have no meaning.
+          const value = command.startsWith("{:")
+            ? rows.join(" ").replace(/[ \t>]+/gu, " ")
+            : command;
+          return { value, breaks: rows.length };
+        });
+      },
+    ).flat();
+  };
   const [old, commands] = [list(before, beforeTree), list(after, afterTree)];
   return (
     old.length === commands.length &&
@@ -366,18 +511,22 @@ export function keepsTemplateCommands(before, beforeTree, after, afterTree) {
 }
 
 /** Does a layout keep each line that another tool reads on its own? Such a line
- * can lose its indentation, but it cannot move into a container or a row. */
+ * can lose its indentation, but it cannot move into a container or a row. The title
+ * of a box keeps every space. */
 export function keepsSeparateLines(before, beforeTree, after, afterTree) {
   if (!/:::|\{[%{#:]/u.test(before)) return true;
   const list = (source, tree) =>
     Array.from(eachBlock(tree, proseBlocks), ({ node }) =>
-      separateLines(source, node).map(({ start, end, first, outside }) => ({
-        value: source
-          .slice(start, end)
-          .replace(/[\s>]+/gu, " ")
-          .trim(),
-        place: Number(!first) + Number(outside),
-      })),
+      separateLines(source, node).map(({ start, end, first, outside }) => {
+        const line = source.slice(start, end).replace(/^[ \t>]+/u, "");
+        const value = line.startsWith(":::")
+          ? line
+          : line.replace(/[\s>]+/gu, " ");
+        return {
+          value: value.trimEnd(),
+          place: Number(!first) + Number(outside),
+        };
+      }),
     ).flat();
   const [old, lines] = [list(before, beforeTree), list(after, afterTree)];
   return (
@@ -443,9 +592,45 @@ function* boxBlocks(source, tree) {
   }
 }
 
+/** Add each block that refers to a definition which only a held block contains.
+ * Without that definition the reference is plain text, so sentences around it end
+ * in other places. */
+export function holdReferences({ children }, held) {
+  const references = new Map(),
+    definitions = new Map(),
+    defined = children.map(() => []);
+  const list = (map, key) => map.get(key) ?? map.set(key, []).get(key);
+  for (const [index, block] of children.entries()) {
+    const pending = [block];
+    while (pending.length) {
+      const node = pending.pop();
+      pushChildren(pending, node);
+      if (node.identifier === undefined) continue;
+      const key = Number(/^footnote/u.test(node.type)) + node.identifier;
+      if (/efinition$/u.test(node.type)) {
+        list(definitions, key).push(index);
+        defined[index].push(key);
+      } else list(references, key).push(index);
+    }
+  }
+  const left = new Map(
+    Array.from(definitions, ([key, blocks]) => [key, blocks.length]),
+  );
+  const result = new Set(held);
+  // A set also visits what is added during the loop.
+  for (const index of result)
+    for (const key of defined[index]) {
+      left.set(key, left.get(key) - 1);
+      if (!left.get(key))
+        for (const block of references.get(key) ?? []) result.add(block);
+    }
+  return result;
+}
+
 const footnotes = new Set(["footnoteDefinition"]);
 
-/** Hold the blocks whose layout can change a formula or a box, and everything
+/** Hold the blocks whose layout can change a formula, a box or a template command
+ * with several lines, and everything
  * from the first open literal to the end of the document. Footnotes are displayed
  * after the body, so an open literal reaches them. */
 export function literalBlocks(text, tree) {
@@ -455,6 +640,7 @@ export function literalBlocks(text, tree) {
   );
   if (/!!!|\?{3}|={3}|:{3}/u.test(text))
     for (const index of boxBlocks(text, tree)) held.add(index);
+  for (const index of commandBlocks(text, tree)) held.add(index);
   const first = openLiteral(tree);
   if (first < children.length) {
     for (let index = first; index < children.length; index++) held.add(index);
@@ -681,8 +867,12 @@ export function protectOpaqueLiterals(
     if (link && sentencePass) return;
     const inlineContext =
       inline || ["paragraph", "heading", "tableCell"].includes(node.type);
-    const start = contentStart(node),
-      end = node.position.end.offset;
+    const start = contentStart(node);
+    let end = node.position.end.offset;
+    // Open HTML at the end of a container includes the line ending behind it.
+    if (!inlineContext && node.type === "html")
+      end =
+        start + text.slice(start, end).replace(/(?:\r\n|\r|\n)$/u, "").length;
     const raw = text.slice(start, end);
     if (
       isLiteralParagraph(text, node) ||

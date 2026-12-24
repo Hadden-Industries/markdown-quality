@@ -373,13 +373,6 @@
       "reason": "RD-07 keeps authored line endings inside an inline code span."
     },
     {
-      "id": "954fad371506aed4c2116126d384c43f154c4c624f56f2be0ab32f54f41eeb97",
-      "paragraph": 7,
-      "kind": "snapperJoin",
-      "offset": 388,
-      "reason": "RD-07 keeps authored line endings inside an inline code span."
-    },
-    {
       "id": "05816dcf236ac82253f6cd6420ba63c5a243a87e4fd0dbef0cb0f1dad5d6384c",
       "paragraph": 14,
       "kind": "snapperJoin",
@@ -1962,13 +1955,6 @@
       "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
     },
     {
-      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
-      "paragraph": 7,
-      "kind": "snapperJoin",
-      "offset": 135,
-      "reason": "Japanese full stop ends a sentence before a new sentence beginning with inline code."
-    },
-    {
       "id": "7abcaf6cb07c58d2fe09d6b65cd7c0cdf17c5a9fc8358a96483b7bcd6e277fc2",
       "paragraph": 0,
       "kind": "snapperJoin",
@@ -2023,139 +2009,6 @@
       "kind": "snapperJoin",
       "offset": 78,
       "reason": "Snapper joins an interrupted utterance ending in an ellipsis to a new capitalized sentence."
-    },
-    {
-      "id": "2b851fe53cd7bf7a45b462e5fa12aa3c3434b92eb1ca23d68a1169a0679a8880",
-      "paragraph": 7,
-      "kind": "snapperJoin",
-      "offset": 356,
-      "reason": "Snapper joins two Hindi sentences across an authored break following a danda."
-    },
-    {
-      "id": "2b851fe53cd7bf7a45b462e5fa12aa3c3434b92eb1ca23d68a1169a0679a8880",
-      "paragraph": 7,
-      "kind": "snapperJoin",
-      "offset": 945,
-      "reason": "Snapper joins two Hindi sentences across an authored break following a danda."
-    },
-    {
-      "id": "605cac0c7003df95cd1937bd24c7194aad3caeb70bf978a6dcd936c0b0ff6b87",
-      "paragraph": 8,
-      "kind": "snapperJoin",
-      "offset": 558,
-      "reason": "Snapper joins two Hindi sentences across an authored break following a danda."
-    },
-    {
-      "id": "605cac0c7003df95cd1937bd24c7194aad3caeb70bf978a6dcd936c0b0ff6b87",
-      "paragraph": 8,
-      "kind": "snapperJoin",
-      "offset": 967,
-      "reason": "Snapper joins two Hindi sentences across an authored break following a danda."
-    },
-    {
-      "id": "605cac0c7003df95cd1937bd24c7194aad3caeb70bf978a6dcd936c0b0ff6b87",
-      "paragraph": 5,
-      "kind": "snapperJoin",
-      "offset": 430,
-      "reason": "Snapper joins a completed quoted answer to a separate Liquid link parameter."
-    },
-    {
-      "id": "605cac0c7003df95cd1937bd24c7194aad3caeb70bf978a6dcd936c0b0ff6b87",
-      "paragraph": 9,
-      "kind": "snapperJoin",
-      "offset": 505,
-      "reason": "Snapper joins a completed quoted answer to a separate Liquid link parameter."
-    },
-    {
-      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
-      "paragraph": 5,
-      "kind": "snapperJoin",
-      "offset": 310,
-      "reason": "Snapper joins a completed quoted answer to a separate Liquid link parameter."
-    },
-    {
-      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
-      "paragraph": 6,
-      "kind": "snapperJoin",
-      "offset": 177,
-      "reason": "Snapper joins a completed quoted answer to a separate Liquid link parameter."
-    },
-    {
-      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
-      "paragraph": 7,
-      "kind": "snapperJoin",
-      "offset": 276,
-      "reason": "Snapper joins a completed quoted answer to a separate Liquid link parameter."
-    },
-    {
-      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
-      "paragraph": 5,
-      "kind": "snapperJoin",
-      "offset": 49,
-      "reason": "Snapper joins a completed Japanese question to a separate Liquid answer parameter."
-    },
-    {
-      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
-      "paragraph": 6,
-      "kind": "snapperJoin",
-      "offset": 36,
-      "reason": "Snapper joins a completed Japanese question to a separate Liquid answer parameter."
-    },
-    {
-      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
-      "paragraph": 7,
-      "kind": "snapperJoin",
-      "offset": 63,
-      "reason": "Snapper joins a completed Japanese question to a separate Liquid answer parameter."
-    },
-    {
-      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
-      "paragraph": 5,
-      "kind": "snapperJoin",
-      "offset": 111,
-      "reason": "Snapper joins completed Japanese sentences across an authored break following an ideographic full stop."
-    },
-    {
-      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
-      "paragraph": 5,
-      "kind": "snapperJoin",
-      "offset": 178,
-      "reason": "Snapper joins completed Japanese sentences across an authored break following an ideographic full stop."
-    },
-    {
-      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
-      "paragraph": 5,
-      "kind": "snapperJoin",
-      "offset": 252,
-      "reason": "Snapper joins completed Japanese sentences across an authored break following an ideographic full stop."
-    },
-    {
-      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
-      "paragraph": 6,
-      "kind": "snapperJoin",
-      "offset": 85,
-      "reason": "Snapper joins completed Japanese sentences across an authored break following an ideographic full stop."
-    },
-    {
-      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
-      "paragraph": 8,
-      "kind": "snapperJoin",
-      "offset": 145,
-      "reason": "Snapper joins completed Japanese sentences across an authored break following an ideographic full stop."
-    },
-    {
-      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
-      "paragraph": 8,
-      "kind": "snapperJoin",
-      "offset": 175,
-      "reason": "Snapper joins completed Japanese sentences across an authored break following an ideographic full stop."
-    },
-    {
-      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
-      "paragraph": 8,
-      "kind": "snapperJoin",
-      "offset": 252,
-      "reason": "The completed Japanese answer and the closing Liquid delimiter occupy separate lines. The delimiter is template syntax."
     },
     {
       "id": "14d04e752652c14b0978944990f19b1b6d765c86864f2eab576a095b7e0ea69c",
@@ -2298,27 +2151,6 @@
       "reason": "Accepted by the maintainer for 5.0.0. The title begins with a right double quotation mark. The directional rule treats it as a closer."
     },
     {
-      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
-      "paragraph": 6,
-      "kind": "snapperJoin",
-      "offset": 129,
-      "reason": "Accepted by the maintainer for 5.0.0. Japanese prose wraps after a comma within a quoted Liquid answer. A fused sentence elsewhere holds the paragraph. Joining would change whitespace within the parameter."
-    },
-    {
-      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
-      "paragraph": 7,
-      "kind": "snapperJoin",
-      "offset": 197,
-      "reason": "Accepted by the maintainer for 5.0.0. Japanese prose wraps after a comma within a quoted Liquid answer. A fused sentence elsewhere holds the paragraph. Joining would change whitespace within the parameter."
-    },
-    {
-      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
-      "paragraph": 7,
-      "kind": "snapperJoin",
-      "offset": 256,
-      "reason": "Accepted by the maintainer for 5.0.0. Japanese prose wraps after a comma within a quoted Liquid answer. A fused sentence elsewhere holds the paragraph. Joining would change whitespace within the parameter."
-    },
-    {
       "id": "6f872fc16dff69cf8a962f5e5113c0a4a57a6902d22215d7d7e3033852f26207",
       "paragraph": 8,
       "kind": "snapperSplit",
@@ -2422,6 +2254,20 @@
       "kind": "snapperJoin",
       "offset": 352,
       "reason": "Only an invisible zero-width space stands between the stop of the previous sentence and this break, so RD-15 keeps it."
+    },
+    {
+      "id": "bdb5d553bdc8bb068228025a2b82cc5793deb47607d803f47a3dcd8e44993a9e",
+      "paragraph": 2,
+      "kind": "snapperJoin",
+      "offset": 82,
+      "reason": "Snapper joins completed Japanese sentences across an authored break following an ideographic full stop."
+    },
+    {
+      "id": "bdb5d553bdc8bb068228025a2b82cc5793deb47607d803f47a3dcd8e44993a9e",
+      "paragraph": 10,
+      "kind": "snapperJoin",
+      "offset": 43,
+      "reason": "Snapper joins completed Japanese sentences across an authored break following an ideographic full stop."
     }
   ],
   "sample": [

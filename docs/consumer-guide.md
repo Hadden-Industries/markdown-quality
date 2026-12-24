@@ -253,8 +253,9 @@ Some elements keep whitespace or hold another language, so their contents stay a
 
 Each of them must end in the paragraph, heading, table cell, styled text, link or HTML block in which it starts.
 Formatting stops at the first top-level block in which one of them does not end or contains a tag that it must not contain.
-It also stops where a tag or comment is unfinished, where `<plaintext>` starts and where a `style` attribute sets `white-space`.
+It also stops where a tag or comment is unfinished, where `<plaintext>` or a `<![CDATA[` section starts and where a `style` attribute sets `white-space` or contains a backslash.
 That block and everything after it stay as written, and so does every footnote.
+A paragraph that refers to a footnote or a link definition within such text stays as written with it.
 A `formatter/held` notice says so once.
 
 For example, `Use <code> here.` without an end tag stops formatting, because a browser keeps the element open in the paragraphs that follow.
@@ -271,6 +272,7 @@ GitHub Flavored Markdown reads the same lines as ordinary text and code, so join
 - **Docusaurus, VuePress and Pandoc:** a line that starts with `:::` stays alone and unchanged, and the text next to it is formatted.
   If the next line is indented by four more columns, the whole block stays as written.
 
+If a layout would change the spaces in a line of colons, that block stays as written, too.
 A `formatter/held` notice names the lines that stay as written.
 Python-Markdown nests lists by four columns, so set `layout.tabWidth` to `4` for such a site.
 
@@ -278,12 +280,16 @@ Python-Markdown nests lists by four columns, so set `layout.tabWidth` to `4` for
 
 Jekyll, Hugo and similar tools replace commands such as `{% include file.md %}` and `{{ page.title }}` before Markdown reads the page.
 
+- No character of a command changes, not even a space.
+  A command with several lines keeps every block that it touches as written, because its text can contain blank lines and Markdown.
+  So does the code between `{% highlight %}` and `{% endhighlight %}`, or between two `highlight` shortcodes of Hugo.
 - A line with nothing but commands stays alone.
-  So do the link definitions right below it, and a check accepts them.
+  So do the link definitions right below it, and a check accepts each one that has a destination.
 - Such a line at the left margin below a list stays there, because its text can be the next item.
 - An attribute line of kramdown such as `{:.note}` stays next to its block, too.
 - If Markdown reads a part of a command in another way, for example as a table row, that block stays as written.
-  A `formatter/held` notice names its lines.
+
+A `formatter/held` notice names the lines that stay as written.
 
 A check cannot see which labels an included file defines.
 If it reports such labels as missing, set `markdown/no-missing-label-refs` to `off` for that site.

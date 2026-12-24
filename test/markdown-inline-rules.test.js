@@ -175,14 +175,38 @@ test("the title of a box is no missing label", () => {
     ]);
 });
 
+test("many labels behind a long line need no search through that line", () => {
+  // Looking back to the start of the document for each label took minutes.
+  const text =
+    "\x60" +
+    "x".repeat(1_450_000) +
+    "\x60\n\n{{ page.links }}\n[x]: https://example.com/\n\n" +
+    "[x] ".repeat(140_000).trim() +
+    "\n";
+  assert.deepEqual(direct(text), []);
+});
+
 test("a link definition below a template command defines its label", () => {
   for (const text of [
     "See [b C][] and [e].\n\n{% include a.md %}\n[B  c]: https://d.e/\n[e]: f\n",
     "- [a]: {{ site.url }}/b\n  [c]: {{ d }} https://e.f/\n",
     "One\r\n{{ a }}\r\n[b]: <https://c.d/>\r\n",
     "{{ a }}\n[{{ b }} c\\]d]: https://e.f/\n",
+    // The destination and the title can stand in lines of their own.
+    "{% include a.md %}\n[b]:\nhttps://c.d/\n\nSee [b].\n",
+    '{{ a }}\n[b]:\n<c d>\n"E. F"\n[g]: h\n\nSee [b] and [g].\n',
+    '{{ a }}\n[b]: c "D.\nE"\n\nSee [b].\n',
   ])
     assert.deepEqual(direct(text), [], text);
+  // A label without a destination defines nothing.
+  for (const text of [
+    '{% assign a = "b" %}\n[c]:\n\nSee [c].\n',
+    "{% a %}\n[c]: d e\n\nSee [c].\n",
+  ])
+    assert.deepEqual(direct(text), [
+      ["markdown/no-missing-label-refs", 2, 2],
+      ["markdown/no-missing-label-refs", 4, 6],
+    ]);
   // Only a command can turn a line inside a paragraph into a definition.
   assert.deepEqual(direct("{{ a }}\nOne\n[b]: https://c.d/\n"), [
     ["markdown/no-bare-urls", 3, 6],
