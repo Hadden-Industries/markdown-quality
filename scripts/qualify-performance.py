@@ -622,7 +622,7 @@ def qualify(node, cli, corpus_parent, output, git_sources=None, *, correctness_o
             expected_rules = Counter(pinned["diagnosticsByRule"])
             if reviewed:
                 # The ordered digest and the per-rule counts must describe the same release family.
-                additions = ({"owlapi": {"layout": 17, "held": 8}, "webvowl": {"layout": 19}}
+                additions = ({"owlapi": {"layout": 17}, "webvowl": {"layout": 19}}
                              if version.startswith("5.") else
                              {"owlapi": {"layout": 16, "fused": 148}, "webvowl": {"layout": 19}})
                 expected_rules.update(additions[name])

@@ -259,7 +259,7 @@ class QualificationTests(unittest.TestCase):
             with patch.dict(qualifier.ORACLES, firstPartyDiagnosticAdditions=pins):
                 self.exercise(version="5.0.0", mutate=observed, correctness_only=True)
 
-        approved = ["layout"] * 17 + ["held"] * 8
+        approved = ["layout"] * 17
         replay(approved)
         with self.assertRaisesRegex(ValueError, "owlapi diagnostic counts by rule"):
             replay(approved[:-1] + ["fused"])
