@@ -200,7 +200,7 @@ function compact(marked) {
     .replace(/(?<![\\$])\$\$(?!\$)/gu, doubleDollar)
     .replace(/(?:\r\n?|\n)[ \t>]*/gu, "\n")
     .replace(/\n{2,}/gu, `\n${blankLine}\n`)
-    .replace(/[\n\u0004](?=\u0001)|(?<=\u0001)[ \t]*\n/gu, lineEdge)
+    .replace(/[\n\u0004][ \t]*(?=\u0001)|(?<=\u0001)[ \t]*\n/gu, lineEdge)
     .replace(/[\s\u0004]+/gu, "");
 }
 

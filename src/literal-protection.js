@@ -205,10 +205,9 @@ function unpairedDisplay(source, block) {
 }
 
 function startsLine(source, offset, block) {
-  if (offset === contentStart(block)) return true;
   let at = offset;
   while (at && /[ \t>]/u.test(source[at - 1])) at--;
-  return !at || /[\r\n]/u.test(source[at - 1]);
+  return at <= contentStart(block) || /[\r\n]/u.test(source[at - 1]);
 }
 
 /** Find the top-level blocks with a formula that Markdown takes apart. A display

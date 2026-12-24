@@ -49,7 +49,8 @@ const formulaProse = fragments(
 const formulaStructure = fragments(
   "\n¦\n¦\n¦\n\n¦\n\n¦\n- ¦\n> ¦\n  ¦\n1. ¦\n# ¦\n$$\n¦\n$$\na\n=\nb\n$$\n¦" +
     "\n$$\na\n---\nb\n$$\n¦\n$$\na\n- b\n+ c\n$$\n¦" +
-    "\n  $$\n  a\n  =\n  b\n  $$\n¦\n$$\n1. a\n4. b\n$$\n¦\n- [ ] ¦\n    ¦ | ¦" +
+    "\n  $$\n  a\n  =\n  b\n  $$\n¦\n$$\n1. a\n4. b\n$$\n¦\n- [ ] ¦\n- [x]   ¦" +
+    "\n- [ ] \r\n  ¦\n    ¦ | ¦" +
     "\n| a | b |\n| - | - |\n| ¦\r\n",
 );
 const markdownProse = fragments(

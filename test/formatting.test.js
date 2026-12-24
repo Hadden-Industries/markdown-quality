@@ -292,6 +292,15 @@ test("text without such a formula is formatted as before", async () => {
     assert.equal((await formatPublicly(input)).output, expected);
 });
 
+test("a display formula can start behind a list marker or a task box", async () => {
+  for (const start of ["- ", "-   ", "- [x] ", "- [x]   ", "- [ ]\n  "]) {
+    const input = start + "$$\n# a\n$$\n";
+    const { output, held } = await formatPublicly(input);
+    assert.equal(output, input);
+    assert.equal(held.length, 1);
+  }
+});
+
 test("a sentence break never creates a display formula", async () => {
   // A split after the stop would put the first dollars at the start of a line.
   const input = "one\n- [ ] 9. $$ \x60y\nz\x60\n- [ ] one\n$$\n\none\n";
