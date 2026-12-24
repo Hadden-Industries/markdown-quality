@@ -257,11 +257,14 @@ function inlineFormulas(text) {
   );
 }
 
+// The start of a text is the edge of a line, too.
+const compactDocument = (text, tree) => compact("\n" + markSource(text, tree));
+
 /** List the formulas of a text that its formatted version no longer has. A site
  * can read formulas before Markdown does, so only their spacing may change. */
 export function damagedFormulas(before, after) {
   const tree = parse(before);
-  const formulas = splitDisplayFormulas(compact(markSource(before, tree)));
+  const formulas = splitDisplayFormulas(compactDocument(before, tree));
   const pending = [tree];
   while (pending.length) {
     const node = pending.pop();
@@ -271,7 +274,7 @@ export function damagedFormulas(before, after) {
       formulas.push(...inlineFormulas(marked).map(compact));
     } else pending.push(...(node.children ?? []));
   }
-  const output = compact(markSource(after, parse(after)));
+  const output = compactDocument(after, parse(after));
   return Array.from(new Set(formulas)).filter(
     (formula) => !formula.includes(literal) && !output.includes(formula),
   );

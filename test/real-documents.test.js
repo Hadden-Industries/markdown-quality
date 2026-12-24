@@ -137,6 +137,8 @@ test("the formula check sees what a site that reads formulas first would lose", 
     ["- [ ]\n  $$\n  a\n  $$\n", "- [ ] $$\n      a\n      $$\n"],
     ["> $$\n> a\n>   +b\n> $$\n", ">   $$\n> a\n> +b\n> $$\n"],
     ["Let $a\n    > b$ be.\n", "Let $a > b$ be.\n"],
+    // Markdown reads this formula as a table. The text starts a line, too.
+    ["\n$$\n|-\n$$\n", "$$\n|-\n$$\n"],
   ])
     assert.deepEqual(damagedFormulas(before, after), [], before);
   for (const [before, after] of [
