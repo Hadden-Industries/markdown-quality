@@ -75,6 +75,7 @@ export function verifySentenceEdits(
   candidate,
   eol = "\n",
   record = false,
+  literal = literalBlocks(text, tree),
 ) {
   requireEdit(eol === "\n" || eol === "\r\n");
   const trace = record ? { edits: [], ranges: [] } : undefined;
@@ -83,7 +84,7 @@ export function verifySentenceEdits(
   let previous = 0,
     cursor = 0,
     lines;
-  for (const { node, quotes } of paragraphs(tree, literalBlocks(text, tree))) {
+  for (const { node, quotes } of paragraphs(tree, literal)) {
     if (next.done && !record) break;
     if (isLiteralParagraph(text, node)) continue;
     let prefix;

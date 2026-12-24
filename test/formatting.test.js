@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { comparePages } from "../scripts/real-documents.mjs";
 import { firstHarm } from "../scripts/search-pages.mjs";
 import { formatDocument, prepareFormattedDocument } from "../src/formatting.js";
+import { packageConfigurationDefaults } from "../src/preset.js";
 import { processLogicalDocument } from "../src/quality.js";
 import { auditSentenceLayout } from "../src/sentence-layout.js";
 import {
@@ -245,6 +246,8 @@ test("a formula stays as written when Markdown reaches into it", async () => {
     "$$\na\n>\nb\n=\nc\n$$",
     // An even run of backslashes escapes no dollar.
     "$$\n\\{a\\}_{i} + \\{b\\}_{j}\\\\$$",
+    // The first dollar behind a backslash is literal, and the next two are not.
+    "$$x\\$$$\n$$y\\\\$$\n$$\na\n=\n\\{b\\}_{i} + \\{c\\}_{j}\n$$",
     // The lines of a display formula stay apart from the text around them.
     "The sum is\n$$\na\n$$\nand more.",
     "The sum is\n$$a + b$$\nand more.",
@@ -381,6 +384,16 @@ test("no character of a template command changes", async () => {
     "{% highlight js %}\none. Two\n  three\n\n# _four_\n{% endhighlight %}",
     "{{< highlight go >}}\none. Two\n\n  three\n{{< /highlight >}}",
     "{{% highlight go %}}\none. Two\nthree\n{{% /highlight %}}",
+    "{% highlight a %} _b_ {% endhighlight %}",
+    // No Markdown code or tag limits a command.
+    '\x60{{ a | default: "\x60__b__\x60" }}\x60',
+    "Use \x60{{\x60 here.\nOne. Two.\n\nUse \x60}}\x60 there. Three.",
+    "{% highlight markdown %}\n# __a__\n~~~text\n{% endhighlight %}\n~~~",
+    // Jinja and Hugo skip a closer in quotation marks, and Hugo one in backticks.
+    '{{ "one\n}}\n- two" }}',
+    "{{ \x60one\n}}\n- two\x60 }}",
+    "{{/* one }}\n- two */}}",
+    '{% assign a =\n"b" %}\n{% assign c = "\n:::note\n- One\n:::" %}',
   ])
     for (const eol of ["\n", "\r\n"]) {
       const { output, held } = await formatPublicly(
@@ -390,18 +403,11 @@ test("no character of a template command changes", async () => {
       assert.equal(held.length, 1);
       assert.equal((await formatPublicly(output)).output, output);
     }
-  // An opener in code is an example, and one without an end starts no command.
-  for (const [input, expected] of [
-    [
-      "Use \x60{{\x60 here.\nOne. Two.\n\nUse \x60}}\x60 there. Three.\n",
-      "Use \x60{{\x60 here.\nOne.\nTwo.\n\nUse \x60}}\x60 there.\nThree.\n",
-    ],
-    ["{% highlight a\n\nOne. Two.\n", "{% highlight a\n\nOne.\nTwo.\n"],
-  ]) {
-    const { output, held } = await formatPublicly(input);
-    assert.equal(output, expected);
-    assert.deepEqual(held, []);
-  }
+  // Without an end there is no command.
+  const open = "{% highlight a\n\nOne. Two.\n";
+  const { output, held } = await formatPublicly(open);
+  assert.equal(output, "{% highlight a\n\nOne.\nTwo.\n");
+  assert.deepEqual(held, []);
 });
 
 test("the independent check sees each change inside a template command", () => {
@@ -445,6 +451,61 @@ test("a block stays as written together with the definition it refers to", async
       ),
       [],
     );
+  }
+});
+
+test("an attribute line that stays keeps the block right below it", async () => {
+  for (const text of [
+    '{: title="[^1]"}\n# Heading\n\n[^1]: <code>\n',
+    "One[^1]\n{:.a}\n# Two\n\n[^1]: <code>\n",
+  ])
+    assert.equal((await formatPublicly(text)).output, text);
+});
+
+test("many blocks that stay as written do not use up the limit for findings", async () => {
+  for (const [text, last] of [
+    ["See [^1].\n\nOK.\n\n".repeat(1000) + "[^1]: <code>\n", 4001],
+    [":::note[a  b]\nc.\n:::\n\n".repeat(1001).trimEnd() + "\n", 4003],
+  ]) {
+    const { output, held } = await formatPublicly(text);
+    assert.equal(output, text);
+    assert.equal(held.length, 100);
+    assert.match(held.at(-1).message, /^Kept \d+ more places in lines /u);
+    assert.ok(held.at(-1).message.includes(`–${last} as written.`));
+  }
+});
+
+test("a definition below a command stays as written unless one line completes it", async () => {
+  // The site of such a file has to switch this rule off.
+  const lint = { "markdown/no-missing-label-refs": "off" };
+  const config = {
+    ...packageConfigurationDefaults,
+    lint: { ...packageConfigurationDefaults.lint, ...lint },
+    analyzerLimits: defaultAnalyzerLimits,
+  };
+  const runtime = createSentenceRuntime(resolveEngineTool(), config);
+  const engine = {
+    admitsPrecheck: () => false,
+    format: (...args) => runtime.format(...args),
+  };
+  for (const block of [
+    '{% a %}\n[b]:\nc "D\nE"\nNext\nline.',
+    "{% a %}\n[b]:\n<c  d>\nNext\nline.",
+    '{% a %}\n[b]: c\n"D"\nNext\nline.',
+    '{% a %}\n[b]: c "D\nE"\nNext\nline.',
+    "{% a %}\n[b]: <c  d>\nNext\nline.",
+  ]) {
+    const { output } = await prepareFormattedDocument(
+      "One. Two.\n\n" + block + "\n",
+      { config },
+      engine,
+    );
+    assert.deepEqual(
+      damagedCommands(block + "\n", output.slice("One.\nTwo.\n\n".length)),
+      [],
+      block,
+    );
+    assert.ok(output.startsWith("One.\nTwo.\n\n"));
   }
 });
 
@@ -559,7 +620,6 @@ test("text that only resembles a template command is formatted as before", async
     ],
     ["One\n{{ a }} two\nthree\n", "One {{ a }} two three\n"],
     ["One\n{{ a\ntwo\n{ % b % }\nthree\n", "One {{ a two { % b % } three\n"],
-    ["{{ a\nb\n:::\nc }} d\n", "{{ a b\n:::\nc }} d\n"],
     ["One\n{a: b}\n{}\ntwo\n", "One {a: b} {} two\n"],
     // This command belongs to the tag, which can stand anywhere in the text.
     ['One\n<br title="{{ a }}">\ntwo\n', 'One <br title="{{ a }}"> two\n'],

@@ -165,6 +165,7 @@ test("the formula check sees what a site that reads formulas first would lose", 
     ["$$\na\n- b\n$$\n", "$$\na\n\n- b\n$$\n"],
     // An even run of backslashes escapes no dollar.
     ["$$\n_a_\\\\$$\n", "$$\n*a*\\\\$$\n"],
+    ["$$\na\n>\nb\n$$\n", "$$\na\nb\n$$\n"],
     // This sign means greater than, although Markdown reads a quote.
     ["- $$\n  a\n  >\n  b\n  =\n  c\n  $$\n", "- $$ a\n  >\n  # b\n  c $$\n"],
     // No line break ends a formula, whatever stands next to it.
@@ -222,6 +223,11 @@ test("the command check sees what a template engine would lose", () => {
     ["{% a\n  b %}\nOne\n", "{% a b %} One\n"],
     ["{% a\n  b %}\n[c]: d\n", "{% a\nb %}\n[c]: d\n"],
     ["Use {{  a }} here.\n", "Use {{ a }} here.\n"],
+    [
+      "{%- highlight a -%}\nb\nc\n{%- endhighlight -%}\n",
+      "{%- highlight a -%}\nb c\n{%- endhighlight -%}\n",
+    ],
+    ['{{ "a }}\n\n- b" }}\n', '{{ "a }}\n\n* b" }}\n'],
     // The destination and the title of a definition can stand below its label.
     ["{% a %}\n[b]:\nc\nd\n", "{% a %}\n[b]:\nc d\n"],
     ['{% a %}\n[b]: c\n"D"\ne\n', '{% a %}\n[b]: c\n"D" e\n'],

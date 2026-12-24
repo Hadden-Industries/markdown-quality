@@ -192,16 +192,15 @@ test("a link definition below a template command defines its label", () => {
     "- [a]: {{ site.url }}/b\n  [c]: {{ d }} https://e.f/\n",
     "One\r\n{{ a }}\r\n[b]: <https://c.d/>\r\n",
     "{{ a }}\n[{{ b }} c\\]d]: https://e.f/\n",
-    // The destination and the title can stand in lines of their own.
-    "{% include a.md %}\n[b]:\nhttps://c.d/\n\nSee [b].\n",
-    '{{ a }}\n[b]:\n<c d>\n"E. F"\n[g]: h\n\nSee [b] and [g].\n',
-    '{{ a }}\n[b]: c "D.\nE"\n\nSee [b].\n',
+    "{% a %}\n[b]: <https://c.d/e\\>f>\n[g]: {{ h }}\n\nSee [b] and [g].\n",
   ])
     assert.deepEqual(direct(text), [], text);
-  // A label without a destination defines nothing.
+  // A definition has to be complete in its own line.
   for (const text of [
     '{% assign a = "b" %}\n[c]:\n\nSee [c].\n',
     "{% a %}\n[c]: d e\n\nSee [c].\n",
+    "{% a %}\n[c]: d_(e\n\nSee [c].\n",
+    "{% a %}\n[c]:\n{{ d }}\nSee [c].\n",
   ])
     assert.deepEqual(direct(text), [
       ["markdown/no-missing-label-refs", 2, 2],

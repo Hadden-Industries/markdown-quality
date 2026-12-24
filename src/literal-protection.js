@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { decodeMarkdown } from "./character-references.js";
 import { parse } from "./analysis.js";
 import { rawTokens } from "./html-fragment.js";
@@ -30,8 +31,14 @@ export function isLiteralParagraph(source, node) {
   return node.type === "paragraph" && exposesFormula(source, node);
 }
 
-// An even run of backslashes in front of the dollars escapes only itself.
-const doubleDollar = /\$\$(?!\$)(?<!\$\$\$)(?<=(?<!\\)(?:\\\\)*\$\$)/gu;
+// List where exactly two dollars stand together. A backslash escapes only the
+// character behind it, so read from left to right.
+function doubleDollars(text) {
+  const found = [];
+  for (const { index, 0: run } of text.matchAll(/\\[^]|\$+/gu))
+    if (run === "$$") found.push(index);
+  return found;
+}
 
 // Put the children on a stack that visits them in order. A paragraph can have
 // more children than one call can take arguments.
@@ -85,7 +92,7 @@ function findExposedFormula(source, block) {
     }
   }
   const text = pieces.join("") + source.slice(cursor, to);
-  if (text.match(doubleDollar)?.length > 1) return true;
+  if (doubleDollars(text).length > 1) return true;
   if (children.length === 1 && children[0].type === "text") return false;
   let leaf = 0;
   for (const pair of readableFormulas(text)) {
@@ -202,9 +209,7 @@ function displayDollars(source, block) {
     pushChildren(pending, node);
     if (["text", "definition"].includes(node.type) && node.position) {
       const { start, end } = node.position;
-      for (const { index } of source
-        .slice(start.offset, end.offset)
-        .matchAll(doubleDollar))
+      for (const index of doubleDollars(source.slice(start.offset, end.offset)))
         found.push(start.offset + index);
     }
   }
@@ -271,45 +276,101 @@ function* splitFormulaBlocks(source, tree) {
 }
 
 // Jekyll, Hugo and similar tools replace such a command before Markdown reads the
-// page, and kramdown reads its attribute lists the same way.
-const commandEnds = { "{%": "%}", "{{": "}}", "{#": "#}", "{:": "}" };
+// page, so nothing that Markdown finds in a page limits a command.
+const commandEnds = { "{%": "%}", "{{": "}}", "{#": "#}" };
+// Liquid ends a command at the first closer. Jinja skips a closer in quotation
+// marks, and Hugo also one in backticks.
+const readings = ["", "\"'", "\"'\x60"];
 
-/** List the template commands in a text. Each one ends at the first closer, but
- * not behind a line of colons, which starts or ends a box in any case. Behind any
- * line break it can only end if the lines do not count one by one. */
-function* templateCommands(text, byLine = false) {
+// Find the closer of a command outside quotation marks. `read` has one bit for each
+// state in which a search has read a place. A search that found its closer ends the
+// text for all later ones, so a place with this bit leads to no closer. All searches
+// together therefore read the text only a few times.
+function closerOutsideQuotes(text, from, limit, closer, quotes, read) {
+  const token = /["'\x60\\]|[%}]\}/gu;
+  token.lastIndex = from;
+  const first = closer === "%}" ? 1 : 16;
+  let state = 0;
+  for (let next; (next = token.exec(text)) && next.index < limit;) {
+    const { index, 0: value } = next;
+    if (read[index] & (first << state)) return -1;
+    read[index] |= first << state;
+    if (value.length > 1) {
+      if (!state && value === closer) return index;
+      token.lastIndex = index + 1;
+    } else if (value === "\\") token.lastIndex = index + (state ? 2 : 1);
+    else {
+      const quote = quotes.indexOf(value) + 1;
+      if (!state) state = quote;
+      else if (state === quote) state = 0;
+    }
+  }
+  return -1;
+}
+
+/** List the template commands in a text in one of these readings. By line, a
+ * command has to end in the line that starts it. */
+function* templateCommands(text, quotes, { byLine = false, from = 0 } = {}) {
   const closers = new Map();
-  const limits = byLine ? /[\r\n]/gu : /[\r\n][ \t>]*:{3}/gu;
-  const nextLimit = () => limits.exec(text)?.index ?? text.length;
-  let limit = nextLimit();
-  let at = text.indexOf("{");
-  while (at >= 0) {
-    const start = at;
-    while (limit < start) limit = nextLimit();
-    const closer = commandEnds[text.slice(start, start + 2)];
-    let end = closers.get(closer) ?? 0;
+  let read;
+  const opener = /\{[%{#]/gu;
+  opener.lastIndex = from;
+  const newline = /[\r\n]|$/gu;
+  let limit = byLine ? -1 : text.length;
+  for (let open; (open = opener.exec(text));) {
+    const start = open.index;
+    const closer = commandEnds[open[0]];
+    opener.lastIndex = start + 1;
     // Search for a closer only once, because a text can hold many openers.
-    if (closer && end >= 0 && end < start + 2) {
+    let end = closers.get(closer) ?? 0;
+    if (end >= 0 && end < start + 2) {
       end = text.indexOf(closer, start + 2);
       closers.set(closer, end);
     }
-    const complete = closer && end >= 0 && end < limit;
-    at = complete ? end + closer.length : start + 1;
-    if (at > start + 1) yield { start, end: at };
-    at = text.indexOf("{", at);
+    if (byLine && limit < start) {
+      newline.lastIndex = start;
+      limit = newline.exec(text).index;
+    }
+    if (end >= 0 && end < limit && quotes && closer !== "#}") {
+      read ??= new Uint8Array(text.length);
+      end = closerOutsideQuotes(text, start + 2, limit, closer, quotes, read);
+    }
+    if (end < 0 || end >= limit) continue;
+    opener.lastIndex = end + 2;
+    yield { start, end: end + 2 };
   }
 }
 
-const examples = new Set(["code", "inlineCode", "yaml"]);
-// These pairs of commands show the text between them as code.
-const highlighters = [
+/** List the commands within one line, in any reading, and the attribute lists of
+ * kramdown, which count as commands, too. Overlapping ones become one. */
+function lineCommands(text) {
+  const found = Array.from(
+    text.matchAll(/\{:[^{}\r\n]*\}/gu),
+    ({ index, 0: value }) => ({ start: index, end: index + value.length }),
+  );
+  for (const quotes of readings)
+    found.push(...templateCommands(text, quotes, { byLine: true }));
+  const merged = [];
+  for (const range of found.sort((a, b) => a.start - b.start)) {
+    const last = merged.at(-1);
+    if (last && range.start < last.end)
+      last.end = Math.max(last.end, range.end);
+    else merged.push({ ...range });
+  }
+  return merged;
+}
+
+// These pairs of commands show the text between them as code. Nothing in the text
+// between the two parts of a comment ends it.
+const commandPairs = [
   [/\{%-?\s*highlight\b/gu, /\{%-?\s*endhighlight\s*-?%\}/gu],
   [/\{\{<\s*highlight\b/gu, /\{\{<\s*\/\s*highlight\s*>\}\}/gu],
   [/\{\{%\s*highlight\b/gu, /\{\{%\s*\/\s*highlight\s*%\}\}/gu],
+  [/\{\{-?\s*\/\*/gu, /\*\/\s*-?\}\}/gu],
 ];
-function* highlightedCode(text) {
-  for (const [opener, closer] of highlighters) {
-    opener.lastIndex = 0;
+function* pairedCommands(text, from) {
+  for (const [opener, closer] of commandPairs) {
+    opener.lastIndex = from;
     for (let open; (open = opener.exec(text));) {
       closer.lastIndex = opener.lastIndex;
       // Without a closer here, no later pair of this kind can end either.
@@ -320,59 +381,78 @@ function* highlightedCode(text) {
   }
 }
 
-// Write \0 in the place of some text, and keep every offset. An opener in Markdown
-// code is an example and starts no command. With `opaque`, leave out everything
-// that a mask hides from the sentence pass.
-function withoutExamples(source, tree, opaque = false) {
-  const pieces = [];
-  let cursor = 0;
-  const pending = [tree];
-  while (pending.length) {
-    const node = pending.pop();
-    const example = examples.has(node.type);
-    const hidden =
-      opaque &&
-      (example || node.type === "html" || isLiteralParagraph(source, node));
-    if (!node.position || !(example || hidden)) {
-      pushChildren(pending, node);
-      continue;
+const opaqueInlines = new Set(["code", "html", "inlineCode"]);
+
+/** List the code and raw HTML in the text of a document, each with its top-level
+ * block. The two passes put a mask in the place of each of them. */
+function opaqueRanges(source, tree) {
+  const found = [];
+  for (const [index, block] of tree.children.entries()) {
+    const pending = [block];
+    while (pending.length) {
+      const node = pending.pop();
+      if (opaqueInlines.has(node.type) && node.position)
+        found.push({
+          start: node.position.start.offset,
+          end: node.position.end.offset,
+          index,
+        });
+      else pushChildren(pending, { children: literalChildren(source, node) });
     }
-    const { start, end } = node.position;
-    const text = source.slice(start.offset, end.offset);
-    pieces.push(
-      source.slice(cursor, start.offset),
-      hidden ? "\0".repeat(text.length) : text.replaceAll("{", "\0"),
-    );
-    cursor = end.offset;
   }
-  return pieces.join("") + source.slice(cursor);
+  return found;
 }
 
-/** Find the top-level blocks that a template command with several lines touches.
- * Such a command can hold blank lines and any Markdown, and its line breaks count.
- * So does the text that a pair of commands shows as code, even in one line. */
+/** Find the top-level blocks that a template command with several lines touches in
+ * any reading. Such a command can hold blank lines and any Markdown, and its line
+ * breaks count. So does the text between a pair of commands, even in one line. If
+ * code or raw HTML contains only one end of a command, Markdown and the template
+ * tool read the text in different ways, so that block stays, too. */
 function* commandBlocks(source, tree) {
   if (!/\{[%{#]/u.test(source)) return;
   const { children } = tree;
-  // Both passes have to hold the same blocks, so take the commands of both views.
-  for (const text of [
-    withoutExamples(source, tree),
-    withoutExamples(source, tree, true),
-  ]) {
-    const ranges = Array.from(highlightedCode(text), (range) => ({
-      ...range,
-      code: true,
-    }));
-    for (const range of templateCommands(text))
-      if (text[range.start + 1] !== ":") ranges.push(range);
-    ranges.sort((a, b) => a.start - b.start);
-    let first = 0;
-    for (const { start, end, code } of ranges) {
-      if (!code && !/[\r\n]/u.test(source.slice(start, end))) continue;
-      while (children[first]?.position.end.offset <= start) first++;
-      for (let at = first; children[at]?.position.start.offset < end; at++)
-        yield at;
+  // These tools read the front matter on its own.
+  const front = children[0];
+  const from = front?.type === "yaml" ? front.position.end.offset : 0;
+  const ranges = Array.from(pairedCommands(source, from), (range) => ({
+    ...range,
+    whole: true,
+  }));
+  for (const quotes of readings)
+    for (const range of templateCommands(source, quotes, { from }))
+      ranges.push({
+        ...range,
+        whole: /[\r\n]/u.test(source.slice(range.start, range.end)),
+      });
+  ranges.sort((a, b) => a.start - b.start);
+  const opaque = opaqueRanges(source, tree);
+  let first = 0,
+    near = 0;
+  for (const { start, end, whole } of ranges) {
+    while (children[first]?.position.end.offset <= start) first++;
+    while (opaque[near]?.end <= start) near++;
+    if (!whole) {
+      const opens = opaque[near]?.start <= start ? near : -1;
+      let last = near;
+      while (opaque[last]?.end < end) last++;
+      const closes = opaque[last]?.start < end ? last : -1;
+      if (opens !== closes) yield first;
+      continue;
     }
+    const block = children[first];
+    // Raw HTML at the top level keeps every character anyway, and so does fenced
+    // code without indentation.
+    if (
+      block?.position.start.offset <= start &&
+      end <= block.position.end.offset &&
+      (block.type === "html" ||
+        (block.type === "code" &&
+          block.position.start.column === 1 &&
+          /[\x60~]/u.test(source[block.position.start.offset])))
+    )
+      continue;
+    for (let at = first; children[at]?.position.start.offset < end; at++)
+      yield at;
   }
 }
 
@@ -387,141 +467,133 @@ function maskRanges(text, ranges, char) {
   return pieces.join("") + text.slice(cursor);
 }
 
-// The rest of a link definition behind its label. Its title can go on below.
-const linkTarget = /^(?:<[^<>]*>|[^\s<]\S*)(?:[ \t]+(["'(].*))?[ \t]*$/u;
-const linkTitle =
-  /^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))[ \t]*$/u;
-
 /** Find the lines of a block that another tool reads on their own. Docusaurus,
  * VuePress and Pandoc start and end a box with a line of colons. A template
  * command can insert any text, so a line below it that looks like a link
  * definition can be one. Nothing joins or splits these lines, and a line outside
- * the containers of its paragraph stays outside.
- *
- * A definition can go on in the next lines, so its destination and its title stay
- * alone, too. A label without a destination defines nothing. */
+ * the containers of its paragraph stays outside. */
 export function separateLines(source, block) {
   const { start, end } = block.position;
   const raw = source.slice(start.offset, end.offset);
   const found = [];
   if (!/:::|\{[%{#:]/u.test(raw)) return found;
-  // Mask the HTML and then the commands outside it, because both can go on in the
-  // next line.
+  // A command in a tag belongs to the tag, so the tag comes last. An element that
+  // keeps its text counts as one tag, as it does behind a mask.
   const tags = [];
   const pending = [block];
   while (pending.length) {
     const node = pending.pop();
-    pushChildren(pending, node);
+    pushChildren(pending, { children: literalChildren(source, node) });
     if (node.type === "html")
       tags.push({
         start: node.position.start.offset - start.offset,
         end: node.position.end.offset - start.offset,
       });
   }
-  const text = maskRanges(raw, tags, "\u0001");
-  // Each row of a table stands for itself.
-  const commands = templateCommands(text, block.type === "table");
-  const masked = maskRanges(text, commands, "\0");
+  const masked = maskRanges(
+    maskRanges(raw, lineCommands(raw), "\0"),
+    tags,
+    "\u0001",
+  );
   let definitions = false,
-    waiting,
-    titled = true;
+    above;
   for (const { index, 0: row } of masked.matchAll(/^.+$/gmu)) {
     const line = row.replace(/^[ \t>]+/u, "");
+    // A title can stand in the line below its definition.
+    if (above && /^["'(]/u.test(line)) above.complete = false;
+    above = undefined;
     const command = line.includes("\0");
     const alone = command && /^[\0\u0001 \t]+$/u.test(line);
-    const colons = line.startsWith(":::");
     const label =
       (command || definitions) &&
       /^\[((?:\\.|[^\]\\])+)\]:[ \t]*(.*)$/u.exec(line);
-    const rest = label ? label[2] : line;
-    const target =
-      (label || (waiting && !alone && !colons)) && linkTarget.exec(rest);
-    const title = !label && !titled && linkTitle.test(line);
-    const definition = Boolean(label || target || title);
-    definitions = alone || (definitions && definition);
-    titled = !(label || target) || Boolean(target?.[1]);
-    if (target && waiting && !label) waiting.label = waiting.name;
-    waiting = undefined;
-    if (!alone && !definition && !colons) continue;
-    const from = start.offset + index;
-    const name = from + row.length - line.length + 1;
+    definitions = alone || (definitions && Boolean(label));
+    if (!alone && !label && !line.startsWith(":::")) continue;
+    const from = start.offset + index + row.length - line.length;
     // The text of an empty task box starts in the next line.
     const first = !index && !taskSeparator(block);
     const separate = {
-      start: from,
-      end: from + row.length,
+      start: start.offset + index,
+      end: start.offset + index + row.length,
       first,
-      outside: !first && continuationStart(block, from) === from,
-      definition,
-      // The label of a possible definition, with its commands.
-      name: label ? source.slice(name, name + label[1].length) : undefined,
-      label: undefined,
+      outside:
+        !first &&
+        continuationStart(block, start.offset + index) === start.offset + index,
     };
-    // A command in place of the destination can insert anything.
-    if (target || rest.includes("\0")) separate.label = separate.name;
-    if (label && !rest) waiting = separate;
+    if (label) {
+      const text = source.slice(from, from + line.length);
+      separate.definition = {
+        label: text.slice(1, 1 + label[1].length),
+        // A command can insert anything, so any word can stand for it.
+        text: text.replace(/[^]/gu, (char, at) =>
+          line[at] === "\0" ? "x" : char,
+        ),
+        inserts: label[2].includes("\0"),
+        complete: label[2] !== "",
+      };
+      above = separate.definition;
+    }
     found.push(separate);
   }
   return found;
 }
 
-/** List the lines that a template command can turn into link definitions. Only a
- * complete definition has a label. */
+// Every pass asks about the same tree, so keep the answer.
+const definitionLines = new WeakMap();
+/** List the lines that a template command can turn into link definitions, each
+ * with the top-level block that contains it. A definition is complete if Markdown
+ * accepts its line alone and no title can follow. */
 export function templateDefinitions(source, tree) {
-  const found = [];
-  if (/\{[%{#:]/u.test(source))
-    for (const { node } of eachBlock(tree, new Set(["paragraph"])))
-      for (const line of separateLines(source, node))
-        if (line.definition) found.push(line);
+  let found = definitionLines.get(tree);
+  if (found) return found;
+  definitionLines.set(tree, (found = []));
+  if (!/\{[%{#:]/u.test(source)) return found;
+  for (const { node, index } of eachBlock(tree, new Set(["paragraph"])))
+    for (const { start, end, definition } of separateLines(source, node))
+      if (definition) found.push({ start, end, index, ...definition });
+  // One document with a line for each definition needs only one parse.
+  const { children } = parse(found.map(({ text }) => text).join("\n\n"));
+  const accepted = new Set(
+    children
+      .filter(({ type }) => type === "definition")
+      .map(({ position }) => position.start.line),
+  );
+  for (const [i, line] of found.entries())
+    line.complete &&= line.inserts || accepted.has(2 * i + 1);
   return found;
 }
 
 const proseBlocks = new Set(["heading", "paragraph", "table"]);
 
-/** Does a formatted text keep each template command? No character of it changes,
- * and no line breaks inside it. */
-export function keepsTemplateCommands(before, beforeTree, after, afterTree) {
+/** Does a formatted text keep each character of each template command? Only the
+ * spaces between the attributes of kramdown have no meaning. */
+export function keepsTemplateCommands(before, after) {
   if (!/\{[%{#:]/u.test(before)) return true;
-  const list = (source, tree) => {
-    const text = withoutExamples(source, tree);
-    return Array.from(
-      eachBlock(tree, proseBlocks),
-      ({ node: { position } }) => {
-        const raw = text.slice(position.start.offset, position.end.offset);
-        return Array.from(templateCommands(raw), ({ start, end }) => {
-          const command = raw.slice(start, end);
-          const rows = command.split(/\r\n?|\n/u);
-          // The spaces between two attributes have no meaning.
-          const value = command.startsWith("{:")
-            ? rows.join(" ").replace(/[ \t>]+/gu, " ")
-            : command;
-          return { value, breaks: rows.length };
-        });
-      },
-    ).flat();
-  };
-  const [old, commands] = [list(before, beforeTree), list(after, afterTree)];
-  return (
-    old.length === commands.length &&
-    old.every(
-      ({ value, breaks }, i) =>
-        value === commands[i].value && breaks >= commands[i].breaks,
-    )
-  );
+  const list = (text) => [
+    ...readings.map((quotes) =>
+      Array.from(templateCommands(text, quotes), ({ start, end }) =>
+        text.slice(start, end),
+      ),
+    ),
+    (text.match(/\{:[^{}]*\}/gu) ?? []).map((value) =>
+      value.replace(/[\s>]+/gu, " "),
+    ),
+  ];
+  return isDeepStrictEqual(list(before), list(after));
 }
 
 /** Does a layout keep each line that another tool reads on its own? Such a line
- * can lose its indentation, but it cannot move into a container or a row. The title
- * of a box keeps every space. */
+ * can lose its indentation, but it cannot move into a container or a row. Every
+ * other space stays, except between the attributes of kramdown. */
 export function keepsSeparateLines(before, beforeTree, after, afterTree) {
   if (!/:::|\{[%{#:]/u.test(before)) return true;
   const list = (source, tree) =>
     Array.from(eachBlock(tree, proseBlocks), ({ node }) =>
       separateLines(source, node).map(({ start, end, first, outside }) => {
         const line = source.slice(start, end).replace(/^[ \t>]+/u, "");
-        const value = line.startsWith(":::")
-          ? line
-          : line.replace(/[\s>]+/gu, " ");
+        const value = line.startsWith("{:")
+          ? line.replace(/[\s>]+/gu, " ")
+          : line;
         return {
           value: value.trimEnd(),
           place: Number(!first) + Number(outside),
@@ -592,10 +664,11 @@ function* boxBlocks(source, tree) {
   }
 }
 
-/** Add each block that refers to a definition which only a held block contains.
- * Without that definition the reference is plain text, so sentences around it end
- * in other places. */
-export function holdReferences({ children }, held) {
+/** Add each block whose layout depends on a held one. A reference to a definition
+ * which only a held block contains is plain text without it, so sentences around it
+ * end in other places. An attribute list at the end of a held block belongs to the
+ * block right below it, and the layout would separate them. */
+export function holdDependents(source, { children }, held) {
   const references = new Map(),
     definitions = new Map(),
     defined = children.map(() => []);
@@ -618,12 +691,21 @@ export function holdReferences({ children }, held) {
   );
   const result = new Set(held);
   // A set also visits what is added during the loop.
-  for (const index of result)
+  for (const index of result) {
     for (const key of defined[index]) {
       left.set(key, left.get(key) - 1);
       if (!left.get(key))
         for (const block of references.get(key) ?? []) result.add(block);
     }
+    const { start, end } = children[index].position;
+    if (
+      children[index + 1]?.position.start.line === end.line + 1 &&
+      /(?:^|[\r\n])[ \t]*\{:[^{}]*\}[ \t]*$/u.test(
+        source.slice(start.offset, end.offset),
+      )
+    )
+      result.add(index + 1);
+  }
   return result;
 }
 
@@ -641,6 +723,8 @@ export function literalBlocks(text, tree) {
   if (/!!!|\?{3}|={3}|:{3}/u.test(text))
     for (const index of boxBlocks(text, tree)) held.add(index);
   for (const index of commandBlocks(text, tree)) held.add(index);
+  for (const { index, complete } of templateDefinitions(text, tree))
+    if (!complete) held.add(index);
   const first = openLiteral(tree);
   if (first < children.length) {
     for (let index = first; index < children.length; index++) held.add(index);

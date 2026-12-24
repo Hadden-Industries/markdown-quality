@@ -11,7 +11,7 @@ import {
   canonicalizePolicy,
 } from "./policy-formatting.js";
 import {
-  holdReferences,
+  holdDependents,
   keepsSeparateLines,
   keepsTemplateCommands,
   literalBlocks,
@@ -145,7 +145,7 @@ async function guardedFormat(text, context, engine, memo, precheck) {
   // next format.
   if (literalBlocks(result, tree(result)).size)
     fail("PRESERVATION", "Formatting created a display formula or a box.");
-  if (!keepsTemplateCommands(text, tree(text), result, tree(result)))
+  if (!keepsTemplateCommands(text, result))
     fail("PRESERVATION", "Formatting changed a template command.");
   if (endOfLine === "lf" && result.includes("\r"))
     fail("PRESERVATION", "LF output contains a physical carriage return.");
@@ -217,9 +217,9 @@ async function formatAroundBlocks(text, context, engine, memo, literal) {
         requireRecoverable(error);
         failed.add(index);
       }
-  // A run of literal blocks gives one notice, and so do the blocks that refer to
-  // it. Every other block stands for itself.
-  const kept = holdReferences(original, new Set([...literal, ...failed]));
+  // A run of literal blocks gives one notice, together with the blocks that depend
+  // on it. Every other block stands for itself.
+  const kept = holdDependents(text, original, new Set([...literal, ...failed]));
   const runs = new Set([...kept].filter((index) => !failed.has(index)));
   const pieces = [],
     blocks = [];
@@ -328,17 +328,32 @@ export function heldDiagnostics(diagnostics, ranges) {
   return result;
 }
 
-export function holdNotices(ranges) {
-  return (
-    ranges?.map(({ start, end }) => ({
-      source: "formatter",
-      rule: "held",
-      line: start,
-      column: 1,
-      severity: "info",
-      message: `Kept lines ${start}–${end} as written.`,
-    })) ?? []
-  );
+// Notices must not use up the limit for findings, however many blocks stay.
+const maximumNotices = 100;
+
+/** Name the lines that stay as written. The last notice sums up all further ones. */
+export function holdNotices(ranges = []) {
+  const notice = (line, message) => ({
+    source: "formatter",
+    rule: "held",
+    line,
+    column: 1,
+    severity: "info",
+    message,
+  });
+  const single = ({ start, end }) =>
+    notice(start, `Kept lines ${start}–${end} as written.`);
+  if (ranges.length <= maximumNotices) return ranges.map(single);
+  const rest = ranges.slice(maximumNotices - 1);
+  const { start } = rest[0],
+    { end } = rest.at(-1);
+  return [
+    ...ranges.slice(0, maximumNotices - 1).map(single),
+    notice(
+      start,
+      `Kept ${rest.length} more places in lines ${start}–${end} as written.`,
+    ),
+  ];
 }
 
 /** Format one document with its independent prose check, for ungrouped callers. */

@@ -4856,7 +4856,12 @@ function decideSentences(
       ? "\r\n"
       : "\n";
   const heldParagraphs = new Set();
-  const literal = literalBlocks(text, tree);
+  // A mask can hide a line ending or a part of a command, so decide by the source.
+  const source = restore?.(text) ?? text;
+  const literal =
+    source === text
+      ? literalBlocks(text, tree)
+      : literalBlocks(source, parseCandidate(source));
   const heldBlocks = new Set(literal);
   function finish(output, edits) {
     const changed = edits.length !== 0;
@@ -4873,6 +4878,7 @@ function decideSentences(
         output,
         eol,
         Boolean(onVerifiedEdits),
+        literal,
       );
       onVerifiedEdits?.({ status, ...verified });
     }

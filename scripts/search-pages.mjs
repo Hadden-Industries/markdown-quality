@@ -96,6 +96,7 @@ const templateProse = fragments(
     '{{% p %}}¦{# q #}¦{:.r}¦{:.r}¦{: .s  #t}¦{:toc}¦[u v]: https://w.x/¦[y]: z "A. B"¦' +
     '{% r "s  t" %}¦{% u\n\nv="_w_\nx" %}¦{{ y\n- z }}¦[a]:\nhttps://b.c/¦"D. E"¦' +
     "{% highlight f %}¦{% endhighlight %}¦" +
+    '{{ "g\n}} h" }}¦{{ "¦" }}¦{{/* i }}¦*/}}¦[k]: <l  m>¦[n]: o "P¦Q"¦' +
     "[c]:¦[d]: {{ e }}/f¦[{{ g }}](h)¦[i]({{ j }})¦`{{`¦`}}`¦`{% k %}`¦{{¦%}¦{%¦" +
     '<!-- l -->¦<!-- m\nn -->¦<br>¦<a href="{{ o }}">¦</a>¦<https://p.q>¦:::note¦:::¦' +
     "one¦two.¦Three¦four.¦Five!¦`x`¦*six*¦_seven¦eight_¦**s**¦[l](u)¦$a$¦| a |¦\\",

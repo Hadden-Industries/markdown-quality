@@ -313,6 +313,11 @@ test("a reader sees no harm in the shapes that a search or a review found once",
     // The spaces between two attributes have no meaning.
     "{:.a  .b}\n1. c\n",
     "{% highlight a %} _b_ {% endhighlight %}\n",
+    // A mask hides the line ending in the comment and the command in the tag.
+    "- :::note<!-- a\nb -->\n| - |\n{% c %} d. E.\n",
+    '{{<a href="{{ b }}">\n  - C! {{ d | e }}\n{% f %}\n',
+    '> [a]: b "C. D"{% e %}\n"F. G"\n',
+    "Open {{ and close <code>}}</code>.\n\nOne. Two.\n\n{{ a }}\n",
     // The dollars pair one after another in the document.
     "- > $$\n> \\\\$$\n    >\n$$ >> a\n  >> a\n\n- > $$\n",
     "1. > $$\n> --- \\\\$$\n    > \n  $$\n> 0\n",

@@ -312,19 +312,21 @@ export function damagedFormulas(before, after) {
   const document = wholeDocument(after);
   const plain = compact(document),
     marked = compact(markOperators(document));
-  // A new blank line can change which dollars come first, so a formula across
-  // several blocks can also stand in the plain text of the output. That text has
-  // no greater-than sign at the start of a line.
-  const inPlainText = (formula) =>
-    new RegExp(
-      formula
-        .replace(/[.*+?^\x24{}()|[\]\\]/gu, "\\$&")
-        .replaceAll(greaterThan, blankLine + "?"),
-      "u",
-    ).test(plain);
+  // A new blank line can change which dollars come first, so look for a formula
+  // across several blocks from each line with double dollars, too.
+  const lines = document.split("\n");
+  const starts = lines.flatMap((line, i) => (line.includes("$$") ? [i] : []));
   const split = splitDisplayFormulas(
     compact(markOperators(wholeDocument(before))),
-  ).filter((formula) => !marked.includes(formula) && !inPlainText(formula));
+  ).filter(
+    (formula) =>
+      !marked.includes(formula) &&
+      !starts.some((i) =>
+        compact(markOperators("\n" + lines.slice(i).join("\n"))).includes(
+          formula,
+        ),
+      ),
+  );
   return Array.from(
     new Set([
       ...formulas.filter((formula) => !plain.includes(formula)),
@@ -460,31 +462,22 @@ const command =
   /(?:\{%(?:(?!\n:::)[^])*?%|\{\{(?:(?!\n:::)[^])*?\}|\{#(?:(?!\n:::)[^])*?#|\{:(?:(?!\n:::)[^])*?)\}/gu;
 const collapse = (value) => value.replace(/[\s>]+/gu, " ").trim();
 
-// List each command of a document exactly as written, together with the code that
-// it highlights. A command can go on behind a blank line, whatever blocks Markdown
-// reads there. An opener in code is an example.
-function exactCommands(text) {
-  let source = "",
-    from = 0;
-  const pending = [parse(text)];
-  while (pending.length) {
-    const { type, position, children } = pending.pop();
-    if (["code", "inlineCode", "yaml"].includes(type)) {
-      const { start, end } = position;
-      const code = text.slice(start.offset, end.offset).replaceAll("{", "\0");
-      source += text.slice(from, start.offset) + code;
-      from = end.offset;
-    } else pending.push(...(children ?? []).toReversed());
-  }
-  source += text.slice(from);
-  return (
-    source
-      .replace(/\r\n?/gu, "\n")
-      .match(
-        /\{% *highlight\b[^]*?\{% *endhighlight *%\}|\{\{([<%]) *highlight\b[^]*?\{\{\1 *\/ *highlight *[>%]\}\}|\{%(?:(?!\n[ \t>]*:::)[^])*?%\}|\{\{(?:(?!\n[ \t>]*:::)[^])*?\}\}|\{#(?:(?!\n[ \t>]*:::)[^])*?#\}/gu,
-      ) ?? []
+// List each command of a document exactly as written, wherever Markdown sees code,
+// a tag or a blank line. Liquid ends a command at the first closer, and Jinja and
+// Hugo skip a closer within quotation marks. The text of a highlighted part counts.
+const exactCommands = [
+  /\{%[^]*?%\}|\{\{[^]*?\}\}|\{#[^]*?#\}/gu,
+  /\{%(?:"(?:\\[^]|[^"\\])*"|'(?:\\[^]|[^'\\])*'|%(?!\})|[^"'%])*%\}|\{\{(?:"(?:\\[^]|[^"\\])*"|'(?:\\[^]|[^'\\])*'|\}(?!\})|[^"'}])*\}\}/gu,
+  /\{%-? *highlight\b[^]*?\{%-? *endhighlight *-?%\}/gu,
+  /\{\{([<%]) *highlight\b[^]*?\{\{\1 *\/ *highlight *[>%]\}\}/gu,
+];
+const listCommands = (text) =>
+  exactCommands.map((pattern) =>
+    Array.from(
+      text.replace(/\r\n?/gu, "\n").matchAll(pattern),
+      ([value]) => value,
+    ),
   );
-}
 
 /** Find the rows of a block that another tool reads on their own: a row of
  * colons, a run of rows with nothing but commands, and each row right below such a
@@ -502,21 +495,19 @@ export function* rowsReadAlone(rows) {
     )
     .replace(command, mask("\0"));
   let defines = false,
-    missing = "",
+    above = false,
     first = 0;
   for (const line of masked.split("\n")) {
     const last = first + line.split("\u0001").length;
     const only = /^[\0-\u0002\s]*$/u.test(line) && line.includes("\0");
     const colons = line.startsWith(":::");
-    // The destination can stand in the row below the label, and a title below it.
-    const completes =
-      (missing === "url" && /^[^\s[]\S*(?:\s+["'(].*)?$/u.test(line)) ||
-      (missing && /^(?:"[^"]*"|'[^']*'|\([^()]*\))$/u.test(line));
     const label =
       (defines || line.includes("\0")) && /^\[[^\]]+\]:\s*(.*)$/u.exec(line);
-    const definition = Boolean(label) || (completes && !only && !colons);
-    if (label) missing = label[1] ? "title" : "url";
-    else missing = missing === "url" && definition ? "title" : "";
+    // The destination or the title can stand in the row below.
+    const definition =
+      Boolean(label) ||
+      (!only && !colons && (above === "" || (above && /^["'(]/u.test(line))));
+    above = label ? label[1] : false;
     if (only || definition || colons) yield { first, last, colons };
     defines = only || (defines && definition);
     first = last;
@@ -571,9 +562,10 @@ export function damagedCommands(before, after) {
       return value !== other || others > breaks;
     })
     .map(([value]) => value);
-  const exact = exactCommands(after);
-  for (const [i, value] of exactCommands(before).entries())
-    if (value !== exact[i]) lost.push(value);
+  const exact = listCommands(after);
+  for (const [i, list] of listCommands(before).entries())
+    if (!isDeepStrictEqual(list, exact[i]))
+      lost.push(list.find((value, at) => value !== exact[i][at]) ?? "more");
   // A sentence break can leave another command alone, so look for each in turn.
   let next = 0;
   for (const row of left.alone) {

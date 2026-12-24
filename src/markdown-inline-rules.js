@@ -317,8 +317,8 @@ export function createInlineRules({ text, tree, config, emit }) {
   const definitions =
     checkMissing || checkBare ? templateDefinitions(text, tree) : [];
   const defined = new Set(
-    definitions.flatMap(({ label }) =>
-      label === undefined ? [] : [normalizedIdentifier(label)],
+    definitions.flatMap(({ label, complete }) =>
+      complete ? [normalizedIdentifier(label)] : [],
     ),
   );
   let definition = 0;

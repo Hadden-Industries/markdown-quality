@@ -282,9 +282,13 @@ Jekyll, Hugo and similar tools replace commands such as `{% include file.md %}` 
 
 - No character of a command changes, not even a space.
   A command with several lines keeps every block that it touches as written, because its text can contain blank lines and Markdown.
+  Nothing that Markdown finds in a page limits a command, not even code.
+  Some tools end a command at the first `}}`, and others skip one within quotation marks, so the formatter keeps what either of them would read.
   So does the code between `{% highlight %}` and `{% endhighlight %}`, or between two `highlight` shortcodes of Hugo.
 - A line with nothing but commands stays alone.
-  So do the link definitions right below it, and a check accepts each one that has a destination.
+  So do the link definitions right below it.
+  A check accepts each one that is complete in its own line.
+  Any other definition there keeps its block as written, and a check reports it as before.
 - Such a line at the left margin below a list stays there, because its text can be the next item.
 - An attribute line of kramdown such as `{:.note}` stays next to its block, too.
 - If Markdown reads a part of a command in another way, for example as a table row, that block stays as written.
