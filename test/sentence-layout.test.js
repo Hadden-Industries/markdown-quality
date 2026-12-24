@@ -615,11 +615,12 @@ test("all directional closing marks retain authored breaks before words and numb
   }
 });
 
-test("a comment cannot conceal a different list block", async () => {
+test("a list item formats the paragraph below HTML, a quotation or a comment", async () => {
   for (const block of ["<div>text</div>", "> Quoted.\n\n  <!-- note -->"]) {
-    const text =
-      "- A\n\n  " + block + "\n\n  Read\n  this today. Next sentence.\n";
-    assert.equal(formatSentences(text, parse(text)), text);
+    const start = "- A\n\n  " + block + "\n\n";
+    const text = start + "  Read\n  this today. Next sentence.\n";
+    const expected = start + "  Read this today.\n  Next sentence.\n";
+    assert.equal(formatSentences(text, parse(text)), expected);
     const report = await processLogicalDocument({
       root: fileURLToPath(new URL("../", import.meta.url)),
       path: "docs/sentence-example.md",
@@ -629,7 +630,7 @@ test("a comment cannot conceal a different list block", async () => {
     assert.deepEqual(report.errors, []);
     assert.equal(
       Buffer.from(report.document.contentBase64, "base64").toString(),
-      text,
+      expected,
     );
   }
 });
@@ -3616,54 +3617,59 @@ test("sentence edits preserve hard breaks, blocks, and list or quote prefixes", 
   assert.equal(formatSentences(quoteAlert, parse(quoteAlert)), quoteAlert);
 });
 
-test("a list continuation across a block preserves edits outside the list", async () => {
+test("a list item formats each paragraph behind another block", async () => {
   const prose = "Alpha. Beta.\n\n";
   const cases = [
-    ["1. Item.\n   - Nested.\n\n   Continue.\n", true],
-    ["1. Item.\n   - Nested.\n\n2. Another.\n", false],
-    ["- Item.\n\n  Continue.\n", false],
-    ["- Item:\n  ~~~\n  ~~~\n  Continue.\n", true],
-    ["- Item:\n  ~~~\n  ~~~\n\n  Continue.\n", true],
-    ["- Item:\n  ~~~\n  ~~~\n", false],
-    ["- ~~~\n  ~~~\n\n  Continue.\n", true],
-    ["- # Heading\n  Continue.\n", true],
-    ["- # Heading\n\n  Continue.\n", false],
-    ["- Item.\n\n  # Heading\n  Continue.\n", true],
-    ["- Item.\n\n  [label]: target\n\n  Continue.\n", false],
-    ["> Item.\n> - Nested.\n>\n> Continue.\n", false],
+    "1. Item.\n   - Nested.\n\n   Go\n   on. Stop.\n",
+    "1. Item.\n   - Nested.\n\n2. Go\n   on. Stop.\n",
+    "- Item.\n\n  Go\n  on. Stop.\n",
+    "- Item:\n  ~~~\n  ~~~\n  Go\n  on. Stop.\n",
+    "- Item:\n  ~~~\n  ~~~\n\n  Go\n  on. Stop.\n",
+    "- ~~~\n  ~~~\n\n  Go\n  on. Stop.\n",
+    "- # Heading\n  Go\n  on. Stop.\n",
+    "- # Heading\n\n  Go\n  on. Stop.\n",
+    "- Item.\n\n  # Heading\n  Go\n  on. Stop.\n",
+    "- Item.\n\n  [label]: target\n\n  Go\n  on. Stop.\n",
+    "- Item.\n\n  | A |\n  | --- |\n\n  Go\n  on. Stop.\n",
+    "- Item.\n  > Quoted.\n\n  Go\n  on. Stop.\n",
+    "- Item.\n\n  ---\n  Go\n  on. Stop.\n",
+    "> - Item.\n>   - Nested.\n>\n>   Go\n>   on. Stop.\n",
+    "- [x] Item.\n  - Nested.\n\n  Go\n  on. Stop.\n",
+    "- A.\n  - B.\n    ~~~\n    ~~~\n\n    Go\n    on. Stop.\n",
   ];
-  for (const [body, hold] of cases) {
+  for (const body of cases) {
     const text = prose + body;
-    const tree = parse(text);
-    assert.equal(
-      formatSentences(text, tree),
-      "Alpha.\nBeta.\n\n" + body,
-      (hold ? "held continuation: " : "control: ") + body,
-    );
-    assert.equal(
-      formatSentences(text, tree, { detectionOnly: true }),
-      null,
+    const [, gap, prefix] = /Go(\n([ >]*))on\. Stop\.\n$/u.exec(body);
+    // An authored quotation mark keeps its line.
+    const join = prefix.includes(">") ? gap : " ";
+    const expected =
+      "Alpha.\nBeta.\n\n" +
+      body.replace(gap + "on. Stop.", join + "on.\n" + prefix + "Stop.");
+    assert.equal(formatSentences(text, parse(text)), expected, body);
+    assert.equal(formatSentences(expected, parse(expected)), expected, body);
+    assert.deepEqual(
+      kinds(expected).map(([, kind]) => kind),
+      join === gap ? ["wrap"] : [],
       body,
     );
-    assert.deepEqual(kinds(text), [[1, "fused"]], body);
   }
 
   const checked = await processLogicalDocument({
     root: fileURLToPath(new URL("../", import.meta.url)),
     path: "docs/sentence-example.md",
-    content: Buffer.from(prose + cases[0][0]),
+    content: Buffer.from(
+      "Alpha. Beta.\n\n1. Item.\n   - Nested.\n\n   Continue.\n",
+    ),
     mode: "check",
   });
+  // No notice reports the last paragraph as kept.
   assert.deepEqual(
     checked.diagnostics.map(({ line, rule, severity }) => [
       line,
       rule,
       severity,
     ]),
-    [
-      [1, "layout", "error"],
-      [6, "held", "info"],
-    ],
+    [[1, "layout", "error"]],
   );
 });
 

@@ -203,7 +203,7 @@ Question marks, exclamation marks and ideographic stops can separate sentences w
 
 A list continuation can join before code, a link or emphasis.
 The join consumes the continuation indentation.
-A standalone HTML comment between list paragraphs does not prevent an independently verified edit.
+A paragraph of a list item is formatted in the same way behind a nested list, a code block or any other block.
 
 Within emphasis, strong text, strikethrough and visible link text, the formatter joins ordinary soft wraps without inserting sentence breaks.
 For example, `**off by\ndefault**` becomes `**off by default**`, where `\n` represents a newline.

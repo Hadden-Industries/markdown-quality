@@ -13,7 +13,6 @@ import {
   expressionGap,
   inlineExpressions,
   isLineBreak,
-  isStandaloneHtmlComment,
   finalWordCharacter,
   endsOperand,
   hostFragment,
@@ -31,7 +30,6 @@ import {
   sentencePosition,
   textLeaves,
   numericContinuation,
-  opaqueBlocks,
   paragraphs,
   sourceLines,
 } from "./source-positions.js";
@@ -4730,50 +4728,6 @@ function scanParagraph(
   }
 }
 
-function listContinuations(tree, inlineHtml) {
-  const held = new Set();
-  const pending = [tree];
-  while (pending.length) {
-    const node = pending.pop();
-    const children = node.children ?? [];
-    if (node.type === "listItem") {
-      let sawParagraph = false;
-      let interveningBlock;
-      let sawCode = false;
-      for (const child of children) {
-        if (child.type === "paragraph") {
-          if (
-            interveningBlock &&
-            (sawParagraph ||
-              sawCode ||
-              child.position.start.line <=
-                interveningBlock.position.end.line + 1)
-          )
-            held.add(child);
-          sawParagraph = true;
-          interveningBlock = undefined;
-        } else if (child.type !== "definition") {
-          // A separate comment between paragraphs contributes no prose.
-          // Keep any other intervening block and its existing hold.
-          if (
-            sawParagraph &&
-            child.type === "html" &&
-            (inlineHtml?.get(child.position.start.offset)?.blockComment ??
-              isStandaloneHtmlComment(child.value))
-          )
-            continue;
-          interveningBlock = child;
-          sawCode ||= child.type === "code";
-        }
-      }
-    }
-    if (node.type !== "paragraph" && !opaqueBlocks.has(node.type)) {
-      for (const child of children) pending.push(child);
-    }
-  }
-  return held;
-}
-
 // A proposed line can become a table header or an ordered list only
 // after the other gap decisions settle. Check the actual block hierarchy
 // of the complete proposal. The caller still verifies meaning and bytes.
@@ -4887,7 +4841,7 @@ function decideSentences(
     endOfLine === "crlf" || (endOfLine === "preserve" && text.includes("\r\n"))
       ? "\r\n"
       : "\n";
-  const heldParagraphs = listContinuations(tree, inlineHtml);
+  const heldParagraphs = new Set();
   const literal = literalBlocks(text, tree);
   const heldBlocks = new Set(literal);
   function finish(output, edits) {
