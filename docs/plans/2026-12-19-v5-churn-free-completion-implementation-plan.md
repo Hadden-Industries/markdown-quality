@@ -22,15 +22,16 @@ It records the verified state of the repository, the exact open defects, the roo
 Steps 1 to 8 of the [revision of 22 December](#controlling-revision-of-22-december-2026) are done, and its decisions stand unless this section changes them.
 This section replaces Step 9, adds to the review contract and wins wherever older text disagrees.
 Six decisions change earlier approvals, and the maintainer accepted all of them on 23 December 2026.
+A seventh, RD-20, followed on 24 December 2026.
 They are listed under [What the Maintainer Decided](#what-the-maintainer-decided).
 
 ### Where Things Stand Now
 
 Steps 9.1 to 9.8 are done.
-At signed `8f822fb82d6864e4d0a9853c45c67fb13ef4d64c` every local and every hosted check passes.
+At signed `66ca2e62c3a13485fd46c020429eb983208af0fc` every local and every hosted check passes.
 [Step 9.7](#step-97-pass-all-local-checks) and [Step 9.8](#step-98-run-the-hosted-checks-early) list the results.
 Next comes the one review of Step 9.9.
-Two entries under [Known Limits](#known-limits) wait for a decision of the maintainer: the boxes of MkDocs and Docusaurus, and the backslash after a lone number.
+One entry under [Known Limits](#known-limits) waits for a decision of the maintainer: the boxes of MkDocs and Docusaurus.
 The sections up to the new decisions describe the state before these steps and the trial behind them.
 
 ### How to Finish
@@ -212,9 +213,17 @@ Nothing from this branch has run on Linux or on another Node version.
 If those runs need a source change after the last review, that change needs another review.
 CI starts when a pull request to `main` is marked ready for review, so open one as a draft and mark it ready before the review.
 
+#### RD-20: Put no backslash after a lone number
+
+A line with nothing but a number and a full stop, such as `38.` at the end of a wrapped sentence, keeps its characters.
+Until `8f822fb` the printer wrote `38\.`, so that the line could not start a list.
+GFM does not need that, because an empty list item cannot interrupt a paragraph.
+The reference parser reads such a line the same with and without the backslash in 5,292 surroundings.
+This replaces what older sections of this plan say about `2\.`, and a backslash that the author wrote still stays.
+
 ### What the Maintainer Decided
 
-The maintainer accepted all six recommendations on 23 December 2026.
+The maintainer accepted the first six recommendations on 23 December 2026 and RD-20 on 24 December 2026.
 The last column records what the alternative would have meant.
 On the same day the maintainer approved every commit message, every push and pull of `three-oh-five` and every configuration change that these steps need.
 The draft pull request of Step 9.8 is approved too, including marking it ready for review so that the hosted checks start.
@@ -228,6 +237,7 @@ A merge into `main` still needs approval.
 | RD-17: only what `format` or `check` shows a user counts as a finding                              | Accepted | Internal functions and the comparison script keep producing blockers that no user can meet. |
 | RD-18: one more review, which does not have to come back empty                                     | Accepted | Step 9 stays open, because the agreed review allowance is used up.                          |
 | RD-19: open a draft pull request and run the hosted checks before that review                      | Accepted | Linux and the other Node versions are first tested when a repair costs another review.      |
+| RD-20: put no backslash after a lone number                                                        | Accepted | The formatter keeps adding a backslash to ordinary text, in 12 open documents.              |
 
 RD-16 needs no decision, because it gives the results that RD-06 and RD-07 already ask for.
 
@@ -410,7 +420,7 @@ The formula check also found two gaps in the trial, which Step 9.5 closes:
   In a few, a paragraph that names a token twice, such as `$NFTT`, stays as written because the two dollars pair.
 - **Extended on 24 December 2026:** the repeated search of Step 9.7 found more cases, and `5c1c97f` and `8f822fb` close them.
   A formula was not recognized past a line that starts with a no-break space, past a stop at the end of a line or past a hard break.
-  A line with nothing but a number and a full stop also got a backslash inside a formula.
+  A line with nothing but a number and a full stop also got a backslash inside a formula, and since RD-20 it gets none anywhere.
   The formula check had excused the last three cases and is stricter now.
   No open real document changed.
 
@@ -469,13 +479,17 @@ The three differences in `b619358411ad` that the trial showed do not occur any m
   `58737f1` repairs it and adds a test.
 - The twelve findings of the last review, rebuilt from its report, behave as [the table below](#what-happens-to-the-twelve-findings) says.
 
-**Repeated on 24 December 2026** at signed `8f822fb82d6864e4d0a9853c45c67fb13ef4d64c`, after the repairs of Step 9.8.
+**Repeated on 24 December 2026** at signed `66ca2e62c3a13485fd46c020429eb983208af0fc`, after the repairs of Step 9.8 and RD-20.
 The results are the same, apart from these additions:
 
 - The search with the new seed 980001 found one damaged formula in 4,000,000 documents, and 990001 raised one more alarm.
   [Step 9.5](#step-95-keep-formulas-as-written) says what followed.
-  With the final code and the stricter check, the seeds 994001 to 998001 show no harm in 16,800,000 documents.
-- `npm test` passes 3,285 tests and fails none.
+  With the stricter check, the seeds 994001 to 998001 show no harm in 16,800,000 documents.
+  After RD-20, the seeds 999001 to 1002001 show none in another 16,000,000 documents.
+  The seed 1003001 then raised one false alarm, for a display formula at the start of a document, and `0a0b5f2` corrects the check.
+  Since `66ca2e6` only this check, its test and this plan have changed.
+- RD-20 changes 16 lines in 12 open documents, and each of them only loses its backslash.
+- `npm test` passes 3,286 tests and fails none.
 - `npm test` leaves out the JSON tests (`npm run test:json`) and the tests of the packed core, and the first hosted run failed there.
   A repeat of this step covers them too.
   `npm run check:qualification` runs both and writes to `dist`, so use a separate clone.
@@ -503,6 +517,7 @@ The proof tests accept only the pinned versions, and a package manager can upgra
 | [2](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51448128172) | `687819a` | Both repairs work. Each of the eight jobs passed all but one to three of 2,719 tests.  |
 | [3](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51451968974) | `ea9a5b9` | All 18 jobs pass, and the code scan reports no finding.                                |
 | [4](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51458105762) | `8f822fb` | All 18 jobs pass, and the code scan reports no finding.                                |
+| [5](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51465931877) | `66ca2e6` | All 18 jobs pass, and the code scan reports no finding. Repeated for RD-20.            |
 
 None of the defects that these runs found is in the rules of Steps 9.2 to 9.5.
 
@@ -562,7 +577,7 @@ Repeat each one with the original reproducer before closing it.
 
 ### Expected Test Changes
 
-These 34 results change on purpose.
+These 38 results change on purpose.
 The trial changed one more, `empty inline line`, which now stays as it was.
 **Any other test that changes is a defect.**
 For each one, record the old result, the new result and the rule, as in Step 4.
@@ -573,6 +588,7 @@ For each one, record the old result, the new result and the rule, as in Step 4.
 | RD-14 |     2 | `the oracle uses the same text-node scopes as the printer` in `test/inline-math.test.js` and `mixed prices span prose within a single leaf until escaped` in `test/sentence-model.test.js`.                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | RD-15 |     2 | In `test/sentence-layout.test.js`: `symbol-only labels see prose past an editable soft break without moving raw findings` and `sentence checks keep authored findings even when a gap cannot be edited`.                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | RD-16 |    19 | Eight tests in `test/markdown-printer.test.js` that expect the printer to join or to repeat the authored indentation. In `test/sentence-layout.test.js`: `declined ordered marker`, `unresolved speech before marker`, `lazy quote marker`, `lazy quote number`, `sentence edits do not turn continued prose into a list or a table` and `block previews include joined marker padding, absorbed table rows and restored literal pipes`. In `test/formatter-edit-verifier.test.js`: `deep lazy marker`, its SDK round trip and their parent. In `test/formatter-source-mapped.test.js`: `literal continuation marker` and its parent. |
+| RD-20 |     4 | `continuation` and `marker` in `test/formatter-source-mapped.test.js`, `a number starting a list-like continuation cannot leave an error after printing` in `test/sentence-layout.test.js`, and `hard breaks and literal block starters survive the complete document pipeline` in `test/external-sentence-corpus.test.js`. The last one is an example of `mdreflow`, which escapes such a number. Its stored target stays as it is.                                                                                                                                                                                                  |
 
 ### Known Limits
 
@@ -593,11 +609,6 @@ Do not add a rule for them.
   This happens in 319 open documents, exactly as before this revision and as with Snapper.
   The page on GitHub stays the same, but a site that understands these boxes loses them.
   A rule for them is a new decision for the maintainer.
-- A line with nothing but a number and a full stop, such as the end of a wrapped sentence.
-  The printer puts a backslash after the number, so that the line cannot start a list: `is` above `38.` becomes `is 38\.`.
-  The page stays the same, and GFM does not need the backslash, because an empty list item cannot interrupt a paragraph.
-  This happens in 12 open documents.
-  Three existing test results expect it, so removing it is a new decision for the maintainer.
 - A `style` attribute with `white-space: nowrap`, and an inline SVG with shapes inside.
   Both stop formatting, although neither can keep whitespace in the text that follows.
   This happens in three open documents.
