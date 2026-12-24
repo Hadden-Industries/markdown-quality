@@ -393,6 +393,15 @@ test("no character of a template command changes", async () => {
     '{{ "one\n}}\n- two" }}',
     "{{ \x60one\n}}\n- two\x60 }}",
     "{{/* one }}\n- two */}}",
+    // A backslash has no meaning in backticks.
+    '{{< a b=\x60C:\\\x60 c=\x60{{d}}\x60\n\n  e="__f__" >}}',
+    // An apostrophe is no quotation mark for Hugo.
+    "{{< a\n\ndon't \x60{{ b }}\x60\n- c >}}",
+    "{{ a\n\ndon't \x60{{ b }}\x60\n- c }}",
+    // Only Jinja reads a comment here, so the assignment of Liquid counts, too.
+    'Use \x60{#\x60 here.\n\n{% assign a = "#}\n- __b__" %}',
+    // The printer would write the fence in another way.
+    "~~~markdown\n{{ a\n  | b }}\n__c__\n~~~",
     '{% assign a =\n"b" %}\n{% assign c = "\n:::note\n- One\n:::" %}',
   ])
     for (const eol of ["\n", "\r\n"]) {
@@ -452,6 +461,32 @@ test("a block stays as written together with the definition it refers to", async
       [],
     );
   }
+});
+
+test("a new fence ends no command in a kept block", async () => {
+  const text = "\x60{{\x60\n\n{{ a\nb }}\n\n~~~ {{ c }}\nd\n~~~\n";
+  assert.equal((await formatPublicly(text)).output, text);
+});
+
+test("the front matter starts no command", async () => {
+  const text =
+    '---\ntitle: "Use {{ here"\n---\n\nA: {% assign b = "}}  c" %}{{ b }}\n';
+  assert.equal((await formatPublicly(text)).output, text);
+});
+
+test("an attribute can hold a brace in quotation marks", async () => {
+  const text = 'One\n{: title="{"}\n';
+  const { output, held } = await formatPublicly(text);
+  assert.equal(output, text);
+  assert.deepEqual(held, []);
+});
+
+test("an attribute list with several lines keeps its characters", async () => {
+  for (const text of [
+    '> A\n> {: a="b"\n> c="__d__"}\n',
+    "A\n{: a='b'\n\nc='__d__'}\n",
+  ])
+    assert.equal((await formatPublicly(text)).output, text);
 });
 
 test("an attribute line that stays keeps the block right below it", async () => {

@@ -278,9 +278,15 @@ function* splitFormulaBlocks(source, tree) {
 // Jekyll, Hugo and similar tools replace such a command before Markdown reads the
 // page, so nothing that Markdown finds in a page limits a command.
 const commandEnds = { "{%": "%}", "{{": "}}", "{#": "#}" };
-// Liquid ends a command at the first closer. Jinja skips a closer in quotation
-// marks, and Hugo also one in backticks.
-const readings = ["", "\"'", "\"'\x60"];
+// Each tool reads a page in its own way. Liquid ends a command at the first closer.
+// Jinja skips a closer in quotation marks, and only Jinja has comments with `{#`.
+// Hugo skips a closer in double quotation marks and in backticks, where a backslash
+// has no meaning. An apostrophe opens nothing there.
+const readings = [
+  { opener: /\{[%{]/gu, quotes: "" },
+  { opener: /\{[%{#]/gu, quotes: "\"'" },
+  { opener: /\{[%{]/gu, quotes: '"\x60' },
+];
 
 // Find the closer of a command outside quotation marks. `read` has one bit for each
 // state in which a search has read a place. A search that found its closer ends the
@@ -298,7 +304,8 @@ function closerOutsideQuotes(text, from, limit, closer, quotes, read) {
     if (value.length > 1) {
       if (!state && value === closer) return index;
       token.lastIndex = index + 1;
-    } else if (value === "\\") token.lastIndex = index + (state ? 2 : 1);
+    } else if (value === "\\")
+      token.lastIndex = index + (state && quotes[state - 1] !== "\x60" ? 2 : 1);
     else {
       const quote = quotes.indexOf(value) + 1;
       if (!state) state = quote;
@@ -310,10 +317,11 @@ function closerOutsideQuotes(text, from, limit, closer, quotes, read) {
 
 /** List the template commands in a text in one of these readings. By line, a
  * command has to end in the line that starts it. */
-function* templateCommands(text, quotes, { byLine = false, from = 0 } = {}) {
+function* templateCommands(text, reading, { byLine = false, from = 0 } = {}) {
   const closers = new Map();
   let read;
-  const opener = /\{[%{#]/gu;
+  const { quotes } = reading;
+  const opener = new RegExp(reading.opener);
   opener.lastIndex = from;
   const newline = /[\r\n]|$/gu;
   let limit = byLine ? -1 : text.length;
@@ -341,23 +349,31 @@ function* templateCommands(text, quotes, { byLine = false, from = 0 } = {}) {
   }
 }
 
-/** List the commands within one line, in any reading, and the attribute lists of
- * kramdown, which count as commands, too. Overlapping ones become one. */
-function lineCommands(text) {
-  const found = Array.from(
-    text.matchAll(/\{:[^{}\r\n]*\}/gu),
-    ({ index, 0: value }) => ({ start: index, end: index + value.length }),
-  );
-  for (const quotes of readings)
-    found.push(...templateCommands(text, quotes, { byLine: true }));
+// An attribute can hold a brace within quotation marks.
+const attributeList =
+  /\{:(?:"[^"\r\n]*"|'[^'\r\n]*'|[^{}"'\r\n])*\}|\{:[^{}\r\n]*\}/gu;
+
+// Sort some ranges, and make one out of those that overlap.
+function mergeRanges(ranges) {
   const merged = [];
-  for (const range of found.sort((a, b) => a.start - b.start)) {
+  for (const { start, end } of ranges.sort((a, b) => a.start - b.start)) {
     const last = merged.at(-1);
-    if (last && range.start < last.end)
-      last.end = Math.max(last.end, range.end);
-    else merged.push({ ...range });
+    if (last && start < last.end) last.end = Math.max(last.end, end);
+    else merged.push({ start, end });
   }
   return merged;
+}
+
+/** List the commands in a text in any reading, and the attribute lists of kramdown,
+ * which count as commands, too. */
+function allCommands(text, options) {
+  const found = [];
+  for (const { index, 0: value } of text.matchAll(attributeList))
+    found.push({ start: index, end: index + value.length });
+  for (const reading of readings)
+    for (const range of templateCommands(text, reading, options))
+      found.push(range);
+  return mergeRanges(found);
 }
 
 // These pairs of commands show the text between them as code. Nothing in the text
@@ -379,6 +395,11 @@ function* pairedCommands(text, from) {
       yield { start: open.index, end: closer.lastIndex };
     }
   }
+}
+
+// These tools read the front matter on its own.
+function bodyStart({ children: [front] }) {
+  return front?.type === "yaml" ? front.position.end.offset : 0;
 }
 
 const opaqueInlines = new Set(["code", "html", "inlineCode"]);
@@ -410,15 +431,13 @@ function opaqueRanges(source, tree) {
 function* commandBlocks(source, tree) {
   if (!/\{[%{#]/u.test(source)) return;
   const { children } = tree;
-  // These tools read the front matter on its own.
-  const front = children[0];
-  const from = front?.type === "yaml" ? front.position.end.offset : 0;
+  const from = bodyStart(tree);
   const ranges = Array.from(pairedCommands(source, from), (range) => ({
     ...range,
     whole: true,
   }));
-  for (const quotes of readings)
-    for (const range of templateCommands(source, quotes, { from }))
+  for (const reading of readings)
+    for (const range of templateCommands(source, reading, { from }))
       ranges.push({
         ...range,
         whole: /[\r\n]/u.test(source.slice(range.start, range.end)),
@@ -439,15 +458,20 @@ function* commandBlocks(source, tree) {
       continue;
     }
     const block = children[first];
-    // Raw HTML at the top level keeps every character anyway, and so does fenced
-    // code without indentation.
+    // Raw HTML at the top level keeps every character anyway, and so does code in
+    // the fence that the printer would write.
     if (
       block?.position.start.offset <= start &&
       end <= block.position.end.offset &&
       (block.type === "html" ||
         (block.type === "code" &&
           block.position.start.column === 1 &&
-          /[\x60~]/u.test(source[block.position.start.offset])))
+          /^\x60{3}[^\x60\r\n]*[\r\n][^]*[\r\n]\x60{3}$/u.test(
+            source.slice(
+              block.position.start.offset,
+              block.position.end.offset,
+            ),
+          )))
     )
       continue;
     for (let at = first; children[at]?.position.start.offset < end; at++)
@@ -470,12 +494,13 @@ function maskRanges(text, ranges, char) {
  * VuePress and Pandoc start and end a box with a line of colons. A template
  * command can insert any text, so a line below it that looks like a link
  * definition can be one. Nothing joins or splits these lines, and a line outside
- * the containers of its paragraph stays outside. */
-export function separateLines(source, block) {
+ * the containers of its paragraph stays outside. A command with several lines keeps
+ * its block anyway, so only a search for definitions passes such `commands`. */
+export function separateLines(source, block, commands) {
   const { start, end } = block.position;
   const raw = source.slice(start.offset, end.offset);
   const found = [];
-  if (!/:::|\{[%{#:]/u.test(raw)) return found;
+  if (!commands?.length && !/:::|\{[%{#:]/u.test(raw)) return found;
   // A command in a tag belongs to the tag, so the tag comes last. An element that
   // keeps its text counts as one tag, as it does behind a mask.
   const tags = [];
@@ -489,24 +514,22 @@ export function separateLines(source, block) {
         end: node.position.end.offset - start.offset,
       });
   }
-  const masked = maskRanges(
-    maskRanges(raw, lineCommands(raw), "\0"),
-    tags,
-    "\u0001",
-  );
+  const ranges = commands ?? allCommands(raw, { byLine: true });
+  const masked = maskRanges(maskRanges(raw, ranges, "\0"), tags, "\u0001");
   let definitions = false,
     above;
   for (const { index, 0: row } of masked.matchAll(/^.+$/gmu)) {
     const line = row.replace(/^[ \t>]+/u, "");
     // The line below a definition can be its title.
-    if (above && /^["'(]/u.test(line)) above.titled = true;
+    const title = Boolean(above) && /^["'(]/u.test(line);
+    if (title) above.titled = true;
     above = undefined;
     const command = line.includes("\0");
     const alone = command && /^[\0\u0001 \t]+$/u.test(line);
     const label =
       (command || definitions) &&
       /^\[((?:\\.|[^\]\\])+)\]:[ \t]*(.*)$/u.exec(line);
-    definitions = alone || (definitions && Boolean(label));
+    definitions = alone || (definitions && (title || Boolean(label)));
     if (!alone && !label && !line.startsWith(":::")) continue;
     const from = start.offset + index + row.length - line.length;
     // The text of an empty task box starts in the next line.
@@ -523,11 +546,13 @@ export function separateLines(source, block) {
       const text = source.slice(from, from + line.length);
       separate.definition = {
         label: text.slice(1, 1 + label[1].length),
-        // A command can insert anything, so any word can stand for it.
+        // Any word can stand for the text that a command inserts. Raw HTML in a
+        // title can have several lines.
         text: text.replace(/[^]/gu, (char, at) =>
-          line[at] === "\0" ? "x" : char,
+          line[at] === "\0" ? "x" : /[\r\n]/u.test(char) ? " " : char,
         ),
-        inserts: label[2].includes("\0"),
+        // A command in the destination can insert anything.
+        inserts: /^[^ \t]*\0/u.test(label[2]),
         titled: false,
       };
       above = separate.definition;
@@ -547,9 +572,25 @@ export function templateDefinitions(source, tree) {
   if (found) return found;
   definitionLines.set(tree, (found = []));
   if (!/\{[%{#:]/u.test(source)) return found;
-  for (const { node, index } of eachBlock(tree, new Set(["paragraph"])))
-    for (const { start, end, definition } of separateLines(source, node))
+  const commands = allCommands(source, { from: bodyStart(tree) });
+  let first = 0;
+  for (const { node, index } of eachBlock(tree, new Set(["paragraph"]))) {
+    const from = node.position.start.offset,
+      to = node.position.end.offset;
+    while (commands[first]?.end <= from) first++;
+    const inside = [];
+    for (let i = first; commands[i]?.start < to; i++)
+      inside.push({
+        start: Math.max(commands[i].start - from, 0),
+        end: Math.min(commands[i].end, to) - from,
+      });
+    for (const { start, end, definition } of separateLines(
+      source,
+      node,
+      inside,
+    ))
       if (definition) found.push({ start, end, index, ...definition });
+  }
   // One document with a line for each definition needs only one parse.
   const { children } = parse(found.map(({ text }) => text).join("\n\n"));
   const accepted = new Set(
@@ -566,19 +607,22 @@ const proseBlocks = new Set(["heading", "paragraph", "table"]);
 
 /** Does a formatted text keep each character of each template command? Only the
  * spaces between the attributes of kramdown have no meaning. */
-export function keepsTemplateCommands(before, after) {
+export function keepsTemplateCommands(before, beforeTree, after, afterTree) {
   if (!/\{[%{#:]/u.test(before)) return true;
-  const list = (text) => [
-    ...readings.map((quotes) =>
-      Array.from(templateCommands(text, quotes), ({ start, end }) =>
-        text.slice(start, end),
+  const list = (text, tree) => [
+    ...readings.map((reading) =>
+      Array.from(
+        templateCommands(text, reading, { from: bodyStart(tree) }),
+        // The configuration sets the line endings of the whole document.
+        ({ start, end }) => text.slice(start, end).replace(/\r\n?/gu, "\n"),
       ),
     ),
-    (text.match(/\{:[^{}]*\}/gu) ?? []).map((value) =>
-      value.replace(/[\s>]+/gu, " "),
+    // Here an attribute list can also have several lines.
+    (text.match(/\{:(?:"[^"]*"|'[^']*'|[^{}"'])*\}|\{:[^{}]*\}/gu) ?? []).map(
+      (value) => value.replace(/[\s>]+/gu, " "),
     ),
   ];
-  return isDeepStrictEqual(list(before), list(after));
+  return isDeepStrictEqual(list(before, beforeTree), list(after, afterTree));
 }
 
 /** Does a layout keep each line that another tool reads on its own? Such a line

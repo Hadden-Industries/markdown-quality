@@ -146,7 +146,7 @@ async function guardedFormat(text, context, engine, memo, precheck) {
   // next format.
   if (literalBlocks(result, tree(result)).size)
     fail("PRESERVATION", "Formatting created a display formula or a box.");
-  if (!keepsTemplateCommands(text, result))
+  if (!keepsTemplateCommands(text, tree(text), result, tree(result)))
     fail("PRESERVATION", "Formatting changed a template command.");
   if (endOfLine === "lf" && result.includes("\r"))
     fail("PRESERVATION", "LF output contains a physical carriage return.");
@@ -265,7 +265,11 @@ async function formatAroundBlocks(text, context, engine, memo, literal) {
   if (next !== blocks.length || (eol === "\n" && output.includes("\r")))
     return holdDocument(text);
   const restored = memo.parse(output);
-  if (!isDeepStrictEqual(semantic(original), semantic(restored)))
+  // A change next to a kept block can still end a command in it elsewhere.
+  if (
+    !isDeepStrictEqual(semantic(original), semantic(restored)) ||
+    !keepsTemplateCommands(text, original, output, restored)
+  )
     return holdDocument(text);
   return {
     output,

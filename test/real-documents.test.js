@@ -233,6 +233,14 @@ test("the command check sees what a template engine would lose", () => {
       "{%- highlight a -%}\nb c\n{%- endhighlight -%}\n",
     ],
     ['{{ "a }}\n\n- b" }}\n', '{{ "a }}\n\n* b" }}\n'],
+    ["{{ \x60a }}\n\n- b\x60 }}\n", "{{ \x60a }}\n\n* b\x60 }}\n"],
+    ["{{/* a }}\n- b */}}\n", "{{/* a }}\n\n- b */}}\n"],
+    ["{# a }}\n- b #}\n", "{# a }}\n\n- b #}\n"],
+    [
+      '---\na: "{{"\n---\n\n{{ "}}  b" }}\n',
+      '---\na: "{{"\n---\n\n{{ "}} b" }}\n',
+    ],
+    ['{% a %}\n[b]:\n/c\n"D"\nE\n', '{% a %}\n[b]:\n/c\n"D" E\n'],
     // The destination and the title of a definition can stand below its label.
     ["{% a %}\n[b]:\nc\nd\n", "{% a %}\n[b]:\nc d\n"],
     ['{% a %}\n[b]: c\n"D"\ne\n', '{% a %}\n[b]: c\n"D" e\n'],

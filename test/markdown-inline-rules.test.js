@@ -186,6 +186,10 @@ test("many labels behind a long line need no search through that line", () => {
   assert.deepEqual(direct(text), []);
 });
 
+test("very many commands in one line need no argument list of that size", () => {
+  assert.deepEqual(direct("{##}".repeat(500_000) + "\n"), []);
+});
+
 test("a link definition below a template command defines its label", () => {
   for (const text of [
     "See [b C][] and [e].\n\n{% include a.md %}\n[B  c]: https://d.e/\n[e]: f\n",
@@ -195,6 +199,11 @@ test("a link definition below a template command defines its label", () => {
     "{% a %}\n[b]: <https://c.d/e\\>f>\n[g]: {{ h }}\n\nSee [b] and [g].\n",
     // The next line can be a title, but the definition does not need one.
     '{% a %}\n[b]: c\n"D" e.\n\nSee [b].\n',
+    '{% a %}\n[b]: c\n"D"\n[e]: f\n\nSee [b] and [e].\n',
+    // The command above can have several lines, even with a blank one.
+    '{% a\nb="c" %}\n[d]: https://e.f/\n[g]: h\n\nSee [d] and [g].\n',
+    '{% a\n\nb="c" %}\n[d]: https://e.f/\n\nSee [d].\n',
+    '{% a %}\n[b]: c "<code>d\ne</code>"\n[f]: g\n\nSee [b] and [f].\n',
   ])
     assert.deepEqual(direct(text), [], text);
   // A definition has to be complete in its own line.
@@ -203,6 +212,7 @@ test("a link definition below a template command defines its label", () => {
     "{% a %}\n[c]: d e\n\nSee [c].\n",
     "{% a %}\n[c]: d_(e\n\nSee [c].\n",
     "{% a %}\n[c]:\n{{ d }}\nSee [c].\n",
+    '{% a %}\n[c]: d "{{ e }}\nf"\nSee [c].\n',
   ])
     assert.deepEqual(direct(text), [
       ["markdown/no-missing-label-refs", 2, 2],

@@ -468,21 +468,26 @@ const command =
 const collapse = (value) => value.replace(/[\s>]+/gu, " ").trim();
 
 // List each command of a document exactly as written, wherever Markdown sees code,
-// a tag or a blank line. Liquid ends a command at the first closer, and Jinja and
-// Hugo skip a closer within quotation marks. The text of a highlighted part counts.
+// a tag or a blank line. Liquid ends a command at the first closer. Jinja skips a
+// closer within quotation marks, and only Jinja has comments with `{#`. Hugo skips
+// one within double quotation marks and backticks, and its comments can hold any
+// text. The text of a highlighted part counts, and the front matter does not.
 const exactCommands = [
-  /\{%[^]*?%\}|\{\{[^]*?\}\}|\{#[^]*?#\}/gu,
-  /\{%(?:"(?:\\[^]|[^"\\])*"|'(?:\\[^]|[^'\\])*'|%(?!\})|[^"'%])*%\}|\{\{(?:"(?:\\[^]|[^"\\])*"|'(?:\\[^]|[^'\\])*'|\}(?!\})|[^"'}])*\}\}/gu,
+  /\{%[^]*?%\}|\{\{[^]*?\}\}/gu,
+  /\{#[^]*?#\}|\{%(?:"(?:\\[^]|[^"\\])*"|'(?:\\[^]|[^'\\])*'|%(?!\})|[^"'%])*%\}|\{\{(?:"(?:\\[^]|[^"\\])*"|'(?:\\[^]|[^'\\])*'|\}(?!\})|[^"'}])*\}\}/gu,
+  /\{%(?:"(?:\\[^]|[^"\\])*"|\x60[^\x60]*\x60|%(?!\})|[^"\x60%])*%\}|\{\{(?:"(?:\\[^]|[^"\\])*"|\x60[^\x60]*\x60|\}(?!\})|[^"\x60}])*\}\}/gu,
+  /\{\{-? *\/\*[^]*?\*\/ *-?\}\}/gu,
   /\{%[-+]? *highlight\b[^]*?\{%[-+]? *endhighlight *[-+]?%\}/gu,
   /\{\{([<%]) *highlight\b[^]*?\{\{\1 *\/ *highlight *[>%]\}\}/gu,
 ];
-const listCommands = (text) =>
-  exactCommands.map((pattern) =>
-    Array.from(
-      text.replace(/\r\n?/gu, "\n").matchAll(pattern),
-      ([value]) => value,
-    ),
+const listCommands = (text) => {
+  const body = text
+    .replace(/\r\n?/gu, "\n")
+    .replace(/^---[ \t]*\n(?:[^]*?\n)?---[ \t]*(?:\n|$)/u, "");
+  return exactCommands.map((pattern) =>
+    Array.from(body.matchAll(pattern), ([value]) => value),
   );
+};
 
 /** Find the rows of a block that another tool reads on their own: a row of
  * colons, a run of rows with nothing but commands, and each row right below such a
@@ -512,7 +517,7 @@ export function* rowsReadAlone(rows) {
     const definition =
       Boolean(label) ||
       (!only && !colons && (above === "" || (above && /^["'(]/u.test(line))));
-    above = label ? label[1] : false;
+    above = label ? label[1] : above === "" && line;
     if (only || definition || colons) yield { first, last, colons };
     defines = only || (defines && definition);
     first = last;
