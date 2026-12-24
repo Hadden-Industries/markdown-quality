@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { parentPort, workerData } from "node:worker_threads";
-import {
-  heldDiagnostics,
-  holdNotices,
-  prepareFormattedDocument,
-} from "./formatting.js";
+import { heldDiagnostics, prepareFormattedDocument } from "./formatting.js";
+import { holdNotices } from "./literal-protection.js";
 import { checkLinks } from "./analysis.js";
 import { lintDocument } from "./markdown-lint.js";
 import { createSpellingObserver } from "./local-links.js";

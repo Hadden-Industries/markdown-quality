@@ -6,9 +6,9 @@ import { createDocumentMemo } from "../src/document-memo.js";
 import { resolveEngineTool } from "../src/engine-identity.js";
 import {
   heldDiagnostics,
-  holdNotices,
   prepareFormattedDocument,
 } from "../src/formatting.js";
+import { holdNotices } from "../src/literal-protection.js";
 import { lintDocument } from "../src/markdown-lint.js";
 import { packageConfigurationDefaults } from "../src/preset.js";
 import { checkProse } from "../src/prose-diagnostics.js";

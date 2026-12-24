@@ -363,7 +363,7 @@ function lineCommands(text) {
 // These pairs of commands show the text between them as code. Nothing in the text
 // between the two parts of a comment ends it.
 const commandPairs = [
-  [/\{%-?\s*highlight\b/gu, /\{%-?\s*endhighlight\s*-?%\}/gu],
+  [/\{%[-+]?\s*highlight\b/gu, /\{%[-+]?\s*endhighlight\s*[-+]?%\}/gu],
   [/\{\{<\s*highlight\b/gu, /\{\{<\s*\/\s*highlight\s*>\}\}/gu],
   [/\{\{%\s*highlight\b/gu, /\{\{%\s*\/\s*highlight\s*%\}\}/gu],
   [/\{\{-?\s*\/\*/gu, /\*\/\s*-?\}\}/gu],
@@ -383,11 +383,11 @@ function* pairedCommands(text, from) {
 
 const opaqueInlines = new Set(["code", "html", "inlineCode"]);
 
-/** List the code and raw HTML in the text of a document, each with its top-level
- * block. The two passes put a mask in the place of each of them. */
+/** List the code and raw HTML in the text of a document. The two passes put a mask
+ * in the place of each of them. */
 function opaqueRanges(source, tree) {
   const found = [];
-  for (const [index, block] of tree.children.entries()) {
+  for (const block of tree.children) {
     const pending = [block];
     while (pending.length) {
       const node = pending.pop();
@@ -395,7 +395,6 @@ function opaqueRanges(source, tree) {
         found.push({
           start: node.position.start.offset,
           end: node.position.end.offset,
-          index,
         });
       else pushChildren(pending, { children: literalChildren(source, node) });
     }
@@ -499,8 +498,8 @@ export function separateLines(source, block) {
     above;
   for (const { index, 0: row } of masked.matchAll(/^.+$/gmu)) {
     const line = row.replace(/^[ \t>]+/u, "");
-    // A title can stand in the line below its definition.
-    if (above && /^["'(]/u.test(line)) above.complete = false;
+    // The line below a definition can be its title.
+    if (above && /^["'(]/u.test(line)) above.titled = true;
     above = undefined;
     const command = line.includes("\0");
     const alone = command && /^[\0\u0001 \t]+$/u.test(line);
@@ -529,7 +528,7 @@ export function separateLines(source, block) {
           line[at] === "\0" ? "x" : char,
         ),
         inserts: label[2].includes("\0"),
-        complete: label[2] !== "",
+        titled: false,
       };
       above = separate.definition;
     }
@@ -542,7 +541,7 @@ export function separateLines(source, block) {
 const definitionLines = new WeakMap();
 /** List the lines that a template command can turn into link definitions, each
  * with the top-level block that contains it. A definition is complete if Markdown
- * accepts its line alone and no title can follow. */
+ * accepts its line alone, or if a command inserts a part of it. */
 export function templateDefinitions(source, tree) {
   let found = definitionLines.get(tree);
   if (found) return found;
@@ -559,7 +558,7 @@ export function templateDefinitions(source, tree) {
       .map(({ position }) => position.start.line),
   );
   for (const [i, line] of found.entries())
-    line.complete &&= line.inserts || accepted.has(2 * i + 1);
+    line.complete = line.inserts || accepted.has(2 * i + 1);
   return found;
 }
 
@@ -723,8 +722,8 @@ export function literalBlocks(text, tree) {
   if (/!!!|\?{3}|={3}|:{3}/u.test(text))
     for (const index of boxBlocks(text, tree)) held.add(index);
   for (const index of commandBlocks(text, tree)) held.add(index);
-  for (const { index, complete } of templateDefinitions(text, tree))
-    if (!complete) held.add(index);
+  for (const { index, complete, titled } of templateDefinitions(text, tree))
+    if (!complete || titled) held.add(index);
   const first = openLiteral(tree);
   if (first < children.length) {
     for (let index = first; index < children.length; index++) held.add(index);
@@ -1087,4 +1086,32 @@ export function protectOpaqueLiterals(
       return pieces.join("");
     },
   };
+}
+
+// Notices must not use up the limit for findings, however many blocks stay.
+const maximumNotices = 100;
+
+/** Name the lines that stay as written. The last notice sums up all further ones. */
+export function holdNotices(ranges = []) {
+  const notice = (line, message) => ({
+    source: "formatter",
+    rule: "held",
+    line,
+    column: 1,
+    severity: "info",
+    message,
+  });
+  const single = ({ start, end }) =>
+    notice(start, `Kept lines ${start}–${end} as written.`);
+  if (ranges.length <= maximumNotices) return ranges.map(single);
+  const rest = ranges.slice(maximumNotices - 1);
+  const { start } = rest[0],
+    { end } = rest.at(-1);
+  return [
+    ...ranges.slice(0, maximumNotices - 1).map(single),
+    notice(
+      start,
+      `Kept ${rest.length} more places in lines ${start}–${end} as written.`,
+    ),
+  ];
 }

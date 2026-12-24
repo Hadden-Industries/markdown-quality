@@ -3,6 +3,7 @@ import { diagnosticCollector, exceeds, fail } from "./contracts.js";
 import {
   phrasingTag,
   adjacentWordLimit,
+  holdNotices,
   isLiteralParagraph,
   endsWithStop,
   isStop,
@@ -5003,17 +5004,11 @@ export function auditSentenceLayout(text, tree, budgets, options = {}) {
     for (const diagnostic of row.values()) collector.push(diagnostic);
     row.clear();
   }
+  const holds = [];
   function reportHold({ position }, last = position.end) {
     const start = position.start.line;
     const end = Math.max(start, last.line - Number(last.column === 1));
-    collector.push({
-      source: "formatter",
-      rule: "held",
-      line: start,
-      column: 1,
-      severity: "info",
-      message: `Kept lines ${start}–${end} as written.`,
-    });
+    holds.push({ start, end });
   }
   const reported = new Set();
   for (const { node, quotes, index } of indexedParagraphs(tree)) {
@@ -5067,6 +5062,8 @@ export function auditSentenceLayout(text, tree, budgets, options = {}) {
         reportHold(tree.children[block], tree.children[last].position.end);
       } else if (!reported.has(block)) reportHold(tree.children[block]);
     }
+  for (const notice of holdNotices(holds.sort((a, b) => a.start - b.start)))
+    collector.push(notice);
   return collector.diagnostics.sort(
     (a, b) => a.line - b.line || a.rule.localeCompare(b.rule, "en"),
   );

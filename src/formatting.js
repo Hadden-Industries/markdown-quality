@@ -12,6 +12,7 @@ import {
 } from "./policy-formatting.js";
 import {
   holdDependents,
+  holdNotices,
   keepsSeparateLines,
   keepsTemplateCommands,
   literalBlocks,
@@ -326,34 +327,6 @@ export function heldDiagnostics(diagnostics, ranges) {
     result.push(held ? { ...finding, severity: "info" } : finding);
   }
   return result;
-}
-
-// Notices must not use up the limit for findings, however many blocks stay.
-const maximumNotices = 100;
-
-/** Name the lines that stay as written. The last notice sums up all further ones. */
-export function holdNotices(ranges = []) {
-  const notice = (line, message) => ({
-    source: "formatter",
-    rule: "held",
-    line,
-    column: 1,
-    severity: "info",
-    message,
-  });
-  const single = ({ start, end }) =>
-    notice(start, `Kept lines ${start}–${end} as written.`);
-  if (ranges.length <= maximumNotices) return ranges.map(single);
-  const rest = ranges.slice(maximumNotices - 1);
-  const { start } = rest[0],
-    { end } = rest.at(-1);
-  return [
-    ...ranges.slice(0, maximumNotices - 1).map(single),
-    notice(
-      start,
-      `Kept ${rest.length} more places in lines ${start}–${end} as written.`,
-    ),
-  ];
 }
 
 /** Format one document with its independent prose check, for ungrouped callers. */

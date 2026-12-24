@@ -147,6 +147,10 @@ test("the formula check sees what a site that reads formulas first would lose", 
     ["Let $a\n    > b$ be.\n", "Let $a > b$ be.\n"],
     // The parser puts the paragraph after an empty task box inside its line end.
     ["$$\n- [x] \r\n\t$$\n", "$$\n- [x] \n\t$$\n"],
+    [
+      "$$\n- [ ] \r\n  \u00a0\n> $$a\n$a$\n",
+      "$$\n- [ ] \n  \u00a0\n> $$a\n$a$\n",
+    ],
     // A quote marker with nothing behind it ends the first formula.
     ["> $$\n> \n$$\na\n$$\n", "> $$\n>\n$$\na\n$$\n"],
     // Markdown reads this formula as a table. The text starts a line, too.
@@ -184,6 +188,7 @@ test("the box check sees what a site that knows these boxes would lose", () => {
       "- " + box.replaceAll("\n    ", "\n      "),
     ],
     [":::note\n\nOne\ntwo.\n\n:::\n", ":::note\n\nOne two.\n\n:::\n"],
+    ['===\n"a"\u00a0\nb c\n', '=== "a"\u00a0\nb c\n'],
     // Code can show a box without opening one.
     ["```\n!!! a\n```\n\n    :::\n", "```\n!!! a\n```\n\n```\n:::\n```\n"],
   ])

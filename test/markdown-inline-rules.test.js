@@ -193,6 +193,8 @@ test("a link definition below a template command defines its label", () => {
     "One\r\n{{ a }}\r\n[b]: <https://c.d/>\r\n",
     "{{ a }}\n[{{ b }} c\\]d]: https://e.f/\n",
     "{% a %}\n[b]: <https://c.d/e\\>f>\n[g]: {{ h }}\n\nSee [b] and [g].\n",
+    // The next line can be a title, but the definition does not need one.
+    '{% a %}\n[b]: c\n"D" e.\n\nSee [b].\n',
   ])
     assert.deepEqual(direct(text), [], text);
   // A definition has to be complete in its own line.

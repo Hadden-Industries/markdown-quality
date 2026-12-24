@@ -465,10 +465,13 @@ test("an attribute line that stays keeps the block right below it", async () => 
 test("many blocks that stay as written do not use up the limit for findings", async () => {
   for (const [text, last] of [
     ["See [^1].\n\nOK.\n\n".repeat(1000) + "[^1]: <code>\n", 4001],
-    [":::note[a  b]\nc.\n:::\n\n".repeat(1001).trimEnd() + "\n", 4003],
+    [":::note[a  b]\nc.\n:::\n\n".repeat(1001), 4003],
+    ["{% a\nb %}\n\nc\n\n".repeat(1001), 5002],
+    ['!!! a "b"\n    c\n\nd\n\n'.repeat(1001), 5002],
+    ["$$\na\n- b\n$$\n\nc\n\n".repeat(1001), 7004],
   ]) {
     const { output, held } = await formatPublicly(text);
-    assert.equal(output, text);
+    assert.equal(output, text.trimEnd() + "\n");
     assert.equal(held.length, 100);
     assert.match(held.at(-1).message, /^Kept \d+ more places in lines /u);
     assert.ok(held.at(-1).message.includes(`–${last} as written.`));

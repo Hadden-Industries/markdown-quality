@@ -286,7 +286,8 @@ Jekyll, Hugo and similar tools replace commands such as `{% include file.md %}` 
 - A line with nothing but commands stays alone.
   So do the link definitions right below it.
   A check accepts each one that is complete in its own line.
-  Any other definition there keeps its block as written, and a check reports it as before.
+  Any other definition there keeps its block as written, and a check reports it.
+  A definition with a possible title in the next line keeps its block as written, too.
 - Such a line at the left margin below a list stays there, because its text can be the next item.
 - An attribute line of kramdown such as `{:.note}` stays next to its block, too.
 - If Markdown reads a part of a command in another way, for example as a table row, that block stays as written.

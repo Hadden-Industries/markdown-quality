@@ -265,32 +265,36 @@ function inlineFormulas(text) {
 function markOperators(marked) {
   let open = false,
     depth = 0;
-  return marked
-    .split(/\r\n?|\n/u)
-    .map((line) => {
-      let rest = line;
-      for (let i = 0; !open || i < depth; i++) {
-        const [marker] = /^[ \t]*>/u.exec(rest) ?? [];
-        if (!marker) break;
-        rest = rest.slice(marker.length);
-      }
-      const before = open;
-      // So far to the right, the sign can be text as well as a quote marker. More
-      // dollars leave no pair that is certain.
-      if (open && /^(?: {4}|[ \t]*\t)[ \t>]*>[ \t]*$/u.test(line))
-        return doubleDollar.repeat(2);
-      const dollars = (rest.match(/\\[^]|\$+/gu) ?? []).filter(
-        (run) => run === "$$",
-      ).length;
-      if (!rest.trim()) open = false;
-      else if (dollars % 2) open = !open;
-      if (open && !before) {
-        const front = line.slice(0, line.indexOf("$$"));
-        depth = front.split(">").length - 1;
-      }
-      return before ? rest.replace(/^([ \t]*)>/u, "$1" + greaterThan) : rest;
-    })
-    .join("\n");
+  return (
+    marked
+      // The text of an empty task box starts within a Windows line ending.
+      .replaceAll(`\r${blockStart}\n`, `\r\n${blockStart}`)
+      .split(/\r\n?|\n/u)
+      .map((line) => {
+        let rest = line;
+        for (let i = 0; !open || i < depth; i++) {
+          const [marker] = /^[ \t]*>/u.exec(rest) ?? [];
+          if (!marker) break;
+          rest = rest.slice(marker.length);
+        }
+        const before = open;
+        // So far to the right, the sign can be text as well as a quote marker. More
+        // dollars leave no pair that is certain.
+        if (open && /^(?: {4}|[ \t]*\t)[ \t>]*>[ \t]*$/u.test(line))
+          return doubleDollar.repeat(2);
+        const dollars = (rest.match(/\\[^]|\$+/gu) ?? []).filter(
+          (run) => run === "$$",
+        ).length;
+        if (/^[ \t\u0004]*$/u.test(rest)) open = false;
+        else if (dollars % 2) open = !open;
+        if (open && !before) {
+          const front = line.slice(0, line.indexOf("$$"));
+          depth = front.split(">").length - 1;
+        }
+        return before ? rest.replace(/^([ \t]*)>/u, "$1" + greaterThan) : rest;
+      })
+      .join("\n")
+  );
 }
 
 // The start of a text is the edge of a line, too.
@@ -381,7 +385,8 @@ function proseRows(rows, tree) {
           index: line - 1,
           block: node,
           marks: own + indent,
-          text: row.slice((own + indent).length).trimEnd(),
+          // A no-break space at the end is a part of the text.
+          text: row.slice((own + indent).length).replace(/[ \t]+$/u, ""),
           outside:
             line > from &&
             outer !== undefined &&
@@ -468,7 +473,7 @@ const collapse = (value) => value.replace(/[\s>]+/gu, " ").trim();
 const exactCommands = [
   /\{%[^]*?%\}|\{\{[^]*?\}\}|\{#[^]*?#\}/gu,
   /\{%(?:"(?:\\[^]|[^"\\])*"|'(?:\\[^]|[^'\\])*'|%(?!\})|[^"'%])*%\}|\{\{(?:"(?:\\[^]|[^"\\])*"|'(?:\\[^]|[^'\\])*'|\}(?!\})|[^"'}])*\}\}/gu,
-  /\{%-? *highlight\b[^]*?\{%-? *endhighlight *-?%\}/gu,
+  /\{%[-+]? *highlight\b[^]*?\{%[-+]? *endhighlight *[-+]?%\}/gu,
   /\{\{([<%]) *highlight\b[^]*?\{\{\1 *\/ *highlight *[>%]\}\}/gu,
 ];
 const listCommands = (text) =>
