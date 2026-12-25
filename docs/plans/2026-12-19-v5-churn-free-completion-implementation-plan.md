@@ -27,11 +27,13 @@ They are listed under [What the Maintainer Decided](#what-the-maintainer-decided
 
 ### Where Things Stand Now
 
-Steps 9.1 to 9.9 are done.
-At signed `404a111eb54270356d1d398238bcc462dc5ddfa4` every local check passes, and so does every hosted check.
+Steps 9.1 to 9.9 are done, and the candidate is frozen at signed `a8b0486e28d36d0820b2ceec4215592d18029ad1`.
+Every local check passes there, and so does every hosted check.
 The 13 findings of the [review](#step-99-review-once) are repaired.
 The rule for template commands is [simpler](#after-the-check-of-the-repairs), and the last check of the reviewer left four [known limits](#known-limits), none of which changes a text.
-[Step 10](#step-10-freeze-and-release) remains, and the security review is its last check before the release.
+The [final review and the freeze](#the-final-review-and-the-freeze) are done, and all sealed sets are open and passed.
+The [security review](#the-security-review) is done as well, and its repairs are part of the candidate.
+Only the merge and the publication remain, and both need the maintainer's approval.
 [Step 9.7](#step-97-pass-all-local-checks) and [Step 9.8](#step-98-run-the-hosted-checks-early) list the results.
 The sections up to the new decisions describe the state before these steps and the trial behind them.
 
@@ -303,6 +305,7 @@ The earlier check missed this, because it folded spaces and line breaks and comp
   Liquid ends a command at the first closer.
   Jinja skips a closer within quotation marks and has comments with `{#`.
   Hugo skips one within double quotation marks and backticks.
+- Each opener counts by itself, whatever another command contains, because an example of an opener can stand in front of a real command.
 - If a layout would change a command within one line, its block stays as written.
 - The code between `{% highlight %}` and `{% endhighlight %}` stays as written, and so does code between two such shortcodes of Hugo.
   No open document contains this, and no review reported it.
@@ -658,6 +661,16 @@ Text that ends up in `docs/consumer-guide.md` belongs in `docs/release-templates
   The four earlier cases are gone.
 - The pinned comparisons, the pinned OwlAPI and WebVOWL findings and the output of all 217 public files are the same as before.
 
+**Repeated a seventh time on 25 December 2026** at the frozen `a8b0486`:
+
+- `npm test` passes 3,326 tests and fails none.
+  `npm run check:full` packed and installed the package at `9653c11` and passed 3,344.
+- The frozen comparison passes in both parts, and all 6,109 real documents keep the same text and the same findings as at `404a111`.
+- The search shows no harm in 6,000,000 generated documents, half of them with the seed 9200001 and half with 10200001.
+  At `9653c11` the seeds 7200001 and 8200001 had found three rare cases among 1,000,000 templates and none among 5,000,000 other documents.
+  None of their shapes occurs in an open document, and they are [known limits](#known-limits).
+- The pinned OwlAPI and WebVOWL findings are the same as before.
+
 If a later search finds something, leave that text as written, add its shape to the generator and start again with a new seed.
 Do not teach the formatter to handle the case.
 Check `node --version` before each run.
@@ -688,6 +701,8 @@ The proof tests accept only the pinned versions, and a package manager can upgra
 | [11](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51639778458) | `315b932` | All 18 jobs pass, and the code scan reports no finding. Repeated for the review.       |
 | [12](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51680069604) | `19dd415` | All 18 jobs pass. Repeated for the simplification.                                     |
 | [13](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51686637037) | `404a111` | All 18 jobs pass, and the code scan reports no finding. Repeated for the last repairs. |
+| [14](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51716129926) | `9653c11` | All 18 jobs pass, and the code scan reports no finding. Repeated for the first freeze. |
+| [15](https://github.com/Hadden-Industries/markdown-quality/actions/runs/51727044015) | `a8b0486` | All 18 jobs pass, and the code scan reports no finding. This is the final candidate.   |
 
 ##### The pinned OwlAPI findings
 
@@ -809,9 +824,70 @@ Only one of them occurs in an open document: `check` missed the 31 definitions b
   A separate search with broken commands found this gap.
 
 The other four became [known limits](#known-limits).
-The reviewer has not read `404a111`, because this check was the last one agreed.
-Item 4 of [Step 10](#step-10-freeze-and-release) accepts this review as the final one only if no source file has changed since.
-The final review there therefore still has to read `404a111`, and the security review comes after it.
+
+##### The final review and the freeze
+
+Item 4 of [Step 10](#step-10-freeze-and-release) accepts a review as the final one only if no source file has changed since.
+On 25 December 2026 Codex therefore read each later commit, with the same settings and complete coverage:
+
+| Commit    | Blocking findings | What followed                                                                                                    |
+| --------- | ----------------: | ---------------------------------------------------------------------------------------------------------------- |
+| `404a111` |                 5 | `c3f58f3` lets no opener hide another command, and it reads a long listing only once. Three became known limits. |
+| `c3f58f3` |                 3 | `0a9a668` keeps an attribute line with a command next to its block. Two became known limits.                     |
+| `0a9a668` |                 2 | Both were new in that commit. `9653c11` defines once what an attribute list of kramdown is.                      |
+| `9653c11` |                 0 | Frozen for the first time. Three unlikely cases became known limits.                                             |
+| `a8b0486` |                 0 | Repairs of the security review, and the second and final freeze.                                                 |
+
+None of these findings occurs in an open document.
+The maintainer decided on the same day how this ends: from the freeze on, a finding that only a constructed text shows becomes a known limit, even if it changes a text.
+Only a finding in a real document, or a crash, still stops the release.
+
+`9653c11` was frozen at 05:35 on 25 December 2026, before anyone opened a sealed case.
+A second build of its package from another folder had the same bytes.
+
+The sealed sets were then opened once:
+
+- **24 cases of 17 December.**
+  Their generator and seed stood only in the log of a side session, and the rebuilt set matches all five checksums that were published before.
+  None of the cases is in this repository.
+  All 24 texts come out as predicted.
+  Eight cases expect an error for `Watch!Listen`, and v5 reports it as `info`, as RD-03 and the guide have said since 22 December.
+- **12 cases of 18 December.**
+  The checksum matches, and all 12 cases pass.
+- **1,141 held-back documents.**
+  None is damaged.
+  Of 5,086 breaks that only v5 makes, 57 were read, and all are right.
+  Of the 18 that only Snapper makes, seven are wrong: five in `48 C.F.R. §`, one after the Czech abbreviation `např.` and one after the name `ink!`.
+  The other 11 are real sentence ends that v5 misses, such as one before a name in lower case.
+  No rule promises them, and no rule may change for a sealed case.
+
+These sets are no longer blind, so they cannot serve as independent evidence again.
+After the repairs of the security review all three gave the same results once more.
+
+`a8b0486` was frozen at 06:56 on 25 December 2026.
+Its package has the SHA-256 `8d654086dece935e22103a4fc604923a6d487fc8675ed10bd699dfce53b0ee6a`.
+It contains no runtime dependency and no install script.
+
+##### The security review
+
+`gpt-6.3-astra` declined the task on 25 December 2026 before it read a file.
+`gpt-6.2-astra` therefore did the review at `max` effort with the Codex Security plugin, as [Slice 3D](#slice-3d--final-codex-security-review-strictly-sequential) allows.
+It covered the whole change from `bfea3a4` to `9653c11`.
+Its transcript shows all 37,843 changed lines under `src`, `scripts`, `.github`, `assets` and `schemas` and in the package files, and it accounts for each of the 362 changed files.
+
+It found no critical and no high problem, no way from a document to running code, and no way from an ordinary pull request to the published package.
+It reported seven findings of medium and one of low severity, and each was checked again by hand:
+
+- Two are repaired in `a8b0486`.
+  The same reviewer then checked both repairs and calls them fixed.
+- Four are minor or concern only development tools, and they wait until 5.0.0 is out.
+- Two did no harm when measured.
+
+`SECURITY.md` asks to disclose details only after a release contains the fix, so this public plan names none.
+The maintainer has the full report.
+
+The review also noticed that the guide named an old version of the execution profile.
+That is corrected, and a test now compares the guide with the program.
 
 ### What Happens to the Twelve Findings
 
@@ -877,12 +953,19 @@ Do not add a rule for them.
   The formatter indents it to the inner item.
   Seven open documents contain such a line, and none of these commands inserts text.
 - Labels that an included file defines, because `check` does not read templates.
-- Four findings of the last check around template commands.
-  None of them occurs in an open document, and none changes a text:
+- Findings of the last checks around template commands.
+  None of them occurs in an open document, and none damages a command or crashes the program:
   - A list below an attribute line that stays as written, with more than 1,000 places for a sentence break, is refused with `DIAGNOSTIC_LIMIT`.
   - With more than 100 kept places of two kinds, one place can stay without a notice.
   - `check` reports a definition as missing if the line above it holds nothing but a command in an HTML element such as `<code>`.
   - An incomplete definition whose label contains code or emphasis gets only the notice about its block.
+  - `check` can report a definition as missing if an example such as `{#` in code stands above it and its closer below it.
+  - `check` can accept a definition behind a line that starts with quoted prose, behind a destination with several lines or behind a Unicode line separator.
+  - A sentence right below a kept definition and `<br>` can stay unsplit and is then reported as an error.
+  - An attribute line that contains a comment over several lines can keep a sentence unsplit, which is then reported as an error.
+  - A document with a kept block and tens of thousands of paragraphs can exceed the memory of the worker and is then refused with `ANALYSIS_FAILURE`.
+  - An opener without any closer in the page, written as character references in an address or a title, turns into the plain characters.
+  - In inline code over several lines, a line with nothing but a command can lose its own line in the source, but the page shows the same code.
 - Other syntax that GFM does not define, such as definition lists in two open documents.
 - A formula that starts in the destination of a link definition, such as `[a]: $b`.
   No open document contains one.
@@ -897,7 +980,6 @@ Do not add a rule for them.
 ### Not Yet Tested
 
 - The frozen comparison and the long search ran only on Windows x64 with Node 26.15.0, because the hosted checks do not include them.
-- No reviewer has read `404a111`, the repairs after the last check.
 - The page check relies on the project's parser for the blocks.
   An error that the parser makes both before and after stays invisible to it, and only the two renderers in the gate can catch that.
 - The 130 pinned documents were compared through their repositories, not through the packed replay.
@@ -2187,6 +2269,7 @@ Neither partition has refusals, confirmed page changes, repeat edits or remainin
    Never change a rule to suit a holdout case.
 4. Follow Slices 3B to 3D for package checks, all Node versions, the final review and then the Security review.
    The review of [Step 9.9](#step-99-review-once) counts as the final review if no source file has changed since.
+   **Items 1 to 4 are done** for `a8b0486`, and [the final review and the freeze](#the-final-review-and-the-freeze) lists the results.
 5. Merge with a merge commit, stage 5.0.0, approve it with two-factor authentication, verify the public version and finish the GitHub release.
 
 ### Review Contract

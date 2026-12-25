@@ -283,8 +283,8 @@ Jekyll, Hugo and similar tools replace commands such as `{% include file.md %}` 
   Nothing that Markdown finds in a page limits a command, not even code.
   Some tools end a command at the first `}}`, and others skip one within quotation marks, so the formatter keeps what any of them would read.
   The code between `{% highlight %}` and `{% endhighlight %}` stays as written, too, and so does code between two `highlight` shortcodes of Hugo.
-- Formatting creates no command.
-  An address or a title with `&#123;&#123;` keeps its block as written.
+- Formatting creates no complete command.
+  If a character reference such as `&#123;` in an address or a title would turn into one, the block stays as written.
 - A line with nothing but commands stays alone.
   So do the link definitions right below it.
   A check accepts each one that is complete in its own line.
