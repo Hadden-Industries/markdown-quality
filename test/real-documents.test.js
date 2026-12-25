@@ -242,6 +242,7 @@ test("the command check sees what a template engine would lose", () => {
     ],
     ['{: a="{{ b }}"}\n- c d.\n', '{: a="{{ b }}"}\n\n- c d.\n'],
     ['# a\n{: b="c\\" d"}\n', '# a\n\n{: b="c\\" d"}\n'],
+    ['[a](b "&#123;&#123; c &#125;&#125;")\n', '[a](b "{{ c }}")\n'],
     ['---\n---\n{{ "a  b" }}\n\n---\n', '---\n---\n{{ "a b" }}\n\n---\n'],
     [
       '---\na: "{{"\n---\n\n{{ "}}  b" }}\n',

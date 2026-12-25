@@ -254,6 +254,17 @@ test("canonical schema changes propagate and manual generated drift is rejected"
   assert.throws(() => schemaProjections(fixture));
 });
 
+test("the guide names the supported version of execution profiles", () => {
+  const guide = readFileSync(join(root, "docs/consumer-guide.md"), "utf8");
+  assert.ok(
+    guide.includes(
+      "Its \x60schemaVersion\x60, when present, must be \x60" +
+        executionProfileSchemaVersion +
+        "\x60.",
+    ),
+  );
+});
+
 test("the published sentence examples match the formatter and retained findings are informational", async () => {
   const guide = readFileSync(join(root, "docs/consumer-guide.md"), "utf8");
   const section = guide.slice(

@@ -64,12 +64,21 @@ function isType(type, value) {
 export function compileSchema(schema, { retainErrors = true } = {}) {
   const prepared = prepareSchema(schema);
   function validate(input) {
+    // Input of a few megabytes can hold millions of errors, so keep their details
+    // only for a caller that wants them. The count alone decides.
     const errors = [];
+    let count = 0;
     const visiting = new Map();
+    function dropErrors(offset) {
+      count = offset;
+      if (retainErrors) errors.length = offset;
+    }
     function visit(rule, value, instancePath, schemaPath) {
       if (rule === true) return true;
-      const start = errors.length;
+      const start = count;
       function error(keyword, params, message) {
+        count++;
+        if (!retainErrors) return;
         errors.push({
           instancePath,
           schemaPath: schemaPath + "/" + keyword,
@@ -109,26 +118,26 @@ export function compileSchema(schema, { retainErrors = true } = {}) {
 
       // Only a failed disjunction should expose the errors of rejected branches.
       const probe = (child, keyword) => {
-        const offset = errors.length;
+        const offset = count;
         const valid = visit(
           child,
           value,
           instancePath,
           schemaPath + "/" + keyword,
         );
-        errors.length = offset;
+        dropErrors(offset);
         return valid;
       };
       if (rule.not !== undefined && probe(rule.not, "not"))
         error("not", {}, "must NOT be valid");
       if (rule.anyOf) {
-        const offset = errors.length;
+        const offset = count;
         if (
           rule.anyOf.some((child, i) =>
             visit(child, value, instancePath, schemaPath + "/anyOf/" + i),
           )
         )
-          errors.length = offset;
+          dropErrors(offset);
         else error("anyOf", {}, "must match a schema in anyOf");
       }
       if (
@@ -192,7 +201,7 @@ export function compileSchema(schema, { retainErrors = true } = {}) {
               schemaPath + "/items",
             );
         // Preserve the structural failure of a malformed item before deriving JSON keys.
-        if (rule.uniqueItems && errors.length === start) {
+        if (rule.uniqueItems && count === start) {
           const pair = duplicate(value);
           if (pair)
             error(
@@ -249,7 +258,7 @@ export function compileSchema(schema, { retainErrors = true } = {}) {
               schemaPath + location,
             );
       }
-      return errors.length === start;
+      return count === start;
     }
     const accepted = visit(schema, input, "", "#");
     validate.errors = retainErrors && !accepted ? errors : null;

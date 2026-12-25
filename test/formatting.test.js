@@ -480,6 +480,18 @@ test("very many commands in one listing need no further reading each", async () 
   assert.equal((await formatPublicly(text)).output, text);
 });
 
+test("a character reference never becomes a template command", async () => {
+  for (const text of [
+    "[a](https://b.c/&#123;&#123;d&#125;&#125;)\n",
+    '[a](https://b.c/ "&#123;&#123; d &#125;&#125;")\n',
+    '![a](https://b.c/ "&#123;% d %&#125;")\n',
+    '[a](https://b.c/ "\\{\\{ d \\}\\}")\n',
+    '[a]: https://b.c/ "&lbrace;&lbrace; d &rbrace;&rbrace;"\n\nSee [a].\n',
+    '{{ a }}\n\n[b](https://c.d/ "&#123;&#123; e &#125;&#125;")\n',
+  ])
+    assert.equal((await formatPublicly(text)).output, text);
+});
+
 test("the front matter starts no command", async () => {
   const text =
     '---\ntitle: "Use {{ here"\n---\n\nA: {% assign b = "}}  c" %}{{ b }}\n';

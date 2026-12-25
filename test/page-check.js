@@ -569,7 +569,7 @@ function templates(text) {
 /** List what a template engine or kramdown would no longer find in the formatted
  * text: a command with its characters, or a row that such a tool reads alone. */
 export function damagedCommands(before, after) {
-  if (!/\{[%{#:]/u.test(before)) return [];
+  if (!/\{[%{#:]/u.test(before + "\n" + after)) return [];
   const [left, right] = [templates(before), templates(after)];
   const lost = left.commands
     .filter(([value, breaks], i) => {

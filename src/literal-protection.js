@@ -620,7 +620,9 @@ const proseBlocks = new Set(["heading", "paragraph", "table"]);
 /** Does a formatted text keep each character of each template command? Only the
  * spaces between the attributes of kramdown have no meaning. */
 export function keepsTemplateCommands(before, beforeTree, after, afterTree) {
-  if (!/\{[%{#:]/u.test(before)) return true;
+  // The printer writes a character reference in an address or a title as the
+  // character itself, so a layout can also create a command.
+  if (!/\{[%{#:]/u.test(before + "\n" + after)) return true;
   const list = (text, tree) => [
     // Commands that overlap are the same if their whole text is.
     mergeRanges(

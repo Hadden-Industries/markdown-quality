@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -238,6 +239,19 @@ test("the SDK preserves result errors for malformed unique paths", () => {
     code: "INVALID_RESULT",
     message: "Quality result does not match the installed schema.",
   });
+});
+
+test("a verdict on millions of errors needs little memory", () => {
+  const script = `
+    const { validateQualityResult } = await import(${JSON.stringify(new URL("../src/quality.js", import.meta.url).href)});
+    try { validateQualityResult({ diagnostics: Array(3_000_000).fill({}) }); }
+    catch (error) { process.stdout.write(error.code); }`;
+  const { status, stdout } = spawnSync(
+    process.execPath,
+    ["--max-old-space-size=128", "--input-type=module", "-e", script],
+    { encoding: "utf8", timeout: 60_000, windowsHide: true },
+  );
+  assert.deepEqual([status, stdout], [0, "INVALID_RESULT"]);
 });
 
 test("cached verdict-only validators retain no previous report errors", async () => {
