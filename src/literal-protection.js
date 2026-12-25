@@ -344,9 +344,18 @@ function* commandsIn(text, { openers, quotes }, from = 0) {
       yield { start, end: Math.abs(ends[start]), lines: ends[start] < 0 };
 }
 
-// An attribute can hold a brace within quotation marks.
+// A line from `{:` to a closing brace holds nothing but attributes, whatever stands
+// between. Elsewhere, an attribute can hold a brace within quotation marks.
 const attributeList =
-  /\{:(?:"[^"\r\n]*"|'[^'\r\n]*'|[^{}"'\r\n])*\}|\{:[^{}\r\n]*\}/gu;
+  /(?<=^[ \t>]*)\{:[^\r\n]*\}(?=[ \t]*$)|\{:(?:"[^"\r\n]*"|'[^'\r\n]*'|[^{}"'\r\n])*\}|\{:[^{}\r\n]*\}/gmu;
+
+// Such a list can also have several lines at the start or at the end of a block.
+const attributes = String.raw`(?:\{:[^\r\n]*\}|\{:(?:"[^"]*"|'[^']*'|[^{}"'])*\}|\{:[^{}]*\})[ \t]*`;
+export const attributesFirst = new RegExp(
+  `^[ \\t]*${attributes}(?:[\\r\\n]|$)`,
+  "u",
+);
+const attributesLast = new RegExp(`(?:^|[\\r\\n])[ \\t]*${attributes}$`, "u");
 
 // Make one range out of those that overlap, in a list in the order of their starts.
 function joinRanges(ranges) {
@@ -746,9 +755,7 @@ export function holdDependents(source, { children }, held) {
     const { start, end } = children[index].position;
     if (
       children[index + 1]?.position.start.line === end.line + 1 &&
-      /(?:^|[\r\n])[ \t]*\{:.*\}[ \t]*$/u.test(
-        source.slice(start.offset, end.offset),
-      )
+      attributesLast.test(source.slice(start.offset, end.offset))
     )
       result.add(index + 1);
   }

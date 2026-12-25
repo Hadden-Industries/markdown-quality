@@ -464,7 +464,7 @@ export function damagedBoxes(before, after) {
 // Liquid, Jinja, Hugo and kramdown read these before Markdown or instead of it. A
 // row of colons counts even inside an unfinished one.
 const command =
-  /(?:\{%(?:(?!\n:::)[^])*?%|\{\{(?:(?!\n:::)[^])*?\}|\{#(?:(?!\n:::)[^])*?#|\{:(?:"[^"\n]*"|'[^'\n]*'|(?!\n:::)[^])*?)\}/gu;
+  /(?:\{%(?:(?!\n:::)[^])*?%|\{\{(?:(?!\n:::)[^])*?\}|\{#(?:(?!\n:::)[^])*?#|\{:(?:"[^"\n]*"|'[^'\n]*'|(?!\n:::)[^"'}])*(?=\})|\{:(?:(?!\n:::)[^])*?)\}/gu;
 const collapse = (value) => value.replace(/[\s>]+/gu, " ").trim();
 
 // List each command of a document exactly as written, wherever Markdown sees code,
@@ -556,7 +556,7 @@ function templates(text) {
       const value = collapse(texts.slice(first, last).join(" "));
       // An attribute list belongs to the block above it, or else below it.
       const touches =
-        /^\{:(?:"[^"]*"|'[^']*'|[^{}"'])*\}$/u.test(value) &&
+        /^\{:(?:(?:"[^"]*"|'[^']*'|[^{}"'])*|[^{}]*)\}$/u.test(value) &&
         block.type === "paragraph"
           ? [found[first].above || (found[last - 1].below && "below")]
           : [];

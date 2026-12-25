@@ -373,7 +373,7 @@ function prefixRows(value, first, continuation, empty = "") {
 
 // kramdown applies an attribute line to the block that it touches.
 function touchesAttributes(text, prior, node, reveal) {
-  const attributes = /^[ \t>]*\{:.*\}[ \t]*$/u;
+  const attributes = /^[ \t>]*\{:[^\r\n]*\}[ \t]*$/u;
   const rows = ({ type, position: { start, end } }) =>
     type === "paragraph"
       ? lines(reveal(text.slice(start.offset, end.offset)))

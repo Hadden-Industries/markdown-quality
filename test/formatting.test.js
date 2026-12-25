@@ -499,6 +499,13 @@ test("an attribute line with a command inside stays next to its block", async ()
     '- a {{ b\n  | c }} d.\n{: e="{{ f }}"}\n',
     '{{ a\nb }}\n{: c="{{ d }}"}\n- e\n- f\n',
     '{: a="{{ b }}"}\n# c\n',
+    "a\n{: .{{ b }} }\n",
+    "{: #{{ a }}}\n- b {{ c\n}}\n",
+    // The list can go on in the next line, and only CR and LF end a line.
+    '# a\n{: .b\n   c="__d__"}\n',
+    '{: .a\n   b="__c__"}\n- d\n',
+    '# a\n{: .b\n   c="{{ d }} __e__"}\n',
+    '# a\n{: b="c\u2028d"}\n',
   ])
     assert.equal((await formatPublicly(text)).output, text);
 });

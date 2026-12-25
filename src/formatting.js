@@ -11,6 +11,7 @@ import {
   canonicalizePolicy,
 } from "./policy-formatting.js";
 import {
+  attributesFirst,
   holdDependents,
   holdNotices,
   keepsSeparateLines,
@@ -244,7 +245,7 @@ async function formatAroundBlocks(text, context, engine, memo, literal) {
       source: source.replace(/\r\n?|\n/gu, eol),
       // kramdown applies an attribute line to the block right above it.
       touches:
-        /^[ \t]*\{:.*\}[ \t]*(?:[\r\n]|$)/u.test(source) &&
+        attributesFirst.test(source) &&
         original.children[first - 1]?.position.end.line === range.start - 1,
     });
     cursor = end;
