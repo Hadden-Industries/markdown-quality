@@ -398,6 +398,10 @@ test("no character of a template command changes", async () => {
     // An apostrophe is no quotation mark for Hugo.
     "{{< a\n\ndon't \x60{{ b }}\x60\n- c >}}",
     "{{ a\n\ndon't \x60{{ b }}\x60\n- c }}",
+    // An example of an opener hides no command behind it.
+    "Use \x60{{ '\x60 here.\n\n{{< a b=\x60c {{d}}\n- __e__\x60 >}}",
+    "Use \x60{{<\x60 here.\n\n{{< a b=\x60c {{d}}\n- __e__\x60 >}}",
+    "Use \x60{{ '\x60 and {{< a b=\x60c {{d}}\n- __e__\x60 >}}",
     // Only Jinja reads a comment here, so the assignment of Liquid counts, too.
     'Use \x60{#\x60 here.\n\n{% assign a = "#}\n- __b__" %}',
     // The printer would write the fence in another way.
@@ -465,6 +469,14 @@ test("a block stays as written together with the definition it refers to", async
 
 test("a new fence ends no command in a kept block", async () => {
   const text = "\x60{{\x60\n\n{{ a\nb }}\n\n~~~ {{ c }}\nd\n~~~\n";
+  assert.equal((await formatPublicly(text)).output, text);
+});
+
+test("very many commands in one listing need no further reading each", async () => {
+  const text =
+    "\x60\x60\x60liquid\n" +
+    "{{ a\n  | b }}\n".repeat(60_000) +
+    "\x60\x60\x60\n";
   assert.equal((await formatPublicly(text)).output, text);
 });
 

@@ -471,21 +471,25 @@ const collapse = (value) => value.replace(/[\s>]+/gu, " ").trim();
 // a tag or a blank line. Liquid ends a command at the first closer. Jinja skips a
 // closer within quotation marks, and only Jinja has comments with `{#`. Hugo skips
 // one within double quotation marks and backticks, and its comments can hold any
-// text. The text of a highlighted part counts, and the front matter does not.
+// text. The text of a highlighted part counts, and the front matter does not. Start
+// at each opener, because an example can stand in front of a real command.
 const exactCommands = [
   /\{%[^]*?%\}|\{\{[^]*?\}\}/gu,
   /\{#[^]*?#\}|\{%(?:"(?:\\[^]|[^"\\])*"|'(?:\\[^]|[^'\\])*'|%(?!\})|[^"'%])*%\}|\{\{(?:"(?:\\[^]|[^"\\])*"|'(?:\\[^]|[^'\\])*'|\}(?!\})|[^"'}])*\}\}/gu,
   /\{%(?:"(?:\\[^]|[^"\\])*"|\x60[^\x60]*\x60|%(?!\})|[^"\x60%])*%\}|\{\{(?:"(?:\\[^]|[^"\\])*"|\x60[^\x60]*\x60|\}(?!\})|[^"\x60}])*\}\}/gu,
   /\{\{-? *\/\*[^]*?\*\/ *-?\}\}/gu,
   /\{%[-+]? *highlight\b[^]*?\{%[-+]? *endhighlight *[-+]?%\}/gu,
-  /\{\{([<%]) *highlight\b[^]*?\{\{\1 *\/ *highlight *[>%]\}\}/gu,
+  /\{\{(?<kind>[<%]) *highlight\b[^]*?\{\{\k<kind> *\/ *highlight *[>%]\}\}/gu,
 ];
 const listCommands = (text) => {
   const body = text
     .replace(/\r\n?/gu, "\n")
-    .replace(/^---[ \t]*\n(?:[^]*?\n)?---[ \t]*(?:\n|$)/u, "");
-  return exactCommands.map((pattern) =>
-    Array.from(body.matchAll(pattern), ([value]) => value),
+    .replace(/^---[ \t]*\n(?:[^]*?\n)??---[ \t]*(?:\n|$)/u, "");
+  return exactCommands.map(({ source }) =>
+    Array.from(
+      body.matchAll(new RegExp(`(?=(${source}))`, "gu")),
+      ([, value]) => value,
+    ),
   );
 };
 

@@ -277,102 +277,104 @@ function* splitFormulaBlocks(source, tree) {
 
 // Jekyll, Hugo and similar tools replace such a command before Markdown reads the
 // page, so nothing that Markdown finds in a page limits a command.
-const commandEnds = { "{%": "%}", "{{": "}}", "{#": "#}" };
 // Each tool reads a page in its own way. Liquid ends a command at the first closer.
 // Jinja skips a closer in quotation marks, and only Jinja has comments with `{#`.
 // Hugo skips a closer in double quotation marks and in backticks, where a backslash
 // has no meaning. An apostrophe opens nothing there.
+const commandEnds = { "%": "%", "{": "}", "#": "#" };
+const commandMarks = new Set("%}#\\\"'\x60");
 const readings = [
-  { opener: /\{[%{]/gu, quotes: "" },
-  { opener: /\{[%{#]/gu, quotes: "\"'" },
-  { opener: /\{[%{]/gu, quotes: '"\x60' },
+  { openers: "%{", quotes: "" },
+  { openers: "%{#", quotes: "\"'" },
+  { openers: "%{", quotes: '"\x60' },
 ];
 
-// Find the closer of a command outside quotation marks. `read` has one bit for each
-// state in which a search has read a place. A search that found its closer ends the
-// text for all later ones, so a place with this bit leads to no closer. All searches
-// together therefore read the text only a few times.
-function closerOutsideQuotes(text, from, limit, closer, quotes, read) {
-  const token = /["'\x60\\]|[%}]\}/gu;
-  token.lastIndex = from;
-  const first = closer === "%}" ? 1 : 16;
-  let state = 0;
-  for (let next; (next = token.exec(text)) && next.index < limit;) {
-    const { index, 0: value } = next;
-    if (read[index] & (first << state)) return -1;
-    read[index] |= first << state;
-    if (value.length > 1) {
-      if (!state && value === closer) return index;
-      token.lastIndex = index + 1;
-    } else if (value === "\\")
-      token.lastIndex = index + (state && quotes[state - 1] !== "\x60" ? 2 : 1);
-    else {
-      const quote = quotes.indexOf(value) + 1;
-      if (!state) state = quote;
-      else if (state === quote) state = 0;
+/** List the template commands in a text in one of these readings. The text around a
+ * command can explain another opener, so each opener counts, even within a command.
+ *
+ * Read from the end. For each kind of command and each state, 0 or within one of
+ * the quotation marks, `near` has the end of a command whose text goes on in the
+ * next character, and `far` the same for the character behind it. */
+function* commandsIn(text, { openers, quotes }, from = 0) {
+  const states = quotes.length + 1;
+  // Zero stands for no end, and a negative end for a command with several lines.
+  const ends = new Int32Array(text.length);
+  let near = new Int32Array(openers.length * states),
+    far = near.slice(),
+    here = near.slice(),
+    newline = text.length,
+    changed = false;
+  for (let i = text.length - 1; i >= from; i--) {
+    const char = text[i];
+    if (char === "\n" || char === "\r") newline = i;
+    else if (char === "{") {
+      const kind = openers.indexOf(text[i + 1] ?? " ");
+      const end = kind < 0 ? 0 : far[kind * states];
+      ends[i] = newline < end ? -end : end;
     }
+    if (!commandMarks.has(char)) {
+      if (changed) far.set(near);
+      changed = false;
+      continue;
+    }
+    here.set(near);
+    const quote = quotes.indexOf(char) + 1;
+    for (let kind = 0; kind < openers.length; kind++) {
+      const first = kind * states;
+      if (text[i + 1] === "}" && char === commandEnds[openers[kind]])
+        here[first] = i + 2;
+      // Only the closer ends a comment.
+      if (openers[kind] === "#") continue;
+      if (quote) {
+        here[first] = near[first + quote];
+        here[first + quote] = near[first];
+      } else if (char === "\\")
+        for (let state = 1; state < states; state++)
+          if (quotes[state - 1] !== "\x60")
+            here[first + state] = far[first + state];
+    }
+    const spare = far;
+    far = near;
+    near = here;
+    here = spare;
+    changed = true;
   }
-  return -1;
-}
-
-/** List the template commands in a text in one of these readings. By line, a
- * command has to end in the line that starts it. */
-function* templateCommands(text, reading, { byLine = false, from = 0 } = {}) {
-  const closers = new Map();
-  let read;
-  const { quotes } = reading;
-  const opener = new RegExp(reading.opener);
-  opener.lastIndex = from;
-  const newline = /[\r\n]|$/gu;
-  let limit = byLine ? -1 : text.length;
-  for (let open; (open = opener.exec(text));) {
-    const start = open.index;
-    const closer = commandEnds[open[0]];
-    opener.lastIndex = start + 1;
-    // Search for a closer only once, because a text can hold many openers.
-    let end = closers.get(closer) ?? 0;
-    if (end >= 0 && end < start + 2) {
-      end = text.indexOf(closer, start + 2);
-      closers.set(closer, end);
-    }
-    if (byLine && limit < start) {
-      newline.lastIndex = start;
-      limit = newline.exec(text).index;
-    }
-    if (end >= 0 && end < limit && quotes && closer !== "#}") {
-      read ??= new Uint8Array(text.length);
-      end = closerOutsideQuotes(text, start + 2, limit, closer, quotes, read);
-    }
-    if (end < 0 || end >= limit) continue;
-    opener.lastIndex = end + 2;
-    yield { start, end: end + 2 };
-  }
+  for (let start = from; start < text.length; start++)
+    if (ends[start])
+      yield { start, end: Math.abs(ends[start]), lines: ends[start] < 0 };
 }
 
 // An attribute can hold a brace within quotation marks.
 const attributeList =
   /\{:(?:"[^"\r\n]*"|'[^'\r\n]*'|[^{}"'\r\n])*\}|\{:[^{}\r\n]*\}/gu;
 
-// Sort some ranges, and make one out of those that overlap.
-function mergeRanges(ranges) {
-  const merged = [];
-  for (const { start, end } of ranges.sort((a, b) => a.start - b.start)) {
-    const last = merged.at(-1);
+// Make one range out of those that overlap, in a list in the order of their starts.
+function joinRanges(ranges) {
+  const joined = [];
+  for (const { start, end } of ranges) {
+    const last = joined.at(-1);
     if (last && start < last.end) last.end = Math.max(last.end, end);
-    else merged.push({ start, end });
+    else joined.push({ start, end });
   }
-  return merged;
+  return joined;
 }
+const mergeRanges = (ranges) =>
+  joinRanges(ranges.sort((a, b) => a.start - b.start));
 
-/** List the commands in a text in any reading, and the attribute lists of kramdown,
- * which count as commands, too. */
-function allCommands(text, options) {
+/** List the commands in a text as each tool finds them, one after another, and the
+ * attribute lists of kramdown, which count as commands, too. */
+function allCommands(text, { byLine = false, from = 0 } = {}) {
   const found = [];
   for (const { index, 0: value } of text.matchAll(attributeList))
     found.push({ start: index, end: index + value.length });
-  for (const reading of readings)
-    for (const range of templateCommands(text, reading, options))
+  for (const reading of readings) {
+    let last = 0;
+    for (const range of commandsIn(text, reading, from)) {
+      if (range.start < last || (byLine && range.lines)) continue;
       found.push(range);
+      last = range.end;
+    }
+  }
   return mergeRanges(found);
 }
 
@@ -395,6 +397,18 @@ function* pairedCommands(text, from) {
       yield { start: open.index, end: closer.lastIndex };
     }
   }
+}
+
+// Find the range that holds this place, in a sorted list without overlaps.
+function rangeAt(ranges, offset) {
+  let low = 0,
+    high = ranges.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (ranges[middle].end <= offset) low = middle + 1;
+    else high = middle;
+  }
+  return ranges[low]?.start <= offset ? low : -1;
 }
 
 // These tools read the front matter on its own.
@@ -432,50 +446,39 @@ function* commandBlocks(source, tree) {
   if (!/\{[%{#]/u.test(source)) return;
   const { children } = tree;
   const from = bodyStart(tree);
-  const ranges = Array.from(pairedCommands(source, from), (range) => ({
-    ...range,
-    whole: true,
-  }));
-  for (const reading of readings)
-    for (const range of templateCommands(source, reading, { from }))
-      ranges.push({
-        ...range,
-        whole: /[\r\n]/u.test(source.slice(range.start, range.end)),
-      });
-  ranges.sort((a, b) => a.start - b.start);
   const opaque = opaqueRanges(source, tree);
-  let first = 0,
-    near = 0;
-  for (const { start, end, whole } of ranges) {
-    while (children[first]?.position.end.offset <= start) first++;
-    while (opaque[near]?.end <= start) near++;
-    if (!whole) {
-      const opens = opaque[near]?.start <= start ? near : -1;
-      let last = near;
-      while (opaque[last]?.end < end) last++;
-      const closes = opaque[last]?.start < end ? last : -1;
-      if (opens !== closes) yield first;
-      continue;
-    }
-    const block = children[first];
+  const blocks = children.map(({ position: { start, end } }) => ({
+    start: start.offset,
+    end: end.offset,
+  }));
+  const long = Array.from(pairedCommands(source, from));
+  for (const reading of readings) {
+    let last;
+    for (const { start, end, lines } of commandsIn(source, reading, from))
+      if (!lines) {
+        if (rangeAt(opaque, start) !== rangeAt(opaque, end - 1))
+          yield rangeAt(blocks, start);
+      } else if (last && start < last.end) last.end = Math.max(last.end, end);
+      else long.push((last = { start, end }));
+  }
+  let checked, literal;
+  for (const { start, end } of mergeRanges(long)) {
+    const first = rangeAt(blocks, start);
     // Raw HTML at the top level keeps every character anyway, and so does code in
     // the fence that the printer would write.
-    if (
-      block?.position.start.offset <= start &&
-      end <= block.position.end.offset &&
-      (block.type === "html" ||
-        (block.type === "code" &&
-          block.position.start.column === 1 &&
+    if (checked !== first) {
+      checked = first;
+      const { type, position } = children[first];
+      literal =
+        type === "html" ||
+        (type === "code" &&
+          position.start.column === 1 &&
           /^\x60{3}[^\x60\r\n]*[\r\n][^]*[\r\n]\x60{3}$/u.test(
-            source.slice(
-              block.position.start.offset,
-              block.position.end.offset,
-            ),
-          )))
-    )
-      continue;
-    for (let at = first; children[at]?.position.start.offset < end; at++)
-      yield at;
+            source.slice(blocks[first].start, blocks[first].end),
+          ));
+    }
+    if (literal && end <= blocks[first].end) continue;
+    for (let at = first; blocks[at]?.start < end; at++) yield at;
   }
 }
 
@@ -610,13 +613,13 @@ const proseBlocks = new Set(["heading", "paragraph", "table"]);
 export function keepsTemplateCommands(before, beforeTree, after, afterTree) {
   if (!/\{[%{#:]/u.test(before)) return true;
   const list = (text, tree) => [
-    ...readings.map((reading) =>
-      Array.from(
-        templateCommands(text, reading, { from: bodyStart(tree) }),
-        // The configuration sets the line endings of the whole document.
-        ({ start, end }) => text.slice(start, end).replace(/\r\n?/gu, "\n"),
+    // Commands that overlap are the same if their whole text is.
+    mergeRanges(
+      readings.flatMap((reading) =>
+        joinRanges(commandsIn(text, reading, bodyStart(tree))),
       ),
-    ),
+      // The configuration sets the line endings of the whole document.
+    ).map(({ start, end }) => text.slice(start, end).replace(/\r\n?/gu, "\n")),
     // Here an attribute list can also have several lines.
     (text.match(/\{:(?:"[^"]*"|'[^']*'|[^{}"'])*\}|\{:[^{}]*\}/gu) ?? []).map(
       (value) => value.replace(/[\s>]+/gu, " "),
