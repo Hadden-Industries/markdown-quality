@@ -746,7 +746,7 @@ export function holdDependents(source, { children }, held) {
     const { start, end } = children[index].position;
     if (
       children[index + 1]?.position.start.line === end.line + 1 &&
-      /(?:^|[\r\n])[ \t]*\{:[^{}]*\}[ \t]*$/u.test(
+      /(?:^|[\r\n])[ \t]*\{:.*\}[ \t]*$/u.test(
         source.slice(start.offset, end.offset),
       )
     )

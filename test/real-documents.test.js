@@ -240,6 +240,7 @@ test("the command check sees what a template engine would lose", () => {
       "\x60{{ '\x60\n\n{{< a=\x60b {{c}}\n- d\x60 >}}\n",
       "\x60{{ '\x60\n\n{{< a=\x60b {{c}}\n\n- d\x60 >}}\n",
     ],
+    ['{: a="{{ b }}"}\n- c d.\n', '{: a="{{ b }}"}\n\n- c d.\n'],
     ['---\n---\n{{ "a  b" }}\n\n---\n', '---\n---\n{{ "a b" }}\n\n---\n'],
     [
       '---\na: "{{"\n---\n\n{{ "}}  b" }}\n',

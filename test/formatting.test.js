@@ -493,6 +493,16 @@ test("an attribute can hold a brace in quotation marks", async () => {
   assert.deepEqual(held, []);
 });
 
+test("an attribute line with a command inside stays next to its block", async () => {
+  for (const text of [
+    '{: a="{{ b }}"}\n- c {{ d\n  | e }} f.\n',
+    '- a {{ b\n  | c }} d.\n{: e="{{ f }}"}\n',
+    '{{ a\nb }}\n{: c="{{ d }}"}\n- e\n- f\n',
+    '{: a="{{ b }}"}\n# c\n',
+  ])
+    assert.equal((await formatPublicly(text)).output, text);
+});
+
 test("an attribute list with several lines keeps its characters", async () => {
   for (const text of [
     '> A\n> {: a="b"\n> c="__d__"}\n',
