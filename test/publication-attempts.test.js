@@ -296,6 +296,50 @@ test("an upstream failure before runner allocation does not consume the publicat
   verifyFirstStagingAttempt(f, context(f));
 });
 
+test("a staging job that never got a runner blocks neither a rerun nor a new run", () => {
+  const unallocated = (job, change = {}) => ({
+    ...job,
+    runner_id: 0,
+    runner_name: "",
+    started_at: null,
+    completed_at: null,
+    steps: [],
+    ...change,
+  });
+  const rerun = (change) => {
+    const f = publicationHistoryFixture();
+    f.set(1, [unallocated(f.job(1, "cancelled"), change)]);
+    return verifyFirstStagingAttempt(f, context(f));
+  };
+  rerun();
+  const next = (change) => {
+    const f = publicationHistoryFixture(1);
+    const job = { ...f.job(1, "cancelled"), run_id: 5 };
+    const earlier = {
+      run: { ...f.run, id: 5, status: "completed", conclusion: "cancelled" },
+      jobs: { total_count: 1, jobs: [unallocated(job, change)] },
+    };
+    return verifyPublicationHistory(
+      { version: "5.0.0", archives: [] },
+      { run: 11, attempt: 1, controlSource: f.run.head_sha },
+      [{ run: f.run, attempts: f.attempts, jobs: f.attempts[0].jobs }, earlier],
+    );
+  };
+  next();
+  // Any sign of a machine or a step means that a request is possible.
+  for (const change of [
+    { runner_id: 7 },
+    { runner_name: "GitHub Actions 7" },
+    { started_at: "2026-11-01T00:01:00.000Z" },
+    { completed_at: "2026-11-01T00:01:00.000Z" },
+    { conclusion: "success" },
+    { steps: undefined },
+  ]) {
+    assert.throws(() => rerun(change), JSON.stringify(change));
+    assert.throws(() => next(change), JSON.stringify(change));
+  }
+});
+
 test("later first writes rebind only planned origins while retaining native approvals and old sources", () => {
   const f = publicationHistoryFixture(2);
   const archives = ["win32-x64", "linux-x64", "core"].map((name) => ({

@@ -38,8 +38,9 @@ function katexRecipient() {
         version: release.version,
         integrity: core.integrity,
         dependencies: {
-          "@eslint/markdown":
-            producer.packages[""].dependencies["@eslint/markdown"],
+          // The historical native release used this range, regardless of
+          // which version supplies the producer's development comparisons.
+          "@eslint/markdown": "^9.0.0",
         },
       },
       "node_modules/@eslint/markdown":

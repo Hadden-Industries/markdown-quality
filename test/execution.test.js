@@ -2,6 +2,7 @@
 import { fixtureCommandTimeoutMs } from "./helpers.js";
 import test from "node:test";
 import { executionProfileSchemaVersion } from "../src/execution-profile.js";
+import { engineIdentity } from "../src/engine-identity.js";
 import assert from "node:assert/strict";
 import {
   writeFileSync,
@@ -12,10 +13,89 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { spawnSync, spawn } from "node:child_process";
+import childProcess from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
+import { PassThrough } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import * as api from "../src/quality.js";
 import { consumer, moduleMockExportOption } from "./helpers.js";
+
+test(
+  "Windows timeout survives a failed taskkill only for a vanished PID",
+  {
+    skip: process.platform !== "win32",
+  },
+  async (t) => {
+    const root = consumer(t, { "target.md": "Target.\n" });
+    let child, probeError;
+    t.mock.method(childProcess, "spawn", () => {
+      child = new childProcess.ChildProcess();
+      Object.assign(child, {
+        pid: 12345,
+        stdin: new PassThrough(),
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+      });
+      return child;
+    });
+    t.mock.method(childProcess, "execFile", (file, args, options, done) => {
+      assert.match(file, /taskkill\.exe$/iu);
+      done(new Error("taskkill failed"));
+      setImmediate(() => child.emit("close", 1));
+    });
+    const probe = t.mock.method(process, "kill", (pid, signal) => {
+      assert.equal(pid, child.pid);
+      assert.equal(signal, 0);
+      if (probeError)
+        throw Object.assign(new Error("probe failed"), { code: probeError });
+      return true;
+    });
+    syncBuiltinESMExports();
+    try {
+      for (probeError of ["ESRCH", undefined, "EPERM"]) {
+        await assert.rejects(
+          api.executeQualityRequest(
+            { root, mode: "check" },
+            { executionTimeoutMs: 1 },
+          ),
+          {
+            code:
+              probeError === "ESRCH" ? "EXECUTION_TIMEOUT" : "CLEANUP_FAILED",
+          },
+        );
+      }
+      assert.equal(probe.mock.callCount(), 3);
+    } finally {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    }
+  },
+);
+
+test("schema 4 execution profiles bind the installed first-party engine", () => {
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  const profile = { schemaVersion: 4, engine: { ...engineIdentity } };
+  const resolved = api.readExecutionProfile({ root, profile });
+  assert.equal(resolved.schemaVersion, 4);
+  assert.deepEqual(resolved.engine, engineIdentity);
+  assert.throws(
+    () =>
+      api.readExecutionProfile({
+        root,
+        profile: { ...profile, schemaVersion: 3 },
+      }),
+    { code: "UNSUPPORTED_PROFILE_VERSION" },
+  );
+  const stale = {
+    ...profile,
+    engine: { ...engineIdentity, sourceSha256: "0".repeat(64) },
+  };
+  assert.throws(() => api.readExecutionProfile({ root, profile: stale }), {
+    code: "INVALID_PROFILE",
+    message: "The execution engine differs from the installed formatter.",
+  });
+});
 
 test("bounded public execution preserves logical identity and rejects report overflow", async (t) => {
   assert.equal(typeof api.executeQualityRequest, "function");
@@ -176,7 +256,7 @@ test("bounded execution rejects checkout writes before launching a killable work
   assert.equal(readFileSync(join(root, "README.md"), "utf8"), original);
 });
 
-test("bounded multi-document checks create no Snapper staging files", async (t) => {
+test("bounded multi-document checks create no native staging files", async (t) => {
   const root = consumer(t, { "a.md": "# Alpha\n", "b.md": "# Beta\n" });
   const scratch = consumer(t);
   const environment = Object.fromEntries(
@@ -405,6 +485,7 @@ test("execution profile resolves only bounded trusted runtime declarations and a
     { checkerMs: 30000 },
     { schemaVersion: 1 },
     { schemaVersion: 2 },
+    { schemaVersion: 3 },
     { executionTimeoutMs: 0 },
     { executionTimeoutMs: 120000 },
     { analyzerLimits: { maxDocumentDiagnostics: 0 } },

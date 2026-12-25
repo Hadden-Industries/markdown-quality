@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { parse } from "yaml";
+import { checkWorkflows } from "../scripts/check-workflows.js";
 import { candidateJobNames } from "../scripts/node-matrix.js";
 import { windowsRunner } from "../scripts/runner-policy.js";
 import {
@@ -73,6 +74,42 @@ test("the Ubuntu restore rehearsal dispatch only reads and retains scoped eviden
     PRODUCER_ARTIFACT_ID: "${{ steps.evidence.outputs.artifact-id }}",
     PRODUCER_ARTIFACT_DIGEST: "${{ steps.evidence.outputs.artifact-digest }}",
   });
+});
+
+test("clean registry runners install the locked schema comparator before qualification", () => {
+  for (const [name, provision, entry] of [
+    [
+      "registry",
+      "node scripts/qualification-process.js producer-npm",
+      "node scripts/qualify-public-registry.mjs",
+    ],
+    [
+      "release-registry",
+      "node scripts/publication-npm.js acquire",
+      "node scripts/verify-public-tuple.js",
+    ],
+  ]) {
+    const { steps } = workflow(name).jobs.registry;
+    const npm = steps.findIndex((step) => step.run === provision);
+    const install = steps.findIndex(
+      (step) =>
+        step.run ===
+        "npm ci --include=dev --ignore-scripts --no-audit --no-fund",
+    );
+    const qualifier = steps.findIndex((step) => step.run?.startsWith(entry));
+    assert.ok(npm >= 0 && npm < install && install < qualifier, name);
+    for (const index of [npm, install]) {
+      assert.equal(steps[index].if, undefined);
+      assert.equal(steps[index]["continue-on-error"], undefined);
+    }
+    // Install developer dependencies under the reference runtime before
+    // switching to a consumer Node version that can be below the tooling floor.
+    const runtime = steps.findIndex(
+      (step) => step.with?.["node-version"] === "${{ matrix.node }}",
+    );
+    if (name === "release-registry")
+      assert.ok(install < runtime && runtime < qualifier);
+  }
 });
 
 test("release transfers bind the producing job outputs across partial reruns", () => {
@@ -279,19 +316,17 @@ test("one producer owns packing and both ordinary and release qualification use 
     release.jobs.fresh.uses,
     "./.github/workflows/release-fresh-qualification.yml",
   );
-  assert.deepEqual(release.jobs.fresh.needs, ["resolve", "wasm-verifiers"]);
+  assert.equal(release.jobs.fresh.needs, "resolve");
+  assert.deepEqual(release.jobs.distribution.needs, ["resolve", "fresh"]);
+  assert.equal(workflow("ci").jobs.product.needs, "policy");
+  assert.deepEqual(workflow("ci").jobs.distribution.needs, [
+    "policy",
+    "product",
+  ]);
   assert.match(release.jobs.fresh.if, /needs\.resolve\.result == 'success'/u);
   assert.match(
     release.jobs.fresh.if,
     /needs\.resolve\.outputs\.reused != 'true'/u,
-  );
-  assert.match(
-    release.jobs.fresh.if,
-    /needs\.wasm-verifiers\.result == 'success'/u,
-  );
-  assert.equal(
-    release.jobs["wasm-verifiers"].uses,
-    "./.github/workflows/wasm-distribution-verifiers.yml",
   );
   assert.ok(!Object.hasOwn(release.jobs, "candidate"));
   for (const key of ["security", "distribution"])
@@ -312,7 +347,7 @@ test("both platform corpus checkouts retain the frozen complete data sources", (
   );
   assert.equal(
     producer.steps.find(({ id }) => id === "corpus-policy").run,
-    "node scripts/performance-reuse.js dist/json-qualification-v4",
+    "node scripts/performance-reuse.js dist/json-qualification-v5",
   );
   const steps = qualification.steps;
   const reference = "matrix.node == needs.producer.outputs.reference";
@@ -447,14 +482,14 @@ test("core-only CI partitions the complete JavaScript inventory without dropping
     added,
   ]);
   const producerSteps = workflow("qualification").jobs.producer.steps;
-  const wasm = producerSteps.find(
+  const producerCheck = producerSteps.find(
     ({ run }) => run === "node scripts/verify.js --ci-producer-qualification",
   );
-  assert.ok(!Object.hasOwn(wasm, "if"));
+  assert.ok(!Object.hasOwn(producerCheck, "if"));
   assert.ok(
-    wasm.env.MARKDOWN_QUALITY_FROZEN_ARCHIVES &&
-      wasm.env.MARKDOWN_QUALITY_FROZEN_CONSUMER &&
-      wasm.env.MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY,
+    producerCheck.env.MARKDOWN_QUALITY_FROZEN_ARCHIVES ===
+      "dist/json-qualification-v5" &&
+      producerCheck.env.MARKDOWN_QUALITY_FROZEN_CONSUMER,
   );
   assert.ok(
     producerSteps.some(
@@ -463,7 +498,7 @@ test("core-only CI partitions the complete JavaScript inventory without dropping
   );
 });
 
-test("the Windows verifier job leaves time for setup and upload beyond its bounded children", () => {
+test("the historical Windows WASM verifier retains its bounded children and upload settings", () => {
   const job = workflow("wasm-distribution-verifiers").jobs.verifiers;
   assert.equal(job["runs-on"], windowsRunner());
   assert.equal(job["timeout-minutes"], 120);
@@ -634,7 +669,7 @@ test("both publication jobs download the same resolved candidate attempt", () =>
     assert.match(acquire(job).run, /"\$CANDIDATE_ATTEMPT"$/u);
 });
 
-test("current qualification graphs have artifact-read access and exclude historical native builds", () => {
+test("current qualification graphs have artifact-read access and exclude historical builds", () => {
   const release = workflow("release-qualification");
   for (const name of ["security", "distribution"])
     assert.equal(
@@ -648,17 +683,13 @@ test("current qualification graphs have artifact-read access and exclude histori
     "release-qualification",
     "release-fresh-qualification",
     "installed-qualification",
+    "windows-observation",
   ]) {
-    const jobs = workflow(name).jobs;
-    assert.ok(!Object.hasOwn(jobs, "native"));
-    for (const job of Object.values(jobs)) {
-      assert.notEqual(job.uses, "./.github/workflows/native-qualification.yml");
-      assert.ok(
-        !job.steps?.some(({ run }) =>
-          run?.includes("scripts/acquire-native.py"),
-        ),
-      );
-    }
+    assert.doesNotMatch(
+      JSON.stringify(workflow(name)),
+      /wasm-(?:distribution-)?verifiers|wasm-producer|MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY|native-qualification\.yml|scripts\/(?:acquire-native|prepare-linux-wasm-verifiers)\.py/u,
+      name,
+    );
   }
   const native = workflow("native-qualification").jobs.validate;
   assert.ok(
@@ -687,6 +718,40 @@ test("current qualification graphs have artifact-read access and exclude histori
     ),
   );
   assert.ok(!observation.steps.some((step) => step.with?.["node-version"]));
+});
+
+test("the v5 workflow gate refuses reintroduced formatter acquisition", () => {
+  const name = ".github/workflows/ci.yml";
+  for (const introduceHistoricalInput of [
+    (ci) =>
+      ci.jobs.distribution.steps.push({
+        run: "python scripts/acquire-native.py",
+      }),
+    (ci) => {
+      ci.jobs.distribution.env = {
+        MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY: "legacy",
+      };
+    },
+    (ci) => {
+      ci.jobs.historical = {
+        needs: "policy",
+        uses: "./.github/workflows/wasm-distribution-verifiers.yml",
+        permissions: { contents: "read", actions: "read" },
+      };
+    },
+    (ci) => {
+      ci.jobs.distribution.steps.find(
+        ({ with: input }) => input?.path === "frozen-release",
+      ).with["artifact-id"] = "${{ needs.wasm-verifiers.outputs.artifact-id }}";
+    },
+  ]) {
+    const ci = workflow("ci");
+    introduceHistoricalInput(ci);
+    assert.throws(
+      () => checkWorkflows({ overrides: { [name]: JSON.stringify(ci) } }),
+      /current v5 workflow depends on historical formatter acquisition/u,
+    );
+  }
 });
 
 test("core-only qualification repeats the Windows-specific rehearsal witness only on the Windows reference lane", () => {

@@ -17,33 +17,28 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import Ajv from "ajv";
 import { processLogicalDocument, runQuality } from "../src/quality.js";
-import { loadConfiguration } from "../src/configuration.js";
-import { createLinter } from "../src/analysis.js";
 import { parse } from "../src/analysis.js";
 import { consumer } from "./helpers.js";
 import markdown from "@eslint/markdown";
 import { checkQualityRules } from "../src/quality-diagnostics.js";
 
-test("current configurations inspect explicit replacement defaults and report schema 6", async (t) => {
+test("current configurations inspect explicit replacement defaults and report schema 7", async (t) => {
   const root = consumer(t);
   const result = await runQuality({ root, mode: "inspect", files: [] });
   assert.equal(result.exitCode, 0);
-  assert.equal(result.schemaVersion, 6);
+  assert.equal(result.schemaVersion, 7);
   assert.equal(result.preset, "authored-gfm@2");
   assert.equal(result.configuration.layout.endOfLine, "lf");
   assert.equal(result.configuration.syntax.frontmatter, "yaml");
-  const native = await createLinter(
-    loadConfiguration({ root }),
-  ).calculateConfigForFile(join(root, "a.md"));
-  assert.deepEqual(native.rules["markdown/fenced-code-language"], [
-    2,
-    { required: [] },
-  ]);
-  assert.deepEqual(native.rules["markdown/heading-increment"], [
-    2,
+  assert.deepEqual(
+    result.policy.markdownRules["markdown/fenced-code-language"],
+    ["error", { required: [] }],
+  );
+  assert.deepEqual(result.policy.markdownRules["markdown/heading-increment"], [
+    "error",
     { frontmatterTitle: "(?!)" },
   ]);
-  assert.equal(native.languageOptions.frontmatter, "yaml");
+  assert.equal(result.policy.frontmatter, "yaml");
   const schema = JSON.parse(
     readFileSync(new URL("../schemas/result.schema.json", import.meta.url)),
   );
@@ -197,7 +192,7 @@ test("drifting checks defer native structural findings and preserve source coord
   const root = consumer(t, { "a.md": source });
   const checked = await runQuality({ root });
   assert.equal(checked.exitCode, 1);
-  assert.ok(!checked.diagnostics.some((d) => d.source === "eslint"));
+  assert.ok(!checked.diagnostics.some((d) => d.source === "markdown"));
   const formatted = await runQuality({ root, mode: "format" });
   assert.equal(formatted.exitCode, 1);
   assert.ok(
@@ -256,18 +251,16 @@ test("native recommendations cannot add package rules and inspection exposes the
     max_width: 0,
     clause_breaks: false,
   });
-  assert.equal(result.policy.eslintRules["markdown/no-bare-urls"], "error");
+  assert.equal(result.policy.markdownRules["markdown/no-bare-urls"], "error");
   assert.equal(
-    result.policy.eslintRules["markdown/no-duplicate-headings"],
+    result.policy.markdownRules["markdown/no-duplicate-headings"],
     undefined,
   );
-  assert.equal(result.policy.eslintRules["markdown/invented-rule"], undefined);
-  const native = await createLinter(
-    loadConfiguration({ root }),
-  ).calculateConfigForFile(join(root, "a.md"));
-  assert.equal(native.rules["markdown/no-bare-urls"][0], 2);
-  assert.equal(native.rules["markdown/invented-rule"], undefined);
-  assert.deepEqual(result.policy.eslintRules["markdown/table-column-count"], [
+  assert.equal(
+    result.policy.markdownRules["markdown/invented-rule"],
+    undefined,
+  );
+  assert.deepEqual(result.policy.markdownRules["markdown/table-column-count"], [
     "error",
     { checkMissingCells: true },
   ]);
@@ -304,8 +297,16 @@ test("multiline headings and first-block list literals preserve meaning", async 
   }
   const root = consumer(t, { "a.md": "1. First\n\n1) Second\n" });
   const result = await runQuality({ root, mode: "format" });
-  assert.equal(result.exitCode, 2);
-  assert.match(result.errors[0].message, /adjacent ordered lists/u);
+  assert.equal(result.exitCode, 0);
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.writtenPaths, []);
+  const held = result.diagnostics.filter(
+    (d) => d.source === "formatter" && d.rule === "held",
+  );
+  assert.equal(held.length, 1);
+  assert.equal(held[0].line, 1);
+  assert.equal(held[0].severity, "info");
+  assert.match(held[0].message, /1[-–]3/u);
   assert.equal(
     readFileSync(join(root, "a.md"), "utf8"),
     "1. First\n\n1) Second\n",

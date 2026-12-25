@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { parentPort, workerData } from "node:worker_threads";
-import { prepareFormattedDocument } from "./formatting.js";
-import { createLinter, lintDocument, checkLinks } from "./analysis.js";
+import { heldDiagnostics, prepareFormattedDocument } from "./formatting.js";
+import { holdNotices } from "./literal-protection.js";
+import { checkLinks } from "./analysis.js";
+import { lintDocument } from "./markdown-lint.js";
 import { createSpellingObserver } from "./local-links.js";
 import { diagnosticBudget, OperationError } from "./contracts.js";
 import { checkTrailingWhitespace } from "./whitespace.js";
@@ -16,19 +18,17 @@ import {
   bindSentenceCheck,
   matchesSentenceCheck,
 } from "./sentence-checks.js";
-import { createSnapperRuntime } from "./wasm-tool.js";
-import { admitSnapperTool } from "./snapper-tool.js";
-import { verifySnapperAssets } from "./snapper-assets.js";
+import { createSentenceRuntime } from "./sentence-runtime.js";
+import { admitEngineTool, verifyEngineSources } from "./engine-identity.js";
 const { context, tool } = workerData;
-let engine, runtime, verified;
+let engine, runtime;
 
 async function runFormatter(operation) {
   parentPort.postMessage({ formatterPhase: { kind: "start" } });
   const started = performance.now();
   try {
     if (!runtime) {
-      runtime = await createSnapperRuntime(engine.identity, verified);
-      verified = undefined;
+      runtime = createSentenceRuntime(engine.identity, context.config);
     }
     return operation(runtime);
   } finally {
@@ -42,14 +42,15 @@ async function runFormatter(operation) {
 }
 
 function createEngine() {
+  let verified;
   return {
-    identity: admitSnapperTool(tool),
+    identity: admitEngineTool(tool),
     format: (...args) => runFormatter((current) => current.format(...args)),
     checkGroup: (...args) =>
       runFormatter((current) => checkSentences(current, ...args)),
     admitsPrecheck(text, check) {
       if (!matchesSentenceCheck(this, text, check)) return false;
-      if (!runtime) verified ??= verifySnapperAssets();
+      if (!runtime) verified ??= verifyEngineSources();
       return true;
     },
   };
@@ -58,10 +59,9 @@ function createEngine() {
 function respond(value) {
   parentPort.postMessage({
     ...value,
-    retireWorker: runtime?.retireWorker === true,
+    retireWorker: false,
   });
 }
-const linter = createLinter(context);
 // Directory-entry observations are reused for this invocation's documents only.
 const spelling = createSpellingObserver(
   context.root,
@@ -112,13 +112,13 @@ parentPort.on(
         const elapsedMs = documents.map(() => 0),
           observer = budgetObserver(elapsedMs);
         const started = performance.now();
-        let snapperMs = 0;
+        let sentenceMs = 0;
         const reports = await engine.checkGroup(
           documents,
           {
             start: (indices) => observer.start(indices),
             finish(indices, milliseconds) {
-              snapperMs += milliseconds;
+              sentenceMs += milliseconds;
               observer.finish(indices, milliseconds);
             },
           },
@@ -127,7 +127,7 @@ parentPort.on(
         const workerMs = performance.now() - started;
         observer.finish(
           documents.map((_, index) => index),
-          Math.max(0, workerMs - snapperMs),
+          Math.max(0, workerMs - sentenceMs),
         );
         const checks = reports.map((report, index) =>
           bindSentenceCheck(engine, documents[index], report),
@@ -165,6 +165,8 @@ parentPort.on(
           context.config.analyzerLimits,
           documents.map((document) => document.literalExclusions),
         );
+        for (const findings of diagnostics)
+          diagnosticBudget(findings, context.config.analyzerLimits);
         respond({ diagnostics });
         return;
       }
@@ -190,16 +192,46 @@ parentPort.on(
         memo,
       );
       try {
-        const whitespace = checkTrailingWhitespace(
-          proposed,
-          memo,
-          context.config.analyzerLimits,
+        const reportedHolds =
+          mode === "format"
+            ? formatted.held
+            : (formatted.originalHeld ?? formatted.held);
+        // Check and normalize report the supplied bytes. Reuse only their
+        // authenticated, uneditable findings, with the usual literal and list
+        // checks. The group verifier still checks the entire printed output.
+        let inputInfo;
+        if (
+          proposed !== formatted.output &&
+          engine.admitsPrecheck(proposed, precheck)
+        ) {
+          const diagnostics = heldDiagnostics(
+            precheck.report.diagnostics,
+            reportedHolds,
+          ).filter((d) => d.severity === "info");
+          [inputInfo] = await checkProseGroup(
+            engine,
+            [proposed],
+            undefined,
+            [{ diagnostics }],
+            context.config.syntax,
+            context.config.analyzerLimits,
+            [captureLiteralExclusions(proposed, context.config.syntax, memo)],
+          );
+        }
+        const whitespace = heldDiagnostics(
+          checkTrailingWhitespace(
+            proposed,
+            memo,
+            context.config.analyzerLimits,
+          ),
+          reportedHolds,
         );
         const links = checkLinks(context, proposed, file, memo, spelling);
         const diagnostics = [
           ...whitespace,
+          ...holdNotices(reportedHolds),
           ...(canonical
-            ? await lintDocument(linter, proposed, file, context.config)
+            ? lintDocument(proposed, memo.parse(proposed), context.config)
             : []),
           ...links.diagnostics,
           ...checkQualityRules(proposed, context.config, memo),
@@ -207,6 +239,8 @@ parentPort.on(
         diagnosticBudget(diagnostics, context.config.analyzerLimits);
         respond({
           output: formatted.output,
+          held: formatted.held,
+          inputInfo,
           diagnostics,
           whitespaceCount: whitespace.length,
           prechecked: formatted.prechecked,

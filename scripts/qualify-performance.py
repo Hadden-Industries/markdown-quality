@@ -351,10 +351,45 @@ def trusted_host_git(corpus):
     return str(host_git)
 
 
-def performance_command(node, cli, corpus, config=None, backend="wasm", worker_path=None):
-    return [node, str(Path(__file__).with_name("performance-check.mjs")), cli, str(corpus),
-            json.dumps(ORACLES["invocationLimits"]), trusted_host_git(corpus),
-            config or "", backend, *([str(worker_path)] if worker_path else [])]
+def measurement_cli(cli):
+    entry = Path(cli).resolve(strict=True)
+    ensure(entry.is_file(), "Expected an ordinary performance CLI file.")
+    for package in entry.parents:
+        if package.name.lower() == "node_modules":
+            break
+        manifest = package / "package.json"
+        if manifest.is_file():
+            metadata = json.loads(manifest.read_text(encoding="utf-8"))
+            version = metadata["version"]
+            ensure(version != "4.0.1", "Live 4.0.1 corpus measurements are retired.")
+            ensure(metadata.get("name") == "@hadden-industries/markdown-quality"
+                   and isinstance(version, str) and version, "Unexpected performance package identity.")
+            return str(entry), (package, version)
+    raise ValueError("No package manifest owns the performance CLI.")
+
+
+def performance_driver_command(node, cli, action_input, data, admitted_package, *,
+                               git_executable="", config="", backend="first-party", worker_path=None):
+    package, version = admitted_package
+    return [node, str(Path(__file__).with_name("performance-check.mjs")), cli, str(action_input),
+            str(data), git_executable, config, backend, str(worker_path) if worker_path else "",
+            str(package), version]
+
+
+def performance_command(node, cli, corpus, config=None, backend=None, worker_path=None, *, admitted_package=None):
+    if admitted_package is None:
+        cli, admitted_package = measurement_cli(cli)
+    _, version = admitted_package
+    if backend is None:
+        major = int(version.split(".", 1)[0])
+        if major not in (3, 4, 5):
+            raise ValueError("Unsupported corpus package generation")
+        backend = {3: "native", 4: "wasm", 5: "first-party"}[major]
+    return performance_driver_command(
+        node, cli, corpus, json.dumps(ORACLES["invocationLimits"]), admitted_package,
+        git_executable=trusted_host_git(corpus), config=config or "", backend=backend,
+        worker_path=worker_path,
+    )
 
 
 def result_telemetry(result):
@@ -364,17 +399,27 @@ def result_telemetry(result):
             "resourcePolicy": result.get("resourcePolicy")}
 
 
-def observe(node, cli, corpus, output, configuration=None, *, measure=True):
-    return observe_in_owned_scope(observe_owned, node, cli, corpus, Path(output), configuration, measure)
+def observe(node, cli, corpus, output, configuration=None, package_root=None, package_version=None, *, measure=True):
+    if package_root is not None or package_version is not None:
+        ensure(package_root and package_version, "Observer admission requires both package root and version.")
+    entry, admitted_package = measurement_cli(cli)
+    if package_root is not None:
+        canonical_root, version = admitted_package
+        ensure((str(canonical_root), version) == (package_root, package_version),
+               "Observer CLI differs from the admitted package.")
+    return observe_in_owned_scope(
+        observe_owned, node, entry, corpus, Path(output), configuration, measure, admitted_package,
+    )
 
 
-def observe_owned(node, cli, corpus, output, configuration, measure):
+def observe_owned(node, cli, corpus, output, configuration, measure, admitted_package):
     result_path = output.with_suffix(".stdout.json")
     environment = isolated_environment()
     worker_path = output.with_suffix(".workers.json") if measure else None
     stderr_path = output.with_suffix(".stderr.txt")
     code, elapsed, resources = observe_process(
-        performance_command(node, cli, corpus, configuration, worker_path=worker_path),
+        performance_command(node, cli, corpus, configuration, worker_path=worker_path,
+                            admitted_package=admitted_package),
         str(Path(cli).parent), environment, result_path, stderr_path, measure=measure)
     raw = result_path.read_bytes()
     process = {**resources, "exitCode": code,
@@ -398,9 +443,10 @@ def observe_owned(node, cli, corpus, output, configuration, measure):
         raise ValueError("Observed operation failed or left active descendants")
     # The installed SDK loads its own result.schema.json and checks package
     # identity. Compile/validation overhead is outside the measurement.
-    subprocess.run([node, str(Path(__file__).with_name("performance-check.mjs")), cli,
-                    "--validate-result", str(result_path)],
-                   env=environment, check=True, timeout=30)
+    subprocess.run(
+        performance_driver_command(node, cli, "--validate-result", result_path, admitted_package),
+        env=environment, check=True, timeout=30,
+    )
     print(json.dumps(report))
 
 
@@ -454,6 +500,46 @@ def describe_mismatch(wanted, actual):
     return f"{detail} Expected {mismatch_excerpt(before, offset)}. Observed {mismatch_excerpt(after, offset)}."
 
 
+def verify_corpus_diagnostics(name, incumbent, result):
+    """Preserve the frozen sequence and the approved diagnostic additions."""
+    version = result["package"]["version"]
+    engine = result.get("engine") or {}
+    current = version.startswith("5.")
+    if current:
+        ensure(result["schemaVersion"] == 7 and engine.get("backend") == "first-party",
+               "V5 observations require a first-party schema-7 report.")
+        expected_pin = ORACLES["firstPartyDiagnosticAdditions"][name]
+    else:
+        review = ORACLES["reviewedDiagnosticAdditions"]["4.0.1"]
+        if version != "4.0.1" or engine.get("wasmSha256") != review["wasmSha256"]:
+            verify_corpus_sequence(name, "diagnostics", incumbent["diagnostics"], result["diagnostics"])
+            return None
+        expected_pin = review["corpora"][name]
+
+    # Compare in the original diagnostic vocabulary only for the digest.
+    # The observed v5 report must carry the new labels and is never mutated.
+    expected = incumbent["diagnostics"]
+    actual = result["diagnostics"]
+    ensure(isinstance(actual, list), f"{name} diagnostics must be an array.")
+    cursor, extra = 0, []
+    for index, observed in enumerate(actual):
+        record = observed
+        if current:
+            source = observed["source"]
+            ensure(source not in ("snapper", "eslint"), "Retired diagnostic source in v5 observation.")
+            if source in ("sentence", "markdown"):
+                record = {**observed, "source": "snapper" if source == "sentence" else "eslint"}
+        if cursor < len(expected) and record == expected[cursor]:
+            cursor += 1
+        else:
+            extra.append([index, record])
+    ensure(cursor == len(expected), f"{name} lost or reordered a retained finding at item {cursor + 1}.")
+    observed_pin = digest(json.dumps(extra, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode())
+    ensure(observed_pin == expected_pin,
+           f"{name} findings differ from the approved ordered diagnostic additions.")
+    return observed_pin
+
+
 def verify_corpus_sequence(name, label, expected, observed):
     ensure(isinstance(expected, list) and isinstance(observed, list),
            f"{name} {label} must be JSON arrays.")
@@ -462,32 +548,13 @@ def verify_corpus_sequence(name, label, expected, observed):
             raise ValueError(f"{name} {label} differ at item {index}.{describe_mismatch(wanted, actual)}")
 
 
-def verify_reviewed_diagnostic_additions(name, incumbent, observed, expected_sha256):
-    """Keep every original finding in order and bind each new finding and position."""
-    ensure(isinstance(observed, list), f"{name} diagnostics must be JSON arrays.")
-    matched, additions = 0, []
-    for index, finding in enumerate(observed):
-        if matched < len(incumbent) and finding == incumbent[matched]:
-            matched += 1
-        else:
-            additions.append([index, finding])
-    if matched != len(incumbent):
-        raise ValueError(f"{name} lacks the retained diagnostic at item {matched + 1}."
-                         f"{describe_mismatch(incumbent[matched], MISSING)}")
-    canonical = json.dumps(additions, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ensure(digest(canonical) == expected_sha256,
-           f"{name} differs from the reviewed ordered diagnostic additions.")
-    return additions
-
-
 def qualify(node, cli, corpus_parent, output, git_sources=None, *, correctness_only=False):
+    cli, (package_root, version) = measurement_cli(cli)
     git_sources = git_sources or {}
     inventory = runpy.run_path(str(CORPUS_INVENTORY_PATH))
     policy_path = inventory["CORPUS_POLICY"]
     incumbents = {name: load_incumbent(name) for name in CORPORA}
     output.mkdir(parents=True, exist_ok=False)
-    version = json.loads((Path(cli).resolve().parent.parent / "package.json").read_text(encoding="utf-8"))["version"]
-    review = ORACLES.get("reviewedDiagnosticAdditions", {}).get(version)
     observer, count = ("--observe-correctness", 1) if correctness_only else ("--observe", 6)
     report = {"schemaVersion": 1, "platform": sys.platform, "node": subprocess.check_output([node, "--version"]).decode().strip(),
               "method": ("One untimed fresh-process full check per complete public corpus."
@@ -520,7 +587,7 @@ def qualify(node, cli, corpus_parent, output, git_sources=None, *, correctness_o
         observations = []
         for index in range(1, count + 1):
             command = [sys.executable, str(Path(__file__).resolve()), observer, node, cli,
-                       str(staged), str(output / f"{name}-{index}"), policy_path]
+                       str(staged), str(output / f"{name}-{index}"), policy_path, str(package_root), version]
             child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                      start_new_session=sys.platform == "linux")
             try:
@@ -544,26 +611,24 @@ def qualify(node, cli, corpus_parent, output, git_sources=None, *, correctness_o
             result_bytes = (output / f"{name}-{index}.stdout.json").read_bytes()
             ensure(observation["resultSha256"] == digest(result_bytes), f"{name} observed result bytes differ from the receipt.")
             result = json.loads(result_bytes)
-            reviewed_additions_sha256 = None
-            expected_counts = Counter(pinned["diagnosticsByRule"])
-            expected_count = pinned["diagnosticCount"]
-            if review and result.get("engine", {}).get("wasmSha256") == review["wasmSha256"]:
-                reviewed_additions_sha256 = review["corpora"][name]
-                additions = verify_reviewed_diagnostic_additions(
-                    name, incumbent["diagnostics"], result["diagnostics"], reviewed_additions_sha256)
-                expected_counts.update(finding["rule"] for _, finding in additions)
-                expected_count += len(additions)
-            else:
-                verify_corpus_sequence(name, "diagnostics", incumbent["diagnostics"], result["diagnostics"])
+            reviewed = verify_corpus_diagnostics(name, incumbent, result)
             verify_corpus_sequence(name, "selected paths", incumbent["selection"]["files"], result["selection"]["files"])
             expected_exit = (incumbent["exitCode"], incumbent["outcome"])
             actual_exit = (result["exitCode"], outcome(result))
             ensure(actual_exit == expected_exit,
                    f"{name} exit code or outcome differs. Expected {expected_exit!r}. Observed {actual_exit!r}.")
             ensure(observation["selected"] == pinned["selected"], f"{name} selected path count differs from the pinned count.")
-            ensure(len(observation["diagnostics"]) == expected_count,
+            verify_corpus_sequence(name, "observed diagnostics", result["diagnostics"], observation["diagnostics"])
+            expected_rules = Counter(pinned["diagnosticsByRule"])
+            if reviewed:
+                # The ordered digest and the per-rule counts must describe the same release family.
+                additions = ({"owlapi": {"layout": 17}, "webvowl": {"layout": 19}}
+                             if version.startswith("5.") else
+                             {"owlapi": {"layout": 16, "fused": 148}, "webvowl": {"layout": 19}})
+                expected_rules.update(additions[name])
+            ensure(len(observation["diagnostics"]) == sum(expected_rules.values()),
                    f"{name} diagnostic count differs from the pinned count.")
-            ensure(dict(Counter(d["rule"] for d in observation["diagnostics"])) == dict(expected_counts),
+            ensure(dict(Counter(d["rule"] for d in observation["diagnostics"])) == dict(expected_rules),
                    f"{name} diagnostic counts by rule differ from the pinned counts.")
             # Reopen the physical inputs after the child exits, before the next observation.
             inventory["verify_corpus_staging"](staged, before, policy_bytes)
@@ -576,8 +641,8 @@ def qualify(node, cli, corpus_parent, output, git_sources=None, *, correctness_o
                     "incumbentResultSha256WithoutVersion": pinned["resultSha256WithoutVersion"],
                     "completeDiagnosticAndSelectedSourceParity": True,
                     "trustedFixturePolicySha256": digest(policy_bytes)}
-        if reviewed_additions_sha256 is not None:
-            evidence["reviewedDiagnosticAdditionsSha256"] = reviewed_additions_sha256
+        if reviewed:
+            evidence["reviewedDiagnosticAdditionsSha256"] = reviewed
         if not correctness_only:
             ensure(len({item["resultSha256"] for item in observations}) == 1, f"{name} measured results differ between observations.")
             p95 = max(item["elapsedMs"] for item in observations)

@@ -21,6 +21,7 @@ const transparent = new Set(["emphasis", "strong", "delete"]);
 export function collectProse(tree) {
   const units = [];
   let run = null;
+  let blockStart;
   const close = () => {
     if (run?.parts.length) units.push(run);
     run = null;
@@ -28,6 +29,9 @@ export function collectProse(tree) {
   function phrasing(node) {
     if (node.type === "text") {
       (run ??= { kind: "text", parts: [] }).parts.push(node);
+      // A decoded GFM autolink can split a text node without individual
+      // ranges. The block start can locate a refusal but never an edit.
+      if (!node.position) run.blockStart = blockStart;
       return;
     }
     if (transparent.has(node.type)) {
@@ -49,6 +53,7 @@ export function collectProse(tree) {
         ["text", "emphasis", "strong", "delete", "link"].includes(child.type),
       )
     ) {
+      blockStart = node.position.start;
       for (const child of node.children) phrasing(child);
       close();
       return;

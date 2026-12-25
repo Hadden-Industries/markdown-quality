@@ -8,8 +8,8 @@ import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 
 const [packageRoot, backend, specPath, output] = process.argv.slice(2);
-assert.ok(["native", "wasm"].includes(backend));
-const wasm = backend === "wasm";
+assert.ok(["native", "wasm", "first-party"].includes(backend));
+const sentenceLimits = backend !== "native";
 const spec = JSON.parse(readFileSync(specPath, "utf8"));
 const require = createRequire(join(packageRoot, "package.json"));
 const sdk = await import(
@@ -51,14 +51,18 @@ for (const [name, analyzerLimits] of [
   [
     "formatter-timeout",
     {
-      [wasm ? "sentenceFormatterTimeoutMs" : "nativeInvocationTimeoutMs"]: 1,
+      [sentenceLimits
+        ? "sentenceFormatterTimeoutMs"
+        : "nativeInvocationTimeoutMs"]: 1,
       documentAnalysisTimeoutMs: null,
     },
   ],
   [
     "formatter-output",
     {
-      [wasm ? "maxSentenceFormatterOutputBytes" : "maxNativeOutputBytes"]: 16,
+      [sentenceLimits
+        ? "maxSentenceFormatterOutputBytes"
+        : "maxNativeOutputBytes"]: 16,
     },
   ],
 ]) {

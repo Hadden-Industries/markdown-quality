@@ -14,6 +14,7 @@ import { writeFailure } from "./cli-streams.js";
 export async function main(args = process.argv.slice(2)) {
   const started = performance.now();
   let result,
+    admittedStrict = false,
     rawTransform = false,
     outputStarted = false,
     cancellation,
@@ -38,6 +39,7 @@ export async function main(args = process.argv.slice(2)) {
       return;
     }
     const { command, values, files, raw, envelope } = admitted;
+    admittedStrict = values.strict ?? false;
     json = values.json ?? false;
     rawTransform = raw && command !== "check";
     const [
@@ -105,6 +107,14 @@ export async function main(args = process.argv.slice(2)) {
         "Installed Node differs from the execution profile.",
       );
     if (raw) {
+      // Raw stdin must check even excluded target paths before reading the
+      // stream. Admit the policy first, then let the execution worker make
+      // its own fresh observation after the potentially long stream read.
+      const { loadConfiguration } = await import("./configuration.js");
+      loadConfiguration(
+        { root, config: values.config, ...invocation },
+        { profileSnapshot },
+      );
       const { canonicalRelativePath } = await import("./documents.js");
       canonicalRelativePath(values["stdin-filepath"]);
       safePath(root, values["stdin-filepath"], {
@@ -308,6 +318,7 @@ export async function main(args = process.argv.slice(2)) {
         const { createInitialQualityResult } =
           await import("./result-construction.js");
         const failure = createInitialQualityResult(args[0]);
+        failure.strict = admittedStrict;
         failure.errors = [{ code, message: error.message }];
         const deliveryError = await writeFailure(
           JSON.stringify(failure) + "\n",

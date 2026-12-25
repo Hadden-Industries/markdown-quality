@@ -12,7 +12,7 @@ import { spawnSync } from "node:child_process";
 import { htmlFacts } from "../src/html-policy.js";
 import { createPathDecision } from "../src/documents.js";
 
-test("file selection and dependency-cruiser use the patched Picomatch package", () => {
+test("the development comparator and dependency-cruiser use patched Picomatch", () => {
   const require = createRequire(import.meta.url);
   const requireCruiser = createRequire(
     import.meta.resolve("dependency-cruiser"),
@@ -25,7 +25,10 @@ test("file selection and dependency-cruiser use the patched Picomatch package", 
   );
   assert.equal(pkg.name, "@ryotsu/picomatch");
   assert.equal(pkg.version, lock.packages["node_modules/picomatch"].version);
+  assert.equal(lock.packages["node_modules/picomatch"].dev, true);
+});
 
+test("file selection combines globstars, alternatives and directory exclusions", () => {
   const select = createPathDecision({
     include: ["docs/**/@(guide|index).{md,markdown}"],
     exclude: ["docs/**/draft/"],

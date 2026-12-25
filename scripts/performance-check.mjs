@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { readFileSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { pathToFileURL } from "node:url";
+import {
+  performanceEntry,
+  performancePackage,
+  performanceSdk,
+} from "./performance-package-identity.mjs";
 
 // The retained corpus oracles predate the analyzerLimits vocabulary.
 const commonLimits = {
@@ -28,6 +31,12 @@ const backendLimits = {
     stagingMs: "nativeStagingAccessTimeoutMs",
     stagingOutputBytes: "maxNativeStagingCommandOutputBytes",
   },
+  "first-party": {
+    nativeMs: "sentenceFormatterTimeoutMs",
+    nativeOutputBytes: "maxSentenceFormatterOutputBytes",
+    stagingMs: "privateDirectoryAccessTimeoutMs",
+    stagingOutputBytes: "maxPrivateDirectoryCommandOutputBytes",
+  },
   wasm: {
     nativeMs: "sentenceFormatterTimeoutMs",
     nativeOutputBytes: "maxSentenceFormatterOutputBytes",
@@ -42,15 +51,18 @@ const [
   limits,
   gitExecutablePath,
   config,
-  backend = "wasm",
+  backend = "first-party",
   workerPath,
+  packageRoot,
+  packageVersion,
 ] = process.argv.slice(2);
+const admitted = packageRoot
+  ? performancePackage(packageRoot, packageVersion)
+  : undefined;
+const { entry, owner } = performanceEntry(cli, admitted, "Resolved CLI");
 let workers = 0;
 if (workerPath) process.on("worker", () => workers++);
-const require = createRequire(pathToFileURL(cli));
-const installed = await import(
-  pathToFileURL(require.resolve("@hadden-industries/markdown-quality"))
-);
+const installed = await performanceSdk(entry, owner);
 if (root === "--validate-result") {
   installed.validateQualityResult(JSON.parse(readFileSync(limits, "utf8")));
 } else {

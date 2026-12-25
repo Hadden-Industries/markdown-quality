@@ -41,7 +41,7 @@ function qualificationFixture(t) {
   writeFileSync(join(trustedRoot, ".python-version"), "3.15.2");
   const inputs = coreQualificationFixture(trustedRoot);
   const profile = {
-    schemaVersion: 3,
+    schemaVersion: 4,
     engine: inputs.trustedProducer.engine,
     ...inputs,
     requiredConsecutiveSamples: 1,

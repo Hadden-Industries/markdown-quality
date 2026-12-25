@@ -1,5 +1,15 @@
 {
   "schemaVersion": 4,
+  "exclude": [
+    ".git/**",
+    "**/node_modules/**",
+    ".venv/**",
+    ".ruff_cache/**",
+    "**/__pycache__/**",
+    ".agent-tools/**",
+    ".agents/skills/**",
+    ".claude/skills/**"
+  ],
   "defaults": {
     "formatContract": "prettier-json",
     "allowSourceRewrites": true,
@@ -13,7 +23,9 @@
         "dist/json-qualification/wasm-{build-evidence,embedded-components}.json",
         "dist/json-qualification-v4/release-manifest.json",
         "dist/json-qualification-v4/source-sbom.cdx.json",
-        "dist/json-qualification-v4/wasm-{build-evidence,embedded-components}.json"
+        "dist/json-qualification-v4/wasm-{build-evidence,embedded-components}.json",
+        "dist/json-qualification-v5/release-manifest.json",
+        "dist/json-qualification-v5/source-sbom.cdx.json"
       ],
       "owner": "Core package producer",
       "reason": "Preserve the exact generated build and package reports while independently reconciling archive membership and file hashes.",
@@ -24,7 +36,8 @@
       "paths": [
         "package-lock.json",
         "dist/json-qualification/build-package-lock.json",
-        "dist/json-qualification-v4/build-package-lock.json"
+        "dist/json-qualification-v4/build-package-lock.json",
+        "dist/json-qualification-v5/build-package-lock.json"
       ],
       "owner": "Native npm lock writer",
       "reason": "npm owns lock bytes and its exact root package key.",
@@ -55,7 +68,8 @@
     },
     {
       "paths": [
-        "dist/json-qualification-v4.advance/**"
+        "dist/json-qualification-v4.advance/**",
+        "dist/json-qualification-v5.advance/**"
       ],
       "owner": "Qualification cache producer",
       "reason": "Keep the previous rotation scratch as original evidence outside the active cache being qualified.",

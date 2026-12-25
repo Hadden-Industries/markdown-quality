@@ -20,7 +20,7 @@ import { consumer } from "./helpers.js";
 import { coreQualificationFixture } from "./qualification-host.js";
 
 const profile = {
-  schemaVersion: 3,
+  schemaVersion: 4,
   requiredConsecutiveSamples: 2,
   executionTimeoutMs: 30000,
   sampleTimeoutMs: 60000,

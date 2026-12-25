@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { parse } from "./analysis.js";
+import { isLiteralParagraph, literalChildren } from "./literal-protection.js";
 import { fail } from "./contracts.js";
 
 /** Narrow source-span fixes for policy choices the maintained printer does not expose. */
@@ -15,27 +16,38 @@ export function canonicalizeEmphasis(text, memo) {
   return canonicalize(text, memo, true);
 }
 
+// Triple stars parse as emphasis around strong, reversing the nesting.
+export function emphasisMarker(parent) {
+  return parent?.type === "strong" && parent.children.length === 1 ? "_" : "*";
+}
+
 function canonicalize(text, memo, emphasisOnly) {
   const tree = memo ? memo.parse(text) : parse(text);
   const edits = [];
   const replace = (start, end, value) => {
     if (text.slice(start, end) !== value) edits.push({ start, end, value });
   };
-  function visit(node, inHeading = false) {
+  function visit(node, inHeading = false, parent) {
+    if (!node.position || isLiteralParagraph(text, node)) return;
     const start = node.position?.start.offset,
       end = node.position?.end.offset;
-    if (node.type === "emphasis" && text[start] === "_") {
+    if (
+      node.type === "emphasis" &&
+      text[start] === "_" &&
+      emphasisMarker(parent) === "*"
+    ) {
       replace(start, start + 1, "*");
       replace(end - 1, end, "*");
     }
     if (emphasisOnly) {
-      for (const child of node.children ?? []) visit(child);
+      for (const child of literalChildren(text, node))
+        visit(child, false, node);
       return;
     }
     if (node.type === "heading") {
-      const first = node.children[0]?.position.start.offset;
-      const last = node.children.at(-1)?.position.end.offset;
-      if (first !== undefined) {
+      const first = node.children[0]?.position?.start.offset;
+      const last = node.children.at(-1)?.position?.end.offset;
+      if (first !== undefined && last !== undefined) {
         replace(start, first, "#".repeat(node.depth) + " ");
         replace(last, end, "");
       }
@@ -109,7 +121,8 @@ function canonicalize(text, memo, emphasisOnly) {
       );
       return;
     }
-    for (const child of node.children ?? []) visit(child, inHeading);
+    for (const child of literalChildren(text, node))
+      visit(child, inHeading, node);
   }
   visit(tree);
   const pieces = [];

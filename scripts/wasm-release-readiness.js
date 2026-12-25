@@ -186,6 +186,7 @@ export function verifyWasmReleaseReadiness(
   { readiness, acceptedAt, guards },
   release,
   manifestSha256,
+  { historical = false } = {},
 ) {
   const [core] = release.archives;
   assert.equal(core?.package, corePackage);
@@ -202,9 +203,13 @@ export function verifyWasmReleaseReadiness(
     Object.hasOwn(readiness, "performanceAdmissionSha256"),
     "Performance admission bytes and digest must be supplied together",
   );
-  if (hasPerformance)
+  if (hasPerformance) {
+    assert.ok(
+      historical || release.version !== "4.0.1",
+      "The 4.0.1 performance comparison is retired for new promotion.",
+    );
     verifyPerformanceAdmission(readiness, release, manifestSha256, core);
-  else
+  } else
     assert.ok(
       !requiresReleasePerformance(release.version),
       "Performance admission is required for this release",

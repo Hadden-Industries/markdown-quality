@@ -76,6 +76,126 @@ function fixture(t, passed = true) {
   return { evidenceRoot, outputRoot: join(scratch, "compact") };
 }
 
+function engineBoundFixture(t, format) {
+  const paths = fixture(t);
+  const { evidenceRoot } = paths;
+  const request = json(evidenceRoot, "request.json");
+  const window = json(evidenceRoot, "window.json");
+  const packageVersion = format === 3 ? "4.0.1" : "5.0.0";
+  const engine =
+    format === 3
+      ? {
+          backend: "wasm",
+          target: "wasm32-unknown-unknown",
+          wasmSha256: "1".repeat(64),
+          glueSha256: "2".repeat(64),
+          sourceCommit: "3".repeat(40),
+          patchSha256: "4".repeat(64),
+          build: {
+            rustVersion: "1.90.0",
+            rustCommit: "5".repeat(40),
+            wasmBindgenVersion: "0.2.100",
+            cargoAuditableVersion: "0.6.6",
+            cargoLockSha256: "6".repeat(64),
+            profile: "release",
+            cargoFeatures: ["wasm"],
+          },
+        }
+      : {
+          backend: "first-party",
+          target: "node",
+          version: packageVersion,
+          sourceSha256: "1".repeat(64),
+        };
+  const trustedProducer = {
+    packageVersion,
+    sourceCommitId: "2".repeat(40),
+    coreArchiveSha256: "3".repeat(64),
+    coreArchiveIntegrity: `sha512-${"A".repeat(86)}==`,
+    lockSha256: "4".repeat(64),
+    engine,
+  };
+  const producer = {
+    ...trustedProducer,
+    package: {
+      name: "@hadden-industries/markdown-quality",
+      version: packageVersion,
+    },
+    source: {
+      head: trustedProducer.sourceCommitId,
+      tree: "5".repeat(40),
+      clean: true,
+      lockSha256: "6".repeat(64),
+    },
+  };
+  const profile = {
+    ...request.profile,
+    schemaVersion: format,
+    engine,
+    trustedProducer,
+  };
+  Object.assign(request, { schemaVersion: format, engine, producer, profile });
+  Object.assign(window, {
+    schemaVersion: format,
+    engine,
+    producer,
+    enforcedProfile: profile,
+  });
+  for (const sample of window.samples) {
+    const receipt = json(evidenceRoot, sample.receiptPath);
+    Object.assign(receipt, {
+      schemaVersion: format,
+      engine,
+      producer,
+      result: { schemaVersion: format === 3 ? 6 : 7, engine },
+    });
+    receipt.staging.profile = profile;
+    const bytes = JSON.stringify(receipt);
+    writeFileSync(join(evidenceRoot, sample.receiptPath), bytes);
+    sample.receiptSha256 = sha(bytes);
+  }
+  writeFileSync(join(evidenceRoot, "request.json"), JSON.stringify(request));
+  writeFileSync(join(evidenceRoot, "window.json"), JSON.stringify(window));
+  return paths;
+}
+
+for (const format of [3, 4]) {
+  test(`projection retains engine-bound format ${format} with original receipt bytes`, (t) => {
+    const paths = engineBoundFixture(t, format);
+    const index = packageQualificationEvidence(paths);
+    assert.equal(index.schemaVersion, format);
+    assert.equal(index.producerBinding, "trusted-profile");
+    assert.equal(index.payloadRetention, "reconstruct-from-immutable-inputs");
+    for (const member of [
+      "request.json",
+      "window.json",
+      "sample-1/receipt.json",
+    ])
+      assert.deepEqual(
+        readFileSync(join(paths.outputRoot, member)),
+        readFileSync(join(paths.evidenceRoot, member)),
+      );
+  });
+}
+
+test("projection refuses a format-4 receipt containing an old result contract", (t) => {
+  const paths = engineBoundFixture(t, 4);
+  const window = json(paths.evidenceRoot, "window.json");
+  const sample = window.samples[0];
+  const receipt = json(paths.evidenceRoot, sample.receiptPath);
+  receipt.result.schemaVersion = 6;
+  const bytes = JSON.stringify(receipt);
+  writeFileSync(join(paths.evidenceRoot, sample.receiptPath), bytes);
+  sample.receiptSha256 = sha(bytes);
+  writeFileSync(
+    join(paths.evidenceRoot, "window.json"),
+    JSON.stringify(window),
+  );
+  assert.throws(() => packageQualificationEvidence(paths), {
+    code: "EVIDENCE_CHANGED",
+  });
+});
+
 test("hosted projection retains byte-exact reports and one complete manifest without staged payloads", (t) => {
   const paths = fixture(t);
   const original = readFileSync(

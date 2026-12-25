@@ -9,7 +9,36 @@ import { releaseContract } from "./release-coordinates.js";
 import { nativeReleasePackages } from "./release-identity.js";
 
 /** Reconcile the core's JavaScript or hybrid inventory against its recorded bytes. */
-export function bindCoreSbom(bom, { archive, inventory, wasm }) {
+export function bindCoreSbom(bom, { archive, inventory, wasm, engine }) {
+  const { backend } = releaseContract(archive.version);
+  if (backend === "first-party") {
+    assert.ok(
+      !inventory && !wasm,
+      "First-party coverage cannot contain a bundle or WASM graph",
+    );
+    assert.equal(engine?.backend, backend);
+    assert.equal(engine.version, archive.version);
+    assert.equal(engine.target, "node");
+    assert.match(engine.sourceSha256, /^[a-f0-9]{64}$/u);
+    const bound = bindJavaScriptCoreSbom(bom, archive, null);
+    for (const component of bound.components) {
+      if (component.type === "file")
+        assert.equal(
+          component.hashes.filter(({ alg }) => alg === "SHA-256").length,
+          1,
+          "Ambiguous package metadata digest",
+        );
+    }
+    bound.metadata.component.properties = [
+      {
+        name: "markdown-quality:coverage",
+        value:
+          "Exact first-party JavaScript core with no bundled or external production packages.",
+      },
+      { name: "markdown-quality:source-sha256", value: engine.sourceSha256 },
+    ];
+    return bound;
+  }
   if (wasm) return bindWasmCoreSbom(bom, archive, inventory, wasm);
   return bindJavaScriptCoreSbom(bom, archive, inventory);
 }
@@ -417,6 +446,57 @@ export function reconcileWasmRuntimeEdges(
   return bom;
 }
 
+/** Reopen both v5 originals without repairing a stale attribution in place. */
+export function reconcileFirstPartySboms(core, merged, archive, engine) {
+  assert.equal(releaseContract(archive.version).backend, "first-party");
+  assert.equal(core.bomFormat, "CycloneDX");
+  assert.equal(merged.bomFormat, "CycloneDX");
+  assert.equal(merged.metadata.component.name, "markdown-quality-distribution");
+  assert.equal(merged.metadata.component.version, archive.version);
+  const [combined] = merged.components;
+  for (const leaf of [
+    core.metadata.component,
+    ...core.components,
+    merged.metadata.component,
+    ...combined.components,
+  ])
+    assert.deepEqual(
+      leaf.components ?? [],
+      [],
+      "Unexpected nested component in first-party inventory",
+    );
+  const expected = bindCoreSbom(structuredClone(core), { archive, engine });
+  assert.deepEqual(
+    core,
+    expected,
+    "Stored core attribution differs from the release",
+  );
+  reconcileMergedSbom(merged, [core]);
+  // Hierarchical composition adds exactly one parent dependency, in
+  // addition to the namespaced relationships checked above.
+  const parent = merged.metadata.component["bom-ref"];
+  const child = combined["bom-ref"];
+  assert.ok(
+    typeof parent === "string" &&
+      parent &&
+      typeof child === "string" &&
+      child &&
+      child !== parent,
+  );
+  assert.deepEqual(
+    (merged.dependencies ?? [])
+      .filter(({ ref }) => ref === parent)
+      .map(({ dependsOn }) => dependsOn),
+    [[child]],
+    "Missing or ambiguous distribution dependency on the core",
+  );
+  assert.equal(
+    merged.dependencies.length,
+    (core.dependencies?.length ?? 0) + 1,
+    "Unexpected relationships in first-party inventory",
+  );
+}
+
 /** Native hierarchical composition must conserve components, rights and graph edges. */
 export function reconcileMergedSbom(merged, inputs) {
   assert.equal(merged.components.length, inputs.length);
@@ -500,7 +580,14 @@ export function reconcileMergedSbom(merged, inputs) {
 /** An observed recipient BOM must contain the actual core and installed native archive. */
 export function verifyRecipientSbom(bom, release, platform) {
   assert.equal(bom.bomFormat, "CycloneDX");
-  if (releaseContract(release.version).kind === "core-only") {
+  const contract = releaseContract(release.version);
+  if (contract.backend === "first-party")
+    assert.equal(
+      bom.components.length,
+      1,
+      "First-party installation must contain only the core",
+    );
+  if (contract.kind === "core-only") {
     const companions = Object.values(nativeReleasePackages);
     assert.ok(
       !bom.components.some(({ name }) => companions.includes(name)),

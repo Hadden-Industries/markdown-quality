@@ -1,0 +1,215 @@
+{
+  "head": "308f8ee6bab0095de3b4ff5c32547efe9a7d86b2",
+  "parent": "8637e8f00fa759e95f45838c1061d5aa022fc992",
+  "cases": [
+    {
+      "id": "exact-01",
+      "aliases": [
+        "cb2c502-installed:exact-01"
+      ],
+      "input": "Calculate $10/month. Cancel anytime. Save 5$ today.\n",
+      "target": "Calculate $10/month.\nCancel anytime.\nSave 5$ today.\n",
+      "line": 0
+    },
+    {
+      "id": "exact-02",
+      "aliases": [
+        "cb2c502-installed:exact-02"
+      ],
+      "input": "Use only $2  (x + y). See Eq. 1$ here.\n",
+      "target": "Use only $2  (x + y). See Eq. 1$ here.\n",
+      "line": 0
+    },
+    {
+      "id": "exact-03a",
+      "aliases": [
+        "cb2c502-installed:exact-03a"
+      ],
+      "input": "Calculate $10/m^2. Use f(x)$x  +  y$.\n",
+      "target": "Calculate $10/m^2.\nUse f(x)$x  +  y$.\n",
+      "line": 0
+    },
+    {
+      "id": "exact-03b",
+      "aliases": [
+        "cb2c502-installed:exact-03b"
+      ],
+      "input": "It costs $10 (1h - 2h). Use f(x)$x  +  y$.\n",
+      "target": "It costs $10 (1h - 2h).\nUse f(x)$x  +  y$.\n",
+      "line": 0
+    },
+    {
+      "id": "exact-04",
+      "aliases": [
+        "cb2c502-installed:exact-04"
+      ],
+      "input": "Use only $2/n^2. See f(n)$cm. Wait!Next. I paid 5$.\n",
+      "target": "Use only $2/n^2. See f(n)$cm. Wait!Next. I paid 5$.\n",
+      "line": 1
+    },
+    {
+      "id": "exact-05",
+      "aliases": [
+        "cb2c502-installed:exact-05"
+      ],
+      "input": "Calculate $10/m^2 for tiles!Offer ends today. Case 5$ extra.\n",
+      "target": "Calculate $10/m^2 for tiles!Offer ends today. Case 5$ extra.\n",
+      "line": 1
+    },
+    {
+      "id": "exact-06a",
+      "aliases": [
+        "cb2c502-installed:exact-06a"
+      ],
+      "input": "It costs $10 (cash/credit). Coffee Table 5$.\n",
+      "target": "It costs $10 (cash/credit).\nCoffee Table 5$.\n",
+      "line": 0
+    },
+    {
+      "id": "exact-06b-degrees",
+      "aliases": [
+        "cb2c502-installed:exact-06b-degrees"
+      ],
+      "input": "It costs $10 (0°-90°). Protective Case 5$ extra.\n",
+      "target": "It costs $10 (0°-90°).\nProtective Case 5$ extra.\n",
+      "line": 0
+    },
+    {
+      "id": "exact-06b-hours",
+      "aliases": [
+        "cb2c502-installed:exact-06b-hours"
+      ],
+      "input": "It costs $10 (1h - 2h). Protective Case 5$ extra.\n",
+      "target": "It costs $10 (1h - 2h).\nProtective Case 5$ extra.\n",
+      "line": 0
+    },
+    {
+      "id": "exact-07a",
+      "aliases": [
+        "cb2c502-installed:exact-07a"
+      ],
+      "input": "It costs $10/m^2. Case 5$ extra.\n",
+      "target": "It costs $10/m^2.\nCase 5$ extra.\n",
+      "line": 0
+    },
+    {
+      "id": "exact-07b",
+      "aliases": [
+        "cb2c502-installed:exact-07b"
+      ],
+      "input": "It costs $10 + \\$2 tax = \\$12. Case 5$ extra.\n",
+      "target": "It costs $10 + \\$2 tax = \\$12.\nCase 5$ extra.\n",
+      "line": 0
+    },
+    {
+      "id": "exact-08",
+      "aliases": [
+        "cb2c502-installed:exact-08"
+      ],
+      "input": "He wrote ``Come here. Bring the book ''.$^{1}$\n",
+      "target": "He wrote ``Come here. Bring the book ''.$^{1}$\n",
+      "line": 0
+    },
+    {
+      "id": "cumulative-02",
+      "aliases": [
+        "cb2c502-installed:cumulative-01"
+      ],
+      "input": "Calculate $10/month. Sign up now. Save 5$.\n",
+      "target": "Calculate $10/month.\nSign up now.\nSave 5$.\n",
+      "line": 0
+    },
+    {
+      "id": "cumulative-03",
+      "aliases": [
+        "cb2c502-installed:cumulative-02"
+      ],
+      "input": "Compute $2x! sin 2x = cos(x)$.\n",
+      "target": "Compute $2x! sin 2x = cos(x)$.\n",
+      "line": 0
+    },
+    {
+      "id": "cumulative-04",
+      "aliases": [
+        "cb2c502-installed:cumulative-03"
+      ],
+      "input": "Shirts: $10 (2T-4T or S). Hurry!Sale ends today. Get 5$ off.\n",
+      "target": "Shirts: $10 (2T-4T or S). Hurry!Sale ends today. Get 5$ off.\n",
+      "line": 1
+    },
+    {
+      "id": "cumulative-06",
+      "aliases": [
+        "cb2c502-native:cumulative-06"
+      ],
+      "input": "Use $2/m,  m = 1. See Eq. 3$ each time.\n",
+      "target": "Use $2/m,  m = 1. See Eq. 3$ each time.\n",
+      "line": 0
+    },
+    {
+      "id": "cumulative-07",
+      "aliases": [
+        "cb2c502-native:cumulative-07"
+      ],
+      "input": "Price: $10 (110V-220V). Use f(x)$x  +  y$.\n",
+      "target": "Price: $10 (110V-220V).\nUse f(x)$x  +  y$.\n",
+      "line": 0
+    },
+    {
+      "id": "cumulative-08",
+      "aliases": [
+        "cb2c502-native:cumulative-08"
+      ],
+      "input": "The formula is $2  (3V / 4A). Result 2$.\n",
+      "target": "The formula is $2  (3V / 4A). Result 2$.\n",
+      "line": 0
+    },
+    {
+      "id": "cumulative-09",
+      "aliases": [
+        "cb2c502-native:cumulative-09"
+      ],
+      "input": "Compute $2  +  erf x  +  erfc y. Case 2$.\n",
+      "target": "Compute $2  +  erf x  +  erfc y. Case 2$.\n",
+      "line": 0
+    },
+    {
+      "id": "cumulative-10",
+      "aliases": [
+        "cb2c502-native:cumulative-10"
+      ],
+      "input": "Equation: $2  | n: n ∈ {1, 2}. See Eq. 2$.\n",
+      "target": "Equation: $2  | n: n ∈ {1, 2}. See Eq. 2$.\n",
+      "line": 0
+    },
+    {
+      "id": "cumulative-11",
+      "aliases": [
+        "cb2c502-native:cumulative-11"
+      ],
+      "input": "> Price: $10/month\nUse (1)$x  +  y$.\n",
+      "target": "> Price: $10/month\n> Use (1)$x  +  y$.\n",
+      "line": 0,
+      "rawTarget": "> Price: $10/month Use (1)$x  +  y$.\n",
+      "rawFindings": []
+    },
+    {
+      "id": "cumulative-12",
+      "aliases": [
+        "cb2c502-native:cumulative-12"
+      ],
+      "input": "He said \"``The sign is 12\" by 24\". Keep out!''\" Then he left.\n",
+      "target": "He said \"``The sign is 12\" by 24\". Keep out!''\"\nThen he left.\n",
+      "line": 0
+    },
+    {
+      "id": "cumulative-13",
+      "aliases": [
+        "cb2c502-native:cumulative-13"
+      ],
+      "input": "He said ``Hello world. Come here '', then waved.\n",
+      "target": "He said ``Hello world. Come here '', then waved.\n",
+      "line": 0
+    }
+  ]
+}

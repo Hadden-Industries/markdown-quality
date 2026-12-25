@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { isDeepStrictEqual } from "node:util";
-import Ajv from "ajv";
+import { compileSchema } from "./schema-validation.js";
 import { digest, fail } from "./contracts.js";
-import { snapperEngineIdentitySchema } from "./snapper-tool.js";
+import { validatePublishedReport } from "./published-result-schema.js";
 const inputSchema = {
   type: "array",
   uniqueItems: true,
@@ -17,21 +17,16 @@ const inputSchema = {
     },
   },
 };
-/** Historical schema 1-3 readers retain their explicit admission semantics: these
+const validateInputs = compileSchema(inputSchema, { retainErrors: false });
+
+/** Published schema 1 reports retain their explicit admission semantics: these
  * fields tracked batch admission, so a fully checked blocked batch kept every path
  * unprocessed. They are never reinterpreted as missing analysis.
  */
 function historicalCheck(report) {
   const samePaths = (left, right) =>
     isDeepStrictEqual([...left].sort(), [...right].sort());
-  const blocking =
-    report.schemaVersion === 1
-      ? report.diagnostics.length > 0
-      : report.diagnostics.some(
-          (finding) =>
-            finding.severity === "error" ||
-            (report.strict && finding.severity === "warning"),
-        );
+  const blocking = report.diagnostics.length > 0;
   const accounted =
     report.exitCode === 0 &&
     !blocking &&
@@ -55,7 +50,7 @@ function historicalCheck(report) {
   );
 }
 
-/** Schema 4 check reports state completion, quality basis and per-document effects. */
+/** Published schema 4 and later reports state completion and per-document effects. */
 function currentCheck(report) {
   const blocking = report.diagnostics.some(
     (finding) =>
@@ -89,9 +84,8 @@ function currentCheck(report) {
 }
 
 /** Compare separately captured complete check reports without acquisition, execution or
- * source writes. Repair or preview receipts are refused. Schemas and manifests are
- * caller-supplied evidence, not authenticated attestations.
- * Schema 3 binds selected-file bytes only. Dependency paths in a result do not
+ * source writes. Require a published schema for each exact package version.
+ * The comparison binds selected-file bytes only. Dependency paths in a result do not
  * attest to their contents or to metadata-only link observations.
  */
 export function compareCheckReports({
@@ -102,34 +96,19 @@ export function compareCheckReports({
   incumbentInputs,
   candidateInputs,
 }) {
-  const ajv = new Ajv({ strict: true, allErrors: true });
   function identity(report, schema, inputs) {
-    if (report.document != null)
+    if (report?.document != null)
       fail(
         "INVALID_REPORT",
         "Comparison requires complete read-only physical check reports; logical buffers are not disk-manifest evidence.",
       );
-    if (!new Ajv({ strict: true, allErrors: true }).compile(schema)(report))
-      fail("INVALID_REPORT", "Report does not match its supplied schema.");
-    if (![1, 2, 3, 4, 5, 6].includes(report.schemaVersion))
-      fail(
-        "INVALID_REPORT",
-        "Comparison cannot interpret an unsupported report schema.",
-      );
-    if (
-      report.schemaVersion === 6 &&
-      !ajv.compile(snapperEngineIdentitySchema)(report.engine)
-    )
-      fail(
-        "INVALID_REPORT",
-        "Version 6 requires exact Snapper engine provenance fields.",
-      );
+    validatePublishedReport(report, schema);
     if (!(report.schemaVersion >= 4 ? currentCheck : historicalCheck)(report))
       fail(
         "INVALID_REPORT",
         "Comparison requires complete read-only check reports.",
       );
-    if (!ajv.compile(inputSchema)(inputs))
+    if (!validateInputs(inputs))
       fail("INVALID_INPUT_MANIFEST", "Invalid source input manifest.");
     const ordered = [...inputs].sort((a, b) =>
       a.path.localeCompare(b.path, "en"),

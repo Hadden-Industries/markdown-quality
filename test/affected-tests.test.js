@@ -129,6 +129,254 @@ test("repository formatting consumers include modules and their imported leaves"
     );
     assert.ok(report.selected.includes("test/formatting.test.js"), seed);
   }
+  for (const seed of [
+    "src/sentence-layout.js",
+    "test/external-sentence-benchmark.mjs",
+  ]) {
+    const report = await selectFromGraphs(
+      [graph],
+      [seed],
+      tests,
+      policy.relations,
+    );
+    assert.ok(report.appliedRules.includes("sentence-benchmark-worker"), seed);
+    assert.ok(
+      report.selected.includes("test/external-sentence-corpus.test.js"),
+      seed,
+    );
+  }
+});
+
+test("formatter oracle resources and CLI seeds reach their actual consumers", async () => {
+  const graph = captureGraph(repositoryRoot);
+  const { relations } = JSON.parse(
+    readFileSync(join(repositoryRoot, ".test-impact.json")),
+  );
+  const suites = [
+    "test/formatter-oracle-contract.test.js",
+    "test/formatter-oracle.test.js",
+    "test/formatter-oracle-import.test.js",
+    "test/formatter-oracle-generated-replay.test.js",
+    "test/formatter-oracle-generation.test.js",
+  ];
+  for (const [seed, rule, consumers] of [
+    [
+      "scripts/formatter-oracle-contract.mjs",
+      null,
+      [suites[0], suites[3], suites[2]],
+    ],
+    [
+      "scripts/formatter-oracle/diagnostic.mjs",
+      null,
+      [suites[0], suites[3], suites[4], suites[2]],
+    ],
+    [
+      "scripts/formatter-oracle/command-failure.mjs",
+      null,
+      [suites[3], suites[4]],
+    ],
+    ["test/formatter-oracle-cli-support.js", null, [suites[3], suites[4]]],
+    [
+      "scripts/observe-formatter-quotation.mjs",
+      "formatter-oracle-quotation-cli",
+      [suites[0]],
+    ],
+    [
+      "scripts/reconcile-formatter-inventory.mjs",
+      "formatter-oracle-inventory-cli",
+      [suites[0]],
+    ],
+    [
+      "test/fixtures/formatter-oracle/history.jsonl",
+      "formatter-oracle-history",
+      [suites[0], suites[3], suites[2]],
+    ],
+    [
+      "test/fixtures/formatter-oracle/review-a56e2df.json",
+      "formatter-oracle-open-review",
+      [suites[0]],
+    ],
+    [
+      "test/fixtures/formatter-oracle/incumbent-wins.json",
+      "formatter-oracle-incumbent-wins",
+      [suites[1]],
+    ],
+    [
+      "test/fixtures/formatter-oracle/snapper-pilot.json",
+      "formatter-oracle-snapper-pilot-fixture",
+      [suites[2]],
+    ],
+    [
+      "scripts/formatter-oracle/snapper-pilot.mjs",
+      "formatter-oracle-snapper-pilot-cli",
+      [suites[2]],
+    ],
+    [
+      "scripts/formatter-oracle/snapper-pilot-sources.mjs",
+      "formatter-oracle-snapper-pilot-sources-cli",
+      [suites[2]],
+    ],
+    [
+      "scripts/formatter-oracle/snapper-pilot-worker.mjs",
+      "formatter-oracle-snapper-pilot-worker",
+      [suites[2]],
+    ],
+    [
+      "scripts/formatter-oracle/snapper-pilot-run.mjs",
+      "formatter-oracle-snapper-pilot-run-cli",
+      [suites[2]],
+    ],
+    [
+      "test/fixtures/formatter-oracle/generated-pilot.json",
+      "formatter-oracle-generated-fixture",
+      [suites[3]],
+    ],
+    [
+      "test/fixtures/formatter-oracle/generated-interactions.json",
+      "formatter-oracle-interactions-generation-fixture",
+      [suites[3], suites[4]],
+    ],
+    [
+      "test/fixtures/formatter-oracle/generated-interactions.json",
+      "formatter-oracle-interactions-replay-fixture",
+      [suites[3], suites[4]],
+    ],
+    [
+      "scripts/formatter-oracle/generate-pilot.mjs",
+      "formatter-oracle-generate-cli",
+      [suites[3], suites[4]],
+    ],
+    [
+      "scripts/formatter-oracle/generate-pilot.mjs",
+      "formatter-oracle-generate-replay-cli",
+      [suites[3], suites[4]],
+    ],
+    [
+      "scripts/formatter-oracle/generated-case.mjs",
+      "formatter-oracle-generated-replay-cli",
+      [suites[3]],
+    ],
+    [
+      "scripts/formatter-oracle/generated-corpus.mjs",
+      null,
+      [suites[3], suites[4]],
+    ],
+    [
+      "scripts/formatter-oracle/pilot-generation.mjs",
+      null,
+      [suites[3], suites[4]],
+    ],
+  ]) {
+    const report = await selectFromGraphs([graph], [seed], suites, relations);
+    assert.deepEqual(report.selected, consumers, seed);
+    if (rule) assert.ok(report.appliedRules.includes(rule), seed);
+  }
+});
+
+test("dollar review selection reaches the approved production repairs", async () => {
+  const graph = captureGraph(repositoryRoot);
+  const { relations } = JSON.parse(
+    readFileSync(join(repositoryRoot, ".test-impact.json")),
+  );
+  for (const [seed, suite, rule] of [
+    [
+      "test/fixtures/formatter-oracle/review-a56e2df.json",
+      "test/formatter-oracle-dollar-repairs.test.js",
+      "formatter-oracle-dollar-repair-fixture",
+    ],
+    [
+      "test/fixtures/formatter-oracle/source-mapped-witnesses.json",
+      "test/formatter-source-mapped.test.js",
+      "formatter-source-mapped-fixture",
+    ],
+  ]) {
+    const report = await selectFromGraphs([graph], [seed], [suite], relations);
+    assert.deepEqual(report.selected, [suite], seed);
+    assert(report.appliedRules.includes(rule), seed);
+  }
+});
+
+test("the frozen document inventory and its decisions select the gate tests", async () => {
+  const graph = captureGraph(repositoryRoot);
+  const { relations } = JSON.parse(
+    readFileSync(join(repositoryRoot, ".test-impact.json")),
+  );
+  const suite = "test/real-documents.test.js";
+  for (const name of ["manifest", "accepted-differences"]) {
+    const report = await selectFromGraphs(
+      [graph],
+      [`test/fixtures/real-documents/${name}.json`],
+      [suite],
+      relations,
+    );
+    assert.deepEqual(report.selected, [suite]);
+    assert(report.appliedRules.includes(`real-documents-${name}`));
+  }
+});
+
+test("Q1 corpus selection reaches the approved quotation replay", async () => {
+  const graph = captureGraph(repositoryRoot);
+  const { relations } = JSON.parse(
+    readFileSync(join(repositoryRoot, ".test-impact.json")),
+  );
+  const suite = "test/formatter-oracle-q1.test.js";
+  const report = await selectFromGraphs(
+    [graph],
+    ["test/fixtures/formatter-oracle/snapper-pilot.json"],
+    [suite],
+    relations,
+  );
+  assert.deepEqual(report.selected, [suite]);
+  assert(report.appliedRules.includes("formatter-oracle-q1-fixture"));
+});
+
+test("comparison worker and evidence seeds select the integrated assessment", async () => {
+  const graph = captureGraph(repositoryRoot);
+  const { relations } = JSON.parse(
+    readFileSync(join(repositoryRoot, ".test-impact.json")),
+  );
+  const suite = "test/formatter-oracle-assessment.test.js";
+  for (const [seed, rule] of [
+    [
+      "scripts/formatter-oracle/assess-comparison.mjs",
+      "formatter-oracle-assessment-cli",
+    ],
+    [
+      "scripts/formatter-oracle/foundation-observation-worker.mjs",
+      "formatter-oracle-foundation-worker",
+    ],
+    ["src/cli.js", "formatter-oracle-foundation-consumer-cli"],
+    [
+      "test/fixtures/formatter-oracle/probe-configuration.json",
+      "formatter-oracle-probe-policy",
+    ],
+    [
+      "docs/plans/2026-12-17-formatter-oracle-implementation-plan.md",
+      "formatter-oracle-assessment-answer-key",
+    ],
+  ]) {
+    const report = await selectFromGraphs([graph], [seed], [suite], relations);
+    assert.deepEqual(report.selected, [suite], seed);
+    assert(report.appliedRules.includes(rule), seed);
+  }
+});
+
+test("strict report admission and its verification launcher select the producer suite", async () => {
+  const graph = captureGraph(repositoryRoot);
+  const { relations } = JSON.parse(
+    readFileSync(join(repositoryRoot, ".test-impact.json")),
+  );
+  const suite = "test/formatter-oracle-qualification.test.js";
+  for (const seed of [
+    "scripts/formatter-oracle/qualification-admission.mjs",
+    "scripts/formatter-oracle/qualification-assessment.mjs",
+    "scripts/formatter-oracle/qualify-comparison.mjs",
+    "scripts/verify.js",
+    "scripts/verification-suites.js",
+  ]) {
+    const report = await selectFromGraphs([graph], [seed], [suite], relations);
+    assert.deepEqual(report.selected, [suite], seed);
+  }
 });
 
 test("real worker, spawned CLI and generated-program seeds retain each failing consumer", async (t) => {

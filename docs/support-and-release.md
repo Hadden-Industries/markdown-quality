@@ -2,10 +2,22 @@
 
 # Support and release
 
-This guide covers version 4.0.1.
-For an upgrade, start with [the release changes](#version-401) and [migration guidance](migration-guide.md#from-400-to-401).
+This guide covers version 5.0.0.
+For an upgrade, start with [the release changes](#version-500) and [migration guidance](migration-guide.md#from-401-to-500).
 For an installation decision, see [supported runtimes and platforms](#supported-runtimes-and-platforms).
-To prepare or promote a package, follow the [release runbook](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/release-operations.md).
+To prepare or promote a package, follow the [release runbook](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/release-operations.md).
+
+## Version 5.0.0
+
+The single core archive supplies first-party JavaScript for file selection, schema validation, Markdown and HTML parsing, lint, layout and sentence boundaries.
+There are no third-party production dependencies or WebAssembly files.
+Development dependencies remain available for independent comparisons.
+
+Keep configuration schema 4 and preset `authored-gfm@2`.
+Review glob patterns before upgrading and regenerate trusted producer profiles with execution schema 4.
+Use result schema 7 and the matching installed validator.
+The [migration guide](migration-guide.md#from-401-to-500) describes the changed tool fields and diagnostic sources.
+The [comparison contract](consumer-guide.md#published-report-comparison) requires exact published schemas.
 
 ## Version 4.0.1
 
@@ -23,9 +35,8 @@ This also applies to the verification of supported link and definition destinati
 
 ### Wrapped paragraph formatting
 
-`format` repairs wrapped Markdown paragraphs where text such as `orange/white` precedes a relative link in the next sentence.
-It restores one sentence per line for both short and long link destinations and preserves the link target and inline code.
-`check` accepts the repaired paragraph.
+Version 4.0.1 corrected sentence breaks when a slash in prose precedes a relative link.
+Version 5 preserves that behavior for paths and prose such as `orange/white` followed by a sentence with a link.
 
 ### Upgrade from 4.0.0
 
@@ -99,7 +110,7 @@ If file-selection patterns use bracket negation or complex repeated extglobs, re
   The input preflight checks the complete JSON request before dispatch.
   Recovery and signed history bind original attempts, package bytes and evidence digests.
 
-[Follow the release runbook](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/release-operations.md)
+[Follow the release runbook](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/release-operations.md)
 
 ## Version 3.0.4
 
@@ -120,16 +131,16 @@ See [the 3.0.2 migration notes](migration-guide.md#from-301-to-302) for that bas
 
 ## Supported runtimes and platforms
 
-Development source targets the consumer floor in the [canonical Node policy](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/assets/node-support.json).
+Development source targets the consumer floor in the [canonical Node policy](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/assets/node-support.json).
 Other engine-compatible major releases receive best-effort support without a mandatory qualification claim.
-The [runtime compatibility record](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/node-runtime-compatibility.md) explains the lower bounds and distinguishes compatibility from security patch recommendations.
+The [runtime compatibility record](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/node-runtime-compatibility.md) explains the lower bounds and distinguishes compatibility from security patch recommendations.
 The qualification matrix covers the Node policy's declared LTS families and supported platforms.
 
-The coordinator constructs the 4.0.1 matrix from the minimum, compatibility pins and producer reference recorded in the release's Node policy.
+The coordinator constructs the 5.0.0 matrix from the minimum, compatibility pins and producer reference recorded in the release's Node policy.
 It checks the policy against the locked production dependency engines and requires one compatibility pin for each supported major outside the reference family.
 
 Routine CI, release construction and qualification use the same exact producer Node/npm selection.
-Contributor npm eligibility and packed-package consumer npm remain separate; see [the runtime guide](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/node-runtime-compatibility.md#contributor-and-consumer-npm) for their purpose and the limits of local verification.
+Contributor npm eligibility and packed-package consumer npm remain separate; see [the runtime guide](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/node-runtime-compatibility.md#contributor-and-consumer-npm) for their purpose and the limits of local verification.
 
 All lanes run product source checks and real CLI and WASM consumer probes in root and isolated layouts, with exact formatting bytes, fenced literal preservation, convergence, local-link failure and operational-error contracts.
 Fresh installation and offline lockfile replay enforce package engines.
@@ -146,7 +157,7 @@ Only observed passing platform evidence can establish support.
 Use the latest security-patched release in a supported family for ordinary operation; the compatibility minimum is not a security recommendation.
 
 Published 1.0.3 retains its immutable `>=24.21.0 <25` engine declaration and Node 24.21.0 qualification.
-Version 4.0.1 requires Node `>=22.13.0`.
+Version 5.0.0 requires Node `>=22.13.0`.
 Its qualification matrix covers Node 22, 24 and 26 on Windows and Linux x64.
 macOS, ARM, and musl are unqualified.
 
@@ -214,7 +225,7 @@ The original upstream license and per-asset repack identity are retained.
 
 ## Release approval and promotion
 
-The current supported path is the [deliberate release operation](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/release-operations.md).
+The current supported path is the [deliberate release operation](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/release-operations.md).
 Ordinary direct-main development remains available after local tests.
 A manual release qualification reuses eligible CI evidence or runs the full source, product and runtime checks and any required performance measurements.
 Performance measurements are optional for minor and patch releases of the Wasm core.
@@ -279,15 +290,14 @@ Preserve third-party license texts and attribution.
 Public registry access does not waive source obligations.
 The repository's original `LICENSE` bytes are verified by the full check.
 
-ESLint and ESLint Markdown are regular npm dependencies.
-Consumers resolve their transitive dependencies through their own lockfiles.
+Fresh root and isolated consumers must install without lifecycle scripts or overrides, retain a valid dependency tree, and reinstall offline from their frozen locks.
+Consumers resolve compatible runtime dependencies through their own lockfiles.
 Producer overrides apply only to the repository's own install.
-
-Fresh root and isolated consumers must install without lifecycle scripts or overrides, retain a valid native dependency tree, pass the KaTeX reachability tests, and reinstall offline from their frozen locks.
 Release qualification retains the raw recipient audits alongside the distribution and recipient SBOMs.
-The release gate accepts only the reviewed KaTeX advisory and its exact dependency chain.
-The README shipped with the npm package links to the versioned advisory.
-[KaTeX dependency advisory](katex-advisory.md)
+
+Published 4.0.x releases installed ESLint and ESLint Markdown as runtime dependencies.
+Their qualification tested the KaTeX path and recorded a reviewed exception for the exact advisory and dependency chain.
+[Historical KaTeX dependency advisory](katex-advisory.md)
 
 Tooling qualification allows twenty minutes per npm install or ci operation, thirty minutes per Node test suite and up to 120 minutes per enclosing job.
 Evidence uploads have a five-minute step budget; bounded acquisition and extraction have a fifteen-minute collection budget.
@@ -305,4 +315,4 @@ These are measured project acceptance criteria, not durations prescribed by an e
 
 The owner adopted the larger execution budgets after a successful instrumented Windows run left about thirty seconds of headroom under the former ten-minute suite ceiling.
 This decision provides execution headroom; it does not establish that the intermittent installation slowdown is fixed.
-See the [qualification repair evidence](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/research/2026-10-17-release-qualification-repair.md) for observed failures, limits, diagnosis and validation boundaries.
+See the [qualification repair evidence](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/research/2026-10-17-release-qualification-repair.md) for observed failures, limits, diagnosis and validation boundaries.

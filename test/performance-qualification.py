@@ -6,6 +6,7 @@ import inspect
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -15,9 +16,109 @@ spec = importlib.util.spec_from_file_location("qualifier", ROOT / "scripts/quali
 qualifier = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(qualifier)
 POLICY_PATH = ".markdown-quality-trusted-inputs/policy.json"
+PACKAGE_NAME = "@hadden-industries/markdown-quality"
 
 
 class QualificationTests(unittest.TestCase):
+    def test_outer_observer_rejects_changed_or_incomplete_admission(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            admitted, selected = root / "admitted", root / "Kelvin"
+            for package in (admitted, selected):
+                package.mkdir()
+                (package / "package.json").write_text(json.dumps({"name": PACKAGE_NAME, "version": "5.0.0"}))
+                (package / "cli.js").write_text("throw new Error('unexpected CLI execution');\n")
+            refused = [
+                ((str(admitted), "5.0.0"), "differs from the admitted package"),
+                ((str(selected), "5.0.1"), "differs from the admitted package"),
+                ((str(selected),), "requires both package root and version"),
+            ]
+            if sys.platform == "win32":
+                distinct = root / "\N{KELVIN SIGN}elvin"
+                self.assertEqual(distinct, selected)
+                self.assertFalse(distinct.exists())
+                refused.append(((str(distinct), "5.0.0"), "differs from the admitted package"))
+            for action in ("--observe", "--observe-correctness"):
+                for index, (identity, message) in enumerate(refused):
+                    output = root / f"output-{action[2:]}-{index}"
+                    with self.subTest(action=action, identity=identity):
+                        result = subprocess.run(
+                            [sys.executable, "-B", qualifier.__file__, action, "unused-node", str(selected / "cli.js"),
+                             str(root), str(output), "", *identity],
+                            capture_output=True, text=True, timeout=10,
+                        )
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn(message, result.stderr)
+                        self.assertEqual(result.stdout, "")
+            self.assertFalse(any(root.glob("output-*")))
+
+    def test_retired_candidate_stops_before_reading_or_launching_comparison(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "package.json").write_text(json.dumps({"name": PACKAGE_NAME, "version": "4.0.1"}))
+            cli = root / "src/cli.js"
+            cli.parent.mkdir()
+            cli.write_text("export {};\n")
+            output = root / "observations"
+            with (patch.object(qualifier.sys, "platform", "linux"),
+                  patch.object(qualifier, "observe_in_owned_scope") as own,
+                  patch.object(qualifier, "load_incumbent") as load,
+                  patch.object(qualifier.subprocess, "Popen") as launch,
+                  patch.object(qualifier, "observe_process") as observe):
+                with self.assertRaisesRegex(ValueError, "4.0.1 corpus measurements are retired"):
+                    qualifier.qualify("node", str(cli), root / "corpora", output)
+                for measure in (True, False):
+                    with self.subTest(measure=measure):
+                        with self.assertRaisesRegex(ValueError, "4.0.1 corpus measurements are retired"):
+                            qualifier.observe("node", str(cli), root / "corpora", output, measure=measure)
+                load.assert_not_called()
+                launch.assert_not_called()
+                observe.assert_not_called()
+                own.assert_not_called()
+                self.assertFalse(output.exists())
+
+            (root / "package.json").write_text(json.dumps({"name": PACKAGE_NAME, "version": "5.0.0"}))
+            with patch.object(qualifier, "observe_in_owned_scope", return_value="owned") as own:
+                self.assertEqual(qualifier.observe("node", str(cli), root, output), "owned")
+                own.assert_called_once_with(qualifier.observe_owned, "node", str(cli), root, output, None, True,
+                                            (root, "5.0.0"))
+                own.reset_mock()
+                self.assertEqual(qualifier.observe("node", str(cli), root, output, None, str(root), "5.0.0",
+                                                   measure=False), "owned")
+                own.assert_called_once_with(qualifier.observe_owned, "node", str(cli), root, output, None, False,
+                                            (root, "5.0.0"))
+
+    def test_validator_keeps_the_timed_corpus_package_admission(self):
+        with tempfile.TemporaryDirectory() as directory:
+            package = Path(directory).resolve()
+            cli = package / "cli.js"
+            cli.write_text("export {};\n")
+            (package / "package.json").write_text(json.dumps({"name": PACKAGE_NAME, "version": "5.0.0"}))
+            entry, admitted = qualifier.measurement_cli(cli)
+            measured = []
+            def observe(command, _cwd, _environment, stdout, stderr, *, measure):
+                self.assertTrue(measure)
+                measured.append(command)
+                stdout.write_text(json.dumps({
+                    "schemaVersion": 7, "package": {"version": "5.0.0"}, "tools": {},
+                    "configuration": None, "outcome": "clean", "exitCode": 0,
+                    "selection": {"files": []}, "diagnostics": [], "errors": [],
+                }))
+                stderr.write_bytes(b"")
+                Path(command[8]).write_text('{"workers":0}')
+                return 0, 1, {"timedOut": False, "activeDescendants": 0}
+            with (patch.object(qualifier, "trusted_host_git", return_value="host-git"),
+                  patch.object(qualifier, "observe_process", side_effect=observe),
+                  patch.object(qualifier.subprocess, "run") as validate):
+                qualifier.observe_owned("node", entry, package, package / "output", None, True, admitted)
+            self.assertEqual(len(measured), 1)
+            self.assertEqual(validate.call_count, 1)
+            validator = validate.call_args.args[0]
+            self.assertEqual(validator[:3], measured[0][:3])
+            self.assertEqual(validator[3:5], ["--validate-result", str(package / "output.stdout.json")])
+            self.assertEqual(validator[9:11], measured[0][9:11])
+            self.assertEqual(validator[9:11], [str(package), "5.0.0"])
+
     def test_complete_reports_match_preexisting_oracles(self):
         for name in qualifier.CORPORA:
             result = qualifier.load_incumbent(name)
@@ -25,21 +126,6 @@ class QualificationTests(unittest.TestCase):
             self.assertEqual(len(result["diagnostics"]), expected["diagnosticCount"])
             self.assertEqual(len(result["selection"]["files"]), expected["selected"])
             self.assertEqual(result["errors"], [])
-
-    def test_reviewed_additions_bind_the_finding_and_its_position(self):
-        first = {"path": "a.md", "rule": "layout"}
-        second = {"path": "b.md", "rule": "layout"}
-        added = {"path": "a.md", "rule": "fused"}
-        pinned = qualifier.digest(b'[[1,{"path":"a.md","rule":"fused"}]]')
-        verify = qualifier.verify_reviewed_diagnostic_additions
-        self.assertEqual(verify("owlapi", [first, second], [first, added, second], pinned),
-                         [[1, added]])
-        for observed in ([added, first, second], [first, added, added, second],
-                         [first, {**added, "rule": "wrap"}, second]):
-            with self.subTest(observed=observed), self.assertRaisesRegex(ValueError, "reviewed ordered diagnostic additions"):
-                verify("owlapi", [first, second], observed, pinned)
-        with self.assertRaisesRegex(ValueError, "lacks the retained diagnostic"):
-            verify("owlapi", [first, second], [added, second], pinned)
 
     def test_missing_corrupt_and_changed_reports_are_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -57,12 +143,15 @@ class QualificationTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "retained full oracle"):
                     qualifier.load_incumbent("owlapi")
 
-    def exercise(self, *, elapsed=29999, peak=536870912, mutate=None, change_stage=None, correctness_only=False):
+    def exercise(self, *, elapsed=29999, peak=536870912, mutate=None, change_stage=None, correctness_only=False,
+                 version="1.0.3"):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "package.json").write_text('{"version":"1.0.3"}')
+            # The qualifier resolves the package. A Windows runner can have a short temporary path.
+            root = Path(directory).resolve()
+            (root / "package.json").write_text(json.dumps({"name": PACKAGE_NAME, "version": version}))
             cli = root / "src/cli.js"
             cli.parent.mkdir()
+            cli.write_text("export {};\n")
             corpora = root / "corpora"
             manifests, pins = {}, {}
             for name, revision in qualifier.CORPORA.items():
@@ -86,12 +175,12 @@ class QualificationTests(unittest.TestCase):
                     calls.append(command)
                     name = Path(command[5]).name.removesuffix("-data")
                     result = json.loads(gzip.decompress((ROOT / f"test/fixtures/performance-incumbents/{name}.json.gz").read_bytes()))
-                    result["package"]["version"] = "1.0.3"
+                    result["package"]["version"] = version
                     if mutate:
                         mutate(result)
                     result_bytes = json.dumps(result).encode("utf-8")
                     Path(command[6] + ".stdout.json").write_bytes(result_bytes)
-                    self.report = {"version": "1.0.3", "selected": len(result["selection"]["files"]),
+                    self.report = {"version": version, "selected": len(result["selection"]["files"]),
                                    "diagnostics": result["diagnostics"], "resultSha256": qualifier.digest(result_bytes),
                                    "activeDescendants": 0, "timedOut": False}
                     if command[2] == "--observe":
@@ -130,7 +219,7 @@ class QualificationTests(unittest.TestCase):
             for command in calls:
                 self.assertEqual(command[2], "--observe-correctness" if correctness_only else "--observe")
                 self.assertEqual(command[4], str(cli))
-                self.assertEqual(command[-1], POLICY_PATH)
+                self.assertEqual(command[7:], [POLICY_PATH, str(root.resolve()), version])
             report = json.loads((root / "observations/qualification.json").read_text())
             for corpus in report["corpora"].values():
                 self.assertTrue(corpus["retainedIncumbentFullResultOracleVerified"])
@@ -148,6 +237,34 @@ class QualificationTests(unittest.TestCase):
 
     def test_correctness_checks_each_full_corpus_once_without_measurements(self):
         self.exercise(correctness_only=True)
+
+    def test_first_party_review_requires_exact_rule_counts_even_with_a_matching_digest(self):
+        def replay(owl_rules):
+            additions = iter((("owlapi", owl_rules), ("webvowl", ["layout"] * 19)))
+            pins = {}
+
+            def observed(result):
+                name, rules = next(additions)
+                result.update(schemaVersion=7, engine={"backend": "first-party"})
+                rows = result["diagnostics"]
+                for row in rows:
+                    row["source"] = {"snapper": "sentence", "eslint": "markdown"}.get(row["source"], row["source"])
+                extra = []
+                for rule in rules:
+                    record = {"source": "formatter", "rule": rule, "line": len(rows) + 1}
+                    extra.append([len(rows), record])
+                    rows.append(record)
+                pins[name] = qualifier.digest(json.dumps(extra, sort_keys=True, separators=(",", ":")).encode())
+
+            with patch.dict(qualifier.ORACLES, firstPartyDiagnosticAdditions=pins):
+                self.exercise(version="5.0.0", mutate=observed, correctness_only=True)
+
+        approved = ["layout"] * 17
+        replay(approved)
+        with self.assertRaisesRegex(ValueError, "owlapi diagnostic counts by rule"):
+            replay(approved[:-1] + ["fused"])
+        with self.assertRaisesRegex(ValueError, "owlapi diagnostic count differs"):
+            replay(approved[:-1])
 
     def test_candidate_time_and_memory_gates_still_reject(self):
         for options, reason in [({"elapsed": 30001}, "observed p95"), ({"peak": 536870913}, "peak memory")]:

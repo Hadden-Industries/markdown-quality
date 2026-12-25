@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import Ajv from "ajv";
-import markdown from "@eslint/markdown";
+import { compileSchema } from "./schema-validation.js";
+import { validatePathPattern } from "./path-pattern.js";
+import { markdownRuleDescriptions } from "./markdown-rule-descriptions.js";
 import {
   canonicalJson,
   decode,
@@ -32,7 +33,7 @@ import { loadExecutionProfile, profileLayer } from "./execution-profile.js";
 
 const packaged = (name) => readFileSync(new URL(`../${name}`, import.meta.url));
 const schema = JSON.parse(packaged("schemas/configuration.schema.json"));
-const validate = new Ajv({ allErrors: true, strict: true }).compile(schema);
+const validate = compileSchema(schema);
 
 export const defaultConfigurationPath = ".markdown-quality.json";
 
@@ -42,6 +43,10 @@ const effectiveIdentityPrefix = "markdown-quality:effective-configuration:3\n";
 const defaultIdentityPrefix = "markdown-quality:default-configuration:3\n";
 const resolverInputs = [
   "src/configuration.js",
+  "src/schema-definition.js",
+  "src/schema-validation.js",
+  "src/path-pattern.js",
+  "src/markdown-rule-descriptions.js",
   "src/preset.js",
   "src/analyzer-limits.js",
   "src/resource-controls.js",
@@ -128,24 +133,15 @@ function admitEntries(value, budgets) {
     );
   for (const rule of Object.keys(value.lint ?? {}))
     if (
-      !(
-        rule.startsWith("markdown/") &&
-        Object.hasOwn(markdown.rules, rule.slice(9))
-      ) &&
+      !Object.hasOwn(markdownRuleDescriptions, rule) &&
       !Object.hasOwn(qualityRuleDefaults, rule)
     )
       fail("INVALID_RULE", "Unknown Markdown rule: " + rule);
-  for (const pattern of patterns)
-    if (
-      pattern.startsWith("/") ||
-      pattern.includes("\\") ||
-      pattern.split("/").includes("..") ||
-      pattern.includes("\0")
-    )
-      fail(
-        "INVALID_PATTERN",
-        "Patterns must be relative slash-separated globs.",
-      );
+  // Validate both complete lists before early exits, discovery or the first
+  // write. A malformed exclusion must never silently expand a repair set.
+  for (const list of ["include", "exclude"])
+    for (const [index, pattern] of (value[list] ?? []).entries())
+      validatePathPattern(pattern, `${list}[${index}]`);
 }
 
 /** Resolve sparse input into one separately owned immutable effective snapshot.

@@ -612,21 +612,20 @@ test(
     const incorrect = structuredClone(evidence);
     incorrect.corpora.webvowl.reviewedDiagnosticAdditionsSha256 =
       review.corpora.owlapi;
-    for (const [subject, options] of [
-      [version, { corpusCorrectness: missing }],
-      [version, { corpusCorrectness: incorrect }],
-      [version, { wasmSha256: "3".repeat(64) }],
-      ["4.1.0", {}],
+    const differs = "reviewed diagnostic additions differ";
+    const unexpected = "unexpected diagnostic additions";
+    for (const [subject, options, message] of [
+      [version, { corpusCorrectness: missing }, `owlapi ${differs}`],
+      [version, { corpusCorrectness: incorrect }, `webvowl ${differs}`],
+      [version, { wasmSha256: "3".repeat(64) }, `owlapi ${unexpected}`],
+      ["4.1.0", {}, `owlapi ${unexpected}`],
     ]) {
       const { child, output } = fixture(t, subject, {
         ...candidate,
         ...options,
       });
       assert.equal(child.status, 1, child.stderr || child.stdout);
-      assert.match(
-        child.stderr,
-        /corpus evidence differs from the reviewed diagnostic additions/u,
-      );
+      assert.ok(child.stderr.includes(message), child.stderr);
       assert.equal(existsSync(output), false);
     }
   },

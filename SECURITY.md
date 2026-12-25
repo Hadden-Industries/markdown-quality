@@ -18,19 +18,22 @@ The owner may place an RC under npm `latest`; that default does not replace the 
 Consumers should pin exact versions and qualify upgrades.
 Older releases remaining downloadable does not imply maintenance or backport support.
 
-Version 4.0.1 declares Node `>=22.13.0` for Windows x64 and Linux x64 with glibc 2.39 or later.
+Version 5.0.0 declares Node `>=22.13.0` for Windows x64 and Linux x64 with glibc 2.39 or later.
 The [support policy](docs/support-and-release.md) describes the exact minimum, compatibility pins and producer reference used for qualification.
 Use current security patches within a supported family for ordinary operation.
 The historical 1.0.3 qualification covered Node 24.21.0 on Windows x64 and Ubuntu 24.04 x64 with glibc 2.39.
 
 ## Dependency advisories
 
-Version 4.0.1 uses a patched Picomatch to address CVE-2026-112366.
+The v5 core has no third-party npm runtime dependencies.
+Development dependencies and retained historical artifacts have separate audit evidence.
+
+Only development tooling uses the patched Picomatch fork for CVE-2026-112366.
 [Picomatch advisory](https://github.com/advisories/GHSA-fc5q-39xc-vjpf)
 
-Consumer audits can report GHSA-238p-pmpm-9mq7.
-The KaTeX notice explains the dependency path, reachability tests and release audit decision.
-[Read the KaTeX audit notice](docs/katex-advisory.md)
+Consumer audits of the published 4.0.x packages can report GHSA-238p-pmpm-9mq7.
+The historical KaTeX notice records the dependency path, reachability tests and release audit decision for those packages.
+[Historical KaTeX audit notice](docs/katex-advisory.md)
 
 ## Response and disclosure
 
@@ -53,7 +56,7 @@ Prioritize active exploitation, exposed credentials, reachability, impact and ex
 
 Coordinate confirmed issues through private advisories and disclose after a qualified fix or effective mitigation, unless an overriding safety or legal reason is recorded.
 Keep embargoed evidence and reporter information restricted.
-Security fixes retain component/rights, native parity, corpus, platform, package, registry and consumer qualification requirements.
+Security fixes retain component rights, behavior parity, corpus, platform, package, registry and consumer qualification requirements.
 Containment, credential changes, registry deprecation and external messages require their applicable authorization.
 
 Review dependency/advisory health at every release preparation and monthly while a release is maintained.
@@ -81,10 +84,10 @@ See the [consumer contract](docs/consumer-guide.md) and [CI trust decision](docs
   Replacement is guarded per file, not a whole-batch transaction; a later failure must report written and pending paths truthfully.
   Handled cancellation stops further replacements at the next file commit boundary.
 - Findings and operational failures must remain distinct exits `1` and `2`; missing tools, invalid configuration and stale or absent evidence must not become success.
-  JSON output must retain its native result schema without exposing document bodies by default.
+  JSON output must retain the installed package's result schema without exposing document bodies by default.
 - Candidate-as-data qualification must not execute candidate scripts or inherit registry, repository-write or OIDC credentials into checking.
   The qualifier creates private outputs and verifies bounded evidence before using it.
-  Package acquisition, native builds and publication are separate explicit operations.
+  Package acquisition, historical native builds and publication are separate explicit operations.
 
 Path escape, unintended writes, source-triggered execution, literal corruption, bypass of a consumer-selected finite resource ceiling and compromised package/evidence admission are reportable security concerns when reachable.
 Passing documentation checks, hashes or local tests alone does not establish independent security approval or safe concurrent use of the library in a hostile service.

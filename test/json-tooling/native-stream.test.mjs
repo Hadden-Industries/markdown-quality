@@ -17,15 +17,22 @@ import {
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
+import { canonicalJson } from "../../src/contracts.js";
 import { provideRepositoryJson } from "../../scripts/native-json-documents.mjs";
 import { repositoryPython } from "../../scripts/python-target.js";
-import { releaseQualificationDirectory } from "../../scripts/release-coordinates.js";
+import {
+  releaseContract,
+  releaseQualificationDirectory,
+} from "../../scripts/release-coordinates.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const read = (file) => JSON.parse(readFileSync(file, "utf8"));
-const packed = releaseQualificationDirectory(
+const { qualificationDirectory: packed, backend } = releaseContract(
   read(join(root, "package.json")).version,
 );
+const releaseAuthority =
+  backend === "first-party" ? "package.json" : "assets/tool-manifest.json";
+const releaseInputs = [...new Set(["package.json", releaseAuthority])];
 const manifestPath = join(root, packed, "release-manifest.json");
 const release = existsSync(manifestPath) ? read(manifestPath) : null;
 const core = release?.archives[0];
@@ -152,29 +159,83 @@ test("archive owner streams the complete current JSON inventory in bounded fragm
   }
 });
 
+function readPackedCoreArchive(manifestFile, summaryLines) {
+  return JSON.parse(
+    python(
+      [
+        "import hashlib, json, runpy, sys",
+        "from pathlib import Path",
+        "manifest = json.loads(Path(sys.argv[1]).read_bytes())",
+        "core, = manifest['archives']",
+        "reader = runpy.run_path('scripts/package-archive.py')['read_archive_members']",
+        "_, _, _, bodies = reader(Path(sys.argv[1]).parent / core['filename'],",
+        "    expected_sha256=core['sha256'], package_only=True, core_inventory=core['files'])",
+        ...summaryLines,
+      ].join("\n"),
+      manifestFile,
+    ),
+  );
+}
+
 test(
-  "signed core archive contains the admitted module, glue and rights originals",
+  "the first-party core binds all packaged source bytes and contains no third-party runtime",
   { skip: !release },
   () => {
-    const observed = JSON.parse(
-      python(
-        [
-          "import hashlib, json, runpy, sys",
-          "from pathlib import Path",
-          "manifest = json.loads(Path(sys.argv[1]).read_bytes())",
-          "core, = manifest['archives']",
-          "reader = runpy.run_path('scripts/package-archive.py')['read_archive_members']",
-          "_, _, _, bodies = reader(Path(sys.argv[1]).parent / core['filename'],",
-          "    expected_sha256=core['sha256'], package_only=True, core_inventory=core['files'])",
-          "tool = bodies['package/assets/tool-manifest.json']",
-          "print(json.dumps({'tool': json.loads(tool), 'toolSha256': hashlib.sha256(tool).hexdigest(),",
-          "    'assets': {name.removeprefix('package/assets/wasm/'):",
-          "         {'bytes': len(body), 'sha256': hashlib.sha256(body).hexdigest()}",
-          "         for name, body in bodies.items() if name.startswith('package/assets/wasm/')}}))",
-        ].join("\n"),
-        manifestPath,
+    const observed = readPackedCoreArchive(manifestPath, [
+      "sources = {path[8:]: hashlib.sha256(data).hexdigest() for path,data in sorted(bodies.items())",
+      "           if path.startswith('package/src/') and path.endswith('.js')}",
+      "print(json.dumps({'sources':sources,'members':list(bodies),'package':json.loads(bodies['package/package.json'])}))",
+    ]);
+    assert.equal(release.schemaVersion, 3);
+    assert.deepEqual(observed.sources, release.engineSources);
+    assert.equal(
+      createHash("sha256")
+        .update(canonicalJson(observed.sources))
+        .digest("hex"),
+      release.engine.sourceSha256,
+    );
+    assert.ok(
+      observed.members.every(
+        (name) =>
+          !/(?:node_modules|assets\/wasm|tool-manifest\.json|\.wasm$)/u.test(
+            name,
+          ),
       ),
     );
+    for (const field of [
+      "dependencies",
+      "optionalDependencies",
+      "peerDependencies",
+      "bundleDependencies",
+      "bundledDependencies",
+    ])
+      assert.ok(!Object.hasOwn(observed.package, field));
+  },
+);
+
+test(
+  "archived v4 core contains the admitted module, glue and rights originals",
+  {
+    skip: !existsSync(
+      join(
+        root,
+        releaseQualificationDirectory("4.0.1"),
+        "release-manifest.json",
+      ),
+    ),
+  },
+  () => {
+    const packed = releaseQualificationDirectory("4.0.1");
+    const manifestPath = join(root, packed, "release-manifest.json");
+    const release = read(manifestPath);
+    assert.equal(release.schemaVersion, 2);
+    const observed = readPackedCoreArchive(manifestPath, [
+      "tool = bodies['package/assets/tool-manifest.json']",
+      "print(json.dumps({'tool': json.loads(tool), 'toolSha256': hashlib.sha256(tool).hexdigest(),",
+      "    'assets': {name.removeprefix('package/assets/wasm/'):",
+      "         {'bytes': len(body), 'sha256': hashlib.sha256(body).hexdigest()}",
+      "         for name, body in bodies.items() if name.startswith('package/assets/wasm/')}}))",
+    ]);
     assert.equal(observed.toolSha256, release.toolManifestSha256);
     assert.deepEqual(observed.tool, release.wasm);
     const { engine } = observed.tool;
@@ -292,8 +353,7 @@ test("closing a paused native body revokes delivery and settles its owned child"
 
 test("EOF after admitted metadata cannot replace the explicit completion frame", async (t) => {
   const directory = fixture(t, [
-    "package.json",
-    "assets/tool-manifest.json",
+    ...releaseInputs,
     ...(release
       ? [packed + "/release-manifest.json", packed + "/" + core.filename]
       : []),
@@ -320,7 +380,7 @@ test("EOF after admitted metadata cannot replace the explicit completion frame",
       }
     }, /completion missing/u);
     assert.deepEqual(paths, [
-      "assets/tool-manifest.json",
+      releaseAuthority,
       "test/fixtures/performance-oracles.json",
       ...incumbentFiles,
       ...(release
@@ -333,7 +393,7 @@ test("EOF after admitted metadata cannot replace the explicit completion frame",
 });
 
 test("EOF within a sample cannot admit a complete archived document", async (t) => {
-  const directory = fixture(t, ["package.json", "assets/tool-manifest.json"]);
+  const directory = fixture(t, releaseInputs);
   const collector = join(directory, "scripts/collect-json-documents.py");
   const owner = readFileSync(collector, "utf8");
   const frameBody = [

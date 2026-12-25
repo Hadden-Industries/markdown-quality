@@ -18,7 +18,8 @@ from uuid import UUID
 WINDOWS = "windows-x64"
 UBUNTU = "ubuntu-26.04-x64"
 LANES = (WINDOWS, UBUNTU)
-REFERENCE_NODE = "v26.14.0"
+NODE_SUPPORT = json.loads((Path(__file__).resolve().parents[1] / "assets/node-support.json").read_bytes())
+REFERENCE_NODE = "v" + NODE_SUPPORT["reference"]
 HEX_DIGEST = re.compile(r"[0-9a-f]{64}")
 VIRTUALBOX = "windows-virtualbox-vtx"
 GITHUB = "github-hosted-ubuntu-26.04"

@@ -46,6 +46,38 @@
   ],
   "relations": [
     {
+      "id": "real-documents-manifest",
+      "dependency": "test/fixtures/real-documents/manifest.json",
+      "consumer": "scripts/real-documents.mjs",
+      "kind": "resource",
+      "evidence": "The comparison verifies the frozen source and document digests before running either formatter",
+      "fixture": "test/affected-tests.test.js frozen document inventory"
+    },
+    {
+      "id": "real-documents-accepted-differences",
+      "dependency": "test/fixtures/real-documents/accepted-differences.json",
+      "consumer": "scripts/real-documents.mjs",
+      "kind": "resource",
+      "evidence": "The gate matches reviewed breaks and sample labels to the observed document and position",
+      "fixture": "test/affected-tests.test.js frozen document inventory"
+    },
+    {
+      "id": "formatter-oracle-qualification-command",
+      "dependency": "scripts/formatter-oracle/qualify-comparison.mjs",
+      "consumer": "scripts/verify.js",
+      "kind": "spawn",
+      "evidence": "Selected oracle qualification runs the exact strict report consumer",
+      "fixture": "test/formatter-oracle-qualification.test.js stale signed tree"
+    },
+    {
+      "id": "formatter-oracle-qualification-test",
+      "dependency": "scripts/verify.js",
+      "consumer": "test/formatter-oracle-qualification.test.js",
+      "kind": "spawn",
+      "evidence": "Strict report regression invokes the top-level verification entry",
+      "fixture": "test/formatter-oracle-qualification.test.js stale signed tree"
+    },
+    {
       "id": "codeql-production-workflow-fixture",
       "dependency": ".github/workflows/markdown-quality.yml",
       "consumer": "scripts/codeql-model-fixtures.js",
@@ -86,6 +118,214 @@
       "fixture": "test/affected-tests.test.js supplemental chain"
     },
     {
+      "id": "sentence-benchmark-worker",
+      "dependency": "test/external-sentence-benchmark.mjs",
+      "consumer": "test/external-sentence-corpus.test.js",
+      "kind": "worker-url",
+      "evidence": "The external corpus suite starts the benchmark in a worker to isolate the historical WASM loader",
+      "fixture": "test/affected-tests.test.js repository formatting consumers and sentence layout seed"
+    },
+    {
+      "id": "formatter-oracle-history",
+      "dependency": "test/fixtures/formatter-oracle/history.jsonl",
+      "consumer": "scripts/formatter-oracle-contract.mjs",
+      "kind": "resource",
+      "evidence": "The formatter oracle loads the exact historical replay panel",
+      "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
+    },
+    {
+      "id": "formatter-oracle-incumbent-wins",
+      "dependency": "test/fixtures/formatter-oracle/incumbent-wins.json",
+      "consumer": "test/formatter-oracle.test.js",
+      "kind": "resource",
+      "evidence": "The permanent comparison asserts incumbent gains by individual case",
+      "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
+    },
+    {
+      "id": "formatter-oracle-open-review",
+      "dependency": "test/fixtures/formatter-oracle/review-a56e2df.json",
+      "consumer": "test/formatter-oracle-contract.test.js",
+      "kind": "resource",
+      "evidence": "The contract tests bind every retained open finding to its input and expectation",
+      "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
+    },
+    {
+      "id": "formatter-oracle-dollar-repair-fixture",
+      "dependency": "test/fixtures/formatter-oracle/review-a56e2df.json",
+      "consumer": "test/formatter-oracle-dollar-repairs.test.js",
+      "kind": "resource",
+      "evidence": "The dollar repair suite reads the approved bytes and line-specific finding for every original review input",
+      "fixture": "test/affected-tests.test.js dollar review selection"
+    },
+    {
+      "id": "formatter-source-mapped-fixture",
+      "dependency": "test/fixtures/formatter-oracle/source-mapped-witnesses.json",
+      "consumer": "test/formatter-source-mapped.test.js",
+      "kind": "resource",
+      "evidence": "The source transport suite binds exact review inputs, diagnostics and formatter outputs",
+      "fixture": "test/affected-tests.test.js dollar review selection"
+    },
+    {
+      "id": "formatter-oracle-quotation-cli",
+      "dependency": "scripts/observe-formatter-quotation.mjs",
+      "consumer": "test/formatter-oracle-contract.test.js",
+      "kind": "spawn",
+      "evidence": "The contract suite invokes the source observer on the supported host and an unsupported architecture control",
+      "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
+    },
+    {
+      "id": "formatter-oracle-inventory-cli",
+      "dependency": "scripts/reconcile-formatter-inventory.mjs",
+      "consumer": "test/formatter-oracle-contract.test.js",
+      "kind": "spawn",
+      "evidence": "The contract suite invokes reconciliation with an independently identified wrong input",
+      "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
+    },
+    {
+      "id": "formatter-oracle-snapper-pilot-fixture",
+      "dependency": "test/fixtures/formatter-oracle/snapper-pilot.json",
+      "consumer": "scripts/formatter-oracle/snapper-pilot.mjs",
+      "kind": "resource",
+      "evidence": "The portable pilot loader expands the pinned dataset and checks the ordered source fingerprints",
+      "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
+    },
+    {
+      "id": "formatter-oracle-q1-fixture",
+      "dependency": "test/fixtures/formatter-oracle/snapper-pilot.json",
+      "consumer": "test/formatter-oracle-q1.test.js",
+      "kind": "resource",
+      "evidence": "The Q1 regression reads the approved quotation inputs, targets and authored controls",
+      "fixture": "test/affected-tests.test.js Q1 corpus selection"
+    },
+    {
+      "id": "formatter-oracle-snapper-pilot-cli",
+      "dependency": "scripts/formatter-oracle/snapper-pilot.mjs",
+      "consumer": "test/formatter-oracle-import.test.js",
+      "kind": "spawn",
+      "evidence": "The import tests run the nested command with its own fixture and an unrelated fixture",
+      "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
+    },
+    {
+      "id": "formatter-oracle-snapper-pilot-sources-cli",
+      "dependency": "scripts/formatter-oracle/snapper-pilot-sources.mjs",
+      "consumer": "test/formatter-oracle-import.test.js",
+      "kind": "spawn",
+      "evidence": "The import tests run the nested source verifier against missing upstream sources and require refusal",
+      "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
+    },
+    {
+      "id": "formatter-oracle-snapper-pilot-worker",
+      "dependency": "scripts/formatter-oracle/snapper-pilot-worker.mjs",
+      "consumer": "scripts/formatter-oracle/snapper-pilot-run.mjs",
+      "kind": "worker-url",
+      "evidence": "The pilot comparison runs the historical WASM glue in an independent module realm",
+      "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
+    },
+    {
+      "id": "formatter-oracle-snapper-pilot-run-cli",
+      "dependency": "scripts/formatter-oracle/snapper-pilot-run.mjs",
+      "consumer": "test/formatter-oracle-import.test.js",
+      "kind": "spawn",
+      "evidence": "The import tests run the dedicated pilot entry point with a controlled inherited preload",
+      "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
+    },
+    {
+      "id": "formatter-oracle-generated-fixture",
+      "dependency": "test/fixtures/formatter-oracle/generated-pilot.json",
+      "consumer": "test/formatter-oracle-generated-replay.test.js",
+      "kind": "resource",
+      "evidence": "Offline replay retains the first campaign and its minimized witness",
+      "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
+    },
+    {
+      "id": "formatter-oracle-interactions-generation-fixture",
+      "dependency": "test/fixtures/formatter-oracle/generated-interactions.json",
+      "consumer": "test/formatter-oracle-generation.test.js",
+      "kind": "resource",
+      "evidence": "Generation tests reproduce the pinned covered corpus and the overlap witness",
+      "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
+    },
+    {
+      "id": "formatter-oracle-interactions-replay-fixture",
+      "dependency": "test/fixtures/formatter-oracle/generated-interactions.json",
+      "consumer": "test/formatter-oracle-generated-replay.test.js",
+      "kind": "resource",
+      "evidence": "Offline replay reads the pinned interaction corpus with fast-check blocked",
+      "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
+    },
+    {
+      "id": "formatter-oracle-generate-cli",
+      "dependency": "scripts/formatter-oracle/generate-pilot.mjs",
+      "consumer": "test/formatter-oracle-generated-replay.test.js",
+      "kind": "spawn",
+      "evidence": "The offline suite verifies the nested generator is unavailable under the test loader",
+      "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
+    },
+    {
+      "id": "formatter-oracle-generate-replay-cli",
+      "dependency": "scripts/formatter-oracle/generate-pilot.mjs",
+      "consumer": "test/formatter-oracle-generation.test.js",
+      "kind": "spawn",
+      "evidence": "Generation tests invoke witness dispatch for the recorded path and rejected arguments",
+      "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
+    },
+    {
+      "id": "formatter-oracle-generated-replay-cli",
+      "dependency": "scripts/formatter-oracle/generated-case.mjs",
+      "consumer": "test/formatter-oracle-generated-replay.test.js",
+      "kind": "spawn",
+      "evidence": "The offline suite runs the standalone replay without loading the generator",
+      "fixture": "test/affected-tests.test.js formatter oracle resources and CLI seeds"
+    },
+    {
+      "id": "formatter-oracle-assessment-cli",
+      "dependency": "scripts/formatter-oracle/assess-comparison.mjs",
+      "consumer": "test/formatter-oracle-assessment.test.js",
+      "kind": "spawn",
+      "evidence": "The assessment test invokes the comparison command and verifies its progress and strict results",
+      "fixture": "test/affected-tests.test.js comparison worker and evidence seeds"
+    },
+    {
+      "id": "formatter-oracle-foundation-worker",
+      "dependency": "scripts/formatter-oracle/foundation-observation-worker.mjs",
+      "consumer": "scripts/formatter-oracle/foundation-assessment.mjs",
+      "kind": "spawn",
+      "evidence": "The comparison parent invokes this worker before admitting its framed measurements",
+      "fixture": "test/affected-tests.test.js comparison worker and evidence seeds"
+    },
+    {
+      "id": "formatter-oracle-foundation-consumer-cli",
+      "dependency": "src/cli.js",
+      "consumer": "scripts/formatter-oracle/foundation-observation-worker.mjs",
+      "kind": "spawn",
+      "evidence": "The foundation worker passes this command entry to the independent logical CLI observer",
+      "fixture": "test/affected-tests.test.js comparison worker and evidence seeds"
+    },
+    {
+      "id": "formatter-oracle-probe-policy",
+      "dependency": "test/fixtures/formatter-oracle/probe-configuration.json",
+      "consumer": "scripts/formatter-oracle/consumer-observation.mjs",
+      "kind": "resource",
+      "evidence": "The source observer supplies this configuration to the SDK and CLI operations",
+      "fixture": "test/affected-tests.test.js comparison worker and evidence seeds"
+    },
+    {
+      "id": "formatter-oracle-probe-crlf-policy",
+      "dependency": "test/fixtures/formatter-oracle/probe-crlf-configuration.json",
+      "consumer": "test/formatter-oracle-dollar-repairs.test.js",
+      "kind": "resource",
+      "evidence": "The field continuation replay observes the public logical operations with explicit CRLF output",
+      "fixture": "test/formatter-oracle-dollar-repairs.test.js first printing and sentence editing agree on opening field gaps"
+    },
+    {
+      "id": "formatter-oracle-assessment-answer-key",
+      "dependency": "docs/plans/2026-12-17-formatter-oracle-implementation-plan.md",
+      "consumer": "test/formatter-oracle-assessment.test.js",
+      "kind": "resource",
+      "evidence": "The sensitivity test reads the approved category table independently of the runner",
+      "fixture": "test/affected-tests.test.js comparison worker and evidence seeds"
+    },
+    {
       "id": "document-worker",
       "dependency": "src/document-worker.js",
       "consumer": "src/document-analysis.js",
@@ -107,6 +347,14 @@
       "consumer": "test/cli.test.js",
       "kind": "spawn",
       "evidence": "test/cli.test.js invokes absolute CLI path",
+      "fixture": "test/affected-tests.test.js supplemental chain"
+    },
+    {
+      "id": "cli-glob-admission",
+      "dependency": "src/cli.js",
+      "consumer": "test/path-pattern-admission.test.js",
+      "kind": "spawn",
+      "evidence": "test/path-pattern-admission.test.js invokes the CLI for file and stdin policy admission",
       "fixture": "test/affected-tests.test.js supplemental chain"
     },
     {

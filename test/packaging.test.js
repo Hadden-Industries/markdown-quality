@@ -16,16 +16,20 @@ import { spawnSync } from "node:child_process";
 import { npmCommand } from "../scripts/commands.js";
 import { checkLinks, parse } from "../src/analysis.js";
 import { digest, metadata } from "../src/contracts.js";
+import { resultSchemaVersion } from "../src/result-construction.js";
 import { qualifyRuntime } from "../scripts/qualify-runtime.js";
-import { qualifyMinimalConsumer } from "../scripts/qualify-minimal-consumer.js";
+import { verifyCoreTree } from "../scripts/qualify-distribution-sbom.js";
+import {
+  expectedResultVersion,
+  qualifyMinimalConsumer,
+} from "../scripts/qualify-minimal-consumer.js";
 import {
   katexNoticePath,
-  verifyKaTeXNotice,
   verifyRecipientAudit,
 } from "../scripts/qualify-release-security.js";
 import { verifyKaTeXReachability } from "./fixtures/katex-consumer-probe.mjs";
-import { nativeReleasePackages } from "../scripts/release-identity.js";
-import { snapperEngineIdentity } from "../src/snapper-tool.js";
+import { engineIdentity, engineSources } from "../src/engine-identity.js";
+import { verifyFirstPartyArchiveInventory } from "../scripts/bundled-dependencies.js";
 import {
   acceptanceLayouts,
   frozenCoreAvailable,
@@ -34,6 +38,28 @@ import {
   readHistoricalNative,
   retainedAcceptanceDirectory,
 } from "./frozen-core-consumer.js";
+
+test("consumer results follow the installed artifact contract for either acquisition route", () => {
+  const read = (name) =>
+    JSON.parse(
+      readFileSync(new URL("../schemas/" + name + ".json", import.meta.url)),
+    );
+  const live = read("result.schema");
+  assert.equal(
+    expectedResultVersion(metadata.version, live),
+    resultSchemaVersion,
+  );
+  for (const version of ["4.0.0", "4.0.1"]) {
+    const published = read("published/" + version);
+    assert.equal(expectedResultVersion(version, published), 6);
+    published.properties.schemaVersion.const = 7;
+    assert.throws(() => expectedResultVersion(version, published));
+  }
+  assert.throws(() =>
+    expectedResultVersion(metadata.version, read("published/4.0.1")),
+  );
+  assert.equal(expectedResultVersion("3.0.1"), 5);
+});
 
 /** Emit live phase boundaries even while a synchronous child command blocks. */
 function phase(name, operation) {
@@ -94,6 +120,9 @@ test(
     const frozen = readAcceptanceCore();
     const { release, core, receipt, env } = frozen;
     assert.equal(release.version, metadata.version);
+    verifyFirstPartyArchiveInventory(release, core.files);
+    assert.deepEqual(release.engine, engineIdentity);
+    assert.deepEqual(release.engineSources, engineSources);
     const temp = mkdtempSync(join(tmpdir(), "markdown-quality-install-"));
     t.after(() => rmSync(temp, { recursive: true, force: true }));
     for (const layout of acceptanceLayouts)
@@ -103,6 +132,7 @@ test(
           `${layout} offline install`,
           () => frozen.install(root, layout),
         );
+        assert.equal(verifyCoreTree(installedCore, core, release), null);
         const installedFiles = readdirSync(installedCore, {
           recursive: true,
           withFileTypes: true,
@@ -139,8 +169,18 @@ test(
         assert.equal(installed.version, release.version);
         assert.equal(installed.overrides, undefined);
         assert.equal(installed.bundleDependencies, undefined);
-        assert.equal(installed.optionalDependencies, undefined);
-        assert.equal(installed.dependencies["dependency-cruiser"], undefined);
+        assert.equal(installed.bundledDependencies, undefined);
+        for (const section of [
+          "dependencies",
+          "devDependencies",
+          "optionalDependencies",
+          "peerDependencies",
+        ])
+          assert.deepEqual(Object.keys(installed[section] ?? {}), []);
+        assert.deepEqual(Object.keys(JSON.parse(lockBytes).packages).sort(), [
+          "",
+          "node_modules/" + core.package,
+        ]);
         assert.deepEqual(Object.keys(installed.bin).sort(), [
           "markdown-quality",
           "markdown-quality-qualify-git",
@@ -149,33 +189,20 @@ test(
           readInstalled("assets/source-identity.json"),
           release.source,
         );
-        assert.deepEqual(
-          readInstalled("assets/tool-manifest.json"),
-          release.wasm,
-        );
-        assert.equal(
-          release.wasm.engine.wasm.sha256,
-          snapperEngineIdentity.wasmSha256,
-        );
-        assert.equal(
-          release.wasm.engine.glue.sha256,
-          snapperEngineIdentity.glueSha256,
-        );
+        assert.deepEqual(Object.keys(graph.dependencies), [core.package]);
         assert.equal(graph.dependencies[core.package].version, release.version);
-        for (const name of Object.values(nativeReleasePackages))
-          assert.equal(graph.dependencies[name], undefined);
+        assert.deepEqual(
+          Object.keys(graph.dependencies[core.package].dependencies ?? {}),
+          [],
+        );
         for (const file of [
           "README.md",
           "NOTICE",
           "LICENSE",
-          "assets/wasm/snapper.js",
-          "assets/wasm/snapper_bg.wasm",
+          "src/engine-identity.js",
         ])
           assert.ok(installedFiles.includes(file), file);
         assert.ok(!installedFiles.some((path) => path.startsWith("docs/")));
-        const readme = readFileSync(join(installedCore, "README.md"));
-        const notice = verifyKaTeXNotice(release, core, readme);
-        assert.ok(visibleNoticeLink(readme.toString("utf8"), notice));
         assert.ok(
           installedFiles.every(
             (path) =>
@@ -202,13 +229,34 @@ test(
             path,
           );
         const cli = join(installedCore, "src/cli.js");
-        verifyKaTeXReachability({
-          install,
-          root: join(temp, `${layout}-math`),
-          cli,
-        });
+        // The current consumer has no math renderer. Check that math-like
+        // prose survives a real invocation with the isolated package.
+        const math = join(temp, `${layout}-math`);
+        mkdirSync(math);
+        const expression = "A price is $5 and $x$ is text.\n";
+        const formatted = spawnSync(
+          process.execPath,
+          [
+            cli,
+            "format",
+            "--stdin",
+            "--stdin-filepath",
+            "math.md",
+            "--root",
+            math,
+          ],
+          {
+            env,
+            input: expression,
+            encoding: "utf8",
+            windowsHide: true,
+            timeout: 30000,
+          },
+        );
+        assert.equal(formatted.status, 0, formatted.stderr);
+        assert.equal(formatted.stdout, expression);
         const runtime = phase(`${layout} runtime corpus`, () =>
-          qualifyRuntime(cli, root, env, snapperEngineIdentity),
+          qualifyRuntime(cli, root, env, release.engine),
         );
         const minimal = phase(`${layout} dependency-only npm exec`, () =>
           qualifyMinimalConsumer({
@@ -216,6 +264,7 @@ test(
             root,
             packageName: core.package,
             environment: env,
+            expectedEngine: release.engine,
           }),
         );
         assert.equal(minimal.layout, layout);
@@ -228,7 +277,7 @@ test(
           layout,
           node: process.version,
           fixture: receipt,
-          engine: snapperEngineIdentity,
+          engine: release.engine,
           runtime,
           commands: minimal.cases,
           installedFiles: core.files,

@@ -17,7 +17,7 @@ export function createDocumentAnalyzer(context, tool) {
   const formatterTimeout = () =>
     new OperationError(
       "NATIVE_FAILURE",
-      "Snapper WASM exceeded the selected time limit.",
+      "Sentence formatting exceeded the selected time limit.",
     );
 
   function settle(error, value) {
@@ -123,7 +123,7 @@ export function createDocumentAnalyzer(context, tool) {
   function start() {
     const owned = new Worker(new URL("./document-worker.js", import.meta.url), {
       workerData: { context, tool },
-      // V8 heap limits do not include the engine's linear memory.
+      // Apply the selected V8 heap budget to every document worker.
       resourceLimits: {
         ...(limits.maxWorkerOldGenerationMiB === null
           ? {}

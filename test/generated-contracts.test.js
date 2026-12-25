@@ -5,6 +5,12 @@ import { readFileSync, writeFileSync, cpSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
+import { parse } from "../src/analysis.js";
+import { processLogicalDocument } from "../src/quality.js";
+import {
+  formatSentences,
+  auditSentenceLayout,
+} from "../src/sentence-layout.js";
 import Ajv from "ajv";
 import { defaultAnalyzerLimits } from "../src/analyzer-limits.js";
 import { configurationSchemaVersion } from "../src/preset.js";
@@ -81,7 +87,7 @@ const ceilingValues = [
 const nullableAccepted = (value) =>
   value === null || value === 1 || value === Number.MAX_SAFE_INTEGER;
 
-test("both execution engine projections accept only the Wasm feature list across realms", () => {
+test("both execution engine projections require first-party engine fields across realms", () => {
   const schema = JSON.parse(
     readFileSync(join(root, "schemas", "execution.schema.json")),
   );
@@ -91,12 +97,25 @@ test("both execution engine projections accept only the Wasm feature list across
     schema.properties.engine,
     schema.properties.trustedProducer.properties.engine,
   ]) {
-    const validate = ajv.compile(
-      engine.properties.build.properties.cargoFeatures,
-    );
-    assert.equal(validate(parseForeign('["wasm"]')), true);
-    for (const invalid of ["[]", '["wasm","wasm"]', '["native"]', '"wasm"'])
-      assert.equal(validate(parseForeign(invalid)), false, invalid);
+    const validate = ajv.compile(engine);
+    const current = {
+      backend: "first-party",
+      target: "node",
+      version: "5.0.0",
+      sourceSha256: "a".repeat(64),
+    };
+    assert.equal(validate(parseForeign(JSON.stringify(current))), true);
+    for (const bad of [
+      { backend: "wasm" },
+      { target: "wasm32-unknown-unknown" },
+      { version: "4.0.1" },
+      { sourceSha256: "bad" },
+      { wasmSha256: "a".repeat(64) },
+    ])
+      assert.equal(
+        validate(parseForeign(JSON.stringify({ ...current, ...bad }))),
+        false,
+      );
   }
 });
 
@@ -178,7 +197,7 @@ test("standalone shipped schemas preserve nullable analyzer and execution ceilin
   assert.equal(config({ schemaVersion: 4 }), true);
   assert.equal(config({ analyzerLimits: { nativeThreads: null } }), false);
   assert.equal(profileLimits({ nativeThreads: null }), false);
-  assert.equal(schemas.result.properties.schemaVersion.const, 6);
+  assert.equal(schemas.result.properties.schemaVersion.const, 7);
   assert.ok(schemas.result.required.includes("engine"));
   assert.equal(execution({ schemaVersion: 1 }), false);
 });
@@ -235,6 +254,89 @@ test("canonical schema changes propagate and manual generated drift is rejected"
   assert.throws(() => schemaProjections(fixture));
 });
 
+test("the guide names the supported version of execution profiles", () => {
+  const guide = readFileSync(join(root, "docs/consumer-guide.md"), "utf8");
+  assert.ok(
+    guide.includes(
+      "Its \x60schemaVersion\x60, when present, must be \x60" +
+        executionProfileSchemaVersion +
+        "\x60.",
+    ),
+  );
+});
+
+test("the published sentence examples match the formatter and retained findings are informational", async () => {
+  const guide = readFileSync(join(root, "docs/consumer-guide.md"), "utf8");
+  const section = guide.slice(
+    guide.indexOf("## Sentence layout"),
+    guide.indexOf("## Selection, boundaries and omissions"),
+  );
+  for (const [text, output = text] of [
+    ["It costs $10/month. I paid 5$."],
+    [
+      "The run ends with a Q&A. A later step sends the notes.",
+      "The run ends with a Q&A.\nA later step sends the notes.",
+    ],
+    [
+      "The export uses PROV-O. Each record has a source.",
+      "The export uses PROV-O.\nEach record has a source.",
+    ],
+    ["Alpha!Beta."],
+  ]) {
+    assert.ok(section.includes(text), text);
+    assert.equal(formatSentences(text, parse(text)), output);
+  }
+  // Each example of a layout rule, with a text that shows its effect.
+  for (const [example, text, output = text] of [
+    [
+      "**off by\\ndefault**",
+      "It is **off by\ndefault** here.\n",
+      "It is **off by default** here.\n",
+    ],
+    ["Use <code> here.", "Use <code> here.\n\nOne\ntwo. Three.\n"],
+    [
+      "$\\{a\\}_{k=1}^n$ and $\\{b\\}_{k=1}^n$",
+      "Let $\\{a\\}_{k=1}^n$ and $\\{b\\}_{k=1}^n$ be given.\n",
+    ],
+    ["- more text", "Stop.\n        - more text\n", "Stop.\n    - more text\n"],
+    ['!!! note "Title"', '!!! note "Title"\n    One. Two.\n'],
+    [
+      "{% include file.md %}",
+      "One\ntwo\n{% include file.md %}\n[a]: https://b.c/\n",
+      "One two\n{% include file.md %}\n[a]: https://b.c/\n",
+    ],
+    ["{:.note}", "# One\n{:.note}\n"],
+  ]) {
+    assert.ok(section.includes("\x60" + example + "\x60"), example);
+    const report = await processLogicalDocument({
+      root,
+      path: "docs/example.md",
+      mode: "format",
+      content: Buffer.from(text),
+    });
+    assert.deepEqual(report.errors, []);
+    assert.equal(
+      Buffer.from(report.document.contentBase64, "base64").toString(),
+      output,
+    );
+  }
+  const unsafe = "Alpha!Beta.";
+  assert.deepEqual(
+    auditSentenceLayout(unsafe, parse(unsafe)).map((d) => [d.rule, d.severity]),
+    [["fused", "info"]],
+  );
+  assert.ok(section.includes("`formatter/held`"));
+  assert.doesNotMatch(
+    section,
+    /A number at the start needs|throughout the document/u,
+  );
+  const advice = readFileSync(join(root, "CONTRIBUTING.md"), "utf8")
+    .split("\n\n")
+    .find((p) => p.includes("`sentence/fused`"));
+  assert.match(advice, /`info`/u);
+  assert.doesNotMatch(advice, /formatting refuses a write/u);
+});
+
 test("the current compatibility guide describes the actual exported schema versions", () => {
   const guide = readFileSync(
     join(root, "docs/centralized-contracts.md"),
@@ -263,9 +365,9 @@ test("the current compatibility guide describes the actual exported schema versi
       `configuration schema ${configurationSchemaVersion}, preset .* result schema ${resultSchemaVersion}\\.`,
     ),
   );
-  assert.ok(
-    guide.includes(`check reports of schemas 1 through ${resultSchemaVersion}`),
-  );
+  assert.match(guide, /published result schemas 1, 4, 5 and 6/u);
+  assert.ok(guide.includes("consumer-guide.md#published-report-comparison"));
+  assert.doesNotMatch(guide, /check reports of schemas 1 through/u);
   const ciGuide = readFileSync(join(root, "docs/ci-trust.md"), "utf8");
   assert.ok(
     ciGuide.includes(

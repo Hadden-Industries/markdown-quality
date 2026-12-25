@@ -1,0 +1,522 @@
+{
+  "schemaVersion": 1,
+  "upstream": {
+    "repository": "https://github.com/TurtleTech-ehf/snapper",
+    "license": {
+      "spdx": "MIT",
+      "notice": "assets/wasm/LICENSE.snapper"
+    },
+    "revisions": {
+      "pinned": "407c2beb04607f6ccb421e6f6418dcc00e4c1e94",
+      "later": "a46ac5234d0d027cb093615281b2118da90c79c5"
+    },
+    "files": [
+      {
+        "revision": "407c2beb04607f6ccb421e6f6418dcc00e4c1e94",
+        "path": "tests/sentence_delim_props.rs",
+        "sha256": "96fa906f8d87c53bb3f14774e915eca77715e4ad7972e2b0893beb838fe1c4bd"
+      },
+      {
+        "revision": "407c2beb04607f6ccb421e6f6418dcc00e4c1e94",
+        "path": "tests/md_definition_lists.rs",
+        "sha256": "37abd3944e40281ca47f3c969fd7990a43931a0c8be0e870de105e69909fca89",
+        "gitBlob": "c2c15d1c123157f20b82d4c7bfaadb0a5fc030cd",
+        "bytes": 5093
+      },
+      {
+        "revision": "407c2beb04607f6ccb421e6f6418dcc00e4c1e94",
+        "path": "tests/md_dollar_period.rs",
+        "sha256": "63954e56e465332c55c1d0af6b6b10434cdec44468672641b0c2fdcd261f6553",
+        "gitBlob": "388ebdabd6723994d68295be0f33423fd4e18e08",
+        "bytes": 1453
+      },
+      {
+        "revision": "407c2beb04607f6ccb421e6f6418dcc00e4c1e94",
+        "path": "tests/md_empty_atx_heading.rs",
+        "sha256": "0f3e4cd3c99fefbdbeb30616c0f8cdbecbae83bb4131fa95c9a2ef8f6a8c0e13",
+        "gitBlob": "eed0ee46b4721a54f3136398176ffc95486bc11f",
+        "bytes": 8454
+      },
+      {
+        "revision": "407c2beb04607f6ccb421e6f6418dcc00e4c1e94",
+        "path": "tests/md_empty_list_item.rs",
+        "sha256": "64c48ce0d80ec9d5a96f2fdd80c4329f93f58ee8f6d827e471ac143da7b45ff2",
+        "gitBlob": "969e0772fc66a687c25d1ed13c9a20016f71ee5b",
+        "bytes": 12912
+      },
+      {
+        "revision": "407c2beb04607f6ccb421e6f6418dcc00e4c1e94",
+        "path": "tests/md_example_list.rs",
+        "sha256": "fe909ad3212c294e5c577ef6374132e11fb2fcb53585146696929cc4125649f2",
+        "gitBlob": "598bb63143ec4bc4ceb33b0fce81ceb9800293c4",
+        "bytes": 1614
+      },
+      {
+        "revision": "407c2beb04607f6ccb421e6f6418dcc00e4c1e94",
+        "path": "tests/md_html_type7_close.rs",
+        "sha256": "ce1bd8285670522b02e74bc79d213dc991f99ff2be6d1fa8a0ff621de9859317",
+        "gitBlob": "4dc920978b5331504c9222a858d66a8621ffbbf8",
+        "bytes": 4683
+      },
+      {
+        "revision": "407c2beb04607f6ccb421e6f6418dcc00e4c1e94",
+        "path": "tests/md_link_ref_dest_next_line.rs",
+        "sha256": "6b22d02c24f8dd0455911dda8c99700a181429448ecf144141015dc0f14492b5",
+        "gitBlob": "0ad0e1d35d2acb84fc81cae94996199ce545202f",
+        "bytes": 3742
+      },
+      {
+        "revision": "407c2beb04607f6ccb421e6f6418dcc00e4c1e94",
+        "path": "tests/md_link_ref_footnotes.rs",
+        "sha256": "9a0e02ef6c91d8dbb91cfe2c109ab55b7b48d0287e5e21c117f2f7dd2139e6a0",
+        "gitBlob": "a64fc48bf6c0f7034ce90ff993599bc46ad54554",
+        "bytes": 8746
+      },
+      {
+        "revision": "407c2beb04607f6ccb421e6f6418dcc00e4c1e94",
+        "path": "tests/md_link_tail_sentence.rs",
+        "sha256": "5294a4a14eee813fce5dd267b89cfa3306e7c4344677ba2d384e67892edd3dc2",
+        "gitBlob": "4743ac85b0a38f6002421252ede4bd24c56c4a5b",
+        "bytes": 784
+      },
+      {
+        "revision": "407c2beb04607f6ccb421e6f6418dcc00e4c1e94",
+        "path": "tests/md_ol_opener_list_item.rs",
+        "sha256": "8169faa48ecd5c412bce010c0642d178ba534359dba40c2e1aa5aef7da7d8bb1",
+        "gitBlob": "d133d8488d1667da1ead179cce51f3bf9105b864",
+        "bytes": 2842
+      },
+      {
+        "revision": "407c2beb04607f6ccb421e6f6418dcc00e4c1e94",
+        "path": "tests/md_ol_ten_digit.rs",
+        "sha256": "6d575542794a5a0bef83ee7f7b2d65efae5c019a27cfed96aedee77d72360bc8",
+        "gitBlob": "c3df434828e8149aa2b945f141c75b35b5fe6025",
+        "bytes": 3804
+      },
+      {
+        "revision": "407c2beb04607f6ccb421e6f6418dcc00e4c1e94",
+        "path": "tests/md_pandoc_citation.rs",
+        "sha256": "29485128f93572317175d9cc042afafee2f4bfd645afbfc0829d5c6b0ef3ba8b",
+        "gitBlob": "61a2f49b848b298a1efa3529a3c262b5217ca437",
+        "bytes": 1021
+      },
+      {
+        "revision": "407c2beb04607f6ccb421e6f6418dcc00e4c1e94",
+        "path": "tests/md_quoted_empty_list_item.rs",
+        "sha256": "9d9fbf42a4db396adc3be06fa5e4d1fd3db36a6f8dd4ee866b3468f56d75f639",
+        "gitBlob": "d4b9a0c655f4bdadda10d05d1a39da912aa872b7",
+        "bytes": 5962
+      },
+      {
+        "revision": "407c2beb04607f6ccb421e6f6418dcc00e4c1e94",
+        "path": "tests/md_quoted_html_blocks.rs",
+        "sha256": "3d25a60f1270553488735db10ea90dca072d663d063bd7665717de4c60769992",
+        "gitBlob": "c45ea7e81c95fc54b2a03a0652984b97a9fdd532",
+        "bytes": 4190
+      },
+      {
+        "revision": "407c2beb04607f6ccb421e6f6418dcc00e4c1e94",
+        "path": "tests/md_shortcut_ref_label.rs",
+        "sha256": "515c0fcb1e04c0171a54fceee433951ac8ecdc0a2e65f2e0325e28b88af2ce0a",
+        "gitBlob": "9997eac23caca9f2d13a4b727cab244de56965a0",
+        "bytes": 1093
+      },
+      {
+        "revision": "407c2beb04607f6ccb421e6f6418dcc00e4c1e94",
+        "path": "tests/md_yaml_front_matter.rs",
+        "sha256": "e7db6346b3e40f0902e8ee6b4a39b30d234935acf4f357af192c48d228cb6a93",
+        "gitBlob": "008e2079f5662957415252bf1e9b5afb031fe7c0",
+        "bytes": 5137
+      },
+      {
+        "revision": "a46ac5234d0d027cb093615281b2118da90c79c5",
+        "path": "tests/md_inline_sentence_boundaries.rs",
+        "sha256": "7b7fa15c4268c20854b925d2f6f0e333b3d164c620f468b9057685efb08391bf"
+      }
+    ]
+  },
+  "matrix": {
+    "source": {
+      "revision": "407c2beb04607f6ccb421e6f6418dcc00e4c1e94",
+      "path": "tests/sentence_delim_props.rs",
+      "lines": [
+        250,
+        302
+      ],
+      "test": "matrix_wrappers_never_break_inside"
+    },
+    "order": [
+      "wrapper",
+      "interior",
+      "prefix",
+      "suffix"
+    ],
+    "markdownTrailingLf": false,
+    "nativePlainTextHelperAddsFinalLf": true,
+    "wrappers": [
+      [
+        "\"",
+        "\""
+      ],
+      [
+        "'",
+        "'"
+      ],
+      [
+        "“",
+        "”"
+      ],
+      [
+        "‘",
+        "’"
+      ],
+      [
+        "«",
+        "»"
+      ],
+      [
+        "``",
+        "''"
+      ],
+      [
+        "(",
+        ")"
+      ],
+      [
+        "[",
+        "]"
+      ],
+      [
+        "{",
+        "}"
+      ]
+    ],
+    "interiors": [
+      "Hello world. How are you?",
+      "Fig. 3 is wrong. Really.",
+      "note. One",
+      "A. B. C. Done.",
+      "Stop!",
+      "Go. Now."
+    ],
+    "prefixes": [
+      "",
+      "He said ",
+      "See ",
+      "Read "
+    ],
+    "suffixes": [
+      "",
+      " Then he left.",
+      " Next.",
+      " Done."
+    ],
+    "quotation": {
+      "wrapperIndex": 6,
+      "indexBase": 1,
+      "terminatingInteriorIndices": [
+        1,
+        2,
+        4,
+        5,
+        6
+      ],
+      "edit": "Replace just the first ASCII space in each nonempty suffix with LF."
+    }
+  },
+  "direct": {
+    "revision": "407c2beb04607f6ccb421e6f6418dcc00e4c1e94",
+    "inputIndexBase": 1,
+    "inputs": [
+      "Term\n  : This is a long definition sentence that must hang. Second sentence.\n",
+      ": This is a long definition sentence that must hang. Second sentence.\n",
+      "See $See this. Then that.$ today. Next sentence.\n",
+      "The value $x = 3.14$ matters. Next sentence.\n",
+      "# Title\n\nBody sentence one. Body sentence two.\n",
+      "#foo\nAfter heading. Next sentence.\n",
+      "#\tTitle\n\nAfter heading. Next sentence.\n",
+      "   #\n\nAfter heading. Next sentence.\n",
+      "* One. Two.",
+      "(@) Example one. Second sentence.\n",
+      "Intro. More.\n<span class=\"x\">\n",
+      "[foo]:\nAfter. More.\n",
+      "See [foo]. Next sentence.\n\n[foo]: https://example.com/a.b\n",
+      "See [the docs.](http://x.com)\niCloud\n",
+      "* 0. A.",
+      "* 0.\n  A.",
+      "123456789. This is a long sentence. Another sentence.",
+      "1234567890) This is a long sentence. Another sentence.",
+      "See [@doe2020, see this. Then that] for details. Next sentence.\n",
+      "> 1. After empty item. Next sentence.\n",
+      "> - Hello world. Next sentence.\n",
+      "> <div>\n> After tag. Next sentence.\n",
+      "See [Theorem. Proof] for details. Next sentence.\n",
+      "---\n\nBody after yaml. Second sentence.\n"
+    ],
+    "aliases": [
+      {
+        "input": 1,
+        "path": "tests/md_definition_lists.rs",
+        "line": 122,
+        "test": "indented_definition_marker_hangs_at_marker_width",
+        "testLine": 121
+      },
+      {
+        "input": 2,
+        "path": "tests/md_definition_lists.rs",
+        "line": 149,
+        "test": "lone_colon_line_is_not_a_definition",
+        "testLine": 148
+      },
+      {
+        "input": 3,
+        "path": "tests/md_dollar_period.rs",
+        "line": 18,
+        "test": "dollar_closed_by_period_stays_whole_and_outside_splits",
+        "testLine": 17
+      },
+      {
+        "input": 4,
+        "path": "tests/md_dollar_period.rs",
+        "line": 37,
+        "test": "decimal_dollar_math_stays_whole",
+        "testLine": 36
+      },
+      {
+        "input": 5,
+        "path": "tests/md_empty_atx_heading.rs",
+        "line": 132,
+        "test": "titled_atx_with_space_stays_structure",
+        "testLine": 131
+      },
+      {
+        "input": 6,
+        "path": "tests/md_empty_atx_heading.rs",
+        "line": 210,
+        "test": "hash_without_space_is_not_atx",
+        "testLine": 209
+      },
+      {
+        "input": 7,
+        "path": "tests/md_empty_atx_heading.rs",
+        "line": 228,
+        "test": "hash_then_tab_is_atx",
+        "testLine": 227
+      },
+      {
+        "input": 8,
+        "path": "tests/md_empty_atx_heading.rs",
+        "line": 256,
+        "test": "three_space_empty_atx_is_structure",
+        "testLine": 255
+      },
+      {
+        "input": 9,
+        "path": "tests/md_empty_list_item.rs",
+        "line": 209,
+        "test": "ordinary_list_item_still_hangs",
+        "testLine": 208
+      },
+      {
+        "input": 10,
+        "path": "tests/md_example_list.rs",
+        "line": 21,
+        "test": "example_marker_is_structure_and_body_stays_prose",
+        "testLine": 20
+      },
+      {
+        "input": 10,
+        "path": "tests/md_example_list.rs",
+        "line": 40,
+        "test": "example_second_sentence_hangs_inside_the_item",
+        "testLine": 39
+      },
+      {
+        "input": 11,
+        "path": "tests/md_html_type7_close.rs",
+        "line": 151,
+        "test": "unclosed_type7_still_does_not_interrupt",
+        "testLine": 150
+      },
+      {
+        "input": 12,
+        "path": "tests/md_link_ref_dest_next_line.rs",
+        "line": 110,
+        "test": "dest_next_line_label_only_without_dest_stays_prose",
+        "testLine": 109
+      },
+      {
+        "input": 13,
+        "path": "tests/md_link_ref_footnotes.rs",
+        "line": 225,
+        "test": "link_reference_after_blank_is_structure_not_prose",
+        "testLine": 224
+      },
+      {
+        "input": 14,
+        "path": "tests/md_link_tail_sentence.rs",
+        "line": 20,
+        "test": "markdown_link_tail_icloud_stays_two_lines",
+        "testLine": 19
+      },
+      {
+        "input": 15,
+        "path": "tests/md_ol_opener_list_item.rs",
+        "line": 22,
+        "test": "compact_ol_opener_stays_on_one_line",
+        "testLine": 21
+      },
+      {
+        "input": 16,
+        "path": "tests/md_ol_opener_list_item.rs",
+        "line": 69,
+        "test": "already_hung_ol_opener_stays_hung",
+        "testLine": 68
+      },
+      {
+        "input": 9,
+        "path": "tests/md_ol_opener_list_item.rs",
+        "line": 83,
+        "test": "ordinary_list_item_still_hangs",
+        "testLine": 82
+      },
+      {
+        "input": 17,
+        "path": "tests/md_ol_ten_digit.rs",
+        "line": 76,
+        "test": "nine_digit_marker_is_still_a_list",
+        "testLine": 75
+      },
+      {
+        "input": 18,
+        "path": "tests/md_ol_ten_digit.rs",
+        "line": 103,
+        "test": "ten_digit_paren_marker_is_prose",
+        "testLine": 102
+      },
+      {
+        "input": 19,
+        "path": "tests/md_pandoc_citation.rs",
+        "line": 18,
+        "test": "pandoc_citation_stays_one_span_and_outside_splits",
+        "testLine": 17
+      },
+      {
+        "input": 20,
+        "path": "tests/md_quoted_empty_list_item.rs",
+        "line": 131,
+        "test": "quoted_ordered_with_payload_still_period_splits",
+        "testLine": 130
+      },
+      {
+        "input": 21,
+        "path": "tests/md_quoted_empty_list_item.rs",
+        "line": 142,
+        "test": "quoted_nonempty_list_still_hangs",
+        "testLine": 141
+      },
+      {
+        "input": 22,
+        "path": "tests/md_quoted_html_blocks.rs",
+        "line": 111,
+        "test": "both_quoted_div_does_not_glue",
+        "testLine": 110
+      },
+      {
+        "input": 23,
+        "path": "tests/md_shortcut_ref_label.rs",
+        "line": 19,
+        "test": "shortcut_label_stays_one_span_and_outside_splits",
+        "testLine": 18
+      },
+      {
+        "input": 24,
+        "path": "tests/md_yaml_front_matter.rs",
+        "line": 104,
+        "test": "yaml_blank_after_dashes_is_thematic_break_not_front_matter",
+        "testLine": 103
+      }
+    ]
+  },
+  "later": {
+    "source": {
+      "revision": "a46ac5234d0d027cb093615281b2118da90c79c5",
+      "path": "tests/md_inline_sentence_boundaries.rs",
+      "lines": [
+        14,
+        45
+      ],
+      "test": "markdown_inline_characters_do_not_hide_sentence_boundaries"
+    },
+    "profile": "Unlimited width with native safety backstops disabled. Exclude the neighboring width-16 function.",
+    "pairs": [
+      [
+        "A/B works. See https://example.com.\n",
+        "A/B works.\nSee https://example.com.\n"
+      ],
+      [
+        "A/B works. C/D works.\n",
+        "A/B works.\nC/D works.\n"
+      ],
+      [
+        "foo_bar works. Baz_qux works.\n",
+        "foo_bar works.\nBaz_qux works.\n"
+      ],
+      [
+        "a+b works. C+d works.\n",
+        "a+b works.\nC+d works.\n"
+      ],
+      [
+        "A/B (\"Quoted C/D `code.` Still quoted\") ends. Next sentence.\n",
+        "A/B (\"Quoted C/D `code.` Still quoted\") ends.\nNext sentence.\n"
+      ],
+      [
+        "été_bar works. Baz_qux works.\n",
+        "été_bar works.\nBaz_qux works.\n"
+      ],
+      [
+        "The loader/WASM are unchanged copies of the retained minimal pair. FFmpeg's upstream license is https://github.com/FFmpeg/FFmpeg/blob/n5.1.4/LICENSE.md.\n",
+        "The loader/WASM are unchanged copies of the retained minimal pair.\nFFmpeg's upstream license is https://github.com/FFmpeg/FFmpeg/blob/n5.1.4/LICENSE.md.\n"
+      ]
+    ]
+  },
+  "nativeExtraction": {
+    "pinnedMarkdownFiles": 38,
+    "textualTestDeclarations": 166,
+    "limits": [
+      "Textual declaration inventory only. Rust feature applicability and executed coverage are not established.",
+      "The 26 direct occurrences cover selected ordinary Rust input literals. This pilot does not enumerate conditional modules, macro expansions, dynamic inputs or complete native test applicability.",
+      "The alias pointing to input 10 at line 21 checks parser regions; the other alias at line 40 checks formatted bytes. These are distinct native assertions.",
+      "The fixture reconstructs portable inputs and independently specified targets. It contains no native execution, raw-engine or SDK verdict."
+    ]
+  },
+  "verification": {
+    "encoding": "Compact JSON.stringify of the ordered arrays, UTF-8 without BOM or final LF; original decoded strings without normalization.",
+    "payloads": {
+      "markdownMatrix": {
+        "count": 864,
+        "sha256": "52b9e8141c7300ad0cb3794049fa694fd5a6bbe4ef12d84bb649a54951b4f2d9"
+      },
+      "directInputs": {
+        "count": 24,
+        "sha256": "c4a6134e34dac99c656bd2d9482654acb815304146de3bd91fe89fe4cd8a5c91"
+      },
+      "laterPairs": {
+        "count": 7,
+        "sha256": "c68644df198c9e493a3f70e0f9be6127d546e221063bd34f15c20beb68a237de"
+      },
+      "allInputs": {
+        "count": 895,
+        "sha256": "516d32988eeb73f943006ae9455d34a7bfc7423f3017ad1bf1f081e64f517bec"
+      },
+      "quotationPairs": {
+        "count": 96,
+        "sha256": "5ce6ad22374cb30aea8b361547538153a8f0c9219147291ba1cc95c4d4cdbc44"
+      },
+      "authoredQuotationInputs": {
+        "count": 60,
+        "sha256": "29c9eb52deba29a53acd05cbe01942adb4f210b56e9f1e285feaae9abe00bd65"
+      }
+    }
+  }
+}

@@ -21,7 +21,7 @@ export function checkTrackedJson(root) {
   if (files.length === 0) throw new Error("No tracked JSON files to check.");
   console.log(`Checking ${files.length} tracked JSON files.`);
   return runJsonQualityCli([
-    "check-files",
+    "check",
     "--quiet",
     "--root",
     root,

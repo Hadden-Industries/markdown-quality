@@ -11,6 +11,7 @@ import {
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { nodeSupport } from "../scripts/node-matrix.js";
 import { native } from "../scripts/commands.js";
 import { checkStagedTarball } from "../scripts/verify-staged-tarball.js";
 import { verifyPublicTuple } from "../scripts/verify-public-tuple.js";
@@ -96,7 +97,7 @@ test("archive admission binds report descriptors to their frozen matrix slots", 
 });
 
 test("promoted reports must match the corresponding original CI proof lane", () => {
-  const linux = { os: "ubuntu-26.04", node: "26.14.0" };
+  const linux = { os: "ubuntu-26.04", node: nodeSupport.reference };
   const windows = { os: "windows-2025-vs2026", node: linux.node };
   const original = hash("the authenticated Linux measurement");
   const other = hash("the authenticated Windows measurement");

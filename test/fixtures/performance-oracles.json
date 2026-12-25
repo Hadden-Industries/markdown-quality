@@ -5,6 +5,10 @@
   "invocationLimits": {
     "documentDiagnostics": null
   },
+  "firstPartyDiagnosticAdditions": {
+    "owlapi": "ac493f235fe2d8e62aa0fb18dd36ebe995481e169fdc434957366ab362388d52",
+    "webvowl": "45bedb5565a2c0d2d8288b5d2f82fee7a14122eab580a142e1845d7f04b830d8"
+  },
   "reviewedDiagnosticAdditions": {
     "4.0.1": {
       "wasmSha256": "9281d86b8661bb409e8da429c674933ce2a4aba98733e51112f49c7f5728a6fc",

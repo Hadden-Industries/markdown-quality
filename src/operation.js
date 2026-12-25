@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Private operation owner shared by the public SDK, the CLI and the bounded transport.
-import { join } from "node:path";
 import { setImmediate as yieldTurn } from "node:timers/promises";
 import { loadConfiguration, recheckObservations } from "./configuration.js";
 import { safePath } from "./consumer-root.js";
@@ -9,13 +8,12 @@ import {
   readDocument,
   createPathDecision,
 } from "./documents.js";
-import { admitSnapperVersion, resolveSnapperTool } from "./snapper-tool.js";
-import { verifySnapperAssets } from "./snapper-assets.js";
+import { resolveEngineTool, verifyEngineSources } from "./engine-identity.js";
 import { createDocumentAnalyzer } from "./document-analysis.js";
 import { createDocumentAnalyzerPool } from "./document-analysis-pool.js";
 import { replaceDocument, assertReplacementPreimage } from "./replacement.js";
 import { effectivePolicy } from "./preset.js";
-import { createLinter } from "./analysis.js";
+import { heldDiagnostics } from "./formatting.js";
 import { createLinkGraph } from "./link-graph.js";
 import { prepareNormalizeBatch } from "./normalize-batch.js";
 import { changeRecords } from "./normalization.js";
@@ -133,7 +131,7 @@ export function residualAllowed(mode, diagnostic) {
     );
   return (
     mode === "normalize" &&
-    (diagnostic.source === "formatter" || diagnostic.source === "snapper")
+    (diagnostic.source === "formatter" || diagnostic.source === "sentence")
   );
 }
 
@@ -222,7 +220,6 @@ export async function analyzeOperation(
   }
   try {
     assertActive();
-    admitSnapperVersion();
     admitOperationOptions(options, document ? ["mode"] : []);
     if (options.strict !== undefined && typeof options.strict !== "boolean")
       fail("INVALID_STRICT", "Strict must be a boolean.");
@@ -244,9 +241,6 @@ export async function analyzeOperation(
       origins: { ...context.resources.origins },
       externalConstraints: context.resources.externalConstraints,
     };
-    await createLinter(context).calculateConfigForFile(
-      join(context.root, "document.md"),
-    );
     Object.assign(result, context.provenance);
     result.configuration = context.config;
     if (mode === "inspect") result.root = context.root;
@@ -304,8 +298,8 @@ export async function analyzeOperation(
     // A zero selection needs no tool resolution.
     if (result.selection.files.length === 0 || mode === "inspect") {
       if (result.selection.files.length) {
-        resolveSnapperTool();
-        verifySnapperAssets();
+        resolveEngineTool();
+        verifyEngineSources();
       }
       recheckObservations(context.observations);
       result.operationStatus = dryRun ? "previewed" : "completed";
@@ -343,7 +337,7 @@ export async function analyzeOperation(
       return result;
     }
     assertActive();
-    const tool = resolveSnapperTool();
+    const tool = resolveEngineTool();
     analysisRequested = true;
     analyzer =
       concurrency === 1
@@ -398,9 +392,21 @@ export async function analyzeOperation(
             "BATCH_LIMIT",
             "Total formatted document bytes exceed the limit.",
           );
+        let prose = heldDiagnostics(
+          verified.diagnostics[index],
+          formatted.held,
+        );
+        // Verification checks the formatted bytes. Check and normalize report
+        // their own input coordinates, before any earlier paragraph split.
+        if (formatted.inputInfo) {
+          prose = [
+            ...prose.filter((d) => d.severity !== "info"),
+            ...formatted.inputInfo,
+          ];
+        }
         const diagnostics = [
           ...formatted.diagnostics.slice(0, formatted.whitespaceCount),
-          ...verified.diagnostics[index],
+          ...prose,
           ...formatted.diagnostics.slice(formatted.whitespaceCount),
         ];
         // Check reports input drift; normalize reports its candidate's remaining

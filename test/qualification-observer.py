@@ -1,11 +1,16 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Replay Linux descendant cleanup scheduling through the real bundled observer."""
+import hashlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import sys
+import tarfile
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -91,7 +96,7 @@ class ObserverCleanupTests(unittest.TestCase):
             report = json.loads((output / "window.json").read_text(encoding="utf-8"))
             self.assertEqual(status, 1)
             self.assertFalse(report["passed"])
-            self.assertEqual(report["schemaVersion"], 3)
+            self.assertEqual(report["schemaVersion"], 4)
             self.assertEqual(report["engine"], self.request["engine"])
             self.assertIn("Descendants did not quiesce", report["failure"])
             self.assertEqual(report["samples"], [])
@@ -113,6 +118,55 @@ class ObserverCleanupTests(unittest.TestCase):
         report, _, elapsed = self.exercise("persistent")
         self.assertEqual(report["failureCleanup"], "not-quiescent")
         self.assertGreaterEqual(elapsed, 5)
+
+
+class ArchiveInspectionTests(unittest.TestCase):
+    def inspect(self, additions, maximum_bytes=10_000, maximum_entries=10):
+        fixtures = [
+            ("package/package.json", b'{"name":"fixture","version":"5.0.0"}'),
+            ("package/assets/source-identity.json", b'{"head":"fixture"}'),
+            *additions,
+        ]
+        bytes_io = io.BytesIO()
+        with tarfile.open(fileobj=bytes_io, mode="w:gz") as archive:
+            for name, content in fixtures:
+                member = tarfile.TarInfo(name)
+                member.size = len(content)
+                archive.addfile(member, io.BytesIO(content))
+        bytes_io.seek(0)
+        output = io.StringIO()
+        with patch.object(observer.sys, "stdin", SimpleNamespace(buffer=bytes_io)), redirect_stdout(output):
+            self.assertEqual(observer.inspect_core_archive(maximum_bytes, maximum_entries), 0)
+        return json.loads(output.getvalue())
+
+    def test_digest_covers_sorted_raw_source_members(self):
+        files = [("package/src/z.js", b"last\r\n"), ("package/src/a.js", b"first\n")]
+        inspected = self.inspect(files)
+        digests = {
+            "src/a.js": hashlib.sha256(b"first\n").hexdigest(),
+            "src/z.js": hashlib.sha256(b"last\r\n").hexdigest(),
+        }
+        expected = hashlib.sha256(json.dumps(digests, separators=(",", ":")).encode()).hexdigest()
+        self.assertEqual(inspected, {
+            "package": {"name": "fixture", "version": "5.0.0"},
+            "source": {"head": "fixture"},
+            "sourceSha256": expected,
+        })
+        changed = self.inspect([(files[0][0], b"last\n"), files[1]])
+        self.assertNotEqual(changed["sourceSha256"], expected)
+
+    def test_archive_inspection_enforces_bounds_and_retires_bundled_assets(self):
+        source = [("package/src/a.js", b"source\n")]
+        with self.assertRaisesRegex(ValueError, "admission bounds"):
+            self.inspect(source, maximum_bytes=1)
+        with self.assertRaisesRegex(ValueError, "admission bounds"):
+            self.inspect(source, maximum_entries=2)
+        for path in ("package/assets/wasm/engine.js", "package/assets/tool-manifest.json",
+                     "package/node_modules/dependency/index.js", "package/src/different.wasm"):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "retired or bundled capability"):
+                self.inspect([*source, (path, b"retired")])
+        with self.assertRaisesRegex(ValueError, "omits an admitted capability file"):
+            self.inspect([])
 
 
 if __name__ == "__main__":

@@ -9,9 +9,10 @@ import {
   rmSync,
   statSync,
   lstatSync,
+  readdirSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { npmCommand } from "./commands.js";
 import { parseArgs } from "node:util";
@@ -38,7 +39,12 @@ import { recipientOrigin } from "./distribution-recipient-origin.js";
 import { reportCiResult } from "./ci-result.js";
 import { repositoryPython, supportsPython } from "./python-target.js";
 import { verifyReleaseManifestMembership } from "./release-coordinates.js";
-import { verifyWasmAssets } from "./core-package-stage.js";
+import {
+  assertFirstPartyDependencies,
+  verifyWasmAssets,
+} from "./core-package-stage.js";
+import { verifyFirstPartyArchiveInventory } from "./bundled-dependencies.js";
+import { verifyFirstPartyConsumerLock } from "./frozen-core-inputs.js";
 import { corePackage, nativeReleasePlatforms } from "./release-identity.js";
 
 const { values, positionals } = parseArgs({
@@ -96,11 +102,17 @@ assert.match(source, /^[a-f0-9]{40}$/u);
 const contract = verifyReleaseManifestMembership(expected, expected.version, {
   allowUnversionedNative: true,
 });
-const wasm = contract.kind === "core-only";
+const coreOnly = contract.kind === "core-only";
+const wasm = contract.backend === "wasm";
+const firstParty = contract.backend === "first-party";
 const expectedEngine = wasm
   ? snapperEngineIdentityFor(expected.wasm)
-  : undefined;
-if (wasm) {
+  : firstParty
+    ? expected.engine
+    : undefined;
+if (firstParty)
+  verifyFirstPartyArchiveInventory(expected, expected.archives[0].files);
+if (coreOnly) {
   assert.equal(
     values["native-only"],
     false,
@@ -122,6 +134,39 @@ const installedContext = values["installed-evidence"]
 if (installedContext)
   assert.equal(installedContext.release.version, expected.version);
 const digest = (data) => createHash("sha256").update(data).digest("hex");
+
+/** Reconcile actual installed file names as well as their individually observed bytes. */
+function verifyInstalledFirstPartyMembers(directory, files) {
+  assert.ok(
+    lstatSync(directory).isDirectory(),
+    "First-party installation requires a real core directory",
+  );
+  const relativePaths = [];
+  const pending = [directory];
+  while (pending.length) {
+    const parent = pending.pop();
+    for (const entry of readdirSync(parent, { withFileTypes: true })) {
+      const path = join(parent, entry.name);
+      if (entry.isDirectory()) {
+        assert.notEqual(
+          entry.name.toLowerCase(),
+          "node_modules",
+          "First-party core has nested dependencies",
+        );
+        pending.push(path);
+      } else {
+        const name = relative(directory, path).split(sep).join("/");
+        assert.ok(entry.isFile(), `Non-regular installed member: ${name}`);
+        relativePaths.push(name);
+      }
+    }
+  }
+  assert.deepEqual(
+    relativePaths.sort(),
+    files.map(({ path }) => path).sort(),
+    "Installed first-party inventory differs",
+  );
+}
 const originBytes = values["publication-origins"]
   ? boundedFile(resolve(values["publication-origins"]), 1_048_576)
   : null;
@@ -278,7 +323,7 @@ try {
       NPM_CONFIG_USERCONFIG: config,
       NPM_CONFIG_GLOBALCONFIG: join(home, "global-npmrc"),
       NPM_CONFIG_CACHE: join(home, "cache"),
-      ...(wasm ? { NPM_CONFIG_OMIT: "optional" } : {}),
+      ...(coreOnly ? { NPM_CONFIG_OMIT: "optional" } : {}),
     });
     writeFileSync(environment.NPM_CONFIG_GLOBALCONFIG, "");
     writeFileSync(
@@ -300,7 +345,7 @@ try {
                   )
                 : expected.version,
             },
-        ...(archives && !wasm
+        ...(archives && !coreOnly
           ? {
               optionalDependencies: Object.fromEntries(
                 expected.archives
@@ -329,6 +374,7 @@ try {
     );
     const lockBytes = readFileSync(join(install, "package-lock.json"));
     const lock = JSON.parse(lockBytes);
+    if (firstParty) verifyFirstPartyConsumerLock(lock, corePackage);
     if (values["security-output"]) {
       const security = resolve(values["security-output"]);
       mkdirSync(security, { recursive: true });
@@ -383,6 +429,10 @@ try {
         assert.equal(metadata.publishConfig.access, "public");
         assert.equal(metadata.license, "AGPL-3.0-only");
         assert.equal(metadata.version, expected.version);
+        if (firstParty) {
+          assertFirstPartyDependencies(metadata);
+          verifyInstalledFirstPartyMembers(directory, archive.files);
+        }
         if (wasm) {
           toolManifestSha256 = digest(
             readFileSync(join(directory, "assets/tool-manifest.json")),
@@ -407,10 +457,11 @@ try {
           const bytes = readFileSync(join(directory, file.path));
           const sha256 = digest(bytes);
           assert.equal(sha256, file.sha256, archive.package + "/" + file.path);
-          if (wasm) assert.equal(bytes.length, file.size);
+          if (coreOnly) assert.equal(bytes.length, file.size);
           return { path: file.path, size: bytes.length, sha256 };
         });
-        if (wasm) observedCoreFiles = observed;
+        if (firstParty) verifyFirstPartyArchiveInventory(expected, observed);
+        if (coreOnly) observedCoreFiles = observed;
       }
     };
     verifyFiles();
@@ -478,7 +529,7 @@ try {
         assert.equal(report.operationStatus, "completed");
         assert.equal(report.qualityStatus, "clean");
         assert.equal(report.configurationOrigin.kind, "default-absent");
-        if (wasm)
+        if (coreOnly)
           assert.deepEqual(
             report.engine,
             expectedEngine,
@@ -504,6 +555,7 @@ try {
         install,
         root: consumer,
         environment: { ...process.env, ...runtimeEnvironment },
+        expectedEngine,
       });
     }
     npmCommand(
@@ -605,6 +657,7 @@ try {
           node: process.version,
           platform,
           wasmSha256: expectedEngine?.wasmSha256,
+          engine: expectedEngine,
         };
         ({ performance: performanceEvidence, report: corpusReport } =
           createMeasuredCorpusEvidence(reportBytes, subject, actualPython));
@@ -624,7 +677,7 @@ try {
           },
         );
     }
-    if (wasm && values["security-output"]) {
+    if (coreOnly && values["security-output"]) {
       const directory = resolve(values["security-output"]);
       const basename = layout + "-sbom.cdx.json";
       const bomBytes = boundedFile(join(directory, basename), 8 * 1024 * 1024);
@@ -659,7 +712,8 @@ try {
       allInstalledFileHashesVerified: true,
       lockSha256: digest(lockBytes),
       lifecycleScripts: "disabled",
-      ...(wasm && { engine: observedEngine, toolManifestSha256 }),
+      ...(coreOnly && { engine: observedEngine }),
+      ...(wasm && { toolManifestSha256 }),
       ...(installedContext && {
         installedQualification: readInstalledLayoutEvidence(
           layout,
@@ -728,7 +782,7 @@ try {
   };
   if (values["latest-origins-sha"]) {
     assert.ok(
-      wasm && values.provenance && !archives && !values["retained-only"],
+      coreOnly && values.provenance && !archives && !values["retained-only"],
     );
     assert.equal(publicationOrigins.decision.channel, "latest");
     assert.equal(report.manifestSha256, process.env.MANIFEST_SHA);

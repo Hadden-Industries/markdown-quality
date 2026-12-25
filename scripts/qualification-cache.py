@@ -2,6 +2,7 @@
 """Recover a repository qualification cache under an OS-owned file lease."""
 
 from contextlib import contextmanager
+import errno
 import hashlib
 import json
 import os
@@ -11,6 +12,7 @@ import secrets
 import stat
 import sys
 import tempfile
+import time
 
 
 def real_directory(path):
@@ -52,7 +54,7 @@ def remove_verified_generation(path, expected):
 
 
 @contextmanager
-def lease(path):
+def lease(path, *, wait=False):
     # Keep one inode for cooperating processes. A process exit releases the
     # byte-range lock without interpreting a PID or unlinking another owner.
     flags = os.O_RDWR | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
@@ -67,16 +69,27 @@ def lease(path):
         if (not stat.S_ISREG(observed.st_mode) or observed.st_nlink != 1 or observed.st_size
                 or path.is_symlink() or not os.path.samestat(observed, path.lstat())):
             raise ValueError("Unowned qualification cache lease")
-        try:
-            if os.name == "nt":
-                import msvcrt
-                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as error:
-            raise ValueError("Another qualification cache writer holds the lease") from error
-        if not os.path.samestat(observed, path.lstat()):
+        # Ordinary packers may converge on one identical publication. Wait only
+        # for lock contention, before recovery or any generation mutation.
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as error:
+                if error.errno not in (errno.EACCES, errno.EAGAIN):
+                    raise
+                remaining = deadline - time.monotonic()
+                if not wait or remaining <= 0:
+                    raise ValueError("Another qualification cache writer holds the lease") from error
+                time.sleep(min(0.05, remaining))
+        current = path.lstat()
+        if not os.path.samestat(observed, current) or current.st_size or current.st_nlink != 1:
             raise ValueError("Qualification cache lease was replaced")
         yield
     finally:
@@ -605,12 +618,12 @@ def run(mode, target):
     if not real_directory(workspace):
         raise ValueError("Qualification cache requires a real private staging namespace")
     state = workspace / (output.name + ".advance-v2")
-    with lease(workspace / (output.name + ".advance.lock")):
+    with lease(workspace / (output.name + ".advance.lock"), wait=mode in ("prepare", "ensure")):
         recover(output, workspace, state)
-        if mode == "recover":
+        if mode in ("prepare", "recover"):
             return
         record = json.loads(sys.stdin.buffer.read(16_385))
-        if mode == "publish":
+        if mode in ("ensure", "publish"):
             if (record.keys() != {"generation", "proposed"}
                     or not re.fullmatch(r"\.markdown-quality-release-[A-Za-z0-9_-]+", record["generation"])):
                 raise ValueError("Invalid qualification cache publication")
@@ -619,6 +632,10 @@ def run(mode, target):
             names_and_hashes(generation, after)
             if not exists(output):
                 output.mkdir()
+            elif mode == "ensure" and real_directory(output) and any(output.iterdir()):
+                # The caller must reopen every byte, including a competing
+                # writer's winning manifest, against the fresh pack inputs.
+                return
             start_delivery(record, output, generation, workspace, state)
             if not recover(output, workspace, state):
                 raise ValueError("Qualification cache publication lost its original proposal")

@@ -1,6 +1,7 @@
 # Consumer guide
 
-This guide covers version {{release.version}}, with configuration schema 4, preset `authored-gfm@2` and result schema 6.
+This guide describes Markdown Quality {{release.version}}, with configuration schema 4, preset `authored-gfm@2` and result schema 7.
+For the contract shipped by 4.0.1, see the [published release notes](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/support-and-release.md#version-401).
 For an existing installation, [upgrade from {{release.previousVersion}}](migration-guide.md#{{release.migrationAnchor}}).
 Published 1.x archives are immutable and keep their previous behavior; the [migration guide](migration-guide.md) maps old names to these contracts.
 
@@ -10,7 +11,8 @@ To resolve findings, see [local links and fragments](#links-fragments-path-case-
 ## Runtime support
 
 The CLI and SDK require Node.js and filesystem access on a [supported platform](support-and-release.md).
-The core includes the formatter module and loads its verified bytes from the local installation.
+One core archive supplies the Markdown parser, HTML fragment reader, lint rules, layout printer and sentence formatter.
+These run on Node.js built-ins with no third-party runtime packages or WebAssembly.
 Use the package in local development, builds and CI, including as a development dependency of a frontend project.
 Follow the [{{release.version}} consumer runtime policy]({{release.sourceUrl}}/docs/node-runtime-compatibility.md#consumer-bounds) for your project.
 The contributor npm floor applies to development in the Markdown Quality repository.
@@ -41,7 +43,7 @@ You can keep the exact Markdown Quality pin and refresh the lockfile to pick up 
 Disable lifecycle scripts with `--ignore-scripts` where your acquisition policy requires it.
 An isolated `tooling/markdown` npm project supports consumers that do not use Node for their application; pass the actual repository root to its commands.
 See the [third-party notices](../THIRD-PARTY-NOTICES.md) for the dependency versions and licenses recorded for the release.
-If `npm audit` reports {{release.katexAdvisory}}, read the [KaTeX audit notice](katex-advisory.md).
+For audits of older published lockfiles, see the [historical KaTeX audit notice](katex-advisory.md).
 
 ## Root discovery
 
@@ -136,8 +138,6 @@ Raise one analyzer ceiling and disable another:
 ```
 
 Unknown keys, versions and rules fail.
-Patterns are relative slash-separated picomatch globs; absolute, backslash, `..` and NUL patterns fail.
-The patched matcher supports bracket negation such as `[!abc]` and treats some complex repeated extglobs as literal text.
 Ignore files, EditorConfig, JavaScript configuration and inline disable comments have no Markdown policy authority.
 
 ## Rule defaults
@@ -164,22 +164,232 @@ Ignore files, EditorConfig, JavaScript configuration and inline disable comments
 | `markdown/no-duplicate-definitions`     | `error` | Including footnote definitions                                                          |
 | `markdown/no-empty-definitions`         | `error` | Including footnote definitions                                                          |
 | `markdown/no-unused-definitions`        | `error` | Including footnote definitions                                                          |
-| `markdown/no-empty-images`              | `error` | Upstream rule                                                                           |
-| `markdown/no-empty-links`               | `error` | Upstream rule                                                                           |
-| `markdown/no-invalid-label-refs`        | `error` | Upstream rule                                                                           |
-| `markdown/no-missing-atx-heading-space` | `error` | Upstream rule                                                                           |
+| `markdown/no-empty-images`              | `error` | Empty image destinations are refused                                                    |
+| `markdown/no-empty-links`               | `error` | Empty links are refused                                                                 |
+| `markdown/no-invalid-label-refs`        | `error` | Invalid reference labels are refused                                                    |
+| `markdown/no-missing-atx-heading-space` | `error` | ATX opening hashes need a following space                                               |
 | `markdown/no-missing-label-refs`        | `error` | GitHub alert labels are allowed                                                         |
-| `markdown/no-reference-like-urls`       | `error` | Upstream rule                                                                           |
-| `markdown/no-reversed-media-syntax`     | `error` | Upstream rule                                                                           |
-| `markdown/no-space-in-emphasis`         | `error` | Upstream rule                                                                           |
+| `markdown/no-reference-like-urls`       | `error` | Use a reference when a destination matches a defined label                              |
+| `markdown/no-reversed-media-syntax`     | `error` | Link and image labels go before their destinations                                      |
+| `markdown/no-space-in-emphasis`         | `error` | Spaces alongside emphasis markers are flagged                                           |
 | `markdown/require-alt-text`             | `error` | Markdown images need alternative text                                                   |
 | `markdown/table-column-count`           | `error` | Including missing cells                                                                 |
 
 Generic link labels, matched case-insensitively after trimming, are `click here`, `here`, `read more`, `more`, `link`, `learn more`, `this link`, `more info`, `more information` and `this page`.
 Placeholder alternatives, matched after trimming, collapsing whitespace and lowercasing, are `image`, `img`, `photo`, `picture`, `screenshot`, `alt text`, `image description`, `alt`, `graphic`, `icon` and `logo`.
 
-Every rule accepts `off`, `info`, `warn` or `error`; `info` reaches ESLint as `warn` but is reported and admitted as information.
+Every rule accepts `off`, `info`, `warn` or `error`.
+The effective `policy.markdownRules` retains `info`, and informational findings use severity `info`.
+Markdown lint findings use diagnostic source `markdown`.
 Formatting whitespace policy, canonical layout and preservation guards are not lint rules and cannot be disabled.
+
+## Sentence layout
+
+The formatter aims for one prose sentence per source line, including in lists and quotations.
+It replaces ordinary spaces or tabs between sentences with a line break and joins a soft continuation with a space.
+Paragraph boundaries, hard breaks and nonbreaking spaces stay in place.
+A period before a lowercase word usually continues the sentence.
+Question marks, exclamation marks and ideographic stops can separate sentences without a capital letter.
+
+- In `Dr. Vale arrived. She sat down.` the break comes before `She`.
+  Decimals such as `3.14` and initials such as `J.` and `J.-P.` stay together.
+- A final capital attached to a word by `&` or `-` can end a sentence.
+  `The run ends with a Q&A. A later step sends the notes.` breaks before `A later`.
+  `The export uses PROV-O. Each record has a source.` breaks before `Each`.
+- Three periods between identifiers with the same stem and decimal suffixes form a range, as in `A_1...A_9`.
+  A factorial before a paired closing floor bracket belongs to the expression, as in `⌊(n−1)!⌋`.
+
+### Wrapped lines
+
+A list continuation can join before code, a link or emphasis.
+The join consumes the continuation indentation.
+A paragraph of a list item is formatted in the same way behind a nested list, a code block or any other block.
+
+Within emphasis, strong text, strikethrough and visible link text, the formatter joins ordinary soft wraps without inserting sentence breaks.
+For example, `**off by\ndefault**` becomes `**off by default**`, where `\n` represents a newline.
+In `[the guide][id]` only the displayed words can rejoin.
+Shortcut and collapsed reference labels retain their spelling because they also identify the target.
+
+The formatter keeps explicit quote continuations, one badge per line, breaks inside code and breaks after an attached `<br>`.
+It also keeps every line break after a sentence stop.
+Closing marks, spaces, tags, comments and footnote references between the stop and the break do not count, and what follows the break does not matter.
+Only three periods directly before a lowercase letter on the next line can rejoin.
+
+### What counts as prose
+
+The sentence pass skips headings and tables.
+Inline code protects its contents, and so do the HTML elements under [raw HTML](#raw-html).
+An inline code span, emphasized phrase or visible link label can start a sentence.
+Images and textless links are opaque.
+Their alternative text, destination, title and fragment supply no next word.
+Changing `[](./)` to `[](../README.md)` after a period therefore cannot create a break.
+Image descriptions and links still receive their own checks.
+
+- A shortcut reference uses its visible label.
+  A defined citation such as `See this.[ref]` can stay attached.
+  A footnote or numeric label ends a word.
+  A period encoded inside a footnote label does not start a new sentence.
+- A symbol or citation without a word can take its cue from following prose or a visible number.
+  In `Ready! [^†] .env contains settings.` the break can precede the defined footnote.
+  A letter after a number can still determine case.
+  Character references supply rendered characters, but an encoded stop cannot itself create an editable boundary.
+  A leading dot in a filename, a relative path or a name such as `.NET` stays part of that name.
+  Likewise, the dots of a range such as `0..N` end no sentence.
+- A bracketed sentence can start a line even with a lowercase letter if its punctuation occurs in the same plain text run.
+  A literal asterisk stays punctuation.
+  Lookahead can cross a soft wrap the formatter will join.
+  A hard break, explicit quote continuation or protected separator stops it.
+  HTML tag names and attributes supply no prose.
+
+### Raw HTML
+
+Ordinary tags such as `<div>`, `<br>`, `<kbd>` and `<img>` do not affect the text around them.
+Some elements keep whitespace or hold another language, so their contents stay as written:
+
+- `code`, `math`, `pre` and `svg`, which can contain inline tags such as `<b>`;
+- `iframe`, `noembed`, `noframes`, `noscript`, `script`, `style`, `textarea`, `title` and `xmp`, which can contain no tags.
+
+Each of them must end in the paragraph, heading, table cell, styled text, link or HTML block in which it starts.
+Formatting stops at the first top-level block in which one of them does not end or contains a tag that it must not contain.
+It also stops where a tag or comment is unfinished, where `<plaintext>` or a `<![CDATA[` section starts and where a `style` attribute sets `white-space` or contains a backslash.
+That block and everything after it stay as written, and so does every footnote.
+A paragraph that refers to a footnote or a link definition within such text stays as written with it.
+A `formatter/held` notice says so once.
+
+For example, `Use <code> here.` without an end tag stops formatting, because a browser keeps the element open in the paragraphs that follow.
+Write a tag that you want to show as inline code or as `&lt;code>`.
+
+### Boxes and tabs of other tools
+
+MkDocs, Docusaurus and similar tools show some lines as a box or a tab.
+GitHub Flavored Markdown reads the same lines as ordinary text and code, so joining them would destroy the box.
+
+- **MkDocs and other Python-Markdown:** a line such as `!!! note "Title"`, `??? note "Title"`, `???+ note "Title"` or `=== "Tab"` starts a box or a tab.
+  It stays as written together with the indented text below it.
+  So does the whole list or quotation that contains one.
+- **Docusaurus, VuePress and Pandoc:** a line that starts with `:::` stays alone and unchanged, and the text next to it is formatted.
+  If the next line is indented by four more columns, the whole block stays as written.
+
+If a layout would change the spaces in a line of colons, that block stays as written, too.
+A `formatter/held` notice names the lines that stay as written.
+Python-Markdown nests lists by four columns, so set `layout.tabWidth` to `4` for such a site.
+
+### Template commands
+
+Jekyll, Hugo and similar tools replace commands such as `{% include file.md %}` and `{{ page.title }}` before Markdown reads the page.
+
+- No character of a command changes, not even a space.
+  A command with several lines keeps every block that it touches as written, because its text can contain blank lines and Markdown.
+  Nothing that Markdown finds in a page limits a command, not even code.
+  Some tools end a command at the first `}}`, and others skip one within quotation marks, so the formatter keeps what any of them would read.
+  The code between `{% highlight %}` and `{% endhighlight %}` stays as written, too, and so does code between two `highlight` shortcodes of Hugo.
+- Formatting creates no complete command.
+  If a character reference such as `&#123;` in an address or a title would turn into one, the block stays as written.
+- A line with nothing but commands stays alone.
+  So do the link definitions right below it.
+  A check accepts each one that is complete in its own line.
+  Any other definition there keeps its block as written, and a check reports it.
+  A definition with a possible title in the next line keeps its block as written, too.
+- Such a line at the left margin below a list stays there, because its text can be the next item.
+- An attribute line of kramdown such as `{:.note}` stays next to its block, too.
+- If Markdown reads a part of a command in another way, for example as a table row, that block stays as written.
+
+A `formatter/held` notice names the lines that stay as written.
+
+A check cannot see which labels an included file defines.
+If it reports such labels as missing, set `markdown/no-missing-label-refs` to `off` for that site.
+
+### Quotations and word endings
+
+Matched quotation marks nest in order.
+The formatter keeps quoted speech together and can break before a separate sentence after the closing marks.
+It recognizes straight and curly pairs, guillemets, Japanese corner brackets and Czech `„` with `“` or `”`.
+An apostrophe inside a word cannot open speech.
+
+- TeX-style speech starts with two backticks and ends with two straight apostrophes in the same prose scope.
+  Both delimiters must be unescaped.
+  Internal padding is allowed around nonempty content.
+  Matched backticks still delimit Markdown code.
+  Punctuation, a citation or the paragraph end may follow a closer.
+  Neither `name = ''` nor `''.length` closes speech.
+- A numeric inch mark cannot close a different kind of quote.
+  In TeX speech, `12'' long` is a measurement.
+  When directional double quotes, guillemets, Japanese corner brackets or full-width parentheses are unbalanced alongside TeX speech, the paragraph keeps its breaks.
+  The formatter also accepts pairs that balance after excluding `”` immediately after digits or primes.
+- A possessive or contraction can continue across markup.
+  After an opaque object the formatter considers only the adjacent ending, matching `'s`, `'d`, `'t`, `'m`, `'ll`, `'ve` or `'re` regardless of case.
+  A later possessive cannot change that reading.
+  A hyphen followed by a letter continues the word except in a lowercase possessive such as `bird's-eye`.
+  Thus `'T-shirt or jacket?'` and `'Re:` can open speech.
+- An adjacent `'s` can follow an unresolved bracketed reference, a paired Liquid tag such as `{% data name %}` or closed inline math.
+  Closed math can take `'st`, `'nd`, `'rd` or `'th`.
+  For example, `$k$'th step. This works.` breaks before `This`.
+- A linked initial belongs to the word if letters continue it, as in `D'[A](./)ngelo`.
+  Otherwise it stays outside the closing single quote.
+  An annotation or attached link normally stays outside quoted punctuation even within emphasis.
+  A linked contraction ending still belongs to the word.
+  A contraction can precede a closer, and nested speech can need two consecutive closing quotes.
+  Code can begin speech even if its first letters resemble a contraction.
+  Use curly quotes or a space before an ambiguous opening mark.
+
+### Inline math and prices
+
+The formatter protects punctuation and spacing inside a selected pair such as `$E = mc^2. Extra terms$`.
+A site can read formulas before Markdown does, so Markdown syntax inside a formula must not change it:
+
+- A paragraph with a pair of double dollars stays as written.
+- So does a paragraph in which a selected pair contains more than plain text, such as emphasis, a link or code.
+  Unlike in rule 3 below, no line break stops such a pair.
+  In `$\{a\}_{k=1}^n$ and $\{b\}_{k=1}^n$`, Markdown reads the text between the underscores as emphasis.
+- A heading or table with such a formula stays as written as a whole.
+  So does every block that Markdown makes out of one display formula, for example a heading out of a line with `=`.
+
+These rules select the pairs in a paragraph:
+
+1. A single dollar can open before a nonspace unless a letter or number immediately precedes it.
+   It can close after a nonspace unless a decimal digit follows directly or after a period or comma.
+   A sign that can open before a number, including `$-5`, never closes.
+2. An odd number of preceding backslashes makes `\$` literal, even inside math.
+   Runs of two or more dollars interrupt pairing.
+   `($)`, `[$]` and `{$}` stay text, but escaped brackets allow the interval `\[$]0, 1[$\]`.
+3. Each opener pairs only with the next unescaped single dollar if it can close.
+   An ordinary soft wrap can join within math.
+   A hard break, quote continuation, heading boundary or sentence end before the break stops the candidate.
+4. When pairs share a sign, first take pairs without a sentence end, then those with an operator before the first sentence end, then the rest.
+   In each group take as many nonoverlapping pairs as fit, then prefer fewer numeric starts, then earlier pairs.
+   A sentence end here is `.`, `!`, `?` or `…` followed by whitespace and a capital, allowing closing marks before the gap and opening marks after it, or any `。`, `！` or `？`.
+   Operators include `=`, `+`, `^`, TeX commands, raised or lowered digits and `-`, `*` or `/` surrounded by whitespace.
+
+The rule does not interpret words.
+`It costs $5. The next one costs $10.` splits before `The`.
+In `It costs $10/month. I paid 5$.` the two signs protect everything between them.
+Use prefix prices consistently or escape literal signs as `\$10` or `5\$`.
+
+### When a break is safe
+
+The printer spells hard breaks with a backslash.
+It keeps a number with its following words if a split would create a list marker.
+A line can be prose only because it is indented, such as `- more text` eight columns in.
+If it does not join the line above, it keeps four spaces so that it starts no list, heading, quote, fence or table.
+A literal heading marker after a hard break gets a backslash.
+A break before inline HTML is possible if it stays in the paragraph.
+When Markdown recovers a link from plain text, the surrounding prose must match the source after accounting for container indentation.
+The link stays protected.
+The `!` introducing an image label with a malformed destination does not end a sentence.
+
+If a sentence has no editable gap or a split would create a block such as a reference definition, a display formula or a tab, the paragraph keeps its breaks.
+For example, `Alpha!Beta.` needs an author to decide whether to add a space.
+A separate paragraph containing `First one. Second one.` still splits.
+The formatter retries structural changes without the affected blocks.
+When layout cannot preserve a block or reach stable output, the block keeps its authored contents.
+If the restored document cannot be verified, the whole document stays as written.
+
+A `formatter/held` notice gives the inclusive line range retained.
+An `info` finding marks a place the formatter cannot safely change and does not block a write, even in strict mode.
+Sentence and formatter errors indicate changes `format` would make.
+After successful formatting, `check` reports no such errors.
+Findings use physical lines in the reported text.
+The `normalize` operation does not apply sentence edits.
 
 ## Selection, boundaries and omissions
 
@@ -187,8 +397,10 @@ Full selection discovers files that match `include`, including hidden authored d
 A broad pattern such as `docs/**` or `**/*` discovers only lowercase `.md` files, so images and other data are never swept in.
 A pattern that names another extension or file opts it in: `"include": ["**/*.md", "**/*.markdown"]`, `**/*.{md,markdown}`, `**/*.MD` or a literal `LICENSE`.
 
-A pattern opts a file in when it would not also match that path with a different extension; matching is case-sensitive.
-Literal arguments after `--` and `--files-json` select exactly those paths; `--files-json '[]'` selects nothing and succeeds.
+A pattern opts a file in when it would not also match that path with a different extension.
+CLI arguments after `--`, entries in `--files-json` or the SDK's `files`, and logical document paths are literal filenames.
+For example, pass `-- 'docs/[draft].md'` to select the file whose name contains brackets.
+An empty list such as `--files-json '[]'` still requires a valid policy.
 
 An explicitly named file or logical document path is checked as GitHub Flavored Markdown whatever its extension and whether or not `include` matches it; only an exclusion omits it.
 MDX is a different dialect: a named `.mdx` file or an include pattern that names MDX fails with `UNSUPPORTED_DIALECT`, and broad patterns never select it.
@@ -210,9 +422,50 @@ Use an independently controlled, stable workspace when other principals can chan
 With `--reconcile-inventory git`, `selection.reconciliationDecisions` explains every tracked Markdown path, as discovery defines it, as `selected`, `excluded`, `not-included` or `operational-boundary`.
 Selected tracked files must be present regular inputs.
 
+### Version 5 glob patterns
+
+The `include` and `exclude` lists use root-relative patterns with forward slashes.
+Matching is case-sensitive on every platform and includes names beginning with a dot.
+Absolute paths, backslashes, `..` segments and NUL characters are invalid.
+
+| Syntax                                                          | Meaning                                                                                                                                                                                                             |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Plain text                                                      | Matches the same text, including spaces. An initial `./` is optional.                                                                                                                                               |
+| `*` and `?`                                                     | Match zero or more characters or one character within one segment, respectively. Neither spans a slash.                                                                                                             |
+| `**`                                                            | Spans directory levels as a whole segment. For example, `docs/**/*.md` finds Markdown directly in `docs` and below it.                                                                                              |
+| `!draft.md`                                                     | One leading `!` complements the individual pattern. It applies within its own list. Later entries cannot restore a path omitted by an exclusion, and exclusions also test ancestor directories.                     |
+| `[abc]`, `[a-c]`, `[!a-c]`                                      | A character class, ascending range, or negated class within a segment.                                                                                                                                              |
+| `[!]`, `[[]`, `[]]`, `[*]`                                      | Match literal `!`, `[`, `]` or `*`, respectively. Use `docs/[[]draft[]].md` when the bracketed filename belongs in a policy pattern.                                                                                |
+| `[[:digit:]]`                                                   | A named POSIX class. Supported names are `alnum`, `alpha`, `ascii`, `blank`, `cntrl`, `digit`, `graph`, `lower`, `print`, `punct`, `space`, `upper`, `word` and `xdigit`.                                           |
+| `*.{md,markdown}`, `file{1..3}.md`                              | Comma-separated alternatives or an ascending range with one character at each endpoint.                                                                                                                             |
+| `@(draft\|review)`, `?(pre-)`, `+(a\|b)`, `*(pre-)`, `!(draft)` | Simple extglobs within one segment. The operators match one alternative, an optional alternative, one or more alternatives, zero or more alternatives, or a segment portion outside the alternatives, respectively. |
+
+`{**/generated/**,**/dist/**}` matches subtrees such as `packages/site/generated` and `packages/site/dist`.
+The slash after `**` at the start of each brace alternative requires a containing directory.
+Use separate patterns `**/generated/**` and `**/dist/**` to cover the root-level directories as well.
+
+`!(*.draft).@(md|markdown)` matches `guide.md` and `guide.markdown` while omitting `guide.draft.md` and `guide.draft.markdown`.
+Use `!(*.draft).@(md|mD|Md|MD)` to select only the four case spellings of the `.md` extension for those non-draft basenames.
+A plain member list such as `[mM]` also matches its literal bracketed spelling.
+For example, `!(*.draft).[mM][dD]` can select `guide.[mM]d` as well as `guide.md`.
+
+Version 5 rejects quotes outside bracket classes, bare pipes, ordinary parentheses, doubled leading negation, unclosed groups or braces, and empty alternatives.
+It rejects empty, reversed or unclosed bracket classes, brace ranges with steps or unsupported endpoints, and postfix `+` or `?` on a group or `+` on a class.
+Groups cannot nest.
+Extglobs cannot span a slash or start their contents with `?`, which earlier tools could read as a literal character.
+Use `[?]` for a literal question mark.
+Star runs are limited to `*` and the whole-segment `**`, and `**(` is invalid.
+A wildcard inside a negated extglob cannot be followed by a suffix with multiple dot-separated components.
+Repetition rejects wildcard-only alternatives, overlapping repetitions of the same character such as `+(a|aa)`, and a single alternative containing `*`.
+
+The CLI and SDK validate both lists before inspecting selected paths or writing any files, including for explicit paths, logical requests and an empty selection.
+An invalid pattern produces `INVALID_PATTERN` and exit code 2, identifying the list and its zero-based entry, for example `exclude[1]`.
+See the [version 5 migration examples](migration-guide.md#version-5-file-selection).
+
 ## Links, fragments, path case and read dependencies
 
-Local links, images and definitions are parsed with maintained mdast/GFM libraries; external URLs are classified without network access.
+The first-party GFM parser resolves local links, images and definitions from the same source ranges used by the Markdown rules.
+It classifies external URLs without network access.
 Path and fragment are percent-decoded separately exactly once; malformed encodings fail.
 
 Contained files and directories are valid targets; root-relative `/path` links fail unless `links.rootRelative` is `"consumer-root"`.
@@ -221,7 +474,7 @@ Link checks refuse protected operational paths before inspecting the target or i
 
 Fragments are validated against `.md` targets and targets that `include` opts in, using one anchor model:
 
-- Generated heading anchors use `github-slugger` over rendered heading text with source-order duplicate suffixes, matched case-insensitively.
+- Generated heading anchors use rendered text, Unicode 13 character classes and source-order duplicate suffixes, matched case-insensitively.
 - Explicit HTML `id` and anchor `name` values match exactly; duplicate explicit IDs are ambiguous.
 - `top`, GitHub line references such as `L10` and a trailing `{#id}` heading suffix are retained compatibility choices, not GFM features.
 - An empty fragment is a document link and passes when the path is valid.
@@ -237,7 +490,9 @@ Markdown images are informational: empty `![](...)` alternatives fail.
 Mark a decorative image with an HTML `<img>` that has `alt=""` or `aria-hidden="true"`.
 Image-only Markdown links and HTML anchors need a meaningful static label from text or image alternatives.
 
-`quality/disallowed-html-construct` reports this finite set, parsed with `parse5` rather than regular expressions:
+The first-party HTML fragment parser reads each Markdown HTML node independently.
+It recovers malformed markup and tracks authored tag locations for `quality/disallowed-html-construct`.
+The rule covers the following constructs.
 
 - GFM tagfilter elements `title`, `textarea`, `style`, `xmp`, `iframe`, `noembed`, `noframes`, `script` and `plaintext`.
 - Event-handler attributes.
@@ -314,7 +569,7 @@ If a later file fails, `qualityStatus` is `incomplete`.
 ## Execution profiles and resource controls
 
 Ordinary operations auto-discover an optional sparse `.markdown-quality-execution.json` at the root; `--execution-profile PATH` selects another file.
-Its `schemaVersion`, when present, must be `3`.
+Its `schemaVersion`, when present, must be `4`.
 Persist an unlimited default for one consumer:
 
 ```json
@@ -352,8 +607,8 @@ Analyzer ceilings, in configuration `analyzerLimits`, the profile's `analyzerLim
 | `maxPathsPerSelectionStage`             |     10,000 | Paths in each explicit input, reconciliation inventory and final selection stage |
 | `maxEnumeratedEntries`                  |    100,000 | Directory entries enumerated, including skipped entries                          |
 | `maxConfigurationBytes`                 |    262,144 | Configuration input bytes                                                        |
-| `sentenceFormatterTimeoutMs`            |     15,000 | Milliseconds of Snapper engine work per group, including initialization          |
-| `maxSentenceFormatterOutputBytes`       |  8,388,608 | UTF-8 bytes per Snapper engine result or compact check group                     |
+| `sentenceFormatterTimeoutMs`            |     15,000 | Milliseconds of sentence work per group, including initialization                |
+| `maxSentenceFormatterOutputBytes`       |  8,388,608 | UTF-8 bytes per sentence result or compact check group                           |
 | `maxTotalDiagnostics`                   |     10,000 | Diagnostics per operation                                                        |
 | `maxDocumentDiagnostics`                |      1,000 | Diagnostics per document                                                         |
 | `maxDiagnosticJsonBytes`                |  4,194,304 | UTF-8 JSON array bytes, separately per document and per operation                |
@@ -433,19 +688,49 @@ const result = await runQuality({ root: ".", mode: "check" });
   Omission and `true` have the same behaviour for ordinary checks.
   The setting does not come from the project file, execution profile or logical request envelope.
 - `readExecutionProfile({ root, profile, invocation, purpose })` resolves a profile's resource policy without analysis.
-- `validateQualityResult(report, expected)` validates an ordinary schema-6 JSON report across JavaScript realms and returns the original report.
+- `validateQualityResult(report, expected)` validates an ordinary JSON report against the installed package's result contract and returns the original report.
+  The first-party lint development build uses result schema 7.
+  It accepts JSON objects from another JavaScript realm.
   In Jest's Node environment, pass the result from `runQuality` directly.
-- `compareCheckReports({ incumbent, candidate, incumbentSchema, candidateSchema, incumbentInputs, candidateInputs })` compares complete read-only check reports and refuses repair or preview receipts.
+- `compareCheckReports({ incumbent, candidate, incumbentSchema, candidateSchema, incumbentInputs, candidateInputs })` compares complete read-only check reports from [supported published versions](#published-report-comparison).
 - `stageCandidateData` and `qualifyGitMarkdown` support trusted qualification; see the [centralized contracts guide](centralized-contracts.md) and [CI trust guide](ci-trust.md).
 
 Unknown and removed option keys fail rather than restoring defaults.
 Schemas are exported as `./configuration-schema`, `./effective-configuration-schema`, `./result-schema`, `./execution-schema` and `./comparison-schema`.
 
-## Result schema 6 essentials
+### Published report comparison
 
-`engine` identifies the module, bindings, upstream source, patch and build used by this package.
-If neither Snapper version declaration is usable, a failed operation reports `TOOL_VERSION` and `tools.snapper` is `unavailable`.
-Successful operations report the admitted Snapper version.
+For each side of `compareCheckReports`, supply the complete physical `check` report, the original `./result-schema` from the exact published package version named in that report, and the captured input manifest.
+The comparator checks the supplied schema against a frozen copy of that published contract, then validates the report against the frozen copy.
+JSON whitespace and object member order are immaterial.
+Array order, keywords, annotations and values must match.
+Unsupported package or report versions, substituted schemas, reports that fail their published schema, and logical, repair or preview receipts produce `INVALID_REPORT`.
+
+The comparator accepts these 14 versions of `@hadden-industries/markdown-quality`.
+The releases in each row exported the same schema.
+
+| Package versions supported                                                            | Result schema generation | Published schema variant |
+| ------------------------------------------------------------------------------------- | ------------------------ | ------------------------ |
+| `0.1.0-alpha.2`, `0.1.0-alpha.3`, `0.1.0-alpha.4`, `1.0.0`, `1.0.1`, `1.0.2`, `1.0.3` | 1                        | `1.0.3`                  |
+| `2.0.0`                                                                               | 4                        | `2.0.0`                  |
+| `3.0.0`                                                                               | 5                        | `3.0.0`                  |
+| `3.0.1`, `3.0.3`, `3.0.4`                                                             | 5                        | `3.0.1`                  |
+| `4.0.0`                                                                               | 6                        | `4.0.0`                  |
+| `4.0.1`                                                                               | 6                        | `4.0.1`                  |
+
+Result schema generations 2 and 3 never shipped in these npm packages.
+Reports from `3.0.2` and unpublished builds are ineligible.
+The comparison output itself uses schema 3.
+Use `validateQualityResult` from the package or development build that produced the new result.
+
+## Result schema 7 essentials
+
+`engine.backend` is `first-party`, and `engine.target` is `node`.
+The engine version matches the installed package.
+Its `sourceSha256` binds a sorted map from the shipped JavaScript paths to their SHA-256 digests.
+`tools.markdownLint`, `tools.markdownLayout` and `tools.sentenceLayout` report the implementing package version.
+`policy.markdownRules` records the effective Markdown rule IDs, their selected severities and any fixed options.
+Markdown rule findings use source `markdown` and sentence findings use `sentence`.
 
 | Field              | Meaning                                                                                                                                       |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -1,22 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import * as prettier from "prettier";
-import { ESLint } from "eslint";
-import markdown from "@eslint/markdown";
-import { fail } from "./contracts.js";
+import { metadata } from "./contracts.js";
 
-/** Actual installed maintained components expose their own version metadata. */
-export function installedToolVersions(snapper) {
-  const versions = {
-    prettier: prettier.version,
-    eslint: ESLint.version,
-    eslintMarkdown: markdown.meta.version,
-    snapper,
+/** Each provider ships with the installed package. */
+export function installedToolVersions() {
+  return {
+    markdownLayout: metadata.version,
+    markdownLint: metadata.version,
+    sentenceLayout: metadata.version,
   };
-  if (
-    Object.values(versions).some(
-      (version) => typeof version !== "string" || !version,
-    )
-  )
-    fail("TOOL_METADATA", "Installed tool version metadata is incomplete.");
-  return versions;
 }

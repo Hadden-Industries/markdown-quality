@@ -2,6 +2,7 @@
 """Windows-runnable tests of qualification receipts as data."""
 
 import base64
+from contextlib import chdir
 import copy
 from datetime import datetime
 import hashlib
@@ -12,6 +13,7 @@ import runpy
 import sys
 import tarfile
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from uuid import UUID
@@ -182,7 +184,8 @@ class QualificationAdmissionTests(unittest.TestCase):
         candidate = "d" * 40
         manifest = "c" * 64
 
-        def replay(path, pin, commit, manifest_sha256):
+        def replay(path, pin, commit, manifest_sha256, *, for_promotion):
+            self.assertTrue(for_promotion)
             lane = next(lane for lane, candidate_path in receipts.items() if candidate_path == path)
             self.assertEqual(pin, pins[lane])
             self.assertEqual((commit, manifest_sha256), (candidate, manifest))
@@ -199,6 +202,33 @@ class QualificationAdmissionTests(unittest.TestCase):
                     admitted(receipts, pins, self.root, candidate, manifest)
                 ubuntu[key] = original
 
+    def test_retired_receipt_is_refused_before_replaying_observations(self):
+        replay = PAIRS["replay_gate"]
+        rows = {
+            "evidence.json": {"runSha256": "a", "gateSha256": "b"},
+            "run.json": {"wasm": {"version": "4.0.1"}},
+            "gate.json": {},
+        }
+        with patch.dict(replay.__globals__, {
+            "pinned_bytes": lambda path, _: encoded(rows[path.name]),
+        }), self.assertRaisesRegex(ValueError, "4\\.0\\.1 performance comparison is retired"):
+            replay(self.root, "seal", "commit", "manifest", for_promotion=True)
+
+    def test_producer_checks_pinned_manifest_before_host_or_install(self):
+        run = PAIRS["run_series"]
+        manifest = self.root / "manifest.json"
+        data = encoded({"version": "4.0.1"})
+        manifest.write_bytes(data)
+        args = SimpleNamespace(wasm_manifest=manifest, wasm_manifest_sha256=digest(data))
+        with patch.dict(run.__globals__, {
+            "actual_host_facts": lambda: self.fail("Producer reached the host before authenticating its manifest"),
+        }):
+            with self.assertRaisesRegex(ValueError, "4\\.0\\.1 performance comparison is retired"):
+                run(args)
+            args.wasm_manifest_sha256 = "0" * 64
+            with self.assertRaisesRegex(ValueError, "Evidence digest differs"):
+                run(args)
+
     def test_public_ledger_accounts_for_the_engine_field_only(self):
         compare = PAIRS["result_field_differences"]
         native = {"backend": "native", "resultSchemaVersion": 5, "resultFields": ["schemaVersion", "diagnostics"]}
@@ -211,7 +241,7 @@ class QualificationAdmissionTests(unittest.TestCase):
     def test_empty_or_substituted_corpora_refuse(self):
         pairs = self.root / "six-corpus"
         pairs.mkdir()
-        summary = {"node": "v26.14.0", "platform": "win32", "corpora": {}}
+        summary = {"node": PAIRS["REFERENCE_NODE"], "platform": "win32", "corpora": {}}
         raw = encoded(summary)
         (pairs / "qualification.json").write_bytes(raw)
         run = {"host": {"system": "win32"}, "corpora": {}}
@@ -447,14 +477,19 @@ class QualificationAdmissionTests(unittest.TestCase):
             "glue": {"sha256": engine["glueSha256"]},
         }}
         (package / "assets/tool-manifest.json").write_bytes(encoded(tool))
+        (package / "cli.js").write_text("export {};\n", encoding="utf-8")
         spec = self.root / "spec.json"
+        workload = self.root / "workload"
+        workload.mkdir()
         document = b"# Clean\n\nOne sentence.\n"
-        (self.root / "README.md").write_bytes(document)
-        spec.write_bytes(encoded({"root": str(self.root), "method": "cli", "mode": "check", "dryRun": False,
+        (workload / "README.md").write_bytes(document)
+        spec.write_bytes(encoded({"root": str(workload), "method": "cli", "mode": "check", "dryRun": False,
                                   "exitCode": 0, "qualityStatus": "clean", "files": ["README.md"],
                                   "inputSha256": {"README.md": digest(document)}}))
 
-        def run(_command, _root, _env, stdout, stderr):
+        def run(command, root, _env, stdout, stderr):
+            self.assertEqual(root, workload)
+            self.assertEqual(Path(command[1]), package.resolve() / "cli.js")
             stdout.write_bytes(encoded(raw))
             stderr.write_bytes(b"")
             return 0, 5, {"timedOut": False, "activeDescendants": 0}
@@ -463,9 +498,18 @@ class QualificationAdmissionTests(unittest.TestCase):
         observer = {"observe_in_owned_scope": lambda operation, *args: operation(*args), "observe_process": run,
                     "isolated_environment": dict, "result_telemetry": OBSERVER["result_telemetry"]}
         main = PAIRS["main"]
-        for observed_version in ("4.1.0", "4.0.0"):
+        cases = [
+            (name, "4.1.0", "4.1.0", None),
+            (name, "4.1.0", "4.0.0", "Captured result differs from the admitted package"),
+            (name, "4.0.0", "4.0.0", "Installed core package version differs"),
+            (name, "4.0.1", "4.0.1", "4.0.1 performance comparison is retired"),
+            ("wrong-package", "4.1.0", "4.1.0", "Unexpected installed core package name"),
+        ]
+        for index, (installed_name, installed_version, observed_version, failure) in enumerate(cases):
             package_data = {"name": name, "version": observed_version}
-            (package / "package.json").write_bytes(encoded({**package_data, "bin": {"markdown-quality": "cli.js"}}))
+            (package / "package.json").write_bytes(encoded({
+                "name": installed_name, "version": installed_version, "bin": {"markdown-quality": "cli.js"},
+            }))
             raw = {"schemaVersion": 6, "package": package_data, "engine": engine, "tools": {"snapper": "0.11.9"},
                    "operation": "check", "dryRun": False, "updateLinks": False, "exitCode": 0,
                    "operationStatus": "completed", "qualityStatus": "clean", "qualityBasis": "input",
@@ -474,26 +518,61 @@ class QualificationAdmissionTests(unittest.TestCase):
                        "path": "README.md", "analysisStatus": "completed", "writeStatus": "not-requested",
                        "candidate": None,
                    }]}
-            output = self.root / observed_version
+            output = self.root / str(index)
             output.mkdir()
-            argv = ["qualify-performance-pairs.py", "--observe", "node", str(package), "wasm", "4.1.0",
+            argv = ["qualify-performance-pairs.py", "--observe", "node", package.name, "wasm", "4.1.0",
                     str(spec), str(output)]
-            with self.subTest(observed_version=observed_version), patch.object(sys, "argv", argv), \
+            with self.subTest(installed_name=installed_name, installed_version=installed_version,
+                              observed_version=observed_version), chdir(self.root), patch.object(sys, "argv", argv), \
                     patch.object(runpy, "run_path", return_value=observer), patch("subprocess.run") as validate_schema:
-                if observed_version == "4.1.0":
+                if failure is None:
                     self.assertEqual(main(), 0)
                     self.assertEqual(PAIRS["read"](output / "observation.json")["version"], "4.1.0")
                     validate_schema.assert_called_once()
                 else:
-                    with self.assertRaisesRegex(ValueError, "Captured result differs from the admitted package"):
+                    with self.assertRaisesRegex(ValueError, failure):
                         main()
                     self.assertFalse((output / "observation.json").exists())
                     validate_schema.assert_not_called()
-                self.assertEqual(PAIRS["read"](output / "stdout.json")["package"]["version"], observed_version)
-                self.assertTrue((output / "process-observation.json").is_file())
+                dispatched = installed_name == name and installed_version == "4.1.0"
+                self.assertEqual((output / "stdout.json").is_file(), dispatched)
+                self.assertEqual((output / "process-observation.json").is_file(), dispatched)
+
+    def test_paired_cli_and_corpus_refuse_entries_owned_by_a_nested_package(self):
+        package = self.root / "package"
+        nested = package / "plugins" / "other"
+        nested.mkdir(parents=True)
+        name = "@hadden-industries/markdown-quality"
+        metadata = {"name": name, "version": "4.1.0"}
+        (package / "package.json").write_bytes(encoded({
+            **metadata, "bin": {"markdown-quality": "plugins/other/cli.js"},
+        }))
+        (nested / "package.json").write_bytes(encoded(metadata))
+        (nested / "cli.js").write_text("process.stdout.write('wrong CLI reached');", encoding="utf-8")
+        spec = self.root / "spec.json"
+        output = self.root / "output"
+        output.mkdir()
+
+        def unexpected(*_args):
+            self.fail("Nested CLI reached operational dispatch")
+
+        observer = {"observe_in_owned_scope": lambda operation, *args: operation(*args),
+                    "observe_process": unexpected, "performance_command": unexpected, "isolated_environment": dict}
+        for action, method in (("--observe", "cli"), ("--observe-workers", "cli"), ("--observe", "corpus")):
+            spec.write_bytes(encoded({"root": str(self.root), "method": method, "mode": "check",
+                                      "files": [], "config": "", "inputSha256": {}}))
+            argv = ["pairs", action, "node", str(package), "wasm", "4.1.0", str(spec), str(output)]
+            with self.subTest(action=action, method=method), patch.object(sys, "argv", argv), \
+                    patch.object(runpy, "run_path", return_value=observer), \
+                    self.assertRaisesRegex(ValueError, "CLI entry does not belong to the admitted package"):
+                PAIRS["main"]()
+        self.assertEqual(list(output.iterdir()), [])
 
     def test_unexpected_exit_and_timeout_preserve_process_resources(self):
         observe = PAIRS["observe"]
+        (self.root / "package.json").write_bytes(encoded({
+            "name": "@hadden-industries/markdown-quality", "version": "4.1.0",
+        }))
         spec = self.root / "spec.json"
         spec.write_bytes(encoded({"root": str(self.root), "method": "direct", "exitCode": 0,
                                   "inputSha256": {}}))
@@ -505,14 +584,16 @@ class QualificationAdmissionTests(unittest.TestCase):
             output = self.root / str(status)
             output.mkdir()
 
-            def run(_command, _root, _env, stdout, stderr):
+            def run(command, _root, _env, stdout, stderr):
+                self.assertEqual(Path(command[3]), self.root.resolve())
                 stdout.write_bytes(b"partial output")
                 stderr.write_bytes(b"observed error")
                 return status, 5, resource
 
             observer = {"observe_process": run, "isolated_environment": lambda: {}}
-            with self.subTest(status=status), self.assertRaisesRegex(ValueError, "Unexpected benchmark exit|deadline"):
-                observe("node", str(self.root), "wasm", "4.1.0", spec, output, observer)
+            with self.subTest(status=status), chdir(self.root.parent), \
+                    self.assertRaisesRegex(ValueError, "Unexpected benchmark exit|deadline"):
+                observe("node", self.root.name, "wasm", "4.1.0", spec, output, observer)
             self.assertEqual(PAIRS["read"](output / "process-observation.json"), {
                 **resource, "processWallMs": 5, "exitCode": status,
                 "stdoutSha256": digest(b"partial output"), "stderrSha256": digest(b"observed error"),

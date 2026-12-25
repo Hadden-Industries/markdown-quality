@@ -25,8 +25,9 @@ export function releaseQualificationJobNames(
   version,
 ) {
   assert.ok(matrix, "Release qualification requires a frozen runtime matrix");
-  const wasm =
-    version !== undefined && releaseContract(version).kind === "core-only";
+  const contract = version === undefined ? undefined : releaseContract(version);
+  const coreOnly = contract?.kind === "core-only";
+  const wasm = contract?.backend === "wasm";
   if (mode === "reused")
     return [
       "resolve",
@@ -44,7 +45,7 @@ export function releaseQualificationJobNames(
         .filter(
           (name) =>
             !["security", "distribution"].includes(name) &&
-            (!wasm || !name.startsWith("native /")),
+            (!coreOnly || !name.startsWith("native /")),
         )
         .map((name) => `fresh / ${name}`),
       "security",
@@ -53,7 +54,7 @@ export function releaseQualificationJobNames(
     ];
   assert.equal(mode, "legacy");
   assert.equal(
-    wasm,
+    coreOnly,
     false,
     "Core-only releases require the versioned qualification workflow",
   );
@@ -75,7 +76,7 @@ export function releaseQualificationJobNames(
 }
 
 export function inactiveQualificationJobs(mode, version) {
-  const wasm = releaseContract(version).kind === "core-only";
+  const wasm = releaseContract(version).backend === "wasm";
   if (mode === "reused") return wasm ? ["fresh", "wasm-verifiers"] : ["fresh"];
   return [];
 }

@@ -26,18 +26,20 @@ import {
   releaseQualificationDirectory,
 } from "./release-coordinates.js";
 const root = fileURLToPath(new URL("../", import.meta.url));
+const oracleQualification = process.argv[2] === "--oracle-qualification";
 if (
-  process.argv.length > 3 ||
-  (process.argv[2] &&
-    ![
-      "--product",
-      "--runtime",
-      "--source",
-      "--qualification",
-      "--ci-producer-qualification",
-      "--ci-installed-qualification",
-      "--test",
-    ].includes(process.argv[2]))
+  !oracleQualification &&
+  (process.argv.length > 3 ||
+    (process.argv[2] &&
+      ![
+        "--product",
+        "--runtime",
+        "--source",
+        "--qualification",
+        "--ci-producer-qualification",
+        "--ci-installed-qualification",
+        "--test",
+      ].includes(process.argv[2])))
 )
   throw new Error(
     "Use npm test, check:full, check:product, check:runtime, check:source or check:qualification.",
@@ -123,23 +125,10 @@ function node(args, env = process.env) {
   }
 }
 async function checkFormatter() {
-  const tool = JSON.parse(
-    readFileSync(
-      new URL("../assets/tool-manifest.json", import.meta.url),
-      "utf8",
-    ),
-  );
-  if (tool.schemaVersion !== 3 || tool.engine?.backend !== "wasm")
-    throw new Error("Unrecognized formatter manifest version.");
-  const { resolveSnapperTool } = await import("../src/snapper-tool.js");
-  const { verifySnapperAssets } = await import("../src/snapper-assets.js");
-  resolveSnapperTool();
-  verifySnapperAssets();
-  node([
-    "test/snapper-wasm-bindings.mjs",
-    "assets/wasm/snapper.js",
-    "assets/wasm/snapper_bg.wasm",
-  ]);
+  const { resolveEngineTool, verifyEngineSources } =
+    await import("../src/engine-identity.js");
+  resolveEngineTool();
+  verifyEngineSources();
 }
 function runPackageTests() {
   const partition = producerPartition
@@ -243,6 +232,20 @@ function runPackageTests() {
 }
 
 async function verify() {
+  if (oracleQualification) {
+    node(
+      [
+        "scripts/formatter-oracle/qualify-comparison.mjs",
+        ...process.argv.slice(3),
+      ],
+      Object.fromEntries(
+        Object.entries(process.env).filter(
+          ([name]) => !/^(?:NODE_OPTIONS|NODE_TEST_CONTEXT)$/iu.test(name),
+        ),
+      ),
+    );
+    return;
+  }
   // The source stage needs only the locked Node toolchain. Qualification retains
   // its Python admission and every native/producer check.
   if (process.argv[2] === "--source") {

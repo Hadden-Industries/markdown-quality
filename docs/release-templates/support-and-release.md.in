@@ -7,6 +7,18 @@ To prepare or promote a package, follow the [release runbook]({{release.sourceUr
 
 ## Version {{release.version}}
 
+The single core archive supplies first-party JavaScript for file selection, schema validation, Markdown and HTML parsing, lint, layout and sentence boundaries.
+There are no third-party production dependencies or WebAssembly files.
+Development dependencies remain available for independent comparisons.
+
+Keep configuration schema 4 and preset `authored-gfm@2`.
+Review glob patterns before upgrading and regenerate trusted producer profiles with execution schema 4.
+Use result schema 7 and the matching installed validator.
+The [migration guide](migration-guide.md#{{release.migrationAnchor}}) describes the changed tool fields and diagnostic sources.
+The [comparison contract](consumer-guide.md#published-report-comparison) requires exact published schemas.
+
+## Version 4.0.1
+
 ### Cross-realm validation and normalization
 
 `validateQualityResult` accepts the result returned by `runQuality` directly in Jest's Node environment.
@@ -21,14 +33,13 @@ This also applies to the verification of supported link and definition destinati
 
 ### Wrapped paragraph formatting
 
-`format` repairs wrapped Markdown paragraphs where text such as `orange/white` precedes a relative link in the next sentence.
-It restores one sentence per line for both short and long link destinations and preserves the link target and inline code.
-`check` accepts the repaired paragraph.
+Version 4.0.1 corrected sentence breaks when a slash in prose precedes a relative link.
+Version 5 preserves that behavior for paths and prose such as `orange/white` followed by a sentence with a link.
 
-### Upgrade from {{release.previousVersion}}
+### Upgrade from 4.0.0
 
 Update the package pin and lockfile, then run the project's Markdown checks.
-[Migration guide](migration-guide.md#{{release.migrationAnchor}})
+[Migration guide](migration-guide.md#from-400-to-401)
 
 ## Version 4.0.0
 
@@ -277,15 +288,14 @@ Preserve third-party license texts and attribution.
 Public registry access does not waive source obligations.
 The repository's original `LICENSE` bytes are verified by the full check.
 
-ESLint and ESLint Markdown are regular npm dependencies.
-Consumers resolve their transitive dependencies through their own lockfiles.
+Fresh root and isolated consumers must install without lifecycle scripts or overrides, retain a valid dependency tree, and reinstall offline from their frozen locks.
+Consumers resolve compatible runtime dependencies through their own lockfiles.
 Producer overrides apply only to the repository's own install.
-
-Fresh root and isolated consumers must install without lifecycle scripts or overrides, retain a valid native dependency tree, pass the KaTeX reachability tests, and reinstall offline from their frozen locks.
 Release qualification retains the raw recipient audits alongside the distribution and recipient SBOMs.
-The release gate accepts only the reviewed KaTeX advisory and its exact dependency chain.
-The README shipped with the npm package links to the versioned advisory.
-[KaTeX dependency advisory](katex-advisory.md)
+
+Published 4.0.x releases installed ESLint and ESLint Markdown as runtime dependencies.
+Their qualification tested the KaTeX path and recorded a reviewed exception for the exact advisory and dependency chain.
+[Historical KaTeX dependency advisory](katex-advisory.md)
 
 Tooling qualification allows twenty minutes per npm install or ci operation, thirty minutes per Node test suite and up to 120 minutes per enclosing job.
 Evidence uploads have a five-minute step budget; bounded acquisition and extraction have a fifteen-minute collection budget.

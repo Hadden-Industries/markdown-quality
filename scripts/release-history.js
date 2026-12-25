@@ -11,7 +11,10 @@ import {
   readStagingJournal,
 } from "./release-staging-evidence.js";
 import { validatePublicationOrigins } from "./publication-origins.js";
-import { verifyReleaseAcceptance } from "./release-acceptance.js";
+import {
+  ownerDecisionSchemaVersions,
+  verifyReleaseAcceptance,
+} from "./release-acceptance.js";
 import assert from "node:assert/strict";
 import {
   decodeHistoryCheckpoint,
@@ -258,6 +261,7 @@ function verifyCurrentWriterFiles(entry, version, reservedDecisions) {
       release,
       manifestSha,
       "review",
+      { historical: true },
     );
     assert.equal(review.controller, entry.run.head_sha);
     const map = JSON.parse(file("frozen-release/publication-origins.json"));
@@ -318,7 +322,10 @@ function verifyCurrentWriterFiles(entry, version, reservedDecisions) {
   const effects = verifyEffectJournal(journal, context);
   if (job === "archive") {
     const acceptance = JSON.parse(approval);
-    assert.equal(acceptance.schemaVersion, 3);
+    assert.equal(
+      acceptance.schemaVersion,
+      ownerDecisionSchemaVersions(acceptance.version).at(-1),
+    );
     assert.equal(acceptance.phase, "acceptance");
     assert.equal(releaseContract(acceptance.version).kind, "core-only");
     assert.equal(acceptance.repository, repository);
@@ -2608,6 +2615,7 @@ async function admitRecoveryTargets(
         verifyTag: verifyReleaseTag,
       });
       const acquired = acquireIndexedRelease(release, scratch, gh, {
+        historical: true,
         retainedQualification: qualified,
       });
       assert.deepEqual(acquired.qualified, qualified);

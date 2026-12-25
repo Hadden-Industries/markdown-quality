@@ -1,6 +1,8 @@
 # Migration guide
 
 - [{{release.previousVersion}} to {{release.version}}](#{{release.migrationAnchor}})
+- [First-party result identity](#first-party-result-identity)
+- [4.0.0 to 4.0.1](#from-400-to-401)
 - [3.0.4 to 4.0.0](#from-304-to-400)
 - [Historical migrations to 3.x](#historical-migrations-to-3x)
 - [2.x to 3.0](#from-20-to-30)
@@ -15,11 +17,88 @@ npm install --save-dev --save-exact --ignore-scripts --omit=optional @hadden-ind
 npm exec -- markdown-quality check --root .
 ```
 
-Keep configuration schema 4, execution profile schema 3, result schema 6 and the `authored-gfm@2` preset.
+Keep configuration schema 4 and `authored-gfm@2`.
+Regenerate execution profiles against the exact new installed core.
+Use profile schema 4 and the new package, engine, archive and lock identities.
+A schema-3 profile belongs to its original producer.
+Use result schema 7 for new reports.
 Use the installed validator for new results from that package version.
 If you call the SDK in Jest's Node environment, pass the report returned by `runQuality` directly to `validateQualityResult`.
 Consumers that use the serialized JSON contract can continue to parse reports before validating them.
 [Release notes](support-and-release.md#{{release.versionAnchor}})
+
+## First-party result identity
+
+Read `policy.markdownRules` in place of `policy.eslintRules` for the effective Markdown rule settings.
+Read `tools.markdownLint` in place of `tools.eslintMarkdown` for Markdown lint provenance.
+The new value identifies the Markdown Quality package version implementing the rules.
+Use diagnostic source `markdown` for findings previously grouped under `eslint`.
+Rule IDs and the `off`, `info`, `warn` and `error` configuration values remain available.
+An informational setting stays `info` in the effective rule policy.
+
+Replace `tools.prettier` with `tools.markdownLayout` and `tools.snapper` with `tools.sentenceLayout`.
+These fields carry the implementing package version.
+Use source `sentence` for findings previously grouped under `snapper`.
+Verify the engine's package version and source digest in place of the previous WASM and glue hashes.
+The core has no production npm dependencies.
+Use the [historical KaTeX audit notice](katex-advisory.md) when examining a lockfile for a published release that installed those dependencies.
+
+### Version 5 sentence layout
+
+Review a format preview when upgrading documents that mix punctuation, citations, symbols and Markdown markup.
+The [first-party sentence policy](consumer-guide.md#sentence-layout) preserves the checked release examples and corpus results.
+Other punctuation decisions can differ from 4.0.1.
+Images and empty-label links no longer supply sentence text.
+For example, the punctuation in a shortcut image label cannot block sentence repairs in another paragraph.
+Shortcut references preserve the roles of inline code and emphasis, and escaped file names can supply the next word.
+Keep the existing independent link, accessibility and literal-preservation checks enabled.
+
+### Version 5 file selection
+
+Review the `include` and `exclude` lists in the policy you use, including any policy selected with `--config`.
+Version 5 refuses ambiguous or unsupported globs before inspecting selected paths or writing files.
+For example, `INVALID_PATTERN` for `exclude[1]` identifies the second exclusion, even if an explicit path list is empty.
+
+Rewrite entries according to the filenames you intend to select or omit.
+
+| If the earlier entry used                                                                     | Express that intent in version 5                                                                                                                                                                                       |
+| --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Quoted text in `docs/*"draft"*.md`                                                            | Use `docs/*draft*.md` to match names containing `draft`. For a literal bracketed name use `docs/[[]draft[]].md`.                                                                                                       |
+| Bare alternation in `docs/a.md\|docs/b.md`, or grouping in `docs/(draft\|review).md`          | Use the two entries `docs/a.md` and `docs/b.md`, or use `docs/@(draft\|review).md` for the one-segment alternatives.                                                                                                   |
+| A postfix operator in `docs/guide(s)?.md` or `docs/[0-9]+-guide.md`                           | Use `docs/guide?(s).md` for an optional `s`. For a digit prefix of one or two digits, spell the widths explicitly as `docs/{[0-9],[0-9][0-9]}-guide.md`.                                                               |
+| Doubled negation in `!!docs/draft.md`                                                         | Use `docs/draft.md` for a positive match. To omit that file, put the positive pattern in `exclude`.                                                                                                                    |
+| A stepped range in `docs/file{1..5..2}.md`, or an unclosed list in `docs/*.{md,markdown`      | Write `docs/file{1,3,5}.md` or `docs/*.{md,markdown}`.                                                                                                                                                                 |
+| A star run in `docs/**draft.md`, or globstars inside a group in `docs/@(draft/**\|review/**)` | Use `docs/*draft.md` for files directly in `docs` or `docs/**/*draft.md` for recursive matching. Use separate entries `docs/draft/**` and `docs/review/**` for the two subtrees.                                       |
+| Overlapping repeat alternatives in `docs/+(a\|aa).md`                                         | Use `docs/+(a).md` to match one or more occurrences of `a`. If you meant a literal filename, use a literal path argument for a one-file check, or spell the literal metacharacters with bracket classes in the policy. |
+| Multi-dot suffixes in `docs/!(*.draft).en.md`                                                 | To select English Markdown and omit draft basenames, put `docs/*.en.md` in `include` and add `docs/*.draft.en.md` to `exclude`. Keep your other entries and extensions as needed.                                      |
+
+Use the [version 5 glob grammar](consumer-guide.md#version-5-glob-patterns) to check bracket classes and supported extglobs.
+For a one-off literal selection, pass `-- 'docs/[draft].md'` or use `--files-json`.
+Literal selection still applies the policy's exclusions.
+
+Compare the selected file set with a saved check from the previous package before applying a write.
+With `--reconcile-inventory git`, the report explains how the policy treated each tracked Markdown path.
+
+### Archived check reports
+
+For each side of `compareCheckReports`, pass the completed physical `check` report, the original `./result-schema` exported for the exact published package version named in the report, and the captured input manifest.
+The comparator validates each report against the frozen published schema for that release after checking that the supplied schema is the same JSON value.
+Object member order and JSON whitespace can differ.
+Array order, keywords, annotations and values must match.
+An unsupported version, substituted schema or report that fails its published schema produces `INVALID_REPORT`.
+
+The [published report comparison table](consumer-guide.md#published-report-comparison) lists all 14 supported releases across result schema generations 1, 4, 5 and 6.
+Use the exact schema variant for the release, including the two published variants in each of generations 5 and 6.
+Result schema generations 2 and 3 were unpublished.
+Reports from `3.0.2` and unpublished builds are ineligible.
+For fresh results, including those from a development build, use `validateQualityResult` from the installed package that produced them.
+The comparison output still uses schema 3.
+
+## From 4.0.0 to 4.0.1
+
+Update the exact package pin and the consumer lock together.
+Retain configuration schema 4, execution profile schema 3, result schema 6 and the `authored-gfm@2` preset.
+Use the matching installed validator to check reports returned from another JavaScript realm.
 
 ## From 3.0.4 to 4.0.0
 
@@ -89,7 +168,7 @@ process.exitCode = report.exitCode;
 The effective configuration uses schema 4 and operation results use schema 6.
 Results still report the Snapper version in `tools.snapper` and add the Wasm backend and artifact provenance in `engine`.
 Validate each new operation result against the installed package's schema.
-To compare an archived version 1–5 result, pass its original schema and captured inputs to `compareCheckReports`.
+In 4.0.0, `compareCheckReports` accepted archived result schema generations 1–5 with the original schema and captured inputs.
 The comparison output retains schema 3.
 
 ### Formatting around an HTML line break

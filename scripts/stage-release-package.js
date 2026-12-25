@@ -23,7 +23,10 @@ import {
   verifyRecordedReleaseChannel,
   releaseVersion,
 } from "./release-coordinates.js";
-import { verifyReleaseAcceptance } from "./release-acceptance.js";
+import {
+  ownerDecisionSchemaVersions,
+  verifyReleaseAcceptance,
+} from "./release-acceptance.js";
 import { verifyStageGuards } from "./release-stage-guards.js";
 import { admitPriorReleaseEffects } from "./release-history.js";
 
@@ -209,7 +212,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   );
   assert.equal(
     review.schemaVersion,
-    releaseContract(release.version).kind === "core-only" ? 3 : 2,
+    ownerDecisionSchemaVersions(release.version).at(-1),
   );
   assert.equal(map.decision.reviewSha256, process.env.REVIEW_SHA);
   const admission = await preflightStageHistory(

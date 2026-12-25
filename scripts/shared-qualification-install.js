@@ -22,6 +22,8 @@ import {
 import { npmCommand } from "./commands.js";
 import { archiveDigests } from "./release-bytes.js";
 import { corePackage, nativeReleasePackages } from "./release-identity.js";
+import { releaseContract } from "./release-coordinates.js";
+import { assertFirstPartyDependencies } from "./core-package-stage.js";
 
 const memberName = (root, path) => relative(root, path).split(sep).join("/");
 
@@ -279,6 +281,28 @@ export async function withTrustedQualificationInstall(
         windowsHide: true,
       },
     );
+    if (
+      releaseContract(profile.trustedProducer.packageVersion).backend ===
+      "first-party"
+    ) {
+      const metadata = JSON.parse(
+        decode(
+          readBoundedFile(
+            installed,
+            "package.json",
+            profile.maxStagedDataBytes,
+            "PRODUCER_IDENTITY",
+            "Installed core metadata exceeds the admission bound.",
+          ).bytes,
+        ),
+      );
+      assertFirstPartyDependencies(metadata);
+      if (lstatSync(join(installed, "node_modules"), { throwIfNoEntry: false }))
+        fail(
+          "PRODUCER_IDENTITY",
+          "Unexpected nested dependencies in installed first-party core.",
+        );
+    }
     return await qualify(entry);
   } finally {
     verifyPrivateDirectory(temporary, identity);

@@ -2,10 +2,10 @@
 
 # JSON development checks
 
-Markdown Quality declares `@hadden-industries/json-quality` as an ordinary `>=1.0.2` devDependency in the root [package.json](../package.json).
-Root `npm ci --ignore-scripts` installs it and its matching optional platform package using the root npm lockfile.
+Markdown Quality declares `@hadden-industries/json-quality` as an ordinary `>=2.0.0` devDependency in the root [package.json](../package.json).
+Root `npm ci --ignore-scripts` installs the single package (including its bundled native binaries) using the root npm lockfile.
 Npm owns dependency resolution and package integrity, as it does for the other development dependencies.
-The 4.0.1 source lockfile resolves JSON Quality to 1.0.2.
+The 5.0.0 source lockfile resolves JSON Quality to 2.0.0.
 
 It is development tooling, outside product dependencies, exports and npm contents.
 The package's public API owns discovery, parsing, quality rules, formatting, normalization, budgets, guarded writes and streamed completion.
@@ -13,7 +13,7 @@ Repository Python owners supply original admitted compressed/archive bytes and p
 
 Use the producer Node and npm versions in [node-support.json](../assets/node-support.json) to reproduce the repository's JSON checks.
 The locked JSON Quality package declares Node.js `>=22.13.0`.
-Markdown Quality 4.0.1 declares Node.js `>=22.13.0`.
+Markdown Quality 5.0.0 declares Node.js `>=22.13.0`.
 
 The [runtime compatibility record](node-runtime-compatibility.md) separates consumer minima from development tooling.
 After installation, `node scripts/runRepositoryJsonQuality.mjs --version` prints the version used by the repository's JSON commands.
@@ -31,7 +31,7 @@ npm run check:json
 The retired `inventory`, `lint`, `check-format`, `format-check` and `producers` operations fail without aliases.
 The adapter fixes the repository root.
 
-The engine uses cohort 6, configuration schema 4, event schema 5 and native protocol 5, with newline-delimited events selected by `--ndjson`.
+The engine uses cohort 10, configuration schema 4, event schema 7 and native protocol 5, with newline-delimited events selected by `--ndjson`.
 The adapter's `openRepositoryJsonSession()` streams `check()`; consume the final `execution-terminal` and close the session in `finally`.
 Whole-document aggregate results and request/response envelopes are retired.
 For supplied bytes, follow the installed package's `openJsonSourceSession()` contract.
@@ -40,8 +40,8 @@ Policy admission uses `resolveJsonQualityPolicy()` and path contracts use `resol
 The repository policy migrates `allowFormatWrites`, `preserveNfcValues` and `exclude` to `allowSourceRewrites`, `nfcExemptStringValues` and `excludeUntrackedSources`.
 Exact value pins, protected presentation, tracked-source visibility and native authority checks retain their existing meaning.
 
-Filesystem repairs require `--write` or `--dry-run`; the `format:json` and `normalize:json` scripts select `--write` explicitly.
-Literal writer selection follows `--`; an explicitly empty selection is refused, and normalization requires a nonempty writable selection.
+Filesystem repairs require `--write` or `--dry-run` with either `--all` or literal files after `--`; the `format:json` and `normalize:json` scripts select `--write --all` explicitly.
+Named repairs through the repository adapter require `--preflight=repository` to preserve repository obligations, and an explicitly empty `--` selection is refused.
 Checking always covers complete owned physical/native scope and cannot be filtered through the retired `--files` option.
 These JSON-tool spellings do not change Markdown Quality's own CLI.
 
@@ -81,10 +81,10 @@ Membership and bytes were independently verified inside the registry-SRI-checked
 Semantic checks still apply to these original members; the native supplier rejects changed identity.
 
 The archive reader reconciles package contents with the paths, sizes and hashes in the release manifest.
-Version 4.0.1 uses npm dependencies outside the core tarball.
+Version 5.0.0 uses npm dependencies outside the core tarball.
 For retained archives with bundles, the reader also checks bundled manifests and the ESLint and Ajv runtime JSON used by those archives.
 
-Exact generated native documents use their producer's JSON indentation contract and receive all semantic checks.
+Exact generated documents for historical native artifacts use their producer's JSON indentation contract and receive all semantic checks.
 Two original Linux crate-author strings retain their exact decoded NFC exceptions by JSON pointer, UTF-8 byte length and SHA-256; no whole-file normalization waiver applies.
 The Windows reports contain no corresponding non-NFC strings, so they receive no speculative exception.
 
@@ -99,8 +99,8 @@ It retains the raw source separately and records original/output hashes and dupl
 Conflicting values, other duplicate names and non-JSON constants fail before replacement.
 Fresh artifacts must be built, frozen, reconciled and qualified; previously published archives are never edited in place.
 
-The v4 package qualifier packs the single core into `dist/json-qualification-v4`.
-Earlier native-family generations use `dist/json-qualification`.
+The v5 package qualifier packs the first-party core into `dist/json-qualification-v5`.
+The v4 WebAssembly family uses `dist/json-qualification-v4`, and earlier native families use `dist/json-qualification`.
 The archive reader reconciles complete tar membership, member sizes and hashes against the staged inventory before streaming the core's JSON to the shared analyzer.
 It rejects traversal, links, case aliases, duplicates and excessive compressed or expanded input.
 

@@ -1,13 +1,61 @@
-# Paired Snapper release qualification
+# Paired performance qualification
 
+V5 qualification uses the [current packed-corpus gates](performance-qualification.md#packed-and-hosted-qualification) and the [release runbook](release-operations.md#reuse-performance-evidence).
+
+## Retired first-party paired measurement
+
+The maintainer retired the 4.0.1 comparison for new qualification.
+The previous paired procedure below records historical evidence.
+Its producer and release admission are disabled for new comparisons against that version.
+The signed v5 correctness comparisons and candidate-only time and memory checks continue.
+Version 5.0.0 sets the first-party performance baseline without paired release evidence.
+Each packed corpus must complete six runs on Windows x64 and Linux x64 within the existing 30-second and 512 MiB limits.
+The hosted [product-corpus run](performance-qualification.md#packed-and-hosted-qualification) remains a separate requirement on the trusted platform lanes.
+
+The historical producer used Windows x64 and hardware-backed Ubuntu 26.04 with the same reference Node and consumer npm from [the runtime policy](../assets/node-support.json).
+It used the published 4.0.1 core, independently admitted installations, exact archive manifests and lockfiles, and frozen corpus inputs.
+
+```sh
+python scripts/qualify-first-party-pairs.py \
+  --node NODE --npm-cli NPM_CLI --source-repository REPOSITORY \
+  --baseline-consumer BASELINE_INSTALL --baseline-manifest BASELINE_MANIFEST \
+  --baseline-manifest-sha256 BASELINE_MANIFEST_SHA256 \
+  --baseline-lock-sha256 BASELINE_LOCK_SHA256 --baseline-commit BASELINE_COMMIT \
+  --candidate-consumer CANDIDATE_INSTALL --candidate-manifest CANDIDATE_MANIFEST \
+  --candidate-manifest-sha256 CANDIDATE_MANIFEST_SHA256 \
+  --candidate-lock-sha256 CANDIDATE_LOCK_SHA256 --candidate-commit CANDIDATE_COMMIT \
+  --dependency-cache OFFLINE_NPM_CACHE --corpora CORPUS_ROOT --output NEW_EVIDENCE_DIRECTORY
+```
+
+On Ubuntu, also pass `--ubuntu-provenance` and `--ubuntu-provenance-sha256`.
+For data-only corpus snapshots, pass the trusted object repositories through `--owlapi-source` and `--webvowl-source`.
+Use `--prepare-only` to admit and stage inputs without measuring.
+
+Admit both platform observations before preparing the owner review.
+
+```sh
+python scripts/qualify-first-party-pairs.py --admit-release \
+  --windows WINDOWS_EVIDENCE --windows-evidence-sha256 WINDOWS_SHA256 \
+  --ubuntu UBUNTU_EVIDENCE --ubuntu-evidence-sha256 UBUNTU_SHA256 \
+  --source-repository REPOSITORY \
+  --baseline-commit BASELINE_COMMIT --baseline-manifest-sha256 BASELINE_MANIFEST_SHA256 \
+  --candidate-commit CANDIDATE_COMMIT --candidate-manifest-sha256 CANDIDATE_MANIFEST_SHA256
+```
+
+Retain the exact schema-2 JSON emitted on stdout for the owner decision.
+
+## Historical v4 paired measurement
+
+This procedure and its measurements concern the native 3.0.4 control and the WebAssembly 4.0.0 candidate.
 An owner may [reuse a retained comparison](release-operations.md#reuse-performance-evidence) when the shipped implementation and entry points match.
 
 Run [the paired qualifier](../scripts/qualify-performance-pairs.py) on Windows x64 and hardware-backed Ubuntu 26.04 AMD64 after the runtime and packaging slices are signed.
-Both lanes use Node 26.14.0, the clean native control at commit 47e65d53dfd373ee5b087130ee2219e2c6797f35 and the same exact clean core-only candidate.
+For new runs both lanes use Node 26.15.0, the clean native control at commit 47e65d53dfd373ee5b087130ee2219e2c6797f35 and the same exact clean core-only candidate.
 Keep both consumers' npm locks and install from the admitted archives with lifecycle scripts disabled.
 Both installations must match all 157 frozen non-wrapper dependency records.
 The verifier compares each installed package directory with the npm archive authenticated by that record’s integrity.
 
+Use the verifier from the original measurement revision when replaying older evidence under its recorded toolchain.
 Provide the reference Node executable and npm 11.21.2 entry point through `--node` and `--npm-cli`.
 Pass both installed consumer roots, sibling release manifests and their independently obtained SHA-256 digests using `--native-consumer`, `--native-manifest`, `--native-manifest-sha256`, `--wasm-consumer`, `--wasm-manifest` and `--wasm-manifest-sha256`.
 Pass each independently hashed `package-lock.json` with `--native-lock-sha256` and `--wasm-lock-sha256`.

@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import {
+  processLogicalDocument,
+  runQuality,
+  validateQualityResult,
+} from "../src/quality.js";
+import { consumer, fixtureCommandTimeoutMs } from "./helpers.js";
+
+const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
+const file = "guide (notes) [draft].md";
+const original = Buffer.from("Alpha. Beta.\n");
+const formatted = Buffer.from("Alpha.\nBeta.\n");
+const malformed = "docs/{*.markdown,*.md";
+const invalidExclusions = { exclude: ["docs/generated/**", malformed] };
+
+function cliReport(root, args, status, input) {
+  const child = spawnSync(
+    process.execPath,
+    [cli, "format", "--root", root, "--json", ...args],
+    {
+      input,
+      encoding: "utf8",
+      timeout: fixtureCommandTimeoutMs,
+      windowsHide: true,
+    },
+  );
+  assert.equal(child.error, undefined);
+  assert.equal(child.status, status, child.stdout + child.stderr);
+  return JSON.parse(child.stdout);
+}
+
+function assertUnchanged(root, report, list) {
+  validateQualityResult(report, { exitCode: 2 });
+  assert.equal(report.operationStatus, "failed");
+  assert.deepEqual(report.writtenPaths, []);
+  assert.deepEqual(report.documentResults, []);
+  assert.equal(report.errors.length, 1);
+  assert.equal(report.errors[0].code, "INVALID_PATTERN");
+  assert.match(
+    report.errors[0].message,
+    new RegExp(String.raw`\b${list}\[1\]`, "u"),
+  );
+  assert.deepEqual(readFileSync(join(root, file)), original);
+}
+
+test("SDK rejects an invalid whole policy for physical, empty and logical formatting", async (t) => {
+  for (const [list, policy] of [
+    ["include", { include: ["**/*.md", malformed] }],
+    ["exclude", invalidExclusions],
+  ]) {
+    const root = consumer(t, { [file]: original }, policy);
+    for (const files of [[file], []]) {
+      const report = await runQuality({ root, mode: "format", files });
+      assertUnchanged(root, report, list);
+    }
+    const logical = await processLogicalDocument({
+      root,
+      mode: "format",
+      path: file,
+      content: original,
+    });
+    assertUnchanged(root, logical, list);
+    assert.equal(logical.document, null);
+  }
+});
+
+test("CLI rejects a later invalid exclusion before physical, empty and logical formatting", (t) => {
+  const root = consumer(t, { [file]: original }, invalidExclusions);
+  for (const selection of [
+    ["--", file],
+    ["--files-json", "[]"],
+  ]) {
+    const report = cliReport(root, ["--write", ...selection], 2);
+    assertUnchanged(root, report, "exclude");
+  }
+  const logical = cliReport(
+    root,
+    ["--stdin-request"],
+    2,
+    JSON.stringify({
+      path: file,
+      requestId: "glob-policy",
+      contentBase64: original.toString("base64"),
+    }),
+  );
+  assertUnchanged(root, logical, "exclude");
+  assert.equal(logical.document, null);
+});
+
+test("raw stdin admits glob policy before checking its target directory", (t) => {
+  for (const [policy, code] of [
+    [invalidExclusions, "INVALID_PATTERN"],
+    [{ exclude: ["docs/generated/**"] }, "INVALID_FILE"],
+  ]) {
+    const root = consumer(t, { "docs/guide.md": original }, policy);
+    const child = spawnSync(
+      process.execPath,
+      [cli, "format", "--root", root, "--stdin", "--stdin-filepath", "docs"],
+      {
+        input: original,
+        encoding: "utf8",
+        timeout: fixtureCommandTimeoutMs,
+        windowsHide: true,
+      },
+    );
+    assert.equal(child.error, undefined);
+    assert.equal(child.status, 2, child.stdout + child.stderr);
+    assert.equal(child.stdout, "");
+    assert.match(child.stderr, new RegExp(`^${code}:`, "u"));
+    if (code === "INVALID_PATTERN")
+      assert.match(child.stderr, /\bexclude\[1\]/u);
+    assert.deepEqual(readFileSync(join(root, "docs/guide.md")), original);
+  }
+});
+
+test("raw check keeps strict mode in a policy failure report", (t) => {
+  const root = consumer(t);
+  const child = spawnSync(
+    process.execPath,
+    [
+      cli,
+      "check",
+      "--root",
+      root,
+      "--stdin",
+      "--stdin-filepath",
+      "README.md",
+      "--strict",
+      "--json",
+      "--config",
+      "missing.json",
+    ],
+    {
+      input: original,
+      encoding: "utf8",
+      timeout: fixtureCommandTimeoutMs,
+      windowsHide: true,
+    },
+  );
+  assert.equal(child.status, 2, child.stderr);
+  const report = JSON.parse(child.stdout);
+  assert.equal(report.errors[0].code, "MISSING_CONFIG");
+  assert.equal(report.strict, true);
+});
+
+test("an admitted ancestor exclusion leaves an explicitly requested file unchanged", (t) => {
+  const excluded = "docs/draft/guide.md";
+  const selected = "docs/review/guide.md";
+  const pattern = "docs/{draft,intro}/";
+  const root = consumer(
+    t,
+    { [excluded]: original, [selected]: original },
+    { exclude: [pattern] },
+  );
+  const result = cliReport(root, ["--write", "--", excluded, selected], 0);
+  validateQualityResult(result, { exitCode: 0 });
+  assert.deepEqual(result.selection.files, [selected]);
+  assert.deepEqual(result.selection.omissions, [
+    { path: excluded, pattern, matchedPath: "docs/draft/", reason: "excluded" },
+  ]);
+  assert.deepEqual(result.writtenPaths, [selected]);
+  assert.deepEqual(readFileSync(join(root, excluded)), original);
+  assert.deepEqual(readFileSync(join(root, selected)), formatted);
+});
+
+test("valid glob policies keep SDK and CLI literal paths independent of glob syntax", async (t) => {
+  const root = consumer(
+    t,
+    { [file]: original },
+    { exclude: ["docs/generated/**"] },
+  );
+  const logical = await processLogicalDocument({
+    root,
+    mode: "format",
+    path: file,
+    content: original,
+  });
+  validateQualityResult(logical, { exitCode: 0 });
+  assert.equal(logical.document.path, file);
+  assert.deepEqual(
+    Buffer.from(logical.document.contentBase64, "base64"),
+    formatted,
+  );
+  assert.deepEqual(logical.writtenPaths, []);
+  assert.deepEqual(readFileSync(join(root, file)), original);
+
+  const physical = cliReport(root, ["--write", "--", file], 0);
+  validateQualityResult(physical, { exitCode: 0 });
+  assert.deepEqual(physical.selection.files, [file]);
+  assert.deepEqual(physical.writtenPaths, [file]);
+  assert.deepEqual(readFileSync(join(root, file)), formatted);
+});

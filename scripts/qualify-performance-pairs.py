@@ -164,9 +164,12 @@ def manifest_version(manifest, backend):
     return version
 
 
-def validate_install(consumer, manifest_path, manifest_sha256, commit, backend, lane, expected_lock_sha256):
+def validate_install(consumer, manifest_path, manifest_sha256, commit, backend, lane, expected_lock_sha256,
+                     *, admitted_manifest=None):
     native_platform, native_sha256 = NATIVE_EXECUTABLE[lane]
-    manifest = json.loads(pinned_bytes(manifest_path, manifest_sha256))
+    manifest = admitted_manifest
+    if manifest is None:
+        manifest = json.loads(pinned_bytes(manifest_path, manifest_sha256))
     version = manifest_version(manifest, backend)
     consumer, manifest_path = consumer.resolve(strict=True), manifest_path.resolve(strict=True)
     source = manifest["source"]
@@ -385,14 +388,46 @@ def verify_inputs(spec):
                f"Workload input changed: {name}")
 
 
-def cli_path(package):
-    cli = Path(read(Path(package) / "package.json")["bin"]["markdown-quality"])
+def cli_path(package, metadata=None):
+    if metadata is None:
+        package = Path(package).resolve(strict=True)
+        metadata = read(package / "package.json")
+    cli = Path(metadata["bin"]["markdown-quality"])
     ensure(not cli.is_absolute() and not cli.drive and ".." not in cli.parts, "Unsafe installed CLI path.")
-    return str(Path(package) / cli)
+    entry = (package / cli).resolve(strict=True)
+    ensure(entry.is_file() and entry.is_relative_to(package),
+           "CLI entry does not belong to the admitted package.")
+    for directory in entry.parents:
+        if directory == package:
+            break
+        ensure(directory.name.lower() != "node_modules" and not (directory / "package.json").exists(),
+               "CLI entry does not belong to the admitted package.")
+    return str(entry)
+
+
+def observe_package_metadata(package, expected_version):
+    reject_retired_version(expected_version)
+    limit = 1024 * 1024
+    with (Path(package) / "package.json").open("rb") as stream:
+        data = stream.read(limit + 1)
+    ensure(len(data) <= limit, "Installed core package manifest exceeds the size limit.")
+    metadata = json.loads(data)
+    ensure(metadata.get("name") == PACKAGE.as_posix().removeprefix("node_modules/"),
+           "Unexpected installed core package name.")
+    version = metadata.get("version")
+    reject_retired_version(version)
+    ensure(version == expected_version, "Installed core package version differs from the admitted version.")
+    return metadata
 
 
 def observe(node, package, backend, expected_version, spec_path, output, observer, instrument_cli=False):
     """Record an arm and admit its public result only for the parent lane's frozen version."""
+    package = Path(package).resolve(strict=True)
+    metadata = observe_package_metadata(package, expected_version)
+    return observe_admitted(node, package, backend, spec_path, output, observer, instrument_cli, metadata)
+
+
+def observe_admitted(node, package, backend, spec_path, output, observer, instrument_cli, metadata):
     spec = read(spec_path)
     root = Path(spec["root"])
     verify_inputs(spec)
@@ -402,7 +437,7 @@ def observe(node, package, backend, expected_version, spec_path, output, observe
     method = spec["method"]
     worker_path = str(output / "worker-count.json")
     if method == "cli":
-        cli = cli_path(package)
+        cli = cli_path(package, metadata)
         preload = []
         if instrument_cli:
             trace = output / "cli-worker-events.ndjson"
@@ -415,9 +450,12 @@ def observe(node, package, backend, expected_version, spec_path, output, observe
         command = [node, *preload, cli, spec["mode"],
                    "--root", str(root), "--json", "--", *spec["files"]]
     elif method == "corpus":
-        command = observer["performance_command"](node, cli_path(package), root, spec["config"], backend, worker_path)
+        command = observer["performance_command"](
+            node, cli_path(package, metadata), root, spec["config"], backend, worker_path,
+            admitted_package=(package, metadata["version"]),
+        )
     else:
-        command = [node, str(DRIVER), method, package, backend, spec_path, worker_path]
+        command = [node, str(DRIVER), method, package, backend, spec_path, worker_path, "", metadata["version"]]
     ensure(not instrument_cli or method == "cli", "Thread probes only support the actual CLI.")
     code, wall_ms, resource = observer["observe_process"](command, root, env, stdout_path, stderr_path)
     process = {**resource, "processWallMs": wall_ms, "exitCode": code,
@@ -433,12 +471,12 @@ def observe(node, package, backend, expected_version, spec_path, output, observe
     verify_inputs(spec)
     raw = read(stdout_path)
     if method != "direct":
-        verify_report_identity(raw, backend, read(Path(package) / "assets/tool-manifest.json"), expected_version)
+        verify_report_identity(raw, backend, read(package / "assets/tool-manifest.json"), metadata["version"])
         verify_public_workload(raw, spec, code)
         if method == "corpus":
             verify_corpus_outcome(raw, read(Path(spec["oracle"])), observer)
         subprocess.run(
-            [node, str(DRIVER), "validate-result", package, backend, spec_path, str(stdout_path)],
+            [node, str(DRIVER), "validate-result", package, backend, spec_path, str(stdout_path), "", metadata["version"]],
             cwd=root, env=env, timeout=30, check=True, capture_output=True,
         )
     worker_data = read(Path(worker_path)) if method in ("sdk", "corpus") else None
@@ -804,7 +842,13 @@ def observer_process(command, stdout, stderr, observer):
                 child.wait(timeout=5)
 
 
+def reject_retired_version(version):
+    ensure(version != "4.0.1", "The 4.0.1 performance comparison is retired.")
+
+
 def run_series(args):
+    wasm_manifest = json.loads(pinned_bytes(args.wasm_manifest, args.wasm_manifest_sha256))
+    reject_retired_version(wasm_manifest.get("version"))
     host = actual_host_facts()
     lane = lane_for(host["system"], host["architecture"])
     provenance = None
@@ -831,7 +875,7 @@ def run_series(args):
         NATIVE_COMMIT, "native", lane, args.native_lock_sha256)
     wasm, wasm_lock, wasm_identity = validate_install(
         args.wasm_consumer, args.wasm_manifest, args.wasm_manifest_sha256,
-        args.candidate_commit, "wasm", lane, args.wasm_lock_sha256)
+        args.candidate_commit, "wasm", lane, args.wasm_lock_sha256, admitted_manifest=wasm_manifest)
     ensure(native_lock == wasm_lock, "The installed comparison dependency graphs differ.")
     output = args.output.resolve()
     output.mkdir()
@@ -1026,12 +1070,14 @@ def verify_report_identity(report, backend, tool, version):
         ensure("engine" not in report, "A native result reported a different backend.")
 
 
-def replay_gate(directory, evidence_sha256, commit, manifest_sha256):
+def replay_gate(directory, evidence_sha256, commit, manifest_sha256, *, for_promotion=False):
     """Reopen a sealed lane and recompute its policy from the original observations."""
     seal = json.loads(pinned_bytes(directory / "evidence.json", evidence_sha256))
     run = json.loads(pinned_bytes(directory / "run.json", seal["runSha256"]))
     gate = json.loads(pinned_bytes(directory / "gate.json", seal["gateSha256"]))
     candidate = run["wasm"]
+    if for_promotion:
+        reject_retired_version(candidate["version"])
     lane = run["lane"]
     host = run["host"]
     ensure(seal["schemaVersion"] == 1 and run["schemaVersion"] == 2 and seal["lane"] == lane
@@ -1137,7 +1183,7 @@ def admit_release_evidence(receipts, pins, source_repository, candidate_commit, 
     ensure(set(receipts) == set(pins) == set(LANES) and all(receipts.get(lane) and pins.get(lane) for lane in LANES),
            "Windows and hardware-backed Ubuntu 26.04 performance evidence are both required.")
     signed_commit(source_repository, candidate_commit)
-    results = {lane: replay_gate(receipts[lane], pins[lane], candidate_commit, candidate_manifest_sha256)
+    results = {lane: replay_gate(receipts[lane], pins[lane], candidate_commit, candidate_manifest_sha256, for_promotion=True)
                for lane in LANES}
     ensure(all(result["lane"] == lane and result["passed"] is True for lane, result in results.items()),
            "Both performance gates must pass under their own lane.")
@@ -1177,15 +1223,17 @@ def main():
         parser.add_argument("--wasm-manifest-sha256", required=True)
         args = parser.parse_args()
         signed_commit(args.source_repository, args.candidate_commit)
-        result = replay_gate(args.gate, args.evidence_sha256, args.candidate_commit, args.wasm_manifest_sha256)
+        result = replay_gate(args.gate, args.evidence_sha256, args.candidate_commit, args.wasm_manifest_sha256, for_promotion=True)
         print(json.dumps(result))
         return 0 if result["passed"] else 2
     if len(sys.argv) > 1 and sys.argv[1] in ("--observe", "--observe-workers"):
-        observer = runpy.run_path(str(ROOT / "qualify-performance.py"))
         node, package, backend, expected_version, spec_path, output = sys.argv[2:]
+        package = Path(package).resolve(strict=True)
+        metadata = observe_package_metadata(package, expected_version)
+        observer = runpy.run_path(str(ROOT / "qualify-performance.py"))
         observer["observe_in_owned_scope"](
-            observe, node, package, backend, expected_version, Path(spec_path), Path(output), observer,
-            sys.argv[1] == "--observe-workers",
+            observe_admitted, node, package, backend, Path(spec_path), Path(output), observer,
+            sys.argv[1] == "--observe-workers", metadata,
         )
         return 0
     parser = argparse.ArgumentParser(description=__doc__)
