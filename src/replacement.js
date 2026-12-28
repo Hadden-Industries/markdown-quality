@@ -111,7 +111,8 @@ export async function replaceDocument(
     assertActive(signal);
     // The preparation checkpoint can admit an already scheduled policy change.
     // Check observed dependencies on the same turn as the guarded rename.
-    validateCommit?.();
+    verifyTemporary(temp, parentIdentity, temporaryIdentity);
+    validateCommit?.(temp);
     unchanged(root, item);
     verifyTemporary(temp, parentIdentity, temporaryIdentity);
     assertActive(signal);

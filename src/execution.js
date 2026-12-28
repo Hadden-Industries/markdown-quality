@@ -194,10 +194,12 @@ export async function runQualityRequest(request, options = {}, internal = {}) {
     request: admitted,
     internal: {
       cliScope: internal.cliScope,
+      policyObservations: internal.policyObservations,
       profileSnapshot: {
         origin: profileSnapshot.origin,
         value: profileSnapshot.value,
         observation: profileSnapshot.observation,
+        runtimeObservations: profileSnapshot.runtimeObservations,
       },
       profileOrigin: internal.profileOrigin,
       configurationSource: internal.configurationSource,
@@ -335,7 +337,7 @@ export async function runQualityRequest(request, options = {}, internal = {}) {
       try {
         const frame = JSON.parse(decode(Buffer.concat(output)));
         if (internal.cliScope) {
-          validateCliOutcome(frame, request, code);
+          validateCliOutcome(frame, request, code, internal.policyObservations);
           internal.peers.push(...frame.peers);
           internal.rootPolicy = frame.rootPolicy;
           resolve(frame.result);

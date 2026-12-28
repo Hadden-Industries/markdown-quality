@@ -174,9 +174,10 @@ export function loadExecutionProfile({ root, profile, invocation }) {
 
 function readRuntimeDeclarations(root, runtimes, ceiling) {
   const declarations = {},
+    observations = [],
     versions = {};
   for (const [name, reference] of Object.entries(runtimes ?? {})) {
-    const { bytes: content } = readBoundedFile(
+    const { bytes: content, observation } = readBoundedFile(
       root,
       reference.file,
       ceiling,
@@ -216,9 +217,10 @@ function readRuntimeDeclarations(root, runtimes, ceiling) {
         "Runtime declarations require exact numeric versions.",
       );
     versions[name] = version;
+    observations.push({ role: "profile", kind: "file", ...observation });
     declarations[name] = { ...reference, sha256: digest(content) };
   }
-  return { versions, declarations };
+  return { versions, declarations, observations };
 }
 
 /** Resolve a profile's complete resource policy and contained data-only runtime
@@ -240,6 +242,18 @@ export function readExecutionProfile(options) {
   if (!["ordinary", "qualification"].includes(purpose))
     fail("INVALID_PROFILE", "Unknown execution profile purpose.");
   const loaded = loadExecutionProfile({ root, profile, invocation });
+  return resolveLoadedProfile(root, loaded, invocation, purpose);
+}
+
+/** Resolve the already admitted profile and retain its runtime file observations
+ * on the private snapshot for worker and writer freshness checks.
+ */
+export function resolveLoadedProfile(
+  root,
+  loaded,
+  invocation,
+  purpose = "ordinary",
+) {
   const policy = resolveResourcePolicy([
     profileLayer(loaded.value),
     invocation,
@@ -283,11 +297,12 @@ export function readExecutionProfile(options) {
       "INVALID_PROFILE",
       "executionTimeoutMs cannot exceed a finite sampleTimeoutMs.",
     );
-  const { versions, declarations } = readRuntimeDeclarations(
+  const { versions, declarations, observations } = readRuntimeDeclarations(
     root,
     value.runtimes,
     limits.maxRuntimeDeclarationBytes,
   );
+  loaded.runtimeObservations = observations;
   return {
     schemaVersion: executionProfileSchemaVersion,
     engine: engineIdentity,

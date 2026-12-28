@@ -107,11 +107,8 @@ export async function main(args = process.argv.slice(2)) {
     }
     if (
       profileSnapshot.value.runtimes &&
-      profiles.readExecutionProfile({
-        root,
-        profile: values["execution-profile"],
-        invocation,
-      }).runtimes.node !== process.versions.node
+      profiles.resolveLoadedProfile(root, profileSnapshot, invocation).runtimes
+        .node !== process.versions.node
     )
       throw new CliError(
         "RUNTIME_MISMATCH",
@@ -233,6 +230,14 @@ export async function main(args = process.argv.slice(2)) {
       signal: cancellation.signal,
       ...(cliScope ? { cliScope, peers: [] } : {}),
     };
+    if (cliScope) {
+      const { observeCliPolicies } = await import("./configuration.js");
+      trusted.policyObservations = observeCliPolicies(
+        request,
+        profileSnapshot,
+        invocation,
+      );
+    }
     const physicalWrite =
       !raw &&
       !envelope &&
@@ -275,7 +280,13 @@ export async function main(args = process.argv.slice(2)) {
     const outcome = trusted.cliScope
       ? { result, peers: trusted.peers, rootPolicy: trusted.rootPolicy ?? null }
       : undefined;
-    if (outcome) validateCliOutcome(outcome, request);
+    if (outcome)
+      validateCliOutcome(
+        outcome,
+        request,
+        result.exitCode,
+        trusted.policyObservations,
+      );
     else validateQualityResult(result);
     const delivery = {
       signal: cancellation.signal,
@@ -339,7 +350,12 @@ export async function main(args = process.argv.slice(2)) {
       ? "CLI_INPUT"
       : (error.code ?? "CLI_INPUT");
     try {
-      if (json && !outputStarted && !rawTransform) {
+      if (
+        json &&
+        !outputStarted &&
+        !rawTransform &&
+        !result?.writtenPaths.length
+      ) {
         const { createInitialQualityResult } =
           await import("./result-construction.js");
         const failure = createInitialQualityResult(failureCommand);

@@ -8,7 +8,7 @@ import { bindGitExecutable, bindGitExclusions, readGit } from "./host-git.js";
 import { fileIdentity } from "./regular-file.js";
 import { directoryIdentity } from "./private-directory.js";
 import { createPathDecision, selectDocuments } from "./documents.js";
-import { loadConfiguration } from "./configuration.js";
+import { loadConfiguration, recheckObservations } from "./configuration.js";
 
 function refuse(message) {
   fail("UNSAFE_SELECTION", message);
@@ -202,6 +202,15 @@ export function cliAuthority(context, options, internal) {
     const { configurationOrigin, configurationBytesSha256 } = base.provenance;
     internal.rootPolicy = { configurationOrigin, configurationBytesSha256 };
   }
+  if (
+    internal.policyObservations &&
+    !isDeepStrictEqual(
+      internal.policyObservations,
+      context.observations.filter((item) => item.role === "configuration"),
+    )
+  )
+    fail("CONFIG_CHANGED", "CLI policy inputs changed after admission.");
+  recheckObservations(context.observations);
   const decisions = policies.map(createPathDecision);
   // Use the same physical path observation for controls and targets.
   // Handle and path device numbers can differ on Windows.
@@ -272,19 +281,26 @@ export function cliAuthority(context, options, internal) {
             internal.peers.push({ path, reason });
           }
         }
-      return function recheck(paths = files) {
+      return function recheck({ target, stagedPath } = {}) {
         verify();
-        // Once more at completion, before any writer creates a staging file.
+        // Preparation only reopens the next target. Publication must still
+        // account for every full-discovery obligation and Git membership.
+        const fullDiscovery =
+          scope.full && (!target || stagedPath !== undefined);
         if (
-          scope.full &&
-          paths === files &&
+          fullDiscovery &&
           !isDeepStrictEqual(
             { ...selection, readDependencies: [] },
-            selectDocuments(context, undefined, selectionOptions),
+            selectDocuments(context, undefined, {
+              ...selectionOptions,
+              stagedPath,
+            }),
           )
         )
           refuse("Repository discovery changed during analysis.");
-        for (const [path, value] of inspect(paths))
+        for (const [path, value] of inspect(
+          target && !fullDiscovery ? [target] : files,
+        ))
           if (original.get(path) !== value)
             refuse("Git membership changed: " + path);
       };

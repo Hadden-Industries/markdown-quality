@@ -188,16 +188,24 @@ export function validateQualityResult(report, expected = {}) {
   return validateReport(report, expected, new Set());
 }
 
-function validPolicy(policy, path, allowAbsence) {
+function validPolicy(policy, path, observed, allowAbsence) {
   const { configurationOrigin: origin, configurationBytesSha256: sha } = policy;
   return (
     origin &&
     Object.keys(origin).length === 3 &&
     origin.path === path &&
     origin.source === null &&
+    observed?.member === path &&
+    observed.role === "configuration" &&
     (origin.kind === "file"
-      ? typeof sha === "string" && /^[a-f0-9]{64}$/u.test(sha)
-      : allowAbsence && origin.kind === "default-absent" && sha === null)
+      ? observed.kind === "file" &&
+        observed.sha256 === sha &&
+        typeof sha === "string" &&
+        /^[a-f0-9]{64}$/u.test(sha)
+      : allowAbsence &&
+        observed.kind === "absent" &&
+        origin.kind === "default-absent" &&
+        sha === null)
   );
 }
 
@@ -208,6 +216,7 @@ export function validateCliOutcome(
   frame,
   request,
   exitCode = frame?.result?.exitCode,
+  observations,
 ) {
   if (
     !frame ||
@@ -244,23 +253,40 @@ export function validateCliOutcome(
     },
     paths,
   );
-  if (
-    rootPolicy !== null ||
-    (request.config !== undefined && result.exitCode !== 2)
-  ) {
+  // Compare to admission, never to files reopened after a partial repair.
+  const beforeEffects =
+    result.exitCode === 2 && result.writtenPaths.length === 0;
+  if (result.configurationOrigin !== null || !beforeEffects) {
     const root = request.root ?? process.cwd();
+    const path =
+      request.config === undefined
+        ? defaultConfigurationPath
+        : relative(root, resolve(root, request.config)).split(sep).join("/");
+    if (
+      !validPolicy(
+        result,
+        path,
+        observations?.[0],
+        request.config === undefined,
+      )
+    )
+      invalid("Invalid CLI policy identity.");
+  }
+  if (rootPolicy !== null || (request.config !== undefined && !beforeEffects)) {
     if (
       request.config === undefined ||
       !rootPolicy ||
       Object.keys(rootPolicy).length !== 2 ||
-      !validPolicy(rootPolicy, defaultConfigurationPath, true) ||
       !validPolicy(
-        result,
-        relative(root, resolve(root, request.config)).split(sep).join("/"),
-        false,
-      )
+        rootPolicy,
+        defaultConfigurationPath,
+        observations?.[1],
+        true,
+      ) ||
+      (result.configurationOrigin?.path === defaultConfigurationPath &&
+        rootPolicy.configurationBytesSha256 !== result.configurationBytesSha256)
     )
-      invalid("Invalid composed CLI policy origins.");
+      invalid("Invalid composed CLI policy identity.");
   }
   if (
     result.strict !== (request.strict ?? false) ||

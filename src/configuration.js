@@ -223,6 +223,19 @@ function readConfigurationInput(root, config, ceiling, snapshot) {
   };
 }
 
+/** Independently bind CLI reports to the files admitted before dispatch.
+ * Keep only observations, never a second retained copy of the input bytes.
+ */
+export function observeCliPolicies({ root, config }, profile, invocation) {
+  const ceiling = bootstrapCeiling("maxConfigurationBytes", [
+    profileLayer(profile.value),
+    invocation,
+  ]);
+  return (config === undefined ? [undefined] : [config, undefined]).map(
+    (path) => readConfigurationInput(root, path, ceiling).observation,
+  );
+}
+
 /** Resolve root, execution profile and configuration once. Inputs are snapshotted
  * with their observations so callers can refuse stale success before results or writes.
  * `internal` is supplied only by trusted package transports, never by SDK callers.
@@ -295,7 +308,11 @@ export function loadConfiguration(options = {}, internal = {}) {
       },
     }),
     profile,
-    observations: [input.observation, profile.observation].filter(Boolean),
+    observations: [
+      input.observation,
+      profile.observation,
+      ...(profile.runtimeObservations ?? []),
+    ].filter(Boolean),
   };
 }
 

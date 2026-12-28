@@ -83,6 +83,17 @@ export function markdownPathPredicate(
   return includePolicy(include).markdownPath;
 }
 
+/** Dependencies can bypass ordinary exclusions, but the parser still requires GFM. */
+function assertSupportedDialect(path) {
+  const name = path.split("/").at(-1).toLowerCase();
+  if (refusedDialectExtensions.some((extension) => name.endsWith(extension)))
+    fail(
+      "UNSUPPORTED_DIALECT",
+      "Selected file uses a Markdown dialect that is not GitHub Flavored Markdown: " +
+        path,
+    );
+}
+
 /** One path decision, including ancestor exclusions previously applied only by walking.
  * Hard operational boundaries are omissions for inventory accounting and refusals for
  * explicit selection; ordinary exclusions remain consumer-replaceable scope. Discovery
@@ -130,13 +141,7 @@ export function createPathDecision(config) {
         pattern: null,
         matchedPath: null,
       };
-    const name = parts.at(-1).toLowerCase();
-    if (refusedDialectExtensions.some((extension) => name.endsWith(extension)))
-      fail(
-        "UNSUPPORTED_DIALECT",
-        "Selected file uses a Markdown dialect that is not GitHub Flavored Markdown: " +
-          path,
-      );
+    assertSupportedDialect(path);
     return { path, decision: "selected", pattern: null, matchedPath: null };
   };
   decide.markdownPath = markdownPath;
@@ -205,6 +210,7 @@ export function selectDocuments(
     explicitRead = false,
     admitDirectory,
     discovery,
+    stagedPath,
   } = {},
 ) {
   const { root, config } = context;
@@ -246,6 +252,8 @@ export function selectDocuments(
     const directory = opendirSync(dir);
     try {
       for (let entry; (entry = directory.readSync()) !== null;) {
+        // The guarded replacement owns just this entry, even under a *.tmp opt-in.
+        if (stagedPath && join(dir, entry.name) === stagedPath) continue;
         if (exceeds(++visited, budgets.maxEnumeratedEntries))
           fail("SELECTION_LIMIT", "Directory entry limit exceeded.");
         if (isOperationalEntry(dir, entry.name)) continue;
@@ -338,6 +346,7 @@ export function readDocument(
   budgets = defaultAnalyzerLimits,
   { allowHardLinks = true, admitDirectory } = {},
 ) {
+  assertSupportedDialect(file);
   try {
     const admitted = readBoundedFile(
       root,

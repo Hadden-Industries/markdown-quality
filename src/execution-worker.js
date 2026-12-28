@@ -47,6 +47,7 @@ const admitted = {
 };
 const trusted = {
   cliScope: internal.cliScope,
+  policyObservations: internal.policyObservations,
   peers: [],
   profileSnapshot: internal.profileSnapshot,
   profileOrigin: internal.profileOrigin,

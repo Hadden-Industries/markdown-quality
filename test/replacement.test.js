@@ -10,6 +10,9 @@ import { consumer } from "./helpers.js";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { runQuality } from "../src/quality.js";
+import { fixtureGit } from "./fixture-git.js";
+import { bindCliScope } from "../src/cli-scope.js";
+import { analyzeOperation } from "../src/operation.js";
 test("concurrent preimage is retained and no temporary file is created", async (t) => {
   const root = consumer(t, { "a.md": "Alpha.\n" }),
     item = readDocument(root, "a.md");
@@ -139,7 +142,6 @@ test("a policy change during preparation refuses physical publication", async (t
     t.mock.restoreAll();
     syncBuiltinESMExports();
   });
-  const { analyzeOperation } = await import("../src/operation.js");
   const result = await analyzeOperation({ root, mode: "format" }, null, {
     signal: new AbortController().signal,
   });
@@ -149,3 +151,152 @@ test("a policy change during preparation refuses physical publication", async (t
   assert.equal(readFileSync(join(root, "a.md"), "utf8"), original);
   assert.ok(!readdirSync(root).some((name) => name.endsWith(".tmp")));
 });
+
+for (const mutation of [
+  "disappearance",
+  "membership",
+  "other temporary",
+  "none",
+])
+  test(
+    "CLI scope rechecks full inventory at publication with " + mutation,
+    async (t) => {
+      const root = consumer(
+        t,
+        { "a.md": "_a_\n", "b.md": "Plain.\n" },
+        { include: ["**/*.md", "**/*.tmp"] },
+      );
+      fixtureGit(root, "init", "-q");
+      fixtureGit(root, "add", "--", "b.md");
+      const sync = fs.fsyncSync;
+      let staged = false;
+      t.mock.method(fs, "fsyncSync", (fd) => {
+        sync(fd);
+        staged = true;
+        if (mutation === "disappearance") fs.unlinkSync(join(root, "b.md"));
+        if (mutation === "membership")
+          fixtureGit(root, "rm", "--cached", "--", "b.md");
+        if (mutation === "other temporary")
+          writeFileSync(join(root, ".markdown-quality-other.tmp"), "Plain.\n");
+      });
+      syncBuiltinESMExports();
+      t.after(() => {
+        t.mock.restoreAll();
+        syncBuiltinESMExports();
+      });
+      const result = await analyzeOperation({ root, mode: "format" }, null, {
+        cliScope: bindCliScope(root, "format"),
+        peers: [],
+        signal: new AbortController().signal,
+      });
+      assert.equal(staged, true);
+      assert.equal(
+        result.exitCode,
+        mutation === "none" ? 0 : 2,
+        JSON.stringify(result.errors),
+      );
+      assert.deepEqual(
+        result.writtenPaths,
+        mutation === "none" ? ["a.md"] : [],
+      );
+      assert.equal(
+        readFileSync(join(root, "a.md"), "utf8"),
+        mutation === "none" ? "*a*\n" : "_a_\n",
+      );
+    },
+  );
+
+test("CLI scope refuses a new checkout before reopening or staging the next target", async (t) => {
+  const files = ["a.md", "nested/b.md"];
+  const root = consumer(t, { "a.md": "_a_\n", "nested/b.md": "_b_\n" });
+  const rename = fs.renameSync,
+    open = fs.openSync;
+  let changed = false;
+  const accesses = [];
+  t.mock.method(fs, "renameSync", (from, to) => {
+    rename(from, to);
+    if (to === join(root, "a.md"))
+      setImmediate(() => {
+        writeFileSync(join(root, "nested/.git"), "gitdir: other\n");
+        changed = true;
+      });
+  });
+  t.mock.method(fs, "openSync", (path, ...args) => {
+    if (
+      changed &&
+      typeof path === "string" &&
+      path.startsWith(join(root, "nested"))
+    )
+      accesses.push(path);
+    return open(path, ...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  const result = await analyzeOperation({ root, mode: "format", files }, null, {
+    cliScope: bindCliScope(root, "format", files),
+    peers: [],
+    signal: new AbortController().signal,
+  });
+  assert.equal(changed, true);
+  assert.equal(result.exitCode, 2);
+  assert.deepEqual(result.writtenPaths, ["a.md"]);
+  assert.deepEqual(accesses, []);
+});
+
+for (const changed of [".markdown-quality.json", "override.json", "python.txt"])
+  test(
+    "CLI scope keeps the committed prefix when an active input changes: " +
+      changed,
+    (t) => {
+      const root = consumer(t, {
+        "a.md": "_a_\n",
+        "b.md": "_b_\n",
+        "override.json": "{}",
+        ".node-version": process.versions.node,
+        "python.txt": "3.15",
+        ".markdown-quality-execution.json": JSON.stringify({
+          schemaVersion: 4,
+          runtimes: {
+            node: { file: ".node-version" },
+            python: { file: "python.txt" },
+          },
+        }),
+      });
+      const cli = new URL("../src/cli.js", import.meta.url).href;
+      const driver = join(root, "driver.mjs");
+      writeFileSync(
+        driver,
+        `
+      import fs from "node:fs";
+      import { syncBuiltinESMExports } from "node:module";
+      const rename = fs.renameSync;
+      fs.renameSync = (from, to) => {
+        rename(from, to);
+        if(to.endsWith("a.md")) setImmediate(()=>fs.appendFileSync(${JSON.stringify(join(root, changed))}," "));
+      };
+      syncBuiltinESMExports();
+      const { main } = await import(${JSON.stringify(cli)});
+      await main(["format","--config","override.json","--write","--json","a.md","b.md"]);
+    `,
+      );
+      const child = spawnSync(process.execPath, [driver], {
+        cwd: root,
+        windowsHide: true,
+        encoding: "utf8",
+        timeout: 20000,
+      });
+      assert.ifError(child.error);
+      assert.equal(child.status, 2, child.stdout + child.stderr);
+      const { result } = JSON.parse(child.stdout);
+      assert.deepEqual(result.writtenPaths, ["a.md"]);
+      assert.equal(
+        result.errors[0].code,
+        changed === "python.txt" ? "PROFILE_CHANGED" : "CONFIG_CHANGED",
+      );
+      assert.equal(readFileSync(join(root, "b.md"), "utf8"), "_b_\n");
+      assert.equal(readFileSync(join(root, "a.md"), "utf8"), "*a*\n");
+    },
+  );

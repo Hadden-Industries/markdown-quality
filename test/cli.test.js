@@ -677,7 +677,7 @@ test("CLI scope checks fragments using both policies in workers", (t) => {
     );
 });
 
-test("CLI scope reports root policy bytes or verified absence alongside the override", (t) => {
+test("CLI scope reports root policy bytes or verified absence alongside the override", async (t) => {
   const root = consumer(t, { "a.md": "Plain.\n", "override.json": "{}" });
   fixtureGit(root, "init", "-q");
   for (const absent of [false, true]) {
@@ -713,10 +713,26 @@ test("CLI scope reports root policy bytes or verified absence alongside the over
       frame.result.configurationBytesSha256,
       createHash("sha256").update("{}").digest("hex"),
     );
-    const request = { mode: "inspect", config: "override.json" };
-    validateCliOutcome(frame, request);
+    const request = { root, mode: "inspect", config: "override.json" };
+    const { loadConfiguration } = await import("../src/configuration.js");
+    const observed = [
+      loadConfiguration(request),
+      loadConfiguration({ root }),
+    ].map((context) => context.observations[0]);
+    validateCliOutcome(frame, request, 0, observed);
+    for (const key of absent ? ["result"] : ["result", "rootPolicy"]) {
+      const forged = structuredClone(frame);
+      forged[key].configurationBytesSha256 = "0".repeat(64);
+      assert.throws(
+        () => validateCliOutcome(forged, request, 0, observed),
+        /policy/iu,
+      );
+    }
     frame.rootPolicy.configurationBytesSha256 = absent ? "0".repeat(64) : null;
-    assert.throws(() => validateCliOutcome(frame, request), /policy/iu);
+    assert.throws(
+      () => validateCliOutcome(frame, request, 0, observed),
+      /policy/iu,
+    );
   }
 });
 
@@ -740,4 +756,85 @@ test("CLI scope checks for a new checkout before opening a link dependency", asy
   assert.equal(result.exitCode, 2);
   assert.equal(result.errors[0].code, "UNSAFE_SELECTION");
   assert.deepEqual(result.selection.readDependencies, []);
+});
+test("CLI scope rejects fragment dependencies using an opted-in MDX dialect", (t) => {
+  for (const rootOptsIn of [true, false]) {
+    const policy = { include: ["**/*.md", "**/*.mdx"] };
+    const root = consumer(
+      t,
+      {
+        "a.md": "[Page](page.mdx#heading)\n",
+        "page.mdx": "# Heading\n",
+        "override.json": JSON.stringify(rootOptsIn ? {} : policy),
+      },
+      rootOptsIn ? policy : {},
+    );
+    assert.match(
+      scopeCommand(root, ["check", "--config", "override.json", "a.md"], 2),
+      /UNSUPPORTED_DIALECT/u,
+    );
+  }
+});
+
+test("CLI scope protects every runtime declaration from repair", (t) => {
+  const root = consumer(
+    t,
+    {
+      ".node-version": process.versions.node,
+      "python.txt": "3.15",
+      ".markdown-quality-execution.json": JSON.stringify({
+        schemaVersion: 4,
+        runtimes: {
+          node: { file: ".node-version" },
+          python: { file: "python.txt" },
+        },
+      }),
+    },
+    { include: [".node-version", "python.txt"] },
+  );
+  for (const path of [".node-version", "python.txt"])
+    for (const mode of ["--dry-run", "--write"])
+      assert.match(
+        scopeCommand(root, ["format", mode, path], 2),
+        /policy-protected/u,
+      );
+});
+
+test("CLI scope rejects forged policy observations before the writer can act", async (t) => {
+  const root = consumer(t, { "a.md": "_a_\n" });
+  const files = ["a.md"];
+  const request = {
+    root,
+    mode: "format",
+    config: ".markdown-quality.json",
+    files,
+  };
+  const { loadConfiguration } = await import("../src/configuration.js");
+  const observed = loadConfiguration(request).observations[0];
+  const trusted = {
+    cliScope: bindCliScope(root, "format", files),
+    peers: [],
+    policyObservations: [observed, { ...observed, sha256: "0".repeat(64) }],
+  };
+  const result = await analyzeOperation(request, null, trusted);
+  assert.equal(result.exitCode, 2);
+  assert.equal(result.errors[0].code, "CONFIG_CHANGED");
+  assert.deepEqual(result.writtenPaths, []);
+  assert.equal(readFileSync(join(root, "a.md"), "utf8"), "_a_\n");
+  const forged = {
+    result,
+    peers: [],
+    rootPolicy: {
+      configurationOrigin: {
+        kind: "default-absent",
+        path: request.config,
+        source: null,
+      },
+      configurationBytesSha256: null,
+    },
+  };
+  assert.throws(
+    () => validateCliOutcome(forged, request, 2, [observed, observed]),
+    /policy/iu,
+  );
 });

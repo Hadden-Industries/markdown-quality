@@ -728,10 +728,12 @@ export async function analyzeOperation(
       for (const candidate of changed) {
         if (signal) await yieldTurn();
         assertActive();
+        recheckAuthority?.({ target: candidate.file });
+        if (authority) recheckObservations(context.observations);
         await replaceDocument(context.root, candidate.item, candidate.output, {
           signal,
-          validateCommit: () => {
-            recheckAuthority?.([candidate.file]);
+          validateCommit: (stagedPath) => {
+            recheckAuthority?.({ target: candidate.file, stagedPath });
             recheckObservations(observations, admitDirectory);
           },
         });
