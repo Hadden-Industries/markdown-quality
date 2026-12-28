@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import test from "node:test";
 import assert from "node:assert/strict";
-import { writeFileSync, readFileSync, mkdirSync } from "node:fs";
+import { writeFileSync, readFileSync, mkdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync, execFileSync } from "node:child_process";
@@ -52,7 +52,10 @@ function fixtureProducer(root, { trustedProducer }) {
 }
 
 test("bundled Windows/Linux observer runs real full trusted staging and detects blockers", async (t) => {
-  const policy = JSON.stringify({ include: ["**/*.md", "guide.markdown"] });
+  const policy = JSON.stringify({
+    include: ["**/*.md", "guide.markdown"],
+    analyzerLimits: { maxDocumentBytes: 123456 },
+  });
   const trustedRoot = consumer(t, {
     ".markdown-quality.json": policy,
     "trusted.md": "Policy.\n",
@@ -93,10 +96,13 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
     ".hi/\u{10000}.md": "Skipped.\n",
     ".hi/\ue000.md": "Skipped.\n",
     "candidate.mjs": "throw new Error('Never execute this');",
+    "nested/.hi/stripped.bin": "Excluded.\n",
+    "nested/venv": "Ordinary file.\n",
   });
   const candidateCommitId = freeze(candidateRoot);
   const resourceInvocation = {
     origin: "invocation",
+    executionLimits: { maxRequestBytes: 8388607 },
     analyzerLimits: {
       maxRuleOverrideCount: 1,
       maxPatternsPerList: 2,
@@ -244,7 +250,7 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
         } finally {
           writeFileSync(source, policy);
         }
-        function rejectReceipts(change) {
+        function rejectReceipts(change, code = "INVALID_RESULT") {
           const altered = structuredClone(report);
           try {
             for (const sample of altered.samples) {
@@ -256,20 +262,80 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
               sample.receiptSha256 = digest(bytes);
             }
             writeFileSync(window, JSON.stringify(altered));
-            assert.throws(() => readObservedWindow(observation), {
-              code: "INVALID_RESULT",
-            });
+            assert.throws(() => readObservedWindow(observation), { code });
             assert.throws(
               () =>
                 readObservedWindow(observation, () =>
                   assert.fail("published altered evidence"),
                 ),
-              { code: "INVALID_RESULT" },
+              { code },
             );
           } finally {
             for (const [path, bytes] of originals) writeFileSync(path, bytes);
           }
         }
+        for (const [member, replacement] of [
+          ["second.md", "Bravo.\n"],
+          ["candidate.mjs", "Different length.\n"],
+          ["nested/venv", null],
+          ["extra.bin", "Added.\n"],
+        ]) {
+          await t.test("recommitted staged change to " + member, () => {
+            const restore = new Map();
+            try {
+              rejectReceipts(({ staging }, data) => {
+                const path = join(data, member);
+                const before =
+                  member === "extra.bin" ? null : readFileSync(path);
+                restore.set(path, before);
+                if (replacement === null) unlinkSync(path);
+                else writeFileSync(path, replacement);
+                staging.candidateFileBytes +=
+                  (replacement?.length ?? 0) - (before?.length ?? 0);
+                if (before === null) staging.candidateEntryCount++;
+                if (replacement === null) staging.candidateEntryCount--;
+                staging.stagedDataSha256 = stagedDataDigest(data, profile);
+              }, "STAGED_DATA_CHANGED");
+            } finally {
+              for (const [path, bytes] of restore)
+                if (bytes === null) unlinkSync(path);
+                else writeFileSync(path, bytes);
+            }
+          });
+        }
+        for (const [field, alter] of [
+          [
+            "rules",
+            (result) => {
+              result.policy.markdownRules = {};
+            },
+          ],
+          [
+            "limit",
+            (result) => {
+              result.resourcePolicy.executionLimits.maxRequestBytes = 1;
+            },
+          ],
+          [
+            "origin",
+            (result) => {
+              result.resourcePolicy.origins.maxRequestBytes = "package-default";
+            },
+          ],
+          [
+            "configuration origin",
+            (result) => {
+              result.resourcePolicy.origins["analyzerLimits.maxDocumentBytes"] =
+                "package-default";
+            },
+          ],
+        ])
+          await t.test("recommitted checker " + field, () =>
+            rejectReceipts(({ result }) => {
+              alter(result);
+              validateQualityResult(result);
+            }),
+          );
         await t.test(
           "recommitted snapshots cannot remove a trusted opt-in",
           () => {
@@ -546,7 +612,15 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
           receipt.result.resourcePolicy.origins[
             "analyzerLimits.maxDocumentBytes"
           ],
-          "package-default",
+          "configuration",
+        );
+        assert.equal(
+          receipt.result.resourcePolicy.origins.maxRequestBytes,
+          "invocation",
+        );
+        assert.equal(
+          receipt.result.resourcePolicy.executionLimits.maxRequestBytes,
+          8388607,
         );
         assert.equal(receipt.result.qualityStatus, "findings");
         assert.equal(receipt.result.qualityBasis, "input");
@@ -984,6 +1058,24 @@ test("observer refuses delayed descendants and retains attributable cleanup fail
   assert.equal(report.samples.length, 0);
 });
 
+function discoveryEnvironment() {
+  const env = {
+    ...process.env,
+    markdown_quality_candidate_root: "ambient",
+    Markdown_Quality_Trusted_SHA: "obsolete",
+  };
+  for (const name of Object.keys(env))
+    if (
+      /^MARKDOWN_QUALITY_(?:TRUSTED|CANDIDATE)_(?:ROOT|COMMIT_ID|SHA)$/iu.test(
+        name,
+      )
+    )
+      delete env[name];
+  assert.equal(env.markdown_quality_candidate_root, undefined);
+  assert.equal(env.Markdown_Quality_Trusted_SHA, undefined);
+  return env;
+}
+
 // Adapted from JSON Quality v2.0.0 tests/cli-entry.test.js.
 for (const filename of ["qualify-git-cli.js"]) {
   test(`discovery ${filename} works outside Git with invalid resource environment`, (t) => {
@@ -993,19 +1085,10 @@ for (const filename of ["qualify-git-cli.js"]) {
         readFileSync(new URL("../package.json", import.meta.url), "utf8"),
       ).version,
       env = {
-        ...process.env,
+        ...discoveryEnvironment(),
         MARKDOWN_QUALITY_LIMITS: "obsolete",
         MARKDOWN_QUALITY_CAPACITY_LIMITS: "invalid",
       };
-    for (const name of [
-      "MARKDOWN_QUALITY_TRUSTED_ROOT",
-      "MARKDOWN_QUALITY_CANDIDATE_ROOT",
-      "MARKDOWN_QUALITY_TRUSTED_COMMIT_ID",
-      "MARKDOWN_QUALITY_CANDIDATE_COMMIT_ID",
-      "MARKDOWN_QUALITY_TRUSTED_SHA",
-      "MARKDOWN_QUALITY_CANDIDATE_SHA",
-    ])
-      delete env[name];
     const run = (args) =>
       spawnSync(process.execPath, [entry, ...args], {
         cwd,
@@ -1056,16 +1139,7 @@ test("qualification partial and obsolete environment do not become no-operation 
     { MARKDOWN_QUALITY_TRUSTED_ROOT: cwd },
     { MARKDOWN_QUALITY_TRUSTED_SHA: "obsolete" },
   ]) {
-    const env = { ...process.env };
-    for (const name of [
-      "MARKDOWN_QUALITY_TRUSTED_ROOT",
-      "MARKDOWN_QUALITY_CANDIDATE_ROOT",
-      "MARKDOWN_QUALITY_TRUSTED_COMMIT_ID",
-      "MARKDOWN_QUALITY_CANDIDATE_COMMIT_ID",
-      "MARKDOWN_QUALITY_TRUSTED_SHA",
-      "MARKDOWN_QUALITY_CANDIDATE_SHA",
-    ])
-      delete env[name];
+    const env = discoveryEnvironment();
     const result = spawnSync(process.execPath, [entry], {
       cwd,
       env: { ...env, ...supplied },

@@ -4,10 +4,7 @@ import { readFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { performance } from "node:perf_hooks";
 import { isDeepStrictEqual } from "node:util";
-import {
-  stageTrustedCandidate,
-  stagedDataDigest,
-} from "./candidate-staging.js";
+import { stageTrustedCandidate } from "./candidate-staging.js";
 import { runQualityRequest } from "./execution.js";
 import { fail, digest, exceeds, decode } from "./contracts.js";
 import { defaultExecutionLimits } from "./execution-defaults.js";
@@ -19,6 +16,7 @@ import {
   checkoutIdentity,
   qualificationSelection,
   verifyStagedPolicy,
+  verifyStagedData,
   admitQualificationSelection,
 } from "./qualification.js";
 import { matchesTrustedProducer } from "./qualification-producer.js";
@@ -75,7 +73,6 @@ const { staging, trustedPolicy, policy } = stageTrustedCandidate(
 const profile = staging.profile;
 if (!isDeepStrictEqual(profile, request.profile))
   fail("PROFILE_CHANGED", "Trusted profile changed before execution.");
-const before = staging.stagedDataSha256;
 const expected = qualificationSelection(policy, candidate, trusted);
 verifyStagedPolicy(outputRoot, profile, expected);
 const started = performance.now();
@@ -130,8 +127,7 @@ if (!isDeepStrictEqual(result.engine, request.producer.engine))
     "INVALID_RESULT",
     "Check used a different first-party producer identity.",
   );
-if (stagedDataDigest(outputRoot, profile) !== before)
-  fail("STAGED_DATA_CHANGED", "Read-only check changed staged data.");
+verifyStagedData(outputRoot, profile, candidate, staging, expected);
 if (
   !isDeepStrictEqual(
     checkoutIdentity(

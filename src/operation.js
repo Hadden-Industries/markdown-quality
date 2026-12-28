@@ -16,6 +16,7 @@ import { createDocumentAnalyzer } from "./document-analysis.js";
 import { createDocumentAnalyzerPool } from "./document-analysis-pool.js";
 import { replaceDocument, assertReplacementPreimage } from "./replacement.js";
 import { effectivePolicy } from "./preset.js";
+import { reportedResourcePolicy } from "./resource-controls.js";
 import { heldDiagnostics } from "./formatting.js";
 import { createLinkGraph } from "./link-graph.js";
 import { prepareNormalizeBatch } from "./normalize-batch.js";
@@ -276,14 +277,7 @@ export async function analyzeOperation(
     const context = loadConfiguration(options, internal);
     assertActive();
     result.policy = effectivePolicy(context.config);
-    result.resourcePolicy = {
-      resourceLimitMode: context.resources.resourceLimitMode,
-      resourceLimitModeOrigin: context.resources.resourceLimitModeOrigin,
-      executionProfile: { ...context.resources.executionProfile },
-      executionLimits: { ...context.resources.executionLimits },
-      origins: { ...context.resources.origins },
-      externalConstraints: context.resources.externalConstraints,
-    };
+    result.resourcePolicy = reportedResourcePolicy(context.resources);
     Object.assign(result, context.provenance);
     result.configuration = context.config;
     if (mode === "inspect") result.root = context.root;

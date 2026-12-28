@@ -49,6 +49,11 @@ import {
 import { matchesTrustedProducer } from "./qualification-producer.js";
 import { synchronousTimeout } from "./execution-deadline.js";
 import { createPathDecision } from "./documents.js";
+import { effectivePolicy } from "./preset.js";
+import {
+  operationalDirectories,
+  trustedStagingDirectory,
+} from "./operational-boundaries.js";
 import {
   defaultConfigurationPath,
   effectiveConfigurationSha256,
@@ -119,10 +124,11 @@ export function checkoutIdentity(
   if (exceeds(records.length, profile.maxStagedEntries))
     fail("STAGING_LIMIT", "Tracked checkout exceeds its admission bound.");
   const trackedPaths = [],
+    stagedRecords = new Map(),
     hash = createHash("sha256"),
     chunk = Buffer.alloc(65536);
   let total = 0,
-    configurationSourceSha256 = null;
+    candidateFileBytes = 0;
   for (const record of records) {
     checkpoint?.();
     const match = /^(100644|100755) blob ([a-f0-9]+)\t([\s\S]+)$/u.exec(record);
@@ -140,10 +146,7 @@ export function checkoutIdentity(
           "STAGING_LIMIT",
           "Committed checkout exceeds bounded regular-file admission.",
         );
-      // Hash the original sparse policy alongside its verified Git blob.
-      // Its source digest differs from the expanded staged snapshot.
-      const policy =
-        match[3] === defaultConfigurationPath ? createHash("sha256") : null;
+      const content = createHash("sha256");
       const blob = createHash(format).update("blob " + stat.size + "\0");
       let size,
         consumed = 0;
@@ -161,14 +164,33 @@ export function checkoutIdentity(
         if (consumed > stat.size)
           fail("CHECKOUT_CHANGED", "Checkout file grew while being read.");
         blob.update(chunk.subarray(0, size));
-        policy?.update(chunk.subarray(0, size));
+        content.update(chunk.subarray(0, size));
       }
       if (consumed !== stat.size || blob.digest("hex") !== match[2])
         fail(
           "CHECKOUT_CHANGED",
           "Checkout file bytes differ from the expected commit.",
         );
-      if (policy) configurationSourceSha256 = policy.digest("hex");
+      // Staging prunes operational directories only. Keep ordinary parents
+      // even when all descendants are stripped, and keep same-named files.
+      const parts = match[3].split("/");
+      let stripped = false;
+      for (let end = 1; end < parts.length; end++) {
+        checkpoint?.();
+        if (operationalDirectories.has(parts[end - 1])) {
+          stripped = true;
+          break;
+        }
+        stagedRecords.set(parts.slice(0, end).join("/"), { type: "directory" });
+      }
+      if (!stripped) {
+        candidateFileBytes += consumed;
+        stagedRecords.set(match[3], {
+          type: "file",
+          size: consumed,
+          sha256: content.digest("hex"),
+        });
+      }
     } finally {
       closeSync(fd);
     }
@@ -176,20 +198,16 @@ export function checkoutIdentity(
     trackedPaths.push(match[3]);
   }
   // The index and ignore rules cannot conceal added data or link targets.
-  const committedPaths = new Set(trackedPaths);
-  const parents = new Set();
-  for (const path of committedPaths) {
-    checkpoint?.();
-    const parts = path.split("/");
-    for (let end = 1; end < parts.length; end++)
-      parents.add(parts.slice(0, end).join("/"));
-  }
   const actual = inspectCandidateData(root, profile, checkpoint);
-  if (directoryIdentity(root) !== rootIdentity)
+  if (
+    directoryIdentity(root) !== rootIdentity ||
+    actual.records.length !== stagedRecords.size
+  )
     fail("CHECKOUT_CHANGED", "Checkout directory changed during admission.");
   for (const record of actual.records) {
     checkpoint?.();
-    if (!(record.type === "file" ? committedPaths : parents).has(record.path))
+    const expected = stagedRecords.get(record.path);
+    if (expected?.type !== record.type || expected.size !== record.size)
       fail(
         "CHECKOUT_CHANGED",
         "Qualification checkout has data outside the requested commit.",
@@ -201,7 +219,12 @@ export function checkoutIdentity(
     commitId,
     treeId,
     trackedTreeRecordsSha256: hash.digest("hex"),
-    configurationSourceSha256,
+    configurationSourceSha256:
+      stagedRecords.get(defaultConfigurationPath)?.sha256 ?? null,
+    // Private verification state, excluded from both recorded Git inventories.
+    stagedRecords,
+    candidateFileBytes,
+    candidateEntryCount: actual.entries,
     // Every committed regular file; the runner applies the trusted policy's
     // include scope to derive the Markdown reconciliation inventory.
     trackedPaths: trackedPaths.sort(),
@@ -603,7 +626,7 @@ export async function observeQualification(
 /** Derive both inventories from verified Git paths and the independently
  * resolved policy. Checkout paths already use the SDK's code-unit order. */
 export function qualificationSelection(
-  { snapshot, config, configurationSource },
+  { snapshot, config, configurationSource, resourcePolicy },
   candidate,
   trusted,
   checkpoint,
@@ -655,6 +678,8 @@ export function qualificationSelection(
     omissions,
     reconciliationDecisions,
     config,
+    policy: effectivePolicy(config),
+    resourcePolicy,
     snapshot,
     configurationBytesSha256: digest(snapshot),
     effectiveConfigurationSha256: effectiveConfigurationSha256(config),
@@ -676,9 +701,57 @@ export function verifyStagedPolicy(root, profile, expected, checkpoint) {
     );
 }
 
+/** Compare every staged member with the verified checkout plus trusted overlay.
+ * The manifest traverses each filesystem entry once, including empty directories. */
+export function verifyStagedData(
+  root,
+  profile,
+  candidate,
+  staging,
+  expected,
+  checkpoint,
+) {
+  const manifest = stagedDataManifest(root, profile, checkpoint);
+  if (
+    manifest.stagedDataSha256 !== staging.stagedDataSha256 ||
+    manifest.records.length !== candidate.stagedRecords.size + 2 ||
+    staging.candidateFileBytes !== candidate.candidateFileBytes ||
+    staging.candidateEntryCount !== candidate.candidateEntryCount
+  )
+    fail(
+      "STAGED_DATA_CHANGED",
+      "Staged inventory differs from the verified checkout or receipt.",
+    );
+  for (const { path, type, size, sha256 } of manifest.records) {
+    checkpoint?.();
+    const member =
+      path === stagedPolicyPath
+        ? {
+            type: "file",
+            size: expected.snapshot.length,
+            sha256: expected.configurationBytesSha256,
+          }
+        : path === trustedStagingDirectory
+          ? { type: "directory" }
+          : candidate.stagedRecords.get(path);
+    if (
+      member?.type !== type ||
+      member.size !== size ||
+      member.sha256 !== sha256
+    )
+      fail(
+        "STAGED_DATA_CHANGED",
+        "Staged member differs from the verified checkout or trusted overlay.",
+      );
+  }
+  return manifest;
+}
+
 export function admitQualificationSelection(result, expected, exitCode) {
   if (
     !isDeepStrictEqual(result.configuration, expected.config) ||
+    !isDeepStrictEqual(result.policy, expected.policy) ||
+    !isDeepStrictEqual(result.resourcePolicy, expected.resourcePolicy) ||
     !isDeepStrictEqual(
       result.selection?.reconciliationDecisions,
       expected.reconciliationDecisions,
@@ -827,15 +900,6 @@ export function readObservedWindow(
         expected.configurationBytesSha256 ||
       receipt.gitExecutableSha256 !== gitSha256 ||
       !isDeepStrictEqual(staging?.profile, profile) ||
-      result.resourcePolicy?.executionLimits?.maxGitTreeOutputBytes !==
-        profile.maxGitTreeOutputBytes ||
-      result.resourcePolicy?.origins?.maxGitTreeOutputBytes !==
-        profile.resourceOrigins.maxGitTreeOutputBytes ||
-      !isDeepStrictEqual(result.resourcePolicy?.executionProfile, {
-        kind: "trusted-request",
-        path: profile.profilePath,
-        bytesSha256: profile.profileSha256,
-      }) ||
       !isDeepStrictEqual(result.configurationOrigin, {
         kind: "trusted-snapshot",
         path: staging.configPath,
@@ -850,19 +914,14 @@ export function readObservedWindow(
     admitQualificationSelection(result, expected, status);
     const data = safePath(outputRoot, `sample-${offset + 1}/data`);
     verifyStagedPolicy(data, profile, expected, checkpoint);
-    const manifest = stagedDataManifest(data, profile, checkpoint);
-    const policy = manifest.records.find(
-      (item) => item.path === stagedPolicyPath,
+    const manifest = verifyStagedData(
+      data,
+      profile,
+      candidate,
+      staging,
+      expected,
+      checkpoint,
     );
-    if (
-      manifest.stagedDataSha256 !== staging.stagedDataSha256 ||
-      policy?.type !== "file" ||
-      policy.sha256 !== expected.configurationBytesSha256
-    )
-      fail(
-        "STAGED_DATA_CHANGED",
-        "Staged data differs from the observed receipt.",
-      );
     firstManifest ??= manifest;
     first ??= receipt;
     maximum = Math.max(maximum, checkerElapsedMs);

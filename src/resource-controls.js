@@ -214,6 +214,18 @@ export function resolveResourcePolicy(layers) {
   };
 }
 
+/** The checker reports analyzer values in the configuration and their origins here. */
+export function reportedResourcePolicy(resources) {
+  return {
+    resourceLimitMode: resources.resourceLimitMode,
+    resourceLimitModeOrigin: resources.resourceLimitModeOrigin,
+    executionProfile: { ...resources.executionProfile },
+    executionLimits: { ...resources.executionLimits },
+    origins: { ...resources.origins },
+    externalConstraints: resources.externalConstraints,
+  };
+}
+
 /** The ceiling that governs reading an input before that input can declare policy.
  * Layers are ordered lowest precedence first and were supplied out of band; a file
  * can never authorize reading itself beyond this value.

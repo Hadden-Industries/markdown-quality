@@ -15,6 +15,7 @@ import {
 import { resolve, dirname, join, relative } from "node:path";
 import { safePath } from "./consumer-root.js";
 import { loadConfiguration } from "./configuration.js";
+import { reportedResourcePolicy } from "./resource-controls.js";
 import { readExecutionProfile } from "./execution-profile.js";
 import {
   admitKeys,
@@ -223,9 +224,12 @@ export function resolveTrustedPolicy(
       "Trusted policy snapshot exceeds its admission bound.",
     );
   checkpoint?.();
+  const resourcePolicy = reportedResourcePolicy(trusted.resources);
+  resourcePolicy.executionProfile.kind = "trusted-request";
   return {
     configurationSource,
     snapshot,
+    resourcePolicy,
     authored: trusted.authored,
     config: trusted.config,
   };
