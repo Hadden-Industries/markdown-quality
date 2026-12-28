@@ -3654,23 +3654,28 @@ test("a list item formats each paragraph behind another block", async () => {
     );
   }
 
-  const checked = await processLogicalDocument({
-    root: fileURLToPath(new URL("../", import.meta.url)),
-    path: "docs/sentence-example.md",
-    content: Buffer.from(
-      "Alpha. Beta.\n\n1. Item.\n   - Nested.\n\n   Continue.\n",
-    ),
-    mode: "check",
-  });
-  // No notice reports the last paragraph as kept.
-  assert.deepEqual(
-    checked.diagnostics.map(({ line, rule, severity }) => [
-      line,
-      rule,
-      severity,
-    ]),
-    [[1, "layout", "error"]],
-  );
+  for (const body of [
+    "1. Item.\n   - Nested.\n\n   Continue.\n",
+    "- Item.\n\n  ~~~\n  sample\n  ~~~\n\n  Continue.\n",
+  ]) {
+    const checked = await processLogicalDocument({
+      root: fileURLToPath(new URL("../", import.meta.url)),
+      path: "docs/sentence-example.md",
+      content: Buffer.from(prose + body),
+      mode: "check",
+    });
+    assert.deepEqual(checked.errors, [], body);
+    // No notice reports the last paragraph as kept.
+    assert.deepEqual(
+      checked.diagnostics.map(({ line, rule, severity }) => [
+        line,
+        rule,
+        severity,
+      ]),
+      [[1, "layout", "error"]],
+      body,
+    );
+  }
 });
 
 test("the dots of a name or a range neither end a sentence nor hold the paragraph", () => {

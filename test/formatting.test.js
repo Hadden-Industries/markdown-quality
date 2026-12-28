@@ -94,6 +94,7 @@ async function formatPublicly(input) {
   assert.deepEqual(report.errors, []);
   return {
     output: Buffer.from(report.document.contentBase64, "base64").toString(),
+    diagnostics: report.diagnostics,
     held: report.diagnostics.filter((d) => d.rule === "held"),
   };
 }
@@ -974,6 +975,21 @@ test("literal layout repair retains the independent semantic preservation guard"
     [["formatter", "held", "info"]],
   );
   assert.match(observed.result.diagnostics[0].message, /1–5/u);
+});
+
+test("a lazy list continuation gains indentation outside the inline code value", async () => {
+  const input = "- Use `red\nblue`.\n- Leave this. Split here.\n";
+  const expected = "- Use `red\n  blue`.\n- Leave this.\n  Split here.\n";
+  for (const text of [input, expected]) {
+    const item = parse(text).children[0].children[0];
+    const code = item.children[0].children[1];
+    assert.equal(code.type, "inlineCode");
+    assert.equal(code.value, "red\nblue");
+    const { output, diagnostics } = await formatPublicly(text);
+    assert.deepEqual(diagnostics, []);
+    assert.equal(output, expected);
+    assert.equal(comparePages(text, output), "same");
+  }
 });
 
 test("inline code compares CommonMark line-ending semantics without collapsing literal whitespace", async () => {
