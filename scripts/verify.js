@@ -84,14 +84,17 @@ function checkMarkdownSource() {
     "warning",
   ]);
 }
+const testRunner = "scripts/test-outcomes.js";
 function node(args, env = process.env) {
   const started = performance.now();
-  const timeout = args[0] === "--test" ? 1_800_000 : 600_000;
+  const suite = args[0] === "--test" || args[0] === testRunner;
+  const timeout = suite ? 1_800_000 : 600_000;
+  const command = suite ? "Node test suite" : args.slice(0, 2).join(" ");
   const observed =
     args[0] === "--check"
       ? () => {}
       : observeCommand(
-          args[0] === "--test" ? "Node test suite" : args.slice(0, 2).join(" "),
+          command,
           // Historical baseline for comparing future instrumented observations.
           600_000,
           timeout,
@@ -108,10 +111,7 @@ function node(args, env = process.env) {
     console.error(
       "Verification command failed: " +
         JSON.stringify({
-          command:
-            args[0] === "--test"
-              ? "Node test suite"
-              : args.slice(0, 2).join(" "),
+          command,
           elapsedMs: Math.round(performance.now() - started),
           status: result.status,
           signal: result.signal,
@@ -138,11 +138,7 @@ function runPackageTests() {
   const files = partition
     ? qualificationTestPartitions()[partition]
     : testFiles();
-  const tests = [
-    "--test",
-    "--test-reporter=./scripts/test-outcomes.js",
-    ...files,
-  ];
+  const tests = [testRunner, ...files];
   const frozen = process.env.MARKDOWN_QUALITY_FROZEN_ARCHIVES;
   const consumer = process.env.MARKDOWN_QUALITY_FROZEN_CONSUMER;
   if (Boolean(frozen) !== Boolean(consumer))
@@ -272,11 +268,7 @@ async function verify() {
   }
   if (process.argv[2] === "--runtime") {
     await checkFormatter();
-    node([
-      "--test",
-      "--test-reporter=./scripts/test-outcomes.js",
-      ...testFiles(true),
-    ]);
+    node([testRunner, ...testFiles(true)]);
     return;
   }
   if (!qualificationOnly) checkSourceQuality();

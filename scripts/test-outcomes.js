@@ -1,5 +1,42 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { realpathSync } from "node:fs";
+import { availableParallelism } from "node:os";
+import { pipeline } from "node:stream/promises";
+import { run } from "node:test";
+import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
+
+// The --test CLI sorts explicit paths. Start long suites early without changing
+// the selected inventory or the order of the remaining files.
+const priority = new Map([
+  ["test/sentence-visible-text.test.js", 0],
+  ["test/performance-observer.test.js", 1],
+]);
+// Node 22.13 lacks import.meta.main. Compare the resolved paths even when
+// the invoking checkout is reached through a junction or symbolic link.
+if (
+  import.meta.main ??
+  (process.argv[1] &&
+    realpathSync.native(process.argv[1]) ===
+      realpathSync.native(fileURLToPath(import.meta.url)))
+) {
+  const files = process.argv.slice(2);
+  if (!files.length) throw new Error("Missing test inventory");
+  files.sort((a, b) => (priority.get(a) ?? 2) - (priority.get(b) ?? 2));
+  const concurrency =
+    process.platform === "win32"
+      ? Math.max(1, Math.min(5, availableParallelism() - 1))
+      : true;
+  const events = run({ files, concurrency, isolation: "process" });
+  // Only the aggregate summary accounts for TODOs and interrupted files.
+  let status = 2;
+  events.on("test:summary", (summary) => {
+    if (summary.file === undefined) status = summary.success === true ? 0 : 1;
+  });
+  await pipeline(events, testOutcomes, process.stdout, { end: false });
+  process.exitCode = status;
+}
+
 /** Native Node reporter: stream execution progress, outcomes and diagnostics without timing comparisons. */
 export default async function* testOutcomes(events) {
   for await (const { type, data } of events) {

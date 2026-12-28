@@ -28,7 +28,13 @@ test("performance qualifier enforces frozen evidence and candidate gates under o
     ],
     { encoding: "utf8", timeout: 30000, windowsHide: true },
   );
-  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(
+    result.status,
+    0,
+    [result.error, result.signal, result.stdout, result.stderr]
+      .filter(Boolean)
+      .join("\n"),
+  );
 });
 
 test("paired policies, data-only fixtures and Ubuntu provenance pass offline checks", () => {

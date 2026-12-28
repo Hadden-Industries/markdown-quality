@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import Ajv from "ajv";
 import {
   captureGraph,
@@ -492,11 +492,7 @@ export async function runAffected(
       delete env.NODE_TEST_CONTEXT;
       const child = spawn(
         process.execPath,
-        [
-          "--test",
-          `--test-reporter=${pathToFileURL(join(dirname(self), "test-outcomes.js")).href}`,
-          ...paths,
-        ],
+        [join(dirname(self), "test-outcomes.js"), ...paths],
         {
           cwd: report.root,
           env,
