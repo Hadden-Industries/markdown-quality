@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { fileURLToPath } from "node:url";
+import { isUtf8 } from "node:buffer";
 import { isDeepStrictEqual } from "node:util";
 import { native } from "../commands.js";
 import {
   foundationCases,
   gradePublicObservation,
-  projectLogicalObservation,
+  oracleLogicalPath,
 } from "../formatter-oracle-contract.mjs";
 import { assessOracleRun } from "./assessment.mjs";
 import { sourceObservation } from "./consumer-observation.mjs";
@@ -158,14 +159,20 @@ export function assessFoundationCase(mode, item, historical, source) {
     };
   const liveRaw = gradeRawMeasurement(item, measures.raw);
   const liveSdk = gradePublicObservation(item, measures.sdk, context);
-  const { report, path, requestId } = measures.cli;
-  const liveCli = projectLogicalObservation(report, {
-    ...context,
-    path,
-    requestId,
-    input: item.input,
-    mode: "format",
-  });
+  const liveCli = measures.cli;
+  const sdkFormat = measures.sdk.format;
+  const cliBytes =
+    typeof liveCli?.outputBase64 === "string"
+      ? Buffer.from(liveCli.outputBase64, "base64")
+      : null;
+  const cliComplete =
+    liveCli?.status === "completed" &&
+    [0, 1].includes(liveCli.exitCode) &&
+    liveCli.path === oracleLogicalPath &&
+    cliBytes !== null &&
+    cliBytes.toString("base64") === liveCli.outputBase64 &&
+    isUtf8(cliBytes) &&
+    (liveCli.exitCode === 0 || cliBytes.length === 0);
   const checks = [
     {
       stage: "raw",
@@ -222,10 +229,15 @@ export function assessFoundationCase(mode, item, historical, source) {
       })),
     },
     cli: {
-      complete: liveCli.status === "completed",
+      complete: cliComplete,
       agreesWithSdk:
-        liveCli.status === "completed" &&
-        isDeepStrictEqual(liveCli, measures.sdk.format),
+        cliComplete &&
+        sdkFormat?.status === "completed" &&
+        sdkFormat.exitCode === liveCli.exitCode &&
+        sdkFormat.path === liveCli.path &&
+        (liveCli.exitCode === 1 ||
+          (typeof sdkFormat.output === "string" &&
+            cliBytes.equals(Buffer.from(sdkFormat.output)))),
     },
     ranges: foundationRanges(item, measures),
   };

@@ -3,7 +3,7 @@
 // fragment references. Nothing is fetched; site routes, directory index files and
 // extensionless targets are never inferred.
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { posix, dirname, join, relative, resolve, sep } from "node:path";
 import { directoryIdentity } from "./private-directory.js";
 import { contained } from "./path-containment.js";
 import {
@@ -192,6 +192,33 @@ export function checkLocalLinks(context, tree, file, collector, spelling) {
                   verdict,
                 );
             }
+          }
+        } else if (context.raw) {
+          // A relative URL can name the buffer itself even without a root.
+          let decoded;
+          try {
+            decoded = decodeURIComponent(target.rawPath);
+          } catch {
+            return;
+          }
+          if (
+            links &&
+            file !== null &&
+            !decoded.startsWith("/") &&
+            posix.join(posix.dirname(file), decoded) === file &&
+            target.rawFragment !== null
+          ) {
+            const verdict = target.malformedFragment
+              ? "missing"
+              : resolveFragment(target.fragment);
+            if (verdict !== "resolved")
+              fragmentFinding(
+                node,
+                file,
+                target.fragment ?? target.rawFragment,
+                verdict,
+                node.position.start,
+              );
           }
         } else if (filesystem) checkTarget(node, target, links);
       }

@@ -78,21 +78,23 @@ test("CLI rejects a later invalid exclusion before named, full and logical forma
     const report = cliReport(root, ["--write", ...selection], 2);
     assertUnchanged(root, report, "exclude");
   }
-  const logical = cliReport(
-    root,
-    ["--stdin-request"],
-    2,
-    JSON.stringify({
-      path: file,
-      requestId: "glob-policy",
-      contentBase64: original.toString("base64"),
-    }),
+  const logical = spawnSync(
+    process.execPath,
+    [cli, "format", "--root", root, "--stdin", "--stdin-filepath", file],
+    {
+      input: original,
+      encoding: "utf8",
+      timeout: fixtureCommandTimeoutMs,
+      windowsHide: true,
+    },
   );
-  assertUnchanged(root, logical, "exclude");
-  assert.equal(logical.document, null);
+  assert.equal(logical.status, 2, logical.stderr);
+  assert.match(logical.stderr, /INVALID_PATTERN/u);
+  assert.equal(logical.stdout, "");
+  assert.deepEqual(readFileSync(join(root, file)), original);
 });
 
-test("raw stdin admits glob policy before checking its target directory", (t) => {
+test("virtual stdin admits glob policy before checking its target directory", (t) => {
   for (const [policy, code] of [
     [invalidExclusions, "INVALID_PATTERN"],
     [{ exclude: ["docs/generated/**"] }, "INVALID_FILE"],

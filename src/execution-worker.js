@@ -29,7 +29,8 @@ if (
     !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(
       document.contentBase64,
     ) ||
-    typeof document.path !== "string")
+    (typeof document.path !== "string" &&
+      !(internal.raw && document.path === null)))
 )
   throw new Error("Invalid logical document framing.");
 if (
@@ -47,6 +48,7 @@ const admitted = {
   executionLimits: internal.invocation.executionLimits,
 };
 const trusted = {
+  raw: internal.raw,
   cliScope: internal.cliScope,
   policyObservations: internal.policyObservations,
   peers: [],

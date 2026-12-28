@@ -247,11 +247,13 @@ export function loadConfiguration(options = {}, internal = {}) {
     analyzerLimits: options.analyzerLimits,
     executionLimits: options.executionLimits,
   };
-  const { root, method } = discoverConsumerRoot(options.root, {
-    gitExecutablePath: options.gitExecutablePath,
-    gitTimeoutMs: bootstrapCeiling("gitTimeoutMs", [invocation]),
-    maxGitOutputBytes: bootstrapCeiling("maxInventoryBytes", [invocation]),
-  });
+  const { root, method } = internal.raw
+    ? {}
+    : discoverConsumerRoot(options.root, {
+        gitExecutablePath: options.gitExecutablePath,
+        gitTimeoutMs: bootstrapCeiling("gitTimeoutMs", [invocation]),
+        maxGitOutputBytes: bootstrapCeiling("maxInventoryBytes", [invocation]),
+      });
   const profile =
     internal.profileSnapshot ??
     loadExecutionProfile({
@@ -260,12 +262,14 @@ export function loadConfiguration(options = {}, internal = {}) {
       invocation,
     });
   const executionLayer = profileLayer(profile.value);
-  const input = readConfigurationInput(
-    root,
-    options.config,
-    bootstrapCeiling("maxConfigurationBytes", [executionLayer, invocation]),
-    internal.configurationSource,
-  );
+  const input = internal.raw
+    ? { origin: null, bytes: null }
+    : readConfigurationInput(
+        root,
+        options.config,
+        bootstrapCeiling("maxConfigurationBytes", [executionLayer, invocation]),
+        internal.configurationSource,
+      );
   let value = {};
   if (input.bytes) {
     try {
@@ -291,10 +295,11 @@ export function loadConfiguration(options = {}, internal = {}) {
   return {
     root,
     rootDiscovery: method,
+    raw: internal.raw,
     config,
     provenance: deepFreeze({
       configurationOrigin: input.origin,
-      configurationBytesSha256: input.observation.sha256 ?? null,
+      configurationBytesSha256: input.observation?.sha256 ?? null,
       defaultConfigurationSha256,
       policyResolverInputsSha256,
       effectiveConfigurationSha256: effectiveConfigurationSha256(config),

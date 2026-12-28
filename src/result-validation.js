@@ -209,7 +209,42 @@ function validPolicy(policy, path, observed, allowAbsence) {
   );
 }
 
-/** Private physical CLI frame. Only full assessments can include check-only peers.
+/** Private raw results have package defaults but no observed configuration file.
+ * An anonymous buffer has a null identity, never an invented path. */
+let rawValidator;
+export function validateRawResult(report, expected = {}) {
+  if (!rawValidator) {
+    const rawSchema = structuredClone(schema);
+    rawSchema.then.properties.configurationOrigin = { type: "null" };
+    const fields = rawSchema.properties;
+    const identity = { type: ["string", "null"] };
+    fields.document.anyOf[1].properties.path = identity;
+    fields.selection.properties.files = {
+      type: "array",
+      uniqueItems: true,
+      items: identity,
+    };
+    for (const field of [
+      "diagnostics",
+      "documentResults",
+      "proposedChanges",
+      "anchorChanges",
+    ])
+      fields[field].items.properties.path = identity;
+    rawValidator = compileSchema(rawSchema, { retainErrors: false });
+  }
+  if (
+    (!report.document && report.operationStatus !== "failed") ||
+    (report.document && report.document.decision !== "selected") ||
+    report.configurationOrigin !== null ||
+    report.configurationBytesSha256 !== null ||
+    report.selection.readDependencies.length
+  )
+    invalid("Unexpected raw filesystem evidence.");
+  return validateReport(report, expected, new Set(), rawValidator);
+}
+
+/** Private CLI frame. Only full assessments can include check-only peers.
  * The SDK entry point never accepts caller-supplied exceptions.
  */
 export function validateCliOutcome(
@@ -256,9 +291,14 @@ export function validateCliOutcome(
     {
       operation: request.mode,
       exitCode,
-      documentPath: null,
+      ...(!request.document || result.document !== null || exitCode !== 2
+        ? { documentPath: request.document?.path ?? null }
+        : {}),
+      ...(request.document ? { requestId: null } : {}),
       selectionMode:
-        request.files === undefined || preflight ? "full" : "explicit",
+        (!request.document && request.files === undefined) || preflight
+          ? "full"
+          : "explicit",
       dryRun: request.dryRun === true,
       updateLinks: request.updateLinks === true,
     },
@@ -311,7 +351,10 @@ export function validateCliOutcome(
   }
   if (
     result.strict !== (request.strict ?? false) ||
-    result.document !== null ||
+    (request.document
+      ? peers.length ||
+        (!beforeEffects && result.document?.decision !== "selected")
+      : result.document !== null) ||
     (request.mode === "inspect" &&
       result.exitCode === 0 &&
       result.root !== resolve(request.root ?? process.cwd())) ||
@@ -325,8 +368,8 @@ export function validateCliOutcome(
     invalid("CLI outcome differs from the admitted request.");
   return frame;
 }
-function validateReport(report, expected, peers) {
-  if (!validate(report))
+function validateReport(report, expected, peers, validateSchema = validate) {
+  if (!validateSchema(report))
     invalid("Quality result does not match the installed schema.");
   if (
     !matchesInstalledIdentity(report.tools, installedToolVersions()) ||

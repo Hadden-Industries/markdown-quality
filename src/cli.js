@@ -14,7 +14,7 @@ export async function main(args = process.argv.slice(2)) {
   const started = performance.now();
   let result,
     admittedOptions,
-    rawTransform = false,
+    streamTransform = false,
     outputStarted = false,
     cancellation,
     timer;
@@ -27,6 +27,9 @@ export async function main(args = process.argv.slice(2)) {
     const admitted = admitCli(args, false, {
       onTokens(tokens, command) {
         failureCommand = command;
+        streamTransform =
+          ["format", "normalize"].includes(command) &&
+          tokens.some((t) => t.kind === "option" && t.name === "stdin");
         json = tokens.some(
           (token) =>
             token.kind === "option" &&
@@ -47,7 +50,8 @@ export async function main(args = process.argv.slice(2)) {
       );
       return;
     }
-    const { command, values, files, raw, envelope, invocation } = admitted;
+    const { command, values, files, raw, stdin, inputPath, invocation } =
+      admitted;
     // Policy and root admission can fail before the operation builds its receipt.
     admittedOptions = {
       ...(values["dry-run"] ? { dryRun: true } : {}),
@@ -56,16 +60,16 @@ export async function main(args = process.argv.slice(2)) {
       ...(values.strict === undefined ? {} : { strict: values.strict }),
     };
     json = values.json ?? false;
-    rawTransform = raw && command !== "check";
+    streamTransform = stdin && command !== "check";
     const [
       { analyzeOperation },
       { runQualityRequest },
       profiles,
-      { resolveConsumerRoot, safePath },
+      { resolveConsumerRoot },
       { resolveResourcePolicy },
       { decode, digest },
-      { validateQualityResult, validateCliOutcome },
-      { assertCliRoot, bindCliScope, cliOutcome },
+      { validateRawResult, validateCliOutcome },
+      { assertCliRoot, bindCliScope, cliOutcome, cliAuthority },
       { writeOutput, renderSummary },
     ] = await Promise.all([
       import("./operation.js"),
@@ -82,11 +86,13 @@ export async function main(args = process.argv.slice(2)) {
     invocation.analyzerLimits = values["no-analyzer-limits"]
       ? false
       : undefined;
-    const root = resolveConsumerRoot(values.root ?? process.cwd());
-    assertCliRoot(root);
+    const root = raw
+      ? undefined
+      : resolveConsumerRoot(values.root ?? process.cwd());
+    if (!raw) assertCliRoot(root);
     const profileSnapshot = profiles.loadExecutionProfile({
       root,
-      profile: values["execution-profile"],
+      profile: raw ? {} : values["execution-profile"],
       invocation,
     });
     const limits = resolveResourcePolicy([
@@ -121,27 +127,10 @@ export async function main(args = process.argv.slice(2)) {
         "RUNTIME_MISMATCH",
         "Installed Node differs from the execution profile.",
       );
-    if (raw) {
-      // Raw stdin must check even excluded target paths before reading the
-      // stream. Admit the policy first, then let the execution worker make
-      // its own fresh observation after the potentially long stream read.
-      const { loadConfiguration } = await import("./configuration.js");
-      loadConfiguration(
-        { root, config: values.config, ...invocation },
-        { profileSnapshot },
-      );
-      const { canonicalRelativePath } = await import("./documents.js");
-      canonicalRelativePath(values["stdin-filepath"]);
-      safePath(root, values["stdin-filepath"], {
-        missing: true,
-        file: true,
-        document: true,
-      });
-    }
     cancellation = new AbortController();
     process.once("SIGINT", cancel);
     process.once("SIGTERM", cancel);
-    if (raw && limits.executionTimeoutMs !== null) {
+    if (stdin && limits.executionTimeoutMs !== null) {
       const end = started + limits.executionTimeoutMs;
       const expire = () => {
         const remaining = end - performance.now();
@@ -150,9 +139,55 @@ export async function main(args = process.argv.slice(2)) {
       };
       expire();
     }
-    let document;
-    if (raw || envelope) {
-      if (raw && process.stdin.isTTY)
+    const request = {
+      mode: command,
+      ...(raw ? {} : { root }),
+      ...admittedOptions,
+      ...(values.config === undefined ? {} : { config: values.config }),
+      ...(values.concurrency === undefined
+        ? {}
+        : { concurrency: Number(values.concurrency) }),
+      ...(invocation.analyzerLimits === undefined
+        ? {}
+        : { analyzerLimits: false }),
+    };
+    const cliScope = !raw
+      ? bindCliScope(root, command, stdin ? [inputPath] : files, {
+          virtual: inputPath,
+          preflight: values.preflight === "repository",
+        })
+      : undefined;
+    const trusted = {
+      profileSnapshot,
+      raw,
+      signal: cancellation.signal,
+      ...(cliScope ? { cliScope, peers: [] } : {}),
+    };
+    let recheckInput;
+    if (cliScope) {
+      const { observeCliPolicies, loadConfiguration } =
+        await import("./configuration.js");
+      if (stdin) {
+        // Bind both policies, path eligibility and checkout authority before reading.
+        // The worker repeats admission against these observations after EOF.
+        const options = { ...request, ...invocation };
+        const context = loadConfiguration(options, trusted);
+        recheckInput = cliAuthority(context, options, trusted).admit({
+          files: [inputPath],
+        });
+        trusted.policyObservations = context.observations.filter(
+          (item) => item.role === "configuration",
+        );
+      } else
+        trusted.policyObservations = observeCliPolicies(
+          request,
+          profileSnapshot,
+          invocation,
+        );
+    }
+
+    if (stdin) {
+      if (process.stdin.isTTY)
         throw new CliError(
           "STDIN_TTY",
           "Pipe UTF-8 input: editor-output | markdown-quality format --stdin --stdin-filepath docs/a.md",
@@ -182,73 +217,17 @@ export async function main(args = process.argv.slice(2)) {
       } finally {
         cancellation.signal.removeEventListener("abort", abortInput);
       }
+      recheckInput?.();
       const content = Buffer.concat(chunks);
-      if (raw) {
-        decode(content);
-        document = {
-          path: values["stdin-filepath"],
-          requestId: null,
-          contentBase64: content.toString("base64"),
-        };
-      } else {
-        try {
-          document = JSON.parse(decode(content));
-        } catch (error) {
-          if (error.code) throw error;
-          throw new CliError(
-            "INVALID_DOCUMENT_REQUEST_JSON",
-            "The stdin document request is not valid JSON.",
-          );
-        }
-        if (
-          !document ||
-          typeof document !== "object" ||
-          Array.isArray(document) ||
-          Object.keys(document).some(
-            (key) => !["path", "requestId", "contentBase64"].includes(key),
-          )
-        )
-          throw new CliError(
-            "INVALID_DOCUMENT",
-            "Invalid logical document fields.",
-          );
-      }
-    }
-    const request = {
-      mode: command,
-      root,
-      ...admittedOptions,
-      ...(raw || envelope ? { document } : {}),
-      ...(values.config === undefined ? {} : { config: values.config }),
-      ...(values.concurrency === undefined
-        ? {}
-        : { concurrency: Number(values.concurrency) }),
-      ...(invocation.analyzerLimits === undefined
-        ? {}
-        : { analyzerLimits: false }),
-    };
-    const cliScope =
-      !raw && !envelope
-        ? bindCliScope(root, command, files, {
-            preflight: values.preflight === "repository",
-          })
-        : undefined;
-    const trusted = {
-      profileSnapshot,
-      signal: cancellation.signal,
-      ...(cliScope ? { cliScope, peers: [] } : {}),
-    };
-    if (cliScope) {
-      const { observeCliPolicies } = await import("./configuration.js");
-      trusted.policyObservations = observeCliPolicies(
-        request,
-        profileSnapshot,
-        invocation,
-      );
+      decode(content);
+      request.document = {
+        path: inputPath ?? null,
+        requestId: null,
+        contentBase64: content.toString("base64"),
+      };
     }
     const physicalWrite =
-      !raw &&
-      !envelope &&
+      !stdin &&
       ["format", "normalize"].includes(command) &&
       values.write === true;
     result = physicalWrite
@@ -271,7 +250,7 @@ export async function main(args = process.argv.slice(2)) {
               : values["allow-hard-linked-document-reads"]
                 ? { allowHardLinkedDocumentReads: true }
                 : {}),
-            ...(raw && limits.executionTimeoutMs !== null
+            ...(stdin && limits.executionTimeoutMs !== null
               ? {
                   executionTimeoutMs: Math.max(
                     1,
@@ -294,7 +273,7 @@ export async function main(args = process.argv.slice(2)) {
         trusted.policyObservations,
         cliScope.preflight,
       );
-    else validateQualityResult(result);
+    else validateRawResult(result);
     const delivery = {
       signal: cancellation.signal,
       maxOutputBytes:
@@ -312,7 +291,7 @@ export async function main(args = process.argv.slice(2)) {
         if (error) throw error;
       } else await writeOutput(stream, content, delivery);
     }
-    if (rawTransform && result.exitCode === 0) {
+    if (streamTransform && result.exitCode === 0) {
       const bytes = Buffer.from(result.document.contentBase64, "base64");
       const candidate = result.documentResults[0]?.candidate;
       if (
@@ -323,10 +302,13 @@ export async function main(args = process.argv.slice(2)) {
       )
         throw new CliError(
           "INVALID_RESULT",
-          "Raw output differs from the verified candidate.",
+          "Stream output differs from the verified candidate.",
         );
       // Explain exclusions and residual findings before exposing candidate bytes.
       const explanation = renderSummary(result, {
+        raw,
+        rootPolicy: trusted.rootPolicy,
+        excluded: trusted.excluded,
         diagnosticLevel: values["diagnostic-display-level"],
         quiet: values.quiet,
       });
@@ -338,17 +320,23 @@ export async function main(args = process.argv.slice(2)) {
       await deliver(
         process.stdout,
         JSON.stringify(
-          outcome?.peers.length ||
-            outcome?.rootPolicy ||
-            outcome?.outsideDiscovery
-            ? outcome
-            : result,
+          raw
+            ? { result, coverage: { filesystem: "unassessed" } }
+            : trusted.excluded
+              ? { ...outcome, excluded: true }
+              : outcome?.peers.length ||
+                  outcome?.rootPolicy ||
+                  outcome?.outsideDiscovery
+                ? outcome
+                : result,
         ) + "\n",
       );
     } else
       await deliver(
         process.stderr,
         renderSummary(result, {
+          raw,
+          excluded: trusted.excluded,
           peers: trusted.peers,
           outsideDiscovery: outcome?.outsideDiscovery,
           rootPolicy: trusted.rootPolicy,
@@ -365,7 +353,7 @@ export async function main(args = process.argv.slice(2)) {
       if (
         json &&
         !outputStarted &&
-        !rawTransform &&
+        !streamTransform &&
         !result?.writtenPaths.length
       ) {
         const { createInitialQualityResult } =

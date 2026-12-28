@@ -163,27 +163,28 @@ test("refused logical paths keep their real error code through bounded execution
   assert.equal(result.errors[0].code, "UNSAFE_PATH");
 });
 
-test("logical CLI bounded JSON framing uses the public operation", (t) => {
+test("virtual CLI delivers only verified source", (t) => {
   const root = consumer(t);
-  const input = JSON.stringify({
-    path: "new.md",
-    requestId: "cli1",
-    contentBase64: Buffer.from("Alpha. Beta.\n").toString("base64"),
-  });
   const output = spawnSync(
     process.execPath,
-    ["src/cli.js", "format", "--stdin-request", "--root", root, "--json"],
-    { input, encoding: "utf8", timeout: fixtureCommandTimeoutMs },
+    [
+      "src/cli.js",
+      "format",
+      "--stdin",
+      "--stdin-filepath",
+      "new.md",
+      "--root",
+      root,
+    ],
+    {
+      input: "Alpha. Beta.\n",
+      encoding: "utf8",
+      timeout: fixtureCommandTimeoutMs,
+    },
   );
-  assert.equal(output.status, 0, output.stdout + output.stderr);
-  const result = JSON.parse(output.stdout);
-  assert.equal(result.document.requestId, "cli1");
-  assert.deepEqual(result.writtenPaths, []);
+  assert.equal(output.status, 0, output.stderr);
+  assert.equal(output.stdout, "Alpha.\nBeta.\n");
   assert.equal(existsSync(join(root, "new.md")), false);
-  assert.equal(
-    Buffer.from(result.document.contentBase64, "base64").toString(),
-    "Alpha.\nBeta.\n",
-  );
 });
 
 test("retired commands and incompatible stdin options fail before formatting checkout files", (t) => {
@@ -433,24 +434,22 @@ test("execution profile resolves only bounded trusted runtime declarations and a
     [
       "src/cli.js",
       "format",
-      "--stdin-request",
+      "--stdin",
+      "--stdin-filepath",
+      "generated.md",
       "--root",
       root,
       "--execution-profile",
       ".markdown-quality-execution.json",
-      "--json",
     ],
     {
-      input: JSON.stringify({
-        path: "generated.md",
-        contentBase64: Buffer.from("Alpha. Beta.\n").toString("base64"),
-      }),
+      input: "Alpha. Beta.\n",
       encoding: "utf8",
       timeout: fixtureCommandTimeoutMs,
     },
   );
   assert.equal(logical.status, 0, logical.stdout + logical.stderr);
-  assert.deepEqual(JSON.parse(logical.stdout).writtenPaths, []);
+  assert.equal(logical.stdout, "Alpha.\nBeta.\n");
   assert.equal(existsSync(join(root, "generated.md")), false);
   profile.executionTimeoutMs = 1;
   writeFileSync(

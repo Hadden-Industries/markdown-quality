@@ -2,7 +2,7 @@
 import test from "node:test";
 import { fixtureGit } from "./fixture-git.js";
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -281,25 +281,17 @@ test("the CLI exposes normalize, preview and update-links with explicit flag adm
   assert.deepEqual(JSON.parse(literal.stdout).writtenPaths, ["b.md"]);
   const stdin = spawnSync(
     process.execPath,
-    [cli, "normalize", "--stdin-request", "--json"],
+    [cli, "normalize", "--stdin", "--stdin-filepath", "generated.md"],
     {
       cwd: root,
       encoding: "utf8",
       timeout: fixtureCommandTimeoutMs,
-      input: JSON.stringify({
-        path: "generated.md",
-        requestId: "stdin",
-        contentBase64: Buffer.from(`# G\n\nCaf${D}.\n`).toString("base64"),
-      }),
+      input: `# G\n\nCaf${D}.\n`,
     },
   );
-  assert.equal(stdin.status, 0, stdin.stdout);
-  const supplied = JSON.parse(stdin.stdout);
-  assert.equal(
-    Buffer.from(supplied.document.contentBase64, "base64").toString(),
-    `# G\n\nCaf${C}.\n`,
-  );
-  assert.deepEqual(supplied.writtenPaths, []);
+  assert.equal(stdin.status, 0, stdin.stderr);
+  assert.equal(stdin.stdout, `# G\n\nCaf${C}.\n`);
+  assert.equal(existsSync(join(root, "generated.md")), false);
 });
 
 test("normalize dry-run succeeds and validates under a foreign-realm structuredClone", async (t) => {

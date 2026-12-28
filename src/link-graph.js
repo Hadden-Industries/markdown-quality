@@ -3,6 +3,9 @@
 // is checked against B's proposed output when B is in the batch and against captured
 // original content otherwise. Targets are read as dependencies only: they are never
 // linted, formatted or recursively traversed, and graph cycles cannot cause a crawl.
+import { lstatSync } from "node:fs";
+import { safePath } from "./consumer-root.js";
+import { fileIdentity } from "./regular-file.js";
 import { parse } from "./analysis.js";
 import { collectAnchors, createFragmentResolver } from "./anchors.js";
 import { decode, exceeds, fail, diagnosticExcerpt } from "./contracts.js";
@@ -35,6 +38,16 @@ export function createLinkGraph(
         "Unique link dependencies exceed maxReadDependencyDocuments.",
       );
     // Hard operational boundaries and size ceilings apply to dependency reads too.
+    if (
+      context.virtualIdentity &&
+      fileIdentity(
+        lstatSync(
+          safePath(root, path, { document: true, file: true, admitDirectory }),
+          { bigint: true },
+        ),
+      ) === context.virtualIdentity
+    )
+      fail("UNSAFE_SELECTION", "A dependency aliases the supplied document.");
     const { bytes, observation } = readDocument(root, path, budgets, {
       allowHardLinks,
       admitDirectory,

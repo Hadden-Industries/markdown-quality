@@ -69,7 +69,7 @@ export function bindCliScope(
   root,
   mode,
   files,
-  { preflight = false, exclusions } = {},
+  { preflight = false, exclusions, virtual } = {},
 ) {
   const full = files === undefined || preflight,
     repair = ["format", "normalize"].includes(mode);
@@ -81,7 +81,14 @@ export function bindCliScope(
     for (let dir = actual; ; dir = dirname(dir)) {
       if (boundary(dir) || dirname(dir) === dir) break;
     }
-    return { identity, actual, full, repair, marker: null };
+    return {
+      ...(virtual ? { virtual } : {}),
+      identity,
+      actual,
+      full,
+      repair,
+      marker: null,
+    };
   }
   for (const key of [
     "GIT_DIR",
@@ -104,9 +111,25 @@ export function bindCliScope(
   }
   if (marker && repair) {
     exclusions ??= bindGitExclusions();
-    return { identity, actual, full, repair, marker, exclusions, preflight };
+    return {
+      ...(virtual ? { virtual } : {}),
+      identity,
+      actual,
+      full,
+      repair,
+      marker,
+      exclusions,
+      preflight,
+    };
   }
-  return { identity, actual, full, repair, marker };
+  return {
+    ...(virtual ? { virtual } : {}),
+    identity,
+    actual,
+    full,
+    repair,
+    marker,
+  };
 }
 
 /** Refuse traversal into another owner before opening documents or walking it. */
@@ -132,13 +155,25 @@ function exactPath(root, file, scope) {
     document: true,
     file: true,
     admitDirectory: assertCliDirectory,
+    missing: Boolean(scope.virtual),
   });
+  if (scope.virtual && !lstatSync(path, { throwIfNoEntry: false })) {
+    let parent = dirname(path);
+    while (!lstatSync(parent, { throwIfNoEntry: false }))
+      parent = dirname(parent);
+    if (
+      relative(scope.actual, realpathSync.native(parent)) !==
+      relative(root, parent)
+    )
+      refuse("Use exact parent spelling: " + file);
+    return { physical: path, identity: null };
+  }
   const physical = realpathSync.native(path);
   if (relative(scope.actual, physical).split(sep).join("/") !== file)
     refuse("Use the exact physical spelling: " + file);
-  if (!scope.repair) return;
+  if (!scope.repair && !scope.virtual) return;
   const stat = lstatSync(path, { bigint: true });
-  if (stat.nlink !== 1n)
+  if (scope.repair && stat.nlink !== 1n)
     refuse("Repair requires a single-link document: " + file);
   return { physical, identity: fileIdentity(stat) };
 }
@@ -158,7 +193,7 @@ function rejectCompetingNames(files) {
 
 // Bound argv independently of the configured output ceiling. Literal icase
 // pathspecs also surface competing index spellings on case-folding volumes.
-function membership(root, git, limits, files, exclusions) {
+function membership(root, git, limits, files, exclusions, virtual) {
   const rows = new Map();
   for (let offset = 0; offset < files.length;) {
     const batch = [];
@@ -206,6 +241,16 @@ function membership(root, git, limits, files, exclusions) {
         refuse("Ambiguous untracked Git membership: " + path);
       rows.set(path, null);
     }
+    // ls-files has no untracked row for an editor's as-yet unsaved document.
+    if (virtual && pending.delete(virtual)) {
+      const ignored = readGit(git, root, ["check-ignore", "--stdin", "-z"], {
+        timeoutMs: limits.gitTimeoutMs,
+        maxOutputBytes: limits.maxGitInventoryOutputBytes,
+        exclusions,
+        input: virtual + "\0",
+      });
+      rows.set(virtual, ignored.length ? "ignored" : "absent");
+    }
     if (pending.size) refuse("Git could not identify every selected document.");
     for (const path of query(["--others", "--ignored", "--exclude-standard"])) {
       if (rows.get(path) !== null) refuse("Ambiguous ignored file: " + path);
@@ -220,6 +265,7 @@ function membership(root, git, limits, files, exclusions) {
  */
 export function cliAuthority(context, options, internal) {
   const scope = internal.cliScope;
+  if (scope.virtual) options = { ...options, files: [scope.virtual] };
   const { root, resources, config } = context;
   const limits = resources.executionLimits;
   const git = scope.marker
@@ -261,12 +307,19 @@ export function cliAuthority(context, options, internal) {
     fail("CONFIG_CHANGED", "CLI policy inputs changed after admission.");
   recheckObservations(context.observations);
   const decisions = policies.map(createPathDecision);
+  if (scope.virtual)
+    internal.excluded = decisions.some(
+      (decide) =>
+        decide(scope.virtual, { explicit: true }).decision === "excluded",
+    );
   // Bind mounts can expose a single-link control under another real path.
   // Compare path stats on both sides because Windows handle devices can differ.
   const controlPaths = new Set(),
     controlIdentities = new Set();
   if (scope.repair)
     for (const item of context.observations) {
+      if (scope.virtual && item.member === scope.virtual)
+        refuse("A policy input cannot be a repair target.");
       if (item.kind !== "file") continue;
       const path = join(item.root, item.member);
       controlPaths.add(realpathSync.native(path));
@@ -327,6 +380,14 @@ export function cliAuthority(context, options, internal) {
         for (const path of paths) {
           const target = exactPath(root, path, scope);
           if (!target) continue;
+          if (scope.virtual && initial)
+            context.virtualIdentity = target.identity;
+          if (
+            scope.virtual &&
+            !initial &&
+            context.virtualIdentity !== target.identity
+          )
+            refuse("Virtual target changed during analysis.");
           if (identities.has(target.identity))
             refuse("Multiple repair paths identify the same file: " + path);
           identities.add(target.identity);
@@ -340,7 +401,14 @@ export function cliAuthority(context, options, internal) {
           }
         }
         return git && scope.repair
-          ? membership(root, git, limits, paths, scope.exclusions)
+          ? membership(
+              root,
+              git,
+              limits,
+              paths,
+              scope.exclusions,
+              scope.virtual,
+            )
           : new Map();
       }
       const original = inspect(files, true);

@@ -89,10 +89,6 @@ import { sentenceDefaults } from "./sentence-policy.js";
 import { deepFreeze } from "./contracts.js";
 
 export const presetIdentity = "authored-gfm@2";
-/** Markdown dialects that are not GitHub Flavored Markdown; formatting them as GFM
- * could corrupt their syntax, so they are refused rather than treated as Markdown.
- */
-export const refusedDialectExtensions = Object.freeze([".mdx"]);
 export const configurationSchemaVersion = 4;
 
 /** Package-owned declarative defaults. Sparse consumer input describes exceptions. */

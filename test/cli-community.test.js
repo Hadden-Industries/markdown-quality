@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import test from "node:test";
+import { fixtureGit } from "./fixture-git.js";
 import assert from "node:assert/strict";
 import {
   cpSync,
@@ -148,7 +149,7 @@ test("command admission refuses effect conflicts before root or stdin admission"
     ].map((path) => ["check", path]),
     ["normalize", "--files-json", "[]"],
     ["check", "--write"],
-    ["format", "--stdin"],
+    ["format", "--stdin", "--root", "."],
     ["format", "--stdin", "--stdin-filepath", "a.md", "--json"],
     ["check", "--stdin-filepath", "a.md"],
     [
@@ -159,7 +160,7 @@ test("command admission refuses effect conflicts before root or stdin admission"
       "--stdin-filepath",
       "a.md",
     ],
-    ["format", "--stdin-request", "--write"],
+    ["format", "--stdin-request"],
     ["check", "--files-json", "{}"],
     ["check", "--root", "a", "--root", "b"],
     ["inspect-profile", "--quiet"],
@@ -248,7 +249,7 @@ test("preview rejects hardlinks and blocked peers before any replacement", async
   assert.equal(hard.exitCode, 2);
   assert.equal(hard.errors[0].code, "HARD_LINK");
 });
-test("raw UTF-8 is authoritative at an absent virtual self-link and physical disk path", (t) => {
+test("virtual UTF-8 is authoritative at an absent virtual self-link and physical disk path", (t) => {
   const root = consumer(t, { "a.md": "Disk bytes.\n" });
   for (const path of ["a.md", "new/é space.md"]) {
     const input = `# Heading\n\n[Self](#heading) and [named self](<${path.split("/").at(-1)}#heading>).\n\n_text_\n`;
@@ -268,7 +269,7 @@ test("raw UTF-8 is authoritative at an absent virtual self-link and physical dis
   assert.equal(readFileSync(join(root, "a.md"), "utf8"), "Disk bytes.\n");
   assert.equal(existsSync(join(root, "new")), false);
 });
-test("raw checks, excluded UTF-8 and legacy arbitrary-byte envelopes retain distinct scope", (t) => {
+test("virtual checks assess excluded buffers and refuse excluded repairs before EOF", async (t) => {
   const root = consumer(
     t,
     { "bad.md": "```\nbad\n```\n" },
@@ -284,30 +285,145 @@ test("raw checks, excluded UTF-8 and legacy arbitrary-byte envelopes retain dist
   validateQualityResult(report);
   assert.equal(report.document.path, "virtual.md");
   assert.throws(() => admitCheckEvidence(report), /read-only check/u);
-  const excluded = invoke(
-    root,
-    ["format", "--stdin", "--stdin-filepath", "skip/a.md"],
-    "_unchanged_\n",
+  mkdirSync(join(root, "skip"));
+  writeFileSync(join(root, "skip/a.md"), "Plain.\n");
+  const args = ["--stdin", "--stdin-filepath", "skip/a.md"];
+  const excluded = invoke(root, ["check", ...args], "_broken_\n");
+  assert.equal(excluded.status, 1, excluded.stderr);
+  assert.match(excluded.stderr, /excluded/u);
+  assert.match(excluded.stderr, /layout/u);
+  const refused = await streamCli(root, ["format", ...args], {});
+  assert.equal(refused.code, 2, refused.stderr);
+  assert.equal(refused.stdoutBytes, 0);
+  assert.match(refused.stderr, /ineligible|excluded/iu);
+  assert.equal(readFileSync(join(root, "skip/a.md"), "utf8"), "Plain.\n");
+});
+test("raw filters isolate package defaults and check only intrinsic links", (t) => {
+  const root = consumer(t, {
+    ".markdown-quality.json": "invalid",
+    "a.md": "disk",
+  });
+  const raw = (args, input) =>
+    spawnSync(process.execPath, [cli, ...args], {
+      cwd: root,
+      input,
+      encoding: "utf8",
+      timeout: fixtureCommandTimeoutMs,
+      windowsHide: true,
+    });
+  for (const identity of [
+    [],
+    [
+      "--raw",
+      "--stdin-filepath",
+      "a.md",
+      "--contract",
+      '{"path":"a.md","format":"gfm"}',
+    ],
+  ]) {
+    for (const [operation, input, expected] of [
+      ["format", "_yes_\n", "*yes*\n"],
+      ["normalize", "Cafe\u0301.\n", "Café.\n"],
+      ["check", "[Other](missing.md#x)\n", ""],
+    ]) {
+      const child = raw([operation, "--stdin", ...identity], input);
+      assert.equal(child.status, 0, child.stderr);
+      assert.equal(child.stdout, expected);
+      assert.match(child.stderr, /unassessed/u);
+    }
+  }
+  for (const target of ["#missing", "a.md#missing"]) {
+    const missing = raw(
+      ["check", "--stdin", "--raw", "--stdin-filepath", "a.md"],
+      "[Self](" + target + ")\n",
+    );
+    assert.equal(missing.status, 1, missing.stderr);
+    assert.match(missing.stderr, /unresolved-local-fragment/u);
+  }
+  const contract = raw(
+    ["check", "--stdin", "--raw", "--contract", '{"path":"other.md"}'],
+    "[Here](other.md#missing)\n",
   );
-  assert.equal(excluded.status, 0, excluded.stderr);
-  assert.equal(excluded.stdout, "_unchanged_\n");
-  assert.match(excluded.stderr, /omitted/u);
-  const invalid = invoke(
-    root,
-    ["format", "--stdin", "--stdin-filepath", "skip/a.md"],
-    Buffer.from([255]),
-  );
+  assert.equal(contract.status, 1, contract.stderr);
+  assert.match(contract.stderr, /other\.md:1.*unresolved-local-fragment/u);
+  const anchor = raw(["normalize", "--stdin"], "# Cafe\u0301\n");
+  assert.equal(anchor.status, 1, anchor.stderr);
+  assert.equal(anchor.stdout, "");
+  assert.match(anchor.stderr, /--stdin-filepath/u);
+  const invalid = raw(["format", "--stdin"], Buffer.from([255]));
   assert.equal(invalid.status, 2);
   assert.equal(invalid.stdout, "");
-  const envelope = invoke(
-    root,
-    ["format", "--stdin-request", "--json"],
-    JSON.stringify({ path: "skip/a.md", contentBase64: "/w==" }),
-  );
-  assert.equal(envelope.status, 0, envelope.stdout + envelope.stderr);
-  assert.equal(JSON.parse(envelope.stdout).document.contentBase64, "/w==");
+  assert.match(invalid.stderr, /UTF/u);
+  const empty = raw(["normalize", "--stdin"], "");
+  assert.equal(empty.status, 0, empty.stderr);
+  assert.equal(empty.stdout, "");
+  assert.equal(readFileSync(join(root, "a.md"), "utf8"), "disk");
 });
-test("raw normalization keeps anchor consent and refuses dependent edits outside its buffer", (t) => {
+test("raw contract and virtual name errors fail before EOF", async (t) => {
+  const root = consumer(t);
+  for (const contract of [
+    { path: "../a.md" },
+    { path: "b.md" },
+    { path: 123 },
+    { path: "a.mdx" },
+    { format: "json" },
+    { config: {} },
+    [],
+    null,
+  ]) {
+    const result = await streamCli(
+      root,
+      [
+        "format",
+        "--stdin",
+        "--raw",
+        "--stdin-filepath",
+        "a.md",
+        "--contract",
+        JSON.stringify(contract),
+      ],
+      { discovery: true },
+    );
+    assert.equal(result.code, 2);
+    assert.equal(result.stdoutBytes, 0);
+  }
+  for (const options of [
+    ["--contract", "{}"],
+    ["--raw", "--update-links"],
+    ["--raw", "--config", "x"],
+    ["--raw", "--execution-profile", "x"],
+    ["--stdin-filepath", "./x.md"],
+    ["--stdin-filepath", "x.mdx"],
+  ])
+    assert.throws(() => admitCli(["normalize", "--stdin", ...options]));
+});
+test("virtual names require root and override Markdown opt-in before EOF", async (t) => {
+  const root = consumer(
+    t,
+    { "override.json": JSON.stringify({ include: ["LICENSE"] }) },
+    { include: ["**/*"] },
+  );
+  const args = [
+    "format",
+    "--stdin",
+    "--stdin-filepath",
+    "LICENSE",
+    "--config",
+    "override.json",
+  ];
+  const refused = await streamCli(root, args, {});
+  assert.equal(refused.code, 2, refused.stderr);
+  assert.equal(refused.stdoutBytes, 0);
+  writeFileSync(
+    join(root, ".markdown-quality.json"),
+    JSON.stringify({ include: ["LICENSE"] }),
+  );
+  const ok = invoke(root, args, "_ok_\n");
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(ok.stdout, "*ok*\n");
+  assert.equal(existsSync(join(root, "LICENSE")), false);
+});
+test("virtual normalization keeps anchor consent and refuses dependent edits outside its buffer", (t) => {
   const root = consumer(t, { "peer.md": "See [target](virtual.md#café).\n" });
   const args = ["normalize", "--stdin", "--stdin-filepath", "virtual.md"];
   const input = "# Café\n\n[Self](#café)\n";
@@ -662,30 +778,145 @@ function streamCli(root, args, action) {
     action.input?.(child);
   });
 }
+test("virtual Git repairs reject ignored names before EOF and search excluded backlinks using buffer bytes", async (t) => {
+  const root = consumer(
+    t,
+    {
+      ".gitignore": "ignored/\n",
+      "virtual.md": Buffer.from([255]),
+      "peer.md": "[See](virtual.md#cafe\u0301)\n",
+    },
+    { exclude: ["peer.md"] },
+  );
+  fixtureGit(root, "init", "-q");
+  fixtureGit(root, "add", "virtual.md", "peer.md");
+  const refused = await streamCli(
+    root,
+    ["format", "--stdin", "--stdin-filepath", "ignored/new.md"],
+    {},
+  );
+  assert.equal(refused.code, 2, refused.stderr);
+  assert.match(refused.stderr, /git-ignored/u);
+  const args = [
+    "normalize",
+    "--stdin",
+    "--stdin-filepath",
+    "virtual.md",
+    "--update-links",
+  ];
+  const input = "# Cafe\u0301\n\n[Self](virtual.md#cafe\u0301)\n";
+  const incoming = invoke(root, args, input);
+  assert.equal(incoming.status, 1, incoming.stderr);
+  assert.equal(incoming.stdout, "");
+  assert.match(incoming.stderr, /OUT_OF_SCOPE_REFERENCE/u);
+  writeFileSync(join(root, "peer.md"), "Plain.\n");
+  const ok = invoke(root, args, input);
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(ok.stdout, input.normalize("NFC"));
+  assert.match(ok.stderr, /1 dependencies read/u);
+  assert.deepEqual(readFileSync(join(root, "virtual.md")), Buffer.from([255]));
+  const absent = invoke(
+    root,
+    ["format", "--stdin", "--stdin-filepath", "new/a.md"],
+    "_yes_\n",
+  );
+  assert.equal(absent.status, 0, absent.stderr);
+  assert.equal(absent.stdout, "*yes*\n");
+});
+test("virtual fragment dependencies cannot reopen the supplied source by hard link", (t) => {
+  const root = consumer(t, { "disk.md": Buffer.from([255]) });
+  linkSync(join(root, "disk.md"), join(root, "alias.md"));
+  const result = invoke(
+    root,
+    ["check", "--stdin", "--stdin-filepath", "disk.md"],
+    "[Alias](alias.md#target)\n",
+  );
+  assert.equal(result.status, 2, result.stderr);
+  assert.match(result.stderr, /dependency aliases/u);
+});
+test("anonymous streams have no synthetic Markdown identity", (t) => {
+  const root = consumer(t, { ".markdown-quality-execution.json": "bad" });
+  const child = spawnSync(
+    process.execPath,
+    [cli, "check", "--stdin", "--json"],
+    {
+      cwd: root,
+      input: "[Other](stdin.md#missing)\n",
+      encoding: "utf8",
+      timeout: fixtureCommandTimeoutMs,
+      windowsHide: true,
+    },
+  );
+  assert.equal(child.status, 0, child.stdout + child.stderr);
+  const report = JSON.parse(child.stdout);
+  assert.equal(report.coverage.filesystem, "unassessed");
+  assert.equal(report.result.document.path, null);
+  assert.equal(report.result.configurationOrigin, null);
+});
+test("terminal input is refused and an observed profile change during a pipe fails closed", async (t) => {
+  const root = consumer(t, { "profile.json": "{}" });
+  const entrypoint = join(root, "stdin-probe.mjs");
+  writeFileSync(
+    entrypoint,
+    `import {main} from ${JSON.stringify(new URL("../src/cli.js", import.meta.url).href)};
+ if(process.argv.includes("--execution-profile")){const iterate=process.stdin[Symbol.asyncIterator]; process.stdin[Symbol.asyncIterator]=function(){process.send("read");return iterate.call(this);}}
+ else Object.defineProperty(process.stdin,"isTTY",{value:true});
+ await main();
+ process.disconnect?.();`,
+  );
+  const tty = await streamCli(root, ["format", "--stdin"], {
+    entrypoint,
+    discovery: true,
+  });
+  assert.equal(tty.code, 2, tty.stderr);
+  assert.equal(tty.stdoutBytes, 0);
+  assert.match(tty.stderr, /STDIN_TTY/u);
+  const changed = await streamCli(
+    root,
+    [
+      "format",
+      "--stdin",
+      "--stdin-filepath",
+      "a.md",
+      "--execution-profile",
+      "profile.json",
+    ],
+    {
+      entrypoint,
+      message(child) {
+        writeFileSync(join(root, "profile.json"), "{ }");
+        child.stdin.end("_ok_\n");
+      },
+      input(child) {
+        child.stdin.write("first ");
+      },
+    },
+  );
+  assert.equal(changed.code, 2, changed.stderr);
+  assert.equal(changed.stdoutBytes, 0);
+  assert.match(changed.stderr, /PROFILE_CHANGED/u);
+});
 test("raw input awaits EOF and decodes split UTF-8 without replacement", async (t) => {
   const root = consumer(t, {}, { exclude: ["skip/**"] });
   const bytes = Buffer.from("é\n");
   let output = Buffer.alloc(0);
-  const result = await streamCli(
-    root,
-    ["format", "--stdin", "--stdin-filepath", "skip/a.md"],
-    {
-      input(child) {
-        child.stdin.write(bytes.subarray(0, 1));
-        setTimeout(() => {
-          assert.equal(output.length, 0);
-          child.stdin.end(bytes.subarray(1));
-        }, 50);
-      },
-      output(child, chunk) {
-        output = Buffer.concat([output, chunk]);
-      },
+  const result = await streamCli(root, ["format", "--stdin"], {
+    discovery: true,
+    input(child) {
+      child.stdin.write(bytes.subarray(0, 1));
+      setTimeout(() => {
+        assert.equal(output.length, 0);
+        child.stdin.end(bytes.subarray(1));
+      }, 50);
     },
-  );
+    output(child, chunk) {
+      output = Buffer.concat([output, chunk]);
+    },
+  });
   assert.equal(result.code, 0, result.stderr);
   assert.deepEqual(output, bytes);
 });
-test("raw input, internal framing and output retain explicit finite ceilings", (t) => {
+test("virtual input, internal framing and output retain explicit finite ceilings", (t) => {
   const root = consumer(t, {}, { exclude: ["skip/**"] });
   writeFileSync(
     join(root, "profile.json"),
@@ -697,7 +928,7 @@ test("raw input, internal framing and output retain explicit finite ceilings", (
       "format",
       "--stdin",
       "--stdin-filepath",
-      "skip/a.md",
+      "a.md",
       "--execution-profile",
       "profile.json",
     ],
@@ -713,7 +944,7 @@ test("raw input, internal framing and output retain explicit finite ceilings", (
       "format",
       "--stdin",
       "--stdin-filepath",
-      "skip/a.md",
+      "a.md",
       "--execution-profile",
       "profile.json",
     ],
@@ -732,7 +963,7 @@ test("raw input, internal framing and output retain explicit finite ceilings", (
       "format",
       "--stdin",
       "--stdin-filepath",
-      "skip/a.md",
+      "a.md",
       "--execution-profile",
       "profile.json",
     ],
@@ -750,7 +981,7 @@ test("raw input, internal framing and output retain explicit finite ceilings", (
       "check",
       "--stdin",
       "--stdin-filepath",
-      "skip/a.md",
+      "a.md",
       "--execution-profile",
       "profile.json",
       "--json",
@@ -761,15 +992,15 @@ test("raw input, internal framing and output retain explicit finite ceilings", (
   assert.equal(output.stdout, "");
   assert.match(output.stderr, /OUTPUT_LIMIT/u);
 });
-test("raw delivery handles a real broken pipe after output begins", async (t) => {
+test("virtual delivery handles a real broken pipe after output begins", async (t) => {
   const root = consumer(t, {}, { exclude: ["skip/**"] });
   let reached = false;
   const result = await streamCli(
     root,
-    ["format", "--stdin", "--stdin-filepath", "skip/a.md"],
+    ["format", "--stdin", "--stdin-filepath", "a.md"],
     {
       input(child) {
-        child.stdin.end("x".repeat(1024 * 1024));
+        child.stdin.end("x".repeat(1024 * 1024) + "\n");
       },
       output(child) {
         reached = true;
@@ -781,7 +1012,7 @@ test("raw delivery handles a real broken pipe after output begins", async (t) =>
   assert.equal(result.code, 2, result.stderr);
   assert.match(result.stderr, /EPIPE|EIO|ECONNRESET/u);
 });
-test("one raw deadline covers incomplete input and blocked output after worker cleanup", async (t) => {
+test("one virtual deadline covers incomplete input and blocked output after worker cleanup", async (t) => {
   const root = consumer(t, {}, { exclude: ["skip/**"] });
   writeFileSync(
     join(root, "profile.json"),
@@ -791,7 +1022,7 @@ test("one raw deadline covers incomplete input and blocked output after worker c
     "format",
     "--stdin",
     "--stdin-filepath",
-    "skip/a.md",
+    "a.md",
     "--execution-profile",
     "profile.json",
   ];
@@ -829,7 +1060,7 @@ test("one raw deadline covers incomplete input and blocked output after worker c
     message(child, message) {
       if (message.started) child.send({ advance: 1000 });
       else if (message.advanced === 1000)
-        child.stdin.end("x".repeat(1024 * 1024));
+        child.stdin.end("x".repeat(1024 * 1024) + "\n");
     },
     output(child) {
       if (reached) return;
@@ -902,7 +1133,7 @@ test("quiet retains strict blockers and JSON while suppressing only routine succ
   assert.equal(json.stderr, "");
 });
 
-test("excluded raw paths still refuse directories and linked ancestors without changing legacy envelopes", (t) => {
+test("virtual paths refuse directories and linked ancestors", (t) => {
   const root = consumer(t, {}, { exclude: ["skip/**"] });
   mkdirSync(join(root, "skip", "directory.md"), { recursive: true });
   mkdirSync(join(root, "target"));
@@ -920,13 +1151,6 @@ test("excluded raw paths still refuse directories and linked ancestors without c
     assert.equal(raw.status, 2, raw.stderr);
     assert.equal(raw.stdout, "");
     assert.match(raw.stderr, /INVALID_FILE|UNSAFE_PATH/u);
-    const envelope = invoke(
-      root,
-      ["format", "--stdin-request", "--json"],
-      JSON.stringify({ path, contentBase64: "/w==" }),
-    );
-    assert.equal(envelope.status, 0, envelope.stderr);
-    assert.equal(JSON.parse(envelope.stdout).document.contentBase64, "/w==");
   }
 });
 test("already-aborted empty output rejects before its fast path", async () => {

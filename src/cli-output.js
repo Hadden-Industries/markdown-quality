@@ -9,11 +9,21 @@ export function renderSummary(
     quiet = false,
     peers = [],
     rootPolicy,
+    raw,
+    excluded,
     outsideDiscovery,
   } = {},
 ) {
   const lines = [],
     hidden = { info: 0, warning: 0 };
+  if (raw)
+    lines.push(
+      "Intrinsic GFM checks only. Filesystem-dependent checks unassessed.",
+    );
+  if (excluded)
+    lines.push(
+      "The supplied path is ordinarily excluded. Explicit check uses the supplied bytes.",
+    );
   for (const d of result.diagnostics) {
     if (
       (d.severity === "info" && diagnosticLevel !== "info") ||
@@ -23,7 +33,7 @@ export function renderSummary(
       continue;
     }
     lines.push(
-      `${terminalText(d.path)}:${d.line}:${d.column}: ${d.severity}: ${d.rule.startsWith(d.source + "/") ? d.rule : d.source + "/" + d.rule}: ${terminalText(d.message)}`,
+      `${terminalText(d.path ?? "stdin")}:${d.line}:${d.column}: ${d.severity}: ${d.rule.startsWith(d.source + "/") ? d.rule : d.source + "/" + d.rule}: ${terminalText(d.message)}`,
     );
   }
   for (const r of result.refusals)

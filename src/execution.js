@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { discoverConsumerRoot } from "./consumer-root.js";
 import { fail, OperationError, decode, exceeds } from "./contracts.js";
 import {
+  validateRawResult,
   validateQualityResult,
   validateCliOutcome,
 } from "./result-validation.js";
@@ -93,7 +94,7 @@ function admitExecutionOptions(options) {
   };
 }
 
-function admitRequest(request) {
+function admitRequest(request, raw) {
   if (!request || typeof request !== "object" || Array.isArray(request))
     fail("INVALID_EXECUTION", "Execution requires a request object.");
   for (const key of [
@@ -117,7 +118,7 @@ function admitRequest(request) {
       Object.keys(document).some(
         (key) => !["path", "requestId", "contentBase64"].includes(key),
       ) ||
-      typeof document.path !== "string" ||
+      (typeof document.path !== "string" && !(raw && document.path === null)) ||
       typeof document.contentBase64 !== "string")
   )
     fail("INVALID_DOCUMENT", "Invalid logical document framing.");
@@ -148,7 +149,7 @@ export async function runQualityRequest(request, options = {}, internal = {}) {
     admitExecutionOptions(options);
   if (signal?.aborted)
     fail("CANCELLED", "Operation was cancelled before launch.");
-  const logical = admitRequest(request);
+  const logical = admitRequest(request, internal.raw);
   if (
     allowHardLinkedDocumentReads === true &&
     (request.mode ?? (logical ? "format" : "check")) !== "check"
@@ -159,11 +160,13 @@ export async function runQualityRequest(request, options = {}, internal = {}) {
     );
   invocation.analyzerLimits = request.analyzerLimits;
   // Bind the consumer root and host Git before the child loses its environment.
-  const { root } = discoverConsumerRoot(request.root, {
-    gitExecutablePath: request.gitExecutablePath,
-    gitTimeoutMs: bootstrapCeiling("gitTimeoutMs", [invocation]),
-    maxGitOutputBytes: bootstrapCeiling("maxInventoryBytes", [invocation]),
-  });
+  const { root } = internal.raw
+    ? {}
+    : discoverConsumerRoot(request.root, {
+        gitExecutablePath: request.gitExecutablePath,
+        gitTimeoutMs: bootstrapCeiling("gitTimeoutMs", [invocation]),
+        maxGitOutputBytes: bootstrapCeiling("maxInventoryBytes", [invocation]),
+      });
   const profileSnapshot =
     internal.profileSnapshot ??
     loadExecutionProfile({
@@ -193,6 +196,7 @@ export async function runQualityRequest(request, options = {}, internal = {}) {
   const frame = {
     request: admitted,
     internal: {
+      raw: internal.raw,
       cliScope: internal.cliScope,
       policyObservations: internal.policyObservations,
       profileSnapshot: {
@@ -351,7 +355,10 @@ export async function runQualityRequest(request, options = {}, internal = {}) {
           return;
         }
         const report = frame;
-        validateQualityResult(report, {
+        const validate = internal.raw
+          ? validateRawResult
+          : validateQualityResult;
+        validate(report, {
           operation: request.mode ?? (logical ? "format" : "check"),
           exitCode: code,
           ...(report.operationStatus === "failed"

@@ -4,13 +4,13 @@ import { join, relative, sep, dirname } from "node:path";
 import { readBoundedFile, safePath } from "./consumer-root.js";
 import { fail, exceeds, decode } from "./contracts.js";
 import { compilePathPattern } from "./path-pattern.js";
-import { isCanonicalRelativePath } from "./canonical-path.js";
+import {
+  isCanonicalRelativePath,
+  hasUnsupportedDialect,
+} from "./canonical-path.js";
 import { defaultAnalyzerLimits } from "./analyzer-limits.js";
 import { defaultExecutionLimits } from "./resource-controls.js";
-import {
-  packageConfigurationDefaults,
-  refusedDialectExtensions,
-} from "./preset.js";
+import { packageConfigurationDefaults } from "./preset.js";
 import { bindGitExecutable, readGit } from "./host-git.js";
 import {
   isOperationalEntry,
@@ -85,8 +85,7 @@ export function markdownPathPredicate(
 
 /** Dependencies can bypass ordinary exclusions, but the parser still requires GFM. */
 function assertSupportedDialect(path) {
-  const name = path.split("/").at(-1).toLowerCase();
-  if (refusedDialectExtensions.some((extension) => name.endsWith(extension)))
+  if (hasUnsupportedDialect(path))
     fail(
       "UNSUPPORTED_DIALECT",
       "Selected file uses a Markdown dialect that is not GitHub Flavored Markdown: " +
@@ -312,7 +311,7 @@ export function selectDocuments(
   const accounting = (tracked ?? []).map((path) => decide(path));
   for (const item of accounting) {
     if (item.decision === "operational-boundary") continue;
-    if (item.decision === "selected")
+    if (item.decision === "selected" && item.path !== context.logicalPath)
       selectedPath(root, item.path, admitDirectory);
     addCandidate(join(root, item.path));
   }
@@ -325,7 +324,7 @@ export function selectDocuments(
       const { decision: reason, ...details } = decision;
       omissions.push({ ...details, reason });
     } else {
-      selectedPath(root, rel, admitDirectory);
+      if (rel !== context.logicalPath) selectedPath(root, rel, admitDirectory);
       selected.push(rel);
     }
   }

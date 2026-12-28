@@ -68,7 +68,7 @@ export function readGit(
   gitExecutablePath,
   root,
   args,
-  { timeoutMs = null, maxOutputBytes = null, exclusions } = {},
+  { timeoutMs = null, maxOutputBytes = null, exclusions, input } = {},
 ) {
   const env = Object.fromEntries(
     ["PATH", "Path", "SystemRoot", "WINDIR", "TEMP", "TMP"]
@@ -99,6 +99,7 @@ export function readGit(
     ],
     {
       env,
+      input,
       timeout: timeoutMs ?? 0,
       maxBuffer: maxOutputBytes ?? Infinity,
       windowsHide: true,
@@ -106,7 +107,8 @@ export function readGit(
   );
   if (
     result.error ||
-    result.status !== 0 ||
+    (result.status !== 0 &&
+      !(args[0] === "check-ignore" && result.status === 1)) ||
     (exclusions && result.stderr.length)
   )
     fail("INVENTORY_FAILED", "Cannot establish complete Git metadata.");

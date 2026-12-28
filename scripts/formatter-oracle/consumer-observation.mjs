@@ -13,7 +13,6 @@ import { resolveEngineTool } from "../../src/engine-identity.js";
 import { prepareFormattedDocument } from "../../src/formatting.js";
 import { processLogicalDocument } from "../../src/quality.js";
 import { createSentenceRuntime } from "../../src/sentence-runtime.js";
-import { decodeObservationLine } from "./observation-batch.mjs";
 
 const passes = [
   ["check", "check"],
@@ -116,7 +115,7 @@ export function sourceObservation(root) {
   return { context, observeRaw, observeCoordinator, observeLogical };
 }
 
-/** Observe the real CLI logical envelope without selecting or writing a file. */
+/** Capture the real CLI filter bytes without selecting or writing a file. */
 export function observeLogicalCli({ executable, script, root, item }) {
   const env = Object.fromEntries(
     Object.entries(process.env).filter(
@@ -124,7 +123,6 @@ export function observeLogicalCli({ executable, script, root, item }) {
     ),
   );
   const path = oracleLogicalPath;
-  const requestId = oracleRequestId(item, "format");
   const child = spawnSync(
     executable,
     [
@@ -134,18 +132,14 @@ export function observeLogicalCli({ executable, script, root, item }) {
       root,
       "--config",
       probeConfiguration,
-      "--json",
-      "--stdin-request",
+      "--stdin",
+      "--stdin-filepath",
+      path,
     ],
     {
       cwd: root,
       env,
-      input: JSON.stringify({
-        path,
-        requestId,
-        contentBase64: Buffer.from(item.input).toString("base64"),
-      }),
-      encoding: "utf8",
+      input: Buffer.from(item.input),
       timeout: 15_000,
       maxBuffer: 8_388_608,
       windowsHide: true,
@@ -153,8 +147,10 @@ export function observeLogicalCli({ executable, script, root, item }) {
   );
   if (child.error || (child.status !== 0 && child.status !== 1))
     return { status: "unavailable", exitCode: child.status };
-  const report = decodeObservationLine(child.stdout);
-  if (report?.exitCode !== child.status)
-    return { status: "unavailable", exitCode: child.status };
-  return { status: "completed", report, path, requestId };
+  return {
+    status: "completed",
+    exitCode: child.status,
+    path,
+    outputBase64: child.stdout.toString("base64"),
+  };
 }

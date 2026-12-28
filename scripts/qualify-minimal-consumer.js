@@ -268,21 +268,30 @@ export function qualifyMinimalConsumer({
     { input: "Plain prose.\n", status: 0 },
   );
   assert.equal(rawCheck.document.path, "virtual.md");
-  const envelope = json(
-    ["format", "--stdin-request", "--root", rootArgument, "--json"],
-    {
-      input: JSON.stringify({
-        path: "virtual.md",
-        requestId: "cli-corpus",
-        contentBase64: Buffer.from("_envelope_\n").toString("base64"),
-      }),
+  if (backend === "first-party") {
+    const anonymous = npmExec(["format", "--stdin"], {
+      input: "_anonymous_\n",
       status: 0,
-    },
-  );
-  assert.equal(
-    Buffer.from(envelope.document.contentBase64, "base64").toString(),
-    "*envelope*\n",
-  );
+    });
+    assert.equal(anonymous.stdout, "*anonymous*\n");
+  } else {
+    // Published pre-v5 artifacts exposed a second CLI envelope.
+    const envelope = json(
+      ["format", "--stdin-request", "--root", rootArgument, "--json"],
+      {
+        input: JSON.stringify({
+          path: "virtual.md",
+          requestId: "cli-corpus",
+          contentBase64: Buffer.from("_envelope_\n").toString("base64"),
+        }),
+        status: 0,
+      },
+    );
+    assert.equal(
+      Buffer.from(envelope.document.contentBase64, "base64").toString(),
+      "*envelope*\n",
+    );
+  }
   if (selection === "cli") {
     resetFixture(root, keep);
     return summary();
@@ -537,22 +546,38 @@ export function qualifyMinimalConsumer({
   );
   assert.equal(flagged.configuration.analyzerLimits.maxDocumentBytes, null);
 
-  // Bounded logical stdin framing formats supplied bytes without checkout writes.
-  const logical = json(
-    ["format", "--stdin-request", "--root", rootArgument, "--json"],
-    {
-      input: JSON.stringify({
-        path: "generated.md",
-        requestId: "minimal",
-        contentBase64: Buffer.from("# G\n\n*   item\n").toString("base64"),
-      }),
-      status: 0,
-    },
-  );
-  assert.equal(
-    Buffer.from(logical.document.contentBase64, "base64").toString(),
-    "# G\n\n- item\n",
-  );
+  if (backend === "first-party") {
+    // A virtual filter returns only the prepared source, never a checkout write.
+    const logical = npmExec(
+      [
+        "format",
+        "--stdin",
+        "--stdin-filepath",
+        "generated.md",
+        "--root",
+        rootArgument,
+      ],
+      { input: "# G\n\n*   item\n", status: 0 },
+    );
+    assert.equal(logical.stdout, "# G\n\n- item\n");
+  } else {
+    // Bounded logical stdin framing formats supplied bytes without checkout writes.
+    const logical = json(
+      ["format", "--stdin-request", "--root", rootArgument, "--json"],
+      {
+        input: JSON.stringify({
+          path: "generated.md",
+          requestId: "minimal",
+          contentBase64: Buffer.from("# G\n\n*   item\n").toString("base64"),
+        }),
+        status: 0,
+      },
+    );
+    assert.equal(
+      Buffer.from(logical.document.contentBase64, "base64").toString(),
+      "# G\n\n- item\n",
+    );
+  }
   assert.ok(!existsSync(join(root, "generated.md")));
   resetFixture(root, keep);
   return {

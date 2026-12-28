@@ -11,3 +11,8 @@ export function isCanonicalRelativePath(path) {
       .some((part) => part === ".." || part === "." || part === "")
   );
 }
+
+/** A virtual identity and a discovered document use the same dialect rule. */
+export function hasUnsupportedDialect(path) {
+  return path.split("/").at(-1).toLowerCase().endsWith(".mdx");
+}

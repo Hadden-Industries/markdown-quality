@@ -410,6 +410,19 @@ test("the real worker preserves E/01 and independently ranks its stages", () => 
     { prepared: item.input, restored: item.target },
   ]);
   assert.equal(result.stageEvidence.cli.agreesWithSdk, true);
+  assert.equal(
+    source.measures.cli.outputBase64,
+    Buffer.from(item.target).toString("base64"),
+  );
+  const polluted = structuredClone(source);
+  polluted.measures.cli.outputBase64 = Buffer.from(item.target + "\n").toString(
+    "base64",
+  );
+  assert.equal(
+    assessFoundationCase("strict", item, historical, polluted).stageEvidence.cli
+      .agreesWithSdk,
+    false,
+  );
   assert.deepEqual(
     result.stageEvidence.ranges,
     ["raw", "coordinator", "prepared-0", "restored-0", "sdk"].map((stage) => ({
@@ -419,6 +432,12 @@ test("the real worker preserves E/01 and independently ranks its stages", () => 
     })),
   );
 
+  polluted.measures.cli.outputBase64 = "/w==";
+  assert.equal(
+    assessFoundationCase("strict", item, historical, polluted).stageEvidence.cli
+      .complete,
+    false,
+  );
   const altered = structuredClone(source);
   const changed = item.target.replace("  ", " ");
   altered.measures.sdk.format.output = changed;

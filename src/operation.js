@@ -210,7 +210,8 @@ export async function analyzeOperation(
     options?.concurrency === undefined ? 1 : options.concurrency;
   const result = createInitialQualityResult(
     mode,
-    options?.files !== undefined && !internal.cliScope?.preflight,
+    Boolean(internal.cliScope?.virtual) ||
+      (options?.files !== undefined && !internal.cliScope?.preflight),
     options ?? {},
   );
   const repair = mode === "format" || mode === "normalize";
@@ -299,9 +300,12 @@ export async function analyzeOperation(
           "DOCUMENT_LIMIT",
           "Logical content exceeds the selected input bound.",
         );
-      const decision = createPathDecision(context.config)(document.path, {
-        explicit: true,
-      });
+      const decision =
+        internal.raw || internal.cliScope?.virtual
+          ? { decision: "selected", path: document.path }
+          : createPathDecision(context.config)(document.path, {
+              explicit: true,
+            });
       result.document = {
         path: document.path,
         requestId: document.requestId,
@@ -316,7 +320,7 @@ export async function analyzeOperation(
         reconciliationDecisions: [],
         readDependencies: [],
       };
-      if (reason === "selected")
+      if (reason === "selected" && !internal.raw && !authority)
         safePath(context.root, document.path, {
           missing: true,
           file: true,

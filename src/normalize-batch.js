@@ -92,8 +92,9 @@ export function prepareNormalizeBatch(context, members, options) {
   if (!options.updateLinks) {
     refusals.push({
       code: "ANCHOR_CHANGE_REQUIRES_UPDATE_LINKS",
-      message:
-        "Normalization changes generated heading anchors; review the anchor changes and rerun with --update-links to permit them.",
+      message: context.raw
+        ? "Normalization changes anchors. Supply a policy-aware --stdin-filepath and --update-links to check incoming references."
+        : "Normalization changes generated heading anchors; review the anchor changes and rerun with --update-links to permit them.",
       path: anchors[0].path,
       line: anchors[0].sourceLine,
       column: anchors[0].sourceColumn,

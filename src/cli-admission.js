@@ -4,7 +4,10 @@ import { parseArgs } from "node:util";
 import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defaultExecutionLimits } from "./execution-defaults.js";
-import { isCanonicalRelativePath } from "./canonical-path.js";
+import {
+  isCanonicalRelativePath,
+  hasUnsupportedDialect,
+} from "./canonical-path.js";
 
 export class CliError extends Error {
   constructor(code, message) {
@@ -131,8 +134,8 @@ Input: --root PATH, --config PATH. Options may precede the command or appear amo
 Full discovery requires the Git worktree root and uses include (.md by default). Named reads may check ordinary exclusions. Repairs require .md or a specific root opt-in and permission under both root and override policies. MDX is unsupported. Selected success is not complete-repository acceptance.
 Hard links: check allows hard-linked document reads by default. Use --reject-hard-linked-document-reads to require single-link documents, or --allow-hard-linked-document-reads to explicitly retain the default.
 Root defaults to cwd. Use --root for another directory. Named repairs in Git require the worktree root and refuse ignored untracked files.
-Raw UTF-8: check|format|normalize --stdin --stdin-filepath docs/a.md [--root PATH]. Pipe or redirect input; raw transforms emit only source on stdout, reject --json and repair modes, and never write checkout files. Raw check supports --json.
-Envelope: format|normalize --stdin-request [--dry-run] [--json] reads bounded JSON {path,requestId,contentBase64}; no checkout writes. normalize --update-links permits anchor changes only within the selected edit scope.
+UTF-8 filters: check|format|normalize --stdin [--stdin-filepath docs/a.md]. A named input uses project policy. With no name or with --raw, only intrinsic GFM checks apply. --raw accepts --contract '{"path":"a.md","format":"gfm"}' and rejects project options and --update-links.
+Pipe or redirect input. Transforms emit only source on stdout, reject --json and repair modes, and never write checkout files. Stream check supports --json.
 Output: --json emits one complete result on stdout; human findings and summaries use stderr. --quiet suppresses routine success summaries, never findings or failures. --diagnostic-display-level info|warning|error filters only human presentation; --strict makes warnings block.
 Execution: --concurrency N, --execution-profile PATH, --resource-limit-mode configured|unlimited, --max-profile-bytes N|null, --max-output-bytes N|null, --cleanup-timeout-ms N|null, --no-analyzer-limits. Caller overrides also govern early failure delivery. Profile defaults to .markdown-quality-execution.json at the root. Limits include actual JSON/base64 framing and complete result bytes. Unlimited removes package ceilings, not OS/runtime limits.
 inspect-profile emits profile JSON without analysis and accepts only root, execution-profile, resource-limit-mode, max-profile-bytes, max-output-bytes, cleanup-timeout-ms and json.
@@ -150,6 +153,7 @@ const strings = [
   "max-output-bytes",
   "cleanup-timeout-ms",
   "stdin-filepath",
+  "contract",
 ];
 const booleans = [
   "all",
@@ -158,7 +162,7 @@ const booleans = [
   "json",
   "strict",
   "no-analyzer-limits",
-  "stdin-request",
+  "raw",
   "stdin",
   "dry-run",
   "write",
@@ -285,15 +289,15 @@ export function admitCli(args, qualification = false, delivery = {}) {
       bad("Specify only one hard-linked document read flag.");
   }
   const repair = ["format", "normalize"].includes(command);
-  const raw = values.stdin === true,
-    envelope = values["stdin-request"] === true;
+  const stdin = values.stdin === true;
+  let inputPath = values["stdin-filepath"];
+  const raw = stdin && (values.raw === true || inputPath === undefined);
   const has = (key) => Object.hasOwn(values, key);
   if (
     has("preflight") &&
     (values.preflight !== "repository" ||
       !repair ||
-      raw ||
-      envelope ||
+      stdin ||
       !positionals.length)
   )
     bad("--preflight=repository requires a named filesystem repair.");
@@ -320,32 +324,62 @@ export function admitCli(args, qualification = false, delivery = {}) {
     bad("--write and --dry-run apply only to format or normalize.");
   if (has("update-links") && command !== "normalize")
     bad("--update-links applies only to normalize.");
-  if (raw && envelope) bad("Use either --stdin or --stdin-request.");
-  if (has("stdin-filepath") !== raw)
-    bad("Raw stdin requires --stdin and exactly one --stdin-filepath.");
-  if (
-    raw &&
-    (!["check", "format", "normalize"].includes(command) ||
+  if (!stdin && (has("stdin-filepath") || has("raw") || has("contract")))
+    bad("Stream options require --stdin.");
+  if (stdin) {
+    if (
+      (!repair && command !== "check") ||
       has("write") ||
-      has("dry-run"))
-  )
-    bad(
-      "Raw stdin accepts check, format or normalize without --write or --dry-run.",
-    );
-  if (raw && repair && values.json)
-    bad("Raw transforms emit source; remove --json or use --stdin-request.");
-  if (envelope && (!repair || has("write")))
-    bad("--stdin-request requires format or normalize without --write.");
-  if ((raw || envelope) && (positionals.length || values.all))
-    bad("A supplied document cannot use checkout selection options.");
-  if (
-    repair &&
-    !raw &&
-    !envelope &&
-    Boolean(values.write) === Boolean(values["dry-run"])
-  )
+      has("dry-run") ||
+      positionals.length ||
+      values.all ||
+      terminator
+    )
+      bad(
+        "Use --stdin with check, format or normalize and no filesystem selection or repair mode.",
+      );
+    if (repair && values.json)
+      bad("Stream transforms emit source. Remove --json.");
+    if (
+      raw &&
+      ["root", "config", "execution-profile", "update-links"].some(has)
+    )
+      bad("Raw stdin cannot use project options or --update-links.");
+    if (has("contract")) {
+      if (!values.raw) bad("--contract requires explicit --raw.");
+      let contract;
+      try {
+        contract = JSON.parse(values.contract);
+      } catch {
+        bad("Expected Markdown source contract JSON.");
+      }
+      if (
+        !contract ||
+        typeof contract !== "object" ||
+        Array.isArray(contract) ||
+        Object.keys(contract).some(
+          (key) => !["path", "format"].includes(key),
+        ) ||
+        (Object.hasOwn(contract, "format") && contract.format !== "gfm") ||
+        (Object.hasOwn(contract, "path") &&
+          (typeof contract.path !== "string" ||
+            (inputPath !== undefined && contract.path !== inputPath)))
+      )
+        bad("Use a GFM source contract matching the supplied virtual name.");
+      inputPath ??= contract.path;
+    }
+    if (
+      inputPath !== undefined &&
+      (!isCanonicalRelativePath(inputPath) ||
+        !inputPath.isWellFormed() ||
+        /\p{Cc}/u.test(inputPath) ||
+        hasUnsupportedDialect(inputPath))
+    )
+      bad("Supply a canonical root-relative GFM name.");
+  }
+  if (repair && !stdin && Boolean(values.write) === Boolean(values["dry-run"]))
     bad("Filesystem repairs require exactly one of --write or --dry-run.");
-  if (repair && !raw && !envelope && !values.all && !positionals.length)
+  if (repair && !stdin && !values.all && !positionals.length)
     bad("Filesystem repairs require named files or --all.");
   const files = positionals.length ? positionals.map(literalPath) : undefined;
   if (files && new Set(files).size !== files.length)
@@ -361,5 +395,5 @@ export function admitCli(args, qualification = false, delivery = {}) {
       !Number.isSafeInteger(Number(values.concurrency)))
   )
     bad("--concurrency requires a positive safe integer.");
-  return { command, values, files, raw, envelope, invocation };
+  return { command, values, files, raw, stdin, inputPath, invocation };
 }
