@@ -8,6 +8,7 @@ import { writeFileSync, readFileSync, readdirSync } from "node:fs";
 import { fixtureGit } from "./fixture-git.js";
 import { consumer } from "./helpers.js";
 import { rejectEvidence } from "./event-evidence.js";
+import { failureFacts } from "../src/event-contract.js";
 import { validateMarkdownStream } from "@hadden-industries/markdown-quality/events";
 
 const write = ["format", "--write", "a.md", "b.md"];
@@ -204,6 +205,11 @@ for (const [name, fault, confirmed] of [
     assert.equal(final.type, "write-failure");
     assert.equal(final.uncertainPath, confirmed ? null : "a.md");
     assert.equal(final.pendingPathCount, "1");
+    // As in JSON Quality v2.0.0 tests/cli-delivery.test.js, replay
+    // each observed prefix with recovery for an earlier stage.
+    rejectEvidence(events, 2, (stream) => {
+      Object.assign(stream.at(-1), failureFacts(final.code, "analysis"));
+    });
     assert.deepEqual(
       events.filter((e) => e.type === "written").map((e) => e.path),
       confirmed ? ["a.md"] : [],
@@ -234,6 +240,22 @@ for (const [name, fault, confirmed] of [
       });
     }
   });
+test("a failed anchor publication retains the completed backlink inventory", (t) => {
+  const root = consumer(t, { "a.md": "# Cafe\u0301\n" });
+  const events = receive(
+    run(
+      root,
+      'fs.fstatSync=()=>{throw new Error("failed stat")}; syncBuiltinESMExports();',
+      ["normalize", "--write", "--update-links", "a.md"],
+    ),
+    2,
+  );
+  assert.equal(events.at(-1).writtenPathCount, "1");
+  assert.equal(events.at(-1).backlinkCoverage.inventoriedDocuments, "1");
+  rejectEvidence(events, 2, (stream) => {
+    stream.at(-1).backlinkCoverage = null;
+  });
+});
 for (const after of [false, true])
   test(
     "a broken sink stops publication " +

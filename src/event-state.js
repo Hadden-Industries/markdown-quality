@@ -31,6 +31,11 @@ function sourceIdentity(source, event) {
     source.byteLength === event.sourceByteLength
   );
 }
+function positiveInteger(value) {
+  const number = Number(value);
+  requireEvent(Number.isSafeInteger(number) && number > 0);
+  return number;
+}
 const stages = [
   "omission",
   "reconciliation",
@@ -108,6 +113,7 @@ export function eventState(open) {
   };
   const { repair, inspect, profile, raw, stdin, full } =
     requireOperationScope(open);
+  const namedPreflight = full && operationScope.selectionBasis === "named";
   requireEvent(
     open.type === (full ? "execution" : "selection") &&
       completeRepositoryCheck === (operation === "check" && full),
@@ -134,7 +140,8 @@ export function eventState(open) {
     candidates = new Map(),
     changed = new Map(),
     edits = new Map(),
-    fragments = new Set();
+    fragments = new Set(),
+    reverseDependencies = new Set();
   const checked = hash(),
     selected = hash(),
     sequence = hash(),
@@ -145,12 +152,13 @@ export function eventState(open) {
     findings = 0,
     changes = 0,
     written = 0,
-    anchors = 0,
+    firstAnchor,
+    lastOrdinal,
+    refusalPhase,
     refusals = 0,
     profileSeen = false,
     blocked = false,
     quality = true,
-    disabled = false,
     preflight = false,
     phase = -1,
     previous;
@@ -178,8 +186,10 @@ export function eventState(open) {
   // known census even when a later operation fails. Untracked paths need
   // no Git decision and repository omissions need not be named targets.
   function reconcile(failed) {
-    // On failure, dependencies include the read that crossed the batch limit.
-    if (!failed) within("maxTotalSourceBytes", inputBytes);
+    // Dependencies may include the read that crossed the batch limit.
+    // Candidate publication follows successful graph resolution.
+    if (!failed || candidates.size) within("maxTotalSourceBytes", inputBytes);
+    if (namedPreflight) requireEvent(sources.size > skipped);
     within("maxTotalSourceBytes", outputBytes);
     for (const [path, decision] of decisions)
       requireEvent((decision === "selected") === sources.has(path));
@@ -194,6 +204,65 @@ export function eventState(open) {
       "maxPathsPerSelectionStage",
       sources.size + (full ? 0 : omitted.size),
     );
+  }
+  // prepareNormalizeBatch can refuse a target during prose planning or an
+  // inventoried reference during reverse lookup. Only policy has no subject.
+  function refusal({ code, path, line, column }) {
+    requireEvent(operation === "normalize");
+    if (code === "NFC_RULE_DISABLED") {
+      requireEvent(
+        !refusals &&
+          sources.size &&
+          !dependencies.size &&
+          !findings &&
+          !candidates.size &&
+          path === null &&
+          line === null &&
+          column === null,
+      );
+      for (const source of sources.values())
+        requireEvent(
+          source.analysisStatus === "not-requested" && !source.sha256,
+        );
+      return "policy";
+    }
+    requireEvent(path !== null && line !== null && column !== null);
+    const target = candidates.has(path);
+    switch (code) {
+      case "ANCHOR_CHANGE_REQUIRES_UPDATE_LINKS":
+        requireEvent(
+          !open.updateLinks &&
+            !refusals &&
+            firstAnchor?.path === path &&
+            firstAnchor.sourceLine === line &&
+            firstAnchor.sourceColumn === column,
+        );
+        return "consent";
+      case "OUT_OF_SCOPE_REFERENCE":
+      case "PROTECTED_HTML_REFERENCE":
+      case "UNREPRESENTABLE_FRAGMENT_EDIT":
+        requireEvent(open.updateLinks && firstAnchor);
+        if (code === "UNREPRESENTABLE_FRAGMENT_EDIT") requireEvent(target);
+        else
+          requireEvent(
+            (code === "PROTECTED_HTML_REFERENCE" && target) ||
+              sources.get(path)?.peerReason ||
+              dependencies.has(path),
+          );
+        if (dependencies.has(path)) reverseDependencies.add(path);
+        return "reference";
+      case "UNMAPPABLE_PROSE":
+      case "UNREPAIRABLE_NORMALIZATION_BOUNDARY":
+        requireEvent(target && !changed.has(path));
+        return "prose";
+      case "STRUCTURE_CHANGED":
+      case "OVERLAPPING_EDITS":
+        // These can occur in either the prose pass or the fragment merge.
+        requireEvent(target);
+        return "edit";
+      default:
+        requireEvent(false);
+    }
   }
   function ready() {
     requireEvent(
@@ -250,14 +319,16 @@ export function eventState(open) {
               (event.analysisStatus === "not-requested" &&
                 event.sha256 === null)) &&
             (!event.peerReason || (repair && full)) &&
-            (!event.outsideDiscovery ||
-              (full &&
-                operationScope.selectionBasis === "named" &&
-                !event.peerReason)),
+            (event.peerReason !== "preflight" || namedPreflight) &&
+            (!event.outsideDiscovery || (namedPreflight && !event.peerReason)),
         );
+        // The per-document check precedes the digest. A completed assessment
+        // also proves batch admission, even if a later read failed.
+        if (event.sha256) within("maxSourceBytes", event.byteLength);
         if (event.analysisStatus === "completed") {
           assessed++;
-          inputBytes += documentBytes(event.byteLength);
+          inputBytes += BigInt(event.byteLength);
+          within("maxTotalSourceBytes", inputBytes);
         }
         if (event.peerReason) skipped++;
         if (event.sha256 && !stdin) {
@@ -372,13 +443,23 @@ export function eventState(open) {
         within("maximumNormalizationChanges", ++changes);
         break;
       }
-      case "anchor-change":
+      case "anchor-change": {
+        // anchorChanges visits each heading once, skipping unchanged ones.
+        const ordinal = positiveInteger(event.headingOrdinal);
         requireEvent(
           operation === "normalize" &&
             changed.has(path) &&
+            (previous === undefined ||
+              (previous === path
+                ? ordinal > lastOrdinal
+                : comparePath(previous, path) < 0)) &&
+            event.oldAnchor.isWellFormed() &&
             event.newAnchor.isWellFormed() &&
             event.oldAnchor !== event.newAnchor,
         );
+        firstAnchor ??= event;
+        lastOrdinal = ordinal;
+        previous = path;
         // normalize-batch.js encodeFragment emits either spelling. Several
         // references, including cross-file ones, may share one new anchor.
         if (fragments.size)
@@ -389,15 +470,27 @@ export function eventState(open) {
             fragments.delete(
               Buffer.byteLength(spelling) + ":" + digest(spelling),
             );
-        anchors++;
         break;
-      case "refusal":
-        requireEvent(operation === "normalize");
-        disabled ||= event.code === "NFC_RULE_DISABLED";
+      }
+      case "refusal": {
+        const phase = refusal(event);
+        if (refusals)
+          requireEvent(
+            (phase === "reference" && refusalPhase === "reference") ||
+              (["prose", "edit"].includes(phase) &&
+                ["prose", "edit"].includes(refusalPhase)),
+          );
+        if (refusalPhase !== "prose") refusalPhase = phase;
         refusals++;
         blocked = true;
         break;
+      }
       case "profile-inspection":
+        if (event.requiredConsecutiveSamples !== null)
+          within(
+            "maxQualificationSamples",
+            positiveInteger(event.requiredConsecutiveSamples),
+          );
         requireEvent(
           profile &&
             !profileSeen &&
@@ -415,7 +508,7 @@ export function eventState(open) {
             (full || !omitted.size) &&
             !preflight &&
             !blocked &&
-            (!anchors || open.updateLinks) &&
+            (!firstAnchor || open.updateLinks) &&
             isDeepStrictEqual(event, preflightEvent()),
         );
         reconcile(false);
@@ -451,30 +544,34 @@ export function eventState(open) {
     const failed = status === 2;
     requireEvent([0, 1, 2].includes(status));
     if (!preflight) reconcile(failed);
+    // Interrupted planning need not have completed reverse lookup. Once
+    // preflight is observed, a later write error cannot erase the inventory.
+    if (!failed || preflight || refusalPhase === "reference")
+      requireEvent(Boolean(firstAnchor) === (backlinkCoverage !== null));
     if (backlinkCoverage) {
       const count = BigInt(backlinkCoverage.inventoriedDocuments);
       within("maxPathsPerSelectionStage", count);
       requireEvent(
-        anchors &&
-          (open.updateLinks
-            ? (count === 0n && refusals) ||
-              (count >= BigInt(sources.size) &&
-                count <= BigInt(sources.size + dependencies.size))
-            : count === 0n && refusals),
+        firstAnchor &&
+          (count === 0n
+            ? refusals && refusalPhase !== "reference"
+            : open.updateLinks &&
+              refusalPhase !== "prose" &&
+              count >= BigInt(sources.size + reverseDependencies.size) &&
+              count <= BigInt(sources.size + dependencies.size)),
       );
     }
+    const disabled = refusalPhase === "policy";
     if (!failed) {
       requireEvent(
         status === (blocked ? 1 : 0) &&
           profileSeen === profile &&
           (inspect || disabled || assessed === sources.size) &&
-          (!disabled || (assessed === 0 && !findings && !candidates.size)) &&
           (full || sources.size > 0) &&
           (full || !omitted.size) &&
           (!stdin || sources.size === 1) &&
           preflight === (repair && !blocked) &&
-          (dryRun || blocked || written === changed.size) &&
-          Boolean(anchors) === (backlinkCoverage !== null),
+          (dryRun || blocked || written === changed.size),
       );
       if (repair && !disabled) ready();
     }
@@ -489,10 +586,13 @@ export function eventState(open) {
       requireEvent(expected.size === 0);
     }
     const physicalWrite = repair && !dryRun;
+    // As in JSON Quality v2.0.0 command-result.js, recovery is bound to
+    // the acknowledged prefix and the next possible replacement.
+    if (failed && (written || uncertainPath !== null))
+      requireEvent(stage === "write");
     if (uncertainPath !== null)
       requireEvent(
         failed &&
-          stage === "write" &&
           physicalWrite &&
           preflight &&
           writes.next().value?.path === uncertainPath,

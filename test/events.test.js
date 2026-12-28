@@ -755,6 +755,30 @@ test("completed analysis binds distinct input, dependency, diagnostic and delive
     });
 });
 
+test("failed checks retain completed input charges and individual read ceilings", (t) => {
+  const root = consumer(t, {
+    "a.md": "Fine.\n",
+    "b.md": Buffer.alloc(7, 255),
+  });
+  const records = receive(root, ["check", "a.md", "b.md"], 2);
+  assert.deepEqual(
+    records
+      .filter((e) => e.type === "source")
+      .map((e) => [e.analysisStatus, e.byteLength]),
+    [
+      ["completed", "6"],
+      ["incomplete", "7"],
+    ],
+  );
+  for (const [name, value] of [
+    ["maxTotalSourceBytes", "5"],
+    ["maxSourceBytes", "6"],
+  ])
+    rejectEvidence(records, 2, (stream) => {
+      stream[0].limits.find((item) => item.name === name).value = value;
+    });
+});
+
 test("fragment identities match raw and encoded spellings of a changed anchor", (t) => {
   const root = consumer(t, {
     "a.md": "# Cafe\u0301\n",
@@ -782,6 +806,11 @@ test("fragment identities match raw and encoded spellings of a changed anchor", 
     rejectEvidence(records, 0, (stream) => {
       stream[records.indexOf(fragment)].afterSha256 = sha("other");
     });
+  rejectEvidence(records, 0, (stream) => {
+    stream[records.indexOf(fragments[0])].afterSha256 = sha("other");
+    const index = stream.findIndex((e) => e.type === "anchor-change");
+    stream.splice(index + 1, 0, { ...stream[index], newAnchor: "other" });
+  });
   rejectEvidence(records, 0, (stream) => {
     stream[0].limits.find(
       (item) => item.name === "maximumNormalizationChanges",
@@ -866,6 +895,14 @@ test("transform limits bind every target and exclude repository peers", (t) => {
   const records = receive(root, [...args, JSON.stringify(bounds)], 0);
   assert.equal(records.at(-1).changedPathCount, "1");
   assert.equal(records.at(-1).skippedPathCount, "1");
+  assert.equal(
+    records.find((e) => e.path === "peer.md" && e.type === "source").peerReason,
+    "preflight",
+  );
+  rejectEvidence(records, 0, (stream) => {
+    for (const e of stream)
+      if (e.operationScope) e.operationScope.selectionBasis = "all";
+  });
   for (const name of Object.keys(bounds))
     rejectEvidence(records, 0, (stream) => {
       stream[0].limits.find((item) => item.name === name).value = String(
@@ -884,12 +921,118 @@ test("transform limits bind every target and exclude repository peers", (t) => {
   );
 });
 
+for (const repository of [false, true])
+  test(
+    "backlink refusal binds an observed " +
+      (repository ? "peer" : "dependency"),
+    (t) => {
+      const root = consumer(t, {
+        "a.md": "# Cafe\u0301\n",
+        "b.md": "[One](a.md#cafe\u0301)\n",
+      });
+      if (repository) fixtureGit(root, "init", "-q");
+      const records = receive(
+        root,
+        [
+          "normalize",
+          "--dry-run",
+          "--update-links",
+          ...(repository ? ["--preflight=repository"] : []),
+          "a.md",
+        ],
+        1,
+      );
+      const refusal = records.find((e) => e.type === "refusal");
+      assert.equal(refusal.code, "OUT_OF_SCOPE_REFERENCE");
+      assert.equal(refusal.path, "b.md");
+      assert.ok(
+        records.some(
+          (e) =>
+            e.path === "b.md" &&
+            (repository
+              ? e.peerReason === "preflight"
+              : e.type === "dependency"),
+        ),
+      );
+      for (const path of ["missing.md", "a.md", null])
+        rejectEvidence(records, 1, (stream) => {
+          stream[records.indexOf(refusal)].path = path;
+        });
+      for (const count of ["0", "1"])
+        rejectEvidence(records, 1, (stream) => {
+          stream.at(-1).backlinkCoverage.inventoriedDocuments = count;
+        });
+    },
+  );
+
+test("policy and prose refusals precede backlink inventory", (t) => {
+  const files = { "a.md": "# Cafe\u0301\n", "b.md": "Cafe*\u0301*\n" };
+  const args = ["normalize", "--dry-run", "--update-links", "a.md", "b.md"];
+  const off = consumer(t, files, { lint: { "quality/non-nfc-prose": "off" } });
+  const disabled = receive(off, args, 1);
+  assert.equal(
+    disabled.find((e) => e.type === "refusal").code,
+    "NFC_RULE_DISABLED",
+  );
+  rejectEvidence(disabled, 1, (stream) => {
+    stream.find((e) => e.type === "refusal").path = "a.md";
+  });
+  const prose = receive(consumer(t, files), args, 1);
+  assert.equal(
+    prose.find((e) => e.type === "refusal").code,
+    "UNREPAIRABLE_NORMALIZATION_BOUNDARY",
+  );
+  assert.equal(prose.at(-1).backlinkCoverage.inventoriedDocuments, "0");
+  rejectEvidence(prose, 1, (stream) => {
+    stream.find((e) => e.type === "refusal").path = "a.md";
+  });
+  rejectEvidence(prose, 1, (stream) => {
+    stream.at(-1).backlinkCoverage.inventoriedDocuments = "2";
+  });
+});
+
+test("HTML reference refusals can identify selected or dependency documents", (t) => {
+  const html = '<a href="a.md#cafe\u0301">menu</a>\n';
+  const root = consumer(t, {
+    "a.md": "# Cafe\u0301\n\n## Same\n\n## Cafe\u0301\n",
+    "b.md": "# Cafe\u0301\n\n" + html,
+    "c.md": html,
+  });
+  const records = receive(
+    root,
+    ["normalize", "--dry-run", "--update-links", "a.md", "b.md"],
+    1,
+  );
+  assert.deepEqual(
+    records
+      .filter((e) => e.type === "anchor-change")
+      .map((e) => [e.path, e.headingOrdinal]),
+    [
+      ["a.md", "1"],
+      ["a.md", "3"],
+      ["b.md", "1"],
+    ],
+  );
+  assert.deepEqual(
+    records
+      .filter((e) => e.code === "PROTECTED_HTML_REFERENCE")
+      .map((e) => e.path),
+    ["b.md", "c.md"],
+  );
+  rejectEvidence(records, 1, (stream) => {
+    stream.find((e) => e.type === "refusal").path = "missing.md";
+  });
+});
+
 test("anchor changes without consent allow refusal but never write preflight", (t) => {
   const root = consumer(t, { "a.md": "# Cafe\u0301\n" });
   const stream = receive(root, ["normalize", "--write", "a.md"], 1);
   const ledger = eventState(stream[0]);
   const refusal = stream.find((e) => e.type === "refusal");
   assert.equal(refusal.code, "ANCHOR_CHANGE_REQUIRES_UPDATE_LINKS");
+  rejectEvidence(stream, 1, (events) => {
+    events[stream.indexOf(refusal)].path = "unrelated.md";
+  });
   for (const event of stream.slice(1, stream.indexOf(refusal)))
     ledger.accept(event);
   assert.throws(() => ledger.accept(ledger.preflightEvent()), {
@@ -959,16 +1102,29 @@ test("profile sample admission follows ordinary disabled and scalar capacity con
   assert.equal(receive(root, args, 2)[0].code, "INVALID_PROFILE");
   args.push("--no-capacity-limits");
   for (const limit of [null, "101", "100"]) {
-    const [event] = receive(
+    const records = receive(
       root,
       limit === null ? args : [...args, "--max-qualification-samples", limit],
       limit === "100" ? 2 : 0,
     );
+    const [event] = records;
     if (limit === "100") assert.equal(event.code, "INVALID_PROFILE");
-    else
+    else {
       assert.deepEqual(
         event.limits.find((item) => item.name === "maxQualificationSamples"),
         { name: "maxQualificationSamples", value: limit, origin: "invocation" },
       );
+      rejectEvidence(records, 0, (stream) => {
+        stream[0].limits.find(
+          (item) => item.name === "maxQualificationSamples",
+        ).value = "100";
+      });
+      for (const count of ["0", "9007199254740992"])
+        rejectEvidence(records, 0, (stream) => {
+          stream.find(
+            (e) => e.type === "profile-inspection",
+          ).requiredConsecutiveSamples = count;
+        });
+    }
   }
 });
