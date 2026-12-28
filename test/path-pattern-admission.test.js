@@ -70,12 +70,9 @@ test("SDK rejects an invalid whole policy for physical, empty and logical format
   }
 });
 
-test("CLI rejects a later invalid exclusion before physical, empty and logical formatting", (t) => {
+test("CLI rejects a later invalid exclusion before named, full and logical formatting", (t) => {
   const root = consumer(t, { [file]: original }, invalidExclusions);
-  for (const selection of [
-    ["--", file],
-    ["--files-json", "[]"],
-  ]) {
+  for (const selection of [["--", file], ["--all"]]) {
     const report = cliReport(root, ["--write", ...selection], 2);
     assertUnchanged(root, report, "exclude");
   }

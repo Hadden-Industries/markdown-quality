@@ -55,6 +55,7 @@ test("lightweight discovery and imports need no operation, policy, native tool o
   for (const name of [
     "cli.js",
     "cli-admission.js",
+    "canonical-path.js",
     "cli-streams.js",
     "cli-output-worker.js",
     "execution-defaults.js",
@@ -91,10 +92,60 @@ test("lightweight discovery and imports need no operation, policy, native tool o
   assert.equal(imported.status, 0, imported.stderr);
   assert.equal(imported.stdout, "");
 });
+test("discovery finishes with stdin held open", async (t) => {
+  const root = consumer(t, { ".markdown-quality.json": "invalid" });
+  for (const args of [
+    [],
+    ["--help"],
+    ["-h"],
+    ["-v"],
+    ["--version"],
+    ["format", "-h"],
+    ["check", "--help"],
+  ]) {
+    const result = await streamCli(root, args, { discovery: true });
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(result.stderr, "");
+    assert.ok(result.stdoutBytes > 0);
+  }
+});
 test("command admission refuses effect conflicts before root or stdin admission", () => {
   for (const args of [
     ["format"],
-    ["format", "--write", "--dry-run"],
+    ["format", "--write", "--dry-run", "a.md"],
+    ["normalize", "--dry-run"],
+    ["normalize", "--dry-run", "--"],
+    ["check", "--all", "a.md"],
+    ["check", "--all", "--all"],
+    ["check", "--all", "--"],
+    ["check", "--root", "a", "--root", "a"],
+    ["check", "--strict", "--strict"],
+    ["--", "check", "a.md"],
+    ["check", "--root", " "],
+    ["check", "--config="],
+    ["check", "--config", "--strict"],
+    ["check", "--concurrency", "1e2"],
+    ["check", "--no-strict"],
+    ["inspect-profile", "a.md"],
+    [
+      "check",
+      "--stdin",
+      "--stdin-filepath",
+      "a.md",
+      "--allow-hard-linked-document-reads",
+    ],
+    ["check", "--stdin", "--stdin-filepath", "a.md", "b.md"],
+    ["check", "a.md", "./a.md"],
+    ...[
+      "",
+      "././a.md",
+      "a//b",
+      "../a.md",
+      "/a.md",
+      "C:/a.md",
+      "a\n.md",
+      "\ud800",
+    ].map((path) => ["check", path]),
     ["normalize", "--files-json", "[]"],
     ["check", "--write"],
     ["format", "--stdin"],
@@ -117,9 +168,25 @@ test("command admission refuses effect conflicts before root or stdin admission"
     assert.throws(() => admitCli(args), undefined, args.join(" "));
   assert.deepEqual(admitCli(["check", "--", "--write"]).files, ["--write"]);
   assert.deepEqual(
-    admitCli(["format", "--dry-run", "--files-json", "[]"]).files,
-    [],
+    admitCli([
+      "--dry-run",
+      "format",
+      "./a.md",
+      "--strict",
+      "--",
+      "--files-json",
+    ]).files,
+    ["a.md", "--files-json"],
   );
+  assert.deepEqual(admitCli(["check", "-"]).files, ["-"]);
+  assert.equal(
+    admitCli(["--config=--strict", "check"]).values.config,
+    "--strict",
+  );
+  assert.equal(admitCli(["check", "--all"]).files, undefined);
+  if (process.platform === "win32")
+    assert.deepEqual(admitCli(["check", ".\\docs\\a.md"]).files, ["docs/a.md"]);
+  else assert.throws(() => admitCli(["check", "docs\\a.md"]));
   assert.match(admitCli(["format", "--help"]).discovery, /--write.*--dry-run/u);
 });
 test("format preview and write share actual candidate identities and bounded transport", async (t) => {
@@ -556,8 +623,13 @@ function streamCli(root, args, action) {
   return new Promise((resolve, reject) => {
     const child = spawn(
       process.execPath,
-      [action.entrypoint ?? cli, ...args, "--root", root],
+      [
+        action.entrypoint ?? cli,
+        ...args,
+        ...(action.discovery ? [] : ["--root", root]),
+      ],
       {
+        cwd: root,
         env: { ...process.env, NODE_DISABLE_COMPILE_CACHE: "1" },
         windowsHide: true,
         stdio: action.message ? ["pipe", "pipe", "pipe", "ipc"] : "pipe",

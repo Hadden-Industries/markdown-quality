@@ -513,6 +513,7 @@ try {
             "--root",
             consumer,
             "--json",
+            ...(firstParty ? ["--", "a.md"] : []),
           ],
           {
             cwd: temporary,

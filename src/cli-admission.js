@@ -4,6 +4,7 @@ import { parseArgs } from "node:util";
 import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defaultExecutionLimits } from "./execution-defaults.js";
+import { isCanonicalRelativePath } from "./canonical-path.js";
 
 export class CliError extends Error {
   constructor(code, message) {
@@ -64,14 +65,9 @@ const resourceOptions = Object.fromEntries(
 /** Admit only independent caller controls before command/profile admission.
  * Unknown command arguments remain errors in admitCli and grant no work. */
 export function cliResourceInvocation(args, qualification = false) {
-  const end = args.indexOf("--");
-  const { values, tokens } = parseArgs({
-    args: args.slice(qualification ? 0 : 1, end < 0 ? args.length : end),
-    options: resourceOptions,
-    strict: false,
-    allowPositionals: true,
-    tokens: true,
-  });
+  return resourceInvocation(tokenize(args, qualification));
+}
+function resourceInvocation({ values, tokens }) {
   const seen = new Map();
   for (const token of tokens.filter(
     (token) =>
@@ -127,10 +123,10 @@ export function usage(command, qualification = false) {
   const operation = commands.includes(command)
     ? command
     : "<check|format|normalize|inspect|inspect-profile>";
-  return `Usage: markdown-quality ${operation} [options] [-- root-relative/path ...]\n
-Discovery: --help, -h, --version. Command help: markdown-quality ${commands.includes(command) ? command : "check"} --help.
-Repairs: format and normalize require exactly one of --write or --dry-run for filesystem input, including empty selections. Preview prepares real candidates without writes; run check for the policy verdict.
-Input: --root PATH, --config PATH, --files-json JSON, --reconcile-inventory git. Paths after -- are literal, canonical root-relative forward-slash paths, even from nested directories. Explicit [] or an empty -- deliberately selects nothing.
+  return `Usage: markdown-quality ${operation} [options] [--all | [--] FILE ...]\n
+Discovery: --help, -h, --version, -v. Command help: markdown-quality ${commands.includes(command) ? command : "check"} --help.
+Repairs: format and normalize require exactly one of --write or --dry-run and either named files or --all for filesystem input. Preview prepares real candidates without writes. Run check for the policy verdict.
+Input: --root PATH, --config PATH. Options may precede the command or appear among root-relative literal names. Use -- before a leading hyphen. Supply at least one name after --. With no names, check and inspect use --all.
 Full discovery uses include (.md by default); explicit paths bypass include, retain exclusions and refuse .mdx. Selected success is not complete-repository acceptance.
 Hard links: check allows hard-linked document reads by default. Use --reject-hard-linked-document-reads to require single-link documents, or --allow-hard-linked-document-reads to explicitly retain the default.
 Root defaults to the nearest verified Git checkout, then package root, then cwd. Configuration is read only from that root or --config.
@@ -144,9 +140,7 @@ Exit: 0 completed operation (preview/repair is not check evidence), 1 completed 
 const strings = [
   "root",
   "config",
-  "reconcile-inventory",
   "concurrency",
-  "files-json",
   "diagnostic-display-level",
   "execution-profile",
   "resource-limit-mode",
@@ -156,6 +150,7 @@ const strings = [
   "stdin-filepath",
 ];
 const booleans = [
+  "all",
   "allow-hard-linked-document-reads",
   "reject-hard-linked-document-reads",
   "json",
@@ -168,101 +163,129 @@ const booleans = [
   "update-links",
   "quiet",
 ];
-export function admitCli(args, qualification = false) {
-  const command = qualification ? null : args[0];
+// Keep token boundaries on malformed commands so a consumed option value
+// or literal filename cannot select a reporting channel.
+function tokenize(args, qualification) {
+  const options = Object.fromEntries([
+    ...(qualification
+      ? [...qualificationFlags, ...Object.keys(resourceOptions)]
+      : strings
+    ).map((name) => [name, { type: "string" }]),
+    ...(qualification
+      ? []
+      : booleans.map((name) => [name, { type: "boolean" }])),
+  ]);
+  return {
+    ...parseArgs({
+      args,
+      options,
+      allowPositionals: true,
+      strict: false,
+      tokens: true,
+    }),
+    options,
+  };
+}
+
+/** Normalize only CLI spellings. Do not resolve away parent or dot segments. */
+function literalPath(input) {
+  let path = process.platform === "win32" ? input.replaceAll("\\", "/") : input;
+  if (path.startsWith("./")) path = path.slice(2);
+  if (
+    !isCanonicalRelativePath(path) ||
+    !path.isWellFormed() ||
+    /\p{Cc}/u.test(path)
+  )
+    throw new CliError(
+      "CLI_INPUT",
+      "Supply literal root-relative file paths without empty, dot or parent segments.",
+    );
+  return path;
+}
+
+/** Admit scope and effects before loading any project inputs. */
+export function admitCli(args, qualification = false, delivery = {}) {
   if (!args.length || (args.length === 1 && ["--help", "-h"].includes(args[0])))
     return { discovery: usage(null, qualification) };
-  if (args.length === 1 && args[0] === "--version") return { version: true };
+  if (
+    args.length === 1 &&
+    (args[0] === "--version" || (!qualification && args[0] === "-v"))
+  )
+    return { version: true };
   if (
     !qualification &&
-    commands.includes(command) &&
+    commands.includes(args[0]) &&
     args.length === 2 &&
     ["--help", "-h"].includes(args[1])
   )
-    return { discovery: usage(command) };
+    return { discovery: usage(args[0]) };
   const bad = (message) => {
     throw new CliError("CLI_INPUT", message);
   };
-  if (!qualification && !commands.includes(command))
-    bad("Unknown command; use --help.");
-  const terminator = args.indexOf("--");
-  const prefix = args.slice(
-    qualification ? 0 : 1,
-    terminator < 0 ? args.length : terminator,
-  );
-  for (const [old, replacement] of Object.entries({
-    "--inventory": "--reconcile-inventory",
-    "--no-limits": "--no-analyzer-limits",
-    "--diagnostic-level": "--diagnostic-display-level",
-  }))
-    if (prefix.some((token) => token === old || token.startsWith(old + "=")))
-      bad(`${old} was removed; use ${replacement}.`);
-  if (
-    qualification &&
-    prefix.some(
-      (token) =>
-        token === "--native-archive-sha256" ||
-        token.startsWith("--native-archive-sha256="),
-    )
-  )
-    bad(
-      "--native-archive-sha256 was removed. Use the core archive and its trusted first-party engine profile.",
-    );
-  const parsed = parseArgs({
-    args: qualification ? args : args.slice(1),
-    allowPositionals: true,
-    strict: true,
-    tokens: true,
-    options: Object.fromEntries([
-      ...(qualification
-        ? [...qualificationFlags, ...Object.keys(resourceOptions)]
-        : strings
-      ).map((name) => [name, { type: "string" }]),
-      ...(qualification
-        ? []
-        : booleans.map((name) => [name, { type: "boolean" }])),
-    ]),
-  });
-  const { values, positionals, tokens } = parsed;
-  cliResourceInvocation(args, qualification);
-  const seen = new Map();
+  const parsed = tokenize(args, qualification);
+  const { values, tokens, options } = parsed;
+  delivery.onTokens?.(tokens);
+  const invocation = resourceInvocation(parsed);
+  delivery.onControls?.(invocation);
+  const terminator = tokens.find((t) => t.kind === "option-terminator");
+  const seen = new Set();
   for (const token of tokens.filter((t) => t.kind === "option")) {
-    if (token.name === "stdin-filepath" && seen.has(token.name))
-      bad("Raw stdin requires exactly one --stdin-filepath.");
-    if (seen.has(token.name) && seen.get(token.name) !== token.value)
-      bad(`Conflicting repeated --${token.name}; supply one value.`);
-    seen.set(token.name, token.value);
+    const { name, value, rawName } = token;
+    if (qualification && name === "native-archive-sha256")
+      bad(
+        "--native-archive-sha256 was removed. Use the core archive and its trusted first-party engine profile.",
+      );
+    if (!Object.hasOwn(options, name))
+      bad(`Unknown option ${rawName}. Use --help for supported options.`);
+    if (seen.has(name)) bad(`Repeated --${name}. Supply it once.`);
+    seen.add(name);
+    if (options[name].type === "boolean") {
+      if (value !== undefined) bad(`Unexpected value for ${rawName}.`);
+    } else if (
+      !value ||
+      !value.isWellFormed() ||
+      (!token.inlineValue && value.startsWith("-") && value !== "-")
+    )
+      bad(`Supply a value for ${rawName}. Use = for a leading hyphen.`);
   }
   if (qualification) {
-    if (positionals.length || terminator >= 0)
+    if (parsed.positionals.length || terminator)
       bad(
         "markdown-quality-qualify-git accepts flags only; the consumer token was removed.",
       );
     return { values };
   }
+  const [command, ...positionals] = parsed.positionals;
+  if (
+    !commands.includes(command) ||
+    tokens.find((t) => t.kind !== "option")?.kind !== "positional"
+  )
+    bad("Choose a command before --. Use --help.");
+  if (terminator?.index === args.length - 1)
+    bad("Supply literal files after --.");
+  if (values.root !== undefined && !values.root.trim())
+    bad("Supply a nonblank root.");
+  if (values.all && positionals.length)
+    bad("Choose either --all or named files.");
   if (
     values["allow-hard-linked-document-reads"] ||
     values["reject-hard-linked-document-reads"]
   ) {
-    if (command !== "check")
-      bad("Hard-linked document read flags require check.");
+    if (command !== "check" || values.stdin)
+      bad("Hard-linked document read flags require a physical check.");
     if (
       values["allow-hard-linked-document-reads"] &&
       values["reject-hard-linked-document-reads"]
     )
       bad("Specify only one hard-linked document read flag.");
   }
-  if (
-    positionals.length !== (terminator < 0 ? 0 : args.length - terminator - 1)
-  )
-    bad("Literal filenames must follow --.");
   const repair = ["format", "normalize"].includes(command);
   const raw = values.stdin === true,
     envelope = values["stdin-request"] === true;
   const has = (key) => Object.hasOwn(values, key);
   if (
     command === "inspect-profile" &&
-    (terminator >= 0 ||
+    (positionals.length ||
       Object.keys(values).some(
         (key) =>
           ![
@@ -299,10 +322,7 @@ export function admitCli(args, qualification = false) {
     bad("Raw transforms emit source; remove --json or use --stdin-request.");
   if (envelope && (!repair || has("write")))
     bad("--stdin-request requires format or normalize without --write.");
-  if (
-    (raw || envelope) &&
-    (terminator >= 0 || has("files-json") || has("reconcile-inventory"))
-  )
+  if ((raw || envelope) && (positionals.length || values.all))
     bad("A supplied document cannot use checkout selection options.");
   if (
     repair &&
@@ -311,38 +331,21 @@ export function admitCli(args, qualification = false) {
     Boolean(values.write) === Boolean(values["dry-run"])
   )
     bad("Filesystem repairs require exactly one of --write or --dry-run.");
-  if (has("files-json") && terminator >= 0)
-    bad("Use only one explicit selection mode.");
-  let files;
-  if (has("files-json")) {
-    try {
-      files = JSON.parse(values["files-json"]);
-    } catch {
-      throw new CliError(
-        "INVALID_FILES_JSON",
-        "--files-json is not valid JSON.",
-      );
-    }
-    if (!Array.isArray(files) || files.some((path) => typeof path !== "string"))
-      bad("--files-json requires an array of strings.");
-  } else if (terminator >= 0) files = positionals;
-  if (has("reconcile-inventory") && values["reconcile-inventory"] !== "git")
-    bad("Reconciliation inventory must be git.");
-  if (
-    has("resource-limit-mode") &&
-    !["configured", "unlimited"].includes(values["resource-limit-mode"])
-  )
-    bad("Resource limit mode must be configured or unlimited.");
+  if (repair && !raw && !envelope && !values.all && !positionals.length)
+    bad("Filesystem repairs require named files or --all.");
+  const files = positionals.length ? positionals.map(literalPath) : undefined;
+  if (files && new Set(files).size !== files.length)
+    bad("Duplicate literal file path.");
   if (
     has("diagnostic-display-level") &&
     !["info", "warning", "error"].includes(values["diagnostic-display-level"])
   )
     bad("Diagnostic display level must be info, warning, or error.");
-  for (const key of ["concurrency"])
-    if (
-      has(key) &&
-      (!Number.isSafeInteger(Number(values[key])) || Number(values[key]) < 1)
-    )
-      bad(`--${key} requires a positive safe integer.`);
-  return { command, values, files, raw, envelope };
+  if (
+    has("concurrency") &&
+    (!/^[1-9][0-9]*$/u.test(values.concurrency) ||
+      !Number.isSafeInteger(Number(values.concurrency)))
+  )
+    bad("--concurrency requires a positive safe integer.");
+  return { command, values, files, raw, envelope, invocation };
 }

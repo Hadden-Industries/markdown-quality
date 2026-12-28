@@ -257,7 +257,7 @@ test("the CLI exposes normalize, preview and update-links with explicit flag adm
       encoding: "utf8",
       timeout: fixtureCommandTimeoutMs,
     });
-  const preview = run("normalize", "--dry-run", "--json");
+  const preview = run("normalize", "--dry-run", "--json", "a.md");
   assert.equal(preview.status, 0, preview.stdout);
   assert.equal(JSON.parse(preview.stdout).operationStatus, "previewed");
   assert.equal(read(root, "a.md"), `# A\n\nCaf${D}.\n`);
@@ -267,12 +267,13 @@ test("the CLI exposes normalize, preview and update-links with explicit flag adm
     JSON.parse(rejected.stdout).errors[0].message,
     /only to normalize/u,
   );
-  const human = run("normalize", "--write");
+  const human = run("normalize", "--write", "a.md");
   assert.equal(human.status, 0, human.stdout);
   assert.match(human.stderr, /normalize completed; quality clean \(applied\)/u);
   assert.equal(read(root, "a.md"), `# A\n\nCaf${C}.\n`);
   const empty = run("normalize", "--write", "--files-json", "[]", "--json");
-  assert.equal(JSON.parse(empty.stdout).exitCode, 0);
+  assert.equal(empty.status, 2);
+  assert.equal(JSON.parse(empty.stdout).errors[0].code, "CLI_INPUT");
   writeFileSync(join(root, "b.md"), `# B\n\nCaf${D}.\n`);
   const literal = run("normalize", "--write", "--json", "--", "b.md");
   assert.deepEqual(JSON.parse(literal.stdout).writtenPaths, ["b.md"]);

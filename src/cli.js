@@ -6,7 +6,6 @@ import {
   isEntrypoint,
   packageVersion,
   usage,
-  cliResourceInvocation,
   cliFailureControls,
 } from "./cli-admission.js";
 import { writeFailure } from "./cli-streams.js";
@@ -21,15 +20,23 @@ export async function main(args = process.argv.slice(2)) {
     timer;
   let failureDelivery = cliFailureControls();
   let outputCeiling = failureDelivery.maxOutputBytes;
-  let json = args
-    .slice(0, args.indexOf("--") < 0 ? args.length : args.indexOf("--"))
-    .includes("--json");
+  let json = false;
   const cancel = () => cancellation?.abort();
   try {
-    const invocation = cliResourceInvocation(args);
-    failureDelivery = cliFailureControls(invocation);
-    outputCeiling = failureDelivery.maxOutputBytes;
-    const admitted = admitCli(args);
+    const admitted = admitCli(args, false, {
+      onTokens(tokens) {
+        json = tokens.some(
+          (token) =>
+            token.kind === "option" &&
+            token.name === "json" &&
+            token.value === undefined,
+        );
+      },
+      onControls(invocation) {
+        failureDelivery = cliFailureControls(invocation);
+        outputCeiling = failureDelivery.maxOutputBytes;
+      },
+    });
     if (admitted.discovery !== undefined || admitted.version) {
       const { writeOutput } = await import("./cli-streams.js");
       await writeOutput(
@@ -38,7 +45,7 @@ export async function main(args = process.argv.slice(2)) {
       );
       return;
     }
-    const { command, values, files, raw, envelope } = admitted;
+    const { command, values, files, raw, envelope, invocation } = admitted;
     admittedStrict = values.strict ?? false;
     json = values.json ?? false;
     rawTransform = raw && command !== "check";
@@ -210,9 +217,6 @@ export async function main(args = process.argv.slice(2)) {
         ? {}
         : { concurrency: Number(values.concurrency) }),
       ...(files === undefined ? {} : { files }),
-      ...(values["reconcile-inventory"] === undefined
-        ? {}
-        : { reconciliationInventory: values["reconcile-inventory"] }),
       ...(values.strict === undefined ? {} : { strict: values.strict }),
       ...(invocation.analyzerLimits === undefined
         ? {}
@@ -223,7 +227,7 @@ export async function main(args = process.argv.slice(2)) {
       !raw &&
       !envelope &&
       ["format", "normalize"].includes(command) &&
-      !values["dry-run"];
+      values.write === true;
     result = physicalWrite
       ? await analyzeOperation(
           {

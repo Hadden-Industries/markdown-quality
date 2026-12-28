@@ -4,6 +4,7 @@ import { join, relative, sep, dirname } from "node:path";
 import { readBoundedFile, safePath } from "./consumer-root.js";
 import { fail, exceeds, decode } from "./contracts.js";
 import { compilePathPattern } from "./path-pattern.js";
+import { isCanonicalRelativePath } from "./canonical-path.js";
 import { defaultAnalyzerLimits } from "./analyzer-limits.js";
 import { defaultExecutionLimits } from "./resource-controls.js";
 import {
@@ -43,16 +44,7 @@ function selectedPath(root, file) {
 
 /** Canonical repository-relative spelling shared by selection and link targets. */
 export function canonicalRelativePath(path) {
-  if (
-    typeof path !== "string" ||
-    path.startsWith("/") ||
-    path.includes("\\") ||
-    path
-      .split("/")
-      .some((part) => part === ".." || part === "." || part === "") ||
-    path.includes(":") ||
-    path.includes("\0")
-  )
+  if (!isCanonicalRelativePath(path))
     fail("UNSAFE_PATH", "Expected a canonical repository-relative path.");
   return path;
 }

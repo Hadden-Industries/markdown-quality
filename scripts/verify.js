@@ -79,8 +79,7 @@ function checkMarkdownSource() {
   node([
     "src/cli.js",
     "check",
-    "--reconcile-inventory",
-    "git",
+    "--all",
     "--diagnostic-display-level",
     "warning",
   ]);

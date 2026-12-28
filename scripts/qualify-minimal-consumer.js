@@ -194,6 +194,11 @@ export function qualifyMinimalConsumer({
   );
   npmExec(["format", "--help"], { status: 0 });
   scenario({ "a.md": "_text_\n", "peer.md": "```\nbad\n```\n" });
+  if (backend === "first-party") {
+    npmExec(["format", "--write", "--root", rootArgument], { status: 2 });
+    assert.equal(read("a.md"), "_text_\n");
+    assert.equal(read("peer.md"), "```\nbad\n```\n");
+  }
   npmExec(["format", "--root", rootArgument, "--", "a.md"], { status: 2 });
   assert.equal(read("a.md"), "_text_\n");
   const formatPreview = json(
@@ -228,12 +233,14 @@ export function qualifyMinimalConsumer({
   assert.equal(read("a.md"), "*text*\n");
   scenario({ "a.md": "Caf" + D + ".\n" });
   const normalizePreview = json(
-    ["normalize", "--dry-run", "--root", rootArgument, "--json"],
+    ["normalize", "--dry-run", "--root", rootArgument, "--json", "--", "a.md"],
     { status: 0 },
   );
   assert.equal(normalizePreview.operationStatus, "previewed");
   assert.equal(read("a.md"), "Caf" + D + ".\n");
-  npmExec(["normalize", "--write", "--root", rootArgument], { status: 0 });
+  npmExec(["normalize", "--write", "--root", rootArgument, "--", "a.md"], {
+    status: 0,
+  });
   assert.equal(read("a.md"), "Caf" + C + ".\n");
   const raw = npmExec(
     [
@@ -299,11 +306,15 @@ export function qualifyMinimalConsumer({
   npmExec(["check", "--root", rootArgument, "--", "docs/literal [1].md"], {
     status: 0,
   });
-  const empty = json(
-    ["check", "--root", rootArgument, "--json", "--files-json", "[]"],
-    { status: 0 },
-  );
-  assert.deepEqual(empty.selection.files, []);
+  if (backend === "first-party") {
+    npmExec(["check", "--root", rootArgument, "--"], { status: 2 });
+  } else {
+    const empty = json(
+      ["check", "--root", rootArgument, "--json", "--files-json", "[]"],
+      { status: 0 },
+    );
+    assert.deepEqual(empty.selection.files, []);
+  }
   if (root === install) {
     // An omitted root resolves to the nearest package root from a nested directory.
     const nested = json(["check", "--json"], {
@@ -316,7 +327,9 @@ export function qualifyMinimalConsumer({
   // Formatting drift: format repairs presentation and check then passes.
   scenario({ "a.md": "# A\n\n*   item\n" });
   npmExec(["check", "--root", rootArgument], { status: 1 });
-  npmExec(["format", "--write", "--root", rootArgument], { status: 0 });
+  npmExec(["format", "--write", "--root", rootArgument, "--", "a.md"], {
+    status: 0,
+  });
   assert.equal(read("a.md"), "# A\n\n- item\n");
   npmExec(["check", "--root", rootArgument], { status: 0 });
 
@@ -324,13 +337,15 @@ export function qualifyMinimalConsumer({
   scenario({ "a.md": `# A\n\nCaf${D} prose.\n` });
   npmExec(["check", "--root", rootArgument], { status: 1 });
   const preview = json(
-    ["normalize", "--root", rootArgument, "--dry-run", "--json"],
+    ["normalize", "--root", rootArgument, "--dry-run", "--json", "--", "a.md"],
     { status: 0 },
   );
   assert.equal(preview.operationStatus, "previewed");
   assert.equal(preview.proposedChanges.length, 1);
   assert.equal(read("a.md"), `# A\n\nCaf${D} prose.\n`);
-  npmExec(["normalize", "--write", "--root", rootArgument], { status: 0 });
+  npmExec(["normalize", "--write", "--root", rootArgument, "--", "a.md"], {
+    status: 0,
+  });
   assert.equal(read("a.md"), `# A\n\nCaf${C} prose.\n`);
   npmExec(["check", "--root", rootArgument], { status: 0 });
 
@@ -340,9 +355,13 @@ export function qualifyMinimalConsumer({
     ["normalize", "format"],
   ]) {
     scenario({ "a.md": `# A\n\n*   Caf${D}\n` });
-    npmExec([order[0], "--write", "--root", rootArgument], { status: 0 });
+    npmExec([order[0], "--write", "--root", rootArgument, "--", "a.md"], {
+      status: 0,
+    });
     npmExec(["check", "--root", rootArgument], { status: 1 });
-    npmExec([order[1], "--write", "--root", rootArgument], { status: 0 });
+    npmExec([order[1], "--write", "--root", rootArgument, "--", "a.md"], {
+      status: 0,
+    });
     npmExec(["check", "--root", rootArgument], { status: 0 });
     assert.equal(read("a.md"), `# A\n\n- Caf${C}\n`);
   }
@@ -352,7 +371,10 @@ export function qualifyMinimalConsumer({
     "a.md": `# Caf${D}\n`,
     "b.md": `# B\n\nSee [a](a.md#caf${D}).\n`,
   });
-  npmExec(["normalize", "--write", "--root", rootArgument], { status: 1 });
+  npmExec(
+    ["normalize", "--write", "--root", rootArgument, "--", "a.md", "b.md"],
+    { status: 1 },
+  );
   const anchors = json(
     [
       "normalize",
@@ -361,15 +383,30 @@ export function qualifyMinimalConsumer({
       "--update-links",
       "--dry-run",
       "--json",
+      "--",
+      "a.md",
+      "b.md",
     ],
     { status: 0 },
   );
   assert.equal(anchors.anchorChanges.length, 1);
   assert.equal(anchors.backlinkCoverage.externalReferences, "unverified");
   assert.equal(read("b.md"), `# B\n\nSee [a](a.md#caf${D}).\n`);
-  npmExec(["normalize", "--write", "--root", rootArgument, "--update-links"], {
-    status: 0,
-  });
+  npmExec(
+    [
+      "normalize",
+      "--write",
+      "--root",
+      rootArgument,
+      "--update-links",
+      "--",
+      "a.md",
+      "b.md",
+    ],
+    {
+      status: 0,
+    },
+  );
   assert.equal(read("b.md"), `# B\n\nSee [a](a.md#caf${C}).\n`);
   npmExec(["check", "--root", rootArgument], { status: 0 });
 

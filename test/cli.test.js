@@ -20,7 +20,102 @@ const validate = new Ajv({ strict: true }).compile(
 );
 const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
 
-test("explicit empty CLI repairs never discover or rewrite a peer", (t) => {
+test("human CLI repairs require scope and change only authorized files", (t) => {
+  const root = consumer(t, {
+    "a.md": "_text_\n",
+    "b.md": "_peer_\n",
+    "--write": "Plain.\n",
+  });
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !/^GIT_/iu.test(key)),
+  );
+  for (const args of [
+    ["init", "-q"],
+    ["add", "--", "a.md", "b.md", "--write"],
+  ]) {
+    const git = spawnSync("git", args, {
+      cwd: root,
+      env,
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 30000,
+    });
+    assert.equal(git.error, undefined);
+    assert.equal(git.status, 0, git.stderr);
+  }
+  const originals = ["_text_\n", "_peer_\n"];
+  const repaired = ["*text*\n", "*peer*\n"];
+  const names = ["a.md", "b.md"];
+  function exercise(args, status, expected = originals, before = originals) {
+    names.forEach((name, index) =>
+      writeFileSync(join(root, name), before[index]),
+    );
+    const child = spawnSync(process.execPath, [cli, ...args], {
+      cwd: root,
+      env,
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 30000,
+    });
+    assert.equal(child.error, undefined);
+    assert.deepEqual(
+      names.map((name) => readFileSync(join(root, name))),
+      expected.map((value) => Buffer.from(value)),
+      args.join(" "),
+    );
+    assert.equal(child.status, status, child.stderr);
+    assert.equal(child.stdout, "");
+    return child.stderr;
+  }
+  exercise(["format", "--write"], 2);
+  assert.match(
+    exercise(["format", "--dry-run", "a.md"], 0),
+    /a\.md: changed; 7 -> 7 bytes/u,
+  );
+  exercise(["format", "--write", "a.md"], 0, [repaired[0], originals[1]]);
+  exercise(["format", "--write", "--all"], 0, repaired);
+  const badPeer = "```\nbad\n```\n";
+  exercise(
+    ["format", "--write", "--all"],
+    1,
+    [originals[0], badPeer],
+    [originals[0], badPeer],
+  );
+  exercise(
+    ["--write", "format", "./a.md"],
+    0,
+    [repaired[0], badPeer],
+    [originals[0], badPeer],
+  );
+  assert.equal(
+    exercise(["check", "a.md"], 0, repaired, repaired),
+    exercise(["check", "--", "a.md"], 0, repaired, repaired),
+  );
+  exercise(["check", "--", "--write"], 0);
+  assert.equal(
+    exercise(["check"], 0, repaired, repaired),
+    exercise(["check", "--all"], 0, repaired, repaired),
+  );
+  writeFileSync(join(root, ".markdown-quality.json"), "invalid");
+  assert.doesNotMatch(
+    exercise(["format", "--write", "a.md"], 2),
+    /^CLI_INPUT:/u,
+  );
+  for (const tail of [
+    [],
+    ["--"],
+    ["--write", "a.md"],
+    ["--all", "a.md"],
+    ["--all", "--"],
+    ["--quiet=false", "a.md"],
+    ["--root", "--all", "a.md"],
+    ["--root", "--json", "a.md"],
+    ["--config=--all"],
+  ])
+    assert.match(exercise(["format", "--write", ...tail], 2), /^CLI_INPUT:/u);
+});
+
+test("empty or retired CLI selections fail without rewriting a peer", (t) => {
   const source = "Alpha. Beta.\n";
   const root = consumer(t, { "peer.md": source });
   for (const command of ["check", "format", "normalize"]) {
@@ -33,10 +128,10 @@ test("explicit empty CLI repairs never discover or rewrite a peer", (t) => {
           { encoding: "utf8", timeout: 30_000, windowsHide: true },
         );
         assert.equal(child.error, undefined);
-        assert.equal(child.status, 0, child.stdout + child.stderr);
+        assert.equal(child.status, 2, child.stdout + child.stderr);
         const report = JSON.parse(child.stdout);
         validateQualityResult(report);
-        assert.equal(report.selection.mode, "explicit");
+        assert.equal(report.errors[0].code, "CLI_INPUT");
         assert.deepEqual(report.selection.files, []);
         assert.deepEqual(report.documentResults, []);
         assert.deepEqual(report.writtenPaths, []);
@@ -94,7 +189,17 @@ test("CLI concurrency reaches real analysis and rejects counts below one before 
   );
   const invalid = spawnSync(
     process.execPath,
-    [cli, "format", "--write", "--root", root, "--concurrency", "0", "--json"],
+    [
+      cli,
+      "format",
+      "--write",
+      "a.md",
+      "--root",
+      root,
+      "--concurrency",
+      "0",
+      "--json",
+    ],
     { encoding: "utf8", timeout: 30_000 },
   );
   assert.equal(invalid.status, 2, invalid.stdout + invalid.stderr);
@@ -103,13 +208,15 @@ test("CLI concurrency reaches real analysis and rejects counts below one before 
   assert.equal(rejected.errors[0].code, "CLI_INPUT");
   assert.deepEqual(rejected.writtenPaths, []);
 });
-test("CLI literal and JSON selections preserve boundaries and schema on every exit", (t) => {
+test("CLI literal selections preserve boundaries and schema on every exit", (t) => {
   const root = consumer(t, {
     "space [é].md": "Alpha.\n",
     "a.md": "Alpha. Beta.\n",
   });
   for (const [args, status] of [
-    [["check", "--files-json", "[]"], 0],
+    [["check", "--files-json", "[]"], 2],
+    [["check", "--reconcile-inventory", "git"], 2],
+    [["check", "./space [é].md"], 0],
     [["check", "--", "space [é].md"], 0],
     [["check", "a.md", "--"], 2],
     [["check", "--files-json", "null"], 2],

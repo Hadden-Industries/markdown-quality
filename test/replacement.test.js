@@ -99,7 +99,7 @@ for (const [mode, first, remaining, expected] of [
     };
     syncBuiltinESMExports();
     const { main } = await import(${JSON.stringify(cli)});
-    await main([${JSON.stringify(mode)}, "--write", "--root", ${JSON.stringify(root)}, "--json"]);
+    await main([${JSON.stringify(mode)}, "--write", "--root", ${JSON.stringify(root)}, "--json","a.md","b.md"]);
   `;
     const driver = join(root, "driver.mjs");
     writeFileSync(driver, program);
