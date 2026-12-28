@@ -1,0 +1,116 @@
+{
+  "large-document": {
+    "revision": 1,
+    "construction": {
+      "pages": 60,
+      "charts": 64,
+      "siblings": 0,
+      "shelves": 1,
+      "rows": 4,
+      "firstParagraphs": 2600,
+      "paragraphs": 55,
+      "literalStride": 1
+    },
+    "policy": {
+      "schemaVersion": 4,
+      "preset": "authored-gfm@2",
+      "include": [
+        "docs/**/*.md"
+      ],
+      "exclude": [
+        "docs/**/chart *.md"
+      ],
+      "links": {
+        "checkLocalTargets": true,
+        "rootRelative": "reject"
+      },
+      "layout": {
+        "endOfLine": "lf",
+        "tabWidth": 2
+      }
+    },
+    "invocation": {
+      "mode": "check",
+      "config": ".markdown-quality-trusted-inputs/policy.json",
+      "analyzerLimits": {
+        "maxDocumentDiagnostics": null
+      }
+    },
+    "effectiveConfigurationSha256": "4e551ec216a6515bef4cac5f18d665588ed42ac3f1f76dfcb0a47525bf1b70dd",
+    "manifestSha256": "d60bf8417076704e1d56f445baf1e5e088230a7d3ed96dc38a6c150047524fe1",
+    "policySha256": "adf0b9f77a5743e07a8bab9e3449aeef57bb55f1b1b4f8addceb59f21f065e59",
+    "invocationSha256": "618a8992d078e23d2432b19adabe587237a8c0a1efe5254a34e203161f80f578",
+    "expectedResultSha256": "989770d65c568848b8c9d45cbc9fd9e0a0c12c2e683e11f3bc465cae8bb0cb0b",
+    "fileCount": 124,
+    "selected": 60,
+    "selectedBytes": 2474457,
+    "largestBytes": 1099025,
+    "diagnosticCount": 5937,
+    "diagnosticsByRule": {
+      "quality/unresolved-local-fragment": 59,
+      "local-target": 59,
+      "quality/long-prose-line": 5790,
+      "layout": 29
+    },
+    "exitCode": 1,
+    "operationStatus": "completed",
+    "qualityStatus": "findings"
+  },
+  "linked-tree": {
+    "revision": 1,
+    "construction": {
+      "pages": 65,
+      "charts": 256,
+      "siblings": 4179,
+      "shelves": 64,
+      "rows": 16,
+      "firstParagraphs": 70,
+      "paragraphs": 70,
+      "literalStride": 1
+    },
+    "policy": {
+      "schemaVersion": 4,
+      "preset": "authored-gfm@2",
+      "include": [
+        "docs/**/*.md"
+      ],
+      "exclude": [
+        "docs/**/chart *.md"
+      ],
+      "links": {
+        "checkLocalTargets": true,
+        "rootRelative": "reject"
+      },
+      "layout": {
+        "endOfLine": "lf",
+        "tabWidth": 2
+      }
+    },
+    "invocation": {
+      "mode": "check",
+      "config": ".markdown-quality-trusted-inputs/policy.json",
+      "analyzerLimits": {
+        "maxDocumentDiagnostics": null
+      }
+    },
+    "effectiveConfigurationSha256": "4e551ec216a6515bef4cac5f18d665588ed42ac3f1f76dfcb0a47525bf1b70dd",
+    "manifestSha256": "037d0096ef8ff60a9251eafbee1b1062dbab32c6bbad54e0080562fb6b450b2b",
+    "policySha256": "adf0b9f77a5743e07a8bab9e3449aeef57bb55f1b1b4f8addceb59f21f065e59",
+    "invocationSha256": "618a8992d078e23d2432b19adabe587237a8c0a1efe5254a34e203161f80f578",
+    "expectedResultSha256": "a52653306f1a0b6634a5bdf8eede2915ea9926bad5e260e35f0e0ac898110ed2",
+    "fileCount": 4500,
+    "selected": 65,
+    "selectedBytes": 1970162,
+    "largestBytes": 30845,
+    "diagnosticCount": 4640,
+    "diagnosticsByRule": {
+      "quality/unresolved-local-fragment": 64,
+      "local-target": 64,
+      "quality/long-prose-line": 4480,
+      "layout": 32
+    },
+    "exitCode": 1,
+    "operationStatus": "completed",
+    "qualityStatus": "findings"
+  }
+}
