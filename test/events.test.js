@@ -1387,18 +1387,77 @@ test("an incomplete source with findings has passed aggregate admission", (t) =>
   });
 });
 for (const virtual of [false, true])
-  test("stdin requires request capacity, virtual=" + virtual, (t) => {
-    const records = receive(
-      consumer(t),
-      ["check", "--stdin", ...(virtual ? ["--stdin-filepath", "a.md"] : [])],
-      0,
-      "Plain.\n",
-    );
-    assert.equal(records.find((e) => e.type === "source").byteLength, "7");
-    rejectEvidence(records, 0, ([open]) => {
-      open.limits.find((x) => x.name === "maxRequestBytes").value = "1";
+  for (const input of ["Plain.\n", ""])
+    test(`stdin requires request capacity, virtual=${virtual}, bytes=${input.length}`, (t) => {
+      const path = virtual ? "café.md" : null;
+      const records = receive(
+        consumer(t),
+        ["check", "--stdin", ...(virtual ? ["--stdin-filepath", path] : [])],
+        0,
+        input,
+      );
+      const source = records.find((e) => e.type === "source");
+      assert.equal(source.byteLength, String(input.length));
+      const contentBase64 = Buffer.from(input).toString("base64");
+      // Measure the visible projection independently, using real Base64.
+      const minimum = Buffer.byteLength(
+        JSON.stringify({
+          request: {
+            mode: "check",
+            analyzerLimits: {},
+            document: { path, requestId: null, contentBase64 },
+            ...(virtual ? { root: "" } : {}),
+          },
+          internal: {
+            raw: !virtual,
+            ...(virtual
+              ? {
+                  cliScope: {
+                    virtual: path,
+                    full: false,
+                    repair: false,
+                    marker: null,
+                  },
+                  policyObservations: [],
+                }
+              : {}),
+            profileSnapshot: {
+              origin: records[0].profile,
+              value: {},
+              observation: virtual ? {} : null,
+              runtimeObservations: [],
+            },
+            invocation: { executionLimits: {} },
+          },
+        }),
+      );
+      const setLimit = (open, value) => {
+        open.limits.find((x) => x.name === "maxRequestBytes").value = value;
+      };
+      for (const value of [null, String(minimum)]) {
+        const open = structuredClone(records[0]);
+        setLimit(open, value);
+        eventState(open).accept(source);
+      }
+      for (const value of [
+        input.length || 1,
+        contentBase64.length || 1,
+        minimum - 1,
+      ])
+        rejectEvidence(records, 0, ([open]) => setLimit(open, String(value)));
     });
+test("raw stdin includes the request ceiling in its own frame", (t) => {
+  const root = consumer(t);
+  const args = ["check", "--stdin", "--max-request-bytes"];
+  const records = receive(root, [...args, "335"], 0, "Plain.\n");
+  assert.equal(
+    receive(root, [...args, "334"], 2, "Plain.\n")[0].code,
+    "REQUEST_LIMIT",
+  );
+  rejectEvidence(records, 0, ([open]) => {
+    open.limits.find((x) => x.name === "maxRequestBytes").value = "334";
   });
+});
 test("runtime pointers share a whole-file identity", (t) => {
   const file = "runtime.json";
   const root = consumer(t, {

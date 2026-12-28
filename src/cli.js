@@ -9,7 +9,7 @@ import {
   cliFailureControls,
 } from "./cli-admission.js";
 import { createDeadline, cancellationCause } from "./execution-deadline.js";
-import { createDelivery, writeFailure } from "./cli-streams.js";
+import { createDelivery } from "./cli-streams.js";
 
 export async function main(args = process.argv.slice(2)) {
   const started = performance.now();
@@ -102,6 +102,7 @@ export async function main(args = process.argv.slice(2)) {
     const [
       { analyzeOperation },
       { runQualityRequest },
+      { stdinDocument },
       profiles,
       { resolveConsumerRoot },
       { resolveResourcePolicy },
@@ -112,6 +113,7 @@ export async function main(args = process.argv.slice(2)) {
     ] = await Promise.all([
       import("./operation.js"),
       import("./execution.js"),
+      import("./execution-frame.js"),
       import("./execution-profile.js"),
       import("./consumer-root.js"),
       import("./resource-controls.js"),
@@ -322,11 +324,7 @@ export async function main(args = process.argv.slice(2)) {
       recheckInput?.();
       const content = Buffer.concat(chunks);
       decode(content);
-      request.document = {
-        path: inputPath ?? null,
-        requestId: null,
-        contentBase64: content.toString("base64"),
-      };
+      request.document = stdinDocument(inputPath, content.toString("base64"));
     }
     const physicalWrite =
       !stdin &&
@@ -519,14 +517,13 @@ export async function main(args = process.argv.slice(2)) {
     process.exitCode = 2;
   } finally {
     try {
-      await delivery?.close();
+      await delivery?.close(
+        ndjson && result?.writtenPaths.length && process.exitCode !== 2
+          ? () => recoveryReport("OUTPUT_FAILED: Writer shutdown failed.\n")
+          : undefined,
+      );
       if (cancellation?.signal.aborted) process.exitCode = 2;
     } catch {
-      if (ndjson && result?.writtenPaths.length && process.exitCode !== 2)
-        await writeFailure(
-          await recoveryReport("OUTPUT_FAILED: Writer shutdown failed.\n"),
-          { ...failureDelivery, maxOutputBytes: delivery.remaining },
-        );
       process.exitCode = 2;
     }
     cancellation?.dispose();

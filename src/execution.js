@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { executionFrame } from "./execution-frame.js";
 import { cancellationCause } from "./execution-deadline.js";
 import { spawn, execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -194,28 +195,13 @@ export async function runQualityRequest(request, options = {}, internal = {}) {
       root,
       request.gitExecutablePath,
     );
-  const frame = {
-    request: admitted,
-    internal: {
-      raw: internal.raw,
-      transformControls: internal.transformControls,
-      cliScope: internal.cliScope,
-      policyObservations: internal.policyObservations,
-      profileSnapshot: {
-        origin: profileSnapshot.origin,
-        value: profileSnapshot.value,
-        observation: profileSnapshot.observation,
-        runtimeObservations: profileSnapshot.runtimeObservations,
-      },
-      profileOrigin: internal.profileOrigin,
-      trustedPolicy: internal.trustedPolicy,
-      allowHardLinkedDocumentReads,
-      invocation: {
-        resourceLimitMode: invocation.resourceLimitMode,
-        executionLimits: invocation.executionLimits,
-      },
-    },
-  };
+  const frame = executionFrame(
+    admitted,
+    internal,
+    profileSnapshot,
+    invocation,
+    allowHardLinkedDocumentReads,
+  );
   const input = Buffer.from(JSON.stringify(frame));
   if (exceeds(input.length, limits.maxRequestBytes))
     fail("REQUEST_LIMIT", "Request exceeds the input framing bound.");

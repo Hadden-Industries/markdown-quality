@@ -388,6 +388,58 @@ for (const fault of ["stall", "exit"])
       assert.ok(child.stdout.toString().includes("inspection-terminal"));
     },
   );
+for (const timeout of ["500", "5000", "null"])
+  test("physical shutdown recovery shares cleanup " + timeout, (t) => {
+    const root = consumer(t, original);
+    const stall = timeout === "500";
+    const path = driver(
+      root,
+      "",
+      [
+        ...write,
+        "--cleanup-timeout-ms",
+        timeout,
+        "--max-tool-output-bytes",
+        "null",
+      ],
+      `
+      const launch = cp.spawn;
+      cp.spawn = (file,args,...rest) => {
+        const child = launch(file,args,...rest);
+        if (!args[0]?.endsWith("cli-output-worker.js") || args[1] !== "stdout") return child;
+        const send = child.send.bind(child);
+        child.send = (message,...other) => {
+          if (!message.end) return send(message,...other);
+          if (!${stall}) child.kill();
+          return true;
+        };
+        return child;
+      };
+      syncBuiltinESMExports();
+    `,
+    );
+    const child = spawnSync(process.execPath, [path], {
+      cwd: root,
+      windowsHide: true,
+      timeout: 30000,
+    });
+    assert.ifError(child.error);
+    assert.equal(child.status, 2, child.stderr.toString());
+    const records = validateMarkdownStream(child.stdout, {
+      status: 0,
+      complete: true,
+      requestId: "delivery",
+    });
+    assert.equal(records.at(-1).writtenPathCount, "2");
+    for (const file of Object.keys(original))
+      assert.notEqual(readFileSync(join(root, file), "utf8"), original[file]);
+    assert.equal(
+      readFileSync(join(root, "writers.txt"), "utf8"),
+      stall ? "1" : "2",
+    );
+    if (stall) assert.equal(child.stderr.length, 0);
+    else assert.match(child.stderr.toString(), /Confirmed: \["a.md","b.md"\]/u);
+  });
 test("stdout and stderr share actual UTF-8 bytes through failure delivery", (t) => {
   const root = consumer(t);
   const path = join(root, "both.mjs");

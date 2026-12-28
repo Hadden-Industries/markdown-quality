@@ -5,6 +5,54 @@ import { canonicalJson, digest, residualAllowed } from "./contracts.js";
 import { isCanonicalRelativePath } from "./canonical-path.js";
 import { inventory } from "./cli-controls.js";
 import { failureFacts } from "./event-contract.js";
+import { executionFrame, stdinDocument } from "./execution-frame.js";
+
+// Project only mandatory wire fields. Private roots, profile data and
+// observations contribute at least their empty encodings. Base64 never
+// needs JSON escaping, so count its padding without allocating the content.
+function stdinFrameMinimum(open, raw, { path, byteLength }) {
+  const overrides = { analyzerLimits: {}, executionLimits: {} };
+  const controls = new Map(open.limits.map((item) => [item.name, item]));
+  for (const { name, scope, key } of inventory(false)) {
+    const { origin, value } = controls.get(name);
+    if (scope !== "admission" && ["invocation", "environment"].includes(origin))
+      overrides[scope][key] = value === null ? null : Number(value);
+  }
+  const frame = executionFrame(
+    {
+      mode: open.operation,
+      ...(raw ? {} : { root: "" }),
+      ...(open.strict ? { strict: true } : {}),
+      analyzerLimits: overrides.analyzerLimits,
+      document: stdinDocument(path, ""),
+    },
+    {
+      raw,
+      ...(raw
+        ? {}
+        : {
+            cliScope: {
+              virtual: path,
+              full: false,
+              repair: false,
+              marker: null,
+            },
+            policyObservations: [],
+          }),
+    },
+    {
+      origin: open.profile,
+      value: {},
+      observation: raw ? null : {},
+      runtimeObservations: [],
+    },
+    overrides,
+  );
+  return (
+    BigInt(Buffer.byteLength(JSON.stringify(frame))) +
+    4n * ((BigInt(byteLength) + 2n) / 3n)
+  );
+}
 
 export function requireEvent(condition) {
   if (!condition)
@@ -400,7 +448,8 @@ export function eventState(open) {
           requireEvent(!unread);
           // A stdin buffer may use the same path as a physical control
           // without describing that file's bytes.
-          if (stdin) within("maxRequestBytes", event.byteLength);
+          if (stdin)
+            within("maxRequestBytes", stdinFrameMinimum(open, raw, event));
           else if (controls.has(path)) requireEvent(member(path, event.sha256));
           const bytes = documentBytes(event.byteLength);
           inputBytes += bytes;

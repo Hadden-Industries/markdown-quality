@@ -201,14 +201,31 @@ export function createDelivery({
       if (size)
         await write(process.stdout, Buffer.concat(chunks, size), receipt);
     },
-    async close() {
+    async close(recovery) {
       try {
         startCleanup();
         const outcomes = await Promise.allSettled(
           [...channels.values()].map((writer) => writer.close(cleanup.signal)),
         );
         const failure = outcomes.find((item) => item.status === "rejected");
-        if (failure) throw failure.reason;
+        if (failure) {
+          // Keep the original deadline armed through rendering, delivery
+          // and shutdown of the alternative sink. Never retry a failed pipe.
+          if (
+            recovery &&
+            !failedOutputs.has(process.stderr) &&
+            !process.stderr.destroyed
+          ) {
+            cleanupCheckpoint();
+            const message = await recovery();
+            cleanupCheckpoint();
+            await writeOutput(process.stderr, message, {
+              signal: cleanup.signal,
+              maxOutputBytes: this.remaining,
+            });
+          }
+          throw failure.reason;
+        }
       } finally {
         signal?.removeEventListener("abort", startCleanup);
         cleanup.dispose();
