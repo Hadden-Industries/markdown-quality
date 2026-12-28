@@ -152,6 +152,65 @@ test("a policy change during preparation refuses physical publication", async (t
   assert.ok(!readdirSync(root).some((name) => name.endsWith(".tmp")));
 });
 
+for (const interruptAt of [1, 2, null])
+  test(
+    "CLI scope rechecks named peers at publication " +
+      (interruptAt ?? "without changes"),
+    async (t) => {
+      const root = consumer(t, {
+        "a.md": "_a_\n",
+        "b.md": "_b_\n",
+        "clean.md": "Plain.\n",
+      });
+      fixtureGit(root, "init", "-q");
+      const files = ["a.md", "b.md", "clean.md"];
+      const sync = fs.fsyncSync;
+      let staged = 0;
+      t.mock.method(fs, "fsyncSync", (fd) => {
+        sync(fd);
+        staged++;
+        writeFileSync(join(root, "unrelated.md"), "_other_\n");
+        if (staged === interruptAt)
+          writeFileSync(join(root, ".gitignore"), "clean.md\n");
+      });
+      syncBuiltinESMExports();
+      t.after(() => {
+        t.mock.restoreAll();
+        syncBuiltinESMExports();
+      });
+      const result = await analyzeOperation(
+        { root, mode: "format", files },
+        null,
+        {
+          cliScope: bindCliScope(root, "format", files),
+          peers: [],
+        },
+      );
+      assert.equal(
+        result.exitCode,
+        interruptAt ? 2 : 0,
+        JSON.stringify(result.errors),
+      );
+      assert.equal(staged, interruptAt ?? 2);
+      if (interruptAt)
+        assert.match(
+          result.errors[0].message,
+          /membership changed: clean\.md/u,
+        );
+      const written = files.slice(0, interruptAt ? interruptAt - 1 : 2);
+      assert.deepEqual(result.writtenPaths, written);
+      for (const name of ["a", "b"]) {
+        const path = name + ".md";
+        assert.equal(
+          readFileSync(join(root, path), "utf8"),
+          written.includes(path) ? `*${name}*\n` : `_${name}_\n`,
+        );
+      }
+      assert.equal(readFileSync(join(root, "clean.md"), "utf8"), "Plain.\n");
+      assert.ok(!readdirSync(root).some((name) => name.endsWith(".tmp")));
+    },
+  );
+
 for (const mutation of [
   "disappearance",
   "membership",

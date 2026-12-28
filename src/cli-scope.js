@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { lstatSync, realpathSync } from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
+import { dirname, join, parse, relative, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { safePath, verifyGitBoundary } from "./consumer-root.js";
 import { fail, decode } from "./contracts.js";
 import { bindGitExecutable, bindGitExclusions, readGit } from "./host-git.js";
 import { fileIdentity } from "./regular-file.js";
 import { directoryIdentity } from "./private-directory.js";
+import { isOperationalEntry } from "./operational-boundaries.js";
 import { createPathDecision, selectDocuments } from "./documents.js";
 import { loadConfiguration, recheckObservations } from "./configuration.js";
 
@@ -42,13 +43,32 @@ function boundary(directory) {
   return fileIdentity(marker) + (marker.isFile() ? ":" + marker.ctimeNs : "");
 }
 
+// Check from the volume or share down. A nested Git marker cannot reset a
+// protected ancestor, and the volume or share itself is not a document entry.
+function assertOperationalBoundaries(path) {
+  let directory = parse(path).root;
+  for (const name of path.slice(directory.length).split(sep)) {
+    if (isOperationalEntry(directory, name))
+      refuse("The chosen root is inside operational filesystem state.");
+    directory = join(directory, name);
+  }
+}
+
+/** Guard profile reads and later scope observations, including native aliases. */
+export function assertCliRoot(root) {
+  assertOperationalBoundaries(root);
+  const actual = realpathSync.native(root);
+  if (actual !== root) assertOperationalBoundaries(actual);
+  return actual;
+}
+
 /** Bind the invocation's real root before the worker loses ambient context.
  * Named checks can run below a checkout without reading its index or policy.
  */
 export function bindCliScope(root, mode, files, exclusions) {
   const full = files === undefined,
     repair = ["format", "normalize"].includes(mode);
-  const actual = realpathSync.native(root);
+  const actual = assertCliRoot(root);
   const identity = directoryIdentity(root);
   if (!full && !repair) {
     for (let dir = actual; ; dir = dirname(dir)) {
@@ -283,12 +303,12 @@ export function cliAuthority(context, options, internal) {
         }
       return function recheck({ target, stagedPath } = {}) {
         verify();
-        // Preparation only reopens the next target. Publication must still
-        // account for every full-discovery obligation and Git membership.
-        const fullDiscovery =
-          scope.full && (!target || stagedPath !== undefined);
+        // Only preparation can narrow to one target. At each rename even a
+        // clean named peer must still qualify, without widening discovery.
+        const preparing = target && stagedPath === undefined;
         if (
-          fullDiscovery &&
+          scope.full &&
+          !preparing &&
           !isDeepStrictEqual(
             { ...selection, readDependencies: [] },
             selectDocuments(context, undefined, {
@@ -298,9 +318,7 @@ export function cliAuthority(context, options, internal) {
           )
         )
           refuse("Repository discovery changed during analysis.");
-        for (const [path, value] of inspect(
-          target && !fullDiscovery ? [target] : files,
-        ))
+        for (const [path, value] of inspect(preparing ? [target] : files))
           if (original.get(path) !== value)
             refuse("Git membership changed: " + path);
       };

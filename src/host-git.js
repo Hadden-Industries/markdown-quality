@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { fail } from "./contracts.js";
 import { contained } from "./path-containment.js";
 
@@ -61,7 +61,9 @@ export function bindGitExclusions() {
   );
 }
 
-/** Metadata-only Git reads; fsmonitor/replacements and ambient Git environment overrides are disabled. */
+/** Metadata-only Git reads. Bound membership queries require a clean stderr
+ * because Git can omit unreadable exclusions while reporting success.
+ */
 export function readGit(
   gitExecutablePath,
   root,
@@ -84,7 +86,7 @@ export function readGit(
     }
   // Null ceilings omit the package bound; the native API's unbounded buffer
   // representation is Infinity, which never crosses a JSON boundary.
-  return execFileSync(
+  const result = spawnSync(
     gitExecutablePath,
     [
       "--no-optional-locks",
@@ -102,4 +104,11 @@ export function readGit(
       windowsHide: true,
     },
   );
+  if (
+    result.error ||
+    result.status !== 0 ||
+    (exclusions && result.stderr.length)
+  )
+    fail("INVENTORY_FAILED", "Cannot establish complete Git metadata.");
+  return result.stdout;
 }

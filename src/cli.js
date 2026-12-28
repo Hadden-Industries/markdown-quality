@@ -59,7 +59,7 @@ export async function main(args = process.argv.slice(2)) {
       { resolveResourcePolicy },
       { decode, digest },
       { validateQualityResult, validateCliOutcome },
-      { bindCliScope },
+      { assertCliRoot, bindCliScope },
       { writeOutput, renderSummary },
     ] = await Promise.all([
       import("./operation.js"),
@@ -77,6 +77,7 @@ export async function main(args = process.argv.slice(2)) {
       ? false
       : undefined;
     const root = resolveConsumerRoot(values.root ?? process.cwd());
+    assertCliRoot(root);
     const profileSnapshot = profiles.loadExecutionProfile({
       root,
       profile: values["execution-profile"],

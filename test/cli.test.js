@@ -599,6 +599,77 @@ test("CLI scope rejects competing selected spellings before any replacement", (t
   assert.equal(readFileSync(join(root, "0.md"), "utf8"), "_first_\n");
 });
 
+test("CLI scope rejects warnings from successful Git membership reads", (t) => {
+  const root = consumer(t, { "a.md": "_a_\n" });
+  fixtureGit(root, "init", "-q");
+  // Produce a real warning without relying on permissions or its localized text.
+  const home = consumer(t, {
+    "git/config": "[core]\nfsync = unknown-component\n",
+  });
+  const locations = { HOME: home, XDG_CONFIG_HOME: home };
+  const probe = spawnSync(
+    "git",
+    ["ls-files", "--others", "--ignored", "--exclude-standard", "--", "a.md"],
+    {
+      cwd: root,
+      env: {
+        ...Object.fromEntries(
+          Object.entries(process.env).filter(([key]) => !/^GIT_/iu.test(key)),
+        ),
+        ...locations,
+      },
+      windowsHide: true,
+    },
+  );
+  assert.equal(probe.status, 0);
+  assert.equal(probe.stdout.length, 0);
+  assert.ok(probe.stderr.length > 0);
+  for (const mode of ["--dry-run", "--write"])
+    assert.match(
+      scopeCommand(root, ["format", mode, "a.md"], 2, locations),
+      /INVENTORY_FAILED/u,
+    );
+  assert.equal(readFileSync(join(root, "a.md"), "utf8"), "_a_\n");
+});
+
+test("CLI scope refuses operational roots before reading profiles", (t) => {
+  const root = consumer(t, {
+    "node_modules/.markdown-quality-execution.json": "invalid",
+    "node_modules/a.md": "Plain.\n",
+  });
+  for (const args of [["inspect-profile"], ["check", "a.md"]])
+    assert.match(
+      scopeCommand(join(root, "node_modules"), args, 2),
+      /UNSAFE_SELECTION.*operational/u,
+    );
+});
+
+test("CLI scope rejects operational roots and protected ancestors", (t) => {
+  const root = consumer(t, {
+    "node_modules/dependency/a.md": "_a_\n",
+    ".hi/nested/repo/a.md": "_a_\n",
+    "node_modules-other/a.md": "_a_\n",
+  });
+  const protectedRoot = join(root, "node_modules");
+  const nested = join(root, ".hi/nested/repo");
+  fixtureGit(nested, "init", "-q");
+  scopeCommand(protectedRoot, ["format", "--write", "dependency/a.md"], 2);
+  scopeCommand(root, ["check", "--root", nested, "a.md"], 2);
+  scopeCommand(root, ["format", "--write", "--root", nested, "--all"], 2);
+  assert.equal(
+    readFileSync(join(protectedRoot, "dependency/a.md"), "utf8"),
+    "_a_\n",
+  );
+  assert.equal(readFileSync(join(nested, "a.md"), "utf8"), "_a_\n");
+  const ordinary = join(root, "node_modules-other");
+  scopeCommand(
+    protectedRoot,
+    ["format", "--write", "--root", ordinary, "a.md"],
+    0,
+  );
+  assert.equal(readFileSync(join(ordinary, "a.md"), "utf8"), "*a*\n");
+});
+
 test("CLI scope preserves standard Git exclusions across preview and write", (t) => {
   const root = consumer(t, { "a.md": "_a_\n" });
   const xdg = consumer(t, { "git/ignore": "a.md\n" });
