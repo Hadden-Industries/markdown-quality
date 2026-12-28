@@ -115,6 +115,35 @@ test("human CLI repairs require scope and change only authorized files", (t) => 
     assert.match(exercise(["format", "--write", ...tail], 2), /^CLI_INPUT:/u);
 });
 
+test("failure reports and usage retain the verb after leading options", (t) => {
+  const cwd = consumer(t, {});
+  function reject(...args) {
+    const child = spawnSync(process.execPath, [cli, ...args], {
+      cwd,
+      encoding: "utf8",
+      timeout: 30_000,
+      windowsHide: true,
+    });
+    assert.equal(child.error, undefined);
+    assert.equal(child.status, 2, child.stdout + child.stderr);
+    return child;
+  }
+  for (const [operation, ...args] of [
+    ["check", "check", "--root", "missing"],
+    ["format", "--root", "check", "format", "--write", "--all", "a.md"],
+    ["normalize", "normalize", "--no-limits"],
+    ["unknown", "--", "check"],
+  ]) {
+    const child = reject("--json", ...args);
+    assert.equal(child.stderr, "");
+    validateQualityResult(JSON.parse(child.stdout), { operation, exitCode: 2 });
+  }
+  assert.match(
+    reject("--write", "format", "--all", "a.md").stderr,
+    /^Usage: markdown-quality format /mu,
+  );
+});
+
 test("empty or retired CLI selections fail without rewriting a peer", (t) => {
   const source = "Alpha. Beta.\n";
   const root = consumer(t, { "peer.md": source });

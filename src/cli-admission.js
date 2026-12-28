@@ -224,13 +224,19 @@ export function admitCli(args, qualification = false, delivery = {}) {
   };
   const parsed = tokenize(args, qualification);
   const { values, tokens, options } = parsed;
-  delivery.onTokens?.(tokens);
+  // Only the first positional before -- can identify the failing command.
+  const first = tokens.find((token) => token.kind !== "option");
+  const command =
+    !qualification && first?.kind === "positional" ? first.value : null;
+  delivery.onTokens?.(tokens, command);
   const invocation = resourceInvocation(parsed);
   delivery.onControls?.(invocation);
   const terminator = tokens.find((t) => t.kind === "option-terminator");
   const seen = new Set();
   for (const token of tokens.filter((t) => t.kind === "option")) {
     const { name, value, rawName } = token;
+    if (!qualification && name === "no-limits")
+      bad("--no-limits was removed; use --no-analyzer-limits.");
     if (qualification && name === "native-archive-sha256")
       bad(
         "--native-archive-sha256 was removed. Use the core archive and its trusted first-party engine profile.",
@@ -255,11 +261,8 @@ export function admitCli(args, qualification = false, delivery = {}) {
       );
     return { values };
   }
-  const [command, ...positionals] = parsed.positionals;
-  if (
-    !commands.includes(command) ||
-    tokens.find((t) => t.kind !== "option")?.kind !== "positional"
-  )
+  const positionals = parsed.positionals.slice(1);
+  if (!commands.includes(command))
     bad("Choose a command before --. Use --help.");
   if (terminator?.index === args.length - 1)
     bad("Supply literal files after --.");

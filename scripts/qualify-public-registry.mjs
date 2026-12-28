@@ -486,7 +486,10 @@ try {
         nativeAudit: audit,
       });
     }
-    let run, runtimeQualification, dependencyOnlyConsumer, observedEngine;
+    let checkSmokeDocument,
+      runtimeQualification,
+      dependencyOnlyConsumer,
+      observedEngine;
     if (includesCore) {
       // Dependency-only consumer: no policy file, wrapper or script; package
       // defaults and hard operational boundaries own the scope.
@@ -503,7 +506,7 @@ try {
       };
       for (const name of ["SystemRoot", "SYSTEMROOT", "WINDIR", "TEMP", "TMP"])
         if (process.env[name]) runtimeEnvironment[name] = process.env[name];
-      run = (mode) => {
+      const run = (mode) => {
         const result = spawnSync(
           process.execPath,
           [
@@ -538,10 +541,13 @@ try {
           );
         return report;
       };
-      const checked = run("check");
-      observedEngine = checked.engine;
-      assert.deepEqual(checked.selection.files, ["a.md"]);
-      assert.equal(readFileSync(document, "utf8"), original);
+      checkSmokeDocument = () => {
+        const checked = run("check");
+        assert.deepEqual(checked.selection.files, ["a.md"]);
+        assert.deepEqual(readFileSync(document), Buffer.from(original));
+        return checked;
+      };
+      observedEngine = checkSmokeDocument().engine;
       run("format");
       assert.equal(readFileSync(document, "utf8"), original);
       assert.deepEqual(run("format").writtenPaths, []);
@@ -558,6 +564,8 @@ try {
         environment: { ...process.env, ...runtimeEnvironment },
         expectedEngine,
       });
+      // The corpus clears fixture inputs. Reinstall must preserve this document.
+      writeFileSync(document, original, { flag: "wx" });
     }
     npmCommand(
       [
@@ -575,7 +583,7 @@ try {
       lockBytes,
     );
     verifyFiles();
-    if (includesCore) run("check");
+    if (includesCore) checkSmokeDocument();
     if (includesCore && layout === "root" && corpusInput) {
       const python = repositoryPython();
       const probe = spawnSync(

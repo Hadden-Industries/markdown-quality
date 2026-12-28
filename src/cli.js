@@ -21,10 +21,12 @@ export async function main(args = process.argv.slice(2)) {
   let failureDelivery = cliFailureControls();
   let outputCeiling = failureDelivery.maxOutputBytes;
   let json = false;
+  let failureCommand = null;
   const cancel = () => cancellation?.abort();
   try {
     const admitted = admitCli(args, false, {
-      onTokens(tokens) {
+      onTokens(tokens, command) {
+        failureCommand = command;
         json = tokens.some(
           (token) =>
             token.kind === "option" &&
@@ -321,7 +323,7 @@ export async function main(args = process.argv.slice(2)) {
       if (json && !outputStarted && !rawTransform) {
         const { createInitialQualityResult } =
           await import("./result-construction.js");
-        const failure = createInitialQualityResult(args[0]);
+        const failure = createInitialQualityResult(failureCommand);
         failure.strict = admittedStrict;
         failure.errors = [{ code, message: error.message }];
         const deliveryError = await writeFailure(
@@ -338,7 +340,7 @@ export async function main(args = process.argv.slice(2)) {
         // Never mix an error report into a source stream or a partial JSON report.
         const { terminalText } = await import("./contracts.js");
         await writeFailure(
-          `${code}: ${terminalText(error.message)}\n${code === "CLI_INPUT" ? usage(args[0]) : ""}${result?.writtenPaths.length ? "Confirmed filesystem writes remain applied.\n" : ""}`,
+          `${code}: ${terminalText(error.message)}\n${code === "CLI_INPUT" ? usage(failureCommand) : ""}${result?.writtenPaths.length ? "Confirmed filesystem writes remain applied.\n" : ""}`,
           failureDelivery,
         );
       }
