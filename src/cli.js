@@ -8,6 +8,7 @@ import {
   usage,
   cliFailureControls,
 } from "./cli-admission.js";
+import { createDeadline, cancellationCause } from "./execution-deadline.js";
 import { createDelivery, writeFailure } from "./cli-streams.js";
 
 export async function main(args = process.argv.slice(2)) {
@@ -17,8 +18,7 @@ export async function main(args = process.argv.slice(2)) {
     trusted,
     streamTransform = false,
     outputStarted = false,
-    cancellation,
-    timer;
+    cancellation;
   let failureDelivery = cliFailureControls();
   let delivery;
   let ndjson = false,
@@ -121,43 +121,32 @@ export async function main(args = process.argv.slice(2)) {
       cleanupTimeoutMs: limits.cleanupTimeoutMs,
       maxOutputBytes: limits.maxOutputBytes,
     };
-    cancellation = new AbortController();
+    // Preserve the established stream cancellation code for stdin.
+    cancellation = createDeadline(
+      limits.executionTimeoutMs,
+      () =>
+        new OperationError(
+          stdin ? "CANCELLED" : "EXECUTION_TIMEOUT",
+          "Operation exceeded its deadline.",
+        ),
+      started,
+    );
     cancel = () =>
       cancellation.abort(
         new OperationError("CANCELLED", "Operation cancelled."),
       );
     process.once("SIGINT", cancel);
     process.once("SIGTERM", cancel);
-    // Stdin cancellation has an established stream error code. Physical
-    // invocations retain the execution timeout code used by the runner.
-    const timeout = () =>
-      cancellation.abort(
-        new OperationError(
-          stdin ? "CANCELLED" : "EXECUTION_TIMEOUT",
-          "Operation exceeded its deadline.",
-        ),
-      );
-    // Keep elapsed time separate from the policy sent to the worker. Synchronous
-    // stages must check the same clock before effects even if timers cannot run.
-    const end =
-      limits.executionTimeoutMs === null
-        ? Infinity
-        : started + limits.executionTimeoutMs;
     function checkpoint() {
-      if (performance.now() >= end) timeout();
-      cancellation.signal.throwIfAborted();
+      const remaining = cancellation.remaining();
       delivery?.checkpoint();
-    }
-    function expire() {
-      const remaining = end - performance.now();
-      if (remaining <= 0) timeout();
-      else timer = setTimeout(expire, Math.min(remaining, 2147483647));
+      return remaining;
     }
     checkpoint();
-    if (Number.isFinite(end)) expire();
 
     delivery = createDelivery({
       ...failureDelivery,
+      checkpoint: cancellation.remaining,
       signal: cancellation.signal,
     });
     const { commandEvents } = ndjson ? await import("./cli-events.js") : {};
@@ -226,6 +215,7 @@ export async function main(args = process.argv.slice(2)) {
         : { concurrency: Number(values.concurrency) }),
       analyzerLimits: invocation.analyzerLimits,
     };
+    checkpoint();
     const cliScope = !raw
       ? bindCliScope(root, command, stdin ? [inputPath] : files, {
           virtual: inputPath,
@@ -235,18 +225,6 @@ export async function main(args = process.argv.slice(2)) {
     trusted = {
       profileSnapshot,
       checkpoint,
-      // Synchronous host Git cannot service the timer while blocked.
-      gitTimeoutMs() {
-        checkpoint();
-        if (end === Infinity) return limits.gitTimeoutMs;
-        return Math.max(
-          1,
-          Math.min(
-            limits.gitTimeoutMs ?? Infinity,
-            Math.ceil(end - performance.now()),
-          ),
-        );
-      },
       transformControls: admitted.transformControls,
       raw,
       signal: cancellation.signal,
@@ -256,6 +234,7 @@ export async function main(args = process.argv.slice(2)) {
     if (cliScope) {
       const { observeCliPolicies, loadConfiguration } =
         await import("./configuration.js");
+      checkpoint();
       if (stdin) {
         // Bind both policies, path eligibility and checkout authority before reading.
         // The worker repeats admission against these observations after EOF.
@@ -320,6 +299,7 @@ export async function main(args = process.argv.slice(2)) {
       } finally {
         cancellation.signal.removeEventListener("abort", abortInput);
       }
+      checkpoint();
       recheckInput?.();
       const content = Buffer.concat(chunks);
       decode(content);
@@ -462,8 +442,7 @@ export async function main(args = process.argv.slice(2)) {
     process.exitCode = result.exitCode;
   } catch (error) {
     delivery ??= createDelivery(failureDelivery);
-    if (error.code === "CANCELLED" && cancellation?.signal.aborted)
-      error = cancellation.signal.reason;
+    error = cancellationCause(cancellation?.signal, error);
     const code = String(error.code ?? "CLI_INPUT").startsWith("ERR_PARSE_ARGS")
       ? "CLI_INPUT"
       : (error.code ?? "CLI_INPUT");
@@ -516,7 +495,7 @@ export async function main(args = process.argv.slice(2)) {
         );
       process.exitCode = 2;
     }
-    clearTimeout(timer);
+    cancellation?.dispose();
     if (cancel) {
       process.removeListener("SIGINT", cancel);
       process.removeListener("SIGTERM", cancel);

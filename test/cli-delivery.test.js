@@ -5,6 +5,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { join } from "node:path";
 import { writeFileSync, readFileSync, readdirSync } from "node:fs";
+import { fixtureGit } from "./fixture-git.js";
 import { consumer } from "./helpers.js";
 import { validateMarkdownStream } from "@hadden-industries/markdown-quality/events";
 
@@ -75,6 +76,23 @@ test("oversized settled failure reserves the complete report or sends only a com
 
 // Adapted from JSON Quality v2.0.0 tests/cli-failure-resources.test.js
 // controlledDeadlineClock. Fire only the command timer after dispatch.
+function controlledClock(cancel = false) {
+  return `      const now = performance.now.bind(performance);
+      const schedule = globalThis.setTimeout;
+      let advance = 0, expire;
+      Object.defineProperty(performance, "now", { value: () => now() + advance });
+      globalThis.setTimeout = (tick, delay, ...args) => {
+        const handle = schedule(tick, delay, ...args);
+        if (delay > 900000 && !expire) expire = () => {
+          if (${cancel}) return process.emit("SIGINT");
+          advance = 1100000;
+          globalThis.clearTimeout(handle);
+          tick(...args);
+        };
+        return handle;
+      };
+`;
+}
 for (const mode of ["format", "normalize", "check"])
   for (const cause of ["EXECUTION_TIMEOUT", "CANCELLED"])
     test(`${mode} preserves ${cause} during an outstanding request`, (t) => {
@@ -92,20 +110,7 @@ for (const mode of ["format", "normalize", "check"])
         args,
         `
       import { Worker } from "node:worker_threads";
-      const now = performance.now.bind(performance);
-      const schedule = globalThis.setTimeout;
-      let advance = 0, expire;
-      Object.defineProperty(performance, "now", { value: () => now() + advance });
-      globalThis.setTimeout = (tick, delay, ...args) => {
-        const handle = schedule(tick, delay, ...args);
-        if (delay > 900000 && !expire) expire = () => {
-          if (${cause === "CANCELLED"}) return process.emit("SIGINT");
-          advance = 1100000;
-          globalThis.clearTimeout(handle);
-          tick(...args);
-        };
-        return handle;
-      };
+      ${controlledClock(cause === "CANCELLED")}
       const post = Worker.prototype.postMessage;
       Worker.prototype.postMessage = function(...args) {
         const sent = post.apply(this, args);
@@ -528,3 +533,114 @@ for (const args of [
         assert.equal(readFileSync(join(root, "f1.md"), "utf8"), "_a_\n");
       },
     );
+
+// Synchronous faults starve the timer deliberately. Count forbidden work
+// separately because even a late timeout can leave the destination unchanged.
+function expireDuringProse(first, later) {
+  return `
+ const normalize=String.prototype.normalize;
+ String.prototype.normalize=function(...args){
+ if(this===${JSON.stringify(first)})advance=1100000;
+ if(this===${JSON.stringify(later)}&&advance)late++;
+ return normalize.apply(this,args);
+ };`;
+}
+const expireDuringRead = `
+ const open=fs.openSync;
+ fs.openSync=(file,...args)=>{
+ if(String(file).endsWith("a.md"))advance=1100000;
+ if(String(file).endsWith("b.md")&&advance)late++;
+ return open(file,...args);
+ };`;
+
+for (const [phase, args, setup, git] of [
+  [
+    "NFC planning",
+    ["normalize", "--write", "a.md", "b.md"],
+    expireDuringProse("a", "b"),
+  ],
+  [
+    "NFC units",
+    ["normalize", "--write", "units.md"],
+    expireDuringProse("first", "later"),
+  ],
+  [
+    "replacement staging",
+    write,
+    `
+ const sync=fs.fsyncSync;
+ fs.fsyncSync=(...args)=>{sync(...args);queueMicrotask(expire);};`,
+  ],
+  [
+    "directory inventory",
+    ["format", "--write", "--all"],
+    `
+ const open=fs.opendirSync;
+ fs.opendirSync=(...args)=>{
+ const dir=open(...args);
+ const close=dir.closeSync.bind(dir);
+ dir.closeSync=()=>{close();advance=1100000};
+ return dir;
+ };
+ const git=cp.spawnSync;
+ cp.spawnSync=(...args)=>{if(advance)late++;return git(...args)};`,
+    true,
+  ],
+  [
+    "Git boundary timeout",
+    write,
+    `
+ const git=cp.spawnSync;
+ cp.spawnSync=(...args)=>{
+ if(!args[1].includes("rev-parse"))return git(...args);
+ if(args[2].timeout<=0||args[2].timeout>1000000)throw Error("missing aggregate timeout");
+ advance=1100000;
+ return {error:{code:"ETIMEDOUT"}};
+ };`,
+    true,
+  ],
+  ["forward reads", ["format", "--write", "links.md"], expireDuringRead],
+  [
+    "reverse reads",
+    ["normalize", "--write", "--update-links", "heading.md"],
+    expireDuringRead,
+  ],
+])
+  test("aggregate expiry stops " + phase, (t) => {
+    const data = {
+      ...original,
+      "heading.md": "# Cafe\u0301\n",
+      "units.md": "first\n\nlater\n",
+      "links.md": "[A](a.md#a) [B](b.md#b)\n",
+    };
+    const root = consumer(t, data);
+    if (git) fixtureGit(root, "init", "-q");
+    const path = driver(
+      root,
+      "",
+      [...args, "--max-check-time-ms", "1000000", "--max-git-time-ms", "null"],
+      `
+ ${controlledClock()}
+ let late=0;
+ ${setup}
+ syncBuiltinESMExports();
+ process.on("exit",()=>fs.writeFileSync("late.txt",String(late)));
+ `,
+    );
+    const child = spawnSync(process.execPath, [path], {
+      cwd: root,
+      windowsHide: true,
+      timeout: 30000,
+    });
+    assert.ifError(child.error);
+    const events = receive(child, 2);
+    assert.equal(events.at(-1).code, "EXECUTION_TIMEOUT");
+    if (phase === "replacement staging") {
+      assert.equal(events.at(-1).pendingPathCount, "2");
+      assert.equal(events.at(-1).writtenPathCount, "0");
+    }
+    assert.equal(readFileSync(join(root, "late.txt"), "utf8"), "0");
+    verify(root, original["a.md"]);
+    for (const [member, source] of Object.entries(data))
+      assert.equal(readFileSync(join(root, member), "utf8"), source);
+  });

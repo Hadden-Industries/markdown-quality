@@ -156,7 +156,10 @@ function reverseInventory(
     });
     // Include explicit and virtual members even when ordinary patterns miss them.
     const paths = new Set(inventory.files);
-    for (const path of members.keys()) paths.add(path);
+    for (const path of members.keys()) {
+      gitLimits?.checkpoint?.();
+      paths.add(path);
+    }
     if (
       exceeds(
         paths.size,
@@ -271,6 +274,7 @@ export async function analyzeOperation(
         "Concurrency must be an integer of at least 1.",
       );
     const context = loadConfiguration(options, internal);
+    assertActive();
     result.policy = effectivePolicy(context.config);
     result.resourcePolicy = {
       resourceLimitMode: context.resources.resourceLimitMode,
@@ -357,6 +361,7 @@ export async function analyzeOperation(
     peers = new Set(internal.peers?.map((item) => item.path));
     const memberMode = (file) => (peers.has(file) ? "check" : mode);
     setRecords(result.selection.files);
+    assertActive();
     // Existing raised and null Markdown limits carry through to transforms.
     // These are additional bounds. Never let them enlarge analyzer authority.
     const transform = internal.transformControls && {
@@ -381,7 +386,7 @@ export async function analyzeOperation(
         verifyEngineSources();
       }
       recheckAuthority?.();
-      recheckObservations(context.observations);
+      recheckObservations(context.observations, undefined, assertActive);
       result.operationStatus = dryRun ? "previewed" : "completed";
       result.qualityStatus = mode === "inspect" ? "not-checked" : "clean";
       result.qualityBasis =
@@ -402,7 +407,7 @@ export async function analyzeOperation(
         context.config.lint["quality/non-nfc-prose"] === "off")
     ) {
       recheckAuthority?.();
-      recheckObservations(context.observations);
+      recheckObservations(context.observations, undefined, assertActive);
       result.refusals.push({
         code: "NFC_RULE_DISABLED",
         message:
@@ -423,9 +428,9 @@ export async function analyzeOperation(
     analysisRequested = true;
     analyzer =
       concurrency === 1
-        ? createDocumentAnalyzer(context, tool)
+        ? createDocumentAnalyzer(context, tool, assertActive)
         : createDocumentAnalyzerPool(
-            () => createDocumentAnalyzer(context, tool),
+            () => createDocumentAnalyzer(context, tool, assertActive),
             concurrency,
           );
     const candidates = [];
@@ -471,6 +476,7 @@ export async function analyzeOperation(
         );
     };
     const graph = createLinkGraph(context, {
+      checkpoint: assertActive,
       admitBytes,
       reportReverseReads: Boolean(authority),
       allowHardLinks,
@@ -483,6 +489,7 @@ export async function analyzeOperation(
       inputBytes = 0;
     async function flushPrepared() {
       if (!prepared.length) return;
+      assertActive();
       const group = prepared;
       prepared = [];
       preparedBytes = 0;
@@ -495,6 +502,7 @@ export async function analyzeOperation(
         })),
       );
       for (const [index, { file, item, formatted }] of group.entries()) {
+        assertActive();
         if (formatted.deferredError)
           fail(formatted.deferredError.code, formatted.deferredError.message);
         const outputBytes = Buffer.byteLength(formatted.output);
@@ -552,6 +560,7 @@ export async function analyzeOperation(
     }
     async function flushInputs() {
       if (!inputs.length) return;
+      assertActive();
       const group = inputs;
       inputs = [];
       inputBytes = 0;
@@ -559,6 +568,7 @@ export async function analyzeOperation(
       const checks = await analyzer.precheck(
         group.map((record) => record.original),
       );
+      assertActive();
       const overheadMs = Math.max(
         0,
         performance.now() - started - checks.workerMs,
@@ -583,6 +593,7 @@ export async function analyzeOperation(
             )
           : undefined;
       for (const [index, { file, item, original }] of group.entries()) {
+        assertActive();
         const precheck = checks.checks[index];
         let elapsedMs = overheadMs + checks.elapsedMs[index];
         let formatted;
@@ -657,6 +668,7 @@ export async function analyzeOperation(
           .filter(([file]) => !peers.has(file))
           .map(([path, { text }]) => ({ path, text })),
         {
+          checkpoint: assertActive,
           updateLinks: options.updateLinks === true,
           admitTransform,
           // Only a proven anchor change authorizes widening the read scope.
@@ -678,6 +690,7 @@ export async function analyzeOperation(
       );
       let normalizedBytes = 0;
       for (const [path, plan] of batch.plans) {
+        assertActive();
         // Decoding removes one UTF-8 signature. NFC edits operate on the body
         // but must preserve every original byte outside the authorized spans.
         const member = members.get(path);
@@ -696,6 +709,7 @@ export async function analyzeOperation(
       }
     }
     for (const file of result.selection.files) {
+      assertActive();
       let item, original;
       try {
         if (members) {
@@ -734,15 +748,18 @@ export async function analyzeOperation(
     // Refuse stale success: policy and dependency inputs must still match.
     assertActive();
     recheckAuthority?.();
-    recheckObservations(observations, admitDirectory);
+    recheckObservations(observations, admitDirectory, assertActive);
     if (repair && !document)
-      for (const candidate of candidates)
+      for (const candidate of candidates) {
+        assertActive();
         assertReplacementPreimage(
           context.root,
           candidate.item,
           "DEPENDENCY_CHANGED",
         );
+      }
     for (const candidate of candidates) {
+      assertActive();
       const output = Buffer.from(candidate.output);
       records.get(candidate.file).candidate = {
         inputSha256:
@@ -755,7 +772,8 @@ export async function analyzeOperation(
     }
     reverse?.recheck();
     if (batch) {
-      for (const [path, plan] of batch.plans)
+      for (const [path, plan] of batch.plans) {
+        assertActive();
         result.proposedChanges.push(
           ...changeRecords(
             path,
@@ -765,6 +783,7 @@ export async function analyzeOperation(
             members.get(path).prefixBytes,
           ),
         );
+      }
       result.anchorChanges.push(...batch.anchorChanges);
       result.refusals.push(
         ...batch.refusals.map(({ code, message, path, line, column }) => ({
@@ -782,6 +801,7 @@ export async function analyzeOperation(
           externalReferences: "unverified",
         };
     }
+    assertActive();
     const blocked =
       result.refusals.length > 0 ||
       result.diagnostics.some(
@@ -817,6 +837,7 @@ export async function analyzeOperation(
       // confirmed outputs whenever the proposal spans multiple documents.
       const targetObservations = new Map();
       for (const candidate of candidates) {
+        assertActive();
         if (authority)
           targetObservations.set(candidate.file, candidate.item.observation);
         const record = records.get(candidate.file);
@@ -829,26 +850,32 @@ export async function analyzeOperation(
       }
       // Never enter replacement while a preflight or previous publication
       // acknowledgement is outstanding. The guards below run after each wait.
+      assertActive();
       if (internal.beforeWrites) await internal.beforeWrites(result);
       for (const candidate of changed) {
         if (signal) await yieldTurn();
         assertActive();
         recheckAuthority?.({ target: candidate.file });
-        if (authority) recheckObservations(context.observations);
+        if (authority)
+          recheckObservations(context.observations, undefined, assertActive);
         const published = await replaceDocument(
           context.root,
           candidate.item,
           candidate.output,
           {
             signal,
-            checkpoint: internal.checkpoint,
+            checkpoint: assertActive,
             validateCommit: (stagedPath) => {
               recheckAuthority?.({ target: candidate.file, stagedPath });
               reverse?.recheck(stagedPath);
               // The replacement owner checks the current destination last.
               targetObservations.delete(candidate.file);
-              recheckObservations(targetObservations.values(), admitDirectory);
-              recheckObservations(observations, admitDirectory);
+              recheckObservations(
+                targetObservations.values(),
+                admitDirectory,
+                assertActive,
+              );
+              recheckObservations(observations, admitDirectory, assertActive);
             },
             onUncertain() {
               if (internal.cliScope) internal.uncertainPath = candidate.file;

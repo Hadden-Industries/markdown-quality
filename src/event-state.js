@@ -46,6 +46,41 @@ const stages = [
   "written",
 ];
 
+/** Validate admitted scope even when failure precedes the opening record. */
+export function requireOperationScope(open) {
+  const { operation, operationScope, policyOrigin, dryRun } = open;
+  const repair = operation === "format" || operation === "normalize",
+    inspect = operation.startsWith("inspect"),
+    profile = operation === "inspect-profile",
+    raw = policyOrigin === "intrinsic",
+    stdin = operationScope.kind === "stdin",
+    full = operationScope.kind === "repository";
+  requireEvent(
+    operation !== "unknown" &&
+      (stdin || full || operationScope.kind === "selected-files") &&
+      (!stdin || operation === "check") &&
+      (!raw || stdin) &&
+      (!profile || (full && !open.strict)) &&
+      profile === (policyOrigin === "profile") &&
+      repair === (operationScope.selectionBasis !== undefined) &&
+      (full || !repair || operationScope.selectionBasis === "named") &&
+      (repair || !dryRun) &&
+      (operation === "normalize" || !open.updateLinks) &&
+      (!open.excluded || (stdin && !raw)),
+  );
+  return { repair, inspect, profile, raw, stdin, full };
+}
+
+/** Refusal belongs to exit 1, and only a physical writer can fail at publication. */
+export function requireOperationalFailure(code, stage, physicalWrite) {
+  requireEvent(
+    code &&
+      code !== "REPAIR_REFUSED" &&
+      stage &&
+      (physicalWrite || stage !== "write"),
+  );
+}
+
 /** Command-local ledger. Inputs and proposed effects are never inferred from
  * terminal counts. The same counters bind the writer's prefix and the reader's
  * observations, including after a partially successful replacement batch. */
@@ -71,25 +106,11 @@ export function eventState(open) {
     configurationOrigin,
     configurationBytesSha256,
   };
-  const repair = operation === "format" || operation === "normalize",
-    inspect = operation.startsWith("inspect"),
-    profile = operation === "inspect-profile",
-    raw = policyOrigin === "intrinsic",
-    stdin = operationScope.kind === "stdin",
-    full = operationScope.kind === "repository";
+  const { repair, inspect, profile, raw, stdin, full } =
+    requireOperationScope(open);
   requireEvent(
     open.type === (full ? "execution" : "selection") &&
-      completeRepositoryCheck === (operation === "check" && full) &&
-      (stdin || full || operationScope.kind === "selected-files") &&
-      (!stdin || operation === "check") &&
-      (!raw || stdin) &&
-      (!profile || full) &&
-      profile === (policyOrigin === "profile") &&
-      repair === (operationScope.selectionBasis !== undefined) &&
-      (full || !repair || operationScope.selectionBasis === "named") &&
-      (repair || !dryRun) &&
-      (operation === "normalize" || !open.updateLinks) &&
-      (!open.excluded || (stdin && !raw)),
+      completeRepositoryCheck === (operation === "check" && full),
   );
   const sources = new Map(),
     omitted = new Set(),
@@ -396,13 +417,7 @@ export function eventState(open) {
             : blocked
               ? "write-failure"
               : "write-terminal";
-    if (failed)
-      requireEvent(
-        code &&
-          code !== "REPAIR_REFUSED" &&
-          stage &&
-          (physicalWrite || stage !== "write"),
-      );
+    if (failed) requireOperationalFailure(code, stage, physicalWrite);
     const final = {
       ...totals(),
       type,

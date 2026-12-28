@@ -50,6 +50,14 @@ test("the named check recipient binds observed source, dependency, request, EOF 
     events.map((e) => e.type),
     ["selection", "source", "dependency", "selection-terminal"],
   );
+  assert.throws(
+    () =>
+      validateMarkdownStream(encode([events[1]]), {
+        complete: true,
+        status: 2,
+      }),
+    { code: "INVALID_EVENT" },
+  );
   assert.equal(events[0].operationScope.kind, "selected-files");
   assert.equal(events[0].completeRepositoryCheck, false);
   assert.equal(events[1].sha256, sha(original));
@@ -653,3 +661,54 @@ for (const original of ["\uFEFFFine.\n", "\uFEFFCafe\u0301.\n"])
       }
     },
   );
+
+test("compact failures keep operation scope and operational status consistent", (t) => {
+  const root = consumer(t, { "a.md": "# A\n" });
+  const records = receive(
+    root,
+    ["format", "--write", "--config", "missing.json", "a.md"],
+    2,
+  );
+  assert.equal(records.length, 1);
+  const [failure] = records;
+  assert.equal(failure.type, "write-failure");
+  for (const change of [
+    { operationScope: { ...failure.operationScope, kind: "stdin" } },
+    { operationScope: { ...failure.operationScope, selectionBasis: "all" } },
+    { policyOrigin: "profile" },
+    { policyOrigin: "intrinsic" },
+    { code: "REPAIR_REFUSED" },
+  ]) {
+    const invalid = validateMarkdownEvent({ ...failure, ...change });
+    assert.throws(
+      () =>
+        validateMarkdownStream(encode([invalid]), {
+          status: 2,
+          complete: true,
+        }),
+      { code: "INVALID_EVENT" },
+    );
+  }
+});
+
+test("profile sample admission follows ordinary disabled and scalar capacity controls", (t) => {
+  const root = consumer(t, {
+    "p.json": JSON.stringify({ requiredConsecutiveSamples: 101 }),
+  });
+  const args = ["inspect-profile", "--execution-profile", "p.json"];
+  assert.equal(receive(root, args, 2)[0].code, "INVALID_PROFILE");
+  args.push("--no-capacity-limits");
+  for (const limit of [null, "101", "100"]) {
+    const [event] = receive(
+      root,
+      limit === null ? args : [...args, "--max-qualification-samples", limit],
+      limit === "100" ? 2 : 0,
+    );
+    if (limit === "100") assert.equal(event.code, "INVALID_PROFILE");
+    else
+      assert.deepEqual(
+        event.limits.find((item) => item.name === "maxQualificationSamples"),
+        { name: "maxQualificationSamples", value: limit, origin: "invocation" },
+      );
+  }
+});

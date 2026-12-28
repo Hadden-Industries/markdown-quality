@@ -4,7 +4,7 @@ import { OperationError } from "./contracts.js";
 import { defaultAnalyzerLimits } from "./analyzer-limits.js";
 
 /** Retain one protected worker and spend the formatter budget only during its work. */
-export function createDocumentAnalyzer(context, tool) {
+export function createDocumentAnalyzer(context, tool, checkpoint) {
   const limits = context.config.analyzerLimits ?? defaultAnalyzerLimits;
   let worker, pending, retirement, closeReason;
   const stopped = () =>
@@ -197,11 +197,13 @@ export function createDocumentAnalyzer(context, tool) {
   }
 
   function request(data, milliseconds = limits.documentAnalysisTimeoutMs) {
+    checkpoint?.();
     if (closeReason || pending) return Promise.reject(closeReason ?? stopped());
     return new Promise((resolve, reject) => {
       const documentEnd =
         milliseconds === null ? Infinity : performance.now() + milliseconds;
       worker ??= start();
+      checkpoint?.();
       pending = {
         resolve,
         reject,

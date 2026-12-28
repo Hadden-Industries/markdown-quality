@@ -180,17 +180,20 @@ function exactPath(root, file, scope) {
   return { physical, identity: fileIdentity(stat) };
 }
 
-function rejectCompetingNames(files) {
+function rejectCompetingNames(files, checkpoint) {
   // A batched literal icase query must not hide a second hit that a
   // singleton pathspec would see, including a file/directory collision.
-  const folded = files.map((file) =>
-    file.replace(/[A-Z]/gu, (c) => c.toLowerCase()),
-  );
+  const folded = files.map((file) => {
+    checkpoint?.();
+    return file.replace(/[A-Z]/gu, (c) => c.toLowerCase());
+  });
   const names = new Set(folded);
   if (names.size !== files.length) refuse("Competing Git path spellings.");
-  for (const name of names)
+  for (const name of names) {
+    checkpoint?.();
     for (let i = name.indexOf("/"); i !== -1; i = name.indexOf("/", i + 1))
       if (names.has(name.slice(0, i))) refuse("Competing Git path prefixes.");
+  }
 }
 
 // Bound argv independently of the configured output ceiling. Literal icase
@@ -215,6 +218,7 @@ function membership(root, git, limits, files, exclusions, virtual) {
         ["ls-files", "--full-name", "-z", ...flags, "--", ...batch],
         {
           timeoutMs: limits.gitTimeoutMs,
+          checkpoint: limits.checkpoint,
           maxOutputBytes: limits.maxGitInventoryOutputBytes,
           exclusions,
         },
@@ -227,6 +231,7 @@ function membership(root, git, limits, files, exclusions, virtual) {
     // A raw untracked pathname can begin with a valid stage header and tab.
     // Keep streams separate and require exactly one record across both.
     for (const row of query(["--cached", "--stage"])) {
+      limits.checkpoint?.();
       const tab = row.indexOf("\t");
       const path = row.slice(tab + 1),
         stage = row.slice(0, tab);
@@ -239,6 +244,7 @@ function membership(root, git, limits, files, exclusions, virtual) {
       rows.set(path, stage);
     }
     for (const path of query(["--others"])) {
+      limits.checkpoint?.();
       if (!pending.delete(path))
         refuse("Ambiguous untracked Git membership: " + path);
       rows.set(path, null);
@@ -247,6 +253,7 @@ function membership(root, git, limits, files, exclusions, virtual) {
     if (virtual && pending.delete(virtual)) {
       const ignored = readGit(git, root, ["check-ignore", "--stdin", "-z"], {
         timeoutMs: limits.gitTimeoutMs,
+        checkpoint: limits.checkpoint,
         maxOutputBytes: limits.maxGitInventoryOutputBytes,
         exclusions,
         input: virtual + "\0",
@@ -255,6 +262,7 @@ function membership(root, git, limits, files, exclusions, virtual) {
     }
     if (pending.size) refuse("Git could not identify every selected document.");
     for (const path of query(["--others", "--ignored", "--exclude-standard"])) {
+      limits.checkpoint?.();
       if (rows.get(path) !== null) refuse("Ambiguous ignored file: " + path);
       rows.set(path, "ignored");
     }
@@ -269,13 +277,11 @@ export function cliAuthority(context, options, internal) {
   const scope = internal.cliScope;
   if (scope.virtual) options = { ...options, files: [scope.virtual] };
   const { root, resources, config } = context;
-  // Recompute the remaining wall time at each host call, including rechecks.
+  const { checkpoint } = internal;
+  checkpoint?.();
   const limits = {
-    get gitTimeoutMs() {
-      return internal.gitTimeoutMs
-        ? internal.gitTimeoutMs()
-        : resources.executionLimits.gitTimeoutMs;
-    },
+    checkpoint,
+    gitTimeoutMs: resources.executionLimits.gitTimeoutMs,
     maxGitInventoryOutputBytes:
       resources.executionLimits.maxGitInventoryOutputBytes,
   };
@@ -283,6 +289,7 @@ export function cliAuthority(context, options, internal) {
     ? bindGitExecutable(root, options.gitExecutablePath)
     : undefined;
   function verify() {
+    checkpoint?.();
     if (
       !isDeepStrictEqual(
         scope,
@@ -294,12 +301,14 @@ export function cliAuthority(context, options, internal) {
       verifyGitBoundary(root, {
         gitExecutablePath: git,
         gitTimeoutMs: limits.gitTimeoutMs,
+        checkpoint,
         maxGitOutputBytes: limits.maxGitInventoryOutputBytes,
       });
   }
   verify();
   const policies = [config];
   if (options.config !== undefined) {
+    checkpoint?.();
     const base = loadConfiguration({ ...options, config: undefined }, internal);
     context.observations.push(
       ...base.observations.filter((item) => item.role === "configuration"),
@@ -316,7 +325,7 @@ export function cliAuthority(context, options, internal) {
     )
   )
     fail("CONFIG_CHANGED", "CLI policy inputs changed after admission.");
-  recheckObservations(context.observations);
+  recheckObservations(context.observations, undefined, checkpoint);
   const decisions = policies.map(createPathDecision);
   if (scope.virtual)
     internal.excluded = decisions.some(
@@ -376,21 +385,26 @@ export function cliAuthority(context, options, internal) {
       (policy) => policy.lint["quality/non-nfc-prose"] === "off",
     ),
     admit(selection) {
+      checkpoint?.();
       const { files } = selection;
       if (scope.preflight) {
         const selected = new Set(files);
-        for (const path of named)
+        for (const path of named) {
+          checkpoint?.();
           if (!selected.has(path))
             refuse("Missing or ineligible named repair: " + path);
-        internal.outsideDiscovery = options.files.filter(
-          (path) => ordinary(path).decision === "not-included",
-        );
+        }
+        internal.outsideDiscovery = options.files.filter((path) => {
+          checkpoint?.();
+          return ordinary(path).decision === "not-included";
+        });
       }
-      if (git && scope.repair) rejectCompetingNames(files);
+      if (git && scope.repair) rejectCompetingNames(files, checkpoint);
       const protectedPaths = new Set();
       function inspect(paths, initial = false) {
         const identities = new Set();
         for (const path of paths) {
+          checkpoint?.();
           const target = exactPath(root, path, scope);
           if (!target) continue;
           if (scope.virtual && initial)
@@ -427,6 +441,7 @@ export function cliAuthority(context, options, internal) {
       const original = inspect(files, true);
       if (scope.repair)
         for (const path of files) {
+          checkpoint?.();
           const reason =
             original.get(path) === "ignored"
               ? "git-ignored"
@@ -464,9 +479,11 @@ export function cliAuthority(context, options, internal) {
           )
         )
           refuse("Repository discovery changed during analysis.");
-        for (const [path, value] of inspect(preparing ? [target] : files))
+        for (const [path, value] of inspect(preparing ? [target] : files)) {
+          checkpoint?.();
           if (original.get(path) !== value)
             refuse("Git membership changed: " + path);
+        }
       };
     },
   };

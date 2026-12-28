@@ -157,25 +157,22 @@ export function readGitInventory(
   trackedStages,
 ) {
   gitExecutablePath = bindGitExecutable(root, gitExecutablePath);
-  let bytes;
-  try {
-    bytes = readGit(
-      gitExecutablePath,
-      root,
-      ["ls-files", "--cached", "--stage", "-z"],
-      {
-        timeoutMs: executionLimits.gitTimeoutMs,
-        maxOutputBytes:
-          executionLimits.maxGitInventoryOutputBytes === undefined
-            ? budgets.maxInventoryBytes
-            : executionLimits.maxGitInventoryOutputBytes,
-      },
-    );
-  } catch {
-    fail("INVENTORY_FAILED", "Cannot read bounded native Git inventory.");
-  }
+  const bytes = readGit(
+    gitExecutablePath,
+    root,
+    ["ls-files", "--cached", "--stage", "-z"],
+    {
+      timeoutMs: executionLimits.gitTimeoutMs,
+      checkpoint: executionLimits.checkpoint,
+      maxOutputBytes:
+        executionLimits.maxGitInventoryOutputBytes === undefined
+          ? budgets.maxInventoryBytes
+          : executionLimits.maxGitInventoryOutputBytes,
+    },
+  );
   const paths = [];
   for (const record of decode(bytes).split("\0").filter(Boolean)) {
+    executionLimits.checkpoint?.();
     const match = /^(\d+) ([a-f0-9]+) ([0-3])\t([\s\S]+)$/u.exec(record);
     if (!match || match[3] !== "0")
       fail("INVENTORY_FAILED", "Conflicted or invalid Git inventory.");
@@ -221,6 +218,8 @@ export function selectDocuments(
   } = {},
 ) {
   const { root, config } = context;
+  const checkpoint = gitLimits?.checkpoint;
+  checkpoint?.();
   let inventory = defaultReconciliationInventory(
     root,
     files,
@@ -256,9 +255,13 @@ export function selectDocuments(
     candidates.push(path);
   }
   function walk(dir) {
+    checkpoint?.();
     const directory = opendirSync(dir);
     try {
-      for (let entry; (entry = directory.readSync()) !== null;) {
+      while (true) {
+        checkpoint?.();
+        const entry = directory.readSync();
+        if (!entry) break;
         // The guarded replacement owns just this entry, even under a *.tmp opt-in.
         if (stagedPath && join(dir, entry.name) === stagedPath) continue;
         if (exceeds(++visited, budgets.maxEnumeratedEntries))
@@ -284,9 +287,11 @@ export function selectDocuments(
   if (files === undefined) walk(root);
   else
     for (const file of files) {
+      checkpoint?.();
       decide(file, { explicit: true });
       addCandidate(join(root, file));
     }
+  checkpoint?.();
   const tracked =
     inventory === "git"
       ? readGitInventory(
@@ -310,8 +315,12 @@ export function selectDocuments(
       "INVALID_INVENTORY",
       "Inventory reconciliation requires a full bounded request.",
     );
-  const accounting = (tracked ?? []).map((path) => decide(path));
+  const accounting = (tracked ?? []).map((path) => {
+    checkpoint?.();
+    return decide(path);
+  });
   for (const item of accounting) {
+    checkpoint?.();
     if (item.decision === "operational-boundary") continue;
     if (item.decision === "selected" && item.path !== context.logicalPath)
       selectedPath(root, item.path, admitDirectory);
@@ -320,6 +329,7 @@ export function selectDocuments(
   const selected = [],
     omissions = [];
   for (const path of [...new Set(candidates)].sort()) {
+    checkpoint?.();
     const rel = relative(root, path).split(sep).join("/");
     const decision = decide(rel, { explicit: files !== undefined });
     if (decision.decision !== "selected") {
@@ -338,7 +348,10 @@ export function selectDocuments(
   omissions.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   // The CLI commits and acknowledges physical identities in UTF-8 byte order.
   if (utf8Order)
-    selected.sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
+    selected.sort((a, b) => {
+      checkpoint?.();
+      return Buffer.compare(Buffer.from(a), Buffer.from(b));
+    });
   if (exceeds(selected.length, budgets.maxPathsPerSelectionStage))
     fail("SELECTION_LIMIT", "Document count limit exceeded.");
   return {

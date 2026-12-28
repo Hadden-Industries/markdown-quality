@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { createDeadline } from "./execution-deadline.js";
 import { defaultExecutionLimits } from "./execution-defaults.js";
 const failedOutputs = new WeakSet();
 const outputError = (code = "OUTPUT_FAILED") =>
@@ -115,23 +116,25 @@ function outputChannel(stream) {
  * time. Cancellation never authorizes an additional filesystem effect. */
 export function createDelivery({
   signal,
+  checkpoint,
   maxOutputBytes = null,
   cleanupTimeoutMs = defaultExecutionLimits.cleanupTimeoutMs,
 } = {}) {
   const channels = new Map();
+  // A receipt may already be awaiting acknowledgement when cleanup starts.
+  const cleanupSignal = new AbortController();
   let used = 0,
-    timer;
-  const cleanup = new AbortController();
-  let cleanupEnd = Infinity;
+    cleanup;
   function startCleanup() {
-    if (timer || cleanupTimeoutMs === null) return;
-    cleanupEnd = performance.now() + cleanupTimeoutMs;
-    timer = expireAt(cleanupEnd, cleanup);
+    cleanup ??= createDeadline(
+      cleanupTimeoutMs,
+      () => outputError("CANCELLED"),
+      performance.now(),
+      cleanupSignal,
+    );
   }
-  // Synchronous reservation and encoding can prevent the timer from firing.
   function cleanupCheckpoint() {
-    if (performance.now() >= cleanupEnd) cleanup.abort();
-    if (cleanup.signal.aborted) throw outputError("CANCELLED");
+    cleanup?.remaining();
   }
   if (signal?.aborted) startCleanup();
   else signal?.addEventListener("abort", startCleanup, { once: true });
@@ -144,7 +147,8 @@ export function createDelivery({
     check(bytes.length);
     if (!bytes.length) return;
     if (receipt) cleanupCheckpoint();
-    const active = receipt ? cleanup.signal : signal;
+    else checkpoint?.();
+    const active = receipt ? cleanupSignal.signal : signal;
     if (active?.aborted) throw outputError("CANCELLED");
     if (failedOutputs.has(stream)) throw outputError();
     if (!channels.has(stream)) channels.set(stream, outputChannel(stream));
@@ -179,6 +183,8 @@ export function createDelivery({
       let chunks = [],
         size = 0;
       for (const record of records) {
+        if (receipt) cleanupCheckpoint();
+        else checkpoint?.();
         const line = Buffer.from(JSON.stringify(record) + "\n");
         if (size && size + line.length > chunkSize) {
           await write(process.stdout, Buffer.concat(chunks, size), receipt);
@@ -205,20 +211,10 @@ export function createDelivery({
         if (failure) throw failure.reason;
       } finally {
         signal?.removeEventListener("abort", startCleanup);
-        timer?.();
+        cleanup.dispose();
       }
     },
   };
-}
-function expireAt(end, controller) {
-  let timer;
-  const expire = () => {
-    const remaining = end - performance.now();
-    if (remaining <= 0) controller.abort();
-    else timer = setTimeout(expire, Math.min(remaining, 2147483647));
-  };
-  expire();
-  return () => clearTimeout(timer);
 }
 /** Own output independently of worker cleanup, and await every delivered chunk. */
 export async function writeOutput(
@@ -303,14 +299,12 @@ export async function writeFailure(
     return Object.assign(new Error("Output sink already failed."), {
       code: "OUTPUT_FAILED",
     });
-  const controller = new AbortController();
-  const stop =
-    cleanupTimeoutMs === null
-      ? undefined
-      : expireAt(performance.now() + cleanupTimeoutMs, controller);
+  const cleanup = createDeadline(cleanupTimeoutMs, () =>
+    outputError("CANCELLED"),
+  );
   try {
     await writeOutput(stream, message, {
-      signal: controller.signal,
+      signal: cleanup.signal,
       maxOutputBytes,
     });
     return null;
@@ -318,6 +312,6 @@ export async function writeFailure(
     /* The operational exit remains authoritative when no error sink works. */
     return error;
   } finally {
-    stop?.();
+    cleanup.dispose();
   }
 }

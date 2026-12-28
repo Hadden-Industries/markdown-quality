@@ -90,7 +90,7 @@ function observe(path) {
 /** Confirm an observed .git entry denotes this directory's checkout through host Git. */
 export function verifyGitBoundary(
   directory,
-  { gitExecutablePath, gitTimeoutMs, maxGitOutputBytes },
+  { gitExecutablePath, gitTimeoutMs, maxGitOutputBytes, checkpoint },
 ) {
   let output;
   try {
@@ -98,8 +98,10 @@ export function verifyGitBoundary(
     output = readGit(git, directory, ["rev-parse", "--show-toplevel"], {
       timeoutMs: gitTimeoutMs,
       maxOutputBytes: maxGitOutputBytes,
+      checkpoint,
     });
-  } catch {
+  } catch (error) {
+    if (error.code !== "INVENTORY_FAILED") throw error;
     fail(
       "UNSAFE_ROOT",
       "Cannot verify the observed Git checkout boundary with host Git.",

@@ -68,7 +68,13 @@ export function readGit(
   gitExecutablePath,
   root,
   args,
-  { timeoutMs = null, maxOutputBytes = null, exclusions, input } = {},
+  {
+    timeoutMs = null,
+    maxOutputBytes = null,
+    exclusions,
+    input,
+    checkpoint,
+  } = {},
 ) {
   const env = Object.fromEntries(
     ["PATH", "Path", "SystemRoot", "WINDIR", "TEMP", "TMP"]
@@ -86,6 +92,11 @@ export function readGit(
     }
   // Null ceilings omit the package bound; the native API's unbounded buffer
   // representation is Infinity, which never crosses a JSON boundary.
+  // As in JSON Quality v2.0.0 src/repository-discovery.js, distinguish the
+  // owning cancellation from the host Git budget. A synchronous child cannot
+  // service the aggregate timer, so sample at both process boundaries.
+  const remaining = checkpoint?.();
+  if (remaining != null) timeoutMs = Math.min(remaining, timeoutMs ?? Infinity);
   const result = spawnSync(
     gitExecutablePath,
     [
@@ -105,6 +116,7 @@ export function readGit(
       windowsHide: true,
     },
   );
+  if (!result.error || result.error.code === "ETIMEDOUT") checkpoint?.();
   if (
     result.error ||
     (result.status !== 0 &&

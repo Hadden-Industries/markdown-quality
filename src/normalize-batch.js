@@ -69,6 +69,7 @@ function fragmentSpan(text, node, rawFragment) {
  */
 export function prepareNormalizeBatch(context, members, options) {
   const { root, config } = context;
+  const { checkpoint } = options;
   const syntax = config.syntax;
   const refusals = [];
   const plans = new Map();
@@ -79,15 +80,23 @@ export function prepareNormalizeBatch(context, members, options) {
     ? () => options.admitTransform("maximumNormalizationChanges", ++changes)
     : undefined;
   for (const member of members) {
-    const plan = prepareNormalization(member.text, syntax, admitChange);
+    checkpoint?.();
+    const plan = prepareNormalization(
+      member.text,
+      syntax,
+      admitChange,
+      checkpoint,
+    );
     for (const refusal of plan.refusals)
       refusals.push({ ...refusal, path: member.path });
     plans.set(member.path, { ...member, ...plan, fragmentEdits: [] });
   }
   const anchors = [];
-  for (const plan of plans.values())
+  for (const plan of plans.values()) {
+    checkpoint?.();
     if (plan.candidate)
       anchors.push(...anchorChanges(plan.path, plan.tree, plan.candidate));
+  }
   const result = {
     plans,
     refusals,
@@ -110,6 +119,7 @@ export function prepareNormalizeBatch(context, members, options) {
   // Original inventories identify the particular target heading for every reference.
   const changed = new Map();
   for (const change of anchors) {
+    checkpoint?.();
     if (!changed.has(change.path))
       changed.set(change.path, {
         inventory: collectAnchors(plans.get(change.path).tree),
@@ -117,16 +127,20 @@ export function prepareNormalizeBatch(context, members, options) {
       });
     changed.get(change.path).byOrdinal.set(change.headingOrdinal, change);
   }
+  checkpoint?.();
   const paths = options.listReverseInventory();
   result.inventoriedDocuments = paths.length;
   for (const path of paths) {
+    checkpoint?.();
     const member = plans.get(path);
     const tree = member?.tree ?? options.readTree(path);
     const visit = (node) => {
+      checkpoint?.();
       if (["code", "inlineCode", "yaml", "toml", "json"].includes(node.type))
         return;
       if (node.type === "html") {
         for (const href of htmlFacts(node.value).hrefs) {
+          checkpoint?.();
           const target = targetPath(root, path, href.href, config.links);
           const impact = target && changed.get(target.path);
           if (impact && target.fragment !== null) {
@@ -201,15 +215,18 @@ export function prepareNormalizeBatch(context, members, options) {
   }
   if (refusals.length) return result;
   for (const plan of plans.values()) {
+    checkpoint?.();
     if (!plan.fragmentEdits.length) continue;
-    const combined = applyEdits(plan.text, [
-      ...plan.edits,
-      ...plan.fragmentEdits,
-    ]);
+    const combined = applyEdits(
+      plan.text,
+      [...plan.edits, ...plan.fragmentEdits],
+      checkpoint,
+    );
     if (combined.refusal) {
       refusals.push({ ...combined.refusal, path: plan.path });
       continue;
     }
+    checkpoint?.();
     const verified = verifyNormalization(
       plan.tree,
       combined.output,

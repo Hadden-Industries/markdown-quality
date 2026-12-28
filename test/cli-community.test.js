@@ -64,6 +64,7 @@ test("lightweight discovery and imports need no operation, policy, native tool o
     "cli-streams.js",
     "cli-output-worker.js",
     "execution-defaults.js",
+    "execution-deadline.js",
     "qualify-git-cli.js",
   ])
     cpSync(join(repository, "src", name), join(root, "src", name));

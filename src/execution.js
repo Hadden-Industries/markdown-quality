@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { cancellationCause } from "./execution-deadline.js";
 import { spawn, execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
@@ -339,8 +340,9 @@ export async function runQualityRequest(request, options = {}, internal = {}) {
       clearTimeout(timer);
       signal?.removeEventListener("abort", cancel);
       await termination;
-      if (failure) return reject(failure);
+      if (failure) return reject(cancellationCause(internal.signal, failure));
       try {
+        internal.checkpoint?.();
         const frame = JSON.parse(decode(Buffer.concat(output)));
         if (internal.cliScope) {
           validateCliOutcome(

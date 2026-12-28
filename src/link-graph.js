@@ -16,6 +16,7 @@ export function createLinkGraph(
   context,
   {
     admitBytes,
+    checkpoint,
     allowHardLinks = true,
     admitDirectory,
     reportReverseReads = false,
@@ -32,6 +33,7 @@ export function createLinkGraph(
   // Reverse scanning comes first. Retain compact anchors and the same observation
   // for any later forward reference, without holding the dependency's parse tree.
   function indexDependency(path) {
+    checkpoint?.();
     if (exceeds(dependencies.size + 1, budgets.maxReadDependencyDocuments))
       fail(
         "DEPENDENCY_LIMIT",
@@ -53,6 +55,7 @@ export function createLinkGraph(
       admitDirectory,
     });
     admitBytes(bytes.length, observation);
+    checkpoint?.();
     const tree = parse(decode(bytes), config.syntax);
     const anchors = collectAnchors(tree);
     const document = { anchors, resolveFragment: undefined };
@@ -75,6 +78,7 @@ export function createLinkGraph(
         qualityRuleDefaults["quality/unresolved-local-fragment"];
       for (const { path, references } of pending)
         for (const reference of references) {
+          checkpoint?.();
           const target = reference.target;
           if (!batch.has(target) && !dependencies.has(target))
             indexDependency(target);

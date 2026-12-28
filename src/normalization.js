@@ -104,7 +104,17 @@ const escapeProse = (value) =>
   [...value].map((c) => (asciiPunctuation.test(c) ? "\\" + c : c)).join("");
 
 /** Plan NFC edits for one decoded value whose source is [start, end). */
-function planValue(text, start, end, value, at, refuse, admitChange) {
+function planValue(
+  text,
+  start,
+  end,
+  value,
+  at,
+  refuse,
+  admitChange,
+  checkpoint,
+) {
+  checkpoint?.();
   const normalized = value.normalize("NFC");
   if (normalized === value) return [];
   const segments = alignProse(text, start, end, value);
@@ -120,6 +130,7 @@ function planValue(text, start, end, value, at, refuse, admitChange) {
   let offset = 0,
     rebuilt = "";
   for (const { segment } of graphemes.segment(value)) {
+    checkpoint?.();
     const next = segment.normalize("NFC");
     if (next !== segment) {
       admitChange?.();
@@ -143,6 +154,7 @@ function planValue(text, start, end, value, at, refuse, admitChange) {
   const edits = [];
   let segmentIndex = 0;
   for (const change of changes) {
+    checkpoint?.();
     // Changes are ordered, disjoint graphemes. Walk the alignment once instead of
     // rescanning every source segment for every changed grapheme.
     while (
@@ -258,14 +270,17 @@ function coordinates(text, index) {
 
 /** Prepare NFC normalization of one document. Returns the candidate text, original
  * UTF-16 edit spans and refusals; a refused document returns its original text.
+ * Sample the invocation clock between prose runs, edits and parse passes.
  */
-export function prepareNormalization(text, syntax, admitChange) {
+export function prepareNormalization(text, syntax, admitChange, checkpoint) {
   const tree = parse(text, syntax);
   const refusals = [];
   const refuse = (at, code, message) =>
     refusals.push({ code, message, line: at.line, column: at.column });
   const edits = [];
+  checkpoint?.();
   for (const unit of collectProse(tree)) {
+    checkpoint?.();
     const value = proseValue(unit);
     if (
       isNfc(value) &&
@@ -315,6 +330,7 @@ export function prepareNormalization(text, syntax, admitChange) {
               at,
               refuse,
               admitChange,
+              checkpoint,
             ),
           );
       continue;
@@ -342,13 +358,16 @@ export function prepareNormalization(text, syntax, admitChange) {
           part.position.start,
           refuse,
           admitChange,
+          checkpoint,
         ),
       );
   }
   if (refusals.length) return { output: text, edits: [], refusals, tree };
-  const applied = applyEdits(text, edits);
+  checkpoint?.();
+  const applied = applyEdits(text, edits, checkpoint);
   if (applied.refusal)
     return { output: text, edits: [], refusals: [applied.refusal], tree };
+  checkpoint?.();
   const candidate = verifyNormalization(tree, applied.output, syntax);
   if (!candidate)
     return {
@@ -375,7 +394,7 @@ export function prepareNormalization(text, syntax, admitChange) {
 }
 
 /** Apply nonoverlapping edits once against the original coordinate basis. */
-export function applyEdits(text, edits) {
+export function applyEdits(text, edits, checkpoint) {
   const ordered = [...edits].sort((a, b) => a.start - b.start);
   for (let index = 1; index < ordered.length; index++)
     if (ordered[index].start < ordered[index - 1].end) {
@@ -392,6 +411,7 @@ export function applyEdits(text, edits) {
   let output = "",
     cursor = 0;
   for (const edit of ordered) {
+    checkpoint?.();
     output += text.slice(cursor, edit.start) + edit.replacement;
     cursor = edit.end;
   }

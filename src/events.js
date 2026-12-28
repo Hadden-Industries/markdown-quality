@@ -2,7 +2,12 @@
 import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { compileSchema } from "./schema-validation.js";
-import { eventState, requireEvent } from "./event-state.js";
+import {
+  eventState,
+  requireEvent,
+  requireOperationScope,
+  requireOperationalFailure,
+} from "./event-state.js";
 import { isCanonicalRelativePath } from "./canonical-path.js";
 import { inventory } from "./cli-controls.js";
 import { failureFacts } from "./event-contract.js";
@@ -120,27 +125,20 @@ export function validateMarkdownStream(
       (operation === undefined || first.operation === operation),
   );
   if (records.length === 1) {
+    requireEvent(status === 2 && first.selectedPathCount === null);
     const unknown = first.operationScope === null;
-    const repair = ["format", "normalize"].includes(first.operation);
+    const write =
+      !unknown && requireOperationScope(first).repair && !first.dryRun;
+    requireOperationalFailure(first.code, first.stage, write);
     requireEvent(
-      status === 2 &&
-        first.selectedPathCount === null &&
-        first.recovery === failureFacts(first.code, first.stage).recovery &&
+      first.recovery === failureFacts(first.code, first.stage).recovery &&
         [
           first.strict,
           first.dryRun,
           first.updateLinks,
           first.policyOrigin,
         ].every((value) => (value === null) === unknown) &&
-        (unknown ||
-          (first.operation !== "unknown" &&
-            repair === (first.operationScope.selectionBasis !== undefined) &&
-            (!first.dryRun || repair) &&
-            (!first.updateLinks || first.operation === "normalize"))) &&
-        first.type ===
-          (first.operationScope?.selectionBasis && !first.dryRun
-            ? "write-failure"
-            : "failure"),
+        first.type === (write ? "write-failure" : "failure"),
     );
     return records;
   }

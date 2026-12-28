@@ -537,6 +537,7 @@ test("CLI grouped resources enforce each scalar at the existing resolver and rep
     maxNodeOldGenerationMiB: "max-node-old-generation-mib",
     maxProfileBytes: "max-profile-bytes",
     maxRuntimeDeclarationBytes: "max-runtime-declaration-bytes",
+    maxQualificationSamples: "max-qualification-samples",
     gitTimeoutMs: "max-git-time-ms",
     maxGitInventoryOutputBytes: "max-git-output-bytes",
     maxMemoParseBytes: "max-memo-parse-bytes",
@@ -547,7 +548,6 @@ test("CLI grouped resources enforce each scalar at the existing resolver and rep
   for (const qualification of [false, true]) {
     if (qualification)
       Object.assign(mapping, {
-        maxQualificationSamples: "max-qualification-samples",
         maxRuntimeProbeOutputBytes: "max-runtime-probe-output-bytes",
         runtimeProbeTimeoutMs: "runtime-probe-timeout-ms",
       });

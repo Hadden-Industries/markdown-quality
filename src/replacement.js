@@ -63,10 +63,6 @@ function verifyTemporary(path, parentIdentity, temporaryIdentity) {
     );
 }
 
-function assertActive(signal) {
-  if (signal?.aborted) fail("CANCELLED", "Repair was cancelled.");
-}
-
 /** Write privately, then revalidate at the rename boundary. Notify onPublished
  * synchronously once the rename succeeds, even if observation or close then
  * fails. Return the published identity and mode from the same open handle.
@@ -77,7 +73,11 @@ export async function replaceDocument(
   output,
   { signal, checkpoint, validateCommit, onPublished, onUncertain } = {},
 ) {
-  assertActive(signal);
+  function assertActive() {
+    checkpoint?.();
+    if (signal?.aborted) fail("CANCELLED", "Repair was cancelled.");
+  }
+  assertActive();
   assertReplacementPreimage(root, item);
   const parent = dirname(item.path);
   const { parentIdentity } = item.observation;
@@ -88,6 +88,7 @@ export async function replaceDocument(
     temporaryIdentity,
     created = false;
   try {
+    assertActive();
     fd = openSync(temp, "wx", Number(item.stat.mode & 0o777n));
     created = true;
     const handle = fstatSync(fd, { bigint: true });
@@ -105,20 +106,23 @@ export async function replaceDocument(
         "The replacement pathname lost its opened file.",
       );
     temporaryIdentity = fileIdentity(named);
+    assertActive();
     writeFileSync(fd, output, "utf8");
+    assertActive();
     fchmodSync(fd, Number(item.stat.mode & 0o777n));
+    assertActive();
     fsyncSync(fd);
     const staged = fstatSync(fd, { bigint: true });
     if (signal) await yieldTurn();
-    assertActive(signal);
+    assertActive();
     // The preparation checkpoint can admit an already scheduled policy change.
     // Check observed dependencies on the same turn as the guarded rename.
     verifyTemporary(temp, parentIdentity, temporaryIdentity);
     validateCommit?.(temp);
+    assertActive();
     unchanged(root, item);
     verifyTemporary(temp, parentIdentity, temporaryIdentity);
-    assertActive(signal);
-    checkpoint?.();
+    assertActive();
     try {
       renameSync(temp, item.path);
     } catch (error) {

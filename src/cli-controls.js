@@ -43,11 +43,7 @@ export function inventory(qualification) {
         "maxComparisonInputBytes",
         ...(qualification
           ? []
-          : [
-              "maxQualificationSamples",
-              "maxRuntimeProbeOutputBytes",
-              "runtimeProbeTimeoutMs",
-            ]),
+          : ["maxRuntimeProbeOutputBytes", "runtimeProbeTimeoutMs"]),
       ].includes(key),
   );
   return [

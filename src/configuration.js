@@ -337,8 +337,9 @@ export function loadConfiguration(options = {}, internal = {}) {
  * exact admitted bytes and unlinked regular identity. This is a cooperative
  * observation window, not protection against arbitrary same-user races.
  */
-export function recheckObservations(observations, admitDirectory) {
+export function recheckObservations(observations, admitDirectory, checkpoint) {
   for (const observation of observations) {
+    checkpoint?.();
     const code =
       observation.role === "configuration"
         ? "CONFIG_CHANGED"
