@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { writeFileSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { readDocument } from "../src/documents.js";
 import { replaceDocument } from "../src/replacement.js";
 import { consumer } from "./helpers.js";
@@ -13,6 +14,113 @@ import { runQuality } from "../src/quality.js";
 import { fixtureGit } from "./fixture-git.js";
 import { bindCliScope } from "../src/cli-scope.js";
 import { analyzeOperation } from "../src/operation.js";
+
+test("CLI normalization updates both files after a destination name is reused", (t) => {
+  const root = consumer(t, { "a.md": "old" });
+  const a = join(root, "a.md");
+  const b = join(root, "b.md");
+  // Reusing a recently removed name can tunnel creation time on NTFS.
+  fs.unlinkSync(a);
+  writeFileSync(a, "# Cafe\u0301\n");
+  writeFileSync(b, "# B\n\nSee [a](a.md#cafe\u0301).\n");
+  const child = spawnSync(
+    process.execPath,
+    [
+      fileURLToPath(new URL("../src/cli.js", import.meta.url)),
+      "normalize",
+      "--write",
+      "--root",
+      ".",
+      "--update-links",
+      "--",
+      "a.md",
+      "b.md",
+    ],
+    { cwd: root, encoding: "utf8", windowsHide: true, timeout: 20000 },
+  );
+  assert.ifError(child.error);
+  assert.equal(child.status, 0, child.stdout + child.stderr);
+  assert.equal(readFileSync(a, "utf8"), "# Caf\u00e9\n");
+  assert.equal(readFileSync(b, "utf8"), "# B\n\nSee [a](a.md#caf\u00e9).\n");
+  assert.ok(!readdirSync(root).some((name) => name.endsWith(".tmp")));
+});
+
+for (const fault of ["fstatSync", "closeSync", "same-byte swap"])
+  test(
+    "CLI scope keeps the written prefix after publication with " + fault,
+    async (t) => {
+      const files = ["a.md", "b.md"];
+      const root = consumer(t, { "a.md": "_a_\n", "b.md": "_b_\n" });
+      const a = join(root, "a.md");
+      const { renameSync, fsyncSync } = fs;
+      let staged,
+        published = false,
+        injected = false;
+      t.mock.method(fs, "fsyncSync", (fd) => {
+        if (!published) staged = fd;
+        fsyncSync(fd);
+      });
+      t.mock.method(fs, "renameSync", (from, to) => {
+        renameSync(from, to);
+        if (to !== a) return;
+        published = true;
+        if (fault === "same-byte swap") {
+          // Replace before control returns so a fresh pathname stat would trust the impostor.
+          const other = join(root, "other");
+          fs.copyFileSync(a, other);
+          assert.notEqual(
+            fs.statSync(a, { bigint: true }).ino,
+            fs.statSync(other, { bigint: true }).ino,
+          );
+          renameSync(a, join(root, "displaced"));
+          renameSync(other, a);
+          injected = true;
+        }
+      });
+      for (const method of ["fstatSync", "closeSync"]) {
+        const original = fs[method];
+        t.mock.method(fs, method, (fd, ...args) => {
+          const value = original(fd, ...args);
+          const isStaged = fd === staged;
+          // A later open can reuse the number after the staged handle closes.
+          if (isStaged && method === "closeSync") staged = undefined;
+          if (published && isStaged && method === fault && !injected) {
+            injected = true;
+            throw Object.assign(new Error("Injected publication failure"), {
+              code: "EIO",
+            });
+          }
+          return value;
+        });
+      }
+      syncBuiltinESMExports();
+      t.after(() => {
+        t.mock.restoreAll();
+        syncBuiltinESMExports();
+      });
+      const result = await analyzeOperation(
+        { root, mode: "format", files },
+        null,
+        {
+          cliScope: bindCliScope(root, "format", files),
+          peers: [],
+        },
+      );
+      assert.ok(injected);
+      assert.equal(result.exitCode, 2);
+      if (fault === "same-byte swap")
+        assert.equal(result.errors[0].code, "DEPENDENCY_CHANGED");
+      assert.deepEqual(result.writtenPaths, ["a.md"]);
+      assert.deepEqual(
+        result.documentResults.map((r) => r.writeStatus),
+        ["written", "pending"],
+      );
+      assert.equal(readFileSync(a, "utf8"), "*a*\n");
+      assert.equal(readFileSync(join(root, "b.md"), "utf8"), "_b_\n");
+      assert.ok(!readdirSync(root).some((name) => name.endsWith(".tmp")));
+    },
+  );
+
 test("concurrent preimage is retained and no temporary file is created", async (t) => {
   const root = consumer(t, { "a.md": "Alpha.\n" }),
     item = readDocument(root, "a.md");

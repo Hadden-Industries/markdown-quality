@@ -67,15 +67,15 @@ function assertActive(signal) {
   if (signal?.aborted) fail("CANCELLED", "Repair was cancelled.");
 }
 
-/** Write privately, then revalidate at the rename boundary. Return the staged
- * handle's identity and mode so subsequent commits can check the confirmed output
- * without trusting a fresh pathname lookup after publication.
+/** Write privately, then revalidate at the rename boundary. Notify onPublished
+ * synchronously once the rename succeeds, even if observation or close then
+ * fails. Return the published identity and mode from the same open handle.
  */
 export async function replaceDocument(
   root,
   item,
   output,
-  { signal, validateCommit } = {},
+  { signal, validateCommit, onPublished } = {},
 ) {
   assertActive(signal);
   assertReplacementPreimage(root, item);
@@ -109,12 +109,6 @@ export async function replaceDocument(
     fchmodSync(fd, Number(item.stat.mode & 0o777n));
     fsyncSync(fd);
     const staged = fstatSync(fd, { bigint: true });
-    const published = {
-      identity: fileIdentity(staged),
-      mode: String(staged.mode),
-    };
-    closeSync(fd);
-    fd = undefined;
     if (signal) await yieldTurn();
     assertActive(signal);
     // The preparation checkpoint can admit an already scheduled policy change.
@@ -126,7 +120,24 @@ export async function replaceDocument(
     assertActive(signal);
     renameSync(temp, item.path);
     created = false;
-    return published;
+    onPublished?.();
+    // NTFS can inherit a recently deleted destination's creation time on
+    // rename. Observe it on the held file, never on a possibly swapped path.
+    const published = fstatSync(fd, { bigint: true });
+    if (
+      published.dev !== staged.dev ||
+      published.ino !== staged.ino ||
+      published.size !== staged.size ||
+      published.mode !== staged.mode ||
+      published.nlink !== 1n ||
+      (process.platform !== "win32" &&
+        published.birthtimeNs !== staged.birthtimeNs)
+    )
+      fail("REPLACEMENT_CHANGED", "The published replacement changed.");
+    return {
+      identity: fileIdentity(published),
+      mode: String(published.mode),
+    };
   } finally {
     if (fd !== undefined) closeSync(fd);
     if (created) {

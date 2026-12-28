@@ -780,10 +780,13 @@ export async function analyzeOperation(
               recheckObservations(targetObservations.values(), admitDirectory);
               recheckObservations(observations, admitDirectory);
             },
+            onPublished() {
+              // Preserve the receipt even if observing or closing the file fails.
+              records.get(candidate.file).writeStatus = "written";
+              result.writtenPaths.push(candidate.file);
+            },
           },
         );
-        records.get(candidate.file).writeStatus = "written";
-        result.writtenPaths.push(candidate.file);
         if (authority) {
           const { outputSha256, outputBytes } = records.get(
             candidate.file,
