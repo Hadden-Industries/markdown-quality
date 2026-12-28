@@ -398,6 +398,25 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
     }
   }
 });
+test("public qualifier ignores private controls passed as an extra argument", async (t) => {
+  const root = consumer(t);
+  const options = {
+    candidateRoot: root,
+    trustedRoot: root,
+    outputRoot: join(root, "out"),
+  };
+  await assert.rejects(
+    qualifyGitMarkdown(options, {
+      get analyzerLimits() {
+        assert.fail("public invocation consulted a private override");
+      },
+    }),
+    { code: "UNSAFE_STAGING" },
+  );
+  await assert.rejects(qualifyGitMarkdown(options, null), {
+    code: "UNSAFE_STAGING",
+  });
+});
 test("public qualifier rejects overlapping trusted/candidate/output roots before acceptance", async (t) => {
   const root = consumer(t);
   await assert.rejects(

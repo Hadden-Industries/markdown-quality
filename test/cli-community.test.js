@@ -51,6 +51,55 @@ function invoke(root, args, input) {
   assert.equal(child.error, undefined, String(child.error));
   return child;
 }
+for (const [command, options, original, expected] of [
+  ["format", [], "_text_\n", "*text*\n"],
+  [
+    "normalize",
+    ["--update-links", "--quiet"],
+    "# Cafe\u0301\n",
+    "# Caf\u00e9\n",
+  ],
+])
+  test(command + " reserves exact human output before writing", (t) => {
+    const root = consumer(t, { "a.md": original });
+    const path = join(root, "a.md");
+    const args = [command, "--write", ...options, "a.md"];
+    const baseline = invoke(root, args);
+    assert.equal(baseline.status, 0, baseline.stderr);
+    assert.equal(readFileSync(path, "utf8"), expected);
+    assert.match(
+      baseline.stderr,
+      command === "format" ? /1 written/u : /External backlinks/u,
+    );
+    const bytes = Buffer.byteLength(baseline.stderr);
+    for (const limit of [bytes, bytes - 1, 1]) {
+      writeFileSync(path, original);
+      const child = invoke(root, [
+        ...args,
+        "--max-tool-output-bytes",
+        String(limit),
+      ]);
+      assert.equal(child.status, limit === bytes ? 0 : 2, child.stderr);
+      assert.equal(
+        readFileSync(path, "utf8"),
+        limit === bytes ? expected : original,
+      );
+      assert.equal(child.stdout, "");
+      assert.ok(Buffer.byteLength(child.stderr) <= limit);
+      if (limit === bytes) assert.equal(child.stderr, baseline.stderr);
+    }
+    if (command === "format") {
+      const quiet = invoke(root, [
+        ...args,
+        "--quiet",
+        "--max-tool-output-bytes",
+        "1",
+      ]);
+      assert.equal(quiet.status, 0, quiet.stderr);
+      assert.equal(quiet.stderr, "");
+      assert.equal(readFileSync(path, "utf8"), expected);
+    }
+  });
 test("lightweight discovery and imports need no operation, policy, native tool or stdin", (t) => {
   const root = consumer(t, { ".markdown-quality.json": "invalid" });
   mkdirSync(join(root, "src"));

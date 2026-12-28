@@ -132,6 +132,18 @@ test("public qualifier bootstrap admits raised and null caller ceilings but neve
       code: "RUNTIME_MISMATCH",
     });
   const value = JSON.parse(readFileSync(fixture.profilePath));
+  await assert.rejects(
+    qualifyGitMarkdown(
+      { ...options, executionLimits: { maxProfileBytes: null } },
+      {
+        analyzerLimits: false,
+        profileObserved() {
+          assert.fail("private callback reached through SDK");
+        },
+      },
+    ),
+    { code: "RUNTIME_MISMATCH" },
+  );
   value.resourceLimitMode = "unlimited";
   writeFileSync(fixture.profilePath, JSON.stringify(value) + " ".repeat(65537));
   await assert.rejects(qualifyGitMarkdown(options), { code: "PROFILE_LIMIT" });
@@ -156,6 +168,12 @@ test("public qualifier bootstrap admits raised and null caller ceilings but neve
   const raised = run(qualifier, [...args, "--max-profile-bytes", "null"]);
   assert.equal(raised.status, 2);
   assert.match(raised.stderr, /RUNTIME_MISMATCH/u);
+  value.requiredConsecutiveSamples = 2;
+  writeFileSync(fixture.profilePath, JSON.stringify(value));
+  const limited = run(qualifier, [...args, "--max-qualification-samples", "1"]);
+  assert.equal(limited.status, 2);
+  assert.match(limited.stderr, /INVALID_PROFILE/u);
+  assert.equal(existsSync(options.outputRoot), false);
 });
 test("staging reapplies caller overrides and candidate settings cannot relax trusted limits", (t) => {
   const fixture = qualificationFixture(t);

@@ -171,12 +171,13 @@ export async function main(args = process.argv.slice(2)) {
       outputStarted = true;
       await delivery.records(events(context), receipt);
     }
+    // Sample and deadline relationships also constrain sparse profiles.
+    const profile = profiles.resolveLoadedProfile(
+      root,
+      profileSnapshot,
+      invocation,
+    );
     if (command === "inspect-profile") {
-      const profile = profiles.resolveLoadedProfile(
-        root,
-        profileSnapshot,
-        invocation,
-      );
       if (ndjson) {
         await sendEvents({ profile, trusted: { profileSnapshot } });
         return;
@@ -198,8 +199,7 @@ export async function main(args = process.argv.slice(2)) {
     }
     if (
       profileSnapshot.value.runtimes &&
-      profiles.resolveLoadedProfile(root, profileSnapshot, invocation).runtimes
-        .node !== process.versions.node
+      profile.runtimes.node !== process.versions.node
     )
       throw new CliError(
         "RUNTIME_MISMATCH",
@@ -327,7 +327,20 @@ export async function main(args = process.argv.slice(2)) {
         throw error;
       }
     }
-    if (physicalWrite && ndjson) {
+    function humanSummary(report) {
+      return renderSummary(report, {
+        raw,
+        excluded: trusted.excluded,
+        peers: trusted.peers,
+        outsideDiscovery: cliScope
+          ? cliOutcome(report, trusted).outsideDiscovery
+          : undefined,
+        rootPolicy: trusted.rootPolicy,
+        diagnosticLevel: values["diagnostic-display-level"],
+        quiet: values.quiet,
+      });
+    }
+    if (physicalWrite) {
       trusted.beforeWrites = async (provisional) => {
         const context = { result: provisional, trusted, request };
         try {
@@ -335,13 +348,17 @@ export async function main(args = process.argv.slice(2)) {
             const planned = provisional.documentResults
               .filter((record) => record.writeStatus === "pending")
               .map((record) => record.path);
-            reserve(
-              events({
-                ...context,
-                result: { ...provisional, exitCode: 0, writtenPaths: planned },
-              }),
-            );
+            const success = {
+              ...provisional,
+              exitCode: 0,
+              operationStatus: "completed",
+              qualityBasis: "applied",
+              writtenPaths: planned,
+            };
+            if (ndjson) reserve(events({ ...context, result: success }));
+            else delivery.check(Buffer.byteLength(humanSummary(success)));
           }
+          if (!ndjson) return;
           ledger = events(context);
           await acknowledge(ledger.prefix({ preflight: true }));
         } catch (error) {
@@ -349,10 +366,11 @@ export async function main(args = process.argv.slice(2)) {
           throw error;
         }
       };
-      trusted.afterWrite = async (path) => {
-        await acknowledge([ledger.written(path)], true);
-        reported++;
-      };
+      if (ndjson)
+        trusted.afterWrite = async (path) => {
+          await acknowledge([ledger.written(path)], true);
+          reported++;
+        };
     }
     result = physicalWrite
       ? await analyzeOperation(
@@ -429,15 +447,8 @@ export async function main(args = process.argv.slice(2)) {
     } else
       await deliver(
         process.stderr,
-        renderSummary(result, {
-          raw,
-          excluded: trusted.excluded,
-          peers: trusted.peers,
-          outsideDiscovery: outcome?.outsideDiscovery,
-          rootPolicy: trusted.rootPolicy,
-          diagnosticLevel: values["diagnostic-display-level"],
-          quiet: values.quiet,
-        }) + (physicalWrite && result.exitCode === 2 ? effectSummary() : ""),
+        humanSummary(result) +
+          (physicalWrite && result.exitCode === 2 ? effectSummary() : ""),
       );
     process.exitCode = result.exitCode;
   } catch (error) {

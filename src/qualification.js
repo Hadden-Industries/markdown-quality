@@ -195,7 +195,12 @@ function boundExecutable(path, roots) {
  * Runtime/profile input is trusted; candidate requests cannot relax its limits. A
  * trusted owner may disable ceilings, and the receipt then records that exact policy.
  */
-export async function qualifyGitMarkdown(options, internal = {}) {
+export function qualifyGitMarkdown(options) {
+  return runGitQualification(options);
+}
+
+/** Only the executable supplies admitted analyzer controls and observes delivery limits. */
+export async function runGitQualification(options, internal = {}) {
   admitKeys(
     options,
     [

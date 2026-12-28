@@ -129,6 +129,7 @@ export function eventState(open) {
     changes = 0,
     written = 0,
     anchors = 0,
+    fragmentEdit = false,
     refusals = 0,
     profileSeen = false,
     blocked = false,
@@ -162,6 +163,7 @@ export function eventState(open) {
       assessed === sources.size && candidates.size === sources.size - skipped,
     );
     if (operation === "normalize") {
+      requireEvent(!fragmentEdit || anchors > 0);
       requireEvent(edits.size === changed.size);
       for (const [path, { size }] of edits)
         requireEvent(String(size) === changed.get(path)?.candidateByteLength);
@@ -245,6 +247,10 @@ export function eventState(open) {
         if (event.changed) changed.set(path, event);
         break;
       case "normalization-preview-change": {
+        if (event.kind === "local-fragment") {
+          requireEvent(open.updateLinks);
+          fragmentEdit = true;
+        }
         requireEvent(
           operation === "normalize" &&
             changed.has(path) &&
@@ -318,6 +324,7 @@ export function eventState(open) {
           repair &&
             !preflight &&
             !blocked &&
+            (!anchors || open.updateLinks) &&
             isDeepStrictEqual(event, preflightEvent()),
         );
         ready();

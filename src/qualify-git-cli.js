@@ -26,12 +26,12 @@ export async function main(args = process.argv.slice(2)) {
       return;
     }
     const { values, invocation } = admitted;
-    const { qualifyGitMarkdown } = await import("./qualification.js");
+    const { runGitQualification } = await import("./qualification.js");
     if (!/^[a-f0-9]{40}$/u.test(values["workflow-commit-id"] ?? ""))
       throw new Error(
         "Qualification requires the producer workflow's immutable commit ID.",
       );
-    const report = await qualifyGitMarkdown(
+    const report = await runGitQualification(
       {
         candidateRoot: values["candidate-root"],
         trustedRoot: values["trusted-root"],

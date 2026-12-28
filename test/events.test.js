@@ -9,6 +9,8 @@ import { consumer } from "./helpers.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixtureGit } from "./fixture-git.js";
+import { eventState } from "../src/event-state.js";
+import { canonicalJson } from "../src/contracts.js";
 import {
   validateMarkdownEvent,
   validateMarkdownStream,
@@ -691,6 +693,100 @@ test("compact failures keep operation scope and operational status consistent", 
   }
 });
 
+test("anchor changes without consent allow refusal but never write preflight", (t) => {
+  const root = consumer(t, { "a.md": "# Cafe\u0301\n" });
+  const stream = receive(root, ["normalize", "--write", "a.md"], 1);
+  const ledger = eventState(stream[0]);
+  const refusal = stream.find((e) => e.type === "refusal");
+  assert.equal(refusal.code, "ANCHOR_CHANGE_REQUIRES_UPDATE_LINKS");
+  for (const event of stream.slice(1, stream.indexOf(refusal)))
+    ledger.accept(event);
+  assert.throws(() => ledger.accept(ledger.preflightEvent()), {
+    code: "INVALID_EVENT",
+  });
+});
+for (const updateLinks of [false, true])
+  test(
+    "fragment edits need consent and changed anchors, updateLinks=" +
+      updateLinks,
+    (t) => {
+      const root = consumer(t, { "a.md": "Cafe\u0301.\n" });
+      const stream = receive(
+        root,
+        [
+          "normalize",
+          "--dry-run",
+          ...(updateLinks ? ["--update-links"] : []),
+          "a.md",
+        ],
+        0,
+      );
+      const edit = stream.find(
+        (e) => e.type === "normalization-preview-change",
+      );
+      edit.kind = "local-fragment";
+      validateMarkdownEvent(edit);
+      // Recommit the relabelled edit so stale hashes cannot explain rejection.
+      const fields = [
+        edit.path,
+        edit.sourceSha256,
+        edit.sourceByteLength,
+        edit.kind,
+        edit.sourceByteStart,
+        edit.sourceByteEndExclusive,
+        edit.beforeByteLength,
+        edit.beforeSha256,
+        edit.afterByteLength,
+        edit.afterSha256,
+      ];
+      const changes = sha(
+        fields.map((value) => Buffer.byteLength(value) + ":" + value).join(""),
+      );
+      const preflight = stream.find((e) => e.type === "write-preflight");
+      const final = stream.at(-1);
+      preflight.changesSha256 = final.changesSha256 = changes;
+      delete final.eventsSha256;
+      final.eventsSha256 = sha(
+        stream.map((e) => canonicalJson(e) + "\n").join(""),
+      );
+      assert.throws(
+        () =>
+          validateMarkdownStream(encode(stream), { status: 0, complete: true }),
+        { code: "INVALID_EVENT" },
+      );
+      const producer = eventState(stream[0]);
+      const invalid = updateLinks ? preflight : edit;
+      for (const event of stream.slice(1, stream.indexOf(invalid)))
+        producer.accept(event);
+      assert.throws(() => producer.accept(invalid), { code: "INVALID_EVENT" });
+    },
+  );
+test("sparse ordinary profiles enforce sample and timeout relationships before writes", (t) => {
+  const original = "_text_\n";
+  const root = consumer(t, {
+    "a.md": original,
+    "p.json": JSON.stringify({ requiredConsecutiveSamples: 2 }),
+    "short.json": JSON.stringify({ sampleTimeoutMs: 10000 }),
+  });
+  const args = ["format", "--write", "--execution-profile", "p.json", "a.md"];
+  for (const invalid of [
+    [...args, "--max-qualification-samples", "1"],
+    [
+      "format",
+      "--write",
+      "--execution-profile",
+      "short.json",
+      "--max-check-time-ms",
+      "30000",
+      "a.md",
+    ],
+  ]) {
+    assert.equal(receive(root, invalid, 2)[0].code, "INVALID_PROFILE");
+    assert.equal(readFileSync(join(root, "a.md"), "utf8"), original);
+  }
+  receive(root, [...args, "--max-qualification-samples", "2"], 0);
+  assert.equal(readFileSync(join(root, "a.md"), "utf8"), "*text*\n");
+});
 test("profile sample admission follows ordinary disabled and scalar capacity controls", (t) => {
   const root = consumer(t, {
     "p.json": JSON.stringify({ requiredConsecutiveSamples: 101 }),
