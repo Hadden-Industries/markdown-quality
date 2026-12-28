@@ -6,10 +6,18 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import Ajv from "ajv";
 import { consumer } from "./helpers.js";
-import { lstatSync, readFileSync, unlinkSync } from "node:fs";
+import {
+  closeSync,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  unlinkSync,
+} from "node:fs";
 import { join } from "node:path";
 import { fixtureGit } from "./fixture-git.js";
 import { eventState } from "../src/event-state.js";
+import { executionFrame } from "../src/execution-frame.js";
 import { rejectEvidence } from "./event-evidence.js";
 import {
   validateMarkdownEvent,
@@ -1368,7 +1376,7 @@ test("implicit controls retain their default identities", (t) => {
   });
 });
 for (const analyzerLimits of [{ maxConfigurationBytes: 512 }, false])
-  test(`visible configuration controls require a multi-digit size, analyzerLimits=${JSON.stringify(analyzerLimits)}`, (t) => {
+  test(`virtual request counts every policy size, analyzerLimits=${JSON.stringify(analyzerLimits)}`, (t) => {
     const root = consumer(t, {}, { analyzerLimits });
     for (const config of [undefined, ".markdown-quality.json"]) {
       const records = receive(
@@ -1378,12 +1386,8 @@ for (const analyzerLimits of [{ maxConfigurationBytes: 512 }, false])
         "",
       );
       const fixture = virtualFixture(records[0], "a.md");
-      for (const observation of fixture.policyObservations)
-        observation.size = Buffer.byteLength(
-          JSON.stringify({ analyzerLimits }),
-        );
       const minimum = virtualSize(fixture, "/", config);
-      if (!config) assert.equal(minimum, 928);
+      if (!config) assert.equal(minimum, 944);
       const open = structuredClone(records[0]);
       requestLimit(open, minimum);
       open.stdinRequestBytes = String(minimum);
@@ -1481,10 +1485,21 @@ test("an incomplete source with findings has passed aggregate admission", (t) =>
   });
 });
 function virtualFixture(open, path, root = "/", profile = {}) {
-  const stat = (file) => lstatSync(file, { bigint: true });
   const id = ({ dev, ino, birthtimeNs }) => [dev, ino, birthtimeNs].join(":");
   const measured = root !== "/";
-  const identity = measured ? id(stat(root)) : "0:0:0";
+  const identity = measured ? id(lstatSync(root, { bigint: true })) : "0:0:0";
+  const fileMetadata = (member) => {
+    if (!measured) return { identity, mode: "32768" };
+    // Files use handle identities. On older Windows Node versions the
+    // device number from lstat can differ from the one on the handle.
+    const fd = openSync(join(root, member), "r");
+    try {
+      const stat = fstatSync(fd, { bigint: true });
+      return { identity: id(stat), mode: String(stat.mode) };
+    } finally {
+      closeSync(fd);
+    }
+  };
   const observation = (role, member, sha256, maxBytes) => ({
     role,
     member,
@@ -1496,14 +1511,11 @@ function virtualFixture(open, path, root = "/", profile = {}) {
           kind: "file",
           sha256,
           parentIdentity: identity,
-          identity: measured ? id(stat(join(root, member))) : identity,
+          ...fileMetadata(member),
           linkCount: "1",
-          mode: measured ? String(stat(join(root, member)).mode) : "32768",
-          size: measured
-            ? Number(stat(join(root, member)).size)
-            : role === "profile"
-              ? JSON.stringify(profile).length
-              : 2,
+          // A quoted 16-character stand-in occupies the same 18 bytes
+          // as the private JSON number, independently of its spelling.
+          size: "0000000000000000",
           maxBytes,
           allowHardLinks: false,
           document: false,
@@ -1603,7 +1615,7 @@ for (const virtual of [false, true])
       ])
         rejectEvidence(records, 0, ([open]) => setLimit(open, String(value)));
     });
-function virtualSize(fixture, root, config) {
+function virtualSize(fixture, root, config, input = "") {
   let maxRequestBytes = 1;
   for (;;) {
     const frame = {
@@ -1612,7 +1624,11 @@ function virtualSize(fixture, root, config) {
         root,
         config,
         analyzerLimits: {},
-        document: { path: "a.md", requestId: null, contentBase64: "" },
+        document: {
+          path: "a.md",
+          requestId: null,
+          contentBase64: Buffer.from(input).toString("base64"),
+        },
       },
       internal: {
         raw: false,
@@ -1625,6 +1641,121 @@ function virtualSize(fixture, root, config) {
     maxRequestBytes = length;
   }
 }
+const policyName = ".markdown-quality.json";
+const exponentPolicy =
+  '{"analyzerLimits":{"maxConfigurationBytes":1e3,"maxTotalDiagnostics":9,"maxDocumentDiagnostics":9}}';
+const sharedProfile = { analyzerLimits: false };
+for (const [label, policy, config, profile, input = ""] of [
+  [
+    "numeric controls",
+    '{"analyzerLimits":{"maxConfigurationBytes":512,"maxTotalDocumentBytes":9,"maxDocumentDiagnostics":9}}',
+  ],
+  ["shared profile", JSON.stringify(sharedProfile), policyName, sharedProfile],
+  ...[99, 100].map((bytes) => [
+    `dependency ${bytes}`,
+    '{"analyzerLimits":{"maxConfigurationBytes":512}}'.padEnd(bytes),
+    "policy.md",
+    undefined,
+    "[P](policy.md#x)",
+  ]),
+  ["exponent", exponentPolicy],
+  ["decimal", JSON.stringify(JSON.parse(exponentPolicy))],
+])
+  test(`virtual observation width covers ${label}`, (t) => {
+    const root = consumer(t, { [config ?? policyName]: policy });
+    const args = [
+      ...virtualCheck,
+      ...(config ? ["--config", config] : []),
+      ...(profile ? ["--execution-profile", config] : []),
+    ];
+    const status = input ? 1 : 0;
+    const records = receive(root, args, status, input);
+    if (input)
+      assert.equal(
+        records.find((e) => e.type === "dependency").byteLength,
+        String(Buffer.byteLength(policy)),
+      );
+    const size = (dir) =>
+      virtualSize(
+        virtualFixture(records[0], "a.md", dir, profile),
+        dir,
+        config,
+        input,
+      );
+    const minimum = size("/");
+    if (!config) assert.equal(minimum, 944);
+    const open = structuredClone(records[0]);
+    requestLimit(open, minimum);
+    open.stdinRequestBytes = String(minimum);
+    const state = eventState(open);
+    for (const record of records.slice(1, -1)) state.accept(record);
+    rejectEvidence(records, status, ([opening]) => {
+      requestLimit(opening, minimum - 1);
+      opening.stdinRequestBytes = String(minimum - 1);
+    });
+    const actual = size(root);
+    assert.equal(records[0].stdinRequestBytes, String(actual));
+    const limited = (value) =>
+      receive(
+        root,
+        args.map((arg) => (arg === "9999" ? String(value) : arg)),
+        value === actual ? status : 2,
+        input,
+      );
+    assert.equal(limited(actual)[0].stdinRequestBytes, String(actual));
+    assert.equal(limited(actual - 1)[0].code, "REQUEST_LIMIT");
+  });
+test("virtual observation width round trips file sizes only for CLI documents", () => {
+  const file = (size) => ({ kind: "file", size });
+  const absent = { kind: "absent" };
+  const internal = {
+    cliScope: { virtual: "a.md" },
+    policyObservations: [file(0), absent],
+  };
+  const snapshot = {
+    observation: file(100),
+    runtimeObservations: [file(Number.MAX_SAFE_INTEGER)],
+  };
+  const document = {};
+  const check = { mode: "check", document };
+  const frame = executionFrame(check, internal, snapshot, {});
+  const encoded = JSON.stringify(frame);
+  for (const size of [
+    "0.0000000000000000",
+    "100.00000000000000",
+    "9007199254740991.0",
+  ])
+    assert.ok(encoded.includes('"size":' + size + "}"));
+  assert.equal(snapshot.observation.size, 100);
+  assert.equal(internal.policyObservations[0].size, 0);
+  const decoded = JSON.parse(encoded).internal;
+  assert.deepEqual(decoded.policyObservations, internal.policyObservations);
+  assert.deepEqual(
+    decoded.profileSnapshot.runtimeObservations,
+    snapshot.runtimeObservations,
+  );
+  assert.deepEqual(decoded.profileSnapshot.observation, snapshot.observation);
+  for (const size of [-1, 0.5, "1", Number.MAX_SAFE_INTEGER + 1])
+    assert.throws(
+      () =>
+        executionFrame(
+          check,
+          internal,
+          { ...snapshot, observation: file(size) },
+          {},
+        ),
+      /observation size/u,
+    );
+  for (const [request, scope] of [
+    [{ mode: "check" }, internal],
+    [check, {}],
+    [check, { raw: true }],
+    [{ mode: "format", document }, internal],
+  ]) {
+    const direct = executionFrame(request, scope, snapshot, {});
+    assert.equal(direct.internal.profileSnapshot.observation.size, 100);
+  }
+});
 for (const [config, profile] of [
   [undefined, {}],
   [".markdown-quality.json", { analyzerLimits: false }],

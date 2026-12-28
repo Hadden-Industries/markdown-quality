@@ -18,7 +18,7 @@ import { fileIdentity } from "./regular-file.js";
 // Shortest absolute root and decimal stat components, never checkout data.
 const rootMinimum = "/";
 const identityMinimum = fileIdentity({ dev: 0, ino: 0, birthtimeNs: 0 });
-function observationMinimum(role, member, sha256, maxBytes, value = {}) {
+function observationMinimum(role, member, sha256, maxBytes) {
   const common = {
     role,
     member,
@@ -33,10 +33,8 @@ function observationMinimum(role, member, sha256, maxBytes, value = {}) {
     identity: identityMinimum,
     linkCount: "1",
     mode: String(constants.S_IFREG),
-    // Count required JSON keys without assuming how numbers were authored.
-    size: Buffer.byteLength(
-      JSON.stringify(value, (_, v) => (typeof v === "number" ? 1 : v)),
-    ),
+    // executionFrame uses a fixed-width number for every file size.
+    size: 0,
     sha256,
     maxBytes,
     allowHardLinks: false,
@@ -49,31 +47,21 @@ function observationMinimum(role, member, sha256, maxBytes, value = {}) {
 function stdinFrameMinimum(open, raw, { path, byteLength }) {
   const overrides = { analyzerLimits: {}, executionLimits: {} };
   const profile = {};
-  const configuration = {};
   let canDisableProfile = true;
-  let canDisableConfiguration = true;
   const controls = new Map(open.limits.map((item) => [item.name, item]));
   for (const { name, scope, key } of inventory(false)) {
     const { origin, value } = controls.get(name);
     if (scope === "admission") continue;
     const scalar = value === null ? null : Number(value);
-    if (origin === "configuration") {
+    if (origin === "configuration")
       requireEvent(
         scope === "analyzerLimits" && open.configurationBytesSha256 !== null,
       );
-      (configuration.analyzerLimits ??= {})[key] = scalar;
-    }
     if (
       origin === "execution-profile" ||
       origin === "unlimited:execution-profile"
     )
       requireEvent(open.profile.kind === "file");
-    if (
-      scope === "analyzerLimits" &&
-      !["invocation", "environment", "execution-profile"].includes(origin) &&
-      (origin !== "configuration" || value !== null)
-    )
-      canDisableConfiguration = false;
     if (
       scope === "analyzerLimits" &&
       !["invocation", "environment"].includes(origin) &&
@@ -89,12 +77,10 @@ function stdinFrameMinimum(open, raw, { path, byteLength }) {
     } else if (!raw && origin === "unlimited:execution-profile")
       profile.resourceLimitMode = "unlimited";
   }
-  // Either layer can disable every analyzer ceiling with one boolean.
+  // The profile can disable every analyzer ceiling with one boolean.
   // Higher-precedence overrides can conceal part of that choice.
   if (profile.analyzerLimits && canDisableProfile)
     profile.analyzerLimits = false;
-  if (configuration.analyzerLimits && canDisableConfiguration)
-    configuration.analyzerLimits = false;
   // Configuration cannot set its own bootstrap ceiling, nor can a profile.
   const policyLimit = controls.get("maxPolicyBytes");
   const configurationCeiling =
@@ -111,9 +97,6 @@ function stdinFrameMinimum(open, raw, { path, byteLength }) {
       policy.configurationOrigin.path,
       policy.configurationBytesSha256,
       configurationCeiling,
-      policy.configurationBytesSha256 === open.configurationBytesSha256
-        ? configuration
-        : {},
     );
   const frame = executionFrame(
     {
@@ -153,7 +136,6 @@ function stdinFrameMinimum(open, raw, { path, byteLength }) {
             open.profile.path,
             open.profile.bytesSha256,
             maxProfileBytes,
-            profile,
           ),
       runtimeObservations: [],
     },
