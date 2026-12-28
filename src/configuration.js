@@ -30,12 +30,13 @@ import {
   resolveResourcePolicy,
 } from "./resource-controls.js";
 import { loadExecutionProfile, profileLayer } from "./execution-profile.js";
+import { defaultConfigurationPath } from "./execution-defaults.js";
 
 const packaged = (name) => readFileSync(new URL(`../${name}`, import.meta.url));
 const schema = JSON.parse(packaged("schemas/configuration.schema.json"));
 const validate = compileSchema(schema);
 
-export const defaultConfigurationPath = ".markdown-quality.json";
+export { defaultConfigurationPath };
 
 // Versioned identity preimages. Changing a prefix or the canonical serializer is a
 // contract change; equivalent absent, {} and explicit inputs share effective identity.

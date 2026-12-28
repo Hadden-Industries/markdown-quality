@@ -91,6 +91,9 @@ export function commandEvents({
     facts.operationScope.kind === "repository" ? "execution" : "selection",
     {
       ...facts,
+      ...(admitted.stdin
+        ? { stdinRequestBytes: String(trusted.stdinRequestBytes) }
+        : {}),
       engine: result?.engine ?? profile.engine,
       runtime: result?.runtime ?? runtimeIdentity(),
       configurationOrigin: result?.configurationOrigin ?? null,

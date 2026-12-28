@@ -205,6 +205,8 @@ export async function runQualityRequest(request, options = {}, internal = {}) {
   const input = Buffer.from(JSON.stringify(frame));
   if (exceeds(input.length, limits.maxRequestBytes))
     fail("REQUEST_LIMIT", "Request exceeds the input framing bound.");
+  if (logical && (internal.raw || internal.cliScope))
+    internal.stdinRequestBytes = input.length;
   internal.checkpoint?.();
   return new Promise((resolve, reject) => {
     const child = spawn(

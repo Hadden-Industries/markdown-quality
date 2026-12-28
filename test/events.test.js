@@ -61,6 +61,9 @@ test("the named check recipient binds observed source, dependency, request, EOF 
     { code: "INVALID_EVENT" },
   );
   assert.equal(events[0].operationScope.kind, "selected-files");
+  rejectEvidence(events, 0, ([open]) => {
+    open.stdinRequestBytes = "335";
+  });
   assert.equal(events[0].completeRepositoryCheck, false);
   assert.equal(events[1].sha256, sha(original));
   assert.equal(events[1].byteLength, String(Buffer.byteLength(original)));
@@ -1300,6 +1303,97 @@ test("failed stdin assessment still names only one input", (t) => {
     );
   });
 });
+function requestLimit(open, bytes) {
+  open.limits.find((x) => x.name === "maxRequestBytes").value = String(bytes);
+}
+const virtualCheck = [
+  "check",
+  "--stdin",
+  "--stdin-filepath",
+  "a.md",
+  "--max-request-bytes",
+  "9999",
+];
+test("unread stdin still requires the worker framing on a known failure", (t) => {
+  const root = consumer(t, { "z.md": Buffer.of(255) });
+  unlinkSync(join(root, ".markdown-quality.json"));
+  const records = receive(root, virtualCheck, 2, "[Z](z.md#z)\n");
+  rejectEvidence(records, 2, (stream) => {
+    const source = stream.find((e) => e.type === "source");
+    Object.assign(source, {
+      analysisStatus: "not-requested",
+      sha256: null,
+      byteLength: null,
+    });
+    stream.splice(
+      stream.findIndex((e) => e.type === "dependency"),
+      1,
+    );
+    Object.assign(stream.at(-1), {
+      assessedPathCount: "0",
+      dependencyCount: "0",
+    });
+    requestLimit(stream[0], 500);
+    stream[0].stdinRequestBytes = "500";
+  });
+});
+test("implicit controls retain their default identities", (t) => {
+  const root = consumer(t, { "other.json": "{}" });
+  unlinkSync(join(root, ".markdown-quality.json"));
+  const records = receive(root, virtualCheck, 0, "");
+  rejectEvidence(records, 0, ([open]) => {
+    open.profile.path = "p.json";
+    requestLimit(open, 700);
+    open.stdinRequestBytes = "700";
+  });
+  for (const kind of ["inline", "trusted-request"])
+    rejectEvidence(records, 0, ([open]) => {
+      open.profile = { kind, path: null, bytesSha256: null };
+    });
+  rejectEvidence(records, 0, ([open]) => {
+    open.profile.path = "p.json";
+  });
+  rejectEvidence(records, 0, (stream) => {
+    for (const e of [stream[0], stream.at(-1)])
+      e.configurationOrigin.path = "c.json";
+  });
+  const override = receive(
+    root,
+    [...virtualCheck, "--config", "other.json"],
+    0,
+    "",
+  );
+  rejectEvidence(override, 0, ([open]) => {
+    open.rootPolicy.configurationOrigin.path = "c.json";
+  });
+});
+for (const analyzerLimits of [{ maxConfigurationBytes: 512 }, false])
+  test(`visible configuration controls require a multi-digit size, analyzerLimits=${JSON.stringify(analyzerLimits)}`, (t) => {
+    const root = consumer(t, {}, { analyzerLimits });
+    for (const config of [undefined, ".markdown-quality.json"]) {
+      const records = receive(
+        root,
+        [...virtualCheck, ...(config ? ["--config", config] : [])],
+        0,
+        "",
+      );
+      const fixture = virtualFixture(records[0], "a.md");
+      for (const observation of fixture.policyObservations)
+        observation.size = Buffer.byteLength(
+          JSON.stringify({ analyzerLimits }),
+        );
+      const minimum = virtualSize(fixture, "/", config);
+      if (!config) assert.equal(minimum, 928);
+      const open = structuredClone(records[0]);
+      requestLimit(open, minimum);
+      open.stdinRequestBytes = String(minimum);
+      eventState(open).accept(records[1]);
+      rejectEvidence(records, 0, ([opening]) => {
+        requestLimit(opening, minimum - 1);
+        opening.stdinRequestBytes = String(minimum - 1);
+      });
+    }
+  });
 test("unread sources cannot have layout findings", (t) => {
   const root = consumer(t, { "a.md": Buffer.of(255), "b.md": "_b_\n" });
   const diagnostic = receive(root, ["check", "b.md"], 1).find(
@@ -1454,8 +1548,9 @@ for (const virtual of [false, true])
   for (const input of ["Plain.\n", ""])
     test(`stdin requires request capacity, virtual=${virtual}, bytes=${input.length}`, (t) => {
       const path = virtual ? "café.md" : null;
+      const directory = consumer(t);
       const records = receive(
-        consumer(t),
+        directory,
         ["check", "--stdin", ...(virtual ? ["--stdin-filepath", path] : [])],
         0,
         input,
@@ -1464,33 +1559,41 @@ for (const virtual of [false, true])
       assert.equal(source.byteLength, String(input.length));
       const contentBase64 = Buffer.from(input).toString("base64");
       // Measure the visible projection independently, using real Base64.
-      const minimum = Buffer.byteLength(
-        JSON.stringify({
-          request: {
-            mode: "check",
-            analyzerLimits: {},
-            document: { path, requestId: null, contentBase64 },
-            ...(virtual ? { root: "/" } : {}),
-          },
-          internal: {
-            raw: !virtual,
-            profileSnapshot: {
-              origin: records[0].profile,
-              value: {},
-              observation: null,
-              runtimeObservations: [],
+      const size = (root) =>
+        Buffer.byteLength(
+          JSON.stringify({
+            request: {
+              mode: "check",
+              analyzerLimits: {},
+              document: { path, requestId: null, contentBase64 },
+              ...(virtual ? { root } : {}),
             },
-            ...(virtual ? virtualFixture(records[0], path) : {}),
-            invocation: { executionLimits: {} },
-          },
-        }),
-      );
+            internal: {
+              raw: !virtual,
+              profileSnapshot: {
+                origin: records[0].profile,
+                value: {},
+                observation: null,
+                runtimeObservations: [],
+              },
+              ...(virtual ? virtualFixture(records[0], path, root) : {}),
+              invocation: { executionLimits: {} },
+            },
+          }),
+        );
+      const minimum = size("/");
+      assert.equal(records[0].stdinRequestBytes, String(size(directory)));
+      rejectEvidence(records, 0, ([open]) => {
+        open.stdinRequestBytes = String(minimum - 1);
+        open.limits.find((x) => x.name === "maxRequestBytes").value = null;
+      });
       const setLimit = (open, value) => {
         open.limits.find((x) => x.name === "maxRequestBytes").value = value;
       };
       for (const value of [null, String(minimum)]) {
         const open = structuredClone(records[0]);
         setLimit(open, value);
+        open.stdinRequestBytes = String(minimum);
         eventState(open).accept(source);
       }
       for (const value of [
@@ -1500,6 +1603,28 @@ for (const virtual of [false, true])
       ])
         rejectEvidence(records, 0, ([open]) => setLimit(open, String(value)));
     });
+function virtualSize(fixture, root, config) {
+  let maxRequestBytes = 1;
+  for (;;) {
+    const frame = {
+      request: {
+        mode: "check",
+        root,
+        config,
+        analyzerLimits: {},
+        document: { path: "a.md", requestId: null, contentBase64: "" },
+      },
+      internal: {
+        raw: false,
+        ...fixture,
+        invocation: { executionLimits: { maxRequestBytes } },
+      },
+    };
+    const length = Buffer.byteLength(JSON.stringify(frame));
+    if (length === maxRequestBytes) return length;
+    maxRequestBytes = length;
+  }
+}
 for (const [config, profile] of [
   [undefined, {}],
   [".markdown-quality.json", { analyzerLimits: false }],
@@ -1528,39 +1653,26 @@ for (const [config, profile] of [
       "--max-request-bytes",
     ];
     const records = receive(root, [...args, "9999"], 0, "");
-    const size = (root) => {
-      let maxRequestBytes = 1;
-      for (;;) {
-        const frame = {
-          request: {
-            mode: "check",
-            root,
-            config,
-            analyzerLimits: {},
-            document: { path: "a.md", requestId: null, contentBase64: "" },
-          },
-          internal: {
-            raw: false,
-            ...virtualFixture(records[0], "a.md", root, profile),
-            invocation: { executionLimits: { maxRequestBytes } },
-          },
-        };
-        const length = Buffer.byteLength(JSON.stringify(frame));
-        if (length === maxRequestBytes) return length;
-        maxRequestBytes = length;
-      }
-    };
-    const setLimit = (open, n) => {
-      open.limits.find((x) => x.name === "maxRequestBytes").value = String(n);
-    };
+    const size = (root) =>
+      virtualSize(
+        virtualFixture(records[0], "a.md", root, profile),
+        root,
+        config,
+      );
     const minimum = size("/");
     const open = structuredClone(records[0]);
-    setLimit(open, minimum);
+    requestLimit(open, minimum);
+    open.stdinRequestBytes = String(minimum);
     eventState(open).accept(records.find((e) => e.type === "source"));
-    if (!config) rejectEvidence(records, 0, ([open]) => setLimit(open, 500));
-    rejectEvidence(records, 0, ([open]) => setLimit(open, minimum - 1));
+    if (!config)
+      rejectEvidence(records, 0, ([open]) => requestLimit(open, 500));
+    rejectEvidence(records, 0, ([open]) => {
+      open.stdinRequestBytes = String(minimum - 1);
+    });
     const actual = size(root);
-    receive(root, [...args, String(actual)], 0, "");
+    const exact = receive(root, [...args, String(actual)], 0, "");
+    assert.equal(exact[0].stdinRequestBytes, String(actual));
+    rejectEvidence(exact, 0, ([open]) => requestLimit(open, actual - 1));
     assert.equal(
       receive(root, [...args, String(actual - 1)], 2, "")[0].code,
       "REQUEST_LIMIT",
@@ -1570,6 +1682,14 @@ test("raw stdin includes the request ceiling in its own frame", (t) => {
   const root = consumer(t);
   const args = ["check", "--stdin", "--max-request-bytes"];
   const records = receive(root, [...args, "335"], 0, "Plain.\n");
+  assert.equal(records[0].stdinRequestBytes, "335");
+  rejectEvidence(records, 0, ([open]) => {
+    delete open.stdinRequestBytes;
+  });
+  for (const bytes of ["334", "336", "0", "9007199254740992"])
+    rejectEvidence(records, 0, ([open]) => {
+      open.stdinRequestBytes = bytes;
+    });
   assert.equal(
     receive(root, [...args, "334"], 2, "Plain.\n")[0].code,
     "REQUEST_LIMIT",

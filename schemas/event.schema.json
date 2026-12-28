@@ -181,6 +181,9 @@
         "operationScope": {
           "$ref": "#/definitions/operationScope"
         },
+        "stdinRequestBytes": {
+          "$ref": "#/definitions/count"
+        },
         "completeRepositoryCheck": {
           "type": "boolean"
         },

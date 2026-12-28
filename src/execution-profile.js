@@ -7,6 +7,7 @@ import { readBoundedFile } from "./consumer-root.js";
 import { directoryIdentity } from "./private-directory.js";
 import { admitKeys, decode, digest, fail } from "./contracts.js";
 import { engineIdentity } from "./engine-identity.js";
+import { defaultExecutionProfilePath } from "./execution-defaults.js";
 import {
   bootstrapCeiling,
   executionLimitKeys,
@@ -22,7 +23,7 @@ const executionProfileSchema = JSON.parse(
   ),
 );
 const validate = compileSchema(executionProfileSchema);
-export const defaultExecutionProfilePath = ".markdown-quality-execution.json";
+export { defaultExecutionProfilePath };
 export const executionProfileSchemaVersion = 4;
 
 /** Removed schema-1 spellings fail explicitly instead of silently restoring a default. */

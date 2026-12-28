@@ -8,7 +8,11 @@ import { inventory } from "./cli-controls.js";
 import { failureFacts } from "./event-contract.js";
 import { executionFrame, stdinDocument } from "./execution-frame.js";
 import { defaultAnalyzerLimits } from "./analyzer-limits.js";
-import { defaultExecutionLimits } from "./execution-defaults.js";
+import {
+  defaultConfigurationPath,
+  defaultExecutionLimits,
+  defaultExecutionProfilePath,
+} from "./execution-defaults.js";
 import { fileIdentity } from "./regular-file.js";
 
 // Shortest absolute root and decimal stat components, never checkout data.
@@ -45,18 +49,37 @@ function observationMinimum(role, member, sha256, maxBytes, value = {}) {
 function stdinFrameMinimum(open, raw, { path, byteLength }) {
   const overrides = { analyzerLimits: {}, executionLimits: {} };
   const profile = {};
-  let canDisableAnalyzer = true;
+  const configuration = {};
+  let canDisableProfile = true;
+  let canDisableConfiguration = true;
   const controls = new Map(open.limits.map((item) => [item.name, item]));
   for (const { name, scope, key } of inventory(false)) {
     const { origin, value } = controls.get(name);
     if (scope === "admission") continue;
+    const scalar = value === null ? null : Number(value);
+    if (origin === "configuration") {
+      requireEvent(
+        scope === "analyzerLimits" && open.configurationBytesSha256 !== null,
+      );
+      (configuration.analyzerLimits ??= {})[key] = scalar;
+    }
+    if (
+      origin === "execution-profile" ||
+      origin === "unlimited:execution-profile"
+    )
+      requireEvent(open.profile.kind === "file");
+    if (
+      scope === "analyzerLimits" &&
+      !["invocation", "environment", "execution-profile"].includes(origin) &&
+      (origin !== "configuration" || value !== null)
+    )
+      canDisableConfiguration = false;
     if (
       scope === "analyzerLimits" &&
       !["invocation", "environment"].includes(origin) &&
       (origin !== "execution-profile" || value !== null)
     )
-      canDisableAnalyzer = false;
-    const scalar = value === null ? null : Number(value);
+      canDisableProfile = false;
     if (["invocation", "environment"].includes(origin))
       overrides[scope][key] = scalar;
     else if (!raw && origin === "execution-profile") {
@@ -66,9 +89,12 @@ function stdinFrameMinimum(open, raw, { path, byteLength }) {
     } else if (!raw && origin === "unlimited:execution-profile")
       profile.resourceLimitMode = "unlimited";
   }
-  // The profile can disable every analyzer ceiling with one boolean.
-  if (profile.analyzerLimits && canDisableAnalyzer)
+  // Either layer can disable every analyzer ceiling with one boolean.
+  // Higher-precedence overrides can conceal part of that choice.
+  if (profile.analyzerLimits && canDisableProfile)
     profile.analyzerLimits = false;
+  if (configuration.analyzerLimits && canDisableConfiguration)
+    configuration.analyzerLimits = false;
   // Configuration cannot set its own bootstrap ceiling, nor can a profile.
   const policyLimit = controls.get("maxPolicyBytes");
   const configurationCeiling =
@@ -85,6 +111,9 @@ function stdinFrameMinimum(open, raw, { path, byteLength }) {
       policy.configurationOrigin.path,
       policy.configurationBytesSha256,
       configurationCeiling,
+      policy.configurationBytesSha256 === open.configurationBytesSha256
+        ? configuration
+        : {},
     );
   const frame = executionFrame(
     {
@@ -132,7 +161,7 @@ function stdinFrameMinimum(open, raw, { path, byteLength }) {
   );
   return (
     BigInt(Buffer.byteLength(JSON.stringify(frame))) +
-    4n * ((BigInt(byteLength) + 2n) / 3n)
+    4n * ((BigInt(byteLength ?? 0) + 2n) / 3n)
   );
 }
 
@@ -256,17 +285,22 @@ function validateOpening(open) {
     (["intrinsic", "profile"].includes(open.policyOrigin)
       ? open.configurationOrigin === null &&
         open.configurationBytesSha256 === null
-      : policy(open)) &&
+      : policy(open) &&
+        (open.policyOrigin === "override" ||
+          open.configurationOrigin.path === defaultConfigurationPath)) &&
       (open.policyOrigin === "override"
         ? open.configurationOrigin.kind === "file" &&
           open.rootPolicy &&
-          policy(open.rootPolicy)
+          policy(open.rootPolicy) &&
+          open.rootPolicy.configurationOrigin.path === defaultConfigurationPath
         : open.rootPolicy === null) &&
       (open.policyOrigin === "profile") ===
         (open.effectiveConfigurationSha256 === null) &&
       (["absent", "file"].includes(open.profile.kind)
         ? member(open.profile.path, open.profile.bytesSha256)
         : open.profile.path === null) &&
+      (open.profile.kind !== "absent" ||
+        open.profile.path === defaultExecutionProfilePath) &&
       (open.profile.kind === "file") === (open.profile.bytesSha256 !== null),
   );
   return { controls: new Set(identities.keys()), member };
@@ -309,6 +343,15 @@ export function eventState(open) {
   function within(name, count) {
     const limit = limits.get(name);
     requireEvent(limit === null || BigInt(count) <= BigInt(limit));
+  }
+  requireEvent(stdin === Object.hasOwn(open, "stdinRequestBytes"));
+  if (stdin) {
+    requireEvent(
+      raw
+        ? open.profile.kind === "inline"
+        : ["file", "absent"].includes(open.profile.kind),
+    );
+    within("maxRequestBytes", positiveInteger(open.stdinRequestBytes));
   }
   // operation.js admits input (including dependencies) and output batches
   // separately. An input read that failed admission can still have a digest.
@@ -526,13 +569,19 @@ export function eventState(open) {
         // Physical sources are read in the emitted UTF-8 order. Only
         // the last observed incomplete one could have failed admission.
         // Stdin already passed both byte checks before analysis.
+        // Even a known failure without a source digest crossed the worker
+        // boundary. The measured frame must cover every disclosed field.
+        if (stdin)
+          requireEvent(
+            stdinFrameMinimum(open, raw, event) <=
+              BigInt(open.stdinRequestBytes),
+          );
         if (event.sha256) {
           requireEvent(!unread);
           // A stdin buffer may use the same path as a physical control
           // without describing that file's bytes.
-          if (stdin)
-            within("maxRequestBytes", stdinFrameMinimum(open, raw, event));
-          else if (controls.has(path)) requireEvent(member(path, event.sha256));
+          if (!stdin && controls.has(path))
+            requireEvent(member(path, event.sha256));
           const bytes = documentBytes(event.byteLength);
           inputBytes += bytes;
           crossingSource = path;

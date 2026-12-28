@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Pure defaults shared with pre-admission CLI failure delivery. No operational
 // imports: discovery and metadata failures must not depend on installed policy.
+export const defaultConfigurationPath = ".markdown-quality.json";
+export const defaultExecutionProfilePath = ".markdown-quality-execution.json";
 export const defaultExecutionLimits = Object.freeze({
   executionTimeoutMs: 180_000,
   maxOutputBytes: 8_388_608,
