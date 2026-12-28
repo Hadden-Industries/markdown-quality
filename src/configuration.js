@@ -163,7 +163,7 @@ export function resolveEffectiveConfiguration(value, analyzerLimits) {
 }
 
 /** Only an ENOENT observation of the expected default member is proven absence. */
-function readConfigurationInput(root, config, ceiling, snapshot) {
+function readConfigurationInput(root, config, ceiling, snapshot, checkpoint) {
   if (config === undefined) {
     const path = join(root, defaultConfigurationPath);
     let stat;
@@ -201,6 +201,7 @@ function readConfigurationInput(root, config, ceiling, snapshot) {
       ceiling,
       "CONFIG_LIMIT",
       "Configuration exceeds its admission ceiling.",
+      { checkpoint },
     );
   } catch (error) {
     if (error.code === "ENOENT")
@@ -268,6 +269,7 @@ export function loadConfiguration(options = {}, internal = {}) {
         options.config,
         bootstrapCeiling("maxConfigurationBytes", [executionLayer, invocation]),
         internal.trustedPolicy?.source,
+        internal.checkpoint,
       );
   // Only the identical, bounded snapshot can reuse the sparse policy facts.
   // Its generated defaults are still subject to schema and semantic validation.

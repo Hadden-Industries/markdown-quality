@@ -24,7 +24,7 @@ export async function main(args = process.argv.slice(2)) {
     deadline,
     delivery,
     stage = "input",
-    startedOutput = false;
+    discoveryStarted = false;
   let failureDelivery = cliFailureControls();
   function applyLimits(limits) {
     deadline?.dispose();
@@ -52,7 +52,7 @@ export async function main(args = process.argv.slice(2)) {
       },
     });
     if (admitted.discovery !== undefined || admitted.version) {
-      startedOutput = true;
+      discoveryStarted = true;
       await writeOutput(
         process.stdout,
         admitted.version ? packageVersion() : admitted.discovery,
@@ -110,7 +110,6 @@ export async function main(args = process.argv.slice(2)) {
     delivery.reserve(events());
     deadline.remaining();
     const records = events();
-    startedOutput = true;
     await delivery.records(records.prefix());
     deadline.remaining();
     delivery.checkpoint();
@@ -118,7 +117,7 @@ export async function main(args = process.argv.slice(2)) {
     process.exitCode = report.passed ? 0 : 1;
   } catch (error) {
     process.exitCode = 2;
-    if (startedOutput) return;
+    if (discoveryStarted || delivery?.started) return;
     delivery ??= createDelivery(failureDelivery);
     if (!admitted) {
       await delivery.failure(

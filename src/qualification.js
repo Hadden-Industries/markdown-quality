@@ -23,7 +23,7 @@ import {
   readQualificationFile,
   writeQualificationFile,
 } from "./qualification-files.js";
-import { readExecutionProfile } from "./execution-profile.js";
+import { readProfileWithCheckpoint } from "./execution-profile.js";
 import { executionEnvironment } from "./execution.js";
 import {
   admitKeys,
@@ -42,6 +42,7 @@ import {
 import { admitCheckEvidence } from "./result-validation.js";
 import {
   inspectCandidateData,
+  resolveTrustedPolicy,
   stagedDataManifest,
   stagedPolicyPath,
 } from "./candidate-staging.js";
@@ -302,12 +303,15 @@ export async function runGitQualification(options, internal = {}) {
   )
     fail("UNSAFE_ROOT", "Qualification roots require no linked parents.");
   checkpoint?.();
-  const profile = readExecutionProfile({
-    root: trustedRoot,
-    profile: profilePath,
-    purpose: "qualification",
-    invocation,
-  });
+  const profile = readProfileWithCheckpoint(
+    {
+      root: trustedRoot,
+      profile: profilePath,
+      purpose: "qualification",
+      invocation,
+    },
+    checkpoint,
+  );
   // The CLI observes admitted scalar controls, never an unread profile's claims.
   internal.profileObserved?.(structuredClone(profile));
   if (
@@ -515,15 +519,17 @@ export async function runGitQualification(options, internal = {}) {
     fail("REQUEST_LIMIT", "Qualification request exceeds its admission bound.");
   // Bind the receipt to the JSON representation the runner actually receives,
   // even when an SDK caller supplies optional values or changes them later.
-  const serializedWorkflow = JSON.parse(decode(requestBytes)).workflow;
+  const {
+    workflow: serializedWorkflow,
+    resourceInvocation: serializedInvocation,
+  } = JSON.parse(decode(requestBytes));
   checkpoint?.();
   writeQualificationFile(outputRoot, "request.json", requestBytes);
   const runner = fileURLToPath(
     new URL("./qualification-runner.js", import.meta.url),
   );
   internal.checkpoint?.();
-  internal.analysisStarted?.();
-  const child = spawn(
+  const status = await observeQualification(
     pythonExecutablePath,
     [
       "-I",
@@ -535,20 +541,49 @@ export async function runGitQualification(options, internal = {}) {
       outputRoot,
       String(profile.maxRequestBytes),
     ],
-    {
-      env: executionEnvironment(),
-      windowsHide: true,
-      stdio: ["ignore", "ignore", "pipe"],
-    },
+    profile.maxOutputBytes,
+    internal,
   );
+  return readObservedWindow(
+    {
+      outputRoot,
+      outputIdentity,
+      status,
+      profile,
+      verifiedProducer,
+      candidate,
+      trusted,
+      trustedRoot,
+      resourceInvocation: serializedInvocation,
+      workflow: serializedWorkflow,
+      checkpoint,
+      observer,
+      gitExecutablePath,
+    },
+    internal.evidenceObserved,
+  );
+}
+
+export async function observeQualification(
+  executable,
+  args,
+  maxOutputBytes,
+  internal,
+) {
+  const child = spawn(executable, args, {
+    env: executionEnvironment(),
+    windowsHide: true,
+    stdio: ["ignore", "ignore", "pipe"],
+  });
   // SIGTERM lets Linux reap its group. Windows closes the owning Job on exit.
   // Wait for close, including stderr, before publishing any result.
   let errorBytes = 0;
   const cancel = () => child.kill();
   internal.signal?.addEventListener("abort", cancel, { once: true });
+  child.once("spawn", () => internal.analysisStarted?.());
   child.stderr.on("data", (bytes) => {
     errorBytes += bytes.length;
-    if (exceeds(errorBytes, profile.maxOutputBytes)) cancel();
+    if (exceeds(errorBytes, maxOutputBytes)) cancel();
   });
   let status;
   try {
@@ -560,43 +595,31 @@ export async function runGitQualification(options, internal = {}) {
     internal.signal?.removeEventListener("abort", cancel);
   }
   internal.checkpoint?.();
-  if (exceeds(errorBytes, profile.maxOutputBytes))
+  if (exceeds(errorBytes, maxOutputBytes))
     fail("REPORT_LIMIT", "Observer stderr exceeded its bound.");
-  return readObservedWindow(
-    {
-      outputRoot,
-      outputIdentity,
-      status,
-      profile,
-      verifiedProducer,
-      candidate,
-      trusted,
-      workflow: serializedWorkflow,
-      checkpoint,
-      observer,
-      gitExecutablePath,
-    },
-    internal.evidenceObserved,
-  );
+  return status;
 }
 
-/** Derive both checkout inventories and the entire SDK selection from
- * verified Git paths and the staged trusted policy, never a receipt list.
- * Checkout paths already use the SDK's code-unit order. */
+/** Derive both inventories from verified Git paths and the independently
+ * resolved policy. Checkout paths already use the SDK's code-unit order. */
 export function qualificationSelection(
-  root,
-  profile,
+  { snapshot, config, configurationSource },
   candidate,
   trusted,
   checkpoint,
 ) {
-  const snapshot = readQualificationFile(
-    root,
-    stagedPolicyPath,
-    profile.analyzerLimits.maxConfigurationBytes,
-    { limitCode: "CONFIG_LIMIT", checkpoint },
-  ).bytes;
-  const config = JSON.parse(decode(snapshot));
+  if (
+    !isDeepStrictEqual(configurationSource, {
+      kind:
+        trusted.configurationSourceSha256 === null ? "default-absent" : "file",
+      path: defaultConfigurationPath,
+      bytesSha256: trusted.configurationSourceSha256,
+    })
+  )
+    fail(
+      "CHECKOUT_CHANGED",
+      "Trusted policy differs from the verified Git source.",
+    );
   const decide = createPathDecision(config);
   const recorded = ({
     trackedPaths,
@@ -627,19 +650,30 @@ export function qualificationSelection(
   return {
     candidate: inventory,
     trusted: recorded(trusted),
-    configurationSource: {
-      kind:
-        trusted.configurationSourceSha256 === null ? "default-absent" : "file",
-      path: defaultConfigurationPath,
-      bytesSha256: trusted.configurationSourceSha256,
-    },
+    configurationSource,
     files,
     omissions,
     reconciliationDecisions,
     config,
+    snapshot,
     configurationBytesSha256: digest(snapshot),
     effectiveConfigurationSha256: effectiveConfigurationSha256(config),
   };
+}
+
+/** Enforce the separate configuration ceiling before reading the whole stage. */
+export function verifyStagedPolicy(root, profile, expected, checkpoint) {
+  const { bytes } = readQualificationFile(
+    root,
+    stagedPolicyPath,
+    profile.analyzerLimits.maxConfigurationBytes,
+    { limitCode: "CONFIG_LIMIT", checkpoint },
+  );
+  if (!bytes.equals(expected.snapshot))
+    fail(
+      "STAGED_DATA_CHANGED",
+      "Staged policy differs from the verified trusted configuration.",
+    );
 }
 
 export function admitQualificationSelection(result, expected, exitCode) {
@@ -675,6 +709,8 @@ export function readObservedWindow(
     verifiedProducer,
     candidate,
     trusted,
+    trustedRoot,
+    resourceInvocation,
     workflow,
     checkpoint,
     observer,
@@ -716,12 +752,25 @@ export function readObservedWindow(
       "Observer exit/profile/completion evidence is inconsistent.",
     );
   let first,
+    firstManifest,
     maximum = 0;
-  const gitSha256 = digest(readFileSync(gitExecutablePath));
-  const data = diagnostic ? undefined : safePath(outputRoot, "sample-1/data");
+  const gitSha256 = diagnostic
+    ? undefined
+    : digest(readFileSync(gitExecutablePath));
   const expected = diagnostic
     ? undefined
-    : qualificationSelection(data, profile, candidate, trusted, checkpoint);
+    : qualificationSelection(
+        resolveTrustedPolicy(
+          trustedRoot,
+          profile,
+          resourceInvocation,
+          undefined,
+          checkpoint,
+        ),
+        candidate,
+        trusted,
+        checkpoint,
+      );
   const natural = (value) => Number.isSafeInteger(value) && value >= 0;
   for (const [offset, sample] of report.samples.entries()) {
     checkpoint?.();
@@ -799,13 +848,8 @@ export function readObservedWindow(
         "Sample receipt differs from the trusted observation.",
       );
     admitQualificationSelection(result, expected, status);
-    first ??= receipt;
-    maximum = Math.max(maximum, checkerElapsedMs);
-  }
-  if (!diagnostic && report.maxObservedCheckDurationMs !== maximum)
-    fail("INVALID_RESULT", "Sample durations differ from the observed window.");
-  if (evidenceObserved) {
-    const { result, staging } = first;
+    const data = safePath(outputRoot, `sample-${offset + 1}/data`);
+    verifyStagedPolicy(data, profile, expected, checkpoint);
     const manifest = stagedDataManifest(data, profile, checkpoint);
     const policy = manifest.records.find(
       (item) => item.path === stagedPolicyPath,
@@ -819,6 +863,15 @@ export function readObservedWindow(
         "STAGED_DATA_CHANGED",
         "Staged data differs from the observed receipt.",
       );
+    firstManifest ??= manifest;
+    first ??= receipt;
+    maximum = Math.max(maximum, checkerElapsedMs);
+  }
+  if (!diagnostic && report.maxObservedCheckDurationMs !== maximum)
+    fail("INVALID_RESULT", "Sample durations differ from the observed window.");
+  if (evidenceObserved) {
+    const { result } = first;
+    const manifest = firstManifest;
     const inputs = [];
     for (const { type, path, size, sha256 } of manifest.records) {
       checkpoint?.();

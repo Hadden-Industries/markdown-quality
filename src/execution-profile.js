@@ -104,7 +104,10 @@ export function profileLayer(value, origin = "execution-profile") {
  * the exact default file at the root. Default-file absence keeps finite package
  * defaults; present malformed, unreadable, linked or incompatible input fails.
  */
-export function loadExecutionProfile({ root, profile, invocation }) {
+export function loadExecutionProfile(
+  { root, profile, invocation },
+  checkpoint,
+) {
   if (profile !== null && typeof profile === "object") {
     if (Array.isArray(profile))
       fail("INVALID_PROFILE", "Execution profile must be a JSON object.");
@@ -131,6 +134,7 @@ export function loadExecutionProfile({ root, profile, invocation }) {
       bootstrapCeiling("maxProfileBytes", [invocation]),
       "PROFILE_LIMIT",
       "Execution profile exceeds its bootstrap admission ceiling.",
+      { checkpoint },
     );
   } catch (error) {
     if (error.code === "ENOENT") {
@@ -154,6 +158,7 @@ export function loadExecutionProfile({ root, profile, invocation }) {
     }
     throw error;
   }
+  checkpoint?.();
   const { bytes, observation } = input;
   let value;
   try {
@@ -173,7 +178,7 @@ export function loadExecutionProfile({ root, profile, invocation }) {
   };
 }
 
-function readRuntimeDeclarations(root, runtimes, ceiling) {
+function readRuntimeDeclarations(root, runtimes, ceiling, checkpoint) {
   const declarations = {},
     observations = [],
     versions = {};
@@ -184,7 +189,9 @@ function readRuntimeDeclarations(root, runtimes, ceiling) {
       ceiling,
       "PROFILE_LIMIT",
       "Runtime declaration exceeds its admission ceiling.",
+      { checkpoint },
     );
+    checkpoint?.();
     let version = decode(content).trim();
     if (reference.pointer !== undefined) {
       let parsed;
@@ -229,6 +236,10 @@ function readRuntimeDeclarations(root, runtimes, ceiling) {
  * staging/observation declarations; ordinary operations require none of them.
  */
 export function readExecutionProfile(options) {
+  return readProfileWithCheckpoint(options);
+}
+
+export function readProfileWithCheckpoint(options, checkpoint) {
   admitKeys(options, ["root", "profile", "invocation", "purpose"]);
   const {
     root: requestedRoot,
@@ -242,8 +253,11 @@ export function readExecutionProfile(options) {
     fail("UNSAFE_ROOT", "Profile root must have no linked parents.");
   if (!["ordinary", "qualification"].includes(purpose))
     fail("INVALID_PROFILE", "Unknown execution profile purpose.");
-  const loaded = loadExecutionProfile({ root, profile, invocation });
-  return resolveLoadedProfile(root, loaded, invocation, purpose);
+  const loaded = loadExecutionProfile(
+    { root, profile, invocation },
+    checkpoint,
+  );
+  return resolveLoadedProfile(root, loaded, invocation, purpose, checkpoint);
 }
 
 /** Resolve the already admitted profile and retain its runtime file observations
@@ -254,6 +268,7 @@ export function resolveLoadedProfile(
   loaded,
   invocation,
   purpose = "ordinary",
+  checkpoint,
 ) {
   const policy = resolveResourcePolicy([
     profileLayer(loaded.value),
@@ -302,6 +317,7 @@ export function resolveLoadedProfile(
     root,
     value.runtimes,
     limits.maxRuntimeDeclarationBytes,
+    checkpoint,
   );
   loaded.runtimeObservations = observations;
   return {

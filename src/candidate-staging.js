@@ -178,6 +178,59 @@ function stagedIdentity(root, profile, includeManifest, checkpoint) {
   };
 }
 
+/** Resolve from the trusted checkout and the admitted profile, independently
+ * of any staged files or observer receipts. */
+export function resolveTrustedPolicy(
+  trustedRoot,
+  profile,
+  invocation,
+  config,
+  checkpoint,
+) {
+  checkpoint?.();
+  // The trusted profile owns analyzer resources; candidate data has no authority.
+  const trusted = loadConfiguration(
+    {
+      root: trustedRoot,
+      config,
+      analyzerLimits: invocation.analyzerLimits,
+      resourceLimitMode: invocation.resourceLimitMode,
+      executionLimits: invocation.executionLimits,
+    },
+    {
+      checkpoint,
+      profileSnapshot: {
+        origin: {
+          kind: "file",
+          path: profile.profilePath,
+          bytesSha256: profile.profileSha256,
+        },
+        value: profile.sparseProfile,
+        observation: null,
+      },
+    },
+  );
+  const { kind, path } = trusted.provenance.configurationOrigin;
+  const configurationSource = {
+    kind,
+    path,
+    bytesSha256: trusted.provenance.configurationBytesSha256,
+  };
+  const snapshot = Buffer.from(canonicalJson(trusted.config) + "\n");
+  if (exceeds(snapshot.length, profile.analyzerLimits.maxConfigurationBytes))
+    fail(
+      "CONFIG_LIMIT",
+      "Trusted policy snapshot exceeds its admission bound.",
+    );
+  checkpoint?.();
+  return {
+    configurationSource,
+    snapshot,
+    authored: trusted.authored,
+    config: trusted.config,
+  };
+}
+
 /** Stage candidate data under an independently read trusted profile and policy.
  * Trusted absence of a configuration resolves package defaults in the trusted checkout,
  * never in the candidate; the effective result is materialized as an owned snapshot
@@ -244,39 +297,8 @@ export function stageTrustedCandidate(options, analyzerLimits) {
     purpose: "qualification",
     invocation,
   });
-  // The trusted profile owns analyzer resources; candidate data has no authority.
-  const trusted = loadConfiguration(
-    {
-      root: trustedRoot,
-      config,
-      analyzerLimits,
-      resourceLimitMode: options.resourceLimitMode,
-      executionLimits: options.executionLimits,
-    },
-    {
-      profileSnapshot: {
-        origin: {
-          kind: "file",
-          path: profile.profilePath,
-          bytesSha256: profile.profileSha256,
-        },
-        value: profile.sparseProfile,
-        observation: null,
-      },
-    },
-  );
-  const { kind, path } = trusted.provenance.configurationOrigin;
-  const configurationSource = {
-    kind,
-    path,
-    bytesSha256: trusted.provenance.configurationBytesSha256,
-  };
-  const snapshot = Buffer.from(canonicalJson(trusted.config) + "\n");
-  if (exceeds(snapshot.length, profile.analyzerLimits.maxConfigurationBytes))
-    fail(
-      "CONFIG_LIMIT",
-      "Trusted policy snapshot exceeds its admission bound.",
-    );
+  const policy = resolveTrustedPolicy(trustedRoot, profile, invocation, config);
+  const { configurationSource, snapshot } = policy;
   const inventory = tree(candidateRoot, profile, true);
   if (
     exceeds(inventory.bytes + snapshot.length, profile.maxStagedDataBytes) ||
@@ -352,10 +374,11 @@ export function stageTrustedCandidate(options, analyzerLimits) {
   };
   return {
     staging,
+    policy,
     trustedPolicy: {
       source: configurationSource,
       sha256: staging.trustedConfigurationSnapshotSha256,
-      authored: trusted.authored,
+      authored: policy.authored,
     },
   };
 }

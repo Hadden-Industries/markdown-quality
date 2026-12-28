@@ -18,6 +18,7 @@ import {
 import {
   checkoutIdentity,
   qualificationSelection,
+  verifyStagedPolicy,
   admitQualificationSelection,
 } from "./qualification.js";
 import { matchesTrustedProducer } from "./qualification-producer.js";
@@ -60,7 +61,7 @@ const trusted = checkoutIdentity(
   request.trustedCommitId,
   request.profile,
 );
-const { staging, trustedPolicy } = stageTrustedCandidate(
+const { staging, trustedPolicy, policy } = stageTrustedCandidate(
   {
     candidateRoot: request.candidateRoot,
     trustedRoot: request.trustedRoot,
@@ -75,17 +76,8 @@ const profile = staging.profile;
 if (!isDeepStrictEqual(profile, request.profile))
   fail("PROFILE_CHANGED", "Trusted profile changed before execution.");
 const before = staging.stagedDataSha256;
-const expected = qualificationSelection(
-  outputRoot,
-  profile,
-  candidate,
-  trusted,
-);
-if (
-  expected.configurationBytesSha256 !==
-  staging.trustedConfigurationSnapshotSha256
-)
-  fail("CONFIG_CHANGED", "Trusted policy changed after staging.");
+const expected = qualificationSelection(policy, candidate, trusted);
+verifyStagedPolicy(outputRoot, profile, expected);
 const started = performance.now();
 // The trusted profile and snapshot own policy; the staged candidate's own files,
 // including any configuration or execution profile, are data only.

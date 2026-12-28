@@ -176,6 +176,9 @@ export function createDelivery({
         return error;
       }
     },
+    get started() {
+      return used > 0;
+    },
     get remaining() {
       return maxOutputBytes === null ? null : maxOutputBytes - used;
     },

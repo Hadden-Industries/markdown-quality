@@ -100,7 +100,7 @@ for (const [command, options, original, expected] of [
       assert.equal(readFileSync(path, "utf8"), expected);
     }
   });
-test("lightweight discovery and imports need no operation, policy, native tool or stdin", (t) => {
+function lightweightConsumer(t) {
   const root = consumer(t, { ".markdown-quality.json": "invalid" });
   mkdirSync(join(root, "src"));
   for (const name of [
@@ -121,12 +121,24 @@ test("lightweight discovery and imports need no operation, policy, native tool o
     join(root, "package.json"),
     JSON.stringify({ type: "module", version: "3.0.0" }),
   );
+  return root;
+}
+test("lightweight discovery and imports need no operation, policy, native tool or stdin", (t) => {
+  const root = lightweightConsumer(t);
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([key]) =>
+        !/^MARKDOWN_QUALITY_(?:TRUSTED|CANDIDATE)_(?:ROOT|COMMIT_ID|SHA)$/iu.test(
+          key,
+        ),
+    ),
+  );
   for (const name of ["cli.js", "qualify-git-cli.js"])
     for (const args of [[], ["--help"], ["--version"]]) {
       const child = spawnSync(
         process.execPath,
         [join(root, "src", name), ...args],
-        { cwd: root, encoding: "utf8", timeout: 5000 },
+        { env, cwd: root, encoding: "utf8", timeout: 5000 },
       );
       assert.equal(child.status, 0, child.stderr);
       assert.match(
@@ -1258,3 +1270,69 @@ test("raw source and transform guards reject oversized UTF-8 before EOF", async 
     assert.match(result.stderr, new RegExp(code));
   }
 });
+
+for (const mode of ["timeout", "cancel", "after-write"])
+  test("qualification interruption during delivery — " + mode, (t) => {
+    const root = lightweightConsumer(t);
+    writeFileSync(
+      join(root, "src/qualification.js"),
+      "export async function runGitQualification(_,internal){internal.analysisStarted();return {passed:true};}",
+    );
+    writeFileSync(
+      join(root, "src/cli-events.js"),
+      `
+ const mode=${JSON.stringify(mode)};
+ const opening={text:mode==="after-write"?"x".repeat(65536):""};
+ export function commandEvents(){
+   return {
+     *[Symbol.iterator](){yield opening;yield {};},
+     *prefix(){
+       yield opening;
+       if(mode==="timeout"){
+         const expired=performance.now()+1e8;
+         Object.defineProperty(performance,"now",{value:()=>expired});
+       }else process.emit("SIGINT");
+       yield {};
+     }
+   };
+ }`,
+    );
+    const child = spawnSync(
+      process.execPath,
+      [
+        join(root, "src/qualify-git-cli.js"),
+        "--candidate-root",
+        "candidate",
+        "--trusted-root",
+        "trusted",
+        "--output-root",
+        "out",
+        "--git-executable-path",
+        "git",
+        "--python-executable-path",
+        "python",
+        ...["candidate", "trusted", "producer", "workflow"].flatMap((key) => [
+          "--" + key + "-commit-id",
+          "a".repeat(40),
+        ]),
+        "--core-archive-sha256",
+        "a".repeat(64),
+        "--request-id",
+        "before-write",
+      ],
+      { cwd: root, encoding: "utf8", timeout: 5000 },
+    );
+    assert.equal(child.status, 2, child.stderr);
+    assert.equal(child.stderr, "");
+    if (mode === "after-write") {
+      assert.deepEqual(JSON.parse(child.stdout), { text: "x".repeat(65536) });
+      return;
+    }
+    const failure = JSON.parse(child.stdout);
+    assert.equal(failure.stage, "analysis");
+    assert.equal(
+      failure.code,
+      mode === "timeout" ? "EXECUTION_TIMEOUT" : "CANCELLED",
+    );
+    assert.equal(failure.requestId, "before-write");
+  });
