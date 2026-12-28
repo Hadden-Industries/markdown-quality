@@ -192,10 +192,10 @@ const booleans = [
   "update-links",
   "quiet",
 ];
-// Keep token boundaries on malformed commands so a consumed option value
-// or literal filename cannot select a reporting channel.
-function tokenize(args, qualification) {
-  const options = Object.fromEntries([
+const helpFlags = ["--help", "-h"];
+const versionFlags = ["--version", "-v"];
+function optionDefinitions(qualification) {
+  return Object.fromEntries([
     ...(qualification
       ? [...qualificationFlags, "request-id", ...scalarFlags(true)]
       : strings
@@ -205,6 +205,21 @@ function tokenize(args, qualification) {
       { type: "boolean" },
     ]),
   ]);
+}
+
+/** Reopen recorded option names without reading caller controls or identities. */
+export function cliOptionNames(qualification) {
+  return new Set([
+    ...helpFlags,
+    ...versionFlags,
+    ...Object.keys(optionDefinitions(qualification)).map((name) => "--" + name),
+  ]);
+}
+
+// Keep token boundaries on malformed commands so a consumed option value
+// or literal filename cannot select a reporting channel.
+function tokenize(args, qualification) {
+  const options = optionDefinitions(qualification);
   return {
     ...parseArgs({
       args,
@@ -242,16 +257,16 @@ export function admitCli(args, qualification = false, delivery = {}) {
     );
   if (
     (!args.length && !ambientIdentity) ||
-    (args.length === 1 && ["--help", "-h"].includes(args[0]))
+    (args.length === 1 && helpFlags.includes(args[0]))
   )
     return { discovery: usage(null, qualification) };
-  if (args.length === 1 && (args[0] === "--version" || args[0] === "-v"))
+  if (args.length === 1 && versionFlags.includes(args[0]))
     return { version: true };
   if (
     !qualification &&
     commands.includes(args[0]) &&
     args.length === 2 &&
-    ["--help", "-h"].includes(args[1])
+    helpFlags.includes(args[1])
   )
     return { discovery: usage(args[0]) };
   const bad = (message) => {

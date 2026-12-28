@@ -102,6 +102,47 @@ test("installed readback requires current commands and exits even when the recei
       "package/installed.json",
     );
     const original = JSON.parse(readFileSync(path));
+    const extra = (command, exit) =>
+      verifyInstalledCommands(layout, [
+        ...original.commands,
+        { command, exit },
+      ]);
+    const check = ["markdown-quality", "check"];
+    for (const [option, value] of [
+      ["--reconcile-inventory", "git"],
+      ["--no-analyzer-limits"],
+      ["--max-output-bytes", "1"],
+      ["--json"],
+      ["--files-json", "[]"],
+      ["--stdin-request"],
+      ["--resource-limit-mode", "unlimited"],
+      ["--no-limits"],
+      ["--native-archive-sha256", "a".repeat(64)],
+    ]) {
+      const prefix =
+        option === "--native-archive-sha256"
+          ? ["markdown-quality-qualify-git"]
+          : check;
+      for (const spelling of [
+        value ? [option, value] : [option],
+        [option + "=" + (value ?? "true")],
+      ]) {
+        const command = [...prefix, ...spelling];
+        for (const exit of [0, 1]) {
+          assert.throws(
+            () => extra(command, exit),
+            /installed command/iu,
+            command.join(" "),
+          );
+          extra([...check, "--", ...spelling], exit);
+        }
+        extra(command, 2);
+      }
+    }
+    extra([...check, "--request-id=--json", "--max-tool-output-bytes=1024"], 0);
+    extra([...check, "--no-capacity-limits", "--no-runtime-controls"], 0);
+    extra([...check, "--", "a.md", "--ndjson"], 0);
+    extra([...check, "--root", ".", "--ndjson", "--json"], 2);
     for (const mutate of [
       (cases) =>
         cases.fill({

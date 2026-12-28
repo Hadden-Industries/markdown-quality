@@ -639,6 +639,52 @@ test("published schema 4 and 6 checks compare and reject a logical substitution"
     message: /read-only physical check reports/u,
   });
 });
+test("migration guide stdin examples separate reports from source transforms", (t) => {
+  const guide = readFileSync(
+    join(repository, "docs/migration-guide.md"),
+    "utf8",
+  )
+    .split("### Migrate command lines")[1]
+    .split("\n## ")[0];
+  const root = consumer(t, { "draft.md": "Original.\n" });
+  for (const [operation, input, output] of [
+    ["format", "_text_\n", "*text*\n"],
+    ["normalize", "Cafe\u0301\n", "Caf\u00e9\n"],
+    ["check", "Plain.\n"],
+  ]) {
+    const args = [
+      operation,
+      "--stdin",
+      "--root",
+      ".",
+      "--stdin-filepath",
+      "draft.md",
+    ];
+    if (operation === "check") args.push("--ndjson");
+    const line =
+      "npm exec -- markdown-quality " + args.join(" ") + " < buffer.txt";
+    assert.ok(guide.split(/\r?\n/u).includes(line), line);
+    const child = spawnSync(process.execPath, [cli, ...args], {
+      cwd: root,
+      input,
+      windowsHide: true,
+      timeout: fixtureCommandTimeoutMs,
+    });
+    assert.ifError(child.error);
+    assert.equal(child.status, 0, child.stderr.toString());
+    if (operation === "check") {
+      assert.equal(
+        readEvents(child, { operation }).at(-1).type,
+        "selection-terminal",
+      );
+    } else {
+      assert.deepEqual(child.stdout, Buffer.from(output));
+      assert.throws(() => admitCli([...args, "--ndjson"]), /emit source/u);
+    }
+  }
+  assert.match(guide, /`processLogicalDocument`/u);
+  assert.equal(readFileSync(join(root, "draft.md"), "utf8"), "Original.\n");
+});
 test("consumer guide examples preserve literal scope, effects and editor bytes", (t) => {
   const guide = readFileSync(
     join(repository, "docs/consumer-guide.md"),

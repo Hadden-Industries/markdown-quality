@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { cliOptionNames } from "../src/cli-admission.js";
 import { hash, releaseBytes } from "./release-bytes.js";
 import { readFrozenCoreInputs } from "./frozen-core-inputs.js";
 import { snapperEngineIdentityFor } from "../src/snapper-tool.js";
@@ -118,6 +119,8 @@ function verifyWindow(root, label, producer, engine, context) {
 export function verifyInstalledCommands(layout, records) {
   const root = layout === "root" ? "." : "../..";
   const seen = [];
+  const options = cliOptionNames(false);
+  const qualificationOptions = cliOptionNames(true);
   for (const [index, { command, exit }] of records.entries()) {
     assert.ok(
       Array.isArray(command) &&
@@ -130,28 +133,31 @@ export function verifyInstalledCommands(layout, records) {
     );
     const args = [...command];
     if (exit !== 2) {
-      for (const token of args) {
-        if (token === "--") break;
-        assert.doesNotMatch(
-          token,
-          /^--(?:json|files-json|stdin-request|resource-limit-mode|no-limits)(?:=|$)/u,
-          "Retired installed command",
+      const delimiter = args.indexOf("--");
+      const beforeFiles = delimiter < 0 ? args : args.slice(0, delimiter);
+      const allowed =
+        args[0] === "markdown-quality" ? options : qualificationOptions;
+      for (const token of beforeFiles) {
+        if (!token.startsWith("-") || token === "-") continue;
+        assert.ok(
+          allowed.has(token.split("=", 1)[0]),
+          "Unknown installed command option: " + token,
         );
       }
-    }
-    // The dependency-only producer assigns IDs from the zero-based case position.
-    if (args[4] === "--ndjson") {
-      assert.equal(
-        args[5],
-        "--request-id",
-        "Missing installed command request ID",
-      );
-      assert.equal(
-        args[6],
-        "consumer-" + index,
-        "Wrong installed command request ID",
-      );
-      args.splice(5, 2);
+      // The dependency-only producer assigns IDs from the zero-based case position.
+      if (beforeFiles[4] === "--ndjson") {
+        assert.equal(
+          args[5],
+          "--request-id",
+          "Missing installed command request ID",
+        );
+        assert.equal(
+          args[6],
+          "consumer-" + index,
+          "Wrong installed command request ID",
+        );
+        args.splice(5, 2);
+      }
     }
     seen.push([exit, ...args]);
   }

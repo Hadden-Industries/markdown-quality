@@ -42,14 +42,26 @@ Use the [consumer guide](consumer-guide.md#choose-a-command-and-scope) to update
 - Remove `--reconcile-inventory git`.
   Full commands reconcile automatically.
   Supply `--all` or names alongside `--write` or `--dry-run` for physical repairs.
-- Replace `--json` with `--ndjson` and validate the event stream through EOF.
-  Replace `--stdin-request` with UTF-8 `--stdin` and a virtual filename for project policy.
+- For reports, including `check --stdin` and filesystem repairs, replace `--json` with `--ndjson` and validate the event stream through EOF.
+- Replace `--stdin-request` with `--stdin` and pipe UTF-8 Markdown directly.
+  Supply `--stdin-filepath` for project policy.
+  For `format --stdin` and `normalize --stdin`, remove `--json` without adding `--ndjson`.
+  These transforms write only Markdown source to stdout and reject `--ndjson`.
+  Use the SDK's `processLogicalDocument` for structured transform results.
   Keep JSON/base64 requests in the SDK transport.
 - Replace `--resource-limit-mode` and `--no-analyzer-limits` with explicit [resource controls](consumer-guide.md#execution-profiles-and-resource-controls) appropriate to each measurement.
   Use `--max-source-bytes`, `--max-total-source-bytes`, `--max-policy-bytes` and `--max-diagnostics` for document, aggregate source, configuration and total diagnostic limits.
   Use `--max-tool-output-bytes` for delivery and `--max-check-time-ms` for the operation deadline.
 - For [immutable qualification](centralized-contracts.md#trusted-staging-and-observation), remove positional arguments and supply the approved workflow revision.
   Read NDJSON directly.
+
+These examples apply project policy to the contents of `buffer.txt` as `draft.md`.
+
+```sh
+npm exec -- markdown-quality check --stdin --root . --stdin-filepath draft.md --ndjson < buffer.txt
+npm exec -- markdown-quality format --stdin --root . --stdin-filepath draft.md < buffer.txt
+npm exec -- markdown-quality normalize --stdin --root . --stdin-filepath draft.md < buffer.txt
+```
 
 ## First-party result identity
 
