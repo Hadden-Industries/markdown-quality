@@ -710,6 +710,12 @@ See each binary's `--help` for the supported flags.
 Host limits still apply.
 
 For example, `check --max-source-bytes 1048576 --max-check-time-ms 60000 --all` allows 1 MiB per document and 60 seconds for the operation.
+For `markdown-quality-qualify-git`, `--max-check-time-ms` or the environment field `maxCheckTimeMs` covers the entire command through event delivery.
+The default is 180,000 ms from startup.
+A trusted `unlimited` profile removes that default after admission.
+An explicit value, including `null`, controls only the command deadline.
+The trusted profile sets `executionTimeoutMs` per checker and `sampleTimeoutMs` per sample, including staging and observation.
+`--no-runtime-controls` disables the command and checker deadlines while preserving the sample window.
 `--max-tool-output-bytes` bounds complete delivery across events.
 `--cleanup-timeout-ms` controls cleanup separately.
 `--max-request-id-code-points` defaults to 1024.

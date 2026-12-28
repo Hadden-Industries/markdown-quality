@@ -54,14 +54,15 @@ export function inventory(qualification) {
     "maxRequestIdCodePoints",
   ].map((key) => {
     const name = names[key] ?? key;
+    const aggregate = qualification && name === "maxCheckTimeMs";
     return {
-      key,
+      key: aggregate ? name : key,
       name,
       flag: name
         .replace(/MiB/gu, "Mib")
         .replace(/[A-Z]/gu, (c) => "-" + c.toLowerCase()),
       scope:
-        key === "maxRequestIdCodePoints"
+        aggregate || key === "maxRequestIdCodePoints"
           ? "admission"
           : Object.hasOwn(defaultAnalyzerLimits, key)
             ? "analyzerLimits"
@@ -74,6 +75,16 @@ export function inventory(qualification) {
 }
 export function scalarFlags(qualification) {
   return inventory(qualification).map((item) => item.flag);
+}
+/** Only an admitted trusted profile may lift the bootstrap default. */
+export function applyQualificationMode({ admission, controlOrigins }, mode) {
+  if (
+    mode === "unlimited" &&
+    !Object.hasOwn(controlOrigins, "maxCheckTimeMs")
+  ) {
+    admission.maxCheckTimeMs = null;
+    controlOrigins.maxCheckTimeMs = "unlimited:execution-profile";
+  }
 }
 export function controlHelp(qualification, transforms = false) {
   return (
@@ -110,8 +121,13 @@ export function readControls(
     executionLimits: {},
   };
   const entries = inventory(qualification);
-  // Correlation is a command constraint. It does not enter SDK or worker options.
-  const admission = { maxRequestIdCodePoints: 1024 };
+  // Command-only constraints do not enter SDK or worker options.
+  const admission = {
+    maxRequestIdCodePoints: 1024,
+    ...(qualification
+      ? { maxCheckTimeMs: defaultExecutionLimits.executionTimeoutMs }
+      : {}),
+  };
   const layers = { ...invocation, admission };
   let error;
   function invalid(message) {
@@ -155,9 +171,14 @@ export function readControls(
       invalid("Choose one --" + group + " setting.");
     const on = usable && values[group] === true,
       off = usable && values["no-" + group] === true;
-    if (off || (!on && ambient === false))
+    if (off || (!on && ambient === false)) {
       for (const field of fields)
         assign(field, null, off ? "invocation" : "environment");
+      // The group also disables the checker. A later scalar restores only
+      // the qualifier's aggregate command deadline.
+      if (qualification && group === "runtime-controls")
+        invocation.executionLimits.executionTimeoutMs = null;
+    }
   }
   const scalars = new Map();
   for (const token of tokens) {

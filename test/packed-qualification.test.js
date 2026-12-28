@@ -175,6 +175,16 @@ test(
           assert.deepEqual(observedRequest.producer, expectedProducer);
           assert.equal(observedRequest.candidateCommitId, candidateCommitId);
           assert.equal(observedRequest.trustedCommitId, trustedCommitId);
+          assert.equal(observedRequest.profile.executionTimeoutMs, 30000);
+          assert.equal(observedRequest.profile.sampleTimeoutMs, 60000);
+          assert.equal(
+            observedRequest.profile.resourceOrigins.executionTimeoutMs,
+            "execution-profile",
+          );
+          assert.equal(
+            observedRequest.profile.resourceOrigins.sampleTimeoutMs,
+            "execution-profile",
+          );
           assert.equal(
             observedRequest.profile.profileSha256,
             digest(profileBytes),
@@ -294,6 +304,14 @@ test(
             receiptSha256: window.samples.map((sample) => sample.receiptSha256),
           },
         });
+        assert.deepEqual(
+          events[0].limits.find(({ name }) => name === "maxCheckTimeMs"),
+          {
+            name: "maxCheckTimeMs",
+            value: "180000",
+            origin: "package-default",
+          },
+        );
         assert.equal(events.at(-1).type, "execution-terminal");
         assert.equal(events.at(-1).qualityPassed, true);
         assert.equal(events.at(-1).completeRepositoryCheck, false);
@@ -351,7 +369,7 @@ test(
           });
           assert.equal(limitFailure.code, "OUTPUT_LIMIT");
           assert.equal(limitFailure.stage, "analysis");
-          const failed = run(failureRoot);
+          const failed = run(failureRoot, ["--max-check-time-ms", "180000"]);
           assert.ifError(failed.error);
           assert.equal(failed.status, 1, failed.stderr + " " + failed.stdout);
           assert.equal(failed.stderr.length, 0);
@@ -360,6 +378,21 @@ test(
             status: failed.status,
             qualification: { candidateCommitId: failedCommit, trustedCommitId },
           });
+          assert.deepEqual(
+            refusal[0].limits.find(({ name }) => name === "maxCheckTimeMs"),
+            {
+              name: "maxCheckTimeMs",
+              value: "180000",
+              origin: "invocation",
+            },
+          );
+          const failedRequest = readJson(failureRoot, "request.json");
+          assert.equal(failedRequest.profile.executionTimeoutMs, 30000);
+          assert.equal(failedRequest.profile.sampleTimeoutMs, 60000);
+          assert.equal(
+            failedRequest.resourceInvocation.executionLimits.executionTimeoutMs,
+            undefined,
+          );
           assert.equal(refusal.at(-1).qualityPassed, false);
           assert.equal(refusal.at(-1).type, "execution-terminal");
           const failedWindow = readJson(failureRoot, "window.json");

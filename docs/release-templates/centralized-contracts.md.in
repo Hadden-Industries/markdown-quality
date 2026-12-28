@@ -205,6 +205,10 @@ writeFileSync(".markdown-quality-execution.json", JSON.stringify(execution, null
 Qualification requires a trusted profile file with `requiredConsecutiveSamples`, `runtimes`, `toolchain` and `trustedProducer`.
 It also requires explicit `sampleTimeoutMs`, `maxObservedMemoryBytes`, `maxStagedDataBytes` and `maxStagedEntries`, each a positive integer or `null`; these have no ordinary package default.
 `requiredConsecutiveSamples` cannot exceed `maxQualificationSamples` (100 by default) unless that ceiling is `null`.
+Each checker has its own `executionTimeoutMs` within a staged sample governed by `sampleTimeoutMs`.
+The qualifier CLI reports the separate command deadline and its origin as `maxCheckTimeMs` in the opening event.
+Use `--max-check-time-ms` to budget for all samples and delivery together.
+The default is 180,000 ms.
 
 `resourceLimitMode` is `configured` by default; `unlimited` removes every package ceiling and is recorded in the resolved policy.
 Resolution precedence is package defaults, configuration `analyzerLimits`, the execution profile, then invocation flags.

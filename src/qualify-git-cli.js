@@ -7,6 +7,7 @@ import {
   usage,
   cliFailureControls,
 } from "./cli-admission.js";
+import { applyQualificationMode } from "./cli-controls.js";
 import { createDelivery, writeOutput } from "./cli-streams.js";
 import { createDeadline } from "./execution-deadline.js";
 import { defaultExecutionLimits } from "./execution-defaults.js";
@@ -29,7 +30,7 @@ export async function main(args = process.argv.slice(2)) {
   function applyLimits(limits) {
     deadline?.dispose();
     deadline = createDeadline(
-      limits.executionTimeoutMs,
+      admitted.admission.maxCheckTimeMs,
       () => interruption("EXECUTION_TIMEOUT"),
       started,
       controller,
@@ -92,7 +93,10 @@ export async function main(args = process.argv.slice(2)) {
       },
       {
         analyzerLimits: invocation.analyzerLimits,
-        profileObserved: applyLimits,
+        profileObserved(profile) {
+          applyQualificationMode(admitted, profile.resourceLimitMode);
+          applyLimits(profile);
+        },
         signal: controller.signal,
         checkpoint: () => deadline.remaining(),
         analysisStarted() {

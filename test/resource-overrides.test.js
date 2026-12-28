@@ -9,6 +9,7 @@ import { spawnSync, spawn } from "node:child_process";
 import { consumer, fixtureCommandTimeoutMs } from "./helpers.js";
 import { qualifyGitMarkdown, stageCandidateData } from "../src/quality.js";
 import { cliFailureControls, admitCli } from "../src/cli-admission.js";
+import { applyQualificationMode } from "../src/cli-controls.js";
 import {
   resolveResourcePolicy,
   resourceInvocation,
@@ -46,8 +47,9 @@ const qualificationArgs = [
   "--output-root",
   "out",
 ];
-const run = (bin, args) =>
+const run = (bin, args, env = process.env) =>
   spawnSync(process.execPath, [bin, ...args], {
+    env,
     encoding: "utf8",
     windowsHide: true,
     timeout: fixtureCommandTimeoutMs,
@@ -139,6 +141,27 @@ test("independent CLI resource controls agree with the owning resolver and rejec
   assert.throws(() => resourceInvocation({ executionLimits: { unknown: 1 } }));
   assert.throws(() => resourceInvocation({ executionLimits: null }));
 });
+test("trusted unlimited qualification removes only the default command deadline", () => {
+  const command = (...args) => admitCli([...qualificationArgs, ...args], true);
+  const defaults = command();
+  assert.equal(defaults.admission.maxCheckTimeMs, 180000);
+  applyQualificationMode(defaults, "unlimited");
+  assert.equal(defaults.admission.maxCheckTimeMs, null);
+  assert.equal(
+    defaults.controlOrigins.maxCheckTimeMs,
+    "unlimited:execution-profile",
+  );
+  for (const expected of [120000, null]) {
+    const admitted = command("--max-check-time-ms", String(expected));
+    applyQualificationMode(admitted, "unlimited");
+    assert.equal(admitted.admission.maxCheckTimeMs, expected);
+    assert.equal(admitted.controlOrigins.maxCheckTimeMs, "invocation");
+    assert.equal(
+      admitted.invocation.executionLimits.executionTimeoutMs,
+      undefined,
+    );
+  }
+});
 test("public qualifier bootstrap admits raised and null caller ceilings but never its unread profile's own grant", async (t) => {
   const fixture = qualificationFixture(t);
   writeFileSync(join(fixture.trustedRoot, ".node-version"), "99.0.0");
@@ -213,6 +236,62 @@ test("public qualifier bootstrap admits raised and null caller ceilings but neve
   const raised = run(qualifier, [...args, "--max-profile-bytes", "null"]);
   assert.equal(raised.status, 2);
   failure(raised, "RUNTIME_MISMATCH");
+  await t.test("the command deadline can exceed a sample or a checker", () => {
+    const configured = {
+      ...value,
+      resourceLimitMode: "configured",
+      executionTimeoutMs: 30000,
+      sampleTimeoutMs: 60000,
+    };
+    writeFileSync(fixture.profilePath, JSON.stringify(configured));
+    const aggregate = [...args, "--max-check-time-ms", "180000"];
+    failure(run(qualifier, aggregate), "RUNTIME_MISMATCH");
+    const env = {
+      ...process.env,
+      MARKDOWN_QUALITY_RUNTIME_CONTROLS: '{"maxCheckTimeMs":180000}',
+    };
+    failure(run(qualifier, args, env), "RUNTIME_MISMATCH");
+    configured.executionTimeoutMs = 1;
+    writeFileSync(fixture.profilePath, JSON.stringify(configured));
+    failure(run(qualifier, args), "RUNTIME_MISMATCH");
+  });
+  await t.test(
+    "a null aggregate preserves checker validation and group precedence",
+    () => {
+      writeFileSync(
+        fixture.profilePath,
+        JSON.stringify({
+          ...value,
+          resourceLimitMode: "configured",
+          executionTimeoutMs: 60001,
+          sampleTimeoutMs: 60000,
+        }),
+      );
+      failure(
+        run(qualifier, [...args, "--max-check-time-ms", "null"]),
+        "INVALID_PROFILE",
+      );
+      const off = [...args, "--no-runtime-controls"];
+      failure(run(qualifier, off), "RUNTIME_MISMATCH");
+      failure(
+        run(qualifier, [...off, "--max-check-time-ms", "180000"]),
+        "RUNTIME_MISMATCH",
+      );
+      failure(
+        run(qualifier, [...off, "--max-check-time-ms", "1"]),
+        "EXECUTION_TIMEOUT",
+      );
+      const env = {
+        ...process.env,
+        MARKDOWN_QUALITY_RUNTIME_CONTROLS: "false",
+      };
+      failure(run(qualifier, args, env), "RUNTIME_MISMATCH");
+      failure(
+        run(qualifier, [...args, "--runtime-controls"], env),
+        "INVALID_PROFILE",
+      );
+    },
+  );
   value.requiredConsecutiveSamples = 2;
   writeFileSync(fixture.profilePath, JSON.stringify(value));
   const limited = run(qualifier, [...args, "--max-qualification-samples", "1"]);
@@ -657,7 +736,7 @@ test("CLI grouped resources enforce each scalar at the existing resolver and rep
         runtimeProbeTimeoutMs: "runtime-probe-timeout-ms",
       });
     for (const [key, flag] of Object.entries(mapping)) {
-      const { invocation } = admitCli(
+      const { invocation, admission, controlOrigins } = admitCli(
         [
           ...(qualification ? qualificationArgs : ["check"]),
           "--no-capacity-limits",
@@ -668,6 +747,13 @@ test("CLI grouped resources enforce each scalar at the existing resolver and rep
         qualification,
       );
       const policy = resolveResourcePolicy([invocation]);
+      if (qualification && key === "executionTimeoutMs") {
+        assert.equal(admission.maxCheckTimeMs, 29);
+        assert.equal(controlOrigins.maxCheckTimeMs, "invocation");
+        assert.equal(policy.executionLimits.executionTimeoutMs, null);
+        assert.equal(policy.origins.executionTimeoutMs, "invocation");
+        continue;
+      }
       const analyzer = Object.hasOwn(policy.analyzerLimits, key);
       assert.equal(
         (analyzer ? policy.analyzerLimits : policy.executionLimits)[key],
