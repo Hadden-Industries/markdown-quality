@@ -161,7 +161,8 @@ function membership(root, git, limits, files, exclusions) {
           exclusions,
         },
       );
-      const entries = decode(bytes).split("\0");
+      // Untracked and ignored records start directly with pathname bytes.
+      const entries = decode(bytes, { preserveBOM: true }).split("\0");
       if (entries.pop() !== "") refuse("Incomplete Git membership.");
       return entries;
     }

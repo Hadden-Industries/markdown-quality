@@ -138,9 +138,14 @@ export function diagnosticExcerpt(value, maximum) {
   }
   return value;
 }
-export function decode(bytes) {
+
+/** Decode strict UTF-8. Preserve an initial U+FEFF only when it is data. */
+export function decode(bytes, { preserveBOM = false } = {}) {
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return new TextDecoder("utf-8", {
+      fatal: true,
+      ignoreBOM: preserveBOM,
+    }).decode(bytes);
   } catch {
     fail("INVALID_UTF8", "Input is not valid UTF-8.");
   }

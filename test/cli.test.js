@@ -449,6 +449,46 @@ test("CLI scope uses literal Git membership, rejects nested targets and checks s
   ])
     scopeCommand(root, [...op, "nested/a.md"], 2);
 });
+for (const mode of ["--dry-run", "--write"]) {
+  test("CLI scope preserves ignored U+FEFF peer identity for " + mode, (t) => {
+    const ignored = "\uFEFFa.md";
+    const files = {
+      "0.md": "_first_\n",
+      "a.md": "Clean.\n",
+      [ignored]: "_peer_\n",
+      ".gitignore": "# line\n" + ignored + "\n",
+    };
+    const root = consumer(t, files);
+    fixtureGit(root, "init", "-q");
+    assert.equal(
+      fixtureGit(
+        root,
+        "ls-files",
+        "-z",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+      ),
+      ignored + "\0",
+    );
+    const report = scopeCommand(root, ["format", mode, "--all"], 1);
+    assert.match(report, /\uFEFFa\.md: .*git-ignored/u);
+    assert.match(report, /0 written/u);
+    for (const [name, content] of Object.entries(files))
+      assert.equal(readFileSync(join(root, name), "utf8"), content);
+  });
+}
+test("CLI scope admits an untracked U+FEFF name and preserves its canonical peer", (t) => {
+  const name = "\uFEFFa.md";
+  const root = consumer(t, { [name]: "_text_\n" });
+  fixtureGit(root, "init", "-q");
+  scopeCommand(root, ["format", "--dry-run", name], 0);
+  assert.equal(readFileSync(join(root, name), "utf8"), "_text_\n");
+  writeFileSync(join(root, "a.md"), "Clean.\n");
+  scopeCommand(root, ["format", "--write", name], 0);
+  assert.equal(readFileSync(join(root, name), "utf8"), "*text*\n");
+  assert.equal(readFileSync(join(root, "a.md"), "utf8"), "Clean.\n");
+});
 test("CLI scope rejects ambiguous metadata and verifies the chosen policy", (t) => {
   const root = consumer(
     t,
