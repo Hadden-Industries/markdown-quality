@@ -63,12 +63,12 @@ export function commandEvents({
   request,
 }) {
   const operation = admitted.command;
-  // Policy resolution can fail inside the worker. There is no trustworthy
-  // opening or assessed population at this point, even on a full request.
+  // Neither policy nor selection failures establish an assessed population.
   if (
     result?.exitCode === 2 &&
     !result.writtenPaths.length &&
     (!result.resourcePolicy ||
+      trusted.selectionComplete === false ||
       (!admitted.raw && !result.configurationOrigin) ||
       (admitted.values.config !== undefined && !trusted.rootPolicy))
   )
@@ -124,11 +124,13 @@ export function commandEvents({
       yield emit("profile-inspection", {
         resourceLimitMode: profile.resourceLimitMode,
         requiredConsecutiveSamples: decimal(profile.requiredConsecutiveSamples),
+        // The resolver records one observation in declaration order. Preserve
+        // SDK spelling there and publish the canonical observed member here.
         runtimes: Object.entries(profile.declarations).map(
-          ([name, { file, sha256, pointer }]) => ({
+          ([name, { sha256, pointer }], index) => ({
             name,
             version: profile.runtimes[name],
-            file,
+            file: trusted.profileSnapshot.runtimeObservations[index].member,
             sha256,
             pointer: pointer ?? null,
           }),

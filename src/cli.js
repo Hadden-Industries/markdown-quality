@@ -148,6 +148,7 @@ export async function main(args = process.argv.slice(2)) {
     function checkpoint() {
       if (performance.now() >= end) timeout();
       cancellation.signal.throwIfAborted();
+      delivery?.checkpoint();
     }
     function expire() {
       const remaining = end - performance.now();
@@ -395,6 +396,7 @@ export async function main(args = process.argv.slice(2)) {
           trusted,
         );
     if (deliveryError) throw deliveryError;
+    if (physicalWrite && result.exitCode === 2) delivery.startCleanup();
     const outcome = trusted.cliScope ? cliOutcome(result, trusted) : undefined;
     if (outcome)
       validateCliOutcome(
@@ -458,7 +460,7 @@ export async function main(args = process.argv.slice(2)) {
           rootPolicy: trusted.rootPolicy,
           diagnosticLevel: values["diagnostic-display-level"],
           quiet: values.quiet,
-        }),
+        }) + (physicalWrite && result.exitCode === 2 ? effectSummary() : ""),
       );
     process.exitCode = result.exitCode;
   } catch (error) {

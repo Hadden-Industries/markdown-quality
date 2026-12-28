@@ -32,6 +32,7 @@ import {
   exceeds,
 } from "./contracts.js";
 
+const utf8Signature = Buffer.from("\uFEFF");
 const operationKeys = [
   "mode",
   "root",
@@ -225,7 +226,10 @@ export async function analyzeOperation(
   const records = new Map();
   // Keep the actual descriptor reads across worker shutdown. A later path
   // read could already refer to a replacement, including our own write.
-  if (internal.cliScope) internal.inputs = [];
+  if (internal.cliScope) {
+    internal.inputs = [];
+    internal.selectionComplete = false;
+  }
   let peers = new Set();
   async function closeAnalysis(reason) {
     if (analyzer) await (analysisClose ??= analyzer.close(reason));
@@ -334,13 +338,15 @@ export async function analyzeOperation(
         },
       );
 
-    if (
-      authority &&
-      !internal.cliScope.full &&
-      result.selection.omissions.length
-    )
-      fail("UNSAFE_SELECTION", "Every named repair must be eligible.");
+    // Explicit omissions are observed facts even if policy refuses the batch.
+    // A full repair still needs admission to separate targets and peers.
+    if (authority && !internal.cliScope.full) {
+      internal.selectionComplete = true;
+      if (result.selection.omissions.length)
+        fail("UNSAFE_SELECTION", "Every named repair must be eligible.");
+    }
     const recheckAuthority = authority?.admit(result.selection);
+    if (internal.cliScope) internal.selectionComplete = true;
     const admitDirectory = authority?.selectionOptions.admitDirectory;
     peers = new Set(internal.peers?.map((item) => item.path));
     const memberMode = (file) => (peers.has(file) ? "check" : mode);
@@ -662,8 +668,19 @@ export async function analyzeOperation(
         },
       );
       for (const [path, plan] of batch.plans) {
-        admitTransform("maximumOutputBytes", Buffer.byteLength(plan.output));
-        normalized.set(path, plan.output);
+        // Decoding removes one UTF-8 signature. NFC edits operate on the body
+        // but must preserve every original byte outside the authorized spans.
+        const member = members.get(path);
+        member.prefixBytes = member.item.bytes
+          .subarray(0, utf8Signature.length)
+          .equals(utf8Signature)
+          ? utf8Signature.length
+          : 0;
+        const output = member.prefixBytes
+          ? "\uFEFF" + plan.output
+          : plan.output;
+        admitTransform("maximumOutputBytes", Buffer.byteLength(output));
+        normalized.set(path, output);
       }
     }
     for (const file of result.selection.files) {
@@ -673,7 +690,7 @@ export async function analyzeOperation(
           ({ item } = members.get(file));
           original = peers.has(file)
             ? members.get(file).text
-            : normalized.get(file);
+            : batch.plans.get(file).output;
         } else ({ item, text: original } = readMember(file));
       } catch (error) {
         await flushInputs();
@@ -728,7 +745,13 @@ export async function analyzeOperation(
     if (batch) {
       for (const [path, plan] of batch.plans)
         result.proposedChanges.push(
-          ...changeRecords(path, plan.text, plan.edits),
+          ...changeRecords(
+            path,
+            plan.text,
+            plan.edits,
+            "prose-nfc",
+            members.get(path).prefixBytes,
+          ),
         );
       result.anchorChanges.push(...batch.anchorChanges);
       result.refusals.push(

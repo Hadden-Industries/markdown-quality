@@ -64,6 +64,15 @@ function outputChannel(stream) {
     });
   });
   return {
+    checkpoint() {
+      if (failure) throw failure;
+      if (
+        !child.connected ||
+        child.exitCode !== null ||
+        child.signalCode !== null
+      )
+        throw outputError();
+    },
     async write(bytes, signal) {
       const abort = () => fail(outputError("CANCELLED"));
       signal?.addEventListener("abort", abort, { once: true });
@@ -137,6 +146,12 @@ export function createDelivery({
   return {
     write,
     check,
+    /** A worker can exit between acknowledgements while no write is pending. */
+    checkpoint() {
+      for (const channel of channels.values()) channel.checkpoint();
+    },
+    /** Settled failures share one cleanup deadline, unlike ordinary write acknowledgements. */
+    startCleanup,
     /** Reuse the same channel and remaining allowance even when a raw
      * transform already delivered its explanation before stdout failed. */
     async failure(content, stream = process.stderr) {

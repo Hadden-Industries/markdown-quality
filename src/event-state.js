@@ -358,14 +358,14 @@ export function eventState(open) {
       for (const [path, decision] of decisions)
         requireEvent((decision === "selected") === sources.has(path));
     }
-    if (files && (!failed || preflight)) {
-      requireEvent(
-        new Set(files).size === files.length &&
-          files.length === sources.size - skipped &&
-          files.every(
-            (path) => sources.has(path) && !sources.get(path).peerReason,
-          ),
-      );
+    if (files) {
+      // Even an incomplete assessment cannot substitute another target.
+      const expected = new Set(files);
+      for (const [path, source] of sources)
+        requireEvent(expected.has(path) === !source.peerReason);
+      if (!full) for (const path of omitted) requireEvent(expected.has(path));
+      if (!failed || preflight)
+        requireEvent(files.length === sources.size - skipped);
     }
     const physicalWrite = repair && !dryRun;
     if (uncertainPath !== null)

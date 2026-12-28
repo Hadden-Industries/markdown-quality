@@ -352,6 +352,7 @@ export async function runQualityRequest(request, options = {}, internal = {}) {
           );
           internal.peers.push(...frame.peers);
           internal.inputs = frame.inputs;
+          internal.selectionComplete = frame.selectionComplete;
           internal.outsideDiscovery = frame.outsideDiscovery;
           internal.rootPolicy = frame.rootPolicy;
           resolve(frame.result);

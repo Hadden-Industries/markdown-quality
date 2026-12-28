@@ -618,3 +618,31 @@ test("duplicate scalar controls cannot erase a valid failure ceiling", () => {
     assert.equal(child.stderr + child.stdout, "");
   }
 });
+test("trusted staging applies analyzer limits to original policy bytes before canonicalization", async (t) => {
+  const { stageTrustedCandidate } = await import("../src/candidate-staging.js");
+  const fixture = qualificationFixture(t);
+  const policy = join(fixture.trustedRoot, "policy.json");
+  const options = {
+    trustedRoot: fixture.trustedRoot,
+    candidateRoot: fixture.candidateRoot,
+    profile: fixture.profile,
+    config: "policy.json",
+    executionLimits: { maxProfileBytes: null },
+  };
+  const stage = (maxConfigurationBytes) =>
+    stageTrustedCandidate(
+      {
+        ...options,
+        outputRoot: join(fixture.root, String(maxConfigurationBytes)),
+      },
+      { maxConfigurationBytes },
+    );
+  writeFileSync(policy, "{}" + " ".repeat(65536));
+  assert.throws(() => stage(65536), { code: "CONFIG_LIMIT" });
+  writeFileSync(policy, "{}" + " ".repeat(262144));
+  for (const limit of [262146, null])
+    assert.equal(
+      stage(limit).profile.analyzerLimits.maxConfigurationBytes,
+      limit,
+    );
+});

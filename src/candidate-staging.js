@@ -241,6 +241,7 @@ export function stageTrustedCandidate(options, analyzerLimits) {
     {
       root: trustedRoot,
       config,
+      analyzerLimits,
       resourceLimitMode: options.resourceLimitMode,
       executionLimits: options.executionLimits,
     },

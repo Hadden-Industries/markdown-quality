@@ -311,3 +311,108 @@ for (const ack of [1, 2])
       assert.equal(readFileSync(join(root, "b.md"), "utf8"), "Concurrent.\n");
     },
   );
+for (const ack of [1, 2])
+  test(
+    "unexpected worker close at acknowledgement " + ack + " stops publication",
+    (t) => {
+      const root = consumer(t, original);
+      const path = driver(root);
+      writeFileSync(
+        path,
+        readFileSync(path, "utf8").replace(
+          "return spawn(file,args,...rest);",
+          `
+ const child=spawn(file,args,...rest);
+ if(args[0]?.endsWith("cli-output-worker.js")&&args[1]==="stdout"){
+ // Deliver the last acknowledgement immediately before the real close.
+ const emit=child.emit.bind(child);
+ child.emit=(name,...args)=>{
+ if(name==="message"&&args[0]?.id===${ack}){
+ child.prependOnceListener("close",()=>emit(name,...args));
+ child.kill();
+ return true;
+ }
+ return emit(name,...args);
+ };
+ }
+ return child;`,
+        ),
+      );
+      const child = spawnSync(process.execPath, [path], {
+        cwd: root,
+        windowsHide: true,
+        timeout: 10000,
+      });
+      assert.ifError(child.error);
+      assert.equal(child.status, 2);
+      assert.match(
+        child.stdout.toString(),
+        ack === 1 ? /write-preflight/u : /"written"/u,
+      );
+      verify(root, ack === 1 ? original["a.md"] : "*a*\n");
+    },
+  );
+test("human ambiguous rename identifies uncertain destination and pending count", (t) => {
+  const root = consumer(t, original);
+  const path = driver(
+    root,
+    'throw Object.assign(new Error("lost"),{code:"EIO"});',
+  );
+  writeFileSync(
+    path,
+    readFileSync(path, "utf8").replace(
+      '"--ndjson","--request-id","delivery",',
+      "",
+    ),
+  );
+  const child = spawnSync(process.execPath, [path], {
+    cwd: root,
+    windowsHide: true,
+    timeout: 10000,
+  });
+  assert.ifError(child.error);
+  assert.equal(child.status, 2);
+  verify(root, "*a*\n");
+  assert.match(child.stderr.toString(), /Uncertain: "a\.md"/u);
+  assert.match(child.stderr.toString(), /Pending: 1/u);
+});
+test("unread settled write failure expires independently of operation time", async (t) => {
+  const files = Object.fromEntries(
+    Array.from({ length: 400 }, (_, i) => [
+      "f" + i + ".md",
+      i ? "_a_\n" : Buffer.of(255),
+    ]),
+  );
+  const root = consumer(t, files);
+  const path = driver(root, "", [
+    "format",
+    "--write",
+    ...Object.keys(files),
+    "--max-check-time-ms",
+    "null",
+    "--cleanup-timeout-ms",
+    "500",
+  ]);
+  writeFileSync(
+    path,
+    readFileSync(path, "utf8").replace(
+      '"delivery"',
+      JSON.stringify("\u754C".repeat(1000)),
+    ),
+  );
+  const child = spawn(process.execPath, [path], {
+    cwd: root,
+    windowsHide: true,
+    timeout: 10000,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  child.stderr.resume();
+  const exited = once(child, "exit");
+  await once(child.stdout, "readable");
+  const chunk = child.stdout.read();
+  const [status] = await exited;
+  child.stdout.destroy();
+  assert.match(String(chunk), /"selection"/u);
+  assert.equal(status, 2);
+  assert.equal(readFileSync(join(root, "f1.md"), "utf8"), "_a_\n");
+});

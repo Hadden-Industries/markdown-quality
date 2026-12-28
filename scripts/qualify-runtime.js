@@ -53,7 +53,7 @@ export function qualifyRuntime(cli, consumer, environment, engine) {
         complete: true,
         requestId: "runtime",
         operation,
-        ...(status === 2 ? {} : { files }),
+        files,
       });
       const final = events.at(-1);
       if (events.length > 1) assert.deepEqual(events[0].engine, engine);

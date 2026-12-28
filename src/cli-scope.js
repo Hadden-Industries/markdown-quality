@@ -142,6 +142,7 @@ export function assertCliDirectory(directory) {
 export function cliOutcome(result, trusted) {
   return {
     result,
+    selectionComplete: trusted.selectionComplete === true,
     inputs: trusted.inputs,
     peers: trusted.peers,
     rootPolicy: trusted.rootPolicy ?? null,

@@ -248,7 +248,12 @@ export function validateCliOutcome(
   const named = new Set(request.files);
   if (
     !frame ||
-    Object.keys(frame).length !== (preflight ? 5 : 4) ||
+    Object.keys(frame).length !== (preflight ? 6 : 5) ||
+    typeof frame.selectionComplete !== "boolean" ||
+    (!frame.selectionComplete &&
+      (exitCode !== 2 ||
+        frame.inputs?.length ||
+        frame.result?.writtenPaths?.length)) ||
     !Array.isArray(frame.inputs) ||
     (preflight &&
       (!named.size ||

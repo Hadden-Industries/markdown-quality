@@ -222,6 +222,11 @@ test("repository preflight binds peers separately and refuses an untouched faili
   assert.equal(last.skippedPathCount, "1");
   assert.equal(last.selectedPathCount, "1");
   assert.equal(last.assessedPathCount, "2");
+  const expected = { status: 1, complete: true, files: ["a.md"] };
+  validateMarkdownStream(encode(records), expected);
+  assert.throws(() =>
+    validateMarkdownStream(encode(records), { ...expected, files: ["b.md"] }),
+  );
   assert.notEqual(last.checkedPhysicalSha256, last.selectedPhysicalSha256);
   assert.equal(
     records.find((e) => e.path === "b.md" && e.type === "source").peerReason,
@@ -345,6 +350,7 @@ test("the private CLI reader refuses missing or contradictory observations", asy
   );
   validateCliOutcome(frame, request, 0, policy);
   for (const mutate of [
+    (f) => (f.selectionComplete = false),
     (f) => f.inputs.pop(),
     (f) => f.inputs.shift(),
     (f) => (f.inputs[0].sha256 = sha("wrong")),
@@ -406,3 +412,108 @@ test("request identity capacity counts Unicode scalars, respects overrides and n
     maxRequestIdCodePoints: 3,
   });
 });
+test("physical file expectations reject virtual and contradictory failed observations", (t) => {
+  const root = consumer(t, { "a.md": "Fine.\n", "b.md": Buffer.of(255) });
+  fixtureGit(root, "init", "-q");
+  for (const [args, input, expected] of [
+    [["check", "--stdin", "--stdin-filepath", "a.md"], "Fine.\n", 0],
+    [["check", "b.md"], undefined, 2],
+    [["check", "--all"], undefined, 2],
+  ]) {
+    const { stdout, status } = run(root, args, input);
+    assert.equal(status, expected);
+    const options = { status, complete: true };
+    const stream = validateMarkdownStream(stdout, options);
+    const paths = stream.filter((e) => e.type === "source").map((e) => e.path);
+    assert.ok(paths.length);
+    if (args[1] === "b.md")
+      validateMarkdownStream(stdout, { ...options, files: ["b.md"] });
+    assert.throws(
+      () =>
+        validateMarkdownStream(stdout, {
+          ...options,
+          files: args[1] === "--all" ? paths : ["a.md"],
+        }),
+      { code: "INVALID_EVENT" },
+    );
+  }
+});
+test("failed discovery reports an unknown population", (t) => {
+  const root = consumer(t, { "a.md": "Hi.\n", "b.md": "Hi.\n" });
+  fixtureGit(root, "init", "-q");
+  const stream = receive(
+    root,
+    ["check", "--all", "--max-enumerated-entries", "1"],
+    2,
+  );
+  assert.equal(stream.at(-1).code, "SELECTION_LIMIT");
+  assert.equal(stream.at(-1).selectedPathCount, null);
+  assert.equal(stream.length, 1);
+});
+test("profile inspection uses canonical runtime members", async (t) => {
+  const root = consumer(t, {
+    ".node-version": process.versions.node,
+    "sub/py": "3.15",
+    "p.json": JSON.stringify({
+      schemaVersion: 4,
+      runtimes: {
+        node: { file: "./.node-version" },
+        python: { file: join("sub", "py") },
+      },
+    }),
+  });
+  const { readExecutionProfile } = await import("../src/execution-profile.js");
+  assert.equal(
+    readExecutionProfile({ root, profile: "p.json" }).declarations.node.file,
+    "./.node-version",
+  );
+  const stream = receive(
+    root,
+    ["inspect-profile", "--execution-profile", "p.json"],
+    0,
+  );
+  assert.deepEqual(
+    stream[1].runtimes.map((r) => r.file),
+    [".node-version", "sub/py"],
+  );
+});
+for (const original of ["\uFEFFFine.\n", "\uFEFFCafe\u0301.\n"])
+  test(
+    "normalize preserves a BOM across preview and write for " +
+      JSON.stringify(original),
+    (t) => {
+      const root = consumer(t, { "a.md": original });
+      const expected = original.normalize("NFC");
+      for (const mode of ["--dry-run", "--write"]) {
+        const stream = receive(root, ["normalize", mode, "a.md"], 0);
+        const candidate = stream.find((e) => e.type === "candidate");
+        assert.equal(candidate.sourceSha256, sha(original));
+        assert.equal(candidate.candidateSha256, sha(expected));
+        assert.equal(candidate.changed, original !== expected);
+        const changes = stream.filter(
+          (e) => e.type === "normalization-preview-change",
+        );
+        assert.equal(changes.length, Number(original !== expected));
+        for (const change of changes) {
+          assert.ok(Number(change.sourceByteStart) >= 3);
+          assert.equal(
+            change.beforeSha256,
+            sha(
+              Buffer.from(original).subarray(
+                Number(change.sourceByteStart),
+                Number(change.sourceByteEndExclusive),
+              ),
+            ),
+          );
+        }
+        assert.equal(
+          stream.at(-1).writtenPathCount,
+          String(Number(mode === "--write" && original !== expected)),
+        );
+        assert.equal(
+          readFileSync(join(root, "a.md"), "utf8"),
+          mode === "--write" ? expected : original,
+        );
+      }
+    },
+  );

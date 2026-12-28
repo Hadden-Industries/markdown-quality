@@ -459,9 +459,16 @@ function sourcePositions(text, offsets) {
 }
 
 /** Byte-exact proposed-change records for valid original UTF-16 edit spans.
+ * Prefix bytes omitted by decoding affect offsets, not parser line or column.
  * Scan source positions once; retain caller order, UTF-8 spans and exact hashes.
  */
-export function changeRecords(path, text, edits, kind = "prose-nfc") {
+export function changeRecords(
+  path,
+  text,
+  edits,
+  kind = "prose-nfc",
+  prefixBytes = 0,
+) {
   const positions = sourcePositions(
     text,
     edits.map((edit) => edit.start),
@@ -470,7 +477,7 @@ export function changeRecords(path, text, edits, kind = "prose-nfc") {
     const before = Buffer.from(text.slice(edit.start, edit.end));
     const after = Buffer.from(edit.replacement);
     const at = positions.get(edit.start);
-    const sourceByteStart = at.byte;
+    const sourceByteStart = prefixBytes + at.byte;
     return {
       path,
       kind: edit.kind ?? kind,

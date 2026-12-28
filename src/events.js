@@ -81,7 +81,8 @@ function validateOpening(open) {
 
 /** Read the original stdout bytes only after EOF. The caller must attest clean
  * delivery and pass the immediately observed producer status, even on failure.
- * Optional expectations bind the stream to an independently known request. */
+ * Optional files identify named physical targets, including a named repair
+ * with repository preflight. Unknown selection cannot prove target identity. */
 export function validateMarkdownStream(
   bytes,
   { status, complete, requestId, operation, files } = {},
@@ -101,6 +102,18 @@ export function validateMarkdownStream(
       return validateMarkdownEvent(JSON.parse(line));
     });
   const first = records[0];
+  if (files !== undefined)
+    requireEvent(
+      Array.isArray(files) &&
+        files.length > 0 &&
+        new Set(files).size === files.length &&
+        files.every(
+          (path) => typeof path === "string" && isCanonicalRelativePath(path),
+        ) &&
+        (first.operationScope?.kind === "selected-files" ||
+          (first.operationScope?.kind === "repository" &&
+            first.operationScope.selectionBasis === "named")),
+    );
   requireEvent(
     (requestId === undefined || first.requestId === requestId) &&
       (operation === undefined || first.operation === operation),
