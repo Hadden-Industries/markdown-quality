@@ -214,8 +214,14 @@ export async function analyzeOperation(
   const allowHardLinks =
     mode === "check" && options?.allowHardLinkedDocumentReads !== false;
   const { signal } = internal;
+  // The CLI owns its deadline. Preserve that typed cause through analyzer
+  // shutdown without exposing arbitrary AbortSignal reasons in SDK reports.
   const cancellation = () =>
-    new OperationError("CANCELLED", "Markdown operation was cancelled.");
+    signal?.aborted &&
+    signal.reason instanceof OperationError &&
+    signal.reason.code === "EXECUTION_TIMEOUT"
+      ? signal.reason
+      : new OperationError("CANCELLED", "Markdown operation was cancelled.");
   function assertActive() {
     internal.checkpoint?.();
     if (signal?.aborted) throw cancellation();

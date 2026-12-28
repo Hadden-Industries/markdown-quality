@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: AGPL-3.0-only
-import { randomUUID } from "node:crypto";
 import {
   admitCli,
   CliError,
@@ -24,7 +23,7 @@ export async function main(args = process.argv.slice(2)) {
   let delivery;
   let ndjson = false,
     admitted,
-    requestId = randomUUID(),
+    requestId,
     stage = "admission";
   let failureCommand = null;
   let cancel;
@@ -42,7 +41,6 @@ export async function main(args = process.argv.slice(2)) {
   }
   try {
     admitted = admitCli(args, false, {
-      defaultRequestId: requestId,
       onRequestId(value) {
         requestId = value;
       },
@@ -166,18 +164,21 @@ export async function main(args = process.argv.slice(2)) {
     function events(context) {
       return commandEvents({ requestId, admitted, resources, ...context });
     }
-    function reserve(records) {
+    function reserve(records, receipt = false) {
       if (delivery.remaining === null) return;
       // Measure one record at a time without retaining a second encoded report.
       let size = 0;
       for (const record of records) {
-        checkpoint();
+        if (receipt) delivery.cleanupCheckpoint();
+        else checkpoint();
         size += Buffer.byteLength(JSON.stringify(record)) + 1;
         delivery.check(size);
       }
     }
     async function sendEvents(context, receipt = false) {
-      if (!receipt && delivery.remaining !== null) reserve(events(context));
+      // Like JSON Quality v2.0.0 cli-failure.js, account for the complete
+      // encoding before touching the sink, even after execution has expired.
+      if (delivery.remaining !== null) reserve(events(context), receipt);
       outputStarted = true;
       await delivery.records(events(context), receipt);
     }

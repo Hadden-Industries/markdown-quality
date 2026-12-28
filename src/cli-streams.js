@@ -122,9 +122,16 @@ export function createDelivery({
   let used = 0,
     timer;
   const cleanup = new AbortController();
+  let cleanupEnd = Infinity;
   function startCleanup() {
     if (timer || cleanupTimeoutMs === null) return;
-    timer = expireAfter(cleanupTimeoutMs, cleanup);
+    cleanupEnd = performance.now() + cleanupTimeoutMs;
+    timer = expireAt(cleanupEnd, cleanup);
+  }
+  // Synchronous reservation and encoding can prevent the timer from firing.
+  function cleanupCheckpoint() {
+    if (performance.now() >= cleanupEnd) cleanup.abort();
+    if (cleanup.signal.aborted) throw outputError("CANCELLED");
   }
   if (signal?.aborted) startCleanup();
   else signal?.addEventListener("abort", startCleanup, { once: true });
@@ -136,6 +143,7 @@ export function createDelivery({
     const bytes = Buffer.isBuffer(content) ? content : Buffer.from(content);
     check(bytes.length);
     if (!bytes.length) return;
+    if (receipt) cleanupCheckpoint();
     const active = receipt ? cleanup.signal : signal;
     if (active?.aborted) throw outputError("CANCELLED");
     if (failedOutputs.has(stream)) throw outputError();
@@ -152,6 +160,7 @@ export function createDelivery({
     },
     /** Settled failures share one cleanup deadline, unlike ordinary write acknowledgements. */
     startCleanup,
+    cleanupCheckpoint,
     /** Reuse the same channel and remaining allowance even when a raw
      * transform already delivered its explanation before stdout failed. */
     async failure(content, stream = process.stderr) {
@@ -201,8 +210,7 @@ export function createDelivery({
     },
   };
 }
-function expireAfter(timeout, controller) {
-  const end = performance.now() + timeout;
+function expireAt(end, controller) {
   let timer;
   const expire = () => {
     const remaining = end - performance.now();
@@ -299,7 +307,7 @@ export async function writeFailure(
   const stop =
     cleanupTimeoutMs === null
       ? undefined
-      : expireAfter(cleanupTimeoutMs, controller);
+      : expireAt(performance.now() + cleanupTimeoutMs, controller);
   try {
     await writeOutput(stream, message, {
       signal: controller.signal,

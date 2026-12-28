@@ -1,7 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Only pure inventories are available before operational metadata is loaded.
+import { randomUUID } from "node:crypto";
 import { defaultAnalyzerLimits } from "./analyzer-limits.js";
 import { defaultExecutionLimits } from "./execution-defaults.js";
+
+/** JSON Quality v2.0.0 cli-failure.js uses UUIDs for uncorrelated failures.
+ * Markdown also bounds generated identities, including the refusal itself. */
+export function generatedRequestId(maximum) {
+  const id = randomUUID();
+  return maximum === null || maximum >= id.length
+    ? id
+    : id.replaceAll("-", "").slice(0, maximum);
+}
 
 const names = {
   maxDocumentBytes: "maxSourceBytes",
@@ -192,14 +202,14 @@ export function readControls(
       (id.inlineValue || !id.value.startsWith("-") || id.value === "-")
         ? id.value
         : undefined;
-    const selected = value ?? delivery.defaultRequestId;
-    if (
-      selected &&
-      admission.maxRequestIdCodePoints !== null &&
-      Array.from(selected).length > admission.maxRequestIdCodePoints
-    )
+    const maximum = admission.maxRequestIdCodePoints;
+    const oversized =
+      value && maximum !== null && Array.from(value).length > maximum;
+    delivery.onRequestId?.(
+      !value || oversized ? generatedRequestId(maximum) : value,
+    );
+    if (oversized)
       bad("Request identity exceeds --max-request-id-code-points.");
-    if (value) delivery.onRequestId?.(value);
   }
   const requestLimit = Object.hasOwn(
     invocation.executionLimits,

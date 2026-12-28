@@ -104,7 +104,8 @@ export function validateMarkdownStream(
   const first = records[0];
   if (files !== undefined)
     requireEvent(
-      Array.isArray(files) &&
+      records.length > 1 &&
+        Array.isArray(files) &&
         files.length > 0 &&
         new Set(files).size === files.length &&
         files.every(

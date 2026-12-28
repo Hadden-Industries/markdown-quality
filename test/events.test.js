@@ -320,6 +320,16 @@ test("configuration failure keeps admitted scope without inventing a policy iden
   assert.equal(failure.strict, true);
   assert.equal(failure.operationScope.kind, "selected-files");
   assert.equal(failure.selectedPathCount, null);
+  for (const files of [["a.md"], ["b.md"]])
+    assert.throws(
+      () =>
+        validateMarkdownStream(encode([failure]), {
+          status: 2,
+          complete: true,
+          files,
+        }),
+      { code: "INVALID_EVENT" },
+    );
 });
 test("the private CLI reader refuses missing or contradictory observations", async (t) => {
   const { analyzeOperation } = await import("../src/operation.js");
@@ -411,6 +421,36 @@ test("request identity capacity counts Unicode scalars, respects overrides and n
   invoke("long", ["--max-request-id-code-points", "4"], 0, {
     maxRequestIdCodePoints: 3,
   });
+});
+test("generated identities obey small ceilings on success and rejection, including human filters", (t) => {
+  const cwd = consumer(t, { "a.md": "Fine.\n" });
+  for (const [args, status] of [
+    [["check", "--ndjson", "a.md"], 0],
+    [["check", "--ndjson", "--unknown"], 2],
+    [["check", "--ndjson", "--request-id", "long", "a.md"], 2],
+    [["format", "--stdin"], 0],
+    [["check", "--stdin", "--ndjson"], 0],
+  ]) {
+    const child = spawnSync(process.execPath, [cli, ...args], {
+      cwd,
+      input: "Fine.\n",
+      timeout: 30000,
+      windowsHide: true,
+      env: {
+        ...process.env,
+        MARKDOWN_QUALITY_CAPACITY_LIMITS: '{"maxRequestIdCodePoints":1}',
+      },
+    });
+    assert.ifError(child.error);
+    assert.equal(child.status, status, child.stderr + " " + child.stdout);
+    if (args.includes("--ndjson")) {
+      const [first] = validateMarkdownStream(child.stdout, {
+        status,
+        complete: true,
+      });
+      assert.equal(Array.from(first.requestId).length, 1);
+    } else assert.equal(child.stdout.toString(), "Fine.\n");
+  }
 });
 test("physical file expectations reject virtual and contradictory failed observations", (t) => {
   const root = consumer(t, { "a.md": "Fine.\n", "b.md": Buffer.of(255) });

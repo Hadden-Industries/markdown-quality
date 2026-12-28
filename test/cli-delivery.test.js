@@ -9,7 +9,7 @@ import { consumer } from "./helpers.js";
 import { validateMarkdownStream } from "@hadden-industries/markdown-quality/events";
 
 const write = ["format", "--write", "a.md", "b.md"];
-function driver(root, fault = "", args = write) {
+function driver(root, fault = "", args = write, setup = "") {
   const path = join(root, "driver.mjs");
   writeFileSync(
     path,
@@ -30,6 +30,7 @@ function driver(root, fault = "", args = write) {
     }
  };
  syncBuiltinESMExports();
+ ${setup}
  const {main}=await import(${JSON.stringify(new URL("../src/cli.js", import.meta.url).href)});
  process.on("message",m=>{if(m==="cancel")process.emit("SIGINT");}); await main(${JSON.stringify(["--ndjson", "--request-id", "delivery", ...args])});
  fs.writeFileSync("writers.txt",String(writers));
@@ -58,6 +59,79 @@ function receive({ status, stdout, stderr }, expected) {
   });
 }
 const original = { "a.md": "_a_\n", "b.md": "_b_\n" };
+test("oversized settled failure reserves the complete report or sends only a compact failure", (t) => {
+  const root = consumer(t, { "bad.md": Buffer.of(255) });
+  const args = ["format", "--write", "bad.md"];
+  const full = run(root, "", args);
+  assert.ok(full.stdout.length > 1024);
+  assert.equal(receive(full, 2).at(-1).selectedPathCount, "1");
+  const limited = run(root, "", [...args, "--max-tool-output-bytes", "1024"]);
+  const records = receive(limited, 2);
+  assert.equal(records.length, 1);
+  assert.equal(records[0].code, "OUTPUT_LIMIT");
+  assert.ok(limited.stdout.length <= 1024);
+  assert.deepEqual(readFileSync(join(root, "bad.md")), Buffer.of(255));
+});
+
+// Adapted from JSON Quality v2.0.0 tests/cli-failure-resources.test.js
+// controlledDeadlineClock. Fire only the command timer after dispatch.
+for (const mode of ["format", "normalize", "check"])
+  for (const cause of ["EXECUTION_TIMEOUT", "CANCELLED"])
+    test(`${mode} preserves ${cause} during an outstanding request`, (t) => {
+      const root = consumer(t, original);
+      const args = [
+        mode,
+        ...(mode === "check" ? [] : ["--write"]),
+        "a.md",
+        "--max-check-time-ms",
+        "1000000",
+      ];
+      const path = driver(
+        root,
+        "",
+        args,
+        `
+      import { Worker } from "node:worker_threads";
+      const now = performance.now.bind(performance);
+      const schedule = globalThis.setTimeout;
+      let advance = 0, expire;
+      Object.defineProperty(performance, "now", { value: () => now() + advance });
+      globalThis.setTimeout = (tick, delay, ...args) => {
+        const handle = schedule(tick, delay, ...args);
+        if (delay > 900000 && !expire) expire = () => {
+          if (${cause === "CANCELLED"}) return process.emit("SIGINT");
+          advance = 1100000;
+          globalThis.clearTimeout(handle);
+          tick(...args);
+        };
+        return handle;
+      };
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(...args) {
+        const sent = post.apply(this, args);
+        queueMicrotask(expire);
+        return sent;
+      };
+      const launch = cp.spawn;
+      cp.spawn = (file,args,...rest) => {
+        const child = launch(file,args,...rest);
+        if(args.some(a=>a.endsWith("execution-worker.js"))) queueMicrotask(expire);
+        return child;
+      };
+      syncBuiltinESMExports();
+    `,
+      );
+      const child = spawnSync(process.execPath, [path], {
+        cwd: root,
+        windowsHide: true,
+        timeout: 30000,
+      });
+      assert.ifError(child.error);
+      const records = receive(child, 2);
+      assert.equal(records.at(-1).code, cause);
+      if (mode !== "check") assert.ok(records.some((e) => e.type === "source"));
+      verify(root, original["a.md"]);
+    });
 function verify(root, a) {
   assert.equal(readFileSync(join(root, "a.md"), "utf8"), a);
   assert.equal(readFileSync(join(root, "b.md"), "utf8"), original["b.md"]);
