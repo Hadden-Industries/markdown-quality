@@ -75,7 +75,7 @@ export async function replaceDocument(
   root,
   item,
   output,
-  { signal, checkpoint, validateCommit, onPublished } = {},
+  { signal, checkpoint, validateCommit, onPublished, onUncertain } = {},
 ) {
   assertActive(signal);
   assertReplacementPreimage(root, item);
@@ -119,7 +119,19 @@ export async function replaceDocument(
     verifyTemporary(temp, parentIdentity, temporaryIdentity);
     assertActive(signal);
     checkpoint?.();
-    renameSync(temp, item.path);
+    try {
+      renameSync(temp, item.path);
+    } catch (error) {
+      // An intact staged name proves the move did not consume it. A lost
+      // rename response with no such proof leaves the destination uncertain.
+      try {
+        verifyTemporary(temp, parentIdentity, temporaryIdentity);
+      } catch {
+        created = false;
+        onUncertain?.();
+      }
+      throw error;
+    }
     created = false;
     onPublished?.();
     // NTFS can inherit a recently deleted destination's creation time on

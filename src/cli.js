@@ -9,24 +9,37 @@ import {
   usage,
   cliFailureControls,
 } from "./cli-admission.js";
-import { writeFailure } from "./cli-streams.js";
+import { createDelivery, writeFailure } from "./cli-streams.js";
 
 export async function main(args = process.argv.slice(2)) {
   const started = performance.now();
   let result,
     admittedOptions,
+    trusted,
     streamTransform = false,
     outputStarted = false,
     cancellation,
     timer;
   let failureDelivery = cliFailureControls();
-  let outputCeiling = failureDelivery.maxOutputBytes;
+  let delivery;
   let ndjson = false,
     admitted,
     requestId = randomUUID(),
     stage = "admission";
   let failureCommand = null;
   let cancel;
+  function effectSummary() {
+    let effects = "";
+    if (result && (result.writtenPaths.length || trusted?.uncertainPath)) {
+      const pending = result.documentResults.filter(
+        (record) =>
+          record.writeStatus === "pending" &&
+          record.path !== trusted.uncertainPath,
+      ).length;
+      effects = `Filesystem effects. Pending: ${pending}. Uncertain: ${JSON.stringify(trusted.uncertainPath ?? null)}. Confirmed: ${JSON.stringify(result.writtenPaths)}.\n`;
+    }
+    return effects;
+  }
   try {
     admitted = admitCli(args, false, {
       defaultRequestId: requestId,
@@ -47,7 +60,6 @@ export async function main(args = process.argv.slice(2)) {
       },
       onControls(invocation) {
         failureDelivery = cliFailureControls(invocation);
-        outputCeiling = failureDelivery.maxOutputBytes;
       },
     });
     if (admitted.discovery !== undefined || admitted.version) {
@@ -79,7 +91,7 @@ export async function main(args = process.argv.slice(2)) {
       { decode, digest, OperationError },
       { validateRawResult, validateCliOutcome },
       { assertCliRoot, bindCliScope, cliOutcome, cliAuthority },
-      { writeOutput, renderSummary },
+      { renderSummary },
     ] = await Promise.all([
       import("./operation.js"),
       import("./execution.js"),
@@ -106,7 +118,7 @@ export async function main(args = process.argv.slice(2)) {
     ]);
     const limits = resources.executionLimits;
     let inputLimits = resources.analyzerLimits;
-    outputCeiling = limits.maxOutputBytes;
+
     failureDelivery = {
       cleanupTimeoutMs: limits.cleanupTimeoutMs,
       maxOutputBytes: limits.maxOutputBytes,
@@ -145,17 +157,28 @@ export async function main(args = process.argv.slice(2)) {
     checkpoint();
     if (Number.isFinite(end)) expire();
 
-    async function encodeEvents(context) {
-      const { commandEvents } = await import("./cli-events.js");
-      const lines = [];
-      for (const record of commandEvents({
-        requestId,
-        admitted,
-        resources,
-        ...context,
-      }))
-        lines.push(JSON.stringify(record) + "\n");
-      return lines.join("");
+    delivery = createDelivery({
+      ...failureDelivery,
+      signal: cancellation.signal,
+    });
+    const { commandEvents } = ndjson ? await import("./cli-events.js") : {};
+    function events(context) {
+      return commandEvents({ requestId, admitted, resources, ...context });
+    }
+    function reserve(records) {
+      if (delivery.remaining === null) return;
+      // Measure one record at a time without retaining a second encoded report.
+      let size = 0;
+      for (const record of records) {
+        checkpoint();
+        size += Buffer.byteLength(JSON.stringify(record)) + 1;
+        delivery.check(size);
+      }
+    }
+    async function sendEvents(context, receipt = false) {
+      if (!receipt && delivery.remaining !== null) reserve(events(context));
+      outputStarted = true;
+      await delivery.records(events(context), receipt);
     }
     if (command === "inspect-profile") {
       const profile = profiles.resolveLoadedProfile(
@@ -163,24 +186,23 @@ export async function main(args = process.argv.slice(2)) {
         profileSnapshot,
         invocation,
       );
-      const report = ndjson
-        ? await encodeEvents({ profile, trusted: { profileSnapshot } })
-        : values.quiet
-          ? ""
-          : JSON.stringify({
-              profileOrigin: profile.profileOrigin,
-              profileSha256: profile.profileSha256,
-              runtimes: profile.runtimes,
-              resourceLimitMode: profile.resourceLimitMode,
-              analyzerLimits: profile.analyzerLimits,
-              executionLimits: limits,
-            }) + "\n";
+      if (ndjson) {
+        await sendEvents({ profile, trusted: { profileSnapshot } });
+        return;
+      }
+      const report = values.quiet
+        ? ""
+        : JSON.stringify({
+            profileOrigin: profile.profileOrigin,
+            profileSha256: profile.profileSha256,
+            runtimes: profile.runtimes,
+            resourceLimitMode: profile.resourceLimitMode,
+            analyzerLimits: profile.analyzerLimits,
+            executionLimits: limits,
+          }) + "\n";
       checkpoint();
       outputStarted = true;
-      await writeOutput(ndjson ? process.stdout : process.stderr, report, {
-        signal: cancellation.signal,
-        maxOutputBytes: limits.maxOutputBytes,
-      });
+      await delivery.write(process.stderr, report);
       return;
     }
     if (
@@ -208,7 +230,7 @@ export async function main(args = process.argv.slice(2)) {
           preflight: values.preflight === "repository",
         })
       : undefined;
-    const trusted = {
+    trusted = {
       profileSnapshot,
       checkpoint,
       // Synchronous host Git cannot service the timer while blocked.
@@ -311,6 +333,45 @@ export async function main(args = process.argv.slice(2)) {
       values.write === true;
     checkpoint();
     stage = "analysis";
+    let ledger,
+      deliveryError,
+      reported = 0;
+    async function acknowledge(records, receipt = false) {
+      try {
+        outputStarted = true;
+        await delivery.records(records, receipt);
+      } catch (error) {
+        deliveryError = error;
+        throw error;
+      }
+    }
+    if (physicalWrite && ndjson) {
+      trusted.beforeWrites = async (provisional) => {
+        const context = { result: provisional, trusted, request };
+        try {
+          if (delivery.remaining !== null) {
+            const planned = provisional.documentResults
+              .filter((record) => record.writeStatus === "pending")
+              .map((record) => record.path);
+            reserve(
+              events({
+                ...context,
+                result: { ...provisional, exitCode: 0, writtenPaths: planned },
+              }),
+            );
+          }
+          ledger = events(context);
+          await acknowledge(ledger.prefix({ preflight: true }));
+        } catch (error) {
+          deliveryError = error;
+          throw error;
+        }
+      };
+      trusted.afterWrite = async (path) => {
+        await acknowledge([ledger.written(path)], true);
+        reported++;
+      };
+    }
     result = physicalWrite
       ? await analyzeOperation(
           {
@@ -333,6 +394,7 @@ export async function main(args = process.argv.slice(2)) {
           },
           trusted,
         );
+    if (deliveryError) throw deliveryError;
     const outcome = trusted.cliScope ? cliOutcome(result, trusted) : undefined;
     if (outcome)
       validateCliOutcome(
@@ -344,23 +406,10 @@ export async function main(args = process.argv.slice(2)) {
       );
     else validateRawResult(result);
     if (!physicalWrite || result.exitCode !== 2) checkpoint();
-    const delivery = {
-      signal: cancellation.signal,
-      maxOutputBytes: limits.maxOutputBytes,
-    };
     async function deliver(stream, content) {
-      if (physicalWrite && cancellation.signal.aborted) {
-        // A settled writer already knows its effects. Give that receipt its own bounded delivery.
-        const error = await writeFailure(
-          content,
-          { ...failureDelivery, maxOutputBytes: delivery.maxOutputBytes },
-          stream,
-        );
-        if (error) throw error;
-      } else {
-        checkpoint();
-        await writeOutput(stream, content, delivery);
-      }
+      const receipt = physicalWrite && result.exitCode === 2;
+      if (!receipt) checkpoint();
+      await delivery.write(stream, content, receipt);
     }
     if (streamTransform && result.exitCode === 0) {
       const bytes = Buffer.from(result.document.contentBase64, "base64");
@@ -383,13 +432,21 @@ export async function main(args = process.argv.slice(2)) {
         diagnosticLevel: values["diagnostic-display-level"],
         quiet: values.quiet,
       });
+      delivery.check(Buffer.byteLength(explanation) + bytes.length);
       await deliver(process.stderr, explanation);
       outputStarted = true;
       await deliver(process.stdout, bytes);
     } else if (ndjson) {
-      const content = await encodeEvents({ result, trusted, request });
-      outputStarted = true;
-      await deliver(process.stdout, content);
+      if (ledger) {
+        // A post-rename observation or close can fail before afterWrite.
+        for (const path of result.writtenPaths.slice(reported))
+          await acknowledge([ledger.written(path)], true);
+        await acknowledge([ledger.terminal()], result.exitCode === 2);
+      } else
+        await sendEvents(
+          { result, trusted, request },
+          physicalWrite && result.exitCode === 2,
+        );
     } else
       await deliver(
         process.stderr,
@@ -405,6 +462,7 @@ export async function main(args = process.argv.slice(2)) {
       );
     process.exitCode = result.exitCode;
   } catch (error) {
+    delivery ??= createDelivery(failureDelivery);
     if (error.code === "CANCELLED" && cancellation?.signal.aborted)
       error = cancellation.signal.reason;
     const code = String(error.code ?? "CLI_INPUT").startsWith("ERR_PARSE_ARGS")
@@ -425,32 +483,40 @@ export async function main(args = process.argv.slice(2)) {
           code,
           stage,
         );
-        const deliveryError = await writeFailure(
+        const deliveryError = await delivery.failure(
           JSON.stringify(failure) + "\n",
-          { ...failureDelivery, maxOutputBytes: outputCeiling },
           process.stdout,
         );
         if (deliveryError)
-          await writeFailure(
+          await delivery.failure(
             `${deliveryError.code ?? "CLI_FAILURE"}: Cannot deliver installed result metadata.\n`,
-            failureDelivery,
           );
       } else {
         // Never mix an error report into a source stream or a partial JSON report.
         const { terminalText } = await import("./contracts.js");
-        await writeFailure(
-          `${code}: ${terminalText(error.message)}\n${code === "CLI_INPUT" ? usage(failureCommand) : ""}${result?.writtenPaths.length ? "Confirmed filesystem writes remain applied.\n" : ""}`,
-          failureDelivery,
+        const effects = effectSummary();
+        await delivery.failure(
+          `${code}: ${terminalText(error.message)}\n${code === "CLI_INPUT" ? usage(failureCommand) : ""}${effects}`,
         );
       }
     } catch (metadataError) {
-      await writeFailure(
+      await delivery.failure(
         `${metadataError.code ?? "CLI_FAILURE"}: Cannot deliver installed result metadata.\n`,
-        failureDelivery,
       );
     }
     process.exitCode = 2;
   } finally {
+    try {
+      await delivery?.close();
+      if (cancellation?.signal.aborted) process.exitCode = 2;
+    } catch {
+      if (ndjson && result?.writtenPaths.length && process.exitCode !== 2)
+        await writeFailure(
+          "OUTPUT_FAILED: Writer shutdown failed.\n" + effectSummary(),
+          { ...failureDelivery, maxOutputBytes: delivery.remaining },
+        );
+      process.exitCode = 2;
+    }
     clearTimeout(timer);
     if (cancel) {
       process.removeListener("SIGINT", cancel);

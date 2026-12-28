@@ -1,0 +1,313 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { join } from "node:path";
+import { writeFileSync, readFileSync, readdirSync } from "node:fs";
+import { consumer } from "./helpers.js";
+import { validateMarkdownStream } from "@hadden-industries/markdown-quality/events";
+
+const write = ["format", "--write", "a.md", "b.md"];
+function driver(root, fault = "", args = write) {
+  const path = join(root, "driver.mjs");
+  writeFileSync(
+    path,
+    `
+ import fs from "node:fs";
+ import cp from "node:child_process";
+ import {syncBuiltinESMExports} from "node:module";
+ const rename=fs.renameSync, spawn=cp.spawn;
+ let writers=0;
+ cp.spawn=(file,args,...rest)=>{
+   if(args[0]?.endsWith("cli-output-worker.js"))writers++;
+   return spawn(file,args,...rest);
+ };
+ fs.renameSync=(from,to)=>{
+    rename(from,to);
+    if(to.endsWith("a.md")){
+     ${fault}
+    }
+ };
+ syncBuiltinESMExports();
+ const {main}=await import(${JSON.stringify(new URL("../src/cli.js", import.meta.url).href)});
+ process.on("message",m=>{if(m==="cancel")process.emit("SIGINT");}); await main(${JSON.stringify(["--ndjson", "--request-id", "delivery", ...args])});
+ fs.writeFileSync("writers.txt",String(writers));
+ process.disconnect?.();
+ `,
+  );
+  return path;
+}
+function run(root, fault, args) {
+  const child = spawnSync(process.execPath, [driver(root, fault, args)], {
+    cwd: root,
+    windowsHide: true,
+    timeout: 30000,
+    maxBuffer: 8388608,
+  });
+  assert.ifError(child.error);
+  return child;
+}
+function receive({ status, stdout, stderr }, expected) {
+  assert.equal(status, expected, stderr + " " + stdout);
+  assert.equal(stderr.length, 0, stderr.toString());
+  return validateMarkdownStream(stdout, {
+    status,
+    complete: true,
+    requestId: "delivery",
+  });
+}
+const original = { "a.md": "_a_\n", "b.md": "_b_\n" };
+function verify(root, a) {
+  assert.equal(readFileSync(join(root, "a.md"), "utf8"), a);
+  assert.equal(readFileSync(join(root, "b.md"), "utf8"), original["b.md"]);
+  assert.ok(!readdirSync(root).some((p) => p.endsWith(".tmp")));
+}
+test("reserve the complete UTF-8 write receipt including the last LF before publication", (t) => {
+  const execute = (limit) => {
+    const root = consumer(t, original);
+    const child = run(root, "", [
+      ...write,
+      "--max-tool-output-bytes",
+      String(limit),
+    ]);
+    return { root, child };
+  };
+  let size = 99999;
+  for (let i = 0; i < 3; i++) {
+    const { child } = execute(size);
+    receive(child, 0);
+    if (size === child.stdout.length) break;
+    size = child.stdout.length;
+  }
+  const exact = execute(size);
+  receive(exact.child, 0);
+  assert.equal(exact.child.stdout.length, size);
+  const short = execute(size - 1);
+  verify(short.root, original["a.md"]);
+  assert.equal(receive(short.child, 2).at(-1).code, "OUTPUT_LIMIT");
+});
+for (const [name, fault, confirmed] of [
+  [
+    "ambiguous rename",
+    'throw Object.assign(new Error("lost"),{code:"EIO"});',
+    false,
+  ],
+  [
+    "post-rename fstat",
+    'fs.fstatSync=()=>{throw new Error("failed stat")}; syncBuiltinESMExports();',
+    true,
+  ],
+  [
+    "post-rename close",
+    'const close=fs.closeSync;fs.closeSync=(fd)=>{close(fd);fs.closeSync=close;syncBuiltinESMExports();throw new Error("failed close")}; syncBuiltinESMExports();',
+    true,
+  ],
+])
+  test(name + " separates confirmed, uncertain and pending writes", (t) => {
+    const root = consumer(t, original);
+    const events = receive(run(root, fault), 2);
+    verify(root, "*a*\n");
+    const final = events.at(-1);
+    assert.equal(final.type, "write-failure");
+    assert.equal(final.uncertainPath, confirmed ? null : "a.md");
+    assert.equal(final.pendingPathCount, "1");
+    assert.deepEqual(
+      events.filter((e) => e.type === "written").map((e) => e.path),
+      confirmed ? ["a.md"] : [],
+    );
+  });
+for (const after of [false, true])
+  test(
+    "a broken sink stops publication " +
+      (after ? "after one rename" : "before preflight"),
+    async (t) => {
+      const root = consumer(t, original);
+      const fault = after
+        ? `
+ process.send("renamed");
+ const until=Date.now()+10000;
+ while(!fs.existsSync("release")&&Date.now()<until)Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10);
+ `
+        : "";
+      const child = spawn(process.execPath, [driver(root, fault)], {
+        cwd: root,
+        windowsHide: true,
+        timeout: 30000,
+        stdio: ["ignore", "pipe", "pipe", "ipc"],
+      });
+      const closed = once(child, "close");
+      let prefix = "",
+        error = "";
+      child.stderr.on("data", (chunk) => (error += chunk));
+      if (after) {
+        child.stdout.on("data", (chunk) => (prefix += chunk));
+        await once(child, "message");
+      }
+      child.stdout.destroy();
+      if (after) writeFileSync(join(root, "release"), "");
+      const [status] = await closed;
+      assert.equal(status, 2, error);
+      verify(root, after ? "*a*\n" : original["a.md"]);
+      if (after) {
+        assert.match(prefix, /write-preflight/u);
+        assert.match(error, /a\.md/u);
+        assert.match(error, /pending.*1/iu);
+        assert.ok(!error.includes(root));
+      }
+      assert.equal(readFileSync(join(root, "writers.txt"), "utf8"), "2");
+    },
+  );
+test("many records share one supervised output worker", (t) => {
+  const files = Object.fromEntries(
+    Array.from({ length: 400 }, (_, i) => [`source${i}.md`, "# Heading\n"]),
+  );
+  const root = consumer(t, files);
+  const child = run(root, "", ["inspect", ...Object.keys(files)]);
+  const events = receive(child, 0);
+  assert.equal(events.filter((e) => e.type === "source").length, 400);
+  assert.ok(child.stdout.length > 65536);
+  assert.equal(readFileSync(join(root, "writers.txt"), "utf8"), "1");
+});
+
+test("an unconsumed preflight is cancelled under its deadline before editing", async (t) => {
+  const files = Object.fromEntries(
+    Array.from({ length: 220 }, (_, i) => [`source${i}.md`, "_a_\n"]),
+  );
+  const root = consumer(t, files);
+  const path = driver(root, "", [
+    "format",
+    "--write",
+    ...Object.keys(files),
+    "--max-check-time-ms",
+    "30000",
+  ]);
+  // Enlarge every event independently of the source and filesystem limits.
+  writeFileSync(
+    path,
+    readFileSync(path, "utf8").replace(
+      '"delivery"',
+      JSON.stringify("é".repeat(1000)),
+    ),
+  );
+  const child = spawn(process.execPath, [path], {
+    cwd: root,
+    windowsHide: true,
+    timeout: 40000,
+    stdio: ["ignore", "pipe", "pipe", "ipc"],
+  });
+  let error = "";
+  child.stderr.on("data", (chunk) => (error += chunk));
+  const exited = once(child, "exit");
+  await once(child.stdout, "readable");
+  // A full pipe must not keep the parent from handling cancellation on Windows.
+  child.send("cancel");
+  const [status] = await exited;
+  child.stdout.destroy();
+  assert.equal(status, 2, error);
+  assert.match(error, /CANCELLED/u);
+  for (const file of Object.keys(files))
+    assert.equal(readFileSync(join(root, file), "utf8"), files[file]);
+});
+for (const fault of ["stall", "exit"])
+  test(
+    "a writer " + fault + " after its last ack fails the invocation",
+    (t) => {
+      const root = consumer(t, original);
+      const path = driver(root, "", [
+        "inspect",
+        "a.md",
+        "--cleanup-timeout-ms",
+        "500",
+      ]);
+      writeFileSync(
+        path,
+        readFileSync(path, "utf8").replace(
+          "return spawn(file,args,...rest);",
+          `
+ const child=spawn(file,args,...rest);
+ if(!args[0]?.endsWith("cli-output-worker.js"))return child;
+ const send=child.send.bind(child);
+ child.send=(message,...other)=>{
+ if(message.end){
+ if("${fault}"==="stall")return true;
+ child.kill();
+ return true;
+ }
+ return send(message,...other);
+ };
+ return child;`,
+        ),
+      );
+      const child = spawnSync(process.execPath, [path], {
+        cwd: root,
+        windowsHide: true,
+        timeout: 4000,
+      });
+      assert.ifError(child.error);
+      assert.equal(child.status, 2, child.stderr.toString());
+      assert.ok(child.stdout.toString().includes("inspection-terminal"));
+    },
+  );
+test("stdout and stderr share actual UTF-8 bytes through failure delivery", (t) => {
+  const root = consumer(t);
+  const path = join(root, "both.mjs");
+  writeFileSync(
+    path,
+    `
+ import {createDelivery} from ${JSON.stringify(new URL("../src/cli-streams.js", import.meta.url).href)};
+ const output=createDelivery({maxOutputBytes:5});
+ try{
+   await output.write(process.stderr,"é");
+   await output.write(process.stdout,"ok\\n");
+   await output.write(process.stderr,"!",true);
+ }catch(error){if(error.code!=="OUTPUT_LIMIT")throw error;process.exitCode=2;}
+ finally{await output.close();}
+ `,
+  );
+  const child = spawnSync(process.execPath, [path], {
+    cwd: root,
+    windowsHide: true,
+    timeout: 10000,
+  });
+  assert.ifError(child.error);
+  assert.equal(child.status, 2);
+  assert.equal(child.stdout.toString(), "ok\n");
+  assert.equal(child.stderr.toString(), "é");
+});
+for (const ack of [1, 2])
+  test(
+    "a concurrent target edit at acknowledgement " +
+      ack +
+      " stops the next write",
+    (t) => {
+      const root = consumer(t, original);
+      const path = driver(root);
+      writeFileSync(
+        path,
+        readFileSync(path, "utf8").replace(
+          "return spawn(file,args,...rest);",
+          `
+ const child=spawn(file,args,...rest);
+ if(args[0]?.endsWith("cli-output-worker.js"))
+ child.on("message",m=>{if(m.id===${ack})fs.writeFileSync("b.md","Concurrent.\\n");});
+ return child;`,
+        ),
+      );
+      const events = receive(
+        spawnSync(process.execPath, [path], {
+          cwd: root,
+          windowsHide: true,
+          timeout: 30000,
+        }),
+        2,
+      );
+      assert.equal(events.at(-1).writtenPathCount, String(ack - 1));
+      assert.equal(events.at(-1).pendingPathCount, String(3 - ack));
+      assert.equal(
+        readFileSync(join(root, "a.md"), "utf8"),
+        ack === 1 ? original["a.md"] : "*a*\n",
+      );
+      assert.equal(readFileSync(join(root, "b.md"), "utf8"), "Concurrent.\n");
+    },
+  );

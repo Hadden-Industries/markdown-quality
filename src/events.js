@@ -143,6 +143,7 @@ export function validateMarkdownStream(
         files,
         code: final.code,
         stage: final.stage,
+        uncertainPath: final.uncertainPath,
         backlinkCoverage: final.backlinkCoverage,
       }),
     ),

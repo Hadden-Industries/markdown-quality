@@ -320,7 +320,14 @@ export function eventState(open) {
   function preflightEvent() {
     return { ...totals(), type: "write-preflight" };
   }
-  function finish({ status, code, stage, backlinkCoverage = null, files }) {
+  function finish({
+    status,
+    code,
+    stage,
+    backlinkCoverage = null,
+    files,
+    uncertainPath = null,
+  }) {
     const failed = status === 2;
     requireEvent([0, 1, 2].includes(status));
     if (backlinkCoverage) {
@@ -361,6 +368,14 @@ export function eventState(open) {
       );
     }
     const physicalWrite = repair && !dryRun;
+    if (uncertainPath !== null)
+      requireEvent(
+        failed &&
+          stage === "write" &&
+          physicalWrite &&
+          preflight &&
+          writes.next().value?.path === uncertainPath,
+      );
     const type = failed
       ? physicalWrite
         ? "write-failure"
@@ -395,8 +410,11 @@ export function eventState(open) {
       contractSatisfied: failed || inspect ? null : !blocked,
       preflightComplete: preflight,
       writtenPathCount: String(written),
+      uncertainPath,
       pendingPathCount: String(
-        physicalWrite && preflight ? changed.size - written : 0,
+        physicalWrite && preflight
+          ? changed.size - written - Number(uncertainPath !== null)
+          : 0,
       ),
       backlinkCoverage,
       ...(failed

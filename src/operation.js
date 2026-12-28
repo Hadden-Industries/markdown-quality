@@ -792,6 +792,9 @@ export async function analyzeOperation(
           changed.push(candidate);
         }
       }
+      // Never enter replacement while a preflight or previous publication
+      // acknowledgement is outstanding. The guards below run after each wait.
+      if (internal.beforeWrites) await internal.beforeWrites(result);
       for (const candidate of changed) {
         if (signal) await yieldTurn();
         assertActive();
@@ -812,6 +815,9 @@ export async function analyzeOperation(
               recheckObservations(targetObservations.values(), admitDirectory);
               recheckObservations(observations, admitDirectory);
             },
+            onUncertain() {
+              if (internal.cliScope) internal.uncertainPath = candidate.file;
+            },
             onPublished() {
               // Preserve the receipt even if observing or closing the file fails.
               records.get(candidate.file).writeStatus = "written";
@@ -830,6 +836,7 @@ export async function analyzeOperation(
             size: outputBytes,
           });
         }
+        if (internal.afterWrite) await internal.afterWrite(candidate.file);
       }
       result.qualityBasis = "applied";
     }

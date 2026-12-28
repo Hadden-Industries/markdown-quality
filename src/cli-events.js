@@ -225,6 +225,7 @@ export function commandEvents({
         status: result?.exitCode ?? 0,
         files: admitted.files,
         code: result?.errors[0]?.code,
+        uncertainPath: trusted.uncertainPath,
         stage:
           result?.writtenPaths.length ||
           result?.documentResults.some((item) => item.writeStatus === "pending")

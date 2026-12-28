@@ -1144,6 +1144,7 @@
         "preflightComplete",
         "writtenPathCount",
         "pendingPathCount",
+        "uncertainPath",
         "backlinkCoverage",
         "code",
         "stage",
@@ -1263,6 +1264,13 @@
         },
         "pendingPathCount": {
           "$ref": "#/definitions/count"
+        },
+        "uncertainPath": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
         },
         "backlinkCoverage": {
           "anyOf": [

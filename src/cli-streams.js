@@ -3,73 +3,199 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { defaultExecutionLimits } from "./execution-defaults.js";
 const failedOutputs = new WeakSet();
-function ownedDelivery(stream, bytes, signal) {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(
-        Object.assign(
-          new Error("Output delivery was cancelled or exceeded its deadline."),
-          { code: "CANCELLED" },
-        ),
-      );
-      return;
-    }
-    // Windows inherited stdout/stderr pipes can block the event loop inside
-    // write(). Keep the deadline in the caller and terminate only this writer.
-    const child = spawn(
-      process.execPath,
-      [
-        fileURLToPath(new URL("./cli-output-worker.js", import.meta.url)),
-        stream === process.stderr ? "stderr" : "stdout",
-      ],
-      {
-        stdio: ["pipe", "inherit", "inherit", "ipc"],
-        windowsHide: true,
-        env: Object.fromEntries(
-          ["SystemRoot", "SYSTEMROOT", "WINDIR", "TEMP", "TMP"]
-            .filter((key) => process.env[key])
-            .map((key) => [key, process.env[key]]),
-        ),
-      },
-    );
-    let delivered = false,
-      failure;
-    const cancel = () => {
-      failure = Object.assign(
-        new Error("Output delivery was cancelled or exceeded its deadline."),
-        { code: "CANCELLED" },
-      );
-      child.kill();
-    };
-    signal?.addEventListener("abort", cancel, { once: true });
-    child.on("error", (error) => {
-      failure = error;
-    });
-    child.stdin.on("error", (error) => {
-      failure ??= error;
-    });
-    child.on("message", (message) => {
-      if (message?.delivered === true) delivered = true;
-      else if (typeof message?.code === "string")
-        failure = Object.assign(new Error("Output delivery failed."), {
-          code: message.code,
-        });
-    });
-    child.on("close", (code) => {
-      signal?.removeEventListener("abort", cancel);
-      if (failure) reject(failure);
-      else if (code === 0 && delivered) resolve();
-      else
-        reject(
-          Object.assign(
-            new Error("Output writer closed without complete delivery."),
-            { code: "OUTPUT_FAILED" },
-          ),
-        );
-    });
-    child.stdin.end(bytes);
-    if (signal?.aborted) cancel();
+const outputError = (code = "OUTPUT_FAILED") =>
+  Object.assign(
+    new Error(
+      code === "CANCELLED"
+        ? "Output delivery was cancelled or exceeded its deadline."
+        : code === "OUTPUT_LIMIT"
+          ? "Output exceeds maxOutputBytes."
+          : "Output delivery failed.",
+    ),
+    { code },
+  );
+const chunkSize = 65536;
+
+/** Exactly one unacknowledged IPC frame. The final close also checks the
+ * writer exit, including a failure after the last callback. */
+function outputChannel(stream) {
+  const child = spawn(
+    process.execPath,
+    [
+      fileURLToPath(new URL("./cli-output-worker.js", import.meta.url)),
+      stream === process.stderr ? "stderr" : "stdout",
+    ],
+    {
+      stdio: ["ignore", "inherit", "inherit", "ipc"],
+      serialization: "advanced",
+      windowsHide: true,
+      env: Object.fromEntries(
+        ["SystemRoot", "SYSTEMROOT", "WINDIR", "TEMP", "TMP"]
+          .filter((key) => process.env[key])
+          .map((key) => [key, process.env[key]]),
+      ),
+    },
+  );
+  let id = 0,
+    pending,
+    failure,
+    closing = false;
+  function fail(error) {
+    if (failure) return;
+    failure = error;
+    failedOutputs.add(stream);
+    child.kill();
+  }
+  child.on("error", fail);
+  child.on("message", (message) => {
+    if (!pending || message?.id !== id) return fail(outputError(message?.code));
+    if (failure) return;
+    pending.resolve();
+    pending = undefined;
   });
+  const closed = new Promise((resolve) => {
+    child.once("close", (code) => {
+      if (code !== 0 || !closing || pending) {
+        failure ??= outputError();
+        failedOutputs.add(stream);
+        pending?.reject(failure);
+      }
+      resolve();
+    });
+  });
+  return {
+    async write(bytes, signal) {
+      const abort = () => fail(outputError("CANCELLED"));
+      signal?.addEventListener("abort", abort, { once: true });
+      try {
+        for (let i = 0; i < bytes.length; i += chunkSize) {
+          if (failure) throw failure;
+          if (signal?.aborted) throw outputError("CANCELLED");
+          await new Promise((resolve, reject) => {
+            pending = { resolve, reject };
+            child.send(
+              { id: ++id, bytes: bytes.subarray(i, i + chunkSize) },
+              (error) => {
+                if (error) fail(error);
+              },
+            );
+          });
+        }
+      } finally {
+        signal?.removeEventListener("abort", abort);
+      }
+    },
+    async close(signal) {
+      const abort = () => fail(outputError("CANCELLED"));
+      signal?.addEventListener("abort", abort, { once: true });
+      if (signal?.aborted) abort();
+      closing = true;
+      if (child.connected && !failure)
+        child.send({ end: true }, (error) => {
+          if (error) fail(error);
+        });
+      await closed;
+      signal?.removeEventListener("abort", abort);
+      if (failure) throw failure;
+    },
+  };
+}
+
+/** A single invocation shares the exact byte allowance across channels.
+ * Once the operation expires only an already settled receipt can use cleanup
+ * time. Cancellation never authorizes an additional filesystem effect. */
+export function createDelivery({
+  signal,
+  maxOutputBytes = null,
+  cleanupTimeoutMs = defaultExecutionLimits.cleanupTimeoutMs,
+} = {}) {
+  const channels = new Map();
+  let used = 0,
+    timer;
+  const cleanup = new AbortController();
+  function startCleanup() {
+    if (timer || cleanupTimeoutMs === null) return;
+    timer = expireAfter(cleanupTimeoutMs, cleanup);
+  }
+  if (signal?.aborted) startCleanup();
+  else signal?.addEventListener("abort", startCleanup, { once: true });
+  function check(size) {
+    if (maxOutputBytes !== null && size > maxOutputBytes - used)
+      throw outputError("OUTPUT_LIMIT");
+  }
+  async function write(stream, content, receipt = false) {
+    const bytes = Buffer.isBuffer(content) ? content : Buffer.from(content);
+    check(bytes.length);
+    if (!bytes.length) return;
+    const active = receipt ? cleanup.signal : signal;
+    if (active?.aborted) throw outputError("CANCELLED");
+    if (failedOutputs.has(stream)) throw outputError();
+    if (!channels.has(stream)) channels.set(stream, outputChannel(stream));
+    used += bytes.length;
+    await channels.get(stream).write(bytes, active);
+  }
+  return {
+    write,
+    check,
+    /** Reuse the same channel and remaining allowance even when a raw
+     * transform already delivered its explanation before stdout failed. */
+    async failure(content, stream = process.stderr) {
+      startCleanup();
+      try {
+        await write(stream, content, true);
+        return null;
+      } catch (error) {
+        return error;
+      }
+    },
+    get remaining() {
+      return maxOutputBytes === null ? null : maxOutputBytes - used;
+    },
+    async records(records, receipt = false) {
+      let chunks = [],
+        size = 0;
+      for (const record of records) {
+        const line = Buffer.from(JSON.stringify(record) + "\n");
+        if (size && size + line.length > chunkSize) {
+          await write(process.stdout, Buffer.concat(chunks, size), receipt);
+          chunks = [];
+          size = 0;
+        }
+        if (line.length >= chunkSize)
+          await write(process.stdout, line, receipt);
+        else {
+          chunks.push(line);
+          size += line.length;
+        }
+      }
+      if (size)
+        await write(process.stdout, Buffer.concat(chunks, size), receipt);
+    },
+    async close() {
+      try {
+        startCleanup();
+        const outcomes = await Promise.allSettled(
+          [...channels.values()].map((writer) => writer.close(cleanup.signal)),
+        );
+        const failure = outcomes.find((item) => item.status === "rejected");
+        if (failure) throw failure.reason;
+      } finally {
+        signal?.removeEventListener("abort", startCleanup);
+        timer?.();
+      }
+    },
+  };
+}
+function expireAfter(timeout, controller) {
+  const end = performance.now() + timeout;
+  let timer;
+  const expire = () => {
+    const remaining = end - performance.now();
+    if (remaining <= 0) controller.abort();
+    else timer = setTimeout(expire, Math.min(remaining, 2147483647));
+  };
+  expire();
+  return () => clearTimeout(timer);
 }
 /** Own output independently of worker cleanup, and await every delivered chunk. */
 export async function writeOutput(
@@ -90,7 +216,12 @@ export async function writeOutput(
   if (bytes.length === 0) return;
   if (stream === process.stdout || stream === process.stderr) {
     try {
-      return await ownedDelivery(stream, bytes, signal);
+      const writer = outputChannel(stream);
+      try {
+        return await writer.write(bytes, signal);
+      } finally {
+        await writer.close(signal);
+      }
     } catch (error) {
       failedOutputs.add(stream);
       throw error;
@@ -150,16 +281,10 @@ export async function writeFailure(
       code: "OUTPUT_FAILED",
     });
   const controller = new AbortController();
-  let timer;
-  if (cleanupTimeoutMs !== null) {
-    const end = performance.now() + cleanupTimeoutMs;
-    const expire = () => {
-      const remaining = end - performance.now();
-      if (remaining <= 0) controller.abort();
-      else timer = setTimeout(expire, Math.min(remaining, 2_147_483_647));
-    };
-    expire();
-  }
+  const stop =
+    cleanupTimeoutMs === null
+      ? undefined
+      : expireAfter(cleanupTimeoutMs, controller);
   try {
     await writeOutput(stream, message, {
       signal: controller.signal,
@@ -170,6 +295,6 @@ export async function writeFailure(
     /* The operational exit remains authoritative when no error sink works. */
     return error;
   } finally {
-    clearTimeout(timer);
+    stop?.();
   }
 }
