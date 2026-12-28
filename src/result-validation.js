@@ -183,6 +183,62 @@ function blocking(report, diagnostic) {
  * Returns the original validated report; validation is not a snapshot or attestation.
  */
 export function validateQualityResult(report, expected = {}) {
+  return validateReport(report, expected, new Set());
+}
+
+/** Private physical CLI frame. Only full repairs can include check-only peers.
+ * The SDK entry point never accepts caller-supplied exceptions.
+ */
+export function validateCliOutcome(
+  frame,
+  request,
+  exitCode = frame?.result?.exitCode,
+) {
+  if (
+    !frame ||
+    Object.keys(frame).length !== 2 ||
+    !Object.hasOwn(frame, "result") ||
+    !Array.isArray(frame.peers)
+  )
+    invalid("Invalid CLI outcome.");
+  const { result, peers } = frame;
+  const paths = new Set();
+  for (const peer of peers) {
+    if (
+      !peer ||
+      Object.keys(peer).length !== 2 ||
+      typeof peer.path !== "string" ||
+      !["git-ignored", "policy-protected"].includes(peer.reason) ||
+      paths.has(peer.path) ||
+      request.files !== undefined ||
+      !["format", "normalize"].includes(request.mode)
+    )
+      invalid("Invalid check-only peer.");
+    paths.add(peer.path);
+  }
+  validateReport(
+    result,
+    {
+      operation: request.mode,
+      exitCode,
+      documentPath: null,
+      selectionMode: request.files === undefined ? "full" : "explicit",
+      dryRun: request.dryRun === true,
+      updateLinks: request.updateLinks === true,
+    },
+    paths,
+  );
+  if (
+    result.strict !== (request.strict ?? false) ||
+    result.document !== null ||
+    (request.files &&
+      result.exitCode !== 2 &&
+      !sameOrderedItems(result.selection.files, [...request.files].sort()))
+  )
+    invalid("CLI outcome differs from the admitted request.");
+  return frame;
+}
+function validateReport(report, expected, peers) {
   if (!validate(report))
     invalid("Quality result does not match the installed schema.");
   if (
@@ -225,6 +281,8 @@ export function validateQualityResult(report, expected = {}) {
   // Scope is reused across diagnostics, omissions and per-document records;
   // indexing once avoids rescanning the whole selection for each item.
   const selectedPaths = new Set(selection.files);
+  for (const path of peers)
+    if (!selectedPaths.has(path)) invalid("Unselected check-only peer.");
   const repair = ["format", "normalize"].includes(report.operation);
   if (
     (!repair && report.dryRun) ||
@@ -251,6 +309,11 @@ export function validateQualityResult(report, expected = {}) {
       invalid("Logical identity and selection disagree.");
   }
   for (const record of documentResults) {
+    if (peers.has(record.path)) {
+      if (record.candidate !== null || record.writeStatus !== "not-requested")
+        invalid("Check-only peer carries repair effects.");
+      continue;
+    }
     const candidate = record.candidate;
     if (candidate === null) {
       if (repair && ["completed", "previewed"].includes(report.operationStatus))
@@ -334,7 +397,10 @@ export function validateQualityResult(report, expected = {}) {
       invalid("Operational failure lacks consistent failure evidence.");
     if (
       physical &&
-      documentResults.some((record) => record.writeStatus === "not-requested")
+      documentResults.some(
+        (record) =>
+          !peers.has(record.path) && record.writeStatus === "not-requested",
+      )
     )
       invalid("A failed physical repair has unaccounted write state.");
     return report;
@@ -370,6 +436,7 @@ export function validateQualityResult(report, expected = {}) {
   if (
     report.proposedChanges.some(
       (change) =>
+        peers.has(change.path) ||
         !selectedPaths.has(change.path) ||
         change.sourceByteEndExclusive - change.sourceByteStart !==
           change.beforeByteLength,
@@ -389,7 +456,10 @@ export function validateQualityResult(report, expected = {}) {
         (record) => record.analysisStatus !== "not-requested",
       ) ||
       (physical &&
-        documentResults.some((record) => record.writeStatus !== "refused"))
+        documentResults.some(
+          (record) =>
+            !peers.has(record.path) && record.writeStatus !== "refused",
+        ))
     )
       invalid("An unanalyzed result must be a complete early policy refusal.");
     return report;
@@ -402,7 +472,14 @@ export function validateQualityResult(report, expected = {}) {
     invalid("A completed verdict requires completed document analysis.");
   const blocked =
     report.refusals.length > 0 ||
-    report.diagnostics.some((d) => blocking(report, d));
+    report.diagnostics.some((d) =>
+      blocking(
+        peers.has(d.path)
+          ? { operation: "check", strict: report.strict }
+          : report,
+        d,
+      ),
+    );
   if (report.exitCode !== (blocked ? 1 : 0))
     invalid("Exit code and blocking diagnostics disagree.");
   const basis =
@@ -430,7 +507,12 @@ export function validateQualityResult(report, expected = {}) {
     invalid("Repair operation status disagrees with its blockers.");
   if (physical) {
     const allowed = blocked ? ["refused"] : ["unchanged", "written"];
-    if (documentResults.some((record) => !allowed.includes(record.writeStatus)))
+    if (
+      documentResults.some(
+        (record) =>
+          !peers.has(record.path) && !allowed.includes(record.writeStatus),
+      )
+    )
       invalid("Physical repair write states disagree with admission.");
   }
   return report;

@@ -14,7 +14,7 @@ function run(root, ...args) {
     [
       cli,
       args[0],
-      ...(args[0] === "format" ? ["--write", "--all"] : []),
+      ...(args[0] === "format" ? ["--write", "a.md"] : ["a.md"]),
       "--root",
       root,
       ...args.slice(1),

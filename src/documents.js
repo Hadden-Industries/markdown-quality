@@ -195,10 +195,17 @@ export function readGitInventory(
   return [...new Set(paths)].sort();
 }
 
-export async function selectDocuments(
+/** Snapshot physical discovery synchronously so guarded writers can verify it before publication. */
+export function selectDocuments(
   context,
   files,
-  { reconciliationInventory, gitExecutablePath } = {},
+  {
+    reconciliationInventory,
+    gitExecutablePath,
+    explicitRead = false,
+    admitDirectory,
+    discovery,
+  } = {},
 ) {
   const { root, config } = context;
   let inventory = defaultReconciliationInventory(
@@ -223,7 +230,9 @@ export async function selectDocuments(
     !Array.isArray(inventory)
   )
     fail("INVALID_INVENTORY", "Inventory must be Git or canonical path data.");
-  const decide = createPathDecision(config);
+  const decide =
+    discovery ??
+    createPathDecision(explicitRead ? { ...config, exclude: [] } : config);
   let visited = 0;
   const candidates = [];
   let candidateBytes = 0;
@@ -249,6 +258,7 @@ export async function selectDocuments(
         }
         if (entry.isDirectory()) {
           // Enumerate names (never excluded file bytes) so omission provenance is complete.
+          admitDirectory?.(path);
           walk(path);
         } else if (entry.isFile() && markdown()) addCandidate(path);
       }

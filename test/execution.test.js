@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { fixtureGit } from "./fixture-git.js";
 import { fixtureCommandTimeoutMs } from "./helpers.js";
 import test from "node:test";
 import { executionProfileSchemaVersion } from "../src/execution-profile.js";
@@ -319,20 +320,21 @@ test("CLI installed metadata failures use operational exit without fabricated ve
   );
 });
 
-test("nested CLI invocations discover the policy root before binding tracked inventory", (t) => {
+test("nested CLI invocations specify the policy root before binding tracked inventory", (t) => {
   const root = consumer(t, { "README.md": "Alpha.\n", "docs/.keep": "" });
-  for (const args of [
-    ["init", "--quiet", root],
-    ["-C", root, "add", "--", "."],
-  ])
-    spawnSync("git", args, { encoding: "utf8" });
+  fixtureGit(root, "init", "--quiet");
+  fixtureGit(root, "add", "--", ".");
   const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
   for (const mode of ["check", "inspect"]) {
-    const execution = spawnSync(process.execPath, [cli, mode, "--json"], {
-      cwd: join(root, "docs"),
-      encoding: "utf8",
-      timeout: fixtureCommandTimeoutMs,
-    });
+    const execution = spawnSync(
+      process.execPath,
+      [cli, mode, "--root", "..", "--json"],
+      {
+        cwd: join(root, "docs"),
+        encoding: "utf8",
+        timeout: fixtureCommandTimeoutMs,
+      },
+    );
     assert.equal(execution.status, 0, execution.stdout + execution.stderr);
     const report = JSON.parse(execution.stdout);
     assert.deepEqual(
@@ -367,6 +369,8 @@ test("nested CLI invocations discover the policy root before binding tracked inv
     [
       cli,
       "inspect",
+      "--root",
+      "..",
       "--execution-profile",
       ".markdown-quality-execution.json",
       "--json",
@@ -458,6 +462,7 @@ test("execution profile resolves only bounded trusted runtime declarations and a
     [
       "src/cli.js",
       "inspect",
+      ".node-version",
       "--root",
       root,
       "--execution-profile",
@@ -522,7 +527,7 @@ test(
     const root = consumer(t, { "README.md": "Alpha.\n" });
     const cli = spawn(
       process.execPath,
-      ["src/cli.js", "check", "--root", root, "--json"],
+      ["src/cli.js", "check", "README.md", "--root", root, "--json"],
       { stdio: ["ignore", "pipe", "pipe"] },
     );
     let stdout = "",

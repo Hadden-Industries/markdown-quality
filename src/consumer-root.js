@@ -87,7 +87,7 @@ function observe(path) {
 }
 
 /** Confirm an observed .git entry denotes this directory's checkout through host Git. */
-function verifyGitBoundary(
+export function verifyGitBoundary(
   directory,
   { gitExecutablePath, gitTimeoutMs, maxGitOutputBytes },
 ) {

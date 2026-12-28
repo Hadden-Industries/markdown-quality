@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { fixtureGit } from "./fixture-git.js";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -72,6 +73,7 @@ test("SDK rejects an invalid whole policy for physical, empty and logical format
 
 test("CLI rejects a later invalid exclusion before named, full and logical formatting", (t) => {
   const root = consumer(t, { [file]: original }, invalidExclusions);
+  fixtureGit(root, "init", "-q");
   for (const selection of [["--", file], ["--all"]]) {
     const report = cliReport(root, ["--write", ...selection], 2);
     assertUnchanged(root, report, "exclude");
@@ -146,7 +148,7 @@ test("raw check keeps strict mode in a policy failure report", (t) => {
   assert.equal(report.strict, true);
 });
 
-test("an admitted ancestor exclusion leaves an explicitly requested file unchanged", (t) => {
+test("an ancestor exclusion refuses the entire named repair before replacement", (t) => {
   const excluded = "docs/draft/guide.md";
   const selected = "docs/review/guide.md";
   const pattern = "docs/{draft,intro}/";
@@ -155,15 +157,15 @@ test("an admitted ancestor exclusion leaves an explicitly requested file unchang
     { [excluded]: original, [selected]: original },
     { exclude: [pattern] },
   );
-  const result = cliReport(root, ["--write", "--", excluded, selected], 0);
-  validateQualityResult(result, { exitCode: 0 });
+  const result = cliReport(root, ["--write", "--", excluded, selected], 2);
+  validateQualityResult(result, { exitCode: 2 });
   assert.deepEqual(result.selection.files, [selected]);
   assert.deepEqual(result.selection.omissions, [
     { path: excluded, pattern, matchedPath: "docs/draft/", reason: "excluded" },
   ]);
-  assert.deepEqual(result.writtenPaths, [selected]);
+  assert.deepEqual(result.writtenPaths, []);
   assert.deepEqual(readFileSync(join(root, excluded)), original);
-  assert.deepEqual(readFileSync(join(root, selected)), formatted);
+  assert.deepEqual(readFileSync(join(root, selected)), original);
 });
 
 test("valid glob policies keep SDK and CLI literal paths independent of glob syntax", async (t) => {

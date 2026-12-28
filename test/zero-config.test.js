@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { fixtureGit } from "./fixture-git.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -63,7 +64,7 @@ function run(cwd, ...args) {
   return { status: result.status, report: JSON.parse(result.stdout) };
 }
 
-test("a dependency-only package consumer checks from a nested directory without configuration", (t) => {
+test("standalone CLI stays in cwd while SDK package discovery remains available", (t) => {
   const root = fixture(t, {
     "package.json": "{}\n",
     "docs/guide.md": "# Guide\n\nText.\n",
@@ -72,7 +73,9 @@ test("a dependency-only package consumer checks from a nested directory without 
     "vendor/third.md": "# Third\n",
   });
   const nested = join(root, "docs");
-  const { status, report } = run(nested, "check");
+  assert.equal(discoverConsumerRoot(undefined, { cwd: nested }).root, root);
+  assert.equal(run(nested, "check").status, 2);
+  const { status, report } = run(nested, "check", "guide.md");
   assert.equal(status, 0, JSON.stringify(report.errors));
   assert.equal(report.operationStatus, "completed");
   assert.equal(report.qualityBasis, "input");
@@ -82,18 +85,16 @@ test("a dependency-only package consumer checks from a nested directory without 
     source: null,
   });
   assert.equal(report.configurationBytesSha256, null);
-  // Hidden authored directories are in scope; hard boundaries and the default
-  // vendor exclusion are not.
-  assert.deepEqual(report.selection.files, [
-    ".github/notes.md",
-    "docs/guide.md",
-  ]);
+  assert.deepEqual(report.selection.files, ["guide.md"]);
+  const inspected = run(nested, "inspect", "guide.md").report;
+  assert.equal(inspected.root, nested);
+  fixtureGit(root, "init", "--quiet");
+  const full = run(root, "check").report;
+  assert.deepEqual(full.selection.files, [".github/notes.md", "docs/guide.md"]);
   assert.deepEqual(
-    report.selection.omissions.map(({ path, reason }) => [path, reason]),
+    full.selection.omissions.map(({ path, reason }) => [path, reason]),
     [["vendor/third.md", "excluded"]],
   );
-  const inspected = run(nested, "inspect").report;
-  assert.equal(inspected.root, root);
   assert.equal(inspected.qualityStatus, "not-checked");
 });
 
@@ -103,8 +104,8 @@ test("the nearest Git checkout wins over a nested package root and needs no conf
     "packages/app/readme.md": "# App\n\nText.\n",
     "top.md": "# Top\n\nText.\n",
   });
-  execFileSync("git", ["init", "--quiet"], { cwd: root });
-  execFileSync("git", ["add", "."], { cwd: root });
+  fixtureGit(root, "init", "--quiet");
+  fixtureGit(root, "add", ".");
   assert.equal(
     discoverConsumerRoot(undefined, { cwd: join(root, "packages/app") }).root,
     root,
@@ -113,7 +114,10 @@ test("the nearest Git checkout wins over a nested package root and needs no conf
     discoverConsumerRoot(undefined, { cwd: join(root, "packages/app") }).method,
     "git",
   );
-  const { status, report } = run(join(root, "packages/app"), "check");
+  const cwd = join(root, "packages/app");
+  assert.equal(run(cwd, "check").status, 2);
+  assert.equal(run(cwd, "format", "--write", "readme.md").status, 2);
+  const { status, report } = run(cwd, "check", "--root", "../..");
   assert.equal(status, 0, JSON.stringify(report.errors));
   assert.deepEqual(report.selection.files, [
     "packages/app/readme.md",
@@ -124,7 +128,13 @@ test("the nearest Git checkout wins over a nested package root and needs no conf
     ["selected", "selected"],
   );
   // An explicit subdirectory root selects exactly that directory.
-  const explicit = run(root, "check", "--root", "packages/app").report;
+  const explicit = run(
+    root,
+    "check",
+    "--root",
+    "packages/app",
+    "readme.md",
+  ).report;
   assert.deepEqual(explicit.selection.files, ["readme.md"]);
 });
 
@@ -133,7 +143,7 @@ test(
   { skip: process.platform !== "win32" },
   (t) => {
     const root = fixture(t, { "nested/a.md": "# A\n" });
-    execFileSync("git", ["init", "--quiet"], { cwd: root });
+    fixtureGit(root, "init", "--quiet");
     // Hosted runners reach temporary directories through names such as RUNNER~1,
     // while host Git reports the long spelling of the same checkout.
     const short = execFileSync(
@@ -336,7 +346,7 @@ test("a sparse saved execution profile persists unlimited mode for ordinary oper
   );
   assert.equal(configured.resourcePolicy.resourceLimitModeOrigin, "invocation");
   // The same choice works through the CLI and the request runner.
-  const viaCli = run(root, "check", "--root", ".");
+  const viaCli = run(root, "check", "a.md", "--root", ".");
   assert.equal(viaCli.status, 0);
   assert.equal(viaCli.report.resourcePolicy.resourceLimitMode, "unlimited");
 });
@@ -407,6 +417,7 @@ test("bootstrap ceilings apply before reading a profile and cannot be self-autho
     "big.json",
     "--max-profile-bytes",
     "4096",
+    "a.md",
   );
   assert.notEqual(admitted.status, 2, JSON.stringify(admitted.report.errors));
   const removed = run(root, "check", "--no-limits");

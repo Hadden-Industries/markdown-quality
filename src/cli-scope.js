@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { lstatSync, realpathSync } from "node:fs";
+import { dirname, join, relative, sep } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { safePath, verifyGitBoundary } from "./consumer-root.js";
+import { fail, decode } from "./contracts.js";
+import { bindGitExecutable, readGit } from "./host-git.js";
+import { fileIdentity } from "./regular-file.js";
+import { directoryIdentity } from "./private-directory.js";
+import { createPathDecision, selectDocuments } from "./documents.js";
+import { loadConfiguration } from "./configuration.js";
+
+function refuse(message) {
+  fail("UNSAFE_SELECTION", message);
+}
+function metadata(directory, name) {
+  return lstatSync(join(directory, name), {
+    bigint: true,
+    throwIfNoEntry: false,
+  });
+}
+
+// A bare repo and a linked worktree's administration directory can both
+// lack a .git child. Only absent metadata proves an ordinary directory.
+function boundary(directory) {
+  const head = metadata(directory, "HEAD");
+  if (head?.isFile() || head?.isSymbolicLink()) {
+    const objects = metadata(directory, "objects"),
+      common = metadata(directory, "commondir");
+    if (
+      objects?.isDirectory() ||
+      objects?.isSymbolicLink() ||
+      common?.isFile() ||
+      common?.isSymbolicLink()
+    )
+      refuse("Git administrative directories cannot own documents.");
+  }
+  const marker = metadata(directory, ".git");
+  if (!marker) return null;
+  if (!marker.isFile() && !marker.isDirectory())
+    refuse("Ambiguous Git checkout boundary.");
+  return fileIdentity(marker) + (marker.isFile() ? ":" + marker.ctimeNs : "");
+}
+
+/** Bind the invocation's real root before the worker loses ambient context.
+ * Named checks can run below a checkout without reading its index or policy.
+ */
+export function bindCliScope(root, mode, files) {
+  const full = files === undefined,
+    repair = ["format", "normalize"].includes(mode);
+  const actual = realpathSync.native(root);
+  const identity = directoryIdentity(root);
+  if (!full && !repair) {
+    for (let dir = actual; ; dir = dirname(dir)) {
+      if (boundary(dir) || dirname(dir) === dir) break;
+    }
+    return { identity, actual, full, repair, marker: null };
+  }
+  for (const key of [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CEILING_DIRECTORIES",
+  ])
+    if (process.env[key] !== undefined)
+      refuse("Conflicting Git environment: " + key);
+  const marker = boundary(actual);
+  if (!marker) {
+    if (full) refuse("Full selection requires the actual Git worktree root.");
+    for (let dir = dirname(actual); dir !== actual; dir = dirname(dir)) {
+      if (boundary(dir)) refuse("Supply the Git worktree root with --root.");
+      if (dirname(dir) === dir) break;
+    }
+  }
+  return { identity, actual, full, repair, marker };
+}
+
+/** Refuse traversal into another owner before opening documents or walking it. */
+export function assertCliDirectory(directory) {
+  if (boundary(directory))
+    refuse("Nested Git checkout. Select its root explicitly.");
+}
+
+function exactPath(root, file, scope) {
+  const path = safePath(root, file, { document: true, file: true });
+  if (
+    relative(scope.actual, realpathSync.native(path)).split(sep).join("/") !==
+    file
+  )
+    refuse("Use the exact physical spelling: " + file);
+  let dir = root;
+  for (const part of file.split("/").slice(0, -1)) {
+    dir = join(dir, part);
+    assertCliDirectory(dir);
+  }
+  if (scope.repair && lstatSync(path).nlink !== 1)
+    refuse("Repair requires a single-link document: " + file);
+}
+
+// Bound argv independently of the configured output ceiling. Literal icase
+// pathspecs also surface competing index spellings on case-folding volumes.
+function membership(root, git, limits, files) {
+  const rows = new Map();
+  for (let offset = 0; offset < files.length;) {
+    const batch = [];
+    let size = 0;
+    do {
+      const file = files[offset++];
+      batch.push(":(literal,icase)" + file);
+      size += Buffer.byteLength(file) + 96;
+    } while (
+      offset < files.length &&
+      size + Buffer.byteLength(files[offset]) + 96 <= 12000
+    );
+    function query(flags) {
+      const bytes = readGit(
+        git,
+        root,
+        ["ls-files", "--full-name", "-z", ...flags, "--", ...batch],
+        {
+          timeoutMs: limits.gitTimeoutMs,
+          maxOutputBytes: limits.maxGitInventoryOutputBytes,
+        },
+      );
+      const entries = decode(bytes).split("\0");
+      if (entries.pop() !== "") refuse("Incomplete Git membership.");
+      return entries;
+    }
+    const pending = new Set(files.slice(offset - batch.length, offset));
+    for (const row of query(["--cached", "--stage", "--others"])) {
+      const tab = row.indexOf("\t");
+      const path = row.slice(tab + 1),
+        stage = tab < 0 ? null : row.slice(0, tab);
+      if (
+        !pending.delete(path) ||
+        (stage !== null && !/^100(?:644|755) [a-f0-9]+ 0$/u.test(stage))
+      )
+        refuse("Ambiguous or conflicted Git membership: " + path);
+      rows.set(path, stage);
+    }
+    if (pending.size) refuse("Git could not identify every selected document.");
+    for (const path of query(["--others", "--ignored", "--exclude-standard"])) {
+      if (rows.get(path) !== null) refuse("Ambiguous ignored file: " + path);
+      rows.set(path, "ignored");
+    }
+  }
+  return rows;
+}
+
+/** Reobserve the same boundary in the worker and writer. No caller-supplied
+ * claim of standalone status substitutes for filesystem or Git inspection.
+ */
+export function cliAuthority(context, options, internal) {
+  const scope = internal.cliScope;
+  const { root, resources, config } = context;
+  const limits = resources.executionLimits;
+  const git = scope.marker
+    ? bindGitExecutable(root, options.gitExecutablePath)
+    : undefined;
+  function verify() {
+    if (
+      !isDeepStrictEqual(scope, bindCliScope(root, options.mode, options.files))
+    )
+      refuse("The selected checkout changed.");
+    if (git)
+      verifyGitBoundary(root, {
+        gitExecutablePath: git,
+        gitTimeoutMs: limits.gitTimeoutMs,
+        maxGitOutputBytes: limits.maxGitInventoryOutputBytes,
+      });
+  }
+  verify();
+  const policies = [config];
+  if (options.config !== undefined) {
+    const base = loadConfiguration({ ...options, config: undefined }, internal);
+    context.observations.push(
+      ...base.observations.filter((item) => item.role === "configuration"),
+    );
+    policies.push(base.config);
+  }
+  const decisions = policies.map(createPathDecision);
+  const controls = new Set(context.observations.map((item) => item.member));
+  // Full assessment is the union of discovery obligations, with root exclusions
+  // still binding. Only their intersection grants bulk write permission.
+  let discovery;
+  if (scope.full && policies.length === 2) {
+    const [override, base] = decisions;
+    discovery = (path) => {
+      const rootDecision = base(path);
+      return rootDecision.decision === "not-included"
+        ? override(path)
+        : rootDecision;
+    };
+    discovery.markdownPath = (path) =>
+      base.markdownPath(path) || override.markdownPath(path);
+  }
+  const selectionOptions = {
+    discovery,
+    explicitRead: !scope.repair && !scope.full,
+    admitDirectory: assertCliDirectory,
+    reconciliationInventory: scope.full ? "git" : undefined,
+    gitExecutablePath: git,
+  };
+  return {
+    selectionOptions,
+    admit(selection) {
+      const { files } = selection;
+      function inspect(paths) {
+        for (const path of paths) exactPath(root, path, scope);
+        return git && scope.repair
+          ? membership(root, git, limits, paths)
+          : new Map();
+      }
+      const original = inspect(files);
+      if (scope.repair)
+        for (const path of files) {
+          const reason =
+            original.get(path) === "ignored"
+              ? "git-ignored"
+              : controls.has(path) ||
+                  decisions.some(
+                    (decide) =>
+                      !decide.markdownPath(path) ||
+                      decide(path, { explicit: !scope.full }).decision !==
+                        "selected",
+                  )
+                ? "policy-protected"
+                : null;
+          if (reason) {
+            if (!scope.full)
+              refuse("Ineligible repair (" + reason + "): " + path);
+            internal.peers.push({ path, reason });
+          }
+        }
+      return function recheck(paths = files) {
+        verify();
+        // Once more at completion, before any writer creates a staging file.
+        if (
+          scope.full &&
+          paths === files &&
+          !isDeepStrictEqual(
+            { ...selection, readDependencies: [] },
+            selectDocuments(context, undefined, selectionOptions),
+          )
+        )
+          refuse("Repository discovery changed during analysis.");
+        for (const [path, value] of inspect(paths))
+          if (original.get(path) !== value)
+            refuse("Git membership changed: " + path);
+      };
+    },
+  };
+}

@@ -58,7 +58,8 @@ export async function main(args = process.argv.slice(2)) {
       { resolveConsumerRoot, safePath },
       { resolveResourcePolicy },
       { decode, digest },
-      { validateQualityResult },
+      { validateQualityResult, validateCliOutcome },
+      { bindCliScope },
       { writeOutput, renderSummary },
     ] = await Promise.all([
       import("./operation.js"),
@@ -68,13 +69,14 @@ export async function main(args = process.argv.slice(2)) {
       import("./resource-controls.js"),
       import("./contracts.js"),
       import("./result-validation.js"),
+      import("./cli-scope.js"),
       import("./cli-output.js"),
     ]);
     const mode = invocation.resourceLimitMode;
     invocation.analyzerLimits = values["no-analyzer-limits"]
       ? false
       : undefined;
-    const root = resolveConsumerRoot(values.root);
+    const root = resolveConsumerRoot(values.root ?? process.cwd());
     const profileSnapshot = profiles.loadExecutionProfile({
       root,
       profile: values["execution-profile"],
@@ -224,7 +226,12 @@ export async function main(args = process.argv.slice(2)) {
         ? {}
         : { analyzerLimits: false }),
     };
-    const trusted = { profileSnapshot };
+    const cliScope =
+      !raw && !envelope ? bindCliScope(root, command, files) : undefined;
+    const trusted = {
+      profileSnapshot,
+      ...(cliScope ? { cliScope, peers: [] } : {}),
+    };
     const physicalWrite =
       !raw &&
       !envelope &&
@@ -264,7 +271,11 @@ export async function main(args = process.argv.slice(2)) {
           },
           trusted,
         );
-    validateQualityResult(result);
+    const outcome = trusted.cliScope
+      ? { result, peers: trusted.peers }
+      : undefined;
+    if (outcome) validateCliOutcome(outcome, request);
+    else validateQualityResult(result);
     const delivery = {
       signal: cancellation.signal,
       maxOutputBytes:
@@ -305,11 +316,15 @@ export async function main(args = process.argv.slice(2)) {
       await writeOutput(process.stdout, bytes, delivery);
     } else if (json) {
       outputStarted = true;
-      await deliver(process.stdout, JSON.stringify(result) + "\n");
+      await deliver(
+        process.stdout,
+        JSON.stringify(outcome?.peers.length ? outcome : result) + "\n",
+      );
     } else
       await deliver(
         process.stderr,
         renderSummary(result, {
+          peers: trusted.peers,
           diagnosticLevel: values["diagnostic-display-level"],
           quiet: values.quiet,
         }),

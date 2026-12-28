@@ -132,7 +132,7 @@ test("CLI/configuration unlimited settings expose resolved values and reject mal
   );
   const command = spawnSync(
     process.execPath,
-    [cli, "check", "--root", root, "--json", "--no-analyzer-limits"],
+    [cli, "check", "a.md", "--root", root, "--json", "--no-analyzer-limits"],
     { encoding: "utf8", timeout: 30000 },
   );
   assert.equal(command.status, 0, command.stdout + command.stderr);

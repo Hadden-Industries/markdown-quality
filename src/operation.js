@@ -2,6 +2,7 @@
 // Private operation owner shared by the public SDK, the CLI and the bounded transport.
 import { setImmediate as yieldTurn } from "node:timers/promises";
 import { loadConfiguration, recheckObservations } from "./configuration.js";
+import { cliAuthority } from "./cli-scope.js";
 import { safePath } from "./consumer-root.js";
 import {
   selectDocuments,
@@ -198,6 +199,7 @@ export async function analyzeOperation(
     analysisClose,
     analysisRequested = false;
   const records = new Map();
+  let peers = new Set();
   async function closeAnalysis(reason) {
     if (analyzer) await (analysisClose ??= analyzer.close(reason));
   }
@@ -245,6 +247,9 @@ export async function analyzeOperation(
     result.configuration = context.config;
     if (mode === "inspect") result.root = context.root;
     const budgets = context.config.analyzerLimits;
+    const authority = internal.cliScope
+      ? cliAuthority(context, options, internal)
+      : undefined;
     if (document) {
       if (
         !Buffer.isBuffer(document.content) ||
@@ -290,10 +295,20 @@ export async function analyzeOperation(
         });
       context.logicalPath = document.path;
     } else
-      result.selection = await selectDocuments(context, options.files, {
-        reconciliationInventory: options.reconciliationInventory,
-        gitExecutablePath: options.gitExecutablePath,
-      });
+      result.selection = await selectDocuments(
+        context,
+        options.files,
+        authority?.selectionOptions ?? {
+          reconciliationInventory: options.reconciliationInventory,
+          gitExecutablePath: options.gitExecutablePath,
+        },
+      );
+
+    if (authority && options.files && result.selection.omissions.length)
+      fail("UNSAFE_SELECTION", "Every named repair must be eligible.");
+    const recheckAuthority = authority?.admit(result.selection);
+    peers = new Set(internal.peers?.map((item) => item.path));
+    const memberMode = (file) => (peers.has(file) ? "check" : mode);
     setRecords(result.selection.files);
     // A zero selection needs no tool resolution.
     if (result.selection.files.length === 0 || mode === "inspect") {
@@ -301,6 +316,7 @@ export async function analyzeOperation(
         resolveEngineTool();
         verifyEngineSources();
       }
+      recheckAuthority?.();
       recheckObservations(context.observations);
       result.operationStatus = dryRun ? "previewed" : "completed";
       result.qualityStatus = mode === "inspect" ? "not-checked" : "clean";
@@ -320,6 +336,7 @@ export async function analyzeOperation(
       mode === "normalize" &&
       context.config.lint["quality/non-nfc-prose"] === "off"
     ) {
+      recheckAuthority?.();
       recheckObservations(context.observations);
       result.refusals.push({
         code: "NFC_RULE_DISABLED",
@@ -331,7 +348,7 @@ export async function analyzeOperation(
       });
       if (physicalWrite)
         for (const record of result.documentResults)
-          record.writeStatus = "refused";
+          if (!peers.has(record.path)) record.writeStatus = "refused";
       result.operationStatus = "refused";
       result.exitCode = 1;
       return result;
@@ -412,9 +429,10 @@ export async function analyzeOperation(
         // Check reports input drift; normalize reports its candidate's remaining
         // presentation drift, which only format repairs.
         if (
-          (mode === "check" &&
+          (memberMode(file) === "check" &&
             !item.bytes.equals(Buffer.from(formatted.output))) ||
-          (mode === "normalize" && normalized.get(file) !== formatted.output)
+          (memberMode(file) === "normalize" &&
+            normalized.get(file) !== formatted.output)
         )
           diagnostics.push({
             source: "formatter",
@@ -432,6 +450,7 @@ export async function analyzeOperation(
           formatted.links.references,
         );
         records.get(file).analysisStatus = "completed";
+        if (peers.has(file)) continue;
         if (mode === "format")
           candidates.push({ file, item, output: formatted.output });
         // Normalization writes its own source-edited candidate, never a printer pass.
@@ -459,7 +478,7 @@ export async function analyzeOperation(
                 data: {
                   text: original,
                   file,
-                  mode,
+                  mode: memberMode(file),
                   precheck: checks.checks[index],
                 },
                 milliseconds:
@@ -483,7 +502,7 @@ export async function analyzeOperation(
           } else {
             const started = performance.now();
             formatted = await analyzer.prepare(
-              { text: original, file, mode, precheck },
+              { text: original, file, mode: memberMode(file), precheck },
               budgets.documentAnalysisTimeoutMs === null
                 ? null
                 : budgets.documentAnalysisTimeoutMs - elapsedMs,
@@ -518,7 +537,10 @@ export async function analyzeOperation(
       const item = document
         ? { bytes: document.content }
         : readDocument(context.root, file, budgets, { allowHardLinks });
-      if (mode === "check" && !allowHardLinks && item.observation)
+      if (
+        (peers.has(file) || (mode === "check" && !allowHardLinks)) &&
+        item.observation
+      )
         strictReadObservations.push(item.observation);
       total += item.bytes.length;
       if (exceeds(total, budgets.maxTotalDocumentBytes))
@@ -538,7 +560,9 @@ export async function analyzeOperation(
         reversePaths = [...new Set([...reversePaths, document.path])].sort();
       batch = prepareNormalizeBatch(
         context,
-        [...members].map(([path, { text }]) => ({ path, text })),
+        [...members]
+          .filter(([file]) => !peers.has(file))
+          .map(([path, { text }]) => ({ path, text })),
         {
           updateLinks: options.updateLinks === true,
           admitBytes,
@@ -554,7 +578,9 @@ export async function analyzeOperation(
       try {
         if (members) {
           ({ item } = members.get(file));
-          original = normalized.get(file);
+          original = peers.has(file)
+            ? members.get(file).text
+            : normalized.get(file);
         } else ({ item, text: original } = readMember(file));
       } catch (error) {
         await flushInputs();
@@ -586,6 +612,7 @@ export async function analyzeOperation(
     result.diagnostics.sort(sortDiagnostics);
     // Refuse stale success: policy and dependency inputs must still match.
     assertActive();
+    recheckAuthority?.();
     recheckObservations(observations);
     if (repair && !document)
       for (const candidate of candidates)
@@ -645,14 +672,14 @@ export async function analyzeOperation(
         (d) =>
           (d.severity === "error" ||
             (result.strict && d.severity === "warning")) &&
-          !residualAllowed(mode, d),
+          (peers.has(d.path) || !residualAllowed(mode, d)),
       );
     result.qualityStatus = result.diagnostics.length ? "findings" : "clean";
     result.qualityBasis = mode === "check" ? "input" : "candidate";
     if (blocked) {
       if (physicalWrite)
         for (const record of result.documentResults)
-          record.writeStatus = "refused";
+          if (!peers.has(record.path)) record.writeStatus = "refused";
       result.operationStatus = mode === "check" ? "completed" : "refused";
       result.exitCode = 1;
       return result;
@@ -684,7 +711,10 @@ export async function analyzeOperation(
         assertActive();
         await replaceDocument(context.root, candidate.item, candidate.output, {
           signal,
-          validateCommit: () => recheckObservations(observations),
+          validateCommit: () => {
+            recheckAuthority?.([candidate.file]);
+            recheckObservations(observations);
+          },
         });
         records.get(candidate.file).writeStatus = "written";
         result.writtenPaths.push(candidate.file);
@@ -712,7 +742,11 @@ export async function analyzeOperation(
     for (const record of result.documentResults) {
       if (analysisRequested && record.analysisStatus === "not-requested")
         record.analysisStatus = "incomplete";
-      if (physicalWrite && record.writeStatus === "not-requested")
+      if (
+        physicalWrite &&
+        !peers.has(record.path) &&
+        record.writeStatus === "not-requested"
+      )
         record.writeStatus = "refused";
     }
   }

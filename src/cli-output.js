@@ -4,7 +4,7 @@ export { writeOutput } from "./cli-streams.js";
 
 export function renderSummary(
   result,
-  { diagnosticLevel = "info", quiet = false } = {},
+  { diagnosticLevel = "info", quiet = false, peers = [] } = {},
 ) {
   const lines = [],
     hidden = { info: 0, warning: 0 };
@@ -37,6 +37,8 @@ export function renderSummary(
             `${terminalText(record.path)}: ${record.candidate.changed ? "changed" : "unchanged"}; ${record.candidate.inputBytes} -> ${record.candidate.outputBytes} bytes (preview).`,
           );
   }
+  for (const { path, reason } of peers)
+    lines.push(terminalText(path) + ": skipped for repair (" + reason + ").");
   for (const omitted of result.selection.omissions)
     lines.push(
       `${terminalText(omitted.path)}: omitted (${omitted.reason}); not checked or repaired.`,

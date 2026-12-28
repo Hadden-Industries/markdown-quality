@@ -293,10 +293,22 @@ export function qualifyMinimalConsumer({
     "README.md": "# Fixture\n\nPlain prose.\n",
     "docs/literal [1].md": "# Literal\n\nSee [home](../README.md#fixture).\n",
   });
-  npmExec(["check", "--root", rootArgument], { status: 0 });
-  const inspected = json(["inspect", "--root", rootArgument, "--json"], {
+  // Historical versions discovered files outside Git. Keep those commands
+  // intact while the current standalone corpus selects its literal inputs.
+  const standalone = (...files) =>
+    backend === "first-party" ? ["--", ...files] : [];
+  const cleanNames = ["README.md", "docs/literal [1].md"];
+  if (backend === "first-party")
+    npmExec(["check", "--root", rootArgument], { status: 2 });
+  npmExec(["check", "--root", rootArgument, ...standalone(...cleanNames)], {
     status: 0,
   });
+  const inspected = json(
+    ["inspect", "--root", rootArgument, "--json", ...standalone(...cleanNames)],
+    {
+      status: 0,
+    },
+  );
   assert.equal(inspected.qualityStatus, "not-checked");
   assert.equal(inspected.configurationOrigin.kind, "default-absent");
   assert.deepEqual(inspected.selection.files, [
@@ -316,26 +328,43 @@ export function qualifyMinimalConsumer({
     assert.deepEqual(empty.selection.files, []);
   }
   if (root === install) {
-    // An omitted root resolves to the nearest package root from a nested directory.
-    const nested = json(["check", "--json"], {
-      cwd: join(root, "docs"),
-      status: 0,
-    });
-    assert.equal(nested.selection.files.length, 2);
+    if (backend !== "first-party") {
+      const nested = json(["check", "--json"], {
+        cwd: join(root, "docs"),
+        status: 0,
+      });
+      assert.equal(nested.selection.files.length, 2);
+    } else {
+      // npm may run from the package root. Bind the standalone documents explicitly.
+      const nested = json(
+        ["inspect", "--json", "--root", "docs", "--", "literal [1].md"],
+        {
+          cwd: install,
+          status: 0,
+        },
+      );
+      assert.deepEqual(nested.selection.files, ["literal [1].md"]);
+    }
   }
 
   // Formatting drift: format repairs presentation and check then passes.
   scenario({ "a.md": "# A\n\n*   item\n" });
-  npmExec(["check", "--root", rootArgument], { status: 1 });
+  npmExec(["check", "--root", rootArgument, ...standalone("a.md")], {
+    status: 1,
+  });
   npmExec(["format", "--write", "--root", rootArgument, "--", "a.md"], {
     status: 0,
   });
   assert.equal(read("a.md"), "# A\n\n- item\n");
-  npmExec(["check", "--root", rootArgument], { status: 0 });
+  npmExec(["check", "--root", rootArgument, ...standalone("a.md")], {
+    status: 0,
+  });
 
   // NFC drift: check fails, preview writes nothing, normalize repairs it.
   scenario({ "a.md": `# A\n\nCaf${D} prose.\n` });
-  npmExec(["check", "--root", rootArgument], { status: 1 });
+  npmExec(["check", "--root", rootArgument, ...standalone("a.md")], {
+    status: 1,
+  });
   const preview = json(
     ["normalize", "--root", rootArgument, "--dry-run", "--json", "--", "a.md"],
     { status: 0 },
@@ -347,7 +376,9 @@ export function qualifyMinimalConsumer({
     status: 0,
   });
   assert.equal(read("a.md"), `# A\n\nCaf${C} prose.\n`);
-  npmExec(["check", "--root", rootArgument], { status: 0 });
+  npmExec(["check", "--root", rootArgument, ...standalone("a.md")], {
+    status: 0,
+  });
 
   // Combined drift in both repair orders.
   for (const order of [
@@ -358,11 +389,15 @@ export function qualifyMinimalConsumer({
     npmExec([order[0], "--write", "--root", rootArgument, "--", "a.md"], {
       status: 0,
     });
-    npmExec(["check", "--root", rootArgument], { status: 1 });
+    npmExec(["check", "--root", rootArgument, ...standalone("a.md")], {
+      status: 1,
+    });
     npmExec([order[1], "--write", "--root", rootArgument, "--", "a.md"], {
       status: 0,
     });
-    npmExec(["check", "--root", rootArgument], { status: 0 });
+    npmExec(["check", "--root", rootArgument, ...standalone("a.md")], {
+      status: 0,
+    });
     assert.equal(read("a.md"), `# A\n\n- Caf${C}\n`);
   }
 
@@ -408,7 +443,9 @@ export function qualifyMinimalConsumer({
     },
   );
   assert.equal(read("b.md"), `# B\n\nSee [a](a.md#caf${C}).\n`);
-  npmExec(["check", "--root", rootArgument], { status: 0 });
+  npmExec(["check", "--root", rootArgument, ...standalone("a.md", "b.md")], {
+    status: 0,
+  });
 
   // Sparse overrides, cross-document fragments and invalid input.
   scenario({
@@ -421,16 +458,21 @@ export function qualifyMinimalConsumer({
     "b.md": "# B\n",
     "drafts/c.md": "Bare https://example.invalid/draft\n",
   });
-  const sparse = json(["check", "--root", rootArgument, "--json"], {
-    status: 1,
-  });
+  const sparse = json(
+    ["check", "--root", rootArgument, "--json", ...standalone("a.md", "b.md")],
+    {
+      status: 1,
+    },
+  );
   assert.deepEqual(
     sparse.diagnostics.map((d) => d.rule),
     ["quality/unresolved-local-fragment"],
   );
   assert.equal(sparse.configurationOrigin.kind, "file");
   scenario({ "bad.md": Buffer.from([0xff]) });
-  npmExec(["check", "--root", rootArgument], { status: 2 });
+  npmExec(["check", "--root", rootArgument, ...standalone("bad.md")], {
+    status: 2,
+  });
 
   // Resource controls: persisted opt-in, one-flag override, finite and null bounds.
   scenario({
@@ -439,16 +481,26 @@ export function qualifyMinimalConsumer({
     }),
     "a.md": "# A\n\nPlain prose.\n",
   });
-  const unlimited = json(["inspect", "--root", rootArgument, "--json"], {
-    status: 0,
-  });
+  const unlimited = json(
+    ["inspect", "--root", rootArgument, "--json", ...standalone("a.md")],
+    {
+      status: 0,
+    },
+  );
   assert.equal(unlimited.resourcePolicy.resourceLimitMode, "unlimited");
   scenario({
     "profile.json": JSON.stringify({ analyzerLimits: { maxDocumentBytes: 1 } }),
     "a.md": "# A\n\nPlain prose.\n",
   });
   npmExec(
-    ["check", "--root", rootArgument, "--execution-profile", "profile.json"],
+    [
+      "check",
+      "--root",
+      rootArgument,
+      "--execution-profile",
+      "profile.json",
+      ...standalone("a.md"),
+    ],
     {
       status: 2,
     },
@@ -459,7 +511,14 @@ export function qualifyMinimalConsumer({
     }),
   });
   npmExec(
-    ["check", "--root", rootArgument, "--execution-profile", "profile.json"],
+    [
+      "check",
+      "--root",
+      rootArgument,
+      "--execution-profile",
+      "profile.json",
+      ...standalone("a.md"),
+    ],
     {
       status: 0,
     },
@@ -472,6 +531,7 @@ export function qualifyMinimalConsumer({
       "--resource-limit-mode",
       "unlimited",
       "--json",
+      ...standalone("a.md"),
     ],
     { status: 0 },
   );

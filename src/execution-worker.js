@@ -46,6 +46,8 @@ const admitted = {
   executionLimits: internal.invocation.executionLimits,
 };
 const trusted = {
+  cliScope: internal.cliScope,
+  peers: [],
   profileSnapshot: internal.profileSnapshot,
   profileOrigin: internal.profileOrigin,
   configurationSource: internal.configurationSource,
@@ -61,5 +63,9 @@ const result = logical
       trusted,
     )
   : await analyzeOperation(admitted, null, trusted);
-process.stdout.write(JSON.stringify(result) + "\n");
+process.stdout.write(
+  JSON.stringify(
+    internal.cliScope ? { result, peers: trusted.peers } : result,
+  ) + "\n",
+);
 process.exitCode = result.exitCode;

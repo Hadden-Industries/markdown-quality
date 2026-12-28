@@ -4,7 +4,10 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { discoverConsumerRoot } from "./consumer-root.js";
 import { fail, OperationError, decode, exceeds } from "./contracts.js";
-import { validateQualityResult } from "./result-validation.js";
+import {
+  validateQualityResult,
+  validateCliOutcome,
+} from "./result-validation.js";
 import { defaultReconciliationInventory } from "./documents.js";
 import { bindGitExecutable } from "./host-git.js";
 import { admitOperationOptions } from "./operation.js";
@@ -180,7 +183,7 @@ export async function runQualityRequest(request, options = {}, internal = {}) {
       request.files,
       request.reconciliationInventory,
     );
-  if (admitted.reconciliationInventory === "git")
+  if (admitted.reconciliationInventory === "git" || internal.cliScope?.marker)
     // Candidate data cannot supply the executable, and the checker never
     // inherits a command-search graph.
     admitted.gitExecutablePath = bindGitExecutable(
@@ -190,6 +193,7 @@ export async function runQualityRequest(request, options = {}, internal = {}) {
   const frame = {
     request: admitted,
     internal: {
+      cliScope: internal.cliScope,
       profileSnapshot: {
         origin: profileSnapshot.origin,
         value: profileSnapshot.value,
@@ -329,7 +333,14 @@ export async function runQualityRequest(request, options = {}, internal = {}) {
       await termination;
       if (failure) return reject(failure);
       try {
-        const report = JSON.parse(decode(Buffer.concat(output)));
+        const frame = JSON.parse(decode(Buffer.concat(output)));
+        if (internal.cliScope) {
+          validateCliOutcome(frame, request, code);
+          internal.peers.push(...frame.peers);
+          resolve(frame.result);
+          return;
+        }
+        const report = frame;
         validateQualityResult(report, {
           operation: request.mode ?? (logical ? "format" : "check"),
           exitCode: code,

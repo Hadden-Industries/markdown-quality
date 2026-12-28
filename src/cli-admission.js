@@ -127,9 +127,9 @@ export function usage(command, qualification = false) {
 Discovery: --help, -h, --version, -v. Command help: markdown-quality ${commands.includes(command) ? command : "check"} --help.
 Repairs: format and normalize require exactly one of --write or --dry-run and either named files or --all for filesystem input. Preview prepares real candidates without writes. Run check for the policy verdict.
 Input: --root PATH, --config PATH. Options may precede the command or appear among root-relative literal names. Use -- before a leading hyphen. Supply at least one name after --. With no names, check and inspect use --all.
-Full discovery uses include (.md by default); explicit paths bypass include, retain exclusions and refuse .mdx. Selected success is not complete-repository acceptance.
+Full discovery requires the Git worktree root and uses include (.md by default). Named reads may check ordinary exclusions. Repairs require .md or a specific root opt-in and permission under both root and override policies. MDX is unsupported. Selected success is not complete-repository acceptance.
 Hard links: check allows hard-linked document reads by default. Use --reject-hard-linked-document-reads to require single-link documents, or --allow-hard-linked-document-reads to explicitly retain the default.
-Root defaults to the nearest verified Git checkout, then package root, then cwd. Configuration is read only from that root or --config.
+Root defaults to cwd. Use --root for another directory. Named repairs in Git require the worktree root and refuse ignored untracked files.
 Raw UTF-8: check|format|normalize --stdin --stdin-filepath docs/a.md [--root PATH]. Pipe or redirect input; raw transforms emit only source on stdout, reject --json and repair modes, and never write checkout files. Raw check supports --json.
 Envelope: format|normalize --stdin-request [--dry-run] [--json] reads bounded JSON {path,requestId,contentBase64}; no checkout writes. normalize --update-links permits anchor changes only within the selected edit scope.
 Output: --json emits one complete result on stdout; human findings and summaries use stderr. --quiet suppresses routine success summaries, never findings or failures. --diagnostic-display-level info|warning|error filters only human presentation; --strict makes warnings block.

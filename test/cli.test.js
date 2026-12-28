@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { fixtureGit } from "./fixture-git.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { linkSync, unlinkSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import Ajv from "ajv";
+import { Worker } from "node:worker_threads";
+import { bindCliScope } from "../src/cli-scope.js";
+import { analyzeOperation } from "../src/operation.js";
 import { consumer } from "./helpers.js";
 import { runQuality, validateQualityResult } from "../src/quality.js";
 import { safePath } from "../src/configuration.js";
@@ -200,7 +204,17 @@ test("CLI concurrency reaches real analysis and rejects counts below one before 
   const root = consumer(t, { "a.md": "Alpha.\n", "b.md": "Beta.\n" });
   const result = spawnSync(
     process.execPath,
-    [cli, "check", "--root", root, "--concurrency", "2", "--json"],
+    [
+      cli,
+      "check",
+      "a.md",
+      "b.md",
+      "--root",
+      root,
+      "--concurrency",
+      "2",
+      "--json",
+    ],
     { encoding: "utf8", timeout: 30_000 },
   );
   assert.equal(result.status, 0, result.stdout + result.stderr);
@@ -296,6 +310,7 @@ test(
   (t) => {
     const file = "\u001b[2J\nnotice.md";
     const root = consumer(t, { [file]: "Alpha. Beta.\n" });
+    fixtureGit(root, "init", "-q");
     const text = spawnSync(process.execPath, [cli, "check", "--root", root], {
       encoding: "utf8",
       timeout: 30_000,
@@ -313,3 +328,245 @@ test(
     assert.equal(JSON.parse(json.stdout).diagnostics[0].path, file);
   },
 );
+
+function scopeCommand(cwd, args, expected, extra = {}) {
+  const child = spawnSync(process.execPath, [cli, ...args], {
+    cwd,
+    env: {
+      ...Object.fromEntries(
+        Object.entries(process.env).filter(([key]) => !/^GIT_/iu.test(key)),
+      ),
+      ...extra,
+    },
+    timeout: 30000,
+    encoding: "utf8",
+    windowsHide: true,
+  });
+  assert.equal(child.error, undefined);
+  assert.equal(child.status, expected, args.join(" ") + " " + child.stderr);
+  return child.stderr;
+}
+test("CLI scope keeps named reads independent of repair eligibility", (t) => {
+  const root = consumer(
+    t,
+    {
+      "notes.txt": "_read_\n",
+      "draft/a.md": "_draft_\n",
+      "draft/a.mdx": "Plain.\n",
+      "a.md": "_first_\n",
+      "node_modules/a.md": "Plain.\n",
+      "UP.MD": "_up_\n",
+      LICENSE: "_legal_\n",
+      "wide.json": JSON.stringify({
+        include: ["LICENSE", "**/*.MD", "**/*.md"],
+        exclude: [],
+      }),
+      "narrow.json": JSON.stringify({ include: ["**/*.md"] }),
+    },
+    { include: ["**/*"], exclude: ["draft/**"] },
+  );
+  for (const name of ["notes.txt", "draft/a.md"]) {
+    scopeCommand(root, ["check", name], 1);
+    scopeCommand(root, ["inspect", name], 0);
+  }
+  for (const name of ["draft/a.mdx", "node_modules/a.md", "draft", "A.md"])
+    scopeCommand(root, ["check", name], 2);
+  for (const [verb, mode] of [
+    ["format", "--write"],
+    ["normalize", "--dry-run"],
+  ]) {
+    for (const name of ["notes.txt", "draft/a.md", "LICENSE", "UP.MD"])
+      scopeCommand(root, [verb, mode, "a.md", name], 2);
+    scopeCommand(root, [verb, mode, "--config", "wide.json", "LICENSE"], 2);
+  }
+  assert.equal(readFileSync(join(root, "a.md"), "utf8"), "_first_\n");
+  writeFileSync(
+    join(root, ".markdown-quality.json"),
+    readFileSync(join(root, "wide.json")),
+  );
+  scopeCommand(
+    root,
+    ["format", "--write", "--config", "narrow.json", "LICENSE"],
+    2,
+  );
+  assert.equal(readFileSync(join(root, "LICENSE"), "utf8"), "_legal_\n");
+  scopeCommand(
+    root,
+    ["format", "--write", "--config", "wide.json", "LICENSE", "UP.MD"],
+    0,
+  );
+  assert.equal(readFileSync(join(root, "LICENSE"), "utf8"), "*legal*\n");
+  assert.equal(readFileSync(join(root, "UP.MD"), "utf8"), "*up*\n");
+});
+test("CLI scope uses literal Git membership, rejects nested targets and checks skipped peers", (t) => {
+  const root = consumer(
+    t,
+    {
+      "Docs/[A] Guide.MD": "_tracked_\n",
+      "skip.md": "_skip_\n",
+      "nested/a.md": "_nested_\n",
+      ".gitignore": "*.md\n*.MD\n",
+    },
+    { include: ["**/*.MD", "**/*.md"] },
+  );
+  const git = (...args) => fixtureGit(root, ...args);
+  git("init", "-q");
+  const name = "Docs/[A] Guide.MD";
+  git("--literal-pathspecs", "add", "-f", "--", name);
+  for (const mode of ["--dry-run", "--write"]) {
+    scopeCommand(root, ["format", mode, name, "skip.md"], 2);
+    scopeCommand(root, ["format", mode, name], 2, { GIT_INDEX_FILE: "other" });
+  }
+  assert.equal(readFileSync(join(root, name), "utf8"), "_tracked_\n");
+  assert.match(
+    scopeCommand(root, ["format", "--dry-run", name], 0),
+    /changed/u,
+  );
+  scopeCommand(root, ["format", "--write", name], 0);
+  assert.equal(readFileSync(join(root, name), "utf8"), "*tracked*\n");
+  assert.match(
+    scopeCommand(root, ["format", "--dry-run", "--all"], 1),
+    /skip\.md: .*git-ignored/u,
+  );
+  assert.equal(readFileSync(join(root, "skip.md"), "utf8"), "_skip_\n");
+  writeFileSync(join(root, "skip.md"), "Clean.\n");
+  writeFileSync(join(root, "nested/a.md"), "Clean.\n");
+  writeFileSync(join(root, name), "_again_\n");
+  assert.match(
+    scopeCommand(root, ["format", "--write", "--all"], 0),
+    /skip\.md: .*git-ignored/u,
+  );
+  assert.equal(readFileSync(join(root, name), "utf8"), "*again*\n");
+  unlinkSync(join(root, name));
+  assert.match(scopeCommand(root, ["check", "--all"], 2), /MISSING_DOCUMENT/u);
+  git("init", "-q", "nested");
+  for (const op of [
+    ["check"],
+    ["format", "--write"],
+    ["normalize", "--dry-run"],
+  ])
+    scopeCommand(root, [...op, "nested/a.md"], 2);
+});
+test("CLI scope rejects ambiguous metadata and verifies the chosen policy", (t) => {
+  const root = consumer(
+    t,
+    {
+      "sub/.markdown-quality.json": "{}",
+      "sub/a.md": "_text_\n",
+      ".git": "invalid\n",
+    },
+    { exclude: ["sub/**"] },
+  );
+  const sub = join(root, "sub");
+  scopeCommand(sub, ["check", "a.md"], 1);
+  scopeCommand(sub, ["format", "--dry-run", "a.md"], 2);
+  scopeCommand(root, ["format", "--write", "sub/a.md"], 2);
+  scopeCommand(root, ["check"], 2);
+  unlinkSync(join(root, ".git"));
+  scopeCommand(root, ["format", "--write", "sub/a.md"], 2);
+  scopeCommand(sub, ["format", "--write", "a.md"], 0);
+  assert.equal(readFileSync(join(sub, "a.md"), "utf8"), "*text*\n");
+});
+
+test("CLI scope rechecks membership after analysis and rejects forged scope", async (t) => {
+  const root = consumer(t, { "a.md": "_text_\n" });
+  fixtureGit(root, "init", "-q");
+  const files = ["a.md"],
+    request = { root, mode: "format", files };
+  const cliScope = bindCliScope(root, "format", files);
+  const forged = await analyzeOperation(request, null, {
+    cliScope: { ...cliScope, marker: null },
+    peers: [],
+  });
+  assert.equal(forged.exitCode, 2);
+  assert.deepEqual(forged.documentResults, []);
+  assert.equal(
+    (await runQuality({ ...request, cliScope })).errors[0].code,
+    "INVALID_OPTION",
+  );
+  const terminate = Worker.prototype.terminate;
+  t.mock.method(Worker.prototype, "terminate", function () {
+    writeFileSync(join(root, ".gitignore"), "a.md\n");
+    return terminate.call(this);
+  });
+  const stale = await analyzeOperation(request, null, { cliScope, peers: [] });
+  assert.equal(stale.exitCode, 2, JSON.stringify(stale.errors));
+  assert.match(stale.errors[0].message, /membership changed/u);
+  assert.deepEqual(stale.writtenPaths, []);
+  assert.equal(readFileSync(join(root, "a.md"), "utf8"), "_text_\n");
+});
+test("CLI scope distinguishes hard-linked checks, bare repositories and competing index names", (t) => {
+  const root = consumer(t, {
+    "a.md": "Plain.\n",
+    "b.md": "_text_\n",
+    HEAD: "ref: refs/heads/main\n",
+    "objects/.keep": "",
+  });
+  scopeCommand(root, ["format", "--write", "b.md"], 2);
+  unlinkSync(join(root, "HEAD"));
+  linkSync(join(root, "a.md"), join(root, "linked.md"));
+  scopeCommand(root, ["check", "linked.md"], 0);
+  scopeCommand(root, ["format", "--dry-run", "linked.md"], 2);
+  const git = (...args) => fixtureGit(root, ...args);
+  git("init", "-q");
+  const oid = git("hash-object", "-w", "b.md").trim();
+  git("update-index", "--add", "--cacheinfo", "100644," + oid + ",B.md");
+  scopeCommand(root, ["format", "--write", "b.md"], 2);
+  assert.equal(readFileSync(join(root, "b.md"), "utf8"), "_text_\n");
+});
+
+test("CLI scope keeps full root obligations while intersecting bulk repair permissions", (t) => {
+  const root = consumer(
+    t,
+    {
+      "top.md": "_top_\n",
+      "docs/a.md": "_docs_\n",
+      "vendor/x.md": "_vendor_\n",
+      "wide.json": JSON.stringify({ include: ["**/*.md"], exclude: [] }),
+      "narrow.json": JSON.stringify({ include: ["other/*.md"] }),
+    },
+    { include: ["docs/**/*.md"], exclude: ["vendor/**"] },
+  );
+  fixtureGit(root, "init", "-q");
+  fixtureGit(root, "add", "--", "docs/a.md");
+  scopeCommand(root, ["check", "--config", "narrow.json"], 1);
+  scopeCommand(
+    root,
+    ["format", "--write", "--all", "--config", "narrow.json"],
+    1,
+  );
+  assert.equal(readFileSync(join(root, "docs/a.md"), "utf8"), "_docs_\n");
+  scopeCommand(
+    root,
+    ["format", "--write", "--all", "--config", "wide.json"],
+    1,
+  );
+  assert.equal(readFileSync(join(root, "top.md"), "utf8"), "_top_\n");
+  scopeCommand(root, ["format", "--write", "top.md"], 0);
+  scopeCommand(
+    root,
+    ["format", "--write", "--all", "--config", "wide.json"],
+    0,
+  );
+  assert.equal(readFileSync(join(root, "docs/a.md"), "utf8"), "*docs*\n");
+  assert.equal(readFileSync(join(root, "vendor/x.md"), "utf8"), "_vendor_\n");
+});
+
+test("CLI scope rejects stale full discovery but does not widen named repair", async (t) => {
+  const root = consumer(t, { "a.md": "_text_\n" });
+  fixtureGit(root, "init", "-q");
+  const terminate = Worker.prototype.terminate;
+  t.mock.method(Worker.prototype, "terminate", function () {
+    writeFileSync(join(root, "appeared.md"), "_peer_\n");
+    return terminate.call(this);
+  });
+  const full = await analyzeOperation({ root, mode: "format" }, null, {
+    cliScope: bindCliScope(root, "format"),
+    peers: [],
+  });
+  assert.equal(full.exitCode, 2);
+  assert.deepEqual(full.writtenPaths, []);
+  assert.equal(readFileSync(join(root, "a.md"), "utf8"), "_text_\n");
+  scopeCommand(root, ["format", "--write", "a.md"], 0);
+  assert.equal(readFileSync(join(root, "appeared.md"), "utf8"), "_peer_\n");
+});

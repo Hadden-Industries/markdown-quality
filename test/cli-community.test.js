@@ -871,6 +871,7 @@ test("quiet retains strict blockers and JSON while suppressing only routine succ
   );
   const quiet = invoke(root, [
     "check",
+    "a.md",
     "--quiet",
     "--diagnostic-display-level",
     "error",
@@ -880,6 +881,7 @@ test("quiet retains strict blockers and JSON while suppressing only routine succ
   assert.ok(!quiet.stderr.includes("check completed"));
   const strict = invoke(root, [
     "check",
+    "a.md",
     "--quiet",
     "--strict",
     "--diagnostic-display-level",
@@ -887,9 +889,10 @@ test("quiet retains strict blockers and JSON while suppressing only routine succ
   ]);
   assert.equal(strict.status, 1);
   assert.match(strict.stderr, /Strict mode blocked/u);
-  const normal = invoke(root, ["check", "--json"]),
+  const normal = invoke(root, ["check", "a.md", "--json"]),
     json = invoke(root, [
       "check",
+      "a.md",
       "--json",
       "--quiet",
       "--diagnostic-display-level",
